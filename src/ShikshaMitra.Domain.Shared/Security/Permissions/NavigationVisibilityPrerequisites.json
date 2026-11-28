@@ -102,6 +102,7 @@
   "HR.PerformanceManagement.ManageCycles": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.Outcomes": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.Overview": [["ShikshaMitra.Module.HR"]],
+  "HR.PerformanceManagement.Pilot": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.Reports": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.ReviewEmployees": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.Settings.Setup": [["ShikshaMitra.Module.HR"]],

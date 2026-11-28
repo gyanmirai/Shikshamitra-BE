@@ -39,11 +39,9 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 			"leave" or "leave_balances" => ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View,
 			"payroll_statement" or "payroll_register" or "payroll" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View,
 			"policies" => ShikshaMitraSubmodulePermissions.HR.Policies.View,
-			"performance" => ShikshaMitraSubmodulePermissions.HR.ProfessionalManagement.View,
 			_ => ""
 		};
-		return !string.IsNullOrEmpty(permission) && (await permissions.IsGrantedAsync(principal, permission)
-			|| (dataset == "performance" && await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.View)));
+		return !string.IsNullOrEmpty(permission) && await permissions.IsGrantedAsync(principal, permission);
 	}
 	public async Task EnsureAsync(string dataset, Guid userId)
 	{
@@ -52,8 +50,7 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 	public async Task<bool> CanReadConfidentialAsync(Guid userId)
 	{
 		var principal = await PrincipalAsync(userId);
-		return await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.ProfessionalManagement.View)
-			|| await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.ViewConfidentialOutcome);
+		return await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.ViewConfidentialOutcome);
 	}
 	public async Task EnsureDesignAsync(HrReportDesignDto definition, Guid userId)
 	{

@@ -58,7 +58,7 @@ HR source paths are organized by subsystem:
 | Payroll | `HR/Payroll` | Payroll settings, salary structures, payroll run, attendance imports, and salary slips |
 | Calendar | `HR/Calendar` | HR events, holidays, event types, holiday types, and calendar views |
 | Policies | `HR/Policies` | Work calendar, attendance policy, payroll policy, assignments, impact, versions, and audit |
-| Professional management | `HR/ProfessionalManagement` | Performance templates, cycles, reviews, outcomes, reports, and audit; review reads enforce canonical employee UserScope before hydration |
+| Teacher performance pilot | `HR/ProfessionalManagement/TeacherPerformancePilot*` | Cohort, coaching and CPD with exact grants, canonical employee scope, tenant-qualified records and current participant checks |
 | Reports | `HR/Reports` | Report catalog, options, preview, export, and history |
 
 ## Implementation rules

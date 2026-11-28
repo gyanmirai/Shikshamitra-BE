@@ -140,9 +140,7 @@ public class HRDashboardOperationalReader(
 		CanViewLeave = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View),
 		CanViewPayroll = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_Dashboard.View),
 		CanOpenPayroll = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View),
-		CanViewOnboarding = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View),
-		CanViewAppraisals = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.View) ||
-			await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.ProfessionalManagement.View)
+		CanViewOnboarding = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)
 	};
 
 	private Task<bool> IsGrantedAsync(string permission) => AuthorizationService.IsGrantedAsync(permission);

@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,61 +20,6 @@ public partial class HRDashboardApi_Tests
 {
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Appraisal_Reads_Should_Deny_OutOfScope_Identifiers_And_Hide_Confidential_Outcomes()
-	{
-		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ReviewScope{Guid.NewGuid():N}");
-		await AssignStaffOrganizationAsync(employee.Id, EmployeeTestHelper.DefaultMediumStageId);
-		var userId = Guid.NewGuid();
-		await EnsureUserHasStageScopeAsync(userId, EmployeeTestHelper.DefaultMediumStageId);
-		Guid insideId, outsideId;
-		using (var serviceScope = Factory.Services.CreateScope())
-		{
-			var services = serviceScope.ServiceProvider;
-			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
-			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
-			var template = new PerformanceTemplate(Guid.NewGuid(), tenantId, "Scoped outcome", PerformanceStaffCategory.Teacher, null);
-			await services.GetRequiredService<IRepository<PerformanceTemplate, Guid>>().InsertAsync(template);
-			var cycle = new ProfessionalReviewCycle(Guid.NewGuid(), tenantId, null, "Scoped outcome cycle", default,
-				DateTime.Today.AddDays(-30), DateTime.Today.AddDays(30), null, null, null, 5, true, null, null, ProfessionalReviewCycleStatus.InProgress);
-			await services.GetRequiredService<IRepository<ProfessionalReviewCycle, Guid>>().InsertAsync(cycle);
-			var reviews = services.GetRequiredService<IRepository<PerformanceReviewAssignment, Guid>>();
-			var inside = new PerformanceReviewAssignment(Guid.NewGuid(), tenantId, cycle.Id, template.Id, employee.Id);
-			inside.FinalizeReview(4.9m, "Confidential rating", DateTime.UtcNow);
-			insideId = inside.Id;
-			await reviews.InsertAsync(inside);
-			var outside = new PerformanceReviewAssignment(Guid.NewGuid(), tenantId, cycle.Id, template.Id, Guid.NewGuid());
-			outsideId = outside.Id;
-			await reviews.InsertAsync(outside);
-			var audit = services.GetRequiredService<IRepository<PerformanceAuditEvent, Guid>>();
-			await audit.InsertAsync(new PerformanceAuditEvent(Guid.NewGuid(), tenantId, insideId, "Test", "Inside scope"));
-			await audit.InsertAsync(new PerformanceAuditEvent(Guid.NewGuid(), tenantId, outsideId, "Test", "Outside scope"));
-			await unit.CompleteAsync();
-		}
-		using var restricted = CreateClientAs(userId);
-		restricted.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
-			"HR.PerformanceManagement.View,HR.PerformanceManagement.ViewAudit");
-		var list = (await restricted.GetFromJsonAsync<ProfessionalReviewListResponse>("/api/hr/professional-management/reviews", JsonOptions))!;
-		list.Items.ShouldContain(x => x.Id == insideId);
-		list.Items.ShouldNotContain(x => x.Id == outsideId);
-		list.Items.Single(x => x.Id == insideId).FinalScore.ShouldBeNull();
-		list.Items.Single(x => x.Id == insideId).FinalRating.ShouldBeNull();
-		var detail = (await restricted.GetFromJsonAsync<ProfessionalReviewDto>($"/api/hr/professional-management/reviews/{insideId}", JsonOptions))!;
-		detail.FinalScore.ShouldBeNull();
-		foreach (var suffix in new[] { "", "/evidence", "/observations", "/feedback" })
-			(await restricted.GetAsync($"/api/hr/professional-management/reviews/{outsideId}{suffix}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		(await restricted.GetAsync($"/api/hr/professional-management/audit?reviewId={outsideId}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		var auditItems = (await restricted.GetFromJsonAsync<PerformanceAuditEventDto[]>("/api/hr/professional-management/audit", JsonOptions))!;
-		auditItems.ShouldContain(x => x.ReviewAssignmentId == insideId);
-		auditItems.ShouldNotContain(x => x.ReviewAssignmentId == outsideId);
-		restricted.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
-		restricted.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "HR.Dashboard.View");
-		(await restricted.GetAsync("/api/hr/professional-management/reviews")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-	}
-
-	[Fact]
-	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Module_Overview_Should_Use_Current_Workflows_Regardless_Of_Attendance_Date()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
@@ -83,16 +27,16 @@ public partial class HRDashboardApi_Tests
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"Modules{Guid.NewGuid():N}", dateOfJoining: today);
 		await AssignStaffOrganizationAsync(employee.Id, EmployeeTestHelper.DefaultMediumStageId);
 		var before = (await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview", JsonOptions))!;
-		var assignments = await SeedDashboardModulesAsync(employee.Id, today);
+		await SeedDashboardModulesAsync(employee.Id, today);
 		var current = (await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview", JsonOptions))!;
 		var historical = (await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview?date=2026-01-01", JsonOptions))!;
 		current.Workforce!.ActiveStaff.ShouldBe(current.Workforce.Teaching + current.Workforce.NonTeaching);
 		current.Workforce.JoinedThisMonth.ShouldBeGreaterThanOrEqualTo(1);
 		current.Onboarding!.ReadyCount.ShouldBe(before.Onboarding!.ReadyCount + 120);
 		current.Onboarding.InProgressCount.ShouldBe(before.Onboarding.InProgressCount + 1);
-		current.Appraisal!.PendingCount.ShouldBe(before.Appraisal!.PendingCount + 120);
-		current.Appraisal.OverdueCount.ShouldBe(before.Appraisal.OverdueCount + 120);
-		current.Appraisal.NextDeadline.ShouldNotBeNull();
+
+		current.Appraisal.ShouldBeNull();
+		current.Capabilities.CanViewAppraisals.ShouldBeFalse();
 		historical.Workforce.ShouldBe(current.Workforce);
 		historical.Onboarding.ShouldBe(current.Onboarding);
 		historical.Appraisal.ShouldBe(current.Appraisal);
@@ -109,11 +53,9 @@ public partial class HRDashboardApi_Tests
 		scoped.OnboardingState.ShouldBe(HRDashboardSectionState.Unavailable);
 		scoped.Onboarding.ShouldBeNull();
 		scoped.Capabilities.CanOpenOnboarding.ShouldBeFalse();
-		scoped.Appraisal!.PendingCount.ShouldBeGreaterThanOrEqualTo(120);
-		var reviews = (await restricted.GetFromJsonAsync<ProfessionalReviewListResponse>("/api/hr/professional-management/reviews", JsonOptions))!;
-		reviews.Items.Count(x => assignments.Contains(x.Id)).ShouldBe(120);
-		reviews.Items.ShouldNotContain(x => x.EmployeeId == Guid.Empty);
-		(await restricted.GetAsync($"/api/hr/professional-management/reviews/{assignments.Last()}/evidence")).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		scoped.Appraisal.ShouldBeNull();
+		scoped.Capabilities.CanViewAppraisals.ShouldBeFalse();
 	}
 
 	private async Task<Guid[]> SeedDashboardModulesAsync(Guid employeeId, DateTime today)

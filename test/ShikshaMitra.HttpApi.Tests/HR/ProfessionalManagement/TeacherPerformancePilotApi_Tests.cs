@@ -1,0 +1,198 @@
+using System;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Security.Permissions;
+using Shouldly;
+using Volo.Abp.Application.Dtos;
+using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.Domain.Repositories;
+using Xunit;
+using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.TeacherPerformancePilot;
+
+namespace ShikshaMitra.HR.ProfessionalManagement;
+
+public partial class TeacherPerformancePilotApiFactory : ShikshaMitraApiTestFactory
+{
+	protected override bool InitializeTestData => false;
+
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		base.ConfigureWebHost(builder);
+		builder.ConfigureTestServices(services =>
+		{
+			services.RemoveAll<IPermissionChecker>();
+			services.AddTransient<IPermissionChecker, ShikshaMitraPermissionChecker>();
+		});
+	}
+}
+
+[TestModule(TestTraits.Modules.HR)]
+public partial class TeacherPerformancePilotApi_Tests(TeacherPerformancePilotApiFactory factory)
+	: ShikshaMitraApiTestBase(factory), IClassFixture<TeacherPerformancePilotApiFactory>
+{
+	private const string Root = "/api/hr/professional-management/pilot";
+
+	[Theory]
+	[InlineData("reviews")]
+	[InlineData("review-cycles")]
+	[InlineData("templates")]
+	[InlineData("reports/sqaaf-audit-pack/export")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Retired_appraisal_routes_are_unavailable(string route)
+	{
+		var tenantId = await factory.CreateTenantAsync();
+		using var client = As(tenantId, Guid.NewGuid());
+		using var response = await client.GetAsync($"/api/hr/professional-management/{route}");
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Named_coaching_and_verified_CPD_use_real_grants_and_current_membership()
+	{
+		var (tenant, year, teacher, mentor, successor, today) = await factory.SeedAsync();
+		using var teacherClient = As(tenant, teacher.User);
+		using var mentorClient = As(tenant, mentor.User);
+		using var successorClient = As(tenant, successor.User);
+		var config = Factory.Services.GetRequiredService<IConfiguration>();
+		var modeKey = $"TeacherPerformancePilot:Tenants:{tenant:D}:Mode";
+		using (var disabled = await mentorClient.GetAsync($"{Root}/context"))
+			disabled.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		config[modeKey] = "Synthetic";
+		config[$"TeacherPerformancePilot:Tenants:{tenant:D}:Coaching"] = "true";
+		config[$"TeacherPerformancePilot:Tenants:{tenant:D}:Cpd"] = "true";
+
+		var setup = await WriteAsync(mentorClient, HttpMethod.Put, "/cohort", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = 0, academicYearId = year, name = "Synthetic coaching",
+			startsOn = today.AddDays(-5), endsOn = today.AddDays(5), cpdStartsOn = today.AddMonths(-2),
+			cpdEndsOn = today.AddMonths(2), goalPrompt = "Try one change", gujaratiPrompt = "એક ફેરફાર અજમાવો",
+			worksheetReference = "Signed school worksheet 2026", worksheetOfficerUserId = mentor.User
+		});
+		var enrollment = await WriteAsync(mentorClient, HttpMethod.Post, "/cohort/members", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = setup.AppliedRevision, teacherEmployeeId = teacher.Staff, mentorEmployeeId = mentor.Staff
+		});
+		var growthPath = $"/growth/{enrollment.Id}/transition";
+		var proposal = new { requestId = Guid.NewGuid(), expectedRevision = 0, operation = TeacherGrowthOperation.Propose, text = "Use exit tickets", action = "Try one in Maths", date = today };
+		var proposed = await WriteAsync(teacherClient, HttpMethod.Post, growthPath, proposal);
+		(await WriteAsync(teacherClient, HttpMethod.Post, growthPath, proposal)).Replayed.ShouldBeTrue();
+		using (var stale = await teacherClient.PostAsJsonAsync($"{Root}{growthPath}", proposal with { requestId = Guid.NewGuid() }))
+			stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		var agrees = await WriteAsync(mentorClient, HttpMethod.Post, growthPath, new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = proposed.AppliedRevision, operation = TeacherGrowthOperation.Agree, mentorRevision = 1
+		});
+		var observation = await WriteAsync(mentorClient, HttpMethod.Post, growthPath, new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = agrees.AppliedRevision, operation = TeacherGrowthOperation.DraftObservation,
+			mentorRevision = 1, text = "Private observation marker", support = "Checked understanding", action = "Review answers", date = today
+		});
+		(await GrowthAsync(teacherClient)).Items.Single().ObservationContext.ShouldBeNull();
+		await WriteAsync(mentorClient, HttpMethod.Post, growthPath, new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = observation.AppliedRevision, operation = TeacherGrowthOperation.ShareObservation, mentorRevision = 1
+		});
+		(await GrowthAsync(teacherClient)).Items.Single().ObservationContext.ShouldBe("Private observation marker");
+		var members = (await mentorClient.GetFromJsonAsync<PagedResultDto<TeacherPilotMemberDto>>($"{Root}/cohort/members"))!;
+		await WriteAsync(mentorClient, HttpMethod.Post, $"/cohort/members/{enrollment.Id}/reassign-mentor", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = members.Items.Single().Revision, mentorEmployeeId = successor.Staff, reason = "Staff rotation"
+		});
+		(await GrowthAsync(mentorClient)).Items.ShouldBeEmpty();
+		var inherited = (await GrowthAsync(successorClient)).Items.Single();
+		inherited.ObservationContext.ShouldBeNull();
+		inherited.NeedsHandover.ShouldBeTrue();
+		await WriteAsync(teacherClient, HttpMethod.Post, growthPath, new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = inherited.Revision, operation = TeacherGrowthOperation.Handover,
+			mentorRevision = inherited.MentorRevision, text = "Please check the next exit ticket"
+		});
+		(await GrowthAsync(successorClient)).Items.Single().Handover.ShouldBe("Please check the next exit ticket");
+
+		var draft = await WriteAsync(teacherClient, HttpMethod.Post, "/cpd/claims", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = 0, activity = "Board evaluation duty", provider = "CBSE", completedOn = today,
+			kind = TeacherCpdKind.PrescribedContribution, mode = TeacherCpdMode.Contribution
+		});
+		var submitted = await WriteAsync(teacherClient, HttpMethod.Post, $"/cpd/claims/{draft.Id}/submit", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = draft.AppliedRevision
+		});
+		var verified = await WriteAsync(mentorClient, HttpMethod.Post, $"/cpd/claims/{draft.Id}/decision", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = submitted.AppliedRevision, decision = TeacherCpdStatus.Verified,
+			creditedMinutes = 360, channel = TeacherCpdChannel.SchoolComplex, domain = TeacherCpdDomain.ProfessionalGrowth,
+			note = "Completion independently confirmed", evidenceReference = "Restricted reference"
+		});
+		var teacherClaim = (await teacherClient.GetFromJsonAsync<PagedResultDto<TeacherCpdClaimDto>>($"{Root}/cpd/claims"))!.Items.Single();
+		teacherClaim.CreditedMinutes.ShouldBe(360);
+		teacherClaim.VerifiedAttendanceMinutes.ShouldBeNull();
+		teacherClaim.EvidenceReference.ShouldBeNull();
+		(await mentorClient.GetFromJsonAsync<TeacherCpdWorksheetDto>($"{Root}/cpd/worksheet"))!.Totals.Single().Minutes.ShouldBe(360);
+		var duplicate = await WriteAsync(teacherClient, HttpMethod.Post, "/cpd/claims", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = 0, activity = "Board evaluation duty", provider = "CBSE", completedOn = today,
+			kind = TeacherCpdKind.PrescribedContribution, mode = TeacherCpdMode.Contribution
+		});
+		var duplicateSubmission = await WriteAsync(teacherClient, HttpMethod.Post, $"/cpd/claims/{duplicate.Id}/submit", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = duplicate.AppliedRevision
+		});
+		using (var duplicateCredit = await mentorClient.PostAsJsonAsync($"{Root}/cpd/claims/{duplicate.Id}/decision", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = duplicateSubmission.AppliedRevision, decision = TeacherCpdStatus.Verified,
+			creditedMinutes = 360, channel = TeacherCpdChannel.SchoolComplex, domain = TeacherCpdDomain.ProfessionalGrowth,
+			note = "Attempted duplicate credit for the same session"
+		}))
+			duplicateCredit.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await mentorClient.GetFromJsonAsync<TeacherCpdWorksheetDto>($"{Root}/cpd/worksheet"))!.Totals.Single().Minutes.ShouldBe(360);
+		await WriteAsync(mentorClient, HttpMethod.Post, $"/cpd/claims/{draft.Id}/decision", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = verified.AppliedRevision, decision = TeacherCpdStatus.Reversed, note = "Correction needed"
+		});
+		(await mentorClient.GetFromJsonAsync<TeacherCpdWorksheetDto>($"{Root}/cpd/worksheet"))!.Totals.ShouldBeEmpty();
+
+		await factory.InAsync(tenant, async services => await services.GetRequiredService<IRepository<UserPermissionDeny, Guid>>()
+			.InsertAsync(new UserPermissionDeny(Guid.NewGuid(), tenant, teacher.User, Permissions.GrowthSelf), true));
+		using (var denied = await teacherClient.GetAsync($"{Root}/growth"))
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		config[modeKey] = "Paused";
+		(await mentorClient.GetFromJsonAsync<TeacherPilotContextDto>($"{Root}/context"))!.Paused.ShouldBeTrue();
+		using (var pause = await mentorClient.PutAsJsonAsync($"{Root}/cohort", new TeacherPilotCohortInput { Name = "Paused" }))
+			pause.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+	}
+
+	private async Task<PagedResultDto<TeacherPilotGrowthDto>> GrowthAsync(HttpClient client)
+	{
+		using var response = await client.GetAsync($"{Root}/growth");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		return (await response.Content.ReadFromJsonAsync<PagedResultDto<TeacherPilotGrowthDto>>())!;
+	}
+
+	private static async Task<TeacherPilotCommandResult> WriteAsync(HttpClient client, HttpMethod method, string path, object body)
+	{
+		using var request = new HttpRequestMessage(method, $"{Root}{path}") { Content = JsonContent.Create(body) };
+		using var response = await client.SendAsync(request);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		return (await response.Content.ReadFromJsonAsync<TeacherPilotCommandResult>())!;
+	}
+
+	private HttpClient As(Guid tenantId, Guid userId)
+	{
+		var client = CreateClientAs(userId);
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenantId.ToString());
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "pilot-staff");
+		return client;
+	}
+}

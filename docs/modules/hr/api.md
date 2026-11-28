@@ -490,15 +490,43 @@ Leave counts current pending requests using the existing approval hierarchy insi
 Onboarding requires `HR.Employee.EmployeeOnboarding.View` and HR-wide scope because pending applications have no reliable school/stage ownership.
 Restricted users receive Unavailable, a safe explanation, and `canOpenOnboarding=false` rather than an unscoped count or shortcut.
 Onboarding counts ReadyForOnboarding separately from Applied, Screening, Interviewing, and Offered applications; invitations and completed/rejected applications are excluded.
-Appraisals require `HR.PerformanceManagement.View` or its existing `HR.ProfessionalManagement.View` alias.
-The count includes distinct unfinished assignments within employee scope in Published, InProgress, or Calibration cycles.
-An assignment is overdue once if any unfinished stage deadline has passed, and the next deadline is the earliest remaining deadline on or after the current IST date.
+The appraisal section is unavailable after retirement of the legacy appraisal workflow.
 Payroll uses saved snapshots for the current IST month, regardless of the attendance date.
 Each module failure produces a Failed state with a null payload without blocking independent sections.
-Review lists, cycle review lists, details, employee history, evidence, observations, feedback, audit drill-down and review PDF reads enforce canonical employee UserScope.
-Missing scope is denied, and an out-of-scope assignment cannot be opened by supplying its identifier.
-Scoped audit reads include only authorized review events, while HR-wide audit access retains tenant-wide events.
-Final scores, ratings, and outcomes require the existing confidential-outcome grant or its legacy alias in both list and detail responses.
+
+### Teacher performance pilot
+
+The application exposes the pilot at `/api/hr/professional-management/pilot`.
+Legacy appraisal routes, dashboard metrics and HR report exports from the retired appraisal dataset are unavailable.
+Retained legacy database records have no public pilot read or write path.
+
+| Endpoint family | Methods | Exact permission suffix under `HR.PerformanceManagement.Pilot` |
+| --- | --- | --- |
+| `/context` | GET | Any pilot action |
+| `/cohort`, `/cohort/years`, `/cohort/employee-options`, `/cohort/members` | GET, PUT cohort, POST enrollment and named member actions | `ManageCohort` |
+| `/growth`, `/growth/{id}/transition` | GET and POST with a bounded transition | `GrowthSelf` or `GrowthMentor`, with participant ownership |
+| `/cpd/claims`, `/cpd/claims/{id}`, `/cpd/claims/{id}/submit` | GET for own claims, POST create/submit and PUT draft update | `CpdSelf` |
+| `/cpd/claims?verify=true`, `/cpd/claims/{id}/decision` | GET queue and POST verifier decision | `CpdVerify` and a different claimant |
+| `/cpd/worksheet` | GET | `CpdWorksheetView` for the school's named worksheet officer |
+
+The server checks current Identity membership, exact permission, tenant, academic year and scoped employee or mentor participation.
+Each command includes a `requestId` UUID and `expectedRevision`.
+A replay with identical input returns the recorded applied revision after current authorization.
+PostgreSQL serializes writes for the single pilot cohort in a school, including first saves that have no cohort row yet.
+Concurrent identical retries return the first committed result, and stale revisions or reused request IDs with changed payloads return a conflict.
+The command receipt and operational audit event commit with the record change.
+List responses use `skipCount` and `maxResultCount` up to 100.
+Dates are ISO calendar dates and cohort operations use the school's India Standard Time date.
+CPD verified attendance and credited minutes are separate fields.
+The approved worksheet is manually reconciled by the school, with no automatic compliance determination.
+
+The trusted server configuration is `TeacherPerformancePilot:Tenants:<tenant UUID>`.
+Its keys are `Mode`, `Coaching` and `Cpd`.
+Missing entries are disabled.
+Use `Synthetic` with synthetic data in Development and Testing.
+In Staging, `TeacherPerformancePilot:StagingSyntheticTenantId` must identify the dedicated synthetic tenant before its `Synthetic` mode can open either lane.
+Production rejects `Synthetic` even if the staging tenant is configured.
+Use `Live` only after the school rollout gates pass, and `Paused` to preserve authorized reads while stopping writes.
 
 ### Staff attendance dashboard
 

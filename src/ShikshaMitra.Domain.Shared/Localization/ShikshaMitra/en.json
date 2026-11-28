@@ -1,6 +1,15 @@
 {
     "Culture": "en",
     "Texts": {
+        "Permission:TeacherPilotManageCohort": "Manage teacher pilot cohort",
+        "Permission:TeacherPilotGrowthSelf": "Manage own teacher growth",
+        "Permission:TeacherPilotGrowthMentor": "Coach assigned teachers",
+        "Permission:TeacherPilotCpdSelf": "Manage own CPD claims",
+        "Permission:TeacherPilotCpdVerify": "Verify assigned staff CPD claims",
+        "Permission:TeacherPilotCpdWorksheetView": "View school CPD worksheet",
+        "TeacherPilot:InvalidInput": "Check the entered values and the school reporting dates.",
+        "TeacherPilot:Conflict": "This action is unavailable or the record changed. Refresh the workspace and try again.",
+        "TeacherPilot:Paused": "The teacher development pilot is paused.",
         "Admissions.InquiryDuplicateStudent": "An inquiry for this student already exists in this admission cycle. Review the student name and date of birth or open the existing inquiry. A shared parent mobile is allowed for a different child; use Confirm Siblings to link their family.",
         "HR:Payroll:EsiPolicyInUse": "This ESIC policy is selected in live salary templates. Review their policy selection and relevant salary month, then save a usable replacement or archive the unused templates before retrying. Existing payroll history is preserved.",
         "HR:Payroll:EsiPolicyArchiveConfirmationRequired": "Review the ESIC policy archive consequences and explicitly confirm before archiving.",

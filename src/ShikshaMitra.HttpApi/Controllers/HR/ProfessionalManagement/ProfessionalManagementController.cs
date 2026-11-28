@@ -11,10 +11,8 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.ProfessionalManagement;
 
-[Area("app")]
-[RemoteService(Name = "Default")]
-[Route("api/hr/professional-management")]
-[Authorize]
+[NonController]
+[RemoteService(false)]
 public class ProfessionalManagementController : AbpControllerBase
 {
 	private readonly IProfessionalManagementAppService _appService;

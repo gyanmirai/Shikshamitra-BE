@@ -103,6 +103,12 @@ public partial class ShikshaMitraDbContext
     public DbSet<PerformanceOutcome> PerformanceOutcomes { get; set; }
     public DbSet<DevelopmentPlan> DevelopmentPlans { get; set; }
     public DbSet<PerformanceAuditEvent> PerformanceAuditEvents { get; set; }
+    public DbSet<TeacherPilotCohort> TeacherPilotCohorts { get; set; }
+    public DbSet<TeacherPilotMember> TeacherPilotMembers { get; set; }
+    public DbSet<TeacherGrowthPlan> TeacherGrowthPlans { get; set; }
+    public DbSet<TeacherCpdClaim> TeacherCpdClaims { get; set; }
+    public DbSet<TeacherCpdVerification> TeacherCpdVerifications { get; set; }
+    public DbSet<TeacherPilotCommandReceipt> TeacherPilotCommandReceipts { get; set; }
     public DbSet<HrReportExportJob> HrReportExportJobs { get; set; }
     public DbSet<HrReportTemplate> HrReportTemplates { get; set; }
     public DbSet<HrReportRun> HrReportRuns { get; set; }

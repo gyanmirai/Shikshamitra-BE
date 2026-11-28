@@ -27,6 +27,9 @@ public class ShikshaMitraHttpApiModule : AbpModule
 		ConfigureLocalization();
 		Configure<Volo.Abp.AspNetCore.ExceptionHandling.AbpExceptionHttpStatusCodeOptions>(options =>
 		{
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.InvalidInput, System.Net.HttpStatusCode.BadRequest);
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Conflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Paused, System.Net.HttpStatusCode.Conflict);
 			options.Map(Library.LibraryErrorCodes.ReceivingCommandConflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Library.LibraryErrorCodes.ReceivingPlanChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Library.LibraryErrorCodes.StockImportPlanChanged, System.Net.HttpStatusCode.Conflict);

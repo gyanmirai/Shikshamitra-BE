@@ -189,8 +189,21 @@ ESI regression tests must distinguish agreed monthly classified wages for covera
 ## Focused test map
 
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
-Run `HRDashboardDailyStatusProjection_Tests`, `HRDashboardApi_Tests`, and `ProfessionalManagementApi_Tests` for these contracts.
-Module API fixtures cover 120 onboarding applications and 120 appraisal assignments, current module dates independent of historical attendance, distinct overdue counts, restricted onboarding, and scoped review drill-down.
+Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for these contracts.
+Module API fixtures cover current module dates independent of historical attendance, restricted onboarding and the unavailability of retired appraisal data.
+
+### Teacher performance pilot checks
+
+Run `TeacherPerformancePilot_Tests` for growth transitions and CPD credit and reversal invariants.
+Run `PerformanceLegacyOutcomeAuthorization_Tests` for the exact confidential grant.
+Run `TeacherPerformancePilotApi_Tests` for real direct grants and user denials, named mentor reassignment, restricted evidence, CPD reconciliation, pause and retired endpoints.
+The environment checks cover synthetic cohort access and writes for the designated Staging tenant, rejection of another configured school, and rejection in Production.
+Set `TEACHER_PILOT_TEST_POSTGRES` only for a migrated disposable loopback database named `teacher_pilot_tests_*` to exercise the same API suite on PostgreSQL.
+The PostgreSQL cases verify simultaneous first saves, authorization in a second school, and atomic rollback of a change and command receipt when the audit write fails.
+Rehearse the migration from the immediately preceding release with the standard EF migration runner and verify the resulting schema against the HTTP workflows.
+Rehearse the reverse only before inserting pilot records in the disposable database.
+After live writes exist, preserve pilot data during rollback and use the application pause or deployment rollback with the additive schema retained.
+Complete role-specific browser checks before live activation.
 View permission without employee scope must fail through HTTP before any review or evidence is serialized.
 Finish with local signed-in frontend checks against PostgreSQL after automated validation.
 

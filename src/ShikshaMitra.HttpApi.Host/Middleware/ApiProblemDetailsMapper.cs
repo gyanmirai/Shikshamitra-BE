@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Http;
 using ShikshaMitra.HR;
+using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Security.Roles;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -84,6 +85,7 @@ public static class ApiProblemDetailsMapper
 			Finance.Accounts.Reconciliation.ReconciliationErrorCodes.AlreadyRejected or
 			Finance.Accounts.Reconciliation.ReconciliationErrorCodes.TerminalStatus => StatusCodes.Status409Conflict,
 			HRErrorCodes.WorkShiftReferenced or HRErrorCodes.ShiftAssignmentProtected => StatusCodes.Status409Conflict,
+			TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
 			HRErrorCodes.PayrollPreviewStale or HRErrorCodes.PayrollPreviewNotReady => StatusCodes.Status409Conflict,
 			HRErrorCodes.PayrollPreviewNotFound => StatusCodes.Status404NotFound,
 			"PAYROLL_SUBMISSION_VERSION_CONFLICT" or "PAYROLL_SETTINGS_VERSION_CONFLICT" or "PAYROLL_COMMAND_KEY_CONFLICT" or

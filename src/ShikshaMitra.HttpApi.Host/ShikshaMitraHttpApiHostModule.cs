@@ -43,6 +43,7 @@ using Volo.Abp.AspNetCore.Mvc.UI.Theme.LeptonXLite;
 using Volo.Abp.AspNetCore.Mvc.UI.Theme.LeptonXLite.Bundling;
 using Volo.Abp.AspNetCore.Mvc.UI.Theme.Shared;
 using Volo.Abp.AspNetCore.Serilog;
+using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
 using Volo.Abp.Emailing;
 using Volo.Abp.Modularity;
@@ -111,6 +112,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var services = context.Services;
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));
         Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobOptions>(options => options.IsJobExecutionEnabled = configuration.GetValue<bool>("BackgroundJobs:IsJobExecutionEnabled", true));
+		Configure<AbpAuditingOptions>(options => options.Contributors.Add(new Diagnostics.PublicEmployeeApplicationLogProtection()));
 		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
 			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());
 		services.AddHttpClient();

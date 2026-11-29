@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Serilog;
 using Serilog.Events;
 using ShikshaMitra.Controllers.Communication.Notifications;
+using ShikshaMitra.Diagnostics;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -30,6 +31,7 @@ public class Program
 				logEvent.Properties.TryGetValue("Path", out var path) && path is ScalarValue { Value: string requestPath } &&
 				requestPath.TrimEnd('/').Equals(WhatsAppNotificationWebhookController.RoutePath, StringComparison.OrdinalIgnoreCase))
 			.Enrich.FromLogContext()
+			.Enrich.With<PublicEmployeeApplicationLogProtection>()
 			.WriteTo.Async(c => c.Console());
 
 		if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("WEBSITE_SITE_NAME")))

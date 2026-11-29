@@ -140,10 +140,12 @@ public class EmployeeApplicationController(IEmployeeApplicationAppService appSer
 
 [Area("app")]
 [RemoteService(Name = "Default")]
-[Route("api/public/employee-applications")]
+[Route(PublicEmployeeApplicationController.RoutePath)]
 [AllowAnonymous]
 public class PublicEmployeeApplicationController(IEmployeeApplicationAppService appService) : AbpControllerBase
 {
+	public const string RoutePath = "/api/public/employee-applications";
+
 	private const long ResumeMaxBytes = 10 * 1024 * 1024;
 	private const long PhotoMaxBytes = 5 * 1024 * 1024;
 	private const long MultipartMaxBytes = 20 * 1024 * 1024;

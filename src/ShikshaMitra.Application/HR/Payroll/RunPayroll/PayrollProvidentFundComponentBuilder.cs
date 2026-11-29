@@ -80,7 +80,7 @@ public class PayrollProvidentFundComponentBuilder(
 		}
 
 		result.Add(new EmployeePayrollComponent(
-			Guid.NewGuid(),
+			rule.Id,
 			employeeId,
 			$"Provident Fund - {rule.Name}",
 			componentId: null,

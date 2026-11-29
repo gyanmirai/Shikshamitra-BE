@@ -15,7 +15,7 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Policies;
-using ShikshaMitra.TenantSettings;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -50,6 +50,8 @@ public class PayslipDocumentPayrollMatrix_Tests
 		var api = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Payroll Test School",
+			"Synthetic Test Road, Ahmedabad, Gujarat");
 		await workflow.ConfigureAsync(true);
 		var now = DateTime.UtcNow;
 		var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -178,9 +180,7 @@ public class PayslipDocumentPayrollMatrix_Tests
 			}
 			if (scenario == "leaving")
 			{
-				var eligibleWeekdays = Enumerable.Range(0, 15).Select(day => month.AddDays(day))
-					.Count(date => date.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
-				item.PayableDays.ShouldBe(eligibleWeekdays);
+				item.PayableDays.ShouldBe(await ExpectedLeavingPayableDaysAsync(factory, employee.Id, month));
 				item.AdditionalEarnings.ShouldBe(0);
 				item.EarningComponents.ShouldNotContain(x => x.Name == "Overtime Pay");
 			}
@@ -321,6 +321,22 @@ public class PayslipDocumentPayrollMatrix_Tests
 		await unit.CompleteAsync();
 	}
 
+	private static async Task<int> ExpectedLeavingPayableDaysAsync(
+		PayslipDocumentMatrixTestFactory factory, Guid employeeId, DateTime month)
+	{
+		using var scope = factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(EsiPayrollWorkflowScenario.Tenant);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+		var calendar = await services.GetRequiredService<HrAttendanceWorkCalendarResolver>().ResolveAsync(employeeId, month);
+		var holidays = await services.GetRequiredService<PayrollBasisPreviewResolver>()
+			.GetIncludedWorkCalendarHolidaysAsync(calendar.Id, month.Year, month.Month);
+		return Enumerable.Range(0, 15)
+			.Select(day => DateOnly.FromDateTime(month.AddDays(day)))
+			.Count(date => date.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday)
+				&& !holidays.Any(holiday => holiday.StartDate <= date && holiday.EndDate >= date));
+	}
+
 	private static async Task ConfigureOwnedOvertimeAsync(PayslipDocumentMatrixTestFactory factory, Guid employeeId, DateTime month, bool enabled, DateOnly? afterDate = null)
 	{
 		using var scope = factory.Services.CreateScope();
@@ -337,14 +353,13 @@ public class PayslipDocumentPayrollMatrix_Tests
 			enabled, AttendanceOvertimeRate.TwoX, enabled ? 30 : null, policy.HolidayWorkBehavior, policy.PayrollPreviewEnabled,
 			policy.PenaltyDeductionAmount);
 		await policies.UpdateAsync(policy, autoSave: true);
+		Guid? overtimeShiftId = null;
 		if (enabled)
 		{
-			var shifts = scope.ServiceProvider.GetRequiredService<IRepository<ShiftManagement, Guid>>();
-			var shift = await shifts.InsertAsync(new() { ShiftName = "Synthetic payslip overtime shift", StartTime = new(9, 0), EndTime = new(17, 0) }, autoSave: true);
-			var employees = scope.ServiceProvider.GetRequiredService<IEmployeeRepository>();
-			var employee = await employees.GetAsync(employeeId);
-			employee.ShiftId = shift.Id;
-			await employees.UpdateAsync(employee, autoSave: true);
+			var shifts = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>();
+			var shift = await shifts.InsertAsync(new EmployeeWorkShift(Guid.NewGuid(),
+				EsiPayrollWorkflowScenario.Tenant, $"Synthetic payslip overtime {employeeId:N}", new(9, 0), new(17, 0)));
+			overtimeShiftId = shift.Id;
 			var attendance = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
 			var day = (await attendance.GetListAsync(x => x.EmployeeId == employeeId && x.AttendanceDate.Year == month.Year && x.AttendanceDate.Month == month.Month))
 				.OrderBy(x => x.AttendanceDate).First(x => (!afterDate.HasValue || x.AttendanceDate > afterDate) && x.AttendanceDate.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
@@ -352,6 +367,8 @@ public class PayslipDocumentPayrollMatrix_Tests
 			await attendance.UpdateAsync(day, autoSave: true);
 		}
 		await unit.CompleteAsync();
+		if (overtimeShiftId is Guid shiftId)
+			await EmployeeTestHelper.SetWorkShiftForTestAsync(factory, employeeId, shiftId, DateOnly.FromDateTime(month));
 	}
 
 	private static async Task ApplyOwnedAttendanceFixtureAsync(PayslipDocumentMatrixTestFactory factory,

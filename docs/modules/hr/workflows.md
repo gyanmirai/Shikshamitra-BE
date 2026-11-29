@@ -64,6 +64,7 @@ Leave workflows use policy rules and affect payroll:
 Review and unreview update the active payroll review marker and append an activity event for actual transitions in the same transaction.
 Events retain their preview reference and remain visible after a replacement preview supersedes the active review.
 The school-wide activity feed requires Run Payroll ViewAudit and school-wide HR scope.
+Section review resolves staff assignments using the stage, medium, board, and academic-year keys needed for scope checks.
 The monthly list filters by exact payroll month and academic year, and review events contain no staff identifiers or payroll amounts.
 New lock events use the canonical payroll month, and the activity feed uses the recorded year and month to recover lock events written with other date formats.
 The previous successful preview stays current during a same-input refresh until its replacement completes.
@@ -211,7 +212,10 @@ The payroll lock and payslip finalization workflows invoke EsiContinuityInvalida
 Only later months in the same contribution period are affected.
 The service removes affected unlocked snapshots and review markers and supersedes dependent preview runs.
 Immutable payslips protect their employee-month even when the snapshot remains unlocked.
+The preview worker initializes a missing ESIC baseline for an authorized, nonempty staff scope in the start transaction before it records the input revision.
+Calculation and independent progress writes then use the committed baseline.
 Payroll preview publication rechecks persisted run state under the tenant fence before writing snapshots.
+Published preview rows use the database's persisted money, attendance precision, and holiday evidence so approval can verify the reviewed snapshot.
 Regeneration is required before reviewing or locking superseded results.
 Registration pending permits salary preparation, payroll locking and payslip finalization.
 Eligible employee and employer contributions apply before identifiers are available; adding identifiers later does not change amounts.
@@ -264,6 +268,7 @@ HR can correct clock-in and clock-out alongside attendance status to recalculate
 The correction calculation rejects supplied punches from another attendance date and reversed or equal time ranges, while preserving status-only records, missing punches and the explicit absent-day midnight pair.
 The existing same-day attendance clock contract applies; multi-day and overnight punches are not inferred or silently normalized.
 Review and reissue recalculate under the tenant transaction fence and reject changed statutory or ordinary input evidence.
+Generated statutory and overtime lines retain stable component, rule, or attendance-policy references across calculation and review.
 Reissue applies the existing component, total and missing-insurance guards, replaces unpaid payroll and stores the next PDF revision atomically.
 The original PDF and correction evidence remain readable.
 Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.

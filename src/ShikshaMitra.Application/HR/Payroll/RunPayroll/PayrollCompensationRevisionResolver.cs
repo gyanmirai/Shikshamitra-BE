@@ -131,7 +131,7 @@ public class PayrollCompensationRevisionResolver(
 			}
 
 			components.Add(new EmployeePayrollComponent(
-				Guid.NewGuid(),
+				line.ComponentId,
 				revision.EmployeeId,
 				line.Name,
 				line.ComponentId == Guid.Empty ? null : line.ComponentId,

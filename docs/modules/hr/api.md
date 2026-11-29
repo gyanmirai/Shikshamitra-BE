@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-19
+updated_on: 2026-11-28
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -146,6 +146,10 @@ Attempts to advance or finalize an unsubmitted application return `HR:Employee:0
 `POST /api/employee-applications/{id}/finalize` accepts `academicYearId` and `academicScopes`, requires both for a teaching employee, rejects them for a non-teaching employee, and persists the employee, identity, policies, scopes, organization assignments, and application status in one unit of work.
 Profile-picture storage, employee-created publication, and the welcome email run only after that finalization unit of work commits.
 Invitation application numbers use the varying sequential-GUID tail and retry only application-number uniqueness collisions in a bounded new transaction.
+Treat public employee application invitation tokens as credentials.
+Host request logs and database audit URLs keep the public route with a `{token}` placeholder, and audit action parameters omit the token while retaining the action evidence.
+The public link returns candidate name, email, and mobile for form prefill while the application accepts submissions.
+Closed, submitted, and expired links still return application state and work assignment without candidate name or contact values.
 Public submission uses multipart fields named `data`, `resume`, and `photo`, limits the complete form to 20MB, limits a resume to 10MB, limits a photo to 5MB, and checks each file length before copying it into application memory.
 The upload boundary accepts only safe base filenames with matching extension and MIME allowlists, verifies PDF, Office, and image signatures after copying, rejects scriptable SVG or HTML payloads, and persists a server-selected canonical content type.
 Previously stored uploads with a blank or `application/octet-stream` content type derive a canonical type from an allowed safe extension, but their bytes must still pass signature validation before download or finalization.
@@ -305,6 +309,7 @@ Finalized employees are excluded before recalculation.
 
 Active and Paused schools use the approval boundary for payroll issuance.
 SectionReview schools retain HR finalization and use section reviews as optional evidence.
+Section routing reads only the stage, medium, board, and academic-year identifiers needed for authorization.
 Sending a selection rejects a staff member with no configured section or more than one matching section.
 Switching from the single-approver workflow requires resolving its open batches first.
 The override audit records the affected batches and HR's reason.

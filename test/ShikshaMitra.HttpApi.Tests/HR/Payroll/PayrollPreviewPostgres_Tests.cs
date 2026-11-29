@@ -18,6 +18,7 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp;
@@ -375,6 +376,86 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		using var scope = Factory.Services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);
 		return await scope.ServiceProvider.GetRequiredService<PayrollSnapshotLockProvider>().WithMonthLockAsync(month, action);
+	}
+
+	[PayrollPostgresFact]
+	public async Task New_school_bootstraps_esic_before_preview_calculation_and_reuses_it_on_retry()
+	{
+		const string month = "2027-01";
+		List<EsiPayrollConfiguration> seeded = [];
+		await WithDatabaseAsync(async db =>
+		{
+			var configurations = db.Set<EsiPayrollConfiguration>().Where(x => x.TenantId == TenantId);
+			seeded = await configurations.AsNoTracking().ToListAsync();
+			await configurations.ExecuteDeleteAsync();
+		});
+
+		try
+		{
+			var stale = await StartAsync(month, refresh: true);
+			stale.EmployeeCount.ShouldBeGreaterThan(0);
+			await WithDatabaseAsync(async db =>
+			{
+				var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == stale.Id);
+				db.Entry(stored).Property(x => x.ScopeFingerprint).CurrentValue = new string('0', 64);
+			});
+			await ExecuteAsync(stale.Id);
+			await WithDatabaseAsync(async db =>
+			{
+				(await db.PayrollPreviewRuns.SingleAsync(x => x.Id == stale.Id)).Status.ShouldBe("SUPERSEDED");
+				(await db.Set<EsiPayrollConfiguration>().AnyAsync()).ShouldBeFalse();
+			});
+
+			await ChangeAttendanceAsync(new DateOnly(2027, 1, 4));
+			var run = await StartAsync(month);
+			factory.Barrier.FailNextCommand("AppEmployeeAttendances");
+			await ExecuteAsync(run.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}")).Status.ShouldBe("QUEUED");
+			Guid baselineId = default;
+			Guid revision = default;
+			await WithDatabaseAsync(async db =>
+			{
+				var baseline = await db.Set<EsiPayrollConfiguration>().SingleAsync();
+				baseline.RequestFingerprint.ShouldBe(EsiPayrollConfigurationResolver.BaselineKey);
+				baselineId = baseline.Id;
+				revision = (await db.PayrollInputRevisions.SingleAsync(x => x.Id == TenantId)).Revision;
+				(await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id)).InputRevision.ShouldBe(revision);
+			});
+
+			await ExecuteAsync(run.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			var finished = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
+			finished.Status.ShouldBe("SUCCEEDED", finished.ErrorMessage);
+			finished.IsCurrent.ShouldBeTrue();
+			finished.CompletedEmployees.ShouldBe(run.EmployeeCount);
+			await WithDatabaseAsync(async db =>
+			{
+				var staffId = await db.Set<Employee>().Where(x => x.UserId == Guid.Parse(TestAuthHandler.TestUserId))
+					.Select(x => x.Id).SingleAsync();
+				var snapshot = await db.Set<PayrollRunItemSnapshot>().SingleAsync(x => x.EmployeeId == staffId && x.MonthYear == month);
+				var preview = await db.PayrollPreviewEmployees.SingleAsync(x => x.RunId == run.Id && x.EmployeeId == staffId);
+				var item = JsonSerializer.Deserialize<RunPayrollItem>(preview.ItemJson)!;
+				snapshot.ProrationFactor.ShouldBeInRange(0.0001m, 0.9999m);
+				item.ProrationFactor.ShouldBe((double) snapshot.ProrationFactor);
+				item.HolidayImpactJson.ShouldBe(snapshot.HolidayImpactJson);
+			});
+
+			var refresh = await StartAsync(month, refresh: true);
+			await ExecuteAsync(refresh.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{refresh.Id}")).IsCurrent.ShouldBeTrue();
+			await WithDatabaseAsync(async db =>
+			{
+				(await db.Set<EsiPayrollConfiguration>().SingleAsync()).Id.ShouldBe(baselineId);
+				(await db.PayrollInputRevisions.SingleAsync(x => x.Id == TenantId)).Revision.ShouldBe(revision);
+			});
+		}
+		finally
+		{
+			await WithDatabaseAsync(async db =>
+			{
+				await db.Set<EsiPayrollConfiguration>().Where(x => x.TenantId == TenantId).ExecuteDeleteAsync();
+				db.AddRange(seeded);
+			});
+		}
 	}
 
 	[PayrollPostgresFact]

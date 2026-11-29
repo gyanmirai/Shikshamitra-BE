@@ -40,6 +40,9 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 	[PayrollSectionReviewPostgresFact]
 	public async Task Section_review_checks_role_and_scope_and_HR_override_issues_and_audits_atomically()
 	{
+		const string schoolName = "Test school for section review";
+		const string schoolAddress = "Synthetic testing address";
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, schoolName, schoolAddress);
 		var academicYearId = Factory.SeededAcademicYearId;
 		var stageId = Factory.SeededMediumStageId;
 		var roleId = Guid.NewGuid();
@@ -74,7 +77,7 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 			if (oldRoute != null) db.Remove(oldRoute);
 			db.Add(new EmployeeOrganizationAssignment(Guid.NewGuid(), TenantId, employees[1], secondStageId));
 			var payslipSettings = await db.Set<PayslipSettings>().SingleAsync(x => x.Id == TenantId);
-			payslipSettings.Configure("Test school for section review", "Synthetic testing address", true, Guid.NewGuid());
+			payslipSettings.Configure(schoolName, schoolAddress, true, Guid.NewGuid());
 
 			void AddReviewer(Guid userId, Guid scopedStageId, bool member)
 			{

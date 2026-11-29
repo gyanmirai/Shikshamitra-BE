@@ -924,17 +924,18 @@ public class EmployeeApplicationAppService(
 			EmployeeApplicationStatus.Finalized or
 			EmployeeApplicationStatus.Rejected or
 			EmployeeApplicationStatus.Withdrawn;
+		var canSubmit = !isExpired && !isSubmitted && !isClosed;
 		return new PublicEmployeeApplicationDto
 		{
 			Id = application.Id,
 			ApplicationNumber = application.ApplicationNumber,
 			Status = application.Status,
-			FullName = application.FullName,
-			FirstName = application.FirstName,
-			MiddleName = application.MiddleName,
-			LastName = application.LastName,
-			Email = application.Email,
-			MobileNo = application.MobileNo,
+			FullName = canSubmit ? application.FullName : string.Empty,
+			FirstName = canSubmit ? application.FirstName : null,
+			MiddleName = canSubmit ? application.MiddleName : null,
+			LastName = canSubmit ? application.LastName : null,
+			Email = canSubmit ? application.Email : null,
+			MobileNo = canSubmit ? application.MobileNo : null,
 			PositionAppliedFor = application.PositionAppliedFor,
 			DepartmentAppliedFor = application.DepartmentAppliedFor,
 			WorkAssignment = MapWorkAssignment(application),
@@ -942,7 +943,7 @@ public class EmployeeApplicationAppService(
 			TokenExpiresAt = application.TokenExpiresAt,
 			IsExpired = isExpired,
 			IsSubmitted = isSubmitted,
-			CanSubmit = !isExpired && !isSubmitted && !isClosed
+			CanSubmit = canSubmit
 		};
 	}
 

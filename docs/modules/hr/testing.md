@@ -171,6 +171,7 @@ dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Payroll
 ```
 
 `PayrollPreviewPostgres_Tests` covers ten-request deduplication, generation-wide summaries, attendance edits during calculation, stale review and lock rejection, owner-checked lease release and renewal, database-error propagation, abandoned attempts, and bounded retries.
+The first-preview regression verifies that a stale staff scope cannot create the ESIC baseline and that an authorized run commits it before capturing its input revision, then reuses it through retry and refresh.
 Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, supplies attendance, executes the real worker, and measures 20 requests per endpoint for p95.
 Require 50 employees within 15 seconds, 1,000 within 60 seconds, and start/status/page p95 below two seconds.
 Local timings are diagnostic evidence; repeat these gates on the documented staging infrastructure before release.

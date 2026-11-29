@@ -41,15 +41,19 @@ public class HrMediumStageScopeReader(
 			return [];
 		}
 
+		// Entity materialization auto-includes the academic hierarchy. Scope resolution only needs its parent keys.
 		var stages = await asyncExecuter.ToListAsync(
-			(await stageRepository.GetQueryableAsync()).Where(x => stageIds.Contains(x.Id)));
+			(await stageRepository.GetQueryableAsync()).Where(x => stageIds.Contains(x.Id))
+				.Select(x => new { x.Id, x.EducationMediumId }));
 		var mediumIds = stages.Select(x => x.EducationMediumId).Distinct().ToList();
 		var mediums = await asyncExecuter.ToListAsync(
-			(await mediumRepository.GetQueryableAsync()).Where(x => mediumIds.Contains(x.Id)));
+			(await mediumRepository.GetQueryableAsync()).Where(x => mediumIds.Contains(x.Id))
+				.Select(x => new { x.Id, x.EducationBoardId }));
 		var mediumById = mediums.ToDictionary(x => x.Id);
 		var boardIds = mediums.Select(x => x.EducationBoardId).Distinct().ToList();
 		var boards = await asyncExecuter.ToListAsync(
-			(await boardRepository.GetQueryableAsync()).Where(x => boardIds.Contains(x.Id)));
+			(await boardRepository.GetQueryableAsync()).Where(x => boardIds.Contains(x.Id))
+				.Select(x => new { x.Id, x.AcademicYearId }));
 		var boardById = boards.ToDictionary(x => x.Id);
 
 		var result = new Dictionary<Guid, HrMediumStageScope>();

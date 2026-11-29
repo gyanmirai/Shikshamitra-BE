@@ -9,10 +9,10 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
 
-// Only this contract test uses this fixture. The shared HTTP fixture gives every DbContext
-// the same SQLite connection, which cannot run the invitation's nested requiresNew UOW.
-// Match the Application test harness; PostgreSQL transaction acceptance remains separate.
-public class EmployeeWorkAssignmentApiTestFactory : ShikshaMitraApiTestFactory
+// Invitation contract tests share this fixture because the base SQLite fixture uses one connection
+// across DbContexts and cannot run the invitation's nested requiresNew unit of work.
+// PostgreSQL tests cover transactional behavior.
+public class EmployeeApplicationInvitationApiTestFactory : ShikshaMitraApiTestFactory
 {
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{
@@ -21,8 +21,8 @@ public class EmployeeWorkAssignmentApiTestFactory : ShikshaMitraApiTestFactory
 	}
 }
 
-public class EmployeeWorkAssignmentApi_Tests(EmployeeWorkAssignmentApiTestFactory factory)
-	: IClassFixture<EmployeeWorkAssignmentApiTestFactory>
+public class EmployeeWorkAssignmentApi_Tests(EmployeeApplicationInvitationApiTestFactory factory)
+	: IClassFixture<EmployeeApplicationInvitationApiTestFactory>
 {
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

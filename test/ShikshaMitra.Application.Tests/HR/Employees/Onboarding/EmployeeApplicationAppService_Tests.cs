@@ -111,6 +111,58 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var publicApplication = await _applications.GetPublicAsync(invite.Token);
 		publicApplication.Id.ShouldBe(invite.Application.Id);
 		publicApplication.CanSubmit.ShouldBeTrue();
+		publicApplication.FullName.ShouldBe(invite.Application.FullName);
+		publicApplication.FirstName.ShouldBe(invite.Application.FirstName);
+		publicApplication.LastName.ShouldBe(invite.Application.LastName);
+		publicApplication.Email.ShouldBe(invite.Application.Email);
+		publicApplication.MobileNo.ShouldBe(invite.Application.MobileNo);
+	}
+
+	[Theory]
+	[InlineData(EmployeeApplicationStatus.InvitationSent, true)]
+	[InlineData(EmployeeApplicationStatus.Rejected, false)]
+	[InlineData(EmployeeApplicationStatus.Withdrawn, false)]
+	public async Task Public_read_retains_unavailable_state_and_assignment_without_candidate_prefill(
+		EmployeeApplicationStatus status,
+		bool expired)
+	{
+		var token = Guid.NewGuid().ToString("N");
+		var now = DateTime.UtcNow;
+		var application = new EmployeeApplication(
+			_guidGenerator.Create(),
+			_currentTenant.Id,
+			($"EA-INACTIVE-{Guid.NewGuid():N}")[..40],
+			HashTokenForTest(token),
+			null,
+			now.AddDays(expired ? -1 : 1),
+			now.AddDays(-2),
+			"Closed",
+			"Public",
+			"Candidate",
+			$"onboarding.closed.{Guid.NewGuid():N}@test.com",
+			"9876500001",
+			"Teacher",
+			"Primary");
+		application.SetWorkAssignment(EmployeeWorkAssignmentModes.SchoolWide, null, null, [], []);
+		if (status != EmployeeApplicationStatus.InvitationSent)
+		{
+			application.ChangeStatus(status, "Synthetic closed invitation");
+		}
+		await _applicationRepository.InsertAsync(application, autoSave: true);
+
+		var result = await _applications.GetPublicAsync(token);
+
+		result.Id.ShouldBe(application.Id);
+		result.Status.ShouldBe(status);
+		result.IsExpired.ShouldBe(expired);
+		result.CanSubmit.ShouldBeFalse();
+		result.WorkAssignment!.Mode.ShouldBe(EmployeeWorkAssignmentModes.SchoolWide);
+		result.FullName.ShouldBeEmpty();
+		result.FirstName.ShouldBeNull();
+		result.MiddleName.ShouldBeNull();
+		result.LastName.ShouldBeNull();
+		result.Email.ShouldBeNull();
+		result.MobileNo.ShouldBeNull();
 	}
 
 	[Fact]

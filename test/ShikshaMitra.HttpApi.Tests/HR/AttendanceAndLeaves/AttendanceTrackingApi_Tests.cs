@@ -18,6 +18,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -71,7 +72,7 @@ public class AttendanceTrackingApi_Tests : ShikshaMitraApiTestBase
 		var mediumStageId = EmployeeTestHelper.DefaultMediumStageId;
 
 		var response = await Client.GetAsync(
-			$"{BaseUrl}/date-wise?attendanceDate={today}&page=1&pageSize=10&educationMediumStageId={mediumStageId}");
+			$"{BaseUrl}/date-wise?attendanceDate={today}&status=PRESENT&page=1&pageSize=10&educationMediumStageId={mediumStageId}");
 		var rawPayload = await response.Content.ReadAsStringAsync();
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, rawPayload);
@@ -238,7 +239,7 @@ public class AttendanceTrackingApi_Tests : ShikshaMitraApiTestBase
 		await SeedAttendanceAsync(employee.Id, attendanceDate, seeded.OtherYearStageId);
 
 		var response = await Client.GetAsync(
-			$"{BaseUrl}/date-wise?attendanceDate={attendanceDate:dd-MM-yyyy}&page=1&pageSize=10&educationMediumStageId={seeded.CurrentYearStageId:D}");
+			$"{BaseUrl}/date-wise?attendanceDate={attendanceDate:dd-MM-yyyy}&status=PRESENT&page=1&pageSize=10&educationMediumStageId={seeded.CurrentYearStageId:D}");
 		var rawPayload = await response.Content.ReadAsStringAsync();
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, rawPayload);
@@ -598,6 +599,8 @@ public class AttendanceTrackingApi_Tests : ShikshaMitraApiTestBase
 		using (currentTenant.Change(tenantId))
 		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{
+			await scope.ServiceProvider.GetRequiredService<IIdentityUserRepository>()
+				.InsertAsync(new IdentityUser(userId, $"tracking-{userId:N}", $"{userId:N}@example.invalid", tenantId));
 			await scopeRepository.InsertAsync(
 				new UserScopeAssignment(
 					Guid.NewGuid(),

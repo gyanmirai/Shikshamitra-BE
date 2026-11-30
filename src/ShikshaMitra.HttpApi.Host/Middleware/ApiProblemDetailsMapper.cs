@@ -87,6 +87,8 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.WorkShiftReferenced or HRErrorCodes.ShiftAssignmentProtected => StatusCodes.Status409Conflict,
 			TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
 			HRErrorCodes.PayrollPreviewStale or HRErrorCodes.PayrollPreviewNotReady => StatusCodes.Status409Conflict,
+			HRErrorCodes.LeaveYearEndSettlementReviewStale => StatusCodes.Status409Conflict,
+			HRErrorCodes.LeaveYearEndSettlementScopeRequired => StatusCodes.Status403Forbidden,
 			HRErrorCodes.PayrollPreviewNotFound => StatusCodes.Status404NotFound,
 			"PAYROLL_SUBMISSION_VERSION_CONFLICT" or "PAYROLL_SETTINGS_VERSION_CONFLICT" or "PAYROLL_COMMAND_KEY_CONFLICT" or
 			"PAYROLL_EMPLOYEE_ALREADY_SUBMITTED" or "PAYROLL_REVIEW_SHEET_EXPIRED" or "PAYROLL_WORKFLOW_NOT_ACTIVE" or

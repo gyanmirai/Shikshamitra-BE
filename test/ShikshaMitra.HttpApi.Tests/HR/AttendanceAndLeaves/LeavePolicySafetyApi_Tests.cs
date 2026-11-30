@@ -9,10 +9,12 @@ using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -63,6 +65,71 @@ public partial class LeavePolicySafetyApi_Tests(HrOperationalTableApiTestFactory
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, Permission + grant);
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
 		return client;
+	}
+
+	[Fact]
+	public async Task Settlement_Finalize_Requires_Adjustments_Grant_And_Current_Review()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		const string settlements = "/api/leave-management/year-end-settlements";
+		var (year, _) = await CreateFixtureAsync();
+		using var editor = Restricted("Edit");
+		var preview = await editor.PostAsJsonAsync($"{settlements}/preview", new { academicYearId = year });
+		preview.EnsureSuccessStatusCode();
+		var draft = await preview.Content.ReadFromJsonAsync<JsonElement>();
+		var url = $"{settlements}/{draft.GetProperty("id").GetGuid()}/finalize";
+		var staleToken = new { reviewToken = new string('A', 64) };
+
+		using var forbidden = await editor.PostAsJsonAsync(url, staleToken);
+		forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		using var missing = await Client.PostAsJsonAsync(url, new { });
+		missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+		using var stale = await Client.PostAsJsonAsync(url, staleToken);
+		var body = await stale.Content.ReadAsStringAsync();
+		stale.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
+		body.ShouldContain(HRErrorCodes.LeaveYearEndSettlementReviewStale);
+	}
+
+	[Fact]
+	public async Task Settlement_Rejects_Academic_Year_Scoped_Operator_Even_With_All_Action_Grants()
+	{
+		const string settlements = "/api/leave-management/year-end-settlements";
+		var (year, _) = await CreateFixtureAsync();
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var preview = await Client.PostAsJsonAsync($"{settlements}/preview", new { academicYearId = year });
+		preview.EnsureSuccessStatusCode();
+		var draft = await preview.Content.ReadFromJsonAsync<JsonElement>();
+		var runUrl = $"{settlements}/{draft.GetProperty("id").GetGuid()}";
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var operatorId = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			await scope.ServiceProvider.GetRequiredService<IIdentityUserRepository>()
+				.InsertAsync(new IdentityUser(operatorId, $"settlement-{operatorId:N}", $"{operatorId:N}@example.invalid", tenantId));
+			await scope.ServiceProvider.GetRequiredService<IRepository<UserScopeAssignment, Guid>>()
+				.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), tenantId, operatorId, academicYearId: year));
+			await unit.CompleteAsync();
+		}
+
+		using var restricted = Factory.CreateClient();
+		restricted.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, operatorId.ToString());
+		restricted.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+		restricted.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{Permission}View,{Permission}Edit,HR.PayrollManagement.RunPayroll.Adjustments");
+		using var list = await restricted.GetAsync($"{settlements}?academicYearId={year}");
+		using var detail = await restricted.GetAsync(runUrl);
+		using var refresh = await restricted.PostAsJsonAsync($"{settlements}/preview", new { academicYearId = year });
+		using var finalize = await restricted.PostAsJsonAsync($"{runUrl}/finalize", new { reviewToken = new string('A', 64) });
+		foreach (var response in new[] { list, detail, refresh, finalize })
+		{
+			var body = await response.Content.ReadAsStringAsync();
+			response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, body);
+			body.ShouldContain(HRErrorCodes.LeaveYearEndSettlementScopeRequired);
+		}
 	}
 
 	[Theory]

@@ -178,6 +178,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"AkshayPayrollFlow",
 			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		await AssignSalaryStructureAsync(employee.Id, "AkshayPayrollFlow");
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 5, 10));
@@ -522,6 +523,8 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollManualAttendance",
 			dateOfJoining: new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
 
 		var attendanceResponse = await Client.PostAsJsonAsync(
 			"/api/hr/attendance/take-attendance/day/save",
@@ -541,7 +544,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				]
 			},
 			JsonOptions);
-		attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await attendanceResponse.Content.ReadAsStringAsync());
 		await AssertAttendanceStagePersistedAsync(employee.Id, new DateOnly(2026, 4, 14));
 
 		var preview = await GetPreviewFromQueryAsync(
@@ -913,6 +916,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				Client,
 				"PayrollLateMissingAmount",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late missing amount shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),
@@ -988,6 +992,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				Client,
 				"PayrollLateMissingShift",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 			await ClearEmployeeShiftAsync(employee.Id);
 			await AssignSalaryStructureAsync(
@@ -1031,6 +1036,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				Client,
 				"PayrollLateNoInTime",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late no in time shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),

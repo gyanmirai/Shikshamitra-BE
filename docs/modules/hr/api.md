@@ -223,6 +223,23 @@ Measures carry nullable count, status, definition, scope and availability reason
 
 Applicable active/default mutations require `X-HR-Policy-Impact-Token`. Update bodies include the exact reviewed `impactScope` and `expectedVersion`; default/archive actions send `X-HR-Leave-Impact-Scope` as JSON. Changed proposal, actor, source version/dependencies, expired token or incomplete assessment fails server revalidation. Draft maintenance adds no operational gate. The first changed write enrolls existing configuration as an honest baseline; reads do not backfill events. See [policy architecture](references/policy-architecture.md#leave-impact-and-version-history) for lock ordering, rollout and reference invariants.
 
+### Leave year-end settlement
+
+The base path is `/api/leave-management/year-end-settlements`.
+Every operation also requires school-wide HR scope in the current tenant.
+
+| Operation | Permission |
+|---|---|
+| List by academic year or get by run ID | `HR.LeaveManagement.Setting.LeavePolicy.View` |
+| Generate or refresh a preview | `HR.LeaveManagement.Setting.LeavePolicy.Edit` |
+| Finalize a reviewed run | `HR.PayrollManagement.RunPayroll.Adjustments` |
+
+The draft detail and preview responses include an opaque `reviewToken` for the reviewed items.
+Send it in the JSON body of `POST /{runId}/finalize`.
+A stale token or changed payout, carry-forward, or other reviewed staff result returns HTTP 409 with `HR:Leave:020044` and writes no settlement.
+Refresh the preview, review the new results, and submit its token.
+This request contract requires a coordinated frontend and backend rollout.
+
 ## Payroll API families
 
 Payroll APIs manage setup, preview, review, lock, and salary slips:

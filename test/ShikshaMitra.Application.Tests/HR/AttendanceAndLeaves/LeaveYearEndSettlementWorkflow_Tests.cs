@@ -105,6 +105,66 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 		}
 	}
 
+	[Theory]
+	[InlineData(3, false)]
+	[InlineData(4, true)]
+	public async Task Encashment_Requires_Manual_Basis_For_Its_Payroll_Month(int configuredMonth, bool blocked)
+	{
+		var scenario = await SeedScenarioAsync(manualBasis: new DayCalculationManualMonth(2027, configuredMonth, 25));
+		using (_currentTenant.Change(scenario.TenantId))
+		{
+			var preview = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
+			var item = preview.Items.Single();
+			item.PayrollMonth.ShouldBe("2027-03");
+			if (blocked)
+			{
+				item.IssueCodes.ShouldContain(LeaveYearEndSettlementIssueCodes.PayrollBasisMissing);
+				item.Amount.ShouldBe(0m);
+				var error = await Should.ThrowAsync<BusinessException>(() =>
+					WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
+				error.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementFinalizeBlocked);
+			}
+			else
+			{
+				item.IssueCodes.ShouldBeEmpty();
+				item.Amount.ShouldBe(6200m);
+				await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!));
+			}
+
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var adjustments = await _payrollAdjustmentRepository.GetListAsync(x =>
+					x.SourceType == PayrollAdjustmentSourceTypes.LeaveYearEndEncashment &&
+					x.SourceId == item.Id);
+				if (blocked)
+					adjustments.ShouldBeEmpty();
+				else
+					adjustments.Single().Amount.ShouldBe(6200m);
+			});
+		}
+	}
+
+	[Fact]
+	public async Task Settlement_Preview_Preserves_Payroll_Revision_Until_Posting()
+	{
+		var scenario = await SeedScenarioAsync();
+		using (_currentTenant.Change(scenario.TenantId))
+		{
+			var revisions = GetRequiredService<IPayrollInputRevisionStore>();
+			var beforePreview = await WithUnitOfWorkAsync(revisions.ReadAsync);
+			var preview = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
+			var afterPreview = await WithUnitOfWorkAsync(revisions.ReadAsync);
+			afterPreview.ShouldBe(beforePreview);
+
+			var refreshed = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
+			refreshed.ReviewToken.ShouldBe(preview.ReviewToken);
+			(await WithUnitOfWorkAsync(revisions.ReadAsync)).ShouldBe(beforePreview);
+
+			await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(refreshed.Id, refreshed.ReviewToken!));
+			(await WithUnitOfWorkAsync(revisions.ReadAsync)).ShouldNotBe(beforePreview);
+		}
+	}
+
 	[Fact]
 	public async Task Finalize_Should_Post_System_Generated_Encashment_Adjustment_Once()
 	{
@@ -113,8 +173,8 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 		using (_currentTenant.Change(scenario.TenantId))
 		{
 			var preview = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
-			var finalized = await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id));
-			await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id));
+			var finalized = await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!));
+			await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!));
 
 			await WithUnitOfWorkAsync(async () =>
 			{
@@ -158,10 +218,10 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 			});
 
 			var ex = await Should.ThrowAsync<BusinessException>(() =>
-				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id)));
+				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
 			ex.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementFinalizeBlocked);
 
-			var run = await WithUnitOfWorkAsync(() => _workflow.GetAsync(preview.Id));
+			var run = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
 			run.Status.ShouldBe(nameof(LeaveYearEndSettlementRunStatus.Draft));
 			var item = run.Items.Single(x => x.EmployeeId == scenario.EmployeeId);
 			item.Status.ShouldBe(nameof(LeaveYearEndSettlementItemStatus.Blocked));
@@ -181,7 +241,7 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 			preview.Items.Count(x => x.Status == nameof(LeaveYearEndSettlementItemStatus.Blocked)).ShouldBe(1);
 
 			var ex = await Should.ThrowAsync<BusinessException>(() =>
-				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id)));
+				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
 			ex.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementFinalizeBlocked);
 
 			var run = await WithUnitOfWorkAsync(() => _workflow.GetAsync(preview.Id));
@@ -200,8 +260,10 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 		}
 	}
 
-	[Fact]
-	public async Task Finalize_Should_Recalculate_Draft_Before_Posting()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Finalize_Should_Require_A_Fresh_Review_Of_Changed_Amounts(bool changePayroll)
 	{
 		var scenario = await SeedScenarioAsync();
 
@@ -210,29 +272,61 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 			var preview = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
 			preview.Items.Single(x => x.EmployeeId == scenario.EmployeeId).Amount.ShouldBe(5000m);
 
-			await WithUnitOfWorkAsync(() => InsertLeaveAsync(
-				scenario.TenantId,
-				scenario.EmployeeId,
-				scenario.SourceLeavePolicyId,
-				scenario.SourcePaidRuleId,
-				new DateTime(2026, 5, 12),
-				new DateTime(2026, 5, 12),
-				EmployeeLeaveStatusType.Approved,
-				approvedUnits: 1m));
+			if (changePayroll)
+			{
+				await WithUnitOfWorkAsync(async () =>
+				{
+					var components = await _payrollComponentRepository.GetByEmployeeIdsAsync([scenario.EmployeeId]);
+					var basic = components[scenario.EmployeeId].Single();
+					basic.Amount = 37200m;
+					await _payrollComponentRepository.UpdateAsync(basic, autoSave: true);
+				});
+			}
+			else
+			{
+				await WithUnitOfWorkAsync(() => InsertLeaveAsync(
+					scenario.TenantId,
+					scenario.EmployeeId,
+					scenario.SourceLeavePolicyId,
+					scenario.SourcePaidRuleId,
+					new DateTime(2026, 5, 12),
+					new DateTime(2026, 5, 12),
+					EmployeeLeaveStatusType.Approved,
+					approvedUnits: 1m));
+			}
 
-			var finalized = await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id));
+			var stale = await Should.ThrowAsync<BusinessException>(() =>
+				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
+			stale.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementReviewStale);
+			var unchanged = await WithUnitOfWorkAsync(() => _workflow.GetAsync(preview.Id));
+			unchanged.ReviewToken.ShouldBe(preview.ReviewToken);
+			unchanged.TotalEncashmentAmount.ShouldBe(5000m);
+			await WithUnitOfWorkAsync(async () =>
+			{
+				(await _payrollAdjustmentRepository.GetListAsync(x =>
+					x.SourceType == PayrollAdjustmentSourceTypes.LeaveYearEndEncashment)).ShouldBeEmpty();
+			});
+
+			var refreshed = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
+			refreshed.ReviewToken.ShouldNotBe(preview.ReviewToken);
+			var rejectedOldToken = await Should.ThrowAsync<BusinessException>(() =>
+				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
+			rejectedOldToken.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementReviewStale);
+
+			var finalized = await WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(refreshed.Id, refreshed.ReviewToken!));
 			var item = finalized.Items.Single(x => x.EmployeeId == scenario.EmployeeId);
-			item.ApprovedUsedDays.ShouldBe(4m);
+			var expectedAmount = changePayroll ? 6000m : 4000m;
+			item.ApprovedUsedDays.ShouldBe(changePayroll ? 3m : 4m);
 			item.CarriedDays.ShouldBe(4m);
-			item.EncashedDays.ShouldBe(4m);
-			item.Amount.ShouldBe(4000m);
+			item.EncashedDays.ShouldBe(changePayroll ? 5m : 4m);
+			item.Amount.ShouldBe(expectedAmount);
 
 			await WithUnitOfWorkAsync(async () =>
 			{
 				var adjustment = (await _payrollAdjustmentRepository.GetListAsync(x =>
 					x.SourceType == PayrollAdjustmentSourceTypes.LeaveYearEndEncashment &&
 					x.SourceId == item.Id)).Single();
-				adjustment.Amount.ShouldBe(4000m);
+				adjustment.Amount.ShouldBe(expectedAmount);
 			});
 		}
 	}
@@ -278,7 +372,8 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 		bool includePendingLeave = false,
 		bool includeBlockedEmployee = false,
 		bool sourceEncashable = true,
-		bool createTargetPaidRule = true)
+		bool createTargetPaidRule = true,
+		DayCalculationManualMonth? manualBasis = null)
 	{
 		var tenantId = _guidGenerator.Create();
 
@@ -302,7 +397,8 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 					carryForward: true,
 					carryForwardLimit: 4,
 					encashable: sourceEncashable,
-					createPaidRule: true);
+					createPaidRule: true,
+					manualBasis: manualBasis);
 				var targetPolicies = await CreatePolicyBundleAsync(
 					tenantId,
 					targetYear,
@@ -434,7 +530,8 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 		bool carryForward,
 		int? carryForwardLimit,
 		bool encashable,
-		bool createPaidRule = true)
+		bool createPaidRule = true,
+		DayCalculationManualMonth? manualBasis = null)
 	{
 		var suffix = Guid.NewGuid().ToString("N")[..8];
 		var calendar = new WorkCalendarPolicy(
@@ -458,9 +555,9 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 			$"Settlement Payroll {suffix}",
 			HrPolicyStatus.Active,
 			isDefault: true,
-			DayCalculationType.TotalMonthDays,
+			manualBasis is null ? DayCalculationType.TotalMonthDays : DayCalculationType.ManualDays,
 			manualDays: null,
-			manualMonthDays: [],
+			manualMonthDays: manualBasis is null ? [] : [manualBasis],
 			SaturdayWorkPolicy.FullDay,
 			holidayOverrides: [],
 			lockedMonthSettings: []), autoSave: true);

@@ -56,6 +56,16 @@ Leave workflows use policy rules and affect payroll:
 | Leave request | Submit date range, paid type, reason, and optional attachment | Balance validation, date validation, overlap checks, and employee eligibility |
 | Leave approval | Approver accepts or rejects request and updates balance or status | Authorization, approver chain, rejection reason, and payroll impact |
 | Leave center | Show balances, history, and request state for one employee | Accrued days, remaining days, unlimited unpaid display, and negative-balance rules |
+| Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
+
+Encashment requires a valid basis for the affected payroll month.
+A missing manual basis blocks the settlement with `payroll_basis_missing` and no adjustment is posted.
+The affected payroll policy must be corrected before refreshing and finalizing the settlement.
+Finalization compares the supplied review token against the saved preview and the recalculated staff outcomes under the tenant's payroll write lock.
+If either check fails, the operator must refresh and review the settlement before any posting takes place.
+Locked payroll months appear as blockers in the preview and are checked again before posting.
+Draft previews and refreshes preserve the active payroll input revision.
+Finalizing settlement items advances the revision so payroll recalculates with the posted outcomes.
 
 ## Payroll workflows
 

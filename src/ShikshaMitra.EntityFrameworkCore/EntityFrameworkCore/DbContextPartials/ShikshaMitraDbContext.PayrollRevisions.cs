@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Setup;
 using ShikshaMitra.Library.Shared;
@@ -86,6 +87,9 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
+		if (entity is LeaveYearEndSettlementRun) return false;
+		if (entity is LeaveYearEndSettlementItem settlement)
+			return settlement.Status == LeaveYearEndSettlementItemStatus.Finalized;
 		if (entity is HrSetupConfigurationRevision or HrSetupReadinessSnapshot) return false;
 		var ns = (entityType ?? entity.GetType()).Namespace ?? "";
 		return (ns.StartsWith("ShikshaMitra.HR.", StringComparison.Ordinal)

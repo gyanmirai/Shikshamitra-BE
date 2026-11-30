@@ -22,7 +22,28 @@ $offlineRequest = @{
 }
 $marker = "shikshamitra-staging-deploy:$($env:GITHUB_RUN_ID):$($env:GITHUB_RUN_ATTEMPT)"
 $markerPattern = '<!-- shikshamitra-staging-deploy:\d+:\d+ -->'
-$offlineFile = Invoke-WebRequest @offlineRequest
+
+function Get-StagingMaintenanceFile {
+    # Retry the read only. A timed-out PUT or DELETE may already have changed the file.
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $response = Invoke-WebRequest @offlineRequest
+            if ($response.StatusCode -notin 408, 429, 500, 502, 503, 504 -or $attempt -eq 3) {
+                return $response
+            }
+            $reason = "HTTP $($response.StatusCode)"
+        }
+        catch [System.Net.Http.HttpRequestException], [System.OperationCanceledException], [System.TimeoutException] {
+            if ($attempt -eq 3) { throw }
+            $reason = $_.Exception.GetType().Name
+        }
+
+        Write-Warning "Staging maintenance check attempt $attempt/3 failed ($reason); retrying."
+        Start-Sleep -Seconds (2 * $attempt)
+    }
+}
+
+$offlineFile = Get-StagingMaintenanceFile
 
 if ($offlineFile.StatusCode -notin 200, 404) {
     throw "Azure SCM returned HTTP $($offlineFile.StatusCode) while checking staging maintenance."

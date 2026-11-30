@@ -40,6 +40,11 @@ public partial class AdmissionApplicationFormService(
 	{
 		var application = await applicationReadService.GetEntityAsync(applicationId);
 		var context = await GetFormContextAsync(application);
+		return await ReadFormAsync(application, context);
+	}
+
+	private async Task<AdmissionApplicationFormDto> ReadFormAsync(AdmissionApplication application, FormContext context)
+	{
 		var instance = context.Instance;
 		var cycle = await cycleRepository.FindAsync(application.AdmissionCycleId) ??
 			throw new EntityNotFoundException(typeof(AdmissionCycle), application.AdmissionCycleId);
@@ -114,7 +119,7 @@ public partial class AdmissionApplicationFormService(
 			"DraftSaved", System.Text.Json.JsonSerializer.Serialize(acceptedInput.Values.Select(value => value.FieldCode).Distinct(StringComparer.OrdinalIgnoreCase)), CurrentUser.Id), false);
 		await applicationRepository.UpdateAsync(application, false);
 		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("ApplicationSaved", "Application draft saved", application.ApplicantId, application.Id), true);
-		var result = await GetAsync(applicationId);
+		var result = await ReadFormAsync(application, context);
 		await work.CompleteAsync();
 		return result;
 	}

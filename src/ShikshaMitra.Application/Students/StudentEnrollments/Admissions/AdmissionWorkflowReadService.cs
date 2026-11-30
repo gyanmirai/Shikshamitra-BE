@@ -13,10 +13,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public class AdmissionWorkflowReadService(
 	IRepository<AdmissionWorkflowDefinition, Guid> workflowRepository,
 	IRepository<AdmissionOffering, Guid> offeringRepository,
-	IRepository<AdmissionCycle, Guid> cycleRepository,
 	IRepository<AdmissionApplication, Guid> applicationRepository,
-	IRepository<AdmissionApplicationWorkflowInstance, Guid> workflowInstanceRepository,
-	IRepository<AdmissionApplicationStageInstance, Guid> stageInstanceRepository,
 	AdmissionWorkflowDefinitionStore definitionStore)
 	: ApplicationService, ITransientDependency
 {
@@ -88,103 +85,12 @@ public class AdmissionWorkflowReadService(
 		return result;
 	}
 
-	public async Task<AdmissionWorkflowUsageDto> GetUsageAsync(Guid id)
+	public async Task<bool> IsInUseAsync(Guid id)
 	{
-		await definitionStore.GetAsync(id);
-		var offeringQuery = await offeringRepository.GetQueryableAsync();
-		var applicationQuery = await applicationRepository.GetQueryableAsync();
-		var offerings = await AsyncExecuter.ToListAsync(offeringQuery.Where(offering => offering.WorkflowDefinitionId == id));
-		var cycleIds = offerings.Select(offering => offering.AdmissionCycleId).Distinct().ToList();
-		var cycles = await cycleRepository.GetListAsync(cycle => cycleIds.Contains(cycle.Id));
-		var applicationCount = await AsyncExecuter.CountAsync(applicationQuery.Where(application => application.WorkflowDefinitionId == id));
-		return new AdmissionWorkflowUsageDto
-		{
-			WorkflowDefinitionId = id,
-			OfferingCount = offerings.Count,
-			CampusCount = offerings.Where(offering => offering.CampusId.HasValue)
-				.Select(offering => offering.CampusId!.Value).Distinct().Count(),
-			ApplicationCount = applicationCount,
-			CanDelete = offerings.Count == 0 && applicationCount == 0,
-			RuntimeAnalytics = await GetRuntimeAnalyticsAsync(id),
-			Offerings = offerings.OrderBy(offering => offering.Code).Select(offering => new AdmissionWorkflowOfferingUsageDto
-			{
-				Id = offering.Id,
-				AdmissionCycleId = offering.AdmissionCycleId,
-				CampusId = offering.CampusId,
-				AdmissionCycleName = cycles.FirstOrDefault(cycle => cycle.Id == offering.AdmissionCycleId)?.Name ?? string.Empty,
-				Code = offering.Code,
-				IsActive = offering.IsActive
-			}).ToList()
-		};
-	}
-
-	private async Task<AdmissionWorkflowRuntimeAnalyticsDto> GetRuntimeAnalyticsAsync(Guid workflowId)
-	{
-		var workflowQuery = await workflowInstanceRepository.GetQueryableAsync();
-		var matchingInstances = workflowQuery.Where(instance => instance.WorkflowDefinitionId == workflowId);
-		var instances = await AsyncExecuter.ToListAsync(matchingInstances
-			.Select(instance => new { instance.Status, instance.StartedAt, instance.CompletedAt }));
-		if (instances.Count == 0) return new AdmissionWorkflowRuntimeAnalyticsDto();
-
-		var stageQuery = await stageInstanceRepository.GetQueryableAsync();
-		var stageInstances = await AsyncExecuter.ToListAsync(
-			stageQuery.Where(stage => matchingInstances.Any(instance => instance.Id == stage.WorkflowInstanceId))
-				.Select(stage => new { stage.DefinitionStageId, stage.Code, stage.Name, stage.StageType,
-					stage.DisplayOrder, stage.Status, stage.EnteredAt, stage.CompletedAt }));
-		var completedInstances = instances
-			.Where(instance => instance.Status == AdmissionWorkflowInstanceStatus.Completed)
-			.ToList();
-
-		return new AdmissionWorkflowRuntimeAnalyticsDto
-		{
-			StartedCount = instances.Count,
-			ActiveCount = instances.Count(instance => instance.Status == AdmissionWorkflowInstanceStatus.Active),
-			CompletedCount = completedInstances.Count,
-			CompletionRatePercent = Percentage(completedInstances.Count, instances.Count),
-			AverageCompletionHours = AverageHours(completedInstances
-				.Where(instance => instance.CompletedAt.HasValue)
-				.Select(instance => instance.CompletedAt!.Value - instance.StartedAt)),
-			Stages = stageInstances
-				.Where(stage => stage.EnteredAt.HasValue)
-				.GroupBy(stage => stage.DefinitionStageId)
-				.Select(group =>
-				{
-					var first = group.First();
-					var completed = group.Count(stage => stage.Status == AdmissionRuntimeStageStatus.Completed);
-					var skipped = group.Count(stage => stage.Status == AdmissionRuntimeStageStatus.Skipped);
-					var active = group.Where(stage => stage.Status == AdmissionRuntimeStageStatus.Active).ToList();
-					return new AdmissionWorkflowStageAnalyticsDto
-					{
-						DefinitionStageId = group.Key,
-						Code = first.Code,
-						Name = first.Name,
-						StageType = first.StageType,
-						DisplayOrder = first.DisplayOrder,
-						EnteredCount = group.Count(),
-						ActiveCount = active.Count,
-						CompletedCount = completed,
-						SkippedCount = skipped,
-						CompletionRatePercent = Percentage(completed + skipped, group.Count()),
-						AverageDurationHours = AverageHours(group
-							.Where(stage => stage.EnteredAt.HasValue && stage.CompletedAt.HasValue)
-							.Select(stage => stage.CompletedAt!.Value - stage.EnteredAt!.Value)),
-						OldestActiveEnteredAt = active.Count == 0
-							? null
-							: active.Min(stage => stage.EnteredAt)
-					};
-				})
-				.OrderBy(stage => stage.DisplayOrder)
-				.ToList()
-		};
-	}
-
-	private static decimal Percentage(int numerator, int denominator) =>
-		denominator == 0 ? 0 : Math.Round(numerator * 100m / denominator, 1);
-
-	private static decimal? AverageHours(IEnumerable<TimeSpan> durations)
-	{
-		var values = durations.Select(duration => (decimal)duration.TotalHours).ToList();
-		return values.Count == 0 ? null : Math.Round(values.Average(), 1);
+		var offerings = await offeringRepository.GetQueryableAsync();
+		var applications = await applicationRepository.GetQueryableAsync();
+		return await AsyncExecuter.AnyAsync(offerings.Where(offering => offering.WorkflowDefinitionId == id)) ||
+			await AsyncExecuter.AnyAsync(applications.Where(application => application.WorkflowDefinitionId == id));
 	}
 
 	public IReadOnlyList<AdmissionWorkflowStageTypeMetadataDto> GetStageTypes() =>

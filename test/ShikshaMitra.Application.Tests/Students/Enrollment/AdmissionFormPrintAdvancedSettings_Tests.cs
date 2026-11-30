@@ -34,6 +34,82 @@ public class AdmissionFormPrintAdvancedSettings_Tests
 	}
 
 	[Fact]
+	public void Header_appearance_writing_areas_and_positions_survive_saved_settings()
+	{
+		const string advanced = """
+			{"header":{"backgroundColor":"#EAF4FF","backgroundParts":["title","schoolName","admissionDetails"],"layoutFrame":{"width":510,"height":185.5,"top":36,"left":42},
+			"layout":{"title":{"x":4,"y":18,"width":50,"height":10},"logo":{"x":2,"y":1,"width":0.75,"height":0.5}},
+			"writingAreas":{"registrationNumber":{"widthPercent":75,"style":"boxes"},"date":{"widthPercent":10},
+			"board":{"style":"line"},"class":{"widthPercent":100,"style":"boxes"},"academicYear":{"style":"line"}}}}
+			""";
+		var form = Form();
+		AdmissionFormMetadataStore.WriteExperience(form, Input(advanced));
+		JsonNode.DeepEquals(Settings(form)["advanced"], JsonNode.Parse(advanced)).ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Header_reference_survives_a_body_layout_save_and_form_copy()
+	{
+		const string advanced = """
+			{"headerReference":{"template":"boxed-grid","layout":"compact","paperSize":"A4","orientation":"portrait",
+			"margins":{"top":12,"right":14,"bottom":16,"left":10},"fontFamily":"sans","baseSize":10},
+			"paper":{"orientation":"landscape","margins":{"top":7,"right":8,"bottom":20,"left":18}},
+			"style":{"fontFamily":"monospace","baseSize":14}}
+			""";
+		var form = Form();
+		AdmissionFormMetadataStore.WriteExperience(form, Input(advanced, "LETTER"));
+		JsonNode.DeepEquals(Settings(form)["advanced"], JsonNode.Parse(advanced)).ShouldBeTrue();
+		var clone = Form();
+		AdmissionFormMetadataStore.CopyExperience(form, clone);
+		JsonNode.DeepEquals(Settings(clone), Settings(form)).ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Invalid_header_reference_is_rejected_before_saving()
+	{
+		const string advanced = """
+			{"headerReference":{"template":"boxed-grid","layout":"compact","paperSize":"A4","orientation":"portrait",
+			"margins":{"top":12,"right":50,"bottom":16,"left":10},"fontFamily":"sans","baseSize":10}}
+			""";
+		var form = Form();
+		Should.Throw<BusinessException>(() => AdmissionFormMetadataStore.WriteExperience(form, Input(advanced)));
+		form.ExtraProperties.ShouldBeEmpty();
+	}
+
+	[Theory]
+	[InlineData("""{"header":{"backgroundColor":"#E7F2FF","backgroundParts":["photo"]}}""")]
+	[InlineData("""{"header":{"backgroundColor":"#E7F2FF","backgroundParts":["title","title"]}}""")]
+	public void Unsupported_or_duplicate_header_background_parts_are_rejected(string advanced)
+	{
+		var form = Form();
+		Should.Throw<BusinessException>(() => AdmissionFormMetadataStore.WriteExperience(form, Input(advanced)));
+		form.ExtraProperties.ShouldBeEmpty();
+	}
+
+	[Fact]
+	public void Rich_instructions_are_sanitized_and_saved_per_language_with_the_selected_placement()
+	{
+		const string advanced = """
+			{"content":{"showInstructions":true,"instructionsPlacement":"section","instructionSection":"DETAILS","translations":{
+			"en":{"instructions":"Legacy instructions","instructionsHtml":"<ol><li><p><strong>Use blue ink.</strong></p></li></ol><p data-x=\"remove\"><em>Write clearly.</em><br><u>Sign here.</u></p><script>drop this</script><img src=\"https://example.com/image\">"},
+			"gu":{"instructions":"જૂની સૂચના","instructionsHtml":""}}}}
+			""";
+		var form = Form();
+		AdmissionFormMetadataStore.WriteExperience(form, Input(advanced));
+		var content = Settings(form)["advanced"]!["content"]!;
+		content["instructionsPlacement"]!.GetValue<string>().ShouldBe("section");
+		content["instructionSection"]!.GetValue<string>().ShouldBe("DETAILS");
+		var translations = content["translations"]!;
+		translations["en"]!["instructions"]!.GetValue<string>().ShouldBe("Legacy instructions");
+		translations["en"]!["instructionsHtml"]!.GetValue<string>().ShouldBe(
+			"<ol><li><p><strong>Use blue ink.</strong></p></li></ol><p><em>Write clearly.</em><br><u>Sign here.</u></p>");
+		translations["gu"]!["instructionsHtml"]!.GetValue<string>().ShouldBeEmpty();
+		var clonedForm = Form();
+		AdmissionFormMetadataStore.CopyExperience(form, clonedForm);
+		JsonNode.DeepEquals(Settings(clonedForm)["advanced"]!["content"], content).ShouldBeTrue();
+	}
+
+	[Fact]
 	public void Custom_signature_labels_roundtrip_per_language_with_blank_draft_entries()
 	{
 		var englishLabels = new JsonArray("Guardian signature", "", "Principal signature", new string('x', 128));
@@ -127,6 +203,17 @@ public class AdmissionFormPrintAdvancedSettings_Tests
 	[InlineData("""{"header":{"layout":{"schoolName":null}}}""")]
 	[InlineData("""{"header":{"layout":{"SchoolName":{"x":0,"y":0,"width":10,"height":10}}}}""")]
 	[InlineData("""{"header":{"layout":{"other":{"x":0,"y":0,"width":10,"height":10}}}}""")]
+	[InlineData("""{"header":{"backgroundColor":"red"}}""")]
+	[InlineData("""{"header":{"layoutFrame":{"width":510}}}""")]
+	[InlineData("""{"header":{"layoutFrame":{"width":510,"height":1201}}}""")]
+	[InlineData("""{"header":{"layoutFrame":{"width":510,"height":1e500}}}""")]
+	[InlineData("""{"header":{"layoutFrame":{"width":510,"height":180,"left":-1}}}""")]
+	[InlineData("""{"header":{"layoutFrame":{"width":510,"height":180},"layout":{"title":{"x":6,"y":8,"width":0,"height":16}}}}""")]
+	[InlineData("""{"header":{"layoutFrame":{"width":510,"height":180},"layout":{"title":{"x":6,"y":8,"width":25,"height":-1}}}}""")]
+	[InlineData("""{"header":{"writingAreas":{"medium":{"style":"line"}}}}""")]
+	[InlineData("""{"header":{"writingAreas":{"class":{"widthPercent":9}}}}""")]
+	[InlineData("""{"header":{"writingAreas":{"class":{"style":"dashed"}}}}""")]
+	[InlineData("""{"header":{"writingAreas":{"class":null}}}""")]
 	[InlineData("{\"photo\":{\"width\":19}}")]
 	[InlineData("{\"photo\":{\"alignment\":\"justify\"}}")]
 	[InlineData("{\"footer\":{\"placement\":\"middle\"}}")]
@@ -159,6 +246,7 @@ public class AdmissionFormPrintAdvancedSettings_Tests
 		{
 			new JsonObject { ["header"] = new JsonObject { ["title"] = new string('x', 129) } },
 			new JsonObject { ["content"] = new JsonObject { ["translations"] = new JsonObject { ["en"] = new JsonObject { ["instructions"] = new string('x', 2001) } } } },
+			new JsonObject { ["content"] = new JsonObject { ["translations"] = new JsonObject { ["en"] = new JsonObject { ["instructionsHtml"] = new string('x', 16001) } } } },
 			new JsonObject { ["content"] = new JsonObject { ["translations"] = new JsonObject { ["en"] = new JsonObject { ["customSignatureLabels"] = new JsonArray(new string('x', 129)) } } } },
 			new JsonObject { ["content"] = new JsonObject { ["parentSignatureImage"] = "data:image/png;base64," + Convert.ToBase64String(new byte[5 * 1024 * 1024 + 1]) } },
 			new JsonObject { ["content"] = new JsonObject { ["translations"] = new JsonObject { ["en"] = new JsonObject { ["checklist"] = new JsonArray(System.Linq.Enumerable.Range(0, 21).Select(index => (JsonNode?)JsonValue.Create($"Item {index}")).ToArray()) } } } },

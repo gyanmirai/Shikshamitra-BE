@@ -70,7 +70,7 @@ public class AdmissionWorkflowCommandService(
 		var workflow = await definitionStore.GetAsync(id);
 		workflow.EnsureDraft();
 		EnsureConcurrency(workflow, concurrencyStamp);
-		if (!(await readService.GetUsageAsync(id)).CanDelete)
+		if (await readService.IsInUseAsync(id))
 		{
 			throw new BusinessException(AdmissionWorkflowErrorCodes.WorkflowInUse,
 				"A workflow used by an offering or application cannot be deleted.");

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using AngleSharp.Html.Parser;
+using Ganss.Xss;
 using Volo.Abp;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -9,6 +11,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 internal static class AdmissionFormPrintSettingsValidation
 {
 	private const double HeaderLayoutBoundaryTolerance = 1e-9;
+	private const int InstructionsHtmlMaxLength = 16000;
 	private const int SignatureImageMaxBytes = 5 * 1024 * 1024;
 	private const int SignatureImageMaxBase64Characters = ((SignatureImageMaxBytes + 2) / 3) * 4;
 	private static readonly byte[] PngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -17,15 +20,29 @@ internal static class AdmissionFormPrintSettingsValidation
 		"logo", "banner", "schoolName", "address", "phone", "email", "website", "title", "subtitle",
 		"board", "medium", "class", "academicYear", "registrationNumber", "date", "photo"
 	];
+	private static readonly string[] HeaderWritingAreaElements = ["registrationNumber", "date", "board", "class", "academicYear"];
+	private static readonly string[] HeaderBackgroundParts = ["schoolName", "address", "contactDetails", "title", "subtitle", "admissionDetails"];
 
 	public static void Validate(AdmissionFormPrintAdvancedSettingsDto? settings)
 	{
 		if (settings == null) return;
+		if (settings.HeaderReference is { } reference)
+		{
+			if (reference.Template is not ("simple" or "boxed-grid" or "structured-classic") ||
+				reference.Layout is not ("compact" or "spacious") ||
+				reference.PaperSize is not ("A4" or "A5" or "LETTER" or "LEGAL") ||
+				reference.Orientation is not ("portrait" or "landscape") ||
+				reference.FontFamily is not ("sans" or "serif" or "monospace" or "roboto") ||
+				reference.Margins == null)
+				Invalid("Provide supported paper and text settings for the saved header position.");
+			Range(reference.BaseSize, 8, 14, "header reference font size");
+			ValidateMargins(reference.Margins!);
+		}
 		if (settings.Paper is { } paper)
 		{
 			Choice(paper.Orientation, "paper orientation", "portrait", "landscape");
 			if (paper.Margins is { } margins)
-				foreach (var value in new[] { margins.Top, margins.Right, margins.Bottom, margins.Left }) Range(value, 5, 30, "page margins");
+				ValidateMargins(margins);
 		}
 		if (settings.Border is { } border)
 		{
@@ -61,13 +78,36 @@ internal static class AdmissionFormPrintSettingsValidation
 			Choice(header.Alignment, "header alignment", "left", "center", "right");
 			Choice(header.AddressLayout, "address layout", "vertical", "horizontal");
 			Text(header.Title, 128, "form title"); Text(header.Subtitle, 128, "form subtitle");
+			Colour(header.BackgroundColor);
+			if (header.BackgroundParts is { } backgroundParts &&
+				(backgroundParts.Count > HeaderBackgroundParts.Length ||
+				 backgroundParts.Any(part => !HeaderBackgroundParts.Contains(part)) ||
+				 backgroundParts.Distinct().Count() != backgroundParts.Count))
+				Invalid("Choose distinct, supported parts for the header background.");
+			if (header.LayoutFrame is { } frame)
+			{
+				Range(frame.Width, 1, 1200, "header frame width");
+				Range(frame.Height, 1, 1200, "header frame height");
+				Range(frame.Top, 0, 300, "header frame top offset");
+				Range(frame.Left, 0, 300, "header frame left offset");
+			}
+			foreach (var (key, area) in header.WritingAreas ?? [])
+			{
+				Choice(key, "header writing area", HeaderWritingAreaElements);
+				if (area == null) Invalid("Provide settings for each header writing area.");
+				Range(area!.WidthPercent, 10, 100, "header writing width");
+				Choice(area.Style, "header writing style", "line", "boxes");
+			}
 			if (header.Layout is { } layout)
 			{
 				foreach (var (key, placement) in layout)
 				{
 					Choice(key, "header layout element", HeaderLayoutElements);
 					if (placement == null) Invalid("Provide a position and size for each header element.");
-					Placement(placement!, 1, "header element", "Keep each element inside the header area.", HeaderLayoutBoundaryTolerance);
+					if (header.LayoutFrame != null && (placement!.Width <= 0 || placement.Height <= 0))
+						Invalid("Give each header element a positive width and height.");
+					Placement(placement!, header.LayoutFrame == null ? 1 : 0, "header element",
+						"Keep each element inside the header area.", HeaderLayoutBoundaryTolerance);
 				}
 			}
 		}
@@ -112,6 +152,7 @@ internal static class AdmissionFormPrintSettingsValidation
 			foreach (var translation in Entries(content.Translations, 8, "content translations"))
 			{
 				Text(translation.Instructions, 2000, "instructions"); Text(translation.Declaration, 2000, "declaration");
+				Text(translation.InstructionsHtml, InstructionsHtmlMaxLength, "formatted instructions");
 				Text(translation.ParentLabel, 128, "parent signature label"); Text(translation.OfficeLabel, 128, "office signature label");
 				if (translation.Checklist?.Count > 20) Invalid("Use at most 20 document checklist items.");
 				foreach (var item in translation.Checklist ?? [])
@@ -135,6 +176,29 @@ internal static class AdmissionFormPrintSettingsValidation
 			Choice(copies.Unanswered, "unanswered field display", "blank", "dash", "not-provided");
 			Choice(copies.SelectedChoices, "selected choice display", "label", "mark");
 		}
+	}
+
+	private static void ValidateMargins(AdmissionPrintMarginsDto margins)
+	{
+		foreach (var value in new[] { margins.Top, margins.Right, margins.Bottom, margins.Left })
+			Range(value, 5, 30, "page margins");
+	}
+
+	internal static string SanitizeInstructionsHtml(string value)
+	{
+		if (string.IsNullOrWhiteSpace(value)) return "";
+		Text(value, InstructionsHtmlMaxLength, "formatted instructions");
+		var source = new HtmlParser().ParseDocument(value);
+		foreach (var node in source.QuerySelectorAll("script,style,iframe,object,embed,template,svg,math,noscript").ToArray()) node.Remove();
+		var sanitizer = new HtmlSanitizer { KeepChildNodes = true };
+		sanitizer.AllowedTags.Clear();
+		foreach (var tag in new[] { "p", "br", "strong", "b", "em", "i", "u", "ul", "ol", "li" }) sanitizer.AllowedTags.Add(tag);
+		sanitizer.AllowedAttributes.Clear();
+		sanitizer.AllowedCssProperties.Clear();
+		sanitizer.AllowedSchemes.Clear();
+		var sanitized = sanitizer.Sanitize(source.Body?.InnerHtml ?? "");
+		Text(sanitized, InstructionsHtmlMaxLength, "formatted instructions");
+		return sanitized;
 	}
 
 	private static IEnumerable<T> Entries<T>(Dictionary<string, T?>? entries, int maximum, string label) where T : class

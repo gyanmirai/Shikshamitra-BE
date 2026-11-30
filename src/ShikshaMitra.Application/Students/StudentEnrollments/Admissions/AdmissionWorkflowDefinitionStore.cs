@@ -21,6 +21,15 @@ public class AdmissionWorkflowDefinitionStore(
 		await workflowRepository.FindAsync(id) ??
 		throw new EntityNotFoundException(typeof(AdmissionWorkflowDefinition), id);
 
+	internal async Task<AdmissionWorkflowDefinition?> GetCurrentPublishedAsync(AdmissionWorkflowDefinition workflow)
+	{
+		var query = await workflowRepository.GetQueryableAsync();
+		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(item =>
+			item.TenantId == workflow.TenantId && item.Code == workflow.Code &&
+			item.Status == AdmissionWorkflowStatus.Published && item.Id != workflow.Id)
+			.OrderByDescending(item => item.Version));
+	}
+
 	public async Task<List<AdmissionWorkflowStageDefinition>> GetStagesAsync(Guid workflowId)
 	{
 		var query = await stageRepository.GetQueryableAsync();

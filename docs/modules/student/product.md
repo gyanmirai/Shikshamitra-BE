@@ -294,6 +294,8 @@ optional effective time. Workflow-specific notifications are no longer generated
 schedule worker is no longer registered. Historical approval, schedule, notification and audit data
 remain stored; a historical scheduled version changes only through an explicit publish command.
 
+New Version and rollback can save a copy as an editable draft. To publish while the same workflow family has a Published version, the saved definition must differ from that version. Changes to workflow details, linked forms, stages and routes count. Generated record identifiers, version numbers, audit details and equivalent JSON formatting do not. An older definition can publish as a rollback when it differs from the currently published workflow.
+
 Publication continues to record actor/time/status history and supersede a previously published
 version of the same workflow. Existing Offerings and Applications remain pinned to their original
 versions. Validated workflows can still be edited; the first saved change returns them to Draft and

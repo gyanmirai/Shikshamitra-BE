@@ -4,6 +4,7 @@ public static class AdmissionWorkflowErrorCodes
 {
 	public const string PublishedImmutable = "Admissions.WorkflowPublishedImmutable";
 	public const string DraftRequired = "Admissions.WorkflowDraftRequired";
+	public const string VersionUnchanged = "Admissions.WorkflowVersionUnchanged";
 	public const string CodeAlreadyExists = "Admissions.WorkflowCodeAlreadyExists";
 	public const string NameAlreadyExists = "Admissions.WorkflowNameAlreadyExists";
 	public const string InvalidInquiryForm = "Admissions.WorkflowInvalidInquiryForm";

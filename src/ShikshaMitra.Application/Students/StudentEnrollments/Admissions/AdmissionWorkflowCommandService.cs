@@ -131,7 +131,7 @@ public class AdmissionWorkflowCommandService(
 	public async Task<AdmissionWorkflowValidationResultDto> ValidateAsync(Guid id)
 	{
 		var workflow = await definitionStore.GetAsync(id);
-		var validation = await validationService.ValidateAsync(id);
+		var validation = await validationService.ValidateAsync(workflow, checkPublishedVersion: IsPending(workflow.Status));
 		if (!validation.IsValid || workflow.Status != AdmissionWorkflowStatus.Draft) return validation;
 		var fromStatus = workflow.Status;
 		workflow.MarkValidated(CurrentUser.Id, Clock.Now);
@@ -152,7 +152,7 @@ public class AdmissionWorkflowCommandService(
 			AdmissionWorkflowStatus.Approved or AdmissionWorkflowStatus.Scheduled))
 			throw new BusinessException(AdmissionWorkflowErrorCodes.InvalidGovernanceTransition);
 		await EnsureNameAvailableAsync(workflow.Name, workflow.Code);
-		await EnsureValidAsync(workflow);
+		await EnsureValidAsync(workflow, checkPublishedVersion: true);
 		if (workflow.Status == AdmissionWorkflowStatus.Draft)
 		{
 			var fromStatus = workflow.Status;
@@ -329,11 +329,15 @@ public class AdmissionWorkflowCommandService(
 		await CurrentUnitOfWork!.SaveChangesAsync();
 	}
 
-	private async Task EnsureValidAsync(AdmissionWorkflowDefinition workflow)
+	private async Task EnsureValidAsync(AdmissionWorkflowDefinition workflow, bool checkPublishedVersion = false)
 	{
-		var validation = await validationService.ValidateAsync(workflow.Id);
+		var validation = await validationService.ValidateAsync(workflow, checkPublishedVersion);
 		if (!validation.IsValid)
 		{
+			var unchanged = validation.Issues.Find(issue => issue.Code == AdmissionWorkflowErrorCodes.VersionUnchanged);
+			if (unchanged != null)
+				throw new BusinessException(unchanged.Code, unchanged.Message).WithData("Reason", unchanged.Message);
+
 			var endingIssue = validation.Issues.Find(issue => issue.Code is
 				AdmissionWorkflowErrorCodes.InvalidFinalStage or AdmissionWorkflowErrorCodes.NoStages);
 			throw new BusinessException(

@@ -665,6 +665,7 @@ old schedule rows and audit/notification read endpoints remain available without
 publication or new workflow-specific notification delivery. Compatibility approval/settings and
 rollback endpoints keep their original permission enforcement and historical data contracts.
 Rollback still creates a separate Draft and never rewrites an Offering or Application reference.
+Saved workflow validation returns a blocking `Admissions.WorkflowVersionUnchanged` issue when a pending version matches the current Published definition in its family. Both publish endpoints recheck under the workflow publication lock and reject an unchanged version with HTTP 400 and the same error code. The response includes a `Reason` naming the published version. Draft saves and graph-only validation previews remain available.
 
 ## Runtime workflow endpoint
 

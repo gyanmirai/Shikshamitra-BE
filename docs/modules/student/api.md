@@ -637,7 +637,6 @@ The former Offering class-capacity GET/PUT and room-choice endpoints are retired
 | POST | `/api/student/enrollment/admissions/workflows/{id}/rollback-draft` | `Students.Admissions.Workflows.Rollback` |
 | POST | `/api/student/enrollment/admissions/workflows/{id}/archive` | `Students.Admissions.Workflows.Delete` |
 | GET | `/api/student/enrollment/admissions/workflows/{id}/versions` | `Students.Admissions.Workflows.View` |
-| GET | `/api/student/enrollment/admissions/workflows/{id}/usage` | `Students.Admissions.Workflows.View` |
 | GET | `/api/student/enrollment/admissions/workflows/{id}/governance/history` | `Students.Admissions.Workflows.View` |
 | GET/PUT | `/api/student/enrollment/admissions/workflows/governance/settings` | Workflow `View` or `ManageGovernance` |
 | GET | `/api/student/enrollment/admissions/workflows/governance/approvers` | `Students.Admissions.Workflows.View` |
@@ -683,7 +682,7 @@ Legacy templates normalize to Simple with Compact A4 and all three flags enabled
 Unsupported template/layout/paper values raise the existing `Admissions.FormInvalidDefinition` error before aggregate or metadata changes.
 Omitting the settings on an older-client update retains the saved settings; legacy definitions without settings receive defaults.
 Omitting only `template` while updating other print settings retains the current saved template.
-Omitting `advanced` or sending it as null preserves the saved advanced configuration; sending `{}` explicitly resets it. Nullable child members are omitted from JSON. Advanced groups are `paper`, `border`, `style`, `branding`, `header`, `photo`, `footer`, `flow`, `sections`, `fields`, `content` and `copies`; no executable content or arbitrary style declarations are accepted.
+Omitting `advanced` or sending it as null preserves the saved advanced configuration; sending `{}` explicitly resets it. Nullable child members are omitted from JSON. Advanced groups are `paper`, `border`, `style`, `branding`, `header`, `headerReference`, `photo`, `footer`, `flow`, `sections`, `fields`, `content` and `copies`; no executable content or arbitrary style declarations are accepted.
 
 `advanced.flow.smartPageFitting` and `advanced.sections[code].keepTogether` are optional booleans retained with the form's print settings. Section `startNewPage` and `keepHeading` remain independently configurable. Rendering and page fitting are performed by the frontend PDF generator.
 
@@ -693,18 +692,24 @@ Omitting `advanced` or sending it as null preserves the saved advanced configura
 | Body / title font size | 8–14 / 12–24 points |
 | Photo width / height | 20–55 mm / 25–70 mm |
 | Logo and banner geometry | Position 0–100%; size 5–100%; contained inside the header band |
-| `header.layout` geometry | Position 0–100%, size 1–100%, and finite values contained inside the header band |
+| `header.layout` geometry | Position 0–100% with finite rectangles contained in the header band. Size is 1–100% for legacy layouts or greater than 0% through 100% with a saved reference frame. |
+| `header.layoutFrame` | Optional point-based reference frame for saved positions. Finite `width` and `height` are required (1–1200). Optional `top` and `left` are 0–300. |
+| `headerReference` | Optional original header `template`, `layout`, `paperSize`, `orientation`, `margins`, `fontFamily` and `baseSize`. Uses the same supported values and limits as the corresponding print settings. Stored with draft and version metadata. |
+| `header.backgroundColor` | Optional six-digit `#RRGGBB` color for the heading information band. |
+| `header.backgroundParts` | Optional list of distinct targets: `schoolName`, `address`, `contactDetails`, `title`, `subtitle`, and `admissionDetails`. Omit it for the original heading band. An empty list applies the color to no parts. |
+| `header.writingAreas` | Optional entries for `registrationNumber`, `date`, `board`, `class`, and `academicYear`. Each supports integer `widthPercent` (10–100) and `style` (`line` or `boxes`). |
 | `header.addressLayout` | Optional `vertical` or `horizontal`. Omission retains the default stacked address rendering. |
 | Per-section / per-field maps | Up to 128 / 512 distinct authored codes; codes up to 128 characters |
 | Section columns / blank rows / field writing lines | 1–4 / 1–30 / 1–8 |
-| Instructions and declaration | Up to 2000 characters per translated value |
+| Plain instructions and declaration | Up to 2000 characters per translated value |
+| `content.translations[language].instructionsHtml` | Optional formatted instructions up to 16,000 characters. The server retains paragraphs, line breaks, lists, and bold, italic and underline formatting, and removes attributes, media, and other markup. An explicit empty string suppresses legacy plain instructions. |
 | Titles, captions, signature labels and checklist items | Up to 128 characters; at most 20 checklist items per language |
 | `advanced.content.translations[language].customSignatureLabels` | Optional ordered list of up to 4 labels, each up to 128 characters. Empty strings are allowed for draft entries. |
 | Translations / colours | Up to 8 valid language codes / `#RRGGBB` |
 
 `advanced.header.layout` optionally maps `logo`, `banner`, `schoolName`, `address`, `phone`, `email`, `website`, `title`, `subtitle`, `board`, `medium`, `class`, `academicYear`, `registrationNumber`, `date` and `photo` to rectangles with `x`, `y`, `width`, `height` and optional `lockAspectRatio`. Map keys are case-sensitive. An omitted layout uses the existing template placements.
 
-Advanced content may include `parentSignatureImage` and `officeSignatureImage` as PNG/JPEG data URIs. Each decoded image is limited to 5 MiB and must match its declared PNG/JPEG signature. Instruction translations remain newline-separated strings; the print renderer presents non-empty lines as bullets.
+Advanced content may include `parentSignatureImage` and `officeSignatureImage` as PNG/JPEG data URIs. Each decoded image is limited to 5 MiB and must match its declared PNG/JPEG signature. Existing newline-separated instructions remain supported when `instructionsHtml` is omitted. Both formats use the same placement and selected section settings.
 
 All placement, alignment, orientation, palette, font, border, spacing, width, answer-style and copy-mode strings are allowlisted. Invalid nested values reject the command before aggregate mutation. Section/field options address authored question codes and do not alter question bindings, values, required rules or Inquiry locks.
 Clone/new-version drafts copy the experience metadata, version comparisons report print-setting changes, and Inquiry composition retains the Registration definition's settings.

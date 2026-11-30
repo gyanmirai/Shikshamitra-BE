@@ -181,21 +181,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			(await _applicationAppService.GetWorkflowAsync(aaravApplication.Id)).WorkflowDefinitionId
 				.ShouldBe(workflowV1.Id);
 
-			var v1Usage = await _workflowAppService.GetUsageAsync(workflowV1.Id);
-			v1Usage.OfferingCount.ShouldBe(2);
-			v1Usage.CampusCount.ShouldBe(2);
-			v1Usage.Offerings.Select(item => item.CampusId).ShouldAllBe(campusId => campusId.HasValue);
-			v1Usage.RuntimeAnalytics.StartedCount.ShouldBe(1);
-			v1Usage.RuntimeAnalytics.CompletedCount.ShouldBe(1);
-			v1Usage.RuntimeAnalytics.CompletionRatePercent.ShouldBe(100m);
-			v1Usage.RuntimeAnalytics.Stages.Count.ShouldBe(2);
-			v1Usage.RuntimeAnalytics.Stages.ShouldAllBe(stage => stage.CompletedCount == 1);
-			var v2Usage = await _workflowAppService.GetUsageAsync(workflowV2.Id);
-			v2Usage.OfferingCount.ShouldBe(1);
-			v2Usage.CampusCount.ShouldBe(0);
-			v2Usage.RuntimeAnalytics.StartedCount.ShouldBe(1);
-			v2Usage.RuntimeAnalytics.ActiveCount.ShouldBe(1);
-			v2Usage.RuntimeAnalytics.Stages.Single().Code.ShouldBe("REGISTRATION");
 		}
 	}
 

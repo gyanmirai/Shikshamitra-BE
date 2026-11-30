@@ -88,8 +88,6 @@ public class AdmissionWorkflowAppService(
 	public Task<List<AdmissionWorkflowDto>> GetVersionHistoryAsync(Guid id) =>
 		readService.GetVersionHistoryAsync(id);
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.ViewUsage)]
-	public Task<AdmissionWorkflowUsageDto> GetUsageAsync(Guid id) => readService.GetUsageAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.View)]
 	public Task<IReadOnlyList<AdmissionWorkflowStageTypeMetadataDto>> GetStageTypesAsync() =>

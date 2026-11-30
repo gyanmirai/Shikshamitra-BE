@@ -43,6 +43,16 @@ internal static class AdmissionFormMetadataStore
 		AdmissionFormPrintSettingsDto? saved = null)
 	{
 		settings ??= saved ?? new();
+		var advanced = JsonSerializer.Deserialize<AdmissionFormPrintAdvancedSettingsDto>(
+			JsonSerializer.Serialize(settings.Advanced ?? saved?.Advanced, JsonOptions), JsonOptions);
+		if (advanced?.Content?.Translations is { } translations)
+		{
+			foreach (var translation in translations.Values)
+			{
+				if (translation?.InstructionsHtml is { } html)
+					translation.InstructionsHtml = AdmissionFormPrintSettingsValidation.SanitizeInstructionsHtml(html);
+			}
+		}
 		return new()
 		{
 			Template = settings.Template ?? saved?.Template ?? "simple",
@@ -51,8 +61,7 @@ internal static class AdmissionFormMetadataStore
 			ShowSchoolHeader = settings.ShowSchoolHeader,
 			ShowPhoto = settings.ShowPhoto,
 			ShowSignature = settings.ShowSignature,
-			Advanced = JsonSerializer.Deserialize<AdmissionFormPrintAdvancedSettingsDto>(
-				JsonSerializer.Serialize(settings.Advanced ?? saved?.Advanced, JsonOptions), JsonOptions)
+			Advanced = advanced
 		};
 	}
 

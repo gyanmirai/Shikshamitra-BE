@@ -180,33 +180,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				"Reading additional versions must batch their stages and transitions, rather than make two child reads per version.");
 		});
 
-	[Fact]
-	public Task Workflow_usage_analytics_reads_scalar_runtime_data_without_tracking_runtime_entities() =>
-		RunCertificationScenarioAsync(async () =>
-		{
-			var workflow = await CreateAndPublishCurrentWorkflowAsync();
-			var offering = await CreateAvailableOfferingAsync(workflow.Id, registrationFormId:
-				AdmissionFormStageAccessService.ReadFormDefinitionId(workflow.Stages.Single(stage => stage.IsEntryStage).ConfigurationJson));
-			var applicant = await CreateApplicantAsync("ReadPerformance");
-			await StartFixtureApplicationAsync(applicant.Id, offering.Id);
-			await WithUnitOfWorkAsync(async () =>
-			{
-				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-				db.ChangeTracker.Clear();
-				var result = await _workflowAppService.GetUsageAsync(workflow.Id);
-				result.RuntimeAnalytics.StartedCount.ShouldBe(1);
-				result.RuntimeAnalytics.ActiveCount.ShouldBe(1);
-				result.RuntimeAnalytics.CompletedCount.ShouldBe(0);
-				result.RuntimeAnalytics.Stages.Count.ShouldBe(1);
-				result.RuntimeAnalytics.Stages[0].EnteredCount.ShouldBe(1);
-				result.RuntimeAnalytics.Stages[0].ActiveCount.ShouldBe(1);
-				db.ChangeTracker.Entries<AdmissionApplicationWorkflowInstance>().ShouldBeEmpty(
-					"Usage analytics must not hydrate the complete runtime workflow aggregates.");
-				db.ChangeTracker.Entries<AdmissionApplicationStageInstance>().ShouldBeEmpty(
-					"Usage analytics must not hydrate completion reasons and unrelated runtime stage data.");
-			});
-		});
-
 	private async Task<Guid> SeedReadPerformanceVersionsAsync(string code, int count)
 	{
 		var workflows = GetRequiredService<IRepository<AdmissionWorkflowDefinition, Guid>>();

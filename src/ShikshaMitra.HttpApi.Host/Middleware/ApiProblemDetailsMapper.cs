@@ -55,7 +55,8 @@ public static class ApiProblemDetailsMapper
 			StudentRollNumberErrorCodes.AdminRequired or StudentRollNumberErrorCodes.ApproverRequired => StatusCodes.Status403Forbidden,
 			RoleErrorCodes.AssignedToUsers or RoleErrorCodes.ReferencedByEmployees => StatusCodes.Status409Conflict,
 			TenantSettingsDomainErrorCodes.DuplicateStandardName or
-			TenantSettingsDomainErrorCodes.DuplicateDivisionName => StatusCodes.Status409Conflict,
+			TenantSettingsDomainErrorCodes.DuplicateDivisionName or
+			TenantSettingsDomainErrorCodes.DivisionRoomAlreadyAssigned => StatusCodes.Status409Conflict,
 			FeeCollectionErrorCodes.IdempotencyConflict => StatusCodes.Status409Conflict,
 			AccountSettingErrorCodes.DuplicateName or AccountSettingErrorCodes.DuplicateCode or
 				AccountSettingErrorCodes.ActiveRecordCannotBeDeleted or AccountSettingErrorCodes.CategoryInUse or

@@ -5,6 +5,8 @@ using ShikshaMitra.TenantSettings;
 await using var factory = new BrowserFactory();
 using var client = factory.CreateClient();
 var stageId = await factory.SeedStageAsync();
+await factory.SeedRoomAsync("B101", capacity: 25);
+await factory.SeedRoomAsync("B102", capacity: 32);
 foreach (var name in new[] { "Class 1", "Class 3" })
 {
 	using var response = await client.PostAsJsonAsync("/api/app/standard", new {
@@ -47,7 +49,7 @@ while (true)
 	}
 }
 
-class BrowserFactory : AcademicSetupValidationFactory
+class BrowserFactory : AcademicSetupPagingFactory
 {
 	protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
 	{

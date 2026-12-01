@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
+using ShikshaMitra.TenantSettings.AcademicSetups.Standards;
 using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
@@ -21,6 +24,17 @@ public partial class RoomAppService
 	{
 		var filters = RoomColumnFilters.Parse(input.ColumnFilters);
 		var rooms = await CreateFilteredQueryAsync(input);
+		if (input.DivisionStandardId is { } standardId)
+		{
+			var standards = LazyServiceProvider.LazyGetRequiredService<IStandardRepository>();
+			var scope = LazyServiceProvider.LazyGetRequiredService<AcademicHierarchyQueryScope>();
+			var visibleStandards = await scope.StandardsAsync(await standards.GetQueryableAsync());
+			var divisions = LazyServiceProvider.LazyGetRequiredService<IDivisionRepository>();
+			var assigned = await divisions.GetAssignedRoomIdsAsync(standardId, input.DivisionId);
+			var tenantId = CurrentTenant.Id;
+			rooms = rooms.Where(room => room.TenantId == tenantId && room.Capacity > 0
+				&& visibleStandards.Any(standard => standard.Id == standardId) && !assigned.Contains(room.Id));
+		}
 		var featureFilters = filters.Where(filter => filter.Column == "features").ToList();
 		if (featureFilters.Count > 0)
 		{

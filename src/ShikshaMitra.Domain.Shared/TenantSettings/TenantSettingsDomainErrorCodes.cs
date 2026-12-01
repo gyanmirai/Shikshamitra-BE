@@ -7,4 +7,5 @@ public static class TenantSettingsDomainErrorCodes
 	public const string DuplicateDivisionName = "ShikshaMitra.TenantSettings:DuplicateDivisionName";
 	public const string InvalidAcademicOrder = "ShikshaMitra.TenantSettings:InvalidAcademicOrder";
 	public const string InvalidDivisionRoom = "ShikshaMitra.TenantSettings:InvalidDivisionRoom";
+	public const string DivisionRoomAlreadyAssigned = "ShikshaMitra.TenantSettings:DivisionRoomAlreadyAssigned";
 }

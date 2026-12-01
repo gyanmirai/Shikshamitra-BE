@@ -11,7 +11,7 @@ public class CreateUpdateDivisionDto
 	public string Name { get; set; } = null!; // Request binding defers initialization; retain the null default and existing validation.
 
 	[Required]
-	[Range(1, DivisionConsts.MaxStrengthCount)]
+	[Range(1, int.MaxValue)]
 	public int Strength { get; set; }
 
 	public string? RoomNumber { get; set; }

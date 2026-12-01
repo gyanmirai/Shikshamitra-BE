@@ -43,12 +43,21 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		var draft = await _feeStructures.CreateAsync(metadataId, new() { StandardId = standardId, StandardFeeStructures = candidate });
 		if (withProration)
 		{
-			// Hydrate pre-removal storage; production no longer has an attachment transition.
+			// Reconstruct an already-published legacy structure. New publication now
+			// requires an explicit pin; retired storage must remain ineffective on reads.
 			using var hydration = GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 			var repository = GetRequiredService<IRepository<FeeStructure, Guid>>();
 			var legacy = await repository.GetAsync(draft.Id);
+			// This historical year predates default configuration. Do not let the
+			// new ready-candidate default obscure whether retired stored IDs are ignored.
+			var prorationRepository = GetRequiredService<IRepository<ProrationPolicy, Guid>>();
+			var syntheticDefault = await prorationRepository.GetAsync(candidate.ProrationPolicyId!.Value);
+			typeof(ProrationPolicy).GetProperty(nameof(ProrationPolicy.IsDefault))!.SetValue(syntheticDefault, false);
+			await prorationRepository.UpdateAsync(syntheticDefault, autoSave: true);
+			legacy.AttachProrationPolicy(null, null);
 			typeof(FeeStructure).GetProperty(nameof(FeeStructure.ProrationPolicyId))!.SetValue(legacy, legacyPolicyId);
 			typeof(FeeStructure).GetProperty(nameof(FeeStructure.ProrationPolicyVersionId))!.SetValue(legacy, legacyVersionId);
+			legacy.Lock();
 			await repository.UpdateAsync(legacy, autoSave: true);
 			draft.ConcurrencyStamp = legacy.ConcurrencyStamp;
 			await hydration.CompleteAsync();
@@ -225,6 +234,61 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 	}
 
 	[Fact]
+	public async Task Used_Category_Can_Be_Archived_And_Restored_Without_Changing_Assigned_Heads()
+	{
+		using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
+		var input = await ReadyAssignmentAsync();
+		var assignments = GetRequiredService<IStudentFeeStructureAppService>();
+		input.PreviewToken = (await assignments.PreviewAsync(input)).PreviewToken;
+		await assignments.AssignAsync(input);
+		var original = await assignments.GetByStudentIdAsync(input.StudentId, input.AcademicYearId);
+		var headId = original.FeeHeads.Single().FeeHeadId;
+		var heads = GetRequiredService<IFeeHeadAppService>();
+		var head = await heads.GetByIdAsync(headId);
+		var inactiveHead = new FeeHead(Guid.NewGuid(), TestTenantId, input.AcademicYearId, head.FeeCategoryId,
+			"Individually retired head", null, false, null, head.IncomeCategoryId);
+		inactiveHead.SetActiveStatus(false, "Inactive before the category was archived");
+		await GetRequiredService<IRepository<FeeHead, Guid>>().InsertAsync(inactiveHead, autoSave: true);
+		var categories = GetRequiredService<IFeeCategoryAppService>();
+		var archived = await categories.UpdateStatusAsync(head.FeeCategoryId,
+			new Dtos.FeeCategoryStatusUpdateRequest { IsActive = false, DeactivationReason = "Retire from new setup" });
+
+		archived.IsActive.ShouldBeFalse();
+		archived.IsUsedInDownstream.ShouldBeTrue();
+		archived.FeeHeads.Single(x => x.Id == headId).IsActive.ShouldBeTrue();
+		archived.FeeHeads.Single(x => x.Id == inactiveHead.Id).IsActive.ShouldBeFalse();
+		(await heads.GetActiveAsync(input.AcademicYearId)).ShouldNotContain(x => x.Id == headId);
+		(await categories.GetOptionsAsync(input.AcademicYearId)).ShouldNotContain(x => x.Id == archived.Id);
+		(await categories.GetOptionsAsync(input.AcademicYearId, archived.Id)).ShouldContain(x => x.Id == archived.Id);
+		var resolved = await assignments.GetByStudentIdAsync(input.StudentId, input.AcademicYearId);
+		resolved.FeeHeads.Single().FeeHeadId.ShouldBe(headId);
+		resolved.Assignment!.ProratedTotal.ShouldBe(original.Assignment!.ProratedTotal);
+		var students = GetRequiredService<IRepository<Student, Guid>>();
+		var firstStudent = await students.GetAsync(input.StudentId);
+		var nextStudent = new Student(Guid.NewGuid(), TestTenantId, "Next", null, "Student", input.AcademicYearId,
+			firstStudent.AcademicBoardId!.Value, firstStudent.AcademicMediumId, firstStudent.AcademicMediumStageId!.Value,
+			firstStudent.StandardId, status: StudentLifeCycleStatusEnum.Enrolled);
+		await students.InsertAsync(nextStudent, autoSave: true);
+		var nextAssignment = new AssignStudentFeeStructureDto
+		{
+			StudentId = nextStudent.Id,
+			AcademicYearId = input.AcademicYearId,
+			StandardFeeStructureId = input.StandardFeeStructureId
+		};
+		nextAssignment.PreviewToken = (await assignments.PreviewAsync(nextAssignment)).PreviewToken;
+		await assignments.AssignAsync(nextAssignment);
+		(await assignments.GetByStudentIdAsync(nextStudent.Id, input.AcademicYearId)).FeeHeads
+			.Single().FeeHeadId.ShouldBe(headId);
+		var deletion = await Should.ThrowAsync<BusinessException>(() => categories.DeleteAsync(archived.Id));
+		deletion.Code.ShouldBe(FinanceFeeCategoryErrorCodes.CannotDeleteInUse);
+
+		var restored = await categories.UpdateStatusAsync(archived.Id, new Dtos.FeeCategoryStatusUpdateRequest { IsActive = true });
+		restored.IsActive.ShouldBeTrue();
+		restored.FeeHeads.Single(x => x.Id == inactiveHead.Id).IsActive.ShouldBeFalse();
+		(await heads.GetActiveAsync(input.AcademicYearId)).ShouldContain(x => x.Id == headId);
+	}
+
+	[Fact]
 	public async Task Assignment_Bulk_Commits_All_Six_Previews_For_The_Same_Structure_And_Retry_Is_Idempotent()
 	{
 		using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
@@ -307,7 +371,8 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		var dues = GetRequiredService<IRepository<DueFee, Guid>>();
 		var preview = await service.PreviewAsync(input);
 		(await dues.GetListAsync(d => d.StudentId == input.StudentId)).ShouldBeEmpty();
-		preview.ProratedTotal.ShouldBe(1000.01m);
+		// New obligations use the centralized upward whole-rupee rule.
+		preview.ProratedTotal.ShouldBe(1001m);
 		preview.Policies.ShouldNotContain(p => p.Family == "concession");
 		input.PreviewToken = preview.PreviewToken;
 		var result = await service.AssignAsync(input);
@@ -315,7 +380,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		(await service.AssignAsync(input)).Outcome.ShouldBe("AlreadyAssigned");
 		var committed = await dues.GetListAsync(d => d.StudentFeeStructureId == result.AssignmentId);
 		committed.Count.ShouldBe(2);
-		committed.Sum(d => d.OriginalAmount).ShouldBe(1000.01m);
+		committed.Sum(d => d.OriginalAmount).ShouldBe(1001m);
 		var read = await service.GetByStudentIdAsync(input.StudentId, input.AcademicYearId);
 		read.ConcessionPolicyId.ShouldBeNull();
 		read.Assignment!.Lines.Count.ShouldBe(2);
@@ -325,7 +390,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		var paidRetry = await service.AssignAsync(input);
 		paidRetry.Outcome.ShouldBe("AlreadyAssigned");
 		paidRetry.Assignment.Lines.Sum(l => l.PaidAmount).ShouldBe(100m);
-		paidRetry.Assignment.Lines.Sum(l => l.OutstandingAmount).ShouldBe(900.01m);
+		paidRetry.Assignment.Lines.Sum(l => l.OutstandingAmount).ShouldBe(901m);
 	}
 
 	[Fact]
@@ -352,15 +417,30 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 	}
 
 	[Fact]
-	public async Task Assignment_Changed_Amount_Invalidates_Preview_And_Bulk_Preserves_Valid_Student()
+	public async Task Assignment_Fixed_Amount_Override_Remains_Rejected_Without_Writing_Dues()
 	{
 		using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
-		var input = await ReadyAssignmentAsync();
+		var input = await ReadyAssignmentAsync(amount: 1000m);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var preview = await service.PreviewAsync(input);
 		input.PreviewToken = preview.PreviewToken;
-		input.OverrideReason = "Approved annual amount change";
 		input.FeeHeadDetails.Add(new() { FeeHeadId = preview.Heads.Single().FeeHeadId, Amount = 800m });
+		(await Should.ThrowAsync<BusinessException>(() => service.PreviewAsync(input))).Code.ShouldBe(AssignmentErrorCodes.InvalidInput);
+		await Should.ThrowAsync<BusinessException>(() => service.AssignAsync(input));
+		(await GetRequiredService<IRepository<DueFee, Guid>>().GetListAsync(d => d.StudentId == input.StudentId)).ShouldBeEmpty();
+	}
+
+	[Fact]
+	public async Task Assignment_Changed_Amount_Invalidates_Preview_And_Bulk_Preserves_Valid_Student()
+	{
+		using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
+		// Amount edits are supported for variable fees; published fixed amounts remain immutable.
+		var (input, headId) = await VariableAssignmentAsync(variable: true, optional: false);
+		input.VariableFeeHeads.Add(new() { FeeHeadId = headId, Amount = 1000m });
+		var service = GetRequiredService<IStudentFeeStructureAppService>();
+		var preview = await service.PreviewAsync(input);
+		input.PreviewToken = preview.PreviewToken;
+		input.VariableFeeHeads.Single().Amount = 800m;
 		(await Should.ThrowAsync<BusinessException>(() => service.AssignAsync(input))).Code.ShouldBe(AssignmentErrorCodes.StalePreview);
 		var refreshed = await service.PreviewAsync(input);
 		refreshed.ProratedTotal.ShouldBe(800m);
@@ -391,7 +471,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		await students.UpdateAsync(student, autoSave: true);
 		var historical = await service.GetByStudentIdAsync(input.StudentId, input.AcademicYearId);
 		historical.StudentFeeStructureId.ShouldBe(result.AssignmentId);
-		historical.Assignment!.ProratedTotal.ShouldBe(1000.01m);
+		historical.Assignment!.ProratedTotal.ShouldBe(1001m);
 		var list = await service.GetStudentsAsync(new() { AcademicYearId = input.AcademicYearId, MaxResultCount = 10 });
 		list.Items.Single(s => s.StudentId == input.StudentId).IsFeeStructureAssigned.ShouldBeTrue();
 	}

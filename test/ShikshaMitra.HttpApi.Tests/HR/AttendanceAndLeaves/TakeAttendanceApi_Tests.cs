@@ -8,12 +8,16 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Academic.Timetable.Substitutions;
 using ShikshaMitra.Common;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.Reports;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings;
@@ -34,6 +38,139 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 	private const string BaseUrl = "/api/hr/attendance/take-attendance";
 
 	public TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Day_Should_Combine_Case_Insensitive_Department_And_Group_Before_Paging(bool isTeaching)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var marker = $"Dept{Guid.NewGuid():N}"[..12];
+		var joined = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+		var teachingA = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker + "A", true, joined, "Science");
+		var nonTeaching = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker + "B", false, joined, "Science");
+		var teachingC = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker + "C", true, joined, "Science");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, teachingA.Id);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, nonTeaching.Id);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, teachingC.Id);
+		using (var services = Factory.Services.CreateScope())
+		using (services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var unit = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			var persisted = await services.ServiceProvider.GetRequiredService<IRepository<Employee, Guid>>().GetAsync(teachingA.Id);
+			persisted.Department.ShouldBe("Science");
+			persisted.EmployeeStatusType.ShouldBe(EmployeeStatusType.Active);
+			persisted.DateOfJoining.ShouldBe(new DateOnly(2026, 1, 1));
+			(persisted.FirstName ?? string.Empty).ShouldContain(marker);
+			await unit.CompleteAsync();
+		}
+		// The API fixture persists Department = Science. Partial, mixed-case input must still match.
+		var query = $"{BaseUrl}/day?attendanceDate=2026-04-11&department=%20cIeN%20&isTeaching={isTeaching.ToString().ToLowerInvariant()}&search={marker}&maxResultCount=1";
+		var controlResponse = await Client.GetAsync(query.Replace("%20cIeN%20", "Science"));
+		controlResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var control = (await controlResponse.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions))!;
+		control.TotalCount.ShouldBe(isTeaching ? 2 : 1);
+		var response = await Client.GetAsync(query + "&skipCount=0");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var first = (await response.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions))!;
+		first.TotalCount.ShouldBe(isTeaching ? 2 : 1);
+		first.Items.Count.ShouldBe(1);
+		first.Items.All(row => row.IsTeaching == isTeaching).ShouldBeTrue();
+		if (!isTeaching) first.Items.Single().EmployeeId.ShouldBe(nonTeaching.Id);
+
+		var nextResponse = await Client.GetAsync(query + "&skipCount=1");
+		nextResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var next = (await nextResponse.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions))!;
+		next.TotalCount.ShouldBe(first.TotalCount);
+		next.Items.Count.ShouldBe(isTeaching ? 1 : 0);
+		if (isTeaching) next.Items.Single().EmployeeId.ShouldNotBe(first.Items.Single().EmployeeId);
+
+		var emptyResponse = await Client.GetAsync(query.Replace("cIeN", "missing-department"));
+		emptyResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var empty = (await emptyResponse.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions))!;
+		empty.TotalCount.ShouldBe(0);
+		empty.Items.ShouldBeEmpty();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Day_Should_Aggregate_The_Filtered_Roster_And_Load_Only_Page_Details()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var marker = $"Paged{Guid.NewGuid():N}"[..12];
+		var joined = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+		var date = new DateOnly(2026, 4, 11);
+		var present = await CreateActiveEmployeeAsync(marker + "A", dateOfJoining: joined);
+		var onLeave = await CreateActiveEmployeeAsync(marker + "B", dateOfJoining: joined);
+		var pending = await CreateActiveEmployeeAsync(marker + "C", dateOfJoining: joined);
+		await InsertAttendanceForTestAsync(present.Id, date, EmployeeAttendanceStatusType.Present, "Page notes");
+		await InsertLeaveForAttendanceAsync(onLeave.Id, date, date, EmployeeLeaveStatusType.Approved);
+
+		var url = $"{BaseUrl}/day?attendanceDate={date:yyyy-MM-dd}&search={marker}&maxResultCount=1";
+		TakeAttendanceDayResponse first;
+		using (var attendanceSql = new SelectCommandCapture("EmployeeAttendances"))
+		{
+			first = (await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(url, JsonOptions))!;
+			attendanceSql.Commands.ShouldContain(sql => sql.Contains("GROUP BY") && sql.Contains("COUNT("));
+			attendanceSql.Commands.ShouldContain(sql => sql.Contains("Remarks") && sql.Contains("EmployeeId"));
+			attendanceSql.Commands.ShouldNotContain(sql => sql.Contains("Remarks") && sql.Contains("CreationTime"));
+		}
+		first.TotalCount.ShouldBe(3);
+		first.Items.Single().EmployeeId.ShouldBe(present.Id);
+		first.Items.Single().Remarks.ShouldBe("Page notes");
+		first.Summary.Present.ShouldBe(1);
+		first.Summary.OnLeave.ShouldBe(1);
+		first.Summary.NotMarked.ShouldBe(1);
+
+		var next = (await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(url + "&skipCount=1", JsonOptions))!;
+		next.Items.Single().EmployeeId.ShouldBe(onLeave.Id);
+		next.Items.Single().Status.ShouldBe(TakeAttendanceStatus.OnLeave);
+		JsonSerializer.Serialize(next.Summary).ShouldBe(JsonSerializer.Serialize(first.Summary));
+
+		var empty = (await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(url + "&skipCount=3", JsonOptions))!;
+		empty.Items.ShouldBeEmpty();
+		empty.TotalCount.ShouldBe(3);
+		JsonSerializer.Serialize(empty.Summary).ShouldBe(JsonSerializer.Serialize(first.Summary));
+
+		var query = new HrOperationalTableQueryRequest
+		{
+			Table = "hr-manual-attendance",
+			Query = JsonSerializer.SerializeToElement(new { attendanceDate = $"{date:yyyy-MM-dd}", search = marker }),
+			Size = 1,
+			Criteria = new() { Sorts = [new() { Column = "fullName", Direction = "desc" }] }
+		};
+		using var sorted = await Client.PostAsJsonAsync("/api/hr/table-query", query, JsonOptions);
+		sorted.StatusCode.ShouldBe(HttpStatusCode.OK, await sorted.Content.ReadAsStringAsync());
+		var sortedPage = (await sorted.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions))!;
+		sortedPage.TotalCount.ShouldBe(3);
+		sortedPage.Items.Single().EmployeeId.ShouldBe(pending.Id);
+
+		using var denied = Factory.CreateClient();
+		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.HR.Reports.Export);
+		using var deniedResponse = await denied.PostAsJsonAsync("/api/hr/table-query", query, JsonOptions);
+		deniedResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Day_Should_Find_The_Displayed_Name_Without_A_Middle_Name()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var marker = $"Teacher{Guid.NewGuid():N}"[..15];
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker,
+			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		employee.MiddleName.ShouldBeNullOrWhiteSpace();
+		var search = Uri.EscapeDataString($"{employee.FirstName} {employee.LastName}".ToUpperInvariant());
+
+		var response = await Client.GetAsync($"{BaseUrl}/day?attendanceDate=2026-04-10&search={search}");
+
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var day = await response.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions);
+		day!.Items.Single().EmployeeId.ShouldBe(employee.Id);
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -73,8 +210,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"HolidayDay{Guid.NewGuid():N}";
-		await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		await CreateActiveEmployeeAsync(
 			marker,
 			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
 
@@ -103,8 +239,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"OnLeaveFull{Guid.NewGuid():N}",
 			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 		var leaveId = await InsertLeaveForAttendanceAsync(
@@ -139,8 +274,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"OnLeaveHalf{Guid.NewGuid():N}",
 			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 		await InsertLeaveForAttendanceAsync(
@@ -172,8 +306,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"OnLeaveOverride{Guid.NewGuid():N}",
 			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 		await InsertLeaveForAttendanceAsync(
@@ -249,8 +382,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"OnLeaveRoundTrip{Guid.NewGuid():N}",
 			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 		var leaveId = await InsertLeaveForAttendanceAsync(
@@ -298,8 +430,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"OnLeaveOutside{Guid.NewGuid():N}",
 			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 		await InsertLeaveForAttendanceAsync(
@@ -332,8 +463,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"OnLeaveNonApproved{status}{Guid.NewGuid():N}",
 			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
 		await InsertLeaveForAttendanceAsync(employee.Id, attendanceDate, attendanceDate, status);
@@ -481,10 +611,10 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 		var uniqueName = $"LeftEditableHistory{Guid.NewGuid():N}";
 		var historicalDate = DateTime.UtcNow.AddDays(-1);
-		var created = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var created = await CreateActiveEmployeeAsync(
 			uniqueName,
 			dateOfJoining: DateTime.UtcNow.AddDays(-2));
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, created.Id, EmployeeTestHelper.DefaultShiftId);
 
 		var initialSave = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new TakeAttendanceSaveInput
 		{
@@ -576,12 +706,10 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 		var marker = $"MixedCapture{Guid.NewGuid():N}";
 		var attendanceDate = DateTime.UtcNow.AddDays(-1);
-		var manualStatusEmployee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var manualStatusEmployee = await CreateActiveEmployeeAsync(
 			$"{marker}Status",
 			dateOfJoining: attendanceDate.AddDays(-10));
-		var manualTimeEmployee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var manualTimeEmployee = await CreateActiveEmployeeAsync(
 			$"{marker}Time",
 			dateOfJoining: attendanceDate.AddDays(-10));
 		await AssignCaptureModePolicyAsync(manualStatusEmployee.Id, DateOnly.FromDateTime(attendanceDate), AttendanceCaptureMode.ManualStatus);
@@ -606,8 +734,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = DateTime.UtcNow.AddDays(-1);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"ManualStatusSave{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.AddDays(-10));
 		await AssignCaptureModePolicyAsync(employee.Id, DateOnly.FromDateTime(attendanceDate), AttendanceCaptureMode.ManualStatus);
@@ -642,10 +769,10 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 		var attendanceDate = DateTime.UtcNow.AddDays(-1);
 		var attendanceDateOnly = DateOnly.FromDateTime(attendanceDate);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"ManualTimeSave{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.AddDays(-10));
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
 		await AssignCaptureModePolicyAsync(employee.Id, attendanceDateOnly, AttendanceCaptureMode.ManualWithTime);
 
 		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new TakeAttendanceSaveInput
@@ -680,8 +807,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 		var attendanceDate = new DateTime(2026, 4, 9);
 		var attendanceDateOnly = DateOnly.FromDateTime(attendanceDate);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"ManualAbsentZeroTime{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.AddDays(-10));
 		await AssignCaptureModePolicyAsync(employee.Id, attendanceDateOnly, AttendanceCaptureMode.ManualWithTime);
@@ -720,10 +846,10 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
 		var mismatchedPunchDate = attendanceDate.AddMonths(-1);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"ManualDateTimePunch{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
 		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualWithTime);
 
 		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new TakeAttendanceSaveInput
@@ -758,8 +884,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = new DateOnly(2026, 4, 11);
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
+		var employee = await CreateActiveEmployeeAsync(
 			$"ArchivedAttendancePolicy{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.AddDays(-10).ToDateTime(TimeOnly.MinValue));
 		var policyContext = await AssignArchivableAttendancePolicyAsync(employee.Id, attendanceDate);
@@ -830,40 +955,22 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task SaveDay_Should_Reject_Overnight_Shift_For_Worked_Time_Evaluation()
+	public async Task Work_Shift_Should_Reject_Overnight_Schedule_Before_Attendance()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
-			$"ManualOvernightShift{Guid.NewGuid():N}",
-			dateOfJoining: attendanceDate.AddDays(-10).ToDateTime(TimeOnly.MinValue));
-		var overnightShiftId = await InsertShiftAsync(
-			$"Overnight Manual Test {Guid.NewGuid():N}",
-			new TimeOnly(22, 0),
-			new TimeOnly(6, 0));
-		await AssignEmployeeShiftAsync(employee.Id, overnightShiftId);
-		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualWithTime);
-
-		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new TakeAttendanceSaveInput
+		// The employee catalogue rejects this schedule before it can become an
+		// assignment. A school-shift ID cannot be inserted into an employee FK.
+		var response = await Client.PostAsJsonAsync("/api/hr/work-shifts", new SaveWorkShiftInput
 		{
-			AttendanceDate = attendanceDate.ToString("yyyy-MM-dd"),
-			Entries =
-			[
-				new TakeAttendanceSaveEntryDto
-				{
-					EmployeeId = employee.Id,
-					StatusWire = "PRESENT",
-					InTime = "22:00:00",
-					OutTime = "23:00:00"
-				}
-			]
+			ShiftName = $"Overnight Manual Test {Guid.NewGuid():N}",
+			StartTime = new TimeOnly(22, 0),
+			EndTime = new TimeOnly(6, 0)
 		}, JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var payload = await response.Content.ReadAsStringAsync();
-		payload.ShouldContain(HRErrorCodes.AttendancePolicyEvaluationInvalidShift);
+		payload.ShouldContain(HRErrorCodes.WorkShiftInvalid);
 	}
 
 	[Fact]
@@ -972,6 +1079,13 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 			doc.RootElement.GetProperty("status").GetInt32().ShouldBe(400);
 			doc.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace();
 		}
+	}
+
+	private async Task<PersonalInfoResponse> CreateActiveEmployeeAsync(string name, DateTime dateOfJoining)
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, name, dateOfJoining: dateOfJoining);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		return employee;
 	}
 
 	private async Task AssertAttendanceStageAsync(Guid employeeId, DateOnly attendanceDate, Guid expectedStageId)
@@ -1305,49 +1419,6 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		leavePolicy.ReplaceRules([leavePolicyRule, unpaidRule]);
 		await leavePolicyRepository.InsertAsync(leavePolicy, autoSave: false);
 		return leavePolicy.Id;
-	}
-
-	private async Task<Guid> InsertShiftAsync(
-		string shiftName,
-		TimeOnly startTime,
-		TimeOnly endTime)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var shiftRepository = scope.ServiceProvider.GetRequiredService<IRepository<ShiftManagement, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var shift = await shiftRepository.InsertAsync(new ShiftManagement
-			{
-				ShiftName = shiftName,
-				StartTime = startTime,
-				EndTime = endTime
-			}, autoSave: false);
-			await uow.CompleteAsync();
-			return shift.Id;
-		}
-	}
-
-	private async Task AssignEmployeeShiftAsync(Guid employeeId, Guid shiftId)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var employeeRepository = scope.ServiceProvider.GetRequiredService<IRepository<Employee, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var employee = await employeeRepository.GetAsync(employeeId);
-			employee.ShiftId = shiftId;
-			await employeeRepository.UpdateAsync(employee, autoSave: false);
-			await uow.CompleteAsync();
-		}
 	}
 
 	private async Task<Guid> InsertLeaveForAttendanceAsync(

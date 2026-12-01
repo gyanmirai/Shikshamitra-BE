@@ -49,6 +49,8 @@ public static partial class HRErrorCodes
 	public const string LeaveYearEndSettlementNotFound = "HR:Leave:020041";
 	public const string LeaveYearEndSettlementAlreadyFinalized = "HR:Leave:020042";
 	public const string LeaveYearEndSettlementFinalizeBlocked = "HR:Leave:020043";
+	public const string LeaveYearEndSettlementReviewStale = "HR:Leave:020044";
+	public const string LeaveYearEndSettlementScopeRequired = "HR:Leave:020045";
 	public const string AttendanceInvalidDateFormat = "HR:Attendance:020301";
 	public const string AttendanceEndDateBeforeStartDate = "HR:Attendance:020302";
 	public const string AttendanceDateRangeTooLarge = "HR:Attendance:020303";
@@ -64,6 +66,7 @@ public static partial class HRErrorCodes
 	public const string AttendancePolicyEvaluationInvalidPunches = "HR:Attendance:020313";
 	public const string TakeAttendanceHolidayNotAllowed = "HR:Attendance:020314";
 	public const string TakeAttendanceApprovedLeaveMutationNotAllowed = "HR:Attendance:020315";
+	public const string AttendancePayrollLocked = "HR:Attendance:020316";
 	public const string LeaveFileTooLarge = "HR:Leave:020101";
 	public const string LeaveFileEmpty = "HR:Leave:020102";
 	public const string LeaveFileInvalidExtension = "HR:Leave:020103";

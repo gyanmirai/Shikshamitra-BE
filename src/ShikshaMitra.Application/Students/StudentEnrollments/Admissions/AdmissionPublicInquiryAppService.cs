@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Application.Communication;
 using ShikshaMitra.TenantSettings.EducationBoards;
@@ -14,10 +15,12 @@ using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
@@ -39,13 +42,42 @@ public class AdmissionPublicInquiryAppService(
 	AdmissionInquiryAvailabilityService availabilityService,
 	CommunicationAppService communications,
 	IDataFilter dataFilter, SchoolIdentityReadService schoolIdentity,
-	SchoolIdentityDocumentService identityDocuments) : ApplicationService, IAdmissionPublicInquiryAppService
+	SchoolIdentityDocumentService identityDocuments,
+	IDataProtectionProvider dataProtection) : ApplicationService, IAdmissionPublicInquiryAppService
 {
 	private const string LinkUnavailable = "Admissions.PublicInquiry.LinkUnavailable";
+	private const string CopyTokenUnavailable = "Admissions.PublicInquiry.CopyTokenUnavailable";
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View)]
-	public async Task<List<AdmissionPublicInquiryLinkDto>> GetLinksAsync() =>
-		(await links.GetListAsync()).OrderByDescending(item => item.CreationTime).Select(Map).ToList();
+	public async Task<List<AdmissionPublicInquiryLinkDto>> GetLinksAsync()
+	{
+		var canViewCycles = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Admissions.View);
+		var canViewForms = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.View);
+		var tenantId = CurrentTenant.Id;
+		var linkQuery = await links.GetQueryableAsync();
+		var cycleQuery = (await cycles.GetQueryableAsync())
+			.Where(cycle => canViewCycles && cycle.TenantId == tenantId);
+		if (canViewCycles)
+		{
+			var studentScope = LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>();
+			var (hasAllAcademicYears, academicYearIds) = await studentScope.GetCurrentUserAcademicYearScopeAsync();
+			if (!hasAllAcademicYears)
+				cycleQuery = cycleQuery.Where(cycle => Enumerable.Contains(academicYearIds, cycle.AcademicYearId));
+		}
+		var formQuery = (await forms.GetQueryableAsync())
+			.Where(form => canViewForms && form.Purpose == AdmissionFormPurpose.Inquiry);
+
+		var rows = await AsyncExecuter.ToListAsync(
+			from link in linkQuery
+			join cycle in cycleQuery on link.AdmissionCycleId equals cycle.Id into matchingCycles
+			from cycle in matchingCycles.DefaultIfEmpty()
+			join form in formQuery on link.InquiryFormDefinitionId equals (Guid?)form.Id into matchingForms
+			from form in matchingForms.DefaultIfEmpty()
+			orderby link.CreationTime descending
+			select new { Link = link, CycleName = cycle == null ? null : cycle.Name, FormName = form == null ? null : form.Name });
+
+		return rows.Select(row => Map(row.Link, row.CycleName ?? string.Empty, row.FormName ?? string.Empty)).ToList();
+	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View)]
 	public async Task<List<AdmissionPublicInquiryLinkOptionDto>> GetLinkOptionsAsync(Guid admissionCycleId)
@@ -60,6 +92,7 @@ public class AdmissionPublicInquiryAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add)]
+	[UnitOfWork(isTransactional: true)]
 	public async Task<AdmissionPublicInquiryLinkCreatedDto> CreateLinkAsync(CreateAdmissionPublicInquiryLinkDto input)
 	{
 		if (input.AdmissionCycleId == Guid.Empty || !input.InquiryFormDefinitionId.HasValue ||
@@ -75,10 +108,12 @@ public class AdmissionPublicInquiryAppService(
 		if (!await AsyncExecuter.AnyAsync(activeOfferings.Where(offering => offering.InquiryFormDefinitionId == input.InquiryFormDefinitionId)))
 			throw new BusinessException(AdmissionErrorCodes.PublicInquiryOfferingRequired,
 				"Choose a published inquiry form linked to an accessible active Offering in this period.").WithData("PeriodName", cycle.Name);
+		await EnsureLinkNameAvailableAsync(input.Name);
 		var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 		var link = new AdmissionPublicInquiryLink(GuidGenerator.Create(), CurrentTenant.Id,
 			cycle.Id, null, input.Name, Hash(token), input.Source,
 			input.SourceDetail, input.ExpiresAtUtc, input.InquiryFormDefinitionId);
+		link.SetPublicToken(link.TokenHash, TokenProtector(link).Protect(token));
 		await links.InsertAsync(link, autoSave: true);
 		var result = new AdmissionPublicInquiryLinkCreatedDto
 		{
@@ -87,9 +122,88 @@ public class AdmissionPublicInquiryAppService(
 			InquiryFormDefinitionId = link.InquiryFormDefinitionId,
 			Name = link.Name, Source = link.Source, SourceDetail = link.SourceDetail,
 			ExpiresAtUtc = link.ExpiresAtUtc, IsActive = link.IsActive,
+			CanCopy = true,
 			ConcurrencyStamp = link.ConcurrencyStamp
 		};
 		return result;
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add)]
+	[UnitOfWork(isTransactional: true)]
+	public async Task<AdmissionPublicInquiryLinkDto> RenameLinkAsync(Guid id, RenameAdmissionPublicInquiryLinkDto input)
+	{
+		var link = await links.FindAsync(id) ?? throw new EntityNotFoundException(typeof(AdmissionPublicInquiryLink), id);
+		if (string.IsNullOrWhiteSpace(input.ConcurrencyStamp) || link.ConcurrencyStamp != input.ConcurrencyStamp)
+			throw new BusinessException(AdmissionIntakeProfileErrorCodes.ConcurrencyConflict);
+		await EnsureLinkNameAvailableAsync(input.Name, id);
+		link.Rename(input.Name);
+		await links.UpdateAsync(link, autoSave: true);
+		return Map(link);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add)]
+	public async Task<AdmissionPublicInquiryLinkTokenDto> GetCopyTokenAsync(Guid id)
+	{
+		var link = await FindActiveTenantLinkAsync(id);
+		var protectedToken = link.FindProtectedToken();
+		if (!string.IsNullOrEmpty(protectedToken))
+		{
+			try
+			{
+				var token = TokenProtector(link).Unprotect(protectedToken);
+				if (string.Equals(Hash(token), link.TokenHash, StringComparison.Ordinal))
+					return new AdmissionPublicInquiryLinkTokenDto { Token = token };
+			}
+			catch (Exception exception) when (exception is CryptographicException or FormatException)
+			{
+				// The key may no longer be available. An explicit regeneration can replace this token.
+			}
+		}
+		throw new BusinessException(CopyTokenUnavailable);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add)]
+	[UnitOfWork(isTransactional: true)]
+	public async Task<AdmissionPublicInquiryLinkDto> RegenerateLinkAsync(Guid id, RegenerateAdmissionPublicInquiryLinkDto input)
+	{
+		await LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>()
+			.AcquireAsync(CurrentTenant.Id, id);
+		var link = await FindActiveTenantLinkAsync(id);
+		if (string.IsNullOrWhiteSpace(input.ConcurrencyStamp) || link.ConcurrencyStamp != input.ConcurrencyStamp)
+			throw new BusinessException(AdmissionIntakeProfileErrorCodes.ConcurrencyConflict);
+		var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+		link.SetPublicToken(Hash(token), TokenProtector(link).Protect(token));
+		await links.UpdateAsync(link, autoSave: true);
+		return Map(link);
+	}
+
+	private async Task<AdmissionPublicInquiryLink> FindActiveTenantLinkAsync(Guid id)
+	{
+		var tenantId = CurrentTenant.Id;
+		var link = await links.FindAsync(item => item.Id == id && item.TenantId == tenantId)
+			?? throw new EntityNotFoundException(typeof(AdmissionPublicInquiryLink), id);
+		if (!link.CanAccept(Clock.Now))
+			throw new BusinessException(LinkUnavailable);
+		return link;
+	}
+
+	private IDataProtector TokenProtector(AdmissionPublicInquiryLink link) =>
+		dataProtection.CreateProtector("AdmissionPublicInquiryLink.v1", link.TenantId?.ToString("D") ?? "host", link.Id.ToString("D"));
+
+	private async Task EnsureLinkNameAvailableAsync(string name, Guid? excludingId = null)
+	{
+		var tenantId = CurrentTenant.Id;
+		var normalizedName = name.Trim().ToUpperInvariant();
+		await LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquiryLinkNameLock>()
+			.AcquireAsync(tenantId, normalizedName);
+		var query = await links.GetQueryableAsync();
+		var names = await AsyncExecuter.ToListAsync(query.Where(link => link.TenantId == tenantId &&
+			!link.IsDeleted && (!excludingId.HasValue || link.Id != excludingId.Value)).Select(link => link.Name));
+		if (names.Any(existing => string.Equals(existing.Trim().ToUpperInvariant(), normalizedName, StringComparison.Ordinal)))
+			throw new BusinessException(AdmissionErrorCodes.PublicInquiryLinkNameExists,
+				"An inquiry link with this name already exists. Enter a different name.");
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionOfferings.Add)]
@@ -162,32 +276,15 @@ public class AdmissionPublicInquiryAppService(
 			var form = await forms.GetAsync(formId);
 			var sections = await formSections.GetListAsync(item => item.FormDefinitionId == formId);
 			var fields = await formFields.GetListAsync(item => item.FormDefinitionId == formId);
-			context.Form = new PublicAdmissionInquiryFormDto
-			{
-				Id = form.Id, Name = form.Name, Version = form.Version,
-				Sections = sections.OrderBy(item => item.DisplayOrder).Select(section => new PublicAdmissionInquirySectionDto
-				{
-					Code = section.Code, Name = section.Name, DisplayOrder = section.DisplayOrder,
-					VisibilityRuleJson = section.VisibilityRuleJson,
-					StepVisibilityRuleJson = section.StepVisibilityRuleJson,
-					Fields = fields.Where(field => field.SectionId == section.Id)
-						.OrderBy(field => field.DisplayOrder).Select(field => new PublicAdmissionInquiryFieldDto
-						{
-							Code = field.Code, Label = field.Label, FieldType = field.FieldType,
-							BindingType = field.BindingType, BindingKey = field.BindingKey,
-							Required = field.Required, ReadOnly = field.ReadOnly,
-							DisplayOrder = field.DisplayOrder, Placeholder = field.Placeholder,
-							HelpText = field.HelpText, DefaultValue = field.DefaultValue,
-							OptionsJson = field.OptionsJson, ValidationJson = field.ValidationJson,
-							VisibilityRuleJson = field.VisibilityRuleJson,
-							RequiredRuleJson = field.RequiredRuleJson
-						}).ToList()
-				}).ToList()
-			};
+			var projected = AdmissionPublicInquirySchema.Project(AdmissionFormAppService.Map(form, sections, fields));
+			context.Form = JsonSerializer.Deserialize<PublicAdmissionInquiryFormDto>(JsonSerializer.Serialize(projected))!;
 			var academicChoices = LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryAcademicOptionsService>();
 			foreach (var field in context.Form.Sections.SelectMany(section => section.Fields))
 				if (AdmissionFormMasterDataValidator.TrySource(AdmissionAcademicFormOptions.OptionsJson(field.Code, field.FieldType, field.OptionsJson), out var key, out _) && AdmissionAcademicFormOptions.IsAcademic(key))
+				{
+					field.OptionsSourceJson = AdmissionAcademicFormOptions.OptionsJson(field.Code, field.FieldType, field.OptionsJson);
 					field.OptionsJson = AdmissionAcademicFormOptions.SerializeOptions(await academicChoices.ForPublicOfferingAsync(key, selected));
+				}
 		}
 		return context;
 	}
@@ -225,6 +322,8 @@ public class AdmissionPublicInquiryAppService(
 	[AllowAnonymous]
 	public async Task SubmitPublicAsync(string token, SubmitPublicAdmissionInquiryDto input)
 	{
+		var units = LazyServiceProvider.LazyGetRequiredService<IUnitOfWorkManager>();
+		using var submission = units.Begin(requiresNew: units.Current?.Options.IsTransactional != true, isTransactional: true);
 		var (link, cycle) = await ResolveLinkAsync(token);
 		input.FormValues ??= [];
 		if (!input.ConsentToContact)
@@ -239,11 +338,37 @@ public class AdmissionPublicInquiryAppService(
 				throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput,
 					"Choose the board, medium and class belonging to this admission option.");
 			await availabilityService.EnsureAvailableForPublicAsync(offering);
+			var sourceId = offering.InquiryFormDefinitionId ?? throw new BusinessException(AdmissionErrorCodes.OfferingConfigurationIncomplete);
+			var source = AdmissionFormAppService.Map(await forms.GetAsync(sourceId),
+				await formSections.GetListAsync(section => section.FormDefinitionId == sourceId),
+				await formFields.GetListAsync(field => field.FormDefinitionId == sourceId));
+			var projected = AdmissionPublicInquirySchema.Project(source);
+			input = AdmissionPublicInquirySubmissionStore.ProjectInput(input, source, projected);
+			var fingerprint = AdmissionPublicInquirySubmissionStore.Fingerprint(input, projected);
+			await LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>().AcquireAsync(link.TenantId, link.Id);
+			// Re-read scalar eligibility after waiting, including whether this token is still current.
+			var now = Clock.Now;
+			var tokenHash = Hash(token);
+			if (!await AsyncExecuter.AnyAsync((await links.GetQueryableAsync()).Where(item => item.Id == link.Id && item.IsActive &&
+				item.TokenHash == tokenHash &&
+				item.AdmissionCycleId == cycle.Id && (!item.InquiryFormDefinitionId.HasValue || item.InquiryFormDefinitionId == sourceId) &&
+				(!item.ExpiresAtUtc.HasValue || item.ExpiresAtUtc > now))) ||
+				!await AsyncExecuter.AnyAsync((await cycles.GetQueryableAsync()).Where(item => item.Id == cycle.Id && item.Status == AdmissionCycleStatus.Published &&
+					item.StartDate.Date <= now.Date && item.EndDate.Date >= now.Date)) ||
+				!await AsyncExecuter.AnyAsync((await offerings.GetQueryableAsync()).Where(item => item.Id == offering.Id && item.IsActive &&
+					item.AdmissionCycleId == cycle.Id && item.InquiryFormDefinitionId == sourceId && item.EntryMode != AdmissionEntryMode.DirectRegistration)) ||
+				!await AsyncExecuter.AnyAsync((await forms.GetQueryableAsync()).Where(item => item.Id == sourceId && item.Status == AdmissionFormStatus.Published && item.Purpose == AdmissionFormPurpose.Inquiry)))
+				throw new BusinessException(LinkUnavailable);
+			await availabilityService.EnsureAvailableForPublicAsync(offering);
+			if (await LazyServiceProvider.LazyGetRequiredService<AdmissionPublicInquirySubmissionStore>().IsReplayAsync(link, input.RequestId, fingerprint))
+			{
+				await submission.CompleteAsync();
+				return;
+			}
 			var details = link.SourceDetail ?? link.Name;
 			if (!string.IsNullOrWhiteSpace(input.ClassInterest))
 				details = $"{details}; Class interest: {input.ClassInterest.Trim()}";
 			if (details.Length > 512) details = details[..512];
-			try
 			{
 				var inquiry = await inquiryService.CreateFromPublicLinkAsync(new CreateAdmissionInquiryDto
 				{
@@ -264,16 +389,16 @@ public class AdmissionPublicInquiryAppService(
 					SourceDetail = details,
 					FormValues = input.FormValues
 				}, null, offering.InquiryFormDefinitionId);
-				await communications.RecordPublicInquiryConsentAsync(
-					await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiry, Guid>>().GetAsync(inquiry.Id), link.Id);
+				var inquiryRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiry, Guid>>();
+				var captured = await inquiryRepository.GetAsync(inquiry.Id);
+				AdmissionPublicInquirySubmissionStore.Capture(captured, link.Id, input.RequestId, fingerprint);
+				await inquiryRepository.UpdateAsync(captured, autoSave: false);
+				await communications.RecordPublicInquiryConsentAsync(captured, link.Id);
 				await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("PublicInquiryConsent", "Guardian consented to admission inquiry contact.",
 					inquiry.ApplicantId, null, inquiry.Id,
 					JsonSerializer.Serialize(new { LinkId = link.Id, ConsentToContact = true })), autoSave: true);
 			}
-			catch (BusinessException error) when (error.Code == AdmissionErrorCodes.InquiryDuplicate)
-			{
-				// A public caller receives the same acknowledgement for an existing phone.
-			}
+			await submission.CompleteAsync();
 		}
 	}
 
@@ -332,17 +457,21 @@ public class AdmissionPublicInquiryAppService(
 				"Choose a published Inquiry form for this link.");
 	}
 
-	private static AdmissionPublicInquiryLinkDto Map(AdmissionPublicInquiryLink link) => new()
+	private static AdmissionPublicInquiryLinkDto Map(AdmissionPublicInquiryLink link,
+		string? cycleName = null, string? formName = null) => new()
 	{
 		Id = link.Id,
 		AdmissionCycleId = link.AdmissionCycleId,
+		AdmissionCycleName = cycleName,
 		CounsellorAssignmentProfileId = link.CounsellorAssignmentProfileId,
 		InquiryFormDefinitionId = link.InquiryFormDefinitionId,
+		InquiryFormName = formName,
 		Name = link.Name,
 		Source = link.Source,
 		SourceDetail = link.SourceDetail,
 		ExpiresAtUtc = link.ExpiresAtUtc,
 		IsActive = link.IsActive,
+		CanCopy = !string.IsNullOrEmpty(link.FindProtectedToken()),
 		ConcurrencyStamp = link.ConcurrencyStamp
 	};
 }

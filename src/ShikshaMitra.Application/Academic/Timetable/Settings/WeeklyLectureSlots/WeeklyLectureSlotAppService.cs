@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
+using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Academic.Timetable.Settings.LectureSlots;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.Standards;
@@ -12,6 +13,7 @@ using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Academic.Timetable.Settings.WeeklyLectureSlots;
 
@@ -23,7 +25,8 @@ public class WeeklyLectureSlotAppService(
     IRepository<Subject, Guid> subjectRepository,
     IRepository<ElectiveGroup, Guid> electiveGroupRepository,
     ILectureSlotConfigRepository lectureSlotConfigRepository,
-    IRepository<AssignedSubject, Guid> assignedSubjectRepository
+    IRepository<AssignedSubject, Guid> assignedSubjectRepository,
+    AcademicSettingsImpactNotificationService notifications
 ) : ApplicationService, IWeeklyLectureSlotAppService
 {
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Timetable_SettingsWeeklyLectures.View)]
@@ -128,12 +131,24 @@ public class WeeklyLectureSlotAppService(
     {
         var slot = await weeklyLectureSlotRepository.GetAsync(id);
         var standard = await standardRepository.GetAsync(slot.StandardId);
-        var subjects = await subjectRepository.GetListAsync();
-        var electiveGroupQueryable = await electiveGroupRepository.WithDetailsAsync(eg => eg.Subjects);
-        var electiveGroups = await AsyncExecuter.ToListAsync(electiveGroupQueryable);
         var capacityDict = await LoadAvailableCapacityAsync([slot.StandardId]);
         var publishedScopes = await LoadPublishedSubjectAssignmentScopesAsync([slot.StandardId]);
         var publishedSlotSubjects = GetPublishedWeeklyLectureSubjects(slot, publishedScopes);
+        var groupIds = publishedSlotSubjects.Where(subject => subject.ElectiveGroupId.HasValue)
+            .Select(subject => subject.ElectiveGroupId!.Value).Distinct().ToArray();
+        var electiveGroups = (await AsyncExecuter.ToListAsync((await electiveGroupRepository.GetQueryableAsync())
+            .Where(group => Enumerable.Contains(groupIds, group.Id))
+            .Select(group => new
+            {
+                group.Id, group.Name, group.Color,
+                SubjectIds = group.Subjects.Select(subject => subject.SubjectId).ToList()
+            }))).ToDictionary(group => group.Id);
+        var subjectIds = publishedSlotSubjects.Where(subject => subject.SubjectId.HasValue)
+            .Select(subject => subject.SubjectId!.Value)
+            .Concat(electiveGroups.Values.SelectMany(group => group.SubjectIds)).Distinct().ToArray();
+        var subjects = (await AsyncExecuter.ToListAsync((await subjectRepository.GetQueryableAsync())
+            .Where(subject => Enumerable.Contains(subjectIds, subject.Id))
+            .Select(subject => new { subject.Id, subject.Name, subject.Color }))).ToDictionary(subject => subject.Id);
 
         var totalLectures = publishedSlotSubjects.Sum(subject => subject.WeeklyLectures);
         var hasCapacity = capacityDict.TryGetValue(slot.StandardId, out var availableCapacity);
@@ -156,9 +171,9 @@ public class WeeklyLectureSlotAppService(
             Subjects = publishedSlotSubjects.Select(sub =>
             {
                 var subject = sub.SubjectId.HasValue
-                    ? subjects.FirstOrDefault(s => s.Id == sub.SubjectId.Value) : null;
+                    ? subjects.GetValueOrDefault(sub.SubjectId.Value) : null;
                 var electiveGroup = sub.ElectiveGroupId.HasValue
-                    ? electiveGroups.FirstOrDefault(eg => eg.Id == sub.ElectiveGroupId.Value) : null;
+                    ? electiveGroups.GetValueOrDefault(sub.ElectiveGroupId.Value) : null;
                 return new WeeklyLectureSubjectDetailDto
                 {
                     SubjectId = sub.SubjectId,
@@ -168,11 +183,11 @@ public class WeeklyLectureSlotAppService(
                     ElectiveGroupId = sub.ElectiveGroupId,
                     ElectiveGroupName = electiveGroup?.Name,
                     ElectiveGroupColor = electiveGroup?.Color,
-                    ElectiveGroupSubjects = electiveGroup?.Subjects.Select(c => new ElectiveGroupSubjectDto
+                    ElectiveGroupSubjects = electiveGroup?.SubjectIds.Select(subjectId => new ElectiveGroupSubjectDto
                     {
-                        Id = c.SubjectId,
-                        Name = subjects.FirstOrDefault(s => s.Id == c.SubjectId)?.Name ?? string.Empty,
-                        Color = subjects.FirstOrDefault(s => s.Id == c.SubjectId)?.Color
+                        Id = subjectId,
+                        Name = subjects.GetValueOrDefault(subjectId)?.Name ?? string.Empty,
+                        Color = subjects.GetValueOrDefault(subjectId)?.Color
                     }).ToList() ?? [],
                     WeeklyLectures = sub.WeeklyLectures
                 };
@@ -209,14 +224,19 @@ public class WeeklyLectureSlotAppService(
     }
 
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Timetable_SettingsWeeklyLectures.Add)]
-    public async Task<WeeklyLectureSlotDto> UpdateAsync(Guid id, UpdateWeeklyLectureSlotDto input)
+    [UnitOfWork(true)]
+    public virtual async Task<WeeklyLectureSlotDto> UpdateAsync(Guid id, UpdateWeeklyLectureSlotDto input)
     {
         var slot = await weeklyLectureSlotRepository.GetAsync(id);
+        var previous = slot.Subjects.ToArray();
 
         slot.ReplaceSubjects(input.Subjects.Select(s =>
             (GuidGenerator.Create(), s.SubjectId, s.ElectiveGroupId, s.WeeklyLectures)));
 
-        await weeklyLectureSlotRepository.UpdateAsync(slot);
+        var impacts = await notifications.PrepareWeeklyLectureUpdateAsync(slot, previous, CurrentUser.Id);
+        await weeklyLectureSlotRepository.UpdateAsync(slot, autoSave: impacts.Count != 0);
+        if (impacts.Count != 0)
+            await notifications.CaptureAsync(impacts, CurrentUser.Id);
 
         return await GetAsync(slot.Id);
     }

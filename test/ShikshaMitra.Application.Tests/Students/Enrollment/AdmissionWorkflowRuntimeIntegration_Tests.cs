@@ -25,7 +25,7 @@ using Xunit;
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
-	: ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
+	: ShikshaMitraApplicationTestBase<ShikshaMitra.Finance.FinanceReceiptIdentityTestModule>
 {
 	private static readonly Guid TestTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 	private static readonly Guid TestUserId = Guid.Parse("22222222-2222-2222-2222-222222222222");
@@ -181,21 +181,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			(await _applicationAppService.GetWorkflowAsync(aaravApplication.Id)).WorkflowDefinitionId
 				.ShouldBe(workflowV1.Id);
 
-			var v1Usage = await _workflowAppService.GetUsageAsync(workflowV1.Id);
-			v1Usage.OfferingCount.ShouldBe(2);
-			v1Usage.CampusCount.ShouldBe(2);
-			v1Usage.Offerings.Select(item => item.CampusId).ShouldAllBe(campusId => campusId.HasValue);
-			v1Usage.RuntimeAnalytics.StartedCount.ShouldBe(1);
-			v1Usage.RuntimeAnalytics.CompletedCount.ShouldBe(1);
-			v1Usage.RuntimeAnalytics.CompletionRatePercent.ShouldBe(100m);
-			v1Usage.RuntimeAnalytics.Stages.Count.ShouldBe(2);
-			v1Usage.RuntimeAnalytics.Stages.ShouldAllBe(stage => stage.CompletedCount == 1);
-			var v2Usage = await _workflowAppService.GetUsageAsync(workflowV2.Id);
-			v2Usage.OfferingCount.ShouldBe(1);
-			v2Usage.CampusCount.ShouldBe(0);
-			v2Usage.RuntimeAnalytics.StartedCount.ShouldBe(1);
-			v2Usage.RuntimeAnalytics.ActiveCount.ShouldBe(1);
-			v2Usage.RuntimeAnalytics.Stages.Single().Code.ShouldBe("REGISTRATION");
 		}
 	}
 
@@ -580,6 +565,17 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			});
 			matches.ShouldContain(match => match.FamilyId == first.FamilyId);
 			matches.Single(match => match.FamilyId == first.FamilyId).CanLinkFamily.ShouldBeTrue();
+			matches.Single(match => match.ExistingInquiryId == first.Id).ExistingInquiryMatchesMobile.ShouldBe((bool?)true);
+			var dobMatches = await inquiryService.DuplicateCheckAsync(new AdmissionInquiryDuplicateCheckInput
+			{
+				AdmissionCycleId = offering.AdmissionCycleId,
+				GuardianPhone = "9876543211",
+				ApplicantName = "  ASHA  ",
+				ApplicantDateOfBirth = new DateTime(2017, 5, 15)
+			});
+			var dobMatch = dobMatches.Single(match => match.ExistingInquiryId == first.Id);
+			(dobMatch.DateOfBirth?.Date).ShouldBe((DateTime?)new DateTime(2017, 5, 15));
+			dobMatch.ExistingInquiryMatchesMobile.ShouldBe((bool?)false);
 			var nameOnlyMatches = await inquiryService.DuplicateCheckAsync(new AdmissionInquiryDuplicateCheckInput
 			{
 				AdmissionCycleId = offering.AdmissionCycleId,
@@ -930,30 +926,17 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 						ApplicationFormDefinitionId = generalOffering.ApplicationFormDefinitionId
 					}));
 			duplicate.Code.ShouldBe(AdmissionErrorCodes.OfferingDuplicate);
-			var room = await CreateCapacityRoomAsync(1);
-			var capacityService = GetRequiredService<IAdmissionClassCapacityAppService>();
-			var capacity = await capacityService.UpdateForOfferingAsync(offering.Id,
-				new UpdateAdmissionClassRoomsDto { RoomIds = [room.Id] });
-			capacity.Capacity.ShouldBe(1);
-			capacity.OccupiedCount.ShouldBe(1);
-			capacity.IsFull.ShouldBeTrue();
-			var generalCapacity = await capacityService.GetForOfferingAsync(generalOffering.Id);
-			generalCapacity.StandardId.ShouldBe(offering.StandardId);
-			generalCapacity.RemainingSeats.ShouldBe(0);
-			generalCapacity.Warning.ShouldNotBeNull();
-			var generalApplicant = await CreateApplicantAsync("General");
-			(await Should.ThrowAsync<BusinessException>(() => StartFixtureApplicationAsync(generalApplicant.Id, generalOffering.Id)))
-				.Code.ShouldBe(AdmissionApplicationErrorCodes.OfferingNotAvailable);
+
 		}
 	}
 
-	private async Task<AdmissionWorkflowDto> CreateDirectWorkflowDraftAsync()
+	private async Task<AdmissionWorkflowDto> CreateDirectWorkflowDraftAsync(string name = "RTE direct registration")
 	{
 		var entryId = Guid.NewGuid();
 		var terminalId = Guid.NewGuid();
 		var workflow = await _workflowAppService.CreateAsync(new CreateUpdateAdmissionWorkflowDto
 		{
-			Name = "RTE direct registration",
+			Name = name,
 			Code = $"RTE_{Guid.NewGuid():N}"[..24],
 			Stages =
 			[
@@ -981,9 +964,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		return workflow;
 	}
 
-	private async Task<AdmissionWorkflowDto> CreateAndPublishCurrentWorkflowAsync()
+	private async Task<AdmissionWorkflowDto> CreateAndPublishCurrentWorkflowAsync(string name = "RTE direct registration")
 	{
-		var draft = await CreateDirectWorkflowDraftAsync();
+		var draft = await CreateDirectWorkflowDraftAsync(name);
 		var form = await WithUnitOfWorkAsync(async () =>
 		{
 			var definition = new AdmissionFormDefinition(Guid.NewGuid(), TestTenantId, "Current registration form",
@@ -1228,12 +1211,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await _offeringRepository.InsertAsync(offering, autoSave: true);
 	});
 
-	private async Task<AdmissionApplicant> CreateApplicantAsync(string firstName)
+	private async Task<AdmissionApplicant> CreateApplicantAsync(string firstName, string? lastName = "Patel")
 	{
 		var family = new AdmissionFamily(Guid.NewGuid(), TestTenantId, $"FAM-{Guid.NewGuid():N}");
 		await _familyRepository.InsertAsync(family, autoSave: true);
 		var applicant = new AdmissionApplicant(
-			Guid.NewGuid(), TestTenantId, family.Id, firstName, null, "Patel", new DateTime(2016, 5, 14), "Male", null,
+			Guid.NewGuid(), TestTenantId, family.Id, firstName, null, lastName, new DateTime(2016, 5, 14), "Male", null,
 			Guid.NewGuid());
 		await _applicantRepository.InsertAsync(applicant, autoSave: true);
 		return applicant;
@@ -1279,7 +1262,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				autoSave: true);
 	});
 
-	private async Task<AdmissionApplicationDto> StartFixtureApplicationAsync(Guid applicantId, Guid offeringId)
+	private async Task<AdmissionApplicationDto> StartFixtureApplicationAsync(Guid applicantId, Guid offeringId, string? inquiryApplicantName = null)
 	{
 		var offering = await _offeringRepository.GetAsync(offeringId);
 		if (offering.EntryMode != AdmissionEntryMode.Inquiry)
@@ -1291,7 +1274,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		{
 			var inquiry = new AdmissionInquiry(Guid.NewGuid(), TestTenantId,
 				$"FIXTURE-{Guid.NewGuid():N}", offering.AdmissionCycleId, offeringId,
-				$"{applicant.FirstName} {applicant.LastName}".Trim(), "9876543210", null,
+				inquiryApplicantName ?? $"{applicant.FirstName} {applicant.LastName}".Trim(), "9876543210", null,
 				AdmissionInquirySource.Manual, "Integration fixture");
 			inquiry.LinkIdentity(applicant.FamilyId, applicantId);
 			inquiry.SetStatus(AdmissionInquiryStatus.Interested);

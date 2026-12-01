@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum.Settings;
+using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.Security.UserScope;
@@ -11,8 +12,10 @@ using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Academic.HomeworkAssignment;
 
@@ -31,6 +34,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		private readonly StudentSubmissionManager _submissionManager;
 		private readonly IUserScopeService _userScopeService;
 		private readonly IAsyncQueryableExecuter _asyncExecuter;
+	private readonly LearningTaskFeedbackEventCapture _feedbackEvents;
 
 
 	public AssignmentFeedbackAppService(
@@ -42,7 +46,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			IAssignmentTypeRepository assignmentTypeRepository,
 			StudentSubmissionManager submissionManager,
 			IUserScopeService userScopeService,
-			IAsyncQueryableExecuter asyncExecuter
+			IAsyncQueryableExecuter asyncExecuter,
+		LearningTaskFeedbackEventCapture feedbackEvents
 
 	)
 	{
@@ -55,6 +60,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 			_submissionManager = submissionManager;
 			_userScopeService = userScopeService;
 			_asyncExecuter = asyncExecuter;
+		_feedbackEvents = feedbackEvents;
 
 	}
 
@@ -66,6 +72,18 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		Guid academicMediumId,
 		GetAssignmentSubmissionsFilterDto filter
 	)
+		=> await ReadSubmissionsAsync(academicMediumId, filter, null);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_AssessmentAndFeedback.View)]
+	public async Task<HomeworkSubmissionDto> GetSubmissionAsync(Guid academicMediumId, Guid studentId,
+		GetAssignmentSubmissionsFilterDto filter)
+	{
+		var result = await ReadSubmissionsAsync(academicMediumId, filter, studentId);
+		return result.Data.SingleOrDefault() ?? throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+	}
+
+	private async Task<AssignmentSubmissionsResponseDto> ReadSubmissionsAsync(Guid academicMediumId,
+		GetAssignmentSubmissionsFilterDto filter, Guid? studentId)
 	{
 		// 1. Get assignment with division schedules (eager loading)
 		var queryable = await _assignmentRepository.WithDetailsAsync(a => a.DivisionSchedules, a => a.AssignmentType);
@@ -81,6 +99,9 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 
 			EnsureEvaluationRequired(assignment);
 			await EnsureCurrentUserCanAccessDivisionAsync(assignment, filter.DivisionId, nameof(GetSubmissionsAsync));
+			if ((filter.Lightweight || studentId.HasValue) &&
+				(assignment.StandardId != filter.ClassId || assignment.SubjectId != filter.SubjectId))
+				throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
 			// 2. Validate requested division is in assignment.DivisionSchedules
 
 		var divisionSchedule = assignment.DivisionSchedules
@@ -96,7 +117,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		var studentsQuery = await _studentRepository.GetQueryableAsync();
 		var students = await _asyncExecuter.ToListAsync(
 			studentsQuery.Where(s =>
-				s.DivisionId == filter.DivisionId
+				(!studentId.HasValue || s.Id == studentId.Value)
+				&& s.DivisionId == filter.DivisionId
 				&& s.StandardId == filter.ClassId
 				&& s.AcademicMediumId == academicMediumId
 				&& s.Status == StudentLifeCycleStatusEnum.Enrolled
@@ -108,10 +130,15 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		);
 
 		// 4. Get existing submissions for this assignment and division
-		var submissions = await _submissionRepository.GetSubmissionsByAssignmentAndDivisionAsync(
-			filter.AssignmentId,
-			filter.DivisionId
-		);
+		if (studentId.HasValue && students.Count == 0)
+			throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+		var submissionsQuery = (await _submissionRepository.GetQueryableAsync()).Where(row =>
+			row.AssignmentId == filter.AssignmentId && row.DivisionId == filter.DivisionId &&
+			(!studentId.HasValue || row.StudentId == studentId.Value));
+		if (studentId.HasValue)
+			submissionsQuery = await EvaluationSubmissionRead.KeepLatestAsync(submissionsQuery, _asyncExecuter);
+		var submissions = await _asyncExecuter.ToListAsync(EvaluationSubmissionRead.Project(submissionsQuery,
+			filter.Lightweight && !studentId.HasValue));
 
 		// Use the latest row if legacy data already contains duplicate submissions.
 		var submissionDict = submissions
@@ -253,7 +280,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 	/// Gives or updates feedback for a student's assignment
 	/// </summary>
 	[Authorize(ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_AssessmentAndFeedback.Add)]
-	public async Task<FeedbackResponseDto> GiveFeedbackAsync(
+	[UnitOfWork(true)]
+	public virtual async Task<FeedbackResponseDto> GiveFeedbackAsync(
 		Guid assignmentId,
 		Guid studentId,
 		Guid academicMediumId,
@@ -274,7 +302,9 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		EnsureAssignmentOpenForEvaluation(assignment);
 
 		// 2. Validate student exists and get their division
-		var student = await _studentRepository.GetAsync(studentId);
+		var student = await _asyncExecuter.FirstOrDefaultAsync((await _studentRepository.GetQueryableAsync())
+			.Where(x => x.Id == studentId).Select(x => new { x.DivisionId }))
+			?? throw new EntityNotFoundException(typeof(Student), studentId);
 
 		// 3. Get division schedule for student's division
 		var divisionSchedule = assignment.DivisionSchedules
@@ -323,6 +353,8 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 		EnsureSubmissionCanBeEvaluated(submission);
 
 		// 6. Update feedback
+		var previousStatus = submission.Status;
+		var startsRevisionRequest = LearningTaskFeedbackEventCapture.StartsRevisionRequest(submission, input.Status);
 		submission.UpdateFeedback(
 			input.Marks,
 			input.TotalMarks,
@@ -334,6 +366,7 @@ public class AssignmentFeedbackAppService : ApplicationService, IAssignmentFeedb
 
 		// 7. Save changes
 		await _submissionRepository.UpdateAsync(submission, autoSave: true);
+		await _feedbackEvents.CaptureAsync(submission, previousStatus, CurrentUser.Id, startsRevisionRequest);
 
 		// 8. Build and return response
 		return new FeedbackResponseDto

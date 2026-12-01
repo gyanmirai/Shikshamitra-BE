@@ -194,10 +194,22 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
             return suggestions;
         }
 
-        var rooms = await _roomRepository.GetListAsync();
-        var buildings = await _buildingRepository.GetListAsync();
-        var floors = await _floorRepository.GetListAsync();
-        var roomTypes = await _roomTypeRepository.GetListAsync();
+        var roomIds = suggestions.Select(suggestion => suggestion.RoomId).Distinct().ToArray();
+        var buildingIds = suggestions.Select(suggestion => suggestion.BuildingId).Distinct().ToArray();
+        var floorIds = suggestions.Select(suggestion => suggestion.FloorId).Distinct().ToArray();
+        var rooms = await AsyncExecuter.ToListAsync((await _roomRepository.GetQueryableAsync())
+            .Where(room => Enumerable.Contains(roomIds, room.Id))
+            .Select(room => new { room.Id, room.RoomTypeId }));
+        var roomTypeIds = rooms.Select(room => room.RoomTypeId).Distinct().ToArray();
+        var buildings = await AsyncExecuter.ToListAsync((await _buildingRepository.GetQueryableAsync())
+            .Where(building => Enumerable.Contains(buildingIds, building.Id))
+            .Select(building => new { building.Id, building.BuildingName }));
+        var floors = await AsyncExecuter.ToListAsync((await _floorRepository.GetQueryableAsync())
+            .Where(floor => Enumerable.Contains(floorIds, floor.Id))
+            .Select(floor => new { floor.Id, floor.FloorName }));
+        var roomTypes = await AsyncExecuter.ToListAsync((await _roomTypeRepository.GetQueryableAsync())
+            .Where(roomType => Enumerable.Contains(roomTypeIds, roomType.Id))
+            .Select(roomType => new { roomType.Id, roomType.RoomTypeName }));
 
         var roomLookup = rooms.ToDictionary(room => room.Id);
         var buildingLookup = buildings.ToDictionary(building => building.Id, building => building.BuildingName);
@@ -245,7 +257,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         {
             foreach (var scope in calendarScopes)
                 EnsureNoCriticalConflicts(await _conflictService.CheckScopedConflictsAsync(scope, input.RoomId, input.Date,
-                    input.StartTime, input.EndTime, teacherId: input.TeacherId), "Cannot complete booking");
+                    input.StartTime, input.EndTime, teacherId: input.TeacherId, enforceAcademicCalendar: false), "Cannot complete booking");
         }
 
         var isAdmin = IsAdministrator();
@@ -291,7 +303,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
 
                 if (isAdmin)
                 {
-                    subReservation.Approve(approverId);
+                    subReservation.Approve(approverId, notify: false);
                 }
 
                 await EnsureCanAccessReservationAsync(subReservation, "room-reservation-create");
@@ -311,6 +323,10 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         if (isAdmin)
         {
             mainReservation.Approve(approverId);
+        }
+        else
+        {
+            mainReservation.RequestApprovalNotice();
         }
 
         await EnsureCanAccessReservationAsync(mainReservation, "room-reservation-create");
@@ -576,7 +592,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
                 !r.IsRecurring);
             foreach (var child in children)
             {
-                child.Cancel(CurrentUser.Id ?? Guid.Empty, reason);
+                child.Cancel(CurrentUser.Id ?? Guid.Empty, reason, notify: false);
                 await _reservationRepository.UpdateAsync(child);
             }
         }
@@ -629,13 +645,17 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         creatorUserId != currentUserId &&
         (isPrivilegedRoomOperator || visibleUserIds.Contains(creatorUserId));
 
-    private bool IsAdministrator() => CurrentUser.Roles.Any(role =>
+    private bool IsAdministrator() => IsAdministrator(CurrentUser.Roles);
+
+    private static bool IsAdministrator(IEnumerable<string> roles) => roles.Any(role =>
         string.Equals(role, "administrator", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(role, "admin", StringComparison.OrdinalIgnoreCase));
 
-	private bool IsPrivilegedRoomOperator() =>
-		IsAdministrator() ||
-		CurrentUser.Roles.Any(role =>
+	private bool IsPrivilegedRoomOperator() => IsPrivilegedRoomOperator(CurrentUser.Roles);
+
+	private static bool IsPrivilegedRoomOperator(IEnumerable<string> roles) =>
+		IsAdministrator(roles) ||
+		roles.Any(role =>
 			string.Equals(role, "coordinator", StringComparison.OrdinalIgnoreCase) ||
 			string.Equals(role, "hod", StringComparison.OrdinalIgnoreCase) ||
 			string.Equals(role, "principal", StringComparison.OrdinalIgnoreCase));
@@ -667,7 +687,8 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
 
     private async Task<HashSet<Guid>> GetVisibleReservationUserIdsAsync(Guid currentUserId)
     {
-        var employees = await _employeeRepository.GetListAsync();
+        var employees = await AsyncExecuter.ToListAsync((await _employeeRepository.GetQueryableAsync())
+            .Select(employee => new { employee.Id, employee.UserId, employee.ReportingManagerId }));
         var currentEmployee = employees.FirstOrDefault(x => x.UserId == currentUserId);
         var visibleUserIds = new HashSet<Guid> { currentUserId };
 
@@ -677,6 +698,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         }
 
         var visited = new HashSet<Guid>();
+        var directReports = employees.ToLookup(employee => employee.ReportingManagerId);
         var queue = new Queue<Guid>();
         queue.Enqueue(currentEmployee.Id);
 
@@ -688,7 +710,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
                 continue;
             }
 
-            foreach (var employee in employees.Where(x => x.ReportingManagerId == managerId))
+            foreach (var employee in directReports[managerId])
             {
                 if (employee.UserId.HasValue)
                 {
@@ -723,7 +745,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
             foreach (var child in children)
             {
                 EnsureNoCriticalConflicts(await session.CheckAsync(ReservationWindow(child)), "Cannot approve booking");
-                child.Approve(CurrentUser.Id ?? Guid.Empty);
+                child.Approve(CurrentUser.Id ?? Guid.Empty, notify: false);
             }
             await _reservationRepository.UpdateManyAsync(children.Prepend(reservation));
         }
@@ -759,7 +781,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         {
             foreach (var scope in calendarScopes)
                 EnsureNoCriticalConflicts(await _conflictService.CheckScopedConflictsAsync(scope, reservation.RoomId, reservation.Date,
-                    reservation.StartTime, reservation.EndTime, reservation.Id, reservation.TeacherId), "Cannot approve booking");
+                    reservation.StartTime, reservation.EndTime, reservation.Id, reservation.TeacherId, enforceAcademicCalendar: false), "Cannot approve booking");
             return;
         }
         var conflicts = await _conflictService.CheckConflictsAsync(
@@ -781,7 +803,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
         reservation.Date, reservation.StartTime, reservation.EndTime, reservation.Id, reservation.TeacherId,
         reservation.StandardId, reservation.DivisionId, ReservationCalendarMedium(reservation));
 
-    private static Guid? ReservationCalendarMedium(RoomReservation reservation) =>
+    internal static Guid? ReservationCalendarMedium(RoomReservation reservation) =>
         reservation.ExtraProperties.TryGetValue("CalendarMediumId", out var value) &&
         Guid.TryParse(value?.ToString(), out var mediumId) ? mediumId : null;
 
@@ -850,7 +872,7 @@ public partial class RoomAvailabilityAppService : ApplicationService, IRoomAvail
                 !r.IsRecurring);
             foreach (var child in children)
             {
-                child.Reject(CurrentUser.Id ?? Guid.Empty, normalizedReason);
+                child.Reject(CurrentUser.Id ?? Guid.Empty, normalizedReason, notify: false);
                 await _reservationRepository.UpdateAsync(child);
             }
         }

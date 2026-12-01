@@ -49,12 +49,15 @@ public partial class StudentIdCardAppService
 	}
 	public async Task DeleteTemplateAsync(Guid id)
 	{
-		await EnsureTemplateActorAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Delete);
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Delete);
+		EnsureTenant();
 		try
 		{
 			using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
+			await access.EnsureActiveActorAsync();
 			var row = await FindTemplateRowAsync(id) ?? throw new EntityNotFoundException(typeof(StudentIdCardTemplate), id);
 			await ValidateAffectedMembersAsync(MapTemplate(row).Selection, null);
+			await EnsureTemplateHasNoLiveAssignmentsAsync(id);
 			await templates.DeleteAsync(row, autoSave: true);
 			await work.CompleteAsync();
 		}
@@ -74,7 +77,8 @@ public partial class StudentIdCardAppService
 				row = transferring ? rows.FirstOrDefault(t => !id.HasValue || t.Id == id) : await FindTemplateRowAsync(id);
 			if (id.HasValue && row == null) throw new EntityNotFoundException(typeof(StudentIdCardTemplate), id);
 			if (row != null && row.ConcurrencyStamp != input.ConcurrencyStamp) throw new BusinessException("Students:Records:IdTemplateConflict");
-			var previous = row == null ? null : MapTemplate(row).Selection;
+			var previousTemplate = row == null ? null : MapTemplate(row);
+			var previous = previousTemplate?.Selection;
 			if (draft.Selection == null) draft.Selection = previous ?? new();
 			else
 			{
@@ -82,6 +86,15 @@ public partial class StudentIdCardAppService
 			}
 			draft.Id = null; draft.ConcurrencyStamp = null; draft.SchoolIdentity = null; draft.SelectionRestricted = false;
 			await identityAssets.ValidateAndRetainAsync(draft.Logo, SchoolIdentityAssetKind.Logo);
+			if (draft.SchemaVersion == 2) draft.Signature ??= previousTemplate?.Signature;
+			if (draft.Signature != previousTemplate?.Signature || (draft.Signature != null &&
+				draft.LayoutJson != previousTemplate?.LayoutJson && SignatureLayers(draft) != SignatureLayers(previousTemplate)))
+			{
+				await AuthorizationService.CheckAsync(SchoolIdentityPermissions.View);
+				await AuthorizationService.CheckAsync(SchoolIdentityPermissions.AccessSignature);
+				if (draft.Signature != null)
+					await identityAssets.ValidateAndRetainAsync(draft.Signature, SchoolIdentityAssetKind.Signature, schoolDefaultOnly: true);
+			}
 			if (input.Selection != null && draft.Selection.StudentIds.Count > 0)
 			{
 				var selected = draft.Selection.StudentIds.ToHashSet();
@@ -129,12 +142,22 @@ public partial class StudentIdCardAppService
 	{
 		if (input == null || input.Name == null || input.Name.Length is < 1 or > 150 || input.SchoolName == null || input.HeaderText == null || input.FooterText == null || input.PrimaryColor == null || input.BackgroundColor == null || input.SchoolAddress == null ||
 			input.SchoolName.Length > 150 || input.SchoolAddress.Length > 300 || input.HeaderText.Length > 300 || input.FooterText.Length > 500 ||
-			!new[] { "formal-student", "modern-student", "vertical-badge", "visitor-style", "minimal", "photo-first" }.Contains(input.PresetKey) ||
+			!new[] { "formal-student", "modern-student", "vertical-badge", "visitor-style", "minimal", "photo-first", "classic-identity" }.Contains(input.PresetKey) ||
 			!new[] { "Horizontal", "Vertical" }.Contains(input.Orientation) || input.CardsPerPage is < 1 or > 10 ||
-			!Regex.IsMatch(input.PrimaryColor, "^#[0-9a-fA-F]{6}$") || !Regex.IsMatch(input.BackgroundColor, "^#[0-9a-fA-F]{6}$") || input.Fields == null || input.Fields.Count is < 1 or > 6 ||
-			input.Fields.Distinct().Count() != input.Fields.Count || input.Fields.Any(f => !AllowedFields.Contains(f))) throw new BusinessException("Students:Records:InvalidIdTemplate");
+			!Regex.IsMatch(input.PrimaryColor, "^#[0-9a-fA-F]{6}$") || !Regex.IsMatch(input.BackgroundColor, "^#[0-9a-fA-F]{6}$") ||
+			!StudentIdCardDesign.HasValidStudentFields(input.Fields, input.SchemaVersion)) throw new BusinessException("Students:Records:InvalidIdTemplate");
+		if (input.SchemaVersion is not (1 or 2) || (input.SchemaVersion == 1 && (input.BackSideEnabled || input.LayoutJson != null || input.PrintSettingsJson != null || input.Signature != null)))
+			throw new BusinessException("Students:Records:InvalidIdTemplate");
+		if (input.SchemaVersion == 2) _ = StudentIdCardDesign.Resolve(input);
 		if (input.Selection is { } selection && (!ValidSelectionMembers(selection) || new[] { selection.BoardIds, selection.MediumIds, selection.StandardIds, selection.DivisionIds, selection.StudentIds }.Any(ids => ids.Count > 100)))
 			throw new BusinessException("Students:Records:InvalidIdTemplate");
+	}
+	private static string SignatureLayers(StudentIdCardTemplateDto? template)
+	{
+		if (template?.SchemaVersion != 2) return "[]";
+		var (layout, _) = StudentIdCardDesign.Resolve(template);
+		return JsonSerializer.Serialize(new[] { layout.Front, layout.Back }.Select(side =>
+			side?.Elements.Where(element => element.Type == "signature").ToList() ?? []), JsonOptions);
 	}
 	private static bool IsTemplateSerializationConflict(Exception exception)
 	{

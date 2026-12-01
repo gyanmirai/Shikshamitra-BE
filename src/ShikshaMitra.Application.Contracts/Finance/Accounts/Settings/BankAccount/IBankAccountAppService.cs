@@ -15,5 +15,6 @@ public interface IBankAccountAppService : IApplicationService
 	Task<PagedResultDto<AccountSettingVersionHistoryItemDto>> GetVersionHistoryAsync(Guid id, int skipCount = 0, int maxResultCount = 50);
 	Task<BankAccountResponse> UpdateAsync(Guid id, UpdateBankAccountRequest input);
 	Task<BankAccountResponse> UpdateStatusAsync(Guid id, AccountSettingStatusUpdateRequest input);
+	Task<BankAccountResponse> SetDefaultAsync(Guid id, SetDefaultBankAccountRequest input);
 	Task DeleteAsync(Guid id);
 }

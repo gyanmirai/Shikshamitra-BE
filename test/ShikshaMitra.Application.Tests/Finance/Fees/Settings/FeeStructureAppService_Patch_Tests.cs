@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures.Dtos;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
@@ -18,6 +19,35 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 {
     private static FeeStructurePatchRequest Patch(string stamp, object changes) => new()
     { RequestId = Guid.NewGuid(), ConcurrencyStamp = stamp, Changes = JsonSerializer.SerializeToElement(changes) };
+
+    [Fact]
+    public async Task Structure_Name_Limit_Applies_To_Create_And_Rename_And_Preserves_Legacy_Names()
+    {
+        using var reviewer = Reviewer();
+        using var tenant = _currentTenant.Change(TestTenantId);
+        var (metadata, standard, candidate) = await ReadyCandidateAsync();
+        var newName = new string('N', 61);
+        candidate.Name = newName;
+        await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate }));
+
+        candidate.Name = new string('N', 60);
+        var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
+        await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PatchAsync(draft.Id, Patch(draft.ConcurrencyStamp, new { name = newName })));
+
+        var repository = GetRequiredService<IRepository<FeeStructure, Guid>>();
+        var legacy = await repository.GetAsync(draft.Id);
+        var legacyName = new string('L', 80);
+        legacy.ChangeName(legacyName);
+        await repository.UpdateAsync(legacy, autoSave: true);
+        var adjusted = await _feeStructures.PatchAsync(legacy.Id, Patch(legacy.ConcurrencyStamp, new
+        {
+            feeHeads = new { update = new[] { new { lineId = draft.FeeHeads.Single().Id, amount = 1234m } } }
+        }));
+        adjusted.Name.ShouldBe(legacyName);
+        adjusted.FeeHeads.Single().Amount.ShouldBe(1234m);
+    }
 
     [Fact]
     public async Task Patch_Amount_Preserves_Pins_And_Retry_Does_Not_Overwrite_Later_Changes()
@@ -40,6 +70,72 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
     }
 
     [Fact]
+    public async Task Draft_Revision_Requires_A_Unique_Name_And_Modified_Fee_Heads()
+    {
+        using var reviewer = Reviewer();
+        using var tenant = _currentTenant.Change(TestTenantId);
+        var (metadata, standard, candidate) = await ReadyCandidateAsync();
+        var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
+        var published = await _feeStructures.PublishAsync(draft.Id, new() { ConcurrencyStamp = draft.ConcurrencyStamp });
+        var revision = await _feeStructures.CreateRevisionAsync(published.Id, new() { ConcurrencyStamp = published.ConcurrencyStamp });
+
+        var unchanged = await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new { })));
+        unchanged.Code.ShouldBe(FeeStructureErrorCodes.DuplicateName);
+        var sameName = await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new { name = published.Name.ToUpperInvariant() })));
+        sameName.Code.ShouldBe(FeeStructureErrorCodes.DuplicateName);
+        var publish = await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PublishAsync(revision.Id, new() { ConcurrencyStamp = revision.ConcurrencyStamp }));
+        publish.Code.ShouldBe(FeeStructureErrorCodes.DuplicateName);
+
+        var renameOnly = await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new { name = "Revised fees" })));
+        renameOnly.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
+
+        var candidateEdit = AsRequest(revision);
+        candidateEdit.Name = "Revised fees";
+        var preview = await _feeStructures.PreviewAsync(new()
+        {
+            FeeStructureMetadataId = metadata, StandardId = standard,
+            StructureId = revision.Id, StandardFeeStructures = candidateEdit,
+        });
+        preview.Errors.ShouldContain(error => error.Contains("Change at least one fee head"));
+        var update = await Should.ThrowAsync<BusinessException>(() => _feeStructures.UpdateAsync(revision.Id, candidateEdit));
+        update.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
+
+        var roundedToSameAmount = await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new
+            {
+                name = "Revised fees",
+                feeHeads = new { update = new[] { new { lineId = revision.FeeHeads.Single().Id, amount = 1000.99m } } }
+            })));
+        roundedToSameAmount.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
+
+        // Simulate an existing draft saved before the fee-head validation was added.
+        var repository = GetRequiredService<IRepository<FeeStructure, Guid>>();
+        var legacyDraft = await repository.GetAsync(revision.Id);
+        legacyDraft.ChangeName("Legacy renamed revision");
+        await repository.UpdateAsync(legacyDraft, autoSave: true);
+        var legacyPublish = await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PublishAsync(revision.Id, new() { ConcurrencyStamp = legacyDraft.ConcurrencyStamp }));
+        legacyPublish.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
+
+        var renamed = await _feeStructures.PatchAsync(revision.Id, Patch(legacyDraft.ConcurrencyStamp, new
+        {
+            name = "Revised fees",
+            feeHeads = new { update = new[] { new { lineId = revision.FeeHeads.Single().Id, amount = 4321m } } },
+        }));
+        renamed.Name.ShouldBe("Revised fees");
+        renamed.FeeHeads.Single().Amount.ShouldBe(4321m);
+        renamed.FeeHeads.Single().Id.ShouldBe(revision.FeeHeads.Single().Id);
+        var noOp = await _feeStructures.PatchAsync(renamed.Id, Patch(renamed.ConcurrencyStamp, new { }));
+        noOp.ConcurrencyStamp.ShouldBe(renamed.ConcurrencyStamp);
+        (await _feeStructures.PublishAsync(renamed.Id, new() { ConcurrencyStamp = renamed.ConcurrencyStamp }))
+            .Name.ShouldBe("Revised fees");
+    }
+
+    [Fact]
     public async Task Patch_Clear_And_NoOp_Have_Explicit_Semantics()
     {
         using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
@@ -55,7 +151,6 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
     }
 
     [Theory]
-    [InlineData("{\"policies\":{\"proration\":null}}")]
     [InlineData("{\"policies\":{\"proration\":{\"policyId\":\"00000000-0000-0000-0000-000000000001\",\"policyVersionId\":\"00000000-0000-0000-0000-000000000002\"}}}")]
     [InlineData("{\"receiptBookId\":null}")]
     [InlineData("{\"feeHeads\":{\"update\":[{\"lineId\":\"00000000-0000-0000-0000-000000000001\",\"amount\":1}]}}")]

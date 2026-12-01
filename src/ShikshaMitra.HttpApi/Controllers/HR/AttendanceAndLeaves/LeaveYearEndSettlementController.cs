@@ -42,6 +42,8 @@ public class LeaveYearEndSettlementController(
 	[HttpPost("{runId:guid}/finalize")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	[ProducesResponseType(typeof(LeaveYearEndSettlementRunDto), StatusCodes.Status200OK)]
-	public Task<LeaveYearEndSettlementRunDto> FinalizeAsync([FromRoute] Guid runId) =>
-		appService.FinalizeAsync(runId);
+	public Task<LeaveYearEndSettlementRunDto> FinalizeAsync(
+		[FromRoute] Guid runId,
+		[FromBody] LeaveYearEndSettlementFinalizeRequest input) =>
+		appService.FinalizeAsync(runId, input);
 }

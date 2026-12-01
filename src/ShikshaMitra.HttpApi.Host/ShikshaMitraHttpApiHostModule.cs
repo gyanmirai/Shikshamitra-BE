@@ -14,6 +14,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.OpenApi.Models;
 using OpenIddict.Validation.AspNetCore;
 using QuestPDF.Infrastructure;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Extensions;
@@ -42,6 +43,7 @@ using Volo.Abp.AspNetCore.Mvc.UI.Theme.LeptonXLite;
 using Volo.Abp.AspNetCore.Mvc.UI.Theme.LeptonXLite.Bundling;
 using Volo.Abp.AspNetCore.Mvc.UI.Theme.Shared;
 using Volo.Abp.AspNetCore.Serilog;
+using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
 using Volo.Abp.Emailing;
 using Volo.Abp.Modularity;
@@ -110,11 +112,21 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var services = context.Services;
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));
         Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobOptions>(options => options.IsJobExecutionEnabled = configuration.GetValue<bool>("BackgroundJobs:IsJobExecutionEnabled", true));
+		Configure<AbpAuditingOptions>(options => options.Contributors.Add(new Diagnostics.PublicEmployeeApplicationLogProtection()));
+		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
+			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());
 		services.AddHttpClient();
-		services.AddHostedService<ShikshaMitra.Diagnostics.ApiDatabaseTimingObserver>();
+		services.AddHttpClient(WhatsAppProviderClient.HttpClientName)
+			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+			.RemoveAllLoggers();
+		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
+		services.AddHostedService<ShikshaMitra.Diagnostics.PayrollReadActivationWarmup>();
 		services.AddRateLimiter(options =>
 		{
 			options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+			options.AddPolicy("public-admission-registration", context =>
+				RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+					_ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 			options.AddPolicy("public-admission-inquiry", context =>
 				RateLimitPartition.GetFixedWindowLimiter(
 					context.Request.RouteValues["token"]?.ToString() ?? "unknown",
@@ -533,6 +545,12 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		app.UseRouting();
 		app.UseRateLimiter();
 		app.UseCors();
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.RoutingCompleted);
+			return next(httpContext);
+		});
 
 		if (env.IsDevelopment() && configuration.GetValue<bool>("DevAutoAuth:Enabled"))
 		{
@@ -549,7 +567,20 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 
 		app.UseUnitOfWork();
 		app.UseDynamicClaims();
+		app.UseMiddleware<ShikshaMitra.Middleware.StudentPortalSessionMiddleware>();
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.AuthenticationCompleted);
+			return next(httpContext);
+		});
 		app.UseAuthorization();
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.AuthorizationCompleted);
+			return next(httpContext);
+		});
 		app.UseSwagger();
 		app.UseAbpSwaggerUI(c =>
 		{
@@ -565,8 +596,20 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			c.OAuthScopes("ShikshaMitra");
 		});
 
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.SwaggerMiddlewareCompleted);
+			return next(httpContext);
+		});
 		app.UseAuditing();
 		app.UseAbpSerilogEnrichers();
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.EndpointDispatchStarted);
+			return next(httpContext);
+		});
 		app.UseEndpoints(endpoints =>
 		{
 			endpoints.MapHealthChecks("/health/payroll-snapshot", new HealthCheckOptions
@@ -597,6 +640,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
         if (!context.ServiceProvider.GetRequiredService<IConfiguration>().GetValue<bool>("BackgroundWorkers:IsEnabled", true)) return;
 		await ConfigureSmtpPasswordAsync(context.ServiceProvider);
 		await context.AddBackgroundWorkerAsync<AssignmentScheduledPublicationWorker>();
+		await context.AddBackgroundWorkerAsync<AcademicNotificationDispatchWorker>();
+		await context.AddBackgroundWorkerAsync<AcademicNotificationReminderWorker>();
+		await context.AddBackgroundWorkerAsync<AcademicNotificationHealthWorker>();
 		await context.AddBackgroundWorkerAsync<AdmissionCycleScheduleWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordScheduleWorker>();
 		await context.AddBackgroundWorkerAsync<StudentRecordReportWorker>();

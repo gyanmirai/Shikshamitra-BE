@@ -143,7 +143,7 @@ public class CollectionPolicyAppService(
 			return dto;
 		}).ToList();
 
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "collection", items);
+		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "collection", items, AsyncExecuter);
 		return new PagedResultDto<CollectionPolicyDto>(total, items);
 	}
 
@@ -153,7 +153,7 @@ public class CollectionPolicyAppService(
 		var entity = await GetEntityOrThrowAsync(id);
 		var dto = CollectionPolicyMapping.ToDto(entity);
 		dto.IsUsedInDownstream = (await GetUsageCountsAsync(new[] { id })).Contains(id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "collection", new[] { dto });
+		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "collection", new[] { dto }, AsyncExecuter);
 		return dto;
 	}
 
@@ -241,7 +241,7 @@ public class CollectionPolicyAppService(
 			AcademicYearId = targetAcademicYearId,
 			PolicyName = string.IsNullOrWhiteSpace(input.Name)
 				? FinanceName.NextCopy(source.PolicyName, await AsyncExecuter.ToListAsync(
-					(await repository.GetQueryableAsync()).Where(x => x.AcademicYearId == (input.TargetAcademicYearId ?? source.AcademicYearId))
+					(await repository.GetQueryableAsync()).Where(x => x.AcademicYearId == targetAcademicYearId)
 					.Select(x => x.PolicyName)))
 				: FinanceName.Normalize(input.Name),
 			// Sequential GUID prefixes can repeat. Use random GUID material within the code length limit.
@@ -356,6 +356,7 @@ public class CollectionPolicyAppService(
 
 		var query = await versionRepository.GetQueryableAsync();
 		query = query.Where(x => x.PolicyType == "collection" && x.PolicyId == id);
+		if (input.VersionId is Guid versionId) query = query.Where(x => x.Id == versionId);
 
 		var total = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query
@@ -496,7 +497,7 @@ public class CollectionPolicyAppService(
 		}
 		var year = await academicYearRepository.FindAsync(input.AcademicYearId)
 			?? throw new BusinessException(CollectionPolicyErrorCodes.AcademicYearRequired);
-		var model = CollectionPolicyMapping.ToUpdateModel(input, year.StartDate.Date, year.EndDate.Date);
+		var model = CollectionPolicyMapping.ToUpdateModel(input, year.StartDate.Date, year.EndDate.Date).NormalizeForWrite();
 		var feeHeadIds = model.LateFeeApplyOnFeeHeads
 			.Concat(model.FeeHeadOverrides.Select(x => x.FeeHeadId))
 			.Distinct().ToList();

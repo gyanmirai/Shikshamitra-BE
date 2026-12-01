@@ -12,6 +12,45 @@ namespace ShikshaMitra.Students;
 public class AdmissionFormInheritance_Tests
 {
 	[Fact]
+	public void Step_titles_are_persisted_reopened_and_copied_with_the_registration_policy()
+	{
+		var form = Form();
+		AdmissionFormInheritanceMetadataStore.Write(form, new() { Purpose = AdmissionFormPurpose.Registration,
+			Inheritance = new() { Enabled = true, Sources = [new() { InquiryFormDefinitionId = Guid.NewGuid(), StepNames = new() { ["INQ_DETAILS"] = "Student Information" } }] } });
+		AdmissionFormInheritanceMetadataStore.ReadPolicy(form)!.Sources.Single().StepNames["INQ_DETAILS"].ShouldBe("Student Information");
+		var copy = Form();
+		AdmissionFormInheritanceMetadataStore.Copy(form, copy);
+		AdmissionFormInheritanceMetadataStore.ReadPolicy(copy)!.Sources.Single().StepNames["INQ_DETAILS"].ShouldBe("Student Information");
+	}
+
+	[Fact]
+	public void A_new_draft_version_uses_registration_steps_without_rewriting_the_published_policy()
+	{
+		var published = Form();
+		var inquiryId = Guid.NewGuid();
+		published.SetProperty("AdmissionFormInheritanceV1",
+			$$"""{"enabled":true,"sources":[{"inquiryFormDefinitionId":"{{inquiryId}}"}]}""");
+		published.Publish(null);
+
+		var draft = Form();
+		AdmissionFormInheritanceMetadataStore.Copy(published, draft);
+		var policy = AdmissionFormInheritanceMetadataStore.ReadPolicy(draft)!;
+		policy.UseRegistrationSteps.ShouldBe(true);
+		policy.Sources.Single().InquiryFormDefinitionId.ShouldBe(inquiryId);
+		AdmissionFormInheritanceMetadataStore.ReadPolicy(published)!.UseRegistrationSteps.ShouldBeNull();
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData(" ")]
+	public void Blank_registration_step_titles_are_rejected(string name)
+	{
+		Should.Throw<BusinessException>(() => AdmissionFormInheritanceMetadataStore.Validate(new() { Sources = [new() {
+			InquiryFormDefinitionId = Guid.NewGuid(), StepNames = new() { ["INQ_DETAILS"] = name } }] }))
+			.Code.ShouldBe(AdmissionFormInheritanceErrorCodes.InvalidPolicy);
+	}
+
+	[Fact]
 	public void Legacy_forms_have_no_inheritance_policy()
 	{
 		AdmissionFormInheritanceMetadataStore.ReadPolicy(Form()).ShouldBeNull();
@@ -36,7 +75,44 @@ public class AdmissionFormInheritance_Tests
 	}
 
 	[Fact]
-	public void Approved_inheritance_cannot_be_disabled_to_bypass_inherited_deletion_locks()
+	public void Approved_inheritance_can_be_disabled_and_reenabled_with_its_saved_sources()
+	{
+		var form = Form();
+		var policy = new AdmissionFormInheritancePolicyDto { Enabled = true, Sources = [new()
+		{
+			InquiryFormDefinitionId = Guid.NewGuid(), StepNames = new() { ["INQ_DETAILS"] = "Original title" }
+		}] };
+		var input = new CreateUpdateAdmissionFormDto { Inheritance = policy };
+		AdmissionFormInheritanceMetadataStore.Write(form, input);
+		policy.Enabled = false;
+		AdmissionFormInheritanceMetadataStore.Write(form, input);
+		var reopened = AdmissionFormInheritanceMetadataStore.ReadPolicy(form)!;
+		reopened.Enabled.ShouldBeFalse();
+		reopened.UseRegistrationSteps.ShouldBe(true);
+		reopened.Sources.Single().StepNames["INQ_DETAILS"].ShouldBe("Original title");
+		Should.Throw<BusinessException>(() => AdmissionFormInheritanceMetadataStore.Write(form, new()
+		{
+			Inheritance = new() { Enabled = true }
+		}));
+		reopened.Enabled = true;
+		AdmissionFormInheritanceMetadataStore.Write(form, new() { Inheritance = reopened });
+		AdmissionFormInheritanceMetadataStore.ReadPolicy(form)!.Enabled.ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Version_comparison_ignores_inactive_step_placement_but_reports_active_changes()
+	{
+		var form = Definition(AdmissionFormPurpose.Registration, "Date of birth", "DATE");
+		var newer = System.Text.Json.JsonSerializer.Deserialize<AdmissionFormDto>(System.Text.Json.JsonSerializer.Serialize(form))!;
+		form.Inheritance = new();
+		newer.Inheritance = new() { UseRegistrationSteps = true };
+		AdmissionFormVersionComparer.Compare(form, newer).ShouldBeEmpty();
+		form.Inheritance.Enabled = newer.Inheritance.Enabled = true;
+		AdmissionFormVersionComparer.Compare(form, newer).ShouldContain("Inquiry inheritance changed");
+	}
+
+	[Fact]
+	public void Approved_sources_cannot_be_deleted_by_disabling_inheritance()
 	{
 		var form = Form();
 		AdmissionFormInheritanceMetadataStore.Write(form, new()
@@ -115,7 +191,7 @@ public class AdmissionFormInheritance_Tests
 		after.IsValid.ShouldBeTrue();
 		System.Text.Json.JsonSerializer.Serialize(after.Definition).ShouldBe(System.Text.Json.JsonSerializer.Serialize(before.Definition));
 		after.Definition.Sections.Select(section => section.Name).ShouldBe(new[] { "Inquiry details", "Details" });
-		after.Definition.Sections[0].FieldsPerRow.ShouldBe(3);
+		after.Definition.Sections[0].FieldsPerRow.ShouldBe(registration.FieldsPerRow);
 		after.Definition.Sections.SelectMany(section => section.Fields).Count().ShouldBe(3);
 		after.Definition.Sections[0].Fields[0].InheritedFrom!.SourceBindingKey.ShouldBe("DATE_OF_BIRTH");
 		after.Definition.Sections[0].Fields[0].BindingKey.ShouldBe("Applicant.DateOfBirth");
@@ -140,10 +216,10 @@ public class AdmissionFormInheritance_Tests
 		result.IsValid.ShouldBeTrue();
 		result.Definition.LayoutType.ShouldBe(AdmissionFormLayoutType.Stepper);
 		result.Definition.FieldsPerRow.ShouldBe(2);
-		result.Definition.Sections.Single().FieldsPerRow.ShouldBe(3);
+		result.Definition.Sections.Single().FieldsPerRow.ShouldBe(registration.FieldsPerRow);
 		result.Definition.Sections.Single().StepName.ShouldBe("Student");
 		var json = System.Text.Json.JsonSerializer.Serialize(result.Definition);
-		System.Text.Json.JsonSerializer.Deserialize<AdmissionFormDto>(json)!.Sections.Single().FieldsPerRow.ShouldBe(3);
+		System.Text.Json.JsonSerializer.Deserialize<AdmissionFormDto>(json)!.Sections.Single().FieldsPerRow.ShouldBe(registration.FieldsPerRow);
 	}
 
 	[Fact]

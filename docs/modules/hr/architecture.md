@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-10-28
+updated_on: 2026-11-05
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -22,6 +22,15 @@ Onboarding list reads count and page the existing tenant-filtered application qu
 The staff profile ID reader keeps the existing employee-access check, then projects only the existing details contract and enriches organization labels. It avoids a second detailed employee read and discarded family rows; the authorization check retains its own required data access. Document reads likewise keep existing authorization, use targeted scalar metadata for the selected document or checklist definition page, and leave mutation-oriented managers unchanged.
 
 Attendance register lock lookup projects requested distinct lock dates in one query and reuses that result for page rows and summaries. Central holiday overlap is filtered before materialization. Report history authorizes its already-loaded run entities through the same tenant/owner, captured-access and interrupted-work recovery checks used by direct ID reads; it does not introduce an authorization cache.
+
+Payroll previews calculate asynchronously and keep versioned results.
+The monthly register and preview status resolve current eligibility from a narrow lifecycle projection.
+The register pages saved facts first and loads only details from the sources present on that page.
+Its `rowsOnly=true` mode returns saved staff identity, payable days, net pay, and locked state in `registerRows`.
+This mode uses the same scope, criteria, and pagination and skips the detailed evidence and total count queries.
+Issued history and salary documents do not recompute payroll.
+A staff salary estimate is a live read of effective compensation and statutory setup, not an issued result.
+
 
 ## Layer map
 
@@ -49,7 +58,7 @@ HR source paths are organized by subsystem:
 | Payroll | `HR/Payroll` | Payroll settings, salary structures, payroll run, attendance imports, and salary slips |
 | Calendar | `HR/Calendar` | HR events, holidays, event types, holiday types, and calendar views |
 | Policies | `HR/Policies` | Work calendar, attendance policy, payroll policy, assignments, impact, versions, and audit |
-| Professional management | `HR/ProfessionalManagement` | Performance templates, cycles, reviews, outcomes, reports, and audit; review reads enforce canonical employee UserScope before hydration |
+| Teacher performance pilot | `HR/ProfessionalManagement/TeacherPerformancePilot*` | Cohort, coaching and CPD with exact grants, canonical employee scope, tenant-qualified records and current participant checks |
 | Reports | `HR/Reports` | Report catalog, options, preview, export, and history |
 
 ## Implementation rules
@@ -105,3 +114,19 @@ Its operations exclude unrelated retired tables and the student custom-profile t
 
 HR table exports remain inside the modular monolith and reuse domain readers, current database principals, report run pages, document rendering and retention.
 See [the export reference](./references/hr-table-exports.md).
+
+## Work shift ownership
+
+EmployeeWorkShift and EmployeeShiftAssignment live under HR/WorkShifts across the DDD layers.
+The domain assignment manager owns transactional schedule changes and protects recorded attendance and payroll.
+EmployeeShiftResolver owns date-aware batched resolution and the ShikshaMitra.HR.Reporting.TimeZone setting.
+EmployeeWorkSchedule supplies per-date payroll inputs.
+EmployeeShiftWriteFence serializes attendance evaluation with assignment changes through the PostgreSQL employee row.
+
+HR_WorkShifts and HR_EmployeeShiftAssignments are independent of academic_ShiftManagements.
+The employee ShiftId column is retained as an internal onboarding/migration baseline reference to HR_WorkShifts, never the authority for dated attendance.
+PostgreSQL excludes overlapping nondeleted assignment ranges.
+Migration mapping is explicit through LegacySchoolShiftId; identical UUID values across independent tables do not establish a relationship.
+## Identity-card rendering
+
+`src/ShikshaMitra.Application/Common/IdentityCards/` owns neutral canvas models, JSON schema validation, physical A4/card geometry, SVG media/text and page composition. `HR/Employees/ICards/` retains employee field/flag policy, selection and asset authorization; its PDF composer supplies authorized values to the shared renderer. The Student Records adapter uses the same physical geometry without importing HR field policy. Shared error codes live in `src/ShikshaMitra.Domain.Shared/Common/IdentityCards/`.

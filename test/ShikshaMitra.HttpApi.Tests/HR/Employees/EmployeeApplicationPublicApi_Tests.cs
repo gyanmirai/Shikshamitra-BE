@@ -16,12 +16,13 @@ namespace ShikshaMitra.HR.Employees;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase
+public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
+	IClassFixture<EmployeeApplicationInvitationApiTestFactory>
 {
 	private const string BaseUrl = "/api/employee-applications";
 	private const string PublicBaseUrl = "/api/public/employee-applications";
 
-	public EmployeeApplicationPublicApi_Tests(ShikshaMitraApiTestFactory factory)
+	public EmployeeApplicationPublicApi_Tests(EmployeeApplicationInvitationApiTestFactory factory)
 		: base(factory)
 	{
 	}

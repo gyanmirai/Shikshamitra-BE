@@ -139,16 +139,19 @@ internal static class PayslipPdfSections
 	{
 		container.Border(1).BorderColor(Border).Background(Panel).Padding(10).Column(column =>
 		{
-			column.Item().Row(row =>
+			column.Item().ShowEntire().Column(summary =>
 			{
-				row.RelativeItem().Column(left =>
+				summary.Item().Row(row =>
 				{
-					left.Item().LogicalText("Net Payable").FontSize(11).Bold().FontColor(Ink);
-					left.Item().PaddingTop(2).LogicalText("Final amount payable after all deductions.").FontSize(8).FontColor(Muted);
+					row.RelativeItem().Column(left =>
+					{
+						left.Item().LogicalText("Net Payable").FontSize(11).Bold().FontColor(Ink);
+						left.Item().PaddingTop(2).LogicalText("Final amount payable after all deductions.").FontSize(8).FontColor(Muted);
+					});
+					row.RelativeItem().AlignRight().LogicalText(FormatCurrency(model.NetPay)).FontSize(14).Bold().FontColor(Ink);
 				});
-				row.RelativeItem().AlignRight().LogicalText(FormatCurrency(model.NetPay)).FontSize(14).Bold().FontColor(Ink);
+				summary.Item().PaddingTop(6).LogicalText(model.NetPayInWords).FontSize(9).FontColor(Ink);
 			});
-			column.Item().PaddingTop(6).LogicalText(model.NetPayInWords).FontSize(9).FontColor(Ink);
 
 			if (!string.IsNullOrWhiteSpace(model.Remarks))
 			{

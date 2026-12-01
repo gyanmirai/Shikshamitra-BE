@@ -3,12 +3,79 @@ module: finance
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-10-31
+updated_on: 2026-11-03
 owner: backend-team
 audience: humans-and-agents
 ---
 
 # Use Finance backend APIs
+
+## Staff access and academic scope
+
+The built-in `admin` role receives the eligible Finance action grants automatically. The configured
+administrator scope uses current school membership. Staff access requires the exact Finance action
+and an Academic Permission assignment configured in Security. The backend resolves the selected
+academic year, board, medium, stage, class, and division before serving scoped rows or applying a command.
+It uses explicit user and role scope assignments. Class Teacher assignments, synchronized academic
+access, and reporting relationships do not grant Finance scope. Missing scope yields no scoped results.
+
+Security groups the existing Finance grants under **View**, **Add**, and **Delete**. Add includes the
+feature's supported edit and decision grants. Delete includes its supported deletion or cancellation
+grants. The server still checks the exact action and the request state. A reviewer with the required
+grant and academic scope can decide another person's request. The existing administrator creation
+exception, independent review, and settlement safeguards still apply.
+
+`GET /api/finance/work-context?academicYearId={id}` returns request capabilities and scoped
+placement options from the selected year's academic setup for staff with a supported Finance View
+grant. The placement options include authorized divisions with no current enrollments.
+
+`GET /api/fee-adjustments/eligibility` accepts `replacingAdjustmentId` for a pending request
+belonging to the same student and academic year. This read additionally requires Adjustment Add.
+It calculates eligibility as if that request's reservation were released. The replacement command
+rechecks eligibility and updates the reservation in its transaction.
+
+## Finance Dashboard
+
+Both reads require `ShikshaMitra.Module.Finance.Dashboard`, an active school identity, and access to
+`academicYearId`. Source view grants govern which sections are returned. Student and fee-account
+rows follow the caller's academic scope, including eligible historical enrollments.
+
+| Endpoint | Additional access | Result |
+| --- | --- | --- |
+| `GET /api/finance/dashboard/overview` | Fee Collection View for balances. Charges View for separate charges. Refund and Concession View for their respective worklists. | Current unpaid fee principal, overdue principal, balances by class, and open requests. Optional inclusive `from` and `to` dates filter by due date for balances and submission date for requests. Supply both dates together. |
+| `GET /api/finance/dashboard/activity` | Fee Collection View for receipts. Income and Expense View for their respective totals. | Confirmed fee-only amounts by receipt date, recorded payment-method amounts, and recognized accounts entries for inclusive `from` and `to` dates. Unassigned accounts entries require year-wide scope. |
+
+Use ISO calendar dates (`YYYY-MM-DD`) within the academic year. Timestamp filters use India
+calendar boundaries. Payment method totals reflect recorded payments tied to confirmed fee
+receipts, including charges paid in those transactions. The
+confirmed receipt totals exclude provisional and reversed collections and the charge component
+of combined receipts. Older combined receipts without a stored fee breakdown make the receipt
+total unavailable for that period. Amounts are INR decimals. Net movement is confirmed income
+less confirmed expenses and is available when both registers are visible.
+
+## Finance setup guide
+
+| Endpoint | Contract |
+|---|---|
+| `GET /api/finance/setup/{academicYearId}` | Read the selected year's saved guide position and permitted configuration presence. |
+| `PUT /api/finance/setup/{academicYearId}/progress` | Save `concurrencyStamp`, `currentStageKey`, nullable `currentSettingKey`, `deferredSettingKeys` and `finishReview`. |
+
+Both endpoints require a current active tenant identity, the existing Finance year scope check, and at least one exact setup or operational View grant.
+Setup reads use each setting's own existing View permission; operational access covers StructureAssign, FeeCollections, Charges, Refund, Concession, InvoiceReceipt, IncomeTracking, ExpenseTracking, CashManagement, Reconciliation or Auditing View.
+No new permission or inferred grant is introduced.
+Each of the twelve settings returns `key`, `canView`, `canManage` and `configurationState` (`configured|empty|unavailable`).
+Manage means View plus that setting's existing Add or supported Edit; unavailable settings are never queried.
+Presence uses active records in the selected year, including valid system None categories, active fee categories with at least one active associated fee head, published payment-term versions in accessible boards and published nonempty fee structures in accessible classes.
+Presence is not full class coverage, policy applicability, effective-date validation or transaction readiness.
+The response also contains `academicYearId`, `concurrencyStamp`, `currentStageKey`, nullable `currentSettingKey`, visible `deferredSettingKeys` and nullable `reviewedAt`.
+
+Stages are `accounts, fees, policies, structures, assignment, operations, review`; the initial position is `accounts/income-categories`.
+The setting keys are `income-categories, expense-categories, bank-accounts, fee-categories, payment-terms, charge-categories, concession-types, collection-policy, refund-policy, concession-policy, proration-policy, fee-structures`.
+Settings must belong to their stage and be readable; deferred keys must be known, unique and readable.
+Hidden deferred keys survive another viewer's save and are omitted from that viewer's response.
+Progress is stored solely under `AcademicYear.ExtraProperties.FinanceSetupGuideProgressV1`, with optimistic concurrency (409 on stale stamp), without a migration.
+Invalid progress returns 400 with `ShikshaMitra:FinanceSetup:Invalid`; unsupported/corrupt saved metadata returns `ShikshaMitra:FinanceSetup:InvalidStoredState` without resetting it.
+`finishReview` is allowed only on review and records a review timestamp and actor; it never changes financial configuration or creates transactions.
 
 ## Admission assignment context
 
@@ -54,6 +121,22 @@ are separate. Sorting, numeric filters and summary exports consume the full pend
 The mobile overview retains its generated-bill `pendingFee` and separate future partition
 described below; staff pending semantics do not change that contract.
 
+### Active Student Records roster
+
+`GET /api/fee-collections` and its export accept optional `studentRecordsOnly=true`.
+The roster includes one row per active student in the selected academic placement and applies
+Finance user scope before sorting, counting and paging. It includes the student's authorized
+linked-account balances on the same row. Applicant-only accounts remain available through
+the Admission collection workflow and in mixed-payer API responses.
+Both the roster and collect form prefer the Student Records GR number and use the legacy
+numeric GR when the current value is missing.
+
+### Staff collection charge balances
+
+Summary rows add decimal `paidCharges` for active collected additional-charge payments, including late fees and payments awaiting verification. Reversed payments and waivers do not contribute to paid amounts. `totalCharges` is net of applied waivers; `pendingCharges` deducts active payments from that net amount and clamps each source balance to zero. Waivers are deducted once. Sorting, numeric table filters and CSV/XLSX exports use these same server projections; exports place Paid Charges between Total Charges and Pending Charges. Tenant, academic-year and academic scope remain unchanged.
+
+Collection summary `paidFees` uses gross principal payments (`DueFee.PaidAmount`), excluding payment reversals without subtracting refunds or capping payments after concessions. Decimal `refundAmount` (INR) sums recorded principal refunds (`DueFee.RefundedAmount`), net of returns/reversals; approved refunds awaiting payout do not contribute. Pending fees and status continue to use the canonical outstanding balance. Numeric filters, sorting and CSV/XLSX exports use these same amounts. The fee columns in exports are Total Fees, Total Concession Amount, Refund Amount, Paid Fees and Pending Fees, followed by the existing overdue and charge fields.
+
 ### Installment refunds
 
 The collect-form ledger keeps `refundAmount` as cumulative completed principal
@@ -65,6 +148,8 @@ Failed requests do not contribute because their reservations are released; a
 replacement contributes only after its own approval. Approval alone changes
 neither paid refunds nor the installment's paid/outstanding balance. Queries
 retain tenant filters and restrict pending requests to the student and academic year.
+The collect form also exposes decimal `summary.refundedAmount` for the selected payer and
+academic year. It totals completed payouts across fee and charge sources, net of reversals.
 
 ## Fee structure copy policy preflight
 
@@ -96,6 +181,23 @@ provided `cardLast4` takes precedence. Reconciliation returns the stored values 
 a holder remain null. This adds no schema migration or historical rewrite; evidence discarded
 by the old mapper cannot be reconstructed.
 
+## Refund receipt PDF
+
+`GET /api/fee-refunds/{id}/receipt/pdf` returns `application/pdf` under the existing `Finance.Fees_Refund.View` permission constant and the same authorized payer scope as refund details.
+
+`GET /api/fee-refunds` accepts `boardId` alongside academic year, medium, standard and division filters. Student-linked refund history uses the enrollment placement for the refund's academic year for visibility, filtering and displayed academic labels after promotion. Current grants and tenant scope still apply; prior access alone does not grant access. Applicant-account requests continue to use their saved account placement.
+Processing payouts produce a Provisional Refund Receipt; completed payouts produce a Refund Receipt.
+Unpaid, failed, cancelled, rejected and reversed requests fail with the existing `PaymentNotSettled` business error.
+The PDF uses the scoped refund detail projection, preserving `ViewSensitivePaymentDetails` masking of payout references, and the configured school identity.
+Content-Disposition uses `<Provisional-Refund-Receipt|Refund-Receipt>_<safe-voucher-number>_<yyyy-MM-dd>.pdf` without pupil names or bank identifiers.
+The endpoint is read-only and does not issue another voucher, record a payout or change balances.
+
+## Refund source receipts and cash approval
+
+Create and preview lines accept optional `sourceReceiptId`, with `originalReceiptId` as the legacy fallback. A request may include multiple settled source receipts in one authorized payer/year/assignment-policy context. Responses expose `sourceReceipts: [{ receiptId, receiptNumber }]`; `originalReceiptId` remains the immutable lead reference. The server checks each source allocation, receipt and remaining balance. The deprecated policy `allowPartialRefund` flag does not disable Partial requests.
+
+An administrator's explicit Cash creation requires Add, Approve and Process and returns Completed (7). An independent checker's Cash approval requires Approve and Process and completes atomically without a persisted Approved stage. Missing authority or invalid pinned/action payout routing rolls back all state and accounting. Non-cash approval and historical Approved Cash retain the existing payment-recording flow. See the [payout contract](./references/fee-refund-payout-workflow.md) for routing, retry and source evidence.
+
 ## Paid charges in refund requests
 
 `GET /api/fee-refunds/eligibility` includes settled charge payments when the assignment's pinned
@@ -123,6 +225,12 @@ policy caps apply; principal paid/refunded balances remain separate. Apply
 preserves history, and rejects a downgrade after late-fee refund evidence exists.
 Focused regression cases are `FeeRefundApi_Tests.Paid_Late_Fees_*`.
 
+Student-only eligibility also includes settled extras paid through accounts bound to that exact student's academic-year assignment, while preserving legacy student receipt sources.
+For an account linked to an enrolled assignment, new refunds resolve that assignment's current pinned policy version; the account's original assignment snapshot remains immutable.
+Editing a policy definition alone does not change the student's assigned version.
+Each `receipts[]` entry includes nullable `financeFeeAccountId` from the original receipt: null denotes a legacy student payment.
+One request may combine receipts for the same original payer; legacy and account payments require separate requests, and server validation continues to reject mixed payers.
+
 Whole-receipt requests retain every selected source when a cap or deduction rounds an
 individual calculated share to zero. Such a line preserves selection evidence without a
 reservation or principal balance mutation; the request still requires a positive total payout.
@@ -148,7 +256,11 @@ Student and Admission collect-form responses add `allocationBasis`, `collectionP
 `collectionPolicyName`, `collectionPolicyVersion`, `allocationDueFeeOrder` and `allocationRevision`.
 Configured modes use the same ordered ledger in the screen and command validation. Installment
 groups use schedule installment IDs (date/label fallback for legacy dues), not month labels alone.
-Fee-head groups retain the collection head-name order. Both retain the displayed line sequence.
+Fee-head allocation follows the assigned fee structure's saved fee head sequence, then due date
+within each head. Older structures use the publication review sequence when available and then
+the original line creation order. Saved fee head order uses the structure's existing extra
+properties. Student and Admission ledger lines expose the configured `paymentTermName` when a
+term is recorded, alongside the recorded `dueDate` and any installment coverage dates.
 
 Configured collection commands require `automaticAllocation: { revision, dueFeeIds, chargeIds }`.
 Selection includes unfunded rows. The server reloads the scope-checked, assignment/account-pinned
@@ -177,7 +289,9 @@ Contextual Admissions/Onboarding collections, nullable applicant payers and Fina
 
 ## Shared request rules
 
-Admission collection summary/prepare responses include nullable, output-only `proration` (`FeeProrationResultDto`): policy/version IDs, joining/service dates, scheduled fees, admission reduction, withdrawal credit, payable fees, excess paid and explanations. Collection requests accept neither policy choices nor computed totals. `FeeLedgerLineDto` separately exposes withdrawal credit/explanation without replacing original or paid totals.
+Admission collection summary/prepare responses include nullable, output-only `proration` (`FeeProrationResultDto`): policy/version IDs, joining/service dates, scheduled fees, admission reduction, withdrawal credit, payable fees, excess paid and explanations. Admission fee preparation accepts an optional `prorationPolicyVersionId` only for an authorized policy override and only while the preparation remains replaceable; Finance revalidates the active same-year version. It accepts no computed totals. If a non-default version is selected without a user-entered reason, Finance stores its fixed admission-selection audit note. `FeeLedgerLineDto` separately exposes withdrawal credit/explanation without replacing original or paid totals.
+`FeeProrationResultDto.joiningDate` is nullable and contains only the recorded actual joining date; unknown dates remain null instead of being replaced by academic-year or manual service boundaries.
+New Finance structure assignments automatically pin the same active academic-year default Proration Policy as Admission preparation, including students without an Admission link; the context and preview identify it as `FinanceDefault`.
 
 Records withdrawal preview rows use the same Finance result. There is no new public recalculation endpoint. An actual monetary adjustment requires existing `Finance.Policies.ProrationPolicy.Recalculate` and the approved transition's serializable transaction; Collection View/Add and Records permissions stay unchanged. Stable `Finance:Proration:*` errors identify missing/invalid joining date, ambiguous default, unavailable version, invalid evidence, pending owner workflows, denied recalculation and adjustment conflicts.
 
@@ -216,6 +330,10 @@ Fee Head list/detail responses and nested Fee Category heads expose `dependencie
 
 Charge Category creation defaults omitted `isApprovalRequired` to true and accepts explicit false; omitted update values preserve the stored flag. Charge Category search matches name, description and linked Income Category name before pagination. Interactive charge creation with explicit no-approval configuration applies collectible lines through the existing approval side effects and pins the approval rule on the request. Approval-required categories retain the existing checker flow and documented administrator creation exception. Existing pending requests and source-module commands keep their current workflow.
 
+Charge Category deletion first reads `GET /api/charge-categories/{id}/usage` with the category Delete permission. The tenant- and year-scoped response includes the category name, distinct charge count, student assignment count, `canDelete`, and up to ten names visible with Charges View and student scope. DELETE repeats the dependency check in a transaction under the reference lock used by charge creation. In-use categories return `409 Conflict` with `Finance:Charge:010028`. Staff can deactivate the category to prevent new use.
+
+Fee Category deletion and standalone Fee Head creation and updates share the tenant transaction reference lock. Fee Head writes validate that the target Fee Category still exists in the same tenant and academic year before saving it.
+
 Fee Head status changes reject an archived parent category with `Finance:FeeHead:010007` (restore the category before changing status). This rejects both activation and deactivation; active-head lookups also exclude archived categories.
 
 Charge endpoints and exact permissions are documented in [Charge management end to end](./references/charge-management-end-to-end.md). The current base route is `api/charges`, with Add, View, Update, Approve, Reject, and Delete action permissions. The reference also records current contract defects: academic-year filtering is not consistently applied, row-level caller scope is incomplete, and the API has no charge-specific correction/refund or command concurrency contract. Do not treat those gaps as supported behavior.
@@ -229,6 +347,8 @@ Payment-term installment coverage, demand, due, and reminder fields are calendar
 `GET api/finance/payment-terms/{paymentTermId}/usage` returns distinct Fee Head, Fee Structure and Class counts plus assignment rows (class, structure, head and saved term version). Omit `versionId` for all versions, or supply a version belonging to that term. Usage rows respect tenant and caller academic scope. `GET api/finance/payment-terms/default-impact` accepts `academicYearId`, `boardId` and optional `paymentTermId` and identifies the existing board default, its published version, usage and whether it will be replaced. Default replacement records the old/new term identities and versions in Finance audit with the actor/time; it never updates Fee Structure term/version assignments.
 
 Payment-term version history is exposed separately from the full detail snapshot through `GET api/finance/payment-terms/{paymentTermId}/versions`. It accepts the standard `skipCount` and `maxResultCount` paging parameters and returns version number, lifecycle status, change action/reason, creation time, creator id, and hydrated creator name for the history drawer.
+
+`DELETE api/finance/payment-terms/{paymentTermId}` soft-deletes an unused term with a working Draft, including an unused draft revision. Existing version and installment snapshots remain stored. The server rejects Active and Archived terms, the current board default, and terms referenced by a fee structure or student schedule. These conflicts return HTTP 409. The term's human-readable code becomes available again within the same tenant and academic year after deletion.
 
 `POST api/finance/payment-terms/templates/preview` is an Add-permission authoring preview. It accepts a board, built-in template (`Annual`, `HalfYearly`, `Quarterly`, `Monthly`, or `Custom`), due-date rule, custom count when applicable, and the selected invoice rule (`demandGenerationRule`) with `demandOffsetDays` for `XDaysBeforeDue`.
 The optional additive `specificDemandDates` array contains user-selected invoice calendar dates in generated installment sequence order and is required with exactly one date per installment for `SpecificDate`; no date is silently substituted.
@@ -245,7 +365,7 @@ Concession requests select their policy at request time. `GET api/concession-req
 
 Drafts use `POST api/concession-request/drafts`, `PUT api/concession-request/{id}`, and `POST api/concession-request/{id}/submit`; the compatibility `POST api/concession-request` performs create-and-submit and requires both Add and Submit. `POST api/concession-requests/{id}/approval-preview` is the authoritative pre-commit approval calculation, and `POST api/concession-requests/{id}/reversal-preview` returns the balance impact before reversal. Approve repeats approval validation using the preview fingerprint and request/due stamps. Reverse repeats reversal validation using request and allocation due-row stamps. Detail and list responses expose state-derived `availableActions`; detail and student applications also expose the stored lifecycle `timeline` so clients do not infer legal transitions from labels.
 
-An `AllFees` concession policy permits paid installments. Approval preview reports the paid refund amount and `autoCreateRefund` mode. The pinned policy controls automatic creation on approval or manual creation through `POST /api/concession-request/{id}/refund-requests` (Refund Add plus Concession View, student scope, request stamp and idempotency key). Linked requests are grouped by settled source fee receipt. Concession detail reports `paidConcessionAmount`, `autoCreateRefund`, `canCreateRefundRequests`, and refund references for callers with Refund View. Each refund exposes `concessionRequestId`. Refund approval and settlement retain the normal Refund permissions and maker-checker flow; the payout method is selected during settlement. A linked refund blocks concession reversal until cancelled, rejected, or reversed, and linked concessions require a full reversal. See [the concession contract](./references/concession-policy-end-to-end.md#paid-concession-refund-creation).
+An `AllFees` concession policy permits paid installments. Approval preview reports the paid refund amount and `autoCreateRefund` mode. The pinned policy controls automatic creation and approval in the concession approval transaction, or manual creation through `POST /api/concession-request/{id}/refund-requests` (Refund Add plus Concession View, student scope, request stamp and idempotency key). Linked requests are grouped by settled source fee receipt. Automatically generated refunds reserve their source balances and return `Approved` with the concession approver recorded on the refund. Manually created refunds follow the ordinary Refund approval workflow. Staff select the payout method and record the payout with Refund Process permission. Concession detail reports `paidConcessionAmount`, `autoCreateRefund`, `canCreateRefundRequests`, and refund references for callers with Refund View. Each refund exposes `concessionRequestId`. A linked refund blocks concession reversal until cancelled, rejected, or reversed, and linked concessions require a full reversal. See [the concession contract](./references/concession-policy-end-to-end.md#paid-concession-refund-creation).
 
 Every retryable command requires its idempotency key; every mutation of an existing request requires the request concurrency stamp, and submit/approve also require the current preview fingerprint. Approval requires explicit due-row allocations and due-row stamps. Exact actions are `View`, `Add`, `Edit`, `Submit`, `Cancel`, `UploadDocument`, `ViewDocument`, `Delete`, `Approve`, `Reject`, and `Reverse` under `Finance.Fees.Concession`.
 
@@ -268,7 +388,7 @@ academic board and medium. Existing Concession View authorization and student-sc
 | Contract                  | Validation and exposure                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Income Category name      | Required trimmed business text, maximum 40 characters on create/update; Expense Category maximum remains 128; numbers, punctuation and Unicode are preserved                                                                                                                                                                                                                                                                                                                 |
-| Category deletion         | Income Category `canDelete` is true whenever unused, including newly created active categories. DELETE checks Fee Head, charge-category, policy and transaction references; `deletionBlockedReason` identifies an actual dependency. PostgreSQL uses a shared tenant transaction lock for income-category deletion and its initial reference writers, preventing concurrent creation after the usage proof. Expense Categories still require deactivation and no references. |
+| Category deletion         | `canDelete` is true for inactive categories with no references. Income Category DELETE checks status and Fee Head, charge, policy and transaction references. `deletionBlockedReason` identifies the dependency or explains that the category must first be deactivated. PostgreSQL uses a shared tenant transaction lock for deletion and reference writers. |
 | Bank names                | Bank, branch and holder names are required trimmed business text, maximum 100 characters; Purpose maximum 500                                                                                                                                                                                                                                                                                                                                                                |
 | Bank list/status response | Full `accountNumber` and `upiId` remain null; `maskedAccountNumber`, masked `ifscCode` and `maskedUpiId` are the safe display/export values; UPI masks the entire local part (`***@handle`)                                                                                                                                                                                                                                                                                  |
 | Bank detail/edit response | Existing authorized detail route retains full identifiers; list projection is never used as an edit payload                                                                                                                                                                                                                                                                                                                                                                  |
@@ -296,6 +416,19 @@ Original manual Income creation retries retain their gross request amount after 
 
 ## Reports and audit API families
 
+The report workspace uses `GET /api/app/finance-report/options` for available report types and filter choices, `POST /preview` for paginated rows, `POST /exports` to queue a PDF or Excel workbook, `GET /exports` for the requester's recent jobs, and `GET /exports/{jobId}/download` for a ready file. These paths share the `/api/app/finance-report` prefix. Exports use the same report and normalized filters as preview. Downloads reauthorize against the requester's current permissions and data scope.
+
+| Phase 1 report | Additional access | Row and date basis |
+| --- | --- | --- |
+| Fee demand and collection summary | Academic year-wide scope, or scoped `Finance.Fees.FeeCollections.View` | Class/division or fee head. Current amounts across installments selected by demand date. |
+| Outstanding fees and ageing | `Finance.Fees.FeeCollections.View` | Unpaid installment. Age uses the current school date and the canonical bill and due dates. |
+| Student fee statement | `Finance.Fees.FeeCollections.View` | Installment for one scoped student or applicant account, using current balances. |
+| Daily collection register | `Finance.Fees.FeeCollections.View` | Payment instrument, using its payment date in India Standard Time. |
+| Receipt register and corrections | `Finance.Fees.InvoiceReceipt.View` | Receipt document, using its issue date. Linked provisional and official documents have separate rows. |
+| Payment verification and clearing ageing | `Finance.Accounts.Reconciliation.View` | Non-cash instrument, using its payment date or recorded verification decision date. |
+
+Each Phase 1 request selects one academic year. The Reports permission is required throughout. Legacy reports remain available with the source feature's View permission and their existing scope rules. Payment references are masked in report rows and exports. Dates on balance reports filter the installment population, and the balance date identifies the current snapshot.
+
 | Family              | Controller path                                            |
 | ------------------- | ---------------------------------------------------------- |
 | Finance reports     | `Controllers/Finance/Reports/FinanceReportController.cs`   |
@@ -310,11 +443,43 @@ Fee Collection instead exposes a toggle on each eligible late-fee and approved c
 Use backend constants as the security source of truth.
 Known Finance families include `Finance.Fees.Charges.*`, `Finance.Fees.Concession.*`, `Finance.Fees.Adjustment.*`, and related Fees, Accounts, Reports, and Audit permissions.
 
+Fee adjustments define `Finance.Fees.Adjustment.{View|Add|Approve|Reject|Delete}`.
+Add does not confer a decision grant; Apply and its context require Approve, while
+Reject requires Reject. Explicit decisions require an independent reviewer with View,
+the exact decision grant, and current student scope. Ordinary reviewers also require a
+current reporting-manager route.
+
+Paid-credit transfer sources are capped by retained overpayment from settled
+principal receipt allocations. Outstanding debt and provisional unverified
+collections contribute no source credit. Creating a request reserves the source
+on each due row after subtracting active refund reservations; approval consumes
+the reservation and credits target outstanding balances in one serializable
+transaction. Reject, delete, and replacement release pending reservations.
+Refund and payment/concession reversal checks exclude both reserved and already
+transferred credit. Create/update require a stable `idempotencyKey` in the body;
+Apply requires the existing `Idempotency-Key` header. Duplicate command keys
+replay the original result and changed payloads fail. List/detail include
+`availableActions` (`Approve` and `Reject`) computed from current reviewer
+authority. Historical requests without source reservations remain readable and
+may be rejected, but application returns
+`Finance:FeeAdjustment:PaidCreditTransferUnavailable`.
+
+For a configured administrator with View, Add, and Approve, `POST /api/fee-adjustments`
+creates and applies the request in one transaction. The response returns `Applied` or
+`PartiallyApplied`. Staff submissions outside the administrator creation path enter
+`Pending`. See the [administrator approval contract](./references/admin-request-auto-approval-contract.md).
+
 Accounts settings use `Finance.Accounts.Settings.{IncomeCategory|ExpenseCategory|BankAccount}.{View|Add|Edit|ChangeStatus|Delete}`.
 Each action is independent; module visibility and Add do not authorize Edit or ChangeStatus.
 Authenticated requests to `/api/account-heads`, including former options and CRUD routes, return HTTP 410. Category head lookups return empty options for authorized category editors. Income and Expense Category requests accept name, description, optional tags, and concurrency stamps; they do not require or accept a new Account Head mapping. Internal codes are generated on create and existing historical metadata is preserved.
 
+Creating an Income or Expense Category requires an `academicYearId` query parameter. An omitted or empty GUID returns HTTP 400 for callers with the Add permission. The tenant and academic-year scope checks apply to the supplied year.
+
+Income and Expense Category names are case-insensitively unique within the tenant, academic year, and category type. Deleting an unused category releases its name and retains the deleted record for audit. Inactive categories still reserve their name until deleted. Income Categories, Expense Categories and Bank Accounts must be deactivated before deletion. Referenced records remain protected. Duplicate names and policy or dependency blocks return a conflict with a user-facing reason.
+
 Bank Accounts require school bank details, year/scope, uniqueness, and concurrency checks. They no longer require an Asset Account Head. Refer to [Income, expense, and bank routing](./references/income-expense-routing.md) for the required charge, policy, collection, and refund fields and the workflow-owned options endpoint.
+
+Bank account responses expose `isDefault`. `PUT /api/bank-accounts/{id}/default` accepts `{ concurrencyStamp }` and uses Bank Account Edit permission and the target account's academic-year scope. Setting an active account as the default replaces the previous default in one transaction and records both changes in version history. Creating or activating an account in a year without a default designates that account. Existing years start without a selection. Setting an inactive account or deactivating the current default returns a conflict. This designation leaves workflow-specific payment routing intact.
 
 The previous simplification migration remains historical rollout evidence:
 
@@ -341,6 +506,7 @@ Do not restore generated exports under `docs/`.
 Receipt Book list/detail reads require `Finance.Settings.ReceiptBook.View`.
 Creation, editing and status changes require `.Add`; deletion requires `.Delete`.
 These checks apply in the application service, including direct service calls.
+Receipt Book deletion checks the book's academic scope and preserves books referenced by fee structures, structure metadata, or issued receipts. A referenced book returns `409 Conflict` with `Finance:ReceiptBook:010001`. A missing book returns `404 Not Found`.
 
 Finance audit list, detail, correlation, entity, student history and student lookup
 require `Finance.Auditing.View`. Module visibility, `Finance.AuditTrail.View` and
@@ -389,6 +555,7 @@ See [Income and expense routing](./references/income-expense-routing.md) for the
 ## Separate Income and Expenses registers
 
 GET `/api/accounts/register` accepts direction=income|expense, academicYearId, optional month/year/categoryId/source/search and page/pageSize.
+Expense queries also accept an optional `paymentMethod` using the shared payment method enum. The filter applies to recorded payments and refund postings before the row count and pagination.
 GET `/api/accounts/register/{source}/{id}` accepts academicYearId and enforces the matching Accounts View permission plus year/student scope.
 POST `/api/incomes` and `/api/expenses` accept optional bankAccountId, counterparty, paymentReference and UUID idempotencyKey alongside the existing manual fields.
 Financial routing lookups add income-entry and expense-entry operations using the exact owning Add grant.
@@ -400,7 +567,13 @@ Fee Category and all four Finance policy types trim names, collapse Unicode whit
 
 Cloning without an explicit name selects the first available `Copy`, `Copy 2`, etc. name across Current and Archived policies, bounded to the 128-character name limit. Explicit names still undergo duplicate validation. Copies remain Draft and nondefault; cloning the default leaves the source default unchanged. Automatically generated policy codes use random GUID material rather than truncated sequential GUID prefixes, which can repeat across clones. Existing database unique indexes remain the final exact-name/code collision guard. Legacy normalization collisions must be reconciled before introducing a database normalized-key index.
 
+Refund policy create, update, and clone serialize name selection and writes under the tenant's finance reference lock. Clone records a `cloned` version and preserves the calculation and payout rules. Same-year copies retain eligible fee-head and routing references. Cross-year All Fee Heads copies leave optional expense and bank routing for the target year to configure. A Selected Fee Heads policy can only be copied within its own year, since fee-head IDs are year-owned and have no cross-year identity. Cross-year attempts return `Finance:RefundPolicy:010030` with guidance to configure a draft in the target year.
+
 Payment Term create and draft-update requests trim `name` before required/minimum/maximum-length validation and save the trimmed display name. Name comparisons use `FinanceName.Equals` (collapsed whitespace, case-insensitive) across all boards and archived/current terms in the current tenant and academic year, excluding the edited term itself. Duplicate names return `Finance:PaymentTerm:000042` with `Name`; duplicate generated codes retain `Finance:PaymentTerm:000023`. Academic-year cloning also skips name conflicts, reporting each skipped source code in `conflictedCodes`. Create/update and target-year bulk-clone name checks and persistence share a tenant/year PostgreSQL transaction advisory lock through commit or rollback. These commands require an actual Read Committed transaction; a stricter ambient snapshot is rejected rather than permitting a stale duplicate comparison. Existing stored names and version snapshots remain unchanged. Concession policy percentages accept at most two decimal places; excessive precision is rejected rather than rounded silently (`Finance:ConcessionPolicy:010027`).
+
+Successfully deleted Payment Terms release their code for a new term. Archived terms continue to reserve their names and codes.
+
+Updating the current board default to clear its flag or save it as Draft, or archiving it, returns HTTP 409 (`Finance:PaymentTerm:000037`). Deleting the current default returns HTTP 409 (`Finance:PaymentTerm:000044`). Set another Active Payment Term as default for the same board and academic year first. The original term then follows the usual archive and delete eligibility rules.
 
 Concession Apply On retains the canonical enum contract: `0 = AllOutstanding`, `1 = CurrentInstallment`, `2 = FutureInstallments`, `3 = AllFees`. DTOs expose the symbolic strings; immutable historical snapshot JSON retains its original numeric enum representation. History presentation must compare canonical enum values before displaying labels.
 
@@ -678,8 +851,14 @@ The Fee Structure metadata, Concession Type, Charge Category, Income Category, E
 
 Bank account number, IFSC and UPI header criteria match the masked table values; hidden bank fragments are not searchable through masked headers. Concession document criteria match document names. Fee Structure board/medium and configured-class criteria match their displayed text, including the configured/total fraction. Display-only mappings require materializing the complete authorized candidate set before returning matching IDs for count and pagination; production-scale performance requires separate measurement.
 
-Receipt and reconciliation list header filters: `GET /api/v1/fee-receipts` and `GET /api/v1/finance/reconciliations` accept optional serialized `filters` with the existing Finance table operators. Receipt fields cover displayed identity/kind/method/verification/roll, paid amount and date; the six reconciliation methods expose their displayed student/academic/instrument/status/amount/date fields. Method-specific allowlists reject unsupported or malformed criteria, including empty-result searches. Header filters intersect the existing tenant, student/applicant, academic context, month/status and global search scopes before count/page. Bank Transfer account-holder and Credit/Debit Card holder/digit criteria match the table’s displayed dash for missing values; explicitly empty holder text remains blank, and card digits remain masked. Only filtered requests materialize complete authorized candidates; unfiltered requests keep provider pagination. This has no first-100 cap, but filtered-request cost scales with candidate volume; production load is not verified.
+Receipt and reconciliation list header filters: `GET /api/v1/fee-receipts` and `GET /api/v1/finance/reconciliations` accept optional serialized `filters` with the existing Finance table operators. Receipt fields cover displayed identity/kind/method/verification/roll, paid amount and date; the six reconciliation methods expose their displayed student/academic/instrument/status/amount/date fields. Method-specific allowlists reject unsupported or malformed criteria, including empty-result searches. Header filters intersect the existing tenant, student/applicant, academic context, month/status and global search scopes before count/page. Bank Transfer account-holder and Credit/Debit Card holder/digit criteria match the table’s displayed dash for missing values; explicitly empty holder text remains blank, and card digits remain masked. Receipt display-column filters read lightweight authorized keys before count/page and hydrate only the selected page. Other filtered requests may still materialize complete authorized candidates. There is no first-100 cap; filtered-request cost still scales with candidate volume, and production load is not verified.
+
+The receipt read-index migration requires PostgreSQL `pg_trgm` for substring search indexes. Allow the extension before running migrations on managed PostgreSQL services that restrict extensions (for Azure Database for PostgreSQL Flexible Server, add `pg_trgm` to `azure.extensions`). The migration does not change receipt numbers, amounts, scope, or PDF content.
 
 Fee Head and Receipt Book list endpoints accept an optional appended `filters` query parameter and forward it unchanged with existing year/category/search/paging context. Their allowlists match displayed text, numeric ranges and active-state values; malformed criteria fail before an empty result. Header filtering counts the complete authorized match before paging, while ordinary lists retain provider pagination.
 Fee Head and Receipt Book name search trims surrounding whitespace and ignores case; it remains limited to the existing name field.
 Adjustment applications add `Filters` alongside existing global `Filter`; the query intersects tenant, scoped student IDs and year/board/medium/class/division before status counts and rows. Search preserves voucher/reason and includes displayed identity/GR/roll/requester/amount/date/status. Text/header requests filter complete authorized candidates before count/page; ordinary requests remain provider-paged. Existing adjustment wire states are unchanged. No command or lifecycle transition is modified.
+
+## Policy list read bounds
+
+Refund Policy list filtering, display sorting (including selected fee-head and payout-method counts), deterministic ID ties and pagination execute before DTO mapping. Proration downstream-use flags project distinct policy references from fee structures and student assignments, without materializing assignment snapshots. Current-version IDs across all four policy families are resolved by exact policy/year/version keys using an ID-only projection; list and detail current-version lookups do not read historical snapshot payloads. Tenant and soft-delete filters remain active. Existing list and paged version endpoint contracts are unchanged.

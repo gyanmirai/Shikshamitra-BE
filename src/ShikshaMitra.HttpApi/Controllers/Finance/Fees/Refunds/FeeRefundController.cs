@@ -20,8 +20,8 @@ public class FeeRefundController(
 {
     [HttpGet]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View)]
-    [ProducesResponseType(typeof(PagedResultDto<FeeRefundRequestDto>), StatusCodes.Status200OK)]
-    public Task<PagedResultDto<FeeRefundRequestDto>> GetListAsync([FromQuery] GetFeeRefundsInput input)
+    [ProducesResponseType(typeof(FeeRefundListResultDto), StatusCodes.Status200OK)]
+    public Task<FeeRefundListResultDto> GetListAsync([FromQuery] GetFeeRefundsInput input)
         => feeRefundAppService.GetListAsync(input);
 
     [HttpGet("{id:guid}")]
@@ -29,6 +29,15 @@ public class FeeRefundController(
     [ProducesResponseType(typeof(FeeRefundRequestDto), StatusCodes.Status200OK)]
     public Task<FeeRefundRequestDto> GetAsync([FromRoute] Guid id)
         => feeRefundAppService.GetAsync(id);
+
+    [HttpGet("{id:guid}/receipt/pdf")]
+    [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View)]
+    [Produces("application/pdf")]
+    public async Task<IActionResult> GetReceiptPdfAsync([FromRoute] Guid id)
+    {
+        var receipt = await feeRefundAppService.GetReceiptPdfAsync(id);
+        return File(receipt.Content, "application/pdf", receipt.FileName);
+    }
 
     [HttpGet("eligibility")]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View)]

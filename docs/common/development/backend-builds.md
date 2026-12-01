@@ -3,12 +3,71 @@ module: common
 domain: development
 content_type: How-to
 status: canonical
-updated_on: 2026-10-31
+updated_on: 2026-11-27
 owner: backend-team
 audience: humans-and-agents
 ---
 
 # Build the backend under local memory pressure
+
+## Windows VS Code builds and duplicate processes
+
+Windows cannot replace a DLL loaded by a running API host, DbMigrator, or its debugger.
+`MSB3027`/`MSB3021` therefore recur when a build targets the same output as an existing runtime.
+A separately launched API can also keep ports `44332`/`5000` occupied after a VS Code debug session ends.
+
+The wrapper workspace's `build-be` and `build-dbmigrator` commands perform target-specific cleanup before building and before replacing the runtime snapshot.
+Their existing `preLaunchTask` links also apply the cleanup when pressing F5 or starting Full Stack.
+The helpers can be run directly from the backend repository:
+
+```powershell
+powershell.exe -NoProfile -File scripts/local/Stop-BackendProcess.ps1 -Target Host
+powershell.exe -NoProfile -File scripts/local/Stop-BackendProcess.ps1 -Target DbMigrator
+```
+
+Cleanup intentionally stops the selected target's existing development instance before rebuilding it.
+It identifies direct `dotnet <absolute DLL>` processes and native apphosts in this checkout's Debug output or local `.artifacts` build output.
+Both standard `bin` layouts and flat runtime folders such as `.artifacts/relationship-validation-runtime/` are recognized;
+ownership depends on the exact application name and checkout path, not an intermediate folder name.
+It also releases an associated `vsdbg`/`vsdbg-ui` adapter when its children belong to that same target and its own Windows console host.
+It preserves the other target, test/build/compiler processes, other checkouts, and paths under `publish`, `published`, or `Release` output folders.
+The wrapper Host task additionally opts into `-IncludeRelatedWorktreePortOwners`:
+it can release a development API occupying `44332`/`5000` in another registered worktree of this same Git repository.
+Registration and the common Git directory are verified before selecting that worktree;
+its other runtimes, and all unregistered/unrelated checkouts, remain protected.
+If an unrecognized process still owns either API port, the Host task fails with its PID instead of terminating it.
+Use `-WhatIf` to inspect the selected processes without stopping them.
+The helper does not run migrations, seed data, or change application/connection configuration.
+
+The wrapper `.vscode/tasks.json` is workspace configuration outside the two Git repositories.
+Its build tasks invoke `scripts/local/Build-Backend.ps1 -Target Host` or `-Target DbMigrator`
+through Windows PowerShell. Cleanup is part of that command, so terminal-task reruns execute it again;
+do not replace it with a raw `dotnet build` command or rely only on a separate `dependsOn` task.
+The command returns cleanup/compiler failures to VS Code and refuses simultaneous Host/DbMigrator
+build commands for the same checkout before stopping any runtime.
+Build output defaults to `.artifacts/vscode`. Pass `-ArtifactsPath` to reuse a dedicated local compiler cache.
+After success, the command stages the complete output,
+including configuration and native dependencies, and replaces a separate stopped runtime snapshot.
+VS Code must launch `.artifacts/vscode-runtime/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.dll`
+or `.artifacts/vscode-runtime/ShikshaMitra.DbMigrator/ShikshaMitra.DbMigrator.dll`, never compiler output.
+This keeps a session started during compilation from locking compiler outputs.
+Failed compilation or runtime cleanup preserves the previous snapshot; replaced snapshots are retained
+under `.artifacts/vscode-runtime-history` for recovery. These generated folders remain ignored.
+Set workspace `debug.onTaskErrors` to `abort` so a failed pre-launch build cannot start stale assemblies.
+The mutex protects these build commands; independent raw CLI builds or manual launches must not run
+concurrently against that same output folder.
+The helpers and regression checks live in the backend repository.
+
+After changing a backend endpoint or request contract, use **Rebuild and restart local backend** before testing it from the frontend.
+**Run Local Stack (FE + BE)** reuses a ready backend to preserve the development session.
+Readiness confirms the service can respond. It can still serve the previous contract until a fresh runtime snapshot starts.
+
+```powershell
+pwsh -NoProfile -File scripts/local/tests/Stop-BackendProcess.Tests.ps1
+pwsh -NoProfile -File scripts/local/tests/Build-Backend.Tests.ps1
+```
+
+## Builds under memory pressure
 
 TL;DR: use the serialized local build helper when the large EF migration history exhausts compiler memory.
 It preserves all source files, migration designers, nullable analysis and analyzers.

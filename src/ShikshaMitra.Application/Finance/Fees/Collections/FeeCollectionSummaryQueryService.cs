@@ -43,6 +43,16 @@ public partial class FeeCollectionSummaryQueryService(
 	{
         var tableQuery = ShikshaMitra.Finance.Common.FinanceTableQuery.Parse(input.Filters, null,
             input.SortBy, input.SortOrder, TableColumns);
+		// The ordinary list is ordered by payer identity, so only its visible page needs balance work.
+		// Derived amount/status filters and sorts still calculate the complete scoped set first.
+		if (tableQuery.Filters.Count == 0 && !input.Status.HasValue && tableQuery.SortBy is null &&
+			string.IsNullOrWhiteSpace(input.Sorting))
+		{
+			var (pagePayers, singleAccountStudents, rosterAccountStudents, pageTotalCount) =
+				await BuildPagedPayerRowsAsync(input, cancellationToken);
+			await PopulateBalancesAsync(input, pagePayers, singleAccountStudents, rosterAccountStudents, cancellationToken);
+			return new PagedResultDto<FeeCollectionSummaryItemDto>(pageTotalCount, MapToDto(pagePayers));
+		}
 		var allRows = await BuildRawRowsAsync(input, cancellationToken);
         // Keep the canonical balances/status mapping; apply header filters to those same values before counting or paging.
 		var rawFiltered = ApplyStatusFilter(allRows, input.Status);
@@ -51,7 +61,7 @@ public partial class FeeCollectionSummaryQueryService(
 
 		var totalCount = filtered.Count();
 		if (totalCount == 0)
-			return new PagedResultDto<FeeCollectionSummaryItemDto>(0, []);
+            return new PagedResultDto<FeeCollectionSummaryItemDto>(0, []);
 
         var ordered = tableQuery.SortBy is null ? filtered : tableQuery.Order(filtered, TableFields, "name", false, r => r.FinanceFeeAccountId ?? r.StudentId ?? Guid.Empty);
 		var page = ordered
@@ -75,6 +85,7 @@ public partial class FeeCollectionSummaryQueryService(
 			DivisionId        = input.DivisionId,
 			Search            = input.Search,
 			Status            = input.Status,
+			StudentRecordsOnly = input.StudentRecordsOnly,
 		};
 
 		var allRows = await BuildRawRowsAsync(filterInput, cancellationToken);

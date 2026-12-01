@@ -12,6 +12,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public class AdmissionWorkflowAppService(
 	AdmissionWorkflowReadService readService,
 	AdmissionWorkflowCommandService commandService,
+	AdmissionWorkflowValidationService validationService,
 	AdmissionWorkflowGovernanceService governanceService,
 	AdmissionAssessmentCatalogService assessmentCatalog)
 	: ApplicationService, IAdmissionWorkflowAppService
@@ -49,6 +50,10 @@ public class AdmissionWorkflowAppService(
 	public Task<AdmissionWorkflowValidationResultDto> ValidateAsync(Guid id) =>
 		commandService.ValidateAsync(id);
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Validate)]
+	public Task<AdmissionWorkflowValidationResultDto> ValidatePreviewAsync(Guid id, AdmissionWorkflowValidationPreviewDto input) =>
+		validationService.ValidatePreviewAsync(id, input);
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
 	public Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp = null) =>
 		commandService.PublishAsync(id, concurrencyStamp);
@@ -83,8 +88,6 @@ public class AdmissionWorkflowAppService(
 	public Task<List<AdmissionWorkflowDto>> GetVersionHistoryAsync(Guid id) =>
 		readService.GetVersionHistoryAsync(id);
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.ViewUsage)]
-	public Task<AdmissionWorkflowUsageDto> GetUsageAsync(Guid id) => readService.GetUsageAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.View)]
 	public Task<IReadOnlyList<AdmissionWorkflowStageTypeMetadataDto>> GetStageTypesAsync() =>

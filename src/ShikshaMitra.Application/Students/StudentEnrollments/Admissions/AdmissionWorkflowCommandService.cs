@@ -21,9 +21,10 @@ public class AdmissionWorkflowCommandService(
 {
 	public async Task<AdmissionWorkflowDto> CreateAsync(CreateUpdateAdmissionWorkflowDto input)
 	{
-		AdmissionWorkflowDefinitionStore.EnsureSupportedStages(input);
+		AdmissionWorkflowDefinitionStore.EnsureWritableJourney(input, allowEmpty: true);
 		var id = GuidGenerator.Create();
 		var code = AdmissionSettingsCode.ForCreate(input.Code, "WF", id);
+		await EnsureNameAvailableAsync(input.Name);
 		await EnsureCodeVersionAvailableAsync(code, 1);
 		await EnsurePublishedInquiryFormAsync(input.DefaultInquiryFormDefinitionId);
 		var workflow = new AdmissionWorkflowDefinition(
@@ -44,7 +45,7 @@ public class AdmissionWorkflowCommandService(
 	public async Task<AdmissionWorkflowDto> UpdateAsync(Guid id, CreateUpdateAdmissionWorkflowDto input)
 	{
 		var workflow = await definitionStore.GetAsync(id);
-		AdmissionWorkflowDefinitionStore.EnsureSupportedStages(input);
+		AdmissionWorkflowDefinitionStore.EnsureWritableJourney(input);
 		workflow.PrepareForEdit();
 		EnsureConcurrency(workflow, input.ConcurrencyStamp);
 		var code = AdmissionSettingsCode.ForUpdate(input.Code, workflow.Code);
@@ -55,6 +56,7 @@ public class AdmissionWorkflowCommandService(
 				"Workflow code cannot change inside a version history.");
 		}
 		await EnsureCodeVersionAvailableAsync(code, workflow.Version, workflow.Id);
+		await EnsureNameAvailableAsync(input.Name, workflow.Code);
 		await EnsurePublishedInquiryFormAsync(input.DefaultInquiryFormDefinitionId);
 		workflow.UpdateDetails(input.Name, code, input.Description);
 		workflow.SetDefaultInquiryForm(input.DefaultInquiryFormDefinitionId);
@@ -68,7 +70,7 @@ public class AdmissionWorkflowCommandService(
 		var workflow = await definitionStore.GetAsync(id);
 		workflow.EnsureDraft();
 		EnsureConcurrency(workflow, concurrencyStamp);
-		if (!(await readService.GetUsageAsync(id)).CanDelete)
+		if (await readService.IsInUseAsync(id))
 		{
 			throw new BusinessException(AdmissionWorkflowErrorCodes.WorkflowInUse,
 				"A workflow used by an offering or application cannot be deleted.");
@@ -83,9 +85,10 @@ public class AdmissionWorkflowCommandService(
 		await definitionStore.EnsureSupportedStagesAsync(source.Id);
 		var cloneId = GuidGenerator.Create();
 		var code = AdmissionSettingsCode.ForCreate(input.Code, "WF", cloneId);
+		var cloneName = await ResolveCloneNameAsync(source.Name, input.Name);
 		await EnsureCodeVersionAvailableAsync(code, 1);
 		var clone = new AdmissionWorkflowDefinition(
-			cloneId, CurrentTenant.Id, input.Name, code, description: input.Description,
+			cloneId, CurrentTenant.Id, cloneName, code, description: input.Description,
 			ownerUserId: CurrentUser.Id,
 			defaultInquiryFormDefinitionId: source.DefaultInquiryFormDefinitionId);
 		clone.IsDeleted = false;
@@ -99,15 +102,17 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> CreateNewVersionAsync(Guid id)
 	{
+		await AcquirePublicationLockAsync(id);
 		var source = await definitionStore.GetAsync(id);
 		if (IsPending(source.Status))
 			throw new BusinessException(AdmissionWorkflowErrorCodes.DraftRequired,
 				"Publish the current draft before creating another version.");
 		var query = await workflowRepository.GetQueryableAsync();
 		var versions = await AsyncExecuter.ToListAsync(query.Where(workflow => workflow.Code == source.Code));
-		if (versions.Any(workflow => IsPending(workflow.Status)))
-			throw new BusinessException(AdmissionWorkflowErrorCodes.DraftRequired,
-				"This workflow already has a draft version.");
+		var existingDraft = versions.Where(workflow => IsPending(workflow.Status))
+			.OrderByDescending(workflow => workflow.Version).FirstOrDefault();
+		if (existingDraft != null)
+			throw ExistingDraftRequired(existingDraft);
 		await definitionStore.EnsureSupportedStagesAsync(source.Id);
 		var version = new AdmissionWorkflowDefinition(
 			GuidGenerator.Create(), CurrentTenant.Id, source.Name, source.Code,
@@ -126,7 +131,7 @@ public class AdmissionWorkflowCommandService(
 	public async Task<AdmissionWorkflowValidationResultDto> ValidateAsync(Guid id)
 	{
 		var workflow = await definitionStore.GetAsync(id);
-		var validation = await validationService.ValidateAsync(id);
+		var validation = await validationService.ValidateAsync(workflow, checkPublishedVersion: IsPending(workflow.Status));
 		if (!validation.IsValid || workflow.Status != AdmissionWorkflowStatus.Draft) return validation;
 		var fromStatus = workflow.Status;
 		workflow.MarkValidated(CurrentUser.Id, Clock.Now);
@@ -146,7 +151,8 @@ public class AdmissionWorkflowCommandService(
 		if (workflow.Status is not (AdmissionWorkflowStatus.Draft or AdmissionWorkflowStatus.Validated or
 			AdmissionWorkflowStatus.Approved or AdmissionWorkflowStatus.Scheduled))
 			throw new BusinessException(AdmissionWorkflowErrorCodes.InvalidGovernanceTransition);
-		await EnsureValidAsync(workflow);
+		await EnsureNameAvailableAsync(workflow.Name, workflow.Code);
+		await EnsureValidAsync(workflow, checkPublishedVersion: true);
 		if (workflow.Status == AdmissionWorkflowStatus.Draft)
 		{
 			var fromStatus = workflow.Status;
@@ -218,6 +224,7 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> CreateRollbackDraftAsync(Guid sourceId, RollbackAdmissionWorkflowDto input)
 	{
+		await AcquirePublicationLockAsync(sourceId);
 		var source = await definitionStore.GetAsync(sourceId);
 		if (IsPending(source.Status))
 			throw new BusinessException(AdmissionWorkflowErrorCodes.InvalidGovernanceTransition,
@@ -225,9 +232,10 @@ public class AdmissionWorkflowCommandService(
 		var reason = RequireReason(input.ChangeReason);
 		var query = await workflowRepository.GetQueryableAsync();
 		var versions = await AsyncExecuter.ToListAsync(query.Where(workflow => workflow.Code == source.Code));
-		if (versions.Any(workflow => IsPending(workflow.Status)))
-			throw new BusinessException(AdmissionWorkflowErrorCodes.DraftRequired,
-				"Complete or remove the existing pending version before creating a rollback draft.");
+		var existingDraft = versions.Where(workflow => IsPending(workflow.Status))
+			.OrderByDescending(workflow => workflow.Version).FirstOrDefault();
+		if (existingDraft != null)
+			throw ExistingDraftRequired(existingDraft);
 		var rollback = new AdmissionWorkflowDefinition(GuidGenerator.Create(), CurrentTenant.Id, source.Name, source.Code,
 			versions.Max(workflow => workflow.Version) + 1, source.Id, source.Description, CurrentUser.Id,
 			source.DefaultInquiryFormDefinitionId);
@@ -250,10 +258,12 @@ public class AdmissionWorkflowCommandService(
 		var workflow = await definitionStore.GetAsync(id);
 		EnsureConcurrency(workflow, concurrencyStamp);
 		var query = await offeringRepository.GetQueryableAsync();
-		if (await AsyncExecuter.AnyAsync(query.Where(offering => offering.WorkflowDefinitionId == id && offering.IsActive)))
+		var activeOfferingCount = await AsyncExecuter.CountAsync(query.Where(offering => offering.WorkflowDefinitionId == id && offering.IsActive));
+		if (activeOfferingCount > 0)
 		{
+			var reason = $"This workflow cannot be archived because it is currently used by {activeOfferingCount} active admission offering{(activeOfferingCount == 1 ? "" : "s")}. Deactivate them or replace their workflow before archiving.";
 			throw new BusinessException(AdmissionWorkflowErrorCodes.WorkflowInUse,
-				"Deactivate offerings that use this workflow before archiving it.");
+				reason).WithData("ActiveOfferingCount", activeOfferingCount).WithData("Reason", reason);
 		}
 		var fromStatus = workflow.Status;
 		workflow.Archive();
@@ -279,6 +289,9 @@ public class AdmissionWorkflowCommandService(
 		var query = await workflowRepository.GetQueryableAsync();
 		var anotherVersionPublished = await AsyncExecuter.AnyAsync(query.Where(item =>
 			item.Id != id && item.Code == workflow.Code && item.Status == AdmissionWorkflowStatus.Published));
+		if (workflow.Status == AdmissionWorkflowStatus.Archived && !anotherVersionPublished &&
+			archivedFrom == AdmissionWorkflowStatus.Published)
+			await EnsureNameAvailableAsync(workflow.Name, workflow.Code);
 		workflow.Reopen(archivedFrom, anotherVersionPublished);
 		await governanceService.RecordAsync(workflow, AdmissionWorkflowGovernanceAction.Reopened,
 			AdmissionWorkflowStatus.Archived, CurrentUser.Id);
@@ -316,12 +329,22 @@ public class AdmissionWorkflowCommandService(
 		await CurrentUnitOfWork!.SaveChangesAsync();
 	}
 
-	private async Task EnsureValidAsync(AdmissionWorkflowDefinition workflow)
+	private async Task EnsureValidAsync(AdmissionWorkflowDefinition workflow, bool checkPublishedVersion = false)
 	{
-		var validation = await validationService.ValidateAsync(workflow.Id);
+		var validation = await validationService.ValidateAsync(workflow, checkPublishedVersion);
 		if (!validation.IsValid)
-			throw new BusinessException(AdmissionWorkflowErrorCodes.InvalidTransition, "Workflow validation failed.")
+		{
+			var unchanged = validation.Issues.Find(issue => issue.Code == AdmissionWorkflowErrorCodes.VersionUnchanged);
+			if (unchanged != null)
+				throw new BusinessException(unchanged.Code, unchanged.Message).WithData("Reason", unchanged.Message);
+
+			var endingIssue = validation.Issues.Find(issue => issue.Code is
+				AdmissionWorkflowErrorCodes.InvalidFinalStage or AdmissionWorkflowErrorCodes.NoStages);
+			throw new BusinessException(
+				endingIssue == null ? AdmissionWorkflowErrorCodes.InvalidTransition : AdmissionWorkflowErrorCodes.InvalidFinalStage,
+				endingIssue?.Message ?? "Workflow validation failed.")
 				.WithData("ValidationIssues", validation.Issues.Select(issue => issue.Code).ToArray());
+		}
 	}
 
 	private async Task EnsurePublishedInquiryFormAsync(Guid? formDefinitionId)
@@ -335,6 +358,63 @@ public class AdmissionWorkflowCommandService(
 				"Select a published Inquiry form for this workflow.");
 		}
 	}
+
+	private async Task EnsureNameAvailableAsync(string name, string? familyCode = null)
+	{
+		if (await IsNameAvailableAsync(name, familyCode)) return;
+		throw new BusinessException(AdmissionWorkflowErrorCodes.NameAlreadyExists,
+			"A workflow with this name already exists. Enter a different name.");
+	}
+
+	private async Task<string> ResolveCloneNameAsync(string sourceName, string requestedName)
+	{
+		var defaultName = BuildCloneName(sourceName, 1);
+		if (!string.Equals(NormalizeName(requestedName), NormalizeName(defaultName), StringComparison.Ordinal))
+		{
+			await EnsureNameAvailableAsync(requestedName);
+			return requestedName;
+		}
+
+		for (var copyNumber = 1; copyNumber < int.MaxValue; copyNumber++)
+		{
+			var candidate = BuildCloneName(sourceName, copyNumber);
+			if (await IsNameAvailableAsync(candidate)) return candidate;
+		}
+
+		throw new BusinessException(AdmissionWorkflowErrorCodes.NameAlreadyExists,
+			"A unique workflow copy name could not be generated. Enter a different name.");
+	}
+
+	private async Task<bool> IsNameAvailableAsync(string name, string? familyCode = null)
+	{
+		var normalizedName = NormalizeName(Check.NotNullOrWhiteSpace(name, nameof(name), AdmissionWorkflowConsts.MaxNameLength));
+		await LazyServiceProvider.LazyGetRequiredService<IAdmissionWorkflowNameLock>()
+			.AcquireAsync(CurrentTenant.Id, normalizedName);
+		var tenantId = CurrentTenant.Id;
+		var query = await workflowRepository.GetQueryableAsync();
+		// Versions deliberately share a family name. Archived independent families still reserve theirs.
+		var names = await AsyncExecuter.ToListAsync(query.Where(workflow =>
+			workflow.TenantId == tenantId && !workflow.IsDeleted &&
+			(familyCode == null || workflow.Code != familyCode)).Select(workflow => workflow.Name));
+		// Compare using the same invariant normalization as the lock, independent of database collation.
+		return !names.Any(existing => string.Equals(NormalizeName(existing), normalizedName, StringComparison.Ordinal));
+	}
+
+	private static string NormalizeName(string name) => name.Trim().ToUpperInvariant();
+
+	private static string BuildCloneName(string sourceName, int copyNumber)
+	{
+		var suffix = copyNumber == 1 ? " Copy" : $" Copy {copyNumber}";
+		var prefix = sourceName.Trim();
+		var maxPrefixLength = AdmissionWorkflowConsts.MaxNameLength - suffix.Length;
+		if (prefix.Length > maxPrefixLength) prefix = prefix[..maxPrefixLength].TrimEnd();
+		return prefix + suffix;
+	}
+
+	private static BusinessException ExistingDraftRequired(AdmissionWorkflowDefinition draft) =>
+		new BusinessException(AdmissionWorkflowErrorCodes.DraftRequired,
+			"A draft version already exists for this workflow. Open the existing draft to continue editing.")
+			.WithData("DraftId", draft.Id);
 
 	private async Task EnsureCodeVersionAvailableAsync(string code, int version, Guid? excludingId = null)
 	{

@@ -47,13 +47,18 @@ public class PayslipCorrectionApi_Tests
 		var workflow = new EsiPayrollWorkflowScenario(factory);
 		var client = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Correction School", "Synthetic Test Road, Ahmedabad");
+		const string settingsUrl = "/api/payroll/payslip-settings";
+		var settings = (await client.GetFromJsonAsync<PayslipSettingsDto>(settingsUrl, json))!;
+		settings.IdempotencyKey = Guid.NewGuid();
+		await EsiPayrollWorkflowScenario.RequireSuccess(await client.PutAsJsonAsync(settingsUrl, settings, json));
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
 		var now = DateTime.UtcNow;
 		var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(client, "PayslipCorrection", dateOfJoining: month);
 		await workflow.ConfigureAsync(true);
 		await workflow.EnrollAsync(employee.Id, "1234567890");
-		await workflow.SaveCompensationAsync(employee.Id, month, "GROSS", 10000m);
+		await workflow.SaveCompensationAsync(employee.Id, month, "GROSS", 15000m);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.ActivateAsync(employee.Id));
 		await workflow.SeedAttendanceAsync(employee.Id, month);
 		var run = await workflow.CalculateAsync(month);
@@ -75,8 +80,8 @@ public class PayslipCorrectionApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(start);
 		var draft = (await start.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		draft.Attendance.Count.ShouldBe(DateTime.DaysInMonth(month.Year, month.Month));
-		draft.OriginalEarnings.ShouldBe(10000m);
-		draft.OriginalNetPay.ShouldBe(9925m);
+		draft.OriginalEarnings.ShouldBe(15000m);
+		draft.OriginalNetPay.ShouldBe(14687m);
 		var forbidden = factory.CreateClient();
 		forbidden.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
 		(await forbidden.GetAsync($"/api/payroll/payslip-corrections?documentId={original.Id}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
@@ -98,6 +103,9 @@ public class PayslipCorrectionApi_Tests
 			new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = attendance }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(calculatedResponse);
 		var calculated = (await calculatedResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
+		var tax = calculated.Candidate!.DeductionComponents.Single(x => x.SemanticType == "ProfessionalTax");
+		tax.ComponentId.ShouldNotBeNull();
+		tax.SourceLineId.ShouldBe(tax.ComponentId);
 		var reviewedResponse = await client.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/review",
 			new PayslipCorrectionActionDto { ConcurrencyStamp = calculated.ConcurrencyStamp }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(reviewedResponse);

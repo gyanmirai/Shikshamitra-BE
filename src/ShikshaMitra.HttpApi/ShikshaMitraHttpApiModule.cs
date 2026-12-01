@@ -27,10 +27,44 @@ public class ShikshaMitraHttpApiModule : AbpModule
 		ConfigureLocalization();
 		Configure<Volo.Abp.AspNetCore.ExceptionHandling.AbpExceptionHttpStatusCodeOptions>(options =>
 		{
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.InvalidInput, System.Net.HttpStatusCode.BadRequest);
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Conflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Paused, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.ReceivingCommandConflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.ReceivingPlanChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.StockImportPlanChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.StockImportCommandConflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.CustodyPlanChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.CustodyCommandConflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.CampusTransferPlanChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.CampusTransferCommandConflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.StockVerificationPlanChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.StockVerificationCommandConflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.StockVerificationInvalidState, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.CatalogueConfigurationChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Library.LibraryErrorCodes.CatalogueRevisionChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Conflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionErrorCodes.PublicInquiryLinkNameExists, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Unavailable, System.Net.HttpStatusCode.NotFound);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Invalid, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Incomplete, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionWorkflowErrorCodes.VersionUnchanged, System.Net.HttpStatusCode.BadRequest);
 			options.Map("MobileAcademics:SubmissionConflict", System.Net.HttpStatusCode.Conflict);
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.InvalidRequest, System.Net.HttpStatusCode.BadRequest);
 			options.Map("MobileAcademics:IdempotencyConflict", System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentErrorCodes.InvalidIdAssignment, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Students.StudentErrorCodes.IdAssignmentChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentErrorCodes.IdAssignmentRosterChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentErrorCodes.IdAssignmentAlreadyIssued, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentErrorCodes.IdAssignmentIssueKeyReused, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentErrorCodes.IdTemplateAssigned, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentRecords.StudentRecordsErrorCodes.AppAccessConflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentRecords.StudentRecordsErrorCodes.AppAccessIdentityRestricted, System.Net.HttpStatusCode.Forbidden);
+			options.Map(Students.StudentRecords.StudentRecordsErrorCodes.AppAccessReasonInvalid, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Students.StudentRecords.StudentRecordsErrorCodes.AppAccessEnrollmentRequired, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Students.StudentRecords.StudentRecordsErrorCodes.AppAccessRecipientUnavailable, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Students.StudentRecords.StudentRecordsErrorCodes.InvalidBirthdayQuery, System.Net.HttpStatusCode.BadRequest);
 			foreach (var code in new[] {
 				Academic.Mobile.MobileSubmissionErrorCodes.AmbiguousAnswer,
 				Academic.Mobile.MobileSubmissionErrorCodes.InvalidRequestId,

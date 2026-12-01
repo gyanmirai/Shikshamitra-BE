@@ -71,6 +71,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 
 			// Records submodules (defined in Students.Records.cs)
 			{ "Students.Records.StudentList", StudentListPermissionBundle() },
+			{ "Students.Records.Birthdays", new SubmoduleInfo(Records_Birthdays.All, Records_Birthdays.DisplayNames) },
 			{ "Students.Records.HouseManagement", new SubmoduleInfo(Records_HouseManagement.All, Records_HouseManagement.DisplayNames) },
 			{ "Students.Records.StudentICard", new SubmoduleInfo(Records_StudentICard.All, Records_StudentICard.DisplayNames) },
 			{ "Students.Records.Certificates", new SubmoduleInfo(Records_Certificates.All, Records_Certificates.DisplayNames) },
@@ -105,6 +106,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 				new SubmoduleInfo(Records_Transitions.All, Records_Transitions.DisplayNames),
 				new SubmoduleInfo(Records_Overrides.All, Records_Overrides.DisplayNames),
 				new SubmoduleInfo(Records_GuardianAccess.All, Records_GuardianAccess.DisplayNames),
+				new SubmoduleInfo(Records_AppAccess.All, Records_AppAccess.DisplayNames),
 				new SubmoduleInfo(IdentityCompliance.All, IdentityCompliance.DisplayNames)
 			};
 			return new SubmoduleInfo(features.SelectMany(feature => feature.Permissions).ToArray(),

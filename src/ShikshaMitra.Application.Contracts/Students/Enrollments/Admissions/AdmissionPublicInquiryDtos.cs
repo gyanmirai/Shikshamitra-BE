@@ -28,13 +28,16 @@ public class AdmissionPublicInquiryLinkDto
 {
 	public Guid Id { get; set; }
 	public Guid AdmissionCycleId { get; set; }
+	public string? AdmissionCycleName { get; set; }
 	public Guid? CounsellorAssignmentProfileId { get; set; }
 	public Guid? InquiryFormDefinitionId { get; set; }
+	public string? InquiryFormName { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public AdmissionInquirySource Source { get; set; }
 	public string? SourceDetail { get; set; }
 	public DateTime? ExpiresAtUtc { get; set; }
 	public bool IsActive { get; set; }
+	public bool CanCopy { get; set; }
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 }
 
@@ -43,10 +46,29 @@ public class AdmissionPublicInquiryLinkCreatedDto : AdmissionPublicInquiryLinkDt
 	public string Token { get; set; } = string.Empty;
 }
 
+public class AdmissionPublicInquiryLinkTokenDto
+{
+	public string Token { get; set; } = string.Empty;
+}
+
+public class RegenerateAdmissionPublicInquiryLinkDto
+{
+	[Required]
+	public string ConcurrencyStamp { get; set; } = string.Empty;
+}
+
 public class SetAdmissionPublicInquiryLinkFormDto
 {
 	[Required]
 	public Guid InquiryFormDefinitionId { get; set; }
+	[Required]
+	public string ConcurrencyStamp { get; set; } = string.Empty;
+}
+
+public class RenameAdmissionPublicInquiryLinkDto
+{
+	[Required, StringLength(128, MinimumLength = 1)]
+	public string Name { get; set; } = string.Empty;
 	[Required]
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 }
@@ -116,6 +138,7 @@ public class PublicAdmissionInquiryFieldDto
 	public string? HelpText { get; set; }
 	public string? DefaultValue { get; set; }
 	public string? OptionsJson { get; set; }
+	public string? OptionsSourceJson { get; set; }
 	public string? ValidationJson { get; set; }
 	public string? VisibilityRuleJson { get; set; }
 	public string? RequiredRuleJson { get; set; }
@@ -124,6 +147,7 @@ public class PublicAdmissionInquiryFieldDto
 
 public class SubmitPublicAdmissionInquiryDto
 {
+	public Guid? RequestId { get; set; }
 	private string? _guardianEmail;
 	[Required]
 	public Guid AdmissionOfferingId { get; set; }

@@ -44,11 +44,14 @@ public partial class AccountsActivityAppService(
     IRepository<ShikshaMitra.Finance.Fees.Charges.Charge, Guid> charges,
     IRepository<ShikshaMitra.Students.StudentEnrollments.StudentEnrollment, Guid> enrollments,
     IRepository<ShikshaMitra.TenantSettings.Standards.Standard, Guid> standards,
-    IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions) : ApplicationService, IAccountsActivityAppService
+    IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions,
+    IAccountsRegisterEvidenceQuery evidenceQuery) : ApplicationService, IAccountsActivityAppService
 {
     public async Task<AccountsActivityPageDto> GetListAsync(AccountsActivityInput input)
     {
         if (input.Direction != null) return await GetWorkspaceListAsync(input);
+        if (input.PaymentMethod.HasValue)
+            throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         if (input.AcademicYearId == Guid.Empty)
             throw new UserFriendlyException("Select an academic year to view Accounts activity.");
         var source = input.Source?.Trim().ToLowerInvariant();

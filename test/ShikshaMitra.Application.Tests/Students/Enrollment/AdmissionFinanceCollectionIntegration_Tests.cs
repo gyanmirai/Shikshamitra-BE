@@ -536,7 +536,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
                         TenantId = TestTenantId, FeeCollectionTransactionId = payment.Id, AcademicYearId = fixture.YearId,
                         BoardId = fixture.Offering.BoardId, EducationMediumId = fixture.Offering.MediumId,
                         ReceiptScope = FeeReceiptScope.Fee, ReceiptKind = FeeReceiptKind.FinalFee,
-                        TotalPaidAmount = 300d, ReceiptDate = DateOnly.FromDateTime(DateTime.UtcNow), ReceiptNumber = "FIN-QA-CLEARED"
+                        TotalPaidAmount = 300m, ReceiptDate = DateOnly.FromDateTime(DateTime.UtcNow), ReceiptNumber = "FIN-QA-CLEARED"
                     };
                     final.SetFinanceFeeAccount(account.AccountId.Value);
                     final.SetLinkedProvisionalReceiptId(provisional.Id);
@@ -666,7 +666,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
     }
 
     private async Task<CollectibleAdmissionFixture> CreateCollectibleAdmissionAsync(string name, bool paymentStage = true,
-        decimal amount = 1000m, bool oneTime = true)
+        decimal amount = 1000m, bool oneTime = true, bool secondPaymentStage = false, bool optionalFee = false,
+        bool pendingPaymentStage = false)
     {
         await WithUnitOfWorkAsync(async () =>
         {
@@ -678,7 +679,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             if (!await users.IsInRoleAsync(user, "admin")) (await users.AddToRoleAsync(user, "admin")).Succeeded.ShouldBeTrue();
         });
         var entry = Guid.NewGuid(); var decision = Guid.NewGuid();
-        var workflow = await _workflowAppService.CreateAsync(new()
+        var workflowInput = new CreateUpdateAdmissionWorkflowDto
         {
             Name = "Finance collection journey", Code = $"COLLECT_{Guid.NewGuid():N}"[..24],
             Stages = paymentStage ? [new() { Id = entry, Code = "FEES", Name = "Fee structure confirmation",
@@ -688,14 +689,41 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
                 : [new() { Id = decision, Code = "DECISION", Name = "Admission decision", StageType = AdmissionWorkflowStageType.Approval,
                     IsEntryStage = true, IsTerminalStage = true, IsRequired = true }],
             Transitions = paymentStage ? [new() { FromStageId = entry, ToStageId = decision, IsDefault = true, Priority = 1 }] : []
-        });
+        };
+        if (paymentStage && secondPaymentStage)
+        {
+            var followUp = Guid.NewGuid();
+            workflowInput.Stages[1].DisplayOrder = 2;
+            workflowInput.Stages.Insert(1, new() { Id = followUp, Code = "FEES_FOLLOW_UP", Name = "Fee follow-up",
+                StageType = AdmissionWorkflowStageType.Payment, DisplayOrder = 1, IsRequired = true });
+            workflowInput.Transitions[0].ToStageId = followUp;
+            workflowInput.Transitions.Add(new() { FromStageId = followUp, ToStageId = decision, IsDefault = true, Priority = 1 });
+        }
+        if (paymentStage && pendingPaymentStage)
+        {
+            var earlier = Guid.NewGuid();
+            workflowInput.Stages[0].IsEntryStage = false;
+            foreach (var stage in workflowInput.Stages) stage.DisplayOrder++;
+            workflowInput.Stages.Insert(0, new()
+            {
+                Id = earlier, Code = "DOCUMENTS", Name = "Verify documents",
+                StageType = AdmissionWorkflowStageType.DocumentVerification, IsRequired = true, IsEntryStage = true,
+                ConfigurationJson = System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    documentVerification = HandoffPolicy(new AdmissionDocumentRequirement { Code = "BIRTH", Name = "Birth certificate" })
+                })
+            });
+            workflowInput.Transitions.Insert(0, new() { FromStageId = earlier, ToStageId = entry, IsDefault = true, Priority = 1 });
+        }
+        var workflow = await _workflowAppService.CreateAsync(workflowInput);
         workflow = await _workflowAppService.PublishAsync(workflow.Id, workflow.ConcurrencyStamp);
         var offering = await CreateAvailableOfferingAsync(workflow.Id);
         var cycle = await WithUnitOfWorkAsync(() => _cycleRepository.GetAsync(offering.AdmissionCycleId));
         await ConfigureOfferingReadinessAsync(offering, cycle.AcademicYearId);
         var applicant = await CreateCertificationApplicantAsync(name, true, true, null);
         var application = await StartFixtureApplicationAsync(applicant.Id, offering.Id);
-        (await _applicationAppService.SubmitAsync(application.Id)).ValidationErrors.ShouldBeEmpty();
+        if (!pendingPaymentStage)
+            (await _applicationAppService.SubmitAsync(application.Id)).ValidationErrors.ShouldBeEmpty();
         var policy = await GetRequiredService<ICollectionPolicyAppService>().CreateAsync(new()
         {
             AcademicYearId = cycle.AcademicYearId, PolicyName = "Admission counter policy", PolicyCode = $"COL-{Guid.NewGuid():N}"[..20],
@@ -730,6 +758,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             var detail = new FeeStructureDetail(Guid.NewGuid(), TestTenantId, value.Id, head.Id, amount, oneTime, false, null, null);
             detail.AttachPaymentTerm(term.Id, version.Id);
             value.AddDetail(detail);
+            if (optionalFee)
+            {
+                var optional = await GetRequiredService<IRepository<FeeHead, Guid>>().InsertAsync(new(Guid.NewGuid(), TestTenantId, year.Id, category.Id,
+                    "Optional activity", FeeHeadModule.Finance, false, null, income), true);
+                var optionalDetail = new FeeStructureDetail(Guid.NewGuid(), TestTenantId, value.Id, optional.Id, 500m, oneTime, true, null, null);
+                optionalDetail.AttachPaymentTerm(term.Id, version.Id);
+                value.AddDetail(optionalDetail);
+            }
             value.AttachCollectionPolicy(policy.Id, policy.CurrentVersionId!.Value);
             value.Lock();
             await GetRequiredService<IRepository<FeeStructure, Guid>>().InsertAsync(value, true);
@@ -775,7 +811,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         var series = (await service.GetAvailableIdentifierSeriesAsync(item.Id)).Single();
         item = await service.AssignGrNumberAsync(item.Id, new() { NumberSeriesId = series.Id, ConcurrencyStamp = item.ConcurrencyStamp });
         item = await service.RefreshReadinessAsync(item.Id, item.ConcurrencyStamp);
-        var selection = await service.SaveFeeStructureAsync(item.Id, new() { StructureId = fixture.StructureId, ConcurrencyStamp = item.ConcurrencyStamp });
+        var currentSelection = await service.GetFeeStructureAsync(item.Id);
+        var selection = await service.SaveFeeStructureAsync(item.Id, new() { StructureId = fixture.StructureId,
+            OptionalHeadIds = currentSelection.Selection?.Heads.Where(h => h.IsOptional).Select(h => h.FeeHeadId).ToList() ?? [],
+            ConcurrencyStamp = item.ConcurrencyStamp });
         selection.OnboardingConfirmed.ShouldBeTrue();
         item = await service.GetAsync(item.Id);
         return await service.ActivateAsync(item.Id, new() { IdempotencyKey = "finance-handoff-activate", ConcurrencyStamp = item.ConcurrencyStamp });

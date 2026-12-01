@@ -27,6 +27,8 @@ public class RefundEligibilityDto
     public Guid? RefundPolicyId { get; set; }
     public Guid? RefundPolicyVersionId { get; set; }
     public string? RefundPolicyName { get; set; }
+    public Guid? DefaultExpenseCategoryId { get; set; }
+    public Guid? DefaultPayingBankAccountId { get; set; }
     public List<string> AllowedPayoutMethods { get; set; } = [];
     public int? ProcessingTargetDays { get; set; }
     public bool AllowPartialRefund { get; set; }
@@ -84,6 +86,8 @@ public class RefundEligibilityMonthDto
 public class RefundEligibleReceiptDto
 {
     public Guid ReceiptId { get; set; }
+    /// <summary>Original payment payer; null identifies a legacy student payment.</summary>
+    public Guid? FinanceFeeAccountId { get; set; }
     public string? ChargeName { get; set; }
     public string ReceiptNumber { get; set; } = string.Empty;
     public DateOnly ReceiptDate { get; set; }

@@ -10,6 +10,58 @@ namespace ShikshaMitra.Students;
 
 public class AdmissionFormInheritanceComposer_Tests
 {
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Legacy_source_class_replaces_explicit_target_group_without_orphan_parent_controls(bool sharedMedium)
+	{
+		var board = Custom("BOARD", "Target board", "board");
+		var medium = Custom("MEDIUM", "Target medium", "medium");
+		var standard = Custom("CLASS", "Target class", "class");
+		foreach (var field in new[] { board, medium, standard }) field.FieldType = AdmissionFormFieldType.Select;
+		board.OptionsJson = "{\"source\":\"EducationBoards\"}";
+		medium.OptionsJson = "{\"source\":\"EducationMediums\",\"parentField\":\"BOARD\"}";
+		standard.OptionsJson = "{\"source\":\"StandardsByMedium\",\"parentField\":\"MEDIUM\"}";
+		var extra = Custom("OTHER_CLASS", "Another destination", "other-class");
+		extra.FieldType = AdmissionFormFieldType.Select;
+		extra.OptionsJson = "{\"source\":\"StandardsByMediumStage\",\"parentField\":\"MEDIUM\"}";
+		var registration = sharedMedium ? Form(board, medium, standard, extra) : Form(board, medium, standard);
+		var legacy = Custom("CLASS_INTERESTED", "Interested class", "legacy-class");
+		legacy.FieldType = AdmissionFormFieldType.Select; legacy.OptionsJson = "{\"source\":\"Standards\"}";
+		var inquiry = Form(legacy);
+		var before = JsonSerializer.Serialize(registration);
+		var result = AdmissionFormInheritanceComposer.Compose(registration, inquiry, Policy(inquiry.Id));
+		result.Issues.ShouldBeEmpty();
+		var fields = result.Definition.Sections.SelectMany(section => section.Fields).ToList();
+		fields.Count.ShouldBe(sharedMedium ? 4 : 1);
+		fields.Single(field => field.InheritedFrom != null).OptionsJson.ShouldBe(legacy.OptionsJson);
+		fields.Any(field => field.Id == board.Id).ShouldBe(sharedMedium);
+		fields.Any(field => field.Id == medium.Id).ShouldBe(sharedMedium);
+		JsonSerializer.Serialize(registration).ShouldBe(before);
+	}
+	[Fact]
+	public void Explicit_academic_group_replaces_the_legacy_interest_slot_with_source_owned_connections()
+	{
+		var board = Custom("BOARD", "Class interested in", "board");
+		var medium = Custom("MEDIUM", "Language", "medium");
+		var standard = Custom("CLASS", "Choose class", "class");
+		foreach (var field in new[] { board, medium, standard }) field.FieldType = AdmissionFormFieldType.Select;
+		board.OptionsJson = "{\"source\":\"EducationBoards\"}";
+		medium.OptionsJson = "{\"source\":\"EducationMediums\",\"parentField\":\"BOARD\"}";
+		standard.OptionsJson = "{\"source\":\"StandardsByMedium\",\"parentField\":\"MEDIUM\"}";
+		var target = Custom("CLASS_INTERESTED", "Interested class", "target-class");
+		target.FieldType = AdmissionFormFieldType.Select; target.OptionsJson = "{\"source\":\"Standards\"}";
+		var inquiry = Form(board, medium, standard);
+		var before = JsonSerializer.Serialize(inquiry);
+		var result = AdmissionFormInheritanceComposer.Compose(Form(target), inquiry, Policy(inquiry.Id));
+		result.Issues.ShouldBeEmpty();
+		var fields = result.Definition.Sections.SelectMany(section => section.Fields).ToList();
+		fields.Count.ShouldBe(3);
+		var inheritedClass = fields.Single(field => field.Label == "Choose class");
+		inheritedClass.Id.ShouldBe(target.Id);
+		inheritedClass.OptionsJson!.ShouldContain("StandardsByMedium");
+		JsonSerializer.Serialize(inquiry).ShouldBe(before);
+	}
 	[Fact]
 	public void Class_interest_alias_is_reused_but_final_applied_class_remains_separate()
 	{
@@ -75,11 +127,11 @@ public class AdmissionFormInheritanceComposer_Tests
 		result.Issues.ShouldBeEmpty();
 		result.Definition.Sections.Select(section => section.Name).ShouldBe(new[] { "Original Inquiry section", "Details" });
 		var source = result.Definition.Sections[0];
-		source.FieldsPerRow.ShouldBe(3);
+		source.FieldsPerRow.ShouldBe(registration.FieldsPerRow);
 		source.StepDisplayOrder.ShouldBe(0);
 		source.Fields.Select(field => field.Label).ShouldBe(new[] { "Date of birth", "Parent or guardian name" });
 		source.Fields[0].Id.ShouldBe(registration.Sections[0].Fields[0].Id);
-		source.Fields[0].Required.ShouldBeFalse();
+		source.Fields[0].Required.ShouldBeTrue();
 		source.Fields[0].BindingKey.ShouldBe("Applicant.DateOfBirth");
 		source.Fields[0].InheritedFrom!.SourceBindingKey.ShouldBe("DATE_OF_BIRTH");
 		source.Fields[0].InheritedFrom!.SourceFieldIdentity.ShouldBe("custom:inquiry-birth");
@@ -105,7 +157,7 @@ public class AdmissionFormInheritanceComposer_Tests
 		var section = result.Definition.Sections.Single();
 		section.Id.ShouldNotBe(registration.Sections[0].Id);
 		var field = section.Fields.Single();
-		field.Required.ShouldBeFalse();
+		field.Required.ShouldBeTrue();
 		field.DisplayOrder.ShouldBe(source.DisplayOrder);
 		field.ValidationJson.ShouldBe(source.ValidationJson);
 	}
@@ -251,7 +303,7 @@ public class AdmissionFormInheritanceComposer_Tests
 		var inherited = result.Definition.Sections.Where(section => section.Fields.Any(field => field.InheritedFrom != null)).ToList();
 		inherited.Count.ShouldBe(3);
 		foreach (var section in inherited)
-			JsonSerializer.SerializeToElement(section).GetProperty("FieldsPerRow").GetInt32().ShouldBe(4);
+			JsonSerializer.SerializeToElement(section).GetProperty("FieldsPerRow").GetInt32().ShouldBe(registration.FieldsPerRow);
 		if (inquiryLayout == AdmissionFormLayoutType.SinglePage)
 			inherited.Select(section => section.StepId).Distinct().Count().ShouldBe(1);
 		else
@@ -338,7 +390,44 @@ public class AdmissionFormInheritanceComposer_Tests
 	}
 
 	[Fact]
-	public void Registration_cannot_strengthen_source_requiredness_or_change_a_readonly_question()
+	public void Registration_required_dob_and_gender_promote_optional_inquiry_fields_without_mutating_source()
+	{
+		var registrationDob = Field("REG_DOB", "Registration birth date", "Applicant.DateOfBirth");
+		var registrationGender = Field("REG_GENDER", "Registration gender", "Applicant.Gender");
+		registrationDob.Required = true;
+		registrationGender.Required = true;
+		registrationGender.FieldType = AdmissionFormFieldType.Select;
+		registrationGender.OptionsJson = "[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]";
+		registrationGender.RequiredRuleJson = "{\"operator\":\"ANY\",\"conditions\":[]}";
+		var inquiryDob = Field("DOB", "Date of birth", "Applicant.DateOfBirth");
+		inquiryDob.RequiredRuleJson = "{\"operator\":\"ANY\",\"conditions\":[]}";
+		var inquiryGender = Field("GENDER", "Gender", "Applicant.Gender");
+		inquiryGender.FieldType = AdmissionFormFieldType.Select;
+		inquiryGender.OptionsJson = registrationGender.OptionsJson;
+		var inquiryOther = Custom("EXTRA", "Optional detail", "optional-detail");
+		var registration = Form(registrationDob, registrationGender);
+		var inquiry = Form(inquiryDob, inquiryGender, inquiryOther);
+		inquiry.Sections[0].Fields[0].Required = false;
+		inquiry.Sections[0].Fields[1].Required = false;
+		var inquiryBefore = JsonSerializer.Serialize(inquiry);
+
+		var result = AdmissionFormInheritanceComposer.Compose(registration, inquiry, Policy(inquiry.Id));
+
+		result.Issues.ShouldBeEmpty();
+		var fields = result.Definition.Sections.SelectMany(section => section.Fields).ToList();
+		fields.Count(field => field.BindingKey == "Applicant.DateOfBirth").ShouldBe(1);
+		fields.Count(field => field.BindingKey == "Applicant.Gender").ShouldBe(1);
+		fields.Single(field => field.BindingKey == "Applicant.DateOfBirth").Required.ShouldBeTrue();
+		fields.Single(field => field.BindingKey == "Applicant.DateOfBirth").RequiredRuleJson.ShouldBeNull();
+		fields.Single(field => field.BindingKey == "Applicant.Gender").Required.ShouldBeTrue();
+		fields.Single(field => field.BindingKey == "Applicant.Gender").RequiredRuleJson.ShouldBeNull();
+		fields.Single(field => field.FieldIdentity == "custom:optional-detail").Required.ShouldBeFalse();
+		fields.Single(field => field.BindingKey == "Applicant.DateOfBirth").InheritedFrom!.SourceRequired.ShouldBeFalse();
+		JsonSerializer.Serialize(inquiry).ShouldBe(inquiryBefore);
+	}
+
+	[Fact]
+	public void Requiredness_policy_without_registration_identity_target_cannot_strengthen_source_or_change_readonly_question()
 	{
 		var source = Field("DOB", "DOB", "Applicant.DateOfBirth");
 		var inquiry = Form(source);
@@ -352,6 +441,23 @@ public class AdmissionFormInheritanceComposer_Tests
 		readonlyResult.Issues.ShouldBeEmpty();
 		readonlyResult.Definition.Sections.SelectMany(section => section.Fields).Single().ReadOnly.ShouldBeTrue();
 		readonlyResult.Definition.Sections.SelectMany(section => section.Fields).Single().Required.ShouldBeFalse();
+	}
+
+	[Fact]
+	public void Versioned_registration_keeps_inherited_dob_and_gender_required_after_their_target_section_is_removed()
+	{
+		var dob = Field("DOB", "Date of birth", "Applicant.DateOfBirth");
+		dob.Required = false;
+		var gender = Field("GENDER", "Gender", "Applicant.Gender");
+		gender.FieldType = AdmissionFormFieldType.Select;
+		gender.Required = false;
+		gender.OptionsJson = "[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]";
+		var inquiry = Form(dob, gender);
+		var result = AdmissionFormInheritanceComposer.Compose(Form(), inquiry, Policy(inquiry.Id), coreFieldPolicyVersion: 1);
+		var inherited = result.Definition.Sections.SelectMany(section => section.Fields).ToList();
+		inherited.Single(field => field.BindingKey == "Applicant.DateOfBirth").Required.ShouldBeTrue();
+		inherited.Single(field => field.BindingKey == "Applicant.Gender").Required.ShouldBeTrue();
+		inquiry.Sections.SelectMany(section => section.Fields).All(field => !field.Required).ShouldBeTrue();
 	}
 
 	[Fact]
@@ -539,6 +645,76 @@ public class AdmissionFormInheritanceComposer_Tests
 			.StepDisplayOrder.ShouldBe(0);
 		result.Definition.Sections.Single(section => section.Fields.All(field => field.InheritedFrom == null))
 			.StepDisplayOrder.ShouldBe(1);
+	}
+
+	[Theory]
+	[InlineData(AdmissionFormLayoutType.SinglePage)]
+	[InlineData(AdmissionFormLayoutType.Stepper)]
+	public void Registration_layout_owns_steps_and_keeps_inquiry_order_and_visibility(AdmissionFormLayoutType layout)
+	{
+		var registration = Form(Custom("SCHOOL", "Previous school", "school"));
+		registration.LayoutType = layout;
+		var first = registration.Sections[0];
+		first.StepId = Guid.NewGuid();
+		first.StepCode = "REGISTRATION_STUDENT";
+		first.StepName = "Registration Student";
+		first.StepDisplayOrder = 0;
+		first.StepVisibilityRuleJson = "{\"field\":\"SCHOOL\",\"operator\":\"IsNotEmpty\"}";
+		var later = Form(Custom("ADDRESS", "Home address", "address")).Sections[0];
+		later.Code = "ADDRESS_DETAILS";
+		later.StepId = Guid.NewGuid();
+		later.StepCode = "REGISTRATION_ADDRESS";
+		later.DisplayOrder = 1;
+		later.StepDisplayOrder = 1;
+		registration.Sections.Add(later);
+
+		var inquiry = Form(Custom("INTEREST", "Learning interests", "interest"));
+		inquiry.LayoutType = AdmissionFormLayoutType.Stepper;
+		inquiry.Sections[0].StepId = Guid.NewGuid();
+		inquiry.Sections[0].StepDisplayOrder = 0;
+		inquiry.Sections[0].DisplayOrder = 2;
+		var context = Form(Field("SOURCE", "Source", "Inquiry.Source")).Sections[0];
+		context.Code = "CONTACT";
+		context.StepId = Guid.NewGuid();
+		context.StepDisplayOrder = 1;
+		context.DisplayOrder = 0;
+		context.StepVisibilityRuleJson = "{\"field\":\"INTEREST\",\"operator\":\"IsNotEmpty\"}";
+		context.VisibilityRuleJson = "{\"field\":\"INTEREST\",\"operator\":\"NotEquals\",\"value\":\"hidden\"}";
+		inquiry.Sections.Add(context);
+		var policy = Policy(inquiry.Id);
+		policy.UseRegistrationSteps = true;
+		var result = AdmissionFormInheritanceComposer.Compose(registration, inquiry, policy);
+
+		result.Issues.ShouldBeEmpty();
+		result.Definition.LayoutType.ShouldBe(layout);
+		var inherited = result.Definition.Sections[0];
+		var inheritedContext = result.InquiryContextSections.Single();
+		inherited.DisplayOrder.ShouldBe(0);
+		inheritedContext.DisplayOrder.ShouldBe(1);
+		result.Definition.Sections[1].DisplayOrder.ShouldBe(2);
+		inheritedContext.StepVisibilityRuleJson.ShouldBeNull();
+		using var rule = JsonDocument.Parse(inheritedContext.VisibilityRuleJson!);
+		rule.RootElement.GetProperty("operator").GetString().ShouldBe("ALL");
+		rule.RootElement.GetProperty("conditions").GetArrayLength().ShouldBe(2);
+		inheritedContext.Fields[0].ReadOnly.ShouldBeTrue();
+
+		if (layout == AdmissionFormLayoutType.Stepper)
+		{
+			inherited.StepId.ShouldBe(first.StepId);
+			inherited.StepName.ShouldBe(first.StepName);
+			inherited.StepVisibilityRuleJson.ShouldBeNull();
+			inherited.VisibilityRuleJson.ShouldBeNull();
+			inheritedContext.StepId.ShouldBe(first.StepId);
+			result.Definition.Sections[1].VisibilityRuleJson.ShouldBe(first.StepVisibilityRuleJson);
+			result.Definition.Sections[1].StepVisibilityRuleJson.ShouldBeNull();
+			result.Definition.Sections[^1].StepId.ShouldBe(later.StepId);
+		}
+		else
+		{
+			inherited.StepId.ShouldNotBeNull();
+			result.Definition.Sections.Concat(result.InquiryContextSections)
+				.ShouldAllBe(section => section.StepId == inherited.StepId && section.StepCode == "REGISTRATION_PAGE");
+		}
 	}
 
 	[Fact]

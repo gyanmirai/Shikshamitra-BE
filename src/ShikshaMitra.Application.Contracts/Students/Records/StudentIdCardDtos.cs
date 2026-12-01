@@ -3,16 +3,22 @@ using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.Students.Records;
 
 public class StudentIdCardTemplateDto
 {
+	public int SchemaVersion { get; set; } = 1;
+	public string? LayoutJson { get; set; }
+	public string? PrintSettingsJson { get; set; }
+	public bool BackSideEnabled { get; set; }
 	public Guid? Id { get; set; }
 	// Omission on update preserves the saved cohort, including membership outside the editor's scope.
 	public StudentIdCardSelectionDto? Selection { get; set; }
 	public bool SelectionRestricted { get; set; }
 	public ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentitySelectionDto Logo { get; set; } = new();
+	public ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentitySelectionDto? Signature { get; set; }
 	public ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityDocumentSnapshotDto? SchoolIdentity { get; set; }
 	[StringLength(150)] public string Name { get; set; } = "Student I-Card";
 	[StringLength(40)] public string PresetKey { get; set; } = "formal-student";
@@ -47,10 +53,12 @@ public class StudentIdCardPreviewRequestDto
 }
 public class IssueStudentIdCardsDto : StudentIdCardPreviewRequestDto
 {
+	[Volo.Abp.Auditing.DisableAuditing] public List<ShikshaMitra.Common.IdentityCards.IdentityCardPhotoDto>? PhotoEdits { get; set; }
 	[Required, StringLength(60)] public string IdempotencyKey { get; set; } = "";
 }
 public class StudentIdCardsPdfRequestDto : StudentIdCardPreviewRequestDto
 {
+	[Volo.Abp.Auditing.DisableAuditing] public List<ShikshaMitra.Common.IdentityCards.IdentityCardPhotoDto>? PhotoEdits { get; set; }
 	public int CardsPerPage { get; set; } = 8;
 }
 public class StudentIdCardDto
@@ -66,8 +74,33 @@ public class StudentIdCardDto
 	public StudentIdCardTemplateDto TemplateSnapshot { get; set; } = new();
 }
 
+public class StudentIdCardHistoryQueryDto : PagedResultRequestDto
+{
+	public Guid AcademicYearId { get; set; }
+	public Guid BoardId { get; set; }
+	public Guid MediumId { get; set; }
+	public Guid? StandardId { get; set; }
+	public Guid? DivisionId { get; set; }
+	[StringLength(150)] public string? Search { get; set; }
+	public string? Sorting { get; set; }
+}
+
+public class StudentIdCardListItemDto
+{
+	public Guid Id { get; set; }
+	public Guid StudentId { get; set; }
+	public string StudentName { get; set; } = "";
+	public string? GrNumber { get; set; }
+	public string? StandardName { get; set; }
+	public string? DivisionName { get; set; }
+	public string CardNumber { get; set; } = "";
+	public string Status { get; set; } = "";
+	public DateTime IssuedAt { get; set; }
+}
+
 public interface IStudentIdCardAppService : IApplicationService
 {
+	Task<ShikshaMitra.Common.IdentityCards.IdentityCardPhotoDto> GetPhotoAsync(Guid studentId);
 	Task<List<StudentIdCardTemplateDto>> GetTemplatesAsync();
 	Task<StudentIdCardTemplateDto> GetTemplateByIdAsync(Guid id);
 	Task<StudentIdCardTemplateDto> CreateTemplateAsync(StudentIdCardTemplateDto input);
@@ -78,6 +111,7 @@ public interface IStudentIdCardAppService : IApplicationService
 	Task<List<StudentIdCardDto>> PreviewAsync(StudentIdCardPreviewRequestDto input);
 	Task<List<StudentIdCardDto>> IssueAsync(IssueStudentIdCardsDto input);
 	Task<List<StudentIdCardDto>> GetHistoryAsync(Guid studentId);
+	Task<PagedResultDto<StudentIdCardListItemDto>> GetIssuedHistoryAsync(StudentIdCardHistoryQueryDto input);
 	Task<StudentCertificatePdfDto> ExportPdfAsync(StudentIdCardsPdfRequestDto input);
 	Task<StudentCertificatePdfDto> GetPdfAsync(Guid id);
 	Task<StudentCertificatePdfDto> ReprintAsync(Guid id, StudentDocumentActionDto input);

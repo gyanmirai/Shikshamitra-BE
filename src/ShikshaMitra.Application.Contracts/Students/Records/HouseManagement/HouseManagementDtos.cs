@@ -15,6 +15,7 @@ public class HouseManagementQuery : PagedAndSortedResultRequestDto
 	public Guid? DivisionId { get; set; }
 	public Guid? HouseId { get; set; }
 	public bool UnassignedOnly { get; set; }
+	public bool AssignedOnly { get; set; }
 }
 
 public class HouseManagementStudentDto
@@ -43,6 +44,7 @@ public class HouseManagementHouseDto
 	public string? LogoUrl { get; set; }
 	public string? Description { get; set; }
 	public long MemberCount { get; set; }
+	public long HouseLeaderCount { get; set; }
 	public HouseManagementStudentDto? Leader { get; set; }
 	public string ConcurrencyStamp { get; set; } = "";
 	public bool CanManage { get; set; }
@@ -80,10 +82,16 @@ public class SaveHouseRequest
 
 public class HouseAssignmentRequest
 {
-	public Guid AcademicMediumId { get; set; }
-	public Guid? HouseId { get; set; }
+	public const string DivisionScope = "division";
+	public const int MaxEnrollmentIds = 500;
 
-	[Required, MinLength(1), MaxLength(500)]
+	public Guid AcademicMediumId { get; set; }
+	public Guid DivisionId { get; set; }
+	public Guid? HouseId { get; set; }
+	public string? TargetScope { get; set; }
+	public bool IncludeAssigned { get; set; }
+
+	[Required, MaxLength(MaxEnrollmentIds)]
 	public List<Guid> EnrollmentIds { get; set; } = [];
 	public string? PreviewToken { get; set; }
 }

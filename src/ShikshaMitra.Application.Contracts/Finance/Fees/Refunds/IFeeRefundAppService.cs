@@ -13,10 +13,13 @@ namespace ShikshaMitra.Finance.Fees.FeeRefund;
 public interface IFeeRefundAppService : IApplicationService
 {
     /// <summary>Paginated list of refund requests, optionally filtered.</summary>
-    Task<PagedResultDto<FeeRefundRequestDto>> GetListAsync(GetFeeRefundsInput input);
+    Task<FeeRefundListResultDto> GetListAsync(GetFeeRefundsInput input);
 
     /// <summary>Single refund request with its lines.</summary>
     Task<FeeRefundRequestDto> GetAsync(Guid id);
+
+    /// <summary>Printable evidence of a recorded refund payout, retaining view scope and reference masking.</summary>
+    Task<FeeRefundReceiptFileDto> GetReceiptPdfAsync(Guid id);
 
     /// <summary>
     /// Returns pinned refund eligibility for a Student or admission Finance account.

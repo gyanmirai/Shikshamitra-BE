@@ -1,5 +1,7 @@
 ﻿using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Charges;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Fees.Settings.ChargeCategories;
 using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
@@ -21,6 +23,7 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public partial class ChargeCategoryAppService(
 	IRepository<ChargeCategory, Guid> chargeCategoryRepository,
 	IRepository<Charge, Guid> chargeRepository,
+	IRepository<ChargeRequest, Guid> chargeRequestRepository,
 	IRepository<TransactionCategory, Guid> transactionCategoryRepository,
 	IRepository<AccountHead, Guid> accountHeadRepository,
 	ITransactionCategoryReferenceLock referenceLock,
@@ -96,14 +99,8 @@ public partial class ChargeCategoryAppService(
         );
 
 		var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
-		var responses = new List<ChargeCategoryResponse>(items.Count);
-
-		// ToResponseAsync performs repository queries. Keep these calls sequential
-		// because all repositories share the request-scoped EF Core DbContext.
-		foreach (var item in items)
-		{
-			responses.Add(await ToResponseAsync(item));
-		}
+		var labels = await LoadAccountingLabelsAsync(items);
+		var responses = items.Select(item => MapResponse(item, labels)).ToList();
 
         return new PaginatedChargeCategoryResponse
         {
@@ -157,6 +154,7 @@ public partial class ChargeCategoryAppService(
 	[UnitOfWork(isTransactional: true)]
 	public async Task<ChargeCategoryResponse> UpdateStatusAsync(Guid id, UpdateChargeCategoryStatusRequest input)
 	{
+		await referenceLock.AcquireAsync();
 		var category = await chargeCategoryRepository.GetAsync(id);
 		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(category.AcademicYearId, null, null, null, null);
 		if (!input.IsActive && string.IsNullOrWhiteSpace(input.Reason))
@@ -169,19 +167,57 @@ public partial class ChargeCategoryAppService(
 		return await ToResponseAsync(category);
 	}
 
-    public async Task DeleteAsync(Guid id)
-    {
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Delete)]
+	public async Task<ChargeCategoryUsageResponse> GetUsageAsync(Guid id)
+	{
 		var category = await chargeCategoryRepository.GetAsync(id);
 		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(category.AcademicYearId, null, null, null, null);
-		var existingCharge = await chargeRepository.AnyAsync(x => x.ChargeCategoryId == id);
-
-		if (existingCharge)
+		var lines = await GetChargeLinesAsync(id);
+		var studentLines = lines.Where(x => x.StudentId.HasValue);
+		var usage = new ChargeCategoryUsageResponse
 		{
-			throw new BusinessException("Cannot delete charge category as it is being used in existing charges.");
+			CategoryId = category.Id,
+			CategoryName = category.Name,
+			ChargeCount = await GetChargeCountAsync(id, lines),
+			StudentAssignmentCount = await AsyncExecuter.CountAsync(studentLines)
+		};
+		if (usage.StudentAssignmentCount > 0 &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View))
+		{
+			var scopedStudents = await financeScopeAccessService.GetScopedStudentIdsQueryAsync();
+			usage.ChargeNames = await AsyncExecuter.ToListAsync(studentLines
+				.Where(x => scopedStudents.Contains(x.StudentId!.Value))
+				.Select(x => x.ChargeName).Distinct().OrderBy(x => x).Take(10));
 		}
+		return usage;
+	}
 
-		await chargeCategoryRepository.DeleteAsync(id);
-    }
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Delete)]
+	[UnitOfWork(isTransactional: true)]
+	public async Task DeleteAsync(Guid id)
+	{
+		// Charge creation takes the same lock before it resolves the category.
+		await referenceLock.AcquireAsync();
+		var category = await chargeCategoryRepository.GetAsync(id);
+		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(category.AcademicYearId, null, null, null, null);
+		var chargeCount = await GetChargeCountAsync(id, await GetChargeLinesAsync(id));
+		if (chargeCount > 0)
+			throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryInUse)
+				.WithData("CategoryName", category.Name)
+				.WithData("ChargeCount", chargeCount);
+
+		await chargeCategoryRepository.DeleteAsync(category, autoSave: true);
+	}
+
+	private async Task<IQueryable<Charge>> GetChargeLinesAsync(Guid id) =>
+		(await chargeRepository.GetQueryableAsync()).Where(x => x.ChargeCategoryId == id);
+
+	private async Task<int> GetChargeCountAsync(Guid id, IQueryable<Charge> lines)
+	{
+		var requests = await chargeRequestRepository.GetQueryableAsync();
+		return await AsyncExecuter.CountAsync(requests.Where(x => x.ChargeCategoryId == id).Select(x => x.Id)
+			.Union(lines.Select(x => x.ChargeRequestId)));
+	}
 
 	private async Task<(TransactionCategory Category, AccountHead? AccountHead)> ValidateAccountingMappingAsync(
 		Guid academicYearId, Guid incomeCategoryId)
@@ -196,21 +232,6 @@ public partial class ChargeCategoryAppService(
 
 	private async Task<ChargeCategoryResponse> ToResponseAsync(ChargeCategory category)
 	{
-		var incomeCategory = category.IncomeCategoryId.HasValue
-			? await transactionCategoryRepository.FindAsync(category.IncomeCategoryId.Value) : null;
-		var accountHead = category.IncomeAccountHeadId.HasValue
-			? await accountHeadRepository.FindAsync(category.IncomeAccountHeadId.Value) : null;
-		return new ChargeCategoryResponse
-		{
-			Id = category.Id, Name = category.Name,
-			IsApprovalRequired = category.IsApprovalRequired,
-			Description = category.Description, IsActive = category.IsActive,
-			IncomeCategoryId = category.IncomeCategoryId,
-			IncomeAccountHeadId = category.IncomeAccountHeadId,
-			IncomeCategoryName = incomeCategory?.Name,
-			IncomeAccountHeadName = accountHead?.Name,
-			IsAccountingReady = category.IsAccountingReady,
-			ConcurrencyStamp = category.ConcurrencyStamp
-		};
+		return MapResponse(category, await LoadAccountingLabelsAsync([category]));
 	}
 }

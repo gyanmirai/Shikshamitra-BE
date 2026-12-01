@@ -3,7 +3,7 @@ module: hr
 domain: product
 content_type: Reference
 status: canonical
-updated_on: 2026-10-25
+updated_on: 2026-11-02
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -25,7 +25,7 @@ New schools created through the host tenant API or the legacy tenant API opt int
 | Payroll | Active default using working days and full working Saturdays when the calendar makes Saturday a workday. Matches the existing standard payroll basis; no manual month overrides, holiday pay overrides, locks, salary values or statutory deductions are configured. Review before payroll. |
 | Leave | Active default with the two required paid/unpaid rules. Both have **zero unconfigured days**, yearly accrual, approval required, no negative balance, carry-forward or encashment. This supplies valid employee policy references without choosing contractual leave entitlements or automatically generating unpaid leave. Administrators must configure leave before requests can be accepted. Request controls start at zero notice days, 30 days per request, half-days allowed, no attachment requirement. |
 
-These are onboarding settings, not a claim of legal compliance or recommended leave entitlements. Policy names identify starter/review settings; the leave description explicitly explains the unconfigured allocations. They are ordinary records visible and editable through existing HR Policies and Rules APIs/UI, with the usual permission and impact-confirmation checks; the shift appears in the existing institute shift settings and employee selector. Employee finalization can resolve attendance, payroll, leave and calendar references. Salaries, academic scope and reporting-manager requirements retain their existing workflows.
+These are onboarding settings, not a claim of legal compliance or recommended leave entitlements. Policy names identify starter/review settings; the leave description explicitly explains the unconfigured allocations. They are ordinary records visible and editable through existing HR Policies and Rules APIs/UI, with the usual permission and impact-confirmation checks; the shift appears in HR Work Shifts and the employee selector. Employee finalization can resolve attendance, payroll, leave and calendar references. Salaries, academic scope and reporting-manager requirements retain their existing workflows.
 
 Initialization is transactional, tenant-scoped and repeat-safe. A completed academic year is never reseeded after customization or deletion. Any existing policy setup (including drafts or archived records) is preserved as a whole. See [policy architecture](./references/policy-architecture.md) for lifecycle details. No startup/migrator backfill or public backfill endpoint is added.
 
@@ -41,7 +41,7 @@ HR behavior is split by operational area:
 | Leave | Implemented | Paid and unpaid leave policies, leave requests, approvals, balances, leave center, and payroll impact |
 | Payroll | Implemented | Component settings, versioned compensation revisions, Monthly salary and Monthly cost to school (CTC) quotes, ESI statutory setup and calculation, readiness, preview, reviews, adjustments, lock, salary slips, and PDF output |
 | HR policies | Implemented | Work calendar policies, attendance policies, payroll policies, assignments, effective preview, versions, audit, and holiday impact |
-| Professional management | Implemented | Templates, cycles, reviews, observations, evidence, feedback, outcomes, reports, audit, and PDFs |
+| Teacher performance pilot | Tenant opt-in | School-owned cohort, growth goals, shared observations, follow-up, verified CPD claims and an internal worksheet |
 | Reports | Implemented | Reusable private/school templates, guided generation, captured results, and Excel/PDF downloads |
 | Notifications | Implemented | HR notification settings and notification history surfaces |
 | Events and holidays | Partial | Calendar contracts exist, but frontend HR navigation must be verified before treating HR menu access as shipped |
@@ -62,11 +62,23 @@ Treat these rules as critical because HR feeds payroll and staff records:
 | One-time salary components remain separate | Temporary earnings and deductions cannot change the effective recurring compensation revision |
 | Saving recurring compensation is direct and immutable | Every save is recalculated on the server and creates a new effective revision without an approval queue |
 | Employee activation requires payroll readiness | New employees remain Inactive until an effective salary covers the later of joining month or current payroll month and valid calculation rules exist; pending PF/ESIC registration is a follow-up warning and eligible contributions still apply |
-| Protected compensation drift is visible but non-mutating | An explained scheme-application CTC variance warns without rewriting saved gross; unrelated target differences remain blockers |
+| CTC protection applies to unlocked payroll | The recurring period cost is reconciled to the prorated approved CTC using the effective employer contributions. Explained scheme-application differences still warn without changing gross. Unsolvable differences block locking. |
 | Earning component dependencies are tenant-scoped and acyclic | A percentage component cannot reference itself, another tenant, an inactive target, or a dependency chain that returns to itself |
 | Payroll preview and lock use the same policy basis | Salary slips must match the locked payroll snapshot |
 | Policy assignments resolve by specificity and date | Employee overrides beat group assignments, and defaults are fallback only |
 | Reports must be reproducible and scope-safe | Captured rows and downloads stay fixed, remain private, and require current source permissions and record scope |
+
+## Salary package protection
+
+Monthly salary fixes recurring gross, while Monthly cost to school (CTC) protects recurring gross plus applicable employer contributions.
+Payroll prorates the approved CTC once using payable days, then evaluates the existing earning formulas and effective PF and ESIC rules at the resulting gross.
+One-time amounts and their statutory effects stay outside the recurring target.
+The period result and any gross adjustment are recorded with the payroll snapshot and copied to the salary slip.
+Locked payroll and issued slips retain their recorded values.
+
+A compensation manager can preview and apply a new CTC revision using the approved employer cost in a Monthly salary revision.
+The signed preview binds the employee, source revision, effective month, and current calculation.
+Applying it creates an effective revision through the existing save workflow while retaining the source in history.
 
 ## Product behavior by area
 
@@ -98,3 +110,22 @@ Do not treat these as fully shipped without checking frontend navigation and bac
 Use [api.md](./api.md) for current endpoint behavior.
 Use current source files for behavior that is not covered here.
 Do not restore old generated exports or old planning docs under `docs/`.
+
+## Employee work shifts
+
+Work shifts are tenant-owned HR records assignable to any employee, independently of job roles and access roles.
+School sessions and employee working hours have separate catalogues and lifecycles.
+This release supports daytime working hours only, one assignment per employee per date, and inclusive start/exclusive end dates.
+Overnight shifts, split shifts, rosters and historical corrections are not supported.
+
+Assignments capture immutable shift-name and time snapshots.
+Unreferenced definitions are editable; assigned definitions require a new work shift to change hours.
+Renaming or deactivating a definition preserves existing assignments.
+Deactivated definitions cannot receive new assignments, and referenced definitions cannot be deleted.
+
+Changes start today or later, no earlier than joining, and cannot affect saved attendance or locked payroll.
+Future changes preserve subsequent scheduled assignments.
+Cancelling a future assignment extends its predecessor until the next change.
+Historical evaluation uses the assignment for each attendance date, including monthly late-arrival counts, payroll overtime and teacher availability.
+Missing required assignments fail explicitly rather than using school shifts.
+Imported baselines identify the last-known configuration; they do not reconstruct historical schedule changes.

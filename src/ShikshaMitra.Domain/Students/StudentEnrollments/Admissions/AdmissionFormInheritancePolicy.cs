@@ -6,6 +6,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public class AdmissionFormInheritancePolicy
 {
 	public bool Enabled { get; set; }
+	public bool? UseRegistrationSteps { get; set; }
 	public List<AdmissionFormInheritanceSource> Sources { get; set; } = [];
 }
 
@@ -13,6 +14,7 @@ public class AdmissionFormInheritanceSource
 {
 	public Guid InquiryFormDefinitionId { get; set; }
 	public List<string> RequiredFieldIdentities { get; set; } = [];
+	public Dictionary<string, string> StepNames { get; set; } = [];
 	public List<AdmissionFormInheritanceMapping> FieldMappings { get; set; } = [];
 	public List<AdmissionFormInheritanceLayout> Layouts { get; set; } = [];
 }

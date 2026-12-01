@@ -1,6 +1,8 @@
 ﻿using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.Permissions.PermissionDefinitionProviders.Base;
 using System.Collections.Generic;
+using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Security.Permissions.PermissionDefinitionProviders;
 
@@ -36,4 +38,13 @@ public class HRPermissionDefinitionProvider : BaseModulePermissionDefinitionProv
 	/// Gets all submodules for HR module (EmployeeManagement, Attendance, Payroll, LeaveManagement).
 	/// </summary>
 	protected override Dictionary<string, ShikshaMitraSubmodulePermissions.SubmoduleInfo> ModuleSubmodules => ShikshaMitraSubmodulePermissions.HR.Submodules;
+
+	protected override void AfterDefinePermissions(IPermissionDefinitionContext context, PermissionGroupDefinition group, PermissionDefinition modulePermission)
+	{
+		foreach (var action in ShikshaMitraSubmodulePermissions.HR.TeacherPerformancePilot.All)
+		{
+			var permission = context.GetPermissionOrNull(action);
+			if (permission != null) permission.MultiTenancySide = MultiTenancySides.Tenant;
+		}
+	}
 }

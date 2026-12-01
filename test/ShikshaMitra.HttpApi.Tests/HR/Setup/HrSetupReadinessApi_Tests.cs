@@ -1,3 +1,4 @@
+using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Linq;
 using System.Net;
@@ -10,10 +11,12 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Dashboard;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.TenantSettings;
@@ -44,13 +47,15 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		var school = await SeedAsync(); using var client = As(school, "HR.Employee.EmployeeList.Add");
 		var result = await GetAsync(client, school.Year);
 		result.IsReady.ShouldBeFalse();
-		foreach (var code in new[] { "shift", "teaching-role", "non-teaching-role", "calendar", "payroll-policy", "leave-policy", "attendance-policy", "earnings", "salary-template" })
+		foreach (var code in new[] { "shift", "teaching-role", "non-teaching-role", "calendar", "payroll-policy", "leave-policy", "attendance-policy", "earnings", "salary-template", "pf-coverage" })
 			result.Checks.Single(x => x.Code == code).State.ShouldBe("missing");
 		result.Checks.Where(x => x.Code != "academic-year").All(x => !x.CanConfigure).ShouldBeTrue();
-		await InAsync(school.Tenant, async services => {
+		await InAsync(school.Tenant, async services =>
+		{
 			(await services.GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>().GetCountAsync()).ShouldBe(0);
 			(await services.GetRequiredService<IRepository<EarningComponent, Guid>>().GetCountAsync()).ShouldBe(0);
 			(await services.GetRequiredService<IRepository<Employee, Guid>>().GetCountAsync()).ShouldBe(0);
+			(await services.GetRequiredService<IRepository<PfCoverageConfiguration, Guid>>().GetCountAsync()).ShouldBe(0);
 		});
 	}
 
@@ -73,6 +78,146 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		var result = await GetAsync(client, school.Year);
 		result.IsReady.ShouldBeTrue(); result.Checks.ShouldAllBe(x => x.State == "ready");
 		result.Checks.ShouldNotContain(x => x.Code == "pf" || x.Code == "esi" || x.Code == "deductions");
+	}
+
+	[Fact]
+	public async Task Dashboard_reuses_a_saved_check_and_config_changes_make_it_due_again()
+	{
+		var school = await SeedAsync(complete: true);
+		using var client = As(school);
+		var url = $"/api/hr/dashboard/overview?setupAcademicYearId={school.Year}";
+		async Task<bool?> ReadSavedAsync(HttpClient caller) =>
+			(await caller.GetFromJsonAsync<HRDashboardOverviewDto>(url))!.HrSetupReady;
+
+		(await ReadSavedAsync(client)).ShouldBeNull();
+		(await GetAsync(client, school.Year)).IsReady.ShouldBeTrue();
+		(await ReadSavedAsync(client)).ShouldBe(true);
+
+		using var dashboardOnly = As(school, "HR.Dashboard.View");
+		(await ReadSavedAsync(dashboardOnly)).ShouldBeNull();
+		using var otherSchool = As(await SeedAsync());
+		(await ReadSavedAsync(otherSchool)).ShouldBeNull();
+
+		Guid checkedRevision = default;
+		await InAsync(school.Tenant, async services =>
+		{
+			var store = services.GetRequiredService<IHrSetupReadinessStore>();
+			checkedRevision = await store.ReadRevisionAsync();
+			(await store.ReadStatusAsync(school.Year, DateTime.UtcNow.AddMonths(2))).ShouldBeNull();
+			var users = services.GetRequiredService<IIdentityUserRepository>();
+			await users.InsertAsync(new IdentityUser(Guid.NewGuid(), "another-user", "another-user@example.test", school.Tenant), true);
+		});
+		(await ReadSavedAsync(client)).ShouldBe(true);
+
+		await InAsync(school.Tenant, async services =>
+		{
+			var templates = services.GetRequiredService<IRepository<SalaryStructureTemplate, Guid>>();
+			var active = (await templates.GetListAsync()).Single();
+			active.Archive();
+			await templates.UpdateAsync(active, true);
+		});
+		(await ReadSavedAsync(client)).ShouldBeNull();
+		(await GetAsync(client, school.Year)).IsReady.ShouldBeFalse();
+		(await ReadSavedAsync(client)).ShouldBe(false);
+
+		await InAsync(school.Tenant, async services =>
+		{
+			var later = DateTime.UtcNow.AddSeconds(1);
+			await services.GetRequiredService<IHrSetupReadinessStore>()
+				.RecordAsync(school.Year, checkedRevision, true, later, later.AddDays(1));
+		});
+		(await ReadSavedAsync(client)).ShouldBe(false);
+	}
+
+	[Fact]
+	public async Task Missing_coverage_blocks_completion_even_with_a_usable_template()
+	{
+		var school = await SeedAsync(complete: true, coverage: false);
+		using var client = As(school);
+		var result = await GetAsync(client, school.Year);
+		result.IsReady.ShouldBeFalse();
+		result.Checks.Single(x => x.Code == "pf-coverage").State.ShouldBe("missing");
+		result.Checks.Where(x => x.Code != "pf-coverage").ShouldAllBe(x => x.State == "ready");
+	}
+
+	[Theory]
+	[InlineData(true, false)]
+	[InlineData(false, false)]
+	[InlineData(false, true)]
+	public async Task Saving_a_coverage_decision_completes_setup(bool covered, bool handledExternally)
+	{
+		var school = await SeedAsync(complete: true, coverage: false);
+		using var client = As(school);
+		var now = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
+		const string coverageUrl = "/api/payroll/pf-rules/coverage";
+		var month = new DateTime(now.Year, now.Month, 1);
+		var key = Guid.NewGuid();
+		var input = new { EffectiveMonth = month, IsCovered = covered, IsHandledExternally = handledExternally, IdempotencyKey = key };
+		var response = covered
+			? await client.PutAsJsonAsync(coverageUrl, new { input.EffectiveMonth, input.IsCovered, input.IdempotencyKey, EvidenceReference = " PF-123/ABC " })
+			: await client.PutAsJsonAsync(coverageUrl, input);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var saved = await response.Content.ReadFromJsonAsync<PfCoverageSettingsDto>();
+		saved!.History.Single().EvidenceReference.ShouldBe(covered ? "PF-123/ABC" : string.Empty);
+		saved.History.Single().IsHandledExternally.ShouldBe(handledExternally);
+		if (!covered)
+			(await client.PutAsJsonAsync(coverageUrl, input)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await GetAsync(client, school.Year)).IsReady.ShouldBeTrue();
+		var management = await client.GetFromJsonAsync<PfManagementDto>($"{coverageUrl}/management?effectiveMonth={month:yyyy-MM-dd}");
+		management!.IsHandledExternally.ShouldBe(handledExternally);
+		var previous = await client.GetFromJsonAsync<PfManagementDto>($"{coverageUrl}/management?effectiveMonth={month.AddMonths(-1):yyyy-MM-dd}");
+		previous!.IsHandledExternally.ShouldBeFalse();
+		if (handledExternally)
+		{
+			var managementUrl = $"{coverageUrl}/management?effectiveMonth={month:yyyy-MM-dd}";
+			using var compensation = As(school, "HR.PayrollManagement.CompensationRevisions.Manage");
+			(await compensation.GetFromJsonAsync<PfManagementDto>(managementUrl))!.IsHandledExternally.ShouldBeTrue();
+			using var viewOnly = As(school, "HR.PayrollManagement.Settings.PfRule.View");
+			(await viewOnly.GetAsync(managementUrl)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			using var otherSchool = As(await SeedAsync());
+			(await otherSchool.GetFromJsonAsync<PfManagementDto>(managementUrl))!.IsHandledExternally.ShouldBeFalse();
+		}
+	}
+
+	[Fact]
+	public async Task Future_cancelled_and_other_tenant_coverage_do_not_satisfy_setup()
+	{
+		var school = await SeedAsync(complete: true, coverage: false);
+		await SeedAsync(complete: true);
+		await InAsync(school.Tenant, async services => {
+			var repository = services.GetRequiredService<IRepository<PfCoverageConfiguration, Guid>>();
+			await repository.InsertAsync(new PfCoverageConfiguration(Guid.NewGuid(), school.Tenant, new(2100, 1, 1), true, "Future evidence", Guid.NewGuid().ToString("N")), true);
+			var cancelled = new PfCoverageConfiguration(Guid.NewGuid(), school.Tenant, new(2026, 1, 1), true, "Cancelled evidence", Guid.NewGuid().ToString("N"));
+			cancelled.Cancel(); await repository.InsertAsync(cancelled, true);
+		});
+		using var client = As(school);
+		var result = await GetAsync(client, school.Year);
+		result.IsReady.ShouldBeFalse();
+		result.Checks.Single(x => x.Code == "pf-coverage").State.ShouldBe("missing");
+	}
+
+	[Theory]
+	[InlineData("HR.Employee.EmployeeList.Add,HR.PayrollManagement.Settings.PfRule.Add", true, false)]
+	[InlineData("HR.Employee.EmployeeList.Add,HR.PayrollManagement.Settings.PfRule.View", true, false)]
+	[InlineData("HR.PayrollManagement.Settings.PfRule.View,HR.PayrollManagement.Settings.PfRule.Add", false, false)]
+	[InlineData("HR.PayrollManagement.Settings.PfRule.View,HR.PayrollManagement.Settings.PfRule.Add", true, true)]
+	public async Task Coverage_configuration_requires_view_add_and_school_wide_scope(string grants, bool schoolWide, bool canConfigure)
+	{
+		var school = await SeedAsync(schoolWide: schoolWide);
+		using var client = As(school, grants);
+		(await GetAsync(client, school.Year)).Checks.Single(x => x.Code == "pf-coverage").CanConfigure.ShouldBe(canConfigure);
+	}
+
+	[Fact]
+	public async Task Coverage_month_uses_the_school_timezone_at_the_UTC_month_boundary()
+	{
+		var school = await SeedAsync();
+		await InAsync(school.Tenant, async services => {
+			await services.GetRequiredService<IRepository<PfCoverageConfiguration, Guid>>().InsertAsync(new PfCoverageConfiguration(Guid.NewGuid(), school.Tenant, new(2026, 11, 1), false, "Boundary evidence", Guid.NewGuid().ToString("N")), true);
+			var reader = services.GetRequiredService<HrSetupPayrollReadinessReader>();
+			(await reader.ReadAsync(school.Tenant, new DateTime(2026, 10, 31, 18, 29, 0, DateTimeKind.Utc))).Single(x => x.Code == "pf-coverage").State.ShouldBe("missing");
+			(await reader.ReadAsync(school.Tenant, new DateTime(2026, 10, 31, 18, 30, 0, DateTimeKind.Utc))).Single(x => x.Code == "pf-coverage").State.ShouldBe("ready");
+		});
 	}
 
 	[Fact]
@@ -104,7 +249,8 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 	public async Task Inactive_earnings_and_duplicate_defaults_are_not_ready()
 	{
 		var school = await SeedAsync(complete: true);
-		await InAsync(school.Tenant, async services => {
+		await InAsync(school.Tenant, async services =>
+		{
 			var earnings = services.GetRequiredService<IRepository<EarningComponent, Guid>>();
 			var component = (await earnings.GetListAsync()).Single(); component.Deactivate(); await earnings.UpdateAsync(component, true);
 			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(school.Year);
@@ -122,7 +268,8 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 	public async Task Calendar_references_and_employee_group_coverage_are_validated()
 	{
 		var school = await SeedAsync(complete: true);
-		await InAsync(school.Tenant, async services => {
+		await InAsync(school.Tenant, async services =>
+		{
 			var roles = services.GetRequiredService<IIdentityRoleRepository>(); var role = (await roles.GetListAsync()).Single();
 			role.SetProperty(EmployeeGroupAudience.ExtraPropertyName, EmployeeGroupAudience.Teaching); await roles.UpdateAsync(role, true);
 			var calendars = services.GetRequiredService<IRepository<WorkCalendarPolicy, Guid>>(); var calendar = (await calendars.GetListAsync()).Single();
@@ -140,7 +287,8 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 	public async Task Invalid_legacy_fields_are_reported_as_invalid_configuration()
 	{
 		var school = await SeedAsync(complete: true);
-		await InAsync(school.Tenant, async services => {
+		await InAsync(school.Tenant, async services =>
+		{
 			var earnings = services.GetRequiredService<IRepository<EarningComponent, Guid>>();
 			var earning = (await earnings.GetListAsync()).Single();
 			typeof(EarningComponent).GetProperty(nameof(EarningComponent.Name))!.SetValue(earning, " ");
@@ -161,7 +309,8 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 	public async Task Only_template_required_statutory_dependencies_are_reported()
 	{
 		var school = await SeedAsync(complete: true);
-		await InAsync(school.Tenant, async services => {
+		await InAsync(school.Tenant, async services =>
+		{
 			var templates = services.GetRequiredService<IRepository<SalaryStructureTemplate, Guid>>();
 			var original = (await templates.GetListAsync()).Single(); original.Archive(); await templates.UpdateAsync(original, true);
 			var earning = (await services.GetRequiredService<IRepository<EarningComponent, Guid>>().GetListAsync()).Single();
@@ -184,7 +333,8 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 	public async Task Direct_application_calls_enforce_operator_permissions_without_a_controller()
 	{
 		var school = await SeedAsync();
-		await InAsync(school.Tenant, async services => {
+		await InAsync(school.Tenant, async services =>
+		{
 			var accessor = services.GetRequiredService<IHttpContextAccessor>(); var previous = accessor.HttpContext;
 			accessor.HttpContext = new DefaultHttpContext();
 			accessor.HttpContext.Request.Headers[AlwaysGrantPermissionChecker.TestPermissionsHeader] = "None";
@@ -209,22 +359,28 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		if (grants != null) client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, grants);
 		return client;
 	}
-	private async Task<School> SeedAsync(bool complete = false)
+	private async Task<School> SeedAsync(bool complete = false, bool coverage = true, bool schoolWide = true)
 	{
 		Guid tenantId = default;
-		await InAsync(null, async services => {
+		await InAsync(null, async services =>
+		{
 			var tenant = await services.GetRequiredService<TenantManager>().CreateAsync($"Readiness-{Guid.NewGuid():N}");
 			await services.GetRequiredService<ITenantRepository>().InsertAsync(tenant, true); tenantId = tenant.Id;
 		});
 		School school = null!;
-		await InAsync(tenantId, async services => {
+		await InAsync(tenantId, async services =>
+		{
 			var actor = new IdentityUser(Guid.NewGuid(), "operator", "operator@example.test", tenantId);
 			await services.GetRequiredService<IIdentityUserRepository>().InsertAsync(actor, true);
+			if (schoolWide)
+				await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: actor.Id, description: "Synthetic school-wide setup scope"), true);
 			var year = await services.GetRequiredService<AcademicYearManager>().CreateAsync("Readiness year", new(2026, 4, 1), new(2027, 3, 31));
 			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, true);
 			if (complete)
 			{
-				await services.GetRequiredService<IRepository<ShiftManagement, Guid>>().InsertAsync(HrStarterPolicyDefaults.Shift(tenantId), true);
+				if (coverage)
+					await services.GetRequiredService<IRepository<PfCoverageConfiguration, Guid>>().InsertAsync(new PfCoverageConfiguration(Guid.NewGuid(), tenantId, new(2026, 1, 1), false, "Synthetic coverage review", Guid.NewGuid().ToString("N")), true);
+				await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().InsertAsync(HrStarterPolicyDefaults.Shift(tenantId), true);
 				var role = new IdentityRole(Guid.NewGuid(), "Approved staff", tenantId);
 				role.SetProperty(EmployeeRoleAudience.ExtraPropertyName, EmployeeRoleAudience.Employee);
 				role.SetProperty(EmployeeOnboardingRoleAssignment.ExtraPropertyName, true);

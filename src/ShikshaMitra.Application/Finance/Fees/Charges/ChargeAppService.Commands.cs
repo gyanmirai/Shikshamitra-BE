@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using System.Data;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Data;
 using Volo.Abp.Uow;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Collections;
@@ -33,14 +34,17 @@ public partial class ChargeAppService
 		var audienceDto = await ResolveAudienceDtoAsync(input);
 		var audience = ChargeAudienceMapper.ToDomain(audienceDto);
 		var snapshot = ChargeAudienceMapper.SerializeSnapshot(audienceDto);
-		var resolvedStudentIds = await chargeAudienceResolver.ResolveAsync(audience, academicYearId);
+		var permittedStudents = await AsyncExecuter.ToListAsync(
+			await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+				academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Add));
+		var resolvedStudentIds = await chargeAudienceResolver.ResolveAsync(audience, academicYearId, permittedStudents);
 		await EnsureLinesAccessibleAsync(resolvedStudentIds);
 
 		var (request, lines) = await chargeRequestManager.CreateAsync(
 			CurrentTenant.Id, academicYearId,
 			input.ChargeName, input.ChargeCategoryId, input.PurposeDescription,
 			input.Amount, input.DueDate, (ChargePriority)input.Priority,
-			audience, snapshot, currentUser.Id!.Value, input.AdditionalNotes);
+			audience, snapshot, currentUser.Id!.Value, input.AdditionalNotes, permittedStudents);
 
 		await CurrentUnitOfWork!.SaveChangesAsync();
 
@@ -82,7 +86,10 @@ public partial class ChargeAppService
 		if (input.Audience is not null)
 		{
 			var audience = ChargeAudienceMapper.ToDomain(input.Audience);
-			var resolvedStudentIds = await chargeAudienceResolver.ResolveAsync(audience, request.AcademicYearId);
+			var permittedStudents = await AsyncExecuter.ToListAsync(
+				await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+					request.AcademicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Update));
+			var resolvedStudentIds = await chargeAudienceResolver.ResolveAsync(audience, request.AcademicYearId, permittedStudents);
 			await EnsureLinesAccessibleAsync(resolvedStudentIds);
 			var snapshot = ChargeAudienceMapper.SerializeSnapshot(input.Audience);
 			await chargeRequestManager.SyncAudienceAsync(
@@ -90,15 +97,16 @@ public partial class ChargeAppService
 				input.ChargeName, input.ChargeCategoryId, input.PurposeDescription,
 				input.Amount, input.DueDate,
 				input.Priority.HasValue ? (ChargePriority)input.Priority.Value : null,
-				input.AdditionalNotes, request.AcademicYearId);
+				input.AdditionalNotes, request.AcademicYearId, permittedStudents);
 		}
 		else
 		{
+			var previousCategoryId = request.ChargeCategoryId;
 			request.Update(input.ChargeName, input.ChargeCategoryId, input.PurposeDescription,
 				input.Amount, input.DueDate,
 				input.Priority.HasValue ? (ChargePriority)input.Priority.Value : null,
 				input.AdditionalNotes);
-			await chargeRequestManager.SetIncomeCategoryFromChargeCategoryAsync(request);
+			await chargeRequestManager.SetIncomeCategoryFromChargeCategoryAsync(request, previousCategoryId);
 
 			var lines = await chargeRepository.GetListAsync(c => c.ChargeRequestId == chargeId && c.Status == ChargeStatus.Pending);
 			foreach (var line in lines)
@@ -133,7 +141,7 @@ public partial class ChargeAppService
 		var pendingLines = await chargeRepository.GetListAsync(
 			c => c.ChargeRequestId == request.Id && c.Status == ChargeStatus.Pending);
 		var approvedLines = input.StudentIds is { Count: > 0 }
-			? pendingLines.Where(line => input.StudentIds.Contains(line.StudentId)).ToList()
+			? pendingLines.Where(line => line.StudentId.HasValue && input.StudentIds.Contains(line.StudentId.Value)).ToList()
 			: pendingLines;
 		var (processed, remaining) = await chargeRequestManager.ApproveLinesAsync(
 			request, input.StudentIds, currentUser.Id!.Value, input.ApprovalNotes);
@@ -178,7 +186,6 @@ public partial class ChargeAppService
 		if (CurrentUser.Id == request.RequestorId)
 			throw new BusinessException(FinanceChargeErrorCodes.ChargeApproverCannotBeRequestor)
 				.WithData("Message", "The approver must differ from the charge requestor");
-
 		var (processed, remaining) = await chargeRequestManager.RejectLinesAsync(
 			request, input.StudentIds, currentUser.Id!.Value, input.RejectionReason);
 		await chargeRequestRepository.UpdateAsync(request, autoSave: false);
@@ -224,7 +231,7 @@ public partial class ChargeAppService
 		if (input.StudentIds is { Count: > 0 })
 		{
 			var requested = input.StudentIds.ToHashSet();
-			approvedLines = approvedLines.Where(line => requested.Contains(line.StudentId)).ToList();
+			approvedLines = approvedLines.Where(line => line.StudentId.HasValue && requested.Contains(line.StudentId.Value)).ToList();
 			if (approvedLines.Count != requested.Count)
 				throw new BusinessException(FinanceChargeErrorCodes.InvalidChargeLineSubset);
 		}
@@ -296,7 +303,7 @@ public partial class ChargeAppService
 			await eventBus.PublishAsync(new ChargeApprovedEto
 			{
 				ChargeId = line.Id,
-				StudentId = line.StudentId,
+				StudentId = line.StudentId!.Value,
 				AcademicYearId = request.AcademicYearId,
 				Amount = line.Amount,
 				ChargeName = request.ChargeName,

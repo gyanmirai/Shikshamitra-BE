@@ -75,6 +75,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<AdmissionInquiryManagement> AdmissionInquiryManagement { get; set; }
 	public DbSet<AdmissionIntakeProfile> AdmissionIntakeProfiles { get; set; }
 	public DbSet<AdmissionIntakeSetup> AdmissionIntakeSetups { get; set; }
+	public DbSet<AdmissionParentRegistration> AdmissionParentRegistrations { get; set; }
 	public DbSet<AdmissionPublicInquiryLink> AdmissionPublicInquiryLinks { get; set; }
 	public DbSet<AdmissionInquiryFollowUp> AdmissionInquiryFollowUps { get; set; }
 	public DbSet<AdmissionDocumentEvidence> AdmissionDocumentEvidence { get; set; }
@@ -95,6 +96,8 @@ public partial class ShikshaMitraDbContext
 	public DbSet<StudentOnboardingSettings> StudentOnboardingSettings { get; set; }
 	public DbSet<StudentRollNumberBatch> StudentRollNumberBatches { get; set; }
 	public DbSet<ShikshaMitra.Students.Portal.StudentPortalAccountLink> StudentPortalAccountLinks { get; set; }
+	public DbSet<ShikshaMitra.Students.Portal.StudentAppAccessRestriction> StudentAppAccessRestrictions { get; set; }
+	public DbSet<ShikshaMitra.Students.Portal.StudentAppAccessEvent> StudentAppAccessEvents { get; set; }
 	public DbSet<StudentSeatReservation> StudentSeatReservations { get; set; }
 	public DbSet<StudentIdentifierSeries> StudentIdentifierSeries { get; set; }
 	public DbSet<StudentIdentifierAllocation> StudentIdentifierAllocations { get; set; }
@@ -123,6 +126,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<StudentGuardianAccessReview> StudentGuardianAccessReviews { get; set; }
 	public DbSet<StudentIdCard> StudentIdCards { get; set; }
 	public DbSet<StudentIdCardTemplate> StudentIdCardTemplates { get; set; }
+	public DbSet<StudentIdCardAssignment> StudentIdCardAssignments { get; set; }
 	public DbSet<StudentRecordLegacyOverride> StudentRecordLegacyOverrides { get; set; }
 	public DbSet<ShikshaMitra.Students.StudentRecords.StudentRecordsConfiguration> StudentRecordsConfigurations { get; set; }
 	public DbSet<ShikshaMitra.Students.StudentRecords.StudentRecordsPolicyVersion> StudentRecordsPolicyVersions { get; set; }

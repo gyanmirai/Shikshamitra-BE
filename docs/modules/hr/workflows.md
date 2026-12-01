@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-10-26
+updated_on: 2026-11-06
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -56,8 +56,54 @@ Leave workflows use policy rules and affect payroll:
 | Leave request | Submit date range, paid type, reason, and optional attachment | Balance validation, date validation, overlap checks, and employee eligibility |
 | Leave approval | Approver accepts or rejects request and updates balance or status | Authorization, approver chain, rejection reason, and payroll impact |
 | Leave center | Show balances, history, and request state for one employee | Accrued days, remaining days, unlimited unpaid display, and negative-balance rules |
+| Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
+
+Encashment requires a valid basis for the affected payroll month.
+A missing manual basis blocks the settlement with `payroll_basis_missing` and no adjustment is posted.
+The affected payroll policy must be corrected before refreshing and finalizing the settlement.
+Finalization compares the supplied review token against the saved preview and the recalculated staff outcomes under the tenant's payroll write lock.
+If either check fails, the operator must refresh and review the settlement before any posting takes place.
+Locked payroll months appear as blockers in the preview and are checked again before posting.
+Draft previews and refreshes preserve the active payroll input revision.
+Finalizing settlement items advances the revision so payroll recalculates with the posted outcomes.
 
 ## Payroll workflows
+
+### Payroll review activity
+
+Review and unreview update the active payroll review marker and append an activity event for actual transitions in the same transaction.
+Events retain their preview reference and remain visible after a replacement preview supersedes the active review.
+The school-wide activity feed requires Run Payroll ViewAudit and school-wide HR scope.
+Section review resolves staff assignments using the stage, medium, board, and academic-year keys needed for scope checks.
+The monthly list filters by exact payroll month and academic year, and review events contain no staff identifiers or payroll amounts.
+New lock events use the canonical payroll month, and the activity feed uses the recorded year and month to recover lock events written with other date formats.
+The previous successful preview stays current during a same-input refresh until its replacement completes.
+At that point only the latest successful preview for the same scope and input revision can authorize review or locking.
+
+### Calculation release and PF remediation
+
+Worked attendance and approved paid leave add together, capped at the scheduled day capacity remaining after approved unpaid leave.
+Calendar and employment-date eligibility still apply.
+PF uses recurring eligible Basic, or recurring eligible Basic plus DA when the assigned rule requires it.
+Basic semantic classification and recognized Basic names remain supported.
+Temporary payments and monthly adjustments never provide the PF wage basis.
+The former gross/total-earnings fallback is intentionally removed.
+Missing eligible components produce the blocking `PF_WAGE_BASIS_REQUIRED` issue while preview remains available.
+Eligible components with zero earned wages produce zero employee and employer PF and retain the rule metadata.
+Update the affected salary structure to match its assigned PF rule, then run a fresh preview and review before locking or finalizing.
+The same blocker applies to correction approval.
+
+New preview runs store calculation version `3` in `ExtraProperties`, and an absent version is `0`.
+Version `3` counts approved unpaid leave as attendance evidence while preserving its zero payable units.
+Obsolete queued/running previews are superseded, and old completed previews cannot be reused, reviewed, or locked as current payroll.
+A replacement preview requires review of the new generation.
+This uses existing storage and does not require a schema migration.
+
+Internal draft freshness checks and direct finalization refresh changed employer contribution lines/totals, statutory evidence, and compensation evidence through the existing snapshot writer.
+Public payslip reads retain their issued-document requirement; an unlocked preview does not expose a draft payslip.
+The slip identity and document invalidation behavior are preserved.
+Finalized and paid slips remain immutable.
+Historical underpayments or already issued slips require the existing correction workflow and are not rewritten automatically.
 
 Payroll workflows depend on employee, attendance, leave, and policy data:
 
@@ -176,7 +222,10 @@ The payroll lock and payslip finalization workflows invoke EsiContinuityInvalida
 Only later months in the same contribution period are affected.
 The service removes affected unlocked snapshots and review markers and supersedes dependent preview runs.
 Immutable payslips protect their employee-month even when the snapshot remains unlocked.
+The preview worker initializes a missing ESIC baseline for an authorized, nonempty staff scope in the start transaction before it records the input revision.
+Calculation and independent progress writes then use the committed baseline.
 Payroll preview publication rechecks persisted run state under the tenant fence before writing snapshots.
+Published preview rows use the database's persisted money, attendance precision, and holiday evidence so approval can verify the reviewed snapshot.
 Regeneration is required before reviewing or locking superseded results.
 Registration pending permits salary preparation, payroll locking and payslip finalization.
 Eligible employee and employer contributions apply before identifiers are available; adding identifiers later does not change amounts.
@@ -229,6 +278,7 @@ HR can correct clock-in and clock-out alongside attendance status to recalculate
 The correction calculation rejects supplied punches from another attendance date and reversed or equal time ranges, while preserving status-only records, missing punches and the explicit absent-day midnight pair.
 The existing same-day attendance clock contract applies; multi-day and overnight punches are not inferred or silently normalized.
 Review and reissue recalculate under the tenant transaction fence and reject changed statutory or ordinary input evidence.
+Generated statutory and overtime lines retain stable component, rule, or attendance-policy references across calculation and review.
 Reissue applies the existing component, total and missing-insurance guards, replaces unpaid payroll and stores the next PDF revision atomically.
 The original PDF and correction evidence remain readable.
 Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.
@@ -273,6 +323,34 @@ See [states, access and exceptions](./references/hr-table-exports.md).
 
 `NamedEsiPolicies` groups unambiguous tenant statutory versions into Standard ESIC and fills policy references on existing template versions and salary revisions.
 Duplicate legacy effective starts remain unassigned and surface setup blockers rather than choosing an arbitrary version.
+Staff Review resolves each effective compensation revision's selected in-platform policy; an unrelated missing default does not block named assignments, externally managed staff or an empty staff population.
+An unassigned in-platform revision or a selected policy without an effective version remains a setup error, consistent with monthly payroll.
+The school rule endpoint continues to require the actual default policy and never substitutes a named policy.
+The v3 statutory-settings backfill creates a default baseline only when that default has no rule history and legacy effective starts are unambiguous.
+Another named policy's version 1 does not suppress this baseline; existing default history, including future, inactive, expired and deleted versions, is retained without filling deliberate gaps.
+Unambiguous orphan legacy versions are adopted only when the default has no history; existing named history is never merged with orphan rows by the backfill.
+The backfill runs only through an explicitly enabled seeding workflow; a schema-only deployment does not repair an existing tenant's missing default.
+School Settings uses the staff-impact preview for its review status and the default-rule request only for help text, so valid named assignments can be reviewed and school settings saved without substituting a default.
+An existing tenant with missing staff assignments, ineffective selected versions or ambiguous legacy history still requires inspection and an explicit administrator decision; deploying this code does not change those records.
 Existing legacy versions retain school-level calculation settings until a named policy version supplies its own settings.
 Migration does not rewrite payroll snapshots, calculation JSON or issued payslips.
 Policy writes share the payroll input fence and invalidate affected unlocked employee months; locked payroll and issued documents remain protected.
+
+## Employee work shift cutover
+
+1. Pause employee/shift writes, attendance processing and payroll jobs during a coordinated maintenance window.
+2. Back up the database and rehearse migration against a disposable PostgreSQL copy.
+3. Verify the database target and run scripts/hr/work-shifts-preflight.sql. `RepairKnownOwnerlessShifts` copies only the two reviewed Afternoon Shift and Full Day Shift definitions used by DDVS/QADEMO02 into tenant-owned school shifts, then moves those tenants' employee and standard references. It leaves the originals untouched and fails if the reviewed names, hours or tenant references have changed. Resolve any other missing, foreign-tenant, ownerless references or invalid tenant-owned definitions (including unassigned definitions) through an approved audited repair. The script uses a read-only transaction and returns category counts followed by sensitive row-level diagnostics. Share counts only in deployment logs; categories may overlap. Migration failures report the same count categories without identifiers. Do not bypass the preflight or rerun deployment until the repair and cutover are approved.
+4. Apply RepairKnownOwnerlessShifts and then SeparateEmployeeWorkShifts before deploying the matching backend/frontend pair.
+5. Reconcile copied definitions and baseline assignments with original references, preserving attendance, school-class references and locked payroll snapshots.
+6. Smoke-test both catalogues and dated employee assignments, then resume processing.
+
+The migration copies all tenant-owned definitions, including unassigned records.
+Ownerless unreferenced school records remain untouched and are not inferred into HR ownership.
+Employees with null references remain unassigned and require HR scheduling before shift-dependent operation.
+ImportedLastKnown baselines cover the known employment/attendance boundary and explicitly identify incomplete historical provenance.
+No historical attendance or payroll is recalculated.
+
+Before reopening writes, rollback uses the verified pre-cutover backup and previous application versions.
+After reopening writes, use a reviewed forward repair; the migration intentionally refuses destructive Down execution.
+The migrator needs permission to install the `btree_gist` extension if it is absent. On Azure Database for PostgreSQL Flexible Server, add `btree_gist` to the server's `azure.extensions` allowlist before running the cutover migration; keep any extensions already allowed. This is a server parameter, not a database migration setting. After the parameter change takes effect, rerun DbMigrator so it can install the extension and create the non-overlap constraint.

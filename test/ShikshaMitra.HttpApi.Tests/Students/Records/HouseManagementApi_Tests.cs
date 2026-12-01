@@ -23,6 +23,8 @@ public class HouseManagementApi_Tests(ShikshaMitraApiTestFactory factory) : Shik
 	[InlineData("GET", "students", "Students.Records.HouseManagement.Add")]
 	[InlineData("GET", "divisions", "Students.Records.HouseManagement.Delete")]
 	[InlineData("POST", "houses", "Students.Records.HouseManagement.View")]
+	[InlineData("GET", "houses", "Students.Records.Settings.View")]
+	[InlineData("POST", "houses", "Students.Records.Settings.Add")]
 	[InlineData("PUT", "houses/11111111-1111-1111-1111-111111111111", "Students.Records.HouseManagement.View")]
 	[InlineData("DELETE", "houses/11111111-1111-1111-1111-111111111111", "Students.Records.HouseManagement.Add")]
 	[InlineData("POST", "assignments/preview", "Students.Records.HouseManagement.View")]
@@ -48,6 +50,52 @@ public class HouseManagementApi_Tests(ShikshaMitraApiTestFactory factory) : Shik
 		using var client = CreateAnonymousClient();
 		using var response = await client.GetAsync($"{Root}/houses?academicMediumId={Factory.SeededMediumId}");
 		response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+	}
+
+	[Theory]
+	[InlineData("preview")]
+	[InlineData("commit")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Membership_commands_require_a_division(string command)
+	{
+		using var response = await Client.PostAsJsonAsync($"{Root}/assignments/{command}", new
+		{
+			AcademicMediumId = Factory.SeededMediumId,
+			EnrollmentIds = new[] { Guid.NewGuid() }
+		}, JsonOptions);
+		var body = await response.Content.ReadAsStringAsync();
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
+		body.ShouldContain("Select a division to change house membership.");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Legacy_house_settings_routes_are_retired()
+	{
+		var medium = Factory.SeededMediumId;
+		var id = Guid.NewGuid();
+		var routes = new[]
+		{
+			$"/api/students/records/academic-mediums/{medium}/house-settings",
+			$"/api/students/records/house-settings/{id}",
+		};
+
+		foreach (var route in routes)
+		{
+			using var read = await Client.GetAsync(route);
+			read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		}
+		using var create = await Client.PostAsJsonAsync(routes[0], new { name = "Legacy Falcons", color = "#2468ab" }, JsonOptions);
+		create.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Former_division_scoped_house_leader_command_is_retired()
+	{
+		using var response = await Client.PutAsJsonAsync($"{Root}/divisions/{Guid.NewGuid()}/house-leader",
+			new ReplaceStudentLeaderRequest { AcademicMediumId = Factory.SeededMediumId, ConcurrencyStamp = "previous-version" }, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]

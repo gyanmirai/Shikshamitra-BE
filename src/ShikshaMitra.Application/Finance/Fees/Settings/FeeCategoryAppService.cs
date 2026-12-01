@@ -9,6 +9,7 @@ using ShikshaMitra.Domain.Finance.Fees.Settings.Managers;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Uow;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -17,8 +18,10 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 
 [Authorize]
 [RemoteService(false)]
-public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
+public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 {
+	private const string ArchivePreservedFeeHeadStatusesProperty = "ArchivePreservedFeeHeadStatuses";
+
 	private readonly IRepository<FeeCategory, Guid> feeCategoryRepository;
 	private readonly IRepository<FeeHead, Guid> feeHeadRepository;
 	private readonly IRepository<TransactionCategory, Guid> incomeCategoryRepository;
@@ -26,6 +29,7 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 	private readonly FeeCategoryManager feeCategoryManager;
 	private readonly FeeHeadAccountingManager accountingManager;
 	private readonly FeeHeadDependencyQuery dependencyQuery;
+	private readonly ITransactionCategoryReferenceLock referenceLock;
 
 	public FeeCategoryAppService(
 		IRepository<FeeCategory, Guid> feeCategoryRepository,
@@ -35,7 +39,8 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 		IRepository<AccountHead, Guid> accountHeadRepository,
 		FeeCategoryManager feeCategoryManager,
 		FeeHeadAccountingManager accountingManager,
-		FeeHeadDependencyQuery dependencyQuery
+		FeeHeadDependencyQuery dependencyQuery,
+		ITransactionCategoryReferenceLock referenceLock
 	)
 	{
 		this.feeCategoryRepository = feeCategoryRepository;
@@ -46,6 +51,7 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 		this.feeCategoryManager = feeCategoryManager;
 		this.accountingManager = accountingManager;
 		this.dependencyQuery = dependencyQuery;
+		this.referenceLock = referenceLock;
 	}
 
 	[UnitOfWork(isTransactional: true)]
@@ -217,14 +223,10 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 			headQuery.Where(x => categoryIds.Contains(x.FeeCategoryId))
 		);
 
-		var usedFeeHeadIds = await GetUsedFeeHeadIdsAsync(allHeads.Select(x => x.Id).ToList());
-
-		var items = new List<FeeCategoryResponse>();
-		foreach (var category in categories)
-		{
-			var heads = allHeads.Where(x => x.FeeCategoryId == category.Id).ToList();
-			items.Add(await MapToResponseAsync(category, heads, usedFeeHeadIds));
-		}
+		var responseContext = await LoadResponseContextAsync(allHeads);
+		var headsByCategory = allHeads.ToLookup(x => x.FeeCategoryId);
+		var items = categories.Select(category =>
+			MapToResponse(category, headsByCategory[category.Id], responseContext)).ToList();
 
 		return new FeeCategoryListResponse
 		{
@@ -249,6 +251,7 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 	[UnitOfWork(isTransactional: true)]
 	public async Task<FeeCategoryResponse> UpdateAsync(Guid id, FeeCategoryUpdateRequest input)
 	{
+		await referenceLock.AcquireAsync();
 		var feeCategory = await feeCategoryRepository.GetAsync(id);
 
 		await feeCategoryManager.EnsureNameIsUniqueAsync(feeCategory.AcademicYearId, input.Name, id);
@@ -282,7 +285,7 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 
 		foreach (var headInput in input.FeeHeads)
 		{
-			await accountingManager.GetValidMappingAsync(feeCategory.AcademicYearId, headInput.IncomeCategoryId, creatingReference: true);
+			await accountingManager.GetValidMappingAsync(feeCategory.AcademicYearId, headInput.IncomeCategoryId);
 			var normalizedName = headInput.Name.Trim();
 			if (!seenNames.Add(normalizedName))
 			{
@@ -339,8 +342,11 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 		return await MapToResponseAsync(feeCategory, resultHeads);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<MessageResponse> DeleteAsync(Guid id)
 	{
+		await referenceLock.AcquireAsync();
+		var category = await feeCategoryRepository.GetAsync(id);
 		var feeHeads = await feeHeadRepository.GetListAsync(x => x.FeeCategoryId == id);
 		var usedIds = await GetUsedFeeHeadIdsAsync(feeHeads.Select(x => x.Id).ToList());
 
@@ -354,7 +360,7 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 			await feeHeadRepository.DeleteAsync(feeHead);
 		}
 
-		await feeCategoryRepository.DeleteAsync(id);
+		await feeCategoryRepository.DeleteAsync(category);
 
 		return new MessageResponse
 		{
@@ -362,29 +368,31 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 		};
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<FeeCategoryResponse> UpdateStatusAsync(Guid id, FeeCategoryStatusUpdateRequest input)
 	{
+		await referenceLock.AcquireAsync();
 		var feeCategory = await feeCategoryRepository.GetAsync(id);
 		var feeHeads = await feeHeadRepository.GetListAsync(x => x.FeeCategoryId == id);
 
-		if (!input.IsActive)
+		if (input.IsActive && !feeCategory.IsActive &&
+			!feeCategory.GetProperty<bool>(ArchivePreservedFeeHeadStatusesProperty))
 		{
-			var dependencies = await dependencyQuery.GetAsync(feeHeads.Select(x => x.Id));
-			foreach (var head in feeHeads.Where(x => dependencies[x.Id].IsBlocked))
-				throw FeeHeadDependencyQuery.Blocked(FinanceFeeHeadErrorCodes.CannotDeactivateInUse, head.Name, dependencies[head.Id]);
-		}
-
-		feeCategory.SetStatus(input.IsActive, input.DeactivationReason);
-		await feeCategoryRepository.UpdateAsync(feeCategory);
-
-		foreach (var feeHead in feeHeads)
-		{
-			if (input.IsActive)
+			// Earlier archives deactivated every head. Keep those categories restorable.
+			foreach (var feeHead in feeHeads.Where(x => !x.IsActive))
 			{
 				await accountingManager.GetValidMappingAsync(feeHead.AcademicYearId, feeHead.IncomeCategoryId);
+				feeHead.SetActiveStatus(true, null);
+				await feeHeadRepository.UpdateAsync(feeHead);
 			}
-			feeHead.SetActiveStatus(input.IsActive, input.DeactivationReason);
-			await feeHeadRepository.UpdateAsync(feeHead);
+		}
+
+		if (feeCategory.IsActive != input.IsActive)
+		{
+			feeCategory.SetStatus(input.IsActive, input.DeactivationReason);
+			if (!input.IsActive)
+				feeCategory.SetProperty(ArchivePreservedFeeHeadStatusesProperty, true);
+			await feeCategoryRepository.UpdateAsync(feeCategory);
 		}
 
 		return await MapToResponseAsync(feeCategory, feeHeads);
@@ -400,39 +408,4 @@ public class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 		return (await dependencyQuery.GetAsync(feeHeadIds)).Where(x => x.Value.IsBlocked).Select(x => x.Key).ToHashSet();
 	}
 
-	private async Task<FeeCategoryResponse> MapToResponseAsync(FeeCategory feeCategory, List<FeeHead> feeHeads, HashSet<Guid>? usedFeeHeadIds = null)
-	{
-		usedFeeHeadIds ??= await GetUsedFeeHeadIdsAsync(feeHeads.Select(x => x.Id).ToList());
-		var incomeCategoryIds = feeHeads.Select(x => x.IncomeCategoryId).Distinct().ToList();
-		var incomeCategories = await incomeCategoryRepository.GetListAsync(x => incomeCategoryIds.Contains(x.Id));
-		var incomeCategoryDict = incomeCategories.ToDictionary(x => x.Id);
-		var accountHeadIds = incomeCategories.Where(x => x.DefaultAccountHeadId.HasValue)
-			.Select(x => x.DefaultAccountHeadId!.Value).Distinct().ToList();
-		var accountHeads = await accountHeadRepository.GetListAsync(x => accountHeadIds.Contains(x.Id));
-		var accountHeadDict = accountHeads.ToDictionary(x => x.Id);
-
-		var dependencies = await dependencyQuery.GetAsync(feeHeads.Select(x => x.Id));
-		var response = ObjectMapper.Map<FeeCategory, FeeCategoryResponse>(feeCategory);
-		response.FeeHeads = feeHeads.Select(feeHead =>
-		{
-			var headResponse = ObjectMapper.Map<FeeHead, FeeHeadResponse>(feeHead);
-			headResponse.FeeCategoryName = feeCategory.Name;
-			if (incomeCategoryDict.TryGetValue(feeHead.IncomeCategoryId, out var incomeCategory))
-			{
-				headResponse.IncomeCategoryName = incomeCategory.Name;
-				if (incomeCategory.DefaultAccountHeadId.HasValue &&
-					accountHeadDict.TryGetValue(incomeCategory.DefaultAccountHeadId.Value, out var accountHead))
-				{
-					headResponse.IncomeAccountHeadId = accountHead.Id;
-					headResponse.IncomeAccountHeadName = accountHead.Name;
-				}
-			}
-			headResponse.Dependencies = dependencies[feeHead.Id];
-			headResponse.IsUsedInDownstream = headResponse.Dependencies.IsBlocked;
-			return headResponse;
-		}).ToList();
-		response.IsUsedInDownstream = feeHeads.Any(x => usedFeeHeadIds.Contains(x.Id));
-
-		return response;
-	}
 }

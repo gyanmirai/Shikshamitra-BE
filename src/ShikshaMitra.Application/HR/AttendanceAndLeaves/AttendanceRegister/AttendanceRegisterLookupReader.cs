@@ -57,14 +57,13 @@ public class AttendanceRegisterLookupReader(
 
 		foreach (var holiday in holidays.OrderBy(x => x.StartDate))
 		{
-			var holidayStart = holiday.StartDate;
-			var holidayEnd = holiday.EndDate;
-			for (var date = holidayStart; date <= holidayEnd; date = date.AddDays(1))
+			var first = Math.Max(start.DayNumber, holiday.StartDate.DayNumber);
+			var last = Math.Min(end.DayNumber, holiday.EndDate.DayNumber);
+			for (var day = first; day <= last; day++)
 			{
-				if (requestedDates.Contains(date) && !lookup.ContainsKey(date))
-				{
-					lookup[date] = new HolidayInfo(holiday.HolidayName);
-				}
+				var date = DateOnly.FromDayNumber(day);
+				if (requestedDates.Contains(date))
+					lookup.TryAdd(date, new HolidayInfo(holiday.HolidayName));
 			}
 		}
 
@@ -86,12 +85,11 @@ public class AttendanceRegisterLookupReader(
 		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), HolidayInfo>();
 		var start = dateList.First();
 		var end = dateList.Last();
-		var requestedDates = dateList.ToHashSet();
 		var centralHolidayLookup = await BuildHolidayLookupAsync(dateList);
 		var query = await workCalendarHolidayRepository.GetQueryableAsync();
 		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)));
-		using var batch = attendanceWorkCalendarResolver.BeginReadBatch(staff);
-		var holidaysByCalendar = new Dictionary<Guid, List<WorkCalendarHoliday>>();
+		using var batch = await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end);
+		var holidaysByCalendar = new Dictionary<Guid, Dictionary<DateOnly, HolidayInfo>>();
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{
@@ -119,35 +117,38 @@ public class AttendanceRegisterLookupReader(
 				}
 				if (!holidaysByCalendar.TryGetValue(calendarId, out var holidays))
 				{
-					holidays = await asyncExecuter.ToListAsync(query.Where(x =>
+					var calendarHolidays = await asyncExecuter.ToListAsync(query.Where(x =>
 						x.WorkCalendarPolicyId == calendarId &&
 						x.IsIncluded &&
 						x.ToDate >= start &&
 						x.FromDate <= end));
+					holidays = new Dictionary<DateOnly, HolidayInfo>();
+					foreach (var holiday in calendarHolidays.OrderBy(x => x.FromDate).ThenBy(x => x.HolidayName))
+					{
+						var first = Math.Max(start.DayNumber, holiday.FromDate.DayNumber);
+						var last = Math.Min(end.DayNumber, holiday.ToDate.DayNumber);
+						var info = new HolidayInfo(holiday.HolidayName);
+						for (var day = first; day <= last; day++)
+							holidays.TryAdd(DateOnly.FromDayNumber(day), info);
+					}
 					holidaysByCalendar[calendarId] = holidays;
 				}
-
-				foreach (var holiday in holidays.OrderBy(x => x.FromDate).ThenBy(x => x.HolidayName))
-				{
-					for (var holidayDate = holiday.FromDate; holidayDate <= holiday.ToDate; holidayDate = holidayDate.AddDays(1))
-					{
-						if (requestedDates.Contains(holidayDate) && holidayDate == date)
-						{
-							result.TryAdd((employeeId, date), new HolidayInfo(holiday.HolidayName));
-							break;
-						}
-					}
-				}
+				if (holidays.TryGetValue(date, out var calendarHoliday))
+					result.TryAdd((employeeId, date), calendarHoliday);
 			}
 		}
 
 		return result;
 	}
 
+	internal Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
+		List<RegisterProjection> rows) =>
+		BuildLockLookupAsync(rows.Select(x => (x.EmployeeId, x.AttendanceDate)));
+
 	internal async Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
-		List<RegisterProjection> rows)
+		IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance)
 	{
-		var keys = rows.Select(x => (x.EmployeeId, MonthYear: AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))).Distinct().ToList();
+		var keys = attendance.Select(x => (x.EmployeeId, MonthYear: AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))).Distinct().ToList();
 		var result = keys.ToDictionary(x => x, _ => new PayrollLockInfo(false, null));
 		if (keys.Count == 0)
 		{
@@ -167,7 +168,9 @@ public class AttendanceRegisterLookupReader(
 			.Select(x => new { x.EmployeeId, x.MonthYear }));
 		foreach (var slip in finalizedSlips)
 		{
-			result[(slip.EmployeeId, slip.MonthYear)] = new PayrollLockInfo(true, $"Payroll finalized for {slip.MonthYear}.");
+			var key = (slip.EmployeeId, slip.MonthYear);
+			if (result.ContainsKey(key))
+				result[key] = new PayrollLockInfo(true, $"Payroll finalized for {slip.MonthYear}.");
 		}
 
 		var lockedSnapshots = await asyncExecuter.ToListAsync(
@@ -178,7 +181,9 @@ public class AttendanceRegisterLookupReader(
 			.Select(x => new { x.EmployeeId, x.MonthYear }));
 		foreach (var snapshot in lockedSnapshots)
 		{
-			result[(snapshot.EmployeeId, snapshot.MonthYear)] = new PayrollLockInfo(true, $"Payroll locked for {snapshot.MonthYear}.");
+			var key = (snapshot.EmployeeId, snapshot.MonthYear);
+			if (result.ContainsKey(key))
+				result[key] = new PayrollLockInfo(true, $"Payroll locked for {snapshot.MonthYear}.");
 		}
 
 		return result;

@@ -3,13 +3,17 @@ using ShikshaMitra.Finance.Fees.FeeRefund.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.Divisions;
+using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.Constants.Permissions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Finance.Fees.FeeRefund;
 
@@ -18,6 +22,7 @@ public partial class FeeRefundAppService
 	private sealed class RefundStudentSummary
 	{
 		public Guid Id { get; init; }
+		public Guid? AcademicYearId { get; init; }
 		public string? FirstName { get; init; }
 		public string? MiddleName { get; init; }
 		public string? LastName { get; init; }
@@ -42,7 +47,7 @@ public partial class FeeRefundAppService
 			.Where(s => ids.Contains(s.Id))
 			.Select(s => new RefundStudentSummary
 			{
-				Id = s.Id, FirstName = s.FirstName, MiddleName = s.MiddleName,
+				Id = s.Id, AcademicYearId = s.AcademicYearId, FirstName = s.FirstName, MiddleName = s.MiddleName,
 				LastName = s.LastName, GrNo = s.GrNo, RollNo = s.RollNo,
 				StandardId = s.StandardId, DivisionId = s.DivisionId,
 				StandardName = s.Standard == null ? null : s.Standard.Name,
@@ -54,6 +59,70 @@ public partial class FeeRefundAppService
 				AcademicMediumName = s.AcademicMedium == null ? null : s.AcademicMedium.Name
 			}));
 		return students.ToDictionary(s => s.Id);
+	}
+
+	private sealed class RefundYearPlacement
+	{
+		public Guid StudentId { get; init; }
+		public Guid AcademicYearId { get; init; }
+		public Guid BoardId { get; init; }
+		public string BoardName { get; init; } = "";
+		public Guid MediumId { get; init; }
+		public string MediumName { get; init; } = "";
+		public Guid StandardId { get; init; }
+		public string StandardName { get; init; } = "";
+		public Guid? DivisionId { get; init; }
+		public string? DivisionName { get; init; }
+		public int? RollNumber { get; init; }
+	}
+
+	private async Task<Dictionary<(Guid StudentId, Guid YearId), RefundYearPlacement>> BuildRefundYearPlacementsAsync(
+		IEnumerable<FeeRefundRequest> requests, Dictionary<Guid, RefundStudentSummary> students)
+	{
+		var historic = requests.Where(r => r.StudentId.HasValue &&
+			students.GetValueOrDefault(r.StudentId.Value)?.AcademicYearId != r.AcademicYearId).ToArray();
+		if (historic.Length == 0) return [];
+		var studentIds = historic.Select(r => r.StudentId!.Value).Distinct().ToArray();
+		var yearIds = historic.Select(r => r.AcademicYearId).Distinct().ToArray();
+		var enrollments = await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentEnrollment, Guid>>().GetQueryableAsync();
+		var standards = await LazyServiceProvider.LazyGetRequiredService<IRepository<Standard, Guid>>().GetQueryableAsync();
+		var divisions = await LazyServiceProvider.LazyGetRequiredService<IRepository<Division, Guid>>().GetQueryableAsync();
+		var placements = await AsyncExecuter.ToListAsync(
+			from enrollment in enrollments
+			join standard in standards on enrollment.StandardId equals (Guid?)standard.Id
+			join division in divisions on enrollment.DivisionId equals (Guid?)division.Id into divisionMatches
+			from division in divisionMatches.DefaultIfEmpty()
+			where studentIds.Contains(enrollment.StudentId) && yearIds.Contains(enrollment.AcademicYearId) &&
+				standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId == enrollment.AcademicYearId
+			select new RefundYearPlacement
+			{
+				StudentId = enrollment.StudentId, AcademicYearId = enrollment.AcademicYearId,
+				BoardId = standard.EducationMediumStage.EducationMedium.EducationBoardId,
+				BoardName = standard.EducationMediumStage.EducationMedium.EducationBoard.Type.ToString(),
+				MediumId = standard.EducationMediumStage.EducationMediumId,
+				MediumName = standard.EducationMediumStage.EducationMedium.Name,
+				StandardId = standard.Id, StandardName = standard.Name,
+				DivisionId = enrollment.DivisionId, DivisionName = division == null ? null : division.Name,
+				RollNumber = enrollment.RollNumber
+			});
+		return placements.GroupBy(p => (p.StudentId, p.AcademicYearId))
+			.ToDictionary(g => g.Key, g => g.First());
+	}
+
+	private static void ApplyRefundYearPlacement(FeeRefundRequestDto dto, FeeRefundRequest request,
+		Dictionary<(Guid StudentId, Guid YearId), RefundYearPlacement> placements)
+	{
+		if (!request.StudentId.HasValue ||
+			!placements.TryGetValue((request.StudentId.Value, request.AcademicYearId), out var placement)) return;
+		dto.BoardId = placement.BoardId;
+		dto.BoardName = placement.BoardName;
+		dto.EducationMediumId = placement.MediumId;
+		dto.EducationMediumName = placement.MediumName;
+		dto.StandardId = placement.StandardId;
+		dto.StandardName = placement.StandardName;
+		dto.DivisionId = placement.DivisionId;
+		dto.DivisionName = placement.DivisionName;
+		dto.StudentRollNo = placement.RollNumber;
 	}
 
 	private async Task<Dictionary<Guid, FinanceFeeAccount>> BuildAccountMapAsync(IEnumerable<Guid?> accountIds)
@@ -71,7 +140,8 @@ public partial class FeeRefundAppService
 	}
 
 	private static FeeRefundRequestDto MapToDto(FeeRefundRequest r, Dictionary<Guid, RefundStudentSummary> studentMap,
-		Dictionary<Guid, FinanceFeeAccount> accountMap, Dictionary<Guid, AcademicYear> yearMap)
+		Dictionary<Guid, FinanceFeeAccount> accountMap, Dictionary<Guid, AcademicYear> yearMap,
+		Dictionary<Guid, string>? sourceReceipts = null)
 	{
 		var student = r.StudentId.HasValue ? studentMap.GetValueOrDefault(r.StudentId.Value) : null;
 		var account = r.FinanceFeeAccountId.HasValue ? accountMap.GetValueOrDefault(r.FinanceFeeAccountId.Value) : null;
@@ -86,7 +156,9 @@ public partial class FeeRefundAppService
 
 		return new FeeRefundRequestDto
 		{
-			Id = r.Id, ConcurrencyStamp = r.ConcurrencyStamp, StudentId = r.StudentId, FinanceFeeAccountId = r.FinanceFeeAccountId, AcademicYearId = r.AcademicYearId,
+			Id = r.Id, ConcurrencyStamp = r.ConcurrencyStamp, StudentId = r.StudentId, EmployeeId = r.EmployeeId,
+			FinanceExternalSourceLinkId = r.FinanceExternalSourceLinkId, PayerName = fullName,
+			FinanceFeeAccountId = r.FinanceFeeAccountId, AcademicYearId = r.AcademicYearId,
 			AcademicYearName = year?.Name,
 			AcademicYearStartDate = year == null ? null : DateTime.SpecifyKind(year.StartDate, DateTimeKind.Utc),
 			AcademicYearEndDate = year == null ? null : DateTime.SpecifyKind(year.EndDate, DateTimeKind.Utc),
@@ -99,6 +171,10 @@ public partial class FeeRefundAppService
 			ConcessionRequestId = r.ConcessionRequestId,
 			OriginalReceiptId = r.OriginalReceiptId,
 			OriginalReceiptNumber = r.OriginalReceiptNumber, Currency = string.IsNullOrWhiteSpace(r.Currency) ? "INR" : r.Currency,
+			SourceReceipts = r.Lines.Select(line => line.SourceReceiptId).Where(id => id.HasValue)
+				.Select(id => id!.Value).DefaultIfEmpty(r.OriginalReceiptId ?? Guid.Empty).Where(id => id != Guid.Empty)
+				.Distinct().Select(id => new RefundSourceReceiptDto { ReceiptId = id,
+					ReceiptNumber = sourceReceipts?.GetValueOrDefault(id) ?? (id == r.OriginalReceiptId ? r.OriginalReceiptNumber : null) ?? "Unavailable" }).ToList(),
 			ApprovedAmount = isLegacy ? legacyFinancialAmount : r.ApprovedAmount,
 			ProcessedAmount = isLegacy ? legacyFinancialAmount : r.ProcessedAmount, ReversedAmount = r.ReversedAmount,
 			ExpenseCategoryId = r.ExpenseCategoryId, PayingBankAccountId = r.PayingBankAccountId,
@@ -162,14 +238,43 @@ public partial class FeeRefundAppService
 		};
 	}
 
-	private async Task FilterAvailableActionsAsync(FeeRefundRequest request, FeeRefundRequestDto dto)
+	private sealed class RefundActionCheckCache
 	{
+		public Dictionary<string, bool> Grants { get; } = new(StringComparer.Ordinal);
+		public bool? IsAdmin { get; set; }
+	}
+
+	private async Task FilterAvailableActionsAsync(FeeRefundRequest request, FeeRefundRequestDto dto,
+		RefundActionCheckCache? cache = null)
+	{
+		async Task<bool> GrantedAsync(string permission)
+		{
+			if (cache != null && cache.Grants.TryGetValue(permission, out var granted)) return granted;
+			var result = await AuthorizationService.IsGrantedAsync(permission);
+			if (cache != null) cache.Grants[permission] = result;
+			return result;
+		}
+		async Task<bool> IsAdminAsync()
+		{
+			if (!CurrentUser.Id.HasValue) return false;
+			if (cache?.IsAdmin is bool known) return known;
+			var result = await userScopeService.IsAdminUserAsync(CurrentUser.Id.Value);
+			if (cache != null) cache.IsAdmin = result;
+			return result;
+		}
 		var required = new Dictionary<string, string>
 		{
 			["edit"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Edit,
+			["delete"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Delete,
+			["submit"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Submit,
+			["cancel"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Cancel,
+			["startReview"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.StartReview,
 			["approve"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve,
 			["reject"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reject,
 			["recordPayout"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process,
+			["process"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process,
+			["retryProcessing"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.RetryProcessing,
+			["reverse"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reverse,
 			["confirmPayout"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.VerifyPayout,
 			["failPayout"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.FailPayout,
 			["createReplacement"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Add,
@@ -180,15 +285,53 @@ public partial class FeeRefundAppService
 		{
 			if (action == "edit" && !request.CanEdit) continue;
 			if (!required.TryGetValue(action, out var permission) ||
-				!await AuthorizationService.IsGrantedAsync(permission)) continue;
+				!await GrantedAsync(permission)) continue;
+			if (action == "approve" && request.WorkflowVersion == 1 && request.RefundMethod == "Cash" &&
+				!await GrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process)) continue;
 			if ((action == "approve" || action == "reject") &&
 				(request.SubmittedByUserId == CurrentUser.Id || request.CreatorId == CurrentUser.Id)) continue;
+			if ((action is "approve" or "reject") && !request.StudentId.HasValue &&
+				(!CurrentUser.Id.HasValue ||
+				 !await IsAdminAsync())) continue;
+			if ((action is "approve" or "reject") && !request.SubmittedByUserId.HasValue &&
+				!request.CreatorId.HasValue && !await IsAdminAsync()) continue;
 			if ((action == "confirmPayout" || action == "failPayout") &&
 				request.Settlements.LastOrDefault()?.InitiatedByUserId == CurrentUser.Id &&
 				(action == "failPayout" || request.RefundMethod != "Cash")) continue;
 			filtered.Add(action);
 		}
 		dto.AvailableActions = filtered;
+	}
+
+	private async Task EnsureRefundVisibleAsync(FeeRefundRequest request)
+	{
+		if (request.FinanceExternalSourceLinkId.HasValue)
+		{
+			await ExternalRefundAccess.RequireAsync(request, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View);
+			return;
+		}
+		if (!request.StudentId.HasValue)
+		{
+			await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(
+				request.StudentId, request.FinanceFeeAccountId);
+			return;
+		}
+		var visible = await GetVisibleRefundRequestIdsAsync(request.AcademicYearId);
+		if (!await AsyncExecuter.AnyAsync(visible.Where(id => id == request.Id)))
+			throw new Volo.Abp.Authorization.AbpAuthorizationException(
+				"Refund request is outside your Finance scope.");
+	}
+
+	internal async Task<IQueryable<Guid>> GetVisibleRefundRequestIdsAsync(Guid academicYearId)
+	{
+		var scopedStudents = await financeScopeAccessService.GetRefundScopedStudentIdsQueryAsync(
+			CurrentUser.Id ?? Guid.Empty, academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View);
+		var scopedAccounts = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
+		var requests = await feeRefundRepository.GetQueryableAsync();
+		return requests.Where(r => r.TenantId == CurrentTenant.Id && r.AcademicYearId == academicYearId &&
+			((r.StudentId.HasValue && scopedStudents.Contains(r.StudentId.Value)) ||
+			 (!r.StudentId.HasValue && r.FinanceFeeAccountId.HasValue &&
+				scopedAccounts.Contains(r.FinanceFeeAccountId.Value)))).Select(r => r.Id);
 	}
 
     private static Dictionary<string, object?>? PreserveMaskedPaymentDetails(FeeRefundRequest request,

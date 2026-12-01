@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using ShikshaMitra.Seeders;
 using Volo.Abp.Domain.Services;
 using Volo.Abp.Uow;
 
@@ -19,6 +20,35 @@ public class UserScopeService(
     IOptions<UserScopeOptions> options) : DomainService, IUserScopeService
 {
     internal const string LocalCacheKey = "ShikshaMitra.Security.Scope.UnitOfWork";
+    private const string AssignedScopeCacheKey = "ShikshaMitra.Security.AssignedScope.UnitOfWork";
+
+    public async Task<UserScopeContext> GetAssignedAcademicScopeAsync(
+        Guid userId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var tenantId = CurrentTenant.Id;
+        var key = (tenantId, userId);
+        var local = GetLocalCache(AssignedScopeCacheKey);
+        if (local?.TryGetValue(key, out var cached) == true) return cached;
+        var scope = new UserScopeContext { UserId = userId, TenantId = tenantId };
+        if (tenantId.HasValue)
+        {
+            var roles = await repository.GetRoleNamesAsync(userId, cancellationToken);
+            if (roles != null)
+            {
+                scope.IsAdmin = IsAdministrator(roles);
+                if (!scope.IsAdmin)
+                {
+                    var assignments = await repository.GetAssignmentsAsync([userId], cancellationToken);
+                    scope = UserScopeContext.CreateEffective(userId, tenantId,
+                        assignments.Where(assignment => !AcademicPermissionUserScopeSyncer.IsDerivedScope(assignment)));
+                }
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (local != null) local[key] = scope;
+        return scope;
+    }
 
     public async Task<UserScopeContext> GetUserScopeAsync(Guid userId, CancellationToken cancellationToken = default)
     {
@@ -67,6 +97,20 @@ public class UserScopeService(
                 unresolved.Add(id);
         }
         if (unresolved.Count == 0) return results;
+		// Readiness applies to requested actors, not their reporting populations.
+		// A manager may still inherit the scope of a disabled-login subordinate.
+		var activeRows = await repository.GetActiveUserIdsAsync(unresolved, cancellationToken);
+		cancellationToken.ThrowIfCancellationRequested();
+		var activeRootIds = activeRows.ToHashSet();
+		foreach (var id in unresolved.Where(id => !activeRootIds.Contains(id)))
+		{
+			cancellationToken.ThrowIfCancellationRequested();
+			var denied = new UserScopeContext { UserId = id, TenantId = CurrentTenant.Id };
+			results[id] = denied;
+			if (local != null) local[(CurrentTenant.Id, id)] = denied;
+		}
+		unresolved = unresolved.Where(activeRootIds.Contains).ToList();
+		if (unresolved.Count == 0) return results;
 
         // Resolve the reporting tree and roles once for the entire candidate page.
         var hierarchy = await repository.GetReportingHierarchyAsync(cancellationToken);
@@ -138,14 +182,14 @@ public class UserScopeService(
         return result;
     }
 
-    private Dictionary<(Guid? TenantId, Guid UserId), UserScopeContext>? GetLocalCache()
+    private Dictionary<(Guid? TenantId, Guid UserId), UserScopeContext>? GetLocalCache(string cacheKey = LocalCacheKey)
     {
         var uow = unitOfWorkManager.Current;
         if (uow == null) return null;
-        if (!uow.Items.TryGetValue(LocalCacheKey, out var value))
+        if (!uow.Items.TryGetValue(cacheKey, out var value))
         {
             value = new Dictionary<(Guid?, Guid), UserScopeContext>();
-            uow.Items[LocalCacheKey] = value;
+            uow.Items[cacheKey] = value;
         }
         return (Dictionary<(Guid?, Guid), UserScopeContext>)value;
     }
@@ -166,7 +210,10 @@ public class UserScopeService(
     internal static void ClearLocalReuse(IUnitOfWorkManager manager)
     {
         for (var uow = manager.Current; uow != null; uow = uow.Outer)
+        {
             uow.Items.Remove(LocalCacheKey);
+            uow.Items.Remove(AssignedScopeCacheKey);
+        }
     }
 }
 

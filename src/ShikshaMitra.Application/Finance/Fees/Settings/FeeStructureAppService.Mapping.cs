@@ -13,6 +13,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
+using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms.Services;
 
 using ShikshaMitra.Domain.Finance.Policies;
 
@@ -46,7 +47,7 @@ public partial class FeeStructureAppService
 
 	private sealed record StructureScope(Guid? AcademicYearId, Guid? EducationBoardId, Guid? EducationMediumId,
 
-		Guid? EducationMediumStageId, Guid? StandardId, Guid? DivisionId = null) : IUserScopedEntity;
+		Guid? EducationMediumStageId, Guid? StandardId, Guid? DivisionId = null, string? Name = null) : IUserScopedEntity;
 
 
 
@@ -64,7 +65,7 @@ public partial class FeeStructureAppService
 
 				x.EducationMediumStage.EducationMedium.EducationBoardId,
 
-				x.EducationMediumStage.EducationMediumId, x.EducationMediumStageId, x.Id, null)))
+				x.EducationMediumStage.EducationMediumId, x.EducationMediumStageId, x.Id, null, x.Name)))
 
 			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(ShikshaMitra.TenantSettings.Standards.Standard), id);
 
@@ -114,15 +115,15 @@ public partial class FeeStructureAppService
 
 
 
-	private async Task EnsureUniqueNameAsync(Guid standardId, string name, Guid? exceptId, Guid? rootId)
+	private async Task EnsureUniqueNameAsync(Guid standardId, string name, Guid? exceptId = null)
 
 	{
 
 		var normalized = name.Trim().ToUpperInvariant();
 
-		if (await feeStructureRepository.AnyAsync(x => x.StandardId == standardId && x.Id != exceptId &&
+		if (await feeStructureRepository.AnyAsync(x =>
 
-			(!rootId.HasValue || x.RevisionRootId != rootId.Value) && x.Name.ToUpper() == normalized))
+			x.StandardId == standardId && x.Id != exceptId && x.NormalizedName == normalized))
 
 			throw new BusinessException(FeeStructureErrorCodes.DuplicateName);
 
@@ -142,7 +143,16 @@ public partial class FeeStructureAppService
 
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add);
 
+		if (input.ProrationPolicyVersionId != old?.GetExplicitProrationPolicyVersionId() ||
+			input.ProrationPolicyId != (old?.GetExplicitProrationPolicyVersionId() == null ? null : old?.ProrationPolicyId))
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add);
 
+		var newTermIds = input.FeeHeads.Where(line => line.PaymentTermId.HasValue &&
+			!(old?.FeeStructureDetails.Any(detail => detail.PaymentTermId == line.PaymentTermId) ?? false))
+			.Select(line => line.PaymentTermId!.Value).Distinct().ToArray();
+		if (newTermIds.Length > 0 &&
+			!await LazyServiceProvider.LazyGetRequiredService<IPaymentTermReferenceLock>().AcquireAsync(newTermIds))
+			throw new BusinessException(FeeStructureErrorCodes.VersionMismatch);
 	}
 
 
@@ -152,6 +162,7 @@ public partial class FeeStructureAppService
 	{
 
 		entity.ChangeName(input.Name);
+		FeeStructureHeadOrder.Save(entity, input.FeeHeads.Select(line => line.FeeHeadId));
 
 		entity.AttachCollectionPolicy(input.CollectionPolicyId, input.CollectionPolicyVersionId);
 
@@ -161,6 +172,8 @@ public partial class FeeStructureAppService
 			null, null, ConcessionFeeHeadScope.EntireFeeStructure, System.Array.Empty<Guid>());
 
 		entity.AttachRefundPolicy(input.RefundPolicyId, input.RefundPolicyVersionId);
+		if (input.ProrationPolicyId.HasValue || entity.GetExplicitProrationPolicyVersionId().HasValue)
+			entity.AttachProrationPolicy(input.ProrationPolicyId, input.ProrationPolicyVersionId);
 
 
 		foreach (var deleted in entity.FeeStructureDetails.Where(x => input.FeeHeads.All(y => y.FeeHeadId != x.FeeHeadId)).ToList())
@@ -179,13 +192,13 @@ public partial class FeeStructureAppService
 
 				detail = new FeeStructureDetail(GuidGenerator.Create(), CurrentTenant.Id, entity.Id, line.FeeHeadId,
 
-					line.Amount, line.IsOneTime, line.IsOptional, line.PayableMonth, line.PayableYear, line.IsVariable);
+					line.Amount, line.IsOneTime, line.IsOptional, line.PayableMonth, line.PayableYear, line.IsVariable, line.MonthlyRate);
 
 				entity.AddDetail(detail);
 
 			}
 
-			else detail.UpdateConfiguration(line.Amount, line.IsOneTime, line.IsOptional, line.PayableMonth, line.PayableYear, line.IsVariable);
+			else detail.UpdateConfiguration(line.Amount, line.IsOneTime, line.IsOptional, line.PayableMonth, line.PayableYear, line.IsVariable, line.MonthlyRate);
 
 			AttachSchedule(detail, line);
 
@@ -227,11 +240,16 @@ public partial class FeeStructureAppService
 
 	{
 
-		SourcePaymentTermInstallmentId = x.SourcePaymentTermInstallmentId, Sequence = x.Sequence, Name = x.Name,
+		SourcePaymentTermInstallmentId = x.SourcePaymentTermInstallmentId,
+		Sequence = x.Sequence,
+		Name = x.Name,
 
-		CoverageStartDate = x.CoverageStartDate, CoverageEndDate = x.CoverageEndDate, DemandDate = x.DemandDate,
+		CoverageStartDate = x.CoverageStartDate,
+		CoverageEndDate = x.CoverageEndDate,
+		DemandDate = x.DemandDate,
 
-		DueDate = x.DueDate, AllocationPercentage = x.AllocationPercentage
+		DueDate = x.DueDate,
+		AllocationPercentage = x.AllocationPercentage
 
 	};
 
@@ -241,26 +259,43 @@ public partial class FeeStructureAppService
 
 	{
 
-		Name = entity.Name, ConcurrencyStamp = entity.ConcurrencyStamp, ReceiptBookId = entity.ReceiptBookId,
+		Name = entity.Name,
+		ConcurrencyStamp = entity.ConcurrencyStamp,
+		ReceiptBookId = entity.ReceiptBookId,
 
-		CollectionPolicyId = entity.CollectionPolicyId, CollectionPolicyVersionId = entity.CollectionPolicyVersionId,
+		CollectionPolicyId = entity.CollectionPolicyId,
+		CollectionPolicyVersionId = entity.CollectionPolicyVersionId,
 
-		ConcessionPolicyId = entity.ConcessionPolicyId, ConcessionPolicyVersionId = entity.ConcessionPolicyVersionId,
+		ConcessionPolicyId = entity.ConcessionPolicyId,
+		ConcessionPolicyVersionId = entity.ConcessionPolicyVersionId,
 
-		RefundPolicyId = entity.RefundPolicyId, RefundPolicyVersionId = entity.RefundPolicyVersionId,
+		RefundPolicyId = entity.RefundPolicyId,
+		RefundPolicyVersionId = entity.RefundPolicyVersionId,
+		ProrationPolicyId = entity.GetExplicitProrationPolicyVersionId().HasValue ? entity.ProrationPolicyId : null,
+		ProrationPolicyVersionId = entity.GetExplicitProrationPolicyVersionId(),
 
 
-		ConcessionFeeHeadScope = entity.ConcessionFeeHeadScope, ConcessionApplicableFeeHeadIds = entity.GetConcessionApplicableFeeHeadIds().ToList(),
+		ConcessionFeeHeadScope = entity.ConcessionFeeHeadScope,
+		ConcessionApplicableFeeHeadIds = entity.GetConcessionApplicableFeeHeadIds().ToList(),
 
-		FeeHeads = entity.FeeStructureDetails.Select(x => new FeeHeadAssignmentRequest
+		FeeHeads = FeeStructureHeadOrder.Order(entity).Select(x => new FeeHeadAssignmentRequest
 
 		{
 
-			Id = x.Id, FeeHeadId = x.FeeHeadId, Amount = x.Amount, IsVariable = x.IsVariable, IsOneTime = x.IsOneTime, IsOptional = x.IsOptional,
+			Id = x.Id,
+			FeeHeadId = x.FeeHeadId,
+			Amount = x.Amount,
+			MonthlyRate = x.MonthlyRate,
+			IsVariable = x.IsVariable,
+			IsOneTime = x.IsOneTime,
+			IsOptional = x.IsOptional,
 
-			PayableMonth = x.PayableMonth ?? 0, PayableYear = x.PayableYear ?? 0, PaymentTermId = x.PaymentTermId,
+			PayableMonth = x.PayableMonth ?? 0,
+			PayableYear = x.PayableYear ?? 0,
+			PaymentTermId = x.PaymentTermId,
 
-			PaymentTermVersionId = x.PaymentTermVersionId, ScheduleMode = x.ScheduleMode,
+			PaymentTermVersionId = x.PaymentTermVersionId,
+			ScheduleMode = x.ScheduleMode,
 
 			InstallmentOverrides = x.ScheduleOverrides.Select(MapOverride).ToList()
 
@@ -270,7 +305,7 @@ public partial class FeeStructureAppService
 
 
 
-	private async Task<FeeStructureCreateResponse> MapAsync(FeeStructure entity)
+	private async Task<FeeStructureCreateResponse> MapAsync(FeeStructure entity, StructureMappingContext? context = null)
 
 	{
 
@@ -283,10 +318,13 @@ public partial class FeeStructureAppService
 		if (frozen?.Coverage.Any(x => x.Collection == "Admission only; excluded from Fee Collection") == true)
 			frozen = null;
 
-		// Project retired setup fields out of the response without rewriting stored publication evidence.
-		if (frozen != null)
+		// Keep retired attachment evidence out of the current configuration.
+		if (frozen != null && !entity.GetExplicitProrationPolicyVersionId().HasValue)
 		{
 			var hadProration = frozen.PolicyLabels.Remove("proration");
+			frozen.Candidate.ProrationPolicyId = null;
+			frozen.Candidate.ProrationPolicyVersionId = null;
+			foreach (var row in frozen.Coverage) row.Proration = null;
 			frozen.Warnings.RemoveAll(x => x.Contains("proration", StringComparison.OrdinalIgnoreCase) ||
 				(hadProration && x.Contains("policy Fee Head(s) are absent", StringComparison.Ordinal)));
 		}
@@ -296,38 +334,49 @@ public partial class FeeStructureAppService
 
 			PublicationReview = frozen,
 
-			Id = entity.Id, Name = entity.Name, Status = entity.IsLocked ? FeeStructureStatus.Locked : FeeStructureStatus.Unlocked,
+			Id = entity.Id,
+			Name = entity.Name,
+			Status = entity.IsLocked ? FeeStructureStatus.Locked : FeeStructureStatus.Unlocked,
 
-			ConcurrencyStamp = entity.ConcurrencyStamp, RevisionRootId = entity.RevisionRootId, PreviousRevisionId = entity.PreviousRevisionId,
+			ConcurrencyStamp = entity.ConcurrencyStamp,
+			RevisionRootId = entity.RevisionRootId,
+			PreviousRevisionId = entity.PreviousRevisionId,
 
-			RevisionNumber = entity.RevisionNumber, ReceiptBookId = entity.ReceiptBookId, CreationTime = entity.CreationTime, LastModificationTime = entity.LastModificationTime,
+			RevisionNumber = entity.RevisionNumber,
+			ReceiptBookId = entity.ReceiptBookId,
+			CreationTime = entity.CreationTime,
+			LastModificationTime = entity.LastModificationTime,
 
-			CollectionPolicyId = entity.CollectionPolicyId, CollectionPolicyVersionId = entity.CollectionPolicyVersionId,
+			CollectionPolicyId = entity.CollectionPolicyId,
+			CollectionPolicyVersionId = entity.CollectionPolicyVersionId,
 
-			ConcessionPolicyId = entity.ConcessionPolicyId, ConcessionPolicyVersionId = entity.ConcessionPolicyVersionId,
+			ConcessionPolicyId = entity.ConcessionPolicyId,
+			ConcessionPolicyVersionId = entity.ConcessionPolicyVersionId,
 
-			RefundPolicyId = entity.RefundPolicyId, RefundPolicyVersionId = entity.RefundPolicyVersionId,
+			RefundPolicyId = entity.RefundPolicyId,
+			RefundPolicyVersionId = entity.RefundPolicyVersionId,
+			ProrationPolicyId = entity.GetExplicitProrationPolicyVersionId().HasValue ? entity.ProrationPolicyId : null,
+			ProrationPolicyVersionId = entity.GetExplicitProrationPolicyVersionId(),
 
 
-			ConcessionFeeHeadScope = entity.ConcessionFeeHeadScope, ConcessionApplicableFeeHeadIds = entity.GetConcessionApplicableFeeHeadIds().ToList(), FeeHeads = []
+			ConcessionFeeHeadScope = entity.ConcessionFeeHeadScope,
+			ConcessionApplicableFeeHeadIds = entity.GetConcessionApplicableFeeHeadIds().ToList(),
+			FeeHeads = []
 
 		};
 
-		var policyIds = new[] { entity.CollectionPolicyVersionId, entity.ConcessionPolicyVersionId, entity.RefundPolicyVersionId }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
+		var policyIds = new[] { entity.CollectionPolicyVersionId, entity.ConcessionPolicyVersionId, entity.RefundPolicyVersionId, entity.GetExplicitProrationPolicyVersionId() }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
 
-		result.PolicyLabels = frozen?.PolicyLabels ?? (await financePolicyVersionRepository.GetListAsync(x => policyIds.Contains(x.Id)))
+		context ??= await LoadMappingContextAsync([entity]);
+		result.PolicyLabels = frozen?.PolicyLabels ?? context.Policies.Values.Where(x => policyIds.Contains(x.Id))
 
 			.ToDictionary(x => x.PolicyType, x => $"{x.PolicyName} · v{x.VersionNumber}");
 
-		var ids = entity.FeeStructureDetails.Select(x => x.FeeHeadId).ToList();
+		var heads = context.Heads;
 
-		var heads = (await feeHeadRepository.GetListAsync(x => ids.Contains(x.Id))).ToDictionary(x => x.Id);
+		var terms = context.Terms;
 
-		var termIds = entity.FeeStructureDetails.Where(x => x.PaymentTermId.HasValue).Select(x => x.PaymentTermId!.Value).Distinct().ToList();
-
-		var terms = (await paymentTermRepository.GetListAsync(x => termIds.Contains(x.Id))).ToDictionary(x => x.Id);
-
-		foreach (var line in entity.FeeStructureDetails)
+		foreach (var line in FeeStructureHeadOrder.Order(entity))
 
 		{
 
@@ -341,15 +390,29 @@ public partial class FeeStructureAppService
 
 			{
 
-				Id = line.Id, FeeHeadId = line.FeeHeadId, FeeHeadName = frozen?.Coverage.SingleOrDefault(x => x.FeeHeadId == line.FeeHeadId)?.Name ?? head?.Name ?? "Unavailable fee head", CategoryName = head?.FeeCategory?.Name ?? "",
+				Id = line.Id,
+				FeeHeadId = line.FeeHeadId,
+				FeeHeadName = frozen?.Coverage.SingleOrDefault(x => x.FeeHeadId == line.FeeHeadId)?.Name ?? head?.Name ?? "Unavailable fee head",
+				CategoryName = head?.CategoryName ?? "",
 
-				Amount = line.Amount, IsVariable = line.IsVariable, IsOneTime = line.IsOneTime, IsOptional = line.IsOptional, PayableMonth = line.PayableMonth, PayableYear = line.PayableYear,
+				Amount = line.Amount,
+				MonthlyRate = line.MonthlyRate,
+				IsVariable = line.IsVariable,
+				IsOneTime = line.IsOneTime,
+				IsOptional = line.IsOptional,
+				PayableMonth = line.PayableMonth,
+				PayableYear = line.PayableYear,
 
-				PaymentTermId = line.PaymentTermId, PaymentTermVersionId = line.PaymentTermVersionId, PaymentTermName = frozen?.Schedules.SingleOrDefault(x => x.FeeHeadId == line.FeeHeadId)?.PaymentTermName ?? term?.Name,
+				PaymentTermId = line.PaymentTermId,
+				PaymentTermVersionId = line.PaymentTermVersionId,
+				PaymentTermName = frozen?.Schedules.SingleOrDefault(x => x.FeeHeadId == line.FeeHeadId)?.PaymentTermName ?? term?.Name,
 
-				PaymentTermVersionNumber = version?.VersionNumber, HasNewVersionAvailable = term?.GetPublishedVersion() is { } latest && version != null && latest.VersionNumber > version.VersionNumber,
+				PaymentTermVersionNumber = version?.VersionNumber,
+				HasNewVersionAvailable = term?.Versions.Where(x => x.Status == PaymentTermVersionStatus.Published).OrderByDescending(x => x.VersionNumber).FirstOrDefault() is { } latest && version != null && latest.VersionNumber > version.VersionNumber,
 
-				ScheduleMode = line.ScheduleMode, IsScheduleLocked = entity.IsLocked, InstallmentOverrides = line.ScheduleOverrides.Select(MapOverride).ToList()
+				ScheduleMode = line.ScheduleMode,
+				IsScheduleLocked = entity.IsLocked,
+				InstallmentOverrides = line.ScheduleOverrides.Select(MapOverride).ToList()
 
 			});
 

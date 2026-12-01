@@ -40,7 +40,7 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 /// this is what silently broke FeeCollectionAppServiceV2_Tests's pre-existing tests too
 /// (verified: they fail the same way, independent of this change).
 /// </summary>
-public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
+public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTestBase<LateFeeCollectionRuntimeTestModule>
 {
 	private static readonly Guid TestTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 	private static readonly Guid FakeAdminUserId = Guid.Parse("2e701e62-0953-4dd3-910b-dc6cc93ccb0d");
@@ -272,6 +272,37 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 		}
 	}
 
+	[Fact]
+	public async Task FeeHead_Allocation_Follows_Structure_Order_And_Then_Due_Date()
+	{
+		using (_currentTenant.Change(TestTenantId))
+		{
+			var (year, student, firstHeadId, firstDueId, structureId) =
+				await SeedStudentWithOverdueDueFeeAsync(10, true, enableLateFee: false, allocationBasis: "FeeHead");
+			var firstDue = await _dueFeeRepo.GetAsync(firstDueId);
+			var firstHead = await _feeHeadRepo.GetAsync(firstHeadId);
+			var secondHead = new FeeHead(Guid.NewGuid(), TestTenantId, year, firstHead.FeeCategoryId,
+				"Annual Fee", FeeHeadModule.Finance, false, null, firstHead.IncomeCategoryId);
+			await _feeHeadRepo.InsertAsync(secondHead, autoSave: true);
+
+			var structure = await _feeStructureRepo.GetAsync(structureId);
+			FeeStructureHeadOrder.Save(structure, [firstHeadId, secondHead.Id]);
+			await _feeStructureRepo.UpdateAsync(structure, autoSave: true);
+
+			var laterDate = firstDue.DueDate.AddMonths(1);
+			var laterDue = new DueFee(Guid.NewGuid(), TestTenantId, student, firstHeadId,
+				(MonthEnum)(laterDate.Month - 1), laterDate.Year, false, 100m, laterDate);
+			var secondHeadDue = new DueFee(Guid.NewGuid(), TestTenantId, student, secondHead.Id,
+				firstDue.Month, firstDue.Year, true, 100m, firstDue.DueDate);
+			laterDue.BindAssignment(firstDue.StudentFeeStructureId!.Value);
+			secondHeadDue.BindAssignment(firstDue.StudentFeeStructureId!.Value);
+			await _dueFeeRepo.InsertManyAsync([laterDue, secondHeadDue], autoSave: true);
+
+			var form = await _feeCollections.GetCollectFormAsync(student, year);
+			form.AllocationDueFeeOrder.ShouldBe(new[] { firstDueId, laterDue.Id, secondHeadDue.Id });
+		}
+	}
+
 	[Theory]
 	[InlineData("Installment")]
 	[InlineData("FeeHead")]
@@ -364,7 +395,7 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 	}
 
 	[Fact]
-	public async Task Six_Fee_Items_Of_12396_Leave_Four_Unselected_100_Rupee_Charges_Pending()
+	public async Task Six_Fee_Items_Of_12396_Leave_One_Common_100_Rupee_Charge_Pending()
 	{
 		using (_currentTenant.Change(TestTenantId))
 		{
@@ -372,16 +403,15 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 				10, true, maximumLateFeeAmount: 100, principalAmount: 1999.2m);
 			var first = await _dueFeeRepo.GetAsync(dueId);
 			var dues = new List<DueFee> { first };
-			foreach (var (offset, amount) in new[] { (-40, 1999.2m), (-70, 1999.2m), (-100, 2400m), (30, 1999.2m), (60, 1999.2m) })
+			foreach (var (date, amount) in AdditionalMonthlyFees(first.DueDate))
 			{
-				var date = DateTime.UtcNow.Date.AddDays(offset);
 				var due = new DueFee(Guid.NewGuid(), TestTenantId, studentId, headId,
 					(MonthEnum)(date.Month - 1), date.Year, false, amount, date);
 				due.BindAssignment(first.StudentFeeStructureId!.Value);
 				await _dueFeeRepo.InsertAsync(due, autoSave: true); dues.Add(due);
 			}
 			var initial = await GetSummaryRowAsync(yearId, studentId);
-			initial.TotalCharges.ShouldBe(400d); initial.PendingCharges.ShouldBe(400d);
+			initial.TotalCharges.ShouldBe(100d); initial.PendingCharges.ShouldBe(100d);
 			var fees = await _feeCollections.CollectFeeAsync(new CollectFeeInput
 			{
 				StudentId = studentId, AcademicYearId = yearId, IdempotencyKey = Guid.NewGuid().ToString("N"),
@@ -391,8 +421,43 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 			});
 			fees.ReceivedAmount.ShouldBe(12396d, 0.000001d); fees.PaidDueFees.Count.ShouldBe(6); fees.PaidLateFees.ShouldBeEmpty();
 			var remaining = (await _feeCollections.GetCollectFormAsync(studentId, yearId)).Charges;
-			remaining.Count.ShouldBe(4); remaining.ShouldAllBe(c => c.PendingAmount == 100d && c.Status == FeeCollectionStatus.Pending);
-			(await GetSummaryRowAsync(yearId, studentId)).PendingCharges.ShouldBe(400d);
+			remaining.Count.ShouldBe(1); remaining.ShouldAllBe(c => c.PendingAmount == 100d && c.Status == FeeCollectionStatus.Pending);
+			(await GetSummaryRowAsync(yearId, studentId)).PendingCharges.ShouldBe(100d);
+		}
+	}
+
+	// Legacy schedule identity uses fee head/year/month, not the exact due date.
+	// Anchor each installment to the seeded due date instead of approximating months with 30 days.
+	private static (DateTime DueDate, decimal Amount)[] AdditionalMonthlyFees(DateTime firstDueDate) =>
+	[
+		(firstDueDate.AddMonths(-1), 1999.2m),
+		(firstDueDate.AddMonths(-2), 1999.2m),
+		(firstDueDate.AddMonths(-3), 2400m),
+		(firstDueDate.AddMonths(1), 1999.2m),
+		(firstDueDate.AddMonths(2), 1999.2m)
+	];
+
+	[Theory]
+	[InlineData(2024)]
+	[InlineData(2025)]
+	[InlineData(2026)]
+	[InlineData(2027)]
+	public void Six_Fee_Fixture_Uses_Distinct_Monthly_Schedules_For_Every_Calendar_Day(int year)
+	{
+		var headId = Guid.NewGuid();
+		var firstDay = new DateTime(year, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+		for (var today = firstDay; today < firstDay.AddYears(1); today = today.AddDays(1))
+		{
+			var firstDueDate = today.AddDays(-10);
+			var installments = AdditionalMonthlyFees(firstDueDate)
+				.Prepend((DueDate: firstDueDate, Amount: 1999.2m)).ToArray();
+			var keys = installments.Select(item => DueFee.BuildScheduleInstanceKey(
+				ScheduleSource.Legacy, headId, item.DueDate.Year, (MonthEnum)(item.DueDate.Month - 1), null, null, null));
+
+			keys.Distinct().Count().ShouldBe(6, $"Distinct monthly schedules as of {today:yyyy-MM-dd}");
+			installments.Sum(item => item.Amount).ShouldBe(12396m);
+			installments.Count(item => item.DueDate < today).ShouldBe(4);
+			installments.Count(item => item.DueDate > today).ShouldBe(2);
 		}
 	}
 
@@ -416,7 +481,8 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 				AcademicYearId = yearId, BoardId = student.AcademicBoardId!.Value, EducationMediumId = student.AcademicMediumId,
 				Format = FeeCollectionExportFormat.Csv,
 			}));
-			csv.ShouldContain(",200,200,");
+			csv.ShouldContain("Total Charges,Paid Charges,Pending Charges");
+			csv.ShouldContain(",200,0,200,");
 		}
 	}
 
@@ -479,11 +545,19 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 				});
 				(await GetSummaryRowAsync(yearId, studentId)).PendingCharges.ShouldBe(500d);
 			}
-			await _waivers.ApplyAsync(new ApplyFeeWaiverInput
+			var firstWaiver = await _waivers.ApplyAsync(new ApplyFeeWaiverInput
+			{ SourceType = "LateFee", SourceId = dueId, Amount = 100m, Reason = "Partial hardship waiver", IdempotencyKey = Guid.NewGuid().ToString("N") });
+			var lastWaiver = await _waivers.ApplyAsync(new ApplyFeeWaiverInput
 			{ SourceType = "LateFee", SourceId = dueId, Reason = "Approved hardship", IdempotencyKey = Guid.NewGuid().ToString("N") });
 			var row = await GetSummaryRowAsync(yearId, studentId);
-			row.TotalCharges.ShouldBe(500d); row.PendingCharges.ShouldBe(0d);
-			(await _feeCollections.GetCollectFormAsync(studentId, yearId)).Charges.Single().Status.ShouldBe(FeeCollectionStatus.Waived);
+			row.TotalCharges.ShouldBe(0d); row.PendingCharges.ShouldBe(0d);
+			var charge = (await _feeCollections.GetCollectFormAsync(studentId, yearId)).Charges.Single();
+			charge.Status.ShouldBe(FeeCollectionStatus.Waived);
+			var history = charge.WaiverHistory.ShouldNotBeNull();
+			history.Count.ShouldBe(2);
+			history.Single(w => w.Id == firstWaiver.Id).Amount.ShouldBe(100m);
+			history.Single(w => w.Id == lastWaiver.Id).Reason.ShouldBe("Approved hardship");
+			history.Sum(w => w.Amount).ShouldBe(500m);
 		}
 	}
 
@@ -708,6 +782,43 @@ public partial class LateFeeCollectionRuntime_Tests : ShikshaMitraApplicationTes
 			lateFeeCharge.WaivedAmount.ShouldBe(200);
 			lateFeeCharge.CanWaive.ShouldBeFalse();
 			lateFeeCharge.Status.ShouldBe(FeeCollectionStatus.Waived);
+		}
+	}
+
+	[Fact]
+	public async Task Applying_A_Waiver_Reduces_The_Late_Fee_By_The_Requested_Amount()
+	{
+		using (_currentTenant.Change(TestTenantId))
+		{
+			var (academicYearId, studentId, _, dueFeeId, _) =
+				await SeedStudentWithOverdueDueFeeAsync(daysOverdue: 10, attachPolicy: true);
+			var input = new ApplyFeeWaiverInput
+			{
+				SourceType = "LateFee",
+				SourceId = dueFeeId,
+				Amount = 50.25m,
+				Reason = "Partial waiver approved",
+				IdempotencyKey = Guid.NewGuid().ToString("N"),
+			};
+
+			var applied = await _waivers.ApplyAsync(input);
+			var retry = await _waivers.ApplyAsync(input);
+			applied.WaivedAmount.ShouldBe(50.25m);
+			applied.RemainingAmount.ShouldBe(149.75m);
+			retry.Id.ShouldBe(applied.Id);
+			retry.RemainingAmount.ShouldBe(applied.RemainingAmount);
+
+			var form = await _feeCollections.GetCollectFormAsync(studentId, academicYearId);
+			var charge = form.Charges.Single(x => x.SourceType == "LateFee" && x.SourceId == dueFeeId);
+			charge.PendingAmount.ShouldBe(149.75);
+			charge.CanWaive.ShouldBeTrue();
+			form.Ledger.SelectMany(month => month.Items).Single(line => line.DueFeeId == dueFeeId)
+				.DaysOverdue.ShouldBe(10);
+
+			input.Amount = 150m;
+			input.IdempotencyKey = Guid.NewGuid().ToString("N");
+			var error = await Should.ThrowAsync<BusinessException>(() => _waivers.ApplyAsync(input));
+			error.Code.ShouldBe(FeeWaiverErrorCodes.AmountExceedsBalance);
 		}
 	}
 

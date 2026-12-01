@@ -1,11 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 
 public class AssignStudentFeeStructureDto
 {
+	/// <summary>Explicitly correct this never-paid assignment; ordinary assignment never overwrites.</summary>
+	public Guid? EditAssignmentId { get; set; }
+	public string? AssignmentConcurrencyStamp { get; set; }
+	public string? EditReason { get; set; }
     public List<AssignmentPolicySelectionDto> Policies { get; set; } = [];
     public string? PolicyOverrideReason { get; set; }
     public Guid AcademicYearId { get; set; }
@@ -38,5 +43,8 @@ public class VariableFeeHeadAmountDto
 {
     public Guid FeeHeadId { get; set; }
     public decimal? Amount { get; set; }
+    /// <summary>Charge Amount for each month covered by the student's service dates and payment term.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsMonthlyRate { get; set; }
     public string? ZeroAmountReason { get; set; }
 }

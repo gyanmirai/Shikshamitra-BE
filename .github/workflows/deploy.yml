@@ -4,8 +4,12 @@ on:
     push:
         branches: ['main']
 
+concurrency:
+    group: deploy-backend-${{ github.ref }}
+    cancel-in-progress: false
+
 env:
-    AZURE_WEBAPP_NAME: dev-gyanmirai-be
+    AZURE_WEBAPP_NAME: shikshamitra-dev
     DOTNET_VERSION: '9.0.x'
     ASPNETCORE_ENVIRONMENT: Staging
     DOTNET_ENVIRONMENT: Staging
@@ -13,24 +17,23 @@ env:
     SeedTestLogins: 'true'
 
 jobs:
-    build-and-deploy:
+    build:
         if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
 
         steps:
             - uses: actions/checkout@v4
 
-            - name: Diagnose an existing production startup failure
-              shell: pwsh
-              env:
-                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-              run: |
-                  ./scripts/deployment/Get-AzureStartupDiagnostics.ps1 `
-                    -PublishProfile $env:AZURE_PUBLISH_PROFILE
             - name: Setup .NET
               uses: actions/setup-dotnet@v4
               with:
                   dotnet-version: ${{ env.DOTNET_VERSION }}
+
+            - name: Verify selected .NET SDK
+              run: |
+                  sdk_version=$(dotnet --version)
+                  echo "Selected .NET SDK: $sdk_version"
+                  [[ "$sdk_version" == 9.0.* ]]
 
             - name: Restore
               run: dotnet restore
@@ -43,15 +46,8 @@ jobs:
               run: abp install-libs
 
             - name: Build
-              run: dotnet build --configuration Release
-
-            # ⭐ Run ABP DbMigrator
-            - name: Run DbMigrator
-              env:
-                  ConnectionStrings__Default: ${{ secrets.DB_CONNECTION_STRING }}
-              run: |
-                  cd src/ShikshaMitra.DbMigrator
-                  dotnet run --configuration Release --no-launch-profile
+              # Limit concurrent compiler memory use on the hosted runner.
+              run: dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false
 
             - name: Run deployment startup regression gates
               run: |
@@ -60,9 +56,53 @@ jobs:
                     --no-build \
                     --filter "FullyQualifiedName~OpenIddictCertificateStore_Tests"
 
-            # ⭐ Publish Host App
-            - name: Publish
-              run: dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ./publish
+            - name: Package backend release
+              run: |
+                  dotnet publish src/ShikshaMitra.HttpApi.Host -c Release --no-build -o ./release/host
+                  dotnet publish src/ShikshaMitra.DbMigrator -c Release --no-build -o ./release/migrator
+                  tar -cf backend-release.tar -C ./release host migrator
+
+            - name: Upload backend release
+              uses: actions/upload-artifact@v4
+              with:
+                  name: backend-release
+                  path: backend-release.tar
+                  if-no-files-found: error
+                  overwrite: true
+                  retention-days: 7
+
+    deploy:
+        if: github.ref == 'refs/heads/main'
+        needs: build
+        runs-on: ubuntu-latest
+
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Diagnose an existing production startup failure
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: |
+                  ./scripts/deployment/Get-AzureStartupDiagnostics.ps1 `
+                    -PublishProfile $env:AZURE_PUBLISH_PROFILE
+
+            - name: Setup .NET
+              uses: actions/setup-dotnet@v4
+              with:
+                  dotnet-version: ${{ env.DOTNET_VERSION }}
+
+            - name: Download backend release
+              uses: actions/download-artifact@v4
+              with:
+                  name: backend-release
+
+            - name: Extract backend release
+              run: |
+                  mkdir -p ./release
+                  tar -xf backend-release.tar -C ./release
+                  test -f ./release/host/ShikshaMitra.HttpApi.Host.dll
+                  test -f ./release/migrator/ShikshaMitra.DbMigrator.dll
 
             - name: Validate Azure publish profile
               shell: pwsh
@@ -87,14 +127,49 @@ jobs:
 
                   Write-Output "Publish profile XML is valid; deployment endpoint: $publishUrl"
 
+            # ⭐ Run ABP DbMigrator
+            - name: Run DbMigrator
+              env:
+                  ConnectionStrings__Default: ${{ secrets.DB_CONNECTION_STRING }}
+                  ShikshaMitra__Seeders__Enabled: 'false'
+              run: |
+                  cd ./release/migrator
+                  dotnet ShikshaMitra.DbMigrator.dll
+
+            - name: Drain staging worker
+              id: drain
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Enter
+
             # ⭐ Deploy using Publish Profile
             - name: Deploy to Azure Web App
               id: deploy
+              timeout-minutes: 8
               uses: azure/webapps-deploy@v3
               with:
                   app-name: ${{ env.AZURE_WEBAPP_NAME }}
                   publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-                  package: ./publish
+                  package: ./release/host
+                  # Kudu's manifest-based copy leaves runtime files from older releases in place.
+                  clean: false
+
+            - name: Resume staging worker
+              if: always() && steps.drain.outcome != 'skipped'
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Exit
+
+            - name: Verify deployed backend files
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: |
+                  ./scripts/deployment/Test-DeployedBackendFiles.ps1 `
+                    -ExpectedSiteName '${{ env.AZURE_WEBAPP_NAME }}' `
+                    -PublishedDirectory './release/host'
 
             - name: Verify deployed API startup
               id: health
@@ -126,6 +201,12 @@ jobs:
                   }
 
                   Write-Error "Staging API startup check failed after 60 attempts (last status: $lastStatus)."
+
+            - name: Verify deployed Academic notification routes
+              shell: pwsh
+              run: |
+                  ./scripts/deployment/Test-DeployedAcademicNotificationRoutes.ps1 `
+                    -ApiBaseUri 'https://stage-api.gyanmirai.in'
 
             - name: Collect Azure startup diagnostics
               if: failure() && steps.deploy.outcome == 'success'

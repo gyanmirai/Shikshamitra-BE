@@ -3,7 +3,7 @@ module: finance
 domain: fee-structure
 content_type: Reference
 status: canonical
-updated_on: 2026-10-24
+updated_on: 2026-11-26
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -19,7 +19,7 @@ flowchart LR
     M[Academic board and medium workspace] --> C[Authorized class]
     C --> D[Draft Fee Structure]
     H[Active Fee Heads and accounting mappings] --> D
-    P[Collection and Refund immutable versions] --> D
+    P[Collection, Refund and Proration immutable versions] --> D
     T[Published Payment Term versions] --> L[Per-head schedules and local overrides]
     L --> D
     D --> V[Authoritative readiness review]
@@ -38,7 +38,10 @@ flowchart LR
 
 Drafts may be incomplete. New/changed attachments must be valid: wrong-year, inactive, foreign-version, duplicate-head, corrupt-snapshot, and invalid-custom-schedule errors block relationship changes. Name/amount-only PATCH operations validate the command and monetary shape without revalidating unrelated master settings; full preview/publication always revalidates everything. `SaveAsDraft=false` requests complete validation on a save; publication remains a separate explicit action.
 
-Publication requires at least one active Fee Head, a Collection policy, and an active valid accounting mapping plus a published/superseded version of an active Payment Term for every head. Refund is optional. Proration is removed from request/response contracts, settings catalogs, context capabilities, attachment validation, coverage and publication warnings; no Refund attachment means no refund policy has been configured by this workspace.
+New or renamed structures accept up to 60 characters in the trimmed name. Previously saved
+longer names are retained on unrelated edits and in historical records.
+
+Publication and complete saves (`SaveAsDraft=false`) require at least one active Fee Head, a Collection policy, an explicit eligible Proration policy/version attachment, and an active valid accounting mapping plus a published/superseded version of an active Payment Term for every head. Refund is optional; no Refund attachment means no refund policy has been configured by this workspace. Readiness preview applies the same required-policy checks. A missing Proration attachment remains valid for an incomplete draft save, even when an academic-year default exists; the server does not silently attach that default.
 
 ## Fee head collection
 
@@ -54,9 +57,9 @@ Regression proof: `FeeStructureCollectionHeads_Tests.cs` checks rejection of the
 
 Concession Policy setup has been removed from the Fee Structure UI. New structures can be published and assigned without an attachment; no default concession is selected and no discount is granted. Existing attachment/version/scope fields remain for compatibility and historical request processing; supplied legacy attachments still receive their existing validation. The request flow has not moved to request-level policy selection: a new assignment without a snapshot cannot create a concession request, and its legacy concession-context read returns `PolicyNotAttached`. Existing snapshots are preserved. No database migration or historical rewrite is required.
 
-Proration attachment PATCH fields are rejected as unsupported. Older create/update payload fields are ignored and never persisted. New drafts and revisions cannot attach proration, and new student assignments do not inherit old structure pins. Existing nullable structure columns, publication JSON, assignment snapshots and DueFee calculations are retained as historical evidence; no destructive migration is required. Reads project retired proration labels/fields/warnings out of publication responses without rewriting the stored snapshot. The separate Proration Policy lifecycle and simulation remain available; its structure attachment-impact endpoint is retired.
+Drafts accept an explicit Proration policy and immutable version pair, or an explicit clear that leaves the draft incomplete. New/changed selections must reference the current active same-year policy snapshot; unchanged valid saved pins retain their exact version. Proration rules and assignment calculations are unchanged. Already-published structures remain readable and publication retries return their canonical record without applying the new requiredness rule to historical configuration. Retired stored values without a new explicit selection remain historical evidence; a new revision must meet current readiness rules before publication.
 
-Regression coverage lives in `FeeStructureProrationRemoval_Tests.cs`, the malformed PATCH cases, the supported policy-default tests and `StudentFeeAssignmentPolicies_Tests.cs`. These check unsupported inputs, publication without proration, historical evidence projection, no template inheritance, independent simulation and preservation of assigned policy pins.
+The proration regression tests cover missing-policy readiness/publication rejection, complete-save rejection, incomplete draft create/update/clear, exact pinned publication, foreign-version rejection, academic-year fallback resolution for incomplete drafts, and projection of retired evidence without rewriting it.
 
 ## Policy and Fee Head mismatch rules
 
@@ -83,7 +86,7 @@ Each head selects its own exact term/version. This supports tuition in two terms
 
 - Term year and board must match the class workspace. Draft/archived versions and archived masters are rejected for draft configuration/publication.
 - New selections require the current published version. Unchanged superseded pins are retained; a newer version never replaces an existing pin during an unrelated edit.
-- Amount is the **total for the selected term's service coverage**, not a monthly amount multiplied automatically. Existing termless legacy rows must have their amount interpretation reviewed before a term is selected.
+- The default amount is the **total for the selected term's service coverage**. Fixed recurring fees can instead supply a `monthlyRate` for terms with one installment per covered calendar month. The server calculates the structure total from the rounded monthly amounts and keeps the rate in the versioned structure. Existing termless legacy rows must have their amount interpretation reviewed before a term is selected.
 - `Inherited` requires no overrides. `Customized` requires overrides referencing the selected version's installment IDs, names and sequence numbers. Partial override rows are merged with that exact master schedule.
 - The merged schedule, not just the changed rows, must have valid coverage dates, increasing due dates, no overlapping coverage periods and allocations totaling exactly 100%.
 - The existing Payment Term validator enforces the board window and demand-date rules. Derived demand dates are recalculated from changed coverage/due dates; only `SpecificDate` uses an explicit demand-date override.
@@ -102,14 +105,15 @@ Amounts are nonnegative, have at most two decimal places and are capped at 9,999
 | Delete | Delete permission; unlocked and unused draft only; soft deletion preserves reserved revision numbers |
 | Publish | Add permission, matching stamp, fresh full server validation; capture review then lock in the same unit of work |
 | Retry publish | Already-published structure returns its canonical record without another publication |
-| Revise | Add permission, checked published source and stamp; copy exact pins and overrides into a separate draft with new detail IDs |
-| Retry revision | Return the existing live draft in the lineage |
-| Revise historical version | Once a newer publication exists, start the next revision from that publication; prevent divergent new branches |
-| Revision name | Retain the series name from the published parent; edit fee configuration in the draft |
+| Revise | Add permission, checked published source and stamp; every new action copies exact pins and overrides into a separate draft with new detail IDs, even when other drafts exist |
+| Retry revision | Reuse the same optional `requestId` to return that command's canonical revision. A new ID creates another draft; requests without an ID are fresh actions. Reusing a key for another source/body or a deleted draft is rejected. |
+| Revise an earlier publication | A new draft can start from any published version in scope, including when another revision has been published. Its parent is the selected publication and its number is the next number in the lineage. |
+| Revision name | Prefill the published parent's name in the new draft. Revision saves and publication require a class-unique name, including against the published source. An empty PATCH still verifies this rule. |
+| Revision fee heads | A draft revision must change the effective Fee Heads & Terms configuration of its immediate published parent before it can be saved, pass readiness review, or publish. Comparison uses fee-head IDs, stored amounts, pricing and optional flags, one-time timing, exact Payment Term and version, schedule mode, and installment overrides. A rename, policy change, or row reorder alone does not qualify. |
 | Legacy unlocked but used | Reject update, delete and publication; do not rewrite data already referenced by student fees |
 | Legacy published row | Remains protected; does not gain an invented historical review. Its first new revision must meet current publication rules |
 
-Policy versions, schedule pins and local overrides are copied as data. Revision creation deliberately reads history without EF tracking to avoid changing the published parent's concurrency stamp through relationship fixup. Live parent names cannot collide within a class; a filtered unique normalized-name index is the final race guard. A unique `(RevisionRootId, RevisionNumber)` index prevents duplicate revision numbers even under concurrent requests.
+Policy versions, schedule pins and local overrides are copied from the selected publication, not another draft. Revision creation deliberately reads history without EF tracking to avoid changing the published parent's concurrency stamp through relationship fixup. Multiple drafts can share a published parent; renaming and saving one does not prevent another creation action. Revision numbering includes deleted rows and is serialized per tenant/root using a PostgreSQL transaction advisory lock in a Read Committed transaction. Live parent names cannot collide within a class; a filtered unique normalized-name index is the final race guard. A unique `(RevisionRootId, RevisionNumber)` index remains the final duplicate-number guard. Request IDs use the existing primary key and command hashes use ExtraProperties; no schema migration is needed.
 
 ## API and permissions
 
@@ -129,11 +133,11 @@ Academic workspace, scope and calendar lookups project only the required fields.
 | `PATCH /api/fee-structures/{id}` | `.Add` | Request ID, concurrency stamp and explicit `changes` object |
 | `PUT /api/fee-structures/{id}` | `.Add` | Complete candidate with concurrency stamp |
 | `POST /api/fee-structures/{id}/publish` | `.Add` | `concurrencyStamp` |
-| `POST /api/fee-structures/{id}/revisions` | `.Add` and `.Add` | Source `concurrencyStamp` |
+| `POST /api/fee-structures/{id}/revisions` | `.Add` and `.Add` | Source `concurrencyStamp`, optional `requestId` for retry safety |
 | `DELETE /api/fee-structures/{id}` | `.Delete` | Unused draft only |
 | `PATCH /api/fee-structures/{id}/lock` | `.Add` | Retired compatibility route: rejects with instructions to review and use stamped publication |
 
-Permission prefix in abbreviated rows is `Finance.Settings.FeeStructure`. Changed attachments additionally require `Finance.Policies.{CollectionPolicy|ConcessionPolicy|RefundPolicy}.Add`; changing selected concession coverage is an attachment change. Existing unchanged attachments do not require every policy-management permission merely to edit a fee amount.
+Permission prefix in abbreviated rows is `Finance.Settings.FeeStructure`. Changed attachments additionally require `Finance.Policies.{CollectionPolicy|ConcessionPolicy|RefundPolicy|ProrationPolicy}.Add`; changing selected concession coverage is an attachment change. Existing unchanged attachments do not require every policy-management permission merely to edit a fee amount.
 
 The `Finance:FeeStructure:*` error family includes InvalidConfiguration, ScopeMismatch, VersionMismatch, ConcurrencyConflict, DuplicateName and RevisionRequiresPublication. Validation failures include human-readable `error.data.Errors`; clients should retain unsaved input and display this list. Database uniqueness/concurrency failures must not be interpreted as a successful save; refresh the canonical resource before retrying.
 
@@ -184,7 +188,7 @@ The active frontend no longer calls the combined `/api/fee-structures/settings` 
 
 Each owning policy list/detail now exposes `currentVersionId`, `currentVersionNumber` and `isAttachable`. A current ID must match the active master's exact version number, academic year and active immutable snapshot. Missing snapshots are not replaced with arbitrary history. GET lists continue to return one row per master. Payment Term lists expose `publishedVersionId` and `publishedVersionNumber`; `currentVersionNumber` alone may describe an unpublished working draft and is unsuitable for attachment.
 
-New draft policy defaults are a frontend initialization choice: select a single eligible current default once per family, after all lookup pages finish. Never initialize saved records or overwrite a clear/manual selection. No default means no attachment; ambiguous defaults require explicit selection. Backend commands still validate the supplied IDs and versions. Defaults do not create any server row until Save.
+New draft policy defaults are a frontend initialization choice: select a single eligible current default once per family, after the scoped catalogue finishes. Never initialize saved records or overwrite a clear/manual selection. No default means no attachment; ambiguous defaults require explicit selection. Backend commands still validate the supplied IDs and versions. Defaults do not create any server row until Save.
 
 Receipt Book no longer participates in candidate application, catalogs or publication validation. Legacy request/response fields and the stored column remain for compatibility; old request values are ignored. Existing historical values/publication snapshots are retained. This refactor adds no destructive migration and changes no receipt numbering or collection behavior.
 
@@ -227,3 +231,13 @@ Configuration actions use the [three-permission contract](../api.md#fee-configur
 
 
 Variable rows store no configured amount and retain Payment Terms; see [variable fee assignment](./variable-fee-assignment.md) for the active conditions and nullable preview contract.
+
+## Lightweight structure reads
+
+The class navigator uses `GET /api/fee-structures/summaries?standardId` and fetches full configuration through `GET /api/fee-structures/{id}` only when needed.
+`GET /api/fee-structures/catalogue?feeStructureMetadataId&standardId` returns scoped head, eligible term and current policy choices without register usage payloads or full version histories.
+Refund choices include the matching version's fee-head scope, selected head IDs, and names. Collection and Refund policy history reads accept an optional `versionId` to retrieve one saved snapshot under the existing policy read permission.
+`GET /api/fee-structures/term-schedule?scope&paymentTermId&versionId` resolves only the selected immutable schedule.
+These reads retain the existing structure permissions and class scope; save, publication and assignment commands still validate authoritative configuration.
+Fee-head dependency counts aggregate normalized selected-head evidence and legacy due references in SQL rather than retrieving every assignment snapshot.
+Simple settings header filters run before count/page; display-derived filters scan bounded scalar batches.

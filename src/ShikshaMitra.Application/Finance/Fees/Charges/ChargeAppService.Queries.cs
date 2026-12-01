@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Volo.Abp.Data;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
+using ShikshaMitra.Students;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,35 +20,48 @@ public partial class ChargeAppService
 		if (input.AcademicYearId == Guid.Empty)
 			throw new Volo.Abp.Validation.AbpValidationException("academicYearId is required.");
 
-		if (!await financeScopeAccessService.IsAcademicContextAccessibleAsync(
-			input.AcademicYearId, input.BoardId, input.EducationMediumId, input.StandardId, input.DivisionId))
-		{
-			return new ChargeListResponse
-			{
-				Success = true, Items = [], TotalCount = 0,
-				CurrentPage = input.Page, PageSize = input.PageSize, TotalPages = 0,
-				Message = "Charges retrieved successfully"
-			};
-		}
-
 		var page = Math.Max(1, input.Page);
 		var pageSize = Math.Clamp(input.PageSize, 1, MaxPageSize);
-		var scopedStudentIds = await GetScopedStudentIdsAsync(input.AcademicYearId);
+		var scopedStudentIds = await AsyncExecuter.ToListAsync(await GetChargeReadScopeAsync(input.AcademicYearId));
 		var columnFilters = ChargeColumnFilter.Parse(input.Filters);
-		var (items, totalCount) = await chargeRequestRepository.GetChargeRequestsPagedAsync(
+		var (items, totalCount, statusCounts) = await chargeRequestRepository.GetChargeRequestsPagedAsync(
 			input.AcademicYearId, input.Status, page, pageSize,
 			input.BoardId, input.EducationMediumId, input.StandardId, input.DivisionId, input.Search,
-			input.SortBy, input.SortOrder, scopedStudentIds, columnFilters: columnFilters);
-		var statusCounts = await chargeRequestRepository.GetStatusCountsAsync(
-			input.AcademicYearId, input.BoardId, input.EducationMediumId,
-			input.StandardId, input.DivisionId, scopedStudentIds, search: input.Search, columnFilters: columnFilters);
+			input.SortBy, input.SortOrder, scopedStudentIds, columnFilters: columnFilters,
+			readScope: new ChargeRequestReadScope(scopedStudentIds));
+		if (!input.BoardId.HasValue || !input.EducationMediumId.HasValue)
+			statusCounts = await chargeRequestRepository.GetStatusCountsAsync(
+				input.AcademicYearId, input.BoardId, input.EducationMediumId,
+				input.StandardId, input.DivisionId, scopedStudentIds, search: input.Search,
+				columnFilters: columnFilters, readScope: new ChargeRequestReadScope(scopedStudentIds));
+		var actionPermissions = new Dictionary<string, bool>();
+		if (items.Any(item => item.PendingCount == item.StudentCount))
+		{
+			actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Update] =
+				await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Update);
+			actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Delete] =
+				await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Delete);
+		}
+		var reviewRows = items.Where(item => item.PendingCount > 0 &&
+			CurrentUser.Id != item.Request.RequestorId).ToList();
+		if (reviewRows.Count > 0)
+		{
+			actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve] =
+				await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve);
+			actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject] =
+				await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject);
+		}
+		if (items.Any(item => item.CanCancel))
+			actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void] =
+				await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void);
 		var mappedItems = new System.Collections.Generic.List<ChargeListItem>();
 		foreach (var item in items)
 		{
 			var dto = MapToListItem(item);
 			dto.AvailableActions = await GetAvailableActionsAsync(
-				item.Request.RequestorId, item.PendingCount > 0, item.PendingCount == item.StudentCount,
-				item.CanCancel);
+				item.Request.RequestorId,
+				item.PendingCount > 0, item.PendingCount == item.StudentCount,
+				item.CanCancel, actionPermissions);
 			mappedItems.Add(dto);
 		}
 
@@ -65,12 +79,12 @@ public partial class ChargeAppService
 	public async Task<ChargeLineListResponse> GetLinesAsync(Guid academicYearId, GetChargeLinesRequest input)
 	{
 		await EnsureAcademicYearExistsAsync(academicYearId);
-		var scopedStudentIds = await financeScopeAccessService.GetScopedStudentIdsQueryAsync();
+		var scopedStudentIds = await GetChargeReadScopeAsync(academicYearId);
 
 		var pageSize = Math.Min(input.PageSize, MaxPageSize);
 		var query = (await chargeRequestRepository.GetChargeLinesQueryAsync(
 			academicYearId, input.Status, input.BoardId, input.EducationMediumId))
-			.Where(x => scopedStudentIds.Contains(x.Student.Id));
+			.Where(row => scopedStudentIds.Contains(row.Student.Id));
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var lines = await AsyncExecuter.ToListAsync(
@@ -106,7 +120,7 @@ public partial class ChargeAppService
 	public async Task<ChargeDetailResponse> GetByIdAsync(Guid chargeId)
 	{
 		var detail = await GetChargeRequestDetailsOrThrowAsync(chargeId);
-		await EnsureLinesAccessibleAsync(detail.Lines.Select(x => x.Charge.StudentId));
+		await EnsureRequestAccessibleAsync(chargeId);
 		var audience = ChargeAudienceMapper.DeserializeSnapshot(detail.Request.AudienceSnapshot);
 
 		Volo.Abp.Identity.IdentityUser? lastActor = null;
@@ -145,7 +159,7 @@ public partial class ChargeAppService
 				ChargeId = detail.Request.Id, ChargeName = detail.Request.ChargeName,
 				ChargeCategoryId = detail.Request.ChargeCategoryId, CategoryName = detail.Category.Name,
 				PurposeDescription = detail.Request.PurposeDescription, Amount = detail.Request.Amount,
-				DueDate = detail.Request.DueDate, AppliedOn = detail.Request.AppliedOn,
+				DueDate = detail.Request.DueDate!.Value, AppliedOn = detail.Request.AppliedOn,
 				Priority = (int)detail.Request.Priority,
 				Status = (int)DeriveRequestStatus(detail.Lines.Select(l => l.Charge.Status).ToList()),
 				AdditionalNotes = detail.Request.AdditionalNotes, Audience = audience,

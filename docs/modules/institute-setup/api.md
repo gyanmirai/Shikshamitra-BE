@@ -3,7 +3,7 @@ module: institute-setup
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-02
+updated_on: 2026-11-19
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -29,18 +29,22 @@ Unsupported filters and sorting fields fail validation instead of filtering only
 JSON metadata is limited to 16 KiB, image files to 5 MiB, and the request to 6 MiB; metadata and image changes share the application transaction.
 Existing JSON room commands remain compatible.
 `GET /api/institute-setup/rooms/{id}/image/file` returns authenticated binary bytes or 204 when absent, with private no-store and nosniff headers.
-Building floors expose grouped `roomCount`; capacity conflicts use `RoomFloorLimitReached` or `FloorRoomLimitBelowUsage` under the existing Tenant Settings error prefix.
+Building floors expose grouped `roomCount`. Room placement conflicts use `RoomFloorLimitReached` under the Tenant Settings error prefix.
 Division room references are validated against the current tenant.
 Unassign current and retained historical division references before deleting a room; deletion does not silently clear academic records.
 
 ### Building floor capacity errors
 
-`PUT /api/institute-setup/buildings/{id}` rejects a floor `totalRoom` below its current saved-room count before changing the building or floors.
-The response is HTTP 400 `application/problem+json`, with `errorCode: ShikshaMitra.TenantSettings:FloorRoomLimitBelowUsage`, a contextual `detail`, and `data` containing `BuildingId`, `FloorId`, `FloorName`, `RoomLimit` and `RoomCount`.
-For a requested limit of 1 and two saved rooms, `detail` reads: `Cannot set total rooms to 1. Ground already has 2 rooms. Delete or reassign existing rooms before reducing the total room capacity.`
-The message remains available when development exception details and stack traces are disabled.
-`Room` currently has no active status or soft-delete flag; every saved room on the floor counts, and deleting or moving a room releases its place.
-A limit equal to or above the current count is allowed.
+`PUT /api/institute-setup/buildings/{id}` rejects changes to an occupied floor's name, number or capacity and rejects removal of an occupied floor. Unchanged floor details can accompany a building update.
+`FloorInUse` and `FloorRoomLimitBelowUsage` return HTTP 400 `application/problem+json` with the `ShikshaMitra.TenantSettings:` error prefix, localized `detail` and `data` containing `BuildingId`, `FloorId`, `FloorName`, `RoomLimit` and `RoomCount`. The second code applies to capacity reductions below the saved room count.
+Removing the first saved floor returns `FirstFloorCannotBeRemoved` when the floor is empty. The first floor is determined by saved floor number, with floor ID as the tie-breaker.
+Every saved room on the floor counts. Moving or deleting the last room allows floor details to be edited again.
+
+## Academic date updates
+
+`PUT /api/app/education-board/{id}` retains its existing `startDate` and `endDate` request fields and synchronizes the board's active calendars. `PUT /api/app/academic-year/{id}` retains `startYear` and `endYear`; boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
+
+`Academic:Calendar:DatesExcludeMarkers` rejects a range that would exclude active calendar entries, with `Calendar` in the exception data. `Academic:Calendar:BoardOutsideAcademicYear` rejects a year range that excludes a custom board range, with `Board` in the exception data. These failures preserve the existing records through the application transaction.
 
 ## Paged report history
 
@@ -183,7 +187,7 @@ The [frontend guide](../../../../Shikshamitra-FE/docs/institute-setup/workflows.
 
 ABP conventionally exposes `ShiftManagementAppService` at `/api/app/shift-management`: GET/POST collection and GET/PUT/DELETE `/{id}`. Its DTOs contain name and start/end times; tenant ownership comes from the authenticated server context, never a client payload. Authentication is required. The existing action-permission model is unchanged.
 
-Lists and their total counts use the current tenant. Foreign and host-only IDs return 404 to school callers for reads, updates and deletes. Standard and employee writes reject foreign shift references with `HR:Attendance:020310`. Equal or overnight time ranges and deletion of assigned shifts remain rejected.
+Lists and their total counts use the current tenant. Foreign and host-only IDs return 404 to school callers for reads, updates and deletes. Standard writes reject foreign shift references with `HR:Attendance:020310`. Equal or overnight time ranges and deletion of assigned shifts remain rejected.
 
 ## School Identity API
 
@@ -198,9 +202,11 @@ The base route is `api/institute-setup/school-identity`. Configuration operation
 | POST preview | View; draft previews additionally require management; returns PDF without saving |
 | GET history | View; latest 100 revisions with tenant-owned creator usernames; signature selections redacted without AccessSignature |
 | POST copy | View, ManageOverrides and AccessSignature; explicit source/target, differing years, matching levels and target stamp |
-| GET branding | Authenticated current-school defaults; only nullable logo/banner metadata containing id, contentType, width and height |
+| GET branding | Authenticated current-school defaults; schoolName, addressLines, schoolPhone, schoolEmail, schoolWebsite and nullable logo/banner metadata containing id, contentType, width and height |
 | GET branding/logo | Authenticated school-default logo bytes, or 204 when absent/hidden |
 | GET branding/banner | Authenticated school-default banner bytes, or 204 when absent/hidden |
+
+Branding metadata reads the current tenant's persisted Institute Setup name, postal address and public school contact text, omits empty address components, and normalizes legacy location objects to display text. `schoolPhone` and `schoolEmail` reuse `ContactNumber` and `Email`; `schoolWebsite` reads the optional existing `Website` key. A missing institute name falls back to the tenant name; missing address/contact/website data remains empty. The existing tenant load supplies these fields without another query. It requires no School Identity management grant and exposes no setup drafts, private account credentials or principal signature.
 
 Branding images use `Cache-Control: private, no-cache`, tenant-and-asset-specific ETags, and `Vary: Authorization, Cookie, __tenant`.
 Every conditional request authenticates and resolves the current tenant before returning 304 for an unchanged image.
@@ -261,7 +267,7 @@ These validations require no schema migration.
 
 | Capacity error code | Meaning |
 | --- | --- |
-| `ShikshaMitra.TenantSettings:RoomFloorLimitReached` | The selected floor has no room place available; increase its configured limit through the building update |
+| `ShikshaMitra.TenantSettings:RoomFloorLimitReached` | The selected floor is full. Choose another floor or move an existing room to free a place. |
 | `ShikshaMitra.TenantSettings:FloorRoomLimitBelowUsage` | The requested floor limit is below the number of saved rooms |
 
 Both business errors use HTTP 400 ProblemDetails with `errorCode`, a localized `detail`, and `BuildingId`, `FloorId`, `FloorName`, `RoomLimit` and `RoomCount` in its top-level `data` object.
@@ -317,3 +323,10 @@ Use these paths before changing payload shape.
 
 Inspect controllers and DTOs when this page does not include enough request or response detail.
 Do not restore raw generated exports under `docs/`.
+
+## Independent school shift authorization
+
+The existing /api/app/shift-management API remains the school-shift API.
+List/read, create, update and delete enforce the existing InstituteSetup.ShiftManagement.View/Add/Edit/Delete actions respectively.
+HR shift permissions do not authorize these operations.
+Employee selectors and HR reports use the separate [HR work-shift API](../hr/api.md#employee-work-shift-apis).

@@ -1,3 +1,4 @@
+using ShikshaMitra.Common.IdentityCards;
 using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
@@ -22,22 +23,47 @@ public partial class StudentIdCardAppService
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add);
 		EnsureTenant(); ValidateStudents(input);
+		return await ExportCoreAsync(input);
+	}
+
+	private async Task<StudentCertificatePdfDto> ExportCoreAsync(StudentIdCardsPdfRequestDto input, StudentIdCardTemplateDto? template = null, bool forAssignmentPrint = false)
+	{
 		if (input.CardsPerPage is < 1 or > 10) throw new BusinessException("Students:Records:InvalidIdTemplate");
-		StudentIdCardTemplateDto? template = null;
 		var identitySnapshots = new Dictionary<IdentityReadKey, SchoolIdentityDocumentSnapshotDto>();
-		var cards = new List<(StudentIdCardDto Card, byte[]? Photo, byte[]? Logo)>();
+		var cards = new List<(StudentIdCardDto Card, byte[]? Photo, SchoolIdentityDocumentAssets Assets)>();
+		var cohort = await CapturePhotoCohortAsync(input.StudentIds, input.PhotoEdits);
 		foreach (var studentId in input.StudentIds)
 		{
-			var snapshot = await snapshots.CaptureAsync(studentId);
+			var snapshot = cohort[studentId];
 			template ??= await LoadTemplateAsync(input.TemplateId);
 			var photo = await LoadPhotoAsync(template, snapshot.Fields);
-			var frozen = await CaptureIdentityTemplateAsync(template, snapshot, identitySnapshots);
-			var logo = (await schoolIdentity.LoadAsync(frozen.SchoolIdentity)).Logo;
+			var frozen = await CaptureIdentityTemplateAsync(template, snapshot, identitySnapshots, fitStudentName: forAssignmentPrint);
+			var assets = await schoolIdentity.LoadAsync(frozen.SchoolIdentity);
 			cards.Add((new StudentIdCardDto { StudentId = studentId, HasPhoto = photo != null,
-				StudentSnapshot = PublicFields(snapshot.Fields), TemplateSnapshot = frozen }, photo, logo));
+				StudentSnapshot = PublicFields(snapshot.Fields), TemplateSnapshot = frozen }, photo, assets));
 		}
+		if (template!.SchemaVersion == 2)
+		{
+			var (layout, settings) = StudentIdCardDesign.Resolve(template);
+			settings.CardsPerPage = input.CardsPerPage;
+			if (forAssignmentPrint)
+			{
+				settings.PageSize = "A4";
+				settings.Margin = Math.Max(5, settings.Margin);
+			}
+			var artwork = cards.Select(item => StudentIdCardDesign.Artwork(item.Card, item.Photo,
+				item.Assets.Logo, item.Assets.Signature, forAssignmentPrint: forAssignmentPrint)).ToList();
+			var bytes = IdentityCardPdfComposer.Compose(layout, settings, artwork, template.BackSideEnabled, sheetTrimGuides: forAssignmentPrint);
+			return new() { FileName = $"Student-I-Cards-{Clock.Now:yyyy-MM-dd}.pdf", Content = bytes };
+		}
+		if (forAssignmentPrint)
+		{
+			var legacyCards = cards.Select(item => (item.Card, item.Photo, item.Assets.Logo)).ToList();
+			return new() { FileName = $"Student-I-Cards-{Clock.Now:yyyy-MM-dd}.pdf", Content = RenderLegacyAssignmentSheet(legacyCards, template, input.CardsPerPage) };
+		}
+
 		QuestPDF.Settings.License = LicenseType.Community;
-		var vertical = template!.Orientation == "Vertical";
+		var vertical = template.Orientation == "Vertical";
 		var perPage = Math.Min(input.CardsPerPage, vertical ? 9 : 10);
 		var content = Document.Create(container =>
 		{
@@ -55,7 +81,7 @@ public partial class StudentIdCardAppService
 							{
 								row.Spacing(2, Unit.Millimetre);
 								foreach (var item in rowCards)
-									row.ConstantItem(vertical ? 54 : 85.6f, Unit.Millimetre).Element(c => ComposeCard(c, item.Card, item.Photo, item.Logo));
+									row.ConstantItem(vertical ? 54 : 85.6f, Unit.Millimetre).Element(c => ComposeCard(c, item.Card, item.Photo, item.Assets.Logo));
 							});
 						}
 					});
@@ -63,6 +89,44 @@ public partial class StudentIdCardAppService
 			}
 		}).GeneratePdf();
 		return new() { FileName = $"Student-I-Cards-{Clock.Now:yyyy-MM-dd}.pdf", Content = content };
+	}
+
+	internal static byte[] RenderLegacyAssignmentSheet(
+		IReadOnlyList<(StudentIdCardDto Card, byte[]? Photo, byte[]? Logo)> cards, StudentIdCardTemplateDto template, int cardsPerPage)
+	{
+		var settings = new IdentityCardPrintSettings { CardsPerPage = cardsPerPage };
+		var sheet = IdentityCardGeometry.Sheet(new IdentityCardLayout { Orientation = template.Orientation }, settings);
+		QuestPDF.Settings.License = LicenseType.Community;
+		return Document.Create(document =>
+		{
+			foreach (var pageCards in cards.Chunk(sheet.EffectiveCardsPerPage))
+			{
+				document.Page(page =>
+				{
+					page.Size(210, 297, Unit.Millimetre);
+					page.Margin(0);
+					page.Content().Layers(layers =>
+					{
+						layers.PrimaryLayer().Svg(IdentityCardSheetTrimGuides.BuildSvg(sheet, settings, pageCards.Length, back: false));
+						layers.Layer().PaddingLeft(sheet.StartXmm, Unit.Millimetre).PaddingTop(sheet.StartYmm, Unit.Millimetre)
+							.AlignTop().AlignLeft().Column(column =>
+							{
+								column.Spacing(settings.Gap, Unit.Millimetre);
+								foreach (var pageRow in pageCards.Chunk(sheet.Columns))
+								{
+									column.Item().Row(row =>
+									{
+										row.Spacing(settings.Gap, Unit.Millimetre);
+										foreach (var item in pageRow)
+											row.ConstantItem(sheet.CardWidthMm, Unit.Millimetre).Height(sheet.CardHeightMm, Unit.Millimetre)
+												.Element(c => ComposeCard(c, item.Card, item.Photo, item.Logo, forAssignmentPrint: true));
+									});
+								}
+							});
+					});
+				});
+			}
+		}).GeneratePdf();
 	}
 
 	public async Task<StudentCertificatePdfDto> GetPdfAsync(Guid id)
@@ -87,7 +151,7 @@ public partial class StudentIdCardAppService
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add); ValidateReason(input);
 		var card = await LoadCardAsync(id);
 		if (card.Status != "Voided") { card.Void(); await cards.UpdateAsync(card, autoSave: true); await AddEventAsync(card, "Void", input.Reason); }
-		return Map(card);
+		return (await RedactCardSignaturesAsync([Map(card)])).Single();
 	}
 	private static void ValidateReason(StudentDocumentActionDto input) { if (input == null || string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Trim().Length < 5 || input.Reason.Length > 2000) throw new BusinessException("Students:Records:DocumentReasonRequired"); }
 	private async Task<StudentCertificatePdfDto> RenderPdfAsync(StudentIdCard card)
@@ -95,26 +159,34 @@ public partial class StudentIdCardAppService
 		var dto = Map(card); var template = dto.TemplateSnapshot;
 		var snapshot = JsonSerializer.Deserialize<Dictionary<string, string?>>(card.StudentSnapshotJson, JsonOptions)!;
 		var photo = await LoadPhotoAsync(template, snapshot);
-		var logo = (await schoolIdentity.LoadAsync(template.SchoolIdentity)).Logo;
+		var assets = await schoolIdentity.LoadAsync(template.SchoolIdentity);
+		if (template.SchemaVersion == 2)
+		{
+			var (layout, settings) = StudentIdCardDesign.Resolve(template, cardOutput: true);
+			var bytes = IdentityCardPdfComposer.Compose(layout, settings, [StudentIdCardDesign.Artwork(dto, photo, assets.Logo, assets.Signature)], template.BackSideEnabled);
+			return new() { FileName = $"{card.CardNumber}.pdf", Content = bytes };
+		}
 		QuestPDF.Settings.License = LicenseType.Community;
 		var vertical = template.Orientation == "Vertical";
 		var content = Document.Create(container => container.Page(page =>
 		{
 			page.Size(vertical ? 54 : 85.6f, vertical ? 85.6f : 54, Unit.Millimetre);
-			page.Margin(0); page.Content().Element(c => ComposeCard(c, dto, photo, logo));
+			page.Margin(0); page.Content().Element(c => ComposeCard(c, dto, photo, assets.Logo));
 		})).GeneratePdf();
 		return new() { FileName = $"{card.CardNumber}.pdf", Content = content };
 	}
 
 	private async Task<byte[]?> LoadPhotoAsync(StudentIdCardTemplateDto template, Dictionary<string, string?> snapshot)
 	{
+		if (!template.ShowPhoto) return null;
+		if (snapshot.TryGetValue("_ProcessedPhotoData", out var processed)) return IdentityCardRaster.Decode(processed);
 		if (!template.ShowPhoto || !snapshot.TryGetValue("_PhotoBlobName", out var blobName) || string.IsNullOrWhiteSpace(blobName)) return null;
 		var photo = await blobs.GetAllBytesAsync(blobName);
 		if (photo.Length > 5 * 1024 * 1024) throw new BusinessException("Students:Records:PhotoTooLarge");
 		return photo;
 	}
 
-	internal static void ComposeCard(IContainer container, StudentIdCardDto card, byte[]? photo, byte[]? logo = null)
+	internal static void ComposeCard(IContainer container, StudentIdCardDto card, byte[]? photo, byte[]? logo = null, bool forAssignmentPrint = false)
 	{
 		var template = card.TemplateSnapshot;
 		var vertical = template.Orientation == "Vertical";
@@ -133,14 +205,15 @@ public partial class StudentIdCardAppService
 			column.Item().PaddingTop(2, Unit.Millimetre).Text(template.HeaderText).FontSize(7).SemiBold().ClampLines(1);
 			column.Item().PaddingTop(2, Unit.Millimetre).Row(row =>
 			{
-				if (template.ShowPhoto) row.ConstantItem(photoFirst ? 25 : vertical ? 15 : 19, Unit.Millimetre).Height(photoFirst ? 29 : vertical ? 19 : 25, Unit.Millimetre).PaddingRight(2, Unit.Millimetre).Element(c =>
+				if (template.ShowPhoto && (!forAssignmentPrint || photo != null)) row.ConstantItem(photoFirst ? 25 : vertical ? 15 : 19, Unit.Millimetre).Height(photoFirst ? 29 : vertical ? 19 : 25, Unit.Millimetre).PaddingRight(2, Unit.Millimetre).Element(c =>
 				{
 					if (photo != null) c.Image(photo).FitArea(); else c.Border(0.5f).BorderColor(template.PrimaryColor).AlignCenter().AlignMiddle().Text("PHOTO").FontSize(5);
 				});
 				row.RelativeItem().Column(fields =>
 				{
 					foreach (var field in template.Fields)
-						if (card.StudentSnapshot.TryGetValue(field, out var value)) fields.Item().Text($"{field}: {value ?? "-"}").FontSize(vertical ? 5.5f : 6.5f).ClampLines(1);
+						if (card.StudentSnapshot.TryGetValue(field, out var value) && (!forAssignmentPrint || !string.IsNullOrWhiteSpace(value)))
+							fields.Item().Text($"{field}: {value ?? "-"}").FontSize(vertical ? 5.5f : 6.5f).ClampLines(1);
 					if (card.CardNumber != "Preview") fields.Item().Text($"Card: {card.CardNumber}").FontSize(6).SemiBold().ClampLines(1);
 				});
 				if (template.ShowQrCode)

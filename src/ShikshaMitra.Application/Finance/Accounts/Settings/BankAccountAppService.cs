@@ -1,9 +1,11 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
+using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Accounts.Settings.Dtos;
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -27,6 +29,7 @@ public partial class BankAccountAppService(
  IRepository<ShikshaMitra.Domain.Finance.Policies.RefundPolicy, Guid> refundPolicies,
  IRepository<ShikshaMitra.Finance.Fees.FeeCollection.PaymentMethodRecord, Guid> payments,
  IRepository<ShikshaMitra.Finance.Accounts.Incomes.Transaction, Guid> transactions,
+ IRepository<CashCollection, Guid> cashCollections,
  FinanceScopeAccessService financeScopeAccessService,
 	AccountSettingVersionHistoryReader historyReader) : ApplicationService, IBankAccountAppService
 {
@@ -36,7 +39,7 @@ public partial class BankAccountAppService(
 		nameof(BankAccount.BranchName), nameof(BankAccount.BranchAddress),
 		nameof(BankAccount.AccountHolderName), nameof(BankAccount.AccountType),
 		nameof(BankAccount.Purpose), nameof(BankAccount.EffectiveFrom), nameof(BankAccount.EffectiveTo),
-		nameof(BankAccount.IsActive), nameof(BankAccount.DeactivationReason)
+		nameof(BankAccount.IsActive), nameof(BankAccount.IsDefault), nameof(BankAccount.DeactivationReason)
 	};
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Add)]
@@ -49,8 +52,16 @@ public partial class BankAccountAppService(
 		var entity = new BankAccount(id, academicYearId, input.BankName,
 			input.BranchName, input.BranchAddress, input.AccountHolderName, input.AccountType,
 			input.AccountNumber, input.Purpose, input.IfscCode, input.UpiId, true, CurrentTenant.Id,
-			code, null, input.EffectiveFrom, input.EffectiveTo);
-		await bankAccountRepository.InsertAsync(entity, autoSave: true);
+			code, null, input.EffectiveFrom, input.EffectiveTo,
+			isDefault: await FindDefaultAsync(academicYearId) is null);
+		try
+		{
+			await bankAccountRepository.InsertAsync(entity, autoSave: true);
+		}
+		catch (Exception exception) when (GetUniqueConflict(exception, code) is { } conflict)
+		{
+			throw conflict;
+		}
 		return await MapAsync(entity, includeSensitive: true);
 	}
 
@@ -76,8 +87,7 @@ public partial class BankAccountAppService(
 		var total = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.BankName)
 			.Skip((page - 1) * pageSize).Take(pageSize));
-		var items = new List<BankAccountResponse>();
-		foreach (var row in rows) items.Add(await MapAsync(row, includeSensitive: false));
+		var items = await MapPageAsync(rows);
 		return new PaginatedBankAccountResponse
 		{
 			TotalCount = total, CurrentPage = page, PageSize = pageSize,
@@ -119,7 +129,14 @@ public partial class BankAccountAppService(
 		entity.Update(code, entity.AccountHeadId, input.BankName, input.BranchName,
 			input.BranchAddress, input.AccountHolderName, input.AccountType, input.AccountNumber,
 			input.Purpose, input.IfscCode, input.UpiId, input.EffectiveFrom, input.EffectiveTo);
-		await bankAccountRepository.UpdateAsync(entity, autoSave: true);
+		try
+		{
+			await bankAccountRepository.UpdateAsync(entity, autoSave: true);
+		}
+		catch (Exception exception) when (GetUniqueConflict(exception, code) is { } conflict)
+		{
+			throw conflict;
+		}
 		return await MapAsync(entity, includeSensitive: true);
 	}
 
@@ -131,13 +148,56 @@ public partial class BankAccountAppService(
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
 		if (!input.IsActive && await IsConfiguredForFuturePaymentsAsync(id))
 			throw new BusinessException(AccountSettingErrorCodes.BankAccountInUse);
-		if (input.IsActive) entity.Activate(); else entity.Deactivate(input.DeactivationReason ?? string.Empty);
-		await bankAccountRepository.UpdateAsync(entity, autoSave: true);
+		if (input.IsActive)
+			entity.Activate(await FindDefaultAsync(entity.AcademicYearId) is null);
+		else
+			entity.Deactivate(input.DeactivationReason ?? string.Empty);
+		await SaveDefaultChangeAsync(entity);
 		return await MapAsync(entity, includeSensitive: false);
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Edit)]
+	[UnitOfWork(isTransactional: true)]
+	public async Task<BankAccountResponse> SetDefaultAsync(Guid id, SetDefaultBankAccountRequest input)
+	{
+		var entity = await bankAccountRepository.GetAsync(id);
+		await EnsureScopeAsync(entity.AcademicYearId);
+		EnsureConcurrency(entity, input.ConcurrencyStamp);
+		if (!entity.IsDefault)
+		{
+			if (!entity.IsActive)
+				throw new BusinessException(AccountSettingErrorCodes.BankDefaultRequiresActive);
+			var previous = await FindDefaultAsync(entity.AcademicYearId);
+			if (previous is not null)
+			{
+				previous.SetDefault(false);
+				// Flush the old default first inside the same transaction to satisfy the unique index.
+				await bankAccountRepository.UpdateAsync(previous, autoSave: true);
+			}
+			entity.SetDefault(true);
+			await SaveDefaultChangeAsync(entity);
+		}
+		return await MapAsync(entity, includeSensitive: false);
+	}
+
+	private Task<BankAccount?> FindDefaultAsync(Guid year) =>
+		bankAccountRepository.FirstOrDefaultAsync(x =>
+			x.TenantId == CurrentTenant.Id && x.AcademicYearId == year && x.IsDefault && !x.IsDeleted);
+
+	private async Task SaveDefaultChangeAsync(BankAccount entity)
+	{
+		try
+		{
+			await bankAccountRepository.UpdateAsync(entity, autoSave: true);
+		}
+		catch (Exception exception) when (GetUniqueConflict(exception, entity.Code ?? "") is { } conflict)
+		{
+			throw conflict;
+		}
+	}
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Delete)]
-	[UnitOfWork]
+	[UnitOfWork(isTransactional: true)]
 	public async Task DeleteAsync(Guid id)
 	{
 		var entity = await bankAccountRepository.GetAsync(id);
@@ -162,6 +222,7 @@ public partial class BankAccountAppService(
         await refundRequestRepository.AnyAsync(x => x.PayingBankAccountId == id) ||
         await payments.AnyAsync(x => x.BankAccountId == id) ||
         await transactions.AnyAsync(x => x.BankAccountId == id) ||
+        await cashCollections.AnyAsync(x => x.BankAccountId == id) ||
         await policyVersions.AnyAsync(x=>x.SnapshotJson.Contains(id.ToString()));
 
 	private async Task EnsureUniqueAsync(Guid academicYearId, string code, Guid? accountHeadId,
@@ -179,13 +240,38 @@ public partial class BankAccountAppService(
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateName).WithData("Field", "AccountNumber");
 	}
 
+	private static Exception? GetUniqueConflict(Exception exception, string code)
+	{
+		for (Exception? cause = exception; cause != null; cause = cause.InnerException)
+		{
+			if (cause is DbException { SqlState: "23505" })
+			{
+				return (cause.GetType().GetProperty("ConstraintName")?.GetValue(cause) as string) switch
+				{
+					"IX_Finance_BankAccounts_TenantId_AcademicYearId_AccountNumber" =>
+						new BusinessException(AccountSettingErrorCodes.DuplicateName).WithData("Field", "AccountNumber"),
+					"IX_Finance_BankAccounts_TenantId_AcademicYearId_NormalizedCode" =>
+						new BusinessException(AccountSettingErrorCodes.DuplicateCode).WithData("Code", code),
+					"IX_Finance_BankAccounts_TenantDefault" or "IX_Finance_BankAccounts_HostDefault" =>
+						new AbpDbConcurrencyException("The academic year's default bank account changed.", exception),
+					_ => null
+				};
+			}
+		}
+
+		return null;
+	}
+
 	private async Task<BankAccountResponse> MapAsync(BankAccount entity, bool includeSensitive)
 	{
 		var head = entity.AccountHeadId.HasValue ? await accountHeadRepository.FindAsync(entity.AccountHeadId.Value) : null;
-		return new BankAccountResponse
+		return Map(entity, includeSensitive, head?.Name, await IsUsedAsync(entity.Id));
+	}
+
+	private static BankAccountResponse Map(BankAccount entity, bool includeSensitive, string? headName, bool used) => new BankAccountResponse
 		{
 			Id = entity.Id, AcademicYearId = entity.AcademicYearId, Code = entity.Code,
-			AccountHeadId = entity.AccountHeadId, AccountHeadName = head?.Name,
+			AccountHeadId = entity.AccountHeadId, AccountHeadName = headName,
 			BankName = entity.BankName, BranchName = entity.BranchName, BranchAddress = entity.BranchAddress,
 			AccountHolderName = entity.AccountHolderName, AccountType = entity.AccountType,
 			AccountNumber = includeSensitive ? entity.AccountNumber : null,
@@ -194,11 +280,32 @@ public partial class BankAccountAppService(
 			UpiId = includeSensitive ? entity.UpiId : null,
 			MaskedUpiId = MaskUpi(entity.UpiId),
 			EffectiveFrom = entity.EffectiveFrom, EffectiveTo = entity.EffectiveTo,
-			IsActive = entity.IsActive, DeactivationReason = entity.DeactivationReason,
+			IsActive = entity.IsActive, IsDefault = entity.IsDefault, DeactivationReason = entity.DeactivationReason,
 			Version = entity.Version, ConcurrencyStamp = entity.ConcurrencyStamp,
-			IsUsedInDownstream = await IsUsedAsync(entity.Id)
+			IsUsedInDownstream = used
 		};
-	}
+
+
+    private async Task<List<BankAccountResponse>> MapPageAsync(List<BankAccount> rows)
+    {
+        if (rows.Count == 0) return [];
+        var ids = rows.Select(x => x.Id).ToArray();
+        var used = new HashSet<Guid>();
+        var requests = await refundRequestRepository.GetQueryableAsync();
+        used.UnionWith(await SettingsUsageBatch.ReadAsync(requests.SelectMany(x => x.Settlements).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadAsync(requests.Select(x => (Guid?)x.PayingBankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadAsync((await refundAccountingRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadAsync((await destinationRuleRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.DefaultPayingBankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadAsync((await payments.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadAsync((await transactions.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadAsync((await cashCollections.GetQueryableAsync()).Select(x => x.BankAccountId), ids, AsyncExecuter));
+        used.UnionWith(await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter));
+        var headIds = rows.Where(x => x.AccountHeadId.HasValue).Select(x => x.AccountHeadId!.Value).Distinct().ToArray();
+        var heads = await AsyncExecuter.ToListAsync((await accountHeadRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(headIds, x.Id)).Select(x => new { x.Id, x.Name }));
+        var names = heads.ToDictionary(x => x.Id, x => x.Name);
+        return rows.Select(row => Map(row, false, row.AccountHeadId.HasValue ? names.GetValueOrDefault(row.AccountHeadId.Value) : null, used.Contains(row.Id))).ToList();
+    }
 
 	private static string Mask(string value) => value.Length <= 4 ? value : new string('*', value.Length - 4) + value[^4..];
 	private static string MaskIfsc(string value) => value.Length <= 4 ? value : value[..4] + new string('*', value.Length - 4);

@@ -14,20 +14,26 @@ public partial class FinanceScopeAccessService
 	public async Task<IQueryable<Guid>> GetScopedFeeAccountIdsQueryAsync()
 	{
 		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
-		var scope = await LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>().GetCurrentUserScopeAsync();
+		await GetActiveIdentityAsync(CurrentUser.Id.Value);
+		var scope = await LazyServiceProvider.LazyGetRequiredService<IFinanceAcademicScopeAccessService>().GetCurrentUserScopeAsync();
 		var query = (await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetQueryableAsync())
 			.Where(a => a.TenantId == CurrentTenant.Id);
-		return FinanceFeeAccountScopeQueryBuilder.ApplyScope(query, scope).Select(a => a.Id);
+		query = FinanceFeeAccountScopeQueryBuilder.ApplyScope(query, scope);
+		return query.Select(a => a.Id);
 	}
 
 	public async Task EnsureFeeAccountAccessibleAsync(FinanceFeeAccount account)
 	{
 		if (account.TenantId != CurrentTenant.Id || !await AsyncExecuter.AnyAsync((await GetScopedFeeAccountIdsQueryAsync()).Where(id => id == account.Id)))
 			throw new AbpAuthorizationException();
+		if (account.StudentId.HasValue)
+			await EnsureStudentAccessibleAsync(account.StudentId.Value);
 	}
 
 	public async Task EnsureCollectionPayerAccessibleAsync(Guid? studentId, Guid? accountId, CancellationToken cancellationToken = default)
 	{
+		if (studentId.HasValue && studentId.Value != Guid.Empty)
+			await EnsureStudentAccessibleAsync(studentId.Value, cancellationToken);
 		if (accountId.HasValue)
 		{
 			var account = await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetAsync(accountId.Value, cancellationToken: cancellationToken);
@@ -40,8 +46,10 @@ public partial class FinanceScopeAccessService
 
 	public async Task EnsureCollectionYearAccessibleAsync(Guid yearId)
 	{
-		var currentScope = await LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>().GetCurrentUserScopeAsync();
-		if (!CurrentUser.Id.HasValue || !await academicYearRepository.AnyAsync(y => y.Id == yearId && y.TenantId == CurrentTenant.Id) ||
+		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
+		await GetActiveIdentityAsync(CurrentUser.Id.Value);
+		var currentScope = await LazyServiceProvider.LazyGetRequiredService<IFinanceAcademicScopeAccessService>().GetCurrentUserScopeAsync();
+		if (!await academicYearRepository.AnyAsync(y => y.Id == yearId && y.TenantId == CurrentTenant.Id) ||
 			!(currentScope.IsAdmin || currentScope.HasWildcardAcademicYear || currentScope.HasAnyAccess && currentScope.AcademicYearIds.Contains(yearId)))
 			throw new AbpAuthorizationException();
 	}

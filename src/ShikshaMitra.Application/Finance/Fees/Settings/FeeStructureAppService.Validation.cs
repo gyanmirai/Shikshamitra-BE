@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures.Dtos;
@@ -19,6 +20,19 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public partial class FeeStructureAppService
 {
 	private static readonly JsonSerializerOptions SnapshotOptions = new() { PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
+	private const int MaxNewStructureNameLength = 60;
+
+	private static List<string> GetCandidateShapeErrors(StandardFeeStructureRequest candidate, FeeStructure? current)
+	{
+		var errors = new StandardFeeStructureRequestValidator().Validate(candidate).Errors
+			.Select(error => error.ErrorMessage).ToList();
+		var name = candidate.Name?.Trim();
+		// Existing longer names remain valid when the name itself has not changed.
+		if (name is { Length: > MaxNewStructureNameLength } &&
+			!string.Equals(name, current?.Name, StringComparison.Ordinal))
+			errors.Add($"Use at most {MaxNewStructureNameLength} characters for the fee structure name.");
+		return errors;
+	}
 
 	private async Task<FeeStructurePreviewDto> ValidateCandidateAsync(Guid metadataId, Guid standardId,
 		StandardFeeStructureRequest candidate, FeeStructure? current, bool publishing)
@@ -29,33 +43,42 @@ public partial class FeeStructureAppService
 			throw new BusinessException(FeeStructureErrorCodes.ScopeMismatch);
 		candidate.ReceiptBookId = null; // Retired input; historical aggregate storage is left intact.
 		var result = new FeeStructurePreviewDto { Candidate = candidate };
-		var shape = new StandardFeeStructureRequestValidator().Validate(candidate);
-		result.Errors.AddRange(shape.Errors.Select(x => x.ErrorMessage));
-		if (!shape.IsValid) return result;
+		result.Errors.AddRange(GetCandidateShapeErrors(candidate, current));
+		if (result.Errors.Count > 0) return result;
 		if (publishing && candidate.FeeHeads.Count == 0) result.Errors.Add("Add at least one Fee Head before publishing.");
 		if (candidate.FeeHeads.Select(x => x.FeeHeadId).Distinct().Count() != candidate.FeeHeads.Count)
 			result.Errors.Add("A Fee Head can appear only once in a structure.");
 		var ids = candidate.FeeHeads.Select(x => x.FeeHeadId).Distinct().ToList();
 		var heads = await feeHeadRepository.GetListAsync(x => ids.Contains(x.Id));
-		if (heads.Count != ids.Count || heads.Any(x => x.AcademicYearId != metadata.AcademicYearId || !x.IsActive))
+		var previousLines = current?.FeeStructureDetails.ToDictionary(x => x.Id);
+		var headsById = heads.ToDictionary(x => x.Id);
+		if (heads.Count != ids.Count || heads.Any(x => x.AcademicYearId != metadata.AcademicYearId || !x.IsActive) ||
+			candidate.FeeHeads.Any(line => headsById.GetValueOrDefault(line.FeeHeadId)?.FeeCategory is { IsActive: false } &&
+				(!line.Id.HasValue || previousLines?.GetValueOrDefault(line.Id.Value)?.FeeHeadId != line.FeeHeadId)))
 			result.Errors.Add("Select active Fee Heads from this academic year.");
 		foreach (var line in candidate.FeeHeads.Where(x => x.Id.HasValue))
-			if (current == null || !current.FeeStructureDetails.Any(x => x.Id == line.Id && x.FeeHeadId == line.FeeHeadId))
+			if (previousLines?.GetValueOrDefault(line.Id!.Value)?.FeeHeadId != line.FeeHeadId)
 				result.Errors.Add("A Fee Head line no longer belongs to this draft. Refresh the structure.");
 		var board = await GetBoardCalendarAsync(metadata.AcademicBoardId!.Value);
 		var year = await academicYearRepository.GetAsync(metadata.AcademicYearId!.Value);
+		var termIds = candidate.FeeHeads.Where(x => x.PaymentTermId.HasValue).Select(x => x.PaymentTermId!.Value).Distinct().ToArray();
+		var terms = termIds.Length == 0 ? new Dictionary<Guid, PaymentTerm>() :
+			(await paymentTermRepository.GetListAsync(x => Enumerable.Contains(termIds, x.Id))).ToDictionary(x => x.Id);
+		var accountingValidity = new Dictionary<Guid, bool>();
 		foreach (var line in candidate.FeeHeads)
 		{
-			var head = heads.SingleOrDefault(x => x.Id == line.FeeHeadId);
+			var head = headsById.GetValueOrDefault(line.FeeHeadId);
 			if (head == null) continue;
 			var coverage = new FeeStructureCoverageDto { FeeHeadId = head.Id, Name = head.Name };
 			result.Coverage.Add(coverage);
-			try
+			if (!accountingValidity.TryGetValue(head.IncomeCategoryId, out var accountingReady))
 			{
-				var map = await accountingManager.GetValidMappingAsync(year.Id, head.IncomeCategoryId);
-				coverage.Accounting = "Ready";
+				try { await accountingManager.GetValidMappingAsync(year.Id, head.IncomeCategoryId); accountingReady = true; }
+				catch (BusinessException) { accountingReady = false; }
+				accountingValidity[head.IncomeCategoryId] = accountingReady;
 			}
-			catch (BusinessException) { coverage.Accounting = "Mapping needs attention"; if (publishing) result.Errors.Add($"{head.Name}: configure an active Income Category."); }
+			coverage.Accounting = accountingReady ? "Ready" : "Mapping needs attention";
+			if (!accountingReady && publishing) result.Errors.Add($"{head.Name}: configure an active Income Category.");
 			if (!line.PaymentTermId.HasValue)
 			{
 				if (line.PaymentTermVersionId.HasValue || line.InstallmentOverrides.Count > 0 || line.ScheduleMode != ScheduleMode.Inherited)
@@ -65,14 +88,15 @@ public partial class FeeStructureAppService
 			}
 			try
 			{
-				var term = await paymentTermRepository.FindAsync(line.PaymentTermId.Value);
+				var term = terms.GetValueOrDefault(line.PaymentTermId.Value);
 				var version = term?.Versions.SingleOrDefault(x => x.Id == line.PaymentTermVersionId);
-				if (term == null || term.Status != PaymentTermStatus.Active || term.AcademicYearId != year.Id || term.BoardId != board.Id ||
-					version == null || version.Status is not (PaymentTermVersionStatus.Published or PaymentTermVersionStatus.Superseded))
-					throw new BusinessException(FeeStructureErrorCodes.VersionMismatch);
-				var previousLine = current?.FeeStructureDetails.SingleOrDefault(x => x.Id == line.Id);
-				if (version.Status != PaymentTermVersionStatus.Published &&
-					(previousLine?.PaymentTermId != line.PaymentTermId || previousLine?.PaymentTermVersionId != line.PaymentTermVersionId))
+				var previousLine = line.Id.HasValue ? previousLines?.GetValueOrDefault(line.Id.Value) : null;
+				var retainedSchedule = previousLine != null && previousLine.FeeHeadId == line.FeeHeadId &&
+					previousLine.PaymentTermId == line.PaymentTermId &&
+					previousLine.PaymentTermVersionId == line.PaymentTermVersionId;
+				if (term == null || term.AcademicYearId != year.Id || term.BoardId != board.Id ||
+					version == null || version.Status is not (PaymentTermVersionStatus.Published or PaymentTermVersionStatus.Superseded) ||
+					(!retainedSchedule && (term.Status != PaymentTermStatus.Active || version.Status != PaymentTermVersionStatus.Published)))
 					throw new BusinessException(FeeStructureErrorCodes.VersionMismatch);
 				if (line.ScheduleMode == ScheduleMode.Inherited && line.InstallmentOverrides.Count > 0 ||
 					line.ScheduleMode == ScheduleMode.Customized && line.InstallmentOverrides.Count == 0 ||
@@ -85,9 +109,9 @@ public partial class FeeStructureAppService
 						throw new BusinessException(FeeStructureErrorCodes.VersionMismatch);
 				}
 				var detail = new FeeStructureDetail(GuidGenerator.Create(), CurrentTenant.Id, current?.Id ?? Guid.NewGuid(), line.FeeHeadId,
-					line.Amount, line.IsOneTime, line.IsOptional, line.PayableMonth, line.PayableYear, line.IsVariable);
+					line.MonthlyRate.HasValue ? 0m : line.Amount, line.IsOneTime, line.IsOptional, line.PayableMonth, line.PayableYear, line.IsVariable);
 				AttachSchedule(detail, line);
-				var resolved = await scheduleResolver.ResolveAsync(detail);
+				var resolved = scheduleResolver.Resolve(detail, term);
 				var installments = resolved.Installments.Select(x => new CreatePaymentTermInstallmentDto
 				{
 					Sequence = x.Sequence, Name = x.Name, CoverageStartDate = x.CoverageStartDate, CoverageEndDate = x.CoverageEndDate,
@@ -96,6 +120,17 @@ public partial class FeeStructureAppService
 				PaymentTermInstallmentValidator.PrepareAndValidate(version.DemandGenerationRule, version.DemandOffsetDays, installments, board.StartDate, board.EndDate);
 				if (installments.Sum(x => x.AllocationPercentage) != 100m || resolved.Installments.Any(x => x.CalculatedAmount < 0))
 					throw new BusinessException(PaymentTermErrorCodes.PercentageTotalNot100);
+				if (line.MonthlyRate.HasValue)
+				{
+					detail.UpdateConfiguration(0m, line.IsOneTime, line.IsOptional, line.PayableMonth, line.PayableYear, line.IsVariable, line.MonthlyRate);
+					resolved = scheduleResolver.Resolve(detail, term);
+					line.Amount = resolved.AnnualAmount;
+					if (line.Amount > 9999999999.99m)
+					{
+						result.Errors.Add($"{head.Name}: the monthly amount produces a term total above the allowed limit.");
+						continue;
+					}
+				}
 				result.Schedules.Add(new ResolvedFeeHeadScheduleDto
 				{
 					FeeHeadId = head.Id, FeeHeadName = head.Name, AnnualAmount = line.Amount, PaymentTermId = term.Id, PaymentTermName = term.Name,
@@ -108,10 +143,16 @@ public partial class FeeStructureAppService
 					}).ToList()
 				});
 			}
-			catch (BusinessException error) { result.Errors.Add($"{head.Name}: the Payment Term or customized schedule is invalid ({error.Code})."); }
+			catch (BusinessException error)
+			{
+				var reason = error.Data["Reason"] as string;
+				result.Errors.Add($"{head.Name}: {reason ?? $"the Payment Term or customized schedule is invalid ({error.Code})."}");
+			}
 		}
 
-		var availableVersions = await ActivePolicyVersionsAsync(year.Id);
+		var availableVersions = await ActivePolicyVersionsAsync(year.Id,
+			new[] { candidate.CollectionPolicyId, candidate.ConcessionPolicyId, candidate.RefundPolicyId, candidate.ProrationPolicyId }
+				.Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray());
 		async Task<FinancePolicyVersion?> Resolve(string family, Guid? id, Guid? selected, Guid? previousId, Guid? previousVersion, bool required)
 		{
 			if (!id.HasValue)
@@ -132,6 +173,7 @@ public partial class FeeStructureAppService
 					"collection" => (await collectionPolicyRepository.GetAsync(id.Value)).Version,
 					"concession" => (await concessionPolicyRepository.GetAsync(id.Value)).Version,
 					"refund" => (await refundPolicyRepository.GetAsync(id.Value)).Version,
+					"proration" => (await prorationPolicyRepository.GetAsync(id.Value)).Version,
 					_ => 0
 				};
 				if (version.VersionNumber != currentNumber)
@@ -153,13 +195,20 @@ public partial class FeeStructureAppService
 		candidate.CollectionPolicyVersionId = collection?.Id;
 		candidate.ConcessionPolicyVersionId = concession?.Id;
 		candidate.RefundPolicyVersionId = refund?.Id;
-		foreach (var version in new[] { collection, concession, refund }.Where(x => x != null))
+		var previousProration = current?.GetExplicitProrationPolicyVersionId();
+		var proration = await Resolve("proration", candidate.ProrationPolicyId, candidate.ProrationPolicyVersionId,
+			previousProration.HasValue ? current!.ProrationPolicyId : null, previousProration, true);
+		candidate.ProrationPolicyVersionId = proration?.Id;
+		foreach (var version in new[] { collection, concession, refund, proration }.Where(x => x != null))
 			result.PolicyLabels[version!.PolicyType] = $"{version.PolicyName} · v{version.VersionNumber}";
 		try
 		{
 			var cp = collection == null ? null : CollectionPolicySnapshot.Deserialize(collection.SnapshotJson);
 			var cn = concession == null ? null : JsonSerializer.Deserialize<ConcessionPolicySnapshot>(concession.SnapshotJson, SnapshotOptions);
 			var rp = refund == null ? null : JsonSerializer.Deserialize<RefundPolicySnapshot>(refund.SnapshotJson, SnapshotOptions);
+			var pp = proration == null ? null : JsonSerializer.Deserialize<ProrationPolicySnapshot>(proration.SnapshotJson, SnapshotOptions);
+			if (proration != null && (pp?.Rules == null || pp.PolicyId != proration.PolicyId || pp.AcademicYearId != year.Id))
+				throw new JsonException("Invalid proration policy snapshot.");
 			if (collection != null && (cp == null || string.IsNullOrWhiteSpace(cp.PolicyCode) || cp.LateFeeApplyOnFeeHeads == null) ||
 				concession != null && (cn == null || cn.PolicyId != concession.PolicyId || cn.AcademicYearId != year.Id) ||
 				refund != null && (rp == null || rp.PolicyId != refund.PolicyId || rp.AcademicYearId != year.Id || rp.ApplicableFeeHeadIds == null))
@@ -180,28 +229,47 @@ public partial class FeeStructureAppService
 				(publishing ? result.Errors : result.Warnings).Add("The Refund Policy has no matching Fee Heads. Choose a compatible policy or remove the attachment before publishing.");
 			foreach (var row in result.Coverage)
 			{
-				row.Collection = cp is { EnableLateFee: true } && cp.LateFeeApplyOnFeeHeads.Contains(row.FeeHeadId) ? "Late fee applies" : "No late fee";
+				row.Collection = cp is { EnableLateFee: true } && (cp.ApplyLateFeeToAllFeeHeads || cp.LateFeeApplyOnFeeHeads.Contains(row.FeeHeadId)) ? "Late fee applies" : "No late fee";
 				row.Concession = cn != null && candidate.ConcessionApplicableFeeHeadIds.Contains(row.FeeHeadId) ? "Eligible on approval" : "Not eligible";
+				if (pp != null)
+				{
+					var recurring = candidate.FeeHeads.Any(line => line.FeeHeadId == row.FeeHeadId && !line.IsOneTime);
+					row.Proration = recurring && pp.Rules.Any(rule => rule.FeeHeadId == row.FeeHeadId)
+						? "Proration rule configured" : "Full charge";
+				}
 				row.Refund = rp == null ? "No refund policy attached" : rp.FeeHeadScope != RefundFeeHeadScope.SelectedFeeHeads || rp.ApplicableFeeHeadIds.Contains(row.FeeHeadId) ? "Policy eligible" : "Excluded";
 			}
-			var unused = (cp?.LateFeeApplyOnFeeHeads ?? [])
+			var unused = (cp is { ApplyLateFeeToAllFeeHeads: false } ? cp.LateFeeApplyOnFeeHeads : [])
 				.Concat(rp?.ApplicableFeeHeadIds ?? []).Distinct().Except(ids).Count();
 			if (unused > 0) result.Warnings.Add($"{unused} policy Fee Head(s) are absent from this structure and will not create charges.");
-			if (cp is { EnableLateFee: true } && !cp.LateFeeApplyOnFeeHeads.Any(ids.Contains))
+			if (cp is { EnableLateFee: true, ApplyLateFeeToAllFeeHeads: false } && !cp.LateFeeApplyOnFeeHeads.Any(ids.Contains))
 				result.Warnings.Add("No late-fee heads overlap. No late fee applies; Collection Policy channel controls remain attached.");
 		}
 		catch (JsonException) { result.Errors.Add("A policy snapshot cannot be read. Repair the policy version before publishing."); }
 		return result;
 	}
 
-	private async Task<List<FinancePolicyVersion>> ActivePolicyVersionsAsync(Guid yearId)
+	private async Task<List<FinancePolicyVersion>> ActivePolicyVersionsAsync(Guid yearId, Guid[]? requestedPolicyIds = null)
 	{
-		var collection = (await collectionPolicyRepository.GetListAsync(x => x.AcademicYearId == yearId && x.Status == CollectionPolicyStatus.Active)).Select(x => x.Id).ToList();
-		var concession = (await concessionPolicyRepository.GetListAsync(x => x.AcademicYearId == yearId && x.Status == ConcessionPolicyStatus.Active)).Select(x => x.Id).ToList();
-		var refund = (await refundPolicyRepository.GetListAsync(x => x.AcademicYearId == yearId && x.Status == RefundPolicyStatus.Active)).Select(x => x.Id).ToList();
+		if (requestedPolicyIds is { Length: 0 }) return [];
+		var collectionQuery = (await collectionPolicyRepository.GetQueryableAsync()).Where(x => x.AcademicYearId == yearId && x.Status == CollectionPolicyStatus.Active);
+		var concessionQuery = (await concessionPolicyRepository.GetQueryableAsync()).Where(x => x.AcademicYearId == yearId && x.Status == ConcessionPolicyStatus.Active);
+		var refundQuery = (await refundPolicyRepository.GetQueryableAsync()).Where(x => x.AcademicYearId == yearId && x.Status == RefundPolicyStatus.Active);
+		var prorationQuery = (await prorationPolicyRepository.GetQueryableAsync()).Where(x => x.AcademicYearId == yearId && x.Status == ProrationPolicyStatus.Active);
+		if (requestedPolicyIds != null)
+		{
+			collectionQuery = collectionQuery.Where(x => Enumerable.Contains(requestedPolicyIds, x.Id));
+			concessionQuery = concessionQuery.Where(x => Enumerable.Contains(requestedPolicyIds, x.Id));
+			refundQuery = refundQuery.Where(x => Enumerable.Contains(requestedPolicyIds, x.Id));
+			prorationQuery = prorationQuery.Where(x => Enumerable.Contains(requestedPolicyIds, x.Id));
+		}
+		var collection = await AsyncExecuter.ToListAsync(collectionQuery.Select(x => x.Id));
+		var concession = await AsyncExecuter.ToListAsync(concessionQuery.Select(x => x.Id));
+		var refund = await AsyncExecuter.ToListAsync(refundQuery.Select(x => x.Id));
+		var proration = await AsyncExecuter.ToListAsync(prorationQuery.Select(x => x.Id));
 		return await financePolicyVersionRepository.GetListAsync(x => x.AcademicYearId == yearId && x.Status == "Active" &&
 			(x.PolicyType == "collection" && collection.Contains(x.PolicyId) || x.PolicyType == "concession" && concession.Contains(x.PolicyId) ||
-			 x.PolicyType == "refund" && refund.Contains(x.PolicyId)));
+			 x.PolicyType == "refund" && refund.Contains(x.PolicyId) || x.PolicyType == "proration" && proration.Contains(x.PolicyId)));
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]
@@ -213,18 +281,20 @@ public partial class FeeStructureAppService
 		var heads = await feeHeadRepository.GetListAsync(x => headIds.Contains(x.Id));
 		if (heads.Count != headIds.Count || heads.Any(x => !x.IsActive || x.AcademicYearId != metadata.AcademicYearId))
 			throw new BusinessException(CollectionPolicyErrorCodes.InvalidFeeHeadReference);
-		var versions = await ActivePolicyVersionsAsync(metadata.AcademicYearId!.Value);
+		var versions = await ActivePolicyVersionsAsync(metadata.AcademicYearId!.Value, [input.CollectionPolicyId]);
 		var version = versions.Where(x => x.PolicyType == "collection" && x.PolicyId == input.CollectionPolicyId).OrderByDescending(x => x.VersionNumber).FirstOrDefault()
 			?? throw new BusinessException(CollectionPolicyErrorCodes.PolicyNotActive);
 		var policy = CollectionPolicySnapshot.Deserialize(version.SnapshotJson);
 		var ids = input.FeeHeadIds.Distinct().ToList();
+		var coveredIds = !policy.EnableLateFee ? new List<Guid>() : policy.ApplyLateFeeToAllFeeHeads
+			? ids : ids.Intersect(policy.LateFeeApplyOnFeeHeads).ToList();
 		var result = new CollectionPolicyAttachmentImpactResponse
 		{
 			PolicyId = version.PolicyId, PolicyVersionId = version.Id, PolicyName = version.PolicyName, PolicyCode = policy.PolicyCode, IsAttachable = true,
-			CoveredLateFeeHeadIds = ids.Intersect(policy.LateFeeApplyOnFeeHeads).ToList(), StructureHeadsWithoutLateFee = ids.Except(policy.LateFeeApplyOnFeeHeads).ToList(),
-			PolicyLateFeeHeadsNotInStructure = policy.LateFeeApplyOnFeeHeads.Except(ids).ToList(),
+			CoveredLateFeeHeadIds = coveredIds, StructureHeadsWithoutLateFee = ids.Except(coveredIds).ToList(),
+			PolicyLateFeeHeadsNotInStructure = policy.ApplyLateFeeToAllFeeHeads ? [] : policy.LateFeeApplyOnFeeHeads.Except(ids).ToList(),
 		};
-		if (policy.EnableLateFee && result.CoveredLateFeeHeadIds.Count == 0) result.Warnings.Add("No late fee will be charged: no policy late-fee heads overlap this structure.");
+		if (policy.EnableLateFee && !policy.ApplyLateFeeToAllFeeHeads && result.CoveredLateFeeHeadIds.Count == 0) result.Warnings.Add("No late fee will be charged: no policy late-fee heads overlap this structure.");
 		if (result.PolicyLateFeeHeadsNotInStructure.Count > 0) result.Warnings.Add("Some policy Fee Heads are absent from this structure.");
 		return result;
 	}

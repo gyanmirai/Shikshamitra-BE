@@ -1,4 +1,5 @@
-﻿using System;
+﻿using ShikshaMitra.HR.WorkShifts;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using ShikshaMitra.HR.AttendanceAndLeaves;
@@ -18,7 +19,7 @@ internal sealed record PayrollRunItemPreview(
 	PayrollComputationResult Computation,
 	decimal? NetPayDelta,
 	decimal? NetPayDeltaPercent,
-	bool HasAttendanceOrPaidLeave)
+	bool HasAttendanceEvidence)
 {
 	public static PayrollRunItemPreview Prepare(
 		List<EmployeeAttendance> attendanceRecords,
@@ -31,9 +32,10 @@ internal sealed record PayrollRunItemPreview(
 		IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>? leaveUnitsByDate,
 		decimal? previousMonthNetPay,
 		DateOnly? employmentStartDate,
-		ShiftManagement? shift = null,
+		EmployeeWorkSchedule? shift = null,
 		AttendancePolicy? attendancePolicy = null,
-		PayrollStatutoryRuleSet? statutoryRules = null)
+		PayrollStatutoryRuleSet? statutoryRules = null,
+		decimal? protectedMonthlyCost = null)
 	{
 		var attendanceSummary = PayrollAttendanceCalculator.CalculatePayableDays(
 			attendanceRecords,
@@ -65,20 +67,22 @@ internal sealed record PayrollRunItemPreview(
 				};
 		}
 
-		var computation = PayrollComputation.Calculate(
+		var computation = !protectedMonthlyCost.HasValue ? PayrollComputation.Calculate(
 			attendanceSummary.PresentDays,
 			attendanceSummary.HalfWorkingDays,
 			attendanceSummary.PayableDays,
 			basis.BasisDays,
 			allComponents,
-			statutoryRules);
+			statutoryRules) : PayrollSalaryProtection.Calculate(
+			attendanceSummary.PresentDays, attendanceSummary.HalfWorkingDays, attendanceSummary.PayableDays,
+			basis.BasisDays, allComponents, statutoryRules, protectedMonthlyCost.Value);
 		var netPayDelta = previousMonthNetPay.HasValue
 			? computation.NetPay - previousMonthNetPay.Value
 			: (decimal?) null;
 		var netPayDeltaPercent = previousMonthNetPay.HasValue && previousMonthNetPay.Value != 0
 			? netPayDelta / previousMonthNetPay.Value * 100m
 			: (decimal?) null;
-		var hasAttendanceOrPaidLeave = PayrollIssueCodeBuilder.HasAttendanceOrPaidLeave(
+		var hasAttendanceEvidence = PayrollIssueCodeBuilder.HasAttendanceEvidence(
 			attendanceRecords,
 			leaveUnitsByDate,
 			employmentStartDate,
@@ -90,7 +94,7 @@ internal sealed record PayrollRunItemPreview(
 			computation,
 			netPayDelta,
 			netPayDeltaPercent,
-			hasAttendanceOrPaidLeave);
+			hasAttendanceEvidence);
 	}
 
 	private static EmployeePayrollComponent? BuildOvertimeComponent(
@@ -100,7 +104,7 @@ internal sealed record PayrollRunItemPreview(
 		int year,
 		int month,
 		DateOnly? employmentStartDate,
-		ShiftManagement? shift,
+		EmployeeWorkSchedule? shift,
 		AttendancePolicy? attendancePolicy)
 	{
 		if (shift == null ||
@@ -112,51 +116,26 @@ internal sealed record PayrollRunItemPreview(
 			return null;
 		}
 
-		var shiftMinutes = (decimal) (shift.EndTime.ToTimeSpan() - shift.StartTime.ToTimeSpan()).TotalMinutes;
-		if (shiftMinutes <= 0m)
-		{
-			return null;
-		}
-
-		var overtimeMinutes = CalculateOvertimeMinutes(
-			attendanceRecords,
-			year,
-			month,
-			employmentStartDate,
-			shift.EndTime);
-		if (overtimeMinutes < attendancePolicy.MinOvertimeMinutes.Value)
-		{
-			return null;
-		}
-
-		var multiplier = attendancePolicy.OvertimeRate switch
-		{
-			AttendanceOvertimeRate.OnePointFiveX => 1.5m,
-			AttendanceOvertimeRate.TwoX => 2m,
-			_ => 0m
-		};
-		if (multiplier <= 0m)
-		{
-			return null;
-		}
-
+		var eligible = attendanceRecords.Where(x => x.AttendanceDate.Year == year && x.AttendanceDate.Month == month && (!employmentStartDate.HasValue || x.AttendanceDate >= employmentStartDate) && x.StatusType == EmployeeAttendanceStatusType.Present && x.TimeIn.HasValue && x.TimeOut.HasValue).GroupBy(x => x.AttendanceDate).Select(x => x.Last()).ToList();
 		var fullGrossSalary = components.Where(c => c.IsEarning && !c.IsTemp).Sum(c => c.Amount);
-		if (fullGrossSalary <= 0m)
+		var multiplier = attendancePolicy.OvertimeRate == AttendanceOvertimeRate.OnePointFiveX ? 1.5m : attendancePolicy.OvertimeRate == AttendanceOvertimeRate.TwoX ? 2m : 0m;
+		decimal overtimeMinutes = 0, weightedDays = 0;
+		foreach (var day in eligible)
 		{
-			return null;
+			var effective = shift.Require(day.AttendanceDate);
+			var duration = (decimal) (effective.EndTime - effective.StartTime).TotalMinutes;
+			var minutes = CalculateOvertimeMinutes([day], year, month, employmentStartDate, effective.EndTime);
+			overtimeMinutes += minutes; weightedDays += minutes / duration;
 		}
-
-		var scheduledHours = shiftMinutes / 60m;
-		var overtimeHours = overtimeMinutes / 60m;
-		var dailyRate = fullGrossSalary / basis.BasisDays;
-		var amount = Math.Round(dailyRate / scheduledHours * overtimeHours * multiplier, 2, MidpointRounding.AwayFromZero);
+		if (overtimeMinutes < attendancePolicy.MinOvertimeMinutes.Value) return null;
+		var amount = Math.Round(fullGrossSalary / basis.BasisDays * weightedDays * multiplier, 2, MidpointRounding.AwayFromZero);
 		if (amount <= 0m)
 		{
 			return null;
 		}
 
 		return new EmployeePayrollComponent(
-			Guid.NewGuid(),
+			attendancePolicy.Id,
 			components.FirstOrDefault()?.EmployeeId ?? Guid.Empty,
 			"Overtime Pay",
 			componentId: null,

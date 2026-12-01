@@ -58,6 +58,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var draft = await CreateDirectPublicationDraftAsync();
 		var first = await _workflowAppService.PublishAsync(draft.Id, draft.ConcurrencyStamp);
 		var next = await _workflowAppService.CreateNewVersionAsync(first.Id);
+		var edit = ToUpdateInput(next);
+		edit.Stages.Single().Name = "Updated admission decision";
+		next = await _workflowAppService.UpdateAsync(next.Id, edit);
 		var current = await _workflowAppService.PublishAsync(next.Id, next.ConcurrencyStamp);
 		first = await _workflowAppService.GetAsync(first.Id);
 		var archivedFirst = await _workflowAppService.ArchiveAsync(first.Id, first.ConcurrencyStamp);

@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.BackgroundJobs;
@@ -33,6 +34,7 @@ public class PayrollPreviewBackgroundJob(
 	IAsyncQueryableExecuter executor,
 	PayrollScopedEmployeeResolver scopeResolver,
 	PayrollIneligibleRowCleaner ineligibleRowCleaner,
+	EsiPayrollConfigurationResolver esiConfigurations,
 	PayrollSnapshotRefresher refresher,
 	PayrollRunSnapshotStore snapshots,
 	PayrollSnapshotLockProvider monthLocks,
@@ -47,6 +49,13 @@ public class PayrollPreviewBackgroundJob(
 		{
 			run = await runs.GetAsync(args.RunId);
 			if (run.Status is "SUCCEEDED" or "FAILED" or "SUPERSEDED") return;
+			if (!run.HasCurrentCalculationVersion)
+			{
+				run.Supersede(clock.Now);
+				await runs.UpdateAsync(run, autoSave: true);
+				await lookup.CompleteAsync();
+				return;
+			}
 			var user = await users.FindByIdAsync(run.RequestedBy.ToString());
 			if (user == null || !user.IsActive || user.TenantId != args.TenantId)
 			{
@@ -76,6 +85,13 @@ public class PayrollPreviewBackgroundJob(
 					await revisions.LockAsync();
 					run = await runs.GetAsync(args.RunId);
 					if (run.IsTerminal) return true;
+					if (!run.HasCurrentCalculationVersion)
+					{
+						run.Supersede(clock.Now);
+						await runs.UpdateAsync(run, autoSave: true);
+						await start.CompleteAsync();
+						return true;
+					}
 					if (run.Attempts >= 3)
 					{
 						run.Fail(HRErrorCodes.PayrollPreviewFailed, clock.Now);
@@ -89,7 +105,10 @@ public class PayrollPreviewBackgroundJob(
 					if (PayrollPreviewRunAppService.ScopeFingerprint(eligibleEmployees.Select(x => x.Id)) != run.ScopeFingerprint)
 						throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 					await ineligibleRowCleaner.CleanupAsync(cleanupMonthKey, allScopedEmployees, eligibleEmployees);
-					// Cleanup can remove obsolete input adjustments. Capture the revision after that work commits with this start.
+					// A first-time ESIC baseline holds the tenant fence until commit, so create it before calculation reports progress in another transaction.
+					if (eligibleEmployees.Count > 0)
+						await esiConfigurations.EnsureDefaultAsync();
+					// Capture the revision after both cleanup and baseline initialization change payroll inputs.
 					run.Start(await revisions.ReadAsync(), clock.Now);
 					ownedAttempt = run.Attempts;
 					await runs.UpdateAsync(run, autoSave: true);
@@ -114,10 +133,13 @@ public class PayrollPreviewBackgroundJob(
 							throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 					});
 				var ids = scoped.Select(x => x.Id).ToHashSet();
-				var items = (await snapshots.GetByMonthAsync(internalMonth)).Where(x => ids.Contains(x.EmployeeId)).Select(PayrollRunProjection.ToItem).ToList();
+				// Compare approvals against the same numeric precision and JSON representation that PostgreSQL persisted.
+				var items = (await snapshots.GetByMonthAsync(internalMonth, trackChanges: false))
+					.Where(x => ids.Contains(x.EmployeeId)).Select(PayrollRunProjection.ToItem).ToList();
 				if (items.Count != ids.Count) throw new BusinessException(HRErrorCodes.PayrollPreviewFailed);
 				await results.InsertManyAsync(items.Select(item => new PayrollPreviewEmployee(Guid.NewGuid(), tenant.Id,
-					run.Id, item.EmployeeId, item.EmployeeName, item.EmployeeIdentifier, JsonSerializer.Serialize(item))), autoSave: true);
+					run.Id, item.EmployeeId, item.EmployeeName, item.EmployeeIdentifier, JsonSerializer.Serialize(item),
+					(decimal) item.PayableDays, (decimal) item.NetPay, (decimal?) item.NetPayDelta, item.IssueCodes.ToArray())), autoSave: true);
 				if (await revisions.LockAsync() != run.InputRevision) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 				await checkLease();
 				var current = await runs.GetAsync(run.Id);

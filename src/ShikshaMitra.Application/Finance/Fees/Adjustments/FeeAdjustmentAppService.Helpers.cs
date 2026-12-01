@@ -2,20 +2,84 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.FeeAdjustment.Aggregates;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
+using Volo.Abp.Authorization;
+using Volo.Abp.Domain.Entities;
 
 namespace ShikshaMitra.Finance.Fees.FeeAdjustment;
 
 public partial class FeeAdjustmentAppService
 {
+    private const string PaidCreditTransferUnavailableReason =
+        "This older request has no paid-credit reservation and cannot be applied.";
+
+    private async Task<List<string>> GetAvailableActionsAsync(
+        FeeAdjustmentRequest request, bool? mayApprove = null, bool? mayReject = null,
+        bool? mayEdit = null, bool? mayDelete = null)
+    {
+        var actions = new List<string>();
+        if (request.Status == FeeAdjustmentStatus.Pending)
+        {
+            if (mayEdit ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add))
+                actions.Add("Edit");
+            if (mayDelete ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Delete))
+                actions.Add("Delete");
+        }
+        if (!request.CreatorId.HasValue || !currentUser.Id.HasValue ||
+            request.CreatorId == currentUser.Id ||
+            request.Status is not FeeAdjustmentStatus.Pending and not FeeAdjustmentStatus.PartiallyApplied)
+            return actions;
+        if (mayApprove != false && (request.HasPaidCreditReservation || request.Kind == FeeAdjustmentKind.UnpaidTransfer))
+        {
+            try
+            {
+                await EnsureCurrentReviewerCanDecideAsync(request,
+                    ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve);
+                actions.Add("Approve");
+            }
+            catch (AbpAuthorizationException) { }
+        }
+        if (mayReject != false && request.Status == FeeAdjustmentStatus.Pending)
+        {
+            try
+            {
+                await EnsureCurrentReviewerCanDecideAsync(request,
+                    ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Reject);
+                actions.Add("Reject");
+            }
+            catch (AbpAuthorizationException) { }
+        }
+        return actions;
+    }
+
+    private async Task EnsureCurrentReviewerCanDecideAsync(
+        FeeAdjustmentRequest request, string decisionPermission)
+    {
+        if (!request.CreatorId.HasValue)
+            throw new Volo.Abp.BusinessException(FeeAdjustmentErrorCodes.CannotApply);
+
+        await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
+            request.CreatorId.Value, request.StudentId, request.AcademicYearId,
+            ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View, decisionPermission);
+    }
+
     private async Task<FeeAdjustmentDetailDto> MapDetailAsync(FeeAdjustmentRequest request)
     {
-        var student = await studentRepository.GetAsync(request.StudentId);
-        var standard = student.StandardId.HasValue ? await standardRepository.FindAsync(student.StandardId.Value) : null;
-        var division = student.DivisionId.HasValue ? await divisionRepository.FindAsync(student.DivisionId.Value) : null;
+        var student = await studentRepository.GetRegistrationAggregateAsync(request.StudentId)
+            ?? throw new EntityNotFoundException(typeof(Student), request.StudentId);
+        var className = student.StandardId.HasValue
+            ? await AsyncExecuter.FirstOrDefaultAsync((await standardRepository.GetQueryableAsync())
+                .Where(standard => standard.Id == student.StandardId.Value).Select(standard => standard.Name))
+            : null;
+        var divisionName = student.DivisionId.HasValue
+            ? await AsyncExecuter.FirstOrDefaultAsync((await divisionRepository.GetQueryableAsync())
+                .Where(division => division.Id == student.DivisionId.Value).Select(division => division.Name))
+            : null;
 
         var dueFeeIds = request.SourceLines.Select(l => l.DueFeeId)
             .Concat(request.TargetAllocations.Select(a => a.DueFeeId)).Distinct().ToList();
@@ -35,9 +99,13 @@ public partial class FeeAdjustmentAppService
 
         return new FeeAdjustmentDetailDto
         {
+            AvailableActions = await GetAvailableActionsAsync(request),
+            UnavailableReason = request.HasPaidCreditReservation || request.Kind == FeeAdjustmentKind.UnpaidTransfer
+                ? null : PaidCreditTransferUnavailableReason,
+            Kind = request.Kind,
             Id = request.Id, VoucherNumber = request.VoucherNumber, StudentId = request.StudentId,
             StudentName = FormatStudentName(student), StudentGrNo = student.GrNo,
-            RollNo = student.RollNo?.ToString(), ClassName = standard?.Name, DivisionName = division?.Name,
+            RollNo = student.RollNo?.ToString(), ClassName = className, DivisionName = divisionName,
             ContactNo = student.ContactDetail?.PrimaryContactNo, AcademicYearId = request.AcademicYearId,
             BoardId = request.BoardId, EducationMediumId = request.EducationMediumId,
             Reason = request.Reason, Status = request.Status,
@@ -56,7 +124,10 @@ public partial class FeeAdjustmentAppService
                     FeeHeadName = feeHeadMap.GetValueOrDefault(l.FeeHeadId, string.Empty),
                     InstallmentLabel = df?.GetDisplayInstallmentLabel() ?? FormatMonthLabel(l.Month, l.Year),
                     Month = l.Month, Year = l.Year,
-					PaidAmount = (double)(df?.PaidAmount ?? 0m), AdjustableAmount = (double)(df?.AdjustableBalance ?? 0m),
+					PaidAmount = (double)(df?.PaidAmount ?? 0m),
+                    AdjustableAmount = request.Kind == FeeAdjustmentKind.UnpaidTransfer
+                        ? (double)(df?.OutstandingAmount ?? 0m)
+                        : (double)(df?.AdjustableBalance ?? 0m),
                     RequestedAmount = l.Amount,
                 };
             }).ToList(),
@@ -103,7 +174,9 @@ public partial class FeeAdjustmentAppService
             Lines = batchLines.Select(a =>
             {
                 dueFeeMap.TryGetValue(a.DueFeeId, out var df);
-				var originalPending = (double)(df?.OutstandingAmount ?? 0m) + a.Amount;
+                var originalPending = request.Kind == FeeAdjustmentKind.UnpaidTransfer
+                    ? (double)(df?.OutstandingAmount ?? 0m) - a.Amount
+                    : (double)(df?.OutstandingAmount ?? 0m) + a.Amount;
                 return new ApplyFeeAdjustmentLineResultDto
                 {
                     DueFeeId = a.DueFeeId, FeeHeadId = a.FeeHeadId,

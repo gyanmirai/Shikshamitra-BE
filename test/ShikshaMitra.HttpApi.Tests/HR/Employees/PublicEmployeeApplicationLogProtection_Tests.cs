@@ -1,0 +1,79 @@
+using System.Collections.Generic;
+using Microsoft.Extensions.DependencyInjection;
+using Serilog;
+using Serilog.Core;
+using Serilog.Events;
+using ShikshaMitra.Controllers.HR.Employees;
+using ShikshaMitra.Diagnostics;
+using ShikshaMitra.HR.Employees.Onboarding;
+using Shouldly;
+using Volo.Abp.Auditing;
+using Xunit;
+
+namespace ShikshaMitra.HR.Employees;
+
+public class PublicEmployeeApplicationLogProtection_Tests
+{
+	[Theory]
+	[InlineData("/api/public/employee-applications/candidate-secret", "/api/public/employee-applications/{token}")]
+	[InlineData("/API/PUBLIC/EMPLOYEE-APPLICATIONS/candidate-secret/submit", "/api/public/employee-applications/{token}/submit")]
+	public void Request_log_keeps_the_event_but_redacts_the_invitation_path(string requestPath, string safePath)
+	{
+		var sink = new RecordingSink();
+		using var logger = new LoggerConfiguration()
+			.Enrich.With<PublicEmployeeApplicationLogProtection>()
+			.WriteTo.Sink(sink)
+			.CreateLogger();
+
+		logger.ForContext("RequestPath", requestPath)
+			.Information("Request {Path}{QueryString} returned {StatusCode}", requestPath, "?value=candidate-secret", 200);
+		logger.Information("Staff request {Path}{QueryString}", "/api/employees/options", "?page=1");
+
+		sink.Events[0].RenderMessage().ShouldNotContain("candidate-secret");
+		sink.Events[0].Properties["RequestPath"].ShouldBe(new ScalarValue(safePath));
+		sink.Events[0].Properties["StatusCode"].ShouldBe(new ScalarValue(200));
+		sink.Events[1].RenderMessage().ShouldContain("/api/employees/options");
+		sink.Events[1].RenderMessage().ShouldContain("?page=1");
+	}
+
+	[Fact]
+	public void Audits_preserve_public_request_and_action_evidence_without_the_invitation_token()
+	{
+		var audit = new AuditLogInfo
+		{
+			Url = "/api/public/employee-applications/candidate-secret/submit?value=candidate-secret",
+			HttpMethod = "POST",
+			Actions =
+			[
+				new AuditLogActionInfo
+				{
+					ServiceName = typeof(EmployeeApplicationAppService).FullName!,
+					MethodName = nameof(EmployeeApplicationAppService.SubmitPublicAsync),
+					Parameters = """{"token":"candidate-secret","input":{"firstName":"Maya"}}"""
+				},
+				new AuditLogActionInfo
+				{
+					ServiceName = typeof(PublicEmployeeApplicationController).FullName!,
+					MethodName = nameof(PublicEmployeeApplicationController.SubmitAsync),
+					Parameters = """{"token":"candidate-secret"}"""
+				}
+			]
+		};
+		using var services = new ServiceCollection().BuildServiceProvider();
+
+		new PublicEmployeeApplicationLogProtection().PostContribute(new AuditLogContributionContext(services, audit));
+
+		audit.Url.ShouldBe("/api/public/employee-applications/{token}/submit");
+		audit.HttpMethod.ShouldBe("POST");
+		audit.Actions.Count.ShouldBe(2);
+		audit.Actions[0].Parameters.ShouldBe("""{"input":{"firstName":"Maya"}}""");
+		audit.Actions[1].Parameters.ShouldBe("{}");
+	}
+
+	private sealed class RecordingSink : ILogEventSink
+	{
+		public List<LogEvent> Events { get; } = [];
+
+		public void Emit(LogEvent logEvent) => Events.Add(logEvent);
+	}
+}

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Templates;
 using Volo.Abp.DependencyInjection;
 
@@ -50,25 +51,25 @@ public class PayrollProvidentFundComponentBuilder(
 		int year,
 		int month)
 	{
-		var result = components.ToList();
 		var rule = await ResolveRuleAsync(pfRuleId, employeeId, year, month);
+		return AddProvidentFundDeduction(employeeId, rule, components, year, month);
+	}
+
+	internal static List<EmployeePayrollComponent> AddProvidentFundDeduction(
+		Guid employeeId, ProvidentFund? rule, List<EmployeePayrollComponent> components, int year, int month)
+	{
+		var result = components.ToList();
 		if (rule == null)
 		{
 			result.RemoveAll(x => x.SemanticType == PayrollComponentSemanticType.EmployeeProvidentFund);
 			return result;
 		}
 
-		var baseAmount = ResolveProvidentFundBaseAmount(result, rule.ContributionBasis);
+		var baseAmount = Math.Max(0m, result.Where(x => PayrollProvidentFundBasis.IsEligible(x, rule.ContributionBasis)).Sum(x => x.Amount));
 		if (rule.WageCeiling.HasValue)
 		{
 			baseAmount = Math.Min(baseAmount, rule.WageCeiling.Value);
 		}
-
-		if (baseAmount <= 0m)
-		{
-			return result;
-		}
-
 		var amount = Math.Round(baseAmount * (decimal)rule.EmployeePercentage / 100m, 0, MidpointRounding.AwayFromZero);
 		var existing = result.FirstOrDefault(x => x.SemanticType == PayrollComponentSemanticType.EmployeeProvidentFund);
 		if (existing != null)
@@ -79,7 +80,7 @@ public class PayrollProvidentFundComponentBuilder(
 		}
 
 		result.Add(new EmployeePayrollComponent(
-			Guid.NewGuid(),
+			rule.Id,
 			employeeId,
 			$"Provident Fund - {rule.Name}",
 			componentId: null,
@@ -145,36 +146,4 @@ public class PayrollProvidentFundComponentBuilder(
 		return rule;
 	}
 
-	private static decimal ResolveProvidentFundBaseAmount(
-		IReadOnlyList<EmployeePayrollComponent> components,
-		PfContributionBasis contributionBasis)
-	{
-		var semanticBase = components
-			.Where(x => x.IsEarning &&
-			            (x.SemanticType == PayrollComponentSemanticType.Basic ||
-			             contributionBasis == PfContributionBasis.BasicAndDearnessAllowance &&
-			             x.SemanticType == PayrollComponentSemanticType.DearnessAllowance))
-			.Sum(x => x.Amount);
-		if (semanticBase > 0m)
-		{
-			return semanticBase;
-		}
-
-		var basic = components
-			.Where(x => x.IsEarning && IsBasicSalaryComponentName(x.Name))
-			.Sum(x => x.Amount);
-
-		return basic;
-	}
-
-	private static bool IsBasicSalaryComponentName(string? name)
-	{
-		if (string.IsNullOrWhiteSpace(name))
-		{
-			return false;
-		}
-
-		return string.Equals(name, "Basic", StringComparison.OrdinalIgnoreCase)
-			|| name.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase);
-	}
 }

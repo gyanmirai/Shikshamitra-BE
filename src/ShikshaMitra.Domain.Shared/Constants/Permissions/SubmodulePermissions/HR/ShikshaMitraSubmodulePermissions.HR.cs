@@ -194,6 +194,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "HR.LeaveManagement.Setting.LeavePolicy", new SubmoduleInfo(LeaveManagement_SettingLeavePolicy.All, LeaveManagement_SettingLeavePolicy.DisplayNames) },
 			{ "HR.ProfessionalManagement", new SubmoduleInfo(ProfessionalManagement.All, ProfessionalManagement.DisplayNames) },
 			{ "HR.PerformanceManagement", new SubmoduleInfo(PerformanceManagement.All, PerformanceManagement.DisplayNames) },
+			{ "HR.PerformanceManagement.Pilot", new SubmoduleInfo(TeacherPerformancePilot.All, TeacherPerformancePilot.DisplayNames) },
 			{ "HR.PerformanceManagement.Overview", new SubmoduleInfo(PerformanceManagement_Overview.All, PerformanceManagement_Overview.DisplayNames) },
 			{ "HR.PerformanceManagement.Outcomes", new SubmoduleInfo(PerformanceManagement_Outcomes.All, PerformanceManagement_Outcomes.DisplayNames) },
 			{ "HR.PerformanceManagement.Reports", new SubmoduleInfo(PerformanceManagement_Reports.All, PerformanceManagement_Reports.DisplayNames) },

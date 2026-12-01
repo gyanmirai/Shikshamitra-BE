@@ -3,40 +3,49 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.WebUtilities;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves;
+using ShikshaMitra.HR.AttendanceAndLeaves.Import;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Employees.Status;
+using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.SalaryStructure;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
 [Trait("Database", "PostgreSQL")]
+[Collection(PayrollCalculationTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<PayrollWorkflowPostgresTestFactory>
+public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<PayrollWorkflowPostgresTestFactory>
 {
 	private const string BaseUrl = "/api/payroll/run";
 	private const string ReviewUrl = "/api/payroll/run/reviews";
@@ -44,6 +53,47 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 	private readonly Dictionary<string, Guid> _previewRuns = new();
 
 	public RunPayrollApi_Tests(PayrollWorkflowPostgresTestFactory factory) : base(factory) { }
+
+	[PayrollWorkflowPostgresFact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Payroll_review_rejects_the_batch_until_missing_attendance_is_recorded()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		const string month = "2026-06";
+		var joining = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+		var ready = await EmployeeTestHelper.CreateEmployeeAsync(Client, "PayrollReviewPresent", dateOfJoining: joining);
+		var blocked = await EmployeeTestHelper.CreateEmployeeAsync(Client, "PayrollReviewMissingAttendance", dateOfJoining: joining);
+		await AssignSalaryStructureAsync(ready.Id, "PayrollReviewPresent");
+		await AssignSalaryStructureAsync(blocked.Id, "PayrollReviewMissingAttendance");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, ready.Id);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, blocked.Id);
+		await SeedAttendanceOnDateAsync(ready.Id, new DateOnly(2026, 6, 4));
+
+		var first = await GetPayrollPreviewAsync(month, forceRefresh: true);
+		first.Items.Single(x => x.EmployeeId == ready.Id).IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
+		first.Items.Single(x => x.EmployeeId == blocked.Id).IssueCodes.ShouldContain(IssueCodes.NoAttendance);
+
+		using var rejected = await Client.PostAsJsonAsync(ReviewUrl, new PayrollRunReviewRequest
+		{
+			Month = month, PreviewRunId = LastPreviewId(month), EmployeeIds = [ready.Id, blocked.Id]
+		}, JsonOptions);
+		var rejectedBody = await rejected.Content.ReadAsStringAsync();
+		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest, rejectedBody);
+		rejectedBody.ShouldContain(HRErrorCodes.PayrollReviewAttendanceRequired);
+		await AssertPayrollReviewInvalidatedAsync(ready.Id, month);
+		await AssertPayrollReviewInvalidatedAsync(blocked.Id, month);
+
+		await SeedAttendanceOnDateAsync(blocked.Id, new DateOnly(2026, 6, 4));
+		var refreshed = await GetPayrollPreviewAsync(month, forceRefresh: true);
+		refreshed.Items.Single(x => x.EmployeeId == blocked.Id).IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
+		using var reviewed = await Client.PostAsJsonAsync(ReviewUrl, new PayrollRunReviewRequest
+		{
+			Month = month, PreviewRunId = LastPreviewId(month), EmployeeIds = [ready.Id, blocked.Id]
+		}, JsonOptions);
+		var reviewedBody = await reviewed.Content.ReadAsStringAsync();
+		reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, reviewedBody);
+		(await reviewed.Content.ReadFromJsonAsync<PayrollLockResponse>(JsonOptions))!.EmployeesProcessed.ShouldBe(2);
+	}
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -128,6 +178,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 			Client,
 			"AkshayPayrollFlow",
 			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		await AssignSalaryStructureAsync(employee.Id, "AkshayPayrollFlow");
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 5, 10));
@@ -283,6 +334,16 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 	public async Task Payroll_Register_Should_Include_Left_Employee_For_Final_Month_And_Lock()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using (var scope = Factory.Services.CreateScope())
+		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
+		{
+			var tenants = scope.ServiceProvider.GetRequiredService<ITenantRepository>();
+			var tenant = await tenants.GetAsync(Guid.Parse(TestAuthHandler.TestTenantId));
+			tenant.SetProperty("InstituteName", "Synthetic payroll school");
+			tenant.SetProperty("Address1", "Synthetic payroll test address");
+			await tenants.UpdateAsync(tenant);
+			await uow.CompleteAsync();
+		}
 
 		var before = await GetReadinessFromQueryAsync(
 			$"{BaseUrl}/readiness?month=2026-03");
@@ -292,8 +353,20 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 			dateOfJoining: new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc));
 
 		await AssignSalaryStructureAsync(employee.Id, "PayrollLeftFinal");
-		await MarkAttendanceAsync(employee.Id, "11-03-2026");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 3, 11));
 		await SetEmployeeStatusAsync(employee.Id, 2, new DateOnly(2026, 3, 20));
+
+		using var csv = new MultipartFormDataContent();
+		using var csvFile = new ByteArrayContent(Encoding.UTF8.GetBytes(
+			$"Attendance Date,Employee Code,Time In,Time Out,Status,Remarks,Employee Name,Contact No\n11-03-2026,{employee.EmployeeCode},,,FullDayLeave,Correction,,"));
+		csvFile.Headers.ContentType = new MediaTypeHeaderValue("text/csv");
+		csv.Add(csvFile, "File", $"attendance-{Guid.NewGuid():N}.csv");
+		using var csvPreview = await Client.PostAsync("/api/attendance-import/preview", csv);
+		csvPreview.StatusCode.ShouldBe(HttpStatusCode.OK, await csvPreview.Content.ReadAsStringAsync());
+		var import = await csvPreview.Content.ReadFromJsonAsync<AttendanceImportPreviewResponseDto>(JsonOptions);
+		import.ShouldNotBeNull();
+		import.CanConfirm.ShouldBeTrue();
 
 		var marchPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-03&page=0&pageSize=100&forceRefresh=true");
@@ -330,6 +403,44 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 			JsonOptions);
 		var lockBody = await lockResponse.Content.ReadAsStringAsync();
 		lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
+
+		using var attendanceEdit = await Client.PostAsJsonAsync(
+			"/api/hr/attendance/take-attendance/day/save",
+			new TakeAttendanceSaveInput
+			{
+				AttendanceDate = "11-03-2026",
+				Entries = [new TakeAttendanceSaveEntryDto { EmployeeId = employee.Id, StatusWire = "ABSENT" }]
+			},
+			JsonOptions);
+		using var csvConfirm = await Client.PostAsJsonAsync("/api/attendance-import/confirm",
+			new AttendanceImportConfirmRequestDto { PreviewToken = import.PreviewToken! }, JsonOptions);
+		using var integration = await Client.PostAsJsonAsync("/api/hr/attendance/integration-runs",
+			new AttendanceIntegrationRunRequestDto
+			{
+				FileName = $"integration-{Guid.NewGuid():N}.json",
+				Rows = [new AttendanceIntegrationRunRowDto
+				{
+					EmployeeId = employee.Id,
+					AttendanceDate = "2026-03-11",
+					Status = EmployeeAttendanceStatusType.FullDayLeave
+				}]
+			}, JsonOptions);
+		foreach (var response in new[] { attendanceEdit, csvConfirm, integration })
+		{
+			var body = await response.Content.ReadAsStringAsync();
+			response.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
+			body.ShouldContain(HRErrorCodes.AttendancePayrollLocked);
+		}
+
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin())
+		{
+			var attendance = await scope.ServiceProvider.GetRequiredService<IEmployeeAttendanceRepository>()
+				.GetAsync(x => x.EmployeeId == employee.Id && x.AttendanceDate == new DateOnly(2026, 3, 11));
+			attendance.StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+			await uow.CompleteAsync();
+		}
 
 		var junePreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-06&page=0&pageSize=100&forceRefresh=true");
@@ -412,6 +523,8 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 			Client,
 			"PayrollManualAttendance",
 			dateOfJoining: new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
 
 		var attendanceResponse = await Client.PostAsJsonAsync(
 			"/api/hr/attendance/take-attendance/day/save",
@@ -431,7 +544,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				]
 			},
 			JsonOptions);
-		attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		attendanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await attendanceResponse.Content.ReadAsStringAsync());
 		await AssertAttendanceStagePersistedAsync(employee.Id, new DateOnly(2026, 4, 14));
 
 		var preview = await GetPreviewFromQueryAsync(
@@ -441,6 +554,33 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 		item.PresentDays.ShouldBeGreaterThanOrEqualTo(1);
 		item.PayableDays.ShouldBeGreaterThan(0);
 		item.IssueCodes.ShouldNotContain("NO_ATTENDANCE");
+	}
+
+	[PayrollWorkflowPostgresFact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Payroll_Should_Review_Approved_Unpaid_Leave_Without_Payable_Attendance()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		const string month = "2026-06";
+		var start = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "PayrollOnlyUnpaidLeave", dateOfJoining: start);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await AssignSalaryStructureAsync(employee.Id, "PayrollOnlyUnpaidLeave", deductionAmount: 0m, useMasterComponents: false);
+		var leavePolicyId = await EnsureActiveDefaultLeavePolicyAsync(start);
+		await SeedApprovedLeaveAsync(employee.Id, leavePolicyId, start, LeavePaidType.Unpaid,
+			approvedUnits: 25m, endDate: start.AddDays(29));
+
+		var preview = await GetPayrollPreviewAsync(month, forceRefresh: true);
+		var item = preview.Items.Single(x => x.EmployeeId == employee.Id);
+		item.PayableDays.ShouldBe(0);
+		item.GrossSalary.ShouldBe(0);
+		item.IssueCodes.ShouldContain(IssueCodes.LowAttendance);
+		item.IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
+		using var review = await Client.PostAsJsonAsync(ReviewUrl, new PayrollRunReviewRequest
+		{
+			Month = month, PreviewRunId = LastPreviewId(month), EmployeeIds = [employee.Id]
+		}, JsonOptions);
+		review.StatusCode.ShouldBe(HttpStatusCode.OK, await review.Content.ReadAsStringAsync());
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -455,12 +595,14 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 			Client,
 			"PayrollUnpaidLeave",
 			dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		await AssignSalaryStructureAsync(
 			employee.Id,
 			"PayrollUnpaidLeave",
 			earningAmount: monthlyGross,
 			deductionAmount: 0m,
 			useMasterComponents: false);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
 		await MarkAttendanceAsync(employee.Id, "04-06-2026");
 		await MarkAttendanceAsync(employee.Id, "05-06-2026");
 		var leavePolicyId = await EnsureActiveDefaultLeavePolicyAsync(new DateTime(2026, 6, 1));
@@ -494,6 +636,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 	public async Task Payroll_Register_And_Payslip_Should_Include_Overtime_Earning()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(Factory, "Synthetic Payroll Test School", "Synthetic Test Road, Ahmedabad, Gujarat");
 
 		const string month = "2026-06";
 		var attendanceDate = new DateOnly(2026, 6, 10);
@@ -509,6 +652,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				Client,
 				"PayrollOvertime",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll overtime shift {Guid.NewGuid():N}",
 				shiftStart,
@@ -556,7 +700,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				monthlyGross / (decimal)item.BasisDays,
 				2,
 				MidpointRounding.AwayFromZero);
-			var expectedGross = expectedRegularGross + expectedOvertime;
+			var expectedTotalEarnings = expectedRegularGross + expectedOvertime;
 			var overtimeLine = item.EarningComponents.Single(x => x.Name == "Overtime Pay");
 
 			item.PresentDays.ShouldBeGreaterThanOrEqualTo(1);
@@ -564,8 +708,9 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 			overtimeLine.Amount.ShouldBe((double)expectedOvertime);
 			overtimeLine.Description.ShouldNotBeNull();
 			overtimeLine.Description.ShouldContain("90");
-			item.GrossSalary.ShouldBe((double)expectedGross);
-			item.NetPay.ShouldBe((double)expectedGross);
+			item.GrossSalary.ShouldBe((double)expectedRegularGross);
+			item.TotalEarnings.ShouldBe((double)expectedTotalEarnings);
+			item.NetPay.ShouldBe((double)expectedTotalEarnings);
 
 			var reviewResponse = await Client.PostAsJsonAsync(
 				ReviewUrl,
@@ -578,7 +723,6 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				JsonOptions);
 			var reviewBody = await reviewResponse.Content.ReadAsStringAsync();
 			reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
-			await MarkPayrollSnapshotReviewedAsync(employee.Id, month);
 
 			var lockResponse = await Client.PostAsJsonAsync(
 				BaseUrl,
@@ -594,9 +738,9 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 
 			var salarySlip = await GetSalarySlipResponseAsync(employee.Id, "JUNE-2026");
 			salarySlip.Earnings.ShouldContain(x => x.Name == "Overtime Pay" && x.Amount == (double)expectedOvertime);
-			salarySlip.TotalEarning.ShouldBe((double)expectedGross);
-			salarySlip.NetSalary.ShouldBe((double)expectedGross);
-			salarySlip.NetPay.ShouldBe((double)expectedGross);
+			salarySlip.TotalEarning.ShouldBe((double)expectedTotalEarnings);
+			salarySlip.NetSalary.ShouldBe((double)expectedTotalEarnings);
+			salarySlip.NetPay.ShouldBe((double)expectedTotalEarnings);
 		}
 		finally
 		{
@@ -609,6 +753,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 	public async Task Payroll_Register_And_Payslip_Should_Create_Late_Arrival_Salary_Deduction()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(Factory, "Synthetic Payroll Test School", "Synthetic Test Road, Ahmedabad, Gujarat");
 
 		const string month = "2026-06";
 		var attendanceDate = new DateOnly(2026, 6, 11);
@@ -623,6 +768,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				Client,
 				"PayrollLateDeduction",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late deduction shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),
@@ -770,6 +916,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				Client,
 				"PayrollLateMissingAmount",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late missing amount shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),
@@ -845,6 +992,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				Client,
 				"PayrollLateMissingShift",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 			await ClearEmployeeShiftAsync(employee.Id);
 			await AssignSalaryStructureAsync(
@@ -888,6 +1036,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				Client,
 				"PayrollLateNoInTime",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late no in time shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),
@@ -1708,7 +1857,6 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 			JsonOptions);
 		var reviewBody = await reviewResponse.Content.ReadAsStringAsync();
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
-		await MarkPayrollSnapshotReviewedAsync(employeeId, month);
 		await AssertSnapshotAdjustmentsMatchAsync(employeeId, month);
 
 		var lockResponse = await Client.PostAsJsonAsync(
@@ -1994,7 +2142,8 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 		Guid? deductionComponentId,
 		string deductionName,
 		decimal deductionAmount,
-		Guid? pfRuleId)
+		Guid? pfRuleId,
+		PayrollComponentSemanticType earningSemanticType = PayrollComponentSemanticType.Basic)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -2044,6 +2193,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				pfRuleId,
 				"IN-GJ",
 				JsonSerializer.Serialize(new { Deductions = statutoryDeductions, PfRuleId = pfRuleId }));
+			revision.SetEsiAssignment(EsiManagement.External, null, "Fixture isolates non-ESI payroll calculations.");
 			var submitterId = Guid.NewGuid();
 			revision.Submit(submitterId, DateTime.UtcNow);
 			revision.Approve(Guid.NewGuid(), DateTime.UtcNow);
@@ -2053,7 +2203,7 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				new(
 					Guid.NewGuid(), tenantId, revision.Id, employeeId, earningComponentId,
 					earningName, null, earningAmount, isEarning: true,
-					PayrollComponentSemanticType.Basic, CompensationLineSource.Template, 0)
+					earningSemanticType, CompensationLineSource.Template, 0)
 			};
 			if (deductionAmount > 0m)
 			{
@@ -2455,7 +2605,9 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 		Guid leavePolicyId,
 		DateTime leaveDate,
 		LeavePaidType paidType,
-		decimal approvedUnits)
+		decimal approvedUnits,
+		bool halfDay = false,
+		DateTime? endDate = null)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -2479,8 +2631,8 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 				leaveRule.Id,
 				paidType,
 				new DateTimeOffset(leaveDate.Date),
-				new DateTimeOffset(leaveDate.Date),
-				"Approved leave for payroll setup regression");
+				new DateTimeOffset((endDate ?? leaveDate).Date),
+				"Approved leave for payroll setup regression", halfDay);
 
 			await leaveRepository.InsertAsync(leave, autoSave: false);
 			await leaveManager.ApproveAsync(leave, paidType, approvedUnits);
@@ -2576,40 +2728,21 @@ public class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Payrol
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
 		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var shiftRepository = scope.ServiceProvider.GetRequiredService<IRepository<ShiftManagement, Guid>>();
+		var shiftRepository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 
 		using (currentTenant.Change(tenantId))
 		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{
-			var shift = await shiftRepository.InsertAsync(new ShiftManagement
-			{
-				ShiftName = shiftName,
-				StartTime = startTime,
-				EndTime = endTime
-			}, autoSave: false);
+			var shift = await shiftRepository.InsertAsync(
+				new EmployeeWorkShift(Guid.NewGuid(), tenantId, shiftName, startTime, endTime), autoSave: false);
 			await uow.CompleteAsync();
 			return shift.Id;
 		}
 	}
 
-	private async Task AssignEmployeeShiftAsync(Guid employeeId, Guid shiftId)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var employeeRepository = scope.ServiceProvider.GetRequiredService<IRepository<Employee, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var employee = await employeeRepository.GetAsync(employeeId);
-			employee.ShiftId = shiftId;
-			await employeeRepository.UpdateAsync(employee, autoSave: false);
-			await uow.CompleteAsync();
-		}
-	}
+	private Task AssignEmployeeShiftAsync(Guid employeeId, Guid shiftId) =>
+		EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employeeId, shiftId);
 
 	private async Task ClearEmployeeShiftAsync(Guid employeeId)
 	{

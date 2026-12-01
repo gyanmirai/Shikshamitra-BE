@@ -59,7 +59,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var collection = GetRequiredService<IAdmissionFeeCollectionAppService>();
 		var preview = await collection.GetSummaryAsync(fixture.Application.Id);
 		preview.AccountId.ShouldBeNull(); preview.Proration.ShouldNotBeNull();
-		preview.Proration.JoiningDate.Date.ShouldBe(joined.Date);
+		preview.Proration.JoiningDate!.Value.Date.ShouldBe(joined.Date);
 		preview.Proration.PolicyName.ShouldBe(policy.PolicyName);
 		preview.Proration.AdmissionReduction.ShouldBeGreaterThan(0m);
 		var prepared = await collection.PrepareAsync(fixture.Application.Id, new());
@@ -100,9 +100,106 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var fixture = await CreateCollectibleAdmissionAsync("RegularJoining", oneTime: oneTime);
 		var year = await ReadAsync<AcademicYear>(fixture.YearId);
 		await SaveJoiningAnswerAsync(fixture, (oneTime ? year.StartDate.AddMonths(2) : year.StartDate).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-		await ConfigureProrationAsync(fixture);
+		var policy = await ConfigureProrationAsync(fixture);
+		var joiningPreview = await GetRequiredService<IAdmissionPaymentJoiningDateAppService>().PreviewAsync(
+			fixture.Application.Id,
+			new() { JoiningDate = (oneTime ? year.StartDate.AddMonths(2) : year.StartDate).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
+		joiningPreview.Proration.ShouldBeNull();
+		joiningPreview.ProrationPolicy.ShouldNotBeNull().PolicyName.ShouldBe(policy.PolicyName);
+		joiningPreview.ProrationPolicy.PolicyVersion.ShouldBe(policy.Version);
 		var summary = await GetRequiredService<IAdmissionFeeCollectionAppService>().PrepareAsync(fixture.Application.Id, new());
 		summary.TotalAmount.ShouldBe(1000m); summary.Proration.ShouldBeNull();
+		summary.ProrationPolicy.ShouldNotBeNull().PolicyName.ShouldBe(policy.PolicyName);
+		summary.ProrationPolicy.PolicyVersion.ShouldBe(policy.Version);
+	});
+
+	[Fact]
+	public Task Proration_staff_override_is_previewed_and_pinned_to_the_admission_snapshot() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCollectibleAdmissionAsync("ProrationOverride", amount: 12000m, oneTime: false);
+		var year = await ReadAsync<AcademicYear>(fixture.YearId);
+		var joiningDate = year.StartDate.AddMonths(2);
+		await SaveJoiningAnswerAsync(fixture, joiningDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+		var defaultPolicy = await ConfigureProrationAsync(fixture);
+		var versions = GetRequiredService<IRepository<FinancePolicyVersion, Guid>>();
+		var defaultVersion = await WithUnitOfWorkAsync(() => versions.GetAsync(x => x.PolicyId == defaultPolicy.Id && x.VersionNumber == defaultPolicy.Version));
+		var head = (await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<FeeStructureDetail, Guid>>().GetListAsync(x => x.FeeStructureId == fixture.StructureId))).Single();
+		var alternatePolicy = await GetRequiredService<IProrationPolicyAppService>().CreateAsync(new()
+		{
+			AcademicYearId = fixture.YearId, PolicyName = "Daily staff option", PolicyCode = $"PRO-{Guid.NewGuid():N}"[..20],
+			Status = "Active", IsDefault = false,
+			FeeHeadRules = [new() { FeeHeadId = head.FeeHeadId, RuleType = "Daily", ApplyOnAdmission = true, ApplyOnEarlyWithdrawal = true, EarlyWithdrawalRuleType = "Daily" }]
+		});
+		var joining = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
+		var state = await joining.GetAsync(fixture.Application.Id);
+		state.CanSelectProrationPolicy.ShouldBeTrue();
+		state.DefaultProrationPolicyVersionId.ShouldBe(defaultVersion.Id);
+		state.ProrationPolicies.Count.ShouldBe(2);
+		state.ProrationPolicies.Single(x => x.IsDefault).PolicyVersionId.ShouldBe(defaultVersion.Id);
+		var versionId = (await WithUnitOfWorkAsync(() => versions.GetAsync(x => x.PolicyId == alternatePolicy.Id && x.VersionNumber == alternatePolicy.Version))).Id;
+		var preview = await joining.PreviewAsync(fixture.Application.Id, new()
+		{
+			JoiningDate = joiningDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+			ProrationPolicyVersionId = versionId
+		});
+		preview.ProrationPolicy!.PolicyName.ShouldBe(alternatePolicy.PolicyName);
+		preview.ProrationPolicy.Source.ShouldBe("AdmissionOverride");
+		var collection = GetRequiredService<IAdmissionFeeCollectionAppService>();
+		var prepared = await collection.PrepareAsync(fixture.Application.Id, new()
+		{
+			ProrationPolicyVersionId = versionId
+		});
+		prepared.ProrationPolicy!.PolicyVersionId.ShouldBe(versionId);
+		prepared.ProrationPolicy.PolicyName.ShouldBe(alternatePolicy.PolicyName);
+		prepared.ProrationPolicy.Source.ShouldBe("AdmissionOverride");
+		var account = await ReadAsync<FinanceFeeAccount>(prepared.AccountId!.Value);
+		var snapshot = JsonSerializer.Deserialize<StudentFeeAssignmentPreviewDto>(account.AssignmentSnapshotJson!)!;
+		snapshot.PolicyOverrideReason.ShouldBe("Selected by authorized staff during Admission fee preparation.");
+	});
+
+	[Fact]
+	public Task Proration_policy_applies_only_after_school_academic_year_start() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCollectibleAdmissionAsync("ProrationSchoolCutoff", amount: 12000m, oneTime: false);
+		var year = await ReadAsync<AcademicYear>(fixture.YearId);
+		var policy = await ConfigureProrationAsync(fixture);
+		var versions = GetRequiredService<IRepository<FinancePolicyVersion, Guid>>();
+		var versionId = (await WithUnitOfWorkAsync(() => versions.GetAsync(x => x.PolicyId == policy.Id && x.VersionNumber == policy.Version))).Id;
+		var joining = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
+
+		var beforeCutoff = year.StartDate.AddDays(-1);
+		var beforePreview = await joining.PreviewAsync(fixture.Application.Id, new()
+		{ JoiningDate = beforeCutoff.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
+		beforePreview.ProrationPolicy.ShouldBeNull();
+		beforePreview.Proration.ShouldBeNull();
+		beforePreview.TotalAmount.ShouldBe(beforePreview.ScheduledAmount);
+		await Should.ThrowAsync<BusinessException>(() => joining.PreviewAsync(fixture.Application.Id, new()
+		{ JoiningDate = beforeCutoff.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), ProrationPolicyVersionId = versionId }));
+
+		var cutoffPreview = await joining.PreviewAsync(fixture.Application.Id, new()
+		{ JoiningDate = year.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
+		cutoffPreview.ProrationPolicy.ShouldBeNull();
+		cutoffPreview.Proration.ShouldBeNull();
+		cutoffPreview.TotalAmount.ShouldBe(cutoffPreview.ScheduledAmount);
+		await Should.ThrowAsync<BusinessException>(() => joining.PreviewAsync(fixture.Application.Id, new()
+		{ JoiningDate = year.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), ProrationPolicyVersionId = versionId }));
+
+		var afterCutoff = year.StartDate.AddDays(1);
+		var afterPreview = await joining.PreviewAsync(fixture.Application.Id, new()
+		{ JoiningDate = afterCutoff.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) });
+		afterPreview.ProrationPolicy.ShouldNotBeNull().PolicyVersionId.ShouldBe(versionId);
+
+		await joining.SaveAsync(fixture.Application.Id, new()
+		{ JoiningDate = beforeCutoff.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+			ConcurrencyStamp = (await joining.GetAsync(fixture.Application.Id)).ConcurrencyStamp });
+		var prepared = await GetRequiredService<IAdmissionFeeCollectionAppService>().PrepareAsync(fixture.Application.Id, new());
+		prepared.ProrationPolicy.ShouldBeNull();
+		prepared.Proration.ShouldBeNull();
+		prepared.TotalAmount.ShouldBe(12000m);
+		var account = await ReadAsync<FinanceFeeAccount>(prepared.AccountId!.Value);
+		var snapshot = JsonSerializer.Deserialize<StudentFeeAssignmentPreviewDto>(account.AssignmentSnapshotJson!)!;
+		snapshot.ProrationPolicyVersionId.ShouldBeNull();
+		(await AccountDuesAsync(prepared.AccountId.Value)).Single().ProrationPolicyVersionId.ShouldBeNull();
 	});
 
 	[Fact]

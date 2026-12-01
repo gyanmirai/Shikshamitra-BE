@@ -1,3 +1,4 @@
+﻿using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,6 +13,7 @@ using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Settings;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Auth;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 
@@ -23,7 +25,7 @@ namespace ShikshaMitra.HR.Employees;
 /// </summary>
 public static class EmployeeTestHelper
 {
-	// Arrange persisted status for read-only search tests independently of onboarding activation.
+	// Arrange persisted status for operation fixtures that start after onboarding.
 	public static async Task SetActiveStatusForTestAsync(ShikshaMitraApiTestFactory factory, Guid employeeId)
 	{
 		using var scope = factory.Services.CreateScope();
@@ -38,6 +40,23 @@ public static class EmployeeTestHelper
 		await unit.CompleteAsync();
 	}
 
+	public static async Task SetWorkShiftForTestAsync(
+		ShikshaMitraApiTestFactory factory, Guid employeeId, Guid shiftId, DateOnly? effectiveFrom = null)
+	{
+		using var scope = factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		var shift = await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().GetAsync(shiftId);
+		var from = effectiveFrom ?? EmployeeLifecycleEligibility.GetEffectiveEmploymentStartDate(
+			await services.GetRequiredService<IEmployeeRepository>().GetAsync(employeeId));
+		var assignments = services.GetRequiredService<IRepository<EmployeeShiftAssignment, Guid>>();
+		var initial = await assignments.GetListAsync(x => x.EmployeeId == employeeId);
+		await assignments.DeleteManyAsync(initial, autoSave: true);
+		await assignments.InsertAsync(new EmployeeShiftAssignment(Guid.NewGuid(), employeeId, shift, from));
+		await unit.CompleteAsync();
+	}
+
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
 	public static Guid DefaultRoleId { get; set; }
@@ -46,6 +65,8 @@ public static class EmployeeTestHelper
 	public static Guid DefaultBoardId { get; set; }
 	public static Guid DefaultMediumId { get; set; }
 	public static Guid DefaultMediumStageId { get; set; }
+	public static DateOnly SchoolToday => DateOnly.FromDateTime(
+		TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
 
 	/// <summary>
 	/// Creates an employee via POST /api/employees/personal-info (multipart/form-data)
@@ -55,10 +76,12 @@ public static class EmployeeTestHelper
 		HttpClient client,
 		string? firstNameSuffix = null,
 		bool isTeaching = true,
-		DateTime? dateOfJoining = null)
+		DateTime? dateOfJoining = null,
+		string? department = null)
 	{
 		var personalInfo = BuildPersonalInfoRequest(firstNameSuffix);
 		personalInfo.IsTeaching = isTeaching;
+		personalInfo.Department = department;
 		personalInfo.RoleId = await ResolveCompatibleRoleIdAsync(client, isTeaching);
 		if (dateOfJoining.HasValue)
 		{
@@ -74,7 +97,7 @@ public static class EmployeeTestHelper
 		{
 			var payload = await response.Content.ReadAsStringAsync();
 			throw new HttpRequestException(
-				$"Employee create failed with {(int)response.StatusCode} {response.StatusCode}: {payload}",
+				$"Employee create failed with {(int) response.StatusCode} {response.StatusCode}: {payload}",
 				null,
 				response.StatusCode);
 		}
@@ -117,9 +140,9 @@ public static class EmployeeTestHelper
 
 			var roleId = role.GetProperty("id").GetGuid();
 			if (string.Equals(
-				    EmployeeGroupAudience.ResolveOrDefault(groupAudience),
-				    EmployeeGroupAudience.NonTeaching,
-				    StringComparison.Ordinal))
+					EmployeeGroupAudience.ResolveOrDefault(groupAudience),
+					EmployeeGroupAudience.NonTeaching,
+					StringComparison.Ordinal))
 			{
 				return roleId;
 			}
@@ -164,7 +187,7 @@ public static class EmployeeTestHelper
 		{
 			var payload = await response.Content.ReadAsStringAsync();
 			throw new HttpRequestException(
-				$"Employee create with picture failed with {(int)response.StatusCode} {response.StatusCode}: {payload}",
+				$"Employee create with picture failed with {(int) response.StatusCode} {response.StatusCode}: {payload}",
 				null,
 				response.StatusCode);
 		}
@@ -195,7 +218,7 @@ public static class EmployeeTestHelper
 	{
 		// Title must match ^[A-Za-z ]+; suffix must stay alphabetic (shared in-memory DB across tests).
 		var suffix = Guid.NewGuid().ToString("N")[..6]
-			.Aggregate("", (s, c) => s + (char.IsDigit(c) ? (char)('a' + (c - '0')) : c));
+			.Aggregate("", (s, c) => s + (char.IsDigit(c) ? (char) ('a' + (c - '0')) : c));
 		var request = new DocumentRequest
 		{
 			Title = $"Test Document {suffix}",
@@ -219,7 +242,7 @@ public static class EmployeeTestHelper
 			Doj = DateTime.UtcNow.AddMonths(-6),
 			IsTeaching = true,
 			RoleId = DefaultRoleId,
-			ShiftId = DefaultShiftId,
+			InitialWorkShiftAssignment = new InitialWorkShiftInput { WorkShiftId = DefaultShiftId, EffectiveFrom = SchoolToday },
 			Email = TestDataHelper.UniqueEmail("emp"),
 			PanNo = TestDataHelper.UniquePan(),
 			AdharNo = TestDataHelper.UniqueAdhar(),
@@ -253,7 +276,7 @@ public static class EmployeeTestHelper
 			IsTeaching = true,
 			Department = "Science",
 			RoleId = DefaultRoleId,
-			ShiftId = DefaultShiftId,
+			InitialWorkShiftAssignment = new InitialWorkShiftInput { WorkShiftId = DefaultShiftId, EffectiveFrom = SchoolToday },
 			Address1 = "123 Test Street",
 			Address2 = "Block A",
 			Address3 = "Near Park",
@@ -310,7 +333,7 @@ public static class EmployeeTestHelper
 		{
 			var payload = await response.Content.ReadAsStringAsync();
 			throw new HttpRequestException(
-				$"Employee default academic permission failed with {(int)response.StatusCode} {response.StatusCode}: {payload}",
+				$"Employee default academic permission failed with {(int) response.StatusCode} {response.StatusCode}: {payload}",
 				null,
 				response.StatusCode);
 		}

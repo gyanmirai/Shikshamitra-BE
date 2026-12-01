@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Volo.Abp;
 using ShikshaMitra.HR.Employees;
 using Shouldly;
 using Xunit;
@@ -10,16 +11,59 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public async Task SettingsCode_Workflow_Versions_Return_Existing_Draft_And_Allow_Other_Families()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var published = await CreateAndPublishCurrentWorkflowAsync();
+		var draft = await _workflowAppService.CreateNewVersionAsync(published.Id);
+
+		var conflict = await Should.ThrowAsync<BusinessException>(() =>
+			_workflowAppService.CreateNewVersionAsync(published.Id));
+
+		conflict.Code.ShouldBe(AdmissionWorkflowErrorCodes.DraftRequired);
+		conflict.Data["DraftId"].ShouldBe(draft.Id);
+		var versions = await _workflowAppService.GetVersionHistoryAsync(published.Id);
+		versions.Count.ShouldBe(2);
+		versions.Count(item => item.Status == AdmissionWorkflowStatus.Draft).ShouldBe(1);
+
+		var otherPublished = await CreateAndPublishCurrentWorkflowAsync("Second admission workflow");
+		var otherDraft = await _workflowAppService.CreateNewVersionAsync(otherPublished.Id);
+		otherDraft.Version.ShouldBe(2);
+		(await _workflowAppService.GetVersionHistoryAsync(otherPublished.Id)).Count.ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task SettingsCode_Workflow_Clone_Default_Name_Gets_A_Unique_Copy_Suffix()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var source = await _workflowAppService.CreateAsync(new CreateUpdateAdmissionWorkflowDto { Name = "Copy naming workflow" });
+		var first = await _workflowAppService.CloneAsync(source.Id, new CloneAdmissionWorkflowDto
+		{
+			Name = $"{source.Name} Copy"
+		});
+		var second = await _workflowAppService.CloneAsync(source.Id, new CloneAdmissionWorkflowDto
+		{
+			Name = $"{source.Name} Copy"
+		});
+
+		first.Name.ShouldBe("Copy naming workflow Copy");
+		second.Name.ShouldBe("Copy naming workflow Copy 2");
+		second.Code.ShouldNotBe(first.Code);
+	}
+
 
 	[Fact]
 	public async Task SettingsCode_Workflows_Should_Create_And_Clone_With_Independent_References()
 	{
 		using var tenant = _currentTenant.Change(TestTenantId);
 		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
-		var first = await _workflowAppService.CreateAsync(new CreateUpdateAdmissionWorkflowDto { Name = "Fresh admission" });
-		var second = await _workflowAppService.CreateAsync(new CreateUpdateAdmissionWorkflowDto { Name = first.Name });
+		var first = await CreateDirectPublicationDraftAsync("Fresh admission");
+		var second = await _workflowAppService.CreateAsync(new CreateUpdateAdmissionWorkflowDto { Name = "Other fresh admission" });
 		var cloneOne = await _workflowAppService.CloneAsync(first.Id, new CloneAdmissionWorkflowDto { Name = "Fresh copy" });
-		var cloneTwo = await _workflowAppService.CloneAsync(first.Id, new CloneAdmissionWorkflowDto { Name = "Fresh copy" });
+		var cloneTwo = await _workflowAppService.CloneAsync(first.Id, new CloneAdmissionWorkflowDto { Name = "Other fresh copy" });
 		new[] { first.Code, second.Code, cloneOne.Code, cloneTwo.Code }.Distinct().Count().ShouldBe(4);
 		first.Code.ShouldStartWith("WF_");
 		(await _workflowAppService.GetAsync(first.Id)).Code.ShouldBe(first.Code);
@@ -54,17 +98,85 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		using var tenant = _currentTenant.Change(TestTenantId);
 		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
 		var first = await _formAppService.CreateAsync(new CreateUpdateAdmissionFormDto { Name = "Registration" });
-		var second = await _formAppService.CreateAsync(new CreateUpdateAdmissionFormDto { Name = first.Name });
+		var second = await _formAppService.CreateAsync(new CreateUpdateAdmissionFormDto { Name = "Registration 2" });
 		var cloneOne = await _formAppService.CloneAsync(first.Id, new CloneAdmissionFormDto { Name = "Registration copy" });
-		var cloneTwo = await _formAppService.CloneAsync(first.Id, new CloneAdmissionFormDto { Name = "Registration copy" });
+		var cloneTwo = await _formAppService.CloneAsync(first.Id, new CloneAdmissionFormDto { Name = "Registration copy 2" });
 		new[] { first.Code, second.Code, cloneOne.Code, cloneTwo.Code }.Distinct().Count().ShouldBe(4);
 		first.Code.ShouldStartWith("FORM_");
 		(await _formAppService.GetAsync(first.Id)).Code.ShouldBe(first.Code);
-		var edited = await _formAppService.UpdateAsync(first.Id, new CreateUpdateAdmissionFormDto
-		{
-			Name = "Registration renamed", ConcurrencyStamp = first.ConcurrencyStamp
-		});
+		var update = System.Text.Json.JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(
+			System.Text.Json.JsonSerializer.Serialize(first))!;
+		update.Name = "Registration renamed";
+		var edited = await _formAppService.UpdateAsync(first.Id, update);
 		edited.Code.ShouldBe(first.Code);
+	}
+
+	[Fact]
+	public async Task AdmissionFormNames_Should_Be_Unique_Case_Insensitively_Across_Purposes()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		await _formAppService.CreateAsync(new CreateUpdateAdmissionFormDto
+		{
+			Name = "MAIN REG form Stage 8th",
+			Purpose = AdmissionFormPurpose.Registration
+		});
+
+		var error = await Should.ThrowAsync<BusinessException>(() => _formAppService.CreateAsync(
+			new CreateUpdateAdmissionFormDto
+			{
+				Name = "  main reg FORM stage 8th  ",
+				Purpose = AdmissionFormPurpose.Inquiry
+			}));
+
+		error.Code.ShouldBe("Admissions.FormNameAlreadyExists");
+		error.Message.ShouldContain("Current");
+	}
+
+	[Fact]
+	public async Task AdmissionFormNames_Should_Report_Archived_And_Allow_Same_Name_Within_A_Version_Family()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var archived = new AdmissionFormDefinition(Guid.NewGuid(), TestTenantId, "Archived form name",
+			"ARCHIVED_FORM_NAME", AdmissionFormLayoutType.SinglePage);
+		archived.Publish(TestUserId);
+		archived.Archive();
+		await WithUnitOfWorkAsync(() => _formRepository.InsertAsync(archived, autoSave: true));
+
+		var archivedAvailability = await _formAppService.CheckNameAvailabilityAsync(" archived form name ");
+		archivedAvailability.IsAvailable.ShouldBeFalse();
+		archivedAvailability.ExistingStatus.ShouldBe(AdmissionFormStatus.Archived);
+		archivedAvailability.Message.ShouldContain("Archived forms");
+
+		var published = new AdmissionFormDefinition(Guid.NewGuid(), TestTenantId, "Version family name",
+			"VERSION_FAMILY_NAME", AdmissionFormLayoutType.SinglePage);
+		published.Publish(TestUserId);
+		await WithUnitOfWorkAsync(() => _formRepository.InsertAsync(published, autoSave: true));
+		var version = await _formAppService.CreateNewVersionAsync(published.Id);
+
+		version.Name.ShouldBe(published.Name);
+		version.Version.ShouldBe(2);
+		var versionAvailability = await _formAppService.CheckNameAvailabilityAsync(version.Name, version.Id);
+		versionAvailability.IsAvailable.ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task AdmissionFormNames_Should_Reject_Update_And_Clone_Duplicates()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var first = await _formAppService.CreateAsync(new CreateUpdateAdmissionFormDto { Name = "First form" });
+		await _formAppService.CreateAsync(new CreateUpdateAdmissionFormDto { Name = "Second form" });
+
+		var updateError = await Should.ThrowAsync<BusinessException>(() => _formAppService.UpdateAsync(
+			first.Id,
+			new CreateUpdateAdmissionFormDto { Name = " second FORM ", ConcurrencyStamp = first.ConcurrencyStamp }));
+		updateError.Code.ShouldBe(AdmissionFormErrorCodes.NameAlreadyExists);
+
+		var cloneError = await Should.ThrowAsync<BusinessException>(() => _formAppService.CloneAsync(
+			first.Id, new CloneAdmissionFormDto { Name = "SECOND FORM" }));
+		cloneError.Code.ShouldBe(AdmissionFormErrorCodes.NameAlreadyExists);
 	}
 
 	[Fact]
@@ -78,11 +190,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await WithUnitOfWorkAsync(() => _formRepository.InsertAsync(legacyForm, autoSave: true));
 		var published = await _formAppService.GetAsync(legacyForm.Id);
 		var draft = await _formAppService.CreateNewVersionAsync(published.Id);
-		var edited = await _formAppService.UpdateAsync(draft.Id, new CreateUpdateAdmissionFormDto
-		{
-			Name = "Updated registration", Code = " ", Purpose = draft.Purpose,
-			LayoutType = draft.LayoutType, ConcurrencyStamp = draft.ConcurrencyStamp
-		});
+		var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+		input.Name = "Updated registration";
+		input.Code = " ";
+		var edited = await _formAppService.UpdateAsync(draft.Id, input);
 		edited.Code.ShouldBe(published.Code);
 		edited.Version.ShouldBe(2);
 		edited.ParentVersionId.ShouldBe(published.Id);
@@ -107,9 +218,19 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var input = new CreateUpdateAdmissionCycleDto
 		{
 			Name = "Admission 2026-27", AcademicYearId = board.AcademicYearId,
-			StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31)
+			StartDate = DateTime.UtcNow.Date.AddDays(7), EndDate = DateTime.UtcNow.Date.AddDays(60)
 		};
 		var first = await service.CreateAsync(input);
+		input.Name = "  admission 2026-27  ";
+		(await Should.ThrowAsync<Volo.Abp.BusinessException>(() => service.CreateAsync(input)))
+			.Code.ShouldBe(AdmissionErrorCodes.CycleNameAlreadyExists);
+		(await Should.ThrowAsync<Volo.Abp.BusinessException>(() => service.UpdateAsync(first.Id,
+			new CreateUpdateAdmissionCycleDto
+			{
+				Name = "Past application window", AcademicYearId = input.AcademicYearId,
+				StartDate = DateTime.UtcNow.Date.AddDays(-2), EndDate = input.EndDate, ConcurrencyStamp = first.ConcurrencyStamp
+			}))).Code.ShouldBe(AdmissionErrorCodes.CycleWindowDateTooEarly);
+		input.Name = "Second admission period";
 		var second = await service.CreateAsync(input);
 		var cloneInput = new CloneAdmissionCycleDto
 		{
@@ -117,17 +238,37 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			StartDate = input.StartDate, EndDate = input.EndDate
 		};
 		var cloneOne = await service.CloneAsync(cloneInput);
+		(await Should.ThrowAsync<Volo.Abp.BusinessException>(() => service.CloneAsync(cloneInput)))
+			.Code.ShouldBe(AdmissionErrorCodes.CycleNameAlreadyExists);
+		cloneInput.Name = "Second admission copy";
 		var cloneTwo = await service.CloneAsync(cloneInput);
 		new[] { first.Code, second.Code, cloneOne.Code, cloneTwo.Code }.Distinct().Count().ShouldBe(4);
 		first.Code.ShouldStartWith("CYCLE_");
 		(await service.GetAsync(first.Id)).Code.ShouldBe(first.Code);
 
+		var archived = new AdmissionCycle(Guid.NewGuid(), TestTenantId, "Archived intake É", "ARCHIVED-INTAKE",
+			input.AcademicYearId, input.StartDate, input.EndDate);
+		archived.Publish(TestUserId, DateTime.UtcNow);
+		archived.Close();
+		archived.Archive();
+		await WithUnitOfWorkAsync(() => _cycleRepository.InsertAsync(archived, autoSave: true));
+		input.Name = "  ARCHIVED Intake é ";
+		(await Should.ThrowAsync<Volo.Abp.BusinessException>(() => service.CreateAsync(input)))
+			.Code.ShouldBe(AdmissionErrorCodes.ArchivedCycleNameAlreadyExists);
+		input.ConcurrencyStamp = second.ConcurrencyStamp;
+		(await Should.ThrowAsync<Volo.Abp.BusinessException>(() => service.UpdateAsync(second.Id, input)))
+			.Code.ShouldBe(AdmissionErrorCodes.ArchivedCycleNameAlreadyExists);
+		input.Name = "Legacy admission";
 		input.Code = "ADMISSION_2026";
 		var legacy = await service.CreateAsync(input);
 		input.Code = string.Empty;
 		input.Name = "Admission period renamed";
 		input.ConcurrencyStamp = legacy.ConcurrencyStamp;
-		(await service.UpdateAsync(legacy.Id, input)).Code.ShouldBe("ADMISSION_2026");
+		var renamed = await service.UpdateAsync(legacy.Id, input);
+		renamed.Code.ShouldBe("ADMISSION_2026");
+		input.Name = "  ADMISSION Period RENAMED ";
+		input.ConcurrencyStamp = renamed.ConcurrencyStamp;
+		(await service.UpdateAsync(legacy.Id, input)).Name.ShouldBe("ADMISSION Period RENAMED");
 	}
 
 	[Theory]

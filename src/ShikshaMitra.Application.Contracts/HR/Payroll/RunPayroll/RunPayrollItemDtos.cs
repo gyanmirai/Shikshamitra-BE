@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -23,6 +24,10 @@ public class RunPayrollItem
 	/// Indicates whether payroll is already finalized/locked for this employee in the selected month.
 	/// </summary>
 	public bool IsLocked { get; set; }
+	public bool IsSubmitted { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool HasPendingSectionReview { get; set; }
+	public bool IsIssuedWithoutRegisterDetails { get; set; }
 
 	/// <summary>
 	/// Review state for lock gating: PENDING, REVIEWED, or LOCKED.
@@ -75,6 +80,7 @@ public class RunPayrollItem
 	public double TotalDeduction { get; set; }
 	public double EmployerContributionTotal { get; set; }
 	public double EmployerCost { get; set; }
+	public ShikshaMitra.HR.Payroll.Templates.SalaryProtectionResult? SalaryProtection { get; set; }
 	public Guid? CompensationRevisionId { get; set; }
 	public int? CompensationRevisionNumber { get; set; }
 	public string? CompensationSalaryBasis { get; set; }

@@ -3,7 +3,7 @@ module: student
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-11-02
+updated_on: 2026-11-16
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -16,9 +16,9 @@ TL;DR: setup commands produce validated offering defaults, while inquiry and app
 
 1. Select an accessible medium and read its houses, scoped students and divisions.
 2. With Add and sufficient configuration scope, create or update a house.
-3. Select eligible enrolled students and preview assignment or removal. Review affected house leaders, then submit the current preview atomically.
+3. Preview assignment for selected enrollments or for the entire division. Entire-division assignment uses unassigned students by default, with an explicit option to include students assigned to other houses. Removal uses selected enrollments. Review departing House Leaders before committing the preview atomically.
 4. Select or clear a house leader from eligible members, or independently select or clear a division leader. Replacements require the current concurrency stamp and authority over the affected records.
-5. Delete only an empty house using Delete authority. Legacy House Settings retains the same population safeguard.
+5. Delete only an empty house using Delete authority through the House Management API.
 
 Server commands recheck the current tenant, active actor, exact action grant, scope and reviewed state. A failed batch commits no partial membership changes. There is no automatic year carry-forward. See the [API contract](./api.md#house-management) and [frontend workflow](../../../../Shikshamitra-FE/docs/student/workflows.md#house-management).
 
@@ -68,11 +68,11 @@ For new explicit Father/Mother admissions, use this sibling branch:
 6. If the child was already activated before the parent's first manual account preparation, Link Parent uses the same confirmed selection without replaying student setup. This also supports completed cases with optional parent access; it does not prepare a new parent or send sibling credentials.
 7. After owner setup, the existing portal students API returns the parent's eligible linked children. Mobile-client refresh behavior requires separate app verification.
 
-1. Configure student and parent/guardian login requirements in Onboarding Settings. Existing delivery mode, timing and guardian relationship preferences retain their compatibility behavior.
-2. Finalize Admissions; common checks and published document requirements are inherited automatically. Pending cases adopt current account requirements without rewriting their frozen document policies. Activated, completed and cancelled cases retain their snapshots. Complete placement, identifiers and required document evidence; required evidence cannot be waived through an onboarding override.
-3. Activate enrollment; automatic mode retains its existing grants and owner checks. In manual Credentials, select the account type and saved recipient, then use Send Credentials.
-4. The command validates current email provenance, saved account requirements and timing, readiness, tenant/scope and identity authority before preparing or safely reusing the account and queuing one intent transactionally. Explicit manual requests may send with automatic email Off; school/case automatic-email flags stay unchanged. Staff authorization is audited without claiming mailbox ownership was verified.
-5. Activation-timed requests dispatch after commit. Completion-timed requests remain Pending until required non-email handoffs complete, avoiding a deadlock when both accounts are required. The worker rechecks actor scope, exact grants, active enrollment, owner provenance, mailbox and documents before preparing/sending credentials. Finance remains unchanged and is not a new payment gate.
+1. Staff selects Student, Parent or both in Student Setup and reviews each saved email. Global App Login settings are retired; both login types are available on request. No selection creates accounts or emails.
+2. Finalize Admissions; common checks and published document requirements are inherited automatically. Effective login policy is optional/manual; historical snapshots and frozen document policies remain intact. Complete placement, identifiers and required document evidence; required evidence cannot be waived through an onboarding override.
+3. Save & Activate commits enrollment before preparing selected login accounts and sending selected details. Existing sibling parents link without a new credential email. For active students, staff can send later from App Login.
+4. The command validates current email provenance, required readiness, tenant/scope and identity authority before preparing or safely reusing the selected account and queuing one explicit intent transactionally. Staff authorization is audited without claiming mailbox ownership was verified.
+5. Explicit staff requests dispatch after activation commits. Retired school timing choices do not delay delivery. The worker rechecks actor scope, exact grants, active enrollment, owner provenance, mailbox and documents before preparing/sending credentials. Finance remains unchanged and is not a new payment gate.
 6. The owner uses the secure setup link to confirm email and choose their password. An existing verified Parent links another child without password changes.
 7. Failed/interrupted delivery remains visible for controlled retry; Sent records sender acceptance. Repeated access emails do not reveal an existing password.
 8. Records terminal application unlinks the child immediately; eligible siblings remain available to the Parent. A reviewed correction checks exact recorded links before restoration.
@@ -210,7 +210,7 @@ Bulk preview and creation resolve each selected Standard's own school level befo
 
 Fresh General admission uses a linked Inquiry, while the authenticated special Registration command supports RTE/Management/Staff offerings with DirectRegistration or retained compatible Both routing.
 RTE must start at a Form stage without Inquiry or Assessment.
-The same cycle/class can have separate General and RTE offerings, each using its own published workflow, without increasing the shared class capacity.
+The same cycle/class can have separate General and RTE offerings, each using its own published workflow, while keeping their independent admission process.
 Existing applications retain their frozen runtime; the internal Student Records return coordinator retains its independent governed entry path.
 
 ### Start a special-track Registration
@@ -285,10 +285,14 @@ Legacy mobile-only family linking remains compatible and does not acquire the ne
 
 ## Inquiry and application runtime
 
+Anonymous Inquiry capture omits school-sibling controls and retains a different child's same-contact submission for staff review. Before handoff, staff can confirm an existing pending target against a selected saved child and Father/Mother; a contact match alone does not link them. New-inquiry Add sibling remains separate. Already-started or otherwise linked targets require their existing governed path rather than this pending-only command. Confirmation preserves source/shared identities and the target's original capture. Available compatible parent details then fill Registration automatically at creation or a later initial-draft read, without a review/copy command; normal Save persists target-only values and authorship. Missing or conflicting parent fields remain normal configured fields. App Login reuse still requires its own current account/recipient authorization.
+
 Configure the required student name and a coherent primary adult name/mobile in the Inquiry form before publishing it. The form publisher reports missing, optional, read-only or conditionally hidden minimum questions instead of the capture runtime adding its own controls. Use generic Guardian fields or a bound Father/Mother contact pair; configure Primary parent when both structured contact paths are available. Staff create/edit resolve the selected person's own details, preserve legacy saved identity, and retain explicit sibling confirmation. Public capture uses configured answers without synthetic identity questions and retains public-link attribution and its existing restricted trust level. See [Inquiry contracts](./api.md#inquiry-management-apis).
 
 Inquiry creation checks cycle consistency and shared offering availability before validating inquiry form values.
 Legacy create-time duplicate enforcement stays in the selected admission cycle; the new parent flow also requires explicit existing/separate family choice when a scoped saved-parent contact matches.
+
+Inquiry updates allow different children to share a parent mobile. Within the same admission cycle, another inquiry sharing that mobile or the saved family blocks the edit when its normalized student name matches and DOB matches or is missing. Distinct known birth dates remain distinguishable. This check also runs when the mobile is unchanged. `Admissions.InquiryDuplicateStudent` supplies a localized validation message without exposing candidate records. A contact edit never links families or grants portal access; staff still use the existing explicit sibling confirmation command after saving.
 Duplicate precheck suggests scoped prior-cycle families through saved Father/Mother email/mobile contacts; name-only signals do not cross cycles.
 Application start checks the same availability service, validates any linked inquiry, and freezes the offering's published workflow and application form references.
 Later changes to offering defaults affect only future runtime records.
@@ -303,9 +307,9 @@ Once the inquiry is handed off, its details and qualification remain locked and 
 
 ## Configure and publish a workflow
 
-1. Create a draft identity and, optionally, its stages and routes in the same request. A selected template's published Registration form is attached to its Form stage. The workflow may also store a published Inquiry form as a default for future Offerings; it does not replace the Offering's own Inquiry form reference. Clone, new-version, and rollback operations preserve this default.
+1. Create a draft identity and, optionally, its stages and routes in the same request. Blank workflow setup creates an empty draft identity before the journey is configured. A selected template's published Registration form is attached to its Form stage. The workflow may also store a published Inquiry form as a default for future Offerings; it does not replace the Offering's own Inquiry form reference. Clone, new-version, and rollback operations preserve this default.
 2. Select only Form (1), Assessment (2), Payment (4), Documents (5), or Admission decision (7) from the server registry. Eligibility (3), Review (6) and Offer (8) are retired and reject publication/runtime commands without renumbering stored enum values. Inquiry, Seat, Enrollment, and Custom remain registered for immutable historical workflows but are deprecated and not selectable for new stages. Appointment remains non-selectable until its runtime scheduling and completion flow is available. The Approval enum value is retained for compatibility and is presented to schools as **Admission decision**.
-3. Mark exactly one entry stage and at least one terminal stage. Schools may choose any stage type as an ending, including Form and Assessment. A single stage may be both entry and ending. Ending stages have no outgoing routes; their configured completion requirements still apply.
+3. Mark exactly one entry stage and place an Admission decision last. Only the last stage is marked End of Journey, and that stage has no outgoing routes. Earlier Admission decision stages may route to later stages. A single Admission decision may be both entry and ending. Saving journey changes and publishing require the final decision. Published versions continue to run using their saved graph.
 4. Add controlled conditional transitions and at most one default route per source stage. Each conditional route from a stage uses a unique non-negative priority; a route without a condition is always the single default route. Condition fields must use the server allowlist for supported application, assessment, document and admission-decision facts; Payment status is feeStructureConfirmed rather than monetary settlement. Retired stage and old payment balance facts are not valid new transition conditions.
    A required stage cannot enable ordinary manual skip. Stage types without a runtime-ready handler are publication errors, not advisory warnings.
 
@@ -318,8 +322,13 @@ Every new form version carries an Inquiry or Registration purpose. Clone and new
 6. Publish the validated version immediately with Workflow Add authority and a current concurrency
    stamp. Stored maker-checker settings do not gate publication; no scheduling or notification
    configuration is part of this flow. The previous published version becomes Superseded.
-7. Create a new immutable version for later edits. Existing Offerings and Applications continue to
-   use their pinned Published, Superseded, or Archived version.
+7. Create a new immutable version for later edits. Only one pending version is permitted in a
+   workflow family. A repeated request returns `Admissions.WorkflowDraftRequired` with the existing
+   `DraftId`; workflow-list clients should offer a direct link to that draft. Version creation uses
+   the workflow-family publication lock so concurrent requests cannot create duplicate drafts.
+   Independent clones use a distinct workflow code and default to `[Workflow Name] Copy`, then
+   `[Workflow Name] Copy 2`, and so on when that name is already reserved. Existing Offerings and
+   Applications continue to use their pinned Published, Superseded, or Archived version.
 8. Historical scheduled records do not auto-publish. An explicit publish request revalidates and
    publishes an eligible historical schedule immediately, preserving its existing audit history.
 9. Archive a Published or Superseded version only when the existing usage rule permits it.
@@ -329,7 +338,6 @@ Publication and Offering activation validate different scopes. Workflow publicat
 
 Version-history reads include every version's complete stages and transitions plus Offering, distinct Campus, and Application usage counts. School-wide offerings with no Campus are reported as school-wide scope rather than being invented as a Campus. This lets authorized clients compare historical configuration and copy a selected immutable version into the next Draft without changing published versions or applications already pinned to them.
 
-The permission-protected workflow Usage read derives runtime analytics from the selected version's workflow and stage instances. It reports started, active, completed, completion-rate, duration, stage throughput, skips, and oldest active timestamps without combining metrics across immutable versions.
 
 The frontend presents routes under **What happens next?** on their source stage instead of exposing a separate technical Transitions workspace. The persisted transition graph remains authoritative: visual display order never determines the entry stage or runtime routing, and existing published definitions are not rewritten.
 
@@ -368,17 +376,18 @@ Resource coordination has a precise boundary: Assessment writes check the curren
 2. Publication normalizes uploads at the active stage, disables waivers/independent review and clears earlier Form-stage collection.
 3. Upload evidence, accept it or request a reasoned replacement through existing permission, scope and concurrency checks. Replacements need fresh acceptance; prior revisions remain readable.
 4. Resolve every applicable mandatory requirement before advancing. Missing required uploads and unavailable class context fail closed.
+   When Documents comes before Registration, accepted evidence can advance a Draft application to the next configured stage without filling/submitting the form. Draft readiness and the advance command both enforce evidence and routing; they do not use Onboarding deferral for missing, pending, rejected or replaced required evidence.
 5. Finalize an Approved completed journey; link accepted evidence to the Student in the finalization unit of work and continue operational Onboarding. Mapped uploads can satisfy corresponding onboarding documents; unmet onboarding requirements retain their scoped upload flow.
 
 `standardIds: null` or omitted means All classes. Selected IDs must be nonempty, unique and tenant-local. Conditional requirement configuration and physical-original/evidence-mode setup are not offered in the supported editor.
 
 ## Check eligibility
 
-Eligibility, Review, and Offer are retired Admission Stage types. New drafts cannot select them, publication rejects them, application workspaces do not mount their working panels, and their direct admission operations reject unsupported stages. Existing enum numbers and stored audit records remain intact. Inquiry qualification, Student Records reviews, class capacity, and Finance ownership are separate contracts.
+Eligibility, Review, and Offer are retired Admission Stage types. New drafts cannot select them, publication rejects them, application workspaces do not mount their working panels, and their direct admission operations reject unsupported stages. Existing enum numbers and stored audit records remain intact. Inquiry qualification, Student Records reviews, division placement, and Finance ownership are separate contracts.
 
 ## Managed Review workflow
 
-Eligibility, Review, and Offer are retired Admission Stage types. New drafts cannot select them, publication rejects them, application workspaces do not mount their working panels, and their direct admission operations reject unsupported stages. Existing enum numbers and stored audit records remain intact. Inquiry qualification, Student Records reviews, class capacity, and Finance ownership are separate contracts.
+Eligibility, Review, and Offer are retired Admission Stage types. New drafts cannot select them, publication rejects them, application workspaces do not mount their working panels, and their direct admission operations reject unsupported stages. Existing enum numbers and stored audit records remain intact. Inquiry qualification, Student Records reviews, division placement, and Finance ownership are separate contracts.
 
 ## Run a managed Form stage
 
@@ -400,11 +409,13 @@ Legacy Admission record, verification, waiver and reversal commands are unavaila
 
 ### Confirm the actual joining date before collection
 
+Authorized staff can save the actual joining date for an upcoming Payment step after confirming its fee structure. This uses the same pending-stage preparation eligibility as fee-structure selection and neither advances the workflow nor creates Finance dues. Joining-date preview and policy selection remain available during active Payment or eligible Onboarding.
+
 The Payment workspace can confirm the same actual joining date used by Registration and Onboarding. Registration supplies the initial saved value when present; Payment also supports a form without a joining-date field. Candidate preview calls the existing Finance calculator without creating accounts, dues, or payments. Staff confirm the date with the current application stamp before using the existing Finance preparation endpoint. The application stores the shared fact, synchronizes explicit bound/legacy current form answers and captured admission data, and records an audit event while preserving submitted snapshots. After any fee assignment is prepared, both Payment and Registration date changes are locked for controlled Finance correction. Collection deferral remains independent and performs no date confirmation or monetary write; an unfinished Onboarding case can capture a missing date before its first preparation.
 
 ## Run a managed Offer stage
 
-Eligibility, Review, and Offer are retired Admission Stage types. New drafts cannot select them, publication rejects them, application workspaces do not mount their working panels, and their direct admission operations reject unsupported stages. Existing enum numbers and stored audit records remain intact. Inquiry qualification, Student Records reviews, class capacity, and Finance ownership are separate contracts.
+Eligibility, Review, and Offer are retired Admission Stage types. New drafts cannot select them, publication rejects them, application workspaces do not mount their working panels, and their direct admission operations reject unsupported stages. Existing enum numbers and stored audit records remain intact. Inquiry qualification, Student Records reviews, division placement, and Finance ownership are separate contracts.
 
 ## Run a legacy managed Seat stage
 
@@ -412,7 +423,7 @@ Seat is not selectable in new workflow drafts. Published workflow versions and a
 
 For those historical journeys, capacity, expiry, and waitlist facts remain server-computed. Confirm, renew, release, promote, or adjust capacity only when the returned server capability permits it; every action records immutable history. Staff should refresh and retry after a concurrency conflict instead of overwriting a newer allocation decision.
 
-Room-derived class capacity is configured by assigning Institute Setup rooms to a class from Admission Offering details. Its shared remaining-seat count is a warning only and does not reserve seats or implement a waitlist. Any future offering-level reservation and waitlist contract remains separate from this class-capacity display and from the historical managed Seat stage.
+Admission Offering details no longer configure rooms or show admission capacity. Staff/public Inquiry and Registration intake are independent of room and historical Seat-pool occupancy. Historical Seat-stage actions still govern their own later workflow step; actual Student Setup division placement still enforces division strength and live reservations. Shared division-derived class capacity remains future backlog only.
 ## Student dashboard reads
 
 1. Authenticate with Dashboard.View; resolve an active user and role membership from the tenant database.
@@ -432,3 +443,14 @@ A verified persisted guardian or student-self association can upload and submit 
 Portal and standalone staff photo submissions/application acquire a tenant/student PostgreSQL transaction row fence before querying active requests or the snapshot. They use ReadCommitted so a waiting request sees the prior commit. The fence is a no-op update of the Student concurrency stamp: it holds the row lock and creates an MVCC version without changing semantic fields. Admission photo review joins its existing transaction; a prior Serializable snapshot aborts safely with ConcurrencyConflict if another photo transaction committed first. Other sections retain their existing isolation and approval actor checks. The immutable approval policy decides Pending versus immediate application. The shared application path rechecks the portal requester's live account, association, View/Add grants, eligibility and masking, including when a staff reviewer applies the approved change. Revocation or stale state becomes Conflict and retains the previous official image.
 
 No delete endpoint, grant reseeding, administrator impersonation, schema migration or parallel photo store is introduced. Drafts and previously applied blobs remain available to existing Records history; this feature does not delete referenced assets. Image selection/cropping and local cache handling belong to the mobile client; the backend accepts only the constrained upload contract.
+
+## Student setup guidance
+
+1. Read visit status using the authenticated active school identity and existing Student configuration View grants.
+2. Record the authorized configuration entry; only the first visitor in that school receives `firstVisit: true`.
+3. Select an authorized academic year and optional medium/class, then read effective configuration presence.
+4. Save each setting through its existing owner; the guide only persists current stage, current setting and visible deferrals with the latest year concurrency stamp.
+5. Finish the review to record reviewer/time metadata; reopening or changing guide progress invalidates the earlier review.
+
+Progress belongs to the academic year and is shared between authorized staff.
+Hidden deferrals survive partial-permission saves, and stale writes require a refresh.

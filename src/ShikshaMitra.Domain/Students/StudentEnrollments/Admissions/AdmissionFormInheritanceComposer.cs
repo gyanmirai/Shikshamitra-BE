@@ -12,7 +12,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public static class AdmissionFormInheritanceComposer
 {
 	public static AdmissionFormInheritanceComposition Compose(
-		AdmissionFormSchema registration, AdmissionFormSchema? inquiry, AdmissionFormInheritancePolicy policy)
+		AdmissionFormSchema registration, AdmissionFormSchema? inquiry, AdmissionFormInheritancePolicy policy,
+		int? coreFieldPolicyVersion = null)
 	{
 		var result = new AdmissionFormInheritanceComposition { Definition = Clone(registration) };
 		if (!policy.Enabled || inquiry == null) return result;
@@ -23,6 +24,7 @@ public static class AdmissionFormInheritanceComposer
 			return result;
 		}
 		var targetFields = result.Definition.Sections.SelectMany(section => section.Fields).ToList();
+		var replacedAcademicParents = new List<AdmissionFormSchemaField>();
 		var authoredEmptySections = result.Definition.Sections.Where(section => section.Fields.Count == 0).Select(section => section.Id).ToHashSet();
 		if (targetFields.GroupBy(field => field.Code, StringComparer.OrdinalIgnoreCase).Any(group => group.Count() > 1))
 		{
@@ -30,7 +32,7 @@ public static class AdmissionFormInheritanceComposer
 			return result;
 		}
 		var targetsByCode = targetFields.ToDictionary(field => field.Code, StringComparer.OrdinalIgnoreCase);
-		var targetGroups = targetFields.GroupBy(field => MatchIdentity(field, registration.Id), StringComparer.OrdinalIgnoreCase).ToList();
+		var targetGroups = targetFields.GroupBy(field => MatchIdentity(field, registration.Id, targetFields), StringComparer.OrdinalIgnoreCase).ToList();
 		if (targetGroups.Any(group => group.Count() > 1))
 		{
 			Issue(result, "DuplicateRegistrationIdentity", "The Registration form includes the same question more than once.");
@@ -46,7 +48,7 @@ public static class AdmissionFormInheritanceComposer
 			var source = sourceFields.SingleOrDefault(field => string.Equals(field.Code, mapping.SourceFieldCode, StringComparison.OrdinalIgnoreCase));
 			if (source == null || !targetsByCode.TryGetValue(mapping.RegistrationFieldCode, out var target) ||
 				source.BindingType != AdmissionFormBindingType.Custom || target.BindingType != AdmissionFormBindingType.Custom ||
-				!mappings.TryAdd(source.Code, MatchIdentity(target, registration.Id)))
+				!mappings.TryAdd(source.Code, MatchIdentity(target, registration.Id, targetFields)))
 			{
 				Issue(result, "InvalidMapping", "Choose one existing custom question on each side when confirming a shared question.");
 			}
@@ -57,7 +59,7 @@ public static class AdmissionFormInheritanceComposer
 		var seenSourceIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var field in sourceFields)
 		{
-			var identity = mappings.GetValueOrDefault(field.Code) ?? MatchIdentity(field, inquiry.Id);
+			var identity = mappings.GetValueOrDefault(field.Code) ?? MatchIdentity(field, inquiry.Id, sourceFields);
 			identities[field.Code] = identity;
 			if (!seenSourceIdentities.Add(identity))
 				Issue(result, "DuplicateSourceIdentity", "The Inquiry form includes the same question more than once.", identity);
@@ -67,11 +69,16 @@ public static class AdmissionFormInheritanceComposer
 		// Legacy requiredness/placement overrides remain readable policy metadata, but cannot
 		// alter Inquiry-owned definitions. Frozen application schemas are never recomposed.
 		var inquiryStepper = inquiry.LayoutType == AdmissionFormLayoutType.Stepper;
-		var combinedStepper = registration.LayoutType == AdmissionFormLayoutType.Stepper || inquiryStepper;
+		var useRegistrationSteps = policy.UseRegistrationSteps == true;
+		var combinedStepper = registration.LayoutType == AdmissionFormLayoutType.Stepper || (!useRegistrationSteps && inquiryStepper);
+		var firstRegistrationSection = useRegistrationSteps && combinedStepper
+			? result.Definition.Sections.OrderBy(section => section.StepDisplayOrder ?? section.DisplayOrder)
+				.ThenBy(section => section.DisplayOrder).FirstOrDefault()
+			: null;
 		result.Definition.LayoutType = combinedStepper ? AdmissionFormLayoutType.Stepper : AdmissionFormLayoutType.SinglePage;
 		if (registration.LayoutType == AdmissionFormLayoutType.SinglePage)
 			foreach (var section in result.Definition.Sections)
-				SetSinglePageStep(section, registration, combinedStepper, registration.Id, "REGISTRATION_PAGE", 0);
+				SetSinglePageStep(section, registration, combinedStepper || useRegistrationSteps, registration.Id, "REGISTRATION_PAGE", 0);
 		var languages = registration.SupportedLanguages.Concat(inquiry.SupportedLanguages).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 		var sectionCodes = result.Definition.Sections.Select(section => section.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		var nextSectionOrder = 0;
@@ -80,6 +87,8 @@ public static class AdmissionFormInheritanceComposer
 		var sourceStepOrders = inquiry.Sections
 			.GroupBy(section => section.StepId ?? section.Id).OrderBy(group => group.Min(section => section.StepDisplayOrder ?? section.DisplayOrder))
 			.Select((group, index) => new { group.Key, Order = nextStepOrder + index }).ToDictionary(item => item.Key, item => item.Order);
+		var sourceStepCodes = inquiry.Sections.GroupBy(section => section.StepId ?? section.Id)
+			.ToDictionary(group => group.Key, group => "INQ_" + (group.OrderBy(section => section.DisplayOrder).First().StepCode ?? group.OrderBy(section => section.DisplayOrder).First().Code));
 		foreach (var repeated in inquiry.Sections.Where(section => section.IsRepeatable))
 		{
 			var dataFields = repeated.Fields.Where(field => field.FieldType != AdmissionFormFieldType.Static).ToList();
@@ -94,7 +103,10 @@ public static class AdmissionFormInheritanceComposer
 				return result;
 			}
 		}
-		foreach (var sourceSection in inquiry.Sections.OrderBy(section => section.DisplayOrder))
+		var orderedSourceSections = useRegistrationSteps && inquiryStepper
+			? inquiry.Sections.OrderBy(section => sourceStepOrders[section.StepId ?? section.Id]).ThenBy(section => section.DisplayOrder)
+			: inquiry.Sections.OrderBy(section => section.DisplayOrder);
+		foreach (var sourceSection in orderedSourceSections)
 		{
 			var inheritedSection = Clone(sourceSection);
 			inheritedSection.FormDefinitionId = registration.Id;
@@ -102,20 +114,38 @@ public static class AdmissionFormInheritanceComposer
 			inheritedSection.Id = StableId(registration.Id, inquiry.Id, inheritedSection.Code);
 			sourceSectionIds.Add(inheritedSection.Id);
 			inheritedSection.DisplayOrder = nextSectionOrder++;
-			inheritedSection.FieldsPerRow = inquiry.FieldsPerRow;
+			// Registration's Grid Layout is the effective layout for the combined form,
+			// including sections copied from the selected Inquiry version.
+			inheritedSection.FieldsPerRow = registration.FieldsPerRow;
 			inheritedSection.Fields = [];
 			FillTranslations(inheritedSection.Translations, inquiry.DefaultLanguage, languages, sourceSection.Name, null, null);
 			inheritedSection.VisibilityRuleJson = Rewrite(sourceSection.VisibilityRuleJson, codeMap);
 			inheritedSection.StepVisibilityRuleJson = Rewrite(sourceSection.StepVisibilityRuleJson, codeMap);
-			if (inquiryStepper)
+			if (useRegistrationSteps)
+			{
+				if (inquiryStepper)
+					inheritedSection.VisibilityRuleJson = CombineVisibilityRules(inheritedSection.VisibilityRuleJson, inheritedSection.StepVisibilityRuleJson);
+				if (combinedStepper && firstRegistrationSection != null)
+				{
+					inheritedSection.StepId = firstRegistrationSection.StepId ?? firstRegistrationSection.Id;
+					inheritedSection.StepCode = firstRegistrationSection.StepCode ?? firstRegistrationSection.Code;
+					inheritedSection.StepName = firstRegistrationSection.StepName ?? firstRegistrationSection.Name;
+					inheritedSection.StepDisplayOrder = firstRegistrationSection.StepDisplayOrder ?? firstRegistrationSection.DisplayOrder;
+					inheritedSection.StepVisibilityRuleJson = null;
+				}
+				else SetSinglePageStep(inheritedSection, registration, true, registration.Id, "REGISTRATION_PAGE", 0);
+			}
+			else if (inquiryStepper)
 			{
 				inheritedSection.StepId = StableId(registration.Id, inquiry.Id, "STEP:" + (sourceSection.StepId ?? sourceSection.Id));
-				inheritedSection.StepCode = "INQ_" + (sourceSection.StepCode ?? sourceSection.Code);
+				inheritedSection.StepCode = sourceStepCodes[sourceSection.StepId ?? sourceSection.Id];
 				inheritedSection.StepName = sourceSection.StepName ?? sourceSection.Name;
 				inheritedSection.StepDisplayOrder = sourceStepOrders[sourceSection.StepId ?? sourceSection.Id];
 			}
 			else
 				SetSinglePageStep(inheritedSection, inquiry, combinedStepper, registration.Id, "INQUIRY_PAGE", nextStepOrder);
+			if (!useRegistrationSteps && inheritedSection.StepCode != null && sourcePolicy.StepNames.TryGetValue(inheritedSection.StepCode, out var stepName))
+				inheritedSection.StepName = stepName;
 			var contextSection = Clone(inheritedSection);
 			foreach (var source in sourceSection.Fields.OrderBy(field => field.DisplayOrder))
 			{
@@ -144,6 +174,16 @@ public static class AdmissionFormInheritanceComposer
 				FillTranslations(inherited.Translations, inquiry.DefaultLanguage, languages, source.Label, source.Placeholder, source.HelpText);
 				// The source definition owns all answer requirements and settings.
 				inherited.Required = source.Required;
+				var registrationRequiresCoreIdentity = (target?.Required == true || coreFieldPolicyVersion == 1) && identity is
+					"system:APPLICANT.DATEOFBIRTH" or "system:APPLICANT.GENDER";
+				if (registrationRequiresCoreIdentity)
+				{
+					// DOB and Gender are mandatory Registration identity. Apply that requirement
+					// to this composed clone only; Inquiry stays unchanged and other inherited
+					// questions remain source-owned.
+					inherited.Required = true;
+					inherited.RequiredRuleJson = null;
+				}
 				if (source.BindingKey?.StartsWith("Inquiry.", StringComparison.OrdinalIgnoreCase) == true)
 				{
 					inherited.ReadOnly = true;
@@ -158,7 +198,8 @@ public static class AdmissionFormInheritanceComposer
 					var targetSection = result.Definition.Sections.Single(section => section.Fields.Contains(target));
 					if (source.FieldType != target.FieldType)
 						Issue(result, "FieldTypeConflict", "The linked question has incompatible answer types. Correct its definition before enabling inheritance.", identity);
-					if (IsChoice(source.FieldType) && !EquivalentOptions(inherited.OptionsJson, target.OptionsJson))
+					if (IsChoice(source.FieldType) && !EquivalentOptions(inherited.OptionsJson, target.OptionsJson) &&
+						!SourceOwnedAcademicMatch(source, target, identity))
 						Issue(result, "OptionsConflict", "The linked question has different option values. Review the source question before enabling inheritance.", identity);
 					if (sourceSection.IsRepeatable != targetSection.IsRepeatable ||
 						(sourceSection.IsRepeatable && (sourceSection.MinEntries != targetSection.MinEntries || sourceSection.MaxEntries != targetSection.MaxEntries)))
@@ -166,7 +207,7 @@ public static class AdmissionFormInheritanceComposer
 					if (!string.IsNullOrWhiteSpace(targetSection.VisibilityRuleJson) || !string.IsNullOrWhiteSpace(targetSection.StepVisibilityRuleJson) ||
 						(!string.IsNullOrWhiteSpace(target.VisibilityRuleJson) && !string.Equals(target.VisibilityRuleJson, inherited.VisibilityRuleJson, StringComparison.Ordinal)))
 						Issue(result, "VisibilityConflict", "Move this shared question to an unconditional Registration section so its Inquiry visibility stays authoritative.", identity);
-					if (!string.IsNullOrWhiteSpace(target.RequiredRuleJson) && !EquivalentJson(target.RequiredRuleJson, inherited.RequiredRuleJson))
+					if (!registrationRequiresCoreIdentity && !string.IsNullOrWhiteSpace(target.RequiredRuleJson) && !EquivalentJson(target.RequiredRuleJson, inherited.RequiredRuleJson))
 						Issue(result, "RequiredRuleConflict", "The Registration question has a different conditional requirement. Keep the Inquiry rule unchanged before reusing it.", identity);
 					if (!string.IsNullOrWhiteSpace(target.ValidationJson) && !EquivalentJson(target.ValidationJson, inherited.ValidationJson))
 						Issue(result, "ValidationConflict", "The Registration question has different validation. Keep the Inquiry validation unchanged before reusing it.", identity);
@@ -178,6 +219,16 @@ public static class AdmissionFormInheritanceComposer
 						inherited.BindingKey = target.BindingKey;
 					}
 					targetSection.Fields.Remove(target);
+					if (ReadAcademicSource(source).Key == "Standards" && ReadAcademicSource(target).Key == "StandardsByMedium")
+					{
+						var medium = targetFields.FirstOrDefault(field => field.Code == ReadAcademicSource(target).Parent);
+						var board = medium == null ? null : targetFields.FirstOrDefault(field => field.Code == ReadAcademicSource(medium).Parent);
+						if (medium != null && ReadAcademicSource(medium).Key == "EducationMediums" && board != null && ReadAcademicSource(board).Key == "EducationBoards")
+						{
+							replacedAcademicParents.Add(medium);
+							replacedAcademicParents.Add(board);
+						}
+					}
 				}
 				if (identity == "system:APPLICANT.NAME" && targetFields.Any(field => MatchIdentity(field, registration.Id) is
 					"system:APPLICANT.FIRSTNAME" or "system:APPLICANT.MIDDLENAME" or "system:APPLICANT.LASTNAME"))
@@ -194,7 +245,20 @@ public static class AdmissionFormInheritanceComposer
 			if (inheritedSection.Fields.Count > 0) result.Definition.Sections.Add(inheritedSection);
 			if (contextSection.Fields.Count > 0) result.InquiryContextSections.Add(contextSection);
 		}
-		OrderInquiryFirst(result.Definition, sourceSectionIds, authoredEmptySections);
+		RemoveUnusedAcademicParents(result.Definition, replacedAcademicParents);
+		if (firstRegistrationSection != null)
+		{
+			// The shared first step remains visible while either owner has a visible section.
+			// Keep the original Registration step condition scoped to Registration sections.
+			var firstStepId = firstRegistrationSection.StepId ?? firstRegistrationSection.Id;
+			foreach (var section in result.Definition.Sections.Where(section =>
+				!sourceSectionIds.Contains(section.Id) && (section.StepId ?? section.Id) == firstStepId))
+			{
+				section.VisibilityRuleJson = CombineVisibilityRules(section.VisibilityRuleJson, section.StepVisibilityRuleJson);
+				section.StepVisibilityRuleJson = null;
+			}
+		}
+		OrderInquiryFirst(result.Definition, result.InquiryContextSections, sourceSectionIds, authoredEmptySections, useRegistrationSteps);
 		result.Definition.SupportedLanguages = languages;
 		return result;
 	}
@@ -204,9 +268,13 @@ public static class AdmissionFormInheritanceComposer
 			? "system:" + field.BindingKey.Trim().ToUpperInvariant()
 			: !string.IsNullOrWhiteSpace(field.FieldIdentity) ? field.FieldIdentity : "custom:" + formId.ToString("N") + ":" + field.Code.ToUpperInvariant();
 
-	private static string MatchIdentity(AdmissionFormSchemaField field, Guid formId)
+	private static string MatchIdentity(AdmissionFormSchemaField field, Guid formId, IReadOnlyList<AdmissionFormSchemaField>? siblings = null)
 	{
-		if (field.FieldType != AdmissionFormFieldType.Static && AdmissionClassInterestQuestion.Matches(field.Code, field.Label, field.BindingType, field.BindingKey))
+		var academicIdentity = AcademicGroupIdentity(field, siblings);
+		if (academicIdentity != null) return academicIdentity;
+		var source = ReadAcademicSource(field);
+		if (field.FieldType != AdmissionFormFieldType.Static && source.Key is not ("EducationBoards" or "EducationMediums") &&
+			AdmissionClassInterestQuestion.Matches(field.Code, field.Label, field.BindingType, field.BindingKey, field.OptionsJson))
 			return AdmissionClassInterestQuestion.Identity;
 		if (field.BindingType == AdmissionFormBindingType.System ||
 			(!string.IsNullOrWhiteSpace(field.BindingKey) && !string.Equals(field.BindingKey, field.Code, StringComparison.OrdinalIgnoreCase)))
@@ -230,17 +298,78 @@ public static class AdmissionFormInheritanceComposer
 		return binding == null ? Identity(field, formId) : "system:" + binding;
 	}
 
-	private static void OrderInquiryFirst(AdmissionFormSchema definition, IReadOnlySet<Guid> sourceSectionIds, IReadOnlySet<Guid> authoredEmptySections)
+	private static string? AcademicGroupIdentity(AdmissionFormSchemaField field, IReadOnlyList<AdmissionFormSchemaField>? siblings)
+	{
+		if (siblings == null) return null;
+		foreach (var standard in siblings.Where(candidate => ReadAcademicSource(candidate).Key == "StandardsByMedium"))
+		{
+			var medium = siblings.FirstOrDefault(candidate => candidate.Code == ReadAcademicSource(standard).Parent);
+			if (medium == null || ReadAcademicSource(medium).Key != "EducationMediums") continue;
+			var board = siblings.FirstOrDefault(candidate => candidate.Code == ReadAcademicSource(medium).Parent);
+			if (board == null || ReadAcademicSource(board).Key != "EducationBoards" || ReadAcademicSource(board).Parent != null) continue;
+			if (field.Id == standard.Id) return AdmissionClassInterestQuestion.Identity;
+			if (field.Id == medium.Id) return "academic:medium";
+			if (field.Id == board.Id) return "academic:board";
+		}
+		return null;
+	}
+
+	private static void RemoveUnusedAcademicParents(AdmissionFormSchema definition, IEnumerable<AdmissionFormSchemaField> candidates)
+	{
+		foreach (var candidate in candidates.DistinctBy(field => field.Id))
+		{
+			var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { candidate.Code };
+			var referenced = definition.Sections.Any(section => ReferencesContext(section.VisibilityRuleJson, codes) ||
+				ReferencesContext(section.StepVisibilityRuleJson, codes) || section.Fields.Any(field => field.Id != candidate.Id &&
+					(ReferencesContext(field.OptionsJson, codes) || ReferencesContext(field.ValidationJson, codes) ||
+					ReferencesContext(field.VisibilityRuleJson, codes) || ReferencesContext(field.RequiredRuleJson, codes))));
+			if (!referenced)
+				foreach (var section in definition.Sections) section.Fields.RemoveAll(field => field.Id == candidate.Id);
+		}
+	}
+
+	private static bool SourceOwnedAcademicMatch(AdmissionFormSchemaField source, AdmissionFormSchemaField target, string identity) =>
+		identity.StartsWith("academic:", StringComparison.Ordinal) && ReadAcademicSource(source).Key != null && ReadAcademicSource(target).Key != null &&
+		(identity != AdmissionClassInterestQuestion.Identity || AdmissionClassInterestQuestion.IsConfigured(source.FieldType, source.OptionsJson) &&
+			AdmissionClassInterestQuestion.IsConfigured(target.FieldType, target.OptionsJson));
+
+	private static (string? Key, string? Parent) ReadAcademicSource(AdmissionFormSchemaField field)
+	{
+		if (field.FieldType != AdmissionFormFieldType.Select) return (null, null);
+		try
+		{
+			using var json = JsonDocument.Parse(field.OptionsJson ?? "{}");
+			if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("source", out var key) || key.ValueKind != JsonValueKind.String)
+				return (null, null);
+			var source = key.GetString();
+			if (source is not ("EducationBoards" or "EducationMediums" or "StandardsByMedium" or "Standards")) return (null, null);
+			return (source, json.RootElement.TryGetProperty("parentField", out var parent) && parent.ValueKind == JsonValueKind.String ? parent.GetString() : null);
+		}
+		catch (JsonException) { return (null, null); }
+	}
+
+	private static void OrderInquiryFirst(AdmissionFormSchema definition, IReadOnlyCollection<AdmissionFormSchemaSection> contextSections,
+		IReadOnlySet<Guid> sourceSectionIds, IReadOnlySet<Guid> authoredEmptySections, bool useRegistrationSteps)
 	{
 		var source = definition.Sections.Where(section => sourceSectionIds.Contains(section.Id)).OrderBy(section => section.DisplayOrder).ToList();
+		// A source-only section can live entirely in the immutable context payload.
+		// Order the complete presentation union, then apply the same metadata to both faces
+		// of a mixed section without adding context fields to editable Registration.
+		var allSource = source.Concat(contextSections).ToList();
+		var sourceGroups = allSource.GroupBy(section => section.Id)
+			.OrderBy(group => group.Min(section => section.DisplayOrder)).ToList();
 		var registration = definition.Sections.Where(section => !sourceSectionIds.Contains(section.Id) &&
 			(section.Fields.Count > 0 || authoredEmptySections.Contains(section.Id)))
 			.OrderBy(section => section.DisplayOrder).ToList();
 		definition.Sections = source.Concat(registration).ToList();
-		for (var index = 0; index < definition.Sections.Count; index++) definition.Sections[index].DisplayOrder = index;
+		for (var index = 0; index < sourceGroups.Count; index++)
+			foreach (var section in sourceGroups[index]) section.DisplayOrder = index;
+		for (var index = 0; index < registration.Count; index++) registration[index].DisplayOrder = sourceGroups.Count + index;
 		if (definition.LayoutType != AdmissionFormLayoutType.Stepper) return;
 		var stepOrder = 0;
-		foreach (var owner in new[] { source, registration })
+		IEnumerable<AdmissionFormSchemaSection>[] stepSections = useRegistrationSteps
+			? [allSource.Concat(registration)] : [allSource, registration];
+		foreach (var owner in stepSections)
 			foreach (var group in owner.GroupBy(section => section.StepId ?? section.Id)
 				.OrderBy(group => group.Min(section => section.StepDisplayOrder ?? section.DisplayOrder)))
 			{
@@ -249,13 +378,24 @@ public static class AdmissionFormInheritanceComposer
 			}
 	}
 
-	private static void SetSinglePageStep(AdmissionFormSchemaSection section, AdmissionFormSchema form,
-		bool stepper, Guid registrationId, string code, int order)
+	private static string? CombineVisibilityRules(string? section, string? step)
 	{
-		section.StepId = stepper ? StableId(registrationId, form.Id, code) : null;
-		section.StepCode = stepper ? code : null;
-		section.StepName = stepper ? form.Name : null;
-		section.StepDisplayOrder = stepper ? order : null;
+		if (string.IsNullOrWhiteSpace(section)) return step;
+		if (string.IsNullOrWhiteSpace(step)) return section;
+		return new JsonObject
+		{
+			["operator"] = "ALL",
+			["conditions"] = new JsonArray(JsonNode.Parse(section), JsonNode.Parse(step))
+		}.ToJsonString();
+	}
+
+	private static void SetSinglePageStep(AdmissionFormSchemaSection section, AdmissionFormSchema form,
+		bool includeGroup, Guid registrationId, string code, int order)
+	{
+		section.StepId = includeGroup ? StableId(registrationId, form.Id, code) : null;
+		section.StepCode = includeGroup ? code : null;
+		section.StepName = includeGroup ? form.Name : null;
+		section.StepDisplayOrder = includeGroup ? order : null;
 		// Dormant step rules on a single-page source must not hide its sections.
 		section.StepVisibilityRuleJson = null;
 	}

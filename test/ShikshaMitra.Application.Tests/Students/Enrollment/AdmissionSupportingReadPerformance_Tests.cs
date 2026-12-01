@@ -19,7 +19,83 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
-	public Task Inquiry_capture_context_shares_one_fresh_capacity_and_configuration_result() =>
+	public Task Admission_period_create_and_clone_reuse_the_academic_year_without_reading_counts() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var offering = await CreateOptionalIntakeOfferingAsync();
+			var source = await _cycleRepository.GetAsync(offering.AdmissionCycleId);
+			var service = GetRequiredService<IAdmissionCycleAppService>();
+			var start = DateTime.UtcNow.Date.AddDays(7);
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				db.ChangeTracker.Clear();
+				using var capture = new AcademicQueryCounter(db.Database.GetDbConnection());
+				var draft = await service.CreateAsync(new()
+				{
+					Name = "Read budget draft", AcademicYearId = source.AcademicYearId,
+					StartDate = start, EndDate = start.AddDays(30)
+				});
+				var clone = await service.CloneAsync(new()
+				{
+					SourceCycleId = source.Id, Name = "Read budget copy", AcademicYearId = source.AcademicYearId,
+					StartDate = start, EndDate = start.AddDays(30)
+				});
+
+				draft.AcademicYearName.ShouldNotBeNullOrWhiteSpace();
+				clone.AcademicYearName.ShouldBe(draft.AcademicYearName);
+				foreach (var row in new[] { draft, clone })
+				{
+					row.Status.ShouldBe(AdmissionCycleStatus.Draft);
+					row.LinkedOfferingCount.ShouldBe(0);
+					row.ActiveOfferingCount.ShouldBe(0);
+					row.ApplicationCount.ShouldBe(0);
+					row.ConcurrencyStamp.ShouldNotBeNullOrWhiteSpace();
+				}
+				DirectReadCount(capture, "academic_Years").ShouldBe(2);
+				DirectReadCount(capture, "AppAdmissionCycles").ShouldBe(3);
+				capture.ReadCommands.ShouldNotContain(sql =>
+					sql.Contains("AppAdmissionOfferings", StringComparison.Ordinal) ||
+					sql.Contains("AppAdmissionApplications", StringComparison.Ordinal));
+
+				var duplicate = await Should.ThrowAsync<BusinessException>(() => service.CreateAsync(new()
+				{
+					Name = "Different name with duplicate code", Code = draft.Code.ToLowerInvariant(),
+					AcademicYearId = source.AcademicYearId, StartDate = start, EndDate = start.AddDays(30)
+				}));
+				duplicate.Code.ShouldBe(AdmissionErrorCodes.CycleCodeAlreadyExists);
+			});
+		});
+
+	[Fact]
+	public Task Admission_period_page_loads_labels_and_scoped_counts_with_the_page() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var offering = await CreateOptionalIntakeOfferingAsync();
+			var cycle = await _cycleRepository.GetAsync(offering.AdmissionCycleId);
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				db.ChangeTracker.Clear();
+				using var capture = new AcademicQueryCounter(db.Database.GetDbConnection());
+				var service = GetRequiredService<IAdmissionCycleAppService>();
+				var page = await service.GetListAsync(new() { Search = cycle.Code, MaxResultCount = 1 });
+
+				page.TotalCount.ShouldBe(1);
+				var row = page.Items.ShouldHaveSingleItem();
+				row.Id.ShouldBe(cycle.Id);
+				row.AcademicYearName.ShouldNotBeNullOrWhiteSpace();
+				row.LinkedOfferingCount.ShouldBe(1);
+				row.ActiveOfferingCount.ShouldBe(offering.IsActive ? 1 : 0);
+				row.ApplicationCount.ShouldBe(0);
+				capture.ReadCommands.Count(sql => sql.Contains("\"AppAdmissionCycles\"", StringComparison.Ordinal) ||
+					sql.Contains("\"AppAdmissionOfferings\"", StringComparison.Ordinal) ||
+					sql.Contains("\"AppAdmissionApplications\"", StringComparison.Ordinal)).ShouldBe(2);
+			});
+		});
+
+	[Fact]
+	public Task Inquiry_capture_context_does_not_read_retired_capacity() =>
 		RunCertificationScenarioAsync(async () =>
 		{
 			var offering = await CreateOptionalIntakeOfferingAsync();
@@ -32,11 +108,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				result.Offering.Id.ShouldBe(offering.Id);
 				result.Availability.CanCreateInquiry.ShouldBeTrue();
 				result.Form!.Id.ShouldBe(offering.InquiryFormDefinitionId!.Value);
-				result.Offering.ClassCapacity.ShouldNotBeNull();
-				JsonSerializer.Serialize(result.Availability.ClassCapacity).ShouldBe(JsonSerializer.Serialize(result.Offering.ClassCapacity));
 				var reads = DirectReadCount(capture, "AppAdmissionClassRoomAllocations");
 				Console.WriteLine($"SQLite capture context capacity reads={reads}; all reads={capture.ReadCount}.");
-				reads.ShouldBe(1, "One scoped capture request must share its fresh offering validation/capacity instead of rebuilding it three times.");
+				reads.ShouldBe(0, "Inquiry capture must not query retired room-capacity assignments.");
 			});
 		});
 
@@ -64,7 +138,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				result.Form!.Id.ShouldBe(offering.InquiryFormDefinitionId!.Value);
 				var reads = DirectReadCount(capture, "AppAdmissionClassRoomAllocations");
 				Console.WriteLine($"SQLite public selected choice capacity reads={reads}; all reads={capture.ReadCount}.");
-				reads.ShouldBe(1, "Selecting the one already evaluated public choice must not validate/count its live availability twice.");
+				reads.ShouldBe(0, "Public inquiry must not query retired room-capacity assignments.");
 			});
 		});
 

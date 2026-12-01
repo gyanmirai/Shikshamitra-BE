@@ -50,9 +50,11 @@ public partial class FeeCollectionSummaryQueryService
 					: $"{r.StandardName} - {r.DivisionName}",
 				TotalFees              = r.TotalFees ?? 0d,
 				PaidFees               = r.PaidFees ?? 0d,
+				RefundAmount           = r.RefundAmount,
 				PendingFees            = outstanding ?? 0d,
 				OverdueFees            = overdue ?? 0d,
 				TotalCharges           = r.TotalCharges ?? 0d,
+				PaidCharges            = r.PaidCharges,
 				PendingCharges         = r.PendingCharges ?? 0d,
 				TotalConcessionAmount  = r.TotalConcessionAmount ?? 0d,
 				IsFeeStructureAssigned = r.IsFeeStructureAssigned,
@@ -110,12 +112,16 @@ public partial class FeeCollectionSummaryQueryService
 			"totalfees desc"                              => rows.OrderByDescending(x => x.TotalFees),
 			"paidfees asc"         or "paidfees"          => rows.OrderBy(x => x.PaidFees),
 			"paidfees desc"                               => rows.OrderByDescending(x => x.PaidFees),
+			"refundamount asc"     or "refundamount"      => rows.OrderBy(x => x.RefundAmount),
+			"refundamount desc"                           => rows.OrderByDescending(x => x.RefundAmount),
 			"pendingfees asc"      or "pendingfees"       => rows.OrderBy(x => x.OutstandingFees),
 			"pendingfees desc"                            => rows.OrderByDescending(x => x.OutstandingFees),
 			"overduefees asc"      or "overduefees"       => rows.OrderBy(x => x.OverdueFees),
 			"overduefees desc"                            => rows.OrderByDescending(x => x.OverdueFees),
 			"totalcharges asc"     or "totalcharges"      => rows.OrderBy(x => x.TotalCharges),
 			"totalcharges desc"                           => rows.OrderByDescending(x => x.TotalCharges),
+			"paidcharges asc"      or "paidcharges"       => rows.OrderBy(x => x.PaidCharges),
+			"paidcharges desc"                            => rows.OrderByDescending(x => x.PaidCharges),
 			"pendingcharges asc"   or "pendingcharges"    => rows.OrderBy(x => x.PendingCharges),
 			"pendingcharges desc"                         => rows.OrderByDescending(x => x.PendingCharges),
 			"standarddivision asc" or "standarddivision"  => rows.OrderBy(x => x.StandardName).ThenBy(x => x.DivisionName),
@@ -129,21 +135,23 @@ public partial class FeeCollectionSummaryQueryService
 		CancellationToken cancellationToken = default)
 	{
 		var studentQ = await studentRepository.GetQueryableAsync();
+		var currentScopedIds = await financeScopeAccessService.GetScopedStudentIdsQueryAsync();
+		var historicalIds = input.StudentRecordsOnly
+			? studentQ.Where(_ => false).Select(student => student.Id)
+			: await financeScopeAccessService.GetScopedFeeCollectionEnrollmentIdsQueryAsync(
+				input.AcademicYearId, input.BoardId, input.EducationMediumId, input.StandardId,
+				input.DivisionId, cancellationToken);
+		var privileged = !input.StudentRecordsOnly && IsPrivilegedUser();
 		studentQ = studentQ.Where(s =>
-			s.AcademicYearId   == input.AcademicYearId   &&
-			s.AcademicBoardId  == input.BoardId           &&
-			s.AcademicMediumId == input.EducationMediumId);
-
-		studentQ = IsPrivilegedUser()
-			? studentQ.Where(s => s.Status == StudentLifeCycleStatusEnum.Enrolled
-								|| s.Status == StudentLifeCycleStatusEnum.Left
-								|| s.Status == StudentLifeCycleStatusEnum.InActive)
-			: studentQ.Where(s => s.Status == StudentLifeCycleStatusEnum.Enrolled);
-
-		if (input.StandardId.HasValue)
-			studentQ = studentQ.Where(s => s.StandardId == input.StandardId.Value);
-		if (input.DivisionId.HasValue)
-			studentQ = studentQ.Where(s => s.DivisionId == input.DivisionId.Value);
+			(s.AcademicYearId == input.AcademicYearId && s.AcademicBoardId == input.BoardId &&
+			 s.AcademicMediumId == input.EducationMediumId &&
+			 (!input.StandardId.HasValue || s.StandardId == input.StandardId.Value) &&
+			 (!input.DivisionId.HasValue || s.DivisionId == input.DivisionId.Value) &&
+			 currentScopedIds.Contains(s.Id) &&
+			 (s.Status == StudentLifeCycleStatusEnum.Enrolled ||
+			  privileged && (s.Status == StudentLifeCycleStatusEnum.Left ||
+			                         s.Status == StudentLifeCycleStatusEnum.InActive))) ||
+			(s.AcademicYearId != input.AcademicYearId && historicalIds.Contains(s.Id)));
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var terms = input.Search.Split((char[]?)null,
@@ -156,6 +164,7 @@ public partial class FeeCollectionSummaryQueryService
 					(s.MiddleName != null && s.MiddleName.ToLower().Contains(term)) ||
 					(s.LastName   != null && s.LastName.ToLower().Contains(term))   ||
 					(s.RollNo     != null && s.RollNo.ToString()!.Contains(term)) ||
+					(s.GrNumber   != null && s.GrNumber.ToLower().Contains(term)) ||
 					(s.GrNo       != null && s.GrNo.ToString()!.Contains(term)));
 			}
 			else if (terms.Length > 1)
@@ -167,16 +176,12 @@ public partial class FeeCollectionSummaryQueryService
 						(s.FirstName  != null && s.FirstName.ToLower().Contains(term))  ||
 						(s.MiddleName != null && s.MiddleName.ToLower().Contains(term)) ||
 						(s.LastName   != null && s.LastName.ToLower().Contains(term)) ||
+						(s.GrNumber   != null && s.GrNumber.ToLower().Contains(term)) ||
 						(s.GrNo       != null && s.GrNo.ToString()!.Contains(term)));
 				}
 			}
 		}
-		var scopedStudentIds = await financeScopeAccessService.GetScopedStudentIdsQueryAsync();
-		return studentQ
-			.Where(s => scopedStudentIds.Contains(s.Id))
-			.OrderBy(s => s.Standard!.CreationTime)
-			.ThenBy(s => s.Division!.CreationTime)
-			.ThenBy(s => s.RollNo);
+		return studentQ;
 	}
 
 	private bool IsPrivilegedUser() =>
@@ -185,11 +190,15 @@ public partial class FeeCollectionSummaryQueryService
 	private async Task<IQueryable<FinanceFeeAccount>> BuildFilteredFeeAccountQueryAsync(
 		GetFeeCollectionSummaryInput input, IQueryable<Guid> matchingStudentIds)
 	{
-		var accountIds = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
+		var accountIds = await financeScopeAccessService.GetScopedFeeCollectionAccountIdsQueryAsync(
+			input.AcademicYearId);
 		var query = (await accountRepository.GetQueryableAsync()).Where(a =>
 			accountIds.Contains(a.Id) && a.AcademicYearId == input.AcademicYearId &&
-			a.BoardId == input.BoardId && a.EducationMediumId == input.EducationMediumId &&
 			a.StructureId.HasValue);
+		if (input.StudentRecordsOnly)
+			return query.Where(a => a.StudentId.HasValue && matchingStudentIds.Contains(a.StudentId.Value));
+
+		query = query.Where(a => a.BoardId == input.BoardId && a.EducationMediumId == input.EducationMediumId);
 		if (input.StandardId.HasValue) query = query.Where(a => a.StandardId == input.StandardId.Value);
 		if (input.DivisionId.HasValue) query = query.Where(a => a.DivisionId == input.DivisionId.Value);
 		if (!string.IsNullOrWhiteSpace(input.Search))
@@ -208,9 +217,9 @@ public partial class FeeCollectionSummaryQueryService
 		return query;
 	}
 
-	private readonly record struct StudentChargeAggregate(double TotalCharges, double PendingCharges)
+	private readonly record struct StudentChargeAggregate(decimal TotalCharges, decimal PaidCharges, decimal PendingCharges)
 	{
-		public static StudentChargeAggregate Empty => new(0d, 0d);
+		public static StudentChargeAggregate Empty => new(0m, 0m, 0m);
 	}
 
 	private sealed class FeeCollectionRawRow
@@ -228,9 +237,11 @@ public partial class FeeCollectionSummaryQueryService
 		public string  DivisionName    { get; init; } = string.Empty;
 		public double? TotalFees       { get; set; }
 		public double? PaidFees        { get; set; }
+		public decimal RefundAmount    { get; set; }
 		public double? OutstandingFees { get; set; }
 		public double? OverdueFees     { get; set; }
 		public double? TotalCharges    { get; set; }
+		public decimal PaidCharges     { get; set; }
 		public double? PendingCharges  { get; set; }
 		public double? TotalConcessionAmount   { get; set; }
 		public bool    IsFeeStructureAssigned  { get; set; }

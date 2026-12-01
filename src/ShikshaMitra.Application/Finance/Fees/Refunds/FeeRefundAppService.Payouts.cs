@@ -25,7 +25,13 @@ public partial class FeeRefundAppService
         using var uow = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
             { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
         var request = await RequireAsync(id);
-        await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
+        if (request.FinanceExternalSourceLinkId.HasValue)
+            await EnsureExternalRefundActionAsync(request, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
+        else
+        {
+            await EnsureLegacyRefundSourcesAsync(request);
+            await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
+        }
         EnsureSettlementMethodAllowed(request, input.Method);
         var priorPayout = request.Settlements.FirstOrDefault(x =>
             x.IdempotencyKey == input.IdempotencyKey || x.VerificationKey == input.IdempotencyKey);
@@ -45,7 +51,8 @@ public partial class FeeRefundAppService
                 (priorPayout.SettlementDate - input.PaymentDate).Duration() > TimeSpan.FromMilliseconds(1) ||
                 priorPayout.ExternalReference != reference ||
                 (priorPayout.Status == FeeRefundSettlementStatus.Processed &&
-                    (priorPayout.BankAccountId != input.BankAccountId || request.ExpenseCategoryId != input.ExpenseCategoryId)))
+                    ((input.Method != "Cash" && priorPayout.BankAccountId != input.BankAccountId) ||
+                     request.ExpenseCategoryId != input.ExpenseCategoryId)))
                 throw new BusinessException(FeeRefundErrorCodes.IdempotencyConflict);
             if (priorPayout.Status == FeeRefundSettlementStatus.Processed)
             {
@@ -60,7 +67,7 @@ public partial class FeeRefundAppService
             throw new BusinessException(FeeRefundErrorCodes.InsufficientRefundBalance);
         var category = await routingManager.RequireCategoryAsync(request.AcademicYearId,
             input.ExpenseCategoryId, ShikshaMitra.Finance.Accounts.Transactions.TransactionType.Expense);
-        var bank = await routingManager.RequireBankAsync(request.AcademicYearId,
+        var bank = input.Method == "Cash" ? null : await routingManager.RequireBankAsync(request.AcademicYearId,
             input.BankAccountId, input.PaymentDate);
         if (pendingPayout != null && (pendingPayout.Method != input.Method ||
             pendingPayout.Amount != input.Amount || pendingPayout.ExternalReference != reference ||
@@ -71,12 +78,12 @@ public partial class FeeRefundAppService
         if (await feeRefundRepository.IsPayoutReferenceUsedAsync(input.Method,
             reference!, request.Id))
             throw new BusinessException(FeeRefundErrorCodes.IdempotencyConflict);
-        request.SetPayoutRouting(category.Id, category.Name, bank.Id,
-            $"{bank.BankName} • {bank.AccountNumber[^Math.Min(4, bank.AccountNumber.Length)..]}", input.Method);
+        request.SetPayoutRouting(category.Id, category.Name, bank?.Id,
+            bank == null ? null : $"{bank.BankName} • {bank.AccountNumber[^Math.Min(4, bank.AccountNumber.Length)..]}", input.Method);
         var evidence = string.IsNullOrWhiteSpace(input.EvidenceReference)
             ? $"Payment recorded for {request.VoucherNumber}" : input.EvidenceReference.Trim();
         var payout = pendingPayout ?? request.RecordPayout(GuidGenerator.Create(), currentUser.GetId(), input.IdempotencyKey,
-            input.Method, input.Amount, input.PaymentDate, reference, null, bank.Id, evidence);
+            input.Method, input.Amount, input.PaymentDate, reference, null, bank?.Id, evidence);
         if (pendingPayout == null) await feeRefundRepository.StageNewSettlementAsync(payout);
         await CompleteRecordedPayoutAsync(request, payout, input.IdempotencyKey, evidence);
         await uow.CompleteAsync();
@@ -93,6 +100,7 @@ public partial class FeeRefundAppService
         using var uow = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
             { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
         var request = await RequireAsync(id);
+        await EnsureLegacyRefundSourcesAsync(request);
         await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
         var payout = request.Settlements.SingleOrDefault(x => x.Id == payoutId)
             ?? throw new BusinessException(FeeRefundErrorCodes.SettlementNotFound);
@@ -112,11 +120,12 @@ public partial class FeeRefundAppService
     private async Task CompleteRecordedPayoutAsync(FeeRefundRequest request, FeeRefundSettlement payout,
         string idempotencyKey, string evidenceReference)
     {
+        await ValidateRefundSourceEvidenceAsync(request);
         await feeRefundManager.ConfirmPayoutAsync(request, payout.Id, currentUser.GetId(),
             idempotencyKey, evidenceReference);
         var amount = request.Lines.Sum(x => x.ProcessedAmount - x.ReversedAmount);
         if (amount != request.ProcessedAmount || amount != payout.Amount ||
-            request.Lines.Any(x => x.SourceAllocationId == null || x.SourceReceiptId != request.OriginalReceiptId))
+            request.Lines.Any(x => x.SourceAllocationId == null || x.SourceReceiptId == null))
             throw new BusinessException(FeeRefundErrorCodes.InsufficientRefundBalance);
         await refundAccountingRepository.InsertAsync(new FeeRefundAccountingEntry(
             GuidGenerator.Create(), CurrentTenant.Id, request.Id, payout.Id,
@@ -129,7 +138,7 @@ public partial class FeeRefundAppService
                 request.VoucherNumber, amount, PayoutMethodValue(payout.Method),
                 ShikshaMitra.Finance.Accounts.Transactions.TransactionType.Expense,
                 $"refund:{payout.Id:N}", request.Id, request.StudentId, paymentDate: payout.SettlementDate.UtcDateTime,
-                financeFeeAccountId: request.FinanceFeeAccountId);
+                financeFeeAccountId: request.FinanceFeeAccountId, employeeId: request.EmployeeId);
         await WriteAuditAsync(request, FinanceAuditActions.Refund,
             $"Refund {request.VoucherNumber} completed.",
             context: new { PayoutId = payout.Id, request.ExpenseCategoryId, request.PayingBankAccountId });
@@ -184,7 +193,13 @@ public partial class FeeRefundAppService
         using var uow = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
             { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
         var request = await RequireAsync(id);
-        await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
+        if (request.FinanceExternalSourceLinkId.HasValue)
+            await EnsureExternalRefundActionAsync(request, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reverse);
+        else
+        {
+            await EnsureLegacyRefundSourcesAsync(request);
+            await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
+        }
         var original = (await refundAccountingRepository.GetListAsync(x =>
             x.RefundRequestId == id && !x.IsCorrection)).SingleOrDefault();
         if (original == null || original.SettlementId != input.SettlementId ||
@@ -216,6 +231,7 @@ public partial class FeeRefundAppService
             x.FeeHeadId,
             x.DueFeeId,
             x.ChargeId,
+            x.LateFeeDueFeeId,
             x.SourceAllocationId,
             x.SourceReceiptId,
             Amount = x.ProcessedAmount - x.ReversedAmount

@@ -38,6 +38,11 @@ public class PayslipSettlementApi_Tests
 		var api = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Settlement School", "Synthetic Test Road, Ahmedabad");
+		const string settingsUrl = "/api/payroll/payslip-settings";
+		var settings = (await api.GetFromJsonAsync<PayslipSettingsDto>(settingsUrl, json))!;
+		settings.IdempotencyKey = Guid.NewGuid();
+		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(settingsUrl, settings, json));
 		var now = DateTime.UtcNow;
 		var sourceMonth = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var targetMonth = sourceMonth.AddMonths(1);

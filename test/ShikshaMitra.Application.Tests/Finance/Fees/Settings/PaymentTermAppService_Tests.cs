@@ -13,6 +13,7 @@ using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
+using ShikshaMitra.Finance.Fees.Settings.FeeStructures.Dtos;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.Security.UserScope;
@@ -21,6 +22,7 @@ using Volo.Abp.Security.Claims;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Xunit;
 
@@ -126,6 +128,88 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 	}
 
 	[Fact]
+	public async Task List_Search_Folds_Case_For_Names_And_Codes_Within_The_Board()
+	{
+		var tenantId = Guid.NewGuid();
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var principal = GetRequiredService<ICurrentPrincipalAccessor>()
+			.Change(await CreateFinanceReviewerAsync(tenantId));
+		var (yearId, boardId, _) = await SeedAcademicContextAsync(tenantId);
+		var term = await _paymentTerms.CreateAsync(BuildInput(yearId, boardId, "Term Ten", "CODE-TEN"));
+		await _paymentTerms.CreateAsync(BuildInput(yearId, boardId, "Term Twenty", "CODE-TWENTY"));
+
+		foreach (var search in new[] { "  TERM ten ", "code-ten" })
+		{
+			var result = await _paymentTerms.GetListAsync(new() { AcademicYearId = yearId, BoardId = boardId, Search = search });
+			result.TotalCount.ShouldBe(1);
+			result.Items.Single().Id.ShouldBe(term.Id);
+		}
+	}
+
+	[Fact]
+	public async Task Delete_Removes_An_Unused_Draft_Revision_From_The_List()
+	{
+		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var input = BuildInput(yearId, boardId, "Unused term revision", "UNUSED-REVISION");
+		input.Status = PaymentTermSaveStatus.Active;
+		var term = await _paymentTerms.CreateAsync(input);
+		var revision = await _paymentTerms.UpdateDraftAsync(term.Id, new()
+		{
+			Name = input.Name, Code = input.Code, Status = PaymentTermSaveStatus.Draft,
+			DemandGenerationRule = input.DemandGenerationRule, Installments = input.Installments
+		});
+		revision.Status.ShouldBe(PaymentTermLifecycleStatus.Draft);
+		revision.Versions.Single(version => version.Status == PaymentTermVersionStatus.Draft)
+			.VersionNumber.ShouldBe(2);
+
+		await _paymentTerms.DeleteAsync(term.Id);
+
+		var list = await _paymentTerms.GetListAsync(new() { AcademicYearId = yearId, IncludeArchived = true });
+		list.Items.ShouldNotContain(item => item.Id == term.Id);
+		using (GetRequiredService<IDataFilter>().Disable<ISoftDelete>())
+		{
+			var deleted = await GetRequiredService<IRepository<PaymentTerm, Guid>>().GetAsync(term.Id);
+			deleted.IsDeleted.ShouldBeTrue();
+			deleted.GetPublishedVersion()!.Id.ShouldBe(term.CurrentVersionId!.Value);
+			deleted.GetPublishedVersion()!.Installments.Count.ShouldBe(1);
+		}
+	}
+
+	[Fact]
+	public async Task Delete_Rejects_A_Draft_Revision_Used_By_A_Student_Schedule()
+	{
+		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var input = BuildInput(yearId, boardId, "Scheduled term revision", "SCHEDULED-REVISION");
+		input.Status = PaymentTermSaveStatus.Active;
+		var term = await _paymentTerms.CreateAsync(input);
+		await _paymentTerms.CreateRevisionAsync(term.Id, new() { ChangeReason = "Update calendar" });
+		await WithUnitOfWorkAsync(() => GetRequiredService<FinanceAuditWriter>().WriteAsync(yearId, FinanceAuditEntityTypes.FeeAdjustment,
+			Guid.NewGuid(), "Optional fee service", "optional_fee_service_enabled", "Recorded a new optional service period.",
+			context: new { PaymentTermVersionId = term.CurrentVersionId!.Value }));
+
+		var error = await Should.ThrowAsync<BusinessException>(() => _paymentTerms.DeleteAsync(term.Id));
+
+		error.Code.ShouldBe(PaymentTermErrorCodes.DeleteWithReferences);
+		(await _paymentTerms.GetAsync(term.Id)).Status.ShouldBe(PaymentTermLifecycleStatus.Draft);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Delete_Rejects_An_Active_Or_Archived_Term(bool archived)
+	{
+		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var input = BuildInput(yearId, boardId, "Protected term", "PROTECTED-TERM");
+		input.Status = archived ? PaymentTermSaveStatus.Draft : PaymentTermSaveStatus.Active;
+		var term = await _paymentTerms.CreateAsync(input);
+		if (archived) await _paymentTerms.ArchiveAsync(term.Id, new() { Reason = "Retired schedule" });
+
+		var error = await Should.ThrowAsync<BusinessException>(() => _paymentTerms.DeleteAsync(term.Id));
+
+		error.Code.ShouldBe(PaymentTermErrorCodes.DeleteRequiresDraft);
+	}
+
+	[Fact]
 	public async Task Draft_Term_Cannot_Be_Default()
 	{
 		var (yearId, boardId, _) = await SeedAcademicContextAsync();
@@ -225,8 +309,12 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		(await _paymentTerms.GetAsync(second.Id)).IsDefault.ShouldBeTrue();
 	}
 
-	[Fact]
-	public async Task Saving_Default_As_Draft_Clears_Default_Flag()
+	[Theory]
+	[InlineData(PaymentTermSaveStatus.Active, false)]
+	[InlineData(PaymentTermSaveStatus.Draft, false)]
+	[InlineData(PaymentTermSaveStatus.Draft, true)]
+	public async Task Updating_The_Board_Default_Requires_Keeping_It_Active_And_Selected(
+		PaymentTermSaveStatus status, bool isDefault)
 	{
 		var (yearId, boardId, _) = await SeedAcademicContextAsync();
 		var input = BuildInput(yearId, boardId, "Monthly", "MONTHLY-DRAFT");
@@ -234,19 +322,59 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		input.IsDefault = true;
 		var created = await _paymentTerms.CreateAsync(input);
 
-		var updated = await _paymentTerms.UpdateDraftAsync(created.Id, new()
+		var error = await Should.ThrowAsync<BusinessException>(() => _paymentTerms.UpdateDraftAsync(created.Id, new()
 		{
 			Name = input.Name,
 			Code = input.Code,
-			IsDefault = false,
-			Status = PaymentTermSaveStatus.Draft,
+			IsDefault = isDefault,
+			Status = status,
 			HolidayShiftingMethod = input.HolidayShiftingMethod,
 			DemandGenerationRule = input.DemandGenerationRule,
 			Installments = input.Installments
+		}));
+
+		error.Code.ShouldBe(PaymentTermErrorCodes.DefaultTermRequired);
+		var unchanged = await _paymentTerms.GetAsync(created.Id);
+		unchanged.Status.ShouldBe(PaymentTermLifecycleStatus.Active);
+		unchanged.IsDefault.ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task Archiving_The_Default_Requires_An_Active_Replacement_On_The_Same_Board()
+	{
+		var (yearId, boardId, otherBoardId) = await SeedAcademicContextAsync();
+		var input = BuildInput(yearId, boardId, "Monthly", "MONTHLY");
+		input.Status = PaymentTermSaveStatus.Active;
+		input.IsDefault = true;
+		var original = await _paymentTerms.CreateAsync(input);
+
+		var otherBoardInput = BuildInput(yearId, otherBoardId, "Annual", "ANNUAL");
+		otherBoardInput.Status = PaymentTermSaveStatus.Active;
+		otherBoardInput.IsDefault = true;
+		var otherBoardDefault = await _paymentTerms.CreateAsync(otherBoardInput);
+
+		var archive = new ArchivePaymentTermDto { Reason = "Retired schedule" };
+		var error = await Should.ThrowAsync<BusinessException>(() => _paymentTerms.ArchiveAsync(original.Id, archive));
+		error.Code.ShouldBe(PaymentTermErrorCodes.DefaultTermRequired);
+
+		var replacementInput = BuildInput(yearId, boardId, "Quarterly", "QUARTERLY");
+		replacementInput.Status = PaymentTermSaveStatus.Active;
+		var replacement = await _paymentTerms.CreateAsync(replacementInput);
+		await _paymentTerms.UpdateDraftAsync(replacement.Id, new()
+		{
+			Name = replacementInput.Name,
+			Code = replacementInput.Code,
+			Status = PaymentTermSaveStatus.Active,
+			IsDefault = true,
+			HolidayShiftingMethod = replacementInput.HolidayShiftingMethod,
+			DemandGenerationRule = replacementInput.DemandGenerationRule,
+			Installments = replacementInput.Installments
 		});
 
-		updated.Status.ShouldBe(PaymentTermLifecycleStatus.Draft);
-		updated.IsDefault.ShouldBeFalse();
+		await _paymentTerms.ArchiveAsync(original.Id, archive);
+		(await _paymentTerms.GetAsync(original.Id)).Status.ShouldBe(PaymentTermLifecycleStatus.Archived);
+		(await _paymentTerms.GetAsync(replacement.Id)).IsDefault.ShouldBeTrue();
+		(await _paymentTerms.GetAsync(otherBoardDefault.Id)).IsDefault.ShouldBeTrue();
 	}
 
 	[Fact]
@@ -389,7 +517,11 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 	[Fact]
 	public async Task Default_Impact_Reports_Current_Published_Version_And_Audits_Replacement()
 	{
-		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var tenantId = Guid.NewGuid();
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var principal = GetRequiredService<ICurrentPrincipalAccessor>()
+			.Change(await CreateFinanceReviewerAsync(tenantId));
+		var (yearId, boardId, _) = await SeedAcademicContextAsync(tenantId);
 		var firstInput = BuildInput(yearId, boardId, "Half-Yearly", "HALF-YEARLY-IMPACT");
 		firstInput.Status = PaymentTermSaveStatus.Active;
 		firstInput.IsDefault = true;
@@ -419,10 +551,8 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 	{
 		var tenantId = Guid.NewGuid();
 		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
-		var userId = Guid.NewGuid();
-		await GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(new IdentityUser(userId, "term-reviewer", "term-reviewer@example.test", tenantId), autoSave: true);
-		await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId), autoSave: true);
-		using var principal = GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(AbpClaimTypes.UserId, userId.ToString()), new Claim(AbpClaimTypes.UserName, "term-reviewer"), new Claim(AbpClaimTypes.TenantId, tenantId.ToString()) }, "Test")));
+		using var principal = GetRequiredService<ICurrentPrincipalAccessor>()
+			.Change(await CreateFinanceReviewerAsync(tenantId));
 		var (yearId, boardId, _) = await SeedAcademicContextAsync(tenantId);
 		var mediumId = Guid.NewGuid(); var stageId = Guid.NewGuid(); var standardId = Guid.NewGuid();
 		await GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(new EducationMedium(mediumId, tenantId, "English", boardId), autoSave: true);
@@ -457,18 +587,74 @@ public class PaymentTermAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		(await structures.GetAsync(first.Id)).FeeStructureDetails.Single().PaymentTermVersionId.ShouldBe(version1);
 		(await structures.GetAsync(second.Id)).FeeStructureDetails.Single().PaymentTermVersionId.ShouldBe(version2);
 		(await _paymentTerms.GetUsageAsync(term.Id)).FeeStructureCount.ShouldBe(2);
+
+		await _paymentTerms.ArchiveAsync(term.Id, new() { Reason = "Hide from new fee setup" });
+		var archived = await _paymentTerms.GetAsync(term.Id);
+		archived.Status.ShouldBe(PaymentTermLifecycleStatus.Archived);
+		archived.Versions.Single(v => v.Id == version1).Status.ShouldBe(PaymentTermVersionStatus.Superseded);
+		archived.Versions.Single(v => v.Id == version2).Status.ShouldBe(PaymentTermVersionStatus.Published);
+		(await _paymentTerms.GetListAsync(new() { AcademicYearId = yearId })).Items
+			.ShouldNotContain(x => x.Id == term.Id);
+		(await _paymentTerms.GetListAsync(new() { AcademicYearId = yearId, IncludeArchived = true })).Items
+			.ShouldContain(x => x.Id == term.Id && x.Status == PaymentTermLifecycleStatus.Archived);
+		var structureService = GetRequiredService<IFeeStructureAppService>();
+		(await structureService.GetCatalogueAsync(metadata.Id, standardId)).Terms.ShouldNotContain(x => x.Id == term.Id);
+		(await structureService.GetTermScheduleAsync(metadata.Id, standardId, term.Id, version1)).VersionId.ShouldBe(version1);
+		var preview = new FeeStructurePreviewRequest
+		{
+			FeeStructureMetadataId = metadata.Id, StandardId = standardId, StructureId = first.Id,
+			StandardFeeStructures = new()
+			{
+				Name = first.Name,
+				FeeHeads = [new() { Id = firstDetail.Id, FeeHeadId = head.Id, Amount = 1000m,
+					PaymentTermId = term.Id, PaymentTermVersionId = version1 }]
+			}
+		};
+		(await structureService.PreviewAsync(preview)).Schedules.Single().PaymentTermVersionId.ShouldBe(version1);
+		preview.StructureId = null;
+		preview.StandardFeeStructures.FeeHeads[0].Id = null;
+		preview.StandardFeeStructures.FeeHeads[0].PaymentTermVersionId = version2;
+		(await structureService.PreviewAsync(preview)).Schedules.ShouldBeEmpty();
+		(await structures.GetAsync(first.Id)).FeeStructureDetails.Single().PaymentTermVersionId.ShouldBe(version1);
+		(await structures.GetAsync(second.Id)).FeeStructureDetails.Single().PaymentTermVersionId.ShouldBe(version2);
+		(await _paymentTerms.RestoreAsync(term.Id)).Status.ShouldBe(PaymentTermLifecycleStatus.Active);
+		(await structureService.GetCatalogueAsync(metadata.Id, standardId)).Terms.ShouldContain(x => x.Id == term.Id);
+
+		await _paymentTerms.CreateRevisionAsync(term.Id, new() { ChangeReason = "Update calendar" });
+		(await Should.ThrowAsync<BusinessException>(() => _paymentTerms.DeleteAsync(term.Id)))
+			.Code.ShouldBe(PaymentTermErrorCodes.DeleteWithReferences);
 	}
 
 	[Fact]
 	public async Task Usage_Rejects_A_Version_From_Another_Term()
 	{
-		var (yearId, boardId, _) = await SeedAcademicContextAsync();
+		var tenantId = Guid.NewGuid();
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var principal = GetRequiredService<ICurrentPrincipalAccessor>()
+			.Change(await CreateFinanceReviewerAsync(tenantId));
+		var (yearId, boardId, _) = await SeedAcademicContextAsync(tenantId);
 		var term = await _paymentTerms.CreateAsync(BuildInput(yearId, boardId, "Usage", "USAGE-VERSION"));
 		var error = await Should.ThrowAsync<BusinessException>(() => _paymentTerms.GetUsageAsync(term.Id, Guid.NewGuid()));
 		error.Code.ShouldBe(PaymentTermErrorCodes.NotFound);
 		var usage = await _paymentTerms.GetUsageAsync(term.Id, term.Versions.Single().Id);
 		usage.VersionId.ShouldBe(term.Versions.Single().Id);
 		usage.Assignments.ShouldBeEmpty();
+	}
+
+	private async Task<ClaimsPrincipal> CreateFinanceReviewerAsync(Guid tenantId)
+	{
+		const string userName = "term-reviewer";
+		var userId = Guid.NewGuid();
+		await GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(
+			new IdentityUser(userId, userName, "term-reviewer@example.test", tenantId), autoSave: true);
+		await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+			new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId), autoSave: true);
+		return new ClaimsPrincipal(new ClaimsIdentity(
+		[
+			new Claim(AbpClaimTypes.UserId, userId.ToString()),
+			new Claim(AbpClaimTypes.UserName, userName),
+			new Claim(AbpClaimTypes.TenantId, tenantId.ToString())
+		], "Test"));
 	}
 
 	private async Task<(Guid YearId, Guid FirstBoardId, Guid SecondBoardId)> SeedAcademicContextAsync(Guid? tenantId = null)

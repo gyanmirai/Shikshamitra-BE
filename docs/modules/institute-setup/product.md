@@ -3,7 +3,7 @@ module: institute-setup
 domain: product
 content_type: Conceptual
 status: canonical
-updated_on: 2026-11-02
+updated_on: 2026-11-03
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -12,6 +12,14 @@ audience: humans-and-agents
 
 TL;DR: Institute Setup owns durable first-login configuration and Rooms Management.
 Rooms Management stores buildings, floors, room types, and rooms used by academic scheduling and operations.
+
+## Academic dates and calendars
+
+Saving board dates synchronizes the start and end dates of its non-archived medium calendars in the same unit of work, including published calendars and legacy calendars without a year ID. Saving unchanged board dates also repairs stale calendar ranges. Other boards, years and tenants are excluded; archived calendars retain their historical dates.
+
+An extension generates configured weekend holidays only for newly included dates. Existing calendar entries and deliberately removed weekends within the old range are preserved.
+
+When an academic year's dates change, boards whose full range matched the previous year inherit the new range. Custom board ranges remain unchanged and must fit the new year. Active calendar entries must fit the resulting calendar range; shortening dates is rejected before any date changes when it would exclude an entry. Entries are never deleted or moved automatically. Calendar date changes produce a structured CalendarUpdated audit entry and preserve the calendar's status, identity and publication details.
 
 ## Academic field formatting
 
@@ -102,8 +110,9 @@ Rooms Management changes must preserve these rules.
 | A room must reference valid building and room type records | Timetable and exam assignments depend on those links |
 | Capacity and benches must remain valid numeric values | Scheduling and room allocation use them |
 | Building floor data must stay consistent with room floor data | Staff need a reliable physical location map |
-| Creating or moving a room must fit the selected floor's configured room limit | A full floor needs a building configuration update before another room can be added |
-| A floor's room limit cannot fall below its saved room count | Building edits cannot invalidate existing room assignments |
+| Creating or moving a room must fit the selected floor's configured room limit | A full floor has no remaining room places |
+| A floor with assigned rooms keeps its saved name, number and capacity and cannot be removed | Building edits preserve existing room assignments |
+| Building edits keep the first saved floor | Every established building retains its first floor while it is being edited |
 | Delete behavior must respect downstream references | Timetable and examination flows may reference rooms |
 
 An existing room can be edited on a full floor because its own place is excluded from the capacity check.
@@ -125,7 +134,7 @@ Use source inspection for Academic Setup, shift management, organization options
 
 ## Shift ownership
 
-Shifts belong to the active server tenant. Schools cannot list, read, change, delete or assign another school's shift. Standard and employee writes validate ownership before accepting a shift reference. Null shift references remain optional.
+Shifts belong to the active server tenant. Schools cannot list, read, change, delete or assign another school's shift. Standard writes validate ownership before accepting a shift reference. Null shift references remain optional.
 
 Migration `20261014063540_AddShiftTenantIsolation` adds nullable ownership and its index. The old aggregate had neither tenant ownership nor creator audit fields. Existing employee and class references could have been created through the leak, so the migration does not infer an owner from them. Legacy rows and references are preserved with null ownership and are hidden from schools until an operator verifies ownership and performs an approved audited repair. Do not reseed or assign all rows to DDVS as a repair.
 
@@ -154,3 +163,10 @@ New host tenant provisioning creates blank setup progress without demo academic 
 The migration preserves explicit legacy completion and operational institutes without a legacy marker when a complete tenant-owned academic branch exists.
 Incomplete legacy markers remain incomplete.
 Setup does not restore grants, seed removed permissions or overwrite credentials.
+
+## School shifts and HR
+
+School shifts continue to describe academic sessions and class scheduling.
+Editing or deleting a school shift cannot change employee work schedules.
+Only class dependencies prevent school-shift deletion.
+Employee assignment and attendance behavior belongs to [HR](../hr/product.md#employee-work-shifts).

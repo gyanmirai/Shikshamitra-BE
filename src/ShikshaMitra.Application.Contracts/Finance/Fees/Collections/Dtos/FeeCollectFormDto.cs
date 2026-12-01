@@ -70,12 +70,18 @@ public class FeeLedgerLineDto
     public Guid FeeHeadId { get; set; }
     public string FeeHeadName { get; set; } = string.Empty;
 
+    /// <summary>Name of the payment term attached to the obligation, when available.</summary>
+    public string? PaymentTermName { get; set; }
+
     /// <summary>Payment Term installment label when available, otherwise month/year.</summary>
     public string InstallmentLabel { get; set; } = string.Empty;
 	public Guid? InstallmentId { get; set; }
 
     /// <summary>Authoritative due date from the Payment Term schedule, when available.</summary>
     public DateTime? DueDate { get; set; }
+
+    /// <summary>Calendar days past the due date for an overdue installment.</summary>
+    public int? DaysOverdue { get; set; }
 
     /// <summary>Installment coverage start (Payment Term schedules only).</summary>
     public DateTime? CoverageStartDate { get; set; }
@@ -111,6 +117,9 @@ public class FeeLedgerLineDto
 
     /// <summary>Amount already paid (cleared) against this obligation.</summary>
     public double Paid { get; set; }
+
+    /// <summary>Adjustment credits already applied to this obligation.</summary>
+    public double AdjustmentCreditAmount { get; set; }
 
     /// <summary>Outstanding amount (Total − Paid, clamped to zero).</summary>
     public double Due { get; set; }

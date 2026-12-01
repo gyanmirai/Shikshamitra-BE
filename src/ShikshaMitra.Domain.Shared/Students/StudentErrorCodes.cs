@@ -81,5 +81,15 @@ public static class StudentErrorCodes
     public const string CertificateNotFound                  = "ST:Records:050008";
     public const string CertificateTemplateNotFound          = "ST:Records:050009";
     public const string CertificateNumberGenerationConflict  = "ST:Records:050010";
+    public const string CertificateYearMismatch              = "Students:Records:CertificateYearMismatch";
     public const string InvalidCertificateBatchQuery         = "Students:Records:InvalidCertificateBatchQuery";
+    public const string InvalidIdHistoryQuery                = "Students:Records:InvalidIdHistoryQuery";
+    public const string InvalidIdHistorySort                 = "Students:Records:InvalidIdHistorySort";
+    public const string InvalidIdAssignment                  = "Students:Records:InvalidIdAssignment";
+    public const string InvalidIdAssignmentRosterFilter      = "Students:Records:InvalidIdAssignmentRosterFilter";
+    public const string IdAssignmentChanged                  = "Students:Records:IdAssignmentChanged";
+    public const string IdAssignmentRosterChanged            = "Students:Records:IdAssignmentRosterChanged";
+    public const string IdAssignmentAlreadyIssued            = "Students:Records:IdAssignmentAlreadyIssued";
+    public const string IdAssignmentIssueKeyReused           = "Students:Records:IdAssignmentIssueKeyReused";
+    public const string IdTemplateAssigned                   = "Students:Records:IdTemplateAssigned";
 }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
@@ -13,8 +14,11 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using NSubstitute;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.Diagnostics;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Shouldly;
 using Xunit;
 
@@ -23,9 +27,30 @@ namespace ShikshaMitra.Middleware;
 public class ApiRequestTiming_Tests
 {
 	[Fact]
+	public async Task Payroll_Warmup_Resolves_And_Disposes_The_Service_Without_Running_Payroll()
+	{
+		var payroll = Substitute.For<IPayrollPreviewRunAppService, IDisposable>();
+		var activations = 0;
+		await using var provider = new ServiceCollection()
+			.AddScoped<IPayrollPreviewRunAppService>(_ =>
+			{
+				activations++;
+				return payroll;
+			})
+			.BuildServiceProvider();
+		var warmup = new PayrollReadActivationWarmup(provider.GetRequiredService<IServiceScopeFactory>(),
+			NullLogger<PayrollReadActivationWarmup>.Instance);
+
+		await warmup.StartAsync(CancellationToken.None);
+
+		activations.ShouldBe(1);
+		payroll.ReceivedCalls().ShouldHaveSingleItem().GetMethodInfo().Name.ShouldBe(nameof(IDisposable.Dispose));
+	}
+
+	[Fact]
 	public async Task Should_Report_Real_Database_Timing_Without_Logging_Request_Or_Sql_Secrets()
 	{
-		var observer = new ApiDatabaseTimingObserver();
+		var observer = new ApiRequestTimingObserver();
 		await observer.StartAsync(CancellationToken.None);
 		try
 		{
@@ -60,6 +85,89 @@ public class ApiRequestTiming_Tests
 		{
 			await observer.StopAsync(CancellationToken.None);
 		}
+	}
+
+	[Fact]
+	public async Task Should_Report_Payroll_Phases_Only_For_Matching_Reads()
+	{
+		var observer = new ApiRequestTimingObserver();
+		await observer.StartAsync(CancellationToken.None);
+		try
+		{
+			var logger = new RecordingLogger();
+			using var server = CreateServer(logger, async context =>
+			{
+				var scope = ApiRequestTimingScope.Current;
+				scope!.RecordPayrollCheckpoint(PayrollReadCheckpoint.RoutingCompleted);
+				scope.RecordPayrollCheckpoint(PayrollReadCheckpoint.AuthenticationCompleted);
+				PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PermissionCheckStarted);
+				PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PermissionIdentityResolved);
+				PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PermissionProvidersChecked);
+				scope.RecordPayrollCheckpoint(PayrollReadCheckpoint.AuthorizationCompleted);
+				PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.ActionStarted);
+				await Task.Yield();
+				PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.ServiceStarted);
+				PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PageRead);
+				PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.ActionCompleted);
+				await context.Response.WriteAsync("unchanged response");
+			});
+			using var client = server.CreateClient();
+			using var payroll = await client.GetAsync("/api/payroll/run/register?month=private-value");
+			var payrollTiming = string.Join(",", payroll.Headers.GetValues("Server-Timing"));
+			payrollTiming.ShouldContain("payroll-routing;dur=");
+			payrollTiming.ShouldContain("payroll-authentication;dur=");
+			payrollTiming.ShouldContain("payroll-policy-resolution;dur=");
+			payrollTiming.ShouldContain("payroll-permission-identity;dur=");
+			payrollTiming.ShouldContain("payroll-permission-providers;dur=");
+			payrollTiming.ShouldContain("payroll-authorization-end;dur=");
+			payrollTiming.ShouldContain("payroll-mvc-action-filters;dur=");
+			payrollTiming.ShouldContain("payroll-service-entry;dur=");
+			payrollTiming.ShouldContain("payroll-page;dur=");
+			payrollTiming.ShouldContain("payroll-action-exit;dur=");
+			payrollTiming.ShouldContain("payroll-response-headers;dur=");
+			payrollTiming.ShouldNotContain("payroll-count;dur=");
+			payrollTiming.ShouldNotContain("private-value");
+			logger.Messages[0].ShouldContain("PayrollPhases=payroll-routing");
+			logger.Messages[0].ShouldNotContain("private-value");
+
+			using var other = await client.GetAsync("/api/test");
+			string.Join(",", other.Headers.GetValues("Server-Timing")).ShouldNotContain("payroll-");
+		}
+		finally
+		{
+			await observer.StopAsync(CancellationToken.None);
+		}
+	}
+
+	[Fact]
+	public async Task Should_Observe_Framework_Mvc_Events_Only_On_Payroll_Reads()
+	{
+		using var server = new TestServer(new WebHostBuilder()
+			.ConfigureServices(services =>
+			{
+				services.AddControllers().AddApplicationPart(typeof(PayrollMvcTimingTestController).Assembly);
+				services.AddHostedService<ApiRequestTimingObserver>();
+			})
+			.Configure(app =>
+			{
+				app.UseMiddleware<ApiRequestTimingMiddleware>();
+				app.UseRouting();
+				app.UseEndpoints(endpoints => endpoints.MapControllers());
+			}));
+		using var client = server.CreateClient();
+		using var payroll = await client.GetAsync("/api/payroll/run/previews/current?month=private-value");
+		payroll.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await payroll.Content.ReadAsStringAsync()).ShouldBe("private-value");
+		var timing = string.Join(",", payroll.Headers.GetValues("Server-Timing"));
+		timing.ShouldContain("payroll-mvc-invoker-setup;dur=");
+		timing.ShouldContain("payroll-mvc-controller-activation;dur=");
+		timing.ShouldContain("payroll-mvc-model-binding;dur=");
+		timing.ShouldContain("payroll-mvc-action-filters;dur=");
+		timing.ShouldNotContain("private-value");
+
+		using var unrelated = await client.GetAsync("/api/timing-test?month=other");
+		unrelated.StatusCode.ShouldBe(HttpStatusCode.OK);
+		string.Join(",", unrelated.Headers.GetValues("Server-Timing")).ShouldNotContain("payroll-");
 	}
 
 	[Fact]
@@ -129,5 +237,19 @@ public class ApiRequestTiming_Tests
 		public bool IsEnabled(LogLevel logLevel) => true;
 		public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
 			Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+	}
+}
+
+[ApiController]
+public sealed class PayrollMvcTimingTestController : ControllerBase
+{
+	public PayrollMvcTimingTestController() => PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.ControllerActivated);
+
+	[HttpGet("/api/payroll/run/previews/current")]
+	[HttpGet("/api/timing-test")]
+	public IActionResult Get([FromQuery] string month)
+	{
+		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.ActionStarted);
+		return Content(month);
 	}
 }

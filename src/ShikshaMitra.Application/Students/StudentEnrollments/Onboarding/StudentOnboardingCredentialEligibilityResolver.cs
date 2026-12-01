@@ -30,7 +30,8 @@ public class StudentOnboardingCredentialEligibilityResolver(
 	ICurrentTenant tenant,
 	ITenantRepository tenants,
 	IConfiguration appConfiguration,
-	StudentCredentialsRecipientReader recipients) : IStudentCredentialEmailEligibilityResolver, ITransientDependency
+	StudentCredentialsRecipientReader recipients,
+	StudentAppAccessEnforcement appAccess) : IStudentCredentialEmailEligibilityResolver, ITransientDependency
 {
 	public const string AccountRequired = "Create and verify the selected portal account first.";
 	public async Task<StudentCredentialEmailEligibility> ResolveAsync(Guid caseId, string accountType, bool enforceStaffScope = true)
@@ -60,7 +61,8 @@ public class StudentOnboardingCredentialEligibilityResolver(
         {
             using var saved = System.Text.Json.JsonDocument.Parse(text); rules = saved.RootElement.Clone();
         }
-		var requiredAccount = rules.HasValue && StudentPortalAccountRules.IsRequired(rules.Value, accountType);
+		rules = StudentPortalAccountRules.ForStaffSelection(rules);
+		var requiredAccount = StudentPortalAccountRules.IsRequired(rules.Value, accountType);
 		var enabled = rules.HasValue && StudentPortalAccountRules.IsEnabled(rules.Value, accountType) &&
 			(prepareAccount || allowManualEmail || OnboardingRuleConfiguration.Boolean(rules.Value,
 			accountType == "student" ? "sendStudentCredentialEmail" : "sendGuardianCredentialEmail"));
@@ -71,6 +73,8 @@ public class StudentOnboardingCredentialEligibilityResolver(
 		var loginUrl = (appConfiguration["App:ClientUrl"] ?? appConfiguration["App:AngularUrl"] ?? "").TrimEnd('/') + "/login";
 		StudentCredentialEmailEligibility Result(string? reason, bool waitingForCompletion = false) => new(item.Id, item.StudentId, link?.Id, user?.Id,
 			user?.Email ?? "", name, enabled, reason == null, reason, loginUrl, school?.Name ?? "ShikshaMitra", waitingForCompletion, link?.Relationship);
+		if (!prepareAccount && await appAccess.IsRecipientOffAsync(item.StudentId, accountType, link?.Relationship, link?.UserId))
+			return Result(StudentAppAccessEnforcement.OffMessage);
 		if (accountType == "student")
 		{
 			// Share capture/approved-correction proof across manual, automatic and queued

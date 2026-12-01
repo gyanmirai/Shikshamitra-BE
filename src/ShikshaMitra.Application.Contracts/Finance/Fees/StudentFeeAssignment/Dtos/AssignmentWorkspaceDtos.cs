@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
@@ -46,6 +47,13 @@ public class AssignmentStudentDto
 	public string DivisionName { get; set; } = "";
 	public bool IsActive { get; set; }
 	public bool IsFeeStructureAssigned { get; set; }
+	public Guid? AssignmentId { get; set; }
+	public Guid? StructureId { get; set; }
+	public int? StructureRevision { get; set; }
+	public string? AssignmentConcurrencyStamp { get; set; }
+	public bool CanEditStructure { get; set; }
+	public bool CanChangeVariableFees { get; set; }
+	public string? StructureEditBlocker { get; set; }
 	public string AssignmentState { get; set; } = "Unassigned";
 	public string AssignmentSource { get; set; } = "Finance";
 }
@@ -58,6 +66,8 @@ public class AssignmentCandidateDto
 	public int RevisionNumber { get; set; }
 	public Guid AcademicYearId { get; set; }
 	public Guid StandardId { get; set; }
+	public DateTime? BoardStartDate { get; set; }
+	public DateTime? BoardEndDate { get; set; }
 	public decimal Total { get; set; }
 	public List<AssignmentHeadDto> Heads { get; set; } = [];
 }
@@ -84,12 +94,28 @@ public class AssignmentHeadDto
     public bool IsVariable { get; set; }
     public string? ZeroAmountReason { get; set; }
 	public string AmountBasis { get; set; } = "AnnualTotal";
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? MonthlyRateEffectiveDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool CanChangeVariableFee { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool SupportsMonthlyRate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool UsesSingleServiceMonth { get; set; }
 	public string? PaymentTermName { get; set; }
 	public int? PaymentTermVersionNumber { get; set; }
 	public bool SupportsTransportSource { get; set; }
 	public Guid? PaymentTermId { get; set; }
 	public Guid? PaymentTermVersionId { get; set; }
 	public decimal Obligation { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? OptionalServiceEndDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public List<OptionalFeeServicePeriodDto>? OptionalServicePeriods { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? OriginalOptionalServiceEndDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool CanReviewOptionalServiceCancellation { get; set; }
 	public AssignmentServicePeriodDto? ServicePeriod { get; set; }
 	public string Verification { get; set; } = "Configured academic year";
 	public string? SourceRevision { get; set; }

@@ -43,10 +43,10 @@ public class AdmissionCycleAppService(
 			(!input.Status.HasValue || x.Status == input.Status.Value));
 
 		queryable = ApplyWindowFilter(queryable, input.WindowStatus, today);
+		var scopedOfferings = await applicationScope.GetScopedOfferingsAsync();
+		var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
 		if (!string.IsNullOrWhiteSpace(input.ColumnFilters))
 		{
-			var scopedOfferings = await applicationScope.GetScopedOfferingsAsync();
-			var scopedApplications = await applicationScope.GetScopedApplicationsAsync();
 			var filterRows = AdmissionCycleColumnFilters.Apply(queryable.Select(cycle => new AdmissionCycleColumnFilterRow
 			{
 				Id = cycle.Id,
@@ -54,18 +54,25 @@ public class AdmissionCycleAppService(
 				StartDate = cycle.StartDate,
 				EndDate = cycle.EndDate,
 				LinkedOfferingCount = scopedOfferings.Count(offering => offering.AdmissionCycleId == cycle.Id),
-				ApplicationCount = scopedApplications.Count(application => application.AdmissionCycleId == cycle.Id &&
-					scopedOfferings.Any(offering => offering.Id == application.AdmissionOfferingId))
+				ApplicationCount = scopedApplications.Count(application => application.AdmissionCycleId == cycle.Id)
 			}), input.ColumnFilters);
 			queryable = queryable.Where(cycle => filterRows.Any(row => row.Id == cycle.Id));
 		}
 		var totalCount = await AsyncExecuter.CountAsync(queryable);
+		var years = await academicYearRepository.GetQueryableAsync();
 		var rows = await AsyncExecuter.ToListAsync(ApplySorting(queryable, input.Sorting)
 			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount));
-
-		var context = await LoadMapContextAsync(rows);
-		return new PagedResultDto<AdmissionCycleDto>(totalCount, rows.Select(x => Map(x, context)).ToList());
+			.Take(input.MaxResultCount)
+			.Select(cycle => new
+			{
+				Cycle = cycle,
+				YearName = years.Where(year => year.Id == cycle.AcademicYearId).Select(year => year.Name).FirstOrDefault(),
+				OfferingCount = scopedOfferings.Count(offering => offering.AdmissionCycleId == cycle.Id),
+				ActiveOfferingCount = scopedOfferings.Count(offering => offering.AdmissionCycleId == cycle.Id && offering.IsActive),
+				ApplicationCount = scopedApplications.Count(application => application.AdmissionCycleId == cycle.Id)
+			}));
+		return new PagedResultDto<AdmissionCycleDto>(totalCount, rows.Select(row => Map(row.Cycle,
+			today, row.YearName ?? string.Empty, row.OfferingCount, row.ActiveOfferingCount, row.ApplicationCount)).ToList());
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
@@ -78,10 +85,11 @@ public class AdmissionCycleAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
 	public async Task<AdmissionCycleDto> CreateAsync(CreateUpdateAdmissionCycleDto input)
 	{
-		await EnsureAcademicYearExistsAsync(input.AcademicYearId);
+		var academicYear = await EnsureAcademicYearExistsAsync(input.AcademicYearId);
+		EnsureWindowDates(input.StartDate, input.EndDate, academicYear: academicYear);
 		var id = GuidGenerator.Create();
 		var code = AdmissionSettingsCode.ForCreate(input.Code, "CYCLE", id);
-		await EnsureCodeIsUniqueAsync(code);
+		await EnsureNameAndCodeAvailableAsync(input.Name, code);
 
 		var cycle = new AdmissionCycle(id, CurrentTenant.Id, input.Name, code,
 			input.AcademicYearId, input.StartDate, input.EndDate, input.Description);
@@ -89,7 +97,7 @@ public class AdmissionCycleAppService(
 		await RecordHistoryAsync(cycle, AdmissionCycleHistoryAction.Created, null, cycle.Status,
 			"Admission cycle draft created.");
 		await CurrentUnitOfWork!.SaveChangesAsync();
-		return Map(cycle, await LoadMapContextAsync([cycle]));
+		return MapNewDraft(cycle, academicYear);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
@@ -98,8 +106,9 @@ public class AdmissionCycleAppService(
 		var cycle = await GetCycleAsync(id);
 		EnsureConcurrency(cycle, input.ConcurrencyStamp);
 		await EnsureAcademicYearExistsAsync(input.AcademicYearId);
+		EnsureWindowDates(input.StartDate, input.EndDate, cycle);
 		var code = AdmissionSettingsCode.ForUpdate(input.Code, cycle.Code);
-		await EnsureCodeIsUniqueAsync(code, id);
+		await EnsureNameAndCodeAvailableAsync(input.Name, code, id);
 		cycle.UpdateDetails(input.Name, code, input.AcademicYearId, input.StartDate, input.EndDate,
 			input.Description);
 		await cycleRepository.UpdateAsync(cycle, autoSave: false);
@@ -218,17 +227,17 @@ public class AdmissionCycleAppService(
 	public async Task<AdmissionCycleDto> CloneAsync(CloneAdmissionCycleDto input)
 	{
 		var source = await GetCycleAsync(input.SourceCycleId);
-		await EnsureAcademicYearExistsAsync(input.AcademicYearId);
+		var academicYear = await EnsureAcademicYearExistsAsync(input.AcademicYearId);
 		var cloneId = GuidGenerator.Create();
 		var code = AdmissionSettingsCode.ForCreate(input.Code, "CYCLE", cloneId);
-		await EnsureCodeIsUniqueAsync(code);
+		await EnsureNameAndCodeAvailableAsync(input.Name, code);
 		var clone = new AdmissionCycle(cloneId, CurrentTenant.Id, input.Name, code,
 			input.AcademicYearId, input.StartDate, input.EndDate, input.Description ?? source.Description);
 		await cycleRepository.InsertAsync(clone, autoSave: false);
 		await RecordHistoryAsync(clone, AdmissionCycleHistoryAction.Cloned, null, clone.Status,
 			$"Admission cycle cloned from {source.Code}.");
 		await CurrentUnitOfWork!.SaveChangesAsync();
-		return Map(clone, await LoadMapContextAsync([clone]));
+		return MapNewDraft(clone, academicYear);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
@@ -237,6 +246,7 @@ public class AdmissionCycleAppService(
 		var cycle = await GetCycleAsync(id);
 		EnsureConcurrency(cycle, input.ConcurrencyStamp);
 		EnsureReason(input.Reason);
+		EnsureWindowDates(input.StartDate, input.EndDate, cycle);
 		await EnsureOfferingsFitWindowAsync(id, input.StartDate, input.EndDate);
 		cycle.ReviseWindow(input.StartDate, input.EndDate);
 		await cycleRepository.UpdateAsync(cycle, autoSave: false);
@@ -458,9 +468,9 @@ public class AdmissionCycleAppService(
 		{
 			result.Errors.Add(Issue("CycleStatus", "Only a draft admission cycle can be published."));
 		}
-		if (cycle.EndDate.Date <= cycle.StartDate.Date)
+		if (cycle.EndDate.Date < cycle.StartDate.Date)
 		{
-			result.Errors.Add(Issue("DateRange", "Applications close date must be after the open date."));
+			result.Errors.Add(Issue("DateRange", "Applications close date must be on or after the open date."));
 		}
 		if (await academicYearRepository.FindAsync(cycle.AcademicYearId) == null)
 		{
@@ -496,7 +506,7 @@ public class AdmissionCycleAppService(
 
 	private async Task EnsureOfferingsFitWindowAsync(Guid id, DateTime startDate, DateTime endDate)
 	{
-		if (endDate.Date <= startDate.Date)
+		if (endDate.Date < startDate.Date)
 		{
 			throw new BusinessException(AdmissionErrorCodes.CycleDateRangeInvalid);
 		}
@@ -509,6 +519,9 @@ public class AdmissionCycleAppService(
 				"Existing Admission Offering dates must remain inside the revised cycle window.");
 		}
 	}
+
+	private AdmissionCycleDto MapNewDraft(AdmissionCycle cycle, AcademicYear academicYear) =>
+		Map(cycle, AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now), academicYear.Name, 0, 0, 0);
 
 	private async Task<AdmissionCycleMapContext> LoadMapContextAsync(IReadOnlyCollection<AdmissionCycle> cycles)
 	{
@@ -537,10 +550,16 @@ public class AdmissionCycleAppService(
 			AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now));
 	}
 
-	private static AdmissionCycleDto Map(AdmissionCycle cycle, AdmissionCycleMapContext context)
+	private static AdmissionCycleDto Map(AdmissionCycle cycle, AdmissionCycleMapContext context) =>
+		Map(cycle, context.Today, context.AcademicYears.GetValueOrDefault(cycle.AcademicYearId, string.Empty),
+			context.OfferingCounts.GetValueOrDefault(cycle.Id), context.ActiveOfferingCounts.GetValueOrDefault(cycle.Id),
+			context.ApplicationCounts.GetValueOrDefault(cycle.Id));
+
+	private static AdmissionCycleDto Map(AdmissionCycle cycle, DateTime today, string academicYearName,
+		int offeringCount, int activeOfferingCount, int applicationCount)
 	{
 		var windowStatus = AdmissionCycleWindowEvaluator.EvaluateForDate(cycle.Status, cycle.StartDate,
-			cycle.EndDate, context.Today);
+			cycle.EndDate, today);
 		return new AdmissionCycleDto
 		{
 			ConcurrencyStamp = cycle.ConcurrencyStamp,
@@ -549,7 +568,7 @@ public class AdmissionCycleAppService(
 			Code = cycle.Code,
 			Description = cycle.Description,
 			AcademicYearId = cycle.AcademicYearId,
-			AcademicYearName = context.AcademicYears.GetValueOrDefault(cycle.AcademicYearId, string.Empty),
+			AcademicYearName = academicYearName,
 			StartDate = cycle.StartDate,
 			EndDate = cycle.EndDate,
 			Status = cycle.Status,
@@ -566,9 +585,9 @@ public class AdmissionCycleAppService(
 			ArchivedBy = cycle.ArchivedBy,
 			ScheduledPublishAt = cycle.ScheduledPublishAt,
 			ScheduledCloseAt = cycle.ScheduledCloseAt,
-			LinkedOfferingCount = context.OfferingCounts.GetValueOrDefault(cycle.Id),
-			ActiveOfferingCount = context.ActiveOfferingCounts.GetValueOrDefault(cycle.Id),
-			ApplicationCount = context.ApplicationCounts.GetValueOrDefault(cycle.Id),
+			LinkedOfferingCount = offeringCount,
+			ActiveOfferingCount = activeOfferingCount,
+			ApplicationCount = applicationCount,
 			CreationTime = cycle.CreationTime,
 			CreatorId = cycle.CreatorId,
 			LastModificationTime = cycle.LastModificationTime,
@@ -586,25 +605,56 @@ public class AdmissionCycleAppService(
 		return cycle;
 	}
 
-	private async Task EnsureAcademicYearExistsAsync(Guid id)
+	private async Task<AcademicYear> EnsureAcademicYearExistsAsync(Guid id)
 	{
-		if (id == Guid.Empty || await academicYearRepository.FindAsync(id) == null)
-		{
+		var year = id == Guid.Empty ? null : await academicYearRepository.FindAsync(id);
+		if (year == null)
 			throw new EntityNotFoundException(typeof(AcademicYear), id);
-		}
 		if (!await studentScope.CurrentUserHasAcademicYearWideScopeAsync(id))
 			throw new BusinessException(UserScopeErrorCodes.AccessDenied);
+		return year;
 	}
 
-	private async Task EnsureCodeIsUniqueAsync(string code, Guid? excludingId = null)
+	private void EnsureWindowDates(DateTime startDate, DateTime endDate, AdmissionCycle? existing = null, AcademicYear? academicYear = null)
 	{
-		var normalized = code.Trim().ToUpperInvariant();
-		var queryable = await cycleRepository.GetQueryableAsync();
-		var exists = await AsyncExecuter.AnyAsync(queryable.Where(x => x.Code == normalized &&
-			(!excludingId.HasValue || x.Id != excludingId.Value)));
-		if (exists)
+		var minimum = AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now);
+		if (academicYear != null && academicYear.StartDate.Year > minimum.Year)
+			minimum = new DateTime(academicYear.StartDate.Year, 1, 1);
+
+		if ((startDate.Date < minimum && startDate.Date != existing?.StartDate.Date) ||
+			(endDate.Date < minimum && endDate.Date != existing?.EndDate.Date))
 		{
-			throw new BusinessException(AdmissionErrorCodes.CycleCodeAlreadyExists).WithData("Code", normalized);
+			throw new BusinessException(AdmissionErrorCodes.CycleWindowDateTooEarly,
+				$"Choose an application date on or after {minimum:dd/MM/yyyy}.");
+		}
+	}
+
+	private async Task EnsureNameAndCodeAvailableAsync(string name, string code, Guid? excludingId = null)
+	{
+		var normalizedName = name.Trim().ToUpperInvariant();
+		var normalizedCode = code.Trim().ToUpperInvariant();
+		await LazyServiceProvider.LazyGetRequiredService<IAdmissionCycleNameLock>()
+			.AcquireAsync(CurrentTenant.Id, normalizedName);
+		var query = await cycleRepository.GetQueryableAsync();
+		var tenantId = CurrentTenant.Id;
+		var cycles = await AsyncExecuter.ToListAsync(query
+			.Where(cycle => cycle.TenantId == tenantId &&
+				(!excludingId.HasValue || cycle.Id != excludingId.Value))
+			.Select(cycle => new { cycle.Name, cycle.Status, MatchesCode = cycle.Code == normalizedCode }));
+		// Use the same normalization as the lock, regardless of database collation.
+		var matches = cycles
+			.Where(cycle => cycle.Name.Trim().ToUpperInvariant() == normalizedName)
+			.Select(cycle => cycle.Status)
+			.ToHashSet();
+		if (matches.Any(status => status != AdmissionCycleStatus.Archived))
+			throw new BusinessException(AdmissionErrorCodes.CycleNameAlreadyExists,
+				"An admission cycle with this name already exists. Enter a different name.");
+		if (matches.Contains(AdmissionCycleStatus.Archived))
+			throw new BusinessException(AdmissionErrorCodes.ArchivedCycleNameAlreadyExists,
+				"An archived admission cycle with this name already exists. Enter a different name.");
+		if (cycles.Any(cycle => cycle.MatchesCode))
+		{
+			throw new BusinessException(AdmissionErrorCodes.CycleCodeAlreadyExists).WithData("Code", normalizedCode);
 		}
 	}
 

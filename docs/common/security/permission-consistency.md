@@ -12,7 +12,10 @@ Read it before changing permissions, navigation guards, identity, user scope, or
 
 All four concerns are separate.
 Hidden controls are not authorization.
-A role name must not bypass an action check.
+Action checks use enabled, tenancy-side-eligible catalogue definitions and allowed providers.
+The built-in `admin` role is the protected full-permission exception: its current database members receive every eligible role permission by default, including newly defined permissions. Token role claims alone do not establish membership.
+Admin role grants, member overrides, and module visibility are read-only. Flat and user-override writes reject the entire request with `ADMIN_PERMISSIONS_READ_ONLY`; nested reads expose the same effective grants. Old user denials are ignored while the user is an admin and take effect again if that membership is removed.
+Other roles, including `super-admin`, retain their existing configurable action grants. This permission rule does not change the separately configured administrator data-scope exception.
 The existing configured administrator data-scope exception remains server-controlled and uses current database role membership, never a client claim alone.
 
 ## Catalogue and editor
@@ -20,10 +23,10 @@ The existing configured administrator data-scope exception remains server-contro
 Student uses the user-approved three-action contract: View, Add (displayed as Add/Update), and supported Delete.
 Staff Student sensitive commands use the owning Add permission; action permission is always independent of teacher-assignment scope.
 Student has no Development authorization bypass or Academic assignment-to-action fallback.
-The canonical Student registry has 33 feature groups and 111 distinct action leaves, including House Management and Portal Profile Photo; Overrides, Guardian Access, and Portal Profile Photo have no Delete leaf.
+The canonical Student registry has 34 feature groups and 115 distinct action leaves. Overrides, Guardian Access, App Access and Portal Profile Photo have no Delete leaf. Birthday has two read-only leaves. Birthday View limits access to active assigned class divisions, and the additional Birthday office scope View allows the caller's wider assigned academic scope.
 The legacy `Students.Portal.ProfilePhoto.View` and `.Add` definitions remain for catalogue compatibility; their grants and explicit denials no longer govern mobile profile-photo access. Valid authenticated student-self and guardian associations grant the built-in capability to view/add/replace that child's photo, without staff permissions, Records onboarding/editability/masking gates, or school photo approval. Every operation revalidates the tenant, active portal account and persisted association; a role name alone grants nothing.
 The mobile photo entry retains an empty staff navigation mapping and grants no staff route access. Staff Records photo commands retain their existing permission, masking and approval rules. No grants are seeded or restored for this change. See [mobile photo contracts](../../modules/student/api.md#mobile-student-profile-photo).
-Student List groups its profile workflows (Changes, Transitions, Overrides, Guardian Access and Identity Compliance) without separate editor rows; Overrides and Guardian Access have no Delete leaf.
+Student List groups its profile workflows (Changes, Transitions, Overrides, Guardian Access, App Access and Identity Compliance) in the same editor row. App Access reads require its own View action, and updates require both App Access View and Add because the response includes current access and history. Staff must have an active database identity and full, Identity-unmasked Records access to an actively enrolled Student. Guardian masks also protect parent access details and history.
 Grouping does not rename permissions, migrate saved grants or change endpoint enforcement. The Student List editor controls manage the existing exact action names together; opening the editor preserves partial grants and user overrides.
 Retired specialized positive grants are inert until an administrator explicitly assigns canonical access, while retired explicit user denials conservatively map to canonical actions.
 See [Student API permissions](../../modules/student/api.md#student-action-permissions) for the coordinated rollout and denial compatibility rules.
@@ -53,7 +56,7 @@ Bulk operations use the complete mapped navigation subtree, deduplicate names, a
 Expanding or collapsing a group never changes a grant.
 Only changed direct role grants or explicit user override states are submitted.
 Users follow live role grants by default. Multiple role grants combine; role edits affect only permissions without an explicit user override.
-A user Allow is a direct ABP user grant. A user Deny is an audited, tenant-scoped `UserPermissionDeny` record and takes precedence over role grants, aliases, and assignment-derived access in both single and batch checks.
+A user Allow is a direct ABP user grant. Except for protected admin members, a user Deny is an audited, tenant-scoped `UserPermissionDeny` record and takes precedence over role grants, aliases, and assignment-derived access in both single and batch checks.
 Follow role removes both the direct user grant and the denial. Role edits never rewrite these user exceptions.
 Overrides do not widen tenant or record scope. An authorized permission manager configures them; users cannot grant themselves access through the self-read exception.
 Explain both the role source and the effective result in the editor.
@@ -105,6 +108,7 @@ Employee-targeted ESI reads and writes require the exact ESI action plus employe
 
 Baseline grants belong only to the creation transaction of a new built-in role.
 An existing role must receive no automatic restoration of missing grants.
+Admin full access is evaluated by the runtime role provider; it does not restore or rewrite stored grants through seeding.
 A changed seeder version, missing marker, profile switch, or rerun is not authorization to widen access.
 Custom roles and administrator-managed grants remain untouched.
 For new databases, Clerk and Office Assistant receive only HR leave self-service: HR/leave navigation and Leave Center View, Add, and Delete.
@@ -161,7 +165,7 @@ Never use a database reset or blanket reseed as an access repair.
 ## Mandatory change checklist
 
 - Catalogue, editor, route/action guards, and API enforcement agree.
-- Preserve approved frontend grouping without inventing API permission names, role-name action bypasses, development bypasses, or blanket reseeding.
+- Preserve approved frontend grouping without inventing API permission names, action bypasses outside the protected admin policy, development bypasses, or blanket reseeding.
 - Allowed and denied action tests, direct/inherited grant round trips, invalid-batch rollback, tenant/scope tests, and upgrade-seeding tests pass.
 - Direct application calls are covered where controllers duplicate a security boundary.
 - `PermissionConsistencyApi_Tests` covers user overrides, role-update persistence, Follow role, invalid-batch rollback, management policy, tenant isolation, and real single/principal/batch checker denial precedence.
@@ -174,7 +178,9 @@ Never use a database reset or blanket reseed as an access repair.
 ## Required local checks and main release gates
 
 Run the backend and frontend Security Regression checks locally before merging feature work.
-GitHub Actions runs these jobs only on `main`, through reusable deployment gates triggered by pushes after merge.
+GitHub Actions restricts the reusable security workflows to `main`.
+Routine backend deployment does not call the full Security Regression workflow.
+The backend deploy job consumes the API host and DbMigrator published by the build job after the startup regression tests pass.
 Do not add pull-request triggers or require PR workflow runs; every job must guard `github.ref == 'refs/heads/main'`.
 Cross-repository changes still require both repositories' local checks and coordinated contract review.
 Branch-protection configuration needs separate authorization.
@@ -182,3 +188,11 @@ Document Passed, Failed, and Not run cases explicitly.
 Local synthetic tests do not prove deployed acceptance.
 Keep deployed DDVS verification read-only unless writes are separately authorized.
 An exposed database credential remains an outstanding security risk until rotation is verified.
+
+## School and employee shift boundaries
+
+School-shift CRUD enforces InstituteSetup.ShiftManagement actions.
+HR work-shift CRUD enforces HR.AttendanceAndLeave.Setting.ShiftManagement actions.
+Employee shift assignment reads/writes additionally enforce the owning employee action and employee scope.
+The minimal active HR shift lookup is available to authorized employee creators/editors without catalogue administration.
+No migration or seeder copies grants between these namespaces.

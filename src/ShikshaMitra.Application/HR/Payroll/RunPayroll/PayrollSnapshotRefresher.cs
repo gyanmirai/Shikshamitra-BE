@@ -1,3 +1,4 @@
+﻿using ShikshaMitra.HR.WorkShifts;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves;
@@ -24,7 +25,7 @@ public class PayrollSnapshotRefresher(
 	IEmployeeRepository employeeRepository,
 	IEmployeePayrollDetailsRepository payrollDetailsRepository,
 	IEmployeePayrollComponentRepository payrollComponentRepository,
-	IRepository<ShiftManagement, Guid> shiftRepository,
+	EmployeeShiftResolver shiftResolver,
 	ISalarySlipRepository salarySlipRepository,
 	HrPolicyResolver hrPolicyResolver,
 	PayrollCalendarResolver payrollCalendarResolver,
@@ -155,6 +156,9 @@ public class PayrollSnapshotRefresher(
 		var immutableCount = originalCount - scopedEmployees.Count;
 		if (scopedEmployees.Count == 0) return [];
 		var calendar = await payrollCalendarResolver.ResolveAsync(year, month, academicYearId);
+		var payrollMonth = new DateTime(year, month, 1);
+		var pfCoverage = await pfEligibilityResolver.GetCoverageAsync(payrollMonth);
+		var pfHandledExternally = pfCoverage?.IsHandledExternally == true;
 		var employeeIds = scopedEmployees.Select(e => e.Id).ToList();
 		var applicationProfiles = (await statutoryProfiles.ResolveAsync(new DateTime(year, month, 1), employeeIds)).ToDictionary(x => x.Key, x => x.Value);
 		var previousMonthNetPayByEmployee = (await salarySlipRepository.GetByMonthAsync(PayrollRunRules.GetPreviousMonth(internalMonthYear)))
@@ -177,7 +181,7 @@ public class PayrollSnapshotRefresher(
 		}
 		var payrollDetailsByEmployee = await payrollDetailsRepository.GetByEmployeeIdsAsync(employeeIds);
 		var componentsByEmployee = await payrollComponentRepository.GetByEmployeeIdsAsync(employeeIds);
-		var shiftsById = await GetShiftsByIdAsync(scopedEmployees);
+		var shiftsById = await GetShiftsByIdAsync(scopedEmployees, year, month);
 		var resolvedComponentsByEmployee = await componentVersionResolver.ResolveByEmployeeAsync(
 			componentsByEmployee,
 			internalMonthYear);
@@ -205,7 +209,7 @@ public class PayrollSnapshotRefresher(
 			month,
 			employeeIds,
 			compensationComponentsByEmployee, compensationByEmployee);
-		await esiCompensation.RecalculateAsync(compensationByEmployee, esiContexts, applicationProfiles, new DateTime(year, month, 1));
+		await esiCompensation.RecalculateAsync(compensationByEmployee, esiContexts, applicationProfiles, payrollMonth, pfHandledExternally);
 
 		var computedItems = new List<RunPayrollItem>();
 		using var policyReadBatch = hrPolicyResolver.BeginReadBatch(scopedEmployees);
@@ -260,10 +264,10 @@ public class PayrollSnapshotRefresher(
 					ex.Code);
 				var payrollDetails = payrollDetailsByEmployee.GetValueOrDefault(employee.Id);
 				var payrollComponents = await GetPayrollComponentsAsync(
-					compensationByEmployee, employee.Id, year, month);
+					compensationByEmployee, employee.Id, year, month, pfHandledExternally);
 				var revision = compensationByEmployee.GetValueOrDefault(employee.Id)?.Revision;
 				var pfRule = await providentFundComponentBuilder.ResolveRuleAsync(
-					revision?.PfRuleId,
+					pfHandledExternally ? null : revision?.PfRuleId,
 					employee.Id,
 					year,
 					month);
@@ -287,7 +291,8 @@ public class PayrollSnapshotRefresher(
 						pfRule,
 						professionalTaxSlabs,
 						EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
-						esiContexts.GetValueOrDefault(employee.Id), esiConfiguration?.Id) { StatutoryProfile = applicationProfiles.GetValueOrDefault(employee.Id) },
+						esiContexts.GetValueOrDefault(employee.Id), esiConfiguration?.Id)
+					{ StatutoryProfile = applicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = pfHandledExternally },
 					revision));
 			}
 		}
@@ -347,10 +352,10 @@ public class PayrollSnapshotRefresher(
 
 			var payrollDetails = payrollDetailsByEmployee.GetValueOrDefault(employee.Id);
 			var payrollComponents = await GetPayrollComponentsAsync(
-				compensationByEmployee, employee.Id, year, month);
+				compensationByEmployee, employee.Id, year, month, pfHandledExternally);
 			var revision = compensationByEmployee.GetValueOrDefault(employee.Id)?.Revision;
 			var pfRule = await providentFundComponentBuilder.ResolveRuleAsync(
-				revision?.PfRuleId,
+				pfHandledExternally ? null : revision?.PfRuleId,
 				employee.Id,
 				year,
 				month);
@@ -382,7 +387,8 @@ public class PayrollSnapshotRefresher(
 					pfRule,
 					professionalTaxSlabs,
 					EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
-					esiContexts.GetValueOrDefault(employee.Id), esiConfiguration?.Id) { StatutoryProfile = applicationProfiles.GetValueOrDefault(employee.Id) },
+					esiContexts.GetValueOrDefault(employee.Id), esiConfiguration?.Id)
+				{ StatutoryProfile = applicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = pfHandledExternally },
 				revision
 			));
 			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
@@ -390,22 +396,25 @@ public class PayrollSnapshotRefresher(
 		}
 
 		var pfMonth = new DateTime(year, month, DateTime.DaysInMonth(year, month));
-		var pfCoverage = await pfEligibilityResolver.GetCoverageAsync(pfMonth);
-		var pfMemberHistory = await pfEligibilityResolver.GetMemberHistoryAsync(computedItems.Select(x => x.EmployeeId).ToList(), pfMonth);
+		var pfMemberHistory = pfHandledExternally ? new Dictionary<Guid, bool>() :
+			await pfEligibilityResolver.GetMemberHistoryAsync(computedItems.Select(x => x.EmployeeId).ToList(), pfMonth);
 		foreach (var item in computedItems.Where(x => !x.IsLocked))
 		{
 			var resolution = compensationByEmployee.GetValueOrDefault(item.EmployeeId);
 			var wages = resolution?.Components.Where(x => x.IsEarning && !x.IsTemp &&
 				x.SemanticType is Templates.PayrollComponentSemanticType.Basic or Templates.PayrollComponentSemanticType.DearnessAllowance).Sum(x => x.Amount) ?? 0m;
 			var declaration = PfEligibilityResolver.Declaration(resolution?.Revision);
-			var decision = PfEligibilityCalculator.Calculate(resolution?.Revision.GrossSalary ?? (decimal) item.FullGrossSalary, wages, pfCoverage, declaration,
-				pfMemberHistory.GetValueOrDefault(item.EmployeeId), item.ProvidentFundRuleId.HasValue);
+			var decision = PfEligibilityCalculator.Calculate(resolution?.Revision.GrossSalary ?? (decimal) item.FullGrossSalary, wages,
+				pfCoverage?.IsCovered, declaration, pfMemberHistory.GetValueOrDefault(item.EmployeeId), item.ProvidentFundRuleId.HasValue, pfHandledExternally);
 			item.PfEligibilityDetailsJson = System.Text.Json.JsonSerializer.Serialize(decision);
 			if (item.StatutoryApplicationJson != null)
 			{
 				var application = System.Text.Json.JsonSerializer.Deserialize<PayrollStatutoryApplication>(item.StatutoryApplicationJson)!;
-				application = application with { ProvidentFund = application.ProvidentFund with
-					{ Eligible = decision.Status is "MANDATORY" or "CONTINUING_MEMBER" || application.ProvidentFund.Eligible } };
+				application = application with
+				{
+					ProvidentFund = application.ProvidentFund with
+					{ Eligible = decision.Status is "MANDATORY" or "CONTINUING_MEMBER" || application.ProvidentFund.Eligible }
+				};
 				item.StatutoryApplicationJson = System.Text.Json.JsonSerializer.Serialize(application);
 			}
 			if (decision.IssueCode != null)
@@ -440,46 +449,31 @@ public class PayrollSnapshotRefresher(
 		IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution> compensationByEmployee,
 		Guid employeeId,
 		int year,
-		int month)
+		int month,
+		bool pfHandledExternally)
 	{
 		var resolution = compensationByEmployee.GetValueOrDefault(employeeId);
 		var components = resolution?.Components.ToList() ?? [];
 		return await providentFundComponentBuilder.AddProvidentFundDeductionAsync(
 			employeeId,
-			resolution?.Revision.PfRuleId,
+			pfHandledExternally ? null : resolution?.Revision.PfRuleId,
 			components,
 			year,
 			month);
 	}
 
-	private async Task<Dictionary<Guid, ShiftManagement>> GetShiftsByIdAsync(IEnumerable<Employee> employees)
+	private async Task<Dictionary<Guid, EmployeeWorkSchedule>> GetShiftsByIdAsync(IEnumerable<Employee> employees, int year, int month)
 	{
-		var shiftIds = employees
-			.Where(employee => employee.ShiftId.HasValue)
-			.Select(employee => employee.ShiftId!.Value)
-			.Distinct()
-			.ToList();
-		if (shiftIds.Count == 0)
-		{
-			return new Dictionary<Guid, ShiftManagement>();
-		}
-
-		var shifts = await shiftRepository.GetListAsync(shift => shiftIds.Contains(shift.Id));
-		return shifts.ToDictionary(shift => shift.Id);
+		var from = new DateOnly(year, month, 1);
+		var rows = await shiftResolver.LoadAsync(employees.Select(x => x.Id), from, from.AddMonths(1).AddDays(-1));
+		return rows.GroupBy(x => x.EmployeeId).ToDictionary(x => x.Key, x => new EmployeeWorkSchedule(x.ToList()));
 	}
 
-	private static ShiftManagement? ResolveShift(
+	private static EmployeeWorkSchedule? ResolveShift(
 		Employee employee,
-		IReadOnlyDictionary<Guid, ShiftManagement> shiftsById)
+		IReadOnlyDictionary<Guid, EmployeeWorkSchedule> shiftsById)
 	{
-		if (employee.Shift != null)
-		{
-			return employee.Shift;
-		}
-
-		return employee.ShiftId.HasValue && shiftsById.TryGetValue(employee.ShiftId.Value, out var shift)
-			? shift
-			: null;
+		return shiftsById.GetValueOrDefault(employee.Id);
 	}
 
 	private sealed record PayrollEmployeeComputationContext(

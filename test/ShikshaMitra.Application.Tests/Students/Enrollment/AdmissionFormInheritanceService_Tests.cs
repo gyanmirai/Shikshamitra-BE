@@ -12,6 +12,7 @@ using ShikshaMitra.TenantSettings.Divisions;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
@@ -188,6 +189,169 @@ public class AdmissionFormInheritanceService_Tests
 		second.Definition.Sections.SelectMany(item => item.Fields).Single(field => field.Code == "QUESTION").FieldIdentity.ShouldBe("custom:" + fieldId.ToString("D"));
 	}
 
+	[Fact]
+	public async Task Saved_preview_keeps_registration_requiredness_for_optional_inquiry_dob_and_gender()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Registration(school, source.Id);
+		AdmissionFormMetadataStore.WriteExperience(registration, new()
+		{
+			CoreFieldPolicyVersion = 1,
+			Inheritance = new() { Enabled = true, Sources = [new() { InquiryFormDefinitionId = source.Id }] }
+		});
+		var sourceSection = Section(source);
+		var registrationSection = Section(registration);
+		var sourceDob = Field(source, sourceSection, "Birth date");
+		var sourceGender = new AdmissionFormFieldDefinition(Guid.NewGuid(), source.Id, sourceSection.Id, "GENDER", "Gender",
+			AdmissionFormFieldType.Select, AdmissionFormBindingType.System, "Applicant.Gender", false, false, 1, null, null, null, null, null,
+			"[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]");
+		var registrationDob = new AdmissionFormFieldDefinition(Guid.NewGuid(), registration.Id, registrationSection.Id, "REG_DOB", "Registration DOB",
+			AdmissionFormFieldType.Date, AdmissionFormBindingType.System, "Applicant.DateOfBirth", true, false, 0, null, null, null, null, null);
+		var registrationGender = new AdmissionFormFieldDefinition(Guid.NewGuid(), registration.Id, registrationSection.Id, "REG_GENDER", "Registration Gender",
+			AdmissionFormFieldType.Select, AdmissionFormBindingType.System, "Applicant.Gender", true, false, 1, null, null, null, null, null,
+			"[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]");
+		var service = Service(school, [registration, source],
+			sourceSections: [sourceSection, registrationSection], sourceFields: [sourceDob, sourceGender, registrationDob, registrationGender]);
+
+		var preview = await service.GetSavedPreviewAsync(registration.Id, source.Id);
+
+		preview.IsValid.ShouldBeTrue();
+		preview.Issues.ShouldBeEmpty();
+		var fields = preview.Definition.Sections.SelectMany(section => section.Fields).ToList();
+		fields.Count(field => field.BindingKey == "Applicant.DateOfBirth").ShouldBe(1);
+		fields.Count(field => field.BindingKey == "Applicant.Gender").ShouldBe(1);
+		fields.Single(field => field.BindingKey == "Applicant.DateOfBirth").Required.ShouldBeTrue();
+		fields.Single(field => field.BindingKey == "Applicant.Gender").Required.ShouldBeTrue();
+	}
+
+	[Theory]
+	[InlineData("roboto")]
+	[InlineData("monospace")]
+	public async Task Preview_promotes_optional_inquiry_dob_and_gender_when_registration_requires_them(string fontFamily)
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Form(school, "Registration", AdmissionFormPurpose.Registration, publish: false);
+		AdmissionFormMetadataStore.WriteExperience(registration, new() { CoreFieldPolicyVersion = 1 });
+		var sourceSection = Section(source);
+		var sourceDob = Field(source, sourceSection, "Birth date");
+		var sourceGender = new AdmissionFormFieldDefinition(Guid.NewGuid(), source.Id, sourceSection.Id, "GENDER", "Gender",
+			AdmissionFormFieldType.Select, AdmissionFormBindingType.System, "Applicant.Gender", false, false, 1, null, null, null, null, null,
+			"[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]");
+		var service = Service(school, [registration, source], sourceSections: [sourceSection], sourceFields: [sourceDob, sourceGender]);
+		var registrationSectionId = Guid.NewGuid();
+		var registrationSection = new CreateUpdateAdmissionFormSectionDto { Id = registrationSectionId, Code = "DETAILS", Name = "Details", DisplayOrder = 0,
+			Fields =
+			[
+				new() { Id = Guid.NewGuid(), Code = "REG_DOB", Label = "Birth date", BindingType = AdmissionFormBindingType.System,
+					BindingKey = "Applicant.DateOfBirth", FieldType = AdmissionFormFieldType.Date, Required = true, SectionId = registrationSectionId },
+				new() { Id = Guid.NewGuid(), Code = "REG_GENDER", Label = "Gender", BindingType = AdmissionFormBindingType.System,
+					BindingKey = "Applicant.Gender", FieldType = AdmissionFormFieldType.Select, Required = true, SectionId = registrationSectionId,
+					OptionsJson = "[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]" }
+			] };
+		var preview = await service.PreviewAsync(new()
+		{
+			RegistrationFormDefinitionId = registration.Id,
+			InquiryFormDefinitionId = source.Id,
+			Draft = new()
+			{
+				ConcurrencyStamp = registration.ConcurrencyStamp,
+				Sections = [registrationSection],
+				PrintSettings = new() { Advanced = new() { Style = new() { FontFamily = fontFamily } } }
+			}
+		});
+
+		preview.Issues.ShouldBeEmpty();
+		preview.Definition.PrintSettings!.Advanced!.Style!.FontFamily.ShouldBe(fontFamily);
+		var fields = preview.Definition.Sections.SelectMany(section => section.Fields).ToList();
+		fields.Count(field => field.BindingKey == "Applicant.DateOfBirth").ShouldBe(1);
+		fields.Count(field => field.BindingKey == "Applicant.Gender").ShouldBe(1);
+		fields.Single(field => field.BindingKey == "Applicant.DateOfBirth").Required.ShouldBeTrue();
+		fields.Single(field => field.BindingKey == "Applicant.Gender").Required.ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task Persisted_core_policy_marker_cannot_be_downgraded_by_preview_draft()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Form(school, "Registration", AdmissionFormPurpose.Registration, publish: false);
+		AdmissionFormMetadataStore.WriteExperience(registration, new() { CoreFieldPolicyVersion = 1 });
+		var section = Section(source);
+		var service = Service(school, [registration, source], sourceSections: [section],
+			sourceFields: [Field(source, section, "DOB")]);
+		var preview = await service.PreviewAsync(new()
+		{
+			RegistrationFormDefinitionId = registration.Id, InquiryFormDefinitionId = source.Id,
+			Draft = new() { ConcurrencyStamp = registration.ConcurrencyStamp, CoreFieldPolicyVersion = null }
+		});
+		preview.Definition.CoreFieldPolicyVersion.ShouldBe(1);
+		preview.Issues.ShouldContain(issue => issue.Code == "CoreIdentityRequired");
+	}
+
+	[Fact]
+	public async Task Saved_preview_rejects_unapproved_source_before_attempting_to_load_it()
+	{
+		var school = Guid.NewGuid();
+		var registration = Registration(school, Guid.NewGuid());
+		var error = await Should.ThrowAsync<BusinessException>(() => Service(school, [registration])
+			.GetSavedPreviewAsync(registration.Id, Guid.NewGuid()));
+		error.Code.ShouldBe(AdmissionFormInheritanceErrorCodes.InvalidPolicy);
+	}
+
+	[Fact]
+	public async Task Saved_preview_requires_enabled_persisted_inheritance()
+	{
+		var school = Guid.NewGuid();
+		var registration = Form(school, "Registration", AdmissionFormPurpose.Registration);
+		var error = await Should.ThrowAsync<BusinessException>(() => Service(school, [registration])
+			.GetSavedPreviewAsync(registration.Id, Guid.NewGuid()));
+		error.Code.ShouldBe(AdmissionFormInheritanceErrorCodes.InvalidPolicy);
+	}
+
+	[Fact]
+	public async Task Saved_preview_keeps_exact_approved_source_and_does_not_modify_either_definition()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Registration(school, source.Id);
+		var section = Section(source);
+		var before = System.Text.Json.JsonSerializer.Serialize(new[] { registration, source });
+		var result = await Service(school, [registration, source], sourceSections: [section], sourceFields: [Field(source, section, "Captured DOB")])
+			.GetSavedPreviewAsync(registration.Id, source.Id);
+		result.IsValid.ShouldBeTrue();
+		result.Definition.Sections.SelectMany(item => item.Fields).Single().Label.ShouldBe("Captured DOB");
+		result.InquiryFormDefinitionId.ShouldBe(source.Id);
+		System.Text.Json.JsonSerializer.Serialize(new[] { registration, source }).ShouldBe(before);
+	}
+
+	[Fact]
+	public async Task Saved_preview_never_loads_an_approved_source_from_another_tenant()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(Guid.NewGuid(), "Other tenant", AdmissionFormPurpose.Inquiry);
+		var registration = Registration(school, source.Id);
+		await Should.ThrowAsync<EntityNotFoundException>(() => Service(school, [registration, source])
+			.GetSavedPreviewAsync(registration.Id, source.Id));
+	}
+	[Fact]
+	public async Task Context_only_inquiry_step_counts_toward_a_historical_composed_stepper_layout()
+	{
+		var school = Guid.NewGuid();
+		var source = new AdmissionFormDefinition(Guid.NewGuid(), school, "Inquiry", "INQUIRY_CONTEXT", AdmissionFormLayoutType.Stepper, purpose: AdmissionFormPurpose.Inquiry);
+		source.Publish(null);
+		var registration = new AdmissionFormDefinition(Guid.NewGuid(), school, "Registration", "REG_CONTEXT", AdmissionFormLayoutType.Stepper, purpose: AdmissionFormPurpose.Registration);
+		registration.SetProperty("AdmissionFormInheritanceV1",
+			$$"""{"enabled":true,"sources":[{"inquiryFormDefinitionId":"{{source.Id}}"}]}""");
+		registration.Publish(null);
+		var contact = new AdmissionFormSectionDefinition(Guid.NewGuid(), source.Id, "CONTACT", "Contact", 0, null, Guid.NewGuid(), "CONTACT_STEP", "Contact", 0);
+		var student = new AdmissionFormSectionDefinition(Guid.NewGuid(), source.Id, "STUDENT", "Student", 1, null, Guid.NewGuid(), "STUDENT_STEP", "Student", 1);
+		var role = new AdmissionFormFieldDefinition(Guid.NewGuid(), source.Id, contact.Id, "ROLE", "Relationship to student", AdmissionFormFieldType.Select, AdmissionFormBindingType.System, "Inquiry.ParentRelationship", true, false, 0, null, null, null, null, null,
+			"[{\"value\":\"father\",\"label\":\"Father\"},{\"value\":\"mother\",\"label\":\"Mother\"},{\"value\":\"guardian\",\"label\":\"Guardian\"}]");
+		var service = Service(school, [registration, source], sourceSections: [contact, student], sourceFields: [role, Field(source, student, "Birth date")]);
+		(await service.ValidatePolicyAsync(registration.Id)).ShouldNotContain(issue => issue.Code == "InsufficientSteps");
+	}
 	private static AdmissionFormDefinition Registration(Guid tenant, params Guid[] sources)
 	{
 		var form = Form(tenant, "Registration", AdmissionFormPurpose.Registration, publish: false);

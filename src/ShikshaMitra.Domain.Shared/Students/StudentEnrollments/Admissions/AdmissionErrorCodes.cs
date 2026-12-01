@@ -3,6 +3,9 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public static class AdmissionErrorCodes
 {
 	public const string CycleCodeAlreadyExists = "Admissions.CycleCodeAlreadyExists";
+	public const string CycleNameAlreadyExists = "Admissions.CycleNameAlreadyExists";
+	public const string ArchivedCycleNameAlreadyExists = "Admissions.ArchivedCycleNameAlreadyExists";
+	public const string CycleWindowDateTooEarly = "Admissions.CycleWindowDateTooEarly";
 	public const string CycleCannotBeModified = "Admissions.CycleCannotBeModified";
 	public const string CycleDateRangeInvalid = "Admissions.CycleDateRangeInvalid";
 	public const string CycleOutsideAcademicYear = "Admissions.CycleOutsideAcademicYear";
@@ -17,6 +20,7 @@ public static class AdmissionErrorCodes
 	public const string OfferingCycleNotFound = "Admissions.OfferingCycleNotFound";
 	public const string OfferingAcademicHierarchyInvalid = "Admissions.OfferingAcademicHierarchyInvalid";
 	public const string InquiryDuplicate = "Admissions.InquiryDuplicate";
+	public const string InquiryDuplicateStudent = "Admissions.InquiryDuplicateStudent";
 	public const string InquiryCycleNotFound = "Admissions.InquiryCycleNotFound";
 	public const string InquiryCycleNotOpen = "Admissions.InquiryCycleNotOpen";
 	public const string InquiryDuplicateTargetInvalid = "Admissions.InquiryDuplicateTargetInvalid";
@@ -28,6 +32,7 @@ public static class AdmissionErrorCodes
 	public const string PublicInquiryCounsellorUnavailable = "Admissions.PublicInquiry.CounsellorUnavailable";
 	public const string PublicInquiryFallbackUnavailable = "Admissions.PublicInquiry.FallbackUnavailable";
 	public const string PublicInquiryExpiryInvalid = "Admissions.PublicInquiry.ExpiryInvalid";
+	public const string PublicInquiryLinkNameExists = "Admissions.PublicInquiryLinkNameExists";
 	public const string InquiryOfferingRequired = "Admissions.InquiryOfferingRequired";
 	public const string InquiryEntryNotAllowed = "Admissions.InquiryEntryNotAllowed";
 	public const string InquiryFamilyMismatch = "Admissions.InquiryFamilyMismatch";
@@ -41,6 +46,7 @@ public static class AdmissionErrorCodes
 	public const string OfferingNotOpenYet = "Admissions.Offering.NotOpenYet";
 	public const string OfferingClosed = "Admissions.Offering.Closed";
 	public const string OfferingIdentityLocked = "Admissions.Offering.IdentityLocked";
+	public const string OfferingConfigurationLocked = "Admissions.Offering.ConfigurationLocked";
 	public const string OfferingHasApplications = "Admissions.Offering.HasApplications";
 	public const string OfferingConcurrencyConflict = "Admissions.Offering.ConcurrencyConflict";
 	public const string OfferingHierarchyOutOfScope = "Admissions.Offering.HierarchyOutOfScope";

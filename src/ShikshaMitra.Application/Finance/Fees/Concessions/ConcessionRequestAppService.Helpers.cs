@@ -160,21 +160,42 @@ public partial class ConcessionRequestAppService
 		return false;
 	}
 
-	private void EnsureRequestOwner(ConcessionRequest request)
+	private async Task<bool> EnsureDecisionActorAsync(ConcessionRequest request, string decisionPermission)
 	{
-		if (!request.CreatorId.HasValue || currentUser.Id != request.CreatorId)
-			throw new Volo.Abp.BusinessException(FinanceConcessionErrorCodes.ScopeMismatch);
-	}
-
-	private async Task<bool> EnsureDecisionActorAsync(ConcessionRequest request)
-	{
-		if (!currentUser.Id.HasValue || !request.CreatorId.HasValue)
+		if (!currentUser.Id.HasValue)
 			throw new Volo.Abp.BusinessException(FinanceConcessionErrorCodes.ApproverCannotBeRequestor)
 				.WithData("Message", "Decision identity is unavailable.");
-		if (currentUser.Id != request.CreatorId) return false;
-		if (await userScopeService.IsAdminUserAsync(currentUser.Id.Value)) return true;
-		throw new Volo.Abp.BusinessException(FinanceConcessionErrorCodes.ApproverCannotBeRequestor)
-			.WithData("Message", "Only a configured administrator may decide their own concession request.");
+		if (currentUser.Id == request.CreatorId)
+		{
+			throw new Volo.Abp.BusinessException(FinanceConcessionErrorCodes.ApproverCannotBeRequestor)
+				.WithData("Message", "The request creator cannot manually approve or reject their own concession request.");
+		}
+		var makerId = request.CreatorId ?? Guid.Empty;
+		await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
+			makerId, request.StudentId, request.AcademicYearId,
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View, decisionPermission);
+		return false;
+	}
+
+	private Task<IQueryable<Guid>> GetVisibleConcessionStudentIdsAsync(Guid academicYearId) =>
+		financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+			academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View);
+
+	private async Task EnsureConcessionVisibleAsync(ConcessionRequest request)
+	{
+		var visible = await GetVisibleConcessionRequestIdsAsync(request.AcademicYearId);
+		if (!await AsyncExecuter.AnyAsync(visible.Where(id => id == request.Id)))
+			throw new Volo.Abp.Authorization.AbpAuthorizationException(
+				"Concession request is outside your Finance scope.");
+	}
+
+	internal async Task<IQueryable<Guid>> GetVisibleConcessionRequestIdsAsync(Guid academicYearId)
+	{
+		var studentIds = await GetVisibleConcessionStudentIdsAsync(academicYearId);
+		var requests = await concessionRequestRepository.GetQueryableAsync();
+		return requests.Where(request => request.TenantId == CurrentTenant.Id &&
+			request.AcademicYearId == academicYearId && studentIds.Contains(request.StudentId))
+			.Select(request => request.Id);
 	}
 
 	private static void EnsureRequiredDocumentsPresent(ConcessionRequest request)
@@ -247,7 +268,7 @@ public partial class ConcessionRequestAppService
 			AdjustmentCreditAmount = x.AdjustmentCreditAmount,
 			OutstandingAmount = x.OutstandingAmount,
 			EligibleConcessionAmount = includePaid
-				? Math.Max(0m, x.OriginalAmount - x.NetAmount) : x.OutstandingAmount,
+				? Math.Max(0m, x.EffectiveObligationAmount - x.NetAmount) : x.OutstandingAmount,
 			Status = x.Status.ToString(),
 			ConcurrencyStamp = x.ConcurrencyStamp
 		}).ToList();
@@ -357,7 +378,6 @@ public partial class ConcessionRequestAppService
 
     private async Task<ConcessionRequestDetailDto> MapDetailAsync(ConcessionRequest request)
     {
-		var isAdministrator = currentUser.Id.HasValue && await userScopeService.IsAdminUserAsync(currentUser.Id.Value);
 		var canViewDocuments = await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.ViewDocument);
 		var canViewRefunds = await AuthorizationService.IsGrantedAsync(
@@ -365,7 +385,8 @@ public partial class ConcessionRequestAppService
 		var linkedRefunds = canViewRefunds
 			? await feeRefundRepository.GetListAsync(x => x.ConcessionRequestId == request.Id)
 			: [];
-        var student = await studentRepository.GetAsync(request.StudentId);
+        var student = await studentRepository.GetForFinanceContextAsync(request.StudentId)
+            ?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Student), request.StudentId);
         var type = await concessionTypeRepository.GetAsync(request.ConcessionTypeId);
         var feeHeadIds = request.ConcessionFeeHeadMappings.Select(m => m.FeeHeadId).ToList();
         var feeHeads = feeHeadIds.Count > 0
@@ -478,29 +499,60 @@ public partial class ConcessionRequestAppService
 			MissingDocumentIds = requiredDocs.Where(x => x.IsRequired && !x.IsUploaded)
 				.Select(x => x.DocumentId).ToList(),
             CreatedAt = request.CreationTime,
-			AvailableActions = BuildAvailableActions(request, isAdministrator),
+			AvailableActions = await FilterStaffActionsAsync(
+				BuildAvailableActions(request)),
 			Timeline = BuildTimeline(request),
         };
     }
 
-	private List<string> BuildAvailableActions(ConcessionRequest request, bool isAdministrator)
+	private List<string> BuildAvailableActions(ConcessionRequest request)
 	{
 		var isOwner = request.CreatorId.HasValue && request.CreatorId == currentUser.Id;
-		var canDecide = request.CreatorId.HasValue && currentUser.Id.HasValue && (!isOwner || isAdministrator);
+		var canDecide = request.CreatorId.HasValue && currentUser.Id.HasValue && !isOwner;
 		return request.Status switch
 		{
 			ConcessionRequestStatus.Draft =>
-				isOwner && canDecide ? ["view", "edit", "delete", "upload-document", "approve", "reject"] :
-				canDecide ? ["view", "approve", "reject"] :
-				isOwner ? ["view", "edit", "delete", "upload-document"] : ["view"],
+				canDecide ? ["view", "edit", "delete", "upload-document", "cancel", "approve", "reject"] :
+				["view", "edit", "delete", "upload-document", "cancel"],
 			ConcessionRequestStatus.Pending =>
-				canDecide ? ["view", "approve", "reject"] : ["view"],
-			ConcessionRequestStatus.Rejected or ConcessionRequestStatus.Cancelled when isOwner =>
+				canDecide ? ["view", "cancel", "approve", "reject"] : ["view", "cancel"],
+			ConcessionRequestStatus.Rejected or ConcessionRequestStatus.Cancelled =>
 				["view", "create-replacement"],
 			ConcessionRequestStatus.Approved or ConcessionRequestStatus.PartiallyReversed =>
 				["view", "reverse"],
 			_ => ["view"],
 		};
+	}
+
+	private static Dictionary<string, bool> CreatePageActionGrants() => new(StringComparer.Ordinal);
+
+	private static readonly IReadOnlyDictionary<string, string> StaffActionPermissions = new Dictionary<string, string>
+	{
+		["edit"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Edit,
+		["delete"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Delete,
+		["upload-document"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.UploadDocument,
+		["cancel"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Cancel,
+		["approve"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve,
+		["reject"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject,
+		["create-replacement"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Add,
+		["reverse"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reverse,
+	};
+
+	private async Task<List<string>> FilterStaffActionsAsync(
+		List<string> actions, Dictionary<string, bool>? pageGrants = null)
+	{
+		var grantedActions = new List<string> { "view" };
+		foreach (var action in actions)
+		{
+			if (!StaffActionPermissions.TryGetValue(action, out var permission)) continue;
+			if (pageGrants == null || !pageGrants.TryGetValue(permission, out var granted))
+			{
+				granted = await AuthorizationService.IsGrantedAsync(permission);
+				if (pageGrants != null) pageGrants[permission] = granted;
+			}
+			if (granted) grantedActions.Add(action);
+		}
+		return grantedActions;
 	}
 
 	private static List<ConcessionTimelineEventDto> BuildTimeline(ConcessionRequest request)
@@ -741,7 +793,7 @@ public partial class ConcessionRequestAppService
             Message = request.ApproverMessage ?? request.RejectionReason,
 			ApprovedAt = request.GetApprovedOn(),
 			ConcurrencyStamp = request.ConcurrencyStamp,
-			AvailableActions = BuildAvailableActions(request, isAdministrator),
+			AvailableActions = BuildAvailableActions(request),
 			Timeline = BuildTimeline(request),
         };
     }

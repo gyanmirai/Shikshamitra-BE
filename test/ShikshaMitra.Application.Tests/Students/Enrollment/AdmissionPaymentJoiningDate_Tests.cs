@@ -20,6 +20,27 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
+	public Task Pending_payment_can_save_joining_date_without_advancing_or_preparing_fees() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCollectibleAdmissionAsync("EarlyJoiningDate", pendingPaymentStage: true);
+		var applicationId = fixture.Application.Id;
+		var workflow = await _applicationAppService.GetWorkflowAsync(applicationId);
+		workflow.Stages.Single(s => s.StageType == AdmissionWorkflowStageType.Payment).Status
+			.ShouldBe(AdmissionRuntimeStageStatus.Pending);
+		var service = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
+		var before = await service.GetAsync(applicationId);
+		before.CanEdit.ShouldBeTrue();
+		before.CanPreview.ShouldBeFalse();
+		before.CanSelectProrationPolicy.ShouldBeFalse();
+		var date = before.AcademicYearStartDate.AddDays(1);
+		var saved = await service.SaveAsync(applicationId, new() { JoiningDate = date.ToString("yyyy-MM-dd"), ConcurrencyStamp = before.ConcurrencyStamp });
+		saved.JoiningDate.ShouldBe(date);
+		(await service.GetAsync(applicationId)).JoiningDate.ShouldBe(date);
+		(await _applicationAppService.GetWorkflowAsync(applicationId)).CurrentStageInstanceId.ShouldBe(workflow.CurrentStageInstanceId);
+		(await AccountCountAsync(applicationId)).ShouldBe(0);
+	});
+
+	[Fact]
 	public Task Payment_joining_date_preview_and_capture_should_not_prepare_finance() => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await CreateCollectibleAdmissionAsync("JoiningDate");
@@ -41,6 +62,46 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await Should.ThrowAsync<BusinessException>(() => service.SaveAsync(fixture.Application.Id,
 			new() { JoiningDate = date.AddDays(1).ToString("yyyy-MM-dd"), ConcurrencyStamp = before.ConcurrencyStamp }))).Code
 			.ShouldBe(AdmissionFeeSelectionErrorCodes.ConcurrencyConflict);
+	});
+
+	[Fact]
+	public Task Saved_joining_date_and_proration_follow_the_application_to_a_second_payment_step() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCollectibleAdmissionAsync("TwoPaymentDates", amount: 12000m, oneTime: false, secondPaymentStage: true);
+		var applicationId = fixture.Application.Id;
+		await ConfigureProrationAsync(fixture);
+		var service = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
+		var runtime = await _applicationAppService.GetWorkflowAsync(applicationId);
+		var firstStageId = runtime.CurrentStageInstanceId!.Value;
+		var first = await service.GetAsync(applicationId);
+		first.JoiningDate.ShouldBeNull();
+		var date = first.AcademicYearStartDate.AddMonths(2);
+		var candidate = date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+		var preview = await service.PreviewAsync(applicationId, new() { JoiningDate = candidate });
+		preview.ReductionAmount.ShouldBeGreaterThan(0m);
+		var saved = await service.SaveAsync(applicationId, new() { JoiningDate = candidate, ConcurrencyStamp = first.ConcurrencyStamp });
+		(await AccountCountAsync(applicationId)).ShouldBe(0);
+
+		var next = await _applicationAppService.AdvanceWorkflowAsync(applicationId, new()
+		{
+			ExpectedCurrentStageInstanceId = firstStageId, ConcurrencyStamp = saved.ConcurrencyStamp,
+			IdempotencyKey = "advance-to-second-payment", DeferFeeCollection = true, Reason = "Collection will be handled later."
+		});
+		next.CurrentStageInstanceId.ShouldNotBe(firstStageId);
+		next.Stages.Single(x => x.Id == next.CurrentStageInstanceId).StageType.ShouldBe(AdmissionWorkflowStageType.Payment);
+		var reopened = await service.GetAsync(applicationId);
+		reopened.JoiningDate.ShouldBe(date);
+		(await GetRequiredService<IAdmissionFeeSelectionAppService>().GetAsync(applicationId)).Selection!.StructureId.ShouldBe(fixture.StructureId);
+		(await GetRequiredService<IAdmissionFinanceContextReader>().GetAsync(applicationId)).JoiningDate.ShouldBe(date);
+		(await AccountCountAsync(applicationId)).ShouldBe(0);
+
+		var prepared = await GetRequiredService<IAdmissionFeeCollectionAppService>().PrepareAsync(applicationId, new());
+		prepared.Proration!.JoiningDate.ShouldBe(date);
+		prepared.Proration.PolicyVersion.ShouldBe(preview.Proration!.PolicyVersion);
+		prepared.TotalAmount.ShouldBe(preview.TotalAmount);
+		var locked = await service.GetAsync(applicationId);
+		locked.JoiningDate.ShouldBe(date);
+		locked.IsLocked.ShouldBeTrue();
 	});
 
 	[Fact]

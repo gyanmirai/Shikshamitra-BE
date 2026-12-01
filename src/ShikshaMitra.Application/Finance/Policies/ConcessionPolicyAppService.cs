@@ -170,7 +170,7 @@ public class ConcessionPolicyAppService(
 			dto.IsUsedInDownstream = usedIds.Contains(x.Id);
 			return dto;
 		}).ToList();
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "concession", items);
+		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "concession", items, AsyncExecuter);
 		return new PagedResultDto<ConcessionPolicyDto>(total, items);
 	}
 
@@ -180,7 +180,7 @@ public class ConcessionPolicyAppService(
 		var entity = await GetRequiredAsync(id);
 		var dto = ConcessionPolicyMapping.ToDto(entity);
 		dto.IsUsedInDownstream = (await GetUsedIdsAsync([id])).Contains(id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "concession", new[] { dto });
+		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "concession", new[] { dto }, AsyncExecuter);
 		return dto;
 	}
 
@@ -266,7 +266,7 @@ public class ConcessionPolicyAppService(
 			AcademicYearId = targetYear,
 			PolicyName = string.IsNullOrWhiteSpace(input.Name)
 				? FinanceName.NextCopy(source.PolicyName, await AsyncExecuter.ToListAsync(
-					(await repository.GetQueryableAsync()).Where(x => x.AcademicYearId == (input.TargetAcademicYearId ?? source.AcademicYearId))
+					(await repository.GetQueryableAsync()).Where(x => x.AcademicYearId == targetYear)
 					.Select(x => x.PolicyName)))
 				: FinanceName.Normalize(input.Name),
 			Status = "Draft",

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Dashboard;
 
@@ -22,9 +24,31 @@ public enum HRDashboardReviewFlagCode
 
 public sealed record HRDashboardReviewFlagDto(HRDashboardReviewFlagCode Code, string Message);
 
+public interface IHRAttendanceDashboardAppService : IApplicationService
+{
+	Task<HRAttendanceDashboardDto> GetAsync(string? date);
+}
+
+public sealed record HRAttendanceDashboardDto(
+	string AsOfDate,
+	DateTimeOffset GeneratedAt,
+	string ScopeLabel,
+	HRDashboardDailyCountsDto Summary,
+	List<HRDashboardDailyCountsDto> Trend,
+	List<string> UnavailableDates,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	List<HRAttendanceDashboardReviewDto>? Review);
+
+public sealed record HRAttendanceDashboardReviewDto(
+	Guid EmployeeId,
+	string Name,
+	HRDashboardDailyStatus Status,
+	List<HRDashboardReviewFlagDto> Flags);
+
 public class HRDashboardOverviewInput
 {
 	public string? Date { get; set; }
+	public Guid? SetupAcademicYearId { get; set; }
 	public bool? IsTeaching { get; set; }
 	public Guid? EducationMediumStageId { get; set; }
 	public string? Department { get; set; }
@@ -76,6 +100,8 @@ public class HRDashboardOverviewDto
 	public HRDashboardDailyCountsDto? Summary { get; set; }
 	public List<HRDashboardDailyCountsDto>? Trend { get; set; }
 	public HRDashboardPayrollCycleDto? Payroll { get; set; }
+	/// <summary>Current saved school setup result. Null when a check is needed or access is unavailable.</summary>
+	public bool? HrSetupReady { get; set; }
 }
 
 public sealed record HRDashboardOperationalWorkforceDto(int ActiveStaff, int Teaching, int NonTeaching, int JoinedThisMonth);

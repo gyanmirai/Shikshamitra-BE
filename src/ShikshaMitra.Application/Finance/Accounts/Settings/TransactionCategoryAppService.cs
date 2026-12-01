@@ -8,6 +8,7 @@ using ShikshaMitra.Finance.Accounts.Settings.TransactionCategories.Dtos;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -16,6 +17,7 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
+using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Finance.Accounts.Settings;
 
@@ -58,11 +60,19 @@ public partial class TransactionCategoryAppService(
 		return [];
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<TransactionCategoryResponse> CreateAsync(Guid academicYearId,
 		CreateTransactionCategoryRequest input, TransactionType categoryType)
 	{
 		await CheckPermissionAsync(categoryType, "Add");
+		if (academicYearId == Guid.Empty)
+		{
+			throw new AbpValidationException("An academic year is required.",
+				[new ValidationResult("Select an academic year.", [nameof(academicYearId)])]);
+		}
+
 		await EnsureScopeAsync(academicYearId);
+		await referenceLock.AcquireAsync();
 		var id = GuidGenerator.Create();
 		var code = id.ToString("N").ToUpperInvariant();
 		await EnsureUniqueAsync(academicYearId, categoryType, code, input.Name);
@@ -98,8 +108,7 @@ public partial class TransactionCategoryAppService(
 		var total = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.Name)
 			.Skip((page - 1) * pageSize).Take(pageSize));
-		var items = new List<TransactionCategoryResponse>();
-		foreach (var row in rows) items.Add(await MapAsync(row));
+		var items = await MapPageAsync(rows);
 		return new PaginatedTransactionCategoryResponse
 		{
 			TotalCount = total, CurrentPage = page, PageSize = pageSize,
@@ -127,10 +136,12 @@ public partial class TransactionCategoryAppService(
 			HistoryFields, skipCount, maxResultCount, entity.Version);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<TransactionCategoryResponse> UpdateAsync(Guid id,
 		UpdateTransactionCategoryRequest input, TransactionType categoryType)
 	{
 		await CheckPermissionAsync(categoryType, "Edit");
+		await referenceLock.AcquireAsync();
 		var entity = await categoryRepository.GetAsync(id);
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureCategoryType(entity, categoryType);
@@ -171,11 +182,13 @@ public partial class TransactionCategoryAppService(
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureCategoryType(entity, categoryType);
 		entity.EnsureUserEditable();
-		if (entity.CategoryType != TransactionType.Income && entity.IsActive)
-			throw new BusinessException(AccountSettingErrorCodes.ActiveRecordCannotBeDeleted);
-		var blockedReason = await GetDeletionBlockedReasonAsync(id);
+		var blockedReason = categoryType == TransactionType.Income || !entity.IsActive
+			? await GetDeletionBlockedReasonAsync(id)
+			: null;
 		if (blockedReason != null)
 			throw new BusinessException(AccountSettingErrorCodes.CategoryInUse).WithData("Reason", blockedReason);
+		if (entity.IsActive)
+			throw new BusinessException(AccountSettingErrorCodes.ActiveRecordCannotBeDeleted);
 		await categoryRepository.DeleteAsync(entity, autoSave: true);
 	}
 
@@ -224,20 +237,53 @@ public partial class TransactionCategoryAppService(
 		var blockedReason = entity.IsSystemCategory
 			? "None is a built-in category and cannot be changed or deleted."
 			: await GetDeletionBlockedReasonAsync(entity.Id);
-		return new TransactionCategoryResponse
+		return Map(entity, account?.Name, blockedReason);
+	}
+
+	private static TransactionCategoryResponse Map(TransactionCategory entity, string? accountName, string? blockedReason) => new TransactionCategoryResponse
 		{
 			Id = entity.Id, AcademicYearId = entity.AcademicYearId, Code = entity.Code,
 			Name = entity.Name, Description = entity.Description, Tags = entity.Tags.Select(x => x.Value).ToList(),
-			DefaultAccountHeadId = entity.DefaultAccountHeadId, DefaultAccountHeadName = account?.Name,
+			DefaultAccountHeadId = entity.DefaultAccountHeadId, DefaultAccountHeadName = accountName,
 			EffectiveFrom = entity.EffectiveFrom, EffectiveTo = entity.EffectiveTo,
 			IsActive = entity.IsActive, DeactivationReason = entity.DeactivationReason,
 			IsSystemCategory = entity.IsSystemCategory,
 			Version = entity.Version, ConcurrencyStamp = entity.ConcurrencyStamp,
 			IsUsedInDownstream = !entity.IsSystemCategory && blockedReason != null,
-			DeletionBlockedReason = blockedReason,
-			CanDelete = blockedReason == null && (entity.CategoryType == TransactionType.Income || !entity.IsActive)
+			DeletionBlockedReason = blockedReason ?? (entity.IsActive
+				? "Deactivate this category before deleting it." : null),
+			CanDelete = blockedReason == null && !entity.IsActive
 		};
-	}
+
+
+    private async Task<List<TransactionCategoryResponse>> MapPageAsync(List<TransactionCategory> rows)
+    {
+        if (rows.Count == 0) return [];
+        var ids = rows.Where(x => !x.IsSystemCategory).Select(x => x.Id).ToArray();
+        var reasons = new Dictionary<Guid, string>();
+        void Record(HashSet<Guid> referenced, string reason)
+        {
+            foreach (var id in referenced) reasons.TryAdd(id, reason);
+        }
+        if (ids.Length > 0)
+        {
+            Record(await SettingsUsageBatch.ReadAsync((await transactionRepository.GetQueryableAsync()).Select(x => (Guid?)x.CategoryId), ids, AsyncExecuter), "Used by transactions.");
+            Record(await SettingsUsageBatch.ReadAsync((await feeHeadRepository.GetQueryableAsync()).Select(x => (Guid?)x.IncomeCategoryId), ids, AsyncExecuter), "Used by fee heads.");
+            Record(await SettingsUsageBatch.ReadAsync((await chargeRequests.GetQueryableAsync()).Select(x => (Guid?)x.IncomeCategoryId), ids, AsyncExecuter), "Used by charge requests.");
+            Record(await SettingsUsageBatch.ReadAsync((await refunds.GetQueryableAsync()).Select(x => (Guid?)x.ExpenseCategoryId), ids, AsyncExecuter), "Used by refund requests.");
+            Record(await SettingsUsageBatch.ReadAsync((await collectionPolicies.GetQueryableAsync()).Select(x => (Guid?)x.LateFeeIncomeCategoryId), ids, AsyncExecuter), "Used by collection policies.");
+            Record(await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.ExpenseCategoryId), ids, AsyncExecuter), "Used by refund policies.");
+            Record(await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter), "Used by policy versions.");
+            // ExtraProperties has no mapped category reference; read it once per page.
+            var configuredCharges = await chargeCategories.GetListAsync();
+            Record(configuredCharges.Where(x => x.IncomeCategoryId.HasValue && Enumerable.Contains(ids, x.IncomeCategoryId.Value)).Select(x => x.IncomeCategoryId!.Value).ToHashSet(), "Used by charge categories.");
+        }
+        var headIds = rows.Where(x => x.DefaultAccountHeadId.HasValue).Select(x => x.DefaultAccountHeadId!.Value).Distinct().ToArray();
+        var heads = await AsyncExecuter.ToListAsync((await accountHeadRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(headIds, x.Id)).Select(x => new { x.Id, x.Name }));
+        var names = heads.ToDictionary(x => x.Id, x => x.Name);
+        return rows.Select(row => Map(row, row.DefaultAccountHeadId.HasValue ? names.GetValueOrDefault(row.DefaultAccountHeadId.Value) : null,
+            row.IsSystemCategory ? "None is a built-in category and cannot be changed or deleted." : reasons.GetValueOrDefault(row.Id))).ToList();
+    }
 
 	private async Task CheckPermissionAsync(TransactionType type, string action)
 	{

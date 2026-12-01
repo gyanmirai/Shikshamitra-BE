@@ -16,7 +16,8 @@ namespace ShikshaMitra.HR.Reports;
 
 public class PayrollSalaryDocumentRowReader(IRepository<PayslipDocument, Guid> documents,
 	IRepository<SalarySlip, Guid> slips,
-	HrReportEmployeeQueryService employees, IAsyncQueryableExecuter executer) : ITransientDependency
+	HrReportEmployeeQueryService employees, PayrollScopedEmployeeResolver payrollScope, PayrollMonthCoverageReader coverage,
+	IAsyncQueryableExecuter executer) : ITransientDependency
 {
 	public async Task<HrReportRowsResult> BuildAsync(HrReportRequestDto input, UserScopeContext scope, bool exportAllRows)
 	{
@@ -61,14 +62,20 @@ public class PayrollSalaryDocumentRowReader(IRepository<PayslipDocument, Guid> d
 					   };
 		IQueryable<DocumentRow> query = official;
 		// Salary documents and exports never expose unlocked payroll, including legacy IncludeDrafts requests.
-		var total = await executer.CountAsync(query);
 		var financialTotals = await executer.FirstOrDefaultAsync(query.GroupBy(_ => 1).Select(group => new
-		{ Earnings = group.Sum(x => x.TotalEarnings), Deductions = group.Sum(x => x.TotalDeduction), Net = group.Sum(x => x.NetPay) }));
+		{
+			Count = group.Count(),
+			Earnings = group.Sum(row => row.TotalEarnings),
+			Deductions = group.Sum(row => row.TotalDeduction),
+			Net = group.Sum(row => row.NetPay)
+		}));
+		var total = financialTotals?.Count ?? 0;
 		var warnings = new List<string>();
 		if (!statement)
 		{
-			var matching = await executer.CountAsync(staff);
-			if (matching > total) warnings.Add($"{matching - total} matching staff have no saved payroll for this month and are unavailable. They are excluded from totals.");
+			var monthCoverage = await coverage.ReadAsync(firstMonth, await payrollScope.GetEmployeeQueryForUserAsync(scope.UserId));
+			warnings.Add($"{monthCoverage.Issued} of {monthCoverage.EligibleOrIssued} staff finalized.");
+			warnings.Add($"{total} issued staff included in this report.");
 		}
 		var take = exportAllRows ? HrReportRequestProcessor.MaxExportRows : input.PageSize;
 		var skip = exportAllRows ? 0 : (input.Page - 1) * input.PageSize;
@@ -82,7 +89,8 @@ public class PayrollSalaryDocumentRowReader(IRepository<PayslipDocument, Guid> d
 			"employeeCode" when sort.Direction == "desc" => query.OrderByDescending(x => x.EmployeeCode).ThenBy(x => x.Month),
 			_ => query.OrderBy(x => x.EmployeeCode).ThenBy(x => x.Month)
 		};
-		var records = await executer.ToListAsync(statement ? sorted.Take(HrReportRequestProcessor.MaxExportRows) : sorted.Skip(skip).Take(take));
+		var records = total <= (statement ? 0 : skip) ? [] : await executer.ToListAsync(
+			statement ? sorted.Take(HrReportRequestProcessor.MaxExportRows) : sorted.Skip(skip).Take(take));
 		var rows = records.Select(ToRow).ToList();
 		if (statement)
 		{

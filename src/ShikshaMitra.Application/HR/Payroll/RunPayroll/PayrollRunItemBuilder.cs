@@ -1,3 +1,4 @@
+﻿using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -10,6 +11,7 @@ using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings;
 
@@ -35,11 +37,11 @@ internal static class PayrollRunItemBuilder
 		decimal? previousMonthNetPay,
 		IReadOnlyList<string>? additionalIssueCodes = null,
 		DateOnly? employmentStartDate = null,
-		ShiftManagement? shift = null,
+		EmployeeWorkSchedule? shift = null,
 		PayrollStatutoryRuleSet? statutoryRules = null,
 		EmployeeCompensationRevision? compensationRevision = null)
 	{
-		var resolvedShift = shift ?? employee.Shift;
+		var resolvedShift = shift;
 		var itemAttendancePolicyWarnings = new List<string>();
 		var issueCodes = (additionalIssueCodes ?? Array.Empty<string>()).ToList();
 		var lateArrivalDeductionWarning =
@@ -56,6 +58,9 @@ internal static class PayrollRunItemBuilder
 			itemAttendancePolicyWarnings.Add(lateArrivalDeductionWarning);
 		}
 
+		var compensation = BuildCompensationProjection(compensationRevision, components, statutoryRules);
+		var target = !isLocked && compensationRevision is { SalaryBasis: SalaryInputBasis.EmployerCost, ProtectionPolicy: CompensationProtectionPolicy.ProtectEmployerCost } &&
+			compensation?.ExpectedApplicationChange != true ? compensationRevision.ProtectedMonthlyAmount : (decimal?) null;
 		var preview = PayrollRunItemPreview.Prepare(
 			attendanceRecords,
 			components,
@@ -69,11 +74,13 @@ internal static class PayrollRunItemBuilder
 			employmentStartDate,
 			resolvedShift,
 			resolvedPolicies.AttendancePolicy,
-			statutoryRules);
-		var compensation = BuildCompensationProjection(compensationRevision, components, statutoryRules);
-		if (compensation?.HasVariance == true)
+			statutoryRules, target);
+		var protection = preview.Computation.Protection;
+		if (protection is { Status: not "BLOCKED" })
+			compensation = new CompensationProjection(protection.MonthlyTarget, 0m, false, false);
+		if (compensation?.HasVariance == true || protection?.Status == "BLOCKED")
 		{
-			issueCodes.Add(compensation.ExpectedApplicationChange ? "STATUTORY_APPLICATION_COST_VARIANCE" : IssueCodes.CompensationTargetVariance);
+			issueCodes.Add(compensation?.ExpectedApplicationChange == true ? "STATUTORY_APPLICATION_COST_VARIANCE" : IssueCodes.CompensationTargetVariance);
 		}
 
 		return new RunPayrollItem
@@ -86,34 +93,35 @@ internal static class PayrollRunItemBuilder
 			EmployeeName = PayrollRunRules.FormatEmployeeName(employee),
 			EmployeeIdentifier = employee.EmployeeCode ?? string.Empty,
 			IsTeaching = employee.EmployeeGroup == EmployeeGroupType.Teaching,
-			BasicSalary = (double)preview.Computation.BasicSalary,
-			GrossSalary = (double)preview.Computation.GrossSalary,
-			FullGrossSalary = (double)preview.Computation.FullGrossSalary,
-			TotalDeduction = (double)preview.Computation.TotalDeduction,
-			EmployerContributionTotal = (double)preview.Computation.EmployerContributionTotal,
-			EmployerCost = (double)(preview.Computation.TotalEarnings + preview.Computation.EmployerContributionTotal),
+			BasicSalary = (double) preview.Computation.BasicSalary,
+			GrossSalary = (double) preview.Computation.GrossSalary,
+			FullGrossSalary = (double) preview.Computation.FullGrossSalary,
+			TotalDeduction = (double) preview.Computation.TotalDeduction,
+			EmployerContributionTotal = (double) preview.Computation.EmployerContributionTotal,
+			EmployerCost = (double) (preview.Computation.TotalEarnings + preview.Computation.EmployerContributionTotal),
+			SalaryProtection = preview.Computation.Protection,
 			CompensationRevisionId = compensationRevision?.Id,
 			CompensationRevisionNumber = compensationRevision?.RevisionNumber,
 			CompensationSalaryBasis = compensationRevision == null ? null : ToContractEnum(compensationRevision.SalaryBasis.ToString()),
 			CompensationProtectionPolicy = compensationRevision == null ? null : ToContractEnum(compensationRevision.ProtectionPolicy.ToString()),
-			CompensationQuotedAmount = compensationRevision == null ? null : (double)compensationRevision.QuotedMonthlyAmount,
-			CompensationProtectedAmount = compensationRevision == null ? null : (double)compensationRevision.ProtectedMonthlyAmount,
-			CompensationNormalizedProtectedAmount = compensation == null ? null : (double)compensation.NormalizedProtectedAmount,
-			CompensationTargetDifference = compensation == null ? null : (double)compensation.Difference,
-			NetPay = (double)preview.Computation.NetPay,
-			PreviousMonthNetPay = previousMonthNetPay.HasValue ? (double)previousMonthNetPay.Value : null,
-			NetPayDelta = preview.NetPayDelta.HasValue ? (double)preview.NetPayDelta.Value : null,
-			NetPayDeltaPercent = preview.NetPayDeltaPercent.HasValue ? (double)preview.NetPayDeltaPercent.Value : null,
+			CompensationQuotedAmount = compensationRevision == null ? null : (double) compensationRevision.QuotedMonthlyAmount,
+			CompensationProtectedAmount = compensationRevision == null ? null : (double) compensationRevision.ProtectedMonthlyAmount,
+			CompensationNormalizedProtectedAmount = compensation == null ? null : (double) compensation.NormalizedProtectedAmount,
+			CompensationTargetDifference = compensation == null ? null : (double) compensation.Difference,
+			NetPay = (double) preview.Computation.NetPay,
+			PreviousMonthNetPay = previousMonthNetPay.HasValue ? (double) previousMonthNetPay.Value : null,
+			NetPayDelta = preview.NetPayDelta.HasValue ? (double) preview.NetPayDelta.Value : null,
+			NetPayDeltaPercent = preview.NetPayDeltaPercent.HasValue ? (double) preview.NetPayDeltaPercent.Value : null,
 			IssueCodes = issueCodes
 				.Concat(preview.Computation.StatutoryIssueCodes)
-				.Concat(PayrollIssueCodeBuilder.Build(payrollDetails, components, basis.BasisDays, preview.Computation.PayableDays, preview.Computation.NetPay, previousMonthNetPay, preview.NetPayDeltaPercent, preview.HasAttendanceOrPaidLeave))
+				.Concat(PayrollIssueCodeBuilder.Build(payrollDetails, components, basis.BasisDays, preview.Computation.PayableDays, preview.Computation.NetPay, previousMonthNetPay, preview.NetPayDeltaPercent, preview.HasAttendanceEvidence))
 				.Distinct()
 				.ToList(),
 			PresentDays = preview.AttendanceSummary.PresentDays,
 			HalfWorkingDays = preview.AttendanceSummary.HalfWorkingDays,
-			TotalWorkingDays = (double)basis.BasisDays,
-			PayableDays = (double)preview.Computation.PayableDays,
-			ProrationFactor = (double)preview.Computation.ProrationFactor,
+			TotalWorkingDays = (double) basis.BasisDays,
+			PayableDays = (double) preview.Computation.PayableDays,
+			ProrationFactor = (double) preview.Computation.ProrationFactor,
 			DayCalculationMode = PayrollDayCalculationApiLabels.ToApiString(basis.EffectiveMode),
 			UsedDefaultDayCalculation = basis.UsedTenantDefault,
 			PayrollPolicyId = resolvedPolicies.PayrollPolicy.Id,
@@ -123,8 +131,8 @@ internal static class PayrollRunItemBuilder
 			WorkCalendarPolicyId = resolvedPolicies.PayrollWorkCalendarPolicy.Id,
 			WorkCalendarPolicyVersion = resolvedPolicies.PayrollWorkCalendarPolicy.Version,
 			HolidayImpactJson = holidayImpactJson,
-			BasisDays = (double)basis.BasisDays,
-			PayableUnits = (double)preview.Computation.PayableDays,
+			BasisDays = (double) basis.BasisDays,
+			PayableUnits = (double) preview.Computation.PayableDays,
 			PayrollAttendanceSource = "raw_attendance",
 			AttendancePolicyWarnings = itemAttendancePolicyWarnings,
 			EarningComponents = preview.Computation.Earnings.Select(PayrollRunProjection.ToComponentItem).ToList(),
@@ -142,8 +150,8 @@ internal static class PayrollRunItemBuilder
 			EsiConfigurationId = preview.Computation.EsiConfigurationId,
 			EmployeeStateInsuranceRuleId = preview.Computation.EmployeeStateInsuranceRuleId,
 			EmployeeStateInsuranceRuleVersion = preview.Computation.EmployeeStateInsuranceRuleVersion,
-			EmployeeStateInsuranceWages = (double)preview.Computation.EmployeeStateInsuranceWages,
-			EmployeeStateInsuranceGovernmentContribution = (double)preview.Computation.EmployeeStateInsuranceGovernmentContribution,
+			EmployeeStateInsuranceWages = (double) preview.Computation.EmployeeStateInsuranceWages,
+			EmployeeStateInsuranceGovernmentContribution = (double) preview.Computation.EmployeeStateInsuranceGovernmentContribution,
 			EmployeeStateInsuranceCoverageDecision = preview.Computation.EmployeeStateInsuranceCoverageDecision,
 			EmployeeStateInsuranceNumber = preview.Computation.EmployeeStateInsuranceNumber,
 			EmployeeStateInsuranceContributionPeriodStart = preview.Computation.EmployeeStateInsuranceContributionPeriodStart,
@@ -203,39 +211,40 @@ internal static class PayrollRunItemBuilder
 			EmployeeName = PayrollRunRules.FormatEmployeeName(employee),
 			EmployeeIdentifier = employee.EmployeeCode ?? string.Empty,
 			IsTeaching = employee.EmployeeGroup == EmployeeGroupType.Teaching,
-			BasicSalary = (double)preview.Computation.BasicSalary,
-			GrossSalary = (double)preview.Computation.GrossSalary,
-			FullGrossSalary = (double)preview.Computation.FullGrossSalary,
-			TotalDeduction = (double)preview.Computation.TotalDeduction,
-			EmployerContributionTotal = (double)preview.Computation.EmployerContributionTotal,
-			EmployerCost = (double)(preview.Computation.TotalEarnings + preview.Computation.EmployerContributionTotal),
+			BasicSalary = (double) preview.Computation.BasicSalary,
+			GrossSalary = (double) preview.Computation.GrossSalary,
+			FullGrossSalary = (double) preview.Computation.FullGrossSalary,
+			TotalDeduction = (double) preview.Computation.TotalDeduction,
+			EmployerContributionTotal = (double) preview.Computation.EmployerContributionTotal,
+			EmployerCost = (double) (preview.Computation.TotalEarnings + preview.Computation.EmployerContributionTotal),
+			SalaryProtection = preview.Computation.Protection,
 			CompensationRevisionId = compensationRevision?.Id,
 			CompensationRevisionNumber = compensationRevision?.RevisionNumber,
 			CompensationSalaryBasis = compensationRevision == null ? null : ToContractEnum(compensationRevision.SalaryBasis.ToString()),
 			CompensationProtectionPolicy = compensationRevision == null ? null : ToContractEnum(compensationRevision.ProtectionPolicy.ToString()),
-			CompensationQuotedAmount = compensationRevision == null ? null : (double)compensationRevision.QuotedMonthlyAmount,
-			CompensationProtectedAmount = compensationRevision == null ? null : (double)compensationRevision.ProtectedMonthlyAmount,
-			CompensationNormalizedProtectedAmount = compensation == null ? null : (double)compensation.NormalizedProtectedAmount,
-			CompensationTargetDifference = compensation == null ? null : (double)compensation.Difference,
-			NetPay = (double)preview.Computation.NetPay,
-			PreviousMonthNetPay = previousMonthNetPay.HasValue ? (double)previousMonthNetPay.Value : null,
-			NetPayDelta = preview.NetPayDelta.HasValue ? (double)preview.NetPayDelta.Value : null,
-			NetPayDeltaPercent = preview.NetPayDeltaPercent.HasValue ? (double)preview.NetPayDeltaPercent.Value : null,
+			CompensationQuotedAmount = compensationRevision == null ? null : (double) compensationRevision.QuotedMonthlyAmount,
+			CompensationProtectedAmount = compensationRevision == null ? null : (double) compensationRevision.ProtectedMonthlyAmount,
+			CompensationNormalizedProtectedAmount = compensation == null ? null : (double) compensation.NormalizedProtectedAmount,
+			CompensationTargetDifference = compensation == null ? null : (double) compensation.Difference,
+			NetPay = (double) preview.Computation.NetPay,
+			PreviousMonthNetPay = previousMonthNetPay.HasValue ? (double) previousMonthNetPay.Value : null,
+			NetPayDelta = preview.NetPayDelta.HasValue ? (double) preview.NetPayDelta.Value : null,
+			NetPayDeltaPercent = preview.NetPayDeltaPercent.HasValue ? (double) preview.NetPayDeltaPercent.Value : null,
 			IssueCodes = resolvedIssueCodes
 				.Concat(preview.Computation.StatutoryIssueCodes)
-				.Concat(PayrollIssueCodeBuilder.Build(payrollDetails, components, basis.BasisDays, preview.Computation.PayableDays, preview.Computation.NetPay, previousMonthNetPay, preview.NetPayDeltaPercent, preview.HasAttendanceOrPaidLeave))
+				.Concat(PayrollIssueCodeBuilder.Build(payrollDetails, components, basis.BasisDays, preview.Computation.PayableDays, preview.Computation.NetPay, previousMonthNetPay, preview.NetPayDeltaPercent, preview.HasAttendanceEvidence))
 				.Distinct()
 				.ToList(),
 			PresentDays = preview.AttendanceSummary.PresentDays,
 			HalfWorkingDays = preview.AttendanceSummary.HalfWorkingDays,
-			TotalWorkingDays = (double)basis.BasisDays,
-			PayableDays = (double)preview.Computation.PayableDays,
-			ProrationFactor = (double)preview.Computation.ProrationFactor,
+			TotalWorkingDays = (double) basis.BasisDays,
+			PayableDays = (double) preview.Computation.PayableDays,
+			ProrationFactor = (double) preview.Computation.ProrationFactor,
 			DayCalculationMode = PayrollDayCalculationApiLabels.ToApiString(basis.EffectiveMode),
 			UsedDefaultDayCalculation = true,
 			HolidayImpactJson = "[]",
-			BasisDays = (double)basis.BasisDays,
-			PayableUnits = (double)preview.Computation.PayableDays,
+			BasisDays = (double) basis.BasisDays,
+			PayableUnits = (double) preview.Computation.PayableDays,
 			PayrollAttendanceSource = "raw_attendance",
 			EarningComponents = preview.Computation.Earnings.Select(PayrollRunProjection.ToComponentItem).ToList(),
 			DeductionComponents = preview.Computation.Deductions.Select(PayrollRunProjection.ToComponentItem).ToList(),
@@ -252,8 +261,8 @@ internal static class PayrollRunItemBuilder
 			EsiConfigurationId = preview.Computation.EsiConfigurationId,
 			EmployeeStateInsuranceRuleId = preview.Computation.EmployeeStateInsuranceRuleId,
 			EmployeeStateInsuranceRuleVersion = preview.Computation.EmployeeStateInsuranceRuleVersion,
-			EmployeeStateInsuranceWages = (double)preview.Computation.EmployeeStateInsuranceWages,
-			EmployeeStateInsuranceGovernmentContribution = (double)preview.Computation.EmployeeStateInsuranceGovernmentContribution,
+			EmployeeStateInsuranceWages = (double) preview.Computation.EmployeeStateInsuranceWages,
+			EmployeeStateInsuranceGovernmentContribution = (double) preview.Computation.EmployeeStateInsuranceGovernmentContribution,
 			EmployeeStateInsuranceCoverageDecision = preview.Computation.EmployeeStateInsuranceCoverageDecision,
 			EmployeeStateInsuranceNumber = preview.Computation.EmployeeStateInsuranceNumber,
 			EmployeeStateInsuranceContributionPeriodStart = preview.Computation.EmployeeStateInsuranceContributionPeriodStart,

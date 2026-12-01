@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Students;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -44,9 +46,9 @@ public partial class ChargeAppService
 				ResolvedStudentCount = studentCount,
 			ChargeCategoryId = request.ChargeCategoryId, CategoryName = category.Name,
 				PurposeDescription = request.PurposeDescription, Amount = request.Amount,
-				DueDate = request.DueDate, AppliedOn = request.AppliedOn,
+				DueDate = request.DueDate!.Value, AppliedOn = request.AppliedOn,
 				Priority = (int)request.Priority, Status = (int)status, WorkflowStatus = workflowStatus,
-				BoardId = request.BoardId, EducationMediumId = request.EducationMediumId,
+				BoardId = request.BoardId!.Value, EducationMediumId = request.EducationMediumId!.Value,
 				AdditionalNotes = request.AdditionalNotes,
 				RequestorId = request.RequestorId,
 				RequestorName = requestor.Name ?? requestor.UserName ?? string.Empty,
@@ -67,10 +69,10 @@ public partial class ChargeAppService
 		new()
 		{
 			ChargeId = r.Request.Id, ChargeName = r.Request.ChargeName,
-			BoardId = r.Request.BoardId, EducationMediumId = r.Request.EducationMediumId,
+			BoardId = r.Request.BoardId!.Value, EducationMediumId = r.Request.EducationMediumId!.Value,
 			ChargeCategoryId = r.Category.Id, CategoryName = r.Category.Name,
 			Amount = r.Request.Amount, PurposeDescription = r.Request.PurposeDescription,
-			DueDate = r.Request.DueDate, AppliedOn = r.Request.AppliedOn,
+			DueDate = r.Request.DueDate!.Value, AppliedOn = r.Request.AppliedOn,
 			Priority = (int)r.Request.Priority,
 			DisplayStatus = (int)r.WorkflowStatus, WorkflowStatus = r.WorkflowStatus,
 			StudentCount = r.StudentCount, ProcessedCount = r.ProcessedCount,
@@ -95,7 +97,7 @@ public partial class ChargeAppService
 			StandardName = line.Standard.Name, DivisionName = line.Division.Name,
 			ChargeCategoryId = line.Charge.ChargeCategoryId, CategoryName = category?.Name ?? string.Empty,
 			Amount = line.Charge.Amount, PurposeDescription = line.Charge.PurposeDescription,
-			DueDate = line.Charge.DueDate, Status = (int)line.Charge.Status,
+			DueDate = line.Charge.DueDate!.Value, Status = (int)line.Charge.Status,
 			CollectedAmount = 0m, OutstandingAmount = line.Charge.Status == ChargeStatus.Approved ? line.Charge.Amount : 0m
 		};
 	}
@@ -126,10 +128,20 @@ public partial class ChargeAppService
 		return ChargeStatus.Approved;
 	}
 
-	private async Task<ChargeRequest> GetChargeRequestOrThrowAsync(Guid chargeRequestId) =>
-		await chargeRequestRepository.FindAsync(chargeRequestId)
-			?? throw new BusinessException(FinanceChargeErrorCodes.ChargeRequestNotFound)
-				.WithData("ChargeId", chargeRequestId);
+	private async Task<ChargeRequest> GetChargeRequestOrThrowAsync(Guid chargeRequestId)
+	{
+		var request = await chargeRequestRepository.FindAsync(chargeRequestId)
+			?? throw new BusinessException(FinanceChargeErrorCodes.ChargeRequestNotFound).WithData("ChargeId", chargeRequestId);
+		EnsureLegacyRequest(request);
+		return request;
+	}
+
+	private static void EnsureLegacyRequest(ChargeRequest request)
+	{
+		if (request.SchoolDueDate.HasValue || !request.DueDate.HasValue || !request.BoardId.HasValue || !request.EducationMediumId.HasValue)
+			throw new BusinessException(ShikshaMitra.Library.LibraryFinanceErrorCodes.SourceAlreadyLinked,
+				"Use the source receivable workflow for this external assessment.");
+	}
 
 	private async Task<ChargeRequestDetailResult> GetChargeRequestDetailsOrThrowAsync(Guid chargeRequestId) =>
 		await chargeRequestRepository.GetWithLinesAsync(chargeRequestId)
@@ -159,14 +171,9 @@ public partial class ChargeAppService
 			throw new BusinessException(FinanceChargeErrorCodes.ConcurrencyConflict);
 	}
 
-	private async Task<List<Guid>> GetScopedStudentIdsAsync(Guid academicYearId)
-	{
-		var query = await financeScopeAccessService.GetScopedStudentIdsQueryAsync();
-		var studentQuery = await studentRepository.GetQueryableAsync();
-		return await AsyncExecuter.ToListAsync(studentQuery
-			.Where(student => student.AcademicYearId == academicYearId && query.Contains(student.Id))
-			.Select(student => student.Id));
-	}
+	private Task<IQueryable<Guid>> GetChargeReadScopeAsync(Guid academicYearId) =>
+		financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+			academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View);
 
 	private async Task EnsureLinesAccessibleAsync(IEnumerable<Guid> studentIds)
 	{
@@ -180,27 +187,42 @@ public partial class ChargeAppService
 
 	private async Task EnsureRequestAccessibleAsync(Guid chargeRequestId)
 	{
+		var request = await chargeRequestRepository.GetAsync(chargeRequestId);
+		EnsureLegacyRequest(request);
 		var lines = await chargeRepository.GetListAsync(c => c.ChargeRequestId == chargeRequestId);
-		await EnsureLinesAccessibleAsync(lines.Select(line => line.StudentId));
+		var ids = lines.Where(line => line.StudentId.HasValue).Select(line => line.StudentId!.Value).Distinct().ToList();
+		if (ids.Count == 0 || lines.Any(line => !line.StudentId.HasValue))
+			throw new Volo.Abp.Authorization.AbpAuthorizationException(
+				"Access denied: charge request has no accessible student lines.");
+		var scopedStudents = await GetChargeReadScopeAsync(request.AcademicYearId);
+		var count = await AsyncExecuter.CountAsync(scopedStudents.Where(id => ids.Contains(id)));
+		if (count != ids.Count)
+			throw new Volo.Abp.Authorization.AbpAuthorizationException(
+				"Access denied: one or more charge lines are outside your user scope.");
 	}
 
 	private async Task<List<string>> GetAvailableActionsAsync(
-		Guid requestorId, bool hasPending, bool allPending, bool canCancel)
+		Guid requestorId,
+		bool hasPending, bool allPending, bool canCancel,
+		IReadOnlyDictionary<string, bool>? permissionGrants = null)
 	{
+		Task<bool> IsGrantedAsync(string permission) => permissionGrants is not null &&
+			permissionGrants.TryGetValue(permission, out var granted)
+				? Task.FromResult(granted) : AuthorizationService.IsGrantedAsync(permission);
 		var actions = new List<string> { "View" };
-		if (allPending && await AuthorizationService.IsGrantedAsync(
+		if (allPending && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Update))
 			actions.Add("Edit");
-		if (allPending && await AuthorizationService.IsGrantedAsync(
+		if (allPending && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Delete))
 			actions.Add("Delete");
-		if (hasPending && CurrentUser.Id != requestorId && await AuthorizationService.IsGrantedAsync(
-			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve))
+		if (hasPending && CurrentUser.Id != requestorId && await IsGrantedAsync(
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve))
 			actions.Add("Approve");
-		if (hasPending && CurrentUser.Id != requestorId && await AuthorizationService.IsGrantedAsync(
-			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject))
+		if (hasPending && CurrentUser.Id != requestorId && await IsGrantedAsync(
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject))
 			actions.Add("Reject");
-		if (canCancel && await AuthorizationService.IsGrantedAsync(
+		if (canCancel && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void))
 			actions.Add("Void");
 		return actions;

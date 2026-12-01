@@ -48,9 +48,8 @@ public class ProfessionalManagementAuthorizationService(
 		await employeeRepository.GetAsync(employeeId);
 	}
 
-	public async Task<bool> CanViewConfidentialOutcomeAsync() =>
-		await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.ViewConfidentialOutcome) ||
-		await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.ProfessionalManagement.View);
+	public Task<bool> CanViewConfidentialOutcomeAsync() =>
+		IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.ViewConfidentialOutcome);
 
 	public async Task EnsureCanSelfReviewAsync(Guid reviewAssignmentId)
 	{

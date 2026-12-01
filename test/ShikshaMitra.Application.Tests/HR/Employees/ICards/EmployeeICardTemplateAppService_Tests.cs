@@ -8,6 +8,7 @@ using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.TenantSettings;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
 using Volo.Abp.Identity;
@@ -16,12 +17,12 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees.ICards;
 
-public class EmployeeICardTemplateAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
+public class EmployeeICardTemplateAppService_Tests : EmployeeWorkShiftTestBase
 {
 	private readonly IEmployeeICardTemplateAppService _iCardAppService;
 	private readonly IEmployeePersonalInfoAppService _personalInfoAppService;
 	private readonly IIdentityRoleRepository _roleRepository;
-	private readonly IRepository<ShiftManagement, Guid> _shiftRepository;
+
 	private readonly IGuidGenerator _guidGenerator;
 	private readonly ICurrentTenant _currentTenant;
 
@@ -30,10 +31,36 @@ public class EmployeeICardTemplateAppService_Tests : ShikshaMitraApplicationTest
 		_iCardAppService = GetRequiredService<IEmployeeICardTemplateAppService>();
 		_personalInfoAppService = GetRequiredService<IEmployeePersonalInfoAppService>();
 		_roleRepository = GetRequiredService<IIdentityRoleRepository>();
-		_shiftRepository = GetRequiredService<IRepository<ShiftManagement, Guid>>();
+
 		_guidGenerator = GetRequiredService<IGuidGenerator>();
 		_currentTenant = GetRequiredService<ICurrentTenant>();
 		QuestPDF.Settings.License = LicenseType.Community;
+	}
+
+	[Fact]
+	public async Task CreateAsync_Should_Roundtrip_Schema_Two_Duplex_Physical_Settings()
+	{
+		var input = BuildTemplateRequest();
+		input.SchemaVersion = 2;
+		input.LogoMode = ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAssetMode.Hidden;
+		await WithUnitOfWorkAsync(async () => await GetRequiredService<IRepository<ShikshaMitra.TenantSettings.AcademicYears.AcademicYear, Guid>>().InsertAsync(
+			new(input.AcademicYearId, _currentTenant.Id, "2026-2027", new DateTime(2026, 4, 1), new DateTime(2027, 3, 31)), autoSave: true));
+		input.PresetKey = "staff-professional";
+		input.BackSideEnabled = true;
+		var layout = System.Text.Json.Nodes.JsonNode.Parse(input.LayoutJson)!;
+		layout["widthMm"] = 85.6;
+		layout["heightMm"] = 53.98;
+		layout["back"] = System.Text.Json.Nodes.JsonNode.Parse("""{"elements":[{"id":"return","type":"text","fieldKey":"static","value":"Return to school office.","x":16,"y":16,"w":328,"h":40,"style":{"fontSize":12}}]}""");
+		input.LayoutJson = layout.ToJsonString();
+		input.PrintSettingsJson = """{"pageSize":"Card","units":"mm","cardsPerPage":8,"sideMode":"both"}""";
+		var template = await _iCardAppService.CreateAsync(input);
+		template.SchemaVersion.ShouldBe(2);
+		template.LayoutJson.ShouldBe(input.LayoutJson);
+		template.PrintSettingsJson.ShouldBe(input.PrintSettingsJson);
+		template.BackSideEnabled.ShouldBeTrue();
+		var employee = await CreateEmployeeAsync();
+		var pdf = await _iCardAppService.GenerateEmployeeICardsPdfAsync(template.Id, new() { EmployeeIds = [employee.Id] });
+		System.Text.RegularExpressions.Regex.Matches(System.Text.Encoding.Latin1.GetString(pdf), @"/Type\s*/Page\b").Count.ShouldBe(2);
 	}
 
 	[Fact]
@@ -155,11 +182,12 @@ public class EmployeeICardTemplateAppService_Tests : ShikshaMitraApplicationTest
 	{
 		var template = await _iCardAppService.CreateAsync(BuildTemplateRequest());
 
-		var exception = await Should.ThrowAsync<BusinessException>(() => _iCardAppService.GenerateEmployeeICardsPdfAsync(
+		var missingEmployeeId = Guid.NewGuid();
+		var exception = await Should.ThrowAsync<EntityNotFoundException>(() => _iCardAppService.GenerateEmployeeICardsPdfAsync(
 			template.Id,
-			new EmployeeICardPdfRequest { EmployeeIds = [Guid.NewGuid()] }));
+			new EmployeeICardPdfRequest { EmployeeIds = [missingEmployeeId] }));
 
-		exception.Code.ShouldBe(HRErrorCodes.EmployeeICardPdfEmployeeMissing);
+		exception.Id.ShouldBe(missingEmployeeId);
 	}
 
 	[Fact]
@@ -253,6 +281,7 @@ public class EmployeeICardTemplateAppService_Tests : ShikshaMitraApplicationTest
 
 	private async Task<EmployeePersonalInfoDto> CreateEmployeeAsync()
 	{
+		await EnsureSchoolWideActorAsync();
 		var roleId = await EnsureRoleExistsAsync();
 		var shiftId = await EnsureShiftExistsAsync();
 		return await _personalInfoAppService.CreateAsync(new CreateEmployeePersonalInfoDto
@@ -271,7 +300,7 @@ public class EmployeeICardTemplateAppService_Tests : ShikshaMitraApplicationTest
 			EmployeeStatusType = EmployeeStatusType.Active,
 			EmployeeGroup = EmployeeGroupType.NonTeaching,
 			RoleId = roleId,
-			ShiftId = shiftId
+			InitialWorkShiftAssignment = await InitialWorkShiftAsync(shiftId)
 		});
 	}
 
@@ -284,24 +313,8 @@ public class EmployeeICardTemplateAppService_Tests : ShikshaMitraApplicationTest
 			"EmployeeICardRole");
 	}
 
-	private async Task<Guid> EnsureShiftExistsAsync()
-	{
-		var shifts = await _shiftRepository.GetListAsync();
-		var existing = shifts.FirstOrDefault();
-		if (existing != null)
-		{
-			return existing.Id;
-		}
-
-		var shift = new ShiftManagement
-		{
-			ShiftName = "Test Shift",
-			StartTime = new TimeOnly(8, 0),
-			EndTime = new TimeOnly(16, 0)
-		};
-		await _shiftRepository.InsertAsync(shift, autoSave: true);
-		return shift.Id;
-	}
+	private Task<Guid> EnsureShiftExistsAsync() =>
+		EnsureWorkShiftAsync("EmployeeICardTemplateAppService shift", new TimeOnly(8, 0), new TimeOnly(16, 0));
 
 	private static byte[] BuildMinimalPng()
 	{

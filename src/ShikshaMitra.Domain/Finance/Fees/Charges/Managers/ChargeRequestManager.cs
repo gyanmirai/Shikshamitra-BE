@@ -15,7 +15,7 @@ using Volo.Abp.Guids;
 
 namespace ShikshaMitra.Finance.Fees.Charges;
 
-public class ChargeRequestManager(
+public partial class ChargeRequestManager(
 	IRepository<ChargeRequest, Guid> chargeRequestRepository,
 	IRepository<Charge, Guid> chargeRepository,
 	IStudentRepository studentRepository,
@@ -38,10 +38,11 @@ public class ChargeRequestManager(
 		ChargeAudience audience,
 		string audienceSnapshot,
 		Guid requestorId,
-		string? additionalNotes = null)
+		string? additionalNotes = null,
+		IReadOnlyCollection<Guid>? permittedStudentIds = null)
 	{
-		var category = await GetActiveCategoryAsync(chargeCategoryId, academicYearId);
-		var studentIds = await audienceResolver.ResolveAsync(audience, academicYearId);
+		var category = await GetCategoryAsync(chargeCategoryId, academicYearId);
+		var studentIds = await audienceResolver.ResolveAsync(audience, academicYearId, permittedStudentIds);
 		var initialStatus = ChargeStatus.Pending;
 
 		var request = new ChargeRequest(
@@ -85,17 +86,18 @@ public class ChargeRequestManager(
 		DateTimeOffset? dueDate,
 		ChargePriority? priority,
 		string? additionalNotes,
-		Guid academicYearId)
+		Guid academicYearId,
+		IReadOnlyCollection<Guid>? permittedStudentIds = null)
 	{
-		var resolvedIds = await audienceResolver.ResolveAsync(audience, academicYearId);
+		var resolvedIds = await audienceResolver.ResolveAsync(audience, academicYearId, permittedStudentIds);
 		var existingLines = await chargeRepository.GetListAsync(c => c.ChargeRequestId == request.Id);
 
 		var toRemove = existingLines
-			.Where(l => l.Status == ChargeStatus.Pending && !resolvedIds.Contains(l.StudentId))
+			.Where(l => l.Status == ChargeStatus.Pending && (!l.StudentId.HasValue || !resolvedIds.Contains(l.StudentId.Value)))
 			.ToList();
 
 		var approvedToRemove = existingLines
-			.Where(l => l.Status != ChargeStatus.Pending && !resolvedIds.Contains(l.StudentId))
+			.Where(l => l.Status != ChargeStatus.Pending && (!l.StudentId.HasValue || !resolvedIds.Contains(l.StudentId.Value)))
 			.ToList();
 
 		if (approvedToRemove.Count > 0)
@@ -110,6 +112,7 @@ public class ChargeRequestManager(
 			await chargeRepository.DeleteAsync(line, autoSave: false);
 		}
 
+		var previousCategoryId = request.ChargeCategoryId;
 		request.Update(
 			chargeName,
 			chargeCategoryId,
@@ -120,9 +123,10 @@ public class ChargeRequestManager(
 			additionalNotes,
 			audienceSnapshot);
 
-		var category = await GetActiveCategoryAsync(request.ChargeCategoryId, academicYearId);
+		var category = await GetCategoryAsync(request.ChargeCategoryId, academicYearId,
+			retainingCategory: request.ChargeCategoryId == previousCategoryId);
 		await SetIncomeCategoryFromChargeCategoryAsync(request, category);
-		var existingStudentIds = existingLines.Select(l => l.StudentId).ToHashSet();
+		var existingStudentIds = existingLines.Where(l => l.StudentId.HasValue).Select(l => l.StudentId!.Value).ToHashSet();
 		var newStudentIds = resolvedIds.Where(id => !existingStudentIds.Contains(id)).ToList();
 
 		var initialStatus = ChargeStatus.Pending;
@@ -139,7 +143,7 @@ public class ChargeRequestManager(
 				request.ChargeCategoryId,
 				request.PurposeDescription,
 				request.Amount,
-				request.DueDate,
+				request.DueDate ?? throw new BusinessException(FinanceChargeErrorCodes.InvalidDueDate),
 				request.Priority,
 				request.AdditionalNotes);
 			line.SetIncomeCategory(request.IncomeCategoryId!.Value, request.IncomeCategoryName!);
@@ -234,7 +238,7 @@ public class ChargeRequestManager(
 				student.DivisionId.Value,
 				request.PurposeDescription,
 				request.Amount,
-				request.DueDate,
+				request.DueDate ?? throw new BusinessException(FinanceChargeErrorCodes.InvalidDueDate),
 				request.Priority,
 				initialStatus,
 				requestorId,
@@ -248,20 +252,24 @@ public class ChargeRequestManager(
 		return lines;
 	}
 
-	public async Task SetIncomeCategoryFromChargeCategoryAsync(ChargeRequest request)
+	public async Task SetIncomeCategoryFromChargeCategoryAsync(ChargeRequest request, Guid? previousCategoryId = null)
 	{
-		var category = await GetActiveCategoryAsync(request.ChargeCategoryId, request.AcademicYearId);
+		var category = await GetCategoryAsync(request.ChargeCategoryId, request.AcademicYearId,
+			retainingCategory: request.ChargeCategoryId == previousCategoryId);
 		await SetIncomeCategoryFromChargeCategoryAsync(request, category);
 	}
 
 	private async Task SetIncomeCategoryFromChargeCategoryAsync(ChargeRequest request, ChargeCategory category)
 	{
+		if (!category.IsActive && request.IncomeCategoryId.HasValue && request.IncomeCategoryName != null)
+			return;
+
 		var income = await routingManager.RequireCategoryAsync(request.AcademicYearId,
 			category.IncomeCategoryId, TransactionType.Income);
 		request.SetIncomeCategory(income.Id, income.Name);
 	}
 
-	private async Task<ChargeCategory> GetActiveCategoryAsync(Guid chargeCategoryId, Guid academicYearId)
+	private async Task<ChargeCategory> GetCategoryAsync(Guid chargeCategoryId, Guid academicYearId, bool retainingCategory = false)
 	{
 		// Mapping reads and the resulting request/line writes share the deletion lock.
 		await referenceLock.AcquireAsync();
@@ -269,7 +277,7 @@ public class ChargeRequestManager(
 			?? throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryNotFound)
 				.WithData("ChargeCategoryId", chargeCategoryId);
 
-		if (!category.IsActive)
+		if (!category.IsActive && !retainingCategory)
 		{
 			throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryInactive)
 				.WithData("ChargeCategoryId", chargeCategoryId);
@@ -299,7 +307,7 @@ public class ChargeRequestManager(
 		if (studentIds is { Count: > 0 })
 		{
 			var idSet = studentIds.ToHashSet();
-			var matched = lines.Where(l => idSet.Contains(l.StudentId)).ToList();
+			var matched = lines.Where(l => l.StudentId.HasValue && idSet.Contains(l.StudentId.Value)).ToList();
 			var unknown = studentIds.Where(id => lines.All(l => l.StudentId != id)).ToList();
 			if (unknown.Count > 0)
 			{

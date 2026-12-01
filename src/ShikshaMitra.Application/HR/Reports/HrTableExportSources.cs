@@ -1,3 +1,4 @@
+﻿using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -12,6 +13,7 @@ using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Employees.Settings;
 using ShikshaMitra.HR.Employees.ICards;
 using ShikshaMitra.HR.Employees.Documents;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -62,8 +64,6 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 		["hr-generated-report"] = [],
 		["hr-policy-versions"] = ["versionNumber", "changeAction", "creationTime", "changeReason"],
 		["hr-policy-assignments"] = ["target", "sourceType", "organization", "payrollPolicyName", "attendancePolicyName", "leavePolicyName", "effective", "priority", "reason", "status"],
-		["hr-performance-cycles"] = ["name", "periodStart", "periodEnd", "status", "assignedCount", "finalizedCount"],
-		["hr-performance-templates"] = ["name", "boardType", "staffCategory", "sections", "status", "weight"],
 		["hr-earning-components"] = ["earningComponentName", "description", "earningType", "calculationType", "amount", "customComponent.componentName", "visibleInPayslip"],
 		["hr-deduction-components"] = ["deductionComponentName", "description", "deductionType", "calculationType", "amount", "customComponent.componentName", "visibleInPayslip"],
 		["hr-attendance-import-rows"] = ["rowNumber", "employeeName", "attendanceDate", "timeIn", "timeOut", "errors", "warnings", "status", "attendanceStatus"],
@@ -83,6 +83,7 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 		["hr-attendance-register"] = ["employeeName", "present", "exceptions", "employeeGroup", "department", "editability"],
 		["hr-manual-attendance"] = ["employeeCode", "employeeName", "fullName", "attendanceDate", "attendanceStatus", "status", "inTime", "outTime", "timeIn", "timeOut", "remarks", "errors", "warnings"],
 		["payroll-monthly-workbench-table"] = ["employeeName", "payableDays", "fullGrossSalary", "grossSalary", "additionalEarnings", "totalEarnings", "totalDeduction", "netSalary", "previousMonthNetPay", "netPayDelta", "issueFilter", "status"],
+		[PayrollReviewSheetSource.Table] = PayrollReviewSheetSource.Fields,
 		["hr-payroll-registration-readiness"] = ["employeeCode", "employeeName", "applyPf", "applyEsic", "effectiveMonth"],
 		["esi-employee-impact"] = ["employeeName", "coverageDecisionLabel", "enrollmentStatus", "statutoryWages", "employeeContribution", "employerContribution", "readiness"],
 		["hr-policy-calendar"] = ["name", "effective", "weeklyRule", "holidayCount", "version", "updatedAt", "status"],
@@ -105,11 +106,14 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 		// Selection query access must not admit a generic captured export or an old artifact.
 		if (request.Table == "employee-icard-selection-table")
 			throw HrReportingEngine.Invalid("Export selected staff through the I-card document workflow.");
+		if (request.Table == PayrollReviewSheetSource.Table && ReportingCriteria(request).HasCriteria)
+			throw HrReportingEngine.Invalid("A payroll review sheet must contain the exact staff selection.");
 	}
 	public async Task EnsureAccessAsync(HrTableExportRequest request)
 	{
 		Validate(request);
-		if (request.Table == "hr-generated-report") {
+		if (request.Table == "hr-generated-report")
+		{
 			var run = await CapturedRunAsync(request);
 			_ = new HrReportingTableQuery(ReportingCriteria(request), run.Columns, run.Parameters.TimeZone);
 			return;
@@ -131,7 +135,22 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 	public async Task<HrTableExportPage> ReadAsync(HrTableExportRequest request, int offset, int size, bool capturePopulation = false)
 	{
 		Validate(request);
-		if (request.Table is "hr-generated-report" or "hr-generated-report-history" || (!capturePopulation && !ReportingCriteria(request).HasCriteria))
+		var criteria = ReportingCriteria(request);
+		if (capturePopulation && !criteria.HasCriteria && criteria.Search is { Length: <= 256 }
+			&& request.Table is ("employee-table" or "employee-icard-selection-table" or "hr-attendance-register"))
+		{
+			var nativePage = await ReadUnfilteredAsync(request, offset, size);
+			if (nativePage.Total > HrReportingEngine.MaximumPopulation)
+				throw new Volo.Abp.BusinessException(HRErrorCodes.ReportPopulationTooLarge);
+			if (nativePage.Total == 0)
+			{
+				var envelope = JsonNode.Parse(nativePage.Envelope.GetRawText())!.AsObject();
+				envelope["totalPages"] = 1;
+				return nativePage with { Envelope = JsonSerializer.SerializeToElement(envelope) };
+			}
+			return nativePage;
+		}
+		if (request.Table is "hr-generated-report" or "hr-generated-report-history" || (!capturePopulation && !criteria.HasCriteria))
 			return await ReadUnfilteredAsync(request, offset, size);
 		var key = request.Table + request.Query.GetRawText();
 		if (_operationalQuery != key)
@@ -141,28 +160,53 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			var columns = await OperationalColumnsAsync(request);
 			var timezone = await Service<HrReportingTimeZone>().GetAsync();
 			var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.FindSystemTimeZoneById(timezone)).DateTime);
-			var engine = new HrReportingTableQuery(ReportingCriteria(request), columns, timezone);
+			var engine = new HrReportingTableQuery(criteria, columns, timezone);
 			var all = new List<HrOperationalTableRow>();
 			var next = 0;
+			var capturedCount = 0;
+			Func<int, int, GroupedAttendanceRegisterResponse>? attendancePage = null;
+			async Task<GroupedAttendanceRegisterResponse> ReadAttendancePageAsync(GetGroupedAttendanceRegisterInput input)
+			{
+				if (attendancePage == null)
+				{
+					await Service<IAuthorizationService>().CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View);
+					attendancePage = await Service<AttendanceRegisterReader>().CaptureGroupedPagesAsync(input, HrReportingEngine.MaximumPopulation);
+				}
+				return attendancePage(input.SkipCount, input.MaxResultCount);
+			}
+			Func<int, int, Task<TakeAttendanceDayResponse>>? manualAttendancePage = null;
+			async Task<TakeAttendanceDayResponse> ReadManualAttendancePageAsync(GetTakeAttendanceDayInput input)
+			{
+				if (manualAttendancePage == null)
+				{
+					await Service<IAuthorizationService>().CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.View);
+					manualAttendancePage = await Service<TakeAttendanceDayReader>().PreparePagesAsync(input);
+				}
+				return await manualAttendancePage(input.SkipCount, input.MaxResultCount);
+			}
 			long? expected = null;
 			while (true)
 			{
 				Service<Volo.Abp.Threading.ICancellationTokenProvider>().Token.ThrowIfCancellationRequested();
-				var page = await ReadUnfilteredAsync(request, next, 100);
+				var page = await ReadUnfilteredAsync(request, next, 100,
+					request.Table == "hr-attendance-register" ? ReadAttendancePageAsync : null,
+					request.Table == "hr-manual-attendance" ? ReadManualAttendancePageAsync : null);
 				if (page.Total > HrReportingEngine.MaximumPopulation) throw new Volo.Abp.BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 				expected ??= page.Total;
-				if (page.Total != expected || page.Rows.Count != HrOperationalTableQuery.Items(page.Envelope).Count)
+				var raw = HrOperationalTableQuery.Items(page.Envelope);
+				if (page.Total != expected || page.Rows.Count != raw.Count)
 					throw HrReportingEngine.Invalid("The table population changed during capture. Retry the query.");
 				if (next == 0) _operationalEnvelope = page.Envelope;
-				var raw = HrOperationalTableQuery.Items(page.Envelope);
+				capturedCount += raw.Count;
 				all.AddRange(page.Rows.Select((row, index) => new HrOperationalTableRow(row, raw[index],
-					columns.ToDictionary(column => column.Id, column => HrTableExportProjection.QueryValue(request.Table, column, row, raw[index], today)))));
+					columns.ToDictionary(column => column.Id, column => HrTableExportProjection.QueryValue(request.Table, column, row, raw[index], today))))
+					.Where(row => engine.Matches(row.Values)));
 				next = page.NextOffset ?? next + page.Rows.Count;
 				if (next >= page.Total) break;
 				if (page.Rows.Count < 100 || next > HrReportingEngine.MaximumPopulation) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the query.");
 			}
-			if (all.Count != expected) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the query.");
-			_operationalRows = engine.Apply(all, row => row.Values).ToList();
+			if (capturedCount != expected) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the query.");
+			_operationalRows = engine.Order(all, row => row.Values).ToList();
 			_operationalQuery = key;
 		}
 		var selected = _operationalRows!.Skip(offset).Take(size).ToList();
@@ -188,27 +232,38 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			var fields = HrReportCatalog.GetSource(source).Fields;
 			if (selected.Count is < 1 or > 60 || selected.Distinct().Count() != selected.Count || selected.Any(id => !fields.Any(field => field.Id == id)))
 				throw HrReportingEngine.Invalid("Choose supported salary document columns.");
-			return selected.Select(id => fields.Single(field => field.Id == id)).ToList();
+			var criteria = ReportingCriteria(request);
+			var automaticDeductions = (criteria.Filters ?? []).Select(filter => filter?.Column)
+				.Concat((criteria.Sorts ?? []).Select(sort => sort?.Column))
+				.OfType<string>()
+				.Where(HrReportCatalog.AutomaticSalaryDocumentDeductions.Contains);
+			return selected.Union(automaticDeductions, StringComparer.Ordinal)
+				.Select(id => fields.Single(field => field.Id == id)).ToList();
 		}
-		return Fields[request.Table].Select(id => {
+		return Fields[request.Table].Select(id =>
+		{
 			var field = HrTableExportProjection.Field(new() { Id = id, Label = id });
 			if (id is "status" or "statusVal" or "statusValue" or "isTeaching" or "employeeGroup" or "genderValue" or "paidType" or "sourceType" or "changeAction" or "earningType" or "deductionType" or "calculationType" or "contributionBasis" or "orientation" or "staffCategory" or "boardType" or "issueFilter" or "enrollmentStatus" or "attendanceStatus" or "visibleInPayslip" or "isActive" or "deductInCessationMonth" or "isBatchLocked") field.Type = "enum";
 			if (id is "startTime" or "endTime" or "inTime" or "outTime" or "timeIn" or "timeOut") field.Type = "clock";
 			return field;
 		}).ToList();
 	}
-	private async Task<HrTableExportPage> ReadUnfilteredAsync(HrTableExportRequest request, int offset, int size)
+	private async Task<HrTableExportPage> ReadUnfilteredAsync(HrTableExportRequest request, int offset, int size,
+		Func<GetGroupedAttendanceRegisterInput, Task<GroupedAttendanceRegisterResponse>>? readAttendancePage = null,
+		Func<GetTakeAttendanceDayInput, Task<TakeAttendanceDayResponse>>? readManualAttendancePage = null)
 	{
 		Validate(request);
 		// These legacy readers enforce view access in their HTTP controllers.
 		// Reapply the exact screen policy because exports call the reader directly.
-		var screenPermission = request.Table switch {
+		var screenPermission = request.Table switch
+		{
 			"hr-earning-components" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsEarningComponents.View,
 			"hr-deduction-components" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsDeductionComponents.View,
 			"hr-shifts" => ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Setting_ShiftManagement.View,
 			"hr-pf-rules" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsPfRule.View,
 			"hr-professional-tax" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsProfessionalTax.View,
-			_ => null };
+			_ => null
+		};
 		if (screenPermission != null) await Service<IAuthorizationService>().CheckAsync(screenPermission);
 		if (request.Table is ("hr-attendance-imports" or "hr-attendance-import-rows") &&
 			!await Service<IAuthorizationService>().IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View))
@@ -222,7 +277,8 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			if (criteria.HasCriteria)
 			{
 				var key = request.Query.GetRawText();
-				if (_capturedQuery != key) {
+				if (_capturedQuery != key)
+				{
 					_capturedRows = await service.GetExportRowsAsync(id, criteria);
 					_capturedQuery = key;
 				}
@@ -237,6 +293,11 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			return new(history.Items.Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), offset + size + (history.HasMore ? 1 : 0), offset + size);
 		}
 		var q = JsonNode.Parse(request.Query.GetRawText())!.AsObject();
+		if (request.Table == PayrollReviewSheetSource.Table)
+		{
+			var review = await Service<PayrollReviewSheetSource>().VerifyAsync(request.Query);
+			return new(review.Items.Skip(offset).Take(size).Select(item => JsonSerializer.SerializeToElement(item, Json)).ToList(), review.Items.Count);
+		}
 		foreach (var entry in q.ToList())
 			if (entry.Value is JsonValue value && value.TryGetValue<string>(out var text) && string.IsNullOrWhiteSpace(text)) q.Remove(entry.Key);
 		if (request.Table is "hr-shifts" or "hr-professional-tax") q.Remove("sorting");
@@ -254,13 +315,11 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 		{
 			"hr-policy-versions" => await Service<IHrPolicyVersionAppService>().GetListAsync(q["policyType"]?.ToString() ?? "", RequiredId("policyId"), Input<PagedAndSortedResultRequestDto>(), q["search"]?.ToString(), q["action"]?.ToString()),
 			"hr-policy-assignments" => await Service<IHrPolicyAssignmentAppService>().GetListAsync(Input<PolicyListRequestDto>()),
-			"hr-performance-cycles" => await Service<IProfessionalManagementAppService>().GetReviewCyclesAsync(offset / size + 1, size, q["search"]?.ToString()),
-			"hr-performance-templates" => await Service<IProfessionalManagementAppService>().GetTemplatesAsync(offset / size + 1, size, q["search"]?.ToString(), q["staffCategory"] == null ? null : q["staffCategory"]!.Deserialize<PerformanceStaffCategory>(Json)),
 			"hr-earning-components" => await Service<IEarningComponentAppService>().GetFilteredListAsync(offset, size, q["search"]?.ToString()),
 			"hr-deduction-components" => await Service<IDeductionComponentAppService>().GetFilteredListAsync(offset, size, q["search"]?.ToString()),
 			"hr-attendance-import-rows" => await Service<IAttendanceImportLogAppService>().GetRowsAsync(RequiredId("importId"), Input<GetAttendanceImportRowsInput>()),
 			"hr-attendance-imports" => await Service<IAttendanceImportLogAppService>().GetListAsync(Input<GetAttendanceImportLogListInput>()),
-			"hr-shifts" => await Service<IShiftManagementAppService>().GetListAsync(Input<PagedAndSortedResultRequestDto>()),
+			"hr-shifts" => await Service<IEmployeeWorkShiftAppService>().GetListAsync(Input<PagedAndSortedResultRequestDto>()),
 			"hr-document-settings" => await Service<IDocumentSettingAppService>().GetDocumentListAsync(offset / size + 1, size),
 			"hr-employee-documents" => await Service<IEmployeeDocumentAppService>().GetChecklistAsync(RequiredId("employeeId"), offset / size + 1, size, q["search"]?.ToString()),
 			"hr-icard-templates" => await Service<IEmployeeICardTemplateAppService>().GetListAsync(OptionalId("academicYearId"), OptionalId("mediumStageId"), offset / size + 1, size, q["search"]?.ToString()),
@@ -270,8 +329,18 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			"employee-table" => await Service<IEmployeeSearchAppService>().GetFilteredListAsync(Input<GetEmployeeListInput>()),
 			"employee-icard-selection-table" => await Service<IEmployeeSearchAppService>().GetFilteredListAsync(Input<GetEmployeeListInput>()),
 			"employee-onboarding-table" => await Service<IEmployeeApplicationAppService>().GetListAsync(Input<GetEmployeeApplicationListInput>()),
+			"hr-attendance-register" when readAttendancePage != null => await readAttendancePage(Input<GetGroupedAttendanceRegisterInput>()),
 			"hr-attendance-register" => await Service<IAttendanceRegisterAppService>().GetGroupedAsync(Input<GetGroupedAttendanceRegisterInput>()),
+			"hr-manual-attendance" when readManualAttendancePage != null => await readManualAttendancePage(Input<GetTakeAttendanceDayInput>()),
 			"hr-manual-attendance" => await Service<ITakeAttendanceAppService>().GetDayAsync(Input<GetTakeAttendanceDayInput>()),
+			"payroll-monthly-workbench-table" when q["month"] != null => await Service<IPayrollPreviewRunAppService>()
+				.GetRegisterAsync(new PayrollRegisterInput
+				{
+					Month = q["month"]!.ToString(), AcademicYearId = OptionalId("academicYearId"),
+					Page = offset / size, PageSize = size, Search = q["search"]?.ToString(),
+					Sort = q["sort"]?.ToString(), Descending = q["descending"]?.GetValue<bool>() == true,
+					ReviewState = q["reviewState"]?.ToString(), IssueClass = q["issueClass"]?.ToString(), IssueCode = q["issueCode"]?.ToString()
+				}),
 			"payroll-monthly-workbench-table" => await Service<IPayrollPreviewRunAppService>().GetEmployeesAsync(RequiredId("runId"), new PayrollPreviewPageInput { Page = offset / size, PageSize = size, Search = q["search"]?.ToString() }),
 			"hr-payroll-registration-readiness" => await Service<IEmployeeStatutoryProfileAppService>().GetReadinessAsync(q["month"]?.ToString(), offset / size + 1, size, q["search"]?.ToString()),
 			"esi-employee-impact" => await ReadEsiAsync(q, offset, size),
@@ -294,12 +363,15 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 				var node = JsonNode.Parse(rows[index].GetRawText())!.AsObject();
 				if (request.Table == "hr-icard-templates")
 				{
-					if (Guid.TryParse(node["mediumStageId"]?.ToString(), out var organizationId)) {
+					if (Guid.TryParse(node["mediumStageId"]?.ToString(), out var organizationId))
+					{
 						if (!_organizationNames.ContainsKey(organizationId)) _organizationNames[organizationId] = (await Service<IRepository<EducationMediumStage, Guid>>().FindAsync(organizationId))?.Name;
 						node["organization"] = _organizationNames[organizationId] ?? "Unavailable organization";
-					} else node["organization"] = "All organizations";
+					}
+					else node["organization"] = "All organizations";
 				}
-				else if (Guid.TryParse(node["workCalendarPolicyId"]?.ToString(), out var calendarId)) {
+				else if (Guid.TryParse(node["workCalendarPolicyId"]?.ToString(), out var calendarId))
+				{
 					if (!_calendarNames.ContainsKey(calendarId)) _calendarNames[calendarId] = (await Service<IWorkCalendarPolicyAppService>().GetAsync(calendarId)).Name;
 					node["workCalendarPolicyName"] = _calendarNames[calendarId];
 				}
@@ -328,10 +400,17 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			_esiPopulation = await Service<IEsiStatutoryAppService>().GetTablePopulationAsync(input);
 			_esiQuery = key;
 		}
-		return new StatutoryImpactPreviewDto { MonthYear = _esiPopulation!.MonthYear, Summary = _esiPopulation.Summary,
-			TotalCount = _esiPopulation.TotalCount, Page = offset / size, PageSize = size,
-			Items = _esiPopulation.Items.Skip(offset).Take(size).ToList(), GeneratedAtUtc = _esiPopulation.GeneratedAtUtc,
-			PreviewFingerprint = _esiPopulation.PreviewFingerprint };
+		return new StatutoryImpactPreviewDto
+		{
+			MonthYear = _esiPopulation!.MonthYear,
+			Summary = _esiPopulation.Summary,
+			TotalCount = _esiPopulation.TotalCount,
+			Page = offset / size,
+			PageSize = size,
+			Items = _esiPopulation.Items.Skip(offset).Take(size).ToList(),
+			GeneratedAtUtc = _esiPopulation.GeneratedAtUtc,
+			PreviewFingerprint = _esiPopulation.PreviewFingerprint
+		};
 	}
 	private static HrReportTableQueryDto ReportingCriteria(HrTableExportRequest request) =>
 		request.Query.TryGetProperty("criteria", out var criteria) ? HrReportTableQueryDto.Parse(criteria.GetRawText()) : new();
@@ -356,31 +435,63 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			return original.Totals.Where(x => result.Columns.Any(c => c.Id == x.Key)).ToDictionary(x => x.Key, x => x.Value);
 		}
 		var sumAllNumbers = request.Table is "payroll-monthly-workbench-table" or "esi-employee-impact" or "hr-salary-documents" or "hr-attendance-register" or "hr-attendance-imports";
-		if (!sumAllNumbers) return [];
-		return result.Columns.Where(x => x.Type is "number" or "money").ToDictionary(x => x.Id, x => {
-			var available = result.Rows.Select(row => row.GetValueOrDefault(x.Id)).Where(value => value != null).Select(value => decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? (decimal?)number : null).Where(value => value.HasValue).ToList();
+		if (!sumAllNumbers && request.Table != PayrollReviewSheetSource.Table) return [];
+		return result.Columns.Where(x => x.Type == "money" || (sumAllNumbers && x.Type == "number")).ToDictionary(x => x.Id, x =>
+		{
+			var available = result.Rows.Select(row => row.GetValueOrDefault(x.Id)).Where(value => value != null).Select(value => decimal.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? (decimal?) number : null).Where(value => value.HasValue).ToList();
 			return available.Count > 0 ? available.Sum() : null;
 		});
 	}
 	public async Task<(string Name, HrReportParametersDto Parameters, string Context)> PresentationAsync(HrTableExportRequest request, string timezone)
 	{
 		var query = request.Query;
-		var name = request.Table switch { "employee-table" => "Staff directory", "employee-onboarding-table" => "Staff onboarding",
-			"hr-attendance-register" => "Staff attendance register", "hr-manual-attendance" => "Daily attendance",
-			"payroll-monthly-workbench-table" => "Payroll register", "hr-payroll-registration-readiness" => "Payroll registration readiness",
-			"esi-employee-impact" => "ESIC staff register", "hr-policy-calendar" => "Work calendars", "hr-policy-payroll" => "Payroll policies",
-			"hr-policy-attendance" => "Attendance policies", "hr-policy-leave" => "Leave policies", "hr-leave-requests" => "Leave requests",
-			"hr-generated-report-history" => "Generated reports", "hr-salary-documents" => "Salary documents",
-            "hr-policy-versions" => "Policy versions", "hr-policy-assignments" => "Policy assignments", "hr-performance-cycles" => "Performance review cycles", "hr-performance-templates" => "Performance templates",
-            "hr-earning-components" => "Earning components", "hr-deduction-components" => "Deduction components", "hr-attendance-imports" => "Attendance imports",
-            "hr-shifts" => "Staff shifts", "hr-pf-rules" => "Provident fund rules", "hr-professional-tax" => "Professional tax ranges", "hr-document-settings" => "Staff document types", "hr-employee-documents" => "Staff document checklist", "hr-attendance-import-rows" => "Attendance import review",
-            "hr-icard-templates" => "Staff identity card templates", "hr-self-leave-history" => "My leave history", _ => "HR table" };
+		var name = request.Table switch
+		{
+			"employee-table" => "Staff directory",
+			"employee-onboarding-table" => "Staff onboarding",
+			"hr-attendance-register" => "Staff attendance register",
+			"hr-manual-attendance" => "Daily attendance",
+			"payroll-monthly-workbench-table" => "Payroll register",
+			PayrollReviewSheetSource.Table => PayrollReviewSheetSource.Title,
+			"hr-payroll-registration-readiness" => "Payroll registration readiness",
+			"esi-employee-impact" => "ESIC staff register",
+			"hr-policy-calendar" => "Work calendars",
+			"hr-policy-payroll" => "Payroll policies",
+			"hr-policy-attendance" => "Attendance policies",
+			"hr-policy-leave" => "Leave policies",
+			"hr-leave-requests" => "Leave requests",
+			"hr-generated-report-history" => "Generated reports",
+			"hr-salary-documents" => "Salary documents",
+			"hr-policy-versions" => "Policy versions",
+			"hr-policy-assignments" => "Policy assignments",
+			"hr-earning-components" => "Earning components",
+			"hr-deduction-components" => "Deduction components",
+			"hr-attendance-imports" => "Attendance imports",
+			"hr-shifts" => "Staff shifts",
+			"hr-pf-rules" => "Provident fund rules",
+			"hr-professional-tax" => "Professional tax ranges",
+			"hr-document-settings" => "Staff document types",
+			"hr-employee-documents" => "Staff document checklist",
+			"hr-attendance-import-rows" => "Attendance import review",
+			"hr-icard-templates" => "Staff identity card templates",
+			"hr-self-leave-history" => "My leave history",
+			_ => "HR table"
+		};
 		var p = new HrReportParametersDto { TimeZone = timezone };
+		if (request.Table == PayrollReviewSheetSource.Table)
+		{
+			var sheet = await Service<PayrollReviewSheetSource>().VerifyAsync(query);
+			var start = DateOnly.ParseExact(sheet.Month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+			p.FromDate = start;
+			p.ToDate = start.AddMonths(1).AddDays(-1);
+			p.EmployeeIds = sheet.Items.Select(x => x.EmployeeId).ToList();
+			return (name, p, "Pending finalization. For payroll review only.");
+		}
 		if (query.TryGetProperty("academicYearId", out var year) && year.ValueKind == JsonValueKind.String && Guid.TryParse(year.GetString(), out var yearId)) p.AcademicYearId = yearId;
 		if (request.Table == "hr-generated-report") { var original = await Service<IHrReportingWorkspaceAppService>().GetAsync(query.GetProperty("runId").GetGuid()); return (original.Name, original.Parameters, "Captured report rows matching table search and filters; visible ordered data columns. Original report totals are omitted for filtered exports."); }
-		if (request.Table == "payroll-monthly-workbench-table")
+		if (request.Table == "payroll-monthly-workbench-table" && query.TryGetProperty("runId", out var payrollRun))
 		{
-			var run = await Service<IPayrollPreviewRunAppService>().GetAsync(query.GetProperty("runId").GetGuid());
+			var run = await Service<IPayrollPreviewRunAppService>().GetAsync(payrollRun.GetGuid());
 			if (DateOnly.TryParse(run.Month + "-01", out var month)) { p.FromDate = month; p.ToDate = month.AddMonths(1).AddDays(-1); }
 		}
 		if (request.Table == "hr-salary-documents" && query.TryGetProperty("filters", out var filters)) query = filters;

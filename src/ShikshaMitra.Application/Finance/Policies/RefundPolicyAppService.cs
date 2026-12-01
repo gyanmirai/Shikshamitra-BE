@@ -3,6 +3,7 @@ using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -16,6 +17,7 @@ using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Domain.Finance.Policies;
 
@@ -33,7 +35,8 @@ public class RefundPolicyAppService(
 	IRepository<IdentityUser, Guid> userRepository,
 	FinanceRoutingManager routingManager,
 	FinanceScopeAccessService scopeAccess,
-	RefundPolicyCalculationService calculationService)
+	RefundPolicyCalculationService calculationService,
+	ITransactionCategoryReferenceLock referenceLock)
 	: ApplicationService, IRefundPolicyAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.View)]
@@ -98,41 +101,52 @@ public class RefundPolicyAppService(
 		}
 
 		var total = await AsyncExecuter.CountAsync(query);
-		// Payout methods and selected fee-head counts are stored as JSON. Sort the
-		// year-scoped result before paging so these displayed values sort globally.
-		var candidates = (await AsyncExecuter.ToListAsync(query)).Select(RefundPolicyMapping.ToDto).ToList();
+		// These arrays contain only GUIDs or numeric enums, never nested values or
+		// strings containing commas. Counting separators translates on both providers
+		// and keeps JSON-backed sorts in SQL without hydrating the entire catalogue.
+		var candidates = query.Select(policy => new
+		{
+			Policy = policy,
+			FeeHeadCount = policy.ApplicableFeeHeadIdsJson.Replace(" ", "").Replace("\r", "").Replace("\n", "").Replace("\t", "") == "[]"
+				? 0 : policy.ApplicableFeeHeadIdsJson.Length - policy.ApplicableFeeHeadIdsJson.Replace(",", "").Length + 1,
+			PayoutCount = policy.AllowedPayoutMethodsJson.Replace(" ", "").Replace("\r", "").Replace("\n", "").Replace("\t", "") == "[]"
+				? 0 : policy.AllowedPayoutMethodsJson.Length - policy.AllowedPayoutMethodsJson.Replace(",", "").Length + 1
+		});
 		var sortParts = input.Sorting?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
 		var sortColumn = sortParts.Length > 0 ? sortParts[0].ToLowerInvariant() : string.Empty;
 		var descending = sortParts.Length > 1 && sortParts[1].Equals("desc", StringComparison.OrdinalIgnoreCase);
-		IOrderedEnumerable<RefundPolicyDto> sorted = sortColumn switch
+		var sorted = sortColumn switch
 		{
-			"policyname" => descending ? candidates.OrderByDescending(x => x.PolicyName) : candidates.OrderBy(x => x.PolicyName),
+			"policyname" => descending ? candidates.OrderByDescending(x => x.Policy.PolicyName) : candidates.OrderBy(x => x.Policy.PolicyName),
 			"amountmode" => descending
-				? candidates.OrderByDescending(x => x.AmountMode == "FixedAmount" ? 0 :
-					x.AmountMode == "RemainingPaidAmount" ? 1 : x.AmountMode == "Percentage" ? 2 : 3)
-				: candidates.OrderBy(x => x.AmountMode == "FixedAmount" ? 0 :
-					x.AmountMode == "RemainingPaidAmount" ? 1 : x.AmountMode == "Percentage" ? 2 : 3),
+				? candidates.OrderByDescending(x => x.Policy.AmountMode == RefundAmountMode.FixedAmount ? 0 :
+					x.Policy.AmountMode == RefundAmountMode.RemainingPaidAmount ? 1 : x.Policy.AmountMode == RefundAmountMode.Percentage ? 2 : 3)
+				: candidates.OrderBy(x => x.Policy.AmountMode == RefundAmountMode.FixedAmount ? 0 :
+					x.Policy.AmountMode == RefundAmountMode.RemainingPaidAmount ? 1 : x.Policy.AmountMode == RefundAmountMode.Percentage ? 2 : 3),
 			"feeheadscope" => descending
-				? candidates.OrderByDescending(x => x.FeeHeadScope).ThenByDescending(x => x.ApplicableFeeHeadIds.Count)
-				: candidates.OrderBy(x => x.FeeHeadScope).ThenBy(x => x.ApplicableFeeHeadIds.Count),
+				? candidates.OrderByDescending(x => x.Policy.FeeHeadScope).ThenByDescending(x => x.FeeHeadCount)
+				: candidates.OrderBy(x => x.Policy.FeeHeadScope).ThenBy(x => x.FeeHeadCount),
 			"allowedpayoutmethods" => descending
-				? candidates.OrderByDescending(x => x.AllowedPayoutMethods.Count)
-				: candidates.OrderBy(x => x.AllowedPayoutMethods.Count),
-			"allowpartialrefund" => descending ? candidates.OrderBy(x => x.AllowPartialRefund) : candidates.OrderByDescending(x => x.AllowPartialRefund),
-			"updatedat" => descending ? candidates.OrderByDescending(x => x.LastModificationTime ?? x.CreationTime) : candidates.OrderBy(x => x.LastModificationTime ?? x.CreationTime),
-			"status" => descending ? candidates.OrderByDescending(x => x.Status) : candidates.OrderBy(x => x.Status),
-			_ => candidates.OrderByDescending(x => x.IsDefault)
-				.ThenByDescending(x => x.Status == "Active")
-				.ThenByDescending(x => x.CreationTime)
+				? candidates.OrderByDescending(x => x.PayoutCount)
+				: candidates.OrderBy(x => x.PayoutCount),
+			"allowpartialrefund" => descending ? candidates.OrderBy(x => x.Policy.AllowPartialRefund) : candidates.OrderByDescending(x => x.Policy.AllowPartialRefund),
+			"updatedat" => descending ? candidates.OrderByDescending(x => x.Policy.LastModificationTime ?? x.Policy.CreationTime) : candidates.OrderBy(x => x.Policy.LastModificationTime ?? x.Policy.CreationTime),
+			"status" => descending
+				? candidates.OrderByDescending(x => x.Policy.Status == RefundPolicyStatus.Active ? 0 : x.Policy.Status == RefundPolicyStatus.Archived ? 1 : 2)
+				: candidates.OrderBy(x => x.Policy.Status == RefundPolicyStatus.Active ? 0 : x.Policy.Status == RefundPolicyStatus.Archived ? 1 : 2),
+			_ => candidates.OrderByDescending(x => x.Policy.IsDefault)
+				.ThenByDescending(x => x.Policy.Status == RefundPolicyStatus.Active)
+				.ThenByDescending(x => x.Policy.CreationTime)
 		};
-		var items = sorted.ThenBy(x => x.Id)
+		var rows = await AsyncExecuter.ToListAsync(sorted.ThenBy(x => x.Policy.Id)
 			.Skip(input.SkipCount)
 			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount)
-			.ToList();
+			.Select(x => x.Policy));
+		var items = rows.Select(RefundPolicyMapping.ToDto).ToList();
 		var usedIds = await GetUsedIdsAsync(items.Select(x => x.Id).ToList());
 		foreach (var item in items)
 			item.IsUsedInDownstream = usedIds.Contains(item.Id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "refund", items);
+		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "refund", items, AsyncExecuter);
 		return new PagedResultDto<RefundPolicyDto>(total, items);
 	}
 
@@ -143,7 +157,7 @@ public class RefundPolicyAppService(
 		var dto = RefundPolicyMapping.ToDto(entity);
 		await PopulateDisplayNamesAsync(dto);
 		dto.IsUsedInDownstream = (await GetUsedIdsAsync([id])).Contains(id);
-		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "refund", new[] { dto });
+		await CurrentPolicyVersionLookup.PopulateAsync(versionRepository, "refund", new[] { dto }, AsyncExecuter);
 		return dto;
 	}
 
@@ -164,9 +178,17 @@ public class RefundPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public async Task<RefundPolicyDto> CreateAsync(CreateUpdateRefundPolicyDto input)
 	{
+		await EnsureAcademicYearAccessibleAsync(input.AcademicYearId);
+		await referenceLock.AcquireAsync();
 		await EnsureReferencesAsync(input);
+		return await SaveNewAsync(input, "created");
+	}
+
+	private async Task<RefundPolicyDto> SaveNewAsync(CreateUpdateRefundPolicyDto input, string action)
+	{
 		var code = string.IsNullOrWhiteSpace(input.PolicyCode)
 			? $"REF-{Guid.NewGuid():N}"[..28].ToUpperInvariant()
 			: input.PolicyCode.Trim().ToUpperInvariant();
@@ -181,11 +203,12 @@ public class RefundPolicyAppService(
 			GuidGenerator.Create(), CurrentTenant.Id, input.AcademicYearId,
 			model);
 		await repository.InsertAsync(entity, autoSave: true);
-		await WriteVersionAsync(entity, "created");
+		await WriteVersionAsync(entity, action);
 		return RefundPolicyMapping.ToDto(entity);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public async Task<RefundPolicyDto> UpdateAsync(Guid id, CreateUpdateRefundPolicyDto input)
 	{
 		var entity = await GetRequiredAsync(id);
@@ -201,6 +224,8 @@ public class RefundPolicyAppService(
 		if (entity.Status == RefundPolicyStatus.Active && string.IsNullOrWhiteSpace(input.ChangeReason))
 			throw new BusinessException(RefundPolicyErrorCodes.ChangeReasonRequired);
 
+		await EnsureAcademicYearAccessibleAsync(input.AcademicYearId);
+		await referenceLock.AcquireAsync();
 		await EnsureReferencesAsync(input);
 		var code = string.IsNullOrWhiteSpace(input.PolicyCode) ? entity.PolicyCode : input.PolicyCode.Trim().ToUpperInvariant();
 		await EnsureUniqueAsync(input.AcademicYearId, input.PolicyName, code, id);
@@ -219,24 +244,38 @@ public class RefundPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public async Task<RefundPolicyDto> CloneAsync(Guid id, RefundPolicyCloneRequestDto input)
 	{
 		var source = await GetRequiredAsync(id);
 		var targetYear = input.TargetAcademicYearId ?? source.AcademicYearId;
 		var sameYear = targetYear == source.AcademicYearId;
-		return await CreateAsync(new CreateUpdateRefundPolicyDto
+		await EnsureAcademicYearAccessibleAsync(source.AcademicYearId);
+		if (!sameYear)
+		{
+			await EnsureAcademicYearAccessibleAsync(targetYear);
+			if (source.FeeHeadScope == RefundFeeHeadScope.SelectedFeeHeads)
+				throw new BusinessException(RefundPolicyErrorCodes.CloneRequiresTargetFeeHeads);
+		}
+
+		var requestedName = FinanceName.Normalize(input.Name);
+		if (requestedName.Length is 1 or 2 or > 128)
+			throw new BusinessException(RefundPolicyErrorCodes.InvalidCloneName);
+
+		await referenceLock.AcquireAsync();
+		var copy = new CreateUpdateRefundPolicyDto
 		{
 			AcademicYearId = targetYear,
-			PolicyName = string.IsNullOrWhiteSpace(input.Name)
+			PolicyName = requestedName.Length == 0
 				? FinanceName.NextCopy(source.PolicyName, await AsyncExecuter.ToListAsync(
-					(await repository.GetQueryableAsync()).Where(x => x.AcademicYearId == (input.TargetAcademicYearId ?? source.AcademicYearId))
+					(await repository.GetQueryableAsync()).Where(x => x.AcademicYearId == targetYear)
 					.Select(x => x.PolicyName)))
-				: FinanceName.Normalize(input.Name),
+				: requestedName,
 			Status = "Draft",
 			IsDefault = false,
 			Description = source.Description,
-			FeeHeadScope = sameYear ? source.FeeHeadScope.ToString() : RefundFeeHeadScope.AllFeeHeads.ToString(),
-			ApplicableFeeHeadIds = sameYear ? [.. source.GetApplicableFeeHeadIds()] : [],
+			FeeHeadScope = source.FeeHeadScope.ToString(),
+			ApplicableFeeHeadIds = [.. source.GetApplicableFeeHeadIds()],
 			IncludePaidCharges = source.IncludePaidCharges,
 			IncludePaidLateFee = source.IncludePaidLateFee,
 			AllowPartialRefund = source.AllowPartialRefund,
@@ -252,9 +291,11 @@ public class RefundPolicyAppService(
 			DeductionExplanation = source.DeductionExplanation,
 			AllowedPayoutMethods = source.GetAllowedPayoutMethods().Select(x => x.ToString()).ToList(),
 			ExpenseCategoryId = sameYear ? source.ExpenseCategoryId : null,
-            DefaultPayingBankAccountId = sameYear ? source.DefaultPayingBankAccountId : null,
-            ProcessingTargetDays = source.ProcessingTargetDays
-		});
+			DefaultPayingBankAccountId = sameYear ? source.DefaultPayingBankAccountId : null,
+			ProcessingTargetDays = source.ProcessingTargetDays
+		};
+		await EnsureReferencesAsync(copy);
+		return await SaveNewAsync(copy, "cloned");
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Delete)]
@@ -289,6 +330,7 @@ public class RefundPolicyAppService(
 		await GetRequiredAsync(id);
 		var query = (await versionRepository.GetQueryableAsync())
 			.Where(x => x.PolicyType == "refund" && x.PolicyId == id);
+		if (input.VersionId is Guid versionId) query = query.Where(x => x.Id == versionId);
 		var total = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.VersionNumber)
 			.Skip(input.SkipCount).Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
@@ -328,20 +370,24 @@ public class RefundPolicyAppService(
 		};
 	}
 
+	private async Task EnsureAcademicYearAccessibleAsync(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty || await academicYearRepository.FindAsync(academicYearId) == null)
+			throw new BusinessException(RefundPolicyErrorCodes.AcademicYearRequired);
+		await scopeAccess.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
+	}
+
 	private async Task EnsureReferencesAsync(CreateUpdateRefundPolicyDto input)
 	{
-		await scopeAccess.EnsureAcademicContextAccessibleAsync(input.AcademicYearId, null, null, null, null);
-		var active = input.Status == "Active";
+		var active = RefundPolicyMapping.ParseStatus(input.Status) == RefundPolicyStatus.Active;
 		if (active || input.ExpenseCategoryId.HasValue)
 			await routingManager.RequireCategoryAsync(input.AcademicYearId, input.ExpenseCategoryId, TransactionType.Expense);
 		if (input.DefaultPayingBankAccountId.HasValue || (active && input.AllowedPayoutMethods.Any(x => x != "Cash")))
 			await routingManager.RequireBankAsync(input.AcademicYearId, input.DefaultPayingBankAccountId);
-		if (await academicYearRepository.FindAsync(input.AcademicYearId) == null)
-			throw new BusinessException(RefundPolicyErrorCodes.AcademicYearRequired);
 		if (!string.Equals(input.FeeHeadScope, RefundFeeHeadScope.SelectedFeeHeads.ToString(), StringComparison.OrdinalIgnoreCase))
 			return;
 		var ids = input.ApplicableFeeHeadIds.Distinct().ToList();
-		var heads = await feeHeadRepository.GetListAsync(x => ids.Contains(x.Id));
+		var heads = await feeHeadRepository.GetListAsync(x => Enumerable.Contains(ids, x.Id));
 		if (ids.Count == 0 || heads.Count != ids.Count || heads.Any(x => !x.IsActive || x.AcademicYearId != input.AcademicYearId))
 			throw new BusinessException(RefundPolicyErrorCodes.InvalidFeeHeadReference);
 	}

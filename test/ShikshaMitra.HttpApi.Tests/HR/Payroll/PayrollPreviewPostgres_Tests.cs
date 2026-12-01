@@ -3,19 +3,26 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Compensation;
+using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
@@ -25,11 +32,168 @@ using Xunit.Abstractions;
 namespace ShikshaMitra.HR.Payroll;
 
 [Trait("Database", "PostgreSQL")]
-public class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory factory, ITestOutputHelper output)
+[Collection(PayrollCalculationTestCollection.Name)]
+public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory factory, ITestOutputHelper output)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollPostgresTestFactory>
 {
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 	private const string Previews = "/api/payroll/run/previews";
+
+	[PayrollPostgresFact]
+	public async Task Register_keeps_finalized_staff_visible_without_a_preview_and_after_a_roster_change()
+	{
+		const string month = "2027-02";
+		var route = $"/api/payroll/run/register?month={month}";
+		var empty = await GetAndReadAsync<RunPayrollResponse>(route);
+		empty.PreviewRunId.ShouldBeNull();
+		empty.Items.ShouldBeEmpty();
+		empty.Readiness.LockedCount.ShouldBe(0);
+		(await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true")).RegisterRows!.ShouldBeEmpty();
+		using var anonymous = Factory.CreateClient();
+		anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
+		using var fullDenied = await anonymous.GetAsync(route);
+		using var denied = await anonymous.GetAsync(route + "&rowsOnly=true");
+		denied.StatusCode.ShouldBe(fullDenied.StatusCode);
+		denied.IsSuccessStatusCode.ShouldBeFalse();
+
+		var staffIds = new List<Guid>();
+		using var services = Factory.Services.CreateScope();
+		using var tenant = services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);
+		await WithDatabaseAsync(async db =>
+		{
+			staffIds = await db.Set<Employee>().Where(x => x.DateOfJoining < new DateOnly(2027, 2, 1))
+				.OrderBy(x => x.Id).Select(x => x.Id).Take(2).ToListAsync();
+			staffIds.Count.ShouldBe(2);
+			var employee = await db.Set<Employee>().SingleAsync(x => x.Id == staffIds[0]);
+			db.Entry(employee).Property(x => x.DateOfJoining).CurrentValue = new DateOnly(2027, 3, 1);
+			var snapshot = new PayrollRunItemSnapshot(Guid.NewGuid(), TenantId, month, employee.Id)
+			{ EmployeeName = "Register A", EmployeeIdentifier = "REGISTER-FINAL", GrossSalary = 12000m, NetPay = 12000m };
+			snapshot.MarkLocked();
+			db.Add(snapshot);
+			var slip = await services.ServiceProvider.GetRequiredService<SalarySlipSnapshotWriter>()
+				.GenerateOrGetSalarySlipFromSnapshotAsync(snapshot, [new("Basic", 12000m)], [], [], DayCalculationType.TotalMonthDays);
+			slip.FinalizeSlip();
+			await services.ServiceProvider.GetRequiredService<ISalarySlipRepository>().UpdateAsync(slip);
+		});
+		var issued = await GetAndReadAsync<RunPayrollResponse>(route);
+		issued.PreviewRunId.ShouldBeNull();
+		issued.Items.Single().EmployeeId.ShouldBe(staffIds[0]);
+		issued.Items.Single().NetPay.ShouldBe(12000);
+		issued.Items.Single().IsLocked.ShouldBeTrue();
+		issued.Readiness.LockedCount.ShouldBe(1);
+		issued.Readiness.EmployeeCount.ShouldBe(empty.Readiness.EmployeeCount);
+
+		var run = await StartAsync(month);
+		await WithDatabaseAsync(async db =>
+		{
+			var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id);
+			var revision = await db.Set<PayrollInputRevision>().Where(x => x.Id == TenantId)
+				.Select(x => x.Revision).FirstOrDefaultAsync();
+			var now = DateTime.UtcNow;
+			stored.Start(revision, now);
+			foreach (var (id, name, code) in new[]
+			{
+				(staffIds[0], "Register A", "REGISTER-FINAL"),
+				(staffIds[1], "Register B", "REGISTER-WORKING")
+			})
+			{
+				var issues = id == staffIds[1] ? new[] { "NO_WORKING_DAYS" } : Array.Empty<string>();
+				db.Add(new PayrollPreviewEmployee(Guid.NewGuid(), TenantId, run.Id, id, name, code,
+					JsonSerializer.Serialize(new RunPayrollItem { EmployeeId = id, EmployeeName = name, EmployeeIdentifier = code, NetPay = 500, IssueCodes = issues.ToList() }),
+					22m, 500m, null, issues));
+			}
+			stored.Complete(JsonSerializer.Serialize(new RunPayrollReadinessSummary { Month = month }), now);
+		});
+		var first = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=1");
+		first.TotalCount.ShouldBe(2);
+		first.Items.Single().NetPay.ShouldBe(12000);
+		var beyondLast = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=1&page=2");
+		beyondLast.TotalCount.ShouldBe(2);
+		beyondLast.Items.ShouldBeEmpty();
+		beyondLast.Readiness.LockedCount.ShouldBe(1);
+		var mixed = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=10");
+		mixed.Items.Select(x => x.EmployeeId).ShouldBe(staffIds);
+		var opening = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true");
+		opening.PreviewRunId.ShouldBe(run.Id);
+		opening.Items.ShouldBeEmpty();
+		opening.IsCurrent.ShouldBeFalse();
+		opening.Readiness.CanLock.ShouldBeFalse();
+		opening.RegisterRows.ShouldNotBeNull();
+		opening.RegisterRows.Select(x => x.EmployeeId).ShouldBe(staffIds);
+		opening.RegisterRows.Select(x => x.EmployeeName).ShouldBe(["Register A", "Register B"]);
+		opening.RegisterRows.Select(x => x.IsLocked).ShouldBe([true, false]);
+		opening.RegisterRows[0].NetPay.ShouldBe(12000m);
+		var firstOpeningPage = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true&sort=netPay&pageSize=1");
+		firstOpeningPage.RegisterRows!.Single().EmployeeId.ShouldBe(staffIds[1]);
+		var filteredOpening = await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true&reviewState=LOCKED");
+		filteredOpening.RegisterRows!.Single().EmployeeId.ShouldBe(staffIds[0]);
+		var second = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=1&page=1");
+		second.Items.Single().EmployeeId.ShouldBe(staffIds[1]);
+		var search = await GetAndReadAsync<RunPayrollResponse>(route + "&search=register-working");
+		search.Items.Single().IsLocked.ShouldBeFalse();
+		search.Readiness.LockedCount.ShouldBe(1);
+		search.Readiness.EmployeeCount.ShouldBe(issued.Readiness.EmployeeCount);
+		var cheapest = await GetAndReadAsync<RunPayrollResponse>(route + "&sort=netPay&pageSize=1");
+		cheapest.Items.Single().EmployeeId.ShouldBe(staffIds[1]);
+		var critical = await GetAndReadAsync<RunPayrollResponse>(route + "&issueClass=CRITICAL&issueCode=NO_WORKING_DAYS");
+		critical.Items.Single().EmployeeId.ShouldBe(staffIds[1]);
+		var locked = await GetAndReadAsync<RunPayrollResponse>(route + "&reviewState=LOCKED");
+		locked.Items.Single().EmployeeId.ShouldBe(staffIds[0]);
+	}
+
+	[PayrollPostgresFact]
+	public async Task Month_lookup_opens_saved_payroll_without_creating_runs_or_jobs()
+	{
+		const string month = "2027-03";
+		var lookup = $"{Previews}/current?month={month}";
+		async Task<(int Runs, int Jobs)> CountsAsync()
+		{
+			var counts = (Runs: 0, Jobs: 0);
+			await WithDatabaseAsync(async db =>
+			{
+				counts.Runs = await db.PayrollPreviewRuns.CountAsync();
+				counts.Jobs = await db.Set<Volo.Abp.BackgroundJobs.BackgroundJobRecord>().CountAsync();
+			});
+			return counts;
+		}
+
+		var before = await CountsAsync();
+		(await GetAndReadAsync<PayrollPreviewLookupDto>(lookup)).CurrentRun.ShouldBeNull();
+		(await CountsAsync()).ShouldBe(before);
+
+		var run = await StartAsync(month);
+		var queued = await CountsAsync();
+		var current = (await GetAndReadAsync<PayrollPreviewLookupDto>(lookup)).CurrentRun;
+		current.ShouldNotBeNull();
+		current.Id.ShouldBe(run.Id);
+		current.Status.ShouldBe("QUEUED");
+		(await CountsAsync()).ShouldBe(queued);
+
+		// Persist a completed run directly. This contract test exercises lookup independently
+		// of attendance, compensation and statutory setup for the selected fixture month.
+		await WithDatabaseAsync(async db =>
+		{
+			var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id);
+			var revision = await db.Set<PayrollInputRevision>().Where(x => x.Id == TenantId)
+				.Select(x => x.Revision).FirstOrDefaultAsync();
+			var now = DateTime.UtcNow;
+			stored.Start(revision, now);
+			stored.Complete(JsonSerializer.Serialize(new RunPayrollReadinessSummary()), now);
+		});
+		current = (await GetAndReadAsync<PayrollPreviewLookupDto>(lookup)).CurrentRun;
+		current.ShouldNotBeNull();
+		current.Id.ShouldBe(run.Id);
+		current.IsCurrent.ShouldBeTrue();
+		(await CountsAsync()).ShouldBe(queued);
+
+		var replacement = await StartAsync(month, refresh: true);
+		var saved = await CountsAsync();
+		current = (await GetAndReadAsync<PayrollPreviewLookupDto>(lookup)).CurrentRun;
+		current.ShouldNotBeNull();
+		current.Id.ShouldBe(replacement.Id);
+		current.LastCompletedRunId.ShouldBe(run.Id);
+		(await CountsAsync()).ShouldBe(saved);
+	}
 
 	[PayrollPostgresFact]
 	public async Task Performance_gates_for_50_and_1000_approved_compensation_employees()
@@ -54,6 +218,14 @@ public class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory factory, IT
 			var rows = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=50&search=PayrollPerf");
 			rows.Items.ShouldNotBeEmpty();
 			rows.Items.ShouldAllBe(item => item.GrossSalary > 0);
+			var register = $"/api/payroll/run/register?month={month}";
+			watch.Restart();
+			var firstRows = await GetAndReadAsync<RunPayrollResponse>(register + "&rowsOnly=true");
+			output.WriteLine($"PERFORMANCE: {size} employees, opening register {watch.Elapsed.TotalMilliseconds:F1}ms");
+			firstRows.RegisterRows.ShouldNotBeNull();
+			firstRows.RegisterRows.Count.ShouldBe(25);
+			var fullPage = await GetAndReadAsync<RunPayrollResponse>(register);
+			firstRows.RegisterRows.Select(x => x.EmployeeId).ShouldBe(fullPage.Items.Select(x => x.EmployeeId));
 			foreach (var endpoint in new[] { "start", "status", "page" })
 			{
 				var measurements = new List<double>();
@@ -207,6 +379,86 @@ public class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory factory, IT
 	}
 
 	[PayrollPostgresFact]
+	public async Task New_school_bootstraps_esic_before_preview_calculation_and_reuses_it_on_retry()
+	{
+		const string month = "2027-01";
+		List<EsiPayrollConfiguration> seeded = [];
+		await WithDatabaseAsync(async db =>
+		{
+			var configurations = db.Set<EsiPayrollConfiguration>().Where(x => x.TenantId == TenantId);
+			seeded = await configurations.AsNoTracking().ToListAsync();
+			await configurations.ExecuteDeleteAsync();
+		});
+
+		try
+		{
+			var stale = await StartAsync(month, refresh: true);
+			stale.EmployeeCount.ShouldBeGreaterThan(0);
+			await WithDatabaseAsync(async db =>
+			{
+				var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == stale.Id);
+				db.Entry(stored).Property(x => x.ScopeFingerprint).CurrentValue = new string('0', 64);
+			});
+			await ExecuteAsync(stale.Id);
+			await WithDatabaseAsync(async db =>
+			{
+				(await db.PayrollPreviewRuns.SingleAsync(x => x.Id == stale.Id)).Status.ShouldBe("SUPERSEDED");
+				(await db.Set<EsiPayrollConfiguration>().AnyAsync()).ShouldBeFalse();
+			});
+
+			await ChangeAttendanceAsync(new DateOnly(2027, 1, 4));
+			var run = await StartAsync(month);
+			factory.Barrier.FailNextCommand("AppEmployeeAttendances");
+			await ExecuteAsync(run.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}")).Status.ShouldBe("QUEUED");
+			Guid baselineId = default;
+			Guid revision = default;
+			await WithDatabaseAsync(async db =>
+			{
+				var baseline = await db.Set<EsiPayrollConfiguration>().SingleAsync();
+				baseline.RequestFingerprint.ShouldBe(EsiPayrollConfigurationResolver.BaselineKey);
+				baselineId = baseline.Id;
+				revision = (await db.PayrollInputRevisions.SingleAsync(x => x.Id == TenantId)).Revision;
+				(await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id)).InputRevision.ShouldBe(revision);
+			});
+
+			await ExecuteAsync(run.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			var finished = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
+			finished.Status.ShouldBe("SUCCEEDED", finished.ErrorMessage);
+			finished.IsCurrent.ShouldBeTrue();
+			finished.CompletedEmployees.ShouldBe(run.EmployeeCount);
+			await WithDatabaseAsync(async db =>
+			{
+				var staffId = await db.Set<Employee>().Where(x => x.UserId == Guid.Parse(TestAuthHandler.TestUserId))
+					.Select(x => x.Id).SingleAsync();
+				var snapshot = await db.Set<PayrollRunItemSnapshot>().SingleAsync(x => x.EmployeeId == staffId && x.MonthYear == month);
+				var preview = await db.PayrollPreviewEmployees.SingleAsync(x => x.RunId == run.Id && x.EmployeeId == staffId);
+				var item = JsonSerializer.Deserialize<RunPayrollItem>(preview.ItemJson)!;
+				snapshot.ProrationFactor.ShouldBeInRange(0.0001m, 0.9999m);
+				item.ProrationFactor.ShouldBe((double) snapshot.ProrationFactor);
+				item.HolidayImpactJson.ShouldBe(snapshot.HolidayImpactJson);
+			});
+
+			var refresh = await StartAsync(month, refresh: true);
+			await ExecuteAsync(refresh.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{refresh.Id}")).IsCurrent.ShouldBeTrue();
+			await WithDatabaseAsync(async db =>
+			{
+				(await db.Set<EsiPayrollConfiguration>().SingleAsync()).Id.ShouldBe(baselineId);
+				(await db.PayrollInputRevisions.SingleAsync(x => x.Id == TenantId)).Revision.ShouldBe(revision);
+			});
+		}
+		finally
+		{
+			await WithDatabaseAsync(async db =>
+			{
+				await db.Set<EsiPayrollConfiguration>().Where(x => x.TenantId == TenantId).ExecuteDeleteAsync();
+				db.AddRange(seeded);
+			});
+		}
+	}
+
+	[PayrollPostgresFact]
 	public async Task Concurrent_starts_share_one_job_and_paged_results_keep_full_summary()
 	{
 		var requests = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => StartAsync("2026-07")));
@@ -276,10 +528,111 @@ public class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory factory, IT
 		(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}")).IsCurrent.ShouldBeFalse();
 	}
 
-	private async Task<PayrollPreviewStatusDto> StartAsync(string month)
+	[PayrollPostgresFact]
+	public async Task Review_activity_is_durable_and_new_completed_preview_rejects_old_commands()
+	{
+		const string month = "2026-05";
+		const string reviews = "/api/payroll/run/reviews";
+		const string activity = $"/api/hr/audit-events?entityType=payroll_run&payrollMonth={month}";
+		var original = await StartAsync(month);
+		await ExecuteAsync(original.Id);
+		var page = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{original.Id}/employees?pageSize=10");
+		var staff = page.Items.First();
+		var command = new PayrollRunReviewRequest
+		{
+			Month = month, PreviewRunId = original.Id, AcademicYearId = original.AcademicYearId,
+			EmployeeIds = [staff.EmployeeId], OperationId = Guid.NewGuid()
+		};
+
+		factory.Barrier.FailNextCommand("INSERT INTO \"HR_AuditEvents\"");
+		(await Client.PostAsJsonAsync(reviews, command)).IsSuccessStatusCode.ShouldBeFalse();
+		(await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{original.Id}/employees"))
+			.Items.Single(x => x.EmployeeId == staff.EmployeeId).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+		(await GetAndReadAsync<PagedResultDto<HrAuditEventDto>>(activity)).TotalCount.ShouldBe(0);
+
+		(await Client.PostAsJsonAsync(reviews, command)).EnsureSuccessStatusCode();
+		(await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{original.Id}/employees"))
+			.Items.Single(x => x.EmployeeId == staff.EmployeeId).ReviewStatus.ShouldBe(ReviewStatuses.Reviewed);
+		using var remove = new HttpRequestMessage(HttpMethod.Delete, reviews)
+		{
+			Content = JsonContent.Create(new PayrollRunReviewRequest
+			{
+				Month = month, PreviewRunId = original.Id, AcademicYearId = original.AcademicYearId,
+				EmployeeIds = [staff.EmployeeId], OperationId = Guid.NewGuid()
+			})
+		};
+		(await Client.SendAsync(remove)).EnsureSuccessStatusCode();
+		(await Client.PostAsJsonAsync(reviews, command)).EnsureSuccessStatusCode();
+		(await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{original.Id}/employees"))
+			.Items.Single(x => x.EmployeeId == staff.EmployeeId).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+
+		var replacement = await StartAsync(month, refresh: true);
+		replacement.Id.ShouldNotBe(original.Id);
+		(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{original.Id}")).IsCurrent.ShouldBeTrue();
+		await ExecuteAsync(replacement.Id);
+		(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{replacement.Id}")).IsCurrent.ShouldBeTrue();
+		(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{original.Id}")).IsCurrent.ShouldBeFalse();
+		(await Client.PostAsJsonAsync(reviews, command)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await Client.PostAsJsonAsync("/api/payroll/run", command)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+		var history = await GetAndReadAsync<PagedResultDto<HrAuditEventDto>>(activity);
+		history.TotalCount.ShouldBe(2);
+		history.Items.Select(x => x.Action).ShouldBe(["review_removed", "reviewed"]);
+		history.Items.ShouldAllBe(x => x.EntityId == original.Id && x.ActorUserId.HasValue);
+		history.Items.ShouldAllBe(x => x.ContextJson != null && !x.ContextJson.Contains(staff.EmployeeId.ToString()));
+		(await GetAndReadAsync<PagedResultDto<HrAuditEventDto>>($"{activity}&academicYearId={Guid.NewGuid()}"))
+			.TotalCount.ShouldBe(0);
+		(await GetAndReadAsync<PagedResultDto<HrAuditEventDto>>(activity.Replace(month, "2026-04")))
+			.Items.ShouldAllBe(x => x.EntityName == "2026-04");
+		using var unauthenticated = Factory.CreateClient();
+		unauthenticated.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
+		(await unauthenticated.GetAsync(activity)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		(await unauthenticated.GetAsync($"/api/hr/payroll_run/{original.Id}/audit-events"))
+			.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+	}
+
+	[PayrollPostgresFact]
+	public async Task Payroll_activity_includes_legacy_locks_in_the_selected_year_and_month()
+	{
+		var academicYearId = Guid.NewGuid();
+		var occurredAt = DateTime.UtcNow;
+		HrAuditEvent CreateEvent(string name, string action, int month, Guid? yearId = null, string entityType = "payroll_run") => new(
+			Guid.NewGuid(), TenantId, yearId ?? academicYearId, entityType, Guid.NewGuid(), name, action,
+			Guid.Parse(TestAuthHandler.TestUserId), "Synthetic payroll reviewer", occurredAt, "Synthetic audit fixture",
+			contextJson: JsonSerializer.Serialize(new { requestedMonth = name, year = 2026, monthNumber = month, employeeCount = 1 }));
+
+		var expected = new[]
+		{
+			CreateEvent("2026-10-01", "locked", 10),
+			CreateEvent("OCTOBER-2026", "locked", 10),
+			CreateEvent("2026-10", "locked", 10),
+			CreateEvent("2026-10", "reviewed", 10)
+		};
+		await WithDatabaseAsync(async db =>
+		{
+			db.HrAuditEvents.AddRange(expected);
+			db.HrAuditEvents.AddRange(
+				CreateEvent("JANUARY-2026", "locked", 1),
+				CreateEvent("NOVEMBER-2026", "locked", 11),
+				CreateEvent("2026-10-01", "locked", 10, Guid.NewGuid()),
+				CreateEvent("2026-10", "review_unchanged", 10),
+				CreateEvent("2026-10", "locked", 10, entityType: "payroll_policy"));
+			await db.SaveChangesAsync();
+		});
+
+		const string audit = "/api/hr/audit-events?entityType=payroll_run";
+		var history = await GetAndReadAsync<PagedResultDto<HrAuditEventDto>>($"{audit}&academicYearId={academicYearId}&payrollMonth=2026-10");
+		history.TotalCount.ShouldBe(expected.Length);
+		history.Items.Select(x => x.Id).Order().ShouldBe(expected.Select(x => x.Id).Order());
+		var january = await GetAndReadAsync<PagedResultDto<HrAuditEventDto>>($"{audit}&academicYearId={academicYearId}&payrollMonth=2026-01");
+		january.TotalCount.ShouldBe(1);
+		january.Items.Single().EntityName.ShouldBe("JANUARY-2026");
+	}
+
+	private async Task<PayrollPreviewStatusDto> StartAsync(string month, bool refresh = false)
 	{
 		var watch = Stopwatch.StartNew();
-		var response = await Client.PostAsJsonAsync(Previews, new { month });
+		var response = await Client.PostAsJsonAsync(Previews, new { month, refresh });
 		response.StatusCode.ShouldBe(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
 		output.WriteLine($"Start {month}: {watch.Elapsed.TotalMilliseconds:F0}ms");
 		return (await response.Content.ReadFromJsonAsync<PayrollPreviewStatusDto>(JsonOptions))!;

@@ -21,8 +21,7 @@ internal static class PayslipPdfTextAssertions
 	{
 		using var input = new MemoryStream(bytes);
 		using var pdf = PdfReader.Open(input, PdfDocumentOpenMode.Import);
-		var spans = new Dictionary<(int Page, int Mcid), string>();
-		Visit(pdf.Internals.Catalog.Elements.GetDictionary("/StructTreeRoot")?.Elements["/K"]);
+		var spans = ReadLogicalSpans(pdf);
 		foreach (var expected in expectedLogicalValues)
 			spans.Values.Count(x => x == expected).ShouldBe(1, $"The stored logical text must contain '{expected}' exactly once.");
 		var inspectedMaps = 0;
@@ -87,6 +86,23 @@ internal static class PayslipPdfTextAssertions
 			contexts.Count.ShouldBe(0);
 		}
 		inspectedMaps.ShouldBeGreaterThan(0);
+	}
+
+	public static void AssertSharesPage(byte[] bytes, params string[] expectedLogicalValues)
+	{
+		using var input = new MemoryStream(bytes);
+		using var pdf = PdfReader.Open(input, PdfDocumentOpenMode.Import);
+		pdf.PageCount.ShouldBeGreaterThan(1, "The regression must exercise a page break.");
+		var spans = ReadLogicalSpans(pdf);
+		var pages = expectedLogicalValues.Select(expected => spans.Single(span => span.Value == expected).Key.Page);
+		pages.Distinct().Count().ShouldBe(1, "The net pay label, amount and words must stay together.");
+	}
+
+	private static Dictionary<(int Page, int Mcid), string> ReadLogicalSpans(PdfDocument pdf)
+	{
+		var spans = new Dictionary<(int Page, int Mcid), string>();
+		Visit(pdf.Internals.Catalog.Elements.GetDictionary("/StructTreeRoot")?.Elements["/K"]);
+		return spans;
 
 		void Visit(PdfItem? item)
 		{

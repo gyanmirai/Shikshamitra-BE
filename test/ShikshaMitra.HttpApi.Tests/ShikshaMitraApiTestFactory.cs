@@ -1,4 +1,5 @@
-﻿using System;
+﻿using ShikshaMitra.HR.WorkShifts;
+using System;
 using System.Data.Common;
 using System.Collections.Generic;
 using System.Linq;
@@ -17,6 +18,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using OpenIddict.Server.AspNetCore;
+using OpenIddict.Validation.AspNetCore;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Common;
@@ -70,6 +72,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 	public Guid SeededStandardId { get; private set; }
 	public Guid SeededDivisionId { get; private set; }
 	protected virtual bool InitializeTestData => true;
+	protected virtual bool IncludeHrFixtures => true;
 	protected override IHost CreateHost(IHostBuilder builder)
 	{
 		var host = base.CreateHost(builder);
@@ -85,7 +88,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			}
 
 			using var lookupScope = host.Services.CreateScope();
-			await ResolveSeededLookupsAsync(lookupScope.ServiceProvider).ConfigureAwait(false);
+			await ResolveSeededLookupsAsync(lookupScope.ServiceProvider, IncludeHrFixtures).ConfigureAwait(false);
 		}).GetAwaiter().GetResult();
 
 		return host;
@@ -116,18 +119,18 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			await EnsureTestAuthUserHasTenantWideScopeAsync(services, tenantId);
 			if (includeHrFixtures)
 			{
-			var payslipSettings = services.GetRequiredService<IRepository<ShikshaMitra.HR.Payroll.SalarySlips.PayslipSettings, Guid>>();
-			if (await payslipSettings.FindAsync(tenantId) == null)
-			{
-				var school = new ShikshaMitra.HR.Payroll.SalarySlips.PayslipSettings(tenantId);
-				school.Configure("Synthetic Payroll Test School", "Synthetic Test Road, Ahmedabad, Gujarat", false, Guid.NewGuid());
-				await payslipSettings.InsertAsync(school);
-			}
+				var payslipSettings = services.GetRequiredService<IRepository<ShikshaMitra.HR.Payroll.SalarySlips.PayslipSettings, Guid>>();
+				if (await payslipSettings.FindAsync(tenantId) == null)
+				{
+					var school = new ShikshaMitra.HR.Payroll.SalarySlips.PayslipSettings(tenantId);
+					school.Configure("Synthetic Payroll Test School", "Synthetic Test Road, Ahmedabad, Gujarat", false, Guid.NewGuid());
+					await payslipSettings.InsertAsync(school);
+				}
 
-			var shiftRepo = services.GetRequiredService<IRepository<ShiftManagement, Guid>>();
-			var fullDayShift = await (await shiftRepo.GetQueryableAsync()).AsNoTracking()
-				.FirstOrDefaultAsync(s => s.ShiftName == "Full Day Shift");
-			SeededShiftId = fullDayShift?.Id ?? Guid.Empty;
+				var shiftRepo = services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>();
+				var fullDayShift = await (await shiftRepo.GetQueryableAsync()).AsNoTracking()
+					.FirstOrDefaultAsync(s => s.ShiftName == "Full Day Shift");
+				SeededShiftId = fullDayShift?.Id ?? Guid.Empty;
 			}
 
 
@@ -316,18 +319,21 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 	{
 		_keepAliveConnection = new SqliteConnection("Data Source=:memory:");
 		_keepAliveConnection.Open();
+		ShikshaMitra.Library.FinanceExternalPositionSqliteTestFunctions.Register(_keepAliveConnection);
 
 		services.Configure<AbpDbContextOptions>(options =>
 		{
 			options.Configure(ctx =>
 			{
 				ctx.DbContextOptions.UseSqlite(_keepAliveConnection)
+					.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCustomizer, ShikshaMitra.Testing.LibraryReceivingSqliteModelCustomizer>()
 					.AddInterceptors(_accountCategoryTagIdentity);
 			});
 		});
 
 		var dbOptions = new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseSqlite(_keepAliveConnection)
+			.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCustomizer, ShikshaMitra.Testing.LibraryReceivingSqliteModelCustomizer>()
 			.AddInterceptors(_accountCategoryTagIdentity)
 			.Options;
 
@@ -374,7 +380,9 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 	{
 		services.AddAuthentication(TestAuthHandler.SchemeName)
 			.AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(
-				TestAuthHandler.SchemeName, _ => { });
+				TestAuthHandler.SchemeName, options =>
+					options.ForwardDefaultSelector = context => context.Request.Headers.ContainsKey("X-Test-Real-Bearer")
+						? OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme : null);
 
 		services.PostConfigure<AuthenticationOptions>(options =>
 		{
@@ -387,7 +395,8 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			{
 				// Keep token request parsing/sign-in native so security regressions can
 				// exercise /connect/token. Normal API auth still defaults to TestAuth.
-				if (scheme.Name != TestAuthHandler.SchemeName && scheme.Name != OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)
+				if (scheme.Name != TestAuthHandler.SchemeName && scheme.Name != OpenIddictServerAspNetCoreDefaults.AuthenticationScheme &&
+					scheme.Name != OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme)
 				{
 					scheme.HandlerType = typeof(TestAuthHandler);
 				}

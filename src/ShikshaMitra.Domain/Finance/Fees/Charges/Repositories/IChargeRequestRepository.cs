@@ -42,6 +42,9 @@ public record ChargeLineJoinResult(
 	Standard Standard,
 	Division Division);
 
+/// <summary>Complete-line visibility for request-level totals and counts.</summary>
+public sealed record ChargeRequestReadScope(IReadOnlyCollection<Guid> StudentIds);
+
 public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 {
 	Task<ChargeRequestDetailResult?> GetWithLinesAsync(
@@ -54,7 +57,7 @@ public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 	/// inside the repository to avoid EF Core correlated-subquery translation errors.
 	/// status: 0 = Pending, 1 = In Process, 2 = Completed, 3 = Rejected.
 	/// </summary>
-	Task<(List<ChargeRequestJoinResult> Items, int TotalCount)> GetChargeRequestsPagedAsync(
+	Task<(List<ChargeRequestJoinResult> Items, int TotalCount, ChargeRequestStatusCounts StatusCounts)> GetChargeRequestsPagedAsync(
 		Guid academicYearId,
 		int status,
 		int page,
@@ -68,7 +71,8 @@ public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 		string? sortOrder = null,
 		IReadOnlyCollection<Guid>? scopedStudentIds = null,
 		CancellationToken cancellationToken = default,
-		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null);
+		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null,
+		ChargeRequestReadScope? readScope = null);
 
 	Task<IQueryable<ChargeLineJoinResult>> GetChargeLinesQueryAsync(
 		Guid academicYearId,
@@ -85,7 +89,8 @@ public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 		IReadOnlyCollection<Guid>? scopedStudentIds = null,
 		CancellationToken cancellationToken = default,
 		string? search = null,
-		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null);
+		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null,
+		ChargeRequestReadScope? readScope = null);
 }
 
 public record ChargeRequestStatusCounts(int Pending, int Processed, int Completed = 0, int Rejected = 0);

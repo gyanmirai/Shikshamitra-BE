@@ -2,6 +2,7 @@
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -10,6 +11,8 @@ using Volo.Abp.Authorization;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.Identity;
 
 namespace ShikshaMitra.Finance;
 
@@ -17,9 +20,80 @@ namespace ShikshaMitra.Finance;
 public partial class FinanceScopeAccessService(
 	IUserScopeService userScopeService,
 	IAcademicYearRepository academicYearRepository,
-	IReadOnlyRepository<Student, Guid> studentRepository)
+	IReadOnlyRepository<Student, Guid> studentRepository,
+	IRepository<Employee, Guid> employeeRepository,
+	IPermissionChecker permissionChecker,
+	IRepository<IdentityUser, Guid> identityUsers)
 	: ApplicationService, ITransientDependency
 {
+	public async Task<IQueryable<Guid>> GetRequestScopedStudentIdsQueryAsync(
+		Guid academicYearId, string actionPermission, CancellationToken cancellationToken = default)
+	{
+		if (!CurrentUser.Id.HasValue || !CurrentTenant.Id.HasValue || academicYearId == Guid.Empty ||
+			string.IsNullOrWhiteSpace(actionPermission) ||
+			!await permissionChecker.IsGrantedAsync(actionPermission))
+			throw new AbpAuthorizationException("Finance request access denied.");
+
+		return (await GetRequestScopedStudentsQueryForUserAsync(CurrentUser.Id.Value, academicYearId, cancellationToken))
+			.Select(student => student.Id);
+	}
+
+	public async Task EnsureRequestStudentAccessibleAsync(
+		Guid studentId, Guid academicYearId, string actionPermission, CancellationToken cancellationToken = default)
+	{
+		if (!await IsRequestStudentAccessibleAsync(studentId, academicYearId, actionPermission, cancellationToken))
+			throw new AbpAuthorizationException("Finance request student access denied.");
+	}
+
+	public async Task<bool> IsRequestStudentAccessibleAsync(
+		Guid studentId, Guid academicYearId, string actionPermission, CancellationToken cancellationToken = default)
+	{
+		var ids = await GetRequestScopedStudentIdsQueryAsync(academicYearId, actionPermission, cancellationToken);
+		return await AsyncExecuter.AnyAsync(ids.Where(id => id == studentId), cancellationToken);
+	}
+
+	public async Task<IQueryable<Guid>> GetReviewerScopedStudentIdsQueryAsync(
+		Guid academicYearId, string viewPermission, string decisionPermission,
+		CancellationToken cancellationToken = default)
+	{
+		if (!CurrentUser.Id.HasValue || !CurrentTenant.Id.HasValue || academicYearId == Guid.Empty ||
+			string.IsNullOrWhiteSpace(viewPermission) || string.IsNullOrWhiteSpace(decisionPermission) ||
+			!await permissionChecker.IsGrantedAsync(viewPermission) ||
+			!await permissionChecker.IsGrantedAsync(decisionPermission))
+			throw new AbpAuthorizationException("Finance reviewer access denied.");
+		return (await GetRequestScopedStudentsQueryForUserAsync(
+			CurrentUser.Id.Value, academicYearId, cancellationToken))
+			.Select(student => student.Id);
+	}
+
+	public async Task EnsureReviewerStudentAccessibleAsync(
+		Guid studentId, Guid academicYearId, string viewPermission, string decisionPermission,
+		CancellationToken cancellationToken = default)
+	{
+		var scoped = await GetReviewerScopedStudentIdsQueryAsync(
+			academicYearId, viewPermission, decisionPermission, cancellationToken);
+		if (!await AsyncExecuter.AnyAsync(scoped.Where(id => id == studentId), cancellationToken))
+			throw new AbpAuthorizationException("Finance reviewer student access denied.");
+	}
+
+	internal async Task<IQueryable<Student>> GetRequestScopedStudentsQueryForUserAsync(
+		Guid userId, Guid academicYearId, CancellationToken cancellationToken = default)
+	{
+		if (!CurrentTenant.Id.HasValue || academicYearId == Guid.Empty)
+			throw new AbpAuthorizationException("Finance request requires a tenant and academic year.");
+		await GetActiveIdentityAsync(userId);
+		var scope = await userScopeService.GetAssignedAcademicScopeAsync(userId, cancellationToken);
+		var students = (await studentRepository.GetQueryableAsync()).Where(student =>
+			student.TenantId == CurrentTenant.Id && student.AcademicYearId == academicYearId);
+		return FinanceStudentScopeQueryBuilder.ApplyPayerScope(students, scope);
+	}
+
+	private async Task GetActiveIdentityAsync(Guid userId)
+	{
+		var identity = await identityUsers.FindAsync(userId);
+		if (!CurrentTenant.Id.HasValue || identity == null || !identity.IsActive || identity.TenantId != CurrentTenant.Id)
+			throw new AbpAuthorizationException("Finance request identity is unavailable.");
+	}
 	public async Task EnsureAcademicContextAccessibleAsync(
 		Guid? academicYearId,
 		Guid? boardId,
@@ -120,8 +194,9 @@ public partial class FinanceScopeAccessService(
 		{
 			throw new AbpAuthorizationException("Current user context is required.");
 		}
+		await GetActiveIdentityAsync(CurrentUser.Id.Value);
 
-		var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
+		var scope = await userScopeService.GetAssignedAcademicScopeAsync(CurrentUser.Id.Value);
 		if (!scope.HasTenantWideScope())
 		{
 			return false;
@@ -155,7 +230,8 @@ public partial class FinanceScopeAccessService(
 			throw new AbpAuthorizationException("Current user context is required.");
 		}
 
-		var scope = await userScopeService.GetUserScopeAsync(currentUserId.Value);
+		await GetActiveIdentityAsync(currentUserId.Value);
+		var scope = await userScopeService.GetAssignedAcademicScopeAsync(currentUserId.Value);
 		var query = (await studentRepository.GetQueryableAsync()).Where(student => student.TenantId == CurrentTenant.Id);
 
 		return FinanceStudentScopeQueryBuilder.ApplyPayerScope(query, scope);

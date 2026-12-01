@@ -246,6 +246,15 @@ Admissions no longer selects or assigns a counsellor or Onboarding case owner. I
 
 Anonymous public Inquiry context and submission omit `Family.IsSingleChild`, `Family.SiblingAtSchool`, `Family.SiblingStudentIds` and exact StudentSiblings sources; Single-parent child remains. New public captures preserve the effective exposed source for later Registration composition. POST accepts optional `requestId` (GUID): the same tenant/link/key and normalized body is a retry, while changing the body under the same key is rejected. A different explicit key is a distinct intent. Legacy no-key callers retain normalized-body retry handling. Responses remain generic; same-contact different-child submissions do not disclose matches or grant family/account authority. Token, tenant, offering, expiry, consent and rate-limit checks remain authoritative.
 
+The copied link also supports verified Parent accounts through two authenticated POST operations. Both require the link's tenant and eligible offering and recheck active account status, completed setup, and persisted access to the existing child.
+
+| Path under `/api/public/admission-inquiries/{token}` | Request | Result |
+| --- | --- | --- |
+| `/verified-parent-context` | `admissionOfferingId`, `guardianPhone`, optional `guardianEmail` and `parentRelationship` | `children` contains only eligible linked children whose saved parent contacts match. The list is empty when no child qualifies. |
+| `/verified-parent-submissions` | Public submission answers and consent, with required `siblingStudentId` and `requestId` | HTTP 202 after creating the inquiry in the verified child's family or acknowledging an identical retry. |
+
+The server derives the family from verified ownership. It preserves the submitted contact snapshot and creates the new applicant in the existing family without inserting another family or parent. The action records membership and leaves portal links and credentials to the existing Onboarding flow.
+
 Existing Application Form GET adds optional `autoFilledFieldCodes` and `familyPrefill` (source applicant/application, display name and confirmed relationship). Values contain safe draft-only parent projections; GET creates no values or history. Existing form-values PATCH accepts optional `autoFilledFieldCodes` identifying untouched submitted projections. These hints are validated against input and writable parent bindings; they cannot bypass field, concurrency, scope or source permissions. Authored answers/clears win over automatic aliases. Ordinary Save records target-only reuse history; submitted forms and source/shared identities are unchanged.
 
 Registration's legacy System-bound `Guardian.Relationship` question can prefill from the explicitly captured primary-contact role when its own profile value is unavailable. Text answers use Father/Mother/Guardian; Select/Radio answers require a matching configured choice. A draft GET may project a missing, visible, nonrepeatable, noninherited answer through the same `autoFilledFieldCodes` contract. Every stored answer, including null/empty clears, takes precedence; inherited questions retain their exact source answers even when a captured null has no value row. Reads create no values or audit records. Normal draft saves persist the answer with existing concurrency/field guards and never change primary-contact selection or sibling-account provenance. Submitted/finalized forms are not projected and published schemas are not rewritten.
@@ -572,11 +581,12 @@ Ordinary application start still requires Inquiry evidence; the server-internal 
 
 | Method | Application route suffix | Permission | Contract |
 | --- | --- | --- | --- |
-| POST | `direct-registration` | `Students.Admissions.Applications.Add` | System-owned applicant/guardian identity, Offering ID, stable `requestId`, optional counsellor and explicit existing/separate family choice; creates a Registration-first application transactionally. |
+| POST | `direct-registration` | `Students.Admissions.Applications.Add` | Applicant and parent identity with a valid email, Offering ID, stable `requestId`, optional counsellor and explicit existing/separate family choice. Creates a Registration-first application transactionally. |
 | GET | `direct-registration/family-matches?offeringId=...&guardianMobile=...&guardianEmail=...` | `Students.Admissions.Applications.Add` | Matching scoped family identities, visible child names and saved parent candidates for an available special Registration offering. Mobile may be empty when email is supplied. |
 
 These existing routes are under `/api/student/enrollment/admissions/applications` and enforce the same Start permission on both controller and application service.
 The same-request/same-payload retry returns the existing scoped application without creating a second family/applicant; changed identity, offering, or initial counsellor conflicts.
+The email requirement applies to new special registrations, including legacy form versions. Same-payload retries of older registrations retain their original contact rules.
 
 ### Parent-only sibling selection
 
@@ -590,7 +600,8 @@ Inquiry `duplicate-check` additionally accepts up to two `parentContacts: [{rela
 Cross-cycle suggestions require a matching saved parent contact and existing admission scope, not a name-only signal.
 Selection rechecks the active family, source applicant visibility, current saved contact and tenant before recording server-owned confirmation on the new applicant.
 The selected saved parent profile wins over typed child-form values; shared family contact rows are not overwritten.
-Public Inquiry rejects trusted existing-parent selection.
+When staff confirms a saved Father or Mother by matching mobile during new Special Registration and that parent's saved email is blank, Registration uses the submitted email for this application and its parent recipient. A saved email from another matching family is rejected in this case. The original contact and the saved email used for existing-account proof retain their existing values.
+Anonymous public Inquiry rejects trusted existing-parent selection. The signed-in Parent flow above verifies ownership separately and accepts only a child from that account.
 Existing duplicate previews, cycle rules, request replay and finalization identity checks remain authoritative; name/date-of-birth similarity alone introduces no new hard identity block.
 
 The staff Inquiry duplicate preview includes visible same-cycle inquiries with an exact normalized student-name match and either the same recorded inquiry mobile or the same applicant date of birth. The additive `existingInquiryMatchesMobile` flag describes the selected inquiry's own mobile, separately from family-level contact matching. Missing dates supply no date match. The preview uses the existing inquiry scope and does not change write validation.
@@ -799,6 +810,10 @@ Permission names below use only `Students.Admissions.Assessments.View`, `.Add`, 
 |---|---|---|
 | `GET /scopes` | `View` | Scoped offering/stage choices, including versions pinned to existing applications |
 | `GET /applicants` | `View` | Paged assessment work queues and session rosters with scoped counts, evidence, blockers and permitted actions |
+| `GET /slots` | `View` | School's reusable slot templates with optional name search and paging |
+| `POST /slots`, `PUT /slots/{id}` | `View` and `ManageSessions` | Create or edit a reusable time window. Edits require its current concurrency stamp |
+| `POST /slots/assignments/preview` | `View` and `ManageSessions` | Preview a dated slot, available room capacity and selected applicants' eligibility |
+| `POST /slots/assignments/confirm` | `View`, `ManageSessions`, and `Book` | Atomically assign the selected applicants and reserve or join the room under its existing approval policy |
 | `GET /sessions?admissionOfferingId=...&workflowStageDefinitionId=...` | `View` | Scheduled sessions for an offering and managed stage |
 | `POST /sessions` | `ManageSessions` | Create a future session |
 | `PUT /sessions/{id}` | `ManageSessions` | Update dates, location, name, or capacity before start |
@@ -812,6 +827,10 @@ Permission names below use only `Students.Admissions.Assessments.View`, `.Add`, 
 | `POST /attempts/{id}/retake` | `Book` | Permit another attempt within the configured limit |
 | `POST /attempts/{id}/cancel` | `Book` | Cancel an unstarted attempt and release its booking |
 | `POST /applications/{applicationId}/stages/{stageInstanceId}/waive` | `Waive` | Record an authorized waiver with a reason |
+
+Slot templates contain `name`, `assessmentType` (`exam`, `individualInterview`, or `groupInterview`), and school-local `startsAt` and `endsAt` in `HH:mm`. Saved templates also return `id` and `concurrencyStamp`.
+Assignment preview takes `slotId`, `date` (`YYYY-MM-DD`), `roomId`, `interviewerId` for either interview type, and selected `stageInstanceIds`. It returns the shared booking preview with the actual dated `scheduledStartsAt` and `scheduledEndsAt`.
+Confirm replaces stage IDs with the previewed booking records and adds `previewFingerprint` and `idempotencyKey`. The returned dated assignment carries `slotTemplateId`; legacy dated sessions may have no template.
 
 Workflow stage metadata advertises `assessment` in `SupportedConfiguration` and runtime stage DTOs expose `AssessmentEnabled`.
 Scope choices also include optional `offeringCode` and `workflowName` for readable disambiguation of offerings and pinned workflow versions; these labels reuse already-loaded records and do not affect identity or authorization.

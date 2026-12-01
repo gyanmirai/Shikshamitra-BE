@@ -31,6 +31,16 @@ public class AdmissionFeeCollectionDto
 	public List<AdmissionCollectionFeeHeadDto> FeeHeads { get; set; } = [];
 	public List<AdmissionCollectionReceiptDto> Receipts { get; set; } = [];
 	public List<AssignmentHeadDto> VariableFeeHeads { get; set; } = [];
+	public AdmissionFeeAssignmentEditorDto? AssignmentEditor { get; set; }
+}
+
+public class AdmissionFeeAssignmentEditorDto
+{
+	public AssignmentCandidateDto Structure { get; set; } = new();
+	public List<AssignmentPolicyDto> PolicyOptions { get; set; } = [];
+	public bool CanOverrideDates { get; set; }
+	public bool CanOverridePolicies { get; set; }
+	public bool IsPrepared { get; set; }
 }
 
 /// <summary>The immutable proration policy version used for this admission calculation.</summary>
@@ -73,11 +83,21 @@ public class AdmissionCollectionReceiptDto
 	public List<string> PaymentMethods { get; set; } = [];
 }
 
-public class PrepareAdmissionFeeCollectionDto
+public class AdmissionFeeAssignmentInput
 {
 	/// <summary>Only Finance-configured variable heads may receive initial amounts.</summary>
 	public List<VariableFeeHeadAmountDto> VariableFeeHeads { get; set; } = [];
 	public Guid? ProrationPolicyVersionId { get; set; }
+	public Guid? ExpectedStructureId { get; set; }
+	public List<Guid>? ExpectedOptionalHeadIds { get; set; }
+	public List<AssignmentServicePeriodDto> ServicePeriods { get; set; } = [];
+	public List<AssignmentPolicySelectionDto> Policies { get; set; } = [];
+	[MaxLength(500)]
+	public string? AssignmentPolicyOverrideReason { get; set; }
+}
+
+public class PrepareAdmissionFeeCollectionDto : AdmissionFeeAssignmentInput
+{
 	[MaxLength(500)]
 	public string? PolicyOverrideReason { get; set; }
 }

@@ -42,6 +42,7 @@ public class AdmissionAssessmentSessionInput
 
 public class AdmissionAssessmentSessionDto : AdmissionAssessmentSessionInput
 {
+	public Guid? SlotTemplateId { get; set; }
 	public bool CanManage { get; set; } = true;
 	public List<AdmissionAssessmentScopeDto> ScopeDetails { get; set; } = [];
 	public Guid? RoomReservationId { get; set; }

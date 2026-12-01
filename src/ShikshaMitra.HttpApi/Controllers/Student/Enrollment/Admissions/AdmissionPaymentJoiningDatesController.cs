@@ -12,7 +12,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public class AdmissionPaymentJoiningDatesController(IAdmissionPaymentJoiningDateAppService service) : AbpController
 {
 	[HttpGet]
-	public async Task<Result<AdmissionPaymentJoiningDateDto>> GetAsync(Guid applicationId) => Result.Success(await service.GetAsync(applicationId));
+	public async Task<Result<AdmissionPaymentJoiningDateDto>> GetAsync(Guid applicationId, [FromQuery] Guid? draftStructureId = null) =>
+		Result.Success(await service.GetAsync(applicationId, draftStructureId));
 	[HttpPost("preview")]
 	public async Task<Result<AdmissionPaymentJoiningDatePreviewDto>> PreviewAsync(Guid applicationId, PreviewAdmissionPaymentJoiningDateDto input) => Result.Success(await service.PreviewAsync(applicationId, input));
 	[HttpPut]

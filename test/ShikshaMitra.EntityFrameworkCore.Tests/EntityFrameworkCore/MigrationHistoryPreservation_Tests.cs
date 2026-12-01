@@ -44,6 +44,42 @@ public class MigrationHistoryPreservation_Tests
 		Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
 	}
 
+	[Fact]
+	public void Assessment_slot_migration_generates_additive_scripts_offline()
+	{
+		using var db = CreateContext();
+		const string current = "20261201095500_AddAdmissionAssessmentSlotTemplates";
+		var migrations = db.GetService<IMigrationsAssembly>().Migrations;
+		Assert.Contains(current, migrations.Keys);
+		var previous = migrations.Keys.Where(id => string.CompareOrdinal(id, current) < 0).Max();
+		var migrator = db.GetService<IMigrator>();
+		var upgrade = migrator.GenerateScript(previous, current);
+		var downgrade = migrator.GenerateScript(current, previous);
+		Assert.Contains("CREATE TABLE \"AppAdmissionAssessmentSlotTemplates\"", upgrade);
+		Assert.Contains("ALTER TABLE \"AppAdmissionAssessmentSessions\" ADD \"SlotTemplateId\" uuid", upgrade);
+		Assert.Contains("ALTER TABLE \"AppAdmissionAssessmentSessions\" ADD CONSTRAINT \"FK_AssessmentSessions_SlotTemplates_SlotTemplateId\" FOREIGN KEY (\"SlotTemplateId\") REFERENCES \"AppAdmissionAssessmentSlotTemplates\" (\"Id\")", upgrade);
+		Assert.DoesNotContain("UPDATE \"AppAdmissionAssessmentSessions\"", upgrade);
+		Assert.Contains("DROP TABLE \"AppAdmissionAssessmentSlotTemplates\"", downgrade);
+		Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
+	}
+
+	[Theory]
+	[InlineData("20260818113000_ProductionizeAdmissionWorkflowEngine", 2)]
+	[InlineData("20260903083026_HardenConcessionPolicyLifecycle", 3)]
+	[InlineData("20261021110849_MobileHomeworkSubmissionReliability", 1)]
+	public void Idempotent_upgrade_terminates_each_guarded_backfill(string migration, int expectedBackfills)
+	{
+		using var db = CreateContext();
+		var migrations = db.GetService<IMigrationsAssembly>().Migrations;
+		var previous = migrations.Keys.Where(id => string.CompareOrdinal(id, migration) < 0).Max();
+		var script = db.GetService<IMigrator>().GenerateScript(previous, migration, MigrationsSqlGenerationOptions.Idempotent);
+		var backfills = Regex.Matches(script, @"\bTHEN\s+(?<update>UPDATE\b.*?)\s+END\s+IF\s*;", RegexOptions.Singleline);
+
+		Assert.Equal(expectedBackfills, backfills.Count);
+		foreach (Match backfill in backfills)
+			Assert.EndsWith(";", backfill.Groups["update"].Value.TrimEnd());
+	}
+
 	private static ShikshaMitraDbContext CreateContext()
 	{
 		ShikshaMitraEfCoreEntityExtensionMappings.Configure();

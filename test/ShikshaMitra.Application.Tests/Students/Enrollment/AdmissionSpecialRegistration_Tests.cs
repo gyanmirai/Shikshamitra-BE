@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Shouldly;
 using Volo.Abp;
@@ -13,6 +14,93 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Special_registration_requires_parent_email_for_legacy_offerings() => RunCertificationScenarioAsync(async () =>
+	{
+		var offering = await CreateSpecialRegistrationOfferingAsync();
+		var input = SpecialRegistrationInput(offering.Id);
+		input.GuardianEmail = null;
+
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(input)))
+			.Code.ShouldBe(AdmissionApplicationErrorCodes.ValidationFailed);
+		(await WithUnitOfWorkAsync(() => _applicantRepository.FindAsync(input.RequestId))).ShouldBeNull();
+	});
+
+	[Fact]
+	public Task Special_registration_preserves_entered_email_for_a_confirmed_parent_without_saved_email() => RunCertificationScenarioAsync(async () =>
+	{
+		var route = await CreatePublishedCorePolicyRouteAsync(direct: true);
+		var firstInput = SpecialRegistrationInput(route.Offering.Id);
+		firstInput.ParentRelationship = "father";
+		var first = await _applicationAppService.StartDirectRegistrationAsync(firstInput);
+		var familyId = await WithUnitOfWorkAsync(async () =>
+		{
+			var source = await _applicantRepository.GetAsync(first.ApplicantId);
+			AdmissionSiblingParentSelection.CaptureParent(source, "father", "Ravi Patel", firstInput.GuardianMobile, null);
+			await _applicantRepository.UpdateAsync(source, true);
+			var family = await _familyRepository.GetAsync(source.FamilyId);
+			var guardian = await _guardianRepository.GetAsync(family.PrimaryGuardianId!.Value);
+			guardian.UpdateContact(guardian.FirstName, guardian.LastName, guardian.Mobile, null);
+			await _guardianRepository.UpdateAsync(guardian, true);
+			return family.Id;
+		});
+		firstInput.GuardianEmail = null;
+		(await _applicationAppService.StartDirectRegistrationAsync(firstInput)).Id.ShouldBe(first.Id);
+		var sibling = SpecialRegistrationInput(route.Offering.Id);
+		sibling.ApplicantFirstName = "Anya";
+		sibling.ParentRelationship = "father";
+		sibling.GuardianEmail = "Application.Parent@Example.com";
+		sibling.ExistingFamilyId = familyId;
+		sibling.ExistingParentApplicantId = first.ApplicantId;
+		var familyMatch = (await _applicationAppService.FindDirectRegistrationFamiliesAsync(route.Offering.Id,
+			sibling.GuardianMobile, sibling.GuardianEmail)).ShouldHaveSingleItem();
+		familyMatch.MatchByMobile.ShouldBeTrue();
+		familyMatch.MatchByEmail.ShouldBeFalse();
+		familyMatch.Parents.Single(parent => parent.SourceApplicantId == first.ApplicantId && parent.Relationship == "father")
+			.Email.ShouldBeNull();
+
+		sibling.GuardianMobile = "9876543219";
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(sibling)))
+			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationFamilyMismatch);
+		sibling.GuardianMobile = firstInput.GuardianMobile;
+
+		var otherFamily = SpecialRegistrationInput(route.Offering.Id);
+		otherFamily.ParentRelationship = "father";
+		otherFamily.GuardianMobile = "9876543218";
+		otherFamily.GuardianEmail = "other.family@example.com";
+		await _applicationAppService.StartDirectRegistrationAsync(otherFamily);
+		var applicationEmail = sibling.GuardianEmail;
+		sibling.GuardianEmail = otherFamily.GuardianEmail;
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(sibling)))
+			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationFamilyMismatch);
+		sibling.GuardianEmail = applicationEmail;
+
+		var application = await _applicationAppService.StartDirectRegistrationAsync(sibling);
+		(await _applicationAppService.StartDirectRegistrationAsync(sibling)).Id.ShouldBe(application.Id);
+		var form = await _applicationAppService.GetFormAsync(application.Id);
+		var emailField = form.Definition.Sections.SelectMany(section => section.Fields).Single(field => field.BindingKey == "Guardian.Email");
+		form.Values.Single(value => value.FieldCode == emailField.Code).ValueJson
+			.ShouldBe(JsonSerializer.Serialize("application.parent@example.com"));
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var applicant = await _applicantRepository.GetAsync(application.ApplicantId);
+			applicant.FamilyId.ShouldBe(familyId);
+			AdmissionFamilyContactCapture.ReadMainContact(applicant)!.Email.ShouldBe("application.parent@example.com");
+			AdmissionParentRegistrationData.Recipients(applicant).Single(recipient => recipient.IsMainContact).CanSend.ShouldBeTrue();
+			AdmissionSiblingParentSelection.ReadConfirmation(applicant)!.Email.ShouldBeNull();
+			AdmissionStudentProfileMapping.Read(applicant, "Father.Email").ShouldBeNull();
+			AdmissionStudentProfileMapping.Read(await _applicantRepository.GetAsync(first.ApplicantId), "Father.Email").ShouldBeNull();
+			var family = await _familyRepository.GetAsync(familyId);
+			(await _guardianRepository.GetAsync(family.PrimaryGuardianId!.Value)).Email.ShouldBeNull();
+		});
+		(await _applicationAppService.FindDirectRegistrationFamiliesAsync(route.Offering.Id, string.Empty, sibling.GuardianEmail))
+			.ShouldBeEmpty();
+		(await _applicationAppService.SubmitAsync(application.Id)).ValidationErrors.ShouldBeEmpty();
+		sibling.GuardianEmail = "changed@example.com";
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(sibling)))
+			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
+	});
+
 	[Theory]
 	[InlineData(AdmissionTrack.Rte, AdmissionEntryMode.DirectRegistration)]
 	[InlineData(AdmissionTrack.Management, AdmissionEntryMode.DirectRegistration)]
@@ -292,6 +380,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	{
 		RequestId = Guid.NewGuid(), AdmissionOfferingId = offeringId,
 		ApplicantFirstName = "Asha", ApplicantLastName = "Patel", ApplicantDateOfBirth = new DateTime(2018, 5, 15), ApplicantGender = "Female",
-		GuardianFirstName = "Ravi", GuardianLastName = "Patel", GuardianMobile = "9876543210", GuardianRelationship = AdmissionGuardianRelationship.Parent
+		GuardianFirstName = "Ravi", GuardianLastName = "Patel", GuardianMobile = "9876543210", GuardianEmail = "parent@example.com",
+		GuardianRelationship = AdmissionGuardianRelationship.Parent
 	};
 }

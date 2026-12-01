@@ -10,7 +10,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public interface IAdmissionPaymentJoiningDateAppService : IApplicationService
 {
-	Task<AdmissionPaymentJoiningDateDto> GetAsync(Guid applicationId);
+	Task<AdmissionPaymentJoiningDateDto> GetAsync(Guid applicationId, Guid? draftStructureId = null);
 	Task<AdmissionPaymentJoiningDatePreviewDto> PreviewAsync(Guid applicationId, PreviewAdmissionPaymentJoiningDateDto input);
 	Task<AdmissionPaymentJoiningDateDto> SaveAsync(Guid applicationId, SaveAdmissionPaymentJoiningDateDto input);
 }
@@ -28,6 +28,7 @@ public class AdmissionPaymentJoiningDateDto
 	public bool CanSelectProrationPolicy { get; set; }
 	public Guid? DefaultProrationPolicyVersionId { get; set; }
 	public List<AdmissionProrationPolicyOptionDto> ProrationPolicies { get; set; } = [];
+	public AdmissionFeeAssignmentEditorDto? AssignmentEditor { get; set; }
 }
 
 public class AdmissionProrationPolicyOptionDto
@@ -39,12 +40,11 @@ public class AdmissionProrationPolicyOptionDto
 	public bool IsDefault { get; set; }
 }
 
-public class PreviewAdmissionPaymentJoiningDateDto
+public class PreviewAdmissionPaymentJoiningDateDto : AdmissionFeeAssignmentInput
 {
+	public Guid? DraftStructureId { get; set; }
 	[Required, RegularExpression(@"^\d{4}-\d{2}-\d{2}$")]
 	public string JoiningDate { get; set; } = string.Empty;
-	public List<VariableFeeHeadAmountDto> VariableFeeHeads { get; set; } = [];
-	public Guid? ProrationPolicyVersionId { get; set; }
 }
 
 public class SaveAdmissionPaymentJoiningDateDto

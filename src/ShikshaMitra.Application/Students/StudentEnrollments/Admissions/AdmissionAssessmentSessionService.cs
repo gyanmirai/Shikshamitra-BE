@@ -146,6 +146,7 @@ public class AdmissionAssessmentSessionService(
 	public static AdmissionAssessmentSessionDto Map(AdmissionAssessmentSession item) => new()
 	{
 		Id = item.Id, AdmissionOfferingId = item.AdmissionOfferingId, WorkflowStageDefinitionId = item.WorkflowStageDefinitionId,
+		SlotTemplateId = item.SlotTemplateId,
 		Scopes = item.Scopes.Select(scope => new AdmissionAssessmentSessionScopeInput { AdmissionOfferingId = scope.AdmissionOfferingId, WorkflowStageDefinitionId = scope.WorkflowStageDefinitionId }).ToList(),
 		SessionType = item.SessionType, RoomId = item.RoomId, RoomReservationId = item.RoomReservationId, RoomReservationStatus = item.RoomReservationStatus, InterviewerId = item.InterviewerId,
 		SlotDurationMinutes = item.SlotDurationMinutes, BreakMinutes = item.BreakMinutes,

@@ -25,7 +25,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 [Authorize, RemoteService(false)]
-public class AdmissionPublicInquiryAppService(
+public partial class AdmissionPublicInquiryAppService(
 	IRepository<AdmissionPublicInquiryLink, Guid> links,
 	IRepository<AdmissionCycle, Guid> cycles,
 	IRepository<AdmissionOffering, Guid> offerings,
@@ -320,17 +320,27 @@ public class AdmissionPublicInquiryAppService(
 	}
 
 	[AllowAnonymous]
-	public async Task SubmitPublicAsync(string token, SubmitPublicAdmissionInquiryDto input)
+	public Task SubmitPublicAsync(string token, SubmitPublicAdmissionInquiryDto input) => SubmitCoreAsync(token, input);
+
+	private async Task SubmitCoreAsync(string token, SubmitPublicAdmissionInquiryDto input, Guid? siblingStudentId = null)
 	{
 		var units = LazyServiceProvider.LazyGetRequiredService<IUnitOfWorkManager>();
 		using var submission = units.Begin(requiresNew: units.Current?.Options.IsTransactional != true, isTransactional: true);
 		var (link, cycle) = await ResolveLinkAsync(token);
+		if (siblingStudentId.HasValue) EnsureVerifiedParentTenant(link.TenantId);
 		input.FormValues ??= [];
 		if (!input.ConsentToContact)
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput,
 				"Consent to be contacted is required.");
 		using (CurrentTenant.Change(link.TenantId))
 		{
+			var parentService = siblingStudentId.HasValue ? LazyServiceProvider.LazyGetRequiredService<AdmissionPublicInquiryVerifiedParentService>() : null;
+			AdmissionPublicInquiryVerifiedParentService.Child? verifiedChild = null;
+			if (parentService != null)
+			{
+				input.GuardianPhone = AdmissionPublicInquiryVerifiedParentService.NormalizePhone(input.GuardianPhone);
+				verifiedChild = await parentService.RequireChildAsync(link.TenantId!.Value, siblingStudentId!.Value, input.GuardianPhone, input.GuardianEmail);
+			}
 			var offering = (await GetLinkOfferingsAsync(link)).FirstOrDefault(item => item.Id == input.AdmissionOfferingId) ??
 				throw new BusinessException(AdmissionApplicationErrorCodes.OfferingNotAvailable,
 					"Admission is not open for this class.");
@@ -345,6 +355,8 @@ public class AdmissionPublicInquiryAppService(
 			var projected = AdmissionPublicInquirySchema.Project(source);
 			input = AdmissionPublicInquirySubmissionStore.ProjectInput(input, source, projected);
 			var fingerprint = AdmissionPublicInquirySubmissionStore.Fingerprint(input, projected);
+			if (verifiedChild != null)
+				fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"verified-parent:v1:{CurrentUser.Id:N}:{verifiedChild.StudentId:N}:{verifiedChild.FamilyId:N}:{verifiedChild.ApplicantId:N}:{verifiedChild.LinkId:N}:{verifiedChild.Relationship}:{fingerprint}")));
 			await LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>().AcquireAsync(link.TenantId, link.Id);
 			// Re-read scalar eligibility after waiting, including whether this token is still current.
 			var now = Clock.Now;
@@ -360,6 +372,7 @@ public class AdmissionPublicInquiryAppService(
 				!await AsyncExecuter.AnyAsync((await forms.GetQueryableAsync()).Where(item => item.Id == sourceId && item.Status == AdmissionFormStatus.Published && item.Purpose == AdmissionFormPurpose.Inquiry)))
 				throw new BusinessException(LinkUnavailable);
 			await availabilityService.EnsureAvailableForPublicAsync(offering);
+			if (verifiedChild != null) await parentService!.ValidateSourceAsync(verifiedChild, input.GuardianPhone, input.GuardianEmail);
 			if (await LazyServiceProvider.LazyGetRequiredService<AdmissionPublicInquirySubmissionStore>().IsReplayAsync(link, input.RequestId, fingerprint))
 			{
 				await submission.CompleteAsync();
@@ -370,7 +383,7 @@ public class AdmissionPublicInquiryAppService(
 				details = $"{details}; Class interest: {input.ClassInterest.Trim()}";
 			if (details.Length > 512) details = details[..512];
 			{
-				var inquiry = await inquiryService.CreateFromPublicLinkAsync(new CreateAdmissionInquiryDto
+				var captureInput = new CreateAdmissionInquiryDto
 				{
 					AdmissionCycleId = cycle.Id,
 					AdmissionOfferingId = offering.Id,
@@ -388,7 +401,10 @@ public class AdmissionPublicInquiryAppService(
 					Source = link.Source,
 					SourceDetail = details,
 					FormValues = input.FormValues
-				}, null, offering.InquiryFormDefinitionId);
+				};
+				var inquiry = verifiedChild == null
+					? await inquiryService.CreateFromPublicLinkAsync(captureInput, null, offering.InquiryFormDefinitionId)
+					: await inquiryService.CreateFromVerifiedParentAsync(captureInput, verifiedChild, offering.InquiryFormDefinitionId);
 				var inquiryRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiry, Guid>>();
 				var captured = await inquiryRepository.GetAsync(inquiry.Id);
 				AdmissionPublicInquirySubmissionStore.Capture(captured, link.Id, input.RequestId, fingerprint);

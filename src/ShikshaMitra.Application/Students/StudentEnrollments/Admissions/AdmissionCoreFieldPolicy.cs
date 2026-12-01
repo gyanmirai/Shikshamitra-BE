@@ -46,7 +46,11 @@ internal static class AdmissionCoreFieldPolicy
 
 	public static void EnsureParentEmail(int? version, string? email)
 	{
-		if (!version.HasValue) return;
+		if (version.HasValue) EnsureParentEmail(email);
+	}
+
+	public static void EnsureParentEmail(string? email)
+	{
 		if (string.IsNullOrWhiteSpace(email) || !MailAddress.TryCreate(email.Trim(), out var parsed) || !string.Equals(parsed.Address, email.Trim(), StringComparison.OrdinalIgnoreCase))
 			throw new BusinessException(AdmissionApplicationErrorCodes.ValidationFailed, "Enter a valid parent email address.").WithData("Fields", "Guardian.Email");
 	}

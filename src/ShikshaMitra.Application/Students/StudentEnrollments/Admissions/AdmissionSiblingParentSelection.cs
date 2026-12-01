@@ -11,6 +11,7 @@ public static class AdmissionSiblingParentSelection
 	private const string FlowKey = "ParentAccountFlowVersion";
 	private const string ConfirmationKey = "SiblingParentConfirmation";
 	private const string RelationshipKey = "ParentAccountRelationship";
+	private const string ApplicationEmailKey = "UseSubmittedEmailForRegistrationContact";
 
 	public static bool IsParentFlow(AdmissionApplicant applicant) => applicant.GetProperty<int>(FlowKey) == 1;
 	public static bool HasParentFlowProvenance(AdmissionApplicant applicant) =>
@@ -46,12 +47,26 @@ public static class AdmissionSiblingParentSelection
 	}
 
 	public static void Confirm(AdmissionApplicant applicant, AdmissionSiblingParentCandidateDto parent,
-		Guid actorId, DateTime confirmedAt, string submittedMobile, string? submittedEmail)
+		Guid actorId, DateTime confirmedAt, string submittedMobile, string? submittedEmail,
+		bool keepSubmittedEmailForApplication = false)
 	{
 		CaptureParent(applicant, parent.Relationship!, parent.Name, parent.Mobile ?? string.Empty, parent.Email);
+		var normalizedEmail = NormalizeEmail(submittedEmail);
+		var savedEmail = NormalizeEmail(parent.Email);
 		applicant.SetProperty(ConfirmationKey, JsonSerializer.Serialize(new AdmissionSiblingParentConfirmation(
-			applicant.FamilyId, parent.SourceApplicantId, parent.Relationship!, NormalizeEmail(parent.Email),
-			actorId, confirmedAt, submittedMobile, NormalizeEmail(submittedEmail), parent.Name, parent.FirstName, parent.LastName, parent.Mobile)));
+			applicant.FamilyId, parent.SourceApplicantId, parent.Relationship!, savedEmail,
+			actorId, confirmedAt, submittedMobile, normalizedEmail, parent.Name, parent.FirstName, parent.LastName, parent.Mobile)));
+		// A mobile-confirmed applicant can use the entered email for this Registration only.
+		// The saved profile and existing-account proof still reflect the source's missing email.
+		if (keepSubmittedEmailForApplication && savedEmail == null && normalizedEmail != null && parent.Mobile == submittedMobile)
+			applicant.SetProperty(ApplicationEmailKey, true);
+	}
+
+	internal static string? ReadApplicationEmail(AdmissionApplicant applicant, string relationship)
+	{
+		if (!applicant.GetProperty<bool>(ApplicationEmailKey)) return null;
+		return ReadConfirmation(applicant) is { Email: null } confirmation && confirmation.Relationship == relationship
+			? confirmation.SubmittedEmail : null;
 	}
 
 	public static string? NormalizeEmail(string? email) => string.IsNullOrWhiteSpace(email) ? null : email.Trim().ToLowerInvariant();

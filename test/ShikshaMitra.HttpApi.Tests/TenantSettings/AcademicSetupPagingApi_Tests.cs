@@ -83,7 +83,7 @@ public class AcademicSetupPagingFactory : AcademicSetupValidationFactory
 		await services.GetRequiredService<IUserScopeService>().InvalidateUserScopeCacheAsync(userId);
 		await unit.CompleteAsync();
 	}
-	public async Task<Guid> SeedRoomAsync(string name, bool foreign = false)
+	public async Task<Guid> SeedRoomAsync(string name, bool foreign = false, int capacity = 20)
 	{
 		using var scope = Services.CreateScope();
 		var services = scope.ServiceProvider;
@@ -93,7 +93,7 @@ public class AcademicSetupPagingFactory : AcademicSetupValidationFactory
 		var floor = await services.GetRequiredService<IRepository<Floor, Guid>>().InsertAsync(new Floor { BuildingId = building.Id, FloorName = "Ground", TotalRoom = 10 }, true);
 		var type = await services.GetRequiredService<IRepository<RoomType, Guid>>().InsertAsync(new RoomType { RoomTypeName = "Classroom", ShortName = "CR" }, true);
 		var room = await services.GetRequiredService<IRepository<Room, Guid>>().InsertAsync(new Room {
-			RoomName = name, BuildingId = building.Id, FloorId = floor.Id, RoomTypeId = type.Id, Capacity = 20 }, true);
+			RoomName = name, BuildingId = building.Id, FloorId = floor.Id, RoomTypeId = type.Id, Capacity = capacity }, true);
 		await unit.CompleteAsync();
 		return room.Id;
 	}
@@ -103,6 +103,42 @@ public class AcademicSetupPagingFactory : AcademicSetupValidationFactory
 public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : IClassFixture<AcademicSetupPagingFactory>
 {
 	public class Identifier { public Guid Id { get; set; } }
+
+	[Fact]
+	public async Task Division_room_capacity_and_availability_follow_the_academic_year()
+	{
+		using var client = factory.CreateClient();
+		var branch = await factory.SeedBranchAsync();
+		var anotherYear = await factory.SeedBranchAsync();
+		await factory.SetScopeAsync(null);
+		var room = await factory.SeedRoomAsync("Capacity classroom");
+		var assignment = new { name = "Room owner", strength = 99, standardId = branch.StandardId, roomNumber = room.ToString() };
+		var response = await client.PostAsJsonAsync("/api/app/division", assignment);
+		response.EnsureSuccessStatusCode();
+		var owner = (await response.Content.ReadFromJsonAsync<DivisionDto>())!;
+		owner.Strength.ShouldBe(20);
+
+		var standardResponse = await client.PostAsJsonAsync("/api/app/standard", new {
+			name = "Class 2", ageLowerLimit = 7, educationMediumStageId = branch.StageId });
+		standardResponse.EnsureSuccessStatusCode();
+		var sameYearStandard = (await standardResponse.Content.ReadFromJsonAsync<Identifier>())!.Id;
+		var occupied = await client.PostAsJsonAsync("/api/app/division", assignment with { standardId = sameYearStandard });
+		occupied.StatusCode.ShouldBe(HttpStatusCode.Conflict, await occupied.Content.ReadAsStringAsync());
+		var rejectedEdit = await client.PutAsJsonAsync($"/api/app/division/{branch.DivisionId}", assignment with { name = "A" });
+		rejectedEdit.StatusCode.ShouldBe(HttpStatusCode.Conflict, await rejectedEdit.Content.ReadAsStringAsync());
+		(await client.GetFromJsonAsync<DivisionDto>($"/api/app/division/{branch.DivisionId}"))!.Strength.ShouldBe(40);
+
+		var lookup = $"/api/app/room?filter=Capacity%20classroom&divisionStandardId={branch.StandardId}";
+		(await client.GetFromJsonAsync<PagedResultDto<RoomDto>>(lookup))!.TotalCount.ShouldBe(0);
+		var availableToOwner = (await client.GetFromJsonAsync<PagedResultDto<RoomDto>>($"{lookup}&divisionId={owner.Id}"))!;
+		availableToOwner.Items.Single().Id.ShouldBe(room);
+
+		var edited = await client.PutAsJsonAsync($"/api/app/division/{owner.Id}", assignment with { name = "Renamed room owner" });
+		edited.EnsureSuccessStatusCode();
+		(await edited.Content.ReadFromJsonAsync<DivisionDto>())!.Strength.ShouldBe(20);
+		(await client.PostAsJsonAsync("/api/app/division", assignment with { standardId = anotherYear.StandardId })).EnsureSuccessStatusCode();
+	}
+
 	[Fact]
 	public async Task Foreign_room_reassignment_is_rejected_and_preserves_the_current_division_room()
 	{

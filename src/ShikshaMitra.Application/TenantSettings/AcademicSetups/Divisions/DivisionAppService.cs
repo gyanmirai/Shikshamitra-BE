@@ -47,6 +47,7 @@ public class DivisionAppService(
 			? query.OrderBy(x => x.StandardId).ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id)
 			: base.ApplySorting(query, input);
 
+	[UnitOfWork(isTransactional: true)]
 	public override async Task<DivisionDto> CreateAsync(CreateUpdateDivisionDto input)
 	{
 		Division division = await divisionManager.CreateAsync(
@@ -62,6 +63,7 @@ public class DivisionAppService(
 		return dto;
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public override async Task<DivisionDto> UpdateAsync(Guid id, CreateUpdateDivisionDto input)
 	{
 		Division division = await divisionRepository.GetAsync(id);

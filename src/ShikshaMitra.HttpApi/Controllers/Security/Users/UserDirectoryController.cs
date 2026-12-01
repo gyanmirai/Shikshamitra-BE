@@ -14,6 +14,6 @@ namespace ShikshaMitra.Controllers.Security.Users;
 public class UserDirectoryController(IUserDirectoryAppService directory) : AbpController
 {
     [HttpGet]
-    public Task<PagedResultDto<UserDirectoryDto>> GetListAsync([FromQuery] GetIdentityUsersInput input) =>
+    public Task<PagedResultDto<UserDirectoryDto>> GetListAsync([FromQuery] GetUserDirectoryInput input) =>
         directory.GetListAsync(input);
 }

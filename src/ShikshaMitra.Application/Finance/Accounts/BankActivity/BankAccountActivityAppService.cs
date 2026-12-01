@@ -76,7 +76,7 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 		var canOpenCollections = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_InvoiceReceipt.View);
 		var canOpenRefunds = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View);
 		facts = BankActivityQueryRules.AuthorizedSlices(facts, income, expense, cash, canOpenCollections);
-		var current = await userScopes.GetUserScopeAsync(CurrentUser.GetId());
+		var current = await userScopes.GetAssignedAcademicScopeAsync(CurrentUser.GetId());
 		facts = BankActivityQueryRules.Scope(facts, await scope.GetScopedStudentIdsQueryAsync(), await scope.GetScopedFeeAccountIdsQueryAsync(), current.HasAcademicYearWideScope(academicYearId));
 		var at = new DateTimeOffset(Clock.Now.ToUniversalTime());
 		var enabled = bank.IsActive && (!bank.EffectiveFrom.HasValue || bank.EffectiveFrom <= at) && (!bank.EffectiveTo.HasValue || bank.EffectiveTo >= at);

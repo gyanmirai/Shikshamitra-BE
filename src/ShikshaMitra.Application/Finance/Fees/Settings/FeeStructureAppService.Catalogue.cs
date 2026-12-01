@@ -130,13 +130,13 @@ public partial class FeeStructureAppService
   var context = await GetContextAsync(feeStructureMetadataId, standardId);
   var row = await AsyncExecuter.FirstOrDefaultAsync((await paymentTermRepository.GetQueryableAsync())
    .Where(t => t.Id == paymentTermId && t.AcademicYearId == context.AcademicYearId && t.BoardId == context.BoardId)
-   .SelectMany(t => t.Versions.Where(v => v.Id == versionId).Select(v => new FeeStructureTermOptionDto {
+   .SelectMany(t => t.Versions.Where(v => v.Id == versionId), (t, v) => new FeeStructureTermOptionDto {
     Id = t.Id, Name = t.Name, VersionId = v.Id, VersionNumber = v.VersionNumber, IsCurrent = v.Status == PaymentTermVersionStatus.Published,
     IsDefault = t.IsDefault && v.Status == PaymentTermVersionStatus.Published,
     DemandGenerationRule = v.DemandGenerationRule.ToString(), DemandOffsetDays = v.DemandOffsetDays,
     Installments = v.Installments.OrderBy(i => i.Sequence).Select(i => new ScheduleOverrideDto { SourcePaymentTermInstallmentId = i.Id, Sequence = i.Sequence, Name = i.Name,
      CoverageStartDate = i.CoverageStartDate, CoverageEndDate = i.CoverageEndDate, DemandDate = i.DemandDate, DueDate = i.DueDate, AllocationPercentage = i.AllocationPercentage }).ToList()
-   })));
+   }));
   return row ?? throw new BusinessException(FeeStructureErrorCodes.InvalidConfiguration);
  }
 }

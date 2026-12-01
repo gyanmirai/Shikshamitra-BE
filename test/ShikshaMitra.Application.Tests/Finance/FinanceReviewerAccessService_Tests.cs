@@ -1,11 +1,13 @@
 using System;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -17,6 +19,7 @@ using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
 using Volo.Abp.Authorization;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -30,7 +33,7 @@ namespace ShikshaMitra.Finance;
 public class FinanceReviewerAccessService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
 	[Fact]
-	public async Task Direct_manager_can_review_but_unrelated_checker_cannot_and_family_maker_is_open()
+	public async Task Academic_scope_and_exact_decision_grants_allow_independent_review()
 	{
 		var tenantId = Guid.NewGuid();
 		using (GetRequiredService<ICurrentTenant>().Change(tenantId))
@@ -62,6 +65,7 @@ public class FinanceReviewerAccessService_Tests : ShikshaMitraApplicationTestBas
 				await GetRequiredService<IRepository<IdentityUser, Guid>>().UpdateAsync(
 					administrator.User, true);
 				var family = await CreateUserAsync("family", tenantId);
+				var unscoped = await CreateUserAsync("unscoped", tenantId);
 				var makerEmployee = await CreateEmployeeAsync(maker.User.Id, maker.Role.Id, tenantId, EmployeeGroupType.Teaching);
 				var managerEmployee = await CreateEmployeeAsync(manager.User.Id, manager.Role.Id, tenantId, EmployeeGroupType.NonTeaching);
 				await CreateEmployeeAsync(unrelated.User.Id, unrelated.Role.Id, tenantId, EmployeeGroupType.NonTeaching);
@@ -73,45 +77,49 @@ public class FinanceReviewerAccessService_Tests : ShikshaMitraApplicationTestBas
 					await Insert(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId,
 						academicYearId: year.Id, description: "Reviewer test scope"));
 				var permissions = GetRequiredService<IPermissionManager>();
-				foreach (var roleName in new[] { manager.Role.Name, unrelated.Role.Name,
-					administrator.Role.Name })
+				foreach (var userId in new[] { manager.User.Id, unrelated.User.Id,
+					administrator.User.Id, unscoped.User.Id })
 				{
 					await permissions.SetAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View,
-						"R", roleName, true);
+						"U", userId.ToString(), true);
 					await permissions.SetAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve,
-						"R", roleName, true);
+						"U", userId.ToString(), true);
 				}
 				return new ReviewerFixture(year.Id, student.Id, maker.User.Id, manager.User.Id,
-					unrelated.User.Id, administrator.User.Id, family.User.Id);
+					unrelated.User.Id, administrator.User.Id, family.User.Id, unscoped.User.Id);
 			});
 
 			await WithUnitOfWorkAsync(async () =>
 			{
-				var access = GetRequiredService<FinanceReviewerAccessService>();
+				// The application test host otherwise grants every permission.
+				var checker = ActivatorUtilities.CreateInstance<ShikshaMitraPermissionChecker>(ServiceProvider);
+				var scopeAccess = ActivatorUtilities.CreateInstance<FinanceScopeAccessService>(ServiceProvider, checker);
+				scopeAccess.LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>();
+				var access = new FinanceReviewerAccessService(scopeAccess, GetRequiredService<IUserScopeService>())
+				{
+					LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>()
+				};
 				var view = ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View;
 				var approve = ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve;
-				var route = await access.FindEligibleReviewerAsync(fixture.MakerId, fixture.StudentId,
-					fixture.YearId, view, approve);
-				route.ShouldBe(fixture.ManagerId);
-				access.PrepareReviewerAccessForStudents([fixture.StudentId]);
-				(await access.FindEligibleReviewerAsync(fixture.MakerId, fixture.StudentId,
-					fixture.YearId, view, approve)).ShouldBe(route);
 				using (SignIn(fixture.ManagerId, tenantId))
-					await access.EnsureReviewerCanDecideAsync(fixture.MakerId, route,
+					await access.EnsureReviewerCanDecideAsync(fixture.MakerId,
 						fixture.StudentId, fixture.YearId, view, approve);
+				using (SignIn(fixture.UnrelatedId, tenantId))
+					await access.EnsureReviewerCanDecideAsync(fixture.MakerId,
+						fixture.StudentId, fixture.YearId, view, approve);
+				using (SignIn(fixture.AdministratorId, tenantId))
+					await access.EnsureReviewerCanDecideAsync(fixture.MakerId,
+						fixture.StudentId, fixture.YearId, view, approve);
+				using (SignIn(fixture.UnrelatedId, tenantId))
+					await access.EnsureReviewerCanDecideAsync(fixture.FamilyId,
+						fixture.StudentId, fixture.YearId, view, approve);
+				using (SignIn(fixture.UnscopedId, tenantId))
+					await Should.ThrowAsync<AbpAuthorizationException>(() => access.EnsureReviewerCanDecideAsync(
+						fixture.MakerId, fixture.StudentId, fixture.YearId, view, approve));
 				using (SignIn(fixture.UnrelatedId, tenantId))
 					await Should.ThrowAsync<AbpAuthorizationException>(() => access.EnsureReviewerCanDecideAsync(
-						fixture.MakerId, route, fixture.StudentId, fixture.YearId, view, approve));
-				using (SignIn(fixture.AdministratorId, tenantId))
-					await access.EnsureReviewerCanDecideAsync(fixture.MakerId, route,
-						fixture.StudentId, fixture.YearId, view, approve);
-
-				var familyRoute = await access.FindEligibleReviewerAsync(fixture.FamilyId,
-					fixture.StudentId, fixture.YearId, view, approve);
-				familyRoute.ShouldBe(Guid.Empty);
-				using (SignIn(fixture.UnrelatedId, tenantId))
-					await access.EnsureReviewerCanDecideAsync(fixture.FamilyId, familyRoute,
-						fixture.StudentId, fixture.YearId, view, approve);
+						fixture.MakerId, fixture.StudentId, fixture.YearId, view,
+						ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject));
 			});
 		}
 	}
@@ -150,5 +158,5 @@ public class FinanceReviewerAccessService_Tests : ShikshaMitraApplicationTestBas
 			new Claim(AbpClaimTypes.TenantId, tenantId.ToString())], "FinanceReviewerTest")));
 
 	private sealed record ReviewerFixture(Guid YearId, Guid StudentId, Guid MakerId, Guid ManagerId,
-		Guid UnrelatedId, Guid AdministratorId, Guid FamilyId);
+		Guid UnrelatedId, Guid AdministratorId, Guid FamilyId, Guid UnscopedId);
 }

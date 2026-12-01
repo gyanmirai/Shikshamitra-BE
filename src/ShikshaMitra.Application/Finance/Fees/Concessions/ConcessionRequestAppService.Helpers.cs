@@ -160,12 +160,6 @@ public partial class ConcessionRequestAppService
 		return false;
 	}
 
-	private void EnsureRequestOwner(ConcessionRequest request)
-	{
-		if (!request.CreatorId.HasValue || currentUser.Id != request.CreatorId)
-			throw new Volo.Abp.BusinessException(FinanceConcessionErrorCodes.ScopeMismatch);
-	}
-
 	private async Task<bool> EnsureDecisionActorAsync(ConcessionRequest request, string decisionPermission)
 	{
 		if (!currentUser.Id.HasValue)
@@ -177,33 +171,15 @@ public partial class ConcessionRequestAppService
 				.WithData("Message", "The request creator cannot manually approve or reject their own concession request.");
 		}
 		var makerId = request.CreatorId ?? Guid.Empty;
-		var reviewerId = request.CreatorId.HasValue
-			? await financeReviewerAccessService.FindEligibleReviewerAsync(
-				makerId, request.StudentId, request.AcademicYearId,
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View, decisionPermission)
-			: null;
 		await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
-			makerId, reviewerId, request.StudentId, request.AcademicYearId,
+			makerId, request.StudentId, request.AcademicYearId,
 			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View, decisionPermission);
 		return false;
 	}
 
-	private async Task<IQueryable<Guid>> GetVisibleConcessionStudentIdsAsync(Guid academicYearId)
-	{
-		var own = await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+	private Task<IQueryable<Guid>> GetVisibleConcessionStudentIdsAsync(Guid academicYearId) =>
+		financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
 			academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View);
-		var decisionPermission = await AuthorizationService.IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve)
-			? ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve
-			: await AuthorizationService.IsGrantedAsync(
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject)
-				? ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject : null;
-		if (decisionPermission == null) return own;
-		var review = await financeScopeAccessService.GetReviewerScopedStudentIdsQueryAsync(
-			academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View,
-			decisionPermission);
-		return own.Union(review);
-	}
 
 	private async Task EnsureConcessionVisibleAsync(ConcessionRequest request)
 	{
@@ -215,29 +191,11 @@ public partial class ConcessionRequestAppService
 
 	internal async Task<IQueryable<Guid>> GetVisibleConcessionRequestIdsAsync(Guid academicYearId)
 	{
-		var own = await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
-			academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View);
+		var studentIds = await GetVisibleConcessionStudentIdsAsync(academicYearId);
 		var requests = await concessionRequestRepository.GetQueryableAsync();
-		var decisionPermission = await AuthorizationService.IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve)
-			? ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve
-			: await AuthorizationService.IsGrantedAsync(
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject)
-				? ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject : null;
-		if (decisionPermission == null || !currentUser.Id.HasValue)
-			return requests.Where(r => r.AcademicYearId == academicYearId && own.Contains(r.StudentId))
-				.Select(r => r.Id);
-		var review = await financeScopeAccessService.GetReviewerScopedStudentIdsQueryAsync(
-			academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View,
-			decisionPermission);
-		var reportees = (await financeReviewerAccessService.GetReportingMakerUserIdsAsync(
-			currentUser.Id.Value)).ToArray();
-		var familyMakers = await financeReviewerAccessService.GetNonEmployeeMakerIdsQueryAsync();
-		return requests.Where(r => r.AcademicYearId == academicYearId &&
-			(own.Contains(r.StudentId) ||
-				(review.Contains(r.StudentId) && r.CreatorId.HasValue &&
-					(Enumerable.Contains(reportees, r.CreatorId.Value) || familyMakers.Contains(r.CreatorId.Value)))))
-			.Select(r => r.Id);
+		return requests.Where(request => request.TenantId == CurrentTenant.Id &&
+			request.AcademicYearId == academicYearId && studentIds.Contains(request.StudentId))
+			.Select(request => request.Id);
 	}
 
 	private static void EnsureRequiredDocumentsPresent(ConcessionRequest request)
@@ -541,7 +499,7 @@ public partial class ConcessionRequestAppService
 			MissingDocumentIds = requiredDocs.Where(x => x.IsRequired && !x.IsUploaded)
 				.Select(x => x.DocumentId).ToList(),
             CreatedAt = request.CreationTime,
-			AvailableActions = await FilterDecisionActionsAsync(request,
+			AvailableActions = await FilterStaffActionsAsync(
 				BuildAvailableActions(request)),
 			Timeline = BuildTimeline(request),
         };
@@ -554,12 +512,11 @@ public partial class ConcessionRequestAppService
 		return request.Status switch
 		{
 			ConcessionRequestStatus.Draft =>
-				isOwner && canDecide ? ["view", "edit", "delete", "upload-document", "approve", "reject"] :
-				canDecide ? ["view", "approve", "reject"] :
-				isOwner ? ["view", "edit", "delete", "upload-document"] : ["view"],
+				canDecide ? ["view", "edit", "delete", "upload-document", "cancel", "approve", "reject"] :
+				["view", "edit", "delete", "upload-document", "cancel"],
 			ConcessionRequestStatus.Pending =>
-				canDecide ? ["view", "approve", "reject"] : ["view"],
-			ConcessionRequestStatus.Rejected or ConcessionRequestStatus.Cancelled when isOwner =>
+				canDecide ? ["view", "cancel", "approve", "reject"] : ["view", "cancel"],
+			ConcessionRequestStatus.Rejected or ConcessionRequestStatus.Cancelled =>
 				["view", "create-replacement"],
 			ConcessionRequestStatus.Approved or ConcessionRequestStatus.PartiallyReversed =>
 				["view", "reverse"],
@@ -567,58 +524,35 @@ public partial class ConcessionRequestAppService
 		};
 	}
 
-	private sealed class PageDecisionChecks(bool canApprove, bool canReject, bool isAdmin)
-	{
-		public bool CanApprove { get; } = canApprove;
-		public bool CanReject { get; } = canReject;
-		public bool IsAdmin { get; } = isAdmin;
-		public Dictionary<(Guid MakerId, Guid StudentId, Guid AcademicYearId, string Permission), Guid?> Reviewers { get; } = new();
-	}
+	private static Dictionary<string, bool> CreatePageActionGrants() => new(StringComparer.Ordinal);
 
-	private async Task<PageDecisionChecks> CreatePageDecisionChecksAsync() => new(
-		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve),
-		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject),
-		currentUser.Id.HasValue && await userScopeService.IsAdminUserAsync(currentUser.Id.Value));
-
-	private async Task<List<string>> FilterDecisionActionsAsync(
-		ConcessionRequest request, List<string> actions, PageDecisionChecks? pageChecks = null)
+	private static readonly IReadOnlyDictionary<string, string> StaffActionPermissions = new Dictionary<string, string>
 	{
-		if (!actions.Contains("approve") && !actions.Contains("reject")) return actions;
-		if (request.CreatorId == currentUser.Id)
+		["edit"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Edit,
+		["delete"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Delete,
+		["upload-document"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.UploadDocument,
+		["cancel"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Cancel,
+		["approve"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve,
+		["reject"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject,
+		["create-replacement"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Add,
+		["reverse"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reverse,
+	};
+
+	private async Task<List<string>> FilterStaffActionsAsync(
+		List<string> actions, Dictionary<string, bool>? pageGrants = null)
+	{
+		var grantedActions = new List<string> { "view" };
+		foreach (var action in actions)
 		{
-			actions.Remove("approve");
-			actions.Remove("reject");
-			return actions;
-		}
-		foreach (var (action, permission) in new[]
-		{
-			("approve", ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve),
-			("reject", ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject)
-		})
-		{
-			if (!actions.Contains(action)) continue;
-			var granted = pageChecks is null
-				? await AuthorizationService.IsGrantedAsync(permission)
-				: action == "approve" ? pageChecks.CanApprove : pageChecks.CanReject;
-			if (!granted) { actions.Remove(action); continue; }
-			if (currentUser.Id.HasValue &&
-				(pageChecks?.IsAdmin ?? await userScopeService.IsAdminUserAsync(currentUser.Id.Value))) continue;
-			var makerId = request.CreatorId ?? Guid.Empty;
-			var key = (makerId, request.StudentId, request.AcademicYearId, permission);
-			Guid? reviewerId = null;
-			if (pageChecks is null || !pageChecks.Reviewers.TryGetValue(key, out reviewerId))
+			if (!StaffActionPermissions.TryGetValue(action, out var permission)) continue;
+			if (pageGrants == null || !pageGrants.TryGetValue(permission, out var granted))
 			{
-				reviewerId = makerId != Guid.Empty
-					? await financeReviewerAccessService.FindEligibleReviewerAsync(
-						makerId, request.StudentId, request.AcademicYearId,
-						ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View, permission)
-					: null;
-				if (pageChecks is not null) pageChecks.Reviewers[key] = reviewerId;
+				granted = await AuthorizationService.IsGrantedAsync(permission);
+				if (pageGrants != null) pageGrants[permission] = granted;
 			}
-			if (reviewerId != currentUser.Id && reviewerId != Guid.Empty && !(reviewerId == null && currentUser.Id.HasValue &&
-				(pageChecks?.IsAdmin ?? await userScopeService.IsAdminUserAsync(currentUser.Id.Value)))) actions.Remove(action);
+			if (granted) grantedActions.Add(action);
 		}
-		return actions;
+		return grantedActions;
 	}
 
 	private static List<ConcessionTimelineEventDto> BuildTimeline(ConcessionRequest request)

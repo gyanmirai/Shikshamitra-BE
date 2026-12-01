@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -16,6 +17,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Policies;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.Concessions.Dtos;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Data;
@@ -25,6 +27,13 @@ namespace ShikshaMitra.Finance.Fees.Concessions;
 
 public partial class ConcessionRequestAppService
 {
+	private IUnitOfWork BeginConcessionApprovalUnitOfWork() =>
+		unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
+		{
+			IsTransactional = true,
+			IsolationLevel = IsolationLevel.Serializable,
+		}, requiresNew: true);
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Add)]
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View)]
 	public async Task<ApiDataResponseDto<ConcessionRequestDetailDto>> CreateRefundRequestsAsync(
@@ -54,7 +63,8 @@ public partial class ConcessionRequestAppService
 			throw new BusinessException(FinanceConcessionErrorCodes.RefundSourceUnavailable);
 		var dueIds = amounts.Keys.ToList();
 		var dueFees = await dueFeeRepository.GetListAsync(x => dueIds.Contains(x.Id));
-		var refunds = await CreateConcessionRefundRequestsAsync(request, amounts, dueFees.ToDictionary(x => x.Id));
+		var refunds = await CreateConcessionRefundRequestsAsync(request, amounts, dueFees.ToDictionary(x => x.Id),
+			approveOnCreation: false);
 		request.MarkRefundRequestsCreated();
 		await concessionRequestRepository.UpdateAsync(request, autoSave: false);
 		await RecordCommandReceiptAsync("create_refunds", input.IdempotencyKey, input, request.Id);
@@ -68,7 +78,8 @@ public partial class ConcessionRequestAppService
 	private async Task<List<FeeRefundRequest>> CreateConcessionRefundRequestsAsync(
 		ConcessionRequest request,
 		IReadOnlyDictionary<Guid, decimal> newOverpaymentByDueId,
-		IReadOnlyDictionary<Guid, DueFee> dueFees)
+		IReadOnlyDictionary<Guid, DueFee> dueFees,
+		bool approveOnCreation)
 	{
 		var targets = newOverpaymentByDueId.Where(x => x.Value > 0m).ToList();
 		if (targets.Count == 0) return [];
@@ -84,9 +95,11 @@ public partial class ConcessionRequestAppService
 			transactionIds.Contains(x.FeeCollectionTransactionId) &&
 			x.StudentId == request.StudentId && x.AcademicYearId == request.AcademicYearId &&
 			(x.ReceiptScope == FeeReceiptScope.Fee || x.ReceiptScope == FeeReceiptScope.Combined)))
-			.Where(x => x.ReceiptKind == FeeReceiptKind.FinalFee ||
+			.Where(x => (x.ReceiptKind == FeeReceiptKind.FinalFee ||
 				(x.ReceiptKind == FeeReceiptKind.ProvisionalFee &&
-				 x.VerificationStatus == FeeReceiptVerificationStatus.Verified))
+				 x.VerificationStatus == FeeReceiptVerificationStatus.Verified)) &&
+				transactions.TryGetValue(x.FeeCollectionTransactionId, out var transaction) &&
+				x.FinanceFeeAccountId == transaction.FinanceFeeAccountId)
 			.GroupBy(x => x.FeeCollectionTransactionId)
 			.ToDictionary(x => x.Key, x => x.OrderByDescending(r => r.ReceiptKind == FeeReceiptKind.FinalFee).First());
 		var allocationIds = allocations.Select(x => x.Id).ToList();
@@ -105,8 +118,9 @@ public partial class ConcessionRequestAppService
 			foreach (var allocation in allocations.Where(x => x.DueFeeId == due.Id)
 				.OrderBy(x => x.CreationTime).ThenBy(x => x.Id))
 			{
-				if (!transactions.ContainsKey(allocation.FeeRecordMetadataId) ||
-					!receipts.TryGetValue(allocation.FeeRecordMetadataId, out var receipt)) continue;
+				if (!receipts.TryGetValue(allocation.FeeRecordMetadataId, out var receipt) ||
+					(receipt.FinanceFeeAccountId.HasValue && receipt.FinanceFeeAccountId != due.FinanceFeeAccountId))
+					continue;
 				var available = Math.Max(0m, Convert.ToDecimal(allocation.Amount) -
 					committed.GetValueOrDefault(allocation.Id));
 				var amount = Math.Min(remaining, available);
@@ -126,6 +140,7 @@ public partial class ConcessionRequestAppService
 					.WithData("Amount", remaining);
 		}
 
+		var actorId = currentUser.GetId();
 		var created = new List<FeeRefundRequest>();
 		foreach (var group in linesByReceipt.Values.OrderBy(x => x.Receipt.Id))
 		{
@@ -139,10 +154,24 @@ public partial class ConcessionRequestAppService
 				})
 			});
 			var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot))).ToLowerInvariant();
-			created.Add(await feeRefundManager.CreateFromConcessionAsync(request.StudentId,
+			var refund = await feeRefundManager.CreateFromConcessionAsync(request.StudentId,
 				request.AcademicYearId, request.StudentFeeStructureId, request.Id,
 				group.Receipt.Id, group.Receipt.ReceiptNumber, group.Lines, snapshot, hash,
-				currentUser.GetId()));
+				actorId, financeFeeAccountId: group.Receipt.FinanceFeeAccountId);
+			if (approveOnCreation)
+			{
+				const string reason = "Automatically approved with the linked concession.";
+				await feeRefundManager.ApproveAsync(refund, actorId, reason);
+				await feeRefundRepository.StageNewReservationsAsync(refund.Reservations);
+				await financeAuditWriter.WriteAsync(refund.AcademicYearId, FinanceAuditEntityTypes.FeeRefund,
+					refund.Id, refund.VoucherNumber, FinanceAuditActions.Approve,
+					$"Refund {refund.VoucherNumber} approved and its payment allocations reserved.",
+					new FinanceAuditStudentContext { StudentId = refund.StudentId }, reason,
+					context: new { refund.ConcessionRequestId, refund.OriginalReceiptId, refund.ApprovedAmount,
+						Status = refund.Status.ToString(), AutomaticApproval = true },
+					correlationId: $"concession-{request.Id:N}");
+			}
+			created.Add(refund);
 		}
 		return created;
 	}

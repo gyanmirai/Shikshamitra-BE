@@ -2,9 +2,6 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using ShikshaMitra.Academic.ClassTeacher;
-using ShikshaMitra.Common;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.Standards;
@@ -18,16 +15,15 @@ public partial class FinanceScopeAccessService
 	// Refund history follows the placement recorded for its year. Current permission and
 	// scope grants still apply; a past class assignment is not itself an access grant.
 	internal async Task<IQueryable<Guid>> GetRefundScopedStudentIdsQueryAsync(
-		Guid userId, Guid academicYearId, string actionPermission, bool capTeacherAssignments = true,
+		Guid userId, Guid academicYearId, string actionPermission,
 		CancellationToken cancellationToken = default)
 	{
 		if (!CurrentTenant.Id.HasValue || userId == Guid.Empty || academicYearId == Guid.Empty ||
 			string.IsNullOrWhiteSpace(actionPermission) || !await permissionChecker.IsGrantedAsync(actionPermission))
 			throw new AbpAuthorizationException("Finance refund scope is unavailable.");
 		var current = (await GetRequestScopedStudentsQueryForUserAsync(
-			userId, academicYearId, cancellationToken, capTeacherAssignments)).Select(s => s.Id);
-		var identity = await GetActiveIdentityAsync(userId);
-		var scope = await userScopeService.GetUserScopeAsync(userId, cancellationToken);
+			userId, academicYearId, cancellationToken)).Select(s => s.Id);
+		var scope = await userScopeService.GetAssignedAcademicScopeAsync(userId, cancellationToken);
 		var enrollmentRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<StudentEnrollment, Guid>>();
 		var standardRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<Standard, Guid>>();
 		var tenantStudentIds = (await studentRepository.GetQueryableAsync())
@@ -57,26 +53,6 @@ public partial class FinanceScopeAccessService
 				scope.WildcardStandardMediumStageIds.Contains(p.StageId) ||
 				p.StandardId.HasValue && scope.WildcardDivisionStandardIds.Contains(p.StandardId.Value) ||
 				p.DivisionId.HasValue && scope.DivisionIds.Contains(p.DivisionId.Value));
-		}
-		if (!scope.IsAdmin && capTeacherAssignments)
-		{
-			var employee = await GetCurrentTenantEmployeeAsync(userId, cancellationToken);
-			var hasHistory = await HasClassTeacherHistoryAsync(identity.Id, employee, cancellationToken);
-			if (employee == null)
-			{
-				if (hasHistory) return current;
-			}
-			else if (employee.EmployeeStatusType != EmployeeStatusType.Active) return current;
-			else if (hasHistory)
-			{
-				var assignments = (await classTeacherRepository.GetQueryableAsync()).Where(a =>
-					a.TenantId == CurrentTenant.Id && a.TeacherId == employee.Id &&
-					a.Status == ClassTeacherAssignmentStatus.Active && a.AcademicYearId == academicYearId);
-				placed = placed.Where(p => assignments.Any(a =>
-					a.EducationBoardId == p.BoardId && a.EducationMediumId == p.MediumId &&
-					a.EducationMediumStageId == p.StageId && a.StandardId == p.StandardId &&
-					a.DivisionId == p.DivisionId));
-			}
 		}
 		return current.Union(placed.Select(p => p.StudentId));
 	}

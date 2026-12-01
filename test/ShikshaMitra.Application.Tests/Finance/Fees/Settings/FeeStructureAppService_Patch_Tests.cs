@@ -21,6 +21,35 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
     { RequestId = Guid.NewGuid(), ConcurrencyStamp = stamp, Changes = JsonSerializer.SerializeToElement(changes) };
 
     [Fact]
+    public async Task Structure_Name_Limit_Applies_To_Create_And_Rename_And_Preserves_Legacy_Names()
+    {
+        using var reviewer = Reviewer();
+        using var tenant = _currentTenant.Change(TestTenantId);
+        var (metadata, standard, candidate) = await ReadyCandidateAsync();
+        var newName = new string('N', 61);
+        candidate.Name = newName;
+        await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate }));
+
+        candidate.Name = new string('N', 60);
+        var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
+        await Should.ThrowAsync<BusinessException>(() =>
+            _feeStructures.PatchAsync(draft.Id, Patch(draft.ConcurrencyStamp, new { name = newName })));
+
+        var repository = GetRequiredService<IRepository<FeeStructure, Guid>>();
+        var legacy = await repository.GetAsync(draft.Id);
+        var legacyName = new string('L', 80);
+        legacy.ChangeName(legacyName);
+        await repository.UpdateAsync(legacy, autoSave: true);
+        var adjusted = await _feeStructures.PatchAsync(legacy.Id, Patch(legacy.ConcurrencyStamp, new
+        {
+            feeHeads = new { update = new[] { new { lineId = draft.FeeHeads.Single().Id, amount = 1234m } } }
+        }));
+        adjusted.Name.ShouldBe(legacyName);
+        adjusted.FeeHeads.Single().Amount.ShouldBe(1234m);
+    }
+
+    [Fact]
     public async Task Patch_Amount_Preserves_Pins_And_Retry_Does_Not_Overwrite_Later_Changes()
     {
         using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);

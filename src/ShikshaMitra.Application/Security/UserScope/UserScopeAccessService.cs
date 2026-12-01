@@ -13,14 +13,16 @@ namespace ShikshaMitra.Security.UserScope;
 public class UserScopeAccessService(IUserScopeService userScopeService)
 	: ApplicationService, IUserScopeAccessService, ITransientDependency
 {
-	public async Task<UserScopeContext> GetCurrentUserScopeAsync()
+	protected IUserScopeService UserScopes { get; } = userScopeService;
+
+	public virtual async Task<UserScopeContext> GetCurrentUserScopeAsync()
 	{
 		if (!CurrentUser.Id.HasValue)
 		{
 			throw new BusinessException(UserScopeErrorCodes.NoCurrentUser);
 		}
 
-		return await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
+		return await UserScopes.GetUserScopeAsync(CurrentUser.Id.Value);
 	}
 
 	public async Task<bool> CurrentUserHasTenantWideScopeAsync()
@@ -46,7 +48,7 @@ public class UserScopeAccessService(IUserScopeService userScopeService)
 			return query.Where(_ => false);
 		}
 
-		var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
+		var scope = await GetCurrentUserScopeAsync();
 		return ApplyScope(query, scope);
 	}
 

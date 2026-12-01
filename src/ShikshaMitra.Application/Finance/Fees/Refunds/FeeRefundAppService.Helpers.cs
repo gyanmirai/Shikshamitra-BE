@@ -242,7 +242,6 @@ public partial class FeeRefundAppService
 	{
 		public Dictionary<string, bool> Grants { get; } = new(StringComparer.Ordinal);
 		public bool? IsAdmin { get; set; }
-		public Dictionary<(Guid Maker, Guid Student, Guid Year, string Permission), Guid?> Reviewers { get; } = [];
 	}
 
 	private async Task FilterAvailableActionsAsync(FeeRefundRequest request, FeeRefundRequestDto dto,
@@ -266,9 +265,16 @@ public partial class FeeRefundAppService
 		var required = new Dictionary<string, string>
 		{
 			["edit"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Edit,
+			["delete"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Delete,
+			["submit"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Submit,
+			["cancel"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Cancel,
+			["startReview"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.StartReview,
 			["approve"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve,
 			["reject"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reject,
 			["recordPayout"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process,
+			["process"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process,
+			["retryProcessing"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.RetryProcessing,
+			["reverse"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reverse,
 			["confirmPayout"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.VerifyPayout,
 			["failPayout"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.FailPayout,
 			["createReplacement"] = ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Add,
@@ -287,27 +293,8 @@ public partial class FeeRefundAppService
 			if ((action is "approve" or "reject") && !request.StudentId.HasValue &&
 				(!CurrentUser.Id.HasValue ||
 				 !await IsAdminAsync())) continue;
-			if ((action is "approve" or "reject") && request.StudentId.HasValue)
-			{
-				if (await IsAdminAsync())
-				{
-					filtered.Add(action);
-					continue;
-				}
-				var makerId = request.SubmittedByUserId ?? request.CreatorId ?? Guid.Empty;
-				var reviewerKey = (makerId, request.StudentId.Value, request.AcademicYearId, permission);
-				if (cache == null || !cache.Reviewers.TryGetValue(reviewerKey, out var reviewerId))
-				{
-					reviewerId = makerId != Guid.Empty
-						? await financeReviewerAccessService.FindEligibleReviewerAsync(
-							makerId, request.StudentId.Value, request.AcademicYearId,
-							ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, permission)
-						: null;
-					if (cache != null) cache.Reviewers[reviewerKey] = reviewerId;
-				}
-				if (reviewerId != CurrentUser.Id && reviewerId != Guid.Empty && !(reviewerId == null && CurrentUser.Id.HasValue &&
-					await IsAdminAsync())) continue;
-			}
+			if ((action is "approve" or "reject") && !request.SubmittedByUserId.HasValue &&
+				!request.CreatorId.HasValue && !await IsAdminAsync()) continue;
 			if ((action == "confirmPayout" || action == "failPayout") &&
 				request.Settlements.LastOrDefault()?.InitiatedByUserId == CurrentUser.Id &&
 				(action == "failPayout" || request.RefundMethod != "Cash")) continue;
@@ -337,38 +324,14 @@ public partial class FeeRefundAppService
 
 	internal async Task<IQueryable<Guid>> GetVisibleRefundRequestIdsAsync(Guid academicYearId)
 	{
-		var own = await financeScopeAccessService.GetRefundScopedStudentIdsQueryAsync(
+		var scopedStudents = await financeScopeAccessService.GetRefundScopedStudentIdsQueryAsync(
 			CurrentUser.Id ?? Guid.Empty, academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View);
-		var ownAccounts = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
+		var scopedAccounts = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
 		var requests = await feeRefundRepository.GetQueryableAsync();
-		var decisionPermission = await AuthorizationService.IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve)
-			? ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve
-			: await AuthorizationService.IsGrantedAsync(
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reject)
-				? ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reject : null;
-		if (decisionPermission == null || !CurrentUser.Id.HasValue)
-			return requests.Where(r => r.AcademicYearId == academicYearId &&
-				((r.StudentId.HasValue && own.Contains(r.StudentId.Value)) ||
-				 (!r.StudentId.HasValue && r.FinanceFeeAccountId.HasValue &&
-					ownAccounts.Contains(r.FinanceFeeAccountId.Value)))).Select(r => r.Id);
-		var review = await financeScopeAccessService.GetRefundScopedStudentIdsQueryAsync(
-			CurrentUser.Id ?? Guid.Empty, academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View,
-			capTeacherAssignments: false);
-		var reportees = (await financeReviewerAccessService.GetReportingMakerUserIdsAsync(
-			CurrentUser.Id.Value)).ToArray();
-		var familyMakers = await financeReviewerAccessService.GetNonEmployeeMakerIdsQueryAsync();
-		var ownRequests = requests.Where(r => r.AcademicYearId == academicYearId &&
-			((r.StudentId.HasValue && own.Contains(r.StudentId.Value)) ||
+		return requests.Where(r => r.TenantId == CurrentTenant.Id && r.AcademicYearId == academicYearId &&
+			((r.StudentId.HasValue && scopedStudents.Contains(r.StudentId.Value)) ||
 			 (!r.StudentId.HasValue && r.FinanceFeeAccountId.HasValue &&
-				ownAccounts.Contains(r.FinanceFeeAccountId.Value))));
-		var reviewable = requests.Where(r => r.AcademicYearId == academicYearId &&
-			r.StudentId.HasValue && review.Contains(r.StudentId.Value) &&
-			((r.SubmittedByUserId.HasValue &&
-				(Enumerable.Contains(reportees, r.SubmittedByUserId.Value) || familyMakers.Contains(r.SubmittedByUserId.Value))) ||
-			 (!r.SubmittedByUserId.HasValue && r.CreatorId.HasValue &&
-				(Enumerable.Contains(reportees, r.CreatorId.Value) || familyMakers.Contains(r.CreatorId.Value)))));
-		return ownRequests.Select(r => r.Id).Union(reviewable.Select(r => r.Id));
+				scopedAccounts.Contains(r.FinanceFeeAccountId.Value)))).Select(r => r.Id);
 	}
 
     private static Dictionary<string, object?>? PreserveMaskedPaymentDetails(FeeRefundRequest request,

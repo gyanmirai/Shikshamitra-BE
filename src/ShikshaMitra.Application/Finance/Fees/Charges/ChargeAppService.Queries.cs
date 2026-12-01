@@ -22,26 +22,18 @@ public partial class ChargeAppService
 
 		var page = Math.Max(1, input.Page);
 		var pageSize = Math.Clamp(input.PageSize, 1, MaxPageSize);
-		var readScope = await GetChargeReadScopeAsync(input.AcademicYearId);
-		var scopedStudentIds = readScope.OwnStudentIds.Concat(readScope.ReviewerStudentIds).Distinct().ToArray();
+		var scopedStudentIds = await AsyncExecuter.ToListAsync(await GetChargeReadScopeAsync(input.AcademicYearId));
 		var columnFilters = ChargeColumnFilter.Parse(input.Filters);
 		var (items, totalCount, statusCounts) = await chargeRequestRepository.GetChargeRequestsPagedAsync(
 			input.AcademicYearId, input.Status, page, pageSize,
 			input.BoardId, input.EducationMediumId, input.StandardId, input.DivisionId, input.Search,
 			input.SortBy, input.SortOrder, scopedStudentIds, columnFilters: columnFilters,
-			readScope: readScope);
+			readScope: new ChargeRequestReadScope(scopedStudentIds));
 		if (!input.BoardId.HasValue || !input.EducationMediumId.HasValue)
 			statusCounts = await chargeRequestRepository.GetStatusCountsAsync(
 				input.AcademicYearId, input.BoardId, input.EducationMediumId,
 				input.StandardId, input.DivisionId, scopedStudentIds, search: input.Search,
-				columnFilters: columnFilters, readScope: readScope);
-		var pageRequestIds = items.Select(item => item.Request.Id).ToList();
-		var pendingByRequest = pageRequestIds.Count == 0
-			? new Dictionary<Guid, List<Guid>>()
-			: (await chargeRepository.GetListAsync(line =>
-				pageRequestIds.Contains(line.ChargeRequestId) && line.Status == ChargeStatus.Pending && line.StudentId.HasValue))
-				.GroupBy(line => line.ChargeRequestId)
-				.ToDictionary(group => group.Key, group => group.Select(line => line.StudentId!.Value).ToList());
+				columnFilters: columnFilters, readScope: new ChargeRequestReadScope(scopedStudentIds));
 		var actionPermissions = new Dictionary<string, bool>();
 		if (items.Any(item => item.PendingCount == item.StudentCount))
 		{
@@ -62,29 +54,14 @@ public partial class ChargeAppService
 		if (items.Any(item => item.CanCancel))
 			actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void] =
 				await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void);
-		ChargeReviewPageCache? reviewCache = null;
-		if (CurrentUser.Id.HasValue && reviewRows.Count > 0 &&
-			(actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve] ||
-			 actionPermissions[ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject]))
-		{
-			var pendingIds = reviewRows.SelectMany(item =>
-				pendingByRequest.GetValueOrDefault(item.Request.Id) ?? []).Distinct().ToArray();
-			var isAdmin = await userScopeService.IsAdminUserAsync(CurrentUser.Id.Value);
-			var studentsById = isAdmin ? new Dictionary<Guid, Student>() :
-				(await studentRepository.GetListAsync(student => pendingIds.Contains(student.Id)))
-					.ToDictionary(student => student.Id);
-			if (!isAdmin) financeReviewerAccessService.PrepareReviewerAccessForStudents(pendingIds);
-			reviewCache = new ChargeReviewPageCache(studentsById, isAdmin);
-		}
 		var mappedItems = new System.Collections.Generic.List<ChargeListItem>();
 		foreach (var item in items)
 		{
 			var dto = MapToListItem(item);
-			var pendingStudentIds = pendingByRequest.GetValueOrDefault(item.Request.Id) ?? [];
 			dto.AvailableActions = await GetAvailableActionsAsync(
-				item.Request.RequestorId, item.Request.AcademicYearId, pendingStudentIds,
+				item.Request.RequestorId,
 				item.PendingCount > 0, item.PendingCount == item.StudentCount,
-				item.CanCancel, actionPermissions, reviewCache);
+				item.CanCancel, actionPermissions);
 			mappedItems.Add(dto);
 		}
 
@@ -102,21 +79,12 @@ public partial class ChargeAppService
 	public async Task<ChargeLineListResponse> GetLinesAsync(Guid academicYearId, GetChargeLinesRequest input)
 	{
 		await EnsureAcademicYearExistsAsync(academicYearId);
-		var readScope = await GetChargeReadScopeAsync(academicYearId);
-		var ownStudentIds = readScope.OwnStudentIds.ToArray();
-		var reviewerStudentIds = readScope.ReviewerStudentIds.ToArray();
-		var reportingMakerIds = readScope.ReportingMakerIds.ToArray();
-		var nonEmployeeMakerIds = readScope.NonEmployeeMakerIds;
-		var requests = await chargeRequestRepository.GetQueryableAsync();
+		var scopedStudentIds = await GetChargeReadScopeAsync(academicYearId);
 
 		var pageSize = Math.Min(input.PageSize, MaxPageSize);
 		var query = (await chargeRequestRepository.GetChargeLinesQueryAsync(
 			academicYearId, input.Status, input.BoardId, input.EducationMediumId))
-			.Where(x => Enumerable.Contains(ownStudentIds, x.Student.Id) ||
-				Enumerable.Contains(reviewerStudentIds, x.Student.Id) &&
-				requests.Any(request => request.Id == x.Charge.ChargeRequestId &&
-					(Enumerable.Contains(reportingMakerIds, request.RequestorId) ||
-					 nonEmployeeMakerIds.Contains(request.RequestorId))));
+			.Where(row => scopedStudentIds.Contains(row.Student.Id));
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var lines = await AsyncExecuter.ToListAsync(
@@ -181,9 +149,7 @@ public partial class ChargeAppService
 			new ChargeWorkflowLine((ChargeStatus)line.Status, line.OutstandingAmount)));
 		var canCancel = await CanCancelAsync(detail.Lines.Select(line => line.Charge).ToList());
 		var availableActions = await GetAvailableActionsAsync(
-			detail.Request.RequestorId, detail.Request.AcademicYearId,
-			detail.Lines.Where(line => line.Charge.Status == ChargeStatus.Pending)
-				.Where(line => line.Charge.StudentId.HasValue).Select(line => line.Charge.StudentId!.Value).ToList(), hasPending, allPending, canCancel);
+			detail.Request.RequestorId, hasPending, allPending, canCancel);
 
 		return new ChargeDetailResponse
 		{

@@ -152,6 +152,11 @@ public class PaymentTerm : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void Archive(string reason)
 	{
+		if (IsDefault)
+		{
+			throw new BusinessException(ErrorCodes.DefaultTermRequired);
+		}
+
 		if (string.IsNullOrWhiteSpace(reason))
 		{
 			throw new BusinessException(ErrorCodes.ArchiveReasonRequired);
@@ -160,7 +165,6 @@ public class PaymentTerm : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Status = PaymentTermStatus.Archived;
 		ArchivedAt = DateTime.UtcNow;
 		ArchiveReason = reason.Trim();
-		IsDefault = false;
 
 		// Version snapshots keep their lifecycle state. Archiving the master only
 		// removes it from new use; restore can therefore re-enable the same audited

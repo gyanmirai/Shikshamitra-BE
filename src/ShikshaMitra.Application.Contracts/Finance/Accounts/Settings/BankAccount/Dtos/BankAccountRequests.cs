@@ -37,3 +37,9 @@ public class CreateBankAccountRequest
 }
 
 public class UpdateBankAccountRequest : CreateBankAccountRequest;
+
+public class SetDefaultBankAccountRequest
+{
+	[Required]
+	public string ConcurrencyStamp { get; set; } = string.Empty;
+}

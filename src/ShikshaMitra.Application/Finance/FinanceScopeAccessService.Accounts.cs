@@ -3,7 +3,6 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.FeeCollection;
-using ShikshaMitra.Common;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
@@ -15,22 +14,11 @@ public partial class FinanceScopeAccessService
 	public async Task<IQueryable<Guid>> GetScopedFeeAccountIdsQueryAsync()
 	{
 		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
-		var identity = await GetActiveIdentityAsync(CurrentUser.Id.Value);
-		var scope = await LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>().GetCurrentUserScopeAsync();
+		await GetActiveIdentityAsync(CurrentUser.Id.Value);
+		var scope = await LazyServiceProvider.LazyGetRequiredService<IFinanceAcademicScopeAccessService>().GetCurrentUserScopeAsync();
 		var query = (await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetQueryableAsync())
 			.Where(a => a.TenantId == CurrentTenant.Id);
 		query = FinanceFeeAccountScopeQueryBuilder.ApplyScope(query, scope);
-		if (!scope.IsAdmin)
-		{
-			var employee = await GetCurrentTenantEmployeeAsync(CurrentUser.Id.Value, default);
-			if (employee != null && employee.EmployeeStatusType != EmployeeStatusType.Active)
-				return query.Where(_ => false).Select(a => a.Id);
-			if (await HasClassTeacherHistoryAsync(identity.Id, employee, default))
-			{
-				var studentIds = await GetScopedStudentIdsQueryAsync();
-				query = FinanceFeeAccountScopeQueryBuilder.ApplyLinkedStudentCap(query, studentIds);
-			}
-		}
 		return query.Select(a => a.Id);
 	}
 
@@ -60,7 +48,7 @@ public partial class FinanceScopeAccessService
 	{
 		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
 		await GetActiveIdentityAsync(CurrentUser.Id.Value);
-		var currentScope = await LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>().GetCurrentUserScopeAsync();
+		var currentScope = await LazyServiceProvider.LazyGetRequiredService<IFinanceAcademicScopeAccessService>().GetCurrentUserScopeAsync();
 		if (!await academicYearRepository.AnyAsync(y => y.Id == yearId && y.TenantId == CurrentTenant.Id) ||
 			!(currentScope.IsAdmin || currentScope.HasWildcardAcademicYear || currentScope.HasAnyAccess && currentScope.AcademicYearIds.Contains(yearId)))
 			throw new AbpAuthorizationException();

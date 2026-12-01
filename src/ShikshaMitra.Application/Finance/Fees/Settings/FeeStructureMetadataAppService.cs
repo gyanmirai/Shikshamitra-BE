@@ -28,7 +28,7 @@ public partial class FeeStructureMetadataAppService(
 	IEducationBoardRepository educationBoardRepository,
 	IStandardRepository standardRepository,
 	IGuidGenerator guidGenerator,
-	IUserScopeAccessService scopeAccess
+	IFinanceAcademicScopeAccessService scopeAccess
 ) : ApplicationService, IFeeStructureMetadataAppService
 {
 	private sealed record MetadataScope(Guid? AcademicYearId, Guid? EducationBoardId, Guid? EducationMediumId,
@@ -44,7 +44,10 @@ public partial class FeeStructureMetadataAppService(
 		query = query.Where(x => x.AcademicYearId == academicYearId);
 
 		if (!string.IsNullOrWhiteSpace(search))
-			query = query.Where(x => x.Name != null && x.Name.Contains(search));
+		{
+			var normalizedSearch = search.Trim().ToLowerInvariant();
+			query = query.Where(x => x.Name != null && x.Name.ToLower().Contains(normalizedSearch));
+		}
 		query = tableQuery.Apply(query, MetadataSqlFields, column => column == "name");
 		return await GetVisiblePageAsync(query, page, pageSize, scope, tableQuery);
 	}

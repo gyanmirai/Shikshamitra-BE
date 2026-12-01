@@ -27,7 +27,7 @@ public class FinanceSetupConfigurationReader(
 	IRepository<CollectionPolicy, Guid> collectionPolicies, IRepository<RefundPolicy, Guid> refundPolicies,
 	IRepository<ConcessionPolicy, Guid> concessionPolicies, IRepository<ProrationPolicy, Guid> prorationPolicies,
 	IRepository<FeeStructure, Guid> structures, IRepository<FeeStructureMetadata, Guid> metadata,
-	IRepository<Standard, Guid> standards, IUserScopeAccessService scopes, AcademicHierarchyQueryScope hierarchyScopes) : ApplicationService
+	IRepository<Standard, Guid> standards, IFinanceAcademicScopeAccessService scopes, AcademicHierarchyQueryScope hierarchyScopes) : ApplicationService
 {
 	public async Task ReadAsync(List<FinanceSetupSettingStateDto> settings, Guid yearId)
 	{

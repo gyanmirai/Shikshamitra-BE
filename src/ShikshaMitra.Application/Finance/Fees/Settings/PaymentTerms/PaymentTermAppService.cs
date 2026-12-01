@@ -37,7 +37,7 @@ public partial class PaymentTermAppService(
 	IRepository<IdentityUser, Guid> userRepository,
 	IRepository<Standard, Guid> standardRepository,
 	FinanceAuditWriter auditWriter,
-	IUserScopeAccessService scopeAccess,
+	IFinanceAcademicScopeAccessService scopeAccess,
 	PaymentTermScheduleResolver scheduleResolver,
 	IPaymentTermNameMutationLock nameMutationLock,
 	IPaymentTermReferenceLock referenceLock,
@@ -68,8 +68,8 @@ public partial class PaymentTermAppService(
 
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
-			var search = input.Search.Trim();
-			query = query.Where(t => t.Name.Contains(search) || t.Code.Contains(search));
+			var search = input.Search.Trim().ToLowerInvariant();
+			query = query.Where(t => t.Name.ToLower().Contains(search) || t.Code.ToLower().Contains(search));
 		}
 
 		query = await ApplyListFiltersAsync(query, input.Filters);
@@ -307,13 +307,20 @@ public partial class PaymentTermAppService(
 	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public async Task<PaymentTermDto> UpdateDraftAsync(Guid paymentTermId, UpdatePaymentTermDraftDto input)
 	{
+		await LockTermMutationsAsync(paymentTermId);
 		var term = await GetTermWithVersionsAsync(paymentTermId);
-		await nameMutationLock.AcquireAsync(term.AcademicYearId);
 		if (term.Status == PaymentTermStatus.Archived)
 		{
 			throw new BusinessException(PaymentTermErrorCodes.ArchiveInUse)
 				.WithData("PaymentTermId", paymentTermId);
 		}
+		EnsureSaveStatus(input.Status);
+		if (term.IsDefault && (!input.IsDefault || input.Status != PaymentTermSaveStatus.Active))
+		{
+			throw new BusinessException(PaymentTermErrorCodes.DefaultTermRequired);
+		}
+		EnsureDefaultIsActive(input.IsDefault, input.Status);
+
 		var board = await boardRepository.GetAsync(term.BoardId);
 		PaymentTermInstallmentValidator.PrepareAndValidate(
 			input.DemandGenerationRule,
@@ -321,9 +328,6 @@ public partial class PaymentTermAppService(
 			input.Installments,
 			board.StartDate,
 			board.EndDate);
-		EnsureSaveStatus(input.Status);
-		EnsureDefaultIsActive(input.IsDefault, input.Status);
-
 		await EnsureUniqueNameAsync(term.AcademicYearId, input.Name, paymentTermId);
 		await EnsureUniqueCodeAsync(term.AcademicYearId, input.Code, paymentTermId);
 
@@ -372,8 +376,8 @@ public partial class PaymentTermAppService(
 		if (input.IsDefault)
 		{
 			await ReplaceDefaultForBoardAsync(term);
+			term.SetDefault(true);
 		}
-		term.SetDefault(input.IsDefault);
 
 		await paymentTermRepository.UpdateAsync(term, autoSave: true);
 		return await GetAsync(term.Id);
@@ -383,15 +387,16 @@ public partial class PaymentTermAppService(
 	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public async Task DeleteAsync(Guid paymentTermId)
 	{
+		await LockTermMutationsAsync(paymentTermId);
 		if (!await referenceLock.AcquireAsync([paymentTermId]))
 			throw new BusinessException(PaymentTermErrorCodes.NotFound).WithData("PaymentTermId", paymentTermId);
 
 		var term = await GetTermWithVersionsAsync(paymentTermId);
+		if (term.IsDefault)
+			throw new BusinessException(PaymentTermErrorCodes.DeleteBoardDefault);
 		var draft = term.GetDraftVersion();
 		if (term.Status == PaymentTermStatus.Archived || draft == null)
 			throw new BusinessException(PaymentTermErrorCodes.DeleteRequiresDraft);
-		if (term.IsDefault)
-			throw new BusinessException(PaymentTermErrorCodes.DeleteBoardDefault);
 
 		var referenceCount = (await GetReferenceCountsAsync(new[] { term.Id })).GetValueOrDefault(term.Id);
 		if (referenceCount > 0 || await HasStudentScheduleReferencesAsync(term))
@@ -520,6 +525,7 @@ public partial class PaymentTermAppService(
 	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public async Task ArchiveAsync(Guid paymentTermId, ArchivePaymentTermDto input)
 	{
+		await LockTermMutationsAsync(paymentTermId);
 		if (!await referenceLock.AcquireAsync([paymentTermId]))
 			throw new BusinessException(PaymentTermErrorCodes.NotFound).WithData("PaymentTermId", paymentTermId);
 
@@ -726,6 +732,18 @@ public partial class PaymentTermAppService(
 			ValidationErrors = errors,
 			ValidationWarnings = new List<string>()
 		};
+	}
+
+	private async Task LockTermMutationsAsync(Guid paymentTermId)
+	{
+		// Read only the immutable year before acquiring the lock so default checks see the latest committed term.
+		var yearQuery = (await paymentTermRepository.GetQueryableAsync())
+			.Where(term => term.Id == paymentTermId)
+			.Select(term => (Guid?)term.AcademicYearId);
+		var yearId = await AsyncExecuter.SingleOrDefaultAsync(yearQuery)
+			?? throw new BusinessException(PaymentTermErrorCodes.NotFound)
+				.WithData("PaymentTermId", paymentTermId);
+		await nameMutationLock.AcquireAsync(yearId);
 	}
 
 	private async Task<PaymentTerm> GetTermWithVersionsAsync(Guid paymentTermId)

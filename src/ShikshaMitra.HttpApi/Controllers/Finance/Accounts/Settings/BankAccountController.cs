@@ -68,6 +68,11 @@ public class BankAccountController : AbpController
 	public Task<BankAccountResponse> UpdateStatusAsync(Guid bankAccountId, [FromBody] AccountSettingStatusUpdateRequest input) =>
 		_bankAccountAppService.UpdateStatusAsync(bankAccountId, input);
 
+	[HttpPut("{bankAccountId:guid}/default")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Edit)]
+	public Task<BankAccountResponse> SetDefaultAsync(Guid bankAccountId, [FromBody] SetDefaultBankAccountRequest input) =>
+		_bankAccountAppService.SetDefaultAsync(bankAccountId, input);
+
 	[HttpGet("{bankAccountId:guid}/versions")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.View)]
 	public Task<PagedResultDto<AccountSettingVersionHistoryItemDto>> GetVersionHistoryAsync(Guid bankAccountId,

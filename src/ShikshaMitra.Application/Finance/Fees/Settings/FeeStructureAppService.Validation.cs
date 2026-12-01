@@ -20,6 +20,19 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public partial class FeeStructureAppService
 {
 	private static readonly JsonSerializerOptions SnapshotOptions = new() { PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
+	private const int MaxNewStructureNameLength = 60;
+
+	private static List<string> GetCandidateShapeErrors(StandardFeeStructureRequest candidate, FeeStructure? current)
+	{
+		var errors = new StandardFeeStructureRequestValidator().Validate(candidate).Errors
+			.Select(error => error.ErrorMessage).ToList();
+		var name = candidate.Name?.Trim();
+		// Existing longer names remain valid when the name itself has not changed.
+		if (name is { Length: > MaxNewStructureNameLength } &&
+			!string.Equals(name, current?.Name, StringComparison.Ordinal))
+			errors.Add($"Use at most {MaxNewStructureNameLength} characters for the fee structure name.");
+		return errors;
+	}
 
 	private async Task<FeeStructurePreviewDto> ValidateCandidateAsync(Guid metadataId, Guid standardId,
 		StandardFeeStructureRequest candidate, FeeStructure? current, bool publishing)
@@ -30,9 +43,8 @@ public partial class FeeStructureAppService
 			throw new BusinessException(FeeStructureErrorCodes.ScopeMismatch);
 		candidate.ReceiptBookId = null; // Retired input; historical aggregate storage is left intact.
 		var result = new FeeStructurePreviewDto { Candidate = candidate };
-		var shape = new StandardFeeStructureRequestValidator().Validate(candidate);
-		result.Errors.AddRange(shape.Errors.Select(x => x.ErrorMessage));
-		if (!shape.IsValid) return result;
+		result.Errors.AddRange(GetCandidateShapeErrors(candidate, current));
+		if (result.Errors.Count > 0) return result;
 		if (publishing && candidate.FeeHeads.Count == 0) result.Errors.Add("Add at least one Fee Head before publishing.");
 		if (candidate.FeeHeads.Select(x => x.FeeHeadId).Distinct().Count() != candidate.FeeHeads.Count)
 			result.Errors.Add("A Fee Head can appear only once in a structure.");

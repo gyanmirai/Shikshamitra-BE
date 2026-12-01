@@ -29,6 +29,7 @@ public class BankAccount : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public DateTimeOffset? EffectiveFrom { get; private set; }
 	public DateTimeOffset? EffectiveTo { get; private set; }
 	public bool IsActive { get; private set; }
+	public bool IsDefault { get; private set; }
 	public string? DeactivationReason { get; private set; }
 	public int Version { get; private set; }
 
@@ -39,7 +40,7 @@ public class BankAccount : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		string accountNumber, string? purpose, string ifscCode, string? upiId,
 		bool isActive = true, Guid? tenantId = null, string? code = null,
 		Guid? accountHeadId = null, DateTimeOffset? effectiveFrom = null,
-		DateTimeOffset? effectiveTo = null) : base(id)
+		DateTimeOffset? effectiveTo = null, bool isDefault = false) : base(id)
 	{
 		TenantId = tenantId;
 		AcademicYearId = academicYearId;
@@ -47,6 +48,7 @@ public class BankAccount : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		SetDetails(code, accountHeadId, bankName, branchName, branchAddress, accountHolderName,
 			accountType, accountNumber, purpose, ifscCode, upiId, effectiveFrom, effectiveTo);
 		IsActive = isActive;
+		IsDefault = isActive && isDefault;
 	}
 
 	public void Update(string? code, Guid? accountHeadId, string bankName, string branchName,
@@ -59,10 +61,27 @@ public class BankAccount : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Version++;
 	}
 
-	public void Activate() { IsActive = true; DeactivationReason = null; Version++; }
+	public void Activate(bool makeDefault = false)
+	{
+		IsActive = true;
+		IsDefault |= makeDefault;
+		DeactivationReason = null;
+		Version++;
+	}
+
+	public void SetDefault(bool isDefault)
+	{
+		if (isDefault && !IsActive)
+			throw new BusinessException(AccountSettingErrorCodes.BankDefaultRequiresActive);
+		if (IsDefault == isDefault) return;
+		IsDefault = isDefault;
+		Version++;
+	}
 
 	public void Deactivate(string reason)
 	{
+		if (IsDefault)
+			throw new BusinessException(AccountSettingErrorCodes.BankDefaultRequiresReplacement);
 		var normalizedReason = reason?.Trim();
 		if (string.IsNullOrWhiteSpace(normalizedReason) || normalizedReason.Length > AccountSettingConsts.MaxDeactivationReasonLength)
 			throw new BusinessException(AccountSettingErrorCodes.DeactivationReasonRequired);

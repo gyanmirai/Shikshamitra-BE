@@ -13,14 +13,6 @@ namespace ShikshaMitra.Finance.Fees.Charges;
 
 public partial class ChargeAppService
 {
-	private sealed class ChargeReviewPageCache(Dictionary<Guid, Student> studentsById, bool isAdmin)
-	{
-		public Dictionary<Guid, Student> StudentsById { get; } = studentsById;
-		public bool IsAdmin { get; } = isAdmin;
-		public Dictionary<(Guid RequestorId, Guid AcademicYearId, string Scope, string Permission), bool>
-			Decisions { get; } = new();
-	}
-
 	private async Task<ChargeAudienceDto> ResolveAudienceDtoAsync(CreateChargeRequest input)
 	{
 		if (input.Audience is not null)
@@ -64,8 +56,7 @@ public partial class ChargeAppService
 				AcademicYearId = request.AcademicYearId, AcademicYearName = academicYear.Name,
 				ConcurrencyStamp = request.ConcurrencyStamp,
 				AvailableActions = await GetAvailableActionsAsync(
-					request.RequestorId, request.AcademicYearId,
-					lines.Where(l => l.Status == ChargeStatus.Pending && l.StudentId.HasValue).Select(l => l.StudentId!.Value).ToList(),
+					request.RequestorId,
 					lines.Any(l => l.Status == ChargeStatus.Pending),
 					lines.Count == 0 || lines.All(l => l.Status == ChargeStatus.Pending),
 					await CanCancelAsync(lines))
@@ -180,26 +171,9 @@ public partial class ChargeAppService
 			throw new BusinessException(FinanceChargeErrorCodes.ConcurrencyConflict);
 	}
 
-	private async Task<ChargeRequestReadScope> GetChargeReadScopeAsync(Guid academicYearId)
-	{
-		var own = await AsyncExecuter.ToListAsync(
-			await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
-				academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View));
-		var decisionPermission = await AuthorizationService.IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve)
-			? ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve
-			: await AuthorizationService.IsGrantedAsync(
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject)
-				? ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject : null;
-		List<Guid> review = decisionPermission == null ? [] : await AsyncExecuter.ToListAsync(
-			await financeScopeAccessService.GetReviewerScopedStudentIdsQueryAsync(
-				academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View,
-				decisionPermission));
-		IReadOnlyCollection<Guid> makers = decisionPermission == null || !CurrentUser.Id.HasValue
-			? [] : await financeReviewerAccessService.GetReportingMakerUserIdsAsync(CurrentUser.Id.Value);
-		return new ChargeRequestReadScope(own, review, makers,
-			await financeReviewerAccessService.GetNonEmployeeMakerIdsQueryAsync());
-	}
+	private Task<IQueryable<Guid>> GetChargeReadScopeAsync(Guid academicYearId) =>
+		financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+			academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View);
 
 	private async Task EnsureLinesAccessibleAsync(IEnumerable<Guid> studentIds)
 	{
@@ -217,37 +191,20 @@ public partial class ChargeAppService
 		EnsureLegacyRequest(request);
 		var lines = await chargeRepository.GetListAsync(c => c.ChargeRequestId == chargeRequestId);
 		var ids = lines.Where(line => line.StudentId.HasValue).Select(line => line.StudentId!.Value).Distinct().ToList();
-		if (ids.Count == 0)
+		if (ids.Count == 0 || lines.Any(line => !line.StudentId.HasValue))
 			throw new Volo.Abp.Authorization.AbpAuthorizationException(
 				"Access denied: charge request has no accessible student lines.");
-		var readScope = await GetChargeReadScopeAsync(request.AcademicYearId);
-		var own = readScope.OwnStudentIds.ToHashSet();
-		var review = readScope.ReviewerStudentIds.ToHashSet();
-		var makerVisible = readScope.ReportingMakerIds.Contains(request.RequestorId) ||
-			await AsyncExecuter.AnyAsync(readScope.NonEmployeeMakerIds.Where(id => id == request.RequestorId));
-		if (ids.Any(id => !own.Contains(id) && !(makerVisible && review.Contains(id))))
+		var scopedStudents = await GetChargeReadScopeAsync(request.AcademicYearId);
+		var count = await AsyncExecuter.CountAsync(scopedStudents.Where(id => ids.Contains(id)));
+		if (count != ids.Count)
 			throw new Volo.Abp.Authorization.AbpAuthorizationException(
 				"Access denied: one or more charge lines are outside your user scope.");
 	}
 
-	private async Task EnsureChargeReviewerAsync(ChargeRequest request,
-		IEnumerable<Guid> studentIds, string decisionPermission)
-	{
-		foreach (var studentId in await GetReviewerRepresentativeStudentIdsAsync(studentIds))
-		{
-			var reviewerId = await financeReviewerAccessService.FindEligibleReviewerAsync(
-				request.RequestorId, studentId, request.AcademicYearId,
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View, decisionPermission);
-			await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
-				request.RequestorId, reviewerId, studentId, request.AcademicYearId,
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View, decisionPermission);
-		}
-	}
-
 	private async Task<List<string>> GetAvailableActionsAsync(
-		Guid requestorId, Guid academicYearId, IReadOnlyCollection<Guid> pendingStudentIds,
+		Guid requestorId,
 		bool hasPending, bool allPending, bool canCancel,
-		IReadOnlyDictionary<string, bool>? permissionGrants = null, ChargeReviewPageCache? pageCache = null)
+		IReadOnlyDictionary<string, bool>? permissionGrants = null)
 	{
 		Task<bool> IsGrantedAsync(string permission) => permissionGrants is not null &&
 			permissionGrants.TryGetValue(permission, out var granted)
@@ -260,63 +217,15 @@ public partial class ChargeAppService
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Delete))
 			actions.Add("Delete");
 		if (hasPending && CurrentUser.Id != requestorId && await IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve) &&
-			await CanReviewChargeLinesAsync(requestorId, academicYearId, pendingStudentIds,
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve, pageCache))
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve))
 			actions.Add("Approve");
 		if (hasPending && CurrentUser.Id != requestorId && await IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject) &&
-			await CanReviewChargeLinesAsync(requestorId, academicYearId, pendingStudentIds,
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject, pageCache))
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject))
 			actions.Add("Reject");
 		if (canCancel && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void))
 			actions.Add("Void");
 		return actions;
-	}
-
-	private async Task<bool> CanReviewChargeLinesAsync(Guid requestorId, Guid academicYearId,
-		IReadOnlyCollection<Guid> studentIds, string decisionPermission, ChargeReviewPageCache? pageCache = null)
-	{
-		if (!CurrentUser.Id.HasValue || studentIds.Count == 0) return false;
-		var isAdmin = pageCache?.IsAdmin ?? await userScopeService.IsAdminUserAsync(CurrentUser.Id.Value);
-		if (isAdmin) return true;
-		foreach (var studentId in await GetReviewerRepresentativeStudentIdsAsync(studentIds, pageCache?.StudentsById))
-		{
-			var student = pageCache?.StudentsById[studentId];
-			var scope = student is null ? string.Empty : string.Join("|", student.AcademicYearId,
-				student.AcademicBoardId, student.AcademicMediumId, student.StandardId, student.DivisionId);
-			var key = (requestorId, academicYearId, scope, decisionPermission);
-			if (pageCache is not null && pageCache.Decisions.TryGetValue(key, out var cached))
-			{
-				if (!cached) return false;
-				continue;
-			}
-			var reviewerId = await financeReviewerAccessService.FindEligibleReviewerAsync(
-				requestorId, studentId, academicYearId,
-				ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View,
-				decisionPermission);
-			var allowed = reviewerId == CurrentUser.Id || reviewerId == Guid.Empty;
-			if (pageCache is not null) pageCache.Decisions[key] = allowed;
-			if (!allowed) return false;
-		}
-		return true;
-	}
-
-	private async Task<IReadOnlyList<Guid>> GetReviewerRepresentativeStudentIdsAsync(
-		IEnumerable<Guid> studentIds, IReadOnlyDictionary<Guid, Student>? studentsById = null)
-	{
-		var ids = studentIds.Distinct().ToList();
-		if (ids.Count == 0) return [];
-		var students = studentsById is null
-			? await studentRepository.GetListAsync(student => ids.Contains(student.Id))
-			: ids.Where(studentsById.ContainsKey).Select(id => studentsById[id]).ToList();
-		if (students.Count != ids.Count)
-			throw new Volo.Abp.Authorization.AbpAuthorizationException(
-				"Charge review contains an unavailable student.");
-		return students.DistinctBy(student => (
-			student.AcademicYearId, student.AcademicBoardId, student.AcademicMediumId,
-			student.StandardId, student.DivisionId)).Select(student => student.Id).ToList();
 	}
 
 	private async Task<bool> CanCancelAsync(IReadOnlyList<Charge> lines)

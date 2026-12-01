@@ -420,14 +420,10 @@ public partial class FeeRefundAppService
             return;
         }
         var makerId = request.SubmittedByUserId ?? request.CreatorId ?? Guid.Empty;
-        var reviewerId = makerId != Guid.Empty
-            ? await financeReviewerAccessService.FindEligibleReviewerAsync(
-                makerId, request.StudentId.Value, request.AcademicYearId,
-                ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, decisionPermission)
-            : null;
         await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
-            makerId, reviewerId, request.StudentId.Value, request.AcademicYearId,
-            ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, decisionPermission);
+            makerId, request.StudentId.Value, request.AcademicYearId,
+            ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, decisionPermission,
+            useRefundHistory: true);
     }
 
     private static void EnsureSettlementMethodAllowed(FeeRefundRequest request, string method)

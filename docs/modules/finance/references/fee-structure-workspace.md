@@ -38,6 +38,9 @@ flowchart LR
 
 Drafts may be incomplete. New/changed attachments must be valid: wrong-year, inactive, foreign-version, duplicate-head, corrupt-snapshot, and invalid-custom-schedule errors block relationship changes. Name/amount-only PATCH operations validate the command and monetary shape without revalidating unrelated master settings; full preview/publication always revalidates everything. `SaveAsDraft=false` requests complete validation on a save; publication remains a separate explicit action.
 
+New or renamed structures accept up to 60 characters in the trimmed name. Previously saved
+longer names are retained on unrelated edits and in historical records.
+
 Publication and complete saves (`SaveAsDraft=false`) require at least one active Fee Head, a Collection policy, an explicit eligible Proration policy/version attachment, and an active valid accounting mapping plus a published/superseded version of an active Payment Term for every head. Refund is optional; no Refund attachment means no refund policy has been configured by this workspace. Readiness preview applies the same required-policy checks. A missing Proration attachment remains valid for an incomplete draft save, even when an academic-year default exists; the server does not silently attach that default.
 
 ## Fee head collection
@@ -104,7 +107,7 @@ Amounts are nonnegative, have at most two decimal places and are capped at 9,999
 | Retry publish | Already-published structure returns its canonical record without another publication |
 | Revise | Add permission, checked published source and stamp; every new action copies exact pins and overrides into a separate draft with new detail IDs, even when other drafts exist |
 | Retry revision | Reuse the same optional `requestId` to return that command's canonical revision. A new ID creates another draft; requests without an ID are fresh actions. Reusing a key for another source/body or a deleted draft is rejected. |
-| Revise historical version | New drafts must start from the latest published revision. Existing drafts retain their recorded parent. |
+| Revise an earlier publication | A new draft can start from any published version in scope, including when another revision has been published. Its parent is the selected publication and its number is the next number in the lineage. |
 | Revision name | Prefill the published parent's name in the new draft. Revision saves and publication require a class-unique name, including against the published source. An empty PATCH still verifies this rule. |
 | Revision fee heads | A draft revision must change the effective Fee Heads & Terms configuration of its immediate published parent before it can be saved, pass readiness review, or publish. Comparison uses fee-head IDs, stored amounts, pricing and optional flags, one-time timing, exact Payment Term and version, schedule mode, and installment overrides. A rename, policy change, or row reorder alone does not qualify. |
 | Legacy unlocked but used | Reject update, delete and publication; do not rewrite data already referenced by student fees |

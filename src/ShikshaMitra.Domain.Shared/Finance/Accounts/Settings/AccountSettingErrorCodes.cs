@@ -11,6 +11,8 @@ public static class AccountSettingErrorCodes
 	public const string AccountHeadInUse = "Finance:Accounts:Settings:AccountHeadInUse";
 	public const string CategoryInUse = "Finance:Accounts:Settings:CategoryInUse";
 	public const string BankAccountInUse = "Finance:Accounts:Settings:BankAccountInUse";
+	public const string BankDefaultRequiresActive = "Finance:Accounts:Settings:BankDefaultRequiresActive";
+	public const string BankDefaultRequiresReplacement = "Finance:Accounts:Settings:BankDefaultRequiresReplacement";
 	public const string ActiveRecordCannotBeDeleted = "Finance:Accounts:Settings:ActiveRecordCannotBeDeleted";
 	public const string DeactivationReasonRequired = "Finance:Accounts:Settings:DeactivationReasonRequired";
 	public const string InvalidEffectivePeriod = "Finance:Accounts:Settings:InvalidEffectivePeriod";

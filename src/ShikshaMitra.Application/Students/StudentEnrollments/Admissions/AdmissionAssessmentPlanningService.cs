@@ -20,7 +20,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 [RemoteService(false)]
-public class AdmissionAssessmentPlanningService(
+public partial class AdmissionAssessmentPlanningService(
 	IRepository<AdmissionAssessmentSession, Guid> sessions,
 	IRepository<AdmissionAssessmentAttempt, Guid> attempts,
 	IRepository<AdmissionAssessmentBookingBatch, Guid> batches,
@@ -143,28 +143,52 @@ public class AdmissionAssessmentPlanningService(
 			throw AdmissionAssessmentSchedulingService.Invalid("Confirm up to 200 distinct applicants with their current versions.");
 		await resourceLock.AcquireAsync(CurrentTenant.Id, input.Bookings.Select(item => item.ApplicationId).Append(input.IdempotencyKey).Append(input.Session.RoomId.GetValueOrDefault()).Append(input.Session.InterviewerId.GetValueOrDefault()));
 		var requestFingerprint = Hash(JsonSerializer.Serialize(input));
-		var existing = await batches.FindAsync(input.IdempotencyKey);
-		if (existing != null)
-		{
-			if (existing.ActorId != CurrentUser.Id || existing.Fingerprint != requestFingerprint) throw AdmissionAssessmentSchedulingService.Invalid("This confirmation key was already used for a different request.");
-			return new() { Session = await GetAsync(existing.SessionId), BookedCount = existing.BookedCount };
-		}
+		var replay = await ReadConfirmationReplayAsync(input.IdempotencyKey, requestFingerprint);
+		if (replay != null) return replay;
 		// Validate the explicit selection before pupil deduplication, as in its targeted preview.
 		var plan = await PrepareAsync(input.Session, input.SessionId, input.SessionConcurrencyStamp,
 			selectedStageIds: input.Bookings.Count > 0 ? input.Bookings.Select(item => item.StageInstanceId).ToArray() : null);
-		if (plan.Preview.PreviewFingerprint != input.PreviewFingerprint) throw new BusinessException(AdmissionAssessmentErrorCodes.ConcurrencyConflict, "Availability or eligible applicants changed. Refresh the booking preview.");
-		if (input.Bookings.Count > plan.Preview.AvailableCount) throw new BusinessException(AdmissionAssessmentErrorCodes.CapacityExceeded, "There are not enough available seats or interview slots.");
+		return await SaveConfirmationAsync(input.Session, plan, input.PreviewFingerprint, input.Bookings, input.IdempotencyKey, requestFingerprint);
+	}
+
+	private async Task<AdmissionAssessmentSessionConfirmationDto?> ReadConfirmationReplayAsync(Guid key, string fingerprint)
+	{
+		var existing = await batches.FindAsync(key);
+		if (existing == null) return null;
+		if (existing.ActorId != CurrentUser.Id || existing.Fingerprint != fingerprint)
+			throw AdmissionAssessmentSchedulingService.Invalid("This confirmation key was already used for a different request.");
+		return new() { Session = await GetAsync(existing.SessionId), BookedCount = existing.BookedCount };
+	}
+
+	private async Task<AdmissionAssessmentSessionConfirmationDto> SaveConfirmationAsync(
+		AdmissionAssessmentSessionInput sessionInput, Plan plan, string previewFingerprint,
+		List<AdmissionAssessmentSelectedBookingInput> bookings, Guid idempotencyKey, string requestFingerprint,
+		Guid? slotTemplateId = null)
+	{
+		if (plan.Preview.PreviewFingerprint != previewFingerprint) throw new BusinessException(AdmissionAssessmentErrorCodes.ConcurrencyConflict, "Availability or eligible applicants changed. Refresh the booking preview.");
+		if (bookings.Count > plan.Preview.AvailableCount) throw new BusinessException(AdmissionAssessmentErrorCodes.CapacityExceeded, "There are not enough available seats or interview slots.");
 		var candidates = plan.Candidates.ToDictionary(item => item.StageInstanceId);
-		foreach (var booking in input.Bookings)
+		foreach (var booking in bookings)
 			if (!candidates.TryGetValue(booking.StageInstanceId, out var candidate) || candidate.ApplicationId != booking.ApplicationId || candidate.ConcurrencyStamp != booking.ConcurrencyStamp)
 				throw new BusinessException(AdmissionAssessmentErrorCodes.ConcurrencyConflict, "A selected applicant is no longer eligible. Refresh the booking preview.");
-		var session = plan.Existing ?? await CreateEntityAsync(input.Session, plan);
+		var session = plan.Existing ?? await CreateEntityAsync(sessionInput, plan, slotTemplateId);
 		var availableSlots = plan.Preview.Slots.Select(item => item.StartsAt).ToList();
-		var explicitSlots = input.Bookings.Where(item => item.SlotStartsAt.HasValue).Select(item => item.SlotStartsAt!.Value).ToList();
+		var explicitSlots = bookings.Where(item => item.SlotStartsAt.HasValue).Select(item => item.SlotStartsAt!.Value).ToList();
 		if (session.SessionType == "individualInterview" && (explicitSlots.Distinct().Count() != explicitSlots.Count || explicitSlots.Any(slot => !availableSlots.Contains(slot))))
 			throw AdmissionAssessmentSchedulingService.Invalid("Select distinct available interview slots.");
 		foreach (var slot in explicitSlots) availableSlots.Remove(slot);
-		foreach (var booking in input.Bookings)
+		if (slotTemplateId.HasValue && plan.Existing != null)
+		{
+			var newLinks = plan.Links.Where(link => !session.Supports(link.AdmissionOfferingId, link.WorkflowStageDefinitionId))
+				.Select(link => new AdmissionAssessmentSessionScope(GuidGenerator.Create(), CurrentTenant.Id, session.Id,
+					link.AdmissionOfferingId, link.WorkflowStageDefinitionId)).ToList();
+			if (newLinks.Count > 0)
+			{
+				session.AddSlotScopes(newLinks);
+				await sessions.UpdateAsync(session, true);
+			}
+		}
+		foreach (var booking in bookings)
 		{
 			var slot = booking.SlotStartsAt;
 			if (session.SessionType == "individualInterview")
@@ -175,9 +199,9 @@ public class AdmissionAssessmentPlanningService(
 			}
 			await commands.BookForBatchAsync(booking.ApplicationId, booking.StageInstanceId, new() { SessionId = session.Id, ConcurrencyStamp = booking.ConcurrencyStamp, SlotStartsAt = slot });
 		}
-		await batches.InsertAsync(new AdmissionAssessmentBookingBatch(input.IdempotencyKey, CurrentTenant.Id, session.Id,
-			CurrentUser.Id ?? throw AdmissionAssessmentSchedulingService.Invalid("An authenticated staff account is required."), requestFingerprint, input.Bookings.Count), true);
-		return new() { Session = await GetAsync(session.Id), BookedCount = input.Bookings.Count };
+		await batches.InsertAsync(new AdmissionAssessmentBookingBatch(idempotencyKey, CurrentTenant.Id, session.Id,
+			CurrentUser.Id ?? throw AdmissionAssessmentSchedulingService.Invalid("An authenticated staff account is required."), requestFingerprint, bookings.Count), true);
+		return new() { Session = await GetAsync(session.Id), BookedCount = bookings.Count };
 	}
 
 	[UnitOfWork(true)]
@@ -197,6 +221,12 @@ public class AdmissionAssessmentPlanningService(
 		AdmissionAssessmentAccessService.EnsureConcurrency(current, input.ConcurrencyStamp);
 		if (current.StartsAt <= DateTime.UtcNow) throw AdmissionAssessmentSchedulingService.Invalid("A started session cannot be rescheduled.");
 		var plan = await PrepareAsync(input, id, input.ConcurrencyStamp, true);
+		if (current.SlotTemplateId is Guid slotTemplateId && input.RoomId is Guid roomId)
+		{
+			var date = DateOnly.FromDateTime(AdmissionAssessmentSchedulingService.SchoolWindow(input.StartsAt.UtcDateTime, input.EndsAt.UtcDateTime).Date);
+			if (date == DateOnly.MaxValue || await FindSlotSessionIdAsync(CurrentTenant.Id, slotTemplateId, roomId, date, id) != null)
+				throw AdmissionAssessmentSchedulingService.Invalid("This slot already has an assignment in that room on that date.");
+		}
 		if (current.BookedCount > 0 && current.SessionType == "individualInterview" &&
 			(current.StartsAt != input.StartsAt.UtcDateTime || current.EndsAt != input.EndsAt.UtcDateTime || current.Capacity != input.Capacity || current.SlotDurationMinutes != input.SlotDurationMinutes || current.BreakMinutes != input.BreakMinutes || current.RoomId != input.RoomId || current.InterviewerId != input.InterviewerId))
 			throw AdmissionAssessmentSchedulingService.Invalid("Cancel the unstarted interview bookings before changing their slot layout.");
@@ -225,7 +255,8 @@ public class AdmissionAssessmentPlanningService(
 		return await GetAsync(id);
 	}
 
-	private async Task<Plan> PrepareAsync(AdmissionAssessmentSessionInput input, Guid? id, string? stamp, bool allowChanges = false, Guid[]? selectedStageIds = null)
+	private async Task<Plan> PrepareAsync(AdmissionAssessmentSessionInput input, Guid? id, string? stamp,
+		bool allowChanges = false, Guid[]? selectedStageIds = null, Guid? slotTemplateId = null)
 	{
 		if (input == null || input.Scopes == null || input.Scopes.Any(item => item == null)) throw AdmissionAssessmentSchedulingService.Invalid("Choose valid session scope links.");
 		if ((input.StartsAt.UtcDateTime <= DateTime.UtcNow && !(id.HasValue && !allowChanges && input.SessionType == "individualInterview" && input.EndsAt.UtcDateTime > DateTime.UtcNow)) || input.EndsAt <= input.StartsAt || string.IsNullOrWhiteSpace(input.Name) || input.Name.Trim().Length > 128)
@@ -239,7 +270,12 @@ public class AdmissionAssessmentPlanningService(
 		if (existing != null)
 		{
 			AdmissionAssessmentAccessService.EnsureConcurrency(existing, stamp);
-			if (existing.IsCancelled || existing.SessionType != input.SessionType || (existing.Scopes.Count > 0 ? existing.Scopes.Count : 1) != links.Count || links.Any(item => !existing.Supports(item.AdmissionOfferingId, item.WorkflowStageDefinitionId)))
+			var scopesMatch = slotTemplateId.HasValue
+				? existing.SlotTemplateId == slotTemplateId && existing.Scopes.All(scope =>
+					links.Any(link => link.AdmissionOfferingId == scope.AdmissionOfferingId && link.WorkflowStageDefinitionId == scope.WorkflowStageDefinitionId))
+				: (existing.Scopes.Count > 0 ? existing.Scopes.Count : 1) == links.Count &&
+					links.All(item => existing.Supports(item.AdmissionOfferingId, item.WorkflowStageDefinitionId));
+			if (existing.IsCancelled || existing.SessionType != input.SessionType || !scopesMatch)
 				throw AdmissionAssessmentSchedulingService.Invalid("A session's assessment type and offering-stage links cannot change.");
 			if (!allowChanges && (existing.Name != input.Name.Trim() || existing.StartsAt != input.StartsAt.UtcDateTime || existing.EndsAt != input.EndsAt.UtcDateTime || existing.Capacity != input.Capacity || existing.RoomId != input.RoomId || existing.InterviewerId != input.InterviewerId || existing.SlotDurationMinutes != input.SlotDurationMinutes || existing.BreakMinutes != input.BreakMinutes))
 				throw AdmissionAssessmentSchedulingService.Invalid("Save session changes before previewing additional bookings.");
@@ -302,13 +338,14 @@ public class AdmissionAssessmentPlanningService(
 				ApplicantId = row.App.ApplicantId, ApplicantName = row.Name.Trim(), AdmissionOfferingId = row.App.AdmissionOfferingId, WorkflowStageDefinitionId = row.Stage.DefinitionStageId, ConcurrencyStamp = row.App.ConcurrencyStamp }).ToList();
 	}
 
-	private async Task<AdmissionAssessmentSession> CreateEntityAsync(AdmissionAssessmentSessionInput input, Plan plan)
+	private async Task<AdmissionAssessmentSession> CreateEntityAsync(AdmissionAssessmentSessionInput input, Plan plan, Guid? slotTemplateId = null)
 	{
 		var reservation = await roomService.CreateAssessmentReservationAsync(Reservation(input, plan.Offerings), plan.Offerings);
 		var session = new AdmissionAssessmentSession(GuidGenerator.Create(), CurrentTenant.Id, plan.Links[0].AdmissionOfferingId, plan.Links[0].WorkflowStageDefinitionId,
 			input.Name, input.StartsAt.UtcDateTime, input.EndsAt.UtcDateTime, Location(plan.Room), input.Capacity);
 		session.ConfigurePlanning(input.SessionType, plan.Room.Id, reservation.Id, input.InterviewerId, input.SlotDurationMinutes, input.BreakMinutes,
 			plan.Links.Select(link => new AdmissionAssessmentSessionScope(GuidGenerator.Create(), CurrentTenant.Id, session.Id, link.AdmissionOfferingId, link.WorkflowStageDefinitionId)));
+		if (slotTemplateId.HasValue) session.BindSlotTemplate(slotTemplateId.Value);
 		await sessions.InsertAsync(session, true); return session;
 	}
 	private static CreateRoomReservationDto Reservation(AdmissionAssessmentSessionInput input, IReadOnlyCollection<AdmissionOffering> offerings)

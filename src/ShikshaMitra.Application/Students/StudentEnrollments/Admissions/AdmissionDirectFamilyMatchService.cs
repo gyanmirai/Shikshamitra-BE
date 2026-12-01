@@ -48,7 +48,7 @@ public class AdmissionDirectFamilyMatchService(
 	}
 
 	public async Task<AdmissionSiblingParentCandidateDto> ResolveParentAsync(Guid familyId, Guid sourceApplicantId,
-		string? relationship, string mobile, string? email, string errorCode)
+		string? relationship, string mobile, string? email, string errorCode, bool rejectOtherFamilyEmailForMissingParent = false)
 	{
 		if (!AdmissionSiblingParentSelection.IsRelationship(relationship)) throw new BusinessException(errorCode, "Choose Father or Mother.");
 		// Mutation-only resolution keeps the exact source family stable through its caller's commit.
@@ -62,6 +62,8 @@ public class AdmissionDirectFamilyMatchService(
 			?? parents?.FirstOrDefault(candidate => candidate.SourceApplicantId == sourceApplicantId && candidate.Relationship == null);
 		if (parent == null || !Matches(parent, NormalizePhones([mobile]), NormalizeEmails([email])))
 			throw new BusinessException(errorCode, "The selected parent no longer matches this family and contact. Check the family again.");
+		if (rejectOtherFamilyEmailForMissingParent && parent.Email == null && matches.Any(match => match.FamilyId != familyId && match.MatchByEmail))
+			throw new BusinessException(errorCode, "This email is saved for another matching family. Enter an email for the selected parent.");
 		parent.Relationship = relationship;
 		return parent;
 	}

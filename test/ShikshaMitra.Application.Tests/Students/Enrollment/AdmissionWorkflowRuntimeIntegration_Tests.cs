@@ -667,7 +667,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				ApplicantFirstName = "Asha", ApplicantLastName = "Patel",
 				ApplicantDateOfBirth = new DateTime(2018, 5, 15), ApplicantGender = "Female",
 				GuardianFirstName = "Ravi", GuardianLastName = "Patel",
-				GuardianMobile = "9876543210", GuardianRelationship = AdmissionGuardianRelationship.Parent
+				GuardianMobile = "9876543210", GuardianEmail = "parent@example.com", GuardianRelationship = AdmissionGuardianRelationship.Parent
 			};
 			var first = await _applicationAppService.StartDirectRegistrationAsync(input);
 			first.AssignedCounsellorId.ShouldBe(TestUserId);
@@ -685,7 +685,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 					ApplicantFirstName = input.ApplicantFirstName, ApplicantLastName = input.ApplicantLastName,
 					ApplicantDateOfBirth = input.ApplicantDateOfBirth, ApplicantGender = input.ApplicantGender,
 					GuardianFirstName = input.GuardianFirstName, GuardianLastName = input.GuardianLastName,
-					GuardianMobile = input.GuardianMobile, GuardianRelationship = input.GuardianRelationship
+					GuardianMobile = input.GuardianMobile, GuardianEmail = input.GuardianEmail, GuardianRelationship = input.GuardianRelationship
 				})).Id.ShouldBe(first.Id);
 
 			var matches = await _applicationAppService.FindDirectRegistrationFamiliesAsync(offering.Id, input.GuardianMobile);
@@ -699,6 +699,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				ApplicantDateOfBirth = new DateTime(2020, 6, 1), ApplicantGender = "Female",
 				GuardianFirstName = "Ravi", GuardianLastName = "Patel",
 				GuardianMobile = input.GuardianMobile,
+				GuardianEmail = input.GuardianEmail,
 				GuardianRelationship = AdmissionGuardianRelationship.Parent
 			});
 			(await _applicantRepository.GetAsync(second.ApplicantId)).FamilyId.ShouldBe(matches[0].FamilyId);

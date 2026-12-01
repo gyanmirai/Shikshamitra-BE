@@ -15,6 +15,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 public partial class ShikshaMitraDbContext
 {
 	public DbSet<AdmissionAssessmentSession> AdmissionAssessmentSessions { get; set; }
+	public DbSet<AdmissionAssessmentSlotTemplate> AdmissionAssessmentSlotTemplates { get; set; }
 	public DbSet<AdmissionApplicationNumberingRule> AdmissionApplicationNumberingRules { get; set; }
 	public DbSet<AdmissionApplicationNumberCounter> AdmissionApplicationNumberCounters { get; set; }
 	public DbSet<AdmissionAssessmentSessionScope> AdmissionAssessmentSessionScopes { get; set; }

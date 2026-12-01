@@ -6,11 +6,9 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Receipts;
-using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -36,8 +34,6 @@ public partial class AdmissionFeeCollectionAppService(
 	private IRepository<FeePaymentReceipt, Guid> Receipts => LazyServiceProvider.LazyGetRequiredService<IRepository<FeePaymentReceipt, Guid>>();
 	private IRepository<PaymentMethodRecord, Guid> PaymentMethods => LazyServiceProvider.LazyGetRequiredService<IRepository<PaymentMethodRecord, Guid>>();
 	private IReadOnlyRepository<AcademicYear, Guid> Years => LazyServiceProvider.LazyGetRequiredService<IReadOnlyRepository<AcademicYear, Guid>>();
-	private IRepository<FeeStructureDetail, Guid> StructureDetails => LazyServiceProvider.LazyGetRequiredService<IRepository<FeeStructureDetail, Guid>>();
-	private IRepository<FeeHead, Guid> Heads => LazyServiceProvider.LazyGetRequiredService<IRepository<FeeHead, Guid>>();
 	private StudentFeeStructureAppService AssignmentCalculator => LazyServiceProvider.LazyGetRequiredService<StudentFeeStructureAppService>();
 	private StudentFeeDetailsQueryService StudentDetails => LazyServiceProvider.LazyGetRequiredService<StudentFeeDetailsQueryService>();
 	private CollectFeeWorkflow Collector => LazyServiceProvider.LazyGetRequiredService<CollectFeeWorkflow>();
@@ -65,6 +61,7 @@ public partial class AdmissionFeeCollectionAppService(
 		var current = account?.AssignmentSnapshotJson == null ? null : ReadAssignment(account);
 		if (current != null && SelectionMatches(source, current))
 		{
+			result.AssignmentEditor = await AssignmentCalculator.GetAdmissionAssignmentEditorAsync(source, false, current);
 			result.StructureName = current.StructureName; result.StructureRevision = current.RevisionNumber;
 			result.ProrationPolicy = ProrationPolicy(current);
 			var rows = await Dues.GetListAsync(d => d.FinanceFeeAccountId == account!.Id);
@@ -116,7 +113,8 @@ public partial class AdmissionFeeCollectionAppService(
 		else
 		{
 			if (account?.HasPaymentEvidence == true) throw new BusinessException(AdmissionFeeCollectionErrorCodes.SelectionChanged);
-			result.VariableFeeHeads = await VariableHeadsAsync(source);
+			result.AssignmentEditor = await AssignmentCalculator.GetAdmissionAssignmentEditorAsync(source, result.CanCollect);
+			result.VariableFeeHeads = result.AssignmentEditor.Structure.Heads.Where(h => h.Included && h.IsVariable).ToList();
 			if (result.VariableFeeHeads.Count > 0)
 			{
 				if (source.JoiningDate.HasValue && StudentFeeStructureAppService.UsesAdmissionProration(source.JoiningDate, year.StartDate))
@@ -203,13 +201,4 @@ public partial class AdmissionFeeCollectionAppService(
 		};
 	}
 
-	private async Task<List<AssignmentHeadDto>> VariableHeadsAsync(AdmissionFinanceContext source)
-	{
-		var details = await StructureDetails.GetListAsync(d => d.FeeStructureId == source.StructureId && d.IsVariable && (!d.IsOptional || source.OptionalHeadIds.Contains(d.FeeHeadId)));
-		var ids = details.Select(d => d.FeeHeadId).ToList();
-		var names = (await Heads.GetListAsync(h => ids.Contains(h.Id))).ToDictionary(h => h.Id, h => h.Name);
-		return details.Select(d => new AssignmentHeadDto { FeeHeadId = d.FeeHeadId, FeeHeadName = names[d.FeeHeadId],
-			IsVariable = true, IsOptional = d.IsOptional, IsOneTime = d.IsOneTime, Included = true, PaymentTermId = d.PaymentTermId,
-			PaymentTermVersionId = d.PaymentTermVersionId, AmountBasis = "CoverageTotal" }).ToList();
-	}
 }

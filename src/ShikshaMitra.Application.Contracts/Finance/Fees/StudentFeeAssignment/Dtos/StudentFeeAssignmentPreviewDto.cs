@@ -9,6 +9,9 @@ public class StudentFeeAssignmentPreviewDto
 	public string AssignmentSource { get; set; } = "Finance";
 	public Guid? ApplicationId { get; set; }
 	public string? PolicyOverrideReason { get; set; }
+	public string? AdmissionProrationOverrideReason { get; set; }
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+	public bool HasAdmissionAssignmentOverrides { get; set; }
 	public List<AssignmentPolicyDto> OriginalPolicies { get; set; } = [];
 	public string? OverrideReason { get; set; }
     public Guid? StudentId { get; set; }

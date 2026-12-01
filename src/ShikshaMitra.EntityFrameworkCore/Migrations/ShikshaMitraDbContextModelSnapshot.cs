@@ -33053,6 +33053,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<int?>("SlotDurationMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("SlotTemplateId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTime>("StartsAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -33073,6 +33076,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("RoomReservationId");
 
+                    b.HasIndex("SlotTemplateId");
+
                     b.HasIndex("WorkflowStageDefinitionId");
 
                     b.HasIndex("TenantId", "InterviewerId", "StartsAt");
@@ -33081,6 +33086,9 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "AdmissionOfferingId", "WorkflowStageDefinitionId", "StartsAt")
                         .HasDatabaseName("IX_AssessmentSessions_Offering_Stage_Start");
+
+                    b.HasIndex("TenantId", "SlotTemplateId", "RoomId", "StartsAt")
+                        .HasDatabaseName("IX_AssessmentSessions_Slot_Room_Start");
 
                     b.ToTable("AppAdmissionAssessmentSessions", (string)null);
                 });
@@ -33116,6 +33124,80 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("TenantId", "AdmissionOfferingId", "WorkflowStageDefinitionId");
 
                     b.ToTable("AppAdmissionAssessmentSessionScopes", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionAssessmentSlotTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AssessmentType")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<Guid?>("DeleterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("DeleterId");
+
+                    b.Property<DateTime?>("DeletionTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("DeletionTime");
+
+                    b.Property<TimeOnly>("EndsAt")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("IsDeleted");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<TimeOnly>("StartsAt")
+                        .HasColumnType("time without time zone");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "StartsAt", "Name")
+                        .HasDatabaseName("IX_AssessmentSlotTemplates_Tenant_Start_Name");
+
+                    b.ToTable("AppAdmissionAssessmentSlotTemplates", (string)null);
                 });
 
             modelBuilder.Entity("ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCampus", b =>
@@ -48014,6 +48096,12 @@ namespace ShikshaMitra.Migrations
                         .WithMany()
                         .HasForeignKey("RoomReservationId")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionAssessmentSlotTemplate", null)
+                        .WithMany()
+                        .HasForeignKey("SlotTemplateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_AssessmentSessions_SlotTemplates_SlotTemplateId");
 
                     b.HasOne("ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionWorkflowStageDefinition", null)
                         .WithMany()

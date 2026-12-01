@@ -37,5 +37,10 @@ public class AdmissionAssessmentModelMapping_Tests : ShikshaMitraEntityFramework
 			index.Properties.Select(property => property.Name).SequenceEqual(new[] { "SessionId" }));
 		model.FindEntityType(typeof(AdmissionAssessmentBookingBatch)).ShouldNotBeNull().FindProperty("Fingerprint").ShouldNotBeNull();
 		session.FindProperty("RoomReservationStatus").ShouldBeNull();
+		var template = model.FindEntityType(typeof(AdmissionAssessmentSlotTemplate)).ShouldNotBeNull();
+		template.FindProperty("ConcurrencyStamp")!.IsConcurrencyToken.ShouldBeTrue();
+		template.FindProperty("StartsAt")!.ClrType.ShouldBe(typeof(System.TimeOnly));
+		session.FindProperty("SlotTemplateId")!.IsNullable.ShouldBeTrue();
+		session.GetForeignKeys().ShouldContain(key => key.PrincipalEntityType == template && key.DeleteBehavior == DeleteBehavior.Restrict);
 	}
 }

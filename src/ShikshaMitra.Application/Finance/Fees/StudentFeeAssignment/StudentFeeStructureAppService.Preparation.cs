@@ -164,10 +164,11 @@ public partial class StudentFeeStructureAppService
 					StartDate = input.ChargeStartDate, EndDate = input.ChargeEndDate, SourceReferenceId = input.ChargePeriodSourceReferenceId, Reason = input.ChargePeriodOverrideReason };
 			if (requested.Source == "TransportService" && (detail.IsVariable || headRecords[detail.FeeHeadId].Module != ShikshaMitra.Finance.Fees.Settings.FeeHeadModule.Transport))
 				throw new BusinessException(AssignmentErrorCodes.InvalidInput);
-			if (admission != null && !admission.IsFinanceAssignment && requested.Source != "AcademicYear") throw new BusinessException(AssignmentErrorCodes.SourceUnavailable);
+			if (admission != null && !admission.IsFinanceAssignment && requested.Source is not ("AcademicYear" or "ManualOverride"))
+				throw new BusinessException(AssignmentErrorCodes.SourceUnavailable);
 			var admissionRule = prorationRules?.Rules.FirstOrDefault(r => r.FeeHeadId == detail.FeeHeadId);
 			var useAdmission = admission != null && !detail.IsOneTime && admissionRule is { ApplyOnAdmission: true } && admissionRule.RuleType != ProrationRuleType.FullCharge;
-			var singleServiceMonth = financeAssignment && (detail.IsOneTime ||
+			var singleServiceMonth = requested.Source == "ManualOverride" && detail.IsOneTime || financeAssignment && (detail.IsOneTime ||
 				admission?.JoiningDate != null && !detail.IsOptional &&
 				IsFullChargeForServiceDates(admissionRule) &&
 				IsSingleAnnualInstallment(scheduleResolver.ResolveFromTerms(detail, terms).Installments,

@@ -183,7 +183,9 @@ Run `dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.cspr
 
 Run `dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj --filter "FullyQualifiedName~StandardAppService_Tests|FullyQualifiedName~DivisionOnboardingIntegration_Tests" --artifacts-path .artifacts/academic-setup-validation` for existing shift-reference and room-free onboarding regressions.
 
-The browser bridge starts with `dotnet run --project test/browser/academic-setup/AcademicSetupBrowser.csproj --artifacts-path .artifacts/academic-setup-validation`. It binds only `127.0.0.1:4392` and uses production ABP endpoints with test authentication, synthetic tenant-wide scope and disposable SQLite. Start it from this repository root, then follow the [frontend checks](../../../../Shikshamitra-FE/docs/institute-setup/testing.md). Stop the owned servers after testing. These checks do not validate the deployed QA/Staging build.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AcademicSetupPagingApi_Tests` for room-capacity derivation, same-year conflicts across standards, room picker availability and reuse across years. The HTTP tests use SQLite. The room assignment lock runs on PostgreSQL.
+
+The browser bridge starts with `dotnet run --project test/browser/academic-setup/AcademicSetupBrowser.csproj --artifacts-path .artifacts/academic-setup-validation`. It binds only `127.0.0.1:4392` and uses production ABP endpoints with test authentication, synthetic tenant-wide scope, seeded rooms and disposable SQLite. Start it from this repository root, then follow the [frontend checks](../../../../Shikshamitra-FE/docs/institute-setup/testing.md). Stop the owned servers after testing.
 
 ## Shift isolation checks
 

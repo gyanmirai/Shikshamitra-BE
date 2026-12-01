@@ -5,11 +5,17 @@ Use it when you create test roles, verify seeded roles, or debug role assignment
 
 ## Read user role assignments
 
-`GET /api/security/user-directory` accepts the existing ABP `GetIdentityUsersInput` paging, filtering, and sorting contract and returns `{ totalCount, items }`. Each item includes `id`, `userName`, `name`, `surname`, `email`, `phoneNumber`, and `roleNames` (an array, empty for no assigned role). Role names preserve their stored spelling.
+`GET /api/security/user-directory` accepts ABP paging, text filtering, and sorting plus an optional `roleId` and returns `{ totalCount, items }`.
+Each item includes `id`, `userName`, `name`, `surname`, `email`, `phoneNumber`, and `roleNames`.
+Role names retain their stored spelling, and users without a direct assignment have an empty array.
 
-`UserDirectoryAppService` enforces `AbpIdentity.Users` and delegates the account list to the existing identity service. `IUserScopeResolutionRepository.GetRoleNamesByUserIdsAsync` batches membership for that page using explicit current-tenant predicates on users and roles. Direct permission overrides do not become role assignments. This read adds no grants or schema changes.
+`UserDirectoryAppService` enforces `AbpIdentity.Users` and scopes the user and role queries to the current tenant.
+It excludes accounts with a direct Student or Parent assignment and, when `roleId` is supplied, requires direct membership in that tenant role.
+Search and role criteria apply before counting and paging.
+`IUserScopeResolutionRepository.GetRoleNamesByUserIdsAsync` batches direct membership for the returned page.
 
-The frontend loads every page with stable `userName,id` ordering before its local table filtering and sorting. See the [frontend client](https://github.com/gyanmirai/Shikshamitra-FE/blob/main/docs/security/clients.md#user-directory) for presentation and the `UserDirectoryApi_Tests` HTTP suite for tenant isolation, paging, and authorization checks. Filter by `FullyQualifiedName~UserDirectoryApi_Tests` to run this suite with its identity-only test data.
+See the [frontend client](https://github.com/gyanmirai/Shikshamitra-FE/blob/main/docs/security/clients.md#user-directory) for how the screen requests pages.
+Run the HTTP suite with `FullyQualifiedName~UserDirectoryApi_Tests` to check role filtering, tenant isolation, paging, and authorization.
 
 ## Role basics
 

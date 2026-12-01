@@ -79,6 +79,51 @@ public class UserDirectoryApi_Tests(UserDirectoryTestFactory factory)
         (await anonymous.GetAsync(DirectoryUrl)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
+    [Fact]
+    public async Task Directory_filters_portal_accounts_and_selected_role_before_paging()
+    {
+        await CreateTargetAsync();
+        var student = new IdentityRole(Guid.NewGuid(), "sTuDeNt", _tenantId);
+        var parent = new IdentityRole(Guid.NewGuid(), "parent", _tenantId);
+        var teacher = new IdentityRole(Guid.NewGuid(), "Teacher", _tenantId);
+        using (var scope = Factory.Services.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(_tenantId))
+        using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+        {
+            var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+            db.Set<IdentityRole>().AddRange(student, parent, teacher);
+            AddUser("role-filter-01", student.Id);
+            AddUser("role-filter-02", parent.Id, teacher.Id);
+            AddUser("role-filter-03");
+            AddUser("role-filter-04", teacher.Id);
+            AddUser("role-filter-05", teacher.Id);
+            await uow.CompleteAsync();
+
+            void AddUser(string userName, params Guid[] roleIds)
+            {
+                var user = new IdentityUser(Guid.NewGuid(), userName, userName + "@example.invalid", _tenantId);
+                foreach (var roleId in roleIds) user.AddRole(roleId);
+                db.Set<IdentityUser>().Add(user);
+            }
+        }
+
+        var url = DirectoryUrl + "?filter=role-filter&maxResultCount=1&sorting=userName,id";
+        var all = await Client.GetFromJsonAsync<JsonElement>(url);
+        all.GetProperty("totalCount").GetInt64().ShouldBe(3);
+        all.GetProperty("items")[0].GetProperty("userName").GetString().ShouldBe("role-filter-03");
+
+        var first = await Client.GetFromJsonAsync<JsonElement>(url + $"&roleId={teacher.Id}");
+        var second = await Client.GetFromJsonAsync<JsonElement>(url + $"&roleId={teacher.Id}&skipCount=1");
+        first.GetProperty("totalCount").GetInt64().ShouldBe(2);
+        first.GetProperty("items")[0].GetProperty("userName").GetString().ShouldBe("role-filter-04");
+        second.GetProperty("items")[0].GetProperty("userName").GetString().ShouldBe("role-filter-05");
+
+        var searched = await Client.GetFromJsonAsync<JsonElement>(DirectoryUrl + $"?filter=role-filter-05&roleId={teacher.Id}");
+        searched.GetProperty("totalCount").GetInt64().ShouldBe(1);
+        var excluded = await Client.GetFromJsonAsync<JsonElement>(url + $"&roleId={parent.Id}");
+        excluded.GetProperty("totalCount").GetInt64().ShouldBe(0);
+    }
+
     private async Task<(string Role, Guid User)> CreateTargetAsync(Guid? tenantId = null)
     {
         using var scope = Factory.Services.CreateScope();

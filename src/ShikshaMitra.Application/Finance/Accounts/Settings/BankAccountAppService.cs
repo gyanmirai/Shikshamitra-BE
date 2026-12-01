@@ -39,7 +39,7 @@ public partial class BankAccountAppService(
 		nameof(BankAccount.BranchName), nameof(BankAccount.BranchAddress),
 		nameof(BankAccount.AccountHolderName), nameof(BankAccount.AccountType),
 		nameof(BankAccount.Purpose), nameof(BankAccount.EffectiveFrom), nameof(BankAccount.EffectiveTo),
-		nameof(BankAccount.IsActive), nameof(BankAccount.DeactivationReason)
+		nameof(BankAccount.IsActive), nameof(BankAccount.IsDefault), nameof(BankAccount.DeactivationReason)
 	};
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Add)]
@@ -52,7 +52,8 @@ public partial class BankAccountAppService(
 		var entity = new BankAccount(id, academicYearId, input.BankName,
 			input.BranchName, input.BranchAddress, input.AccountHolderName, input.AccountType,
 			input.AccountNumber, input.Purpose, input.IfscCode, input.UpiId, true, CurrentTenant.Id,
-			code, null, input.EffectiveFrom, input.EffectiveTo);
+			code, null, input.EffectiveFrom, input.EffectiveTo,
+			isDefault: await FindDefaultAsync(academicYearId) is null);
 		try
 		{
 			await bankAccountRepository.InsertAsync(entity, autoSave: true);
@@ -147,9 +148,52 @@ public partial class BankAccountAppService(
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
 		if (!input.IsActive && await IsConfiguredForFuturePaymentsAsync(id))
 			throw new BusinessException(AccountSettingErrorCodes.BankAccountInUse);
-		if (input.IsActive) entity.Activate(); else entity.Deactivate(input.DeactivationReason ?? string.Empty);
-		await bankAccountRepository.UpdateAsync(entity, autoSave: true);
+		if (input.IsActive)
+			entity.Activate(await FindDefaultAsync(entity.AcademicYearId) is null);
+		else
+			entity.Deactivate(input.DeactivationReason ?? string.Empty);
+		await SaveDefaultChangeAsync(entity);
 		return await MapAsync(entity, includeSensitive: false);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Edit)]
+	[UnitOfWork(isTransactional: true)]
+	public async Task<BankAccountResponse> SetDefaultAsync(Guid id, SetDefaultBankAccountRequest input)
+	{
+		var entity = await bankAccountRepository.GetAsync(id);
+		await EnsureScopeAsync(entity.AcademicYearId);
+		EnsureConcurrency(entity, input.ConcurrencyStamp);
+		if (!entity.IsDefault)
+		{
+			if (!entity.IsActive)
+				throw new BusinessException(AccountSettingErrorCodes.BankDefaultRequiresActive);
+			var previous = await FindDefaultAsync(entity.AcademicYearId);
+			if (previous is not null)
+			{
+				previous.SetDefault(false);
+				// Flush the old default first inside the same transaction to satisfy the unique index.
+				await bankAccountRepository.UpdateAsync(previous, autoSave: true);
+			}
+			entity.SetDefault(true);
+			await SaveDefaultChangeAsync(entity);
+		}
+		return await MapAsync(entity, includeSensitive: false);
+	}
+
+	private Task<BankAccount?> FindDefaultAsync(Guid year) =>
+		bankAccountRepository.FirstOrDefaultAsync(x =>
+			x.TenantId == CurrentTenant.Id && x.AcademicYearId == year && x.IsDefault && !x.IsDeleted);
+
+	private async Task SaveDefaultChangeAsync(BankAccount entity)
+	{
+		try
+		{
+			await bankAccountRepository.UpdateAsync(entity, autoSave: true);
+		}
+		catch (Exception exception) when (GetUniqueConflict(exception, entity.Code ?? "") is { } conflict)
+		{
+			throw conflict;
+		}
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Delete)]
@@ -196,7 +240,7 @@ public partial class BankAccountAppService(
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateName).WithData("Field", "AccountNumber");
 	}
 
-	private static BusinessException? GetUniqueConflict(Exception exception, string code)
+	private static Exception? GetUniqueConflict(Exception exception, string code)
 	{
 		for (Exception? cause = exception; cause != null; cause = cause.InnerException)
 		{
@@ -208,6 +252,8 @@ public partial class BankAccountAppService(
 						new BusinessException(AccountSettingErrorCodes.DuplicateName).WithData("Field", "AccountNumber"),
 					"IX_Finance_BankAccounts_TenantId_AcademicYearId_NormalizedCode" =>
 						new BusinessException(AccountSettingErrorCodes.DuplicateCode).WithData("Code", code),
+					"IX_Finance_BankAccounts_TenantDefault" or "IX_Finance_BankAccounts_HostDefault" =>
+						new AbpDbConcurrencyException("The academic year's default bank account changed.", exception),
 					_ => null
 				};
 			}
@@ -234,7 +280,7 @@ public partial class BankAccountAppService(
 			UpiId = includeSensitive ? entity.UpiId : null,
 			MaskedUpiId = MaskUpi(entity.UpiId),
 			EffectiveFrom = entity.EffectiveFrom, EffectiveTo = entity.EffectiveTo,
-			IsActive = entity.IsActive, DeactivationReason = entity.DeactivationReason,
+			IsActive = entity.IsActive, IsDefault = entity.IsDefault, DeactivationReason = entity.DeactivationReason,
 			Version = entity.Version, ConcurrencyStamp = entity.ConcurrencyStamp,
 			IsUsedInDownstream = used
 		};

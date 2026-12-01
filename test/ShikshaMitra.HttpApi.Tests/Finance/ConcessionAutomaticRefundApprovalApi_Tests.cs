@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Finance.FeeCollectionTests;
 using ShikshaMitra.Finance.FeeRefunds;
@@ -99,10 +100,32 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		refunds.TotalCount.ShouldBe(automatic ? 1 : 0);
 		if (automatic)
 		{
+			result.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
+			replayResult.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
+			detail.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
 			var refund = refunds.Items.Single();
 			refund.ConcessionRequestId.ShouldBe(draft.ConcessionRequestId);
 			refund.CalculatedAmount.ShouldBe(1538m);
+			refund.ApprovedAmount.ShouldBe(1538m);
+			refund.ProcessedAmount.ShouldBe(0m);
+			refund.RefundMethod.ShouldBeNull();
 			refund.OriginalReceiptId.ShouldNotBeNull();
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>()
+				.Change(Guid.Parse("11111111-1111-1111-1111-111111111111"));
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var stored = await services.GetRequiredService<IFeeRefundRepository>()
+				.FindWithLinesAsync(result.RefundRequests.Single().RefundRequestId);
+			var checkerId = Guid.Parse(checker.DefaultRequestHeaders.GetValues("X-Test-UserId").Single());
+			stored!.ReviewedByUserId.ShouldBe(checkerId);
+			stored.Reservations.Where(x => x.Status == FeeRefundReservationStatus.Active).Sum(x => x.Amount)
+				.ShouldBe(1538m);
+			var audit = await services.GetRequiredService<IRepository<FinanceAuditEvent, Guid>>().GetListAsync(
+				x => x.EntityId == stored.Id && x.EntityType == FinanceAuditEntityTypes.FeeRefund &&
+					x.Action == FinanceAuditActions.Approve);
+			audit.Single().ActorUserId.ShouldBe(checkerId);
+			await uow.CompleteAsync();
 		}
 	}
 
@@ -156,7 +179,15 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		var refunds = (await administrator.GetFromJsonAsync<PagedResultDto<FeeRefundRequestDto>>(
 			$"/api/fee-refunds?studentId={draft.StudentId}&academicYearId={Factory.SeededAcademicYearId}", JsonOptions))!;
 		refunds.TotalCount.ShouldBe(automatic ? 1 : 0);
-		if (automatic) refunds.Items.Single().CalculatedAmount.ShouldBe(1538m);
+		if (automatic)
+		{
+			detail.RefundRequests.Single().Status.ShouldBe(nameof(FeeRefundStatus.Approved));
+			var refund = refunds.Items.Single();
+			refund.Status.ShouldBe(FeeRefundStatus.Approved);
+			refund.ApprovedAmount.ShouldBe(1538m);
+			refund.ProcessedAmount.ShouldBe(0m);
+			refund.Settlements.ShouldBeEmpty();
+		}
 	}
 
 	private async Task<System.Net.Http.HttpClient> CreatePersistedCheckerClientAsync()

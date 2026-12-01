@@ -27,8 +27,7 @@ public partial class ChargeAppService
 		using var uow = unitOfWorkManager.Begin(isTransactional: true);
 		await EnsureAcademicYearExistsAsync(academicYearId);
 		var category = await chargeCategoryRepository.GetAsync(input.ChargeCategoryId);
-		var isClassTeacher = await financeScopeAccessService.IsClassTeacherRequestUserAsync();
-		var approvalNotRequired = !category.IsApprovalRequired && !isClassTeacher;
+		var approvalNotRequired = !category.IsApprovalRequired;
 		var autoApprove = approvalNotRequired || await userScopeService.IsAdminUserAsync(currentUser.Id!.Value);
 		if (autoApprove && !approvalNotRequired)
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve);
@@ -46,8 +45,6 @@ public partial class ChargeAppService
 			input.ChargeName, input.ChargeCategoryId, input.PurposeDescription,
 			input.Amount, input.DueDate, (ChargePriority)input.Priority,
 			audience, snapshot, currentUser.Id!.Value, input.AdditionalNotes, permittedStudents);
-		if (isClassTeacher)
-			request.SetProperty("IsApprovalRequiredAtCreation", true);
 
 		await CurrentUnitOfWork!.SaveChangesAsync();
 
@@ -146,8 +143,6 @@ public partial class ChargeAppService
 		var approvedLines = input.StudentIds is { Count: > 0 }
 			? pendingLines.Where(line => line.StudentId.HasValue && input.StudentIds.Contains(line.StudentId.Value)).ToList()
 			: pendingLines;
-		await EnsureChargeReviewerAsync(request, approvedLines.Where(line => line.StudentId.HasValue).Select(line => line.StudentId!.Value),
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve);
 		var (processed, remaining) = await chargeRequestManager.ApproveLinesAsync(
 			request, input.StudentIds, currentUser.Id!.Value, input.ApprovalNotes);
 		await chargeRequestRepository.UpdateAsync(request, autoSave: false);
@@ -191,14 +186,6 @@ public partial class ChargeAppService
 		if (CurrentUser.Id == request.RequestorId)
 			throw new BusinessException(FinanceChargeErrorCodes.ChargeApproverCannotBeRequestor)
 				.WithData("Message", "The approver must differ from the charge requestor");
-		var pendingLines = await chargeRepository.GetListAsync(
-			c => c.ChargeRequestId == request.Id && c.Status == ChargeStatus.Pending);
-		var selectedLines = input.StudentIds is { Count: > 0 }
-			? pendingLines.Where(line => line.StudentId.HasValue && input.StudentIds.Contains(line.StudentId.Value)).ToList()
-			: pendingLines;
-		await EnsureChargeReviewerAsync(request, selectedLines.Where(line => line.StudentId.HasValue).Select(line => line.StudentId!.Value),
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject);
-
 		var (processed, remaining) = await chargeRequestManager.RejectLinesAsync(
 			request, input.StudentIds, currentUser.Id!.Value, input.RejectionReason);
 		await chargeRequestRepository.UpdateAsync(request, autoSave: false);

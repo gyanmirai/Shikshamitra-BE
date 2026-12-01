@@ -2,9 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.Common;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments;
@@ -21,28 +19,14 @@ public partial class FinanceScopeAccessService
 	{
 		if (!CurrentUser.Id.HasValue || !CurrentTenant.Id.HasValue)
 			throw new AbpAuthorizationException("Fee collection context is unavailable.");
-		var identity = await GetActiveIdentityAsync(CurrentUser.Id.Value);
-		var scope = await LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>()
+		await GetActiveIdentityAsync(CurrentUser.Id.Value);
+		var scope = await LazyServiceProvider.LazyGetRequiredService<IFinanceAcademicScopeAccessService>()
 			.GetCurrentUserScopeAsync();
 		var query = (await LazyServiceProvider
 			.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetQueryableAsync())
 			.Where(account => account.TenantId == CurrentTenant.Id &&
 				account.AcademicYearId == academicYearId);
 		query = FinanceFeeAccountScopeQueryBuilder.ApplyScope(query, scope);
-		if (!scope.IsAdmin)
-		{
-			var employee = await GetCurrentTenantEmployeeAsync(CurrentUser.Id.Value, cancellationToken);
-			if (employee != null && employee.EmployeeStatusType != EmployeeStatusType.Active)
-				return query.Where(_ => false).Select(account => account.Id);
-			if (await HasClassTeacherHistoryAsync(identity.Id, employee, cancellationToken))
-			{
-				var currentIds = await GetScopedStudentIdsQueryAsync();
-				var historicalIds = (await GetScopedFeeCollectionEnrollmentsQueryAsync(
-					academicYearId, cancellationToken)).Select(enrollment => enrollment.StudentId);
-				query = FinanceFeeAccountScopeQueryBuilder.ApplyLinkedStudentCap(
-					query, currentIds.Concat(historicalIds));
-			}
-		}
 		return query.Select(account => account.Id);
 	}
 
@@ -63,8 +47,8 @@ public partial class FinanceScopeAccessService
 	{
 		if (!CurrentUser.Id.HasValue || !CurrentTenant.Id.HasValue || academicYearId == Guid.Empty)
 			throw new AbpAuthorizationException("Fee collection context is unavailable.");
-		var identity = await GetActiveIdentityAsync(CurrentUser.Id.Value);
-		var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value, cancellationToken);
+		await GetActiveIdentityAsync(CurrentUser.Id.Value);
+		var scope = await userScopeService.GetAssignedAcademicScopeAsync(CurrentUser.Id.Value, cancellationToken);
 		var enrollments = (await LazyServiceProvider
 			.LazyGetRequiredService<IRepository<StudentEnrollment, Guid>>().GetQueryableAsync())
 			.Where(enrollment => enrollment.TenantId == CurrentTenant.Id &&
@@ -86,20 +70,7 @@ public partial class FinanceScopeAccessService
 					 Enumerable.Contains(scope.WildcardMediumBoardIds,
 						standard.EducationMediumStage.EducationMedium.EducationBoardId)))));
 		}
-		if (scope.IsAdmin) return enrollments;
-		var employee = await GetCurrentTenantEmployeeAsync(CurrentUser.Id.Value, cancellationToken);
-		if (employee != null && employee.EmployeeStatusType != EmployeeStatusType.Active)
-			return enrollments.Where(_ => false);
-		if (!await HasClassTeacherHistoryAsync(identity.Id, employee, cancellationToken))
-			return enrollments;
-		if (employee == null) return enrollments.Where(_ => false);
-		var assignments = (await classTeacherRepository.GetQueryableAsync()).Where(assignment =>
-			assignment.TenantId == CurrentTenant.Id && assignment.TeacherId == employee.Id &&
-			assignment.Status == ClassTeacherAssignmentStatus.Active &&
-			assignment.AcademicYearId == academicYearId);
-		return enrollments.Where(enrollment => assignments.Any(assignment =>
-			assignment.StandardId == enrollment.StandardId &&
-			assignment.DivisionId == enrollment.DivisionId));
+		return enrollments;
 	}
 
 	public async Task<IQueryable<Guid>> GetScopedFeeCollectionEnrollmentIdsQueryAsync(

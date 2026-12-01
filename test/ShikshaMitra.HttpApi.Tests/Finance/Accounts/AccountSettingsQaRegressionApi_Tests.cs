@@ -76,6 +76,36 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
     }
 
     [Fact]
+    public async Task Bank_default_moves_to_an_active_account_and_protects_it_from_deactivation()
+    {
+        await EnsureAcademicScopeAsync();
+        var first = await CreateDefaultTestBankAsync();
+        var second = await CreateDefaultTestBankAsync();
+        string BankUrl(JsonElement bank) => $"/api/bank-accounts/{bank.GetProperty("id").GetGuid()}";
+        async Task SetDefault(JsonElement bank) =>
+            (await Client.PutAsJsonAsync($"{BankUrl(bank)}/default",
+                new { concurrencyStamp = bank.GetProperty("concurrencyStamp").GetString() })).EnsureSuccessStatusCode();
+
+        await SetDefault(first);
+        var current = await GetAndReadAsync<JsonElement>(BankUrl(first));
+        current.GetProperty("isDefault").GetBoolean().ShouldBeTrue();
+        var blocked = await Client.PatchAsJsonAsync($"{BankUrl(first)}/status", new
+        {
+            isActive = false,
+            deactivationReason = "Closed",
+            concurrencyStamp = current.GetProperty("concurrencyStamp").GetString()
+        });
+        blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await blocked.Content.ReadAsStringAsync()).ShouldContain(AccountSettingErrorCodes.BankDefaultRequiresReplacement);
+
+        await SetDefault(second);
+        (await GetAndReadAsync<JsonElement>(BankUrl(first))).GetProperty("isDefault").GetBoolean().ShouldBeFalse();
+        (await GetAndReadAsync<JsonElement>(BankUrl(second))).GetProperty("isDefault").GetBoolean().ShouldBeTrue();
+        var history = await GetAndReadAsync<JsonElement>($"{BankUrl(second)}/versions");
+        history.ToString().ShouldContain("IsDefault");
+    }
+
+    [Fact]
     public async Task Bank_list_retains_masked_UPI_and_history_never_exposes_payment_identifiers()
     {
         await EnsureAcademicScopeAsync();
@@ -94,10 +124,12 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
         var update = await Client.PutAsJsonAsync($"/api/bank-accounts/{id}", new { bankName = name, branchName = "Updated Branch", accountHolderName = "School 10 & Co", accountType = 1, accountNumber = account, ifscCode = "QAAA0123456", upiId = "private.bank@qa", purpose = "शुल्क", effectiveFrom = "2026-10-14T00:00:00Z", concurrencyStamp = created.GetProperty("concurrencyStamp").GetString() });
         update.EnsureSuccessStatusCode();
         var edited = await update.Content.ReadFromJsonAsync<JsonElement>();
+        var wasDefault = edited.GetProperty("isDefault").GetBoolean();
+        edited = await ReplaceDefaultIfNeededAsync(edited);
         var status = await Client.PatchAsJsonAsync($"/api/bank-accounts/{id}/status", new { isActive = false, deactivationReason = "QA regression", concurrencyStamp = edited.GetProperty("concurrencyStamp").GetString() });
         status.EnsureSuccessStatusCode();
         var history = await GetAndReadAsync<JsonElement>($"/api/bank-accounts/{id}/versions");
-        history.GetProperty("items").GetArrayLength().ShouldBe(3);
+        history.GetProperty("items").GetArrayLength().ShouldBe(wasDefault ? 4 : 3);
         history.ToString().ShouldContain("Updated Branch");
         history.ToString().ShouldContain("IsActive");
         history.ToString().ShouldNotContain(account);
@@ -192,6 +224,7 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
         problem.ShouldContain(AccountSettingErrorCodes.ActiveRecordCannotBeDeleted);
         problem.ShouldContain("Deactivate");
 
+        created = await ReplaceDefaultIfNeededAsync(created);
         var status = await Client.PatchAsJsonAsync($"{rowUrl}/status", new
         {
             isActive = false,
@@ -236,6 +269,7 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
             await cash.InsertAsync(collection, autoSave: true);
         });
 
+        created = await ReplaceDefaultIfNeededAsync(created);
         var status = await Client.PatchAsJsonAsync($"{rowUrl}/status", new
         {
             isActive = false,
@@ -271,6 +305,26 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
         if (!await students.AnyAsync(x => x.AcademicYearId == Factory.SeededAcademicYearId))
             await students.InsertAsync(new Student(Guid.NewGuid(), Guid.Parse(TestAuthHandler.TestTenantId), "Accounts", null, "QA", Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId, Factory.SeededStandardId, Factory.SeededDivisionId), autoSave: true);
     });
+
+    private Task<JsonElement> CreateDefaultTestBankAsync() => PostAndReadAsync<JsonElement>(
+        $"/api/bank-accounts?academicYearId={Factory.SeededAcademicYearId}", new
+        {
+            bankName = "Default test bank",
+            branchName = "Main",
+            accountHolderName = "School",
+            accountType = 0,
+            accountNumber = Random.Shared.NextInt64(100000000000, 999999999999).ToString(),
+            ifscCode = "QAAA0123456"
+        });
+
+    private async Task<JsonElement> ReplaceDefaultIfNeededAsync(JsonElement bank)
+    {
+        if (!bank.GetProperty("isDefault").GetBoolean()) return bank;
+        var replacement = await CreateDefaultTestBankAsync();
+        (await Client.PutAsJsonAsync($"/api/bank-accounts/{replacement.GetProperty("id").GetGuid()}/default",
+            new { concurrencyStamp = replacement.GetProperty("concurrencyStamp").GetString() })).EnsureSuccessStatusCode();
+        return await GetAndReadAsync<JsonElement>($"/api/bank-accounts/{bank.GetProperty("id").GetGuid()}");
+    }
 
     private async Task WithTenantUowAsync(Func<IServiceProvider, Task> action)
     {

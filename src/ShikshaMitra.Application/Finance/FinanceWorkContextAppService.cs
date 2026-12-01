@@ -4,8 +4,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
-using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.Divisions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -17,10 +17,9 @@ namespace ShikshaMitra.Finance;
 
 [RemoteService(false)]
 public class FinanceWorkContextAppService(
-	FinanceScopeAccessService scopeAccess,
 	IUserScopeService userScopes,
 	IPermissionChecker permissions,
-	IReadOnlyRepository<Student, Guid> students,
+	IReadOnlyRepository<Division, Guid> divisions,
 	IAcademicYearRepository years,
 	IIdentityUserRepository identities) : ApplicationService, IFinanceWorkContextAppService
 {
@@ -56,8 +55,15 @@ public class FinanceWorkContextAppService(
 				ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Reject]
 		};
 		var result = new FinanceWorkContextDto { AcademicYearId = academicYearId };
+		string[] additionalScopeViewPermissions =
+		[
+			ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View,
+			ShikshaMitraSubmodulePermissions.Finance.Fees_InvoiceReceipt.View,
+			ShikshaMitraSubmodulePermissions.Finance.Fees_StructureAssign.View
+		];
 		var capabilityGrants = (await permissions.IsGrantedAsync(capabilityNames.Values
 			.SelectMany(names => names)
+			.Concat(additionalScopeViewPermissions)
 			.Where(name => !string.IsNullOrEmpty(name))
 			.Distinct(StringComparer.Ordinal)
 			.ToArray())).Result;
@@ -74,25 +80,35 @@ public class FinanceWorkContextAppService(
 			};
 		}
 
-		result.CanViewAllTenant = await userScopes.IsAdminUserAsync(CurrentUser.Id.Value);
-		var isTeacher = await scopeAccess.IsClassTeacherRequestUserAsync();
-		result.ScopeLabel = result.CanViewAllTenant ? "Tenant-wide" :
-			isTeacher ? "Assigned classes and divisions" : "Accessible scope";
-		var visiblePermission = capabilityNames.FirstOrDefault(pair =>
-			result.RequestCapabilities[pair.Key].View).Value;
-		if (visiblePermission == null) return result;
+		var scope = await userScopes.GetAssignedAcademicScopeAsync(CurrentUser.Id.Value);
+		result.CanViewAllTenant = scope.IsAdmin;
+		result.ScopeLabel = scope.IsAdmin ? "Tenant-wide" : "Assigned academic scope";
+		if (!result.RequestCapabilities.Values.Any(capability => capability.View) &&
+			!additionalScopeViewPermissions.Any(name => capabilityGrants[name] == PermissionGrantResult.Granted))
+			return result;
 
-		var studentIds = await scopeAccess.GetRequestScopedStudentIdsQueryAsync(academicYearId, visiblePermission[0]);
-		var scopedStudents = (await students.GetQueryableAsync()).Where(student => studentIds.Contains(student.Id));
-		result.ScopeOptions = await AsyncExecuter.ToListAsync(scopedStudents
-			.Where(student => student.AcademicBoardId.HasValue && student.AcademicMediumStageId.HasValue &&
-				student.StandardId.HasValue && student.DivisionId.HasValue)
-			.Select(student => new FinanceScopeOptionDto
+		var placements = (await divisions.GetQueryableAsync())
+			.Where(division => division.TenantId == CurrentTenant.Id &&
+				division.Standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId == academicYearId)
+			.Select(division => new FinanceScopeOptionDto
 			{
-				BoardId = student.AcademicBoardId!.Value, MediumId = student.AcademicMediumId,
-				StageId = student.AcademicMediumStageId!.Value,
-				StandardId = student.StandardId!.Value, DivisionId = student.DivisionId!.Value
-			}).Distinct());
+				BoardId = division.Standard.EducationMediumStage.EducationMedium.EducationBoardId,
+				MediumId = division.Standard.EducationMediumStage.EducationMediumId,
+				StageId = division.Standard.EducationMediumStageId,
+				StandardId = division.StandardId, DivisionId = division.Id
+			});
+		if (!scope.IsAdmin && !scope.HasWildcardAcademicYear &&
+			!Enumerable.Contains(scope.WildcardBoardAcademicYearIds, academicYearId))
+		{
+			if (!scope.HasAnyAccess || !Enumerable.Contains(scope.AcademicYearIds, academicYearId)) return result;
+			placements = placements.Where(placement =>
+				Enumerable.Contains(scope.WildcardMediumBoardIds, placement.BoardId) ||
+				Enumerable.Contains(scope.WildcardMediumStageMediumIds, placement.MediumId) ||
+				Enumerable.Contains(scope.WildcardStandardMediumStageIds, placement.StageId) ||
+				Enumerable.Contains(scope.WildcardDivisionStandardIds, placement.StandardId) ||
+				Enumerable.Contains(scope.DivisionIds, placement.DivisionId));
+		}
+		result.ScopeOptions = await AsyncExecuter.ToListAsync(placements);
 		return result;
 	}
 }

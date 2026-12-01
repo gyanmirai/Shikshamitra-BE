@@ -9488,6 +9488,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("IsDeleted")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -9533,6 +9536,14 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "AcademicYearId", "NormalizedCode")
                         .IsUnique();
+
+                    b.HasIndex(new[] { "AcademicYearId" }, "IX_Finance_BankAccounts_HostDefault")
+                        .IsUnique()
+                        .HasFilter("\"TenantId\" IS NULL AND \"IsDeleted\" = false AND \"IsDefault\" = true");
+
+                    b.HasIndex(new[] { "TenantId", "AcademicYearId" }, "IX_Finance_BankAccounts_TenantDefault")
+                        .IsUnique()
+                        .HasFilter("\"TenantId\" IS NOT NULL AND \"IsDeleted\" = false AND \"IsDefault\" = true");
 
                     b.ToTable("Finance_BankAccounts", (string)null);
                 });

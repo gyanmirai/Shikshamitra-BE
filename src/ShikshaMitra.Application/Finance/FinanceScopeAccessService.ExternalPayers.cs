@@ -14,7 +14,7 @@ public partial class FinanceScopeAccessService
 	{
 		if (!CurrentUser.Id.HasValue || !CurrentTenant.Id.HasValue) throw new AbpAuthorizationException();
 		await GetActiveIdentityAsync(CurrentUser.Id.Value);
-		var scope = await LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>().GetCurrentUserScopeAsync();
+		var scope = await LazyServiceProvider.LazyGetRequiredService<IFinanceAcademicScopeAccessService>().GetCurrentUserScopeAsync();
 		var employees = (await employeeRepository.GetQueryableAsync()).Where(row => row.TenantId == CurrentTenant.Id);
 		if (scope.TenantId != CurrentTenant.Id || !HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
 			return employees.Where(_ => false).Select(row => row.Id);

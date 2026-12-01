@@ -24,16 +24,26 @@ public partial class FeeCollectionSummaryQueryService
 	{
 		EnsureSummaryContextIsValid(input);
 		var studentQuery = await BuildFilteredStudentQueryAsync(input, cancellationToken);
-		var payerKeys = studentQuery.Select(s => new { StudentId = (Guid?)s.Id, FinanceFeeAccountId = (Guid?)null,
-			FirstName = (string?)s.FirstName, LastName = (string?)s.LastName });
+		var payerKeys = studentQuery.Select(s => new
+		{
+			StudentId = (Guid?) s.Id,
+			FinanceFeeAccountId = (Guid?) null,
+			FirstName = (string?) s.FirstName,
+			LastName = (string?) s.LastName
+		});
 		if (!input.StudentRecordsOnly)
 		{
 			var accountQuery = await BuildFilteredFeeAccountQueryAsync(input, studentQuery.Select(s => s.Id));
 			var singleAccountStudentIds = accountQuery.Where(a => a.StudentId.HasValue)
 				.GroupBy(a => a.StudentId!.Value).Where(group => group.Count() == 1).Select(group => group.Key);
 			payerKeys = payerKeys.Where(key => !singleAccountStudentIds.Contains(key.StudentId!.Value))
-				.Concat(accountQuery.Select(a => new { a.StudentId, FinanceFeeAccountId = (Guid?)a.Id,
-					FirstName = (string?)a.ApplicantName, LastName = (string?)null }));
+				.Concat(accountQuery.Select(a => new
+				{
+					a.StudentId,
+					FinanceFeeAccountId = (Guid?) a.Id,
+					FirstName = (string?) a.ApplicantName,
+					LastName = (string?) null
+				}));
 		}
 		var totalCount = await AsyncExecuter.CountAsync(payerKeys, cancellationToken);
 		if (totalCount == 0) return ([], [], null, 0);
@@ -84,8 +94,18 @@ public partial class FeeCollectionSummaryQueryService
 		}
 		var students = await AsyncExecuter.ToListAsync(studentQuery.Select(s => new
 		{
-			s.Id, s.FirstName, s.MiddleName, s.LastName, s.GrNumber, s.GrNo, s.RollNo,
-			s.StandardId, s.DivisionId, s.Standard, s.Division, s.FeeStructureId,
+			s.Id,
+			s.FirstName,
+			s.MiddleName,
+			s.LastName,
+			s.GrNumber,
+			s.GrNo,
+			s.RollNo,
+			s.StandardId,
+			s.DivisionId,
+			s.Standard,
+			s.Division,
+			s.FeeStructureId,
 			s.AcademicYearId
 		}), cancellationToken);
 		if (students.Count == 0 && accounts.Count == 0) return ([], [], null);
@@ -96,8 +116,13 @@ public partial class FeeCollectionSummaryQueryService
 			(await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentEnrollment, Guid>>()
 				.GetQueryableAsync()).Where(enrollment => enrollment.AcademicYearId == input.AcademicYearId &&
 					Enumerable.Contains(historicalIds, enrollment.StudentId))
-				.Select(enrollment => new { enrollment.StudentId, enrollment.StandardId,
-					enrollment.DivisionId, enrollment.RollNumber }), cancellationToken);
+				.Select(enrollment => new
+				{
+					enrollment.StudentId,
+					enrollment.StandardId,
+					enrollment.DivisionId,
+					enrollment.RollNumber
+				}), cancellationToken);
 		var placementMap = historicalPlacements.GroupBy(p => p.StudentId)
 			.ToDictionary(group => group.Key, group => group.First());
 		var assignedHistoricalIds = await AsyncExecuter.ToListAsync(
@@ -126,22 +151,30 @@ public partial class FeeCollectionSummaryQueryService
 		HashSet<Guid> rosterLinkedStudents = input.StudentRecordsOnly ? linkedStudentIds.ToHashSet() : [];
 		var rows = students.Where(s => (pageStudentIds is null || pageStudentIds.Contains(s.Id))
 			&& !singleAccountStudents.Contains(s.Id)).Select(s => new FeeCollectionRawRow
-		{
-			StudentId = s.Id, FirstName = s.FirstName, MiddleName = s.MiddleName, LastName = s.LastName,
-			GrNo = string.IsNullOrWhiteSpace(s.GrNumber) ? s.GrNo?.ToString() ?? string.Empty : s.GrNumber,
-			RollNo = placementMap.TryGetValue(s.Id, out var placement) ? placement.RollNumber?.ToString() ?? string.Empty : s.RollNo?.ToString() ?? string.Empty,
-			StandardId = placementMap.TryGetValue(s.Id, out var placed) ? placed.StandardId ?? Guid.Empty : s.StandardId ?? Guid.Empty,
-			StandardName = placementMap.TryGetValue(s.Id, out var named) && named.StandardId.HasValue
+			{
+				StudentId = s.Id,
+				FirstName = s.FirstName,
+				MiddleName = s.MiddleName,
+				LastName = s.LastName,
+				GrNo = string.IsNullOrWhiteSpace(s.GrNumber) ? s.GrNo?.ToString() ?? string.Empty : s.GrNumber,
+				RollNo = placementMap.TryGetValue(s.Id, out var placement) ? placement.RollNumber?.ToString() ?? string.Empty : s.RollNo?.ToString() ?? string.Empty,
+				StandardId = placementMap.TryGetValue(s.Id, out var placed) ? placed.StandardId ?? Guid.Empty : s.StandardId ?? Guid.Empty,
+				StandardName = placementMap.TryGetValue(s.Id, out var named) && named.StandardId.HasValue
 				? standardNames.GetValueOrDefault(named.StandardId.Value) ?? string.Empty : s.Standard?.Name ?? string.Empty,
-			DivisionId = placementMap.TryGetValue(s.Id, out var divided) ? divided.DivisionId ?? Guid.Empty : s.DivisionId ?? Guid.Empty,
-			DivisionName = placementMap.TryGetValue(s.Id, out var division) && division.DivisionId.HasValue
+				DivisionId = placementMap.TryGetValue(s.Id, out var divided) ? divided.DivisionId ?? Guid.Empty : s.DivisionId ?? Guid.Empty,
+				DivisionName = placementMap.TryGetValue(s.Id, out var division) && division.DivisionId.HasValue
 				? divisionNames.GetValueOrDefault(division.DivisionId.Value) ?? string.Empty : s.Division?.Name ?? string.Empty,
-			IsFeeStructureAssigned = s.AcademicYearId == input.AcademicYearId
+				IsFeeStructureAssigned = s.AcademicYearId == input.AcademicYearId
 				? s.FeeStructureId.HasValue || rosterLinkedStudents.Contains(s.Id)
 				: assignedHistoricalSet.Contains(s.Id),
-			TotalFees = 0d, PaidFees = 0d, OutstandingFees = 0d, OverdueFees = 0d,
-			TotalCharges = 0d, PaidCharges = 0m, PendingCharges = 0d
-		}).ToList();
+				TotalFees = 0d,
+				PaidFees = 0d,
+				OutstandingFees = 0d,
+				OverdueFees = 0d,
+				TotalCharges = 0d,
+				PaidCharges = 0m,
+				PendingCharges = 0d
+			}).ToList();
 		if (input.StudentRecordsOnly)
 			return (rows, singleAccountStudents, accounts.ToDictionary(account => account.Id, account => account.StudentId!.Value));
 
@@ -150,16 +183,24 @@ public partial class FeeCollectionSummaryQueryService
 			var linkedStudent = account.StudentId.HasValue ? studentMap.GetValueOrDefault(account.StudentId.Value) : null;
 			var row = new FeeCollectionRawRow
 			{
-				StudentId = account.StudentId, FinanceFeeAccountId = account.Id, FirstName = account.ApplicantName,
+				StudentId = account.StudentId,
+				FinanceFeeAccountId = account.Id,
+				FirstName = account.ApplicantName,
 				GrNo = string.IsNullOrWhiteSpace(linkedStudent?.GrNumber)
 					? linkedStudent?.GrNo?.ToString() ?? string.Empty : linkedStudent.GrNumber,
 				RollNo = linkedStudent?.RollNo?.ToString() ?? string.Empty,
-				StandardId = account.StandardId, StandardName = standardNames.GetValueOrDefault(account.StandardId) ?? string.Empty,
+				StandardId = account.StandardId,
+				StandardName = standardNames.GetValueOrDefault(account.StandardId) ?? string.Empty,
 				DivisionId = account.DivisionId ?? Guid.Empty,
 				DivisionName = account.DivisionId.HasValue ? divisionNames.GetValueOrDefault(account.DivisionId.Value) ?? string.Empty : string.Empty,
 				IsFeeStructureAssigned = true,
-				TotalFees = 0d, PaidFees = 0d, OutstandingFees = 0d, OverdueFees = 0d,
-				TotalCharges = 0d, PaidCharges = 0m, PendingCharges = 0d
+				TotalFees = 0d,
+				PaidFees = 0d,
+				OutstandingFees = 0d,
+				OverdueFees = 0d,
+				TotalCharges = 0d,
+				PaidCharges = 0m,
+				PendingCharges = 0d
 			};
 			rows.Add(row);
 		}
@@ -209,25 +250,25 @@ public partial class FeeCollectionSummaryQueryService
 		foreach (var due in dues)
 		{
 			if (!rowsByPayer.TryGetValue(FinanceReportPayerKey.From(due.StudentId, due.FinanceFeeAccountId), out var row)) continue;
-			row.TotalFees += (double)(due.OriginalAmount - due.GetOptionalServiceCancellationAmount());
+			row.TotalFees += (double) (due.OriginalAmount - due.GetOptionalServiceCancellationAmount());
 			// Collection history stays gross; cash returned is reported independently.
-			row.PaidFees += (double)due.PaidAmount;
+			row.PaidFees += (double) due.PaidAmount;
 			row.RefundAmount += due.RefundedAmount;
 			// Pending includes every unpaid obligation, including installments not yet demanded.
-			row.OutstandingFees += (double)due.OutstandingAmount;
-			if (isOverdue(due)) row.OverdueFees += (double)due.OutstandingAmount;
+			row.OutstandingFees += (double) due.OutstandingAmount;
+			if (isOverdue(due)) row.OverdueFees += (double) due.OutstandingAmount;
 			var lateBalance = lateBalances[due.Id];
-			row.TotalCharges += (double)Math.Max(0m, lateBalance.Total - lateBalance.WaivedAmount);
+			row.TotalCharges += (double) Math.Max(0m, lateBalance.Total - lateBalance.WaivedAmount);
 			row.PaidCharges += lateBalance.PaidAmount;
-			row.PendingCharges += (double)lateBalance.PendingAmount;
+			row.PendingCharges += (double) lateBalance.PendingAmount;
 		}
 		var charges = await BuildChargeAggregatesByStudentAsync(studentIds, input.AcademicYearId, cancellationToken);
 		foreach (var item in charges)
 		{
 			if (!rowsByPayer.TryGetValue(FinanceReportPayerKey.From(item.Key, null), out var row)) continue;
-			row.TotalCharges += (double)item.Value.TotalCharges;
+			row.TotalCharges += (double) item.Value.TotalCharges;
 			row.PaidCharges += item.Value.PaidCharges;
-			row.PendingCharges += (double)item.Value.PendingCharges;
+			row.PendingCharges += (double) item.Value.PendingCharges;
 		}
 		var concessions = await AsyncExecuter.ToListAsync((await concessionRequestRepository.GetQueryableAsync())
 			.Where(c => studentIds.Contains(c.StudentId) && c.AcademicYearId == input.AcademicYearId &&
@@ -235,8 +276,8 @@ public partial class FeeCollectionSummaryQueryService
 			.GroupBy(c => c.StudentId).Select(g => new
 			{
 				StudentId = g.Key,
-				Amount = (g.SelectMany(c => c.ConcessionDueFeeAllocations).Sum(a => (double?)a.ConcessionAmount) ?? 0d) -
-					(g.SelectMany(c => c.ConcessionReversals).Sum(r => (double?)r.Amount) ?? 0d)
+				Amount = (g.SelectMany(c => c.ConcessionDueFeeAllocations).Sum(a => (double?) a.ConcessionAmount) ?? 0d) -
+					(g.SelectMany(c => c.ConcessionReversals).Sum(r => (double?) r.Amount) ?? 0d)
 			}), cancellationToken);
 		foreach (var concession in concessions)
 			if (rowsByPayer.TryGetValue(FinanceReportPayerKey.From(concession.StudentId, null), out var row))
@@ -271,7 +312,7 @@ public partial class FeeCollectionSummaryQueryService
 			return result;
 
 		var chargeIds = approvedCharges.Select(c => c.Id).Distinct().ToList();
-		var metaQ     = await feeRecordMetadataRepository.GetQueryableAsync();
+		var metaQ = await feeRecordMetadataRepository.GetQueryableAsync();
 
 		var chargeCollQ = await chargeCollectionRecordRepository.GetQueryableAsync();
 		var paymentFacts = await AsyncExecuter.ToListAsync(
@@ -291,7 +332,7 @@ public partial class FeeCollectionSummaryQueryService
 
 		foreach (var group in approvedCharges.GroupBy(c => c.StudentId))
 		{
-			var total   = 0m;
+			var total = 0m;
 			var paid = 0m;
 			var pending = 0m;
 			foreach (var charge in group)

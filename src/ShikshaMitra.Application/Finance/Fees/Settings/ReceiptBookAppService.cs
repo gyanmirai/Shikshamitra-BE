@@ -27,7 +27,7 @@ public partial class ReceiptBookAppService(
 	IEducationBoardRepository educationBoardRepository,
 	IEducationMediumRepository educationMediumRepository,
 	IEducationMediumStageRepository educationMediumStageRepository,
-	IUserScopeAccessService scopeAccess,
+	IFinanceAcademicScopeAccessService scopeAccess,
 	IRepository<FeeStructure, Guid> feeStructureRepository,
 	IRepository<FeeStructureMetadata, Guid> feeStructureMetadataRepository,
 	IFeePaymentReceiptRepository paymentReceiptRepository,

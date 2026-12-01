@@ -193,7 +193,7 @@ Selecting `AllFees` includes settled paid installments even when the assignment 
 Selecting an unpaid-only policy excludes paid installments; an unselected request retains its assignment-based context.
 These reads do not replace the assignment's historical policy snapshot.
 
-Approval stores immutable paid amounts by due row in the request's audited extra properties. When automatic creation is enabled, approval creates linked refunds atomically, grouped by settled fee receipt. When disabled, approval retains the overpayment and creates no refund request.
+Approval stores immutable paid amounts by due row in the request's audited extra properties. When automatic creation is enabled, approval groups linked refunds by settled fee receipt, approves them, and reserves their source balances in the same transaction. The refund audit records the concession approver. When disabled, approval retains the overpayment for manual refund creation and review.
 
 Administrator Create and Submit flush approved changes inside the existing transaction before reading the response detail, so the immediate response includes the linked refund requests.
 

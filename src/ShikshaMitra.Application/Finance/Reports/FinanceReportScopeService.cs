@@ -20,7 +20,7 @@ namespace ShikshaMitra.Finance.Reports;
 
 public class FinanceReportScopeService(
     FinanceReportRequestGuard requestGuard,
-    IUserScopeAccessService userScopeAccessService,
+    IFinanceAcademicScopeAccessService userScopeAccessService,
     IRepository<AcademicYear, Guid> academicYearRepository,
     IRepository<EducationBoard, Guid> boardRepository,
     IRepository<EducationMedium, Guid> mediumRepository,

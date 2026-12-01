@@ -29,7 +29,7 @@ public partial class StudentFeeStructureAppService
 	{
 		if (year == Guid.Empty) throw new BusinessException(AssignmentErrorCodes.InvalidInput);
 		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
-		var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
+		var scope = await userScopeService.GetAssignedAcademicScopeAsync(CurrentUser.Id.Value);
 		var students = await studentRepository.GetQueryableAsync();
 		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
 		var structures = await feeStructureRepository.GetQueryableAsync();

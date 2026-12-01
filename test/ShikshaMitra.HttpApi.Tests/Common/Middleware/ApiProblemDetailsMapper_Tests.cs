@@ -46,6 +46,7 @@ public class ApiProblemDetailsMapper_Tests
 	[InlineData(PaymentTermErrorCodes.DeleteWithReferences)]
 	[InlineData(PaymentTermErrorCodes.DeleteRequiresDraft)]
 	[InlineData(PaymentTermErrorCodes.DeleteBoardDefault)]
+	[InlineData(PaymentTermErrorCodes.DefaultTermRequired)]
 	[InlineData(PaymentTermErrorCodes.DuplicateCode)]
 	[InlineData(PaymentTermErrorCodes.DuplicateName)]
 	[InlineData(ConcessionTypeErrorCodes.CannotDeleteInUse)]

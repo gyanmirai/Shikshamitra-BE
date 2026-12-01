@@ -46,7 +46,7 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 	private readonly IRepository<EducationBoard, Guid> boardRepository;
 	private readonly IRepository<StudentFeeStructure, Guid> studentStructureRepository;
 	private readonly IDataFilter dataFilter;
-	private readonly IUserScopeAccessService scopeAccess;
+	private readonly IFinanceAcademicScopeAccessService scopeAccess;
 	private readonly FeeHeadAccountingManager accountingManager;
 	private readonly PaymentTermScheduleResolver scheduleResolver;
 	private readonly IFeeStructureRevisionLock revisionLock;
@@ -68,7 +68,7 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		IRepository<EducationBoard, Guid> boardRepository,
 		IRepository<StudentFeeStructure, Guid> studentStructureRepository,
 		IDataFilter dataFilter,
-		IUserScopeAccessService scopeAccess,
+		IFinanceAcademicScopeAccessService scopeAccess,
 		FeeHeadAccountingManager accountingManager,
 		PaymentTermScheduleResolver scheduleResolver,
 		IFeeStructureRevisionLock revisionLock
@@ -221,8 +221,6 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		List<FeeStructure> siblings;
 		using (dataFilter.Disable<ISoftDelete>())
 			siblings = await feeStructureRepository.GetListAsync(x => x.RevisionRootId == previous.RevisionRootId);
-		if (siblings.Where(x => x.IsLocked).Max(x => x.RevisionNumber) != previous.RevisionNumber)
-			throw new BusinessException(FeeStructureErrorCodes.ConcurrencyConflict);
 		var candidate = ToRequest(previous);
 		await CheckAttachmentsAsync(candidate, null);
 		var entity = new FeeStructure(input.RequestId ?? GuidGenerator.Create(), CurrentTenant.Id, previous.FeeStructureMetadataId, previous.StandardId, previous.Name);

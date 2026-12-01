@@ -312,17 +312,11 @@ public class EfCoreChargeRequestRepository(
 		IQueryable<ChargeRequest> requests, IQueryable<Charge> allLines,
 		ChargeRequestReadScope scope)
 	{
-		var ownStudentIds = scope.OwnStudentIds.Distinct().ToArray();
-		var reviewerStudentIds = scope.ReviewerStudentIds.Distinct().ToArray();
-		var reportingMakerIds = scope.ReportingMakerIds.Distinct().ToArray();
-		var nonEmployeeMakerIds = scope.NonEmployeeMakerIds;
+		var studentIds = scope.StudentIds.Distinct().ToArray();
 		return requests.Where(request =>
 			allLines.Any(line => line.ChargeRequestId == request.Id) &&
 			!allLines.Any(line => line.ChargeRequestId == request.Id &&
-				!(line.StudentId.HasValue && (Enumerable.Contains(ownStudentIds, line.StudentId.Value) ||
-					Enumerable.Contains(reviewerStudentIds, line.StudentId.Value) &&
-					(Enumerable.Contains(reportingMakerIds, request.RequestorId) ||
-					 nonEmployeeMakerIds.Contains(request.RequestorId))))));
+				(!line.StudentId.HasValue || !Enumerable.Contains(studentIds, line.StudentId.Value))));
 	}
 
 	private async Task<Dictionary<Guid, ChargePaymentProgress>> GetPaymentProgressAsync(

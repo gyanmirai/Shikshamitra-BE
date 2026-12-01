@@ -27,7 +27,7 @@ This is an intentional exception to the [Finance Engineering Constitution](./con
 | New refund `CreateAsync` and submission of the creator's draft `SubmitAsync` | Request approved and source payment reservations made in the same serializable transaction | Submitted for review | Receipt/assignment/policy validation, allowed payout method, expense category and bank routing, reservation uniqueness and audit |
 | Staff adjustment `CreateAsync` | Applied or Partially Applied in the creation transaction | Pending for review | Adjustment source reservations, same-student and academic-year allocation, due balances, audit, and Approved worklist counts |
 
-Approval means authorization of a refund request, **not cash disbursement**. Recording and confirming the payout remains a separate permissioned workflow. Refunds automatically generated from concession approval are system-created linked requests and keep their current submitted/checker behavior. A replacement refund follows the new-refund rule only when an admin explicitly creates it and all replacement validations pass.
+Recording and confirming a payout is a separate permissioned workflow. Refunds generated when a concession is approved inherit that approval, including when an administrator submits and approves a concession in one command. The concession approver is recorded on each generated refund, and the transaction reserves the source balances. A replacement refund follows the new-refund rule only when an admin explicitly creates it and all replacement validations pass.
 
 ## Backend implementation contract
 

@@ -59,12 +59,14 @@ public static class ApiProblemDetailsMapper
 			FeeCollectionErrorCodes.IdempotencyConflict => StatusCodes.Status409Conflict,
 			AccountSettingErrorCodes.DuplicateName or AccountSettingErrorCodes.DuplicateCode or
 				AccountSettingErrorCodes.ActiveRecordCannotBeDeleted or AccountSettingErrorCodes.CategoryInUse or
-				AccountSettingErrorCodes.BankAccountInUse => StatusCodes.Status409Conflict,
+				AccountSettingErrorCodes.BankAccountInUse or AccountSettingErrorCodes.BankDefaultRequiresActive or
+					AccountSettingErrorCodes.BankDefaultRequiresReplacement => StatusCodes.Status409Conflict,
 			Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryInUse => StatusCodes.Status409Conflict,
 			FinanceFeeCategoryErrorCodes.CannotDeleteInUse or FinanceFeeHeadErrorCodes.CannotDeleteInUse or
 				FeeStructureErrorCodes.CannotDeleteInUse or ReceiptBookErrorCodes.CannotDeleteInUse or
 				ConcessionTypeErrorCodes.CannotDeleteInUse or ConcessionTypeErrorCodes.ActiveCannotBeDeleted or
 				PaymentTermErrorCodes.DeleteWithReferences or PaymentTermErrorCodes.DeleteRequiresDraft or
+				PaymentTermErrorCodes.DefaultTermRequired or
 				PaymentTermErrorCodes.DeleteBoardDefault or PaymentTermErrorCodes.DuplicateCode or
 				PaymentTermErrorCodes.DuplicateName => StatusCodes.Status409Conflict,
 			CollectionPolicyErrorCodes.DefaultPolicyCannotBeRemoved or CollectionPolicyErrorCodes.PolicyInUse or

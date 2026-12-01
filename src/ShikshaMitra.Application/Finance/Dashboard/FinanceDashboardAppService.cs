@@ -33,7 +33,7 @@ public class FinanceDashboardAppService(
     IConcessionRequestRepository concessionRepository,
     IFeeRefundRepository refundRepository,
     IAcademicYearRepository years,
-    IUserScopeAccessService userScope) : ApplicationService, IFinanceDashboardAppService
+    IFinanceAcademicScopeAccessService userScope) : ApplicationService, IFinanceDashboardAppService
 {
     public async Task<FinanceDashboardOverviewDto> GetOverviewAsync(Guid academicYearId, DateOnly? from = null,
         DateOnly? to = null, CancellationToken cancellationToken = default)

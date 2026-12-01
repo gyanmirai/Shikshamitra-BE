@@ -107,7 +107,6 @@ public partial class FeeAdjustmentAppService
         var existing = await feeAdjustmentRepository.GetWithDetailsAsync(id);
         await financeScopeAccessService.EnsureRequestStudentAccessibleAsync(existing.StudentId, existing.AcademicYearId,
             ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add);
-        await EnsureOwnerOrAdministratorAsync(existing);
         await financeScopeAccessService.EnsureRequestStudentAccessibleAsync(input.StudentId, academicYearId,
             ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add);
         existing.EnsurePending();
@@ -136,10 +135,13 @@ public partial class FeeAdjustmentAppService
         var request = await feeAdjustmentRepository.GetWithDetailsAsync(id);
         await financeScopeAccessService.EnsureRequestStudentAccessibleAsync(request.StudentId, request.AcademicYearId,
             ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Delete);
-        await EnsureOwnerOrAdministratorAsync(request);
         request.EnsurePending();
         await feeAdjustmentManager.ReleasePendingReservationAsync(request);
         await feeAdjustmentRepository.DeleteAsync(request);
+        var student = await studentRepository.GetAsync(request.StudentId);
+        await financeAuditWriter.WriteAsync(request.AcademicYearId, FinanceAuditEntityTypes.FeeAdjustment,
+            request.Id, request.VoucherNumber, FinanceAuditActions.Delete, "Pending fee adjustment deleted.",
+            BuildStudentContext(student, request.VoucherNumber));
         await uow.CompleteAsync();
     }
 

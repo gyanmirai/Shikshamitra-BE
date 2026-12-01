@@ -43,11 +43,7 @@ public record ChargeLineJoinResult(
 	Division Division);
 
 /// <summary>Complete-line visibility for request-level totals and counts.</summary>
-public sealed record ChargeRequestReadScope(
-	IReadOnlyCollection<Guid> OwnStudentIds,
-	IReadOnlyCollection<Guid> ReviewerStudentIds,
-	IReadOnlyCollection<Guid> ReportingMakerIds,
-	IQueryable<Guid> NonEmployeeMakerIds);
+public sealed record ChargeRequestReadScope(IReadOnlyCollection<Guid> StudentIds);
 
 public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 {

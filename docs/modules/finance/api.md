@@ -10,6 +10,30 @@ audience: humans-and-agents
 
 # Use Finance backend APIs
 
+## Staff access and academic scope
+
+The built-in `admin` role receives the eligible Finance action grants automatically. The configured
+administrator scope uses current school membership. Staff access requires the exact Finance action
+and an Academic Permission assignment configured in Security. The backend resolves the selected
+academic year, board, medium, stage, class, and division before serving scoped rows or applying a command.
+It uses explicit user and role scope assignments. Class Teacher assignments, synchronized academic
+access, and reporting relationships do not grant Finance scope. Missing scope yields no scoped results.
+
+Security groups the existing Finance grants under **View**, **Add**, and **Delete**. Add includes the
+feature's supported edit and decision grants. Delete includes its supported deletion or cancellation
+grants. The server still checks the exact action and the request state. A reviewer with the required
+grant and academic scope can decide another person's request. The existing administrator creation
+exception, independent review, and settlement safeguards still apply.
+
+`GET /api/finance/work-context?academicYearId={id}` returns request capabilities and scoped
+placement options from the selected year's academic setup for staff with a supported Finance View
+grant. The placement options include authorized divisions with no current enrollments.
+
+`GET /api/fee-adjustments/eligibility` accepts `replacingAdjustmentId` for a pending request
+belonging to the same student and academic year. This read additionally requires Adjustment Add.
+It calculates eligibility as if that request's reservation were released. The replacement command
+rechecks eligibility and updates the reservation in its transaction.
+
 ## Finance Dashboard
 
 Both reads require `ShikshaMitra.Module.Finance.Dashboard`, an active school identity, and access to
@@ -341,7 +365,7 @@ Concession requests select their policy at request time. `GET api/concession-req
 
 Drafts use `POST api/concession-request/drafts`, `PUT api/concession-request/{id}`, and `POST api/concession-request/{id}/submit`; the compatibility `POST api/concession-request` performs create-and-submit and requires both Add and Submit. `POST api/concession-requests/{id}/approval-preview` is the authoritative pre-commit approval calculation, and `POST api/concession-requests/{id}/reversal-preview` returns the balance impact before reversal. Approve repeats approval validation using the preview fingerprint and request/due stamps. Reverse repeats reversal validation using request and allocation due-row stamps. Detail and list responses expose state-derived `availableActions`; detail and student applications also expose the stored lifecycle `timeline` so clients do not infer legal transitions from labels.
 
-An `AllFees` concession policy permits paid installments. Approval preview reports the paid refund amount and `autoCreateRefund` mode. The pinned policy controls automatic creation on approval or manual creation through `POST /api/concession-request/{id}/refund-requests` (Refund Add plus Concession View, student scope, request stamp and idempotency key). Linked requests are grouped by settled source fee receipt. Concession detail reports `paidConcessionAmount`, `autoCreateRefund`, `canCreateRefundRequests`, and refund references for callers with Refund View. Each refund exposes `concessionRequestId`. Refund approval and settlement retain the normal Refund permissions and maker-checker flow; the payout method is selected during settlement. A linked refund blocks concession reversal until cancelled, rejected, or reversed, and linked concessions require a full reversal. See [the concession contract](./references/concession-policy-end-to-end.md#paid-concession-refund-creation).
+An `AllFees` concession policy permits paid installments. Approval preview reports the paid refund amount and `autoCreateRefund` mode. The pinned policy controls automatic creation and approval in the concession approval transaction, or manual creation through `POST /api/concession-request/{id}/refund-requests` (Refund Add plus Concession View, student scope, request stamp and idempotency key). Linked requests are grouped by settled source fee receipt. Automatically generated refunds reserve their source balances and return `Approved` with the concession approver recorded on the refund. Manually created refunds follow the ordinary Refund approval workflow. Staff select the payout method and record the payout with Refund Process permission. Concession detail reports `paidConcessionAmount`, `autoCreateRefund`, `canCreateRefundRequests`, and refund references for callers with Refund View. Each refund exposes `concessionRequestId`. A linked refund blocks concession reversal until cancelled, rejected, or reversed, and linked concessions require a full reversal. See [the concession contract](./references/concession-policy-end-to-end.md#paid-concession-refund-creation).
 
 Every retryable command requires its idempotency key; every mutation of an existing request requires the request concurrency stamp, and submit/approve also require the current preview fingerprint. Approval requires explicit due-row allocations and due-row stamps. Exact actions are `View`, `Add`, `Edit`, `Submit`, `Cancel`, `UploadDocument`, `ViewDocument`, `Delete`, `Approve`, `Reject`, and `Reverse` under `Finance.Fees.Concession`.
 
@@ -455,6 +479,8 @@ Income and Expense Category names are case-insensitively unique within the tenan
 
 Bank Accounts require school bank details, year/scope, uniqueness, and concurrency checks. They no longer require an Asset Account Head. Refer to [Income, expense, and bank routing](./references/income-expense-routing.md) for the required charge, policy, collection, and refund fields and the workflow-owned options endpoint.
 
+Bank account responses expose `isDefault`. `PUT /api/bank-accounts/{id}/default` accepts `{ concurrencyStamp }` and uses Bank Account Edit permission and the target account's academic-year scope. Setting an active account as the default replaces the previous default in one transaction and records both changes in version history. Creating or activating an account in a year without a default designates that account. Existing years start without a selection. Setting an inactive account or deactivating the current default returns a conflict. This designation leaves workflow-specific payment routing intact.
+
 The previous simplification migration remains historical rollout evidence:
 
 Deploy FE and BE together after applying `20260909183000_SimplifyAccountHeads`. The migration archives the seven removed Account Head columns in `ExtraProperties.LegacyAccountHeadSettings20260909`, then drops those columns and the code index; it preserves IDs, name uniqueness, category/bank links, and transaction records. Rollback restores archived values; heads created after migration receive ID-based codes, INR, posting enabled, and an unrestricted start date. Old control/non-posting/date restrictions no longer determine head eligibility. This is the requested simplification of master configuration; it does not alter transaction currency or monetary calculations. Run on a backed-up database during release coordination, with the old host stopped before schema changes.
@@ -546,6 +572,8 @@ Refund policy create, update, and clone serialize name selection and writes unde
 Payment Term create and draft-update requests trim `name` before required/minimum/maximum-length validation and save the trimmed display name. Name comparisons use `FinanceName.Equals` (collapsed whitespace, case-insensitive) across all boards and archived/current terms in the current tenant and academic year, excluding the edited term itself. Duplicate names return `Finance:PaymentTerm:000042` with `Name`; duplicate generated codes retain `Finance:PaymentTerm:000023`. Academic-year cloning also skips name conflicts, reporting each skipped source code in `conflictedCodes`. Create/update and target-year bulk-clone name checks and persistence share a tenant/year PostgreSQL transaction advisory lock through commit or rollback. These commands require an actual Read Committed transaction; a stricter ambient snapshot is rejected rather than permitting a stale duplicate comparison. Existing stored names and version snapshots remain unchanged. Concession policy percentages accept at most two decimal places; excessive precision is rejected rather than rounded silently (`Finance:ConcessionPolicy:010027`).
 
 Successfully deleted Payment Terms release their code for a new term. Archived terms continue to reserve their names and codes.
+
+Updating the current board default to clear its flag or save it as Draft, or archiving it, returns HTTP 409 (`Finance:PaymentTerm:000037`). Deleting the current default returns HTTP 409 (`Finance:PaymentTerm:000044`). Set another Active Payment Term as default for the same board and academic year first. The original term then follows the usual archive and delete eligibility rules.
 
 Concession Apply On retains the canonical enum contract: `0 = AllOutstanding`, `1 = CurrentInstallment`, `2 = FutureInstallments`, `3 = AllFees`. DTOs expose the symbolic strings; immutable historical snapshot JSON retains its original numeric enum representation. History presentation must compare canonical enum values before displaying labels.
 

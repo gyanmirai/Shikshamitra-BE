@@ -58,7 +58,7 @@ public partial class ConcessionRequestAppService
 		if (autoApprove)
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(input.StudentId);
-		using var uow = unitOfWorkManager.Begin(isTransactional: true);
+		using var uow = autoApprove ? BeginConcessionApprovalUnitOfWork() : unitOfWorkManager.Begin(isTransactional: true);
 		await concessionRequestRepository.AcquireBenefitLockAsync(input.StudentId, input.ConcessionTypeId, academicYearId);
 		var replayId = await FindBenefitCommandReplayAsync("create_submit", input.IdempotencyKey, input);
 		if (replayId.HasValue)
@@ -138,7 +138,7 @@ public partial class ConcessionRequestAppService
 			await userScopeService.IsAdminUserAsync(currentUser.GetId());
 		if (autoApprove)
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve);
-		using var uow = unitOfWorkManager.Begin(isTransactional: true);
+		using var uow = autoApprove ? BeginConcessionApprovalUnitOfWork() : unitOfWorkManager.Begin(isTransactional: true);
 		await AcquireBenefitForRequestAsync(id);
 		var replayId = await FindBenefitCommandReplayAsync("submit", input.IdempotencyKey, input);
 		if (replayId.HasValue)
@@ -148,7 +148,8 @@ public partial class ConcessionRequestAppService
 		}
 		var request = await concessionRequestRepository.GetWithDetailsAsync(id);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(request.StudentId);
-		EnsureRequestOwner(request);
+		if (request.CreatorId != currentUser.Id)
+			throw new Volo.Abp.BusinessException(FinanceConcessionErrorCodes.ScopeMismatch);
 		EnsureConcurrencyStamp(request, input.ConcurrencyStamp);
 		request.EnsureDraft();
 		await concessionRequestManager.RefreshDraftAsync(request);
@@ -212,7 +213,8 @@ public partial class ConcessionRequestAppService
 			x => Math.Max(0m, x.OverpaymentAmount - previousOverpayment[x.Id]));
 		request.RecordPaidConcessionAmounts(newOverpayment, evaluation.Policy.ShouldAutoCreateRefund);
 		var refunds = evaluation.Policy.ShouldAutoCreateRefund
-			? await CreateConcessionRefundRequestsAsync(request, newOverpayment, affectedDueFees.ToDictionary(x => x.Id))
+			? await CreateConcessionRefundRequestsAsync(request, newOverpayment,
+				affectedDueFees.ToDictionary(x => x.Id), approveOnCreation: true)
 			: [];
 		if (refunds.Count > 0) request.MarkRefundRequestsCreated();
 		await dueFeeRepository.UpdateManyAsync(affectedDueFees, autoSave: false);
@@ -307,7 +309,6 @@ public partial class ConcessionRequestAppService
 		}
 		var request = await concessionRequestRepository.GetWithDetailsAsync(id);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(request.StudentId);
-		EnsureRequestOwner(request);
 		EnsureConcurrencyStamp(request, input.ConcurrencyStamp);
 		request.EnsureDraft();
 
@@ -348,7 +349,6 @@ public partial class ConcessionRequestAppService
 		}
 		var request = await concessionRequestRepository.GetAsync(id);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(request.StudentId);
-		EnsureRequestOwner(request);
 		EnsureConcurrencyStamp(request, input.RequestConcurrencyStamp);
 		request.EnsureCanDelete();
 		await RecordCommandReceiptAsync("delete_draft", input.IdempotencyKey, input, request.Id);
@@ -372,7 +372,6 @@ public partial class ConcessionRequestAppService
 		}
 		var request = await concessionRequestRepository.GetWithDetailsAsync(id);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(request.StudentId);
-		EnsureRequestOwner(request);
 		EnsureConcurrencyStamp(request, input.ConcurrencyStamp);
 		request.EnsureDraft();
 		var type = await concessionTypeRepository.GetAsync(request.ConcessionTypeId);
@@ -564,7 +563,7 @@ public partial class ConcessionRequestAppService
 	{
 		if (input.FeeHeadApprovals is { Count: > 0 })
 			throw new BusinessException(ConcessionPolicyErrorCodes.InputNotAllowed);
-		using var uow = unitOfWorkManager.Begin(isTransactional: true);
+		using var uow = BeginConcessionApprovalUnitOfWork();
 		await AcquireBenefitForRequestAsync(id);
 		var replayId = await FindBenefitCommandReplayAsync("approve", input.IdempotencyKey, input);
 		if (replayId.HasValue)
@@ -613,7 +612,8 @@ public partial class ConcessionRequestAppService
 			x => Math.Max(0m, x.OverpaymentAmount - previousOverpayment[x.Id]));
 		request.RecordPaidConcessionAmounts(newOverpayment, evaluation.Policy.ShouldAutoCreateRefund);
 		var refundRequests = evaluation.Policy.ShouldAutoCreateRefund
-			? await CreateConcessionRefundRequestsAsync(request, newOverpayment, affectedDueFees.ToDictionary(x => x.Id))
+			? await CreateConcessionRefundRequestsAsync(request, newOverpayment,
+				affectedDueFees.ToDictionary(x => x.Id), approveOnCreation: true)
 			: [];
 		if (refundRequests.Count > 0) request.MarkRefundRequestsCreated();
 
@@ -718,7 +718,6 @@ public partial class ConcessionRequestAppService
 		var request = await concessionRequestRepository.GetWithDetailsAsync(id);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(request.StudentId);
 		EnsureConcurrencyStamp(request, input.RequestConcurrencyStamp);
-		EnsureRequestOwner(request);
 		request.Cancel(currentUser.Id!.Value, input.Reason, Clock.Now);
 		await concessionRequestRepository.UpdateAsync(request, autoSave: false);
 		await RecordCommandReceiptAsync("cancel", input.IdempotencyKey, input, request.Id);

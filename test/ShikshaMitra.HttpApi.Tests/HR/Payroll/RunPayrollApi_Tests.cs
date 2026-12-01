@@ -119,6 +119,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"SavedStructureOnly",
 			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var earning = await PayrollTestHelper.CreateEarningComponentAsync(
 			Client,
 			$"SavedStructureEarn{Guid.NewGuid():N}");
@@ -225,6 +226,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollZeroBasis",
 			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		await AssignSalaryStructureAsync(employee.Id, "PayrollZeroBasis");
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 5, 10));
@@ -255,6 +257,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollMayJoin",
 			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		var aprilPreview = await GetPreviewFromQueryAsync(
 			$"{BaseUrl}?month=2026-04&page=0&pageSize=100&forceRefresh=true");
@@ -480,6 +483,8 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollAttendanceRefresh",
 			dateOfJoining: new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
 
 		var before = await GetReadinessFromQueryAsync(
 			$"{BaseUrl}/readiness?month=2026-03");
@@ -843,6 +848,8 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollPfRule",
 			dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
 		var pfRule = await PayrollTestHelper.CreatePfRuleAsync(Client, "PayrollPFRule");
 		var savedRule = await Client.GetFromJsonAsync<ProvidentFundDto>(
 			$"/api/payroll/pf-rules/{pfRule.Id}",
@@ -1085,6 +1092,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				Client,
 				"PayrollLateBoundary",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late boundary shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),
@@ -1138,6 +1146,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				Client,
 				"PayrollLateAmountRefresh",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late amount refresh shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),
@@ -1190,6 +1199,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 				Client,
 				"PayrollLateStaleSnapshot",
 				dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 			var shiftId = await InsertShiftAsync(
 				$"Payroll late stale snapshot shift {Guid.NewGuid():N}",
 				new TimeOnly(9, 0),
@@ -1233,6 +1243,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollPolicyRefresh",
 			dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		await AssignSalaryStructureAsync(employee.Id, "PayrollPolicyRefresh");
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
@@ -1277,6 +1288,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollSalaryFreshness",
 			dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		await AssignSalaryStructureAsync(employee.Id, "SalaryFreshness", earningAmount: 25000m, useMasterComponents: false);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
@@ -1333,6 +1345,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollAdjustmentReviewReset",
 			dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		await AssignSalaryStructureAsync(employee.Id, "AdjustmentReviewReset", earningAmount: 25000m, useMasterComponents: false);
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
@@ -1399,6 +1412,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollMidMonthOverride",
 			dateOfJoining: new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		await AssignSalaryStructureAsync(employee.Id, "MidOverride");
 		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 6, 4));
@@ -1426,6 +1440,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollAbsentAttendance",
 			dateOfJoining: new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		var attendanceResponse = await Client.PostAsJsonAsync(
 			"/api/hr/attendance/take-attendance/day/save",
@@ -1593,6 +1608,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			Client,
 			"PayrollSetupLeave",
 			dateOfJoining: effectiveDate);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var leavePolicyId = await EnsureActiveDefaultLeavePolicyAsync(effectiveDate);
 		await SeedApprovedPaidLeaveAsync(
 			employee.Id,

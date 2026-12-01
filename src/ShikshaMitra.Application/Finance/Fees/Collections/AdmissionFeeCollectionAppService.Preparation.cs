@@ -31,12 +31,18 @@ public partial class AdmissionFeeCollectionAppService
 		{ IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
 		var source = await ContextReader.GetAsync(applicationId);
 		if (!source.CanCollect || !source.StructureId.HasValue) throw new BusinessException(AdmissionFeeCollectionErrorCodes.InvalidState, source.Blocker);
+		await AssignmentCalculator.ValidateAdmissionAssignmentInputAsync(source, input);
 		var account = await accounts.FindAsync(a => a.ApplicationId == applicationId && a.AcademicYearId == source.AcademicYearId);
 		if (account != null) await scope.EnsureFeeAccountAccessibleAsync(account);
 		var saved = account?.AssignmentSnapshotJson == null ? null : ReadAssignment(account);
-		if (saved != null && SelectionMatches(source, saved) &&
+		var matchesSelection = saved != null && SelectionMatches(source, saved);
+		var matchesAmounts = saved != null &&
 			(!input.ProrationPolicyVersionId.HasValue || saved.ProrationPolicyVersionId == input.ProrationPolicyVersionId) &&
-			(input.VariableFeeHeads.Count == 0 || VariableAmountsMatch(saved, input.VariableFeeHeads)))
+			(input.VariableFeeHeads.Count == 0 || VariableAmountsMatch(saved, input.VariableFeeHeads));
+		if (matchesSelection && (!AssignmentConfigurationMatches(saved!, input) ||
+			saved!.HasAdmissionAssignmentOverrides && !matchesAmounts))
+			throw new BusinessException(AdmissionFeeCollectionErrorCodes.RetryConflict);
+		if (matchesSelection && matchesAmounts)
 		{
 			if (source.StudentId.HasValue)
 			{
@@ -66,7 +72,8 @@ public partial class AdmissionFeeCollectionAppService
 		if (existingAssignment != null)
 		{
 			var existing = existingAssignment.AssignmentSnapshotJson == null ? null : JsonSerializer.Deserialize<ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos.StudentFeeAssignmentPreviewDto>(existingAssignment.AssignmentSnapshotJson);
-			if (existing == null || !SelectionMatches(source, existing) || existingAssignment.FinanceFeeAccountId.HasValue && existingAssignment.FinanceFeeAccountId != account.Id)
+			if (existing == null || !SelectionMatches(source, existing) || !AssignmentConfigurationMatches(existing, input) ||
+				existingAssignment.FinanceFeeAccountId.HasValue && existingAssignment.FinanceFeeAccountId != account.Id)
 				throw new BusinessException(AdmissionFeeCollectionErrorCodes.AssignmentConflict);
 			var existingRows = await Dues.GetListAsync(d => d.StudentFeeStructureId == existingAssignment.Id);
 			foreach (var row in existingRows) row.BindFinanceFeeAccount(account.Id);
@@ -84,7 +91,7 @@ public partial class AdmissionFeeCollectionAppService
 		else
 		{
 			var calculated = await AssignmentCalculator.PrepareAdmissionAsync(source, account.Id, input.VariableFeeHeads,
-				input.ProrationPolicyVersionId, input.PolicyOverrideReason, requireOverrideReason: false);
+				input.ProrationPolicyVersionId, input.PolicyOverrideReason, requireOverrideReason: false, configuration: input);
 			account.CaptureAssignment(calculated.Structure.Id, calculated.Structure.RevisionNumber, JsonSerializer.Serialize(calculated.Preview), calculated.Fingerprint);
 			await Dues.InsertManyAsync(calculated.Dues, false);
 		}
@@ -94,6 +101,16 @@ public partial class AdmissionFeeCollectionAppService
 		await unit.CompleteAsync();
 		return await GetSummaryAsync(applicationId);
 	}
+
+	private static bool AssignmentConfigurationMatches(
+		ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos.StudentFeeAssignmentPreviewDto saved,
+		PrepareAdmissionFeeCollectionDto input) =>
+		input.ServicePeriods.All(p => p.StartDate.HasValue && p.EndDate.HasValue && !p.SourceReferenceId.HasValue &&
+			saved.Heads.Any(h => h.Included && h.FeeHeadId == p.FeeHeadId && h.ServicePeriod is { } period &&
+				period.Source == p.Source && period.StartDate?.Date == p.StartDate.Value.Date &&
+				period.EndDate?.Date == p.EndDate.Value.Date && period.Reason == p.Reason?.Trim())) &&
+		input.Policies.All(p => saved.Policies.Any(s => s.Family == p.Family && s.VersionId == p.VersionId)) &&
+		(input.Policies.Count == 0 || saved.PolicyOverrideReason == input.AssignmentPolicyOverrideReason?.Trim());
 
 	private static bool VariableAmountsMatch(
 		ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos.StudentFeeAssignmentPreviewDto saved,

@@ -131,6 +131,7 @@ internal static class AdmissionInquiryConfiguredFields
 		bool Part(string prefix) => Find(fields, prefix == "Guardian" ? "Guardian.FirstName" : prefix + ".Name") != null || Find(fields, prefix + ".Mobile") != null;
 		bool OwnsIdentity(string key) => Find(fields, key) is { } field &&
 			(!allowLegacySplitContact || field.Required || answers.ContainsKey(field.Code));
+		AdmissionFormFieldDefinition? EmailField(string prefix) => Find(fields, prefix + ".Email") ?? Find(fields, "Guardian.Email");
 		AdmissionInquiryConfiguredContact Contact(string prefix, string? relationship) => new(relationship,
 			Read(fields, answers, prefix == "Guardian" ? "Guardian.FirstName" : prefix + ".Name"),
 			prefix == "Guardian" ? Read(fields, answers, "Guardian.LastName") : null,
@@ -138,7 +139,7 @@ internal static class AdmissionInquiryConfiguredFields
 			Find(fields, prefix + ".Email") != null ? Read(fields, answers, prefix + ".Email") : Read(fields, answers, "Guardian.Email"),
 			!allowLegacySplitContact || Find(fields, "Inquiry.ParentRelationship") != null ||
 				OwnsIdentity(prefix == "Guardian" ? "Guardian.FirstName" : prefix + ".Name") || OwnsIdentity(prefix + ".Mobile"),
-			Find(fields, prefix + ".Email") != null || Find(fields, "Guardian.Email") != null,
+			EmailField(prefix),
 			prefix == "Guardian" && OwnsIdentity("Guardian.LastName"),
 			prefix != "Guardian" && OwnsIdentity(prefix + ".Name"),
 			OwnsIdentity(prefix == "Guardian" ? "Guardian.FirstName" : prefix + ".Name"),
@@ -156,8 +157,8 @@ internal static class AdmissionInquiryConfiguredFields
 			if (generic && (selected == "guardian" || Find(fields, "Guardian.FirstName")?.Required == true && Find(fields, "Guardian.Mobile")?.Required == true))
 			{
 				var contact = Contact("Guardian", selected);
-				return prefix != "Guardian" && Find(fields, prefix + ".Email") != null
-					? contact with { Email = Read(fields, answers, prefix + ".Email"), EmailIsConfigured = true } : contact;
+				return prefix != "Guardian" && Find(fields, prefix + ".Email") is { } emailField
+					? contact with { Email = Read(fields, answers, prefix + ".Email"), EmailField = emailField } : contact;
 			}
 			if (Part(prefix)) return Contact(prefix, selected);
 			return Part("Guardian") ? Contact("Guardian", selected) : new(selected, null, null, null, null, true);
@@ -187,7 +188,7 @@ internal static class AdmissionInquiryConfiguredFields
 			if (Find(fields, "Guardian.FirstName") != null && Find(fields, prefix + ".Mobile") != null)
 				return new(savedRelationship, Read(fields, answers, "Guardian.FirstName"), Read(fields, answers, "Guardian.LastName"),
 					Read(fields, answers, prefix + ".Mobile"), Read(fields, answers, prefix + ".Email") ?? Read(fields, answers, "Guardian.Email"), true,
-					Find(fields, prefix + ".Email") != null || Find(fields, "Guardian.Email") != null,
+					EmailField(prefix),
 					Find(fields, "Guardian.LastName") != null, false, true, true);
 		}
 		// Legacy generic capture resolves each Guardian binding independently and retains
@@ -287,5 +288,8 @@ internal static class AdmissionInquiryConfiguredFields
 }
 
 internal sealed record AdmissionInquiryConfiguredContact(string? Relationship, string? Name, string? LastName, string? Mobile, string? Email, bool IsConfigured,
-	bool EmailIsConfigured = false, bool LastNameIsConfigured = false, bool WholeNameIsConfigured = false,
-	bool NameIsConfigured = false, bool MobileIsConfigured = false);
+	AdmissionFormFieldDefinition? EmailField = null, bool LastNameIsConfigured = false, bool WholeNameIsConfigured = false,
+	bool NameIsConfigured = false, bool MobileIsConfigured = false)
+{
+	public bool EmailIsConfigured => EmailField != null;
+}

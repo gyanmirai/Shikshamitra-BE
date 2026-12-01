@@ -53,7 +53,7 @@ public partial class ProductionizeAdmissionWorkflowEngine : Migration
 				WHERE candidate."WorkflowDefinitionId" = stage."WorkflowDefinitionId"
 				ORDER BY candidate."DisplayOrder", candidate."Id"
 				LIMIT 1
-			)
+			);
 			""");
 		migrationBuilder.Sql("""
 			UPDATE "AppAdmissionWorkflowStages" AS stage
@@ -64,7 +64,7 @@ public partial class ProductionizeAdmissionWorkflowEngine : Migration
 				WHERE candidate."WorkflowDefinitionId" = stage."WorkflowDefinitionId"
 				ORDER BY candidate."DisplayOrder" DESC, candidate."Id" DESC
 				LIMIT 1
-			)
+			);
 			""");
 
 		migrationBuilder.DropIndex(

@@ -19,7 +19,7 @@ namespace ShikshaMitra.Migrations
                 nullable: false,
                 defaultValueSql: "md5(random()::text || clock_timestamp()::text)");
 
-            migrationBuilder.Sql("UPDATE \"academic_StudentHomeworkAssignmentSubmissions\" SET \"ConcurrencyStamp\" = md5(random()::text || clock_timestamp()::text || \"Id\"::text) WHERE \"ConcurrencyStamp\" = ''");
+            migrationBuilder.Sql("UPDATE \"academic_StudentHomeworkAssignmentSubmissions\" SET \"ConcurrencyStamp\" = md5(random()::text || clock_timestamp()::text || \"Id\"::text) WHERE \"ConcurrencyStamp\" = '';");
 
             migrationBuilder.AddColumn<DateTimeOffset>(
                 name: "MobileSavedAt",

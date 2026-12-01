@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text.Json;
@@ -32,11 +33,16 @@ public class AdmissionPaymentJoiningDateAppService(
 	IRepository<AdmissionActivity, Guid> activities,
 	IUnitOfWorkManager units) : ApplicationService, IAdmissionPaymentJoiningDateAppService
 {
-	public async Task<AdmissionPaymentJoiningDateDto> GetAsync(Guid applicationId)
+	public async Task<AdmissionPaymentJoiningDateDto> GetAsync(Guid applicationId, Guid? draftStructureId = null)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View);
 		var application = await access.GetApplicationAsync(applicationId);
-		return await ReadAsync(application, await financeContext.GetAsync(applicationId));
+		var source = await financeContext.GetAsync(applicationId);
+		if (!draftStructureId.HasValue) return await ReadAsync(application, source);
+		source = await ResolveDraftStructureAsync(application, source, draftStructureId.Value, []);
+		var state = await ReadAsync(application, source, draftSelection: true);
+		state.AssignmentEditor = await calculator.GetAdmissionAssignmentEditorAsync(source, state.CanPreview);
+		return state;
 	}
 
 	public async Task<AdmissionPaymentJoiningDatePreviewDto> PreviewAsync(Guid applicationId, PreviewAdmissionPaymentJoiningDateDto input)
@@ -44,13 +50,16 @@ public class AdmissionPaymentJoiningDateAppService(
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View);
 		var application = await access.GetApplicationAsync(applicationId);
 		var source = await financeContext.GetAsync(applicationId);
-		var state = await ReadAsync(application, source);
+		if (input.DraftStructureId is { } draftStructureId)
+			source = await ResolveDraftStructureAsync(application, source, draftStructureId, input.ExpectedOptionalHeadIds ?? []);
+		var state = await ReadAsync(application, source, draftSelection: input.DraftStructureId.HasValue);
 		if (!state.CanPreview) throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidState, state.LockReason);
 		var date = ValidateDate(input.JoiningDate, state.AcademicYearEndDate);
 		ValidateVariableAmounts(input);
+		await calculator.ValidateAdmissionAssignmentInputAsync(source, input);
 		var account = await accounts.FindAsync(a => a.ApplicationId == applicationId && a.TenantId == CurrentTenant.Id);
 		var calculated = await calculator.PrepareAdmissionAsync(source with { JoiningDate = date }, account?.Id ?? GuidGenerator.Create(),
-			input.VariableFeeHeads, input.ProrationPolicyVersionId, requireOverrideReason: false);
+			input.VariableFeeHeads, input.ProrationPolicyVersionId, requireOverrideReason: false, configuration: input);
 		return new()
 		{
 			JoiningDate = date, TotalAmount = calculated.Preview.ProratedTotal,
@@ -91,7 +100,26 @@ public class AdmissionPaymentJoiningDateAppService(
 		return result;
 	}
 
-	private async Task<AdmissionPaymentJoiningDateDto> ReadAsync(AdmissionApplication application, AdmissionFinanceContext source)
+	private async Task<AdmissionFinanceContext> ResolveDraftStructureAsync(AdmissionApplication application,
+		AdmissionFinanceContext source, Guid structureId, IReadOnlyList<Guid> optionalHeadIds)
+	{
+		await EnsureEditPermissionAsync(application);
+		var context = await access.GetContextAsync(application);
+		if (!context.IsEditable || context.Owner?.StageType != AdmissionWorkflowStageType.Payment)
+			throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidState,
+				"The application is no longer open for fee structure selection.");
+		var structures = LazyServiceProvider.LazyGetRequiredService<AdmissionFeeStructureReader>();
+		var candidate = (await structures.GetCandidatesAsync(application)).SingleOrDefault(item => item.StructureId == structureId);
+		if (candidate == null || optionalHeadIds.Count > 100 || optionalHeadIds.Distinct().Count() != optionalHeadIds.Count ||
+			optionalHeadIds.Any(id => !candidate.Heads.Any(head => head.IsOptional && head.FeeHeadId == id)))
+			throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidSelection,
+				"Choose a published fee structure and valid optional fee heads for this application.");
+		return source with { StructureId = candidate.StructureId, StructureRevision = candidate.RevisionNumber,
+			OptionalHeadIds = optionalHeadIds, CanCollect = true, Blocker = null };
+	}
+
+	private async Task<AdmissionPaymentJoiningDateDto> ReadAsync(AdmissionApplication application, AdmissionFinanceContext source,
+		bool draftSelection = false)
 	{
 		var year = await years.GetAsync(source.AcademicYearId);
 		var locked = await capture.IsLockedAsync(application);
@@ -117,7 +145,7 @@ public class AdmissionPaymentJoiningDateAppService(
 				{ StageType: AdmissionWorkflowStageType.Payment, Status: AdmissionRuntimeStageStatus.Pending };
 		}
 		var canEdit = canConfirm && (active || canPrepareDate);
-		var canPreview = canEdit && active && source.StructureId.HasValue;
+		var canPreview = canEdit && (active || draftSelection) && source.StructureId.HasValue;
 		var canSelectPolicy = canPreview && await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.Finance.Fees_StructureAssign.OverridePolicies);
 		var resolver = LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Finance.Policies.AdmissionProrationPolicyResolver>();

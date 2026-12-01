@@ -53,4 +53,27 @@ public class AdmissionAssessmentApiContract_Tests
 		typeof(IAdmissionAssessmentAppService).GetMethod(nameof(IAdmissionAssessmentAppService.GetApplicantsAsync))!.ReturnType
 			.ShouldBe(typeof(System.Threading.Tasks.Task<AdmissionAssessmentRosterDto>));
 	}
+
+	[Fact]
+	public void Slot_endpoints_enforce_view_and_existing_write_grants_at_both_boundaries()
+	{
+		var controller = typeof(AdmissionAssessmentSlotsController);
+		var service = typeof(AdmissionAssessmentSlotAppService);
+		controller.GetCustomAttribute<RouteAttribute>()!.Template.ShouldBe("api/student/enrollment/admissions/assessments/slots");
+		foreach (var boundary in new[] { controller, service })
+		{
+			boundary.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(Permissions.View);
+			foreach (var action in new[]
+			{
+				nameof(AdmissionAssessmentSlotAppService.CreateSlotAsync),
+				nameof(AdmissionAssessmentSlotAppService.UpdateSlotAsync),
+				nameof(AdmissionAssessmentSlotAppService.PreviewAssignmentAsync),
+				nameof(AdmissionAssessmentSlotAppService.ConfirmAssignmentAsync),
+			})
+				boundary.GetMethod(action)!.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy)
+					.ShouldContain(Permissions.ManageSessions);
+			boundary.GetMethod(nameof(AdmissionAssessmentSlotAppService.ConfirmAssignmentAsync))!
+				.GetCustomAttributes<AuthorizeAttribute>().Select(attribute => attribute.Policy).ShouldContain(Permissions.Book);
+		}
+	}
 }

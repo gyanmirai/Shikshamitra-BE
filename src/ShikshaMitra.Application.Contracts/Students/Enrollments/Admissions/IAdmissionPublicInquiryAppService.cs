@@ -18,4 +18,6 @@ public interface IAdmissionPublicInquiryAppService
 	Task<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAssetDownloadDto> GetPublicBrandingAssetAsync(string token,
 		ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityAssetKind kind, Guid? offeringId = null);
 	Task SubmitPublicAsync(string token, SubmitPublicAdmissionInquiryDto input);
+	Task<VerifiedParentAdmissionInquiryContextDto> GetVerifiedParentContextAsync(string token, VerifiedParentAdmissionInquiryContextInput input);
+	Task SubmitVerifiedParentAsync(string token, SubmitVerifiedParentAdmissionInquiryDto input);
 }

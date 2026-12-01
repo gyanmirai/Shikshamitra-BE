@@ -43,10 +43,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				result.StandardName.ShouldNotBeNullOrWhiteSpace();
 				db.ChangeTracker.Entries<Standard>().ShouldBeEmpty(
 					"Inquiry class names must not recursively hydrate the academic hierarchy.");
+				result.AdmissionCycleName.ShouldBe(cycleName);
+				result.AdmissionOfferingCode.ShouldBe(offering.Code);
 				if (!detail)
 				{
-					result.AdmissionCycleName.ShouldBe(cycleName);
-					result.AdmissionOfferingCode.ShouldBe(offering.Code);
 					var referenceReads = capture.ReadCommands.Count(sql =>
 						sql.Contains("\"AppAdmissionCycles\"", StringComparison.Ordinal) ||
 						sql.Contains("\"AppAdmissionOfferings\"", StringComparison.Ordinal) ||

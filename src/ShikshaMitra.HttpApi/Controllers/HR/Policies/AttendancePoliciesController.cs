@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.HR.Policies;
 using Volo.Abp;
-using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Policies;
@@ -16,7 +15,7 @@ namespace ShikshaMitra.Controllers.HR.Policies;
 public class AttendancePoliciesController(IAttendancePolicyAppService appService) : AbpControllerBase
 {
 	[HttpGet]
-	public Task<PagedResultDto<AttendancePolicyDto>> GetListAsync([FromQuery] PolicyListRequestDto input) =>
+	public Task<AttendancePolicyPageDto> GetListAsync([FromQuery] PolicyListRequestDto input) =>
 		appService.GetListAsync(input);
 
 	[HttpGet("{id:guid}")]

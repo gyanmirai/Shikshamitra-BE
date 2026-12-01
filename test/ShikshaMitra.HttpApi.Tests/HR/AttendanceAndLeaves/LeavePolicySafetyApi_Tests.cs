@@ -74,9 +74,25 @@ public partial class LeavePolicySafetyApi_Tests(HrOperationalTableApiTestFactory
 		const string settlements = "/api/leave-management/year-end-settlements";
 		var (year, _) = await CreateFixtureAsync();
 		using var editor = Restricted("Edit");
-		var preview = await editor.PostAsJsonAsync($"{settlements}/preview", new { academicYearId = year });
+		using var viewer = Restricted("View");
+		var pageUrl = $"{settlements}/page?academicYearId={year}&maxResultCount=1";
+		using var beforePreview = await viewer.GetAsync(pageUrl);
+		beforePreview.EnsureSuccessStatusCode();
+		(await beforePreview.Content.ReadFromJsonAsync<JsonElement>()).ValueKind.ShouldBe(JsonValueKind.Null);
+		using var invalidPage = await viewer.GetAsync($"{settlements}/page?academicYearId={year}&maxResultCount=101");
+		invalidPage.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		using var editorCannotRead = await editor.GetAsync(pageUrl);
+		editorCannotRead.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var preview = await editor.PostAsJsonAsync($"{settlements}/preview", new { academicYearId = year });
 		preview.EnsureSuccessStatusCode();
 		var draft = await preview.Content.ReadFromJsonAsync<JsonElement>();
+		using var afterPreview = await viewer.GetAsync(pageUrl);
+		afterPreview.EnsureSuccessStatusCode();
+		var page = await afterPreview.Content.ReadFromJsonAsync<JsonElement>();
+		using var export = await viewer.GetAsync($"{settlements}/{draft.GetProperty("id").GetGuid()}/export?blockedOnly=true");
+		export.EnsureSuccessStatusCode();
+		(await export.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength().ShouldBe(0);
+		page.GetProperty("id").GetGuid().ShouldBe(draft.GetProperty("id").GetGuid());
 		var url = $"{settlements}/{draft.GetProperty("id").GetGuid()}/finalize";
 		var staleToken = new { reviewToken = new string('A', 64) };
 
@@ -124,7 +140,9 @@ public partial class LeavePolicySafetyApi_Tests(HrOperationalTableApiTestFactory
 		using var detail = await restricted.GetAsync(runUrl);
 		using var refresh = await restricted.PostAsJsonAsync($"{settlements}/preview", new { academicYearId = year });
 		using var finalize = await restricted.PostAsJsonAsync($"{runUrl}/finalize", new { reviewToken = new string('A', 64) });
-		foreach (var response in new[] { list, detail, refresh, finalize })
+		using var page = await restricted.GetAsync($"{settlements}/page?academicYearId={year}");
+		using var export = await restricted.GetAsync($"{runUrl}/export");
+		foreach (var response in new[] { list, detail, page, export, refresh, finalize })
 		{
 			var body = await response.Content.ReadAsStringAsync();
 			response.StatusCode.ShouldBe(HttpStatusCode.Forbidden, body);

@@ -22,12 +22,13 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
-public class LeaveYearEndSettlementWorkflow(
+public partial class LeaveYearEndSettlementWorkflow(
 	IRepository<LeaveYearEndSettlementRun, Guid> runRepository,
 	IRepository<LeaveYearEndSettlementItem, Guid> itemRepository,
 	IAcademicYearRepository academicYearRepository,
 	IEmployeeRepository employeeRepository,
 	LeaveBalanceUnitService leaveBalanceUnitService,
+	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService,
 	IEmployeePayrollComponentRepository payrollComponentRepository,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
 	HrPolicyResolver hrPolicyResolver,
@@ -53,7 +54,7 @@ public class LeaveYearEndSettlementWorkflow(
 			.Where(x => x.AcademicYearId == academicYearId)
 			.OrderByDescending(x => x.PreviewedAt));
 
-		return runs.Select(run => MapRun(run, Array.Empty<LeaveYearEndSettlementItem>(), new Dictionary<Guid, Employee>()))
+		return runs.Select(MapSummary)
 			.ToList();
 	}
 
@@ -65,7 +66,7 @@ public class LeaveYearEndSettlementWorkflow(
 		return MapRun(run, items, employeeLookup);
 	}
 
-	public async Task<LeaveYearEndSettlementRunDto> PreviewAsync(Guid academicYearId)
+	public async Task<LeaveYearEndSettlementRunDto> PreviewAsync(Guid academicYearId, bool summaryOnly = false)
 	{
 		await payrollInputRevisionStore.LockAsync();
 		var sourceYear = await academicYearRepository.GetAsync(academicYearId);
@@ -73,11 +74,10 @@ public class LeaveYearEndSettlementWorkflow(
 		var run = await FindRunAsync(sourceYear.Id);
 		if (run?.Status == LeaveYearEndSettlementRunStatus.Finalized)
 		{
-			var finalizedItems = await GetItemsAsync(run.Id);
-			var finalizedEmployeeLookup = await GetEmployeeLookupAsync(finalizedItems.Select(x => x.EmployeeId).ToHashSet());
-			return MapRun(run, finalizedItems, finalizedEmployeeLookup);
+			return summaryOnly ? MapSummary(run) : await GetAsync(run.Id);
 		}
 
+		var isNew = run == null;
 		run ??= new LeaveYearEndSettlementRun(
 			guidGenerator.Create(),
 			currentTenant.Id,
@@ -90,18 +90,17 @@ public class LeaveYearEndSettlementWorkflow(
 			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementNotFound);
 		}
 
-		var (draftItems, employees) = await RefreshDraftRunAsync(run, sourceYear, targetYear, clock.Now);
-		var employeeLookup = employees.ToDictionary(x => x.Id);
-		return MapRun(run, draftItems, employeeLookup);
+		var (draftItems, employees) = await RefreshDraftRunAsync(run, sourceYear, targetYear, clock.Now, isNew);
+		return summaryOnly ? MapSummary(run) : MapRun(run, draftItems, employees.ToDictionary(x => x.Id));
 	}
 
-	public async Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, string reviewToken)
+	public async Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, string reviewToken, bool summaryOnly = false)
 	{
 		await payrollInputRevisionStore.LockAsync();
 		var run = await GetRunOrThrowAsync(runId);
 		if (run.Status == LeaveYearEndSettlementRunStatus.Finalized)
 		{
-			return await GetAsync(runId);
+			return summaryOnly ? MapSummary(run) : await GetAsync(runId);
 		}
 
 		var reviewedItems = await GetItemsAsync(run.Id);
@@ -109,7 +108,11 @@ public class LeaveYearEndSettlementWorkflow(
 		{
 			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementReviewStale);
 		}
-		EnsureReviewed(run.Id, run.TargetAcademicYearId, reviewedItems, reviewToken);
+		var storedToken = LeaveYearEndSettlementReviewToken.Create(run.Id, run.TargetAcademicYearId, reviewedItems);
+		if (reviewToken != storedToken && reviewToken != CreatePageReviewToken(run))
+		{
+			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementReviewStale);
+		}
 
 		var sourceYear = await academicYearRepository.GetAsync(run.AcademicYearId);
 		var targetYear = await FindTargetAcademicYearAsync(sourceYear);
@@ -121,7 +124,7 @@ public class LeaveYearEndSettlementWorkflow(
 				.WithData("runId", run.Id);
 		}
 
-		EnsureReviewed(run.Id, targetYear?.Id, items, reviewToken);
+		EnsureReviewed(run.Id, targetYear?.Id, items, storedToken);
 
 		var refreshedPayrollKeys = new Dictionary<string, HashSet<Guid>>();
 		foreach (var item in items)
@@ -172,6 +175,11 @@ public class LeaveYearEndSettlementWorkflow(
 		run.MarkFinalized(clock.Now, items);
 		await runRepository.UpdateAsync(run, autoSave: true);
 
+		if (summaryOnly)
+		{
+			return MapSummary(run);
+		}
+
 		var employeeLookup = await GetEmployeeLookupAsync(items.Select(x => x.EmployeeId).ToHashSet());
 		return MapRun(run, items, employeeLookup);
 	}
@@ -180,18 +188,18 @@ public class LeaveYearEndSettlementWorkflow(
 		LeaveYearEndSettlementRun run,
 		AcademicYear sourceYear,
 		AcademicYear? targetYear,
-		DateTime previewedAt)
+		DateTime previewedAt,
+		bool isNew)
 	{
-		var isNew = await FindRunAsync(sourceYear.Id) == null;
 		if (isNew)
 		{
 			await runRepository.InsertAsync(run, autoSave: true);
 		}
 
 		var employees = await GetActiveEmployeesForYearEndAsync(sourceYear);
-		var existingItems = await GetItemsAsync(run.Id);
+		var existingItems = isNew ? [] : await GetItemsAsync(run.Id);
 		var draftItems = await BuildDraftItemsAsync(run, sourceYear, targetYear, employees, existingItems);
-		await ReplaceDraftItemsAsync(run.Id, draftItems);
+		await ReplaceDraftItemsAsync(existingItems, draftItems);
 		run.Refresh(targetYear?.Id, previewedAt, draftItems);
 		await runRepository.UpdateAsync(run, autoSave: true);
 		return (draftItems, employees);
@@ -209,6 +217,8 @@ public class LeaveYearEndSettlementWorkflow(
 			.Where(x => x.Status != LeaveYearEndSettlementItemStatus.Finalized)
 			.ToDictionary(x => (x.EmployeeId, x.SourceLeavePolicyRuleId));
 
+		using var policyBatch = hrPolicyResolver.BeginReadBatch(employees);
+		var sources = new List<(Employee Employee, LeavePolicy Policy, LeavePolicyRule Rule)>();
 		foreach (var employee in employees)
 		{
 			HrResolvedPolicies sourcePolicies;
@@ -232,6 +242,23 @@ public class LeaveYearEndSettlementWorkflow(
 				continue;
 			}
 
+			sources.Add((employee, sourcePolicy, sourceRule));
+		}
+
+		if (sources.Count == 0)
+		{
+			return result;
+		}
+
+		var employeeIds = sources.Select(x => x.Employee.Id).ToArray();
+		var sourceRuleIds = sources.Select(x => x.Rule.Id).Distinct().ToArray();
+		using var balances = await leaveBalanceUnitService.BeginReadBatchAsync(employeeIds, sourceRuleIds);
+		using var carryForward = await carryForwardBalanceReader.BeginReadBatchAsync(employeeIds, sourceYear.Id);
+		using var workCalendars = leaveWorkCalendarUnitService.BeginReadBatch();
+		var payrollInputsByMonth = new Dictionary<string, PayrollMonthInputs>();
+
+		foreach (var (employee, sourcePolicy, sourceRule) in sources)
+		{
 			var issues = new List<string>();
 			var unitsByRule = await leaveBalanceUnitService.GetBalanceUnitsByRuleAsync(
 				employee.Id,
@@ -294,7 +321,8 @@ public class LeaveYearEndSettlementWorkflow(
 			var amount = 0m;
 			if (encashedDays > 0m && payrollMonth != null)
 			{
-				amount = await CalculateEncashmentAmountAsync(employee, payrollMonth, encashedDays, issues);
+				amount = await CalculateEncashmentAmountAsync(employee.Id, payrollMonth, encashedDays, issues,
+					employeeIds, payrollInputsByMonth);
 			}
 
 			var forfeited = Math.Max(0m, unused - intendedCarry - encashedDays);
@@ -325,78 +353,11 @@ public class LeaveYearEndSettlementWorkflow(
 				payrollMonth,
 				Math.Round(amount, 2, MidpointRounding.AwayFromZero),
 				issues);
-			if (!item.HasIssues && item.EncashedDays > 0m)
-			{
-				item.SetIssueCodes(await ResolvePayrollPostingIssuesAsync(item));
-			}
 			result.Add(item);
 		}
 
+		await ApplyPayrollPostingIssuesAsync(result);
 		return result;
-	}
-
-	private async Task<decimal> CalculateEncashmentAmountAsync(
-		Employee employee,
-		string payrollMonth,
-		decimal encashedDays,
-		List<string> issues)
-	{
-		try
-		{
-			var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(payrollMonth);
-			var calendar = await payrollCalendarResolver.ResolveAsync(year, month);
-			var resolvedPolicies = await hrPolicyResolver.ResolveAsync(
-				employee.Id,
-				PayrollRunRules.GetPayrollPolicyResolutionDate(year, month),
-				calendar.AcademicYearId);
-			var holidayOverrides = resolvedPolicies.PayrollPolicy.GetHolidayOverrides();
-			var workCalendarHolidays = await payrollBasisPreviewResolver.GetIncludedWorkCalendarHolidaysAsync(
-				resolvedPolicies.PayrollWorkCalendarPolicy.Id,
-				year,
-				month);
-			var workingUnitsByDate = PayrollMonthCalendar.BuildWorkingUnitsByDate(
-				year,
-				month,
-				workCalendarHolidays,
-				resolvedPolicies.PayrollPolicy.SaturdayWorkPolicy,
-				holidayOverrides,
-				resolvedPolicies.PayrollWorkCalendarPolicy);
-			var payrollPolicyIssues = new List<string>();
-			var basis = payrollBasisPreviewResolver.Resolve(
-				resolvedPolicies.PayrollPolicy,
-				year,
-				month,
-				workingUnitsByDate,
-				payrollPolicyIssues);
-			// A fallback can illustrate a payroll preview, but cannot authorize an encashment amount.
-			if (payrollPolicyIssues.Count > 0 || basis.BasisDays <= 0m)
-			{
-				issues.Add(LeaveYearEndSettlementIssueCodes.PayrollBasisMissing);
-				return 0m;
-			}
-
-			var componentsByEmployee = await payrollComponentRepository.GetByEmployeeIdsAsync(new[] { employee.Id });
-			var resolvedComponentsByEmployee = await componentVersionResolver.ResolveByEmployeeAsync(
-				componentsByEmployee,
-				internalMonthYear);
-			var components = PayrollComponentMonthScope.FilterForMonth(
-				resolvedComponentsByEmployee[employee.Id],
-				year,
-				month);
-			var fullGross = components.Where(x => x.IsEarning).Sum(x => x.Amount);
-			if (fullGross <= 0m)
-			{
-				issues.Add(LeaveYearEndSettlementIssueCodes.PayrollGrossMissing);
-				return 0m;
-			}
-
-			return Math.Round(fullGross / basis.BasisDays * encashedDays, 2, MidpointRounding.AwayFromZero);
-		}
-		catch (BusinessException ex) when (PayrollRunRules.IsPayrollPolicySetupException(ex))
-		{
-			issues.Add(LeaveYearEndSettlementIssueCodes.PayrollPreviewRequired);
-			return 0m;
-		}
 	}
 
 	private async Task<Guid?> ResolveTargetPaidRuleIdAsync(
@@ -426,55 +387,16 @@ public class LeaveYearEndSettlementWorkflow(
 		}
 	}
 
-	private async Task<List<string>> ResolvePayrollPostingIssuesAsync(LeaveYearEndSettlementItem item)
+	private async Task ReplaceDraftItemsAsync(
+		IReadOnlyCollection<LeaveYearEndSettlementItem> existing,
+		IReadOnlyCollection<LeaveYearEndSettlementItem> nextItems)
 	{
-		var issues = new List<string>();
-		if (string.IsNullOrWhiteSpace(item.PayrollMonth))
-		{
-			issues.Add(LeaveYearEndSettlementIssueCodes.PayrollPreviewRequired);
-			return issues;
-		}
-
-		var query = await payrollRunItemSnapshotRepository.GetQueryableAsync();
-		var snapshot = await asyncExecuter.FirstOrDefaultAsync(query.Where(x =>
-			x.MonthYear == item.PayrollMonth &&
-			x.EmployeeId == item.EmployeeId));
-		if (snapshot?.IsLocked == true)
-		{
-			issues.Add(LeaveYearEndSettlementIssueCodes.PayrollLocked);
-		}
-
-		if (item.Amount <= 0m)
-		{
-			issues.Add(LeaveYearEndSettlementIssueCodes.PayrollGrossMissing);
-		}
-
-		return issues;
-	}
-
-	private async Task ReplaceDraftItemsAsync(Guid runId, IReadOnlyCollection<LeaveYearEndSettlementItem> nextItems)
-	{
-		var existing = await GetItemsAsync(runId);
+		var existingIds = existing.Select(x => x.Id).ToHashSet();
 		var nextIds = nextItems.Select(x => x.Id).ToHashSet();
-		foreach (var stale in existing.Where(x =>
-			         x.Status != LeaveYearEndSettlementItemStatus.Finalized &&
-			         !nextIds.Contains(x.Id)))
-		{
-			await itemRepository.DeleteAsync(stale, autoSave: false);
-		}
-
-		foreach (var item in nextItems)
-		{
-			if (existing.Any(x => x.Id == item.Id))
-			{
-				await itemRepository.UpdateAsync(item, autoSave: false);
-			}
-			else
-			{
-				await itemRepository.InsertAsync(item, autoSave: false);
-			}
-		}
-
+		await itemRepository.DeleteManyAsync(existing.Where(x =>
+			x.Status != LeaveYearEndSettlementItemStatus.Finalized && !nextIds.Contains(x.Id)));
+		await itemRepository.UpdateManyAsync(nextItems.Where(x => existingIds.Contains(x.Id)));
+		await itemRepository.InsertManyAsync(nextItems.Where(x => !existingIds.Contains(x.Id)));
 		await unitOfWorkManager.Current!.SaveChangesAsync();
 	}
 
@@ -497,7 +419,7 @@ public class LeaveYearEndSettlementWorkflow(
 		var query = await itemRepository.GetQueryableAsync();
 		return await asyncExecuter.ToListAsync(query
 			.Where(x => x.RunId == runId)
-			.OrderBy(x => x.CreationTime));
+			.OrderBy(x => x.CreationTime).ThenBy(x => x.Id));
 	}
 
 	private async Task<AcademicYear?> FindTargetAcademicYearAsync(AcademicYear sourceYear)
@@ -540,7 +462,18 @@ public class LeaveYearEndSettlementWorkflow(
 	private static LeaveYearEndSettlementRunDto MapRun(
 		LeaveYearEndSettlementRun run,
 		IReadOnlyCollection<LeaveYearEndSettlementItem> items,
-		IReadOnlyDictionary<Guid, Employee> employeeLookup) =>
+		IReadOnlyDictionary<Guid, Employee> employeeLookup,
+		string? reviewToken = null)
+	{
+		var result = MapSummary(run);
+		result.ReviewToken = reviewToken ?? (run.Status == LeaveYearEndSettlementRunStatus.Draft && items.Count > 0
+			? LeaveYearEndSettlementReviewToken.Create(run.Id, run.TargetAcademicYearId, items)
+			: null);
+		result.Items = items.Select(item => MapItem(item, employeeLookup.GetValueOrDefault(item.EmployeeId))).ToList();
+		return result;
+	}
+
+	private static LeaveYearEndSettlementRunDto MapSummary(LeaveYearEndSettlementRun run) =>
 		new()
 		{
 			Id = run.Id,
@@ -555,11 +488,7 @@ public class LeaveYearEndSettlementWorkflow(
 			TotalCarriedDays = run.TotalCarriedDays,
 			TotalEncashedDays = run.TotalEncashedDays,
 			TotalForfeitedDays = run.TotalForfeitedDays,
-			TotalEncashmentAmount = run.TotalEncashmentAmount,
-			ReviewToken = run.Status == LeaveYearEndSettlementRunStatus.Draft && items.Count > 0
-				? LeaveYearEndSettlementReviewToken.Create(run.Id, run.TargetAcademicYearId, items)
-				: null,
-			Items = items.Select(item => MapItem(item, employeeLookup.GetValueOrDefault(item.EmployeeId))).ToList()
+			TotalEncashmentAmount = run.TotalEncashmentAmount
 		};
 
 	private static void EnsureReviewed(

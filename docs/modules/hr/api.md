@@ -230,11 +230,18 @@ Every operation also requires school-wide HR scope in the current tenant.
 
 | Operation | Permission |
 |---|---|
-| List by academic year or get by run ID | `HR.LeaveManagement.Setting.LeavePolicy.View` |
+| List or page by academic year, get by run ID, or export staff rows | `HR.LeaveManagement.Setting.LeavePolicy.View` |
 | Generate or refresh a preview | `HR.LeaveManagement.Setting.LeavePolicy.Edit` |
 | Finalize a reviewed run | `HR.PayrollManagement.RunPayroll.Adjustments` |
 
-The draft detail and preview responses include an opaque `reviewToken` for the reviewed items.
+Use GET /page with academicYearId, skipCount, and maxResultCount to get the whole-run totals and one staff page.
+The default page size is 25 and the limit is 100.
+A year without a run returns JSON null.
+GET /{runId}/export returns the matching staff rows without paging.
+Both reads accept blockedOnly, sortBy, and descending.
+Preview and finalize accept summaryOnly=true to return the run summary without staff rows.
+The paged review token identifies the saved draft and is independent of pagination, sorting and the blocked-only filter.
+The draft detail and full preview responses include an opaque `reviewToken` for the reviewed items.
 Send it in the JSON body of `POST /{runId}/finalize`.
 A stale token or changed payout, carry-forward, or other reviewed staff result returns HTTP 409 with `HR:Leave:020044` and writes no settlement.
 Refresh the preview, review the new results, and submit its token.

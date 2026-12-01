@@ -60,6 +60,90 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 	}
 
 	[Fact]
+	public async Task Paged_Review_Bounds_Rows_And_Preserves_Whole_Run_Totals_And_Token()
+	{
+		var scenario = await SeedScenarioAsync(includeBlockedEmployee: true);
+		using (_currentTenant.Change(scenario.TenantId))
+		{
+			var summary = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(
+				scenario.SourceAcademicYearId, summaryOnly: true));
+			summary.Items.ShouldBeEmpty();
+			var page = new LeaveYearEndSettlementPageRequest
+			{
+				AcademicYearId = scenario.SourceAcademicYearId,
+				MaxResultCount = 1
+			};
+			var first = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(page)))!;
+			page.SkipCount = 1;
+			var second = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(page)))!;
+			first.Items.Single().Id.ShouldNotBe(second.Items.Single().Id);
+			first.TotalItems.ShouldBe(2);
+			second.TotalEncashmentAmount.ShouldBe(first.TotalEncashmentAmount);
+			first.ReviewToken.ShouldNotBeNullOrEmpty();
+			second.ReviewToken.ShouldBe(first.ReviewToken);
+
+			page.SkipCount = 0;
+			page.BlockedOnly = true;
+			var blocked = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(page)))!;
+			blocked.TotalItems.ShouldBe(2);
+			blocked.BlockedItems.ShouldBe(1);
+			blocked.Items.Single().EmployeeId.ShouldBe(scenario.BlockedEmployeeId!.Value);
+			blocked.ReviewToken.ShouldBe(first.ReviewToken);
+			var exported = await WithUnitOfWorkAsync(() => _workflow.GetExportAsync(blocked.Id, page));
+			exported.Single().Id.ShouldBe(blocked.Items.Single().Id);
+		}
+
+		using (_currentTenant.Change(Guid.NewGuid()))
+		{
+			(await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(new()
+			{
+				AcademicYearId = scenario.SourceAcademicYearId
+			}))).ShouldBeNull();
+		}
+	}
+
+	[Fact]
+	public async Task Paged_Review_Requires_The_Current_Draft_And_Finalizes_Once()
+	{
+		var scenario = await SeedScenarioAsync();
+		using (_currentTenant.Change(scenario.TenantId))
+		{
+			await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
+			var request = new LeaveYearEndSettlementPageRequest { AcademicYearId = scenario.SourceAcademicYearId };
+			var reviewed = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(request)))!;
+
+			await WithUnitOfWorkAsync(() => InsertLeaveAsync(scenario.TenantId, scenario.EmployeeId,
+				scenario.SourceLeavePolicyId, scenario.SourcePaidRuleId, new DateTime(2026, 6, 1),
+				new DateTime(2026, 6, 1), EmployeeLeaveStatusType.Approved, approvedUnits: 1m));
+
+			var stale = await Should.ThrowAsync<BusinessException>(() =>
+				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(reviewed.Id, reviewed.ReviewToken!)));
+			stale.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementReviewStale);
+
+			await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
+			var refreshed = (await WithUnitOfWorkAsync(() => _workflow.GetPageAsync(request)))!;
+			refreshed.ReviewToken.ShouldNotBe(reviewed.ReviewToken);
+			var old = await Should.ThrowAsync<BusinessException>(() =>
+				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(reviewed.Id, reviewed.ReviewToken!)));
+			old.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementReviewStale);
+
+			var finalized = await WithUnitOfWorkAsync(() =>
+				_workflow.FinalizeAsync(refreshed.Id, refreshed.ReviewToken!, summaryOnly: true));
+			finalized.Items.ShouldBeEmpty();
+			finalized.TotalEncashmentAmount.ShouldBe(4000m);
+			var retry = await WithUnitOfWorkAsync(() =>
+				_workflow.FinalizeAsync(refreshed.Id, refreshed.ReviewToken!, summaryOnly: true));
+			retry.FinalizedItems.ShouldBe(1);
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var adjustments = await _payrollAdjustmentRepository.GetListAsync(x =>
+					x.SourceType == PayrollAdjustmentSourceTypes.LeaveYearEndEncashment);
+				adjustments.Single().Amount.ShouldBe(4000m);
+			});
+		}
+	}
+
+	[Fact]
 	public async Task Preview_Should_Carry_First_Then_Encash_Remaining_Unused_Days()
 	{
 		var scenario = await SeedScenarioAsync();

@@ -200,6 +200,11 @@ Module API fixtures cover current module dates independent of historical attenda
 
 ### Teacher performance pilot checks
 
+For CPD-only and own-record API coverage, run `TeacherPerformancePilotApi_Tests`.
+The school roster case checks mixed-board enrolment, partial attendance, identical replay, independent review, signed evidence, tenant boundaries and a formula-safe inspection workbook.
+The personal routes case checks own attendance, access without payroll operator rights, issued replacement PDF selection and denial for an unlinked or foreign identity.
+Run the same fixture with `TEACHER_PILOT_TEST_POSTGRES` pointing to a migrated disposable loopback `teacher_pilot_tests_*` database to exercise production persistence and locks.
+
 Run `TeacherPerformancePilot_Tests` for growth transitions and CPD credit and reversal invariants.
 Run `PerformanceLegacyOutcomeAuthorization_Tests` for the exact confidential grant.
 Run `TeacherPerformancePilotApi_Tests` for real direct grants and user denials, named mentor reassignment, restricted evidence, CPD reconciliation, pause and retired endpoints.

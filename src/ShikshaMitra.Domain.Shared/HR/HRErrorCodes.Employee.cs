@@ -2,6 +2,7 @@ namespace ShikshaMitra.HR;
 
 public static partial class HRErrorCodes
 {
+	public const string StaffSelfServiceDateInvalid = "HR:Employee:StaffSelfServiceDateInvalid";
 	public const string EmployeeEmailRequired = "HR:Employee:010001";
 	public const string EmployeeMobileRequired = "HR:Employee:010002";
 	public const string EmployeeMobileTooShort = "HR:Employee:010003";

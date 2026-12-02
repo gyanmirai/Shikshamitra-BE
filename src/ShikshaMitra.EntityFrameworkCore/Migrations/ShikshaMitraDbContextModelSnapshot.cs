@@ -38037,6 +38037,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<DateTime?>("AttendanceStartDate")
                         .HasColumnType("date");
 
+                    b.Property<DateTime?>("AdmissionEffectiveDate")
+                        .HasColumnType("date");
+
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
                         .IsRequired()

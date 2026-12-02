@@ -864,10 +864,14 @@ public partial class StudentOnboardingAppService
 			item.DivisionId == onboardingCase.DivisionId && item.RollNumber == onboardingCase.RollNumber && item.IsActive))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
 
+		DateTime? admissionEffectiveDate = reviewedReturn
+			? null
+			: ((await applicationRepository.GetAsync(onboardingCase.ApplicationId)).GetJoiningDate() ??
+				ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(now));
 		var enrollment = reviewedReturn
 			? await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().ActivateEnrollmentAsync(onboardingCase)
 			: StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, student.Id, onboardingCase.AcademicYearId,
-				onboardingCase.IntendedStandardId, onboardingCase.DivisionId, onboardingCase.RollNumber, onboardingCase.Id);
+				onboardingCase.IntendedStandardId, onboardingCase.DivisionId, onboardingCase.RollNumber, onboardingCase.Id, admissionEffectiveDate);
 		if (!reviewedReturn) await enrollmentRepository.InsertAsync(enrollment, false);
 		if (allocation != null && !reviewedReturn)
 		{

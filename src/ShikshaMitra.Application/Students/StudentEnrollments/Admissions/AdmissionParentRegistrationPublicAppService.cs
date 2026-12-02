@@ -5,6 +5,8 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Students.Notifications;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -85,9 +87,11 @@ public partial class AdmissionParentRegistrationPublicAppService(AdmissionParent
 			if (missing.Count > 0) throw new BusinessException(AdmissionParentRegistrationErrors.Incomplete, "Upload the required documents before sending to school.").WithData("Documents", missing);
 			grant.HandIn(Clock.Now);
 			await AuditAsync(grant, application, "ParentRegistrationReadyForReview");
-		});
+		}, grant => LazyServiceProvider.LazyGetRequiredService<StudentLifecycleNotificationCapture>()
+			.CaptureAsync(StudentNotificationEventKeys.ParentRegistrationReadyForReview, grant.Id));
 	private async Task<AdmissionParentPublicContextDto> MutateAsync(string token, AdmissionParentPublicCommand input,
-		string operation, object payload, Func<AdmissionParentRegistration, AdmissionApplication, Task> action)
+		string operation, object payload, Func<AdmissionParentRegistration, AdmissionApplication, Task> action,
+		Func<AdmissionParentRegistration, Task>? afterSave = null)
 	{
 		using var anonymous = principals.Change(new ClaimsPrincipal(new ClaimsIdentity()));
 		try
@@ -113,6 +117,7 @@ public partial class AdmissionParentRegistrationPublicAppService(AdmissionParent
 					await data.Repo<AdmissionParentRegistration>().UpdateAsync(grant, false);
 					await work.SaveChangesAsync();
 				}
+				if (afterSave != null) await afterSave(grant);
 			}
 			var context = await ContextAsync(grant, application);
 			await work.CompleteAsync();

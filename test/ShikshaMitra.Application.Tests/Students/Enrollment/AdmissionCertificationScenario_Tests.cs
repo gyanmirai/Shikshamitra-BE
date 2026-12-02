@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -408,6 +410,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		RunCertificationScenarioAsync(async () =>
 		{
 			var fixture = await CreateCertificationFixtureAsync("Reyansh");
+			const string eventKey = StudentNotificationEventKeys.OnboardingCaseReady;
+			await EnableLifecycleNotificationAsync(eventKey, "OnboardingStaff", ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View);
 			var stale = await Should.ThrowAsync<BusinessException>(() =>
 				_applicationAppService.FinalizeAsync(fixture.Application.Id, new FinalizeAdmissionApplicationDto
 				{
@@ -418,20 +422,23 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				}));
 			stale.Code.ShouldBe(StudentOnboardingErrorCodes.ConcurrencyConflict);
 
-			var first = await FinalizeAsync(fixture.Application, true, "cert-idempotent-finalization");
-			var second = await _applicationAppService.FinalizeAsync(fixture.Application.Id,
+			var first = await WithLifecycleTransactionAsync(() => FinalizeAsync(fixture.Application, true, "cert-idempotent-finalization"));
+			var second = await WithLifecycleTransactionAsync(() => _applicationAppService.FinalizeAsync(fixture.Application.Id,
 				new FinalizeAdmissionApplicationDto
 				{
 					ConcurrencyStamp = fixture.Application.ConcurrencyStamp,
 					IdempotencyKey = "cert-idempotent-finalization",
 					ConfirmCreateNew = true,
 					ConfirmGuardianContactVerified = true
-				});
+				}));
 			second.StudentId.ShouldBe(first.StudentId);
 			second.StudentId.ShouldBe(fixture.Applicant.ReservedStudentId);
 			(await WithUnitOfWorkAsync(() => _applicantRepository.GetAsync(fixture.Applicant.Id)))
 				.ReservedStudentId.ShouldBe(fixture.Applicant.ReservedStudentId);
 			second.OnboardingCaseId.ShouldBe(first.OnboardingCaseId);
+			var notice = (await LifecycleNoticesAsync(eventKey, first.OnboardingCaseId)).ShouldHaveSingleItem();
+			notice.Status.ShouldBe(NotificationIntentState.Ready);
+			notice.AffectedRecipientsJson.ShouldContain(TestUserId.ToString());
 			(await WithUnitOfWorkAsync(() =>
 				_onboardingCaseRepository.CountAsync(row => row.ApplicationId == fixture.Application.Id))).ShouldBe(1);
 			(await WithUnitOfWorkAsync(() =>

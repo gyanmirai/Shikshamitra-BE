@@ -361,6 +361,50 @@ This is a read-contract correction, not a new bulk assignment endpoint, permissi
 
 Case DTOs retain `requirementsNeedReview=false` for compatible clients, frozen document availability, admission confirmation, fee confirmation, identifier lock and credential pending flags. Pending case reads adopt common checks and current saved account choices once per change and preserve document snapshots; activated and terminal cases are not reconfigured. Filter options expose trusted `canUnlockIdentifiers`; list supports `enteredToday` and task filters including fees/credentials. A successful activation persists enrollment before access preparation; access failure leaves Records-visible enrollment and a retriable credential state.
 
+## Student attendance notification APIs
+
+The authenticated staff base path is `/api/student/notifications`. The permission prefix is `Students.Notification.AttendanceManagement`. Staff history also checks the source record permission and scope.
+
+| Route | Action | Result |
+|---|---|---|
+| `GET /catalogue` | View | Attendance, Admissions and Onboarding event definitions, supported In-App channel and queue readiness |
+| `GET /rules` | View | Paged rules and inherited effective configuration for the requested scope |
+| `PUT /rules/{eventKey}` | Add | Save a scoped rule using its current concurrency stamp for updates |
+| `GET /templates`, `/{id}`, `/{id}/history`, `/{id}/preview/{revisionId}`, `/options` | View | Current drafts, published template options and version history |
+| `POST /templates`, `/initialize-defaults`, `/preview`, `/{id}/publish`, `/{id}/restore-default` and `PUT /templates/{id}/draft` | Add | Create, preview, publish, restore or edit a version within authorized template scope |
+| `DELETE /templates/{id}/draft` | Delete | Delete the editable draft |
+| `GET /history/recent`, `/operations/{id}`, `/history` | View and source access | Read recent Student operations, status, delivery attempts and exclusions |
+
+History detail requires `operationId`, `eventKey`, `sourceType`, and `sourceId`. Recent history uses a cursor bound to the school, caller and event filter. Attendance history checks Mark Attendance View and the dated class assignment or administrator access. Leave history checks Leave & Absent View and access to the student and saved placement. History omits guardian account identifiers.
+
+| Change event | Staff selector | History source type and ID | Source access for history |
+|---|---|---|---|
+| `Student.Admissions.ParentRegistrationReadyForReview` | `AdmissionsStaff` | `Student.Admissions.ParentRegistration`, parent hand-in grant ID | Admissions Applications View and application scope |
+| `Student.Onboarding.CaseReady` | `OnboardingStaff` | `Student.Onboarding.Case`, case ID | Onboarding View and case scope |
+| `Student.Onboarding.LoginDeliveryFailed` | `OnboardingStaff` | `Student.Onboarding.LoginDelivery`, credential request ID | Onboarding View and case scope |
+
+Save these rules with the listed staff selector, the In-App channel, and a matching published template. Lifecycle inbox items include the event key, source type, source ID and authenticated relative action link. The owning route authorizes the application or case when opened.
+
+Save `Student.Attendance.RegisterUnsubmitted` with `staffAudienceSelectors: ["AssignedTeacher"]`, `channels: ["InApp"]`, timing delay and school-day lead both set to `0`, and quiet hours disabled. Use a published `AssignedTeacher` template. The scheduler supplies the fixed 14:00 school-local cutoff. In Delivery History, `Student.AttendanceRegister` uses the division ID for `sourceId` and an ISO school date for the source revision, including when no attendance day exists.
+
+Save `Student.Attendance.LowAttendanceDigest` with the same fixed staff selectors, in-app channel and zero timing options. Its published template can display the division, reporting dates and count. In history, `Student.AttendanceDigest` uses the division ID and the Monday that starts the reporting week. History requires Attendance Reports View and current assignment or administrator access within the tenant.
+
+The personal inbox API continues to use `/api/communication/notifications/me`. Guardian items include their event key, source type, source ID and student ID. Attendance and leave items include the school date of the attendance day or leave start when the source record is available. `GET /inbox/{id}/student-record` resolves the current attendance entry or leave decision from the owned notification. The guardian must still have verified access to the linked student. The response provides the current status and school date, and a rejection reason for a rejected leave request. Unavailable records return 404.
+
+## Admissions family email APIs
+
+The base path is `/api/student/enrollment/admissions/applications/{applicationId}/family-notifications`. All operations require Admissions Applications View and current application scope.
+
+| Method and route | Additional authority | Result |
+|---|---|---|
+| `GET` | Current Admissions and Communication grants control capabilities | Eligible recipients, current campaign previews and permitted actions |
+| `POST /decision` | Admissions Applications Edit and Communication Campaigns Add | Prepare an email for the saved admission outcome |
+| `POST /document-reminder` | Admissions Applications Edit, Documents Upload and Communication Campaigns Add | Prepare an email for required outstanding uploads on the authorized parent grant |
+
+Prepare commands take `concurrencyStamp` and `idempotencyKey`. Repeating the same eligible source revision and recipient returns the saved campaign. When the current campaign reports `canRetry`, pass its ID as `retryCampaignId` to prepare a fresh draft after a confirmed SMTP rejection. The earlier campaign and its delivery history stay available. This command prepares the email without sending it. An uncertain delivery cannot be retried through this operation.
+
+A draft whose current rules require approval reports `requiresApproval`. Staff with campaign Add and application Edit can use `PUT /api/communication/campaigns/{id}/submit-for-approval` to request approval. The existing `PUT /api/communication/campaigns/{id}/approve` and `PUT /api/communication/campaigns/{id}/publish` routes govern approval and delivery. Publication checks the current source and recipient before the Communication consent, approval and provider checks. Generic campaign edit and clone are blocked for these source types.
+
 ## Student Attendance API families
 
 | API family | Contract and authority |
@@ -369,7 +413,7 @@ Case DTOs retain `requirementsNeedReview=false` for compatible clients, frozen d
 | Attendance workspace | GET `/api/students/attendance/context?academicYearId=...` returns scoped Directory hierarchy options, server `schoolToday`, current database `isAdmin`, exact active employee-linked `assignedClasses`, and `canManageLock`. GET `/workspace` accepts academicYearId, date, optional Board/Medium/Class/Division, search, whitelisted sorting and bounded paging; returns active Directory students with daily status and applicability reasons. Both require Attendance_MarkAttendance.View; Records permission is not required. |
 | `/api/students/attendance/settings/leave-types` | GET paged list and active list under Attendance_SettingLeaveType.View; POST and PUT under Add; DELETE under Delete. These are the only attendance-settings commands. |
 | `/api/students/attendance/leaves` | GET list and status counts under Attendance_LeaveAndAbsent.View. Optional `tableFilters` is a JSON array of column, operator, value, and optional min/max bounds for Student, Medium, Class, Division, Leave type, start/end date, total days, and status. Filters apply before count, sort, and paging; date bounds are UTC instants for the user's selected local calendar day. |
-| `/api/students/attendance/register` and `/summary` | Register GET uses Attendance_Reports.View; summary GET uses Attendance_MarkAttendance.View. Both require academicYearId and bounded dates. Register permits optional Standard/Division and server paging; summary identifies one student. DTOs return nullable percentage, expected/recorded/missing counts, provisional and school-target metadata. |
+| `/api/students/attendance/register` and `/summary` | Register GET uses Attendance_Reports.View; summary GET uses Attendance_MarkAttendance.View. Both require academicYearId and bounded dates. Register permits optional Standard/Division and server paging. With `belowTargetOnly=true`, its rows and total count include complete results below the school target, using the digest’s eligibility criteria. Summary identifies one student. DTOs return nullable percentage, expected/recorded/missing counts, provisional and school-target metadata. |
 | `/api/students/attendance/corrections` | GET under Attendance_LeaveAndAbsent.View; POST request, `/{id}/approve` or `/reject` under Attendance_LeaveAndAbsent.Add. Applying a locked correction additionally checks Attendance_MarkAttendance.Add. Commands require reasons and revisions and prohibit self-review. |
 
 `GET /api/students/attendance/students` accepts optional `includeCumulativeSummary=false` for daily facts without annual reporting.

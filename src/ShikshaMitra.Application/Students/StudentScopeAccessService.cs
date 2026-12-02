@@ -442,7 +442,7 @@ public class StudentScopeAccessService(
 			null);
 	}
 
-	private async Task<AcademicOrganizationScopeRow> BuildDivisionScopeAsync(Guid divisionId)
+	internal async Task<AcademicOrganizationScopeRow> BuildDivisionScopeAsync(Guid divisionId)
 	{
 		// Scope validation needs only hierarchy IDs; loading aggregate details expands the Academic Setup graph.
 		var query = from division in await divisionRepository.GetQueryableAsync()
@@ -457,7 +457,7 @@ public class StudentScopeAccessService(
 		return await AsyncExecuter.SingleOrDefaultAsync(query) ?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Division), divisionId);
 	}
 
-	private sealed record AcademicOrganizationScopeRow(
+	internal sealed record AcademicOrganizationScopeRow(
 		Guid? AcademicYearId,
 		Guid? EducationBoardId,
 		Guid? EducationMediumId,

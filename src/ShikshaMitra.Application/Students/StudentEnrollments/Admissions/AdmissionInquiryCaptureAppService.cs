@@ -66,6 +66,8 @@ public class AdmissionInquiryCaptureAppService(
 				scope.WildcardMediumBoardIds.Contains(board.Id) || scope.WildcardMediumStageMediumIds.Contains(medium.Id) ||
 				scope.WildcardStandardMediumStageIds.Contains(stage.Id) || scope.WildcardDivisionStandardIds.Contains(standard.Id) ||
 				divisionQuery.Any(division => division.StandardId == standard.Id && scope.DivisionIds.Contains(division.Id)))
+			orderby board.Type, board.Id, medium.Name, medium.Id, stage.SortOrder, stage.Name, stage.Id,
+				standard.SortOrder, standard.Name, standard.Id
 			select new { BoardId = board.Id, board.Type, MediumId = medium.Id, MediumName = medium.Name,
 				StandardId = standard.Id, StandardName = standard.Name };
 		var result = new AdmissionInquiryCaptureCatalogueDto

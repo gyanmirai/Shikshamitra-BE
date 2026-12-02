@@ -107,7 +107,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.View,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.View);
 
-		var query = GenericCampaigns(await _campaignRepository.GetQueryableAsync());
+		var query = await ApplyFamilyCampaignScopeAsync(GenericCampaigns(await _campaignRepository.GetQueryableAsync()));
 
 		if (!input.Search.IsNullOrWhiteSpace())
 		{
@@ -161,7 +161,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.View,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.View);
-		if (NotificationCampaignTypes.IsAcademic(campaign.CampaignType)) throw new BusinessException(NotificationErrorCodes.UseWorkflow);
+		if (NotificationCampaignTypes.IsWorkflowOwned(campaign.CampaignType)) throw new BusinessException(NotificationErrorCodes.UseWorkflow);
+		await RequireFamilyApplicationAsync(campaign);
 		return MapCampaign(campaign);
 	}
 
@@ -171,6 +172,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			input.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
+		RejectFamilyCampaignEditing(input.SourceEntityType);
 
 		return await CreateCampaignCoreAsync(input);
 	}
@@ -204,6 +206,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(input.CampaignType, input.TemplateId);
+		RejectFamilyCampaignEditing(campaign.SourceEntityType);
+		RejectFamilyCampaignEditing(input.SourceEntityType);
 		if (campaign.SourceEntityType == ParentRegistrationSource) throw new BusinessException("Communication:IntegrationCampaignReadOnly");
 
 		if (campaign.PublishedAt.HasValue
@@ -243,6 +247,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Delete,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Delete);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
+		await RequireFamilyApplicationAsync(campaign, write: true);
 
 		if (campaign.PublishedAt.HasValue || await HasCampaignHistoryAsync(id))
 		{
@@ -272,6 +277,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
+		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType))
+			return await SubmitAdmissionFamilyCampaignForApprovalAsync(id);
 
 		campaign.Status = CommunicationCampaignStatus.PendingApproval;
 		campaign.RejectionReason = null;
@@ -287,6 +294,9 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Approve,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Approve);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
+		await RequireFamilyApplicationAsync(campaign, write: true);
+		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType) && campaign.Status != CommunicationCampaignStatus.PendingApproval)
+			throw new BusinessException("Communication:ApprovalRequired");
 
 		campaign.Status = CommunicationCampaignStatus.Approved;
 		campaign.ApprovedByUserId = CurrentUser.Id;
@@ -304,6 +314,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Approve,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Approve);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
+		await RequireFamilyApplicationAsync(campaign, write: true);
 
 		campaign.Status = CommunicationCampaignStatus.Draft;
 		campaign.ApprovedByUserId = null;
@@ -321,10 +332,11 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Send,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Send);
 
-		return await PublishCampaignCoreAsync(campaign);
+		return IsAdmissionFamilyCampaign(campaign.SourceEntityType)
+			? await PublishAdmissionFamilyCampaignAsync(id) : await PublishCampaignCoreAsync(campaign);
 	}
 
-	private async Task<CommunicationCampaignDto> PublishCampaignCoreAsync(CommunicationCampaign campaign, string? privateLink = null)
+	private async Task<CommunicationCampaignDto> PublishCampaignCoreAsync(CommunicationCampaign campaign, string? privateLink = null, Guid? relatedInquiryId = null)
 	{
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		if (campaign.SourceEntityType == ParentRegistrationSource && privateLink == null)
@@ -348,7 +360,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				.WithData("Issues", string.Join("; ", resolution.BlockingIssues));
 		}
 
-		if (campaign.SourceEntityType == ParentRegistrationSource && (resolution.Recipients.Count != 1 || resolution.Recipients[0].Email != audience.ExplicitRecipients.Single().Email ||
+		if ((campaign.SourceEntityType == ParentRegistrationSource || IsAdmissionFamilyCampaign(campaign.SourceEntityType)) &&
+			(resolution.Recipients.Count != 1 || resolution.Recipients[0].Email != audience.ExplicitRecipients.Single().Email ||
 			resolution.Recipients[0].RecipientId != audience.ExplicitRecipients.Single().RecipientId)) throw new BusinessException("Communication:RecipientChanged");
 		if (resolution.Recipients.Count == 0)
 		{
@@ -403,8 +416,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				{
 					MarkAttemptSkipped(attempt, "DESTINATION_MISSING", "Recipient does not have a usable destination for this channel.");
 				}
-				else if (campaign.SourceEntityType is InquiryQualificationSource or ParentRegistrationSource &&
-					await HasWithdrawnInquiryConsentAsync(recipient, channel, attempt.Destination))
+				else if ((campaign.SourceEntityType is InquiryQualificationSource or ParentRegistrationSource || IsAdmissionFamilyCampaign(campaign.SourceEntityType)) &&
+					await HasWithdrawnInquiryConsentAsync(recipient, channel, attempt.Destination, relatedInquiryId))
 				{
 					MarkAttemptSkipped(attempt, "CONSENT_WITHDRAWN", "Recipient withdrew consent for inquiry notifications.");
 				}
@@ -483,6 +496,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Send,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Send);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
+		await RequireFamilyApplicationAsync(campaign, write: true);
 
 		campaign.Status = CommunicationCampaignStatus.Cancelled;
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
@@ -497,6 +511,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
+		RejectFamilyCampaignEditing(campaign.SourceEntityType);
 
 		var clone = new CommunicationCampaign(GuidGenerator.Create(), CurrentTenant.Id)
 		{

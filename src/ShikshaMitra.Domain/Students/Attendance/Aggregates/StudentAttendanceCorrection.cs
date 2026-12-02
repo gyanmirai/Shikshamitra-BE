@@ -1,5 +1,6 @@
 using System;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -28,11 +29,16 @@ public class StudentAttendanceCorrection : FullAuditedAggregateRoot<Guid>, IMult
 		BeforeJson = beforeJson; RequestJson = requestJson; PolicyJson = policyJson;
 		Reason = Check.NotNullOrWhiteSpace(reason, nameof(reason), 2000);
 	}
-	public void Apply(Guid actor, string reason, bool reviewed)
+	private const string AppliedRevisionProperty = "AppliedAttendanceRevision";
+
+	public int? GetAppliedAttendanceRevision() => this.GetProperty<int?>(AppliedRevisionProperty);
+
+	public void Apply(Guid actor, string reason, bool reviewed, int? attendanceRevision = null)
 	{
 		RequirePending();
 		if (reviewed && actor == RequestedBy) throw new BusinessException(AttendanceOperationErrorCodes.SelfApproval);
 		ReviewedBy = actor; ReviewReason = Check.NotNullOrWhiteSpace(reason, nameof(reason), 2000); Status = "Applied";
+		if (attendanceRevision.HasValue) this.SetProperty(AppliedRevisionProperty, attendanceRevision.Value);
 	}
 	public void Reject(Guid actor, string reason)
 	{

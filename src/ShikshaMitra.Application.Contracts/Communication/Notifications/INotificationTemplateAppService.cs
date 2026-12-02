@@ -16,6 +16,8 @@ public interface INotificationTemplateReadService
 
 public interface INotificationTemplateAppService : IApplicationService, INotificationTemplateReadService
 {
+	Task EnsureTemplateModuleAsync(Guid templateId, CommunicationSourceModule module, Guid? revisionId,
+		CancellationToken cancellationToken = default);
 	Task<PagedResultDto<PublishedNotificationTemplateOptionDto>> GetPublishedOptionsAsync(GetNotificationTemplateListInput input,
 		CancellationToken cancellationToken = default);
 	Task<int> InitializeDefaultsAsync(string eventKey, CancellationToken cancellationToken = default);

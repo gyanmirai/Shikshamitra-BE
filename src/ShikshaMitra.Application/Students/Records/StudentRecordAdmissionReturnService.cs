@@ -206,10 +206,12 @@ public class StudentRecordAdmissionReturnService(
 			item.DivisionId!.Value, item.RollNumber, true, allowHistoricalFirstEnrollment: !transition.SourceEnrollmentId.HasValue, excludeOnboardingCaseId: item.Id);
 		var enrollment = await enrollments.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == item.StudentId && x.AcademicYearId == item.AcademicYearId);
 		if (enrollment == null)
-			return await enrollments.InsertAsync(StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, item.StudentId, item.AcademicYearId, item.IntendedStandardId, item.DivisionId, item.RollNumber, item.Id));
+			return await enrollments.InsertAsync(StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, item.StudentId, item.AcademicYearId, item.IntendedStandardId, item.DivisionId, item.RollNumber, item.Id, transition.EffectiveDate));
 		if (transition.AcademicYearId != item.AcademicYearId || transition.SourceEnrollmentId != enrollment.Id || enrollment.IsActive)
 			throw new BusinessException("Students:Records:TargetEnrollmentExists");
-		enrollment.ChangePlacement(item.IntendedStandardId, item.DivisionId!.Value, item.RollNumber, transition.EffectiveDate); enrollment.Activate(transition.EffectiveDate);
+		enrollment.ChangePlacement(item.IntendedStandardId, item.DivisionId!.Value, item.RollNumber, transition.EffectiveDate);
+		enrollment.ConfirmAdmissionEffectiveDate(transition.EffectiveDate);
+		enrollment.Activate(transition.EffectiveDate);
 		return await enrollments.UpdateAsync(enrollment);
 	}
 	public async Task CompleteAsync(StudentOnboardingCase item)

@@ -22,6 +22,10 @@ public class NotificationSelfController(INotificationInboxAppService inbox, INot
 	public Task<PagedResultDto<NotificationInboxItemDto>> GetInboxAsync([FromQuery] GetNotificationInboxInput input, CancellationToken cancellationToken) =>
 		inbox.GetListAsync(input, cancellationToken);
 
+	[HttpGet("inbox/{id:guid}/student-record")]
+	public Task<StudentNotificationRecordDto> GetStudentRecordAsync(Guid id, CancellationToken cancellationToken) =>
+		inbox.GetStudentRecordAsync(id, cancellationToken);
+
 	[HttpGet("unread-count")]
 	public Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken) => inbox.GetUnreadCountAsync(cancellationToken);
 

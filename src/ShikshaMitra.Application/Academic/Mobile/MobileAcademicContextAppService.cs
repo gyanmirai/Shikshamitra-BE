@@ -7,6 +7,8 @@ using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
@@ -19,7 +21,7 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Mobile;
 
-public record MobilePlacement(Student Student, AcademicYear Year, Guid StandardId, Guid DivisionId, string StandardName, string DivisionName, int? RollNumber, Guid MediumId, bool IsGuardian);
+public record MobilePlacement(Student Student, AcademicYear Year, Guid StandardId, Guid DivisionId, string StandardName, string DivisionName, int? RollNumber, Guid MediumId, bool IsGuardian, DateTime? AdmissionEffectiveDate);
 
 [Authorize]
 [RemoteService(false)]
@@ -31,23 +33,31 @@ public class MobileAcademicContextAppService(
 	IRepository<Division, Guid> divisions,
 	IRepository<AssignedSubject, Guid> assignedSubjects,
 	IRepository<StudentElectiveSelection, Guid> electives,
+	IRepository<StudentOnboardingCase, Guid> onboardingCases,
+	IRepository<AdmissionApplication, Guid> admissionApplications,
 	IDataFilter filter) : ApplicationService, IMobileAcademicContextAppService, ITransientDependency
 {
 	public static DateTime SchoolToday => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,
 		TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")).Date;
 
-	public async Task<MobilePlacement> ResolveAsync(MobileAcademicInput input)
+	public async Task<MobilePlacement> ResolveAsync(MobileAcademicInput input, DateOnly? academicDate = null)
 	{
 		var student = await access.ResolveStudentAsync(input.StudentId);
 		var available = await GetYearsForStudentAsync(student);
-		var matchingYears = available.Where(x => input.AcademicYearId.HasValue ? x.Id == input.AcademicYearId : x.StartDate.Date <= SchoolToday && x.EndDate.Date >= SchoolToday).ToList();
-		if (matchingYears.Count > 1) throw Invalid("The current academic year is ambiguous.");
+		var today = SchoolToday;
+		var date = academicDate?.ToDateTime(TimeOnly.MinValue) ?? today;
+		var matchByDate = academicDate.HasValue || !input.AcademicYearId.HasValue;
+		var matchingYears = available.Where(year =>
+			(!input.AcademicYearId.HasValue || year.Id == input.AcademicYearId) &&
+			(!matchByDate || year.StartDate.Date <= date && year.EndDate.Date >= date)).ToList();
+		if (matchingYears.Count > 1)
+			throw Invalid(academicDate.HasValue ? "The academic year for the requested date is ambiguous." : "The current academic year is ambiguous.");
 		var year = matchingYears.SingleOrDefault();
 		if (year == null) throw Invalid("Select an enrolled academic year.");
 		List<StudentEnrollment> history;
 		using (filter.Disable<ISoftDelete>())
 			history = await enrollments.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == student.Id && x.AcademicYearId == year.Id);
-		var matches = history.Where(x => !x.IsDeleted && (x.IsActive || year.EndDate.Date < SchoolToday)).ToList();
+		var matches = history.Where(x => !x.IsDeleted && (x.IsActive || year.EndDate.Date < today)).ToList();
 		if (matches.Count > 1) throw Invalid("The student enrollment is ambiguous.");
 		var enrollment = matches.SingleOrDefault();
 		var legacy = history.Count == 0 && student.AcademicYearId == year.Id &&
@@ -65,12 +75,23 @@ public class MobileAcademicContextAppService(
 		if (standard == null || division == null || standard.YearId != year.Id || legacy && standard.MediumId != student.AcademicMediumId)
 			throw Invalid("The class assignment does not match the academic year and medium.");
 		var guardian = (await access.GetMyStudentsAsync()).Any(x => x.StudentId == student.Id && x.AccountType == "guardian");
-		return new(student, year, standardId.Value, divisionId.Value, standard.Name, division.Name, enrollment?.RollNumber ?? (legacy ? student.RollNo : null), standard.MediumId, guardian);
+		var admissionEffectiveDate = enrollment?.AdmissionEffectiveDate;
+		if (!admissionEffectiveDate.HasValue && enrollment?.OnboardingCaseId is Guid onboardingCaseId)
+		{
+			var onboardingCase = await onboardingCases.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == onboardingCaseId && x.StudentId == student.Id);
+			if (onboardingCase != null)
+			{
+				var admissionApplication = await admissionApplications.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == onboardingCase.ApplicationId);
+				admissionEffectiveDate = admissionApplication?.GetJoiningDate();
+			}
+		}
+		return new(student, year, standardId.Value, divisionId.Value, standard.Name, division.Name,
+			enrollment?.RollNumber ?? (legacy ? student.RollNo : null), standard.MediumId, guardian, admissionEffectiveDate);
 	}
 
-	public async Task<MobileContextDto> GetAsync(MobileAcademicInput input)
+	public async Task<MobileContextDto> GetAsync(MobileContextInput input)
 	{
-		var p = await ResolveAsync(input);
+		var p = await ResolveAsync(input, input.AcademicDate);
 		return new(new(p.Student.Id, Name(p.Student), p.StandardId, p.StandardName, p.DivisionId, p.DivisionName, p.RollNumber),
 			MapYear(p.Year), (await GetYearsForStudentAsync(p.Student)).Select(MapYear).ToList());
 	}

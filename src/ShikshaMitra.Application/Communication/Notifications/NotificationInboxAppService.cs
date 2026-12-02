@@ -4,9 +4,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Students.Attendance;
+using ShikshaMitra.Students.Notifications;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Auditing;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Uow;
@@ -17,7 +20,8 @@ namespace ShikshaMitra.Communication.Notifications;
 public class NotificationInboxAppService(NotificationSelfIdentity identity, NotificationPersonalStudentAccess students,
 	IRepository<NotificationInboxItem, Guid> inbox, IRepository<NotificationDispatch, Guid> dispatches,
 	IRepository<CommunicationTemplateRevision, Guid> revisions, IRepository<CommunicationCampaign, Guid> campaigns,
-	IRepository<LessonPlan, Guid> lessonPlans) : ApplicationService, INotificationInboxAppService
+	IRepository<LessonPlan, Guid> lessonPlans, IAttendanceDayRepository attendanceDays, IStudentLeaveRepository studentLeaves,
+	StudentNotificationRecordReader studentRecords) : ApplicationService, INotificationInboxAppService
 {
 	private sealed class OwnedItem
 	{
@@ -29,6 +33,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 	private sealed class InboxEntry
 	{
 		public required NotificationInboxItem Item { get; init; }
+		public required string EventKey { get; init; }
+		public DateTime? AttendanceDate { get; init; }
+		public DateTimeOffset? LeaveStart { get; init; }
 		public bool RequiresReview { get; init; }
 		public bool RequiresAcknowledgement { get; init; }
 	}
@@ -52,6 +59,17 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 	public virtual async Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken = default) =>
 		new(await AsyncExecuter.LongCountAsync((await GetOwnedQueryAsync(cancellationToken)).Where(x => !x.Item.ReadAt.HasValue), cancellationToken));
 
+	[DisableAuditing]
+	public virtual async Task<StudentNotificationRecordDto> GetStudentRecordAsync(Guid id, CancellationToken cancellationToken = default)
+	{
+		var owned = (await GetOwnedQueryAsync(cancellationToken)).Where(row => row.Item.Id == id);
+		var entry = await AsyncExecuter.SingleOrDefaultAsync(owned, cancellationToken);
+		if (entry != null && StudentNotificationRecordReader.Supports(entry.Item.SourceType, entry.EventKey) &&
+			await studentRecords.ReadAsync(entry.Item, cancellationToken) is { } record)
+			return record;
+		throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
+	}
+
 	[UnitOfWork(true)]
 	public virtual Task<NotificationInboxItemDto> MarkReadAsync(Guid id, CancellationToken cancellationToken = default) => ChangeStateAsync(id, false, cancellationToken);
 
@@ -73,17 +91,46 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 	private static NotificationInboxItemDto Map(InboxEntry entry)
 	{
 		var row = entry.Item;
+		var studentSource = row.StudentId.HasValue && StudentNotificationEventKeys.IsSource(row.SourceType);
+		var hasGuardianRecord = studentSource && StudentNotificationRecordReader.Supports(row.SourceType, entry.EventKey);
+		var isDigest = entry.EventKey == StudentNotificationEventKeys.LowAttendanceDigest &&
+			row.SourceType == StudentNotificationEventKeys.DigestSource;
+		var isLifecycle = StudentLifecycleNotificationRecords.SourceFor(entry.EventKey) == row.SourceType;
 		return new(row.Id, row.Title, row.Body, SafeLink(row.RelativeLink), row.CreationTime, row.ReadAt,
-			row.AcknowledgedAt, entry.RequiresReview, entry.RequiresAcknowledgement);
+			row.AcknowledgedAt, entry.RequiresReview, entry.RequiresAcknowledgement)
+		{
+			SourceType = studentSource || isLifecycle ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle ? row.SourceId : null,
+			StudentId = studentSource ? row.StudentId : null,
+			EventKey = hasGuardianRecord || isDigest || isLifecycle ? entry.EventKey : null,
+			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
+			{
+				(DateTime date, _) => DateOnly.FromDateTime(date),
+				(_, DateTimeOffset start) => StudentNotificationRecordReader.SchoolDate(start),
+				_ => null
+			} : null
+		};
 	}
 
 	private async Task<IQueryable<InboxEntry>> WithActionsAsync(IQueryable<OwnedItem> items)
 	{
 		var plans = await lessonPlans.GetQueryableAsync();
 		var campaignQuery = await campaigns.GetQueryableAsync();
+		var days = await attendanceDays.GetQueryableAsync();
+		var leaves = await studentLeaves.GetQueryableAsync();
 		return items.Select(x => new InboxEntry
 		{
 			Item = x.Item,
+			EventKey = x.EventKey,
+			AttendanceDate = x.Item.SourceType == StudentNotificationEventKeys.AttendanceSource && x.Item.StudentId.HasValue
+				? days.Where(day => day.Id == x.Item.SourceId && day.TenantId == x.Item.TenantId && day.IsSubmitted && !day.IsDeleted)
+					.Select(day => (DateTime?)day.Date).FirstOrDefault()
+				: null,
+			LeaveStart = x.Item.SourceType == StudentNotificationEventKeys.LeaveSource && x.Item.StudentId.HasValue
+				? leaves.Where(leave => leave.Id == x.Item.SourceId && leave.TenantId == x.Item.TenantId &&
+					leave.StudentId == x.Item.StudentId.Value && !leave.IsDeleted)
+					.Select(leave => (DateTimeOffset?)leave.LeaveDate).FirstOrDefault()
+				: null,
 			RequiresReview = x.EventKey == AcademicNotificationEventKeys.LessonPlanChangesRequested &&
 				x.Item.SourceType != NotificationCampaignTypes.AcademicTemplateTestSource &&
 				plans.Any(plan => plan.Id == x.Item.SourceId && plan.TenantId == x.Item.TenantId && !plan.IsDeleted &&
@@ -104,6 +151,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 			where item.TenantId == owner.TenantId && item.UserId == owner.UserId && !item.IsDeleted &&
 				dispatch.TenantId == owner.TenantId && !dispatch.IsDeleted && revision.TenantId == owner.TenantId &&
 				!revision.IsDeleted &&
+				((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource) ||
+					(owner.IsVerifiedPortalAccount && revision.RecipientKind == "Guardian")) &&
 				(item.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource ? !item.StudentId.HasValue :
 				 revision.IsPublished && (revision.RecipientKind == "Guardian" ? item.StudentId.HasValue && guardians.Contains(item.StudentId.Value) :
 				 revision.RecipientKind == "StudentAccount" ? item.StudentId.HasValue && self.Contains(item.StudentId.Value) : true))

@@ -79,7 +79,7 @@ The subject chapters endpoint additionally returns `data.summary` with `totalCha
 
 | Method | Suffix |
 |---|---|
-| GET | `/context` |
+| GET | `/context` with optional `academicDate` (YYYY-MM-DD) to resolve the linked student's enrolled placement on the date of a notification. When supplied together, `academicYearId` and `academicDate` must identify the same enrolled year. |
 | GET | `/dashboard` |
 | GET | `/holidays-events` |
 | GET | `/holidays-events/{id}` |
@@ -124,8 +124,16 @@ the final paper's end (inclusive) maps to `ongoing`; a later time maps to
 `resultStatus` independently describes result publication. Missing start/end
 clocks retain the web defaults of start/end of the school day. Exams without a
 dated assigned paper are not listed. Status uses the complete exam window;
-returned papers remain restricted to the student's assigned subjects. Routes and
-response fields are unchanged; no migration or stored-time conversion is needed.
+returned papers remain restricted to the student's assigned subjects and to
+paper dates on or after the enrollment's verified `AdmissionEffectiveDate`.
+For older onboarding enrollments, the API can use a saved actual joining date on
+the linked admission application. If neither verified date exists, exam papers
+are hidden; no date is inferred from account creation.
+Within a multi-day exam, only eligible paper dates are returned. The exam's
+`resultStatus` is `published` only when this student has a non-withheld result
+detail under a published/frozen result header and has a published mark or
+explicit attendance outcome for each eligible paper; incomplete marks remain
+`pending`. Withheld details return `unavailable`.
 
 | Method | Suffix |
 |---|---|

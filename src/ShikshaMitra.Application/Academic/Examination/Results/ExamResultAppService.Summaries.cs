@@ -1,13 +1,50 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Examination.Results.Dtos;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Examination.Results;
 
 public partial class ExamResultAppService
 {
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
+    public async Task<List<StudentResultListItemDto>> GetStudentResultsAsync(Guid examId, Guid divisionId)
+    {
+        await GetScopedExamAsync(examId, divisionId);
+        var headers = (await resultHeaderRepository.GetQueryableAsync()).Where(header =>
+            header.ExamId == examId && header.DivisionId == divisionId);
+        var details = (await resultDetailRepository.GetQueryableAsync()).Where(detail =>
+            detail.ExamId == examId && detail.DivisionId == divisionId);
+        var students = await studentRepository.GetQueryableAsync();
+        var rows = await AsyncExecuter.ToListAsync(
+            from header in headers
+            join detail in details on header.Id equals detail.ResultHeaderId
+            join student in students on detail.StudentId equals student.Id
+            orderby student.RollNo, student.FirstName, student.Id
+            select new
+            {
+                student.Id, student.FirstName, student.MiddleName, student.LastName, student.RollNo,
+                detail.TotalObtainedMarks, detail.TotalMaxMarks, detail.Percentage, detail.Grade, detail.ResultStatus
+            });
+
+        return rows.Select(row => new StudentResultListItemDto
+        {
+            StudentId = row.Id,
+            StudentName = string.Join(" ", new[] { row.FirstName, row.MiddleName, row.LastName }
+                .Where(name => !string.IsNullOrWhiteSpace(name))),
+            RollNo = row.RollNo,
+            ObtainedMarks = row.TotalObtainedMarks,
+            TotalMarks = row.TotalMaxMarks,
+            Percentage = row.Percentage,
+            Grade = row.Grade,
+            Status = row.ResultStatus.ToString()
+        }).ToList();
+    }
+
     private async Task<ResultSummary> ReadResultSummaryAsync(Guid headerId)
     {
         var query = (await resultDetailRepository.GetQueryableAsync()).Where(detail => detail.ResultHeaderId == headerId);

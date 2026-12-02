@@ -41,11 +41,13 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		await GetRequiredService<IRepository<T, Guid>>().InsertAsync(entity, true);
 	private IDisposable SignIn(Guid user) => GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity([new Claim(AbpClaimTypes.UserId, user.ToString())], "test")));
 	private record Fixture(Student Student, IdentityUser User, StudentPortalAccountLink Link, StudentEnrollment Enrollment, AcademicYear Year, AssignmentEntity Assignment, Exam Exam, Guid SubjectId, Guid ChapterId);
-	private async Task<Fixture> Seed(Guid tenantId, bool parent)
+	private async Task<Fixture> Seed(Guid tenantId, bool parent, bool historical = false)
 	{
 		var today = MobileAcademicContextAppService.SchoolToday;
-		var year = await Insert(await GetRequiredService<AcademicYearManager>().CreateAsync("Current", today.AddDays(-30), today.AddDays(300)));
-		var board = await Insert(await GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE));
+		var year = await Insert(await GetRequiredService<AcademicYearManager>().CreateAsync(
+			historical ? "Previous" : "Current", today.AddDays(-30), today.AddDays(historical ? -1 : 300)));
+		var board = await Insert(await GetRequiredService<EducationBoardManager>().CreateAsync(
+			year.Id, EducationBoardType.CBSE, year.StartDate, year.EndDate));
 		var medium = await Insert(await GetRequiredService<EducationMediumManager>().CreateAsync(board.Id, "English"));
 		var stage = await Insert(await GetRequiredService<EducationMediumStageManager>().CreateAsync(medium.Id, "Primary"));
 		var standard = await Insert(await GetRequiredService<StandardManager>().CreateAsync(stage.Id, "Class 8", 12, null));
@@ -157,7 +159,7 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, parent); using var identity = SignIn(f.User.Id);
-		var input = new MobileAcademicInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
+		var input = new MobileContextInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
 		(await GetRequiredService<IMobileAcademicContextAppService>().GetAsync(input)).Student.Id.ShouldBe(f.Student.Id);
 		(await GetRequiredService<IMobileHomeworkAppService>().GetListAsync(new() { StudentId = f.Student.Id, AcademicYearId = f.Year.Id })).Items.Single().Title.ShouldBe("Practice fractions");
 		(await GetRequiredService<IMobileSyllabusAppService>().GetChapterAsync(f.ChapterId, input)).ChapterName.ShouldBe("Fractions");
@@ -263,13 +265,32 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	});
 
 	[Fact]
+	public Task Dated_context_resolves_a_linked_students_historical_placement_without_current_enrollment() => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid();
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var fixture = await Seed(tenantId, parent: true, historical: true);
+		using var identity = SignIn(fixture.User.Id);
+		var context = GetRequiredService<IMobileAcademicContextAppService>();
+		var date = DateOnly.FromDateTime(fixture.Year.EndDate);
+
+		await Should.ThrowAsync<BusinessException>(() => context.GetAsync(new() { StudentId = fixture.Student.Id }));
+		var historical = await context.GetAsync(new() { StudentId = fixture.Student.Id, AcademicDate = date });
+		historical.Student.Id.ShouldBe(fixture.Student.Id);
+		historical.CurrentAcademicYear.Id.ShouldBe(fixture.Year.Id);
+		await Should.ThrowAsync<BusinessException>(() =>
+			context.GetAsync(new() { StudentId = fixture.Student.Id, AcademicYearId = fixture.Year.Id, AcademicDate = date.AddDays(1) }));
+		await Should.ThrowAsync<AbpAuthorizationException>(() => context.GetAsync(new() { StudentId = Guid.NewGuid(), AcademicDate = date }));
+	});
+
+	[Fact]
 	public Task Every_module_denies_unlinked_student_and_revoked_link() => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
 		async Task Denied(Guid studentId)
 		{
-			var input = new MobileAcademicInput { StudentId = studentId, AcademicYearId = f.Year.Id };
+			var input = new MobileContextInput { StudentId = studentId, AcademicYearId = f.Year.Id };
 			await Should.ThrowAsync<AbpAuthorizationException>(() => GetRequiredService<IMobileAcademicContextAppService>().GetAsync(input));
 			await Should.ThrowAsync<AbpAuthorizationException>(() => GetRequiredService<IMobileHomeworkAppService>().GetAsync(f.Assignment.Id, input));
 			await Should.ThrowAsync<AbpAuthorizationException>(() => GetRequiredService<IMobileHomeworkAppService>().GetSubjectsAsync(input));

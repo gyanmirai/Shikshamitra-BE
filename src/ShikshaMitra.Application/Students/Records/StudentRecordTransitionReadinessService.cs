@@ -237,12 +237,14 @@ public class StudentRecordTransitionReadinessService
 	public async Task<StudentEnrollment> ActivateTargetEnrollmentAsync(Guid studentId, Guid yearId, Guid standardId, Guid divisionId, int? roll, bool reviewedSameYearReturn = false, DateTime? effectiveDate = null)
 	{
 		var existing = await enrollments.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AcademicYearId == yearId);
-		if (existing == null) return await enrollments.InsertAsync(StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, studentId, yearId, standardId, divisionId, roll));
+		if (existing == null) return await enrollments.InsertAsync(StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, studentId, yearId, standardId, divisionId, roll, admissionEffectiveDate: effectiveDate));
 		if (!(reviewedSameYearReturn && !existing.IsActive && (await access.GetScopedStudentAsync(studentId)).Status == StudentLifeCycleStatusEnum.Left) && !await CanReuseCorrectedTargetAsync(existing)) throw new BusinessException("Students:Records:TargetEnrollmentExists");
 		if (existing.StandardId.HasValue && existing.DivisionId.HasValue && existing.RollNumber.HasValue)
 			await LazyServiceProvider.LazyGetRequiredService<StudentOnboardingRollRuleReader>().RecordIssuedAsync(
 				existing.AcademicYearId, existing.StandardId.Value, existing.DivisionId.Value, existing.RollNumber.Value);
-		existing.ChangePlacement(standardId, divisionId, roll, effectiveDate); existing.Activate(effectiveDate); return await enrollments.UpdateAsync(existing);
+		existing.ChangePlacement(standardId, divisionId, roll, effectiveDate);
+		if (effectiveDate.HasValue) existing.ConfirmAdmissionEffectiveDate(effectiveDate.Value);
+		existing.Activate(effectiveDate); return await enrollments.UpdateAsync(existing);
 	}
 	public async Task ValidateCapacityAsync(Guid studentId, Guid yearId, Guid divisionId, int? roll, int strength, Guid? excludeOnboardingCaseId = null)
 	{

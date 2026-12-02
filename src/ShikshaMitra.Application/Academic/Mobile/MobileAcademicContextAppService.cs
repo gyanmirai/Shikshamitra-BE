@@ -7,6 +7,8 @@ using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
@@ -19,7 +21,7 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Mobile;
 
-public record MobilePlacement(Student Student, AcademicYear Year, Guid StandardId, Guid DivisionId, string StandardName, string DivisionName, int? RollNumber, Guid MediumId, bool IsGuardian);
+public record MobilePlacement(Student Student, AcademicYear Year, Guid StandardId, Guid DivisionId, string StandardName, string DivisionName, int? RollNumber, Guid MediumId, bool IsGuardian, DateTime? AdmissionEffectiveDate);
 
 [Authorize]
 [RemoteService(false)]
@@ -31,6 +33,8 @@ public class MobileAcademicContextAppService(
 	IRepository<Division, Guid> divisions,
 	IRepository<AssignedSubject, Guid> assignedSubjects,
 	IRepository<StudentElectiveSelection, Guid> electives,
+	IRepository<StudentOnboardingCase, Guid> onboardingCases,
+	IRepository<AdmissionApplication, Guid> admissionApplications,
 	IDataFilter filter) : ApplicationService, IMobileAcademicContextAppService, ITransientDependency
 {
 	public static DateTime SchoolToday => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,
@@ -71,7 +75,18 @@ public class MobileAcademicContextAppService(
 		if (standard == null || division == null || standard.YearId != year.Id || legacy && standard.MediumId != student.AcademicMediumId)
 			throw Invalid("The class assignment does not match the academic year and medium.");
 		var guardian = (await access.GetMyStudentsAsync()).Any(x => x.StudentId == student.Id && x.AccountType == "guardian");
-		return new(student, year, standardId.Value, divisionId.Value, standard.Name, division.Name, enrollment?.RollNumber ?? (legacy ? student.RollNo : null), standard.MediumId, guardian);
+		var admissionEffectiveDate = enrollment?.AdmissionEffectiveDate;
+		if (!admissionEffectiveDate.HasValue && enrollment?.OnboardingCaseId is Guid onboardingCaseId)
+		{
+			var onboardingCase = await onboardingCases.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == onboardingCaseId && x.StudentId == student.Id);
+			if (onboardingCase != null)
+			{
+				var admissionApplication = await admissionApplications.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == onboardingCase.ApplicationId);
+				admissionEffectiveDate = admissionApplication?.GetJoiningDate();
+			}
+		}
+		return new(student, year, standardId.Value, divisionId.Value, standard.Name, division.Name,
+			enrollment?.RollNumber ?? (legacy ? student.RollNo : null), standard.MediumId, guardian, admissionEffectiveDate);
 	}
 
 	public async Task<MobileContextDto> GetAsync(MobileContextInput input)

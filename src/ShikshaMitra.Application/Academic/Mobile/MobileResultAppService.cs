@@ -32,11 +32,15 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 			(x.Status == ExamResultStatus.Published || x.Status == ExamResultStatus.Frozen));
 		var headerIds = published.Select(x => x.Id).ToArray();
 		var snapshots = await details.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id && Enumerable.Contains(headerIds, x.ResultHeaderId));
+		var publishedMarks = await marks.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id &&
+			x.DivisionId == p.DivisionId && Enumerable.Contains(examIds, x.ExamId) && x.IsPublished);
 		var rows = examRows.Where(x => x.Status == "completed" || published.Any(h => h.ExamId == x.Id)).Select(e =>
 		{
 			var header = published.SingleOrDefault(x => x.ExamId == e.Id);
 			var detail = header == null ? null : snapshots.SingleOrDefault(x => x.ResultHeaderId == header.Id);
-			var released = detail != null && detail.ResultStatus != ExamStudentResultStatus.Withheld;
+			var hasAllMarks = e.Schedule.Count > 0 && e.Schedule.All(subject => publishedMarks.Any(mark => mark.ExamId == e.Id &&
+				mark.SubjectId == subject.SubjectId && (mark.IsAbsent || mark.MarksObtained.HasValue)));
+			var released = detail != null && detail.ResultStatus != ExamStudentResultStatus.Withheld && hasAllMarks;
 			return new MobileResultDto { Id = header?.Id ?? e.Id, ExamId = e.Id, ExamTitle = e.Title, AcademicYear = p.Year.Name,
 				StudentName = MobileAcademicContextAppService.Name(p.Student), GradeSection = $"{p.StandardName} - {p.DivisionName}",
 				ExamDate = e.Schedule.FirstOrDefault()?.ExamDate, PublishedDate = released ? header?.PublishedOn : null,

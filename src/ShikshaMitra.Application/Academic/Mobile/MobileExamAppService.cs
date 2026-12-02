@@ -20,6 +20,8 @@ namespace ShikshaMitra.Academic.Mobile;
 [RemoteService(false)]
 public class MobileExamAppService(MobileAcademicContextAppService context, IRepository<Exam, Guid> exams,
 	IRepository<Subject, Guid> subjects, IRepository<ExamResultHeader, Guid> results,
+	IRepository<ExamResultDetail, Guid> resultDetails,
+	IRepository<ExamMark, Guid> marks,
 	IRepository<ExamSeatAllocation, Guid> seats, IRepository<ExamSeatingPlanSubject, Guid> planSubjects,
 	IRepository<ExamSeatingPublication, Guid> publications, IRepository<Room, Guid> rooms,
 	MobileSyllabusAppService syllabus, MobileAttachmentStore files) : ApplicationService, IMobileExamAppService
@@ -43,12 +45,19 @@ public class MobileExamAppService(MobileAcademicContextAppService context, IRepo
 		var examIds = list.Select(x => x.Id).ToArray();
 		var headers = await results.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(examIds, x.ExamId) && x.DivisionId == p.DivisionId &&
 			(x.Status == ExamResultStatus.Published || x.Status == ExamResultStatus.Frozen));
-		return list.Where(e => e.ExamSubjects.Any(x => assigned.Contains(x.SubjectId) && x.ExamDate.HasValue)).Select(e =>
+		var headerIds = headers.Select(x => x.Id).ToArray();
+		var studentResults = await resultDetails.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id &&
+			Enumerable.Contains(headerIds, x.ResultHeaderId));
+		var studentMarks = await marks.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id &&
+			x.DivisionId == p.DivisionId && Enumerable.Contains(examIds, x.ExamId) && x.IsPublished);
+		return list.Select(e =>
 		{
-			var schedule = e.ExamSubjects.Where(x => assigned.Contains(x.SubjectId)).OrderBy(x => x.ExamDate).ThenBy(x => x.StartTime)
+			var schedule = e.ExamSubjects.Where(x => assigned.Contains(x.SubjectId) && x.ExamDate.HasValue &&
+				p.AdmissionEffectiveDate.HasValue && x.ExamDate.Value.Date >= p.AdmissionEffectiveDate.Value.Date)
+				.OrderBy(x => x.ExamDate).ThenBy(x => x.StartTime)
 				.Select(x => new MobileExamSubjectDto { Id = x.Id, SubjectId = x.SubjectId, SubjectName = names.GetValueOrDefault(x.SubjectId, ""), ExamDate = x.ExamDate,
 					StartTime = x.StartTime, EndTime = x.EndTime, TotalMarks = x.TotalMarks, PassingMarks = x.PassingMarks, Notes = x.Notes }).ToList();
-			var window = ExamScheduleStatusResolver.GetWindow(e.ExamSubjects.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
+			var window = ExamScheduleStatusResolver.GetWindow(schedule.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
 			var effectiveStatus = ExamScheduleStatusResolver.Resolve(e.Status, window.StartAt, window.EndAt, utcNow);
 			var status = effectiveStatus switch
 			{
@@ -56,9 +65,15 @@ public class MobileExamAppService(MobileAcademicContextAppService context, IRepo
 				ExamStatus.Ongoing => "ongoing",
 				_ => "upcoming"
 			};
+			var header = headers.SingleOrDefault(x => x.ExamId == e.Id);
+			var studentResult = header == null ? null : studentResults.SingleOrDefault(x => x.ResultHeaderId == header.Id);
+			var hasAllMarks = schedule.Count > 0 && schedule.All(subject => studentMarks.Any(mark => mark.ExamId == e.Id &&
+				mark.SubjectId == subject.SubjectId && (mark.IsAbsent || mark.MarksObtained.HasValue)));
+			var resultStatus = studentResult == null || !hasAllMarks ? "pending" :
+				studentResult.ResultStatus == ExamStudentResultStatus.Withheld ? "unavailable" : "published";
 			return new MobileExamDto(e.Id, e.ExamName, p.Year.Name, $"{p.StandardName} - {p.DivisionName}", status,
-				headers.Any(x => x.ExamId == e.Id) ? "published" : "pending", Math.Max(0, (window.FirstDate!.Value - today).Days), schedule);
-		}).OrderBy(x => x.Schedule.FirstOrDefault()?.ExamDate).ThenBy(x => x.Id).ToList();
+				resultStatus, window.FirstDate.HasValue ? Math.Max(0, (window.FirstDate.Value - today).Days) : 0, schedule);
+		}).Where(x => x.Schedule.Count > 0).OrderBy(x => x.Schedule.FirstOrDefault()?.ExamDate).ThenBy(x => x.Id).ToList();
 	}
 
 	public async Task<MobilePage<MobileExamDto>> GetListAsync(MobileListInput input)

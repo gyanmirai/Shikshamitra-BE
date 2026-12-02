@@ -12,6 +12,17 @@ namespace ShikshaMitra.Communication.Notifications;
 
 public partial class NotificationTemplateRevisionService
 {
+	internal async Task EnsureTemplateModuleAsync(Guid templateId, CommunicationSourceModule module, Guid? revisionId,
+		CancellationToken cancellationToken)
+	{
+		var header = await LoadHeaderAsync(templateId, cancellationToken);
+		var revision = revisionId ?? header.CurrentNotificationRevisionId;
+		var binding = revision.HasValue ? await LoadRevisionAsync(templateId, revision.Value, cancellationToken)
+			: await LastRevisionAsync(templateId, cancellationToken);
+		if (!NotificationTemplateEventModule.Contains(binding?.EventKey, module))
+			throw new EntityNotFoundException(typeof(CommunicationTemplate), templateId);
+	}
+
 	internal async Task<CommunicationTemplateRevision> BuildDraftPreviewAsync(PreviewNotificationTemplateDraftDto input,
 		CancellationToken cancellationToken)
 	{

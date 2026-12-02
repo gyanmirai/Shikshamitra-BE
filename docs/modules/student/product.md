@@ -179,7 +179,42 @@ Admission event instants use UTC and timezone-aware persistence parameters. Prev
 For 17 Present, one Absent and two unmarked expected days, the recorded percentage is 94.44%, completion is 18/20, and the result is provisional.
 Legacy migration retains original observations and ambiguous conflicts, bridges valid enrolled identities only when formal enrollment is absent, and leaves attendance-start dates unconfirmed.
 It never invents historical presence, activation dates, calendar definitions, policy snapshots or provisioning completion.
-Parent alerts, offline marking and biometric/RFID integrations are outside this rollout.
+Offline marking and biometric/RFID integrations remain outside the attendance rollout.
+
+### Admissions and Onboarding staff notifications
+
+Schools publish an In-App template and enable a scoped rule in Student Notifications. Events start without enabled rules. An active staff account must have the source feature's View permission and academic access to the exact record.
+
+| Event | Saved trigger | Staff destination |
+|---|---|---|
+| Registration ready for review | A parent hands in a registration or correction for staff review | The application |
+| Student setup ready | An admission is finalized and its first onboarding case is created | The setup case |
+| Login email needs follow-up | A staff-requested credential email has a known permanent failure | App Login in the setup case |
+
+The worker rechecks the source revision and recipient eligibility before delivery. Replaying a command does not duplicate its alert. An interrupted send or an unknown email outcome does not create a failure alert. The alerts themselves contain no portal token, email address, password, document or decision details. Staff open the existing record for details. Registration invitations and credential emails use their existing delivery workflows.
+
+### Admissions family emails
+
+Staff can prepare an admission decision email after the application is approved, waitlisted, rejected or finalized. The message uses the saved main school contact and shares the outcome and application reference. Internal decision reasons stay in the application.
+
+Staff can prepare a document reminder when the latest authorized parent request can still accept a required upload. The reminder uses the adult on that request. When its protected link is still available, the sender attaches it at delivery time. For a previously sent request whose token was discarded, the email directs the parent to the link in the earlier email. Fulfilled requirements, changed recipients, replaced requests and expired links block sending.
+
+Preparing either email saves a draft or a request pending approval. Communication owns approval, provider and consent checks, delivery attempts and history. Staff explicitly send after reviewing the draft. These emails use an enabled Communication Email provider. The private upload URL never appears in the saved draft or the staff preview.
+
+### Attendance and leave notifications
+
+Student attendance notifications use the shared personal inbox. Schools publish an In-App template for the event’s recipient and enable a scoped rule. New rules start disabled. Configure **Absence updated** before enabling **Absence recorded** for the same audience.
+
+| Event | Saved source and recipient |
+|---|---|
+| Absence recorded | A submitted daily mark, or applied correction, that records an unexcused absence for the current school date. The verified linked primary guardian receives the notice. |
+| Absence updated | An applied correction of an absence already communicated. The original recipient must still have access. A queued absence that becomes invalid is suppressed. |
+| Leave approved or rejected | The final saved leave decision. A portal-origin request goes to the verified linked requester. A staff-entered request goes to the verified linked primary guardian. Requests with no saved origin are excluded with an unverified-requester reason. |
+| Weekly low attendance summary | On Monday at 09:00 school time, assigned class teachers with Attendance Reports access receive an in-app count for their division when at least one complete report row is below 75% for the previous Monday–Sunday. The period is clipped to the academic year. The message links to the scoped Attendance Report with its below-target filter applied. |
+| Attendance register unsubmitted | At the 14:00 school-local marking cutoff, the scheduler checks that the school day and at least one roster member are expected. Active class teachers with scope and permission to take attendance receive an in-app reminder for a missing or draft register. The reminder opens Take Attendance for that class, division and date. |
+
+The worker checks the current attendance or leave state and guardian access before delivering. Guardian attendance notices depend on changes to submitted observations. The starter messages keep leave reasons, attachments and staff remarks in the source record. Existing records do not receive a historical backfill. The register reminder is captured once per division and school date. Submission or loss of recipient access before delivery suppresses it. Undelivered register reminders expire at school-local midnight. The weekly digest skips provisional and incomplete attendance and expires at Monday midnight. It is captured once per division and week.
+Guardians can open the exact attendance entry or leave decision from an owned notification. The inbox checks current access to the child before returning the record. The mobile app uses the notice's school date to open the linked attendance day or leave request in the child's enrolled academic year. Eligible absences still offer the existing reason action.
 Local tests and source availability do not certify deployment or authenticated browser verification.
 
 ## Student birthdays

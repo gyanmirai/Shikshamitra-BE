@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.Uow;
@@ -53,7 +54,11 @@ public partial class StudentOnboardingAppService
 	{
 		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
 		var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
-		var query = await caseRepository.GetQueryableAsync();
+		return ApplyCaseScope(await caseRepository.GetQueryableAsync(), scope);
+	}
+
+	internal static IQueryable<StudentOnboardingCase> ApplyCaseScope(IQueryable<StudentOnboardingCase> query, UserScopeContext scope)
+	{
 		if (scope.IsAdmin || scope.HasWildcardAcademicYear) return query;
 		if (!scope.HasAnyAccess) return query.Where(_ => false);
 		return query.Where(c => scope.AcademicYearIds.Contains(c.AcademicYearId) &&

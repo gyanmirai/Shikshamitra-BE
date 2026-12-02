@@ -6,17 +6,25 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Application.Communication;
 using ShikshaMitra.Communication;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.Notifications;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Content;
 using Volo.Abp.Data;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
+using Volo.Abp.PermissionManagement;
 using Volo.Abp.Security.Claims;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -74,6 +82,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		using var tenant = _currentTenant.Change(TestTenantId);
 		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
 		var fixture = await ParentFixtureAsync(staffRequired: true);
+		const string eventKey = StudentNotificationEventKeys.ParentRegistrationReadyForReview;
+		await EnableLifecycleNotificationAsync(eventKey, "AdmissionsStaff", ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View);
 		var parent = GetRequiredService<IAdmissionParentRegistrationPublicAppService>();
 		var context = await parent.GetAsync(fixture.Token);
 		context.EditableFieldCodes.ShouldContain("FATHER"); context.EditableFieldCodes.ShouldNotContain("MOTHER_EMAIL");
@@ -85,10 +95,15 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var staffForm = await _applicationAppService.GetFormAsync(fixture.Application.Id);
 		staffForm.Values.ShouldContain(value => value.FieldCode == "FATHER" && value.ValueJson == "\"Father Captured\"");
 		staffForm.ConcurrencyStamp.ShouldBe((await _applicationAppService.GetAsync(fixture.Application.Id)).ConcurrencyStamp);
+		(await LifecycleNoticesAsync(eventKey, fixture.GrantId)).ShouldBeEmpty();
 		var handIn = new AdmissionParentPublicCommand { SnapshotToken = context.SnapshotToken, IdempotencyKey = "hand-in" };
-		context = await parent.HandInAsync(fixture.Token, handIn);
+		context = await LifecycleParentRegistrationService().HandInAsync(fixture.Token, handIn);
 		context.Status.ShouldBe("ReadyForReview"); context.CanEdit.ShouldBeFalse();
-		(await parent.HandInAsync(fixture.Token, handIn)).Status.ShouldBe("ReadyForReview");
+		(await LifecycleParentRegistrationService().HandInAsync(fixture.Token, handIn)).Status.ShouldBe("ReadyForReview");
+		var notice = (await LifecycleNoticesAsync(eventKey, fixture.GrantId)).ShouldHaveSingleItem();
+		notice.Status.ShouldBe(NotificationIntentState.Ready);
+		notice.ActorUserId.ShouldBeNull();
+		notice.AffectedRecipientsJson.ShouldContain(TestUserId.ToString());
 		var application = await _applicationAppService.GetAsync(fixture.Application.Id);
 		application.Status.ShouldBe(AdmissionApplicationStatus.Draft); application.SubmittedAt.ShouldBeNull();
 		(await _applicationAppService.GetWorkflowAsync(application.Id)).CurrentStageInstanceId.ShouldBe(fixture.Application.CurrentStageInstanceId);
@@ -152,6 +167,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	{
 		using var tenant = _currentTenant.Change(TestTenantId); using var principal = _principalAccessor.Change(BuildAdminPrincipal());
 		var fixture = await ParentFixtureAsync();
+		const string eventKey = StudentNotificationEventKeys.ParentRegistrationReadyForReview;
+		await EnableLifecycleNotificationAsync(eventKey, "AdmissionsStaff", ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View);
 		await _applicationAppService.UpdateFormValuesAsync(fixture.Application.Id, new() { ConcurrencyStamp = (await _applicationAppService.GetAsync(fixture.Application.Id)).ConcurrencyStamp!, Values = [Value("NOTE", "Original"), Value("FATHER", "Father")] });
 		(await _applicationAppService.SubmitAsync(fixture.Application.Id)).ValidationErrors.ShouldBeEmpty();
 		var parent = GetRequiredService<IAdmissionParentRegistrationPublicAppService>();
@@ -164,7 +181,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		context = await parent.SaveAsync(token, new() { SnapshotToken = context.SnapshotToken, IdempotencyKey = "proposal-one", Values = [Value("NOTE", "First proposal")] });
 		context = await parent.SaveAsync(token, new() { SnapshotToken = context.SnapshotToken, IdempotencyKey = "proposal-two", Values = [Value("NOTE", "Final proposal")] });
 		(await _applicationAppService.GetFormAsync(fixture.Application.Id)).Values.ShouldContain(value => value.FieldCode == "NOTE" && value.ValueJson == "\"Original\"");
-		await parent.HandInAsync(token, new() { SnapshotToken = context.SnapshotToken, IdempotencyKey = "proposed-hand-in" });
+		(await LifecycleNoticesAsync(eventKey, state.Request.Id)).ShouldBeEmpty();
+		await LifecycleParentRegistrationService().HandInAsync(token, new() { SnapshotToken = context.SnapshotToken, IdempotencyKey = "proposed-hand-in" });
+		(await LifecycleNoticesAsync(eventKey, state.Request.Id)).ShouldHaveSingleItem().Status.ShouldBe(NotificationIntentState.Ready);
+		(await LifecycleNoticesAsync(eventKey, fixture.GrantId)).ShouldBeEmpty();
 		await WithUnitOfWorkAsync(async () => { var row = await GetRequiredService<IRepository<AdmissionParentRegistration, Guid>>().GetAsync(state.Request.Id); typeof(AdmissionParentRegistration).GetProperty(nameof(AdmissionParentRegistration.ExpiresAt))!.SetValue(row, DateTime.UtcNow.AddDays(-1)); await GetRequiredService<IRepository<AdmissionParentRegistration, Guid>>().UpdateAsync(row, true); });
 		await Should.ThrowAsync<BusinessException>(() => parent.GetAsync(token));
 		var apply = new AdmissionParentApplyInput { ConcurrencyStamp = (await _applicationAppService.GetAsync(fixture.Application.Id)).ConcurrencyStamp!, IdempotencyKey = "apply-parent-proposal", Reason = "Verified the parent's correction." };
@@ -382,4 +402,57 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	private Task<string> ParentTokenAsync(Guid id) => WithUnitOfWorkAsync(async () => GetRequiredService<IDataProtectionProvider>().CreateProtector("AdmissionParentRegistration.v1")
 		.Unprotect((await GetRequiredService<IRepository<AdmissionParentRegistration, Guid>>().GetAsync(id)).ProtectedToken));
 	private static AdmissionFormValueDto Value(string code, string value) => new() { FieldCode = code, ValueJson = JsonSerializer.Serialize(value) };
+
+	private Task EnableLifecycleNotificationAsync(string eventKey, string audience, string permission) =>
+		WithUnitOfWorkAsync(async () =>
+		{
+			var role = new IdentityRole(Guid.NewGuid(), $"notification-staff-{Guid.NewGuid():N}", TestTenantId);
+			await GetRequiredService<IRepository<IdentityRole, Guid>>().InsertAsync(role, true);
+			var users = GetRequiredService<IRepository<IdentityUser, Guid>>();
+			var user = await users.GetAsync(TestUserId);
+			user.AddRole(role.Id);
+			await users.UpdateAsync(user, true);
+			await GetRequiredService<IPermissionManager>().SetAsync(permission, UserPermissionValueProvider.ProviderName, TestUserId.ToString(), true);
+
+			var definition = GetRequiredService<StudentNotificationCatalogue>().Get(eventKey);
+			var copy = GetRequiredService<NotificationDefaultTemplateFactory>().Create(definition, audience, CommunicationChannelType.InApp, "en");
+			var template = new CommunicationTemplate(Guid.NewGuid(), TestTenantId) { TemplateName = eventKey };
+			await GetRequiredService<IRepository<CommunicationTemplate, Guid>>().InsertAsync(template, true);
+			var version = new CommunicationTemplateRevision(Guid.NewGuid(), TestTenantId, template.Id, 1, eventKey, audience,
+				CommunicationChannelType.InApp, "en", copy.Subject, copy.Body, 1);
+			version.Publish(TestUserId, DateTimeOffset.UtcNow);
+			await GetRequiredService<IRepository<CommunicationTemplateRevision, Guid>>().InsertAsync(version, true);
+			var rule = new NotificationRule(Guid.NewGuid(), TestTenantId, eventKey, NotificationRuleScope.Create());
+			var settings = new NotificationRuleRuntimeConfiguration(1, NotificationGuardianMode.PrimaryOnly, [], false, [audience],
+				[CommunicationChannelType.InApp], [template.Id], NotificationRuleTimingConfiguration.Default with { QuietHoursEnabled = false }, "en");
+			rule.Configure(true, GetRequiredService<NotificationRuleConfigurationCodec>().Serialize(settings, definition), rule.ConcurrencyStamp);
+			await GetRequiredService<IRepository<NotificationRule, Guid>>().InsertAsync(rule, true);
+		});
+
+	private Task<List<NotificationIntent>> LifecycleNoticesAsync(string eventKey, Guid sourceId) =>
+		WithUnitOfWorkAsync(() => GetRequiredService<IRepository<NotificationIntent, Guid>>().GetListAsync(
+			notice => notice.TenantId == TestTenantId && notice.EventKey == eventKey && notice.SourceId == sourceId));
+
+	private UnitOfWorkManager LifecycleTransactionManager() => ActivatorUtilities.CreateInstance<UnitOfWorkManager>(ServiceProvider);
+
+	private IAdmissionParentRegistrationPublicAppService LifecycleParentRegistrationService()
+	{
+		var service = ActivatorUtilities.CreateInstance<AdmissionParentRegistrationPublicAppService>(ServiceProvider);
+		service.LazyServiceProvider = new AbpLazyServiceProvider(new LifecycleServiceProvider(ServiceProvider, LifecycleTransactionManager()));
+		return service;
+	}
+
+	private async Task<TResult> WithLifecycleTransactionAsync<TResult>(Func<Task<TResult>> action)
+	{
+		using var unit = LifecycleTransactionManager().Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
+		var result = await action();
+		await unit.CompleteAsync();
+		return result;
+	}
+
+	private sealed class LifecycleServiceProvider(IServiceProvider services, UnitOfWorkManager manager) : IServiceProvider
+	{
+		public object? GetService(Type serviceType) =>
+			serviceType == typeof(IUnitOfWorkManager) ? manager : services.GetService(serviceType);
+	}
 }

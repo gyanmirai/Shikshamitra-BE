@@ -79,7 +79,7 @@ The subject chapters endpoint additionally returns `data.summary` with `totalCha
 
 | Method | Suffix |
 |---|---|
-| GET | `/context` |
+| GET | `/context` with optional `academicDate` (YYYY-MM-DD) to resolve the linked student's enrolled placement on the date of a notification. When supplied together, `academicYearId` and `academicDate` must identify the same enrolled year. |
 | GET | `/dashboard` |
 | GET | `/holidays-events` |
 | GET | `/holidays-events/{id}` |

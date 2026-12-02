@@ -36,18 +36,24 @@ public class MobileAcademicContextAppService(
 	public static DateTime SchoolToday => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,
 		TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")).Date;
 
-	public async Task<MobilePlacement> ResolveAsync(MobileAcademicInput input)
+	public async Task<MobilePlacement> ResolveAsync(MobileAcademicInput input, DateOnly? academicDate = null)
 	{
 		var student = await access.ResolveStudentAsync(input.StudentId);
 		var available = await GetYearsForStudentAsync(student);
-		var matchingYears = available.Where(x => input.AcademicYearId.HasValue ? x.Id == input.AcademicYearId : x.StartDate.Date <= SchoolToday && x.EndDate.Date >= SchoolToday).ToList();
-		if (matchingYears.Count > 1) throw Invalid("The current academic year is ambiguous.");
+		var today = SchoolToday;
+		var date = academicDate?.ToDateTime(TimeOnly.MinValue) ?? today;
+		var matchByDate = academicDate.HasValue || !input.AcademicYearId.HasValue;
+		var matchingYears = available.Where(year =>
+			(!input.AcademicYearId.HasValue || year.Id == input.AcademicYearId) &&
+			(!matchByDate || year.StartDate.Date <= date && year.EndDate.Date >= date)).ToList();
+		if (matchingYears.Count > 1)
+			throw Invalid(academicDate.HasValue ? "The academic year for the requested date is ambiguous." : "The current academic year is ambiguous.");
 		var year = matchingYears.SingleOrDefault();
 		if (year == null) throw Invalid("Select an enrolled academic year.");
 		List<StudentEnrollment> history;
 		using (filter.Disable<ISoftDelete>())
 			history = await enrollments.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == student.Id && x.AcademicYearId == year.Id);
-		var matches = history.Where(x => !x.IsDeleted && (x.IsActive || year.EndDate.Date < SchoolToday)).ToList();
+		var matches = history.Where(x => !x.IsDeleted && (x.IsActive || year.EndDate.Date < today)).ToList();
 		if (matches.Count > 1) throw Invalid("The student enrollment is ambiguous.");
 		var enrollment = matches.SingleOrDefault();
 		var legacy = history.Count == 0 && student.AcademicYearId == year.Id &&
@@ -68,9 +74,9 @@ public class MobileAcademicContextAppService(
 		return new(student, year, standardId.Value, divisionId.Value, standard.Name, division.Name, enrollment?.RollNumber ?? (legacy ? student.RollNo : null), standard.MediumId, guardian);
 	}
 
-	public async Task<MobileContextDto> GetAsync(MobileAcademicInput input)
+	public async Task<MobileContextDto> GetAsync(MobileContextInput input)
 	{
-		var p = await ResolveAsync(input);
+		var p = await ResolveAsync(input, input.AcademicDate);
 		return new(new(p.Student.Id, Name(p.Student), p.StandardId, p.StandardName, p.DivisionId, p.DivisionName, p.RollNumber),
 			MapYear(p.Year), (await GetYearsForStudentAsync(p.Student)).Select(MapYear).ToList());
 	}

@@ -40,7 +40,7 @@ public sealed class NotificationTemplateLegacyCompatibilityService(ICurrentTenan
 	}
 	public async Task EnsureGenericWorkflowAsync(string campaignType, Guid? templateId)
 	{
-		if (NotificationCampaignTypes.IsAcademic(campaignType) ||
+		if (NotificationCampaignTypes.IsWorkflowOwned(campaignType) ||
 			templateId.HasValue && await IsBoundAsync(templateId.Value)) throw new BusinessException(NotificationErrorCodes.UseWorkflow);
 	}
 	private async Task<bool> IsBoundAsync(Guid templateId)

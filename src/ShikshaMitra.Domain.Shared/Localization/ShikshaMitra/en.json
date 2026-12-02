@@ -336,6 +336,8 @@
         "Admissions:Assessment:EvidenceRequired": "Complete the required assessment evidence before continuing.",
         "Admissions:Assessment:CapacityExceeded": "This assessment session is full. Choose another session.",
         "Admissions:Assessment:ConcurrencyConflict": "This assessment record changed. Refresh it before saving.",
+        "Admissions:Assessment:SlotInUse": "This slot is linked to an assessment and can’t be deleted.",
+        "Admissions:Assessment:SlotNameInUse": "This slot name already exists. Choose a different name.",
         "Admissions:Assessment:RouteRequired": "Add and select a route for this assessment result, or arrange an allowed retake.",
         "Finance:Assignment:InvalidInput": "Review the selected fee heads, amounts and service periods.",
         "Finance:Assignment:OneTimeServiceMonth": "Select a single calendar month for a one-time fee.",

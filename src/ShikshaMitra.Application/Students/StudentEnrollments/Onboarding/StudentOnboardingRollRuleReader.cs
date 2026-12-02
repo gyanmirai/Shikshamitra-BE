@@ -94,7 +94,7 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 	public async Task<string> CaptureForCaseAsync(StudentOnboardingCase item, Guid? divisionId = null)
 	{
 		var settings = await configuration.GetAsync(item.AcademicYearId); if (settings == null) return "null";
-		var rule = settings.ResolveRule("rollNumber", item, ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now), divisionId);
+		var rule = ResolveCaseRule(settings, item, Clock.Now, divisionId);
 		var frozen = rule.HasValue ? JsonNode.Parse(rule.Value.GetRawText())!.AsObject() : new JsonObject();
 		frozen["numberingScope"] = "class-division";
 		frozen["startingNumber"] = 1;
@@ -104,6 +104,19 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 		if (item.IsIdentifierLocked("roll") && !item.RollNumber.HasValue) frozen["assignmentMode"] = "automatic";
 		return frozen.ToJsonString();
 	}
+
+	internal static JsonElement? ResolveCaseRule(OnboardingRuleConfiguration? settings, StudentOnboardingCase item, DateTime now, Guid? divisionId = null) =>
+		settings?.ResolveRule("rollNumber", item, Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(now), divisionId);
+
+	internal static string? RuleName(JsonElement? rule)
+	{
+		if (!rule.HasValue) return null;
+		var configuredName = OnboardingRuleConfiguration.Text(rule.Value, "name").Trim();
+		if (configuredName.Length > 0) return configuredName;
+		var className = OnboardingRuleConfiguration.Text(rule.Value, "className").Trim();
+		return className.Length == 0 ? null : className;
+	}
+
 	public static JsonElement? Parse(string json)
 	{
 		using var document = JsonDocument.Parse(json); return document.RootElement.ValueKind == JsonValueKind.Null ? null : document.RootElement.Clone();

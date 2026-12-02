@@ -1,6 +1,7 @@
-﻿using System;
+using System;
 using ShikshaMitra.Students.Attendance.Settings;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -11,7 +12,23 @@ namespace ShikshaMitra.Students.Attendance;
 /// </summary>
 public class StudentLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string RequestOriginProperty = "StudentLeaveRequestOrigin";
+	private const string StaffOrigin = "staff";
+
 	public Guid? TenantId { get; private set; }
+
+	public static (bool IsStaffEntered, Guid? GuardianId) ReadRequestOrigin(ExtraPropertyDictionary properties)
+	{
+		var origin = properties.TryGetValue(RequestOriginProperty, out var storedOrigin) ? storedOrigin?.ToString() : null;
+		return (origin == StaffOrigin, Guid.TryParseExact(origin, "N", out var id) ? id : null);
+	}
+
+	public void RecordRequestOrigin(Guid? guardianUserId)
+	{
+		if (this.GetProperty<string>(RequestOriginProperty) != null || Status != StudentLeaveStatusEnum.Pending || guardianUserId == Guid.Empty)
+			throw new BusinessException("StudentLeave:InvalidRequestOrigin");
+		this.SetProperty(RequestOriginProperty, guardianUserId?.ToString("N") ?? StaffOrigin);
+	}
 
 	/// <summary>
 	/// Reference to the student requesting leave

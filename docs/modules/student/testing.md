@@ -10,6 +10,29 @@ audience: humans-and-agents
 
 # Validate Student Enrollment Admissions changes
 
+## Student attendance notifications
+
+Run the focused rules, template, access and delivery tests. Set `ACADEMIC_PERF_TEST_POSTGRES` to a fresh empty loopback `academic_tests_*` database for the hosted delivery test. The fixture creates its own schema and synthetic tenant records.
+
+```powershell
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~StudentNotificationStaff|FullyQualifiedName~Reminder_history_without_a_saved_register|FullyQualifiedName~Digest_history_requires_reports_view'
+dotnet test test/ShikshaMitra.Application.Tests --filter 'FullyQualifiedName~StudentNotificationRuntime_Tests|FullyQualifiedName~InAppNotificationChannelSender_Tests'
+# Set ACADEMIC_PERF_TEST_POSTGRES to a fresh database before each hosted case.
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Student_attendance_and_leave_reach_only'
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Register_reminders_reach_only'
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Weekly_low_attendance_digest'
+```
+
+Verify that drafting and replay produce no extra notice, correction before dispatch suppresses a stale absence, correction after delivery reaches the original linked guardian, and a leave decision excludes private material. Check the same operation in staff Delivery History and open the notice in the authorized parent inbox. For register reminders, check the pre-cutoff scan, a missing register with expected students, suppression after submission, deduplication, and an assigned teacher’s link to the dated roster. Verify that the guardian action opens the exact current record and an unrelated or revoked guardian gets 404. For the digest, check Monday scheduling, the prior week's report range, the 75% boundary, incomplete rows, assigned recipients and repeat scans. Compare the digest count against the filtered report total across pages. Use a separate school pilot to verify live configuration and account coverage.
+
+## Admissions and Onboarding staff notifications
+
+`StudentNotificationStaffApi_Tests` checks the three lifecycle event definitions, published starters, and staff-only In-App rules. The Admissions runtime tests check parent hand-in, correction proposals, admission finalization and replay. `StudentLifecycleCredentialWorker_Tests` exercises a permanent rejection using a substitute mail transport. It checks that uncertain or interrupted sends do not produce alerts and that the audience excludes staff without the owning permission or school-year scope. Use the [frontend workflow](../../../../Shikshamitra-FE/docs/student/workflows.md) to check the exact application, case and App Login links in the staff inbox.
+
+## Admissions family emails
+
+Run the application tests matching `AdmissionFamilyDecisionNotice`, `DocumentReminder`, `AdmissionFamilyPrepare` and `AdmissionFamilyPublish`. They cover eligible saved outcomes, writable parent requests, stale inputs, draft reuse, approval, and the private-link delivery path through a substitute mail transport. Verify both review dialogs with sample applications in Codex Browser. Mailbox arrival requires a separate environment check with a consented test account.
+
 ## Combined Approval and Finalization
 
 `AdmissionWorkflowRuntimeIntegration_ApproveAndFinalize_Tests.cs` covers read-only readiness, terminal-stage projection, one-click approval/stage completion/Student and case linkage, no fabricated contact verification, successful retry, missing identity or guardian, structured-parent-only contact, stale stamps, duplicate resolution, unfinished preceding stages, retained nonterminal conditional Approval, and explicit database transaction rollback. Its Finance scenario records a real test payment through the Finance owner, proves Student linkage rolls back with approval, then retries with the same due identity and confirmed amount.

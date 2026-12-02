@@ -112,6 +112,7 @@ public class AdmissionAssessmentReadService(
 	private static AdmissionAssessmentAttemptDto MapAttempt(AdmissionAssessmentAttempt item, AdmissionAssessmentSession? session) => new()
 	{
 		Id = item.Id, AttemptNumber = item.AttemptNumber, SessionId = item.SessionId, SessionName = session?.Name,
+		SlotName = AdmissionAssessmentSlotName.Display(session),
 		EffectiveProfile = AdmissionAssessmentAccessService.ReadAttemptPolicy(item, null)?.EffectiveProfile, SubjectScores = item.GetSubjectScores().ToList(),
 		SlotStartsAt = item.SlotStartsAt.HasValue ? AdmissionAssessmentSessionService.ToUtcOffset(item.SlotStartsAt.Value) : null,
 		SlotEndsAt = item.SlotEndsAt.HasValue ? AdmissionAssessmentSessionService.ToUtcOffset(item.SlotEndsAt.Value) : null,

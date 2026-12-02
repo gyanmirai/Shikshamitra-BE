@@ -122,8 +122,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	[Fact]
 	public Task Roll_preview_uses_target_published_rule_and_locked_group_without_mutation() => RunCertificationScenarioAsync(async () =>
 	{
-		var fixture = await CreateOnboardingFlowFixtureAsync("RuleRollPreview", null);
-		var id = (await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "rule-roll-preview")).OnboardingCaseId;
+		var fixture = await CreateOnboardingWorklistFixtureAsync();
+		var id = fixture.Cases[3].Id;
 		var service = GetRequiredService<IStudentOnboardingAppService>();
 		var item = await service.GetAsync(id);
 		var original = await CreateRollPreviewDivisionAsync(item.IntendedStandardId);
@@ -134,23 +134,34 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			saved.RecordPlacement(original.Id, Guid.NewGuid(), DateTime.UtcNow);
 			await _onboardingCaseRepository.UpdateAsync(saved, true);
 		});
-		var settings = (await service.GetSettingsAsync(item.AcademicYearId)).Single(s => s.AcademicYearId == item.AcademicYearId);
-		var configuration = JsonNode.Parse(settings.ConfigurationJson)!;
+		var configuration = NewNumberingConfiguration();
+		configuration["rollNumber"]!["assignmentMode"] = "both";
 		configuration["rollNumber"]!["configurations"] = JsonSerializer.SerializeToNode(new[] { new
 		{
-			id = "target-rule", status = "draft", version = 1, isActive = false, boardMode = "all", mediumMode = "all", stageMode = "all", classMode = "all",
+			id = "target-rule", className = "Target class roll rule", status = "draft", version = 1, isActive = false, boardMode = "all", mediumMode = "all", stageMode = "all", classMode = "all",
 			divisionMode = "selected", divisionIds = new[] { target.Id }, startingNumber = 1, preserveExisting = false, assignmentTiming = "after-division"
 		} });
-		var savedSettings = await service.SaveSettingsAsync(new() { AcademicYearId = item.AcademicYearId, ConfigurationJson = configuration.ToJsonString(), ConcurrencyStamp = settings.ConcurrencyStamp });
+		var savedSettings = await service.SaveSettingsAsync(new() { AcademicYearId = item.AcademicYearId, ConfigurationJson = configuration.ToJsonString() });
+		configuration["grNumber"]!["configurations"]![0]!["status"] = "published";
+		configuration["grNumber"]!["configurations"]![0]!["isActive"] = true;
 		configuration["rollNumber"]!["configurations"]![0]!["status"] = "published";
 		configuration["rollNumber"]!["configurations"]![0]!["isActive"] = true;
 		await service.SaveSettingsAsync(new() { AcademicYearId = item.AcademicYearId, ConfigurationJson = configuration.ToJsonString(), ConcurrencyStamp = savedSettings.ConcurrencyStamp });
-		(await service.PreviewRollAsync(id, SelectedRollDivision(original.Id))).ProposedRollNumber.ShouldBe(1);
+		var current = await service.PreviewRollAsync(id, SelectedRollDivision(original.Id));
+		current.ProposedRollNumber.ShouldBe(1);
+		current.RollNumberRuleName.ShouldBeNull();
+		var options = await service.GetPlacementOptionsAsync(id);
+		options.Single(option => option.Id == target.Id).RollNumberRuleName.ShouldBe("Target class roll rule");
+		options.Single(option => option.Id == original.Id).RollNumberRuleName.ShouldBeNull();
+		options.Single(option => option.Id == target.Id).GrNumberSeriesName.ShouldBe("School GR");
 		var before = await RollPreviewStateAsync(id, target.Id);
+		var manual = await service.PreviewRollAsync(id, new() { DivisionId = target.Id, RollAssignmentMode = "manual", RollNumber = 8 });
+		manual.ProposedRollNumber.ShouldBe(8);
+		manual.RollNumberRuleName.ShouldBe("Target class roll rule");
 		await Should.ThrowAsync<BusinessException>(() => service.PreviewRollAsync(id, SelectedRollDivision(target.Id)));
 		(await RollPreviewStateAsync(id, target.Id)).ShouldBe(before);
 		configuration["rollNumber"]!["assignmentMode"] = "manual";
-		settings = (await service.GetSettingsAsync(item.AcademicYearId)).Single(s => s.AcademicYearId == item.AcademicYearId);
+		var settings = (await service.GetSettingsAsync(item.AcademicYearId)).Single(s => s.AcademicYearId == item.AcademicYearId);
 		await service.SaveSettingsAsync(new() { AcademicYearId = item.AcademicYearId, ConfigurationJson = configuration.ToJsonString(), ConcurrencyStamp = settings.ConcurrencyStamp });
 		var lockedGroup = await CreateRollPreviewDivisionAsync(item.IntendedStandardId);
 		await service.SetIdentifierLockAsync(new() { AcademicYearId = item.AcademicYearId, DivisionId = lockedGroup.Id, IdentifierType = "roll", IsLocked = true });
@@ -159,7 +170,104 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		preview.SchoolAssignmentMode.ShouldBe("automatic");
 		preview.ProposedRollNumber.ShouldBe(1);
 		(await RollPreviewStateAsync(id, lockedGroup.Id)).ShouldBe(before);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var saved = await _onboardingCaseRepository.GetAsync(id);
+			saved.RecordPlacement(target.Id, Guid.NewGuid(), DateTime.UtcNow);
+			await _onboardingCaseRepository.UpdateAsync(saved, true);
+		});
+		(await service.GetAsync(id)).RollNumberRuleName.ShouldBe("Target class roll rule");
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var saved = await _onboardingCaseRepository.GetAsync(id);
+			saved.RecordIdentifier(null, 8, DateTime.UtcNow);
+			await _onboardingCaseRepository.UpdateAsync(saved, true);
+		});
+		(await service.GetAsync(id)).RollNumberRuleName.ShouldBeNull();
+		(await service.GetPlacementOptionsAsync(id)).Single(option => option.Id == target.Id).RollNumberRuleName.ShouldBeNull();
+
+		var ambiguous = await CreateRollPreviewDivisionAsync(item.IntendedStandardId);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var repository = GetRequiredService<IRepository<StudentOnboardingSettings, Guid>>();
+			var stored = await repository.GetAsync(settings.Id);
+			var storedConfiguration = JsonNode.Parse(stored.ConfigurationJson)!;
+			var rollRules = storedConfiguration["rollNumber"]!["configurations"]!.AsArray();
+			for (var index = 0; index < 2; index++)
+			{
+				var rule = rollRules[0]!.DeepClone();
+				rule["id"] = $"legacy-ambiguous-{index}";
+				rule["divisionIds"] = JsonSerializer.SerializeToNode(new[] { ambiguous.Id });
+				rollRules.Add(rule);
+			}
+			typeof(StudentOnboardingSettings).GetProperty(nameof(StudentOnboardingSettings.ConfigurationJson))!
+				.SetValue(stored, storedConfiguration.ToJsonString());
+			await repository.UpdateAsync(stored, true);
+		});
+		options = await service.GetPlacementOptionsAsync(id);
+		options.Single(option => option.Id == ambiguous.Id).RollNumberRuleName.ShouldBeNull();
+		options.Single(option => option.Id == ambiguous.Id).GrNumberSeriesName.ShouldBe("School GR");
+		(await Should.ThrowAsync<BusinessException>(() => service.PreviewRollAsync(id,
+			new() { DivisionId = ambiguous.Id, RollAssignmentMode = "manual", RollNumber = 8 }))).Code
+			.ShouldBe(StudentOnboardingErrorCodes.PolicyScopeInvalid);
 	});
+
+	[Fact]
+	public Task Numbering_publish_reports_the_existing_rule_and_keeps_the_conflicting_draft() => RunCertificationScenarioAsync(async () =>
+	{
+		var service = GetRequiredService<IStudentOnboardingAppService>();
+		var configuration = NewNumberingConfiguration();
+		var rules = configuration["grNumber"]!["configurations"]!.AsArray();
+		var current = rules[0]!;
+		var settings = await service.SaveSettingsAsync(new()
+		{
+			ConfigurationJson = configuration.ToJsonString()
+		});
+		current["status"] = "published";
+		current["isActive"] = true;
+		settings = await service.SaveSettingsAsync(new()
+		{
+			ConfigurationJson = configuration.ToJsonString(), ConcurrencyStamp = settings.ConcurrencyStamp
+		});
+		var draft = current.DeepClone();
+		draft["id"] = "duplicate-gr-draft";
+		draft["name"] = "Another GR series";
+		draft["status"] = "draft";
+		draft["isActive"] = false;
+		rules.Insert(0, draft);
+		var saved = await service.SaveSettingsAsync(new()
+		{
+			ConfigurationJson = configuration.ToJsonString(), ConcurrencyStamp = settings.ConcurrencyStamp
+		});
+
+		draft["status"] = "published";
+		draft["isActive"] = true;
+		var error = await Should.ThrowAsync<BusinessException>(() => service.SaveSettingsAsync(new()
+		{
+			ConfigurationJson = configuration.ToJsonString(), ConcurrencyStamp = saved.ConcurrencyStamp
+		}));
+		error.Code.ShouldBe(StudentOnboardingErrorCodes.PolicyScopeInvalid);
+		error.Data["ReasonCode"].ShouldBe("NumberingRuleOverlap");
+		error.Data["ConflictingRuleId"].ShouldBe(current["id"]!.GetValue<string>());
+		error.Data["ConflictingRuleName"].ShouldBe(current["name"]!.GetValue<string>());
+		var persisted = (await service.GetSettingsAsync(null)).Single(s => s.Id == saved.Id);
+		persisted.ConfigurationJson.ShouldBe(saved.ConfigurationJson);
+		persisted.ConcurrencyStamp.ShouldBe(saved.ConcurrencyStamp);
+	});
+
+	private static JsonNode NewNumberingConfiguration() => JsonNode.Parse("""
+		{
+		  "readinessAccess": {},
+		  "onboardingProfiles": [],
+		  "grNumber": { "assignmentMode": "both", "configurations": [{
+		    "id": "school-gr", "name": "School GR", "status": "draft", "isActive": false,
+		    "boardMode": "all", "mediumMode": "all", "stageMode": "all", "classMode": "all", "divisionMode": "all",
+		    "startingNumber": 1, "padding": 4, "formatPattern": "{PREFIX}{SEQUENCE}{SUFFIX}"
+		  }] },
+		  "rollNumber": { "assignmentMode": "both", "configurations": [] },
+		  "divisionChange": { "configurations": [] }
+		}
+		""")!;
 
 	private Task<string> RollPreviewStateAsync(Guid id, Guid divisionId) => WithUnitOfWorkAsync(async () =>
 	{

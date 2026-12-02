@@ -21,6 +21,15 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 			AcademicNotificationEventKeys.SummaryWeekly => "Weekly academic summary",
 			AcademicNotificationEventKeys.Student360GuardianMessage => "Academic update",
 			AcademicNotificationEventKeys.Student360MeetingRequested => "Academic meeting request",
+			StudentNotificationEventKeys.RegisterUnsubmitted => "Attendance register due",
+			StudentNotificationEventKeys.LowAttendanceDigest => "Weekly low attendance summary",
+			StudentNotificationEventKeys.AbsenceRecorded => "Attendance update",
+			StudentNotificationEventKeys.AbsenceUpdated => "Attendance corrected",
+			StudentNotificationEventKeys.LeaveApproved => "Leave approved",
+			StudentNotificationEventKeys.LeaveRejected => "Leave rejected",
+			StudentNotificationEventKeys.ParentRegistrationReadyForReview => "Registration ready for review",
+			StudentNotificationEventKeys.OnboardingCaseReady => "Student setup ready",
+			StudentNotificationEventKeys.OnboardingLoginDeliveryFailed => "Login email needs follow-up",
 			_ => definition.Category + ": " + title
 		};
 		var message = (recipientKind, definition.EventKey) switch
@@ -115,6 +124,17 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 			(_, AcademicNotificationEventKeys.ExamReminder) => "Your scheduled sitting for {{exam_name}} starts at {{exam_date}}.",
 			("AssignedTeacher", AcademicNotificationEventKeys.SeatingPublished) => "Seating is available for an exam you teach. Sign in to view it.",
 			(_, AcademicNotificationEventKeys.SeatingPublished) => "Your seating plan is available. Sign in to view your seat.",
+			(_, StudentNotificationEventKeys.LowAttendanceDigest) =>
+				"Number of students below the attendance target in {{class_name}}, {{division_name}}, from {{week_start}} to {{week_end}}: {{student_count}}. Open Attendance Reports for details.",
+			(_, StudentNotificationEventKeys.RegisterUnsubmitted) =>
+				"The attendance register for {{class_name}}, {{division_name}}, is still unsubmitted for {{attendance_date}}. Open Take Attendance to submit it.",
+			(_, StudentNotificationEventKeys.AbsenceRecorded) => "{{student_name}} was marked absent on {{attendance_date}}.",
+			(_, StudentNotificationEventKeys.AbsenceUpdated) => "{{student_name}}'s attendance for {{attendance_date}} was corrected.",
+			(_, StudentNotificationEventKeys.LeaveApproved) => "{{student_name}}'s leave request starting {{leave_date}} was approved.",
+			(_, StudentNotificationEventKeys.LeaveRejected) => "{{student_name}}'s leave request starting {{leave_date}} was rejected.",
+			(_, StudentNotificationEventKeys.ParentRegistrationReadyForReview) => "A parent handed in registration information. Open the application to review it.",
+			(_, StudentNotificationEventKeys.OnboardingCaseReady) => "An admission was finalized. Open Student Setup to continue onboarding.",
+			(_, StudentNotificationEventKeys.OnboardingLoginDeliveryFailed) => "A requested login email failed. Review the delivery status in Student Setup.",
 			_ => subject + "."
 		};
 		var body = channel == CommunicationChannelType.WebPush ? "An academic update is available. Open the school website for details." :

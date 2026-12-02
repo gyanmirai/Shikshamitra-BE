@@ -53,6 +53,7 @@ public interface IStudentOnboardingAppService : IApplicationService
 	Task<IReadOnlyList<StudentOnboardingSettingsDto>> GetSettingsAsync(Guid? academicYearId);
 	Task<StudentOnboardingSettingsDto> SaveSettingsAsync(SaveStudentOnboardingSettingsDto input);
 	Task DeleteSettingsAsync(Guid id, string? concurrencyStamp);
+	Task<StudentOnboardingSettingsDto> DeleteGrNumberRuleAsync(string ruleId, Guid? academicYearId, string? concurrencyStamp);
 	Task<IReadOnlyList<StudentIdentifierSeriesDto>> GetIdentifierSeriesAsync(Guid academicYearId);
 	Task<IReadOnlyList<StudentGrNumberPreviewDto>> GetGrNumberPreviewsAsync(Guid academicYearId);
 	Task<StudentIdentifierSeriesDto> CreateIdentifierSeriesAsync(CreateStudentIdentifierSeriesDto input);

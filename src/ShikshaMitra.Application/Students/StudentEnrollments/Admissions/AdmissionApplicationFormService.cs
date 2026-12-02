@@ -14,6 +14,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionApplicationFormService(
 	IRepository<AdmissionApplication, Guid> applicationRepository,
 	IRepository<AdmissionCycle, Guid> cycleRepository,
+	AdmissionRegistrationAgeReader registrationAgeReader,
 	IRepository<AdmissionApplicant, Guid> applicantRepository,
 	IRepository<AdmissionFamily, Guid> familyRepository,
 	IRepository<AdmissionGuardian, Guid> guardianRepository,
@@ -43,6 +44,8 @@ public partial class AdmissionApplicationFormService(
 		var instance = context.Instance;
 		var cycle = await cycleRepository.FindAsync(application.AdmissionCycleId) ??
 			throw new EntityNotFoundException(typeof(AdmissionCycle), application.AdmissionCycleId);
+		var registrationAge = application.Status == AdmissionApplicationStatus.Draft
+			? await registrationAgeReader.ReadAsync(application) : default;
 		var frozen = AdmissionEffectiveFormStore.Read(instance);
 		AdmissionFormDto definitionDto;
 		if (frozen != null) definitionDto = frozen.Definition;
@@ -82,6 +85,8 @@ public partial class AdmissionApplicationFormService(
 			FormInstanceId = instance.Id,
 			FormDefinitionId = instance.FormDefinitionId,
 			AcademicYearId = cycle.AcademicYearId,
+			AcademicYearStartDate = registrationAge.AcademicYearStartDate,
+			MinimumAgeYears = registrationAge.MinimumAgeYears,
 			FormVersion = instance.FormVersion,
 			Status = instance.Status,
 			SubmittedAt = instance.SubmittedAt,
@@ -390,9 +395,14 @@ public partial class AdmissionApplicationFormService(
 			StringComparer.OrdinalIgnoreCase);
 		var validation = formValidator.Validate(fields, sections, valueMap, experience);
 		await masterDataValidator.ValidateAsync(fields, sections, valueMap, cycle.AcademicYearId, validation, experience);
-		AdmissionSubmissionIdentityValidator.Validate(await applicantRepository.GetAsync(application.ApplicantId), fields,
-			frozen == null ? formValidator.GetVisibleFieldCodes(fields, sections, valueMap) :
-				AdmissionEffectiveFormResolver.VisibleFieldCodes(frozen.Definition, valueMap, formValidator), valueMap, validation);
+		var applicant = await applicantRepository.GetAsync(application.ApplicantId);
+		var visibleFieldCodes = frozen == null ? formValidator.GetVisibleFieldCodes(fields, sections, valueMap) :
+			AdmissionEffectiveFormResolver.VisibleFieldCodes(frozen.Definition, valueMap, formValidator);
+		AdmissionSubmissionIdentityValidator.Validate(applicant, fields, visibleFieldCodes, valueMap, validation);
+		var registrationAge = await registrationAgeReader.ReadAsync(application);
+		if (registrationAge is ({ } cutoff, { } minimumAgeYears))
+			AdmissionSubmissionIdentityValidator.ValidateMinimumAge(
+				fields, visibleFieldCodes, valueMap, cutoff, minimumAgeYears, validation);
 		if (validation.Errors.Count > 0)
 		{
 			return new AdmissionApplicationSubmitResultDto

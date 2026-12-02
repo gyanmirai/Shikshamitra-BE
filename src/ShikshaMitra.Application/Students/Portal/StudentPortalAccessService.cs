@@ -33,11 +33,14 @@ public class StudentPortalAccessService(
 	internal Task<IReadOnlyList<StudentPortalAccountDto>> GetDeliveryAssociationsAsync(Guid userId) =>
 		GetAssociationsAsync(userId, enforceAppAccess: false);
 
+	internal static bool IsVerifiedAccount(IdentityUser? user) => user is { IsActive: true, EmailConfirmed: true,
+		ShouldChangePasswordOnNextLogin: false } && !string.IsNullOrWhiteSpace(user.Email);
+
 	private async Task<IReadOnlyList<StudentPortalAccountDto>> GetAssociationsAsync(Guid? userId, bool enforceAppAccess)
 	{
 		if (!CurrentTenant.Id.HasValue || !userId.HasValue) throw new AbpAuthorizationException();
 		var user = await users.FindAsync(x => x.Id == userId.Value && x.TenantId == CurrentTenant.Id);
-		if (user == null || !user.IsActive || !user.EmailConfirmed || string.IsNullOrWhiteSpace(user.Email) || user.ShouldChangePasswordOnNextLogin) throw new AbpAuthorizationException();
+		if (user == null || !IsVerifiedAccount(user)) throw new AbpAuthorizationException();
 
 		var activeLinks = await links.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.UserId == user.Id &&
 			(x.AccountType == "guardian" || (x.AccountType == "student" && x.Relationship == "self")));

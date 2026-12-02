@@ -18,6 +18,7 @@ public static class StudentOnboardingErrorCodes
 	public const string DivisionFull = "Students.Onboarding.DivisionFull";
 	public const string SeatReservationExpired = "Students.Onboarding.SeatReservationExpired";
 	public const string IdentifierSeriesUnavailable = "Students.Onboarding.IdentifierSeriesUnavailable";
+	public const string IdentifierSeriesInUse = "Students.Onboarding.IdentifierSeriesInUse";
 	public const string IdentifierAlreadyAllocated = "Students.Onboarding.IdentifierAlreadyAllocated";
 	public const string PolicyScopeInvalid = "Students.Onboarding.PolicyScopeInvalid";
 	public const string IdentifierSeriesAlreadyExists = "Students.Onboarding.IdentifierSeriesAlreadyExists";

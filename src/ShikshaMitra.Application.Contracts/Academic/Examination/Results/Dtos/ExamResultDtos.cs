@@ -100,6 +100,18 @@ public class ReadinessCheckDto
     public string? FixTarget { get; set; }
 }
 
+public class StudentResultListItemDto
+{
+    public Guid StudentId { get; set; }
+    public string StudentName { get; set; } = string.Empty;
+    public int? RollNo { get; set; }
+    public double ObtainedMarks { get; set; }
+    public double TotalMarks { get; set; }
+    public double Percentage { get; set; }
+    public string Grade { get; set; } = string.Empty;
+    public string Status { get; set; } = string.Empty;
+}
+
 public class StudentResultViewDto
 {
     public Guid StudentId { get; set; }
@@ -112,7 +124,7 @@ public class StudentResultViewDto
     public string ExamName { get; set; } = string.Empty;
 
     public string Grade { get; set; } = string.Empty;
-    public int Rank { get; set; }
+    public int? Rank { get; set; }
     public int TotalStudentsInClass { get; set; }
     public string TotalMarks { get; set; } = string.Empty;
     public string ObtainedMarks { get; set; } = string.Empty;
@@ -130,5 +142,5 @@ public class StudentSubjectMarkDto
     public string MarksObtained { get; set; } = string.Empty;
     public string Grade { get; set; } = string.Empty;
     public string Remarks { get; set; } = string.Empty;
-    public bool IsPassed { get; set; }
+    public bool? IsPassed { get; set; }
 }

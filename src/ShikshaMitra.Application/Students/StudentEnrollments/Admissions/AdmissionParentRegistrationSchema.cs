@@ -36,7 +36,7 @@ internal static class AdmissionParentRegistrationSchema
 	}
 	internal static string? RuntimeBinding(string? key) => key != null && (key.StartsWith("Address.", StringComparison.Ordinal) ||
 		key.StartsWith("PermanentAddress.", StringComparison.Ordinal) || key is "Applicant.Name" or "Applicant.FirstName" or "Applicant.MiddleName" or
-		"Applicant.LastName" or "Applicant.Gender" or "Applicant.ProfilePhoto") ? key : null;
+		"Applicant.LastName" or "Applicant.DateOfBirth" or "Applicant.Gender" or "Applicant.ProfilePhoto") ? key : null;
 	internal static List<string> ExpandCorrectionFields(AdmissionFormDto definition, List<string> requested, IReadOnlySet<string> writable)
 	{
 		var fields = definition.Sections.SelectMany(section => section.Fields.Select(field => (section, field)))

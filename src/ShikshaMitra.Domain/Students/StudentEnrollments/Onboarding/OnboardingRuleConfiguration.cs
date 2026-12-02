@@ -145,6 +145,11 @@ public sealed class OnboardingRuleConfiguration
 			throw Invalid("GR format contains unsupported tokens or braces in its prefix/suffix.");
 	}
 
+	public static string GrNumberFormatPattern(JsonElement rule) =>
+		Text(rule, "formatPattern", "{PREFIX}{SEQUENCE}{SUFFIX}")
+			.Replace("{PREFIX}", Text(rule, "prefix"))
+			.Replace("{SUFFIX}", Text(rule, "suffix"));
+
 	public IEnumerable<JsonElement> Profiles => Root.GetProperty("onboardingProfiles").EnumerateArray();
 	public static string? FindBuiltInAdmissionRoute(string? requested) =>
 		new[] { "Fresh admission", "Transfer student", "Mid-year admission", "Returning student" }
@@ -201,6 +206,10 @@ public sealed class OnboardingRuleConfiguration
 		return StudentPortalAccountRules.ForStaffSelection(Root.GetProperty("readinessAccess"));
 	}
 	public static bool IsPublished(JsonElement rule) => Text(rule, "status", Boolean(rule, "isActive", true) ? "published" : "superseded") == "published";
+	public bool AllowsManualGrAssignment(StudentOnboardingCase item, DateTime at) =>
+		Text(Root.GetProperty("grNumber"), "assignmentMode") != "automatic" &&
+		ResolveRule("grNumber", item, at).HasValue;
+
 	public JsonElement? ResolveRule(string section, StudentOnboardingCase item, DateTime at, Guid? divisionId = null) =>
 		Resolve(Rules(section).Where(r => IsPublished(r) &&
 			(!DateTime.TryParse(Text(r, section == "divisionChange" ? "effectiveDate" : "effectiveFrom"), out var from) || from.Date <= at.Date)), item, false, divisionId);
@@ -262,4 +271,9 @@ public sealed class OnboardingRuleConfiguration
 		.Select(id => Guid.TryParse(id, out var parsed) && parsed != Guid.Empty ? parsed : throw Invalid($"Invalid {key}." )).ToArray();
 	public static BusinessException Invalid(string reason) =>
 		new BusinessException(StudentOnboardingErrorCodes.PolicyScopeInvalid).WithData("Reason", reason);
+
+	internal static BusinessException NumberingPublicationConflict(string section, JsonElement publishedRule, string reasonCode, string reason) =>
+		Invalid(reason).WithData("ReasonCode", reasonCode)
+			.WithData("ConflictingRuleId", Text(publishedRule, "id"))
+			.WithData("ConflictingRuleName", Text(publishedRule, section == "grNumber" ? "name" : "className").Trim());
 }

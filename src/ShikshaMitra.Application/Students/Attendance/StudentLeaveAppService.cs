@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.Notifications;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 
@@ -27,7 +28,8 @@ public class StudentLeaveAppService(
 	StudentScopeAccessService studentScopeAccessService,
 	IRepository<AcademicYear, Guid> years,
 	IRepository<StudentEnrollment, Guid> enrollments,
-	AttendancePolicyResolver attendancePolicies
+	AttendancePolicyResolver attendancePolicies,
+	StudentNotificationCapture notifications
 ) : ApplicationService, IStudentLeaveAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.View)]
@@ -175,6 +177,7 @@ public class StudentLeaveAppService(
 			input.AttachmentFileName,
 			input.AttachmentContentType);
 
+		leave.RecordRequestOrigin(null);
 		await studentLeaveRepository.InsertAsync(leave, autoSave: true);
 
 		// Reload with details for complete DTO
@@ -265,9 +268,10 @@ public class StudentLeaveAppService(
 		if (overlapping.Any(l => l.Id != leave.Id))
 			throw new BusinessException(AttendanceOperationErrorCodes.OverlappingApprovedLeave);
 
+		await notifications.LockChangesAsync([leave.StudentId]);
 		await studentLeaveManager.ApproveAsync(leave, input.Remarks);
-
 		await studentLeaveRepository.UpdateAsync(leave, autoSave: true);
+		await notifications.LeaveAsync(leave, CurrentUser.Id);
 
 		// Reload with details for complete DTO
 		var leaveWithDetails = await studentLeaveRepository.GetWithDetailsAsync(leave.Id);
@@ -276,7 +280,8 @@ public class StudentLeaveAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add)]
-	public async Task<StudentLeaveDto> RejectAsync(Guid id, ApproveRejectStudentLeaveDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<StudentLeaveDto> RejectAsync(Guid id, ApproveRejectStudentLeaveDto input)
 	{
 		if (input.Status != StudentLeaveStatusEnum.Rejected)
 		{
@@ -300,8 +305,8 @@ public class StudentLeaveAppService(
 		await studentScopeAccessService.EnsureCanAccessLeaveAsync(leave, nameof(RejectAsync));
 
 		await studentLeaveManager.RejectAsync(leave, input.RejectionReason, input.Remarks);
-
 		await studentLeaveRepository.UpdateAsync(leave, autoSave: true);
+		await notifications.LeaveAsync(leave, CurrentUser.Id);
 
 		// Reload with details for complete DTO
 		var leaveWithDetails = await studentLeaveRepository.GetWithDetailsAsync(leave.Id);

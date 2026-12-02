@@ -14,6 +14,7 @@ public class StudentEnrollmentConfiguration : IEntityTypeConfiguration<StudentEn
 		builder.ConfigureByConvention();
 		builder.Property(x => x.IsActive).IsRequired().HasDefaultValue(true);
 		builder.Property(x => x.AttendanceStartDate).HasColumnType("date");
+		builder.Property(x => x.AdmissionEffectiveDate).HasColumnType("date");
 		builder.Property(x => x.AttendancePlacementHistoryJson).IsRequired().HasDefaultValue("[]");
 		builder.HasIndex(x => new { x.TenantId, x.StudentId, x.AcademicYearId }).IsUnique();
 		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.StandardId, x.DivisionId });

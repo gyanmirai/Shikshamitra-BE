@@ -31,15 +31,13 @@ public partial class StudentOnboardingAppService
 		if (!string.IsNullOrWhiteSpace(student.GrNumber) || student.GrNo.HasValue)
 			throw new BusinessException(StudentOnboardingErrorCodes.CaseNotEditable).WithData("Reason", "Correct committed identifiers through Student Records.");
 		var config = await configurationManager.GetAsync(item.AcademicYearId);
-		var rule = config?.ResolveRule("grNumber", item, Clock.Now);
 		var series = (config == null ? await seriesRepository.FindAsync(input.NumberSeriesId) : await GetConfiguredSeriesAsync(config, item, true))
 			?? throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesUnavailable);
 		if (series.Id != input.NumberSeriesId || series.IdentifierType != StudentIdentifierType.GrNumber ||
 			config == null && series.AcademicYearId != item.AcademicYearId || series.StandardId.HasValue && series.StandardId != item.IntendedStandardId)
 			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesUnavailable);
 		series.EnsureAvailable(Clock.Now);
-		if (manual && config != null && (!rule.HasValue || !OnboardingRuleConfiguration.Boolean(rule.Value, "manualEntryAllowed") ||
-			OnboardingRuleConfiguration.Text(config.Root.GetProperty("grNumber"), "assignmentMode") == "automatic"))
+		if (manual && config?.AllowsManualGrAssignment(item, Clock.Now) == false)
 			throw OnboardingRuleConfiguration.Invalid("Manual GR entry is not allowed by the published rule.");
 		long sequence; string value;
 		var collisionRead = new GrCollisionReadContext();

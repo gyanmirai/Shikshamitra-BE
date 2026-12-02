@@ -4,6 +4,10 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -109,6 +113,42 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		result.Offerings.Select(item => periodOrder[item.AdmissionCycleId]).ShouldBeInOrder();
 		return capture.ReadCount;
 	});
+
+	[Fact]
+	public Task Inquiry_capture_catalogue_follows_saved_stage_and_class_order() =>
+		RunCertificationScenarioAsync(() => WithUnitOfWorkAsync(async () =>
+		{
+			var start = new DateTime(2026, 4, 1);
+			var end = new DateTime(2027, 3, 31);
+			var year = await GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(
+				new(Guid.NewGuid(), TestTenantId, "Inquiry class order", start, end), true);
+			var board = await GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(
+				new(Guid.NewGuid(), TestTenantId, EducationBoardType.CBSE, year.Id), true);
+			var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(
+				new(Guid.NewGuid(), TestTenantId, "English", board.Id), true);
+			var cycle = new AdmissionCycle(Guid.NewGuid(), TestTenantId, "Inquiry class order", "CLASS_ORDER", year.Id, start, end);
+			cycle.Publish(TestUserId, start);
+			await _cycleRepository.InsertAsync(cycle, true);
+
+			var laterStage = new EducationMediumStage(Guid.NewGuid(), TestTenantId, "Alpha Stage", null, medium.Id);
+			var firstStage = new EducationMediumStage(Guid.NewGuid(), TestTenantId, "Zulu Stage", null, medium.Id);
+			laterStage.SetSortOrder(1);
+			var stages = GetRequiredService<IRepository<EducationMediumStage, Guid>>();
+			await stages.InsertAsync(laterStage, true);
+			await stages.InsertAsync(firstStage, true);
+
+			var laterClass = new Standard(Guid.NewGuid(), TestTenantId, "Class 1", 6, laterStage.Id, null);
+			var ukg = new Standard(Guid.NewGuid(), TestTenantId, "UKG", 5, firstStage.Id, null);
+			var nursery = new Standard(Guid.NewGuid(), TestTenantId, "Nursery", 3, firstStage.Id, null);
+			var lkg = new Standard(Guid.NewGuid(), TestTenantId, "LKG", 4, firstStage.Id, null);
+			ukg.SetSortOrder(2);
+			lkg.SetSortOrder(1);
+			foreach (var standard in new[] { laterClass, ukg, lkg, nursery })
+				await _standardRepository.InsertAsync(standard, true);
+
+			var catalogue = await GetRequiredService<IAdmissionInquiryCaptureAppService>().GetCatalogueAsync(year.Id);
+			catalogue.AcademicOptions.Select(option => option.StandardId).ShouldBe(new[] { nursery.Id, lkg.Id, ukg.Id, laterClass.Id });
+		}));
 
 	[Theory]
 	[InlineData(false)]

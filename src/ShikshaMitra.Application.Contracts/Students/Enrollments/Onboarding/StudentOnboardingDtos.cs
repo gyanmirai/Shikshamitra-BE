@@ -117,6 +117,7 @@ public class StudentOnboardingCaseDto : FullAuditedEntityDto<Guid>
 	public bool GrNumberLocked { get; set; }
 	public bool RollNumberLocked { get; set; }
 	public bool RollChangeReasonRequired { get; set; }
+	public string? RollNumberRuleName { get; set; }
 	public bool GrManualEntryAllowed { get; set; }
 	public bool RequirementsNeedReview { get; set; }
 	public bool AdmissionConfirmed { get; set; }
@@ -196,6 +197,8 @@ public class SetStudentOnboardingRouteDto
 public class StudentOnboardingPlacementOptionDto : EntityDto<Guid>
 {
 	public string Name { get; set; } = string.Empty;
+	public string? GrNumberSeriesName { get; set; }
+	public string? RollNumberRuleName { get; set; }
 	public int Capacity { get; set; }
 	public int ActiveEnrollments { get; set; }
 	public int LiveReservations { get; set; }
@@ -279,6 +282,7 @@ public class StudentOnboardingRollPreviewInput
 public class StudentOnboardingRollPreviewDto
 {
 	public Guid? DivisionId { get; set; }
+	public string? RollNumberRuleName { get; set; }
 	public string SchoolAssignmentMode { get; set; } = "manual";
 	public string RollAssignmentMode { get; set; } = "manual";
 	public int ProposedRollNumber { get; set; }
@@ -359,6 +363,8 @@ public class StudentOnboardingSettingsDto : EntityDto<Guid>
 	public Guid? AcademicYearId { get; set; }
 	public int SchemaVersion { get; set; }
 	public string ConfigurationJson { get; set; } = "{}";
+	public IReadOnlyList<string>? DeletableGrNumberRuleIds { get; set; }
+	public IReadOnlyDictionary<string, string>? GrNumberRuleDeleteBlockReasons { get; set; }
 }
 
 public class StudentGrNumberPreviewDto

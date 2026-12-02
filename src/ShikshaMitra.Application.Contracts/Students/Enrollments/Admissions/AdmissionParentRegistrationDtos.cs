@@ -157,6 +157,8 @@ public class AdmissionParentPublicContextDto
 	public string SnapshotToken { get; set; } = "";
 	public bool CanEdit { get; set; }
 	public bool CanHandIn { get; set; }
+	public DateOnly? AcademicYearStartDate { get; set; }
+	public int? MinimumAgeYears { get; set; }
 	public bool ProposalOnly { get; set; }
 	public string? Notes { get; set; }
 	public AdmissionParentDefinitionDto Definition { get; set; } = new();

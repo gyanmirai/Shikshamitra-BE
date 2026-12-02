@@ -46,10 +46,12 @@ public partial class StudentOnboardingAppService
 	{
 		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
 		var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
-		if (scope.IsAdmin || scope.HasWildcardAcademicYear) return;
-		if (yearId.HasValue && scope.WildcardBoardAcademicYearIds.Contains(yearId.Value)) return;
-		throw new AbpAuthorizationException("Editing shared onboarding settings requires access to the whole selected academic year, or school-wide access for school settings.");
+		if (!CanManageSharedSettings(scope, yearId))
+			throw new AbpAuthorizationException("Editing shared onboarding settings requires access to the whole selected academic year, or school-wide access for school settings.");
 	}
+
+	private static bool CanManageSharedSettings(UserScopeContext scope, Guid? yearId) =>
+		scope.IsAdmin || scope.HasWildcardAcademicYear || yearId.HasValue && scope.WildcardBoardAcademicYearIds.Contains(yearId.Value);
 	internal async Task<IQueryable<StudentOnboardingCase>> GetScopedCasesAsync()
 	{
 		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();

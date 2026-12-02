@@ -62,7 +62,11 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 	{
 		var scope = OnboardingRuleConfiguration.Text(value, "sequenceScope") == "academic-year" ||
 			OnboardingRuleConfiguration.Text(value, "resetPolicy") == "academic-year" ? academicYearId.ToString("N") : "school";
-		// A stable rule identity preserves the counter across revisions and covered academic years.
+		return GetSeriesId(GetRuleKey(configuration, value), scope);
+	}
+
+	internal static string GetRuleKey(OnboardingRuleConfiguration configuration, JsonElement value)
+	{
 		var ruleKey = OnboardingRuleConfiguration.Text(value, "id");
 		var predecessor = OnboardingRuleConfiguration.Text(value, "previousVersionId");
 		var visited = new HashSet<string> { ruleKey };
@@ -72,6 +76,11 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 			var previous = configuration.Rules("grNumber").FirstOrDefault(r => OnboardingRuleConfiguration.Text(r, "id") == predecessor);
 			predecessor = OnboardingRuleConfiguration.Text(previous, "previousVersionId");
 		}
+		return ruleKey;
+	}
+
+	internal Guid GetSeriesId(string ruleKey, string scope)
+	{
 		var key = $"{CurrentTenant.Id}:onboarding-gr:{ruleKey}:{scope}";
 		return new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
 	}
@@ -79,9 +88,7 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 	internal static (string Prefix, string Suffix) Format(JsonElement value, string yearName)
 	{
 		var yearShort = string.Join("-", Regex.Matches(yearName, @"\d{2,4}").Select(m => m.Value[^2..]));
-		var pattern = OnboardingRuleConfiguration.Text(value, "formatPattern", "{PREFIX}{SEQUENCE}{SUFFIX}")
-			.Replace("{PREFIX}", OnboardingRuleConfiguration.Text(value, "prefix"))
-			.Replace("{SUFFIX}", OnboardingRuleConfiguration.Text(value, "suffix"))
+		var pattern = OnboardingRuleConfiguration.GrNumberFormatPattern(value)
 			.Replace("{YEAR_SHORT}", yearShort).Replace("{YEAR}", yearName);
 		var parts = pattern.Split("{SEQUENCE}");
 		if (parts.Length != 2 || parts.Any(p => p.Contains('{') || p.Contains('}')))

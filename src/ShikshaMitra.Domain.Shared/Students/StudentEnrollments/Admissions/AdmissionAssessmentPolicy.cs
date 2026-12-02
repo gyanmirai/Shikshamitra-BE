@@ -129,5 +129,7 @@ public static class AdmissionAssessmentErrorCodes
 	public const string EvidenceRequired = "Admissions:Assessment:EvidenceRequired";
 	public const string CapacityExceeded = "Admissions:Assessment:CapacityExceeded";
 	public const string ConcurrencyConflict = "Admissions:Assessment:ConcurrencyConflict";
+	public const string SlotInUse = "Admissions:Assessment:SlotInUse";
+	public const string SlotNameInUse = "Admissions:Assessment:SlotNameInUse";
 	public const string RouteRequired = "Admissions:Assessment:RouteRequired";
 }

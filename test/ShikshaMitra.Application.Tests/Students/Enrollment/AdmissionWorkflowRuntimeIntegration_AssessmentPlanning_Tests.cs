@@ -165,15 +165,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		return await GetRequiredService<IRepository<Employee, Guid>>().InsertAsync(employee, true);
 	}
 
-	private async Task<Room> CreateAssessmentPlanningRoomAsync(int capacity = 30)
+	private async Task<Room> CreateAssessmentPlanningRoomAsync(int capacity = 30, Guid? tenantId = null)
 	{
-		var building = new Building { TenantId = TestTenantId, BuildingName = "Assessment building", TotalFloors = 1 };
+		tenantId ??= TestTenantId;
+		var building = new Building { TenantId = tenantId, BuildingName = "Assessment building", TotalFloors = 1 };
 		var floor = new Floor { FloorName = "Ground", FloorNo = 0, TotalRoom = 1 };
-		var type = new RoomType { TenantId = TestTenantId, RoomTypeName = "Assessment classroom", ShortName = "ASM" };
+		var type = new RoomType { TenantId = tenantId, RoomTypeName = "Assessment classroom", ShortName = "ASM" };
 		typeof(Building).GetProperty("Id")!.SetValue(building, Guid.NewGuid()); typeof(Floor).GetProperty("Id")!.SetValue(floor, Guid.NewGuid()); typeof(RoomType).GetProperty("Id")!.SetValue(type, Guid.NewGuid());
 		floor.BuildingId = building.Id; await GetRequiredService<IRepository<Building, Guid>>().InsertAsync(building, true);
 		await GetRequiredService<IRepository<Floor, Guid>>().InsertAsync(floor, true); await GetRequiredService<IRepository<RoomType, Guid>>().InsertAsync(type, true);
-		var room = new Room { TenantId = TestTenantId, RoomName = "Entrance room", BuildingId = building.Id, FloorId = floor.Id, RoomTypeId = type.Id, Capacity = capacity };
+		var room = new Room { TenantId = tenantId, RoomName = "Entrance room", BuildingId = building.Id, FloorId = floor.Id, RoomTypeId = type.Id, Capacity = capacity };
 		typeof(Room).GetProperty("Id")!.SetValue(room, Guid.NewGuid()); return await GetRequiredService<IRepository<Room, Guid>>().InsertAsync(room, true);
 	}
 }

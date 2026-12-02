@@ -42,7 +42,9 @@ public sealed class NotificationDispatchPlanner(ICurrentTenant tenant, IUnitOfWo
 		if (intent.CampaignId is Guid operationId) await outcomeLock.AcquireAsync(operationId, cancellationToken);
 		if (intent.CampaignId is not Guid campaignId ||
 			!await queries.AnyAsync((await campaigns.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.Id == campaignId &&
-				!x.IsDeleted && x.CampaignType == NotificationCampaignTypes.Academic && x.SourceEntityId == intent.SourceId &&
+				!x.IsDeleted && ((x.CampaignType == NotificationCampaignTypes.Academic && x.SourceModule == CommunicationSourceModule.Academic) ||
+					(x.CampaignType == NotificationCampaignTypes.Student && x.SourceModule == CommunicationSourceModule.Student)) &&
+				x.SourceEntityId == intent.SourceId &&
 				x.SourceEntityType == intent.SourceType && (intent.Origin != NotificationIntentOrigin.ReviewedManual ||
 					(x.Status == CommunicationCampaignStatus.Queued || x.Status == CommunicationCampaignStatus.Scheduled ||
 						x.Status == CommunicationCampaignStatus.Sending) &&

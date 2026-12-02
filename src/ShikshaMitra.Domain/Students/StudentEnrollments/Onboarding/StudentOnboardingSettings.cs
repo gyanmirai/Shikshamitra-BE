@@ -1,5 +1,9 @@
 using System;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Volo.Abp;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -35,6 +39,19 @@ public class StudentOnboardingSettings : FullAuditedAggregateRoot<Guid>, IMultiT
 
 	public void Update(int schemaVersion, string configurationJson) => UpdateConfiguration(schemaVersion, configurationJson, false);
 
+	public void DeleteUnusedGrNumberRule(string ruleId)
+	{
+		var configuration = JsonNode.Parse(ConfigurationJson)!;
+		var rules = configuration["grNumber"]!["configurations"]!.AsArray();
+		var rule = rules.SingleOrDefault(candidate => candidate?["id"]?.GetValue<string>() == ruleId)
+			?? throw new EntityNotFoundException(typeof(StudentOnboardingSettings), ruleId);
+		if (rules.Any(candidate => candidate?["previousVersionId"]?.GetValue<string>() == ruleId))
+			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesInUse)
+				.WithData("ReasonCode", "GrNumberRuleHasDependentVersion");
+		rules.Remove(rule);
+		ConfigurationJson = configuration.ToJsonString();
+	}
+
 	private void UpdateConfiguration(int schemaVersion, string configurationJson, bool allowLegacyInitialization)
 	{
 		if (schemaVersion != StudentOnboardingSettingsConsts.CurrentSchemaVersion)
@@ -47,19 +64,17 @@ public class StudentOnboardingSettings : FullAuditedAggregateRoot<Guid>, IMultiT
 
 	private static void ValidatePublishedVersions(string previousJson, string nextJson, bool allowLegacyInitialization)
 	{
-		using var previous = System.Text.Json.JsonDocument.Parse(previousJson);
-		using var next = System.Text.Json.JsonDocument.Parse(nextJson);
+		using var previous = ParseNumberingHistory(previousJson);
+		using var next = JsonDocument.Parse(nextJson);
 		foreach (var section in new[] { "grNumber", "rollNumber" })
 		{
+			var oldRows = ReadExistingNumberingRules(previous.RootElement, section);
 			if (!next.RootElement.TryGetProperty(section, out var nextSection) || !nextSection.TryGetProperty("configurations", out var nextRows))
-            {
-                if (previous.RootElement.TryGetProperty(section, out var existingSection) && existingSection.TryGetProperty("configurations", out var existingRows) &&
-                    System.Linq.Enumerable.Any(existingRows.EnumerateArray(), r => OnboardingRuleConfiguration.IsPublished(r) || OnboardingRuleConfiguration.Text(r, "status") == "superseded"))
-                    throw OnboardingRuleConfiguration.Invalid("Published numbering history cannot be removed.");
-                continue;
-            }
-			var oldRows = previous.RootElement.TryGetProperty(section, out var oldSection) && oldSection.TryGetProperty("configurations", out var oldConfigurations)
-				? System.Linq.Enumerable.ToArray(oldConfigurations.EnumerateArray()) : [];
+			{
+				if (oldRows.Any(rule => OnboardingRuleConfiguration.IsPublished(rule) || OnboardingRuleConfiguration.Text(rule, "status") == "superseded"))
+					throw OnboardingRuleConfiguration.Invalid("Published numbering history cannot be removed.");
+				continue;
+			}
 			var newRows = System.Linq.Enumerable.ToArray(nextRows.EnumerateArray());
 			foreach (var newRule in newRows)
 			{
@@ -69,7 +84,7 @@ public class StudentOnboardingSettings : FullAuditedAggregateRoot<Guid>, IMultiT
 				if (oldRule.ValueKind != System.Text.Json.JsonValueKind.Object && status != "draft" &&
 					!(allowLegacyInitialization && string.IsNullOrWhiteSpace(status)))
 					throw OnboardingRuleConfiguration.Invalid("Create and save a draft before publishing a numbering rule.");
-				if (status == "published" && OnboardingRuleConfiguration.Text(oldRule, "status") == "draft")
+				if (OnboardingRuleConfiguration.IsPublished(newRule) && OnboardingRuleConfiguration.Text(oldRule, "status") == "draft")
 				{
 					var predecessorId = OnboardingRuleConfiguration.Text(newRule, "previousVersionId");
 					if (!string.IsNullOrWhiteSpace(predecessorId))
@@ -77,6 +92,9 @@ public class StudentOnboardingSettings : FullAuditedAggregateRoot<Guid>, IMultiT
 						var predecessor = System.Linq.Enumerable.FirstOrDefault(oldRows, r => OnboardingRuleConfiguration.Text(r, "id") == predecessorId);
 						if (predecessor.ValueKind != System.Text.Json.JsonValueKind.Object || !OnboardingRuleConfiguration.IsPublished(predecessor))
 							throw OnboardingRuleConfiguration.Invalid("This draft is based on an older superseded version. Create a draft from the current published rule.");
+						if (SameNumberingSettings(section, predecessor, newRule))
+							throw OnboardingRuleConfiguration.NumberingPublicationConflict(section, predecessor,
+								"NumberingRuleUnchanged", "Change the draft settings before publishing a new version.");
 					}
 				}
 			}
@@ -101,6 +119,64 @@ public class StudentOnboardingSettings : FullAuditedAggregateRoot<Guid>, IMultiT
 			}
 		}
 	}
+
+	private static JsonDocument ParseNumberingHistory(string json)
+	{
+		JsonDocument history;
+		try
+		{
+			history = JsonDocument.Parse(json);
+		}
+		catch (JsonException)
+		{
+			throw OnboardingRuleConfiguration.Invalid("The saved numbering history could not be read.");
+		}
+		if (history.RootElement.ValueKind == JsonValueKind.Object) return history;
+		history.Dispose();
+		throw OnboardingRuleConfiguration.Invalid("The saved numbering history could not be read.");
+	}
+
+	private static JsonElement[] ReadExistingNumberingRules(JsonElement configuration, string section)
+	{
+		if (!configuration.TryGetProperty(section, out var existingSection)) return [];
+		if (existingSection.ValueKind != JsonValueKind.Object)
+			throw OnboardingRuleConfiguration.Invalid("The saved numbering history could not be read.");
+		if (!existingSection.TryGetProperty("configurations", out var rows)) return [];
+		if (rows.ValueKind != JsonValueKind.Array || rows.EnumerateArray().Any(rule => rule.ValueKind != JsonValueKind.Object))
+			throw OnboardingRuleConfiguration.Invalid("The saved numbering history could not be read.");
+		return rows.EnumerateArray().ToArray();
+	}
+
+	private static bool SameNumberingSettings(string section, JsonElement previous, JsonElement draft) =>
+		SameCoverage(previous, draft, "campusMode", "campusIds", "all") &&
+		OnboardingRuleConfiguration.Levels.All(level => SameCoverage(previous, draft, level.Mode, level.Ids)) &&
+		OnboardingRuleConfiguration.Text(previous, "effectiveFrom").Trim() == OnboardingRuleConfiguration.Text(draft, "effectiveFrom").Trim() &&
+		(section == "grNumber" ? GrSettings(previous) == GrSettings(draft) : RollSettings(previous) == RollSettings(draft));
+
+	private static bool SameCoverage(JsonElement previous, JsonElement draft, string mode, string ids, string fallback = "")
+	{
+		var previousMode = OnboardingRuleConfiguration.Text(previous, mode, fallback);
+		return previousMode == OnboardingRuleConfiguration.Text(draft, mode, fallback) &&
+			(previousMode != "selected" || OnboardingRuleConfiguration.Ids(previous, ids).ToHashSet().SetEquals(OnboardingRuleConfiguration.Ids(draft, ids)));
+	}
+
+	private static (string Format, long Start, long Padding, long Maximum, bool Yearly) GrSettings(JsonElement rule) =>
+		(string.Join("{SEQUENCE}", OnboardingRuleConfiguration.GrNumberFormatPattern(rule).Split("{SEQUENCE}", StringSplitOptions.TrimEntries)),
+			OnboardingRuleConfiguration.Number(rule, "startingNumber", 1),
+			OnboardingRuleConfiguration.Number(rule, "padding", 6),
+			OnboardingRuleConfiguration.Number(rule, "maximumNumber"),
+			OnboardingRuleConfiguration.Text(rule, "sequenceScope") == "academic-year" ||
+				OnboardingRuleConfiguration.Text(rule, "resetPolicy") == "academic-year");
+
+	private static (string Ordering, bool PreserveExisting, string Scope, string Timing, string MidYear, bool Reason, bool Approval)
+		RollSettings(JsonElement rule) =>
+		(new StudentRollOrdering(rule).Signature,
+			OnboardingRuleConfiguration.Boolean(rule, "preserveExisting", true),
+			OnboardingRuleConfiguration.Text(rule, "numberingScope", "class-division"),
+			OnboardingRuleConfiguration.Text(rule, "assignmentTiming", "after-division"),
+			OnboardingRuleConfiguration.Text(rule, "midYearHandling", "next-available"),
+			OnboardingRuleConfiguration.Boolean(rule, "requireChangeReason"),
+			OnboardingRuleConfiguration.Boolean(rule, "requireApproval"));
 
 	public bool MatchesConfiguration(int schemaVersion, string configurationJson) =>
 		SchemaVersion == schemaVersion &&

@@ -21,7 +21,7 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 	IRepository<ExamMark, Guid> marks) : ApplicationService, IMobileResultAppService
 {
 	public async Task<List<MobileYearDto>> GetYearsAsync(MobileAcademicInput input) =>
-		(await context.GetAsync(input)).AvailableAcademicYears;
+		(await context.GetAsync(new() { StudentId = input.StudentId, AcademicYearId = input.AcademicYearId })).AvailableAcademicYears;
 
 	public async Task<MobilePage<MobileResultDto>> GetListAsync(MobileListInput input)
 	{

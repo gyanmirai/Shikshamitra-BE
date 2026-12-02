@@ -23,6 +23,7 @@ public class AdmissionAssessmentSlotInput
 public class AdmissionAssessmentSlotDto : AdmissionAssessmentSlotInput
 {
 	public Guid Id { get; set; }
+	public bool CanDelete { get; set; }
 }
 
 public class AdmissionAssessmentSlotAssignmentInput
@@ -36,6 +37,11 @@ public class AdmissionAssessmentSlotAssignmentInput
 public class AdmissionAssessmentSlotAssignmentPreviewInput : AdmissionAssessmentSlotAssignmentInput
 {
 	[Required, MinLength(1), MaxLength(200)] public List<Guid> StageInstanceIds { get; set; } = [];
+}
+
+public class AdmissionAssessmentSlotOccupancyDto
+{
+	public int BookedCount { get; set; }
 }
 
 public class AdmissionAssessmentSlotAssignmentConfirmInput : AdmissionAssessmentSlotAssignmentInput

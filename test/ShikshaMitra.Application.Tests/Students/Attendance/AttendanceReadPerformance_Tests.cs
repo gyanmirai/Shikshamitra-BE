@@ -120,7 +120,7 @@ public partial class AttendanceReadPerformance_Tests(ITestOutputHelper output)
 	private StudentLeaveAppService LeaveService(StudentScopeAccessService scope) => new(
 		GetRequiredService<IStudentLeaveRepository>(), GetRequiredService<StudentLeaveManager>(), GetRequiredService<IStudentRepository>(),
 		scope, GetRequiredService<IRepository<AcademicYear, Guid>>(), GetRequiredService<IRepository<StudentEnrollment, Guid>>(),
-		GetRequiredService<AttendancePolicyResolver>()) { LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>() };
+		GetRequiredService<AttendancePolicyResolver>(), GetRequiredService<ShikshaMitra.Students.Notifications.StudentNotificationCapture>()) { LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>() };
 
 	private async Task<Fixture> SeedAsync(int members)
 	{

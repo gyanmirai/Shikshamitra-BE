@@ -14,6 +14,7 @@ public class AttendanceRegisterInput : PagedResultRequestDto
 	public Guid? EducationMediumId { get; set; }
 	public Guid? StandardId { get; set; }
 	public Guid? DivisionId { get; set; }
+	public bool BelowTargetOnly { get; set; }
 	public DateTime StartDate { get; set; }
 	public DateTime EndDate { get; set; }
 }

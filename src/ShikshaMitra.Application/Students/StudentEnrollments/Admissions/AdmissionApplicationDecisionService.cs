@@ -4,7 +4,9 @@ using System.Linq;
 using System.Net.Mail;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Common;
+using ShikshaMitra.Students.Notifications;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.Students.ValueObjects;
 using Volo.Abp;
@@ -326,6 +328,8 @@ public class AdmissionApplicationDecisionService(
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Finance.Fees.Collections.IAdmissionFinanceIntegration>()
 			.LinkFinalizedStudentAsync(context.Application.Id, student.Id);
 		await CurrentUnitOfWork!.SaveChangesAsync();
+		await LazyServiceProvider.LazyGetRequiredService<StudentLifecycleNotificationCapture>()
+			.CaptureAsync(StudentNotificationEventKeys.OnboardingCaseReady, onboardingCase.Id);
 
 		return BuildResult(context.Application, student.Id, onboardingCase.Id, reusedExistingStudent);
 	}

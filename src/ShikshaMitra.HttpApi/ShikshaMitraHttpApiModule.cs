@@ -45,6 +45,8 @@ public class ShikshaMitraHttpApiModule : AbpModule
 			options.Map(Library.LibraryErrorCodes.CatalogueRevisionChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionErrorCodes.PublicInquiryLinkNameExists, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionAssessmentErrorCodes.SlotInUse, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionAssessmentErrorCodes.SlotNameInUse, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Unavailable, System.Net.HttpStatusCode.NotFound);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Invalid, System.Net.HttpStatusCode.BadRequest);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Incomplete, System.Net.HttpStatusCode.BadRequest);

@@ -26,9 +26,20 @@ public class AdmissionAssessmentSlotsController(IAdmissionAssessmentSlotAppServi
 	public async Task<Result<AdmissionAssessmentSlotDto>> UpdateSlotAsync(Guid id, AdmissionAssessmentSlotInput input) =>
 		Result.Success(await service.UpdateSlotAsync(id, input));
 
+	[HttpDelete("{id:guid}"), Authorize(Permissions.Delete)]
+	public async Task<Result> DeleteSlotAsync(Guid id, [FromQuery] string? concurrencyStamp)
+	{
+		await service.DeleteSlotAsync(id, concurrencyStamp);
+		return Result.Success();
+	}
+
 	[HttpPost("assignments/preview"), Authorize(Permissions.ManageSessions)]
 	public async Task<Result<AdmissionAssessmentSessionPreviewDto>> PreviewAssignmentAsync(AdmissionAssessmentSlotAssignmentPreviewInput input) =>
 		Result.Success(await service.PreviewAssignmentAsync(input));
+
+	[HttpPost("assignments/occupancy"), Authorize(Permissions.ManageSessions)]
+	public async Task<Result<AdmissionAssessmentSlotOccupancyDto>> GetAssignmentOccupancyAsync(AdmissionAssessmentSlotAssignmentPreviewInput input) =>
+		Result.Success(await service.GetAssignmentOccupancyAsync(input));
 
 	[HttpPost("assignments/confirm"), Authorize(Permissions.ManageSessions), Authorize(Permissions.Book)]
 	public async Task<Result<AdmissionAssessmentSessionConfirmationDto>> ConfirmAssignmentAsync(AdmissionAssessmentSlotAssignmentConfirmInput input) =>

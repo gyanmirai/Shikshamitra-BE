@@ -29,9 +29,10 @@ public class OnboardingConfigurationManager(
 		return record == null ? null : new OnboardingRuleConfiguration(record.ConfigurationJson);
 	}
 
-	public async Task ValidateAsync(string json, Guid? yearId)
+	public async Task ValidateAsync(string json, Guid? yearId, string? previousJson = null)
 	{
 		var config = new OnboardingRuleConfiguration(json);
+		using var previous = ReadPreviousConfiguration(previousJson);
 		// Named readiness profiles are retained as legacy data. They no longer participate
 		// in active setup, so stale Offering links must not block portal access settings.
 		var activeApplicabilities = config.Rules("grNumber").Concat(config.Rules("rollNumber"))
@@ -114,7 +115,9 @@ public class OnboardingConfigurationManager(
 			if (rules.Select(r => OnboardingRuleConfiguration.Text(r, "id")).Distinct().Count() != rules.Count ||
 				rules.Any(r => string.IsNullOrWhiteSpace(OnboardingRuleConfiguration.Text(r, "id"))))
 				throw OnboardingRuleConfiguration.Invalid($"Duplicate or missing {section} rule IDs.");
-			ValidateConflicts(rules.Where(OnboardingRuleConfiguration.IsPublished).ToList(), false);
+			var publishedRules = rules.Where(OnboardingRuleConfiguration.IsPublished).ToList();
+			var existingPublished = ReadPublishedRules(previous, section);
+			ValidateConflicts(section, publishedRules, existingPublished);
 			foreach (var rule in rules)
 			{
 				var date = OnboardingRuleConfiguration.Text(rule, section == "divisionChange" ? "effectiveDate" : "effectiveFrom");
@@ -133,25 +136,52 @@ public class OnboardingConfigurationManager(
 		}
 	}
 
-	private static void ValidateConflicts(IReadOnlyList<JsonElement> rules, bool profiles)
+	private static JsonDocument? ReadPreviousConfiguration(string? previousJson)
+	{
+		if (previousJson == null) return null;
+		try { return JsonDocument.Parse(previousJson); }
+		catch (JsonException) { return null; }
+	}
+
+	private static IReadOnlyDictionary<string, JsonElement> ReadPublishedRules(JsonDocument? previous, string section)
+	{
+		var rules = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+		if (previous?.RootElement.ValueKind == JsonValueKind.Object && previous.RootElement.TryGetProperty(section, out var existingSection) &&
+			existingSection.ValueKind == JsonValueKind.Object && existingSection.TryGetProperty("configurations", out var rows) &&
+			rows.ValueKind == JsonValueKind.Array)
+		{
+			foreach (var rule in rows.EnumerateArray().Where(rule => rule.ValueKind == JsonValueKind.Object && OnboardingRuleConfiguration.IsPublished(rule)))
+				rules.TryAdd(OnboardingRuleConfiguration.Text(rule, "id"), rule);
+		}
+		return rules;
+	}
+
+	private static void ValidateConflicts(string section, IReadOnlyList<JsonElement> rules,
+		IReadOnlyDictionary<string, JsonElement> existingPublished)
 	{
 		for (var i = 0; i < rules.Count; i++)
 		for (var j = i + 1; j < rules.Count; j++)
 		{
-			if (profiles && !OnboardingRuleConfiguration.Strings(rules[i], "admissionRoutes")
-				.Intersect(OnboardingRuleConfiguration.Strings(rules[j], "admissionRoutes"),
-					StringComparer.OrdinalIgnoreCase).Any()) continue;
-			var a = profiles ? rules[i].GetProperty("applicability") : rules[i];
-			var b = profiles ? rules[j].GetProperty("applicability") : rules[j];
+			var a = rules[i];
+			var b = rules[j];
 			if (OnboardingRuleConfiguration.Score(a) != OnboardingRuleConfiguration.Score(b)) continue;
 			if (OnboardingRuleConfiguration.Text(a, "campusMode", "all") == "selected" &&
 				OnboardingRuleConfiguration.Text(b, "campusMode", "all") == "selected" &&
 				!OnboardingRuleConfiguration.Ids(a, "campusIds").Intersect(OnboardingRuleConfiguration.Ids(b, "campusIds")).Any())
 				continue;
-			if (OnboardingRuleConfiguration.Levels.All(level =>
+			if (!OnboardingRuleConfiguration.Levels.All(level =>
 				OnboardingRuleConfiguration.Text(a, level.Mode) == "all" || OnboardingRuleConfiguration.Text(b, level.Mode) == "all" ||
 				OnboardingRuleConfiguration.Ids(a, level.Ids).Intersect(OnboardingRuleConfiguration.Ids(b, level.Ids)).Any()))
-				throw OnboardingRuleConfiguration.Invalid("Rules with the same priority cannot overlap. Narrow their academic coverage.");
+				continue;
+
+			const string reason = "Rules with the same priority cannot overlap. Narrow their academic coverage.";
+			if (section is "grNumber" or "rollNumber")
+			{
+				var published = existingPublished.TryGetValue(OnboardingRuleConfiguration.Text(a, "id"), out var existing)
+					|| existingPublished.TryGetValue(OnboardingRuleConfiguration.Text(b, "id"), out existing) ? existing : a;
+				throw OnboardingRuleConfiguration.NumberingPublicationConflict(section, published, "NumberingRuleOverlap", reason);
+			}
+			throw OnboardingRuleConfiguration.Invalid(reason);
 		}
 	}
 }

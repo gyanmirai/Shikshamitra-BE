@@ -1,9 +1,26 @@
 using System;
+using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.Communication.Notifications;
 
 public enum NotificationTemplateAction { Read, Write, Delete }
+
+public static class NotificationTemplateEventModule
+{
+	public static bool Contains(string? eventKey, CommunicationSourceModule module) => module switch
+	{
+		CommunicationSourceModule.Academic => eventKey?.StartsWith("Academic.", StringComparison.Ordinal) == true,
+		CommunicationSourceModule.Student => eventKey != null && (eventKey.StartsWith("Student.Attendance.", StringComparison.Ordinal) ||
+			StudentNotificationEventKeys.IsLifecycleEvent(eventKey)),
+		_ => false
+	};
+
+	public static void Ensure(string eventKey, CommunicationSourceModule module)
+	{
+		if (!Contains(eventKey, module)) throw new BusinessException(NotificationErrorCodes.EventUnknown);
+	}
+}
 
 public sealed record CreateNotificationTemplateDto(string EventKey, string RecipientKind,
 	CommunicationChannelType Channel, string LanguageCode, string TemplateName, string Subject, string Body,

@@ -13,6 +13,11 @@ public class MobileAcademicInput
 	public Guid? AcademicYearId { get; set; }
 }
 
+public sealed class MobileContextInput : MobileAcademicInput
+{
+	public DateOnly? AcademicDate { get; set; }
+}
+
 public class MobileListInput : MobileAcademicInput
 {
 	[Range(1, int.MaxValue)] public int PageNumber { get; set; } = 1;
@@ -193,7 +198,7 @@ public record MobileDashboardDto(Guid StudentId, Guid AcademicYearId, int Pendin
 
 public interface IMobileAcademicContextAppService : IApplicationService
 {
-	Task<MobileContextDto> GetAsync(MobileAcademicInput input);
+	Task<MobileContextDto> GetAsync(MobileContextInput input);
 }
 public interface IMobileHomeworkAppService : IApplicationService
 {

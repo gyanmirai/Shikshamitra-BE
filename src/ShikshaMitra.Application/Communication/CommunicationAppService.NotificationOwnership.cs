@@ -16,11 +16,13 @@ public partial class CommunicationAppService
 		int Sent, int Failed, int Replies, int Attempts, int AttemptFailures);
 
 	private static IQueryable<CommunicationCampaign> GenericCampaigns(IQueryable<CommunicationCampaign> query) =>
-		query.Where(x => x.CampaignType == null || x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.AcademicNormalized);
+		query.Where(x => x.CampaignType == null ||
+			(x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.AcademicNormalized &&
+				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.StudentNormalized));
 
 	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync()
 	{
-		var campaigns = GenericCampaigns(await _campaignRepository.GetQueryableAsync());
+		var campaigns = await ApplyFamilyCampaignScopeAsync(GenericCampaigns(await _campaignRepository.GetQueryableAsync()));
 		var campaignIds = campaigns.Select(x => x.Id);
 		var recipientIds = (await _recipientSnapshotRepository.GetQueryableAsync()).Where(x => campaignIds.Contains(x.CampaignId)).Select(x => x.Id);
 		var attempts = (await _deliveryAttemptRepository.GetQueryableAsync()).Where(x => !x.IsDeleted && campaignIds.Contains(x.CampaignId) &&

@@ -23954,6 +23954,136 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("AppProfessionalReviewCycles", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdParticipant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("EndsOn")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("PeriodId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "PeriodId", "EmployeeId", "StartsOn")
+                        .IsUnique();
+
+                    b.ToTable("AppSchoolCpdParticipants", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdPeriod", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AcceptSignedRoster")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AllowOwnClaims")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("BoardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("EndsOn")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("IsCbse")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("PolicyReference")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "BoardId", "StartsOn")
+                        .IsUnique();
+
+                    b.ToTable("AppSchoolCpdPeriods", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DutyEndsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DutyStartsAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("EvidenceReference")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("NominationReference")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RosterOutcomeJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("SchoolRun")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AppSchoolCpdSessions", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.TeacherCpdClaim", b =>
                 {
                     b.Property<Guid>("Id")
@@ -23967,29 +24097,55 @@ namespace ShikshaMitra.Migrations
                     b.Property<int?>("ClaimedAttendanceMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<string>("ClassificationReference")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
                     b.Property<DateOnly>("CompletedOn")
                         .HasColumnType("date");
 
                     b.Property<Guid?>("CurrentDecisionId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("DutyNominee")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("EntryOrigin")
+                        .HasColumnType("integer");
+
                     b.Property<int>("Kind")
                         .HasColumnType("integer");
 
-                    b.Property<Guid>("MemberId")
+                    b.Property<Guid?>("MemberId")
                         .HasColumnType("uuid");
 
                     b.Property<int>("Mode")
                         .HasColumnType("integer");
+
+                    b.Property<Guid?>("PeriodId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Provider")
                         .IsRequired()
                         .HasMaxLength(160)
                         .HasColumnType("character varying(160)");
 
+                    b.Property<Guid?>("RecordedBy")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
+
+                    b.Property<bool>("RosterEvidenceCoversAttendee")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("SessionId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("SessionKey")
                         .IsRequired()
@@ -24004,15 +24160,26 @@ namespace ShikshaMitra.Migrations
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
+                    b.Property<bool?>("SubjectSpecific")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("TenantId");
 
                     b.HasKey("Id");
 
+                    b.HasIndex("TenantId", "SessionId");
+
+                    b.HasIndex("TenantId", "EmployeeId", "SessionKey")
+                        .IsUnique()
+                        .HasFilter("\"Status\" = 4 AND \"EmployeeId\" IS NOT NULL");
+
                     b.HasIndex("TenantId", "MemberId", "SessionKey")
                         .IsUnique()
                         .HasFilter("\"Status\" = 4");
+
+                    b.HasIndex("TenantId", "PeriodId", "CompletedOn");
 
                     b.HasIndex("TenantId", "MemberId", "Status", "CompletedOn");
 
@@ -46847,14 +47014,35 @@ namespace ShikshaMitra.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdParticipant", b =>
+                {
+                    b.HasOne("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PeriodId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.TeacherCpdClaim", b =>
                 {
                     b.HasOne("ShikshaMitra.HR.ProfessionalManagement.TeacherPilotMember", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "MemberId")
                         .HasPrincipalKey("TenantId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdPeriod", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PeriodId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdSession", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "SessionId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.TeacherCpdVerification", b =>

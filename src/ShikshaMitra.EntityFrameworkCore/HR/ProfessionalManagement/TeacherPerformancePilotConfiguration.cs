@@ -8,7 +8,9 @@ namespace ShikshaMitra.EntityFrameworkCore.HR.ProfessionalManagement;
 public class TeacherPerformancePilotConfiguration :
 	IEntityTypeConfiguration<TeacherPilotCohort>, IEntityTypeConfiguration<TeacherPilotMember>,
 	IEntityTypeConfiguration<TeacherGrowthPlan>, IEntityTypeConfiguration<TeacherCpdClaim>,
-	IEntityTypeConfiguration<TeacherCpdVerification>, IEntityTypeConfiguration<TeacherPilotCommandReceipt>
+	IEntityTypeConfiguration<TeacherCpdVerification>, IEntityTypeConfiguration<TeacherPilotCommandReceipt>,
+	IEntityTypeConfiguration<SchoolCpdPeriod>, IEntityTypeConfiguration<SchoolCpdParticipant>,
+	IEntityTypeConfiguration<SchoolCpdSession>
 {
 	public void Configure(EntityTypeBuilder<TeacherPilotCohort> builder)
 	{
@@ -53,10 +55,40 @@ public class TeacherPerformancePilotConfiguration :
 		builder.HasIndex(x => new { x.TenantId, x.MemberId, x.Status, x.CompletedOn });
 		builder.HasIndex(x => new { x.TenantId, x.MemberId, x.SessionKey }).IsUnique()
 			.HasFilter($"\"Status\" = {(int)TeacherCpdStatus.Verified}");
+		builder.HasIndex(x => new { x.TenantId, x.EmployeeId, x.SessionKey }).IsUnique()
+			.HasFilter($"\"Status\" = {(int)TeacherCpdStatus.Verified} AND \"EmployeeId\" IS NOT NULL");
+		builder.HasIndex(x => new { x.TenantId, x.PeriodId, x.CompletedOn });
+		builder.HasOne<SchoolCpdPeriod>().WithMany().HasForeignKey(x => new { x.TenantId, x.PeriodId })
+			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+		builder.HasOne<SchoolCpdSession>().WithMany().HasForeignKey(x => new { x.TenantId, x.SessionId })
+			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+		builder.Property(x => x.ClassificationReference).HasMaxLength(160);
 		builder.Property(x => x.Activity).HasMaxLength(160);
 		builder.Property(x => x.Provider).HasMaxLength(160);
 		builder.Property(x => x.SessionReference).HasMaxLength(160);
 		builder.Property(x => x.SessionKey).HasMaxLength(64);
+	}
+
+	public void Configure(EntityTypeBuilder<SchoolCpdPeriod> builder)
+	{
+		ConfigureRecord(builder, "SchoolCpdPeriods", configureByConvention: false);
+		builder.HasIndex(x => new { x.TenantId, x.BoardId, x.StartsOn }).IsUnique();
+		builder.Property(x => x.PolicyReference).HasMaxLength(160);
+	}
+
+	public void Configure(EntityTypeBuilder<SchoolCpdParticipant> builder)
+	{
+		ConfigureRecord(builder, "SchoolCpdParticipants");
+		builder.HasOne<SchoolCpdPeriod>().WithMany().HasForeignKey(x => new { x.TenantId, x.PeriodId })
+			.HasPrincipalKey(x => new { x.TenantId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+		builder.HasIndex(x => new { x.TenantId, x.PeriodId, x.EmployeeId, x.StartsOn }).IsUnique();
+	}
+
+	public void Configure(EntityTypeBuilder<SchoolCpdSession> builder)
+	{
+		ConfigureRecord(builder, "SchoolCpdSessions", configureByConvention: false);
+		builder.Property(x => x.EvidenceReference).HasMaxLength(160);
+		builder.Property(x => x.NominationReference).HasMaxLength(160);
 	}
 
 	public void Configure(EntityTypeBuilder<TeacherCpdVerification> builder)
@@ -77,10 +109,10 @@ public class TeacherPerformancePilotConfiguration :
 		builder.Property(x => x.Digest).HasMaxLength(64);
 	}
 
-	private static void ConfigureRecord<T>(EntityTypeBuilder<T> builder, string table) where T : TeacherPilotRecord
+	private static void ConfigureRecord<T>(EntityTypeBuilder<T> builder, string table, bool configureByConvention = true) where T : TeacherPilotRecord
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + table, ShikshaMitraConsts.DbSchema);
-		builder.ConfigureByConvention();
+		if (configureByConvention) builder.ConfigureByConvention();
 		builder.Property(x => x.TenantId).IsRequired();
 		builder.Property(x => x.Revision).IsConcurrencyToken();
 	}

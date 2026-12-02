@@ -550,6 +550,31 @@ In Staging, `TeacherPerformancePilot:StagingSyntheticTenantId` must identify the
 Production rejects `Synthetic` even if the staging tenant is configured.
 Use `Live` only after the school rollout gates pass, and `Paused` to preserve authorized reads while stopping writes.
 
+### School CPD and personal staff records
+
+The CPD-only workspace uses `/api/hr/school-cpd`.
+A school tenant must be enabled through `SchoolCpd:Tenants:<tenant UUID>:Enabled`.
+Operator requests require tenant-wide HR scope and the specific action under `HR.PerformanceManagement.Pilot`.
+
+| Path under `/api/hr/school-cpd` | Use | Server authorization |
+| --- | --- | --- |
+| `/access` | Current workspace capabilities | Authenticated tenant identity |
+| `/boards`, `/employees`, `/periods`, `/periods/{id}/participants` | Period setup, employee selection and eligibility | `CpdSetup` for changes and setup queries |
+| `/periods/{id}/participants/bulk`, `/periods/{id}/participants/{participantId}` | Assign school-confirmed staff codes or correct eligibility dates | `CpdSetup`, with a current revision for date correction |
+| `/roster/preview`, `/roster` | Preview and record school-run or proxy training | `CpdRecord`, with a request UUID on save |
+| `/records?own=true`, `/records/my`, `/records/my/{id}` | Own records, outside claims and returns | `CpdSelf`, own employee link and eligible period for claims |
+| `/records/{id}/review` | Review, correct credit or reverse | `CpdVerify`, independent of the beneficiary and recorder |
+| `/records/{id}/correct-evidence` | Supply individual evidence for a returned entry | `CpdRecord` and original recorder |
+| `/records?unassigned=true`, `/records/{id}/attribute` | Reconcile legacy pilot records | `CpdSetup` |
+| `/periods/{id}/progress`, `/periods/{id}/inspection.xlsx` | Reviewed totals and inspection workbook | `CpdWorksheetView` |
+
+The read-only endpoints under `/api/staff/self` resolve a single active employee link from the current tenant and Identity user.
+Access flags are `StaffSelfService:Attendance` and `StaffSelfService:Payslips`, enabled by default.
+The attendance endpoint accepts a date and returns personal attendance facts and calendar context.
+The payslip list contains the current issued revision for each available pay period and accepts `skipCount` and `maxResultCount`.
+The private PDF route `/api/staff/self/payslips/{monthYear}/pdf` takes the pay period in `yyyy-MM` format and checks the current stored finalized or paid revision at download.
+These personal routes accept no employee or document ID selector.
+
 ### Staff attendance dashboard
 
 `GET /api/hr/dashboard/attendance?date=YYYY-MM-DD` requires `HR.AttendanceAndLeave.Dashboard.View`.

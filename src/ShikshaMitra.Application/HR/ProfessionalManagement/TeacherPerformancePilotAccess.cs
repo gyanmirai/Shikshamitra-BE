@@ -45,6 +45,7 @@ public record TeacherPilotActor(Guid TenantId, Guid UserId, Guid? EmployeeId, Te
 public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEnvironment environment,
 	ICurrentUser currentUser, ICurrentTenant currentTenant, HrReportingAccess identities, IPermissionChecker permissions,
 	IUserScopeService scopes, HrEmployeeScopeQueryService employeeScope, IRepository<Employee, Guid> employees,
+	IRepository<SchoolCpdPeriod, Guid> cpdPeriods,
 	IAsyncQueryableExecuter queryer, ITeacherPilotWriteLock writeLock) : ITransientDependency
 {
 	public async Task<TeacherPilotActor> GetActorAsync(bool writing = false)
@@ -78,6 +79,12 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 		return new TeacherPilotActor(tenantId, userId, employeeId, mode, setting.GetValue<bool>("Coaching"),
 			setting.GetValue<bool>("Cpd"), grants, scope);
 	}
+
+	public bool UsesSchoolCpdWorkspace(Guid tenantId) =>
+		configuration.GetValue<bool>($"SchoolCpd:Tenants:{tenantId:D}:Enabled");
+
+	public Task<bool> HasSchoolCpdPeriodsAsync(Guid tenantId) =>
+		cpdPeriods.AnyAsync(x => x.TenantId == tenantId);
 
 	private TeacherPilotMode RequireEnabledMode(IConfiguration setting, Guid tenantId)
 	{

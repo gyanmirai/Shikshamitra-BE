@@ -21,6 +21,27 @@ Deferred staff-creation effects restore the tenant captured when the callback wa
 TL;DR: use this page to understand how HR actions move through employees, attendance, leave, policies, payroll, and reports.
 Each workflow points to the API and testing pages that validate it.
 
+## School CPD rollout and inspection
+
+Apply the additive migrations and complete the backend rollout before enabling a school.
+The workspace uses the tenant as the school boundary and a board, academic year and verified staff date range for training eligibility.
+Setup operators can enrol staff singly or by school staff code, including eligible historical staff and staff without sign-ins.
+The migration retains pilot membership and adds the employee identity for duplicate checking.
+Attribute legacy records only after confirming the applicable period.
+The inspection workbook shows the count of unresolved legacy rows in the academic year and date range.
+Finalize that reconciliation before relying on the workbook for external reporting.
+Schools with CPD periods use the workspace for any new CPD writes, with prior data retained if the new workspace is disabled.
+
+For a school-run workshop, add confirmed attendees, identify those covered by the signed roster and record any individual duration that differs from the workshop duration.
+Possible duplicates and outside-population rows appear in the preview, with unmatched rows omitted from the save.
+An exact activity identity counts once per employee in the school.
+A reviewer can inspect a separately identified similar event before granting credit.
+Authorized attestation can credit other attendees when the school accepts signed evidence.
+External claims, disputed entries and the coordinator's own credit require an independent decision.
+A duty nomination is included as a school follow-up fact with source and interval.
+The school handles attendance, leave, and salary treatment through its existing process.
+The inspection workbook includes supporting rows and exceptions for school-controlled reconciliation.
+
 ## Employee workflows
 
 Employee workflows create and maintain staff records:

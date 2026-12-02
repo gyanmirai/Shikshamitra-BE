@@ -7,29 +7,35 @@ using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Students;
 using Volo.Abp;
-using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.Finance.Fees.Collections;
 public partial class CollectFeeWorkflow
 {
  private sealed record RoutingLine(Guid CategoryId, string CategoryName, decimal Amount);
  private sealed record RoutingPlan(List<RoutingLine> Lines, List<(Guid? Id,string? Label)> Banks);
- private async Task<RoutingPlan> PrepareIncomeRoutingAsync(CollectFeeInput input,
+ private async Task<RoutingPlan> PrepareIncomeRoutingAsync(FeeReceiptPreviewInput input,
    DueFeeValidationContext dues, ChargeValidationContext charges, Dictionary<Guid, DueFee> lateFees)
  {
    var lines = new List<RoutingLine>();
+   var categories = new Dictionary<Guid, TransactionCategory>();
+   async Task<TransactionCategory> RequireIncomeCategoryAsync(Guid? id)
+   {
+     if (id.HasValue && categories.TryGetValue(id.Value, out var existing)) return existing;
+     var category = await routingManager.RequireCategoryAsync(input.AcademicYearId, id, TransactionType.Income);
+     categories.Add(category.Id, category);
+     return category;
+   }
    foreach (var group in input.DueFeePayments.GroupBy(x => x.FeeHeadId).OrderBy(x => x.Key))
    {
-     var category = await routingManager.RequireCategoryAsync(input.AcademicYearId,
-       dues.FeeHeadMap[group.Key].IncomeCategoryId, TransactionType.Income);
+     var category = await RequireIncomeCategoryAsync(dues.FeeHeadMap[group.Key].IncomeCategoryId);
      lines.Add(new(category.Id, category.Name, group.Sum(x => Money(x.Amount))));
    }
    foreach (var payment in input.ChargePayments.OrderBy(x => x.ChargeId))
    {
      var charge = charges.ChargeMap[payment.ChargeId];
-     var category = await routingManager.RequireCategoryAsync(input.AcademicYearId,
-       charge.IncomeCategoryId, TransactionType.Income);
+     var category = await RequireIncomeCategoryAsync(charge.IncomeCategoryId);
      lines.Add(new(category.Id, charge.IncomeCategoryName ?? category.Name, Money(payment.Amount)));
    }
    foreach (var payment in input.LateFeePayments.OrderBy(x => x.DueFeeId))
@@ -43,8 +49,7 @@ public partial class CollectFeeWorkflow
      var rules = input.FinanceFeeAccountId.HasValue
        ? await policyResolver.ResolveEffectiveRulesForAccountAsync(input.FinanceFeeAccountId.Value)
        : await policyResolver.ResolveEffectiveRulesForStudentAsync(input.StudentId!.Value, assignment!.FeeStructureStandardId, assignment.Id);
-     var category = await routingManager.RequireCategoryAsync(input.AcademicYearId,
-       rules.Policy?.LateFeeIncomeCategoryId, TransactionType.Income);
+     var category = await RequireIncomeCategoryAsync(rules.Policy?.LateFeeIncomeCategoryId);
      lines.Add(new(category.Id, category.Name, Money(payment.Amount)));
    }
    var banks = new List<(Guid? Id,string? Label)>();
@@ -60,7 +65,8 @@ public partial class CollectFeeWorkflow
    return new(lines, banks);
  }
  private async Task SaveIncomeRoutingAsync(CollectFeeInput input,
-   FeeCollectionManager.CollectFeeTransactionResult transaction, RoutingPlan plan, bool confirmed)
+   FeeCollectionManager.CollectFeeTransactionResult transaction, RoutingPlan plan, bool confirmed,
+   Student? student, FinanceFeeAccount? account)
  {
    var allocations = ShikshaMitra.Finance.Accounts.FinanceIncomeAllocator.Allocate(
      plan.Lines.Select(x => x.Amount).ToArray(), input.Payments.Select(x => Money(x.Amount)).ToArray());
@@ -70,7 +76,7 @@ public partial class CollectFeeWorkflow
      var record = transaction.PaymentRecords![index]; record.SetReceivingBank(bank.Id, bank.Label);
      if (payment.PaymentMethod == PaymentMethodEnum.Cash)
      {
-       var payer = await CashPayerNameAsync(input);
+       var payer = account?.ApplicantName ?? BuildFullName(student?.FirstName, null, student?.LastName);
        await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Finance.Accounts.CashManagement.CashCollection, Guid>>()
          .InsertAsync(new ShikshaMitra.Finance.Accounts.CashManagement.CashCollection(GuidGenerator.Create(), CurrentTenant.Id,
            input.AcademicYearId, transaction.Metadata.Id, $"collection:{transaction.Metadata.Id:N}:{index}:", null,
@@ -86,25 +92,6 @@ public partial class CollectFeeWorkflow
          transaction.Metadata.Id, input.StudentId, confirmed && payment.PaymentMethod != PaymentMethodEnum.Cash, record.PaymentDate.UtcDateTime, input.FinanceFeeAccountId);
      }
    }
- }
- private async Task<string> CashPayerNameAsync(CollectFeeInput input)
- {
-   // Cash evidence needs a label, not the student's complete related-data graph.
-   if (input.FinanceFeeAccountId.HasValue)
-   {
-     var accounts = await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetQueryableAsync();
-     return await AsyncExecuter.FirstOrDefaultAsync(accounts
-       .Where(x => x.Id == input.FinanceFeeAccountId.Value && x.TenantId == CurrentTenant.Id)
-       .Select(x => x.ApplicantName))
-       ?? throw new EntityNotFoundException(typeof(FinanceFeeAccount), input.FinanceFeeAccountId.Value);
-   }
-   var students = await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.IStudentRepository>()
-     .GetQueryableWithoutAutoIncludesAsync();
-   var student = await AsyncExecuter.FirstOrDefaultAsync(students
-     .Where(x => x.Id == input.StudentId!.Value && x.TenantId == CurrentTenant.Id)
-     .Select(x => new { x.FirstName, x.LastName }))
-     ?? throw new EntityNotFoundException(typeof(ShikshaMitra.Students.Student), input.StudentId!.Value);
-   return string.Join(" ", new[] { student.FirstName, student.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
  }
  private static decimal Money(double value)
  {

@@ -24,16 +24,20 @@ public partial class ChargeAppService
 		var pageSize = Math.Clamp(input.PageSize, 1, MaxPageSize);
 		var scopedStudentIds = await AsyncExecuter.ToListAsync(await GetChargeReadScopeAsync(input.AcademicYearId));
 		var columnFilters = ChargeColumnFilter.Parse(input.Filters);
+		var readScope = new ChargeRequestReadScope(scopedStudentIds,
+			input.AwaitingMyReview
+				? await GetReviewableChargeIdsAsync(input.AcademicYearId, input.StandardId, input.DivisionId)
+				: null);
 		var (items, totalCount, statusCounts) = await chargeRequestRepository.GetChargeRequestsPagedAsync(
 			input.AcademicYearId, input.Status, page, pageSize,
 			input.BoardId, input.EducationMediumId, input.StandardId, input.DivisionId, input.Search,
 			input.SortBy, input.SortOrder, scopedStudentIds, columnFilters: columnFilters,
-			readScope: new ChargeRequestReadScope(scopedStudentIds));
+			readScope: readScope);
 		if (!input.BoardId.HasValue || !input.EducationMediumId.HasValue)
 			statusCounts = await chargeRequestRepository.GetStatusCountsAsync(
 				input.AcademicYearId, input.BoardId, input.EducationMediumId,
 				input.StandardId, input.DivisionId, scopedStudentIds, search: input.Search,
-				columnFilters: columnFilters, readScope: new ChargeRequestReadScope(scopedStudentIds));
+				columnFilters: columnFilters, readScope: readScope);
 		var actionPermissions = new Dictionary<string, bool>();
 		if (items.Any(item => item.PendingCount == item.StudentCount))
 		{
@@ -74,6 +78,48 @@ public partial class ChargeAppService
 			InProcessCount = statusCounts.Processed, CompletedCount = statusCounts.Completed, RejectedCount = statusCounts.Rejected,
 			Message = "Charges retrieved successfully"
 		};
+	}
+
+	private async Task<IQueryable<Guid>> GetReviewableChargeIdsAsync(
+		Guid academicYearId, Guid? standardId = null, Guid? divisionId = null)
+	{
+		var requests = (await chargeRequestRepository.GetQueryableAsync()).Where(request =>
+			request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId);
+		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve) &&
+			!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject))
+			return requests.Where(_ => false).Select(request => request.Id);
+
+		var scope = await financeReviewerAccessService.GetReportingScopeAsync();
+		var lines = (await chargeRepository.GetQueryableAsync()).Where(line =>
+			line.TenantId == CurrentTenant.Id && line.AcademicYearId == academicYearId &&
+			line.SchoolDueDate == null && line.Status == ChargeStatus.Pending);
+		if (standardId.HasValue)
+			lines = lines.Where(line => line.StandardId == standardId.Value);
+		if (divisionId.HasValue)
+			lines = lines.Where(line => line.DivisionId == divisionId.Value);
+		requests = requests.Where(request => request.RequestorId != scope.ActorId &&
+			lines.Any(line => line.ChargeRequestId == request.Id));
+		if (!scope.IsAdmin)
+		{
+			var reporteeIds = scope.ReporteeIds;
+			requests = requests.Where(request => Enumerable.Contains(reporteeIds, request.RequestorId));
+		}
+		return requests.Select(request => request.Id);
+	}
+
+	internal async Task<int> CountReviewableChargesAsync(Guid academicYearId)
+	{
+		var reviewable = await GetReviewableChargeIdsAsync(academicYearId);
+		var students = await GetChargeReadScopeAsync(academicYearId);
+		var lines = (await chargeRepository.GetQueryableAsync()).Where(line =>
+			line.TenantId == CurrentTenant.Id && line.AcademicYearId == academicYearId && line.SchoolDueDate == null);
+		var requests = (await chargeRequestRepository.GetQueryableAsync()).Where(request =>
+			reviewable.Contains(request.Id) && request.SchoolDueDate == null &&
+			request.BoardId != Guid.Empty && request.EducationMediumId != Guid.Empty &&
+			lines.Any(line => line.ChargeRequestId == request.Id) &&
+			!lines.Any(line => line.ChargeRequestId == request.Id &&
+				(!line.StudentId.HasValue || !students.Contains(line.StudentId.Value))));
+		return await AsyncExecuter.CountAsync(requests);
 	}
 
 	public async Task<ChargeLineListResponse> GetLinesAsync(Guid academicYearId, GetChargeLinesRequest input)

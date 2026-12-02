@@ -42,6 +42,7 @@ public interface IConcessionRequestAppService : IApplicationService
 
 public class GetConcessionApplicationsInput : PagedResultRequestDto, IFinanceClassDivisionFilter
 {
+	public bool AwaitingMyReview { get; set; }
     public string? Tab { get; set; }
     public string? Search { get; set; }
     public string? Filters { get; set; }

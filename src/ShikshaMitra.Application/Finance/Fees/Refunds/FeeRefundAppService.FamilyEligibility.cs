@@ -67,6 +67,7 @@ public partial class FeeRefundAppService
             if (hasPaidDues && dues.Count == 0 && !policy.IncludePaidCharges && !policy.IncludePaidLateFee)
                 throw new BusinessException(FeeRefundErrorCodes.FeeHeadNotEligible);
         }
+        var collectionStatuses = await GetRefundCollectionStatusesAsync(dues);
         var dueIds = dues.Select(x => x.Id).ToList();
         var collections = await collectionRepository.GetListAsync(x =>
             ((payer.FinanceFeeAccountId.HasValue && x.FinanceFeeAccountId == payer.FinanceFeeAccountId) ||
@@ -100,6 +101,7 @@ public partial class FeeRefundAppService
             {
                 DueFeeId = due.Id, SourceAllocationId = allocation.Id, SourceReceiptId = receipt.Id,
                 ReceiptNumber = receipt.ReceiptNumber, Month = due.Month, Year = due.Year,
+                Status = collectionStatuses[due.Id],
                 Total = due.OriginalAmount, Paid = Convert.ToDecimal(allocation.Amount),
                 Refunded = committed.GetValueOrDefault(allocation.Id), Refundable = available
             });

@@ -53,7 +53,7 @@ public ConcessionDirectDecisionApi_Tests(FinanceReceiptApiTestFactory factory) :
 			await uow.CompleteAsync();
 		}
 
-		using var checker = await CreateScopedCheckerClientAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 		checker.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View);
 		var readOnlyApplications = await checker.GetFromJsonAsync<ConcessionApplicationsDto>(
@@ -66,7 +66,7 @@ public ConcessionDirectDecisionApi_Tests(FinanceReceiptApiTestFactory factory) :
 		detail.AvailableActions.ShouldContain(decision);
 		var applications = await checker.GetFromJsonAsync<ConcessionApplicationsDto>(
 			$"{BaseUrl}/concession-applications?boardId={boardId}&educationMediumId={draft.EducationMediumId}" +
-			$"&academicYearId={ConcessionRequestTestHelper.DefaultAcademicYearId}&tab=pending&page=1&pageSize=100", JsonOptions);
+			$"&academicYearId={ConcessionRequestTestHelper.DefaultAcademicYearId}&tab=pending&page=1&pageSize=100&awaitingMyReview=true", JsonOptions);
 		applications!.Items.ShouldContain(x => x.Id == draft.ConcessionRequestId);
 
 		object command;
@@ -75,7 +75,7 @@ public ConcessionDirectDecisionApi_Tests(FinanceReceiptApiTestFactory factory) :
 			var context = await checker.GetFromJsonAsync<ConcessionApprovalContextDto>(
 				$"{BaseUrl}/{draft.ConcessionRequestId}/approval-context", JsonOptions);
 			var previewResponse = await checker.PostAsJsonAsync(
-				$"{BaseUrl}/{draft.ConcessionRequestId}/approval-preview",
+				$"{ConcessionRequestsBaseUrl}/{draft.ConcessionRequestId}/approval-preview",
 				new PreviewConcessionApprovalDto
 				{
 					RequestConcurrencyStamp = context!.RequestConcurrencyStamp,
@@ -114,7 +114,7 @@ public ConcessionDirectDecisionApi_Tests(FinanceReceiptApiTestFactory factory) :
 	public async Task Checker_Can_Reject_Incomplete_Saved_Request_Without_Submission()
 	{
 		var (draft, _, _) = await CreateSavedDecisionFixtureAsync(incomplete: true);
-		using var checker = await CreateScopedCheckerClientAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 		var response = await checker.PostAsJsonAsync(
 			$"{ConcessionRequestsBaseUrl}/{draft.ConcessionRequestId}/reject",
 			new RejectConcessionRequestDto

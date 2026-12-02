@@ -16,7 +16,10 @@ public interface IFinanceDashboardAppService : IApplicationService
 }
 
 public record FinanceDashboardOverviewDto(FinanceDashboardBalancesDto? Balances,
-    IReadOnlyList<FinanceDashboardWorkDto> Work, FinanceDashboardWorkDto? RefundsAwaitingPayment);
+    IReadOnlyList<FinanceDashboardWorkDto> Work, FinanceDashboardWorkDto? RefundsAwaitingPayment)
+{
+    public IReadOnlyList<FinanceDashboardWorkDto> ReviewWork { get; init; } = [];
+}
 
 public record FinanceDashboardBalancesDto(decimal Outstanding, decimal Overdue, int StudentsWithOverdueFees,
     IReadOnlyList<FinanceDashboardClassDto> Classes);

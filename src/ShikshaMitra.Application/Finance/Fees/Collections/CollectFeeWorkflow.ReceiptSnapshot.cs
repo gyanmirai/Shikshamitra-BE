@@ -1,17 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using ShikshaMitra.Application.Finance.Fees.Receipts;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
-using ShikshaMitra.Finance.Fees.FeeCollection;
 
 namespace ShikshaMitra.Finance.Fees.Collections;
 
 public partial class CollectFeeWorkflow
 {
-	private async Task<List<ReceiptDocumentLine>> CaptureReceiptLinesAsync(CollectFeeInput input,
-		DueFeeValidationContext fees, ChargeValidationContext charges, Dictionary<Guid, DueFee> lateDues)
+	private static List<ReceiptDocumentLine> CaptureReceiptLines(FeeReceiptPreviewInput input,
+		DueFeeValidationContext fees, ChargeValidationContext charges, LateFeeValidationContext lateFees)
 	{
 		var lines = input.DueFeePayments.Select(payment =>
 		{
@@ -28,18 +26,14 @@ public partial class CollectFeeWorkflow
 			lines.Add(new(string.IsNullOrWhiteSpace(charge.ChargeName) ? charge.PurposeDescription : charge.ChargeName,
 				"—", payable, payable - pending + amount, Math.Max(0m, pending - amount), amount, IsCharge: true));
 		}
-		if (input.LateFeePayments.Count > 0)
+		foreach (var payment in input.LateFeePayments)
 		{
-			var balances = await lateFeeBalanceService.GetBalancesAsync(lateDues.Values.ToList(), input.AcademicYearId, clock.Now);
-			foreach (var payment in input.LateFeePayments)
-			{
-				var due = lateDues[payment.DueFeeId];
-				var balance = balances[payment.DueFeeId];
-				var amount = (decimal)payment.Amount;
-				lines.Add(new("Late fees", ClassicReceiptPdfRenderer.Period(due.CoverageStartDate, due.CoverageEndDate,
-					due.GetDisplayInstallmentLabel()), balance.Total - balance.WaivedAmount, balance.PaidAmount + amount,
-					Math.Max(0m, balance.PendingAmount - amount), amount, IsCharge: true));
-			}
+			var due = lateFees.DueFeeMap[payment.DueFeeId];
+			var balance = lateFees.Balances[payment.DueFeeId];
+			var amount = (decimal)payment.Amount;
+			lines.Add(new("Late fees", ClassicReceiptPdfRenderer.Period(due.CoverageStartDate, due.CoverageEndDate,
+				due.GetDisplayInstallmentLabel()), balance.Total - balance.WaivedAmount, balance.PaidAmount + amount,
+				Math.Max(0m, balance.PendingAmount - amount), amount, IsCharge: true));
 		}
 		return lines;
 	}

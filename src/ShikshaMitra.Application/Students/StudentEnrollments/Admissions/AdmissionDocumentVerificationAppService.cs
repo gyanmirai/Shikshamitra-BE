@@ -31,7 +31,7 @@ public class AdmissionDocumentVerificationAppService(AdmissionDocumentReadServic
 	public Task<AdmissionDocumentDownloadDto> DownloadAsync(Guid evidenceId) => files.DownloadAsync(evidenceId);
 	[Authorize(WorkflowPermissions.View)]
 	public async Task<List<AdmissionDocumentClassDto>> GetClassesAsync() => await AsyncExecuter.ToListAsync(
-		(await standards.GetQueryableAsync()).Where(item => item.TenantId == CurrentTenant.Id).OrderBy(item => item.Name)
+		(await standards.GetQueryableAsync()).Where(item => item.TenantId == CurrentTenant.Id).OrderByAcademicHierarchy()
 		.Select(item => new AdmissionDocumentClassDto { Id = item.Id, Name = item.Name,
 			Context = item.EducationMediumStage.EducationMedium.EducationBoard.AcademicYear.Name + " / " +
 				item.EducationMediumStage.EducationMedium.EducationBoard.Type.ToString() + " / " +

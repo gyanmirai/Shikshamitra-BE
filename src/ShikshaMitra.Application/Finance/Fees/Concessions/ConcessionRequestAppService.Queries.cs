@@ -216,6 +216,9 @@ public partial class ConcessionRequestAppService
 
 		var scopedStudentIds = await GetVisibleConcessionStudentIdsAsync(input.AcademicYearId);
 		var visibleRequestIds = await GetVisibleConcessionRequestIdsAsync(input.AcademicYearId);
+		var reviewableRequestIds = await GetReviewableConcessionIdsAsync(input.AcademicYearId);
+		if (input.AwaitingMyReview)
+			visibleRequestIds = visibleRequestIds.Where(id => reviewableRequestIds.Contains(id));
 		var canReviewDrafts = currentUser.Id.HasValue &&
 			(await AuthorizationService.IsGrantedAsync(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve) ||
 			 await AuthorizationService.IsGrantedAsync(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject));
@@ -240,6 +243,9 @@ public partial class ConcessionRequestAppService
 			includeReviewableDrafts: canReviewDrafts, visibleRequestIdsQuery: visibleRequestIds);
 
 		var studentIds  = items.Select(i => i.StudentId).Distinct().ToList();
+		var pageIds = items.Select(item => item.Id).ToArray();
+		var reviewablePageIds = (await AsyncExecuter.ToListAsync(reviewableRequestIds.Where(id =>
+			Enumerable.Contains(pageIds, id)))).ToHashSet();
 		var students    = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableWithoutAutoIncludesAsync())
 			.Where(s => studentIds.Contains(s.Id)));
 		var studentMap  = students.ToDictionary(s => s.Id);
@@ -300,7 +306,7 @@ public partial class ConcessionRequestAppService
 					StatusName         = r.Status.ToString(),
 					CreatedAt          = r.CreationTime,
 					ConcurrencyStamp   = r.ConcurrencyStamp,
-					AvailableActions   = BuildAvailableActions(r),
+					AvailableActions   = BuildAvailableActions(r, reviewablePageIds.Contains(r.Id)),
 				};
 			}).ToList(),
 		};
@@ -323,8 +329,9 @@ public partial class ConcessionRequestAppService
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(studentId);
 
 		var queryable = await concessionRequestRepository.GetQueryableAsync();
+		var visibleRequestIds = await GetVisibleConcessionRequestIdsAsync(academicYearId);
 		var scopedQuery = queryable.Where(x =>
-			x.StudentId == studentId && x.AcademicYearId == academicYearId);
+			x.StudentId == studentId && visibleRequestIds.Contains(x.Id));
 
 		var pageSize = Math.Min(input.MaxResultCount, 100);
 		var skip     = input.SkipCount;
@@ -380,12 +387,16 @@ public partial class ConcessionRequestAppService
 			return MapStudentItem(r, type, feeHeadMap, canViewDocuments,
 				refundMap.GetValueOrDefault(r.Id, []), isAdministrator);
 		}).ToList();
-		var studentDecisionChecks = items.Any(item =>
-			item.AvailableActions.Count > 1)
-			? CreatePageActionGrants() : null;
-		foreach (var item in items)
+		var reviewable = await GetReviewableConcessionIdsAsync(academicYearId);
+		var pageIds = page.Select(request => request.Id).ToArray();
+		var reviewablePageIds = (await AsyncExecuter.ToListAsync(reviewable.Where(id =>
+			Enumerable.Contains(pageIds, id)))).ToHashSet();
+		var studentDecisionChecks = CreatePageActionGrants();
+		for (var index = 0; index < items.Count; index++)
 		{
-			item.AvailableActions = await FilterStaffActionsAsync(item.AvailableActions, studentDecisionChecks);
+			var request = page[index];
+			items[index].AvailableActions = await FilterStaffActionsAsync(
+				BuildAvailableActions(request, reviewablePageIds.Contains(request.Id)), studentDecisionChecks);
 		}
 
 		return new StudentConcessionRequestsDto

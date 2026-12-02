@@ -150,7 +150,8 @@ public class ConcessionRequestController(IConcessionRequestAppService concession
         [FromQuery] string? search = null,
         [FromQuery] string? filters = null,
         [FromQuery] string? sortBy = null,
-        [FromQuery] string? sortOrder = null) =>
+        [FromQuery] string? sortOrder = null,
+        [FromQuery] bool awaitingMyReview = false) =>
 		concessionRequestAppService.GetApplicationsAsync(new GetConcessionApplicationsInput
 		{
 			AcademicYearId = academicYearId,
@@ -161,6 +162,7 @@ public class ConcessionRequestController(IConcessionRequestAppService concession
 			SkipCount = (page - 1) * pageSize,
 			MaxResultCount = pageSize,
 			Status = status,
+			AwaitingMyReview = awaitingMyReview,
             Tab = tab, Search = search, Filters = filters, SortBy = sortBy, SortOrder = sortOrder,
 		});
 

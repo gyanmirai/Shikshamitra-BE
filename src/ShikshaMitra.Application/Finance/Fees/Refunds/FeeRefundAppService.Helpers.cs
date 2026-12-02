@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Finance.Fees.FeeRefund.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.StudentEnrollments;
@@ -19,6 +20,23 @@ namespace ShikshaMitra.Finance.Fees.FeeRefund;
 
 public partial class FeeRefundAppService
 {
+    private async Task<Dictionary<Guid, FeeCollectionStatus>> GetRefundCollectionStatusesAsync(List<DueFee> dues)
+    {
+        var dueIds = dues.Select(due => due.Id).ToList();
+        var transactions = await collectionRepository.GetQueryableAsync();
+        var allocations = await allocationRepository.GetQueryableAsync();
+        var reconciliationIds = transactions.Where(transaction => transaction.Status == FeeCollectionStatus.InReconciliation)
+            .Select(transaction => transaction.Id);
+        var reconciliationRows = await AsyncExecuter.ToListAsync(allocations.Where(allocation =>
+            dueIds.Contains(allocation.DueFeeId) && reconciliationIds.Contains(allocation.FeeRecordMetadataId)));
+        var reconciliation = reconciliationRows.GroupBy(allocation => allocation.DueFeeId)
+            .ToDictionary(group => group.Key, group => group.Sum(allocation => allocation.Amount));
+        var today = Clock.Now;
+        return dues.ToDictionary(due => due.Id, due => due.GetOptionalServiceCancellationAmount() > 0m
+            ? FeeCollectionStatus.Cancelled
+            : DueFeeCollectionStatusResolver.Resolve(due, today, reconciliation.GetValueOrDefault(due.Id)));
+    }
+
 	private sealed class RefundStudentSummary
 	{
 		public Guid Id { get; init; }
@@ -241,7 +259,7 @@ public partial class FeeRefundAppService
 	private sealed class RefundActionCheckCache
 	{
 		public Dictionary<string, bool> Grants { get; } = new(StringComparer.Ordinal);
-		public bool? IsAdmin { get; set; }
+		public HashSet<Guid>? ReviewableIds { get; init; }
 	}
 
 	private async Task FilterAvailableActionsAsync(FeeRefundRequest request, FeeRefundRequestDto dto,
@@ -252,14 +270,6 @@ public partial class FeeRefundAppService
 			if (cache != null && cache.Grants.TryGetValue(permission, out var granted)) return granted;
 			var result = await AuthorizationService.IsGrantedAsync(permission);
 			if (cache != null) cache.Grants[permission] = result;
-			return result;
-		}
-		async Task<bool> IsAdminAsync()
-		{
-			if (!CurrentUser.Id.HasValue) return false;
-			if (cache?.IsAdmin is bool known) return known;
-			var result = await userScopeService.IsAdminUserAsync(CurrentUser.Id.Value);
-			if (cache != null) cache.IsAdmin = result;
 			return result;
 		}
 		var required = new Dictionary<string, string>
@@ -288,13 +298,13 @@ public partial class FeeRefundAppService
 				!await GrantedAsync(permission)) continue;
 			if (action == "approve" && request.WorkflowVersion == 1 && request.RefundMethod == "Cash" &&
 				!await GrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process)) continue;
-			if ((action == "approve" || action == "reject") &&
-				(request.SubmittedByUserId == CurrentUser.Id || request.CreatorId == CurrentUser.Id)) continue;
-			if ((action is "approve" or "reject") && !request.StudentId.HasValue &&
-				(!CurrentUser.Id.HasValue ||
-				 !await IsAdminAsync())) continue;
-			if ((action is "approve" or "reject") && !request.SubmittedByUserId.HasValue &&
-				!request.CreatorId.HasValue && !await IsAdminAsync()) continue;
+			if (action is "approve" or "reject" or "startReview")
+			{
+				var canReview = cache?.ReviewableIds?.Contains(request.Id) ??
+					await AsyncExecuter.AnyAsync((await GetReviewableRefundIdsAsync(request.AcademicYearId))
+						.Where(id => id == request.Id));
+				if (!canReview) continue;
+			}
 			if ((action == "confirmPayout" || action == "failPayout") &&
 				request.Settlements.LastOrDefault()?.InitiatedByUserId == CurrentUser.Id &&
 				(action == "failPayout" || request.RefundMethod != "Cash")) continue;
@@ -332,6 +342,51 @@ public partial class FeeRefundAppService
 			((r.StudentId.HasValue && scopedStudents.Contains(r.StudentId.Value)) ||
 			 (!r.StudentId.HasValue && r.FinanceFeeAccountId.HasValue &&
 				scopedAccounts.Contains(r.FinanceFeeAccountId.Value)))).Select(r => r.Id);
+	}
+
+	internal async Task<IQueryable<Guid>> GetReviewableRefundIdsAsync(Guid? academicYearId)
+	{
+		var canApprove = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
+		var canReject = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Reject);
+		var canStart = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.StartReview);
+		var requests = (await feeRefundRepository.GetQueryableAsync()).Where(request =>
+			request.TenantId == CurrentTenant.Id && (!academicYearId.HasValue || request.AcademicYearId == academicYearId.Value));
+		if (!canApprove && !canReject && !canStart)
+			return requests.Where(_ => false).Select(request => request.Id);
+
+		var canProcess = canApprove && await AuthorizationService.IsGrantedAsync(
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
+		var scope = await financeReviewerAccessService.GetReportingScopeAsync();
+		requests = requests.Where(request => (request.RefundPolicyVersionId.HasValue || request.ConcessionRequestId.HasValue) &&
+			request.CreatorId != scope.ActorId &&
+			request.SubmittedByUserId != scope.ActorId &&
+			(request.Status == FeeRefundStatus.Submitted &&
+			 (canReject || (request.WorkflowVersion != 1 && canStart) ||
+			  (canApprove && (request.WorkflowVersion != 1 || request.RefundMethod != "Cash" || canProcess))) ||
+			 request.WorkflowVersion != 1 && request.Status == FeeRefundStatus.UnderReview &&
+			 (canApprove || canReject)));
+		if (!scope.IsAdmin)
+		{
+			var familyReceipts = await financeReviewerAccessService.GetFamilyReviewReceiptsAsync("refund_create");
+			var reporteeIds = scope.ReporteeIds;
+			requests = requests.Where(request => request.StudentId.HasValue &&
+				(request.CreatorId.HasValue || request.SubmittedByUserId.HasValue) &&
+				(Enumerable.Contains(reporteeIds, (request.CreatorId ?? request.SubmittedByUserId)!.Value) ||
+				 familyReceipts.Any(entry => entry.EntityId == request.Id && entry.AcademicYearId == request.AcademicYearId &&
+					entry.ActorUserId == (request.CreatorId ?? request.SubmittedByUserId))));
+		}
+		return requests.Select(request => request.Id);
+	}
+
+	internal async Task<int> CountReviewableRefundsAsync(Guid academicYearId)
+	{
+		var reviewable = await GetReviewableRefundIdsAsync(academicYearId);
+		var visible = await GetVisibleRefundRequestIdsAsync(academicYearId);
+		var external = await ExternalRefundAccess.GetReadableRequestIdsAsync();
+		var requests = await feeRefundRepository.GetQueryableAsync();
+		return await AsyncExecuter.CountAsync(requests.Where(request => request.WorkflowVersion == 1 &&
+			reviewable.Contains(request.Id) &&
+			(request.FinanceExternalSourceLinkId.HasValue ? external.Contains(request.Id) : visible.Contains(request.Id))));
 	}
 
     private static Dictionary<string, object?>? PreserveMaskedPaymentDetails(FeeRefundRequest request,

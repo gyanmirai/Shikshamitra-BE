@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -32,11 +32,26 @@ public class FeeAdjustmentManager(
 {
     private const decimal MaximumTransferLineAmount = 1_000_000_000_000m;
 
-    public async Task<FeeAdjustmentRequest> CreateAsync(
+    public Task<FeeAdjustmentRequest> CreateAsync(
         Guid academicYearId,
         Guid studentId,
         string reason,
-        IReadOnlyList<(Guid DueFeeId, double Amount)> sourceLines)
+        IReadOnlyList<(Guid DueFeeId, double Amount)> sourceLines) =>
+        CreateRequestAsync(academicYearId, studentId, reason, sourceLines, FeeAdjustmentKind.OutstandingReduction);
+
+    public Task<FeeAdjustmentRequest> CreatePaidCreditAsync(
+        Guid academicYearId,
+        Guid studentId,
+        string reason,
+        IReadOnlyList<(Guid DueFeeId, double Amount)> sourceLines) =>
+        CreateRequestAsync(academicYearId, studentId, reason, sourceLines, FeeAdjustmentKind.PaidCredit);
+
+    private async Task<FeeAdjustmentRequest> CreateRequestAsync(
+        Guid academicYearId,
+        Guid studentId,
+        string reason,
+        IReadOnlyList<(Guid DueFeeId, double Amount)> sourceLines,
+        FeeAdjustmentKind kind)
     {
         if (sourceLines == null || sourceLines.Count == 0 ||
             sourceLines.Select(line => line.DueFeeId).Distinct().Count() != sourceLines.Count ||
@@ -67,28 +82,14 @@ public class FeeAdjustmentManager(
         }
 
         var dueFeeMap = dueFees.ToDictionary(df => df.Id);
-        var settledPaid = await GetSettledPaidAmountsAsync(dueFeeIds, studentId, academicYearId);
         var sourceHeadIds = dueFees.Select(due => due.FeeHeadId).Distinct().ToList();
         var sourceHeads = await feeHeadRepository.GetListAsync(head => sourceHeadIds.Contains(head.Id));
         if (sourceHeads.Count != sourceHeadIds.Count ||
             sourceHeads.Any(head => head.AcademicYearId != academicYearId))
             throw new BusinessException(FeeAdjustmentErrorCodes.SourceLineInvalid);
-        var refundReservations = await feeRefundRepository.GetActiveReservedAmountsAsync(dueFeeIds);
-        var unpaidSources = dueFees.All(due => due.OutstandingAmount > 0m);
-        if (dueFees.Any(due => due.OutstandingAmount > 0m) && !unpaidSources)
-            throw new BusinessException(FeeAdjustmentErrorCodes.SourceLineInvalid)
-                .WithData("Reason", "Choose either unpaid or paid-credit source installments, not both.");
-        if (unpaidSources)
-        {
-            var yearHeadIds = (await feeHeadRepository.GetListAsync(head => head.AcademicYearId == academicYearId))
-                .Select(head => head.Id).ToList();
-            var destinations = await dueFeeRepository.GetListAsync(due =>
-                due.StudentId == studentId && yearHeadIds.Contains(due.FeeHeadId) &&
-                !dueFeeIds.Contains(due.Id) && due.OutstandingAmount > 0m);
-            if (destinations.Count == 0)
-                throw new BusinessException(FeeAdjustmentErrorCodes.NoUnpaidDestination)
-                    .WithData("Reason", "A different pending or overdue fee line is required as a destination.");
-        }
+        var paidCredit = kind == FeeAdjustmentKind.PaidCredit;
+        var settledPaid = paidCredit ? await GetSettledPaidAmountsAsync(dueFeeIds, studentId, academicYearId) : null;
+        var refundReservations = paidCredit ? await feeRefundRepository.GetActiveReservedAmountsAsync(dueFeeIds) : null;
 
         foreach (var (dueFeeId, amount) in sourceLines)
         {
@@ -99,23 +100,23 @@ public class FeeAdjustmentManager(
                     .WithData("DueFeeId", dueFeeId);
             }
 
-            var available = unpaidSources ? dueFee.OutstandingAmount : Math.Max(0m,
+            var available = !paidCredit ? dueFee.OutstandingAmount : Math.Max(0m,
                 Math.Min(dueFee.AdjustableBalance, Math.Max(0m,
-                    settledPaid.GetValueOrDefault(dueFeeId) - dueFee.RefundedAmount +
+                    settledPaid!.GetValueOrDefault(dueFeeId) - dueFee.RefundedAmount +
                     dueFee.NetAmount - dueFee.EffectiveObligationAmount -
                     dueFee.ReservedPaidCreditAmount - dueFee.TransferredPaidCreditAmount)) -
-                refundReservations.GetValueOrDefault(dueFeeId));
-			if ((decimal)amount > available + 0.001m)
+                refundReservations!.GetValueOrDefault(dueFeeId));
+            if ((decimal)amount > available)
             {
                 throw new BusinessException(FeeAdjustmentErrorCodes.SourceExceedsAdjustableBalance)
                     .WithData("DueFeeId", dueFeeId)
                     .WithData("Requested", amount)
                     .WithData("Available", available);
             }
-            if (!unpaidSources) dueFee.ReservePaidCredit((decimal)amount);
+            if (paidCredit) dueFee.ReservePaidCredit((decimal)amount);
         }
 
-        if (!unpaidSources) await dueFeeRepository.UpdateManyAsync(dueFees, autoSave: false);
+        if (paidCredit) await dueFeeRepository.UpdateManyAsync(dueFees, autoSave: false);
 
         var requestedAmount = sourceLines.Sum(l => l.Amount);
         var voucherNumber = await GenerateVoucherNumberAsync();
@@ -148,8 +149,8 @@ public class FeeAdjustmentManager(
         }).ToList();
 
         request.SetSourceLines(sourceEntities);
-        if (unpaidSources) request.MarkUnpaidTransfer();
-        else request.MarkPaidCreditReserved();
+        if (paidCredit) request.MarkPaidCreditReserved();
+        else request.MarkOutstandingReduction();
 
         return request;
     }
@@ -162,32 +163,7 @@ public class FeeAdjustmentManager(
         Guid administratorId)
     {
         var request = await CreateAsync(academicYearId, studentId, reason, sourceLines);
-        var sourceIds = request.SourceLines.Select(line => line.DueFeeId).ToList();
-        var headIds = (await feeHeadRepository.GetListAsync(head => head.AcademicYearId == academicYearId))
-            .Select(head => head.Id).ToList();
-        var destinations = await dueFeeRepository.GetListAsync(due =>
-            due.StudentId == studentId && headIds.Contains(due.FeeHeadId) &&
-            !sourceIds.Contains(due.Id) && due.OutstandingAmount > 0m);
-
-        var remaining = request.SourceLines.Sum(line => (decimal)line.Amount);
-        var targets = new List<(Guid DueFeeId, double Amount)>();
-        foreach (var due in destinations.OrderBy(due => due.Year).ThenBy(due => due.Month).ThenBy(due => due.Id))
-        {
-            if (remaining == 0m) break;
-            var capacity = request.Kind == FeeAdjustmentKind.UnpaidTransfer
-                ? MaximumTransferLineAmount
-                : decimal.Floor(due.OutstandingAmount * 100m) / 100m;
-            var amount = Math.Min(remaining, capacity);
-            if (amount <= 0m) continue;
-            targets.Add((due.Id, (double)amount));
-            remaining -= amount;
-        }
-
-        if (targets.Count == 0)
-            throw new BusinessException(FeeAdjustmentErrorCodes.NoEligibleDestination);
-
-        // This creation-only path applies the new aggregate before persistence assigns its creator.
-        await ApplyAsync(request, administratorId, "Automatically approved on administrator creation.", targets);
+        await ApplyAsync(request, administratorId, "Automatically approved on administrator creation.", sourceLines);
         return request;
     }
 
@@ -197,69 +173,61 @@ public class FeeAdjustmentManager(
         string? approvalNotes,
         IReadOnlyList<(Guid DueFeeId, double Amount)> targetLines)
     {
-        if (request.Kind == FeeAdjustmentKind.UnpaidTransfer)
-            await ApplyUnpaidTransferAsync(request, approverId, approvalNotes, targetLines);
+        if (request.AppliesToSelectedInstallments)
+            await ApplyOutstandingReductionAsync(request, approverId, approvalNotes, targetLines);
+        else if (request.Kind == FeeAdjustmentKind.UnpaidTransfer)
+            throw new BusinessException(FeeAdjustmentErrorCodes.LegacyUnpaidTransferStarted);
         else
             await ApplyCoreAsync(request, approverId, approvalNotes, targetLines);
     }
 
-    private async Task ApplyUnpaidTransferAsync(
-        FeeAdjustmentRequest request,
-        Guid approverId,
-        string? approvalNotes,
-        IReadOnlyList<(Guid DueFeeId, double Amount)> targetLines)
+    public async Task<IReadOnlyList<(DueFee Due, double Amount)>> GetSelectedInstallmentsAsync(
+        FeeAdjustmentRequest request)
     {
-        request.EnsureCanApply();
-        request.EnsureApproverNotCreator(approverId);
-        if (targetLines == null || targetLines.Count == 0 ||
-            targetLines.Select(line => line.DueFeeId).Distinct().Count() != targetLines.Count ||
-            targetLines.Any(line => !double.IsFinite(line.Amount) || line.Amount <= 0d ||
-                line.Amount > (double)MaximumTransferLineAmount ||
-                decimal.Round((decimal)line.Amount, 2) != (decimal)line.Amount))
-            throw new BusinessException(FeeAdjustmentErrorCodes.NoAllocationLines);
-
-        var batchTotal = targetLines.Sum(line => (decimal)line.Amount);
-        if (batchTotal > (decimal)request.RemainingAmount)
-            throw new BusinessException(FeeAdjustmentErrorCodes.ApplyExceedsRemaining);
-        var sourceIds = request.SourceLines.Select(line => line.DueFeeId).ToHashSet();
-        var ids = sourceIds.Concat(targetLines.Select(line => line.DueFeeId)).Distinct().ToList();
-        if (ids.Count != sourceIds.Count + targetLines.Count)
-            throw new BusinessException(FeeAdjustmentErrorCodes.SourceLineInvalid);
+        var sources = request.SourceLines.ToDictionary(source => source.DueFeeId, source => source.Amount);
+        var ids = sources.Keys.ToList();
         var dues = await dueFeeRepository.GetListAsync(due => ids.Contains(due.Id));
-        if (dues.Count != ids.Count || dues.Any(due => due.StudentId != request.StudentId))
-            throw new BusinessException(FeeAdjustmentErrorCodes.SourceLineInvalid);
+        if (ids.Count == 0 || dues.Count != ids.Count || dues.Any(due => due.StudentId != request.StudentId))
+            throw new BusinessException(FeeAdjustmentErrorCodes.SelectedInstallmentsChanged);
+
         var headIds = dues.Select(due => due.FeeHeadId).Distinct().ToList();
         var heads = await feeHeadRepository.GetListAsync(head => headIds.Contains(head.Id));
         if (heads.Count != headIds.Count || heads.Any(head => head.AcademicYearId != request.AcademicYearId))
-            throw new BusinessException(FeeAdjustmentErrorCodes.SourceLineInvalid);
-        var byId = dues.ToDictionary(due => due.Id);
-        if (targetLines.Any(line => byId[line.DueFeeId].OutstandingAmount <= 0m))
-            throw new BusinessException(FeeAdjustmentErrorCodes.TargetExceedsOutstanding);
+            throw new BusinessException(FeeAdjustmentErrorCodes.SelectedInstallmentsChanged);
 
-        var priorApplied = (decimal)request.AppliedAmount;
-        var remainingToMove = batchTotal;
-        foreach (var source in request.SourceLines.OrderBy(line => line.Id))
+        foreach (var due in dues)
         {
-            var alreadyMoved = Math.Min(priorApplied, (decimal)source.Amount);
-            priorApplied -= alreadyMoved;
-            var move = Math.Min((decimal)source.Amount - alreadyMoved, remainingToMove);
-            if (move > 0m)
-            {
-                byId[source.DueFeeId].TransferUnpaidOut(move);
-                remainingToMove -= move;
-            }
+            if ((decimal)sources[due.Id] > due.OutstandingAmount)
+                throw new BusinessException(FeeAdjustmentErrorCodes.SelectedInstallmentsChanged);
         }
-        if (remainingToMove != 0m)
-            throw new BusinessException(FeeAdjustmentErrorCodes.SourceExceedsAdjustableBalance);
-        foreach (var target in targetLines)
-            byId[target.DueFeeId].TransferUnpaidIn((decimal)target.Amount);
-        request.RecordApplyBatch(approverId, approvalNotes,
-            targetLines.Select(line =>
-            {
-                var due = byId[line.DueFeeId];
-                return (line.DueFeeId, due.FeeHeadId, due.Month, due.Year, line.Amount);
-            }));
-        await dueFeeRepository.UpdateManyAsync(dues, autoSave: false);
+
+        return dues.OrderBy(due => due.Year).ThenBy(due => due.Month).ThenBy(due => due.Id)
+            .Select(due => (due, sources[due.Id])).ToList();
+    }
+
+    private async Task ApplyOutstandingReductionAsync(
+        FeeAdjustmentRequest request,
+        Guid approverId,
+        string? approvalNotes,
+        IReadOnlyList<(Guid DueFeeId, double Amount)> lines)
+    {
+        request.EnsureCanApply();
+        request.EnsureApproverNotCreator(approverId);
+        var selected = await GetSelectedInstallmentsAsync(request);
+        if (lines.Count != selected.Count || lines.Select(line => line.DueFeeId).Distinct().Count() != lines.Count)
+            throw new BusinessException(FeeAdjustmentErrorCodes.SelectedInstallmentsChanged);
+
+        var amounts = lines.ToDictionary(line => line.DueFeeId, line => line.Amount);
+        if (selected.Any(line => amounts.GetValueOrDefault(line.Due.Id) != line.Amount))
+            throw new BusinessException(FeeAdjustmentErrorCodes.SelectedInstallmentsChanged);
+
+        request.RecordApplyBatch(approverId, approvalNotes, selected.Select(line =>
+            (line.Due.Id, line.Due.FeeHeadId, line.Due.Month, line.Due.Year, line.Amount)));
+        request.MarkOutstandingReduction();
+        foreach (var (due, amount) in selected)
+            due.ApplyAdjustmentCredit((decimal)amount);
+
+        await dueFeeRepository.UpdateManyAsync(selected.Select(line => line.Due), autoSave: false);
     }
 
     private async Task ApplyCoreAsync(

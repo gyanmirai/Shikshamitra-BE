@@ -160,7 +160,7 @@ public class UserScopeService(
     private bool IsAdministrator(List<string> roles) =>
         options.Value.AdminRoles.Any(role => roles.Contains(role, StringComparer.OrdinalIgnoreCase));
 
-    internal static HashSet<Guid> ResolveReportingUsers(Guid userId, List<ScopeReportingEmployee> employees)
+    public static HashSet<Guid> ResolveReportingUsers(Guid userId, List<ScopeReportingEmployee> employees)
     {
         var result = new HashSet<Guid> { userId };
         var manager = employees.FirstOrDefault(employee => employee.UserId == userId);

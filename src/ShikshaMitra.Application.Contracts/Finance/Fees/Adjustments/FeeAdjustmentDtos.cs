@@ -40,6 +40,7 @@ public class UpdateFeeAdjustmentDto : CreateFeeAdjustmentDto;
 
 public class GetFeeAdjustmentApplicationsInput : IFinanceClassDivisionFilter
 {
+    public bool AwaitingMyReview { get; set; }
     public Guid BoardId { get; set; }
     public Guid EducationMediumId { get; set; }
     public Guid AcademicYearId { get; set; }

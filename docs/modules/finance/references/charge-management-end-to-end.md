@@ -58,7 +58,7 @@ Transport billing already posts a run through `ChargeRequestManager` and stores 
 | 2 | Completed | At least one approved line exists and all approved lines have zero outstanding money |
 | 3 | Rejected | All lines are rejected or voided; their original per-line decision remains visible |
 
-New batches start Pending when the category requires approval. An explicit `isApprovalRequired=false` category applies charges immediately through the same approval, audit, and notification pipeline; the request pins this approval setting at creation. Omitted category creation values default to true. Existing pending batches and newly added audience lines remain subject to their current approval workflow. Editing a pending batch never auto-approves it. The existing Approve and Reject permissions, scope checks, independent checker and concurrency stamp remain authoritative. Approve/reject with no remaining pending lines fails. Mixed partial decisions keep the batch Pending until every decision is made. Rejected/voided lines do not create collection requirements.
+New batches start Pending when the category requires approval or the requester has an active class-teacher assignment in the selected year. An explicit `isApprovalRequired=false` category applies charges immediately for other requesters through the same approval, audit, and notification pipeline. The request pins its effective approval requirement at creation. Omitted category creation values default to true. Editing a pending batch never auto-approves it. Approve and Reject require the exact action grant, complete batch scope, reporting hierarchy eligibility, and the current request stamp. Approve or Reject with no remaining pending lines fails. Mixed partial decisions keep the batch pending until every decision is made. Rejected or voided lines do not create collection requirements.
 
 `workflowStatus` is a read-only projection shared by create/update, decision responses, detail, student-line detail and inbox. `GET api/charges` accepts `status=0..3`; unknown values are rejected. `displayStatus` mirrors the batch workflow for compatibility. `status` on detail/commands/student lines continues to mean the original approval enum (Pending=0, Approved=1, Rejected=2, Voided=3); consumers must not use it as the batch lifecycle. Inbox totals are `pendingCount`, `inProcessCount`, `completedCount` and `rejectedCount`; `processedCount` remains a compatibility alias for `inProcessCount` at response level and means reviewed student lines at item level.
 
@@ -170,7 +170,7 @@ Student lines retain Pending/Approved/Rejected/Voided decision evidence
 Approved and unpaid -> Voided with reason and checker (existing correction flow)
 ```
 
-The current API begins at Pending for ordinary staff and creates approved lines for a configured administrator with Add and Approve grants. The legacy category approval flag does not decide the outcome. The administrator exception is specified in [Admin request approval](./admin-request-auto-approval-contract.md). Introduce Draft/Submit only if the product needs resumable authoring. Whether Draft exists or not, line state remains authoritative and the server returns `availableActions`.
+The API starts class-teacher requests in Pending and uses the category setting for other staff. A configured administrator can create approved lines under the [administrator exception](./admin-request-auto-approval-contract.md). Line state remains authoritative and the server returns `availableActions`.
 
 ### Monetary invariants
 

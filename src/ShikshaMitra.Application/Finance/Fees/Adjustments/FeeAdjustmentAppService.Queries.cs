@@ -18,7 +18,6 @@ public partial class FeeAdjustmentAppService
     {
         await financeScopeAccessService.EnsureRequestStudentAccessibleAsync(studentId, academicYearId,
             ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View);
-        var releasedReservations = new Dictionary<Guid, decimal>();
         if (replacingAdjustmentId.HasValue)
         {
             await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add);
@@ -26,44 +25,26 @@ public partial class FeeAdjustmentAppService
             if (existing.TenantId != CurrentTenant.Id || existing.StudentId != studentId || existing.AcademicYearId != academicYearId)
                 throw new Volo.Abp.Authorization.AbpAuthorizationException();
             existing.EnsurePending();
-            if (existing.HasPaidCreditReservation)
-                releasedReservations = existing.SourceLines.GroupBy(line => line.DueFeeId)
-                    .ToDictionary(group => group.Key, group => (decimal)group.Sum(line => line.Amount));
         }
         var feeHeads = await feeHeadRepository.GetListAsync(head => head.AcademicYearId == academicYearId);
         var headIds = feeHeads.Select(head => head.Id).ToList();
         var dues = await dueFeeRepository.GetListAsync(due =>
             due.StudentId == studentId && headIds.Contains(due.FeeHeadId));
-        var reservations = await feeRefundRepository.GetActiveReservedAmountsAsync(
-            dues.Select(due => due.Id).ToList());
-        var settledPaid = await feeAdjustmentManager.GetSettledPaidAmountsAsync(
-            dues.Select(due => due.Id).ToList(), studentId, academicYearId);
         var headNames = feeHeads.ToDictionary(head => head.Id, head => head.Name);
         var grouped = dues.GroupBy(due => due.FeeHeadId).Select(group =>
         {
-            var months = group.OrderBy(due => due.Year).ThenBy(due => due.Month)
-                .Select(due =>
+            var months = group.Where(due => due.OutstandingAmount > 0m)
+                .OrderBy(due => due.Year).ThenBy(due => due.Month)
+                .Select(due => new AdjustmentEligibilityMonthDto
                 {
-                    var unpaid = due.OutstandingAmount > 0m;
-                    var reservedCredit = Math.Max(0m,
-                        due.ReservedPaidCreditAmount - releasedReservations.GetValueOrDefault(due.Id));
-                    var settledCredit = Math.Max(0m,
-                        settledPaid.GetValueOrDefault(due.Id) - due.RefundedAmount +
-                        due.NetAmount - due.EffectiveObligationAmount -
-                        reservedCredit - due.TransferredPaidCreditAmount);
-                    return new AdjustmentEligibilityMonthDto
-                    {
-                        DueFeeId = due.Id, Month = due.Month, Year = due.Year,
-                        Kind = unpaid ? FeeAdjustmentKind.UnpaidTransfer : FeeAdjustmentKind.PaidCredit,
-                        Status = DueFeeCollectionStatusResolver.Resolve(due, Clock.Now, 0d),
-                        OutstandingAmount = (double)due.OutstandingAmount,
-                        Total = (double)due.EffectiveObligationAmount, Paid = (double)due.PaidAmount,
-                        Refunded = (double)due.RefundedAmount, Adjusted = (double)due.AdjustmentCreditAmount,
-                        Adjustable = unpaid ? (double)due.OutstandingAmount : (double)Math.Max(0m,
-                            Math.Min(Math.Max(0m, due.OverpaymentAmount - reservedCredit), settledCredit) -
-                            reservations.GetValueOrDefault(due.Id)),
-                    };
-                }).Where(month => month.Adjustable > 0).ToList();
+                    DueFeeId = due.Id, Month = due.Month, Year = due.Year,
+                    Kind = FeeAdjustmentKind.OutstandingReduction,
+                    Status = DueFeeCollectionStatusResolver.Resolve(due, Clock.Now, 0d),
+                    OutstandingAmount = (double)due.OutstandingAmount,
+                    Total = (double)due.EffectiveObligationAmount, Paid = (double)due.PaidAmount,
+                    Refunded = (double)due.RefundedAmount, Adjusted = (double)due.AdjustmentCreditAmount,
+                    Adjustable = (double)due.OutstandingAmount,
+                }).ToList();
             return new AdjustmentEligibilityFeeHeadDto
             {
                 FeeHeadId = group.Key,
@@ -105,6 +86,13 @@ public partial class FeeAdjustmentAppService
 
         // Count and list share exactly the same database-enforced tenant/student/context scope.
         var query = await BuildApplicationsListQueryAsync(input);
+        var mayApprove = await AuthorizationService.IsGrantedAsync(
+            ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve);
+        var mayReject = await AuthorizationService.IsGrantedAsync(
+            ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Reject);
+        var reviewable = await GetReviewableAdjustmentIdsAsync(query, mayApprove, mayReject, input.AwaitingMyReview);
+        if (input.AwaitingMyReview)
+            query = query.Where(request => reviewable.Contains(request.Id));
         var counts = (await AsyncExecuter.ToListAsync(query.GroupBy(row => row.Status)
             .Select(group => new { Status = group.Key, Count = group.Count() })))
             .ToDictionary(row => row.Status, row => row.Count);
@@ -169,13 +157,11 @@ public partial class FeeAdjustmentAppService
         var total = hasCriteria ? await AsyncExecuter.CountAsync(rows) : await AsyncExecuter.CountAsync(query);
         var pageRows = await AsyncExecuter.ToListAsync(rows.OrderByDescending(row => row.CreatedAt)
             .ThenBy(row => row.Id).Skip(skip).Take(pageSize));
-        var pageIds = pageRows.Select(row => row.Id).ToList();
+        var pageIds = pageRows.Select(row => row.Id).ToArray();
         var visibleRequests = (await feeAdjustmentRepository.GetListForActionAvailabilityAsync(pageIds))
             .ToDictionary(request => request.Id);
-        var mayApprove = await AuthorizationService.IsGrantedAsync(
-            ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve);
-        var mayReject = await AuthorizationService.IsGrantedAsync(
-            ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Reject);
+        var reviewablePageIds = pageIds.Length == 0 ? new HashSet<Guid>() :
+            (await AsyncExecuter.ToListAsync(reviewable.Where(id => Enumerable.Contains(pageIds, id)))).ToHashSet();
         var mayEdit = await AuthorizationService.IsGrantedAsync(
             ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add);
         var mayDelete = await AuthorizationService.IsGrantedAsync(
@@ -192,9 +178,9 @@ public partial class FeeAdjustmentAppService
                 RequestedByName = row.RequestedByName, StatusName = row.StatusName,
                 RequestedAmount = row.RequestedAmount, AppliedAmount = row.AppliedAmount,
                 RemainingAmount = row.RemainingAmount, Status = row.Status, CreatedAt = row.CreatedAt,
-                UnavailableReason = request.HasPaidCreditReservation || request.Kind == FeeAdjustmentKind.UnpaidTransfer
-                    ? null : PaidCreditTransferUnavailableReason,
-                AvailableActions = await GetAvailableActionsAsync(request, mayApprove, mayReject, mayEdit, mayDelete)
+                UnavailableReason = GetUnavailableReason(request),
+                AvailableActions = await GetAvailableActionsAsync(
+                    request, mayApprove, mayReject, mayEdit, mayDelete, reviewablePageIds.Contains(request.Id))
             });
         }
         return new FeeAdjustmentApplicationsDto
@@ -207,5 +193,50 @@ public partial class FeeAdjustmentAppService
             TotalCount = total, CurrentPage = page, PageSize = pageSize,
             TotalPages = (int)Math.Ceiling(total / (double)pageSize), Items = dtos,
         };
+    }
+
+    private async Task<IQueryable<Guid>> GetReviewableAdjustmentIdsAsync(
+        IQueryable<FeeAdjustmentRequest> requests, bool canApprove, bool canReject, bool requireApprovalEvidence)
+    {
+        if (!canApprove && !canReject)
+            return requests.Where(_ => false).Select(request => request.Id);
+
+        var scope = await financeReviewerAccessService.GetReportingScopeAsync();
+        requests = requests.Where(request => request.CreatorId.HasValue && request.CreatorId != scope.ActorId &&
+            (request.Status == FeeAdjustmentStatus.Pending ||
+             (canApprove && request.Status == FeeAdjustmentStatus.PartiallyApplied)));
+        if (!scope.IsAdmin)
+        {
+            var familyReceipts = await financeReviewerAccessService.GetFamilyReviewReceiptsAsync("adjustment_create");
+            var reporteeIds = scope.ReporteeIds;
+            requests = requests.Where(request => Enumerable.Contains(reporteeIds, request.CreatorId!.Value) ||
+                familyReceipts.Any(entry => entry.EntityId == request.Id && entry.AcademicYearId == request.AcademicYearId &&
+                    entry.ActorUserId == request.CreatorId));
+        }
+        if (canApprove && requireApprovalEvidence)
+        {
+            // Reservation and kind are stored in ExtraProperties. Inspect only the scoped approval candidates
+            // that cannot be reviewed by rejection, and apply their IDs before list counts and paging.
+            var approvalCandidates = await AsyncExecuter.ToListAsync(requests
+                .Where(request => !canReject || request.Status == FeeAdjustmentStatus.PartiallyApplied)
+                .Select(request => request.Id));
+            var approvalIds = (await feeAdjustmentRepository.GetListForActionAvailabilityAsync(approvalCandidates))
+                .Where(request => request.HasApplicationEvidence)
+                .Select(request => request.Id).ToArray();
+            requests = requests.Where(request => (canReject && request.Status == FeeAdjustmentStatus.Pending) ||
+                Enumerable.Contains(approvalIds, request.Id));
+        }
+        return requests.Select(request => request.Id);
+    }
+
+    internal async Task<int> CountReviewableAdjustmentsAsync(Guid academicYearId, bool canApprove, bool canReject)
+    {
+        var students = await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
+            academicYearId, ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View);
+        var requests = (await feeAdjustmentRepository.GetQueryableAsync()).Where(request =>
+            request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
+            students.Contains(request.StudentId));
+        return await AsyncExecuter.CountAsync(await GetReviewableAdjustmentIdsAsync(
+            requests, canApprove, canReject, requireApprovalEvidence: true));
     }
 }

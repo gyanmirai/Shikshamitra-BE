@@ -216,12 +216,13 @@ public partial class ChargeAppService
 		if (allPending && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Delete))
 			actions.Add("Delete");
-		if (hasPending && CurrentUser.Id != requestorId && await IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve))
-			actions.Add("Approve");
-		if (hasPending && CurrentUser.Id != requestorId && await IsGrantedAsync(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject))
-			actions.Add("Reject");
+		if (hasPending && await financeReviewerAccessService.IsReportingReviewerAsync(requestorId))
+		{
+			if (await IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve))
+				actions.Add("Approve");
+			if (await IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject))
+				actions.Add("Reject");
+		}
 		if (canCancel && await IsGrantedAsync(
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Void))
 			actions.Add("Void");

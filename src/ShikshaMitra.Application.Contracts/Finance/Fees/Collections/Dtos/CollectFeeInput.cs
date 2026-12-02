@@ -61,7 +61,7 @@ namespace ShikshaMitra.Finance.Fees.Collections.Dtos;
 /// </list>
 /// </para>
 /// </summary>
-public class CollectFeeInput
+public class CollectFeeInput : FeeReceiptPreviewInput
 {
     /// <summary>
     /// Client-generated retry key. Reusing the key with the same payload returns the
@@ -70,7 +70,11 @@ public class CollectFeeInput
     [Required]
     [MaxLength(100)]
     public string IdempotencyKey { get; set; } = string.Empty;
+}
 
+/// <summary>Reviewed collection details used to render an unissued receipt.</summary>
+public class FeeReceiptPreviewInput
+{
     /// <summary>Unique identifier of the student paying fees.</summary>
     public Guid? StudentId { get; set; }
 
@@ -116,6 +120,8 @@ public class CollectFeeInput
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public AutomaticCollectionSelectionDto? AutomaticAllocation { get; set; }
 }
+
+public sealed record FeeReceiptPreviewDto(string Scope, byte[] Pdf);
 
 public class AutomaticCollectionSelectionDto
 {

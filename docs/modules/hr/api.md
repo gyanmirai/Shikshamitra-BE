@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-28
+updated_on: 2026-12-02
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -670,6 +670,19 @@ There is no public document URL or arbitrary email-recipient override.
 | PUT /api/payroll/payslip-settings | GenerateSalarySlip.Add | Presentation, AutomaticEmail, ConcurrencyStamp and IdempotencyKey; optimistic concurrency and idempotent retries under the payroll fence. Incoming school details are ignored. |
 
 These short permission suffixes refer to the existing HR payroll payslip permission catalogue, not new grants.
+
+School Payroll Register layouts use the existing HR Reports View and GenerateSalarySlip.View permissions under the current school tenant.
+The school write additionally requires GenerateSalarySlip.Add and HR-wide scope.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/payroll/register-layouts` | Returns the school layout, caller's personal copy if present, and whether the caller may update the school layout. |
+| `PUT /api/payroll/register-layouts/personal` | Saves ordered column IDs for the caller after checking the current concurrency stamp. |
+| `PUT /api/payroll/register-layouts/school` | Updates the existing register preset after checking the current concurrency stamp and leaves other presentation fields and email settings intact. |
+
+The layout contains ordered IDs drawn from the register field allowlist and grants no access to employee records.
+Table Excel and PDF export validate the visible columns and current staff scope through the existing HR table export contract.
+The filtered register preview totals cover all matching rows before pagination.
 Payslip reads require an existing Finalized or Paid slip and its issued document. Employee/month reads, direct service-ID reads and both PDF-preview aliases never create or return drafts; unavailable reads return `HR:Payroll:PayslipNotAvailable`. The compatibility Generate command only returns an existing issued slip. Salary register/statement reads and exports exclude unlocked snapshots even when an older client sends `includeDrafts=true`; captured legacy draft reports require regeneration.
 Existing saved salary-register/statement definitions may declare the retired `includeDrafts` parameter. Validation removes that exact declaration from the working definition so preview, queued generation and saving remain usable with `IncludeDrafts=false`; explicit true run requests remain rejected. Reading or previewing never rewrites the stored published revision, and saving persists the normalized definition as the next ordinary revision. Captured legacy draft-report guards remain in force.
 

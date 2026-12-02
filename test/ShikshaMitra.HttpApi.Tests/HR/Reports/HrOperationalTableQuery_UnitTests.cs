@@ -418,10 +418,12 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 		new HrReportingTableQuery(new() { Filters = [Filter("at", "equals", value)] }, fields, "Asia/Kolkata")
 			.Apply(rows, time => new() { ["at"] = time }).ShouldBe(new[] { "09:30:00" });
 	}
-	[Fact]
-	public void Salary_Envelope_Should_Keep_Unavailable_Values_And_Display_Only_Selected_Page_Totals()
+	[Theory]
+	[InlineData("payroll_statement", 1025)]
+	[InlineData("payroll_register", 2050)]
+	public void Salary_Envelope_Should_Keep_Unavailable_Values_And_Use_The_Applicable_Total(string source, int netPaise)
 	{
-		var original = JsonSerializer.SerializeToElement(new { rows = Array.Empty<object>(), totalCount = 4, page = 1, pageSize = 2, totals = new { netPay = 999 }, totalsLabel = "Totals for displayed rows" });
+		var original = JsonSerializer.SerializeToElement(new { dataSource = source, rows = Array.Empty<object>(), totalCount = 4, page = 1, pageSize = 2, totals = new { netPay = 999 }, totalsLabel = "Totals for displayed rows" });
 		var raw = JsonSerializer.SerializeToElement(new { employeeCode = "001", netPay = (string?)null });
 		var missing = new HrOperationalTableRow(raw, raw, new() { ["employeeCode"] = "001", ["netPay"] = null });
 		var available = missing with { Values = new() { ["employeeCode"] = "002", ["netPay"] = 10.25m } };
@@ -429,7 +431,7 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 			[new() { Id = "employeeCode" }, new() { Id = "netPay", Type = "number" }]);
 		envelope.GetProperty("totalCount").GetInt32().ShouldBe(3);
 		envelope.GetProperty("rows")[0].GetProperty("netPay").ValueKind.ShouldBe(JsonValueKind.Null);
-		envelope.GetProperty("totals").GetProperty("netPay").GetDecimal().ShouldBe(10.25m);
+		envelope.GetProperty("totals").GetProperty("netPay").GetDecimal().ShouldBe(netPaise / 100m);
 		envelope.GetProperty("totals").TryGetProperty("employeeCode", out _).ShouldBeFalse();
 	}
 	[Fact]

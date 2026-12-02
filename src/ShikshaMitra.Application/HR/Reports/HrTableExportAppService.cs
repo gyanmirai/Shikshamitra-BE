@@ -29,7 +29,8 @@ public class HrTableExportAppService(IRepository<HrReportRun, Guid> runs, HrTabl
 		}
 		await sources.EnsureAccessAsync(request);
 		var snapshot = await scope.ResolveCurrentScopeAsync(CurrentUser.Id.Value) ?? throw new AbpAuthorizationException();
-		var definition = new HrReportDesignDto { DataSource = "employee", Columns = request.Columns.Select(x => new HrReportDisplayColumnDto { Field = x.Id, Label = x.Label }).ToList() };
+		var dataSource = request.Table == "hr-salary-documents" ? request.Query.GetProperty("dataSource").GetString()! : "employee";
+		var definition = new HrReportDesignDto { DataSource = dataSource, Columns = request.Columns.Select(x => new HrReportDisplayColumnDto { Field = x.Id, Label = x.Label }).ToList() };
 		var presentation = await sources.PresentationAsync(request, await timezone.GetAsync());
 		var run = new HrReportRun(GuidGenerator.Create(), CurrentTenant.Id, CurrentUser.Id.Value, presentation.Name,
 			"table-export", 1, "table:" + request.Table, JsonSerializer.Serialize(definition, HrReportingEngine.Json),

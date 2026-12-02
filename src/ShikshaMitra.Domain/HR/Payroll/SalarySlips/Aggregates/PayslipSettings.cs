@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
@@ -18,6 +19,15 @@ public class PayslipSettings : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	private PayslipSettings() { }
 	public PayslipSettings(Guid tenantId) : base(tenantId) { TenantId = tenantId; }
+
+	public void SetRegisterColumns(List<string> columns, Guid requestId)
+	{
+		var presentation = GetPresentation() with { RegisterColumns = columns };
+		presentation.Validate(TenantId);
+		PresentationJson = System.Text.Json.JsonSerializer.Serialize(presentation);
+		PresentationVersionId = Guid.NewGuid();
+		LastRequestId = requestId;
+	}
 
 	public void Configure(string name, string address, bool automaticEmail, Guid requestId, SalaryDocumentPresentation? presentation = null)
 	{

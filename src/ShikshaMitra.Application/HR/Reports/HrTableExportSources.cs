@@ -1,4 +1,4 @@
-﻿using ShikshaMitra.HR.WorkShifts;
+using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -212,7 +212,8 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 		var selected = _operationalRows!.Skip(offset).Take(size).ToList();
 		return new(selected.Select(row => row.Export).ToList(), _operationalRows!.Count)
 		{
-			Envelope = HrOperationalTableQuery.Envelope(request.Table, _operationalEnvelope, selected, _operationalRows, offset, size, await OperationalColumnsAsync(request))
+			Envelope = HrOperationalTableQuery.Envelope(request.Table, _operationalEnvelope, selected, _operationalRows, offset, size,
+				await OperationalColumnsAsync(request), includeSalaryTotals: capturePopulation)
 		};
 	}
 	public async Task<List<HrReportFieldDto>> OperationalColumnsAsync(HrTableExportRequest request)
@@ -445,6 +446,8 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 	public async Task<(string Name, HrReportParametersDto Parameters, string Context)> PresentationAsync(HrTableExportRequest request, string timezone)
 	{
 		var query = request.Query;
+		var isSchoolPayrollRegister = request.Table == "hr-salary-documents" &&
+			query.GetProperty("dataSource").GetString() == HrReportDataSources.PayrollRegister;
 		var name = request.Table switch
 		{
 			"employee-table" => "Staff directory",
@@ -461,6 +464,7 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 			"hr-policy-leave" => "Leave policies",
 			"hr-leave-requests" => "Leave requests",
 			"hr-generated-report-history" => "Generated reports",
+			"hr-salary-documents" when isSchoolPayrollRegister => "School payroll register",
 			"hr-salary-documents" => "Salary documents",
 			"hr-policy-versions" => "Policy versions",
 			"hr-policy-assignments" => "Policy assignments",
@@ -504,6 +508,14 @@ public class HrTableExportSources(IAbpLazyServiceProvider services) : ITransient
 		if (DateOnly.TryParse(Text("month") + "-01", out var anchor)) { p.FromDate = anchor; p.ToDate = anchor.AddMonths(1).AddDays(-1); }
 		if (DateTime.TryParseExact(Text("monthYear"), "MM-yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var esi)) { p.FromDate = DateOnly.FromDateTime(esi); p.ToDate = p.FromDate.Value.AddMonths(1).AddDays(-1); }
 		p.IncludeDrafts = Text("includeDrafts") == "True" || Text("includeDrafts") == "true";
+		if (isSchoolPayrollRegister)
+		{
+			var criteria = ReportingCriteria(request);
+			var filtered = p.EmployeeIds.Count > 0 || p.Departments.Count > 0 || !string.IsNullOrWhiteSpace(criteria.Search) || criteria.Filters.Count > 0;
+			return (name, p, filtered
+				? "Included finalized payroll matching the selected filters and authorized staff scope."
+				: "All finalized payroll in the authorized staff scope.");
+		}
 		var context = new[] { "search", "status", "employeeGroup", "department", "coverage", "readiness", "exceptionFilter", "payrollState", "isArchived", "archivedOnly" }
 			.Select(key => (Key: key, Value: Text(key))).Where(x => !string.IsNullOrWhiteSpace(x.Value)).Select(x => x.Key + ": " + x.Value);
 		return (name, p, "Complete authorized table; " + string.Join("; ", context));

@@ -51,6 +51,9 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 	public DbSet<Tenant> Tenants { get; set; }
 	public DbSet<TenantConnectionString> TenantConnectionStrings { get; set; }
 
+	public DbSet<StaffServiceBookEntry> StaffServiceBookEntries { get; set; }
+	public DbSet<StaffDocumentVersion> StaffDocumentVersions { get; set; }
+
 	// ───────────────────────────────────────────────
 	// OnModelCreating
 	// ───────────────────────────────────────────────

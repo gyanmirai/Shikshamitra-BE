@@ -184,5 +184,43 @@ public class HrReportingEngine_Tests
 		var sheet = workbook.Worksheet("Report"); sheet.Cell(6, 1).GetValue<decimal>().ShouldBe(123.45m);
 		sheet.Cell(6, 2).GetDateTime().Date.ShouldBe(new DateTime(2026, 9, 1)); sheet.Cell(6, 3).HasFormula.ShouldBeFalse();
 	}
+	[Fact]
+	public void School_Payroll_Register_Writers_Should_Keep_All_300_Rows_And_Ordered_Columns()
+	{
+		var capturedAt = new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+		var run = new HrReportRun(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "School payroll register",
+			"table-export", 1, "table:hr-salary-documents",
+			"""{"dataSource":"payroll_register"}""", """{"fromDate":"2026-10-01","toDate":"2026-10-31","timeZone":"Asia/Kolkata"}""",
+			"{}", capturedAt);
+		run.Start(run.AttemptId, capturedAt).ShouldBeTrue();
+		run.Complete(run.AttemptId, 300, "{}");
+		var result = new HrReportingResult
+		{
+			SchoolName = "Synthetic school",
+			Columns =
+			[
+				HrReportingCatalogue.Field("employeeCode", "Staff code", "string"),
+				HrReportingCatalogue.Field("pt", "PT", "money"),
+				HrReportingCatalogue.Field("netPay", "Net pay", "money")
+			],
+			Rows = Enumerable.Range(1, 300)
+				.Select(i => new Dictionary<string, object?> { ["employeeCode"] = $"{i:0000}", ["pt"] = 200m, ["netPay"] = 12500.25m })
+				.ToList(),
+			Totals = new() { ["netPay"] = 3750075m }
+		};
+		using var stream = new MemoryStream(HrReportingDocumentWriter.Excel(run, result));
+		using var workbook = new XLWorkbook(stream);
+		var sheet = workbook.Worksheet("Report");
+		sheet.Cell(3, 1).GetString().ShouldContain(run.Id.ToString());
+		sheet.Cell(5, 2).GetString().ShouldBe("PT");
+		sheet.Cell(5, 3).GetString().ShouldBe("Net pay");
+		sheet.Cell(6, 1).GetString().ShouldBe("0001");
+		sheet.Cell(305, 1).GetString().ShouldBe("0300");
+		sheet.Cell(305, 3).GetValue<decimal>().ShouldBe(12500.25m);
+		sheet.Cell(307, 3).GetValue<decimal>().ShouldBe(3750075m);
+		var pdf = HrReportingDocumentWriter.Pdf(run, result);
+		System.Text.Encoding.ASCII.GetString(pdf, 0, 5).ShouldBe("%PDF-");
+	}
+
 	private static HrReportRun NewRun() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Report", "builtin:test", 1, "employee", "{}", "{}", "{}", DateTimeOffset.UtcNow);
 }

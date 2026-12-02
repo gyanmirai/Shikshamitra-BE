@@ -180,6 +180,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	{
 		var offering = await CreateSpecialRegistrationOfferingAsync();
 		var input = SpecialRegistrationInput(offering.Id);
+		input.ApplicantDateOfBirth = new DateTime(2015, 5, 15);
 		input.ApplicantGender = inputGender;
 		var application = await _applicationAppService.StartDirectRegistrationAsync(input);
 		(await WithUnitOfWorkAsync(() => _applicantRepository.GetAsync(application.ApplicantId))).Gender.ShouldBe(expectedGender.ToString());

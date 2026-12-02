@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
@@ -11,6 +12,20 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionAssessmentPlanningService
 {
+	public async Task<AdmissionAssessmentSlotOccupancyDto> GetSlotAssignmentOccupancyAsync(AdmissionAssessmentSlotAssignmentPreviewInput input)
+	{
+		var stageIds = ValidateSelectedStages(input.StageInstanceIds);
+		var tenantId = RequireSlotAssignmentSelection(input);
+		if (!await AsyncExecuter.AnyAsync(await GetAssignmentSlotQueryAsync(tenantId, input.SlotId)))
+			throw new EntityNotFoundException(typeof(AdmissionAssessmentSlotTemplate), input.SlotId);
+		if (!await rooms.AnyAsync(item => item.Id == input.RoomId && item.TenantId == tenantId))
+			throw new EntityNotFoundException(typeof(Room), input.RoomId);
+
+		await GetSelectedSlotScopesAsync(stageIds);
+		var existing = await GetAssignedSlotSessionAsync(tenantId, input);
+		return new() { BookedCount = existing?.BookedCount ?? 0 };
+	}
+
 	public async Task<AdmissionAssessmentSessionPreviewDto> PreviewSlotAssignmentAsync(AdmissionAssessmentSlotAssignmentPreviewInput input)
 	{
 		var stageIds = ValidateSelectedStages(input.StageInstanceIds);
@@ -33,7 +48,7 @@ public partial class AdmissionAssessmentPlanningService
 			throw AdmissionAssessmentSchedulingService.Invalid("Confirm up to 200 distinct applicants with their current versions.");
 		var stageIds = ValidateSelectedStages(input.Bookings.Select(item => item.StageInstanceId).ToArray());
 		await resourceLock.AcquireAsync(CurrentTenant.Id, input.Bookings.Select(item => item.ApplicationId)
-			.Append(input.IdempotencyKey).Append(input.RoomId).Append(input.InterviewerId.GetValueOrDefault()));
+			.Append(input.IdempotencyKey).Append(input.SlotId).Append(input.RoomId).Append(input.InterviewerId.GetValueOrDefault()));
 		var requestFingerprint = Hash("slot-assignment:" + JsonSerializer.Serialize(input));
 		var replay = await ReadConfirmationReplayAsync(input.IdempotencyKey, requestFingerprint);
 		if (replay != null) return replay;
@@ -46,20 +61,14 @@ public partial class AdmissionAssessmentPlanningService
 	private async Task<(AdmissionAssessmentSessionInput Session, Plan Plan)> PrepareSlotAssignmentAsync(
 		AdmissionAssessmentSlotAssignmentInput input, Guid[] selectedStages)
 	{
-		var tenantId = CurrentTenant.Id ??
-			throw AdmissionAssessmentSchedulingService.Invalid("Choose a school before assigning an assessment slot.");
-		if (input.SlotId == Guid.Empty || input.RoomId == Guid.Empty || input.Date <= DateOnly.MinValue || input.Date == DateOnly.MaxValue)
-			throw AdmissionAssessmentSchedulingService.Invalid("Choose a slot, date and room.");
-		var templates = LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionAssessmentSlotTemplate, Guid>>();
-		var template = await AsyncExecuter.FirstOrDefaultAsync((await templates.GetQueryableAsync())
-			.Where(item => item.Id == input.SlotId && item.TenantId == tenantId)
+		var tenantId = RequireSlotAssignmentSelection(input);
+		var template = await AsyncExecuter.FirstOrDefaultAsync((await GetAssignmentSlotQueryAsync(tenantId, input.SlotId))
 			.Select(item => new { item.Id, item.Name, item.AssessmentType, item.StartsAt, item.EndsAt, item.ConcurrencyStamp }));
 		if (template == null)
 			throw new EntityNotFoundException(typeof(AdmissionAssessmentSlotTemplate), input.SlotId);
 
 		var zone = AdmissionAssessmentSchedulingService.SchoolTimeZone();
-		var existingId = await FindSlotSessionIdAsync(tenantId, template.Id, input.RoomId, input.Date);
-		var existing = existingId.HasValue ? await sessionService.GetAsync(existingId.Value) : null;
+		var existing = await GetAssignedSlotSessionAsync(tenantId, input);
 		if (existing != null && (existing.SessionType != template.AssessmentType || existing.InterviewerId != input.InterviewerId))
 			throw AdmissionAssessmentSchedulingService.Invalid("This slot already has an assignment with a different assessment type or interviewer in this room on this date.");
 
@@ -92,6 +101,27 @@ public partial class AdmissionAssessmentPlanningService
 			selectedStageIds: selectedStages, slotTemplateId: template.Id);
 		plan.Preview.PreviewFingerprint = Hash($"{template.Id}:{template.ConcurrencyStamp}:{plan.Preview.PreviewFingerprint}");
 		return (session, plan);
+	}
+
+	private Guid RequireSlotAssignmentSelection(AdmissionAssessmentSlotAssignmentInput input)
+	{
+		var tenantId = CurrentTenant.Id ??
+			throw AdmissionAssessmentSchedulingService.Invalid("Choose a school before assigning an assessment slot.");
+		if (input.SlotId == Guid.Empty || input.RoomId == Guid.Empty || input.Date <= DateOnly.MinValue || input.Date == DateOnly.MaxValue)
+			throw AdmissionAssessmentSchedulingService.Invalid("Choose a slot, date and room.");
+		return tenantId;
+	}
+
+	private async Task<IQueryable<AdmissionAssessmentSlotTemplate>> GetAssignmentSlotQueryAsync(Guid tenantId, Guid slotId)
+	{
+		var templates = LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionAssessmentSlotTemplate, Guid>>();
+		return (await templates.GetQueryableAsync()).Where(item => item.Id == slotId && item.TenantId == tenantId);
+	}
+
+	private async Task<AdmissionAssessmentSession?> GetAssignedSlotSessionAsync(Guid tenantId, AdmissionAssessmentSlotAssignmentInput input)
+	{
+		var existingId = await FindSlotSessionIdAsync(tenantId, input.SlotId, input.RoomId, input.Date);
+		return existingId.HasValue ? await sessionService.GetAsync(existingId.Value, requireAll: true) : null;
 	}
 
 	private async Task<Guid?> FindSlotSessionIdAsync(Guid? tenantId, Guid templateId, Guid roomId, DateOnly date, Guid? ignoreId = null)

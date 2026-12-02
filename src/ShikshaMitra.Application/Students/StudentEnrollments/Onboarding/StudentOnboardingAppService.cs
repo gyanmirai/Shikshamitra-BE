@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
@@ -285,6 +286,9 @@ public partial class StudentOnboardingAppService
 		if (divisions.Count == 0) return [];
 		var divisionIds = divisions.Select(item => item.Id).ToArray();
 		var now = DateTime.UtcNow;
+		var numberingConfiguration = !onboardingCase.StudentEnrollmentId.HasValue &&
+			onboardingCase.Status is not (StudentOnboardingStatus.Completed or StudentOnboardingStatus.Cancelled)
+			? await configurationManager.GetAsync(onboardingCase.AcademicYearId) : null;
 		var enrollmentCounts = (await AsyncExecuter.ToListAsync((await enrollmentRepository.GetQueryableAsync())
 			.Where(item => item.AcademicYearId == onboardingCase.AcademicYearId && item.DivisionId.HasValue &&
 				Enumerable.Contains(divisionIds, item.DivisionId.Value) && item.IsActive)
@@ -300,10 +304,17 @@ public partial class StudentOnboardingAppService
 		{
 			var activeEnrollments = enrollmentCounts.GetValueOrDefault(division.Id);
 			var liveReservations = reservationCounts.GetValueOrDefault(division.Id);
+			var grRule = ResolvePlacementNumberingRule("grNumber", numberingConfiguration, onboardingCase, now, division.Id);
 			options.Add(new StudentOnboardingPlacementOptionDto
 			{
 				Id = division.Id,
 				Name = division.Name,
+				GrNumberSeriesName = grRule.HasValue
+					? OnboardingRuleConfiguration.Text(grRule.Value, "name", "GR numbering rule").Trim() : null,
+				RollNumberRuleName = !onboardingCase.RollNumber.HasValue ||
+					(division.Id != onboardingCase.DivisionId && !onboardingCase.IsIdentifierLocked("roll"))
+					? StudentOnboardingRollRuleReader.RuleName(ResolvePlacementNumberingRule(
+						"rollNumber", numberingConfiguration, onboardingCase, now, division.Id)) : null,
 				Capacity = division.Strength,
 				ActiveEnrollments = activeEnrollments,
 				LiveReservations = liveReservations,
@@ -311,6 +322,21 @@ public partial class StudentOnboardingAppService
 			});
 		}
 		return options;
+	}
+
+	private static JsonElement? ResolvePlacementNumberingRule(string section, OnboardingRuleConfiguration? configuration,
+		StudentOnboardingCase onboardingCase, DateTime now, Guid divisionId)
+	{
+		try
+		{
+			return section == "rollNumber"
+				? StudentOnboardingRollRuleReader.ResolveCaseRule(configuration, onboardingCase, now, divisionId)
+				: configuration?.ResolveRule(section, onboardingCase, now, divisionId);
+		}
+		catch (BusinessException exception) when (exception.Code == StudentOnboardingErrorCodes.PolicyScopeInvalid)
+		{
+			return null;
+		}
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
@@ -572,7 +598,6 @@ public partial class StudentOnboardingAppService
 		var student = await studentRepository.FindAsync(onboardingCase.StudentId) ??
 			throw new EntityNotFoundException(typeof(Student), onboardingCase.StudentId);
 		var configuration = await configurationManager.GetAsync(onboardingCase.AcademicYearId);
-		var grRule = configuration?.ResolveRule("grNumber", onboardingCase, now);
 		var rollRule = configuration?.ResolveRule("rollNumber", onboardingCase, now);
 		if (onboardingCase.RollNumber.HasValue && onboardingCase.RollNumber != input.RollNumber && rollRule.HasValue &&
 			OnboardingRuleConfiguration.Boolean(rollRule.Value, "requireChangeReason") && string.IsNullOrWhiteSpace(input.OverrideReason))
@@ -614,8 +639,7 @@ public partial class StudentOnboardingAppService
 				var isManual = !string.IsNullOrWhiteSpace(input.ManualValue);
 				if (isManual)
 				{
-					if (configuration != null && (OnboardingRuleConfiguration.Text(configuration.Root.GetProperty("grNumber"), "assignmentMode") == "automatic" ||
-						!grRule.HasValue || !OnboardingRuleConfiguration.Boolean(grRule.Value, "manualEntryAllowed")))
+					if (configuration?.AllowsManualGrAssignment(onboardingCase, now) == false)
 						throw OnboardingRuleConfiguration.Invalid("Manual GR entry is not allowed by the applicable numbering rule.");
 
 					sequence = input.ManualSequence ?? 0;
@@ -670,6 +694,7 @@ public partial class StudentOnboardingAppService
 		return new()
 		{
 			DivisionId = divisionId,
+			RollNumberRuleName = existingRoll.HasValue ? null : StudentOnboardingRollRuleReader.RuleName(StudentOnboardingRollRuleReader.Parse(rule)),
 			SchoolAssignmentMode = (item.IsIdentifierLocked("roll") || await IsDivisionIdentifierGroupLockedAsync(divisionId, item.AcademicYearId, "roll")) && !existingRoll.HasValue ? "automatic" : await reader.GetAssignmentModeAsync(item.AcademicYearId),
 			RollAssignmentMode = proposal.AssignmentMode, ProposedRollNumber = proposal.RollNumber, ConcurrencyStamp = item.ConcurrencyStamp
 		};
@@ -1014,25 +1039,26 @@ public partial class StudentOnboardingAppService
 				.EnsureCanAccessAcademicYearAsync(academicYearId.Value, nameof(GetSettingsAsync));
 		var settings = await settingsRepository.GetListAsync(item =>
 			!item.AcademicYearId.HasValue || academicYearId.HasValue && item.AcademicYearId == academicYearId);
-		return settings.OrderBy(item => item.AcademicYearId.HasValue).Select(MapSettings).ToList();
+		return await MapSettingsWithGrDeleteCapabilitiesAsync(settings.OrderBy(item => item.AcademicYearId.HasValue).ToArray());
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Configure)]
 	public async Task<StudentOnboardingSettingsDto> SaveSettingsAsync(SaveStudentOnboardingSettingsDto input)
 	{
 		await EnsureSettingsScopeAsync(input.AcademicYearId);
-		await configurationManager.ValidateAsync(input.ConfigurationJson, input.AcademicYearId);
 		if (input.AcademicYearId.HasValue &&
 		    !await academicYearRepository.AnyAsync(item => item.Id == input.AcademicYearId.Value))
 			throw new BusinessException(StudentOnboardingErrorCodes.PolicyScopeInvalid);
 
 		var settings = await settingsRepository.FindAsync(item => item.AcademicYearId == input.AcademicYearId);
+		var inherited = settings == null && input.AcademicYearId.HasValue
+			? await settingsRepository.FindAsync(item => !item.AcademicYearId.HasValue) : null;
+		await configurationManager.ValidateAsync(input.ConfigurationJson, input.AcademicYearId,
+			settings?.ConfigurationJson ?? inherited?.ConfigurationJson);
 		if (settings == null)
 		{
 			if (!string.IsNullOrWhiteSpace(input.ConcurrencyStamp))
 				throw new BusinessException(StudentOnboardingErrorCodes.ConcurrencyConflict);
-            var inherited = input.AcademicYearId.HasValue
-                ? await settingsRepository.FindAsync(item => !item.AcademicYearId.HasValue) : null;
             if (inherited != null)
                 settings = StudentOnboardingSettings.CreateAcademicYearOverride(GuidGenerator.Create(), inherited,
                     input.AcademicYearId!.Value, input.SchemaVersion, input.ConfigurationJson);
@@ -1051,13 +1077,13 @@ public partial class StudentOnboardingAppService
 			// safe, while a stale request that changes configuration must still be rejected below.
 			if (!string.Equals(input.ConcurrencyStamp, settings.ConcurrencyStamp, StringComparison.Ordinal) &&
 			    settings.MatchesConfiguration(input.SchemaVersion, input.ConfigurationJson))
-				return MapSettings(settings);
+				return (await MapSettingsWithGrDeleteCapabilitiesAsync([settings]))[0];
 			EnsureConcurrency(settings, input.ConcurrencyStamp);
 			settings.Update(input.SchemaVersion, input.ConfigurationJson);
 			await settingsRepository.UpdateAsync(settings, true);
 		}
 
-		return MapSettings(settings);
+		return (await MapSettingsWithGrDeleteCapabilitiesAsync([settings]))[0];
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
@@ -1525,7 +1551,10 @@ public partial class StudentOnboardingAppService
 			RollNumberLocked = onboardingCase.IsIdentifierLocked("roll") || (listStudent?.IsIdentifierLocked("roll") ?? student?.IsIdentifierLocked("roll")) == true ||
 				(listReadContext != null || detailReadContext != null ? readDivision?.IsIdentifierLocked(onboardingCase.AcademicYearId, "roll") == true : await IsDivisionIdentifierGroupLockedAsync(onboardingCase.DivisionId, onboardingCase.AcademicYearId, "roll")),
 			RollChangeReasonRequired = accountConfiguration?.ResolveRule("rollNumber", onboardingCase, Clock.Now) is { } rollSettings && OnboardingRuleConfiguration.Boolean(rollSettings, "requireChangeReason"),
-			GrManualEntryAllowed = accountConfiguration == null || accountConfiguration.ResolveRule("grNumber", onboardingCase, Clock.Now) is { } grSettings && OnboardingRuleConfiguration.Boolean(grSettings, "manualEntryAllowed"),
+			RollNumberRuleName = includeEvents && onboardingCase.DivisionId.HasValue && !onboardingCase.RollNumber.HasValue &&
+				onboardingCase.Status is not (StudentOnboardingStatus.Completed or StudentOnboardingStatus.Cancelled)
+				? StudentOnboardingRollRuleReader.RuleName(StudentOnboardingRollRuleReader.ResolveCaseRule(accountConfiguration, onboardingCase, Clock.Now)) : null,
+			GrManualEntryAllowed = accountConfiguration?.AllowsManualGrAssignment(onboardingCase, Clock.Now) ?? true,
 			HasDocumentRequirementsSnapshot = onboardingCase.ExtraProperties.ContainsKey("DocumentPoliciesSnapshot"),
 			AdmissionConfirmed = application?.Status == AdmissionApplicationStatus.AdmissionFinalized,
 			RequirementsNeedReview = false,

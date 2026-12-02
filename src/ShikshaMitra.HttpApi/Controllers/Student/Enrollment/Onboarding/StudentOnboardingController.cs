@@ -241,6 +241,12 @@ public class StudentOnboardingController(IStudentOnboardingAppService service) :
 	public async Task<Result<IReadOnlyList<StudentIdentifierSeriesDto>>> GetIdentifierSeriesAsync(
 		[FromQuery] Guid academicYearId) => Result.Success(await service.GetIdentifierSeriesAsync(academicYearId));
 
+	[HttpDelete("settings/gr-number-rules/{ruleId}")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
+	public async Task<Result<StudentOnboardingSettingsDto>> DeleteGrNumberRuleAsync(string ruleId,
+		[FromQuery] Guid? academicYearId, [FromQuery] string? concurrencyStamp) =>
+		Result.Success(await service.DeleteGrNumberRuleAsync(ruleId, academicYearId, concurrencyStamp));
+
 	[HttpGet("settings/gr-number-previews")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
 	public async Task<Result<IReadOnlyList<StudentGrNumberPreviewDto>>> GetGrNumberPreviewsAsync(

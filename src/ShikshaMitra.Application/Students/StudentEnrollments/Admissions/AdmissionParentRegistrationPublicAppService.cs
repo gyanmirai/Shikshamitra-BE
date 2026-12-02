@@ -21,7 +21,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionParentRegistrationPublicAppService(AdmissionParentRegistrationData data,
 	AdmissionParentRegistrationAccess access, AdmissionParentRegistrationForms forms, AdmissionParentRegistrationDocuments documents,
 	AdmissionApplicationFormService formOwner, ICurrentPrincipalAccessor principals,
-	SchoolIdentityReadService schoolIdentity, SchoolIdentityDocumentService identityDocuments)
+	SchoolIdentityReadService schoolIdentity, SchoolIdentityDocumentService identityDocuments,
+	AdmissionRegistrationAgeReader registrationAgeReader)
 	: ApplicationService, IAdmissionParentRegistrationPublicAppService
 {
 	public async Task<AdmissionParentPublicContextDto> GetAsync(string token)
@@ -146,10 +147,13 @@ public partial class AdmissionParentRegistrationPublicAppService(AdmissionParent
 		var proposals = JsonSerializer.Deserialize<List<AdmissionFormValueDto>>(grant.ProposedValuesJson)!;
 		var merged = AdmissionParentRegistrationForms.Merge(form.Values, proposals);
 		var definition = await forms.ProjectAsync(application, form with { Values = merged }, editable);
+		var registrationAge = !application.SubmittedAt.HasValue
+			? await registrationAgeReader.ReadAsync(application) : default;
 		var exposed = definition.Sections.SelectMany(section => section.Fields).Select(field => field.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		var tenantName = CurrentTenant.Id.HasValue ? (await LazyServiceProvider.LazyGetRequiredService<Volo.Abp.TenantManagement.ITenantRepository>().FindAsync(CurrentTenant.Id.Value))?.Name : null;
 		return new() { SchoolName = tenantName ?? "School admission", ApplicantName = applicantName,
 			ApplicationNumber = application.ApplicationNumber, Purpose = grant.Purpose, Status = grant.Status, ExpiresAt = grant.ExpiresAt,
+			AcademicYearStartDate = registrationAge.AcademicYearStartDate, MinimumAgeYears = registrationAge.MinimumAgeYears,
 			SnapshotToken = await data.SnapshotAsync(grant, application), CanEdit = grant.CanWrite(Clock.Now), CanHandIn = grant.CanWrite(Clock.Now),
 			ProposalOnly = application.SubmittedAt.HasValue, Notes = grant.Notes, Definition = definition, EditableFieldCodes = editable.ToList(),
 			Values = merged.Where(value => exposed.Contains(value.FieldCode)).ToList(), Documents = (await documents.ReadAsync(application, grant)).Select(item => item.Dto).ToList() };

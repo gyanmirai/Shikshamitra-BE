@@ -9,7 +9,8 @@ using Volo.Abp.DependencyInjection;
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public class AdmissionParentRegistrationForms(AdmissionParentRegistrationData data, AdmissionApplicationFormValidator validator,
-	AdmissionFormMasterDataValidator master, AdmissionInquiryAcademicOptionsService options) : ITransientDependency
+	AdmissionFormMasterDataValidator master, AdmissionInquiryAcademicOptionsService options,
+	AdmissionRegistrationAgeReader registrationAgeReader) : ITransientDependency
 {
 	internal static List<AdmissionFormValueDto> Merge(List<AdmissionFormValueDto> saved, List<AdmissionFormValueDto> patch)
 	{
@@ -87,6 +88,11 @@ public class AdmissionParentRegistrationForms(AdmissionParentRegistrationData da
 		var cycle = await data.Repo<AdmissionCycle>().GetAsync(application.AdmissionCycleId);
 		await master.ValidateAsync(fields, sections, values, cycle.AcademicYearId, validation, experience,
 			(key, parent) => options.ForPublicOfferingAsync(key, offering, parent), editable);
+		if (complete && !application.SubmittedAt.HasValue &&
+			await registrationAgeReader.ReadAsync(application) is ({ } cutoff, { } minimumAgeYears))
+			AdmissionSubmissionIdentityValidator.ValidateMinimumAge(
+				fields, visible.Where(editable.Contains).ToHashSet(StringComparer.OrdinalIgnoreCase), values,
+				cutoff, minimumAgeYears, validation);
 		if (validation.Errors.Count > 0) throw new BusinessException(complete ? AdmissionParentRegistrationErrors.Incomplete : AdmissionParentRegistrationErrors.Invalid,
 			"Review the highlighted form answers before continuing.").WithData("FieldErrors", validation.FieldErrors);
 	}

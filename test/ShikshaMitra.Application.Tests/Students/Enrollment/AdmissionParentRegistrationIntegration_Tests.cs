@@ -13,6 +13,7 @@ using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.Notifications;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp;
@@ -112,6 +113,46 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var history = await GetRequiredService<IRepository<AdmissionFormChangeHistory, Guid>>().GetListAsync(row => row.ApplicationId == application.Id && row.ChangeType == "ParentDraftSaved");
 			history.Count.ShouldBe(1); history.Single().ChangedBy.ShouldBeNull(); history.Single().ChangedFieldsJson!.ShouldContain("ParentRegistrationId");
 		});
+	}
+
+	[Fact]
+	public async Task ParentRegistration_hand_in_checks_the_class_minimum_and_allows_the_exact_birthday()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var fixture = await ParentFixtureAsync(minimumAgeYears: 13);
+		var parent = GetRequiredService<IAdmissionParentRegistrationPublicAppService>();
+		var context = await parent.GetAsync(fixture.Token);
+		context.AcademicYearStartDate.ShouldBe(new DateOnly(2026, 6, 1));
+		context.MinimumAgeYears.ShouldBe(13);
+		var dob = context.Definition.Sections.SelectMany(section => section.Fields)
+			.Single(field => field.RuntimeBindingKey == "Applicant.DateOfBirth").Code;
+		context.EditableFieldCodes.ShouldContain(dob);
+
+		context = await parent.SaveAsync(fixture.Token, new()
+		{
+			SnapshotToken = context.SnapshotToken, IdempotencyKey = "save-underage",
+			Values = [Value("NOTE", "Complete"), Value("FATHER", "Father Test"), Value(dob, "2022-01-02")]
+		});
+		var failure = await Should.ThrowAsync<BusinessException>(() => parent.HandInAsync(fixture.Token, new()
+		{
+			SnapshotToken = context.SnapshotToken, IdempotencyKey = "hand-in-underage"
+		}));
+		failure.Code.ShouldBe(AdmissionParentRegistrationErrors.Incomplete);
+		failure.Data["FieldErrors"].ShouldBeOfType<Dictionary<string, string>>()[dob]
+			.ShouldBe("The student must be at least 13 years old on 01/06/2026.");
+		(await parent.GetAsync(fixture.Token)).CanEdit.ShouldBeTrue();
+
+		context = await parent.SaveAsync(fixture.Token, new()
+		{
+			SnapshotToken = context.SnapshotToken, IdempotencyKey = "save-eligible",
+			Values = [Value(dob, "2013-06-01")]
+		});
+		context.Values.Single(value => value.FieldCode == dob).ValueJson.ShouldBe("\"2013-06-01\"");
+		(await parent.HandInAsync(fixture.Token, new()
+		{
+			SnapshotToken = context.SnapshotToken, IdempotencyKey = "hand-in-eligible"
+		})).Status.ShouldBe("ReadyForReview");
 	}
 	[Fact]
 	public async Task ParentRegistration_stale_snapshots_hidden_fields_contact_changes_and_revocation_fail_closed()
@@ -362,7 +403,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await staff.GetAsync(fixture.Application.Id)).CanApply.ShouldBeFalse();
 	}
 	private async Task<ParentFixture> ParentFixtureAsync(bool staffRequired = false, bool withDocuments = false, bool optionalDocument = false, bool documentBranch = false,
-		string applicantFirstName = "ParentChild", string? applicantLastName = "Patel", string? inquiryApplicantName = null)
+		string applicantFirstName = "ParentChild", string? applicantLastName = "Patel", string? inquiryApplicantName = null, int? minimumAgeYears = null)
 	{
 		await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: TestUserId), true);
 		var workflow = await CreateAndPublishCurrentWorkflowAsync();
@@ -393,7 +434,27 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				await _formFieldRepository.InsertAsync(field, true);
 		});
 		var offering = await CreateAvailableOfferingAsync(workflow.Id, registrationFormId: formId); var applicant = await CreateApplicantAsync(applicantFirstName, applicantLastName);
-		await WithUnitOfWorkAsync(async () => { var row = await _applicantRepository.GetAsync(applicant.Id); row.SetProperty("AdmissionStudentField.Mother.Name", "Mother Test"); row.SetProperty("AdmissionStudentField.Mother.Email", "mother@example.test"); row.SetProperty(StudentFamilyContactSelection.SelectionKey, "mother"); await _applicantRepository.UpdateAsync(row, true); });
+		if (minimumAgeYears is { } minimum)
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var standard = await _standardRepository.GetAsync(offering.StandardId);
+				standard.AgeLowerLimit = minimum;
+				await _standardRepository.UpdateAsync(standard, true);
+				var cycle = await _cycleRepository.GetAsync(offering.AdmissionCycleId);
+				var years = GetRequiredService<IRepository<AcademicYear, Guid>>();
+				var year = await years.GetAsync(cycle.AcademicYearId);
+				year.SetDates(new DateTime(2026, 6, 1), new DateTime(2027, 5, 31));
+				await years.UpdateAsync(year, true);
+			});
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var row = await _applicantRepository.GetAsync(applicant.Id);
+			row.UpdateProfile(row.FirstName, row.MiddleName, row.LastName, new DateTime(2015, 5, 14), row.Gender);
+			row.SetProperty("AdmissionStudentField.Mother.Name", "Mother Test");
+			row.SetProperty("AdmissionStudentField.Mother.Email", "mother@example.test");
+			row.SetProperty(StudentFamilyContactSelection.SelectionKey, "mother");
+			await _applicantRepository.UpdateAsync(row, true);
+		});
 		var application = await StartFixtureApplicationAsync(applicant.Id, offering.Id, inquiryApplicantName);
 		var staff = GetRequiredService<IAdmissionParentRegistrationAppService>();
 		var result = await staff.SendAsync(application.Id, new() { ConcurrencyStamp = application.ConcurrencyStamp!, IdempotencyKey = "initial", RecipientRelationship = "mother" });

@@ -13,6 +13,20 @@ public class StudentOnboardingIdentifierRules_Tests
 	private const string IdentifierLocked = "Students:Onboarding:IdentifierLocked";
 	private static readonly DateTime Now = new(2026, 10, 9, 8, 0, 0, DateTimeKind.Utc);
 
+	[Theory]
+	[InlineData("{")]
+	[InlineData("[]")]
+	[InlineData("{\"grNumber\": {\"configurations\": [null]}}")]
+	public void Settings_update_preserves_unreadable_numbering_history(string storedConfiguration)
+	{
+		var settings = new StudentOnboardingSettings(Guid.NewGuid(), null, null, StudentOnboardingSettingsConsts.CurrentSchemaVersion, "{}");
+		typeof(StudentOnboardingSettings).GetProperty(nameof(StudentOnboardingSettings.ConfigurationJson))!
+			.SetValue(settings, storedConfiguration);
+		var error = Should.Throw<BusinessException>(() => settings.Update(StudentOnboardingSettingsConsts.CurrentSchemaVersion, "{}"));
+		error.Code.ShouldBe(StudentOnboardingErrorCodes.PolicyScopeInvalid);
+		settings.ConfigurationJson.ShouldBe(storedConfiguration);
+	}
+
 	[Fact]
 	public void Locked_GR_rejects_canonical_changes_and_preserves_both_representations()
 	{
@@ -220,6 +234,7 @@ public class StudentOnboardingIdentifierRules_Tests
 		var draft = Rule("new", "draft", false);
 		draft["previousVersionId"] = "live";
 		draft["version"] = 2;
+		ChangeNumberingSetting(section, draft);
 		root[section]!["configurations"]!.AsArray().Add(draft);
 		settings.Update(StudentOnboardingSettingsConsts.CurrentSchemaVersion, root.ToJsonString());
 		new OnboardingRuleConfiguration(settings.ConfigurationJson).ResolveRule(section, CreateCase(), Now)!.Value.GetProperty("id").GetString().ShouldBe("live");
@@ -253,6 +268,7 @@ public class StudentOnboardingIdentifierRules_Tests
 		var current = Rule("current", "published", true);
 		current["previousVersionId"] = "old";
 		current["version"] = 2;
+		ChangeNumberingSetting(section, current);
 		root[section]!["configurations"] = new JsonArray(Rule("old", "superseded", false), current);
 		var settings = CreateSettings(root);
 		root[section]!["configurations"]![0]!["startingNumber"] = 100;
@@ -272,6 +288,7 @@ public class StudentOnboardingIdentifierRules_Tests
 		{
 			rule["previousVersionId"] = "original";
 			rule["version"] = 2;
+			ChangeNumberingSetting(section, rule);
 		}
 		root[section]!["configurations"] = new JsonArray(Rule("original", "published", true), first, second);
 		var settings = CreateSettings(root);
@@ -320,6 +337,76 @@ public class StudentOnboardingIdentifierRules_Tests
 
 	private static Student CreateStudent() => new(Guid.NewGuid(), null, "Test", null, "Student",
 		Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+
+	[Theory]
+	[InlineData("grNumber", "name")]
+	[InlineData("rollNumber", "className")]
+	public void Renaming_a_draft_without_changing_numbering_cannot_replace_its_published_rule(string section, string nameProperty)
+	{
+		var root = EmptyConfiguration();
+		var live = Rule("live", "published", true);
+		var draft = Rule("new", "draft", false);
+		var firstClass = Guid.NewGuid();
+		var secondClass = Guid.NewGuid();
+		live["classMode"] = "selected";
+		draft["classMode"] = "selected";
+		live["standardIds"] = new JsonArray(firstClass.ToString(), secondClass.ToString());
+		draft["standardIds"] = new JsonArray(secondClass.ToString(), firstClass.ToString());
+		live[nameProperty] = "Class 1 rule";
+		draft[nameProperty] = "Renamed draft";
+		draft["previousVersionId"] = "live";
+		draft["version"] = 2;
+		root[section]!["configurations"] = new JsonArray(live, draft);
+		var settings = CreateSettings(root);
+		var lastSaved = settings.ConfigurationJson;
+
+		live["status"] = "superseded";
+		live["isActive"] = false;
+		draft["status"] = "published";
+		draft["isActive"] = true;
+		var error = Should.Throw<BusinessException>(() => settings.Update(1, root.ToJsonString()));
+		error.Code.ShouldBe(StudentOnboardingErrorCodes.PolicyScopeInvalid);
+		error.Data["ReasonCode"].ShouldBe("NumberingRuleUnchanged");
+		error.Data["ConflictingRuleId"].ShouldBe("live");
+		error.Data["ConflictingRuleName"].ShouldBe("Class 1 rule");
+		settings.ConfigurationJson.ShouldBe(lastSaved);
+
+		ChangeNumberingSetting(section, draft);
+		settings.Update(1, root.ToJsonString());
+		settings.ConfigurationJson.ShouldBe(root.ToJsonString());
+	}
+
+	[Theory]
+	[InlineData("grNumber", "effectiveFrom", "", " ")]
+	[InlineData("rollNumber", "effectiveFrom", "", " ")]
+	[InlineData("grNumber", "formatPattern", "GR-{SEQUENCE}-S", " GR- {SEQUENCE} -S ")]
+	public void A_draft_cannot_publish_with_an_equivalent_numbering_value(string section, string field, string publishedValue, string draftValue)
+	{
+		var root = EmptyConfiguration();
+		var live = Rule("live", "published", true);
+		var draft = Rule("new", "draft", false);
+		live[field] = publishedValue;
+		draft[field] = draftValue;
+		root[section]!["configurations"] = new JsonArray(live, draft);
+		draft["previousVersionId"] = "live";
+		draft["version"] = 2;
+		var settings = CreateSettings(root);
+		var saved = settings.ConfigurationJson;
+
+		live["status"] = "superseded";
+		live["isActive"] = false;
+		draft["status"] = "published";
+		draft["isActive"] = true;
+		var error = Should.Throw<BusinessException>(() => settings.Update(1, root.ToJsonString()));
+		error.Data["ReasonCode"].ShouldBe("NumberingRuleUnchanged");
+		settings.ConfigurationJson.ShouldBe(saved);
+	}
+
+	private static void ChangeNumberingSetting(string section, JsonObject rule)
+	{
+		if (section == "grNumber") rule["startingNumber"] = 20;
+		else rule["grouping"] = "girls-first";
+	}
 
 	private static StudentOnboardingCase CreateCase() => new(Guid.NewGuid(), null, Guid.NewGuid(),
 		Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),

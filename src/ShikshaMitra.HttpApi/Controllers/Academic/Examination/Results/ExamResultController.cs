@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -83,8 +84,15 @@ public class ExamResultController(
     /// </summary>
     [HttpGet("student-details")]
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
-    public async Task<StudentResultViewDto> GetStudentResultDetailsAsync([FromQuery] Guid examId, [FromQuery] Guid studentId)
+    public async Task<StudentResultViewDto> GetStudentResultDetailsAsync([FromQuery] Guid examId, [FromQuery] Guid studentId, [FromQuery] Guid? divisionId = null)
     {
-        return await examResultAppService.GetStudentResultDetailsAsync(examId, studentId);
+        return await examResultAppService.GetStudentResultDetailsAsync(examId, studentId, divisionId);
+    }
+
+    [HttpGet("students")]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
+    public Task<List<StudentResultListItemDto>> GetStudentResultsAsync([FromQuery] Guid examId, [FromQuery] Guid divisionId)
+    {
+        return examResultAppService.GetStudentResultsAsync(examId, divisionId);
     }
 }

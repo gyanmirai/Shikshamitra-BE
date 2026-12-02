@@ -36,18 +36,23 @@ public partial class StudentAcademic360AppService
 			StartTime = exam.ExamSubjects.Min(subject => subject.StartTime),
 			EndTime = exam.ExamSubjects.Max(subject => subject.EndTime)
 		}));
-		var marks = (await examMarkRepository.GetQueryableAsync()).Where(mark =>
-			mark.StudentId == student.Id && mark.DivisionId == student.DivisionId && visible.Any(exam => exam.Id == mark.ExamId));
-		var headers = await AsyncExecuter.ToListAsync((await resultHeaderRepository.GetQueryableAsync()).Where(header =>
+		var headerQuery = (await resultHeaderRepository.GetQueryableAsync()).Where(header =>
 			header.DivisionId == student.DivisionId && visible.Any(exam => exam.Id == header.ExamId) &&
-			(header.Status == ExamResultStatus.Published || header.Status == ExamResultStatus.Frozen))
-			.Select(header => new { header.Id, header.ExamId, header.Status, header.PublishedOn }));
-		var details = await AsyncExecuter.ToListAsync((await resultDetailRepository.GetQueryableAsync()).Where(detail =>
-			detail.StudentId == student.Id && detail.DivisionId == student.DivisionId && visible.Any(exam => exam.Id == detail.ExamId))
-			.Select(detail => new { detail.ResultHeaderId, detail.TotalMaxMarks, detail.TotalObtainedMarks, detail.Percentage, detail.Grade, detail.ClassRank }));
-		var markTotals = await AsyncExecuter.ToListAsync(marks.GroupBy(mark => mark.ExamId).Select(group => new
+			(header.Status == ExamResultStatus.Published || header.Status == ExamResultStatus.Frozen));
+		var detailQuery = (await resultDetailRepository.GetQueryableAsync()).Where(detail =>
+			detail.StudentId == student.Id && detail.DivisionId == student.DivisionId &&
+			headerQuery.Any(header => header.Id == detail.ResultHeaderId && header.ExamId == detail.ExamId));
+		var headers = await AsyncExecuter.ToListAsync(headerQuery.Select(header => new { header.Id, header.ExamId, header.PublishedOn }));
+		var details = await AsyncExecuter.ToListAsync(detailQuery.Select(detail => new
 		{
-			ExamId = group.Key, Obtained = group.Sum(mark => mark.IsAbsent ? 0 : mark.MarksObtained ?? 0)
+			detail.ResultHeaderId, detail.TotalMaxMarks, detail.TotalObtainedMarks, detail.Percentage, detail.Grade, detail.ClassRank, detail.ResultStatus
+		}));
+		var marks = (await examMarkRepository.GetQueryableAsync()).Where(mark =>
+			mark.StudentId == student.Id && mark.DivisionId == student.DivisionId && visible.Any(exam => exam.Id == mark.ExamId) &&
+			(mark.IsPublished || detailQuery.Any(detail => detail.ExamId == mark.ExamId)));
+		var markTotals = await AsyncExecuter.ToListAsync(marks.Where(mark => !mark.IsAbsent && mark.MarksObtained.HasValue).GroupBy(mark => mark.ExamId).Select(group => new
+		{
+			ExamId = group.Key, Obtained = group.Sum(mark => mark.MarksObtained)
 		}));
 		var names = await LoadSubjectNamesAsync(await AsyncExecuter.ToListAsync(visible.SelectMany(exam => exam.ExamSubjects.Select(subject => subject.SubjectId)).Distinct()));
 		var subjectRows = await AsyncExecuter.ToListAsync(
@@ -58,7 +63,7 @@ public partial class StudentAcademic360AppService
 			select new
 			{
 				ExamId = exam.Id, subject.SubjectId, subject.TotalMarks,
-				Mark = mark == null || mark.IsAbsent ? (double?)null : mark.MarksObtained ?? 0,
+				Mark = mark == null || mark.IsAbsent ? (double?)null : mark.MarksObtained,
 				IsAbsent = mark == null ? (bool?)null : mark.IsAbsent
 			});
 		var totalsByExam = markTotals.ToDictionary(row => row.ExamId, row => row.Obtained);
@@ -72,15 +77,15 @@ public partial class StudentAcademic360AppService
 			var total = detail?.TotalMaxMarks ?? exam.TotalMarks;
 			var obtained = detail?.TotalObtainedMarks ?? totalsByExam.GetValueOrDefault(exam.Id);
 			var status = ResolveExamStatus(exam.Status, exam.ExamDate, exam.StartTime, exam.EndTime);
-			var grading = ResolveGradingStatus(status, header?.Status);
+			var grading = ResolveGradingStatus(status, detail != null, header != null);
 			return new StudentAcademic360ExamResultDto
 			{
 				ExamId = exam.Id, ExamName = exam.ExamName, ExamDate = exam.ExamDate,
 				StartDate = exam.StartTime, EndDate = exam.EndTime, ExamStatus = status,
-				GradingStatus = grading, ResultStatus = grading, ResultAvailable = header != null,
-				ResultPublishedDate = header?.PublishedOn, Rank = detail?.ClassRank,
+				GradingStatus = grading, ResultStatus = detail?.ResultStatus.ToString() ?? grading, ResultAvailable = detail != null,
+				ResultPublishedDate = detail != null ? header?.PublishedOn : null, Rank = detail?.ClassRank,
 				TotalMarks = total, ObtainedMarks = obtained, Grade = detail?.Grade ?? string.Empty,
-				Percentage = detail?.Percentage ?? (total <= 0 ? 0 : Math.Round(obtained * 100d / total, 2)),
+				Percentage = detail?.Percentage,
 				Subjects = subjectsByExam[exam.Id].Select(subject => new StudentSubjectMarkDto
 				{
 					SubjectName = names.GetValueOrDefault(subject.SubjectId, "Subject"),
@@ -92,7 +97,7 @@ public partial class StudentAcademic360AppService
 	}
 
 	private static bool IsExamGradingCompleted(StudentAcademic360ExamResultDto exam) =>
-		exam.ResultAvailable || exam.GradingStatus.Equals("Completed", StringComparison.OrdinalIgnoreCase);
+		exam.ResultAvailable;
 
 	private static IEnumerable<StudentAcademic360ExamResultDto> FilterDetailExams(
 		IEnumerable<StudentAcademic360ExamResultDto> exams, StudentAcademic360Input input)
@@ -108,11 +113,14 @@ public partial class StudentAcademic360AppService
 		return exams;
 	}
 
+	private static IEnumerable<double> RecordedExamScores(IEnumerable<StudentAcademic360ExamResultDto> exams) =>
+		exams.Where(exam => exam.ResultAvailable && !exam.ResultStatus.Equals("Absent", StringComparison.OrdinalIgnoreCase))
+			.Select(exam => exam.Percentage).OfType<double>();
+
 	private static StudentAcademic360ExamSummaryDto BuildExamSummary(IReadOnlyCollection<StudentAcademic360ExamResultDto> exams)
 	{
 		var completed = exams.Where(IsExamGradingCompleted).ToList();
-		var scores = completed.Where(exam => exam.Percentage > 0 || exam.TotalMarks > 0)
-			.Select(exam => exam.Percentage > 0 ? exam.Percentage : exam.ObtainedMarks * 100d / exam.TotalMarks).ToList();
+		var scores = RecordedExamScores(completed).ToList();
 		return new StudentAcademic360ExamSummaryDto
 		{
 			Total = exams.Count, Upcoming = exams.Count - completed.Count, Completed = completed.Count,

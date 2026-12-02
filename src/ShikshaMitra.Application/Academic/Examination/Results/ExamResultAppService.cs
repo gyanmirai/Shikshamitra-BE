@@ -16,6 +16,7 @@ using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 using Volo.Abp.Users;
@@ -592,39 +593,26 @@ public partial class ExamResultAppService(
     }
 
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
-    public async Task<StudentResultViewDto> GetStudentResultDetailsAsync(Guid examId, Guid studentId)
+    public async Task<StudentResultViewDto> GetStudentResultDetailsAsync(Guid examId, Guid studentId, Guid? divisionId = null)
     {
         var student = await studentRepository.GetAsync(studentId);
-        var exam = await GetScopedExamAsync(examId, student.DivisionId);
+        divisionId ??= student.DivisionId;
+        var exam = await GetScopedExamAsync(examId, divisionId);
 
-        // Fetch standard and division names
-        var standardName = student.StandardId.HasValue 
-            ? (await standardRepository.FindAsync(student.StandardId.Value))?.Name ?? "—"
-            : "—";
-        var divisionName = student.DivisionId.HasValue
-            ? (await divisionRepository.FindAsync(student.DivisionId.Value))?.Name ?? "—"
-            : "—";
-
-        // Load result detail for the student
         var header = await resultHeaderRepository.FirstOrDefaultAsync(
-            h => h.ExamId == examId && h.DivisionId == student.DivisionId);
-        
-        ExamResultDetail? detail = null;
-        int totalStudentsCount = 0;
-        if (header != null)
-        {
-            detail = await resultDetailRepository.FirstOrDefaultAsync(
-                d => d.ResultHeaderId == header.Id && d.StudentId == studentId);
-            totalStudentsCount = (int)await resultDetailRepository.CountAsync(d => d.ResultHeaderId == header.Id);
-        }
+            item => item.ExamId == examId && item.DivisionId == divisionId);
+        var detail = header == null ? null : await resultDetailRepository.FirstOrDefaultAsync(
+            item => item.ResultHeaderId == header.Id && item.StudentId == studentId &&
+                item.ExamId == examId && item.DivisionId == divisionId);
+        if (detail == null)
+            throw new EntityNotFoundException(typeof(ExamResultDetail));
 
-        // Attendance (pseudo-random rate but stable based on student RollNo or GrNo, same as frontend)
-        var rollNoNum = student.RollNo ?? 1;
-        var attendanceRate = 85 + (rollNoNum * 7) % 15;
-
-        // Load marks
+        var standardName = (await standardRepository.FindAsync(exam.StandardId))?.Name ?? "—";
+        var divisionName = (await divisionRepository.FindAsync(detail.DivisionId))?.Name ?? "—";
+        var totalStudentsCount = (int)await resultDetailRepository.CountAsync(
+            item => item.ResultHeaderId == detail.ResultHeaderId);
         var marks = await examMarkRepository.GetListAsync(
-            m => m.ExamId == examId && m.StudentId == studentId);
+            mark => mark.ExamId == examId && mark.StudentId == studentId && mark.DivisionId == detail.DivisionId);
 
         var applicableSubjectIdsByStudent = await subjectApplicabilityResolver.ResolveAsync(exam, [student]);
         var applicableSubjectIds = applicableSubjectIdsByStudent[student.Id];
@@ -667,8 +655,6 @@ public partial class ExamResultAppService(
         }
 
         var subjectMarks = new List<StudentSubjectMarkDto>();
-        double totalMaxMarks = applicableExamSubjects.Sum(s => s.TotalMarks ?? 0);
-        double totalObtainedMarks = 0;
 
         foreach (var examSub in applicableExamSubjects)
         {
@@ -679,41 +665,36 @@ public partial class ExamResultAppService(
             string marksObtainedStr = "—";
             string subjectGrade = "—";
             string subjectRemarks = "—";
-            bool isSubjectPassed = false;
+            bool? isSubjectPassed = null;
 
-            if (mark != null)
+            if (mark?.IsAbsent == true)
             {
-                if (mark.IsAbsent)
+                marksObtainedStr = "Ab";
+                subjectRemarks = "Absent";
+            }
+            else if (mark?.MarksObtained is double obtained)
+            {
+                marksObtainedStr = obtained.ToString("F2");
+
+                // Load specific grading scale for this subject if available
+                ICollection<GradeRange>? subRanges = null;
+                double subScaleTotal = 100.0;
+                if (examSub.GradeScalingId.HasValue && scaleMap.TryGetValue(examSub.GradeScalingId.Value, out var subScaleInfo))
                 {
-                    marksObtainedStr = "Ab";
-                    subjectRemarks = "Absent";
+                    subRanges = subScaleInfo.Ranges;
+                    subScaleTotal = subScaleInfo.ScaleTotal;
                 }
                 else
                 {
-                    var obtained = mark.MarksObtained ?? 0;
-                    totalObtainedMarks += obtained;
-                    marksObtainedStr = obtained.ToString("F2");
-
-                    // Load specific grading scale for this subject if available
-                    ICollection<GradeRange>? subRanges = null;
-                    double subScaleTotal = 100.0;
-                    if (examSub.GradeScalingId.HasValue && scaleMap.TryGetValue(examSub.GradeScalingId.Value, out var subScaleInfo))
-                    {
-                        subRanges = subScaleInfo.Ranges;
-                        subScaleTotal = subScaleInfo.ScaleTotal;
-                    }
-                    else
-                    {
-                        subRanges = gradeRanges;
-                        subScaleTotal = scaleTotal;
-                    }
-
-                    subjectGrade = ComputeGrade(obtained, maxMarksVal, subRanges, subScaleTotal);
-                    subjectRemarks = GetRemarksFromGrade(subjectGrade);
-
-                    var passingMarksVal = examSub.PassingMarks ?? (maxMarksVal * 0.33);
-                    isSubjectPassed = obtained >= passingMarksVal;
+                    subRanges = gradeRanges;
+                    subScaleTotal = scaleTotal;
                 }
+
+                subjectGrade = ComputeGrade(obtained, maxMarksVal, subRanges, subScaleTotal);
+                subjectRemarks = GetRemarksFromGrade(subjectGrade);
+
+                var passingMarksVal = examSub.PassingMarks ?? (maxMarksVal * 0.33);
+                isSubjectPassed = obtained >= passingMarksVal;
             }
 
             subjectMarks.Add(new StudentSubjectMarkDto
@@ -727,62 +708,24 @@ public partial class ExamResultAppService(
             });
         }
 
-        string overallPct = "—";
-        string overallGrade = "—";
-        string overallStatus = "—";
-        int overallRank = 1;
-        var displayTotalMaxMarks = totalMaxMarks;
-        var displayTotalObtainedMarks = totalObtainedMarks;
-
-        if (detail != null)
-        {
-            displayTotalMaxMarks = detail.TotalMaxMarks;
-            displayTotalObtainedMarks = detail.TotalObtainedMarks;
-            overallPct = $"{detail.Percentage}%";
-            overallGrade = detail.Grade;
-            overallStatus = detail.ResultStatus.ToString().ToUpper();
-            overallRank = detail.ClassRank ?? 1;
-        }
-        else
-        {
-            // If result header not generated, compute overall dynamically
-            var isAbsent = applicableExamSubjects.Count == 0 || marks.Count == 0 || marks.All(m => m.IsAbsent);
-            if (!isAbsent && totalMaxMarks > 0)
-            {
-                var pct = Math.Round(totalObtainedMarks / totalMaxMarks * 100, 2);
-                overallPct = $"{pct}%";
-                overallGrade = ComputeGrade(totalObtainedMarks, totalMaxMarks, gradeRanges, scaleTotal);
-
-                var failedAnySubject = applicableExamSubjects.Any(s =>
-                {
-                    var mark = marks.FirstOrDefault(m => m.SubjectId == s.SubjectId);
-                    if (mark == null || mark.IsAbsent) return true;
-                    var passingMarksVal = s.PassingMarks ?? ((s.TotalMarks ?? 100.0) * 0.33);
-                    return (mark.MarksObtained ?? 0) < passingMarksVal;
-                });
-
-                overallStatus = failedAnySubject ? "FAIL" : "PASS";
-            }
-        }
-
         return new StudentResultViewDto
         {
             StudentId = studentId,
-            StudentName = $"{student.FirstName} {student.LastName}".Trim(),
+            StudentName = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }
+                .Where(name => !string.IsNullOrWhiteSpace(name))),
             GrNo = student.GrNo?.ToString() ?? "—",
             RollNo = student.RollNo?.ToString() ?? "—",
             DateOfBirth = student.AdditionalDetail?.DateOfBirth?.ToString("dd MMM yyyy") ?? "—",
             ClassName = standardName,
             DivisionName = divisionName,
             ExamName = exam.ExamName,
-            Grade = overallGrade,
-            Rank = overallRank,
-            TotalStudentsInClass = totalStudentsCount > 0 ? totalStudentsCount : 1,
-            TotalMarks = displayTotalMaxMarks.ToString("F2"),
-            ObtainedMarks = displayTotalObtainedMarks.ToString("F2"),
-            Percentage = overallPct,
-            AttendancePercentage = $"{attendanceRate}%",
-            Status = overallStatus,
+            Grade = detail.Grade,
+            Rank = detail.ClassRank,
+            TotalStudentsInClass = totalStudentsCount,
+            TotalMarks = detail.TotalMaxMarks.ToString("F2"),
+            ObtainedMarks = detail.TotalObtainedMarks.ToString("F2"),
+            Percentage = $"{detail.Percentage}%",
+            Status = detail.ResultStatus.ToString().ToUpperInvariant(),
             Subjects = subjectMarks
         };
     }

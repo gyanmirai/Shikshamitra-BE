@@ -182,6 +182,7 @@ The ordering migration backfills the existing creation sequence once; subsequent
 Apply all pending migrations before starting the updated backend, then deploy the frontend.
 `20261026110754_RepairAcademicStageOrderColumn` repairs databases that applied the earlier class/division version of `20261026051530_AddAcademicSiblingOrder` before stage ordering was added.
 It adds and backfills the stage column only when missing, creates the stage order index when needed, and preserves existing saved positions.
+`20261201120000_RepairLegacyAcademicGradeOrder` corrects the saved positions of standard grade bands and Nursery, LKG, UKG, and classes 1–12 still in creation order. Custom entries retain their positions, and groups whose saved order differs from creation order retain that order.
 An already-recorded migration ID is skipped by EF; restarting the API alone cannot repair PostgreSQL error `42703` for a missing `academic_EducationMediumStages.SortOrder` column.
 The [frontend guide](../../../../Shikshamitra-FE/docs/institute-setup/workflows.md#academic-hierarchy-standard-and-division-dialogs) owns the dialog workflow.
 

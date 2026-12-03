@@ -66,6 +66,7 @@ public class RejectChargeRequest
 
 public class GetChargesRequest
 {
+	public bool AwaitingMyReview { get; set; }
 	public Guid AcademicYearId { get; set; }
 
 	public int Page { get; set; } = 1;

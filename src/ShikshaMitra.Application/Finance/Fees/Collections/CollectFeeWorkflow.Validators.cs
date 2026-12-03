@@ -16,7 +16,7 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 
 public partial class CollectFeeWorkflow
 {
-	private async Task<CollectionPolicy?> ValidatePaymentChannelPolicyAsync(CollectFeeInput input)
+	private async Task<CollectionPolicy?> ValidatePaymentChannelPolicyAsync(FeeReceiptPreviewInput input)
 	{
 		if (input.FinanceFeeAccountId.HasValue)
 		{
@@ -42,7 +42,7 @@ public partial class CollectFeeWorkflow
 	}
 
 	private async Task<(Student Student, AcademicYear AcademicYear)> ValidateAndLoadStudentForCollectionAsync(
-		CollectFeeInput input)
+		FeeReceiptPreviewInput input)
 	{
 		var academicYear = await academicYearRepository.GetAsync(input.AcademicYearId, includeDetails: false);
 		var student = await AsyncExecuter.FirstOrDefaultAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == input.StudentId!.Value))
@@ -53,7 +53,7 @@ public partial class CollectFeeWorkflow
 		return (student, academicYear);
 	}
 
-	private async Task<DueFeeValidationContext> LoadAndValidateDueFeesContextAsync(CollectFeeInput input)
+	private async Task<DueFeeValidationContext> LoadAndValidateDueFeesContextAsync(FeeReceiptPreviewInput input)
 	{
 		var dueFeeMap = new Dictionary<Guid, DueFee>();
 		var feeHeadMap = new Dictionary<Guid, FeeHead>();
@@ -96,31 +96,33 @@ public partial class CollectFeeWorkflow
 	/// without it, a client could submit an arbitrary DueFeeId + amount as "late fee collected"
 	/// with no server-side check at all.
 	/// </summary>
-	private async Task<Dictionary<Guid, DueFee>> ValidateLateFeePaymentsAsync(CollectFeeInput input)
+	private async Task<LateFeeValidationContext> ValidateLateFeePaymentsAsync(FeeReceiptPreviewInput input,
+		DueFeeValidationContext fees, bool preserveAssessment)
 	{
-		if (input.LateFeePayments is not { Count: > 0 })
-		{
-			return [];
-		}
-
-		var dueFeeIds = input.LateFeePayments.Select(lfp => lfp.DueFeeId).Distinct().ToList();
-		var dueFees = await dueFeeRepository.GetListAsync(df => dueFeeIds.Contains(df.Id));
-		if (dueFees.Count != dueFeeIds.Count)
-		{
+		var dueFeeIds = input.LateFeePayments.Select(lfp => lfp.DueFeeId).Distinct().ToArray();
+		var missingIds = dueFeeIds.Where(id => !fees.DueFeeMap.ContainsKey(id)).ToList();
+		var missingDues = missingIds.Count == 0 ? [] : await dueFeeRepository.GetListAsync(df => missingIds.Contains(df.Id));
+		if (missingDues.Count != missingIds.Count)
 			throw new BusinessException(DueFeeErrorCodes.DueFeeNotFound);
-		}
 
-		var dueFeeMap = dueFees.ToDictionary(df => df.Id);
+		var dueFeeMap = dueFeeIds.Where(fees.DueFeeMap.ContainsKey)
+			.Select(id => fees.DueFeeMap[id]).Concat(missingDues).ToDictionary(due => due.Id);
 		if (dueFeeMap.Values.Any(df => input.FinanceFeeAccountId.HasValue ? df.FinanceFeeAccountId != input.FinanceFeeAccountId : df.StudentId != input.StudentId))
 		{
 			throw new BusinessException(FeeCollectionErrorCodes.InvalidDueFee);
 		}
 
-		var feeHeadIds = dueFees.Select(d => d.FeeHeadId).Distinct().ToList();
-		var heads = await feeHeadRepository.GetListAsync(x => feeHeadIds.Contains(x.Id));
-		if (heads.Any(x => x.AcademicYearId != input.AcademicYearId))
+		var headIds = dueFeeMap.Values.Select(d => d.FeeHeadId).Distinct().ToList();
+		var missingHeadIds = headIds.Where(id => !fees.FeeHeadMap.ContainsKey(id)).ToList();
+		var missingHeads = missingHeadIds.Count == 0 ? [] : await feeHeadRepository.GetListAsync(x => missingHeadIds.Contains(x.Id));
+		if (headIds.Where(fees.FeeHeadMap.ContainsKey).Select(id => fees.FeeHeadMap[id]).Concat(missingHeads)
+			.Any(head => head.AcademicYearId != input.AcademicYearId))
 			throw new BusinessException(FeeCollectionErrorCodes.InvalidDueFee);
-		var balances = await lateFeeBalanceService.GetBalancesAsync(dueFees, input.AcademicYearId, clock.Now, preserveAssessment: true);
+
+		// Preserve accrued charges before principal is applied, even for unselected late fees.
+		var dues = preserveAssessment ? fees.DueFeeMap.Values.Concat(missingDues).ToList() : dueFeeMap.Values.ToList();
+		var balances = await lateFeeBalanceService.GetBalancesAsync(dues, input.AcademicYearId, clock.Now,
+			preserveAssessment: preserveAssessment);
 		foreach (var lfp in input.LateFeePayments)
 		{
 			var ceiling = balances[lfp.DueFeeId].PendingAmount;
@@ -130,10 +132,13 @@ public partial class CollectFeeWorkflow
 					.WithData("DueFeeId", lfp.DueFeeId).WithData("Ceiling", ceiling).WithData("Amount", lfp.Amount);
 			}
 		}
-		return dueFeeMap;
+		return new(dueFeeMap, balances);
 	}
 
-	private async Task<ChargeValidationContext> LoadAndValidateChargesContextAsync(CollectFeeInput input)
+	private sealed record LateFeeValidationContext(
+		Dictionary<Guid, DueFee> DueFeeMap, Dictionary<Guid, LateFeeBalanceService.Balance> Balances);
+
+	private async Task<ChargeValidationContext> LoadAndValidateChargesContextAsync(FeeReceiptPreviewInput input)
 	{
 		var chargeMap = new Dictionary<Guid, Charge>();
 		var pendingChargeMap = new Dictionary<Guid, double>();

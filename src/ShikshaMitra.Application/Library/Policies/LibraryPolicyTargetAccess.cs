@@ -59,7 +59,9 @@ public class LibraryPolicyTargetAccess(ILibraryAccessService access,
 		var mediumIds = mediumRows.Select(x => x.Id).ToList();
 		var stageRows = await stages.GetListAsync(x => mediumIds.Contains(x.EducationMediumId));
 		var stageIds = stageRows.Select(x => x.Id).ToList();
-		var standardRows = await standards.GetListAsync(x => stageIds.Contains(x.EducationMediumStageId));
+		var standardRows = await standards.AsyncExecuter.ToListAsync((await standards.GetQueryableAsync())
+			.Where(x => Enumerable.Contains(stageIds, x.EducationMediumStageId))
+			.OrderByAcademicHierarchy());
 		var mediumById = mediumRows.ToDictionary(x => x.Id);
 		var boardById = boardRows.ToDictionary(x => x.Id);
 		var stageById = stageRows.ToDictionary(x => x.Id);
@@ -79,7 +81,7 @@ public class LibraryPolicyTargetAccess(ILibraryAccessService access,
 			Sections = (await sections.GetListAsync()).OrderBy(x => x.SectionName).Select(x => new NamedIdDto { Id = x.Id, Name = x.SectionName ?? string.Empty }).ToList(),
 			Stages = stageRows.Where(x => Allowed(x)).OrderBy(x => x.Name).Select(x => new LibraryPolicyScopeOptionDto
 			{ Id = x.Id, Name = StageName(x), ParentId = x.EducationMediumId, ParentName = mediumById[x.EducationMediumId].Name }).ToList(),
-			Standards = standardRows.Where(x => Allowed(stageById[x.EducationMediumStageId], x.Id)).OrderBy(x => x.Name)
+			Standards = standardRows.Where(x => Allowed(stageById[x.EducationMediumStageId], x.Id))
 				.Select(x => new LibraryPolicyScopeOptionDto { Id = x.Id, Name = x.Name, ParentId = x.EducationMediumStageId, ParentName = StageName(stageById[x.EducationMediumStageId]) }).ToList()
 		};
 	}

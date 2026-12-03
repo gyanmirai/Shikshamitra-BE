@@ -146,7 +146,7 @@ public class ConcessionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		string requestInputSnapshotJson,
 		string typeRequirementsSnapshotJson)
 	{
-		EnsureDraft();
+		EnsureEditable();
 		var dueFeeIds = selectedDueFeeIds.Where(x => x != Guid.Empty).Distinct().OrderBy(x => x).ToList();
 		if (dueFeeIds.Count == 0 || string.IsNullOrWhiteSpace(requestInputSnapshotJson) ||
 			string.IsNullOrWhiteSpace(typeRequirementsSnapshotJson))
@@ -210,9 +210,11 @@ public class ConcessionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void ReplaceFeeHeadMappings(IEnumerable<ConcessionFeeHeadMapping> mappings)
 	{
-		EnsureDraft();
+		EnsureEditable();
 
 		var incoming = mappings.ToList();
+		if (Status == ConcessionRequestStatus.Pending && incoming.Sum(x => x.FeeHeadConcessionAmount) <= 0m)
+			throw new BusinessException(FinanceConcessionErrorCodes.NoEligibleOutstanding);
 		var incomingFeeHeadIds = incoming.Select(m => m.FeeHeadId).ToHashSet();
 
 		// Remove stale mappings — EF Core emits DELETE only for these
@@ -244,7 +246,7 @@ public class ConcessionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void ReplaceDocuments(IEnumerable<ConcessionRequestDocument> documents)
 	{
-		EnsureDraft();
+		EnsureEditable();
 
 		var replacements = documents.ToList();
 		var replacementDocumentIds = replacements.Select(x => x.DocumentId).ToHashSet();
@@ -273,7 +275,7 @@ public class ConcessionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void UpdateRemarks(string? remarks)
 	{
-		EnsureDraft();
+		EnsureEditable();
 		Remarks = remarks;
 	}
 
@@ -381,11 +383,17 @@ public class ConcessionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void ChangePolicySnapshot(Guid concessionPolicyId, Guid concessionPolicyVersionId)
 	{
-		EnsureDraft();
+		EnsureEditable();
 		if (concessionPolicyId == Guid.Empty || concessionPolicyVersionId == Guid.Empty)
 			throw new BusinessException(FinanceConcessionErrorCodes.ConfigurationSnapshotInvalid);
 		ConcessionPolicyId = concessionPolicyId;
 		ConcessionPolicyVersionId = concessionPolicyVersionId;
+	}
+
+	public void EnsureEditable()
+	{
+		if (Status != ConcessionRequestStatus.Pending)
+			EnsureDraft();
 	}
 
 	public void EnsurePending()

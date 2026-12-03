@@ -201,6 +201,8 @@ public partial class FeeRefundAppService
         if (request.WorkflowVersion == 1)
             throw new BusinessException(FeeRefundErrorCodes.IllegalStatusTransition);
         await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
+        await EnsureRefundVisibleAsync(request);
+        await EnsureMakerCheckerAsync(request, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.StartReview);
         request.MarkUnderReview(currentUser.GetId());
         await feeRefundRepository.UpdateAsync(request, autoSave: true);
         await WriteAuditAsync(request, FinanceAuditActions.Update,
@@ -408,7 +410,7 @@ public partial class FeeRefundAppService
         if (request.WorkflowVersion == 1 &&
             (request.CreatorId == CurrentUser.Id || request.SubmittedByUserId == CurrentUser.Id))
             throw new BusinessException(FeeRefundErrorCodes.MakerCheckerViolation);
-        if (request.CreatorId == CurrentUser.Id)
+        if (request.CreatorId == CurrentUser.Id || request.SubmittedByUserId == CurrentUser.Id)
             throw new BusinessException(FeeRefundErrorCodes.MakerCheckerViolation);
         // Admission accounts have no class placement; only a school admin can check them.
         if (!request.StudentId.HasValue)
@@ -419,11 +421,11 @@ public partial class FeeRefundAppService
                     "Admission-account refund approval requires a school admin.");
             return;
         }
-        var makerId = request.SubmittedByUserId ?? request.CreatorId ?? Guid.Empty;
+        var makerId = request.CreatorId ?? request.SubmittedByUserId ?? Guid.Empty;
         await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
             makerId, request.StudentId.Value, request.AcademicYearId,
             ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, decisionPermission,
-            useRefundHistory: true);
+            useRefundHistory: true, requestId: request.Id, familyAction: "refund_create");
     }
 
     private static void EnsureSettlementMethodAllowed(FeeRefundRequest request, string method)

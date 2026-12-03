@@ -79,6 +79,7 @@ public partial class FeeAdjustmentAppService
                     request.AppliedAmount,
                     request.RemainingAmount,
                     AllocationCount = request.TargetAllocations.Count,
+                    Lines = request.TargetAllocations.Select(line => new { line.DueFeeId, line.Amount }).ToList(),
                 });
 
         await uow.CompleteAsync();
@@ -154,33 +155,34 @@ public partial class FeeAdjustmentAppService
         await EnsureCurrentReviewerCanDecideAsync(request,
             ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve);
         request.EnsureCanApply();
+        if (request.Kind == FeeAdjustmentKind.UnpaidTransfer && !request.AppliesToSelectedInstallments)
+            throw new BusinessException(FeeAdjustmentErrorCodes.LegacyUnpaidTransferStarted);
         if (request.Kind == FeeAdjustmentKind.PaidCredit && !request.HasPaidCreditReservation)
             throw new BusinessException(FeeAdjustmentErrorCodes.PaidCreditTransferUnavailable);
         var feeHeads = await feeHeadRepository.GetListAsync(head => head.AcademicYearId == request.AcademicYearId);
         var headIds = feeHeads.Select(head => head.Id).ToList();
         var headNames = feeHeads.ToDictionary(head => head.Id, head => head.Name);
-        var sourceIds = request.SourceLines.Select(line => line.DueFeeId).ToList();
-        var unpaidTransfer = request.Kind == FeeAdjustmentKind.UnpaidTransfer;
-        var dueFees = await dueFeeRepository.GetListAsync(
-            df => df.StudentId == request.StudentId && headIds.Contains(df.FeeHeadId) &&
-                df.OutstandingAmount > 0.001m &&
-                (!unpaidTransfer || !sourceIds.Contains(df.Id)));
-        var pendingFees = dueFees.OrderBy(df => df.Year).ThenBy(df => df.Month)
-            .Select(df => new FeeAdjustmentPendingFeeDto
+        var selected = request.AppliesToSelectedInstallments
+            ? await feeAdjustmentManager.GetSelectedInstallmentsAsync(request)
+            : (await dueFeeRepository.GetListAsync(df => df.StudentId == request.StudentId &&
+                headIds.Contains(df.FeeHeadId) && df.OutstandingAmount > 0.001m))
+                .OrderBy(df => df.Year).ThenBy(df => df.Month).ThenBy(df => df.Id)
+                .Select(df => (Due: df, Amount: Math.Min((double)df.OutstandingAmount, request.RemainingAmount)))
+                .ToList();
+        var pendingFees = selected
+            .Select(line => new FeeAdjustmentPendingFeeDto
             {
-                InstallmentId = df.Id, DueFeeId = df.Id,
-                InstallmentLabel = FormatMonthLabel(df.Month, df.Year),
-                MonthOrder = (int)df.Month, FeeHeadId = df.FeeHeadId,
-                FeeHeadName = headNames.GetValueOrDefault(df.FeeHeadId, string.Empty),
-                TotalFees = (double)df.EffectiveObligationAmount, PaidAmount = (double)df.PaidAmount,
-                PendingAmount = (double)df.OutstandingAmount, DueAmount = (double)df.OutstandingAmount,
-                MaxApplicableAmount = unpaidTransfer
-                    ? request.RemainingAmount
-                    : Math.Min((double)df.OutstandingAmount, request.RemainingAmount),
+                InstallmentId = line.Due.Id, DueFeeId = line.Due.Id,
+                InstallmentLabel = line.Due.GetDisplayInstallmentLabel(),
+                MonthOrder = (int)line.Due.Month, FeeHeadId = line.Due.FeeHeadId,
+                FeeHeadName = headNames.GetValueOrDefault(line.Due.FeeHeadId, string.Empty),
+                TotalFees = (double)line.Due.EffectiveObligationAmount, PaidAmount = (double)line.Due.PaidAmount,
+                PendingAmount = (double)line.Due.OutstandingAmount, DueAmount = (double)line.Due.OutstandingAmount,
+                MaxApplicableAmount = line.Amount,
             }).ToList();
         return new FeeAdjustmentApplyContextDto
         {
-            Kind = request.Kind,
+            Kind = request.AppliesToSelectedInstallments ? FeeAdjustmentKind.OutstandingReduction : request.Kind,
             AdjustmentId = request.Id, StudentId = request.StudentId,
             ApprovedAmount = request.RequestedAmount, RemainingAmount = request.RemainingAmount,
             TotalPendingFees = pendingFees.Sum(fee => fee.PendingAmount), PendingFees = pendingFees,

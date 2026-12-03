@@ -1,8 +1,12 @@
 using System;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Application.Finance.Fees.Receipts;
+using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
+using Volo.Abp.BlobStoring;
 using Volo.Abp.Data;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
 using Xunit;
@@ -38,6 +42,26 @@ public partial class SchoolIdentityIntegration_Tests
 		json["schoolPhone"]!.GetValue<string>().ShouldBe("9876543210");
 		json["schoolEmail"]!.GetValue<string>().ShouldBe("office@example.test");
 		json["schoolWebsite"]!.GetValue<string>().ShouldBe("https://school.example.test");
+
+		var receiptHeader = await GetRequiredService<IReceiptSchoolIdentityReader>()
+			.ReadAsync(null, null, null, null);
+		receiptHeader.Name.ShouldBe("Sample School");
+		receiptHeader.Address.ShouldBe("School Road, Surat, Gujarat, 395001, India");
+		receiptHeader.Logo.ShouldBeNull();
+
+		var logoId = Guid.NewGuid();
+		var blobName = $"test-school-logo/{logoId:N}.png";
+		await GetRequiredService<IBlobContainer>().SaveAsync(blobName, Png);
+		var logo = new SchoolIdentityAsset(logoId, tenant.Id, SchoolIdentityAssetKind.Logo,
+			blobName, "logo.png", "image/png", Png.Length, 1400, 300, null, null);
+		logo.Retain();
+		await GetRequiredService<IRepository<SchoolIdentityAsset, Guid>>().InsertAsync(logo, true);
+		var profile = new SchoolIdentityProfile(Guid.NewGuid(), tenant.Id);
+		profile.Replace(new() { Logo = new() { Mode = SchoolIdentityAssetMode.Custom, AssetId = logoId } },
+			profile.ConcurrencyStamp);
+		await GetRequiredService<IRepository<SchoolIdentityProfile, Guid>>().InsertAsync(profile, true);
+		(await GetRequiredService<IReceiptSchoolIdentityReader>().ReadAsync(null, null, null, null))
+			.Logo.ShouldBe(Png);
 	});
 
 	[Fact]

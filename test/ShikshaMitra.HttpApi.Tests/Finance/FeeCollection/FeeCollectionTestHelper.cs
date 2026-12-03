@@ -65,7 +65,7 @@ public static class FeeCollectionTestHelper
         IServiceProvider services,
         Guid studentId,
         Guid feeHeadId,
-        double amount = 1000d)
+        double amount = 1000d, MonthEnum month = MonthEnum.June, bool isOneTime = false)
     {
         using var scope = services.CreateScope();
         var dueFeeRepo = scope.ServiceProvider.GetRequiredService<IDueFeeRepository>();
@@ -81,11 +81,11 @@ public static class FeeCollectionTestHelper
                 tenantId: Guid.Parse("11111111-1111-1111-1111-111111111111"),
                 studentId: studentId,
                 feeHeadId: feeHeadId,
-                month: MonthEnum.June,
+                month: month,
                 year: 2025,
-                isOneTime: false,
+                isOneTime: isOneTime,
                 amount: (decimal)amount,
-                dueDate: new DateTime(2025, 6, 10));
+                dueDate: new DateTime(2025, (int)month + 1, 10));
 
             await dueFeeRepo.InsertAsync(dueFee, autoSave: true);
             await uow.CompleteAsync();

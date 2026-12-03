@@ -3,6 +3,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using System;
 using System.Threading;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -32,6 +33,10 @@ public class FeeCollectionAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.Add)]
 	public Task<CollectFeeOutput> CollectFeeAsync(CollectFeeInput input)
 		=> collectFeeWorkflow.CollectFeeAsync(input);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.Add)]
+	public Task<List<FeeReceiptPreviewDto>> PreviewReceiptAsync(FeeReceiptPreviewInput input, CancellationToken cancellationToken = default)
+		=> collectFeeWorkflow.PreviewReceiptAsync(input, cancellationToken);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View)]
 	public Task<FeeCollectFormDto> GetCollectFormAsync(

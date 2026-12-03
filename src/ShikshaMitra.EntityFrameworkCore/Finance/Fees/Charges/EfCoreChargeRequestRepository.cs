@@ -313,6 +313,8 @@ public class EfCoreChargeRequestRepository(
 		ChargeRequestReadScope scope)
 	{
 		var studentIds = scope.StudentIds.Distinct().ToArray();
+		if (scope.ReviewRequestIds is { } reviewRequestIds)
+			requests = requests.Where(request => reviewRequestIds.Contains(request.Id));
 		return requests.Where(request =>
 			allLines.Any(line => line.ChargeRequestId == request.Id) &&
 			!allLines.Any(line => line.ChargeRequestId == request.Id &&

@@ -10,6 +10,7 @@ using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Academic.ClassTeacher;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Common;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -106,11 +107,14 @@ public class ChargeCoreApi_Tests : ChargeApiTestsBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Class_teacher_charge_in_no_approval_category_still_requires_manager_review()
+	public async Task Class_teacher_charge_is_reviewable_by_both_reporting_managers()
 	{
 		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
 		var categoryId = await ChargeTestHelper.CreateChargeCategoryAsync(Client, isApprovalRequired: false);
 		var userId = Guid.NewGuid();
+		var hodId = Guid.NewGuid();
+		var principalId = Guid.NewGuid();
+		var unrelatedId = Guid.NewGuid();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		using (var scope = Factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
@@ -118,33 +122,75 @@ public class ChargeCoreApi_Tests : ChargeApiTestsBase
 			.Begin(requiresNew: true, isTransactional: true))
 		{
 			var services = scope.ServiceProvider;
-			var user = new IdentityUser(userId, $"charge-teacher-{userId:N}",
-				$"charge-teacher-{userId:N}@example.test", tenantId);
-			user.AddRole(Factory.SeededRoleId);
-			await services.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(user, autoSave: true);
-			var employee = await services.GetRequiredService<EmployeeManager>().CreateEmployeeAsync(
-				userId, Factory.SeededRoleId, "Charge", "Teacher", null, "Charge Teacher",
-				EmployeeStatusType.Active, null, panNo: "ABCDE1234F", adharNo: "900000000002",
-				employeeGroup: EmployeeGroupType.Teaching);
-			await services.GetRequiredService<IRepository<Employee, Guid>>().InsertAsync(employee, autoSave: true);
+			async Task<Employee> AddStaffAsync(Guid id, string designation, string pan, string aadhaar,
+				Guid? reportingManagerId = null)
+			{
+				var user = new IdentityUser(id, $"charge-staff-{id:N}", $"charge-staff-{id:N}@example.test", tenantId);
+				user.AddRole(Factory.SeededRoleId);
+				await services.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(user, autoSave: true);
+				var employee = await services.GetRequiredService<EmployeeManager>().CreateEmployeeAsync(
+					id, Factory.SeededRoleId, "Charge", designation, null, designation,
+					EmployeeStatusType.Active, null, panNo: pan, adharNo: aadhaar,
+					employeeGroup: EmployeeGroupType.Teaching);
+				if (reportingManagerId.HasValue)
+					employee.AssignReportingManager(reportingManagerId.Value);
+				await services.GetRequiredService<IRepository<Employee, Guid>>().InsertAsync(employee, autoSave: true);
+				await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+					new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: id,
+						description: "Charge reporting review test"), autoSave: true);
+				return employee;
+			}
+			var principal = await AddStaffAsync(principalId, "Principal", "ABCBF1234F", "900000000003");
+			var hod = await AddStaffAsync(hodId, "HOD", "ABCBG1234F", "900000000004", principal.Id);
+			var employee = await AddStaffAsync(userId, "Teacher", "ABCBH1234F", "900000000005", hod.Id);
+			await AddStaffAsync(unrelatedId, "Unrelated", "ABCBJ1234F", "900000000006");
 			await services.GetRequiredService<IRepository<ClassTeacher, Guid>>().InsertAsync(
 				new ClassTeacher(Guid.NewGuid(), tenantId, Factory.SeededStandardId,
 					Factory.SeededDivisionId, employee.Id, Factory.SeededMediumId,
 					Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId,
 					Factory.SeededMediumStageId), autoSave: true);
-			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
-				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId,
-					description: "Charge teacher scope test"), autoSave: true);
 			await uow.CompleteAsync();
 		}
 		using var teacherClient = CreateClientAs(userId);
+		var input = ChargeTestHelper.BuildCreateDto(studentId, categoryId);
 		var response = await teacherClient.PostAsJsonAsync(
 			$"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}",
-			ChargeTestHelper.BuildCreateDto(studentId, categoryId), JsonOptions);
+			input, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var body = await response.Content.ReadFromJsonAsync<ChargeResponse>(JsonOptions);
 		body.ShouldNotBeNull();
 		body.Data.Status.ShouldBe((int)ShikshaMitra.Finance.Fees.Charges.ChargeStatus.Pending);
+		using var hodClient = CreateClientAs(hodId);
+		using var principalClient = CreateClientAs(principalId);
+		using var unrelatedClient = CreateClientAs(unrelatedId);
+		var query = $"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}&search={Uri.EscapeDataString(input.ChargeName)}";
+		var reviewQuery = query + "&awaitingMyReview=true&pageSize=1";
+		foreach (var reviewer in new[] { hodClient, principalClient })
+		{
+			var result = await reviewer.GetFromJsonAsync<ChargeListResponse>(reviewQuery, JsonOptions);
+			result!.TotalCount.ShouldBe(1);
+			result.Items.Single().AvailableActions.ShouldContain("Approve");
+		}
+		hodClient.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View);
+		var hodWithoutApprove = await hodClient.GetFromJsonAsync<ChargeListResponse>(reviewQuery, JsonOptions);
+		hodWithoutApprove!.TotalCount.ShouldBe(0);
+		var unrelated = await unrelatedClient.GetFromJsonAsync<ChargeListResponse>(reviewQuery, JsonOptions);
+		unrelated!.TotalCount.ShouldBe(0);
+		var ordinaryList = await unrelatedClient.GetFromJsonAsync<ChargeListResponse>(query, JsonOptions);
+		ordinaryList!.Items.Single().AvailableActions.ShouldNotContain("Approve");
+		var approval = new ApproveChargeRequest
+		{
+			ConcurrencyStamp = body.Data.ConcurrencyStamp,
+			ApprovalNotes = "Reviewed by the principal."
+		};
+		var approvalUrl = $"{BaseUrl}/{body.Data.ChargeId}/approve";
+		var unrelatedDecision = await unrelatedClient.PostAsJsonAsync(approvalUrl, approval, JsonOptions);
+		unrelatedDecision.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var approved = await principalClient.PostAsJsonAsync(approvalUrl, approval, JsonOptions);
+		approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+		var afterApproval = await principalClient.GetFromJsonAsync<ChargeListResponse>(reviewQuery, JsonOptions);
+		afterApproval!.TotalCount.ShouldBe(0);
 	}
 
 	[Fact]

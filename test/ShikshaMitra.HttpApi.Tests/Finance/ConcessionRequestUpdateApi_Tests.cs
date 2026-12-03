@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -12,11 +13,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using ShikshaMitra.Common;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
-using ShikshaMitra.Finance.FeeCollectionTests;
-using ShikshaMitra.Finance.FeeRefundTests;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.Concessions.Dtos;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
@@ -25,6 +25,7 @@ using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Seeders;
 using ShikshaMitra.Students;
 using Shouldly;
@@ -44,77 +45,19 @@ public class ConcessionRequestUpdateApi_Tests : ConcessionRequestApiTestsBase
 {
 	public ConcessionRequestUpdateApi_Tests(ConcessionUpdateApiTestFactory factory) : base(factory)
 	{
-		FeeRefundTestHelper.DefaultAcademicYearId = factory.SeededAcademicYearId;
-		FeeRefundTestHelper.DefaultBoardId = factory.SeededBoardId;
-		FeeRefundTestHelper.DefaultMediumId = factory.SeededMediumId;
-		FeeRefundTestHelper.DefaultMediumStageId = factory.SeededMediumStageId;
-		FeeRefundTestHelper.DefaultStandardId = factory.SeededStandardId;
-		FeeRefundTestHelper.DefaultDivisionId = factory.SeededDivisionId;
-		FeeCollectionTestHelper.DefaultAcademicYearId = factory.SeededAcademicYearId;
-		FeeCollectionTestHelper.DefaultMediumId = factory.SeededMediumId;
-		FeeCollectionTestHelper.DefaultStandardId = factory.SeededStandardId;
-		FeeCollectionTestHelper.DefaultDivisionId = factory.SeededDivisionId;
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Fixed_policy_draft_update_returns_the_persisted_stamp_and_can_be_submitted_immediately()
 	{
-		var (studentId, originalDueId) = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services);
-		var typeId = await ConcessionRequestTestHelper.CreateConcessionTypeAsync(Client);
 		var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
-		Guid assignmentId;
-		Guid policyId;
-		Guid versionId;
-		var headIds = new List<Guid>();
-		using (var scope = Factory.Services.CreateScope())
-		{
-			var services = scope.ServiceProvider;
-			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
-			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-			var dues = services.GetRequiredService<IDueFeeRepository>();
-			var original = await dues.GetAsync(originalDueId);
-			assignmentId = original.StudentFeeStructureId!.Value;
-			// The refund helper intentionally seeds only an assignment header. Context
-			// also resolves its structure, so provide that real prerequisite here.
-			var assignment = await services.GetRequiredService<IRepository<StudentFeeStructure, Guid>>().GetAsync(assignmentId);
-			var metadata = new FeeStructureMetadata(Guid.NewGuid(), tenantId, Factory.SeededAcademicYearId,
-				Factory.SeededBoardId, Factory.SeededMediumId, null, $"Benefit structure {Guid.NewGuid():N}");
-			await services.GetRequiredService<IRepository<FeeStructureMetadata, Guid>>().InsertAsync(metadata);
-			await services.GetRequiredService<IRepository<FeeStructure, Guid>>().InsertAsync(new FeeStructure(
-				assignment.FeeStructureStandardId, tenantId, metadata.Id, Factory.SeededStandardId, metadata.Name!));
-			var heads = services.GetRequiredService<IRepository<FeeHead, Guid>>();
-			var originalHead = await heads.GetAsync(original.FeeHeadId);
-			var policy = new ConcessionPolicy(Guid.NewGuid(), tenantId, Factory.SeededAcademicYearId,
-				new ConcessionPolicyUpdateModel($"Fixed update {Guid.NewGuid():N}", $"FU{Guid.NewGuid():N}"[..20], null,
-					ConcessionPolicyStatus.Active, false, ConcessionValueSource.PolicyFixed,
-					ConcessionCalculationMethod.FixedAmount, null, 1000m, null, null,
-					ConcessionApplyOn.AllFees, RoundingMethodType.RoundUp, AutoCreateRefund: false));
-			await services.GetRequiredService<IRepository<ConcessionPolicy, Guid>>().InsertAsync(policy);
-			var version = new FinancePolicyVersion(Guid.NewGuid(), tenantId, "concession", policy.Id,
-				policy.AcademicYearId, policy.Version, policy.PolicyName, "Active", JsonSerializer.Serialize(policy.ToSnapshot()), "created");
-			await services.GetRequiredService<IRepository<FinancePolicyVersion, Guid>>().InsertAsync(version);
-			policyId = policy.Id;
-			versionId = version.Id;
-			foreach (var amount in new[] { 58166m, 717m })
-			{
-				var head = new FeeHead(Guid.NewGuid(), tenantId, policy.AcademicYearId, originalHead.FeeCategoryId,
-					$"Update head {amount}", originalHead.Module, true, null, originalHead.IncomeCategoryId);
-				await heads.InsertAsync(head);
-				headIds.Add(head.Id);
-				var due = new DueFee(Guid.NewGuid(), tenantId, studentId, head.Id, MonthEnum.January,
-					2026, false, amount, DateTime.UtcNow);
-				due.BindAssignment(assignmentId);
-				due.ApplyPayment(amount == 717m ? amount : 1000m);
-				await dues.InsertAsync(due);
-			}
-			await uow.CompleteAsync();
-		}
-		var draftInput = new CreateConcessionDraftDto
-		{
-			StudentId = studentId, StudentFeeStructureId = assignmentId, ConcessionTypeId = typeId,
-			ConcessionPolicyId = policyId, ConcessionPolicyVersionId = versionId,
-		};
+		var (draftInput, headIds) = await SeedFixedPolicyRequestAsync(tenantId);
+		var studentId = draftInput.StudentId;
+		var assignmentId = draftInput.StudentFeeStructureId!.Value;
+		var typeId = draftInput.ConcessionTypeId;
+		var policyId = draftInput.ConcessionPolicyId;
+		var versionId = draftInput.ConcessionPolicyVersionId;
 		var draft = await ConcessionRequestTestHelper.CreateDraftAsync(Client, draftInput);
 		var inputs = headIds.Select(id => new FeeHeadConcessionDto { FeeHeadId = id, BasedOn = 0, Amount = 0m }).ToList();
 		var update = await Client.PutAsJsonAsync($"/api/concession-request/{draft.ConcessionRequestId}?academicYearId={Factory.SeededAcademicYearId}",
@@ -198,7 +141,10 @@ public class ConcessionRequestUpdateApi_Tests : ConcessionRequestApiTestsBase
 				pendingId = Guid.NewGuid();
 				var pending = new ConcessionRequest(pendingId, tenantId, studentId, assignmentId, policyId,
 					versionId, typeId, current.AcademicYearId, current.BoardId, current.EducationMediumId,
-					current.StandardId, current.DivisionId, "Existing pending request", ConcessionRequestStatus.Draft);
+					current.StandardId, current.DivisionId, "Existing pending request", ConcessionRequestStatus.Draft)
+				{
+					CreatorId = current.CreatorId,
+				};
 				foreach (var mapping in current.ConcessionFeeHeadMappings)
 					pending.ConcessionFeeHeadMappings.Add(new ConcessionFeeHeadMapping(Guid.NewGuid(), tenantId,
 						pendingId, mapping.FeeHeadId, mapping.PreConcessionFeeHeadAmount, mapping.FeeHeadConcessionAmount,
@@ -235,7 +181,7 @@ public class ConcessionRequestUpdateApi_Tests : ConcessionRequestApiTestsBase
 			failure.RootElement.GetProperty("traceId").GetString().ShouldNotBeNullOrWhiteSpace();
 		}
 		{
-			using var checker = await CreateBenefitCheckerClientAsync();
+			using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 			var approvalContext = await checker.GetFromJsonAsync<ConcessionApprovalContextDto>(
 				$"/api/concession-request/{pendingId}/approval-context", JsonOptions);
 			approvalContext!.BenefitBlocker!.Code.ShouldBe(FinanceConcessionErrorCodes.BenefitAlreadyGranted);
@@ -275,28 +221,91 @@ public class ConcessionRequestUpdateApi_Tests : ConcessionRequestApiTestsBase
 		}
 	}
 
-	private async Task<System.Net.Http.HttpClient> CreateBenefitCheckerClientAsync()
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Pending_request_update_preserves_status_and_rejects_a_stale_editor()
 	{
-		var id = Guid.NewGuid();
-		var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
-		using var scope = Factory.Services.CreateScope();
-		var services = scope.ServiceProvider;
-		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
-		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-		// Resolve repositories after beginning the UOW so both identity and scope
-		// are committed before real production Finance scope authorization executes.
-		var name = $"benefit-checker-{id:N}";
-		await services.GetRequiredService<IRepository<Volo.Abp.Identity.IdentityUser, Guid>>().InsertAsync(
-			new Volo.Abp.Identity.IdentityUser(id, name, $"{name}@example.test", tenantId));
-		await services.GetRequiredService<IRepository<ShikshaMitra.Security.UserScope.UserScopeAssignment, Guid>>().InsertAsync(
-			new ShikshaMitra.Security.UserScope.UserScopeAssignment(Guid.NewGuid(), tenantId, id,
-				description: "Annual benefit regression checker tenant scope"));
-		await uow.CompleteAsync();
-		return CreateClientAs(id);
+		var (input, headIds) = await SeedFixedPolicyRequestAsync(Guid.Parse(TestAuthHandler.TestTenantId));
+		var yearId = Factory.SeededAcademicYearId;
+		input.FeeHeadConcessions = headIds.Select(id => new FeeHeadConcessionDto { FeeHeadId = id }).ToList();
+
+		async Task<string> PreviewAsync(Guid? requestId)
+		{
+			var response = await Client.PostAsJsonAsync($"{BaseUrl}/preview?academicYearId={yearId}",
+				new ConcessionRequestPreviewInputDto
+				{
+					RequestId = requestId, StudentId = input.StudentId, StudentFeeStructureId = input.StudentFeeStructureId,
+					ConcessionPolicyId = input.ConcessionPolicyId, ConcessionPolicyVersionId = input.ConcessionPolicyVersionId,
+					ConcessionTypeId = input.ConcessionTypeId, FeeHeadConcessions = input.FeeHeadConcessions,
+				}, JsonOptions);
+			response.EnsureSuccessStatusCode();
+			return (await response.Content.ReadFromJsonAsync<ConcessionRequestPreviewDto>(JsonOptions))!.PreviewFingerprint;
+		}
+
+		input.PreviewFingerprint = await PreviewAsync(null);
+		input.IdempotencyKey = Guid.NewGuid().ToString("N");
+		var created = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={yearId}", input, JsonOptions);
+		created.EnsureSuccessStatusCode();
+		var detail = (await created.Content.ReadFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(JsonOptions))!.Data!;
+		detail.Status.ShouldBe(ConcessionRequestStatus.Pending);
+		detail.AvailableActions.ShouldContain("edit");
+		detail.FeeHeadConcessions.Count.ShouldBe(2);
+
+		input.FeeHeadConcessions.RemoveAt(1);
+		var id = detail.ConcessionRequestId;
+		var fingerprint = await PreviewAsync(id);
+		var update = new UpdateConcessionRequestDto
+		{
+			StudentId = input.StudentId, StudentFeeStructureId = input.StudentFeeStructureId,
+			ConcessionPolicyId = input.ConcessionPolicyId, ConcessionPolicyVersionId = input.ConcessionPolicyVersionId,
+			ConcessionTypeId = input.ConcessionTypeId, ConcurrencyStamp = detail.ConcurrencyStamp,
+			FeeHeadConcessions = input.FeeHeadConcessions,
+			PreviewFingerprint = fingerprint, IdempotencyKey = Guid.NewGuid().ToString("N"),
+			Remarks = "Revised while awaiting approval",
+		};
+		var url = $"{BaseUrl}/{id}?academicYearId={yearId}";
+		using var viewer = Factory.CreateClient();
+		viewer.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View);
+		var readOnlyDetail = (await viewer.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
+			$"{BaseUrl}/{id}", JsonOptions))!.Data!;
+		readOnlyDetail.AvailableActions.ShouldNotContain("edit");
+		(await viewer.PutAsJsonAsync(url, update, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		using var checker = await CreateScopedCheckerClientAsync();
+		var checkerDetail = (await checker.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
+			$"{BaseUrl}/{id}", JsonOptions))!.Data!;
+		checkerDetail.AvailableActions.ShouldNotContain("edit");
+		(await checker.PutAsJsonAsync(url, update, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		update.PreviewFingerprint = new string('0', 64);
+		var outdatedPreview = await Client.PutAsJsonAsync(url, update, JsonOptions);
+		using (var problem = JsonDocument.Parse(await outdatedPreview.Content.ReadAsStringAsync()))
+			problem.RootElement.GetProperty("errorCode").GetString().ShouldBe(FinanceConcessionErrorCodes.PreviewChanged);
+		update.PreviewFingerprint = fingerprint;
+		var response = await Client.PutAsJsonAsync(url, update, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var saved = (await response.Content.ReadFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(JsonOptions))!.Data!;
+		saved.Status.ShouldBe(ConcessionRequestStatus.Pending);
+		saved.SubmittedAt.ShouldBe(detail.SubmittedAt);
+		saved.ConcurrencyStamp.ShouldNotBe(detail.ConcurrencyStamp);
+		(await Client.PutAsJsonAsync(url, update, JsonOptions)).EnsureSuccessStatusCode();
+
+		update.IdempotencyKey = Guid.NewGuid().ToString("N");
+		update.Remarks = "Stale edit";
+		var stale = await Client.PutAsJsonAsync(url, update, JsonOptions);
+		using (var problem = JsonDocument.Parse(await stale.Content.ReadAsStringAsync()))
+			problem.RootElement.GetProperty("errorCode").GetString().ShouldBe(FinanceConcessionErrorCodes.ConcurrencyConflict);
+		var persisted = (await Client.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
+			$"{BaseUrl}/{id}", JsonOptions))!.Data!;
+		persisted.Remarks.ShouldBe("Revised while awaiting approval");
+		persisted.FeeHeadConcessions.Single().FeeHeadId.ShouldBe(headIds[0]);
+		persisted.ConcurrencyStamp.ShouldBe(saved.ConcurrencyStamp);
 	}
+
 }
 
-[CollectionDefinition(Name)]
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class ConcessionUpdateApiTestCollection : ICollectionFixture<ConcessionUpdateApiTestFactory>
 {
 	public const string Name = "Concession draft update API";

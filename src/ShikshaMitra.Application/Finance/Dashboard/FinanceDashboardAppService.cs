@@ -8,8 +8,10 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Accounts;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Concessions;
+using ShikshaMitra.Finance.Fees.FeeAdjustment;
 using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.Finance.Fees.FeeRefund.Repositories;
 using ShikshaMitra.Security.UserScope;
@@ -28,8 +30,10 @@ public class FinanceDashboardAppService(
     FinanceScopeAccessService financeScope,
     FeeCollectionSummaryQueryService balances,
     FinanceDashboardActivityReader activity,
+    ChargeAppService charges,
     ConcessionRequestAppService concessions,
     FeeRefundAppService refunds,
+    FeeAdjustmentAppService adjustments,
     IConcessionRequestRepository concessionRepository,
     IFeeRefundRepository refundRepository,
     IAcademicYearRepository years,
@@ -99,7 +103,42 @@ public class FinanceDashboardAppService(
             work.Add(awaitingPayment);
         }
 
-        return new(visibleBalances, work, awaitingPayment);
+        return new(visibleBalances, work, awaitingPayment)
+        {
+            ReviewWork = await ReadReviewWorkAsync(academicYearId, cancellationToken)
+        };
+    }
+
+    private async Task<IReadOnlyList<FinanceDashboardWorkDto>> ReadReviewWorkAsync(
+        Guid academicYearId, CancellationToken cancellationToken)
+    {
+        var work = new List<FinanceDashboardWorkDto>();
+        if (await CanReadAsync(Permissions.Fees_Charges.View) &&
+            (await CanReadAsync(Permissions.Fees_Charges.Approve) || await CanReadAsync(Permissions.Fees_Charges.Reject)))
+            work.Add(new("chargeReview", await charges.CountReviewableChargesAsync(academicYearId)));
+
+        if (await CanReadAsync(Permissions.Fees_Concession.View) &&
+            (await CanReadAsync(Permissions.Fees_Concession.Approve) || await CanReadAsync(Permissions.Fees_Concession.Reject)))
+        {
+            var visible = await concessions.GetVisibleConcessionRequestIdsAsync(academicYearId);
+            var reviewable = await concessions.GetReviewableConcessionIdsAsync(academicYearId);
+            work.Add(new("concessionReview", await AsyncExecuter.CountAsync(
+                reviewable.Where(id => visible.Contains(id)), cancellationToken)));
+        }
+
+        if (await CanReadAsync(Permissions.Fees_Refund.View) &&
+            (await CanReadAsync(Permissions.Fees_Refund.Approve) || await CanReadAsync(Permissions.Fees_Refund.Reject)))
+            work.Add(new("refundReview", await refunds.CountReviewableRefundsAsync(academicYearId)));
+
+        if (await CanReadAsync(Permissions.Fees_Adjustment.View))
+        {
+            var canApprove = await CanReadAsync(Permissions.Fees_Adjustment.Approve);
+            var canReject = await CanReadAsync(Permissions.Fees_Adjustment.Reject);
+            if (canApprove || canReject)
+                work.Add(new("adjustmentReview", await adjustments.CountReviewableAdjustmentsAsync(
+                    academicYearId, canApprove, canReject)));
+        }
+        return work;
     }
 
     public async Task<FinanceDashboardActivityDto> GetActivityAsync(Guid academicYearId, DateOnly from, DateOnly to,

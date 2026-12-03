@@ -52,9 +52,7 @@ public class StandardAppService(
 
 	protected override IQueryable<Standard> ApplySorting(IQueryable<Standard> query, PagedAndSortedResultRequestDto input) =>
 		string.IsNullOrWhiteSpace(input.Sorting)
-			? query.OrderBy(x => x.EducationMediumStage.EducationMediumId).ThenBy(x => x.EducationMediumStage.SortOrder)
-				.ThenBy(x => x.EducationMediumStage.Name).ThenBy(x => x.EducationMediumStageId)
-				.ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id)
+			? query.OrderByAcademicHierarchy()
 			: base.ApplySorting(query, input);
 
 	public override async Task<PagedResultDto<StandardDto>> GetListAsync(PagedAndSortedResultRequestDto input)
@@ -135,9 +133,7 @@ public class StandardAppService(
 		var standards = await queryScope.StandardsAsync(await standardRepository.GetQueryableAsync());
 		var standardDtos = await AsyncExecuter.ToListAsync(standards
 			.Where(standard => Enumerable.Contains(stageIds, standard.EducationMediumStageId))
-			.OrderBy(standard => standard.EducationMediumStage.SortOrder)
-			.ThenBy(standard => standard.EducationMediumStage.Name).ThenBy(standard => standard.EducationMediumStageId)
-			.ThenBy(standard => standard.SortOrder).ThenBy(standard => standard.Name).ThenBy(standard => standard.Id)
+			.OrderByAcademicHierarchy()
 			.Select(standard => new StandardDto {
 				Id = standard.Id, Name = standard.Name, SortOrder = standard.SortOrder,
 				AgeLowerLimit = standard.AgeLowerLimit, EducationMediumStageId = standard.EducationMediumStageId,

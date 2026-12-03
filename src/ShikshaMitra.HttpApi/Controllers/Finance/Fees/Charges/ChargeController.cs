@@ -48,7 +48,8 @@ public class ChargeController(IChargeAppService chargeAppService) : AbpControlle
 		[FromQuery] Guid? boardId = null,
 		[FromQuery] Guid? standardId = null,
 		[FromQuery] Guid? divisionId = null,
-		[FromQuery] string? filters = null)
+		[FromQuery] string? filters = null,
+		[FromQuery] bool awaitingMyReview = false)
 	{
 		var request = new GetChargesRequest
 		{
@@ -57,6 +58,7 @@ public class ChargeController(IChargeAppService chargeAppService) : AbpControlle
 			PageSize = Math.Min(pageSize, MaxChargePageSize),
 			Search = search,
 			Filters = filters,
+			AwaitingMyReview = awaitingMyReview,
 			Status = status,
 			SortBy = sortBy,
 			SortOrder = sortOrder,

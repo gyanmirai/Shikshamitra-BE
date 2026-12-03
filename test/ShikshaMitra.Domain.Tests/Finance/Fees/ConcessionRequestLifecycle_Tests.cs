@@ -9,7 +9,6 @@ namespace ShikshaMitra.Domain.Finance.Fees;
 public class ConcessionRequestLifecycle_Tests
 {
 	[Theory]
-	[InlineData(ConcessionRequestStatus.Pending)]
 	[InlineData(ConcessionRequestStatus.Approved)]
 	[InlineData(ConcessionRequestStatus.Rejected)]
 	[InlineData(ConcessionRequestStatus.Cancelled)]
@@ -25,6 +24,33 @@ public class ConcessionRequestLifecycle_Tests
 		Assert.Equal("Finance:Concession:010033", exception.Code);
 		Assert.Equal(status.ToString(), exception.Data["Status"]);
 		Assert.Equal("Draft request", request.Remarks);
+	}
+
+	[Fact]
+	public void Revising_pending_concession_updates_amount_and_evidence_without_resubmission()
+	{
+		var request = CreateDraft();
+		var feeHeadId = Guid.NewGuid();
+		var revisedDueId = Guid.NewGuid();
+		var submittedOn = DateTime.UtcNow;
+		request.ReplaceFeeHeadMappings([new ConcessionFeeHeadMapping(Guid.NewGuid(), request.TenantId,
+			request.Id, feeHeadId, 500m, 100m, 400m, DiscountBasis.FlatAmount, 100m)]);
+		request.PrepareSubmissionEvidence([Guid.NewGuid()], "[{\"amount\":100}]", "[]");
+		request.Submit(submittedOn);
+
+		request.ReplaceFeeHeadMappings([new ConcessionFeeHeadMapping(Guid.NewGuid(), request.TenantId,
+			request.Id, feeHeadId, 500m, 120m, 380m, DiscountBasis.FlatAmount, 120m)]);
+		request.PrepareSubmissionEvidence([revisedDueId], "[{\"amount\":120}]", "[]");
+		request.UpdateRemarks("Revised request");
+
+		Assert.Equal(120m, request.GetTotalRequestedConcession());
+		Assert.Equal(revisedDueId, Assert.Single(request.GetSelectedDueFeeIds()));
+		Assert.Equal("Revised request", request.Remarks);
+		Assert.Equal(ConcessionRequestStatus.Pending, request.Status);
+		Assert.Equal(submittedOn, request.SubmittedOn);
+		Assert.Throws<BusinessException>(() => request.Submit(DateTime.UtcNow));
+		Assert.Throws<BusinessException>(request.EnsureCanDelete);
+		Assert.Throws<BusinessException>(() => request.ReplaceFeeHeadMappings([]));
 	}
 
 	[Theory]
@@ -95,7 +121,7 @@ public class ConcessionRequestLifecycle_Tests
 	}
 
 	[Fact]
-	public void Submission_freezes_draft_and_cancel_preserves_reason_and_actor()
+	public void Submission_preserves_evidence_and_cancel_preserves_reason_and_actor()
 	{
 		var request = CreateDraft();
 		var dueFeeId = Guid.NewGuid();
@@ -109,7 +135,7 @@ public class ConcessionRequestLifecycle_Tests
 		Assert.Equal(ConcessionRequestStatus.Pending, request.Status);
 		Assert.Equal(submittedOn, request.SubmittedOn);
 		Assert.Contains(dueFeeId, request.GetSelectedDueFeeIds());
-		Assert.Throws<BusinessException>(() => request.UpdateRemarks("changed after submission"));
+		Assert.Throws<BusinessException>(request.ClearSubmissionEvidence);
 
 		request.Cancel(actorId, "Applicant withdrew this request", cancelledOn);
 
@@ -117,6 +143,7 @@ public class ConcessionRequestLifecycle_Tests
 		Assert.Equal("Applicant withdrew this request", request.CancellationReason);
 		Assert.Equal(actorId, request.CancelledBy);
 		Assert.Equal(cancelledOn, request.CancelledOn);
+		Assert.Throws<BusinessException>(() => request.UpdateRemarks("changed after cancellation"));
 	}
 
 	[Fact]

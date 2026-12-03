@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
@@ -54,7 +54,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Summary_Returns_200_With_PagedResultDto_Shape()
     {
-        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var url = $"{BaseUrl}?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}" +
                   $"&boardId={boardId}" +
@@ -80,7 +80,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     public async Task Should_Get_Summary_Returns_Empty_When_No_Enrolled_Students()
     {
         var divisionId = await CreateDivisionAsync(FeeCollectionTestHelper.DefaultStandardId, "FeeEmpty");
-        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Client, divisionId);
+        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services, divisionId);
 
         var url = $"{BaseUrl}?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}" +
                   $"&boardId={boardId}" +
@@ -101,7 +101,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Get_Summary_With_Search_Returns_200()
     {
-        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var url = $"{BaseUrl}?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}" +
                   $"&boardId={boardId}" +
@@ -264,7 +264,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Collect_Fee_Returns_Paid_Status_When_Full_Amount_Received()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, amount: 500d);
 
@@ -288,7 +288,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Collect_Fee_Returns_Partial_Status_When_Partial_Amount_Received()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, amount: 1000d);
 
@@ -311,7 +311,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Collect_Fee_Returns_Error_For_Invalid_FeeHead()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var dummyFeeHeadId = Guid.NewGuid();
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, dummyFeeHeadId, amount: 500d);
 
@@ -331,7 +331,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Collect_Fee_With_UPI_Payment_Details_Returns_201()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, amount: 750d);
 
@@ -351,6 +351,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
                 new()
                 {
                     PaymentMethod = PaymentMethodEnum.UPI,
+                    BankAccountId = await CreateReceivingBankAsync(),
                     Amount = 750d,
                     Details = new Dictionary<string, object?>
                     {
@@ -376,7 +377,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Student_Fee_Details_Returns_200_With_Student_Summary()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var url = $"{BaseUrl}/{studentId}/fee-details?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}";
 
@@ -395,7 +396,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Student_Fee_Details_From_Dues_Without_A_Structure_Assignment()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
         await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, 106_000d);
 
@@ -430,7 +431,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
         var receipt = body.Payments[0].Receipts.Single();
         receipt.ReceiptId.ShouldBe(output.FeeReceiptId!.Value);
         receipt.ReceiptId.ShouldNotBe(body.Payments[0].PaymentId);
-        receipt.HasPdf.ShouldBeTrue();
+        receipt.HasPdf.ShouldBeFalse();
         var pdf = await Client.GetAsync($"/api/v1/fee-receipts/{receipt.ReceiptId}/pdf");
         pdf.StatusCode.ShouldBe(HttpStatusCode.OK);
         pdf.Content.Headers.ContentType!.MediaType.ShouldBe("application/pdf");
@@ -483,7 +484,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Collect_Form_Returns_200_With_Student_Info()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var url = $"{BaseUrl}/{studentId}/collect-form?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}";
 
@@ -503,7 +504,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Get_Collect_Form_Returns_400_When_AcademicYearId_Missing()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var response = await Client.GetAsync($"{BaseUrl}/{studentId}/collect-form");
 
@@ -514,7 +515,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Get_Student_Fee_Details_Returns_400_When_AcademicYearId_Missing()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var response = await Client.GetAsync($"{BaseUrl}/{studentId}/fee-details");
 
@@ -539,7 +540,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Get_Summary_Returns_400_When_Search_Too_Short()
     {
-        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var url = $"{BaseUrl}?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}" +
                   $"&boardId={boardId}" +
@@ -566,7 +567,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Export_Csv_Returns_200_With_Bytes()
     {
-        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (_, boardId) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var url = $"{BaseUrl}/export?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}" +
                   $"&boardId={boardId}" +
@@ -586,7 +587,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Collect_Fee_With_CreditCard_Returns_201()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, amount: 500d);
 
@@ -602,7 +603,13 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
             },
             Payments = new List<FeePaymentDto>
             {
-                new() { PaymentMethod = PaymentMethodEnum.CreditCard, Amount = 500d, Details = new() { { "transactionId", "CC123" } } },
+                new()
+                {
+                    PaymentMethod = PaymentMethodEnum.CreditCard,
+                    BankAccountId = await CreateReceivingBankAsync(),
+                    Amount = 500d,
+                    Details = new() { { "transactionId", "CC123" } },
+                },
             },
         };
 
@@ -615,7 +622,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Collect_Fee_With_Cheque_Without_Details_Returns_400()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, amount: 800d);
 
@@ -630,7 +637,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
             },
             Payments = new List<FeePaymentDto>
             {
-                new() { PaymentMethod = PaymentMethodEnum.Cheque, Amount = 800d },
+                new() { PaymentMethod = PaymentMethodEnum.Cheque, BankAccountId = await CreateReceivingBankAsync(), Amount = 800d },
             },
         };
 
@@ -643,7 +650,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Important)]
     public async Task Should_Collect_Fee_With_Cheque_With_Details_Returns_201()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
         var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, amount: 800d);
 
@@ -661,6 +668,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
                 new()
                 {
                     PaymentMethod = PaymentMethodEnum.Cheque,
+                    BankAccountId = await CreateReceivingBankAsync(),
                     Amount = 800d,
                     Details = new Dictionary<string, object?>
                     {
@@ -683,7 +691,7 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Get_Collect_Form_Ledger_Returns_Month_Names_Not_Numbers()
     {
-        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Client);
+        var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
 
         var url = $"{BaseUrl}/{studentId}/collect-form?academicYearId={FeeCollectionTestHelper.DefaultAcademicYearId}";
 
@@ -702,6 +710,22 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
             isNumeric.ShouldBeFalse($"Month '{month.Month}' should be a name, not a number");
             month.Month.Length.ShouldBeGreaterThan(2, $"Month '{month.Month}' looks like a number not a name");
         }
+    }
+
+    private async Task<Guid> CreateReceivingBankAsync()
+    {
+        var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+        using var scope = Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+        using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+        var bank = new BankAccount(Guid.NewGuid(), Factory.SeededAcademicYearId, "Synthetic Collection Bank",
+            "Test branch", null, "Synthetic School", Enum.GetValues<BankAccountType>().First(),
+            BitConverter.ToUInt64(Guid.NewGuid().ToByteArray(), 0).ToString(),
+            "Collection payment tests", "TEST0001234", null, tenantId: tenantId);
+        await services.GetRequiredService<IRepository<BankAccount, Guid>>().InsertAsync(bank);
+        await uow.CompleteAsync();
+        return bank.Id;
     }
 
     private async Task<Guid> CreateDivisionAsync(Guid standardId, string namePrefix)

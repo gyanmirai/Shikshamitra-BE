@@ -152,6 +152,38 @@ public class ReceiptDocumentModel_Tests
 	}
 
 	[Fact]
+	public void Classic_Receipt_Shows_Fees_Before_Payment_And_Closes_With_The_Recorded_Amount()
+	{
+		var model = new ReceiptDocumentModel
+		{
+			School = new("Configured School", "Sector 12, Surat"),
+			Title = "FEE RECEIPT", Number = "FIN-2026-000090", Date = new(2026, 12, 2), AcademicYear = "2026-2027",
+			StudentFields = [new("Student name", "Student with a long name"), new("GR No.", "10221")],
+			PaymentFields = [new("Payment mode", "Cash"), new("Bank", null)],
+			Lines = [new("Registration Fee", "Jun 2026 - May 2027", 100, 100, 0, 100),
+				new("School Fees", "Jun 2026", 9996, 9996, 0, 9996),
+				new("School Fees", "Jul 2026", 9996, 7904, 2092, 7904)],
+			Amount = 18000
+		};
+
+		var bytes = ClassicReceiptPdfRenderer.Render(model);
+		var text = ReceiptPdfTextReader.Read(bytes);
+		text.ShouldContain("Configured School");
+		text.ShouldContain("Sector 12, Surat");
+		text.ShouldContain("20,092.00");
+		text.ShouldContain("18,000.00");
+		text.ShouldContain("2,092.00");
+		text.ShouldContain("Eighteen Thousand Rupees only");
+		text.ShouldContain("Authorized signatory");
+		var sections = new[] { "STUDENT DETAILS", "FEE BREAKDOWN", "PAYMENT DETAILS", "AMOUNT RECEIVED", "Amount in words:" };
+		foreach (var section in sections)
+			text.ShouldContain(section);
+		var positions = sections.Select(section => text.IndexOf(section, StringComparison.Ordinal)).ToArray();
+		positions.ShouldBe(positions.OrderBy(position => position).ToArray());
+		Save("classic-layout-acceptance.pdf", bytes);
+	}
+
+	[Fact]
 	public void Long_Student_And_School_Names_And_Many_Lines_Render_Without_Losing_Totals()
 	{
 		var model = new ReceiptDocumentModel { School = new("Long School Name for International Education and Learning", "A long configured school address, Surat, Gujarat, India - 395010"),
@@ -162,6 +194,7 @@ public class ReceiptDocumentModel_Tests
 		var bytes = ClassicReceiptPdfRenderer.Render(model);
 		var text = ReceiptPdfTextReader.Read(bytes);
 		text.ShouldContain("Tuition fee 40"); text.ShouldContain("40,000.00"); text.ShouldContain("30,000.00");
+		text.Split("Pending fees", StringSplitOptions.None).Length.ShouldBeGreaterThan(2);
 		Save("classic-multipage.pdf", bytes);
 	}
 

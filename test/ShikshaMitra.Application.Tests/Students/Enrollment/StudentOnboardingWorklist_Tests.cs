@@ -16,6 +16,129 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
+	public Task Onboarding_worklist_setup_status_groups_filter_and_sort_before_paging() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var fixture = await CreateOnboardingWorklistFixtureAsync();
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var finishing = await _onboardingCaseRepository.GetAsync(fixture.Cases[0].Id);
+				finishing.MarkReady(DateTime.UtcNow);
+				finishing.BeginProvisioning(Guid.NewGuid());
+				await _onboardingCaseRepository.UpdateAsync(finishing, true);
+				var blocked = await _onboardingCaseRepository.GetAsync(fixture.Cases[1].Id);
+				blocked.RequireAttention("Resolve this setup error.");
+				await _onboardingCaseRepository.UpdateAsync(blocked, true);
+				var cancelled = await _onboardingCaseRepository.GetAsync(fixture.Cases[3].Id);
+				cancelled.Cancel("Cancelled for worklist verification.", DateTime.UtcNow);
+				await _onboardingCaseRepository.UpdateAsync(cancelled, true);
+			});
+			var service = GetRequiredService<IStudentOnboardingAppService>();
+			var standardId = fixture.Offering.StandardId;
+			var inProgress = new[] { StudentOnboardingStatus.Pending, StudentOnboardingStatus.InProgress, StudentOnboardingStatus.Provisioning };
+			var page = await service.GetListAsync(new()
+			{
+				StandardId = standardId, Statuses = [.. inProgress], MaxResultCount = 1
+			});
+			page.TotalCount.ShouldBe(2);
+			inProgress.ShouldContain(page.Items.Single().Status);
+			var sorted = await service.GetListAsync(new()
+			{
+				StandardId = standardId, Statuses = [.. inProgress, StudentOnboardingStatus.NeedsAttention], Sorting = "SetupStatus asc"
+			});
+			sorted.Items.Take(2).ShouldAllBe(item => inProgress.Contains(item.Status));
+			sorted.Items.Last().Status.ShouldBe(StudentOnboardingStatus.NeedsAttention);
+			(await service.GetListAsync(new() { StandardId = standardId, Status = StudentOnboardingStatus.Cancelled }))
+				.Items.Single().Id.ShouldBe(fixture.Cases[3].Id);
+			(await Should.ThrowAsync<AbpValidationException>(() => service.GetListAsync(new()
+			{
+				Statuses = [(StudentOnboardingStatus)99]
+			}))).ValidationErrors.ShouldNotBeEmpty();
+		});
+
+	[Fact]
+	public Task Onboarding_worklist_placement_modes_filter_assigned_and_unassigned_cases_before_paging() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var fixture = await CreateOnboardingWorklistFixtureAsync();
+			var otherClass = await CreateOnboardingWorklistFixtureAsync();
+			var service = GetRequiredService<IStudentOnboardingAppService>();
+			var standardId = fixture.Offering.StandardId;
+			var divisionA = fixture.DivisionA;
+			var page = await service.GetListAsync(new()
+			{
+				StandardId = standardId, DivisionId = divisionA, IncludeUnassignedDivisions = true,
+				Sorting = "StudentName asc", SkipCount = 2, MaxResultCount = 1
+			});
+			page.TotalCount.ShouldBe(3);
+			page.Items.Single().Id.ShouldBe(fixture.Cases[3].Id);
+
+			var unassigned = await service.GetListAsync(new()
+			{
+				StandardIds = [standardId], UnassignedDivisionOnly = true, PendingTask = "gr-number"
+			});
+			unassigned.Items.Single().Id.ShouldBe(fixture.Cases[3].Id);
+			(await service.GetListAsync(new()
+			{
+				StandardId = standardId, DivisionId = otherClass.DivisionA, IncludeUnassignedDivisions = true
+			})).TotalCount.ShouldBe(0);
+
+			var namedOnly = await service.GetListAsync(new() { StandardId = standardId, DivisionId = divisionA });
+			namedOnly.TotalCount.ShouldBe(2);
+			namedOnly.Items.ShouldAllBe(item => item.DivisionId == divisionA);
+		});
+
+	[Fact]
+	public Task Onboarding_worklist_placement_modes_preserve_division_only_staff_scope() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var fixture = await CreateOnboardingWorklistFixtureAsync();
+			var staff = Guid.NewGuid();
+			await EnsureTestIdentityUserAsync(staff, $"worklist-placement-staff-{staff:N}");
+			var standardId = fixture.Offering.StandardId;
+			var divisionA = fixture.DivisionA;
+			await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: staff,
+				academicYearId: fixture.Cases[0].AcademicYearId, educationBoardId: fixture.Offering.BoardId,
+				educationMediumId: fixture.Offering.MediumId, educationMediumStageId: fixture.Offering.StageId,
+				standardId: standardId, divisionId: divisionA), true);
+			using var principal = _principalAccessor.Change(ProfilePrincipal(staff));
+			var service = GetRequiredService<IStudentOnboardingAppService>();
+			var namedPlusUnassigned = new StudentOnboardingListInput
+			{
+				StandardId = standardId, DivisionIds = [divisionA], IncludeUnassignedDivisions = true
+			};
+			var allowed = await service.GetListAsync(namedPlusUnassigned);
+			allowed.TotalCount.ShouldBe(2);
+			allowed.Items.ShouldAllBe(item => item.DivisionId == divisionA);
+			(await service.GetListAsync(new() { StandardId = standardId, UnassignedDivisionOnly = true })).TotalCount.ShouldBe(0);
+			using (_currentTenant.Change(Guid.NewGuid()))
+				(await service.GetListAsync(namedPlusUnassigned)).TotalCount.ShouldBe(0);
+		});
+
+	[Fact]
+	public Task Onboarding_worklist_placement_modes_reject_missing_and_conflicting_selectors() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var standard = Guid.NewGuid();
+			var otherStandard = Guid.NewGuid();
+			var division = Guid.NewGuid();
+			var otherDivision = Guid.NewGuid();
+			var service = GetRequiredService<IStudentOnboardingAppService>();
+			foreach (var input in new StudentOnboardingListInput[]
+			{
+				new() { UnassignedDivisionOnly = true },
+				new() { StandardIds = [standard, otherStandard], UnassignedDivisionOnly = true },
+				new() { StandardId = standard, StandardIds = [otherStandard], UnassignedDivisionOnly = true },
+				new() { StandardId = standard, DivisionId = division, UnassignedDivisionOnly = true },
+				new() { StandardId = standard, IncludeUnassignedDivisions = true },
+				new() { StandardId = standard, DivisionIds = [division, otherDivision], IncludeUnassignedDivisions = true },
+				new() { StandardId = standard, DivisionId = division, IncludeUnassignedDivisions = true, UnassignedDivisionOnly = true }
+			})
+				(await Should.ThrowAsync<AbpValidationException>(() => service.GetListAsync(input)))
+					.ValidationErrors.ShouldNotBeEmpty();
+		});
+
+	[Fact]
 	public Task Onboarding_worklist_filters_count_and_sort_before_paging_and_preserve_duplicate_names() =>
 		RunCertificationScenarioAsync(async () =>
 		{

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
@@ -15,7 +16,7 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.Students.Records;
 
 [RemoteService(false)]
-public class StudentRecordPlacementService(
+public partial class StudentRecordPlacementService(
 	IStudentRepository students, IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<Division, Guid> divisions, IRepository<Standard, Guid> standards,
 	IRepository<StudentOnboardingCase, Guid> cases, IRepository<StudentSeatReservation, Guid> reservations,
@@ -30,35 +31,84 @@ public class StudentRecordPlacementService(
 		return new() { AcademicYearId = enrollment.AcademicYearId, StandardId = enrollment.StandardId ?? Guid.Empty,
 			DivisionId = enrollment.DivisionId ?? Guid.Empty, RollNumber = enrollment.RollNumber };
 	}
-	public async Task ApplyAsync(Guid studentId, StudentRecordPlacementPayload input)
+
+	internal async Task<StudentRecordPlacementPayload> GetDivisionChangeSourceAsync(Student student) =>
+		EnsureActivePlacementSource(student, await FindCurrentEnrollmentAsync(student), StudentRecordsErrorCodes.DivisionChangeRequiresActiveEnrollment);
+
+	internal async Task<StudentDivisionChangeOptionsDto> GetDivisionChangeOptionsAsync(StudentRecordPlacementPayload current)
+	{
+		var divisionQuery = await recordScope.GetTargetDivisionsAsync(current.AcademicYearId, current.StandardId);
+		var standard = await standards.GetAsync(s => s.Id == current.StandardId && s.TenantId == CurrentTenant.Id);
+		return new StudentDivisionChangeOptionsDto
+		{
+			AcademicYearId = current.AcademicYearId, StandardName = standard.Name,
+			DivisionId = current.DivisionId, RollNumber = current.RollNumber,
+			Snapshot = StudentRecordPayloadService.Hash(JsonSerializer.Serialize(current, StudentRecordPayloadService.JsonOptions)),
+			Divisions = await AsyncExecuter.ToListAsync(divisionQuery.Where(d => d.Id != current.DivisionId)
+				.OrderBy(d => d.Name).ThenBy(d => d.Id).Select(d => new StudentDivisionChangeOptionDto(d.Id, d.Name)))
+		};
+	}
+
+	internal async Task<StudentRecordPlacementPayload> PrepareDivisionChangeAsync(Guid studentId, StudentRecordPlacementPayload current, Guid divisionId)
+	{
+		var proposed = new StudentRecordPlacementPayload
+		{
+			AcademicYearId = current.AcademicYearId, StandardId = current.StandardId, DivisionId = divisionId, RollNumber = current.RollNumber
+		};
+		var target = await GetDivisionChangeTargetAsync(current, proposed);
+		await ValidateDivisionAvailabilityAsync(studentId, proposed, target.Strength, Clock.Now.ToUniversalTime(), divisionOnly: true);
+		return proposed;
+	}
+
+	private static StudentRecordPlacementPayload EnsureActivePlacementSource(Student student, StudentEnrollment? enrollment, string errorCode)
+	{
+		if (student.Status != StudentLifeCycleStatusEnum.Enrolled || enrollment is not { IsActive: true, StandardId: { } standardId, DivisionId: { } divisionId } ||
+			enrollment.AcademicYearId != student.AcademicYearId || standardId != student.StandardId || divisionId != student.DivisionId)
+			throw new BusinessException(errorCode);
+		return new StudentRecordPlacementPayload
+		{
+			AcademicYearId = enrollment.AcademicYearId, StandardId = standardId, DivisionId = divisionId, RollNumber = enrollment.RollNumber
+		};
+	}
+
+	private async Task<Division> GetDivisionChangeTargetAsync(StudentRecordPlacementPayload current, StudentRecordPlacementPayload proposed)
+	{
+		if (proposed.DivisionId == current.DivisionId) throw new BusinessException("Students:Records:NoChanges");
+		if (proposed.AcademicYearId != current.AcademicYearId || proposed.StandardId != current.StandardId || proposed.RollNumber != current.RollNumber)
+			throw new BusinessException(StudentRecordsErrorCodes.DivisionChangeTargetInvalid);
+		var targets = await recordScope.GetTargetDivisionsAsync(current.AcademicYearId, current.StandardId);
+		return await AsyncExecuter.FirstOrDefaultAsync(targets.Where(d => d.Id == proposed.DivisionId))
+			?? throw new BusinessException(StudentRecordsErrorCodes.DivisionChangeTargetInvalid);
+	}
+
+	public async Task ApplyAsync(Guid studentId, StudentRecordPlacementPayload input, bool divisionOnly = false)
 	{
 		var allowed = await access.EnsureWritableAsync(studentId, placement: true);
 		var student = allowed.Student;
-		var enrollment = await CurrentEnrollmentAsync(student);
-		if (enrollment.AcademicYearId != input.AcademicYearId || !enrollment.IsActive)
-			throw new BusinessException("Students:Records:UseYearEndTransition");
-		await scope.EnsureCanAccessStandardAsync(input.StandardId, "change student placement");
-		await scope.EnsureCanAccessDivisionAsync(input.DivisionId, "change student placement");
-		await recordScope.EnsureTargetPlacementAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
+		var enrollment = await FindCurrentEnrollmentAsync(student) ?? throw new BusinessException(divisionOnly
+			? StudentRecordsErrorCodes.DivisionChangeRequiresActiveEnrollment : "Students:Records:EnrollmentMissing");
+		Division division;
+		if (divisionOnly)
+		{
+			var source = EnsureActivePlacementSource(student, enrollment, StudentRecordsErrorCodes.DivisionChangeRequiresActiveEnrollment);
+			division = await GetDivisionChangeTargetAsync(source, input);
+		}
+		else
+		{
+			if (enrollment.AcademicYearId != input.AcademicYearId || !enrollment.IsActive)
+				throw new BusinessException("Students:Records:UseYearEndTransition");
+			await scope.EnsureCanAccessStandardAsync(input.StandardId, "change student placement");
+			await scope.EnsureCanAccessDivisionAsync(input.DivisionId, "change student placement");
+			await recordScope.EnsureTargetPlacementAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
+			division = await divisions.GetAsync(input.DivisionId);
+		}
 		var standard = await standards.GetAsync(input.StandardId, includeDetails: true);
-		var division = await divisions.GetAsync(input.DivisionId);
 		if (standard.TenantId != CurrentTenant.Id || division.TenantId != CurrentTenant.Id || division.StandardId != standard.Id ||
 			standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId != input.AcademicYearId)
 			throw new BusinessException(StudentOnboardingErrorCodes.PlacementInvalid);
 		await EnsureClassFinancialImpactAsync(enrollment, input.StandardId);
 		var now = Clock.Now.ToUniversalTime();
-		var occupied = await enrollments.CountAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId != studentId &&
-			e.AcademicYearId == input.AcademicYearId && e.DivisionId == input.DivisionId && e.IsActive);
-		var reserved = await reservations.CountAsync(r => r.TenantId == CurrentTenant.Id && r.AcademicYearId == input.AcademicYearId &&
-			r.DivisionId == input.DivisionId && r.Status == StudentSeatReservationStatus.Reserved && r.ExpiresAt > now);
-		if (occupied + reserved >= division.Strength) throw new BusinessException(StudentOnboardingErrorCodes.DivisionFull);
-		if (input.RollNumber.HasValue && await enrollments.AnyAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId != studentId &&
-			e.AcademicYearId == input.AcademicYearId && e.DivisionId == input.DivisionId && e.IsActive && e.RollNumber == input.RollNumber))
-			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
-		if (input.RollNumber.HasValue && await cases.AnyAsync(c => c.TenantId == CurrentTenant.Id && c.StudentId != studentId &&
-			c.AcademicYearId == input.AcademicYearId && c.DivisionId == input.DivisionId && c.RollNumber == input.RollNumber &&
-			!c.StudentEnrollmentId.HasValue && c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled))
-			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
+		var seatNumber = await ValidateDivisionAvailabilityAsync(studentId, input, division.Strength, now, divisionOnly);
 		var stage = standard.EducationMediumStage; var medium = stage.EducationMedium;
 		var provisioningCase = await cases.FindAsync(c => c.TenantId == CurrentTenant.Id && c.StudentId == studentId &&
 			c.StudentEnrollmentId == enrollment.Id && c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled);
@@ -73,7 +123,7 @@ public class StudentRecordPlacementService(
 				await reservations.UpdateAsync(old);
 			}
 			var seat = new StudentSeatReservation(GuidGenerator.Create(), CurrentTenant.Id, item.Id,
-				input.AcademicYearId, standard.Id, division.Id, occupied + reserved + 1, now, now.AddMinutes(1));
+				input.AcademicYearId, standard.Id, division.Id, seatNumber, now, now.AddMinutes(1));
 			seat.Commit(now);
 			await reservations.InsertAsync(seat);
 			item.ChangeProvisioningPlacement(medium.EducationBoardId, medium.Id, stage.Id, standard.Id, division.Id, seat.Id, input.RollNumber.Value);
@@ -100,6 +150,32 @@ public class StudentRecordPlacementService(
 			.RecordIssuedAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.RollNumber.Value);
 		await enrollments.UpdateAsync(enrollment);
 		await students.UpdateAsync(student);
+	}
+
+	private async Task<int> ValidateDivisionAvailabilityAsync(Guid studentId, StudentRecordPlacementPayload input, int strength, DateTime now, bool divisionOnly)
+	{
+		var occupied = await enrollments.CountAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId != studentId &&
+			e.AcademicYearId == input.AcademicYearId && e.DivisionId == input.DivisionId && e.IsActive);
+		var reserved = await reservations.CountAsync(r => r.TenantId == CurrentTenant.Id && r.AcademicYearId == input.AcademicYearId &&
+			r.DivisionId == input.DivisionId && r.Status == StudentSeatReservationStatus.Reserved && r.ExpiresAt > now);
+		if (occupied + reserved >= strength) throw new BusinessException(divisionOnly
+			? StudentRecordsErrorCodes.DivisionChangeDivisionFull : StudentOnboardingErrorCodes.DivisionFull);
+		if (input.RollNumber is { } roll)
+		{
+			if (divisionOnly)
+			{
+				var rolls = await LazyServiceProvider.LazyGetRequiredService<StudentOnboardingRollRuleReader>()
+					.GetReservedNumbersAsync(studentId, input.AcademicYearId, input.StandardId, input.DivisionId, "null");
+				if (rolls.Contains(roll)) throw new BusinessException(StudentRecordsErrorCodes.DivisionChangeRollConflict);
+			}
+			else if (await enrollments.AnyAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId != studentId &&
+					e.AcademicYearId == input.AcademicYearId && e.DivisionId == input.DivisionId && e.IsActive && e.RollNumber == roll) ||
+				await cases.AnyAsync(c => c.TenantId == CurrentTenant.Id && c.StudentId != studentId &&
+					c.AcademicYearId == input.AcademicYearId && c.DivisionId == input.DivisionId && c.RollNumber == roll &&
+					!c.StudentEnrollmentId.HasValue && c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled))
+				throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
+		}
+		return occupied + reserved + 1;
 	}
 	public async Task ValidateImpactAsync(Guid studentId, StudentRecordPlacementPayload input)
 	{
@@ -139,6 +215,9 @@ public class StudentRecordPlacementService(
 		await students.UpdateAsync(student);
 	}
 	private async Task<StudentEnrollment> CurrentEnrollmentAsync(Student student) =>
-		await enrollments.FindAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId == student.Id && e.AcademicYearId == student.AcademicYearId)
+		await FindCurrentEnrollmentAsync(student)
 		?? throw new BusinessException("Students:Records:EnrollmentMissing");
+
+	private Task<StudentEnrollment?> FindCurrentEnrollmentAsync(Student student) =>
+		enrollments.FindAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId == student.Id && e.AcademicYearId == student.AcademicYearId);
 }

@@ -18,6 +18,12 @@ public class StudentRecordChangesController(IStudentRecordChangeAppService servi
 	[HttpGet("{id:guid}")] public Task<StudentRecordChangeDto> GetAsync(Guid id) => service.GetAsync(id);
 	[HttpGet("students/{studentId:guid}/snapshot/{section}")]
 	public Task<StudentRecordSectionSnapshotDto> GetSnapshotAsync(Guid studentId, string section) => service.GetSnapshotAsync(studentId, section);
+	[HttpGet("students/{studentId:guid}/division-change"), Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create)]
+	public Task<StudentDivisionChangeOptionsDto> GetDivisionChangeOptionsAsync(Guid studentId) => service.GetDivisionChangeOptionsAsync(studentId);
+	[HttpPost("students/{studentId:guid}/division-change"), Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create)]
+	public Task<StudentRecordChangeDto> CreateDivisionChangeAsync(Guid studentId, [FromBody] CreateStudentDivisionChangeDto input) => service.CreateDivisionChangeAsync(studentId, input);
+	[HttpPost("students/{studentId:guid}/roll-number-change"), Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create)]
+	public Task<StudentRecordChangeDto> CreateRollNumberChangeAsync(Guid studentId, [FromBody] CreateStudentRollNumberChangeDto input) => service.CreateRollNumberChangeAsync(studentId, input);
 	[HttpPost, Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create)]
 	public Task<StudentRecordChangeDto> CreateAsync([FromBody] CreateStudentRecordChangeDto input) => service.CreateAsync(input);
 	[HttpPost("{id:guid}/approve"), Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Approve)]

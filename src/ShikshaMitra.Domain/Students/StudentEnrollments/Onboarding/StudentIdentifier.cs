@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
@@ -53,8 +54,32 @@ public class StudentIdentifierSeries : FullAuditedAggregateRoot<Guid>, IMultiTen
 	{
 		EnsureAvailable(at);
 		var sequence = NextSequence++;
-		return (sequence, $"{Prefix}{sequence.ToString().PadLeft(Padding, '0')}{Suffix}");
+		return (sequence, FormatSequence(sequence));
 	}
+
+	public long ValidateManualGrNumber(string value, long? submittedSequence, long startingNumber)
+	{
+		if (value.Length > 100 || value.Length <= Prefix.Length + Suffix.Length ||
+		    !value.StartsWith(Prefix, StringComparison.Ordinal) || !value.EndsWith(Suffix, StringComparison.Ordinal) ||
+		    !long.TryParse(value.AsSpan(Prefix.Length, value.Length - Prefix.Length - Suffix.Length),
+			    NumberStyles.None, CultureInfo.InvariantCulture, out var sequence) ||
+		    (submittedSequence.HasValue && submittedSequence.Value != sequence) ||
+		    !string.Equals(value, FormatSequence(sequence), StringComparison.Ordinal))
+			throw new BusinessException(StudentOnboardingErrorCodes.GrNumberFormatInvalid);
+
+		if (sequence < startingNumber || sequence == long.MaxValue || MaximumSequence.HasValue && sequence > MaximumSequence.Value)
+		{
+			var error = new BusinessException(StudentOnboardingErrorCodes.GrSequenceOutOfRange)
+				.WithData("MinimumNumber", startingNumber);
+			if (MaximumSequence is { } maximum) error.WithData("MaximumNumber", maximum);
+			throw error;
+		}
+
+		return sequence;
+	}
+
+	private string FormatSequence(long sequence) =>
+		$"{Prefix}{sequence.ToString(CultureInfo.InvariantCulture).PadLeft(Padding, '0')}{Suffix}";
 
 	public void EnsureAvailable(DateTime at)
 	{

@@ -111,6 +111,8 @@ The down migration permits an untouched-feature rollback but rejects removal onc
 4. Approved guardian changes create the required access review and apply the school's captured SuspendUntilReview/KeepUntilReview choice. Guardian resolution verifies identity and the selected relationship.
 5. Documents/IDs issue immutable student/template snapshots. Reprints reuse the issued number; duplicates and void actions preserve their own history and reasons. Leaving issuance references the matching approved/effective exit.
 
+A Student Profile division request moves a current active enrollment within its existing class and academic year, preserving the roll number. The school Placement policy still selects direct application or independent approval. An occupied or reserved roll number or a full target division blocks the move. Previously saved placement requests and roll-number batch history retain their existing review and audit paths.
+
 ## Complete year-end and returns
 
 | Step | Behavior |
@@ -143,9 +145,11 @@ Applicable required documents and fee-structure selection may be deferred from A
 
 Fee selection and confirmation save admission intent only. Onboarding does not assign Finance obligations, create dues, collect payments or wait for first payment before activation, completion or credentials. Finance source and APIs remain unchanged.
 
-GR and Roll assignment are separate commands. GR assignment does not require Roll; Roll assignment does not require a GR series. GR duplicates are rejected across boards. Roll uniqueness is academic year, Class and Division, starting at 1, so the same Roll is allowed in different divisions. First manual GR assignment needs no correction reason; later GR corrections require one. Exact GSEB school-level uniqueness and promotion policy remain backlog.
+GR and Roll assignment are separate commands. GR assignment does not require Roll; Roll assignment does not require a GR series. GR duplicates are rejected across boards. Roll uniqueness is academic year, Class and Division, starting at 1, so the same Roll is allowed in different divisions. Manual GR numbers in Onboarding must match the configured prefix, digit padding, suffix, starting number and maximum when configured. First manual GR assignment needs no correction reason. Later GR corrections require one. Exact GSEB school-level uniqueness and promotion policy remain backlog.
 
 With an applicable published GR series, staff can enter a GR number when the school-wide assignment mode permits manual assignment. The stored per-series `manualEntryAllowed` field is retained for configuration compatibility and has no effect on assignment.
+
+Once enrolled, an assigned GR number is permanent. To correct an assigned roll in Student Setup, authorized staff enter an unused number with a reason when manual numbering is enabled and the roll is unlocked. The school Placement policy applies it directly or sends it for Records approval. The completed onboarding case retains the original roll, and Student Setup displays the accessible active enrollment's current roll. Pre-enrollment assignment and the approved division numbering batch keep their own workflows.
 
 GR and Roll settings are saved as Draft and then Published. Published edits create a new Draft version, and published and superseded rule contents stay immutable. A replacement must change academic coverage or numbering settings. A same-priority overlap with another published rule also blocks publication and leaves the draft editable. Unassigned numbers use the currently published applicable numbering rule. Requirements snapshots do not freeze an unselected number format, and publication does not renumber existing assignments.
 

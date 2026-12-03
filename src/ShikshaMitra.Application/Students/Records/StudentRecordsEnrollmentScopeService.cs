@@ -68,16 +68,22 @@ public class StudentRecordsEnrollmentScopeService(IUserScopeAccessService scopes
 
 	public async Task EnsureTargetPlacementAsync(Guid yearId, Guid standardId, Guid divisionId)
 	{
+		var authorized = await GetTargetDivisionsAsync(yearId, standardId);
+		if (!await AsyncExecuter.AnyAsync(authorized.Where(d => d.Id == divisionId)))
+			throw new BusinessException(UserScopeErrorCodes.AccessDenied);
+	}
+
+	internal async Task<IQueryable<Division>> GetTargetDivisionsAsync(Guid yearId, Guid standardId)
+	{
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
 		var targetStandards = (await standards.GetQueryableAsync()).Where(s => s.Id == standardId && s.TenantId == CurrentTenant.Id &&
 			s.EducationMediumStage.TenantId == CurrentTenant.Id && s.EducationMediumStage.EducationMedium.TenantId == CurrentTenant.Id &&
 			s.EducationMediumStage.EducationMedium.EducationBoard.TenantId == CurrentTenant.Id &&
 			s.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId == yearId);
-		var targetDivisions = (await divisions.GetQueryableAsync()).Where(d => d.Id == divisionId && d.TenantId == CurrentTenant.Id &&
+		var targetDivisions = (await divisions.GetQueryableAsync()).Where(d => d.TenantId == CurrentTenant.Id &&
 			d.StandardId == standardId && targetStandards.Any(s => s.Id == d.StandardId));
 		// Ancestors of a narrow class assignment do not grant access to other classes in that board.
-		var authorized = await studentScope.ApplyCurrentUserDivisionScopeAsync(targetDivisions, yearId);
-		if (!await AsyncExecuter.AnyAsync(authorized)) throw new BusinessException(UserScopeErrorCodes.AccessDenied);
+		return await studentScope.ApplyCurrentUserDivisionScopeAsync(targetDivisions, yearId);
 	}
 
 	public async Task<IQueryable<StudentDirectoryEnrollmentProjection>> GetDirectoryProjectionAsync()

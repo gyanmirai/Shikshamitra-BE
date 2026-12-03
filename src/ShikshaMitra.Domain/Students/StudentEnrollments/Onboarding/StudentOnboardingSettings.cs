@@ -39,15 +39,19 @@ public class StudentOnboardingSettings : FullAuditedAggregateRoot<Guid>, IMultiT
 
 	public void Update(int schemaVersion, string configurationJson) => UpdateConfiguration(schemaVersion, configurationJson, false);
 
-	public void DeleteUnusedGrNumberRule(string ruleId)
+	public void DeleteUnusedGrNumberRule(string ruleId) => DeleteUnusedNumberingRule("grNumber", "GrNumberRule", ruleId);
+
+	public void DeleteUnusedRollNumberRule(string ruleId) => DeleteUnusedNumberingRule("rollNumber", "RollNumberRule", ruleId);
+
+	private void DeleteUnusedNumberingRule(string section, string reasonPrefix, string ruleId)
 	{
 		var configuration = JsonNode.Parse(ConfigurationJson)!;
-		var rules = configuration["grNumber"]!["configurations"]!.AsArray();
+		var rules = configuration[section]!["configurations"]!.AsArray();
 		var rule = rules.SingleOrDefault(candidate => candidate?["id"]?.GetValue<string>() == ruleId)
 			?? throw new EntityNotFoundException(typeof(StudentOnboardingSettings), ruleId);
 		if (rules.Any(candidate => candidate?["previousVersionId"]?.GetValue<string>() == ruleId))
 			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesInUse)
-				.WithData("ReasonCode", "GrNumberRuleHasDependentVersion");
+				.WithData("ReasonCode", reasonPrefix + "HasDependentVersion");
 		rules.Remove(rule);
 		ConfigurationJson = configuration.ToJsonString();
 	}

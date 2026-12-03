@@ -7,6 +7,7 @@ using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.Uow;
 using System.Text.Json;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
@@ -14,11 +15,15 @@ namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
 public partial class StudentOnboardingAppService
 {
     private static string IdentifierGroupLockKey(Guid yearId, string type) => $"IdentifierGroupLocked:{yearId:N}:{type}";
+    internal static bool IsIdentifierGroupLocked(ExtraPropertyDictionary properties, Guid yearId, string type) =>
+        properties.TryGetValue(IdentifierGroupLockKey(yearId, type), out var value) &&
+        bool.TryParse(value?.ToString(), out var locked) && locked;
+
     private async Task<bool> IsDivisionIdentifierGroupLockedAsync(Guid? divisionId, Guid yearId, string type)
     {
         if (!divisionId.HasValue) return false;
         var division = await divisionRepository.FindAsync(divisionId.Value);
-        return division != null && division.ExtraProperties.TryGetValue(IdentifierGroupLockKey(yearId, type), out var value) && bool.TryParse(value?.ToString(), out var locked) && locked;
+        return division != null && IsIdentifierGroupLocked(division.ExtraProperties, yearId, type);
     }
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.AllocateIdentifier)]

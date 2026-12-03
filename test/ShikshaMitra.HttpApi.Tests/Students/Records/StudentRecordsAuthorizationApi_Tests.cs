@@ -165,7 +165,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
-	public async Task Records_HTTP_visible_source_cannot_be_moved_to_an_out_of_scope_target_class()
+	public async Task Records_HTTP_division_change_returns_only_same_class_options_and_refuses_a_different_class()
 	{
 		var record = await CreateRecordAsync(); var actor = await CreateActorAsync(scopeRecord: record);
 		await InTenantAsync(TenantId, async services =>
@@ -178,20 +178,138 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		using var client = AsActor(actor, DirectoryView + ",Students.Records.Changes.View,Students.Records.Changes.Add");
 		using var profile = await client.GetAsync($"/api/students/records/{record.StudentId}/profile");
 		profile.StatusCode.ShouldBe(HttpStatusCode.OK, await profile.Content.ReadAsStringAsync());
-		var snapshot = await client.GetFromJsonAsync<StudentRecordSectionSnapshotDto>($"/api/students/records/changes/students/{record.StudentId}/snapshot/placement", JsonOptions);
-		snapshot.ShouldNotBeNull(); var key = Guid.NewGuid().ToString("N");
-		using var rejected = await client.PostAsJsonAsync("/api/students/records/changes", new CreateStudentRecordChangeDto
+		var allowedDivision = await CreateDivisionAsync(record.StandardId);
+		var route = $"/api/students/records/changes/students/{record.StudentId}/division-change";
+		using var response = await client.GetAsync(route);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var options = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		options.GetProperty("divisionId").GetGuid().ShouldBe(record.DivisionId);
+		options.GetProperty("rollNumber").GetInt32().ShouldBe(12);
+		var divisionIds = options.GetProperty("divisions").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).ToArray();
+		divisionIds.ShouldContain(allowedDivision);
+		divisionIds.ShouldNotContain(record.DivisionId);
+		divisionIds.ShouldNotContain(record.TargetDivisionId);
+		var key = Guid.NewGuid().ToString("N");
+		using var rejected = await client.PostAsJsonAsync(route, new
 		{
-			StudentId = record.StudentId, Section = "placement", ClientKey = key, Reason = "Target class must remain within staff scope", ExpectedSnapshot = snapshot.Snapshot,
-			Payload = JsonSerializer.SerializeToElement(new StudentRecordPlacementPayload { AcademicYearId = record.YearId, StandardId = record.TargetStandardId, DivisionId = record.TargetDivisionId, RollNumber = 12 })
+			DivisionId = record.TargetDivisionId, ClientKey = key, Reason = "Target class must remain within staff scope",
+			ExpectedSnapshot = options.GetProperty("snapshot").GetString()
 		}, JsonOptions);
 		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await rejected.Content.ReadAsStringAsync());
-		(await rejected.Content.ReadAsStringAsync()).ShouldContain(UserScopeErrorCodes.AccessDenied);
+		(await rejected.Content.ReadAsStringAsync()).ShouldContain("Students:Records:DivisionChangeTargetInvalid");
 		await InTenantAsync(TenantId, async services =>
 		{
 			(await services.GetRequiredService<IRepository<StudentRecordChange, Guid>>().CountAsync(c => c.StudentId == record.StudentId && c.ClientKey == key)).ShouldBe(0);
 			await AssertUnchangedClassAsync(services, record); return true;
 		});
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Records_HTTP_placement_snapshot_and_generic_creates_are_retired_for_authorized_staff()
+	{
+		var record = await CreateRecordAsync();
+		var actor = await CreateActorAsync(tenantWide: true);
+		using var client = AsActor(actor, "Students.Records.Changes.View,Students.Records.Changes.Add");
+		using var snapshot = await client.GetAsync($"/api/students/records/changes/students/{record.StudentId}/snapshot/placement");
+		snapshot.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await snapshot.Content.ReadAsStringAsync());
+		(await snapshot.Content.ReadAsStringAsync()).ShouldContain("Students:Records:PlacementChangeRetired");
+		var input = new CreateStudentRecordChangeDto
+		{
+			StudentId = record.StudentId, Section = "placement", ClientKey = Guid.NewGuid().ToString("N"), Reason = "Legacy edit",
+			ExpectedSnapshot = "legacy-snapshot", Payload = JsonSerializer.SerializeToElement(new { DivisionId = record.TargetDivisionId })
+		};
+		foreach (var originalChangeId in new Guid?[] { null, Guid.NewGuid() })
+		{
+			input.CorrectsChangeId = originalChangeId;
+			using var rejected = await client.PostAsJsonAsync("/api/students/records/changes", input, JsonOptions);
+			rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await rejected.Content.ReadAsStringAsync());
+			(await rejected.Content.ReadAsStringAsync()).ShouldContain("Students:Records:PlacementChangeRetired");
+		}
+	}
+
+	[Theory, TestTier(TestTraits.Tiers.Critical)]
+	[InlineData("occupied-roll", "Students:Records:DivisionChangeRollConflict")]
+	[InlineData("reserved-roll", "Students:Records:DivisionChangeRollConflict")]
+	[InlineData("full", "Students:Records:DivisionChangeDivisionFull")]
+	public async Task Records_HTTP_division_change_rejects_unavailable_targets_before_creating_a_request(string constraint, string code)
+	{
+		var record = await CreateRecordAsync();
+		var other = await CreateRecordAsync();
+		var targetDivision = await CreateDivisionAsync(record.StandardId, constraint == "full" ? 1 : 30);
+		await InTenantAsync(TenantId, async services =>
+		{
+			if (constraint == "reserved-roll")
+			{
+				var renewal = new StudentRecordRenewalCase(Guid.NewGuid(), TenantId, other.StudentId, record.YearId, record.StandardId,
+					targetDivision, 12, null, "{}", "{}", "{}", Guid.NewGuid().ToString("N"));
+				await services.GetRequiredService<IRepository<StudentRecordRenewalCase, Guid>>().InsertAsync(renewal, true);
+			}
+			else
+			{
+				var repository = services.GetRequiredService<IRepository<StudentEnrollment, Guid>>();
+				var enrollment = await repository.GetAsync(e => e.StudentId == other.StudentId && e.AcademicYearId == other.YearId);
+				enrollment.ChangePlacement(record.StandardId, targetDivision, constraint == "occupied-roll" ? 12 : 1);
+				await repository.UpdateAsync(enrollment, true);
+			}
+			return true;
+		});
+		var actor = await CreateActorAsync(scopeRecord: record);
+		using var client = AsActor(actor, "Students.Records.Changes.View,Students.Records.Changes.Add");
+		var route = $"/api/students/records/changes/students/{record.StudentId}/division-change";
+		var options = await client.GetFromJsonAsync<JsonElement>(route, JsonOptions);
+		var key = Guid.NewGuid().ToString("N");
+		using var rejected = await client.PostAsJsonAsync(route, new
+		{
+			DivisionId = targetDivision, ClientKey = key, Reason = "Balance the class divisions", ExpectedSnapshot = options.GetProperty("snapshot").GetString()
+		}, JsonOptions);
+		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await rejected.Content.ReadAsStringAsync());
+		(await rejected.Content.ReadAsStringAsync()).ShouldContain(code);
+		await InTenantAsync(TenantId, async services =>
+		{
+			(await services.GetRequiredService<IRepository<StudentRecordChange, Guid>>().CountAsync(c => c.StudentId == record.StudentId && c.ClientKey == key)).ShouldBe(0);
+			var enrollment = await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().GetAsync(e => e.StudentId == record.StudentId && e.AcademicYearId == record.YearId);
+			enrollment.DivisionId.ShouldBe(record.DivisionId);
+			enrollment.RollNumber.ShouldBe(12);
+			return true;
+		});
+	}
+
+	[Theory, TestTier(TestTraits.Tiers.Critical)]
+	[InlineData("Students.Records.Changes.View")]
+	[InlineData("Students.Records.Changes.Add")]
+	[InlineData("Students.Records.Changes.View,Students.Records.Changes.Add")]
+	public async Task Records_HTTP_roll_correction_requires_both_grants_and_student_scope(string permissions)
+	{
+		var record = await CreateRecordAsync();
+		var hasBoth = permissions.Contains(',');
+		var actor = await CreateActorAsync(scopeRecord: hasBoth ? null : record);
+		using var client = AsActor(actor, permissions);
+		using var response = await client.PostAsJsonAsync($"/api/students/records/changes/students/{record.StudentId}/roll-number-change", new
+		{
+			AcademicYearId = record.YearId, record.StandardId, record.DivisionId, ExpectedRollNumber = 12, RollNumber = 21,
+			ClientKey = Guid.NewGuid().ToString("N"), Reason = "Correct roll number"
+		}, JsonOptions);
+		var body = await response.Content.ReadAsStringAsync();
+		response.StatusCode.ShouldBe(hasBoth ? HttpStatusCode.BadRequest : HttpStatusCode.Forbidden, body);
+		if (hasBoth) body.ShouldContain(UserScopeErrorCodes.AccessDenied);
+	}
+
+	[Theory, TestTier(TestTraits.Tiers.Critical)]
+	[InlineData("Students.Records.Changes.View")]
+	[InlineData("Students.Records.Changes.Add")]
+	public async Task Records_HTTP_division_change_requires_both_grants(string permission)
+	{
+		var record = await CreateRecordAsync();
+		var actor = await CreateActorAsync(tenantWide: true);
+		using var client = AsActor(actor, permission);
+		var route = $"/api/students/records/changes/students/{record.StudentId}/division-change";
+		using var read = await client.GetAsync(route);
+		read.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await read.Content.ReadAsStringAsync());
+		using var submit = await client.PostAsJsonAsync(route, new
+		{
+			DivisionId = record.TargetDivisionId, ClientKey = Guid.NewGuid().ToString("N"), Reason = "Authorization check", ExpectedSnapshot = "test-snapshot"
+		}, JsonOptions);
+		submit.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await submit.Content.ReadAsStringAsync());
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
@@ -288,13 +406,19 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var student = new Student(id, TenantId, name, null, "Student", board.AcademicYearId, board.Id, Factory.SeededMediumId, Factory.SeededMediumStageId,
 			Factory.SeededStandardId, division.Id, status: StudentLifeCycleStatusEnum.Enrolled);
 		await services.GetRequiredService<IStudentRepository>().InsertAsync(student, true);
-		await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(StudentEnrollment.Create(Guid.NewGuid(), TenantId, id, board.AcademicYearId, student.StandardId, division.Id), true);
+		await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(StudentEnrollment.Create(Guid.NewGuid(), TenantId, id, board.AcademicYearId, student.StandardId, division.Id, 12), true);
 		var reviewerId = Guid.NewGuid();
 		await services.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(new IdentityUser(reviewerId, $"records-review-{reviewerId:N}", $"{reviewerId:N}@example.test", TenantId), true);
 		var historical = new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, id, Guid.Parse(TestAuthHandler.TestUserId), "Verified isolated historical school register", null);
 		historical.Decide(reviewerId, true, "Historical evidence verified", DateTime.UtcNow);
 		await services.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>().InsertAsync(historical, true);
 		return new(id, name, board.AcademicYearId, Factory.SeededStandardId, division.Id, target.Id, targetDivision.Id);
+	});
+	private Task<Guid> CreateDivisionAsync(Guid standardId, int strength = 30) => InTenantAsync(TenantId, async services =>
+	{
+		var division = await services.GetRequiredService<DivisionManager>().CreateAsync(standardId, $"Http-{Guid.NewGuid():N}", strength);
+		await services.GetRequiredService<IRepository<Division, Guid>>().InsertAsync(division, true);
+		return division.Id;
 	});
 	private async Task<T> InTenantAsync<T>(Guid tenantId, Func<IServiceProvider, Task<T>> action)
 	{

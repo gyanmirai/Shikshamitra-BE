@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students.StudentRecords;
+using Volo.Abp.Data;
 
 namespace ShikshaMitra.Students.Records;
 
@@ -40,6 +41,8 @@ public partial class StudentRecordChangeAppService
 			AcademicYearId = item.AcademicYearId, RequestedBy = item.RequestedBy, CorrectsChangeId = item.CorrectsChangeId,
 			RequestedByName = actorNames.GetValueOrDefault(item.RequestedBy),
 			PolicyVersionId = item.PolicyVersionId, Section = item.Section, Action = item.Action,
+			IsDivisionChange = item.GetProperty<string>("Origin") == DivisionChangeOrigin,
+			IsRollNumberChange = item.GetProperty<string>("Origin") == RollNumberChangeOrigin,
 			Reason = masked ? "Restricted record change" : item.Reason, Status = item.Status, ConcurrencyStamp = item.ConcurrencyStamp,
 			EffectiveAt = item.EffectiveAt, AppliedAt = item.AppliedAt, CreationTime = item.CreationTime,
 			ApprovalCount = item.ApprovalCount, RequiredApprovals = item.RequiredApprovals, ExceptionCode = item.ExceptionCode,

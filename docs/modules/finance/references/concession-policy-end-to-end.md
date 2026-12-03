@@ -193,7 +193,9 @@ Selecting `AllFees` includes settled paid installments even when the assignment 
 Selecting an unpaid-only policy excludes paid installments; an unselected request retains its assignment-based context.
 These reads do not replace the assignment's historical policy snapshot.
 
-Approval stores immutable paid amounts by due row in the request's audited extra properties. When automatic creation is enabled, approval groups linked refunds by settled fee receipt, approves them, and reserves their source balances in the same transaction. The refund audit records the concession approver. When disabled, approval retains the overpayment for manual refund creation and review.
+Approval stores the new overpayment by due row. When automatic creation is enabled and the refundable amount is positive, the decision preview supplies the settled receipt allocation, allowed methods and its refund-source fingerprint. The approval, administrator create-and-approve, and administrator submit-and-approve commands require the selected method, its recipient details, and that fingerprint. The server revalidates receipt eligibility and amounts in the approval transaction.
+
+Cash additionally requires Refund Approve and Process, a valid expense category and confirmed handover. The approval creates Completed receipt-linked refunds, settles them from held academic-year cash, and records the resulting expenses atomically. Insufficient cash aborts the approval. Non-cash creates Approved receipt-linked refunds and reserves their source balances. Refund Management then records the payout with the saved method. When automatic creation is disabled, approval stores the overpayment for later manual refund creation and review.
 
 Administrator Create and Submit flush approved changes inside the existing transaction before reading the response detail, so the immediate response includes the linked refund requests.
 

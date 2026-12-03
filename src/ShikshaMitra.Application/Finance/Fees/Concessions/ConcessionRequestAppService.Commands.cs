@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Linq;
 using System.IO;
 using System.Threading.Tasks;
@@ -79,12 +80,14 @@ public partial class ConcessionRequestAppService
 			throw new BusinessException(FinanceConcessionErrorCodes.PreviewChanged);
 		request.ReplaceDocuments(await ValidateAndBuildDocumentsAsync(request, input.Documents));
 		EnsureRequiredDocumentsPresent(request);
+		if (!autoApprove && input.RefundPayment != null)
+			throw new BusinessException(FinanceConcessionErrorCodes.RefundPaymentInvalid);
 		request.Submit(Clock.Now);
 		await WriteRequestAuditAsync(request, "submit", autoApprove
 			? "Concession request submitted for automatic administrator approval."
 			: "Concession request submitted for approval.");
 		var approvedTotal = autoApprove
-			? await ApproveOnAdministratorSubmissionAsync(request, currentFingerprint) : 0m;
+			? await ApproveOnAdministratorSubmissionAsync(request, currentFingerprint, input.RefundPayment) : 0m;
 		await concessionRequestRepository.UpdateAsync(request, autoSave: false);
 		await RecordCommandReceiptAsync("create_submit", input.IdempotencyKey, input, request.Id);
 		try
@@ -96,6 +99,10 @@ public partial class ConcessionRequestAppService
 			exception, "UX_ConcessionRequest_PendingStudentYearType"))
 		{
 			throw new BusinessException(FinanceConcessionErrorCodes.DuplicatePendingRequest);
+		}
+		catch (Exception exception) when (IsConcessionApprovalConcurrencyConflict(exception))
+		{
+			throw new BusinessException(FinanceConcessionErrorCodes.ConcurrencyConflict);
 		}
 		if (autoApprove)
 			await PublishAdministratorApprovalAsync(request, approvedTotal);
@@ -161,12 +168,14 @@ public partial class ConcessionRequestAppService
 		if (!string.Equals(input.PreviewFingerprint, currentFingerprint, StringComparison.OrdinalIgnoreCase))
 			throw new BusinessException(FinanceConcessionErrorCodes.PreviewChanged);
 		await concessionRequestManager.EnsureBenefitAvailableAsync(request.StudentId, request.ConcessionTypeId, request.AcademicYearId, request.Id);
+		if (!autoApprove && input.RefundPayment != null)
+			throw new BusinessException(FinanceConcessionErrorCodes.RefundPaymentInvalid);
 		request.Submit(Clock.Now);
 		await WriteRequestAuditAsync(request, "submit", autoApprove
 			? "Concession request submitted for automatic administrator approval."
 			: "Concession request submitted for approval.");
 		var approvedTotal = autoApprove
-			? await ApproveOnAdministratorSubmissionAsync(request, currentFingerprint) : 0m;
+			? await ApproveOnAdministratorSubmissionAsync(request, currentFingerprint, input.RefundPayment) : 0m;
 		await concessionRequestRepository.UpdateAsync(request, autoSave: false);
 		await RecordCommandReceiptAsync("submit", input.IdempotencyKey, input, request.Id);
 		try
@@ -179,13 +188,17 @@ public partial class ConcessionRequestAppService
 		{
 			throw new BusinessException(FinanceConcessionErrorCodes.DuplicatePendingRequest);
 		}
+		catch (Exception exception) when (IsConcessionApprovalConcurrencyConflict(exception))
+		{
+			throw new BusinessException(FinanceConcessionErrorCodes.ConcurrencyConflict);
+		}
 		if (autoApprove)
 			await PublishAdministratorApprovalAsync(request, approvedTotal);
 		return ApiDataResponseDto<ConcessionRequestDetailDto>.SuccessResult(await MapDetailAsync(request));
 	}
 
 	private async Task<decimal> ApproveOnAdministratorSubmissionAsync(
-		ConcessionRequest request, string previewFingerprint)
+		ConcessionRequest request, string previewFingerprint, ConcessionRefundPaymentDto? refundPayment)
 	{
 		await concessionRequestManager.EnsureBenefitAvailableAsync(request.StudentId, request.ConcessionTypeId, request.AcademicYearId, request.Id);
 		EnsureRequiredDocumentsPresent(request);
@@ -202,29 +215,23 @@ public partial class ConcessionRequestAppService
 		var approvedTotal = allocations.Sum(x => x.ConcessionAmount);
 		request.ApproveOnAdministratorCreation(currentUser.GetId(),
 			"Automatically approved on administrator submission.", allocations, Clock.Now);
-		var affectedDueFees = allocations.Select(a => dueFees.First(df => df.Id == a.DueFeeId))
-			.DistinctBy(x => x.Id).ToList();
-		var previousOverpayment = affectedDueFees.ToDictionary(x => x.Id, x => x.OverpaymentAmount);
-		foreach (var allocation in allocations)
-		{
-			var dueFee = affectedDueFees.First(df => df.Id == allocation.DueFeeId);
-			dueFee.ApplyConcession(allocation.ConcessionAmount);
-		}
-		var newOverpayment = affectedDueFees.ToDictionary(x => x.Id,
-			x => Math.Max(0m, x.OverpaymentAmount - previousOverpayment[x.Id]));
-		request.RecordPaidConcessionAmounts(newOverpayment, evaluation.Policy.ShouldAutoCreateRefund);
-		var refunds = evaluation.Policy.ShouldAutoCreateRefund
-			? await CreateConcessionRefundRequestsAsync(request, newOverpayment,
-				affectedDueFees.ToDictionary(x => x.Id), approveOnCreation: true)
-			: [];
-		if (refunds.Count > 0) request.MarkRefundRequestsCreated();
-		await dueFeeRepository.UpdateManyAsync(affectedDueFees, autoSave: false);
+		var refunds = await ApplyApprovedConcessionAsync(request, allocations, dueFees, evaluation.Policy.ShouldAutoCreateRefund,
+			refundPayment);
 		await WriteRequestAuditAsync(request, "approve",
 			$"Administrator creation automatically approved concession for {approvedTotal:0.00}.",
 			"Administrator submission; automatic approval.",
 			new { Requested = request.GetTotalRequestedConcession(), Approved = approvedTotal,
 				Allocations = allocations.Count, RefundRequestIds = refunds.Select(x => x.Id).ToList() });
 		return approvedTotal;
+	}
+
+	private static bool IsConcessionApprovalConcurrencyConflict(Exception exception)
+	{
+		for (var current = exception; current != null; current = current.InnerException)
+			if (current is AbpDbConcurrencyException or DbException { SqlState: "40001" or "40P01" })
+				return true;
+
+		return false;
 	}
 
 	private Task PublishAdministratorApprovalAsync(ConcessionRequest request, decimal approvedTotal) =>
@@ -262,8 +269,10 @@ public partial class ConcessionRequestAppService
 			.ToDictionary(x => x.Id, x => x.Name);
 		var totalBase = preview.Mappings.Sum(x => x.PreConcessionFeeHeadAmount);
 		var totalConcession = preview.Mappings.Sum(x => x.FeeHeadConcessionAmount);
-		return new ConcessionRequestPreviewDto
+		var result = new ConcessionRequestPreviewDto
 		{
+			AcademicYearId = academicYearId,
+			AutoCreateRefund = preview.Policy.ShouldAutoCreateRefund,
 			StudentFeeStructureId = preview.Assignment.Id,
 			ConcessionPolicyId = input.ConcessionPolicyId,
 			ConcessionPolicyVersionId = input.ConcessionPolicyVersionId,
@@ -294,6 +303,22 @@ public partial class ConcessionRequestAppService
 				input.ConcessionPolicyVersionId, preview.EligibleDueFees, preview.Mappings),
 			GeneratedAt = Clock.Now,
 		};
+		result.WillAutoApprove = await userScopeService.IsAdminUserAsync(currentUser.GetId()) &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve) &&
+			(!input.RequestId.HasValue || !(await concessionRequestRepository.GetAsync(input.RequestId.Value))
+				.GetProperty<bool>(FamilyFinanceOrigin.MarkerProperty));
+		if (result.AutoCreateRefund && result.WillAutoApprove)
+		{
+			var dues = preview.EligibleDueFees.ToList();
+			var dueMap = dues.ToDictionary(x => x.Id);
+			var lines = input.DueFeeConcessions.Count > 0
+				? input.DueFeeConcessions.Select(x => (x.DueFeeId, x.Amount))
+				: concessionRequestManager.BuildDueFeeAllocations(CurrentTenant.Id, Guid.Empty, preview.Policy,
+						concessionRequestManager.BuildAutoApproveAllocations(preview.Mappings, dues, preview.Policy), dues)
+					.Select(x => (x.DueFeeId, x.ConcessionAmount));
+			await PopulateRefundPreviewAsync(result, input.StudentId, dueMap, ProjectPaidConcessionAmounts(dueMap, lines));
+		}
+		return result;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Edit)]
@@ -542,15 +567,14 @@ public partial class ConcessionRequestAppService
 		if (allocations.Count == 0 || allocations.Sum(x => x.ConcessionAmount) <= 0m)
 			throw new BusinessException(FinanceConcessionErrorCodes.ApprovalAllocationsRequired);
 
-		return new ConcessionApprovalPreviewDto
+		var result = new ConcessionApprovalPreviewDto
 		{
+			AcademicYearId = request.AcademicYearId,
 			ConcessionRequestId = request.Id,
 			RequestConcurrencyStamp = request.ConcurrencyStamp,
 			PreviewFingerprint = fingerprint,
 			TotalApprovedAmount = allocations.Sum(x => x.ConcessionAmount),
 			AutoCreateRefund = evaluation.Policy.ShouldAutoCreateRefund,
-			RefundRequestAmount = allocations.Sum(x =>
-				Math.Max(0m, x.ConcessionAmount - dueFees.First(d => d.Id == x.DueFeeId).OutstandingAmount)),
 			DueFeeAllocations = allocations.Select(allocation =>
 			{
 				var dueFee = dueFees.First(x => x.Id == allocation.DueFeeId);
@@ -564,6 +588,10 @@ public partial class ConcessionRequestAppService
 				};
 			}).ToList(),
 		};
+		var dueMap = dueFees.ToDictionary(x => x.Id);
+		await PopulateRefundPreviewAsync(result, request.StudentId, dueMap,
+			ProjectPaidConcessionAmounts(dueMap, allocations.Select(x => (x.DueFeeId, x.ConcessionAmount))));
+		return result;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.ViewDocument)]
@@ -624,24 +652,9 @@ public partial class ConcessionRequestAppService
 		var approvedAt = Clock.Now;
 		request.Approve(currentUser.Id!.Value, input.Message, allocations, approvedAt, allowCreatorDecision);
 
-		var affectedDueFees = allocations.Select(a => dueFees.First(df => df.Id == a.DueFeeId))
-			.DistinctBy(x => x.Id).ToList();
-		var previousOverpayment = affectedDueFees.ToDictionary(x => x.Id, x => x.OverpaymentAmount);
-		foreach (var allocation in allocations)
-		{
-			var dueFee = affectedDueFees.First(df => df.Id == allocation.DueFeeId);
-			dueFee.ApplyConcession(allocation.ConcessionAmount);
-		}
-		var newOverpayment = affectedDueFees.ToDictionary(x => x.Id,
-			x => Math.Max(0m, x.OverpaymentAmount - previousOverpayment[x.Id]));
-		request.RecordPaidConcessionAmounts(newOverpayment, evaluation.Policy.ShouldAutoCreateRefund);
-		var refundRequests = evaluation.Policy.ShouldAutoCreateRefund
-			? await CreateConcessionRefundRequestsAsync(request, newOverpayment,
-				affectedDueFees.ToDictionary(x => x.Id), approveOnCreation: true)
-			: [];
-		if (refundRequests.Count > 0) request.MarkRefundRequestsCreated();
+		var refundRequests = await ApplyApprovedConcessionAsync(request, allocations, dueFees, evaluation.Policy.ShouldAutoCreateRefund,
+			input.RefundPayment);
 
-		await dueFeeRepository.UpdateManyAsync(affectedDueFees, autoSave: false);
 		await concessionRequestRepository.UpdateAsync(request, autoSave: false);
 		await RecordCommandReceiptAsync("approve", input.IdempotencyKey, input, request.Id);
 		await WriteRequestAuditAsync(
@@ -656,7 +669,7 @@ public partial class ConcessionRequestAppService
 		{
 			await uow.CompleteAsync();
 		}
-		catch (AbpDbConcurrencyException)
+		catch (Exception exception) when (IsConcessionApprovalConcurrencyConflict(exception))
 		{
 			throw new BusinessException(FinanceConcessionErrorCodes.ConcurrencyConflict);
 		}
@@ -685,7 +698,7 @@ public partial class ConcessionRequestAppService
 			{
 				RefundRequestId = x.Id, VoucherNumber = x.VoucherNumber,
 				OriginalReceiptId = x.OriginalReceiptId!.Value,
-				Amount = x.CalculatedAmount, Status = x.Status.ToString()
+				Amount = x.CalculatedAmount, Status = x.Status.ToString(), Method = x.RefundMethod
 			}).ToList(),
 			DueFeeAllocations = allocations.Select(a =>
 			{

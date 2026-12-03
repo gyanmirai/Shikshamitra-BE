@@ -94,6 +94,8 @@ public class AssignmentHeadDto
     public bool IsVariable { get; set; }
     public string? ZeroAmountReason { get; set; }
 	public string AmountBasis { get; set; } = "AnnualTotal";
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool UsesSelectedServicePeriodPricing { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public DateOnly? MonthlyRateEffectiveDate { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

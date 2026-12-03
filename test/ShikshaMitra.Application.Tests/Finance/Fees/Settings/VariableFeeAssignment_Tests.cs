@@ -3,11 +3,14 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
+using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.EducationBoards;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -48,7 +51,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         original.FeeHeads.Single().IsVariable.ShouldBeTrue();
     }
 
-    private async Task<(AssignStudentFeeStructureDto Input, Guid HeadId)> VariableAssignmentAsync(bool variable, bool optional, bool addAdditionalHead = false, decimal fixedAmount = 1000.01m, bool monthlyTerm = false, decimal? configuredMonthlyRate = null)
+    private async Task<(AssignStudentFeeStructureDto Input, Guid HeadId)> VariableAssignmentAsync(bool variable, bool optional, bool addAdditionalHead = false, decimal fixedAmount = 1000.01m, bool monthlyTerm = false, decimal? configuredMonthlyRate = null, string? admissionCutoffAction = null, bool applyOnEarlyWithdrawal = false)
     {
         var (metadataId, standardId, candidate) = await ReadyCandidateAsync(monthlyTerm);
         candidate.ConcessionPolicyId = null;
@@ -58,6 +61,20 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         head.IsOptional = optional;
         head.Amount = variable ? null : fixedAmount;
         head.MonthlyRate = configuredMonthlyRate;
+        if (admissionCutoffAction != null)
+        {
+            var policies = GetRequiredService<IProrationPolicyAppService>();
+            var year = (await _metadataRepo.GetAsync(metadataId)).AcademicYearId!.Value;
+            var policy = await policies.CreateAsync(new()
+            {
+                AcademicYearId = year, PolicyName = "Joining month cutoff", Status = "Active",
+                FeeHeadRules = [new() { FeeHeadId = head.FeeHeadId, RuleType = "MonthlyCutoff", ApplyOnAdmission = true,
+                    ApplyOnEarlyWithdrawal = applyOnEarlyWithdrawal, EarlyWithdrawalRuleType = applyOnEarlyWithdrawal ? "Daily" : null,
+                    CutoffDay = 10, AfterCutoffAction = admissionCutoffAction }]
+            });
+            candidate.ProrationPolicyId = policy.Id;
+            candidate.ProrationPolicyVersionId = (await policies.GetAsync(policy.Id)).CurrentVersionId;
+        }
         if (addAdditionalHead)
         {
             var original = await _feeHeadRepo.GetAsync(head.FeeHeadId);
@@ -100,6 +117,138 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         var dues = await GetRequiredService<IRepository<DueFee, Guid>>().GetListAsync(x => x.StudentId == input.StudentId);
         dues.Count.ShouldBe(12);
         dues.ShouldAllBe(due => due.OriginalAmount == 5000m);
+    }
+
+    [Theory]
+    [InlineData(null, 5000)]
+    [InlineData("HalfCharge", 2500)]
+    [InlineData("NoCharge", 0)]
+    public async Task Monthly_Optional_Fee_Uses_Admission_Joining_Date_And_Matches_Finance_Dues(
+        string? afterCutoffAction, int joiningMonthAmount)
+    {
+        using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
+        var (input, headId) = await VariableAssignmentAsync(true, true, monthlyTerm: true, admissionCutoffAction: afterCutoffAction);
+        var student = await GetRequiredService<IRepository<Student, Guid>>().GetAsync(input.StudentId);
+        var structure = await GetRequiredService<IRepository<FeeStructure, Guid>>().GetAsync(input.StandardFeeStructureId);
+        var joined = new DateTime(2025, 10, 16);
+        var monthlyFee = new VariableFeeHeadAmountDto { FeeHeadId = headId, Amount = 5000m, IsMonthlyRate = true };
+        var source = new ShikshaMitra.Finance.Fees.Collections.AdmissionFinanceContext(
+            Guid.NewGuid(), Guid.NewGuid(), input.AcademicYearId, student.AcademicBoardId!.Value,
+            student.AcademicMediumId, student.AcademicMediumStageId!.Value, student.StandardId!.Value,
+            null, student.Id, "Monthly Student", "MONTHLY-APP", "Class", "revision",
+            structure.Id, structure.RevisionNumber, [headId], true, null, student.Id, joined);
+        var service = GetRequiredService<StudentFeeStructureAppService>();
+        var prepared = await WithUnitOfWorkAsync(() => service.PrepareAdmissionAsync(source, Guid.NewGuid(), [monthlyFee]));
+
+        prepared.Preview.Heads.Single().ServicePeriod!.StartDate.ShouldBe(joined);
+        prepared.Preview.FullYearTotal.ShouldBe(60000m);
+        prepared.Preview.ProratedTotal.ShouldBe(25000m + joiningMonthAmount);
+        prepared.Dues.Count.ShouldBe(6);
+        prepared.Dues[0].OriginalAmount.ShouldBe((decimal)joiningMonthAmount);
+        prepared.Dues.Skip(1).ShouldAllBe(due => due.OriginalAmount == 5000m);
+
+        input.SelectedOptionalFeeHeadIds = [headId];
+        input.VariableFeeHeads = [monthlyFee];
+        input.ServicePeriods = [new() { FeeHeadId = headId, Source = "ManualOverride",
+            StartDate = joined, EndDate = prepared.Preview.Heads.Single().ServicePeriod!.EndDate }];
+        var finance = GetRequiredService<IStudentFeeStructureAppService>();
+        var preview = await finance.PreviewAsync(input);
+        preview.FullYearTotal.ShouldBe(prepared.Preview.FullYearTotal);
+        preview.ProratedTotal.ShouldBe(prepared.Preview.ProratedTotal);
+        input.PreviewToken = preview.PreviewToken;
+        await finance.AssignAsync(input);
+        var dues = await GetRequiredService<IRepository<DueFee, Guid>>().GetListAsync(x => x.StudentId == input.StudentId);
+        dues.OrderBy(due => due.InstallmentSequence).Select(due => due.OriginalAmount)
+            .ShouldBe(prepared.Dues.Select(due => due.OriginalAmount));
+    }
+
+    [Fact]
+    public async Task Annual_Fee_Keeps_Equal_Monthly_Amounts_And_Charges_Only_Half_The_Joining_Month()
+    {
+        using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
+        var (input, headId) = await VariableAssignmentAsync(false, false, fixedAmount: 120000m,
+            monthlyTerm: true, admissionCutoffAction: "HalfCharge");
+        var service = GetRequiredService<IStudentFeeStructureAppService>();
+        var full = await service.PreviewAsync(input);
+        full.ProratedTotal.ShouldBe(120000m);
+        full.Lines.Count.ShouldBe(12);
+        full.Lines.ShouldAllBe(line => line.ProratedAmount == 10000m);
+
+        input.ServicePeriods = [new() { FeeHeadId = headId, Source = "ManualOverride",
+            StartDate = new(2025, 10, 16), EndDate = new(2026, 3, 31) }];
+        var late = await service.PreviewAsync(input);
+        late.FullYearTotal.ShouldBe(120000m);
+        late.ProratedTotal.ShouldBe(55000m);
+        late.Lines.Select(line => line.ProratedAmount).ShouldBe([5000m, 10000m, 10000m, 10000m, 10000m, 10000m]);
+        late.Lines.Select(line => line.DueDate).ShouldBe(full.Lines.Skip(6).Select(line => line.DueDate));
+
+        input.ServicePeriods.Single().EndDate = new(2025, 11, 30);
+        var shortened = await service.PreviewAsync(input);
+        shortened.ProratedTotal.ShouldBe(15000m);
+        shortened.Lines.Select(line => line.ProratedAmount).ShouldBe([5000m, 10000m]);
+    }
+
+    [Fact]
+    public async Task Annual_Fee_Uses_The_Board_Year_When_It_Differs_From_The_School_Year()
+    {
+        using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
+        var (input, _) = await VariableAssignmentAsync(false, false, fixedAmount: 120000m,
+            monthlyTerm: true, admissionCutoffAction: "HalfCharge");
+        var student = await GetRequiredService<IRepository<Student, Guid>>().GetAsync(input.StudentId);
+        var boardRepo = GetRequiredService<IRepository<EducationBoard, Guid>>();
+        var start = new DateTime(2025, 5, 1);
+        var end = new DateTime(2026, 2, 28);
+        await WithUnitOfWorkAsync(async () =>
+        {
+            var board = await boardRepo.GetAsync(student.AcademicBoardId!.Value);
+            await GetRequiredService<EducationBoardManager>().UpdateAsync(board, board.Type, start, end, board.CustomName);
+            await boardRepo.UpdateAsync(board, autoSave: true);
+        });
+
+        input.ChargePeriodSource = "BoardAcademicYear";
+        var service = GetRequiredService<IStudentFeeStructureAppService>();
+        var full = await service.PreviewAsync(input);
+        full.Heads.Single().ServicePeriod!.StartDate.ShouldBe(start);
+        full.Heads.Single().ServicePeriod!.EndDate.ShouldBe(end);
+        full.ProratedTotal.ShouldBe(120000m);
+
+        var admission = new ShikshaMitra.Finance.Fees.Collections.AdmissionFinanceContext(
+            Guid.NewGuid(), Guid.NewGuid(), input.AcademicYearId, student.AcademicBoardId.Value,
+            student.AcademicMediumId, student.AcademicMediumStageId!.Value, student.StandardId!.Value,
+            null, student.Id, "Board Student", "BOARD-APP", "Class", "revision", input.StandardFeeStructureId,
+            1, [], true, null, student.Id, new DateTime(2025, 10, 16));
+        var late = await WithUnitOfWorkAsync(() => GetRequiredService<StudentFeeStructureAppService>()
+            .PrepareAdmissionAsync(admission, Guid.NewGuid(), []));
+        late.Preview.FullYearTotal.ShouldBe(120000m);
+        late.Preview.ProratedTotal.ShouldBe(54000m);
+    }
+
+    [Fact]
+    public async Task Monthly_Variable_Amount_Is_Prorated_And_Billed_On_The_Published_Term()
+    {
+        using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
+        var (input, headId) = await VariableAssignmentAsync(true, false, admissionCutoffAction: "HalfCharge", applyOnEarlyWithdrawal: true);
+        input.VariableFeeHeads = [new() { FeeHeadId = headId, Amount = 5000m, IsMonthlyRate = true }];
+        input.ServicePeriods = [new() { FeeHeadId = headId, Source = "ManualOverride",
+            StartDate = new(2025, 10, 16), EndDate = new(2026, 3, 31) }];
+        var service = GetRequiredService<IStudentFeeStructureAppService>();
+        var preview = await service.PreviewAsync(input);
+        preview.FullYearTotal.ShouldBe(60000m);
+        preview.ProratedTotal.ShouldBe(27500m);
+        var line = preview.Lines.ShouldHaveSingleItem();
+        line.DueDate.Date.ShouldBe(new DateTime(2025, 10, 10));
+
+        input.PreviewToken = preview.PreviewToken;
+        await service.AssignAsync(input);
+        var due = (await GetRequiredService<IRepository<DueFee, Guid>>()
+            .GetListAsync(row => row.StudentId == input.StudentId)).ShouldHaveSingleItem();
+        due.OriginalAmount.ShouldBe(line.ProratedAmount);
+        due.DueDate.ShouldBe(line.DueDate);
+        due.PaymentTermVersionId.ShouldBe(line.PaymentTermVersionId);
+
+        var withdrawal = await WithUnitOfWorkAsync(() => GetRequiredService<WithdrawalProrationService>()
+            .PreviewAsync(input.StudentId, input.AcademicYearId, new DateTime(2025, 12, 31)));
+        withdrawal.Lines.Single().Credit.ShouldBe(15000m);
     }
 
     [Fact]

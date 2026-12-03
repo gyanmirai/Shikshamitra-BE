@@ -341,9 +341,9 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 			}
 			// Submitted day scopes retain the original class even after a later move or exit.
 			var historic = await AsyncExecuter.ToListAsync(from entry in await attendanceEntryRepository.GetQueryableAsync()
-				join day in scopedDays on entry.AttendanceDayId equals day.Id
-				where day.TenantId == CurrentTenant.Id && day.AcademicYearId == year.Id && day.Date >= start && day.Date <= end
-				select new { entry.EnrollmentId, entry.StudentId, day.StandardId, day.DivisionId });
+														   join day in scopedDays on entry.AttendanceDayId equals day.Id
+														   where day.TenantId == CurrentTenant.Id && day.AcademicYearId == year.Id && day.Date >= start && day.Date <= end
+														   select new { entry.EnrollmentId, entry.StudentId, day.StandardId, day.DivisionId });
 			var membersById = members.ToDictionary(member => member.Id);
 			var membersByStudent = members.ToLookup(member => member.StudentId);
 			foreach (var item in historic)

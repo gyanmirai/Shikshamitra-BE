@@ -59,11 +59,15 @@ public class AdmissionPaymentJoiningDateAppService(
 		await calculator.ValidateAdmissionAssignmentInputAsync(source, input);
 		var account = await accounts.FindAsync(a => a.ApplicationId == applicationId && a.TenantId == CurrentTenant.Id);
 		var calculated = await calculator.PrepareAdmissionAsync(source with { JoiningDate = date }, account?.Id ?? GuidGenerator.Create(),
-			input.VariableFeeHeads, input.ProrationPolicyVersionId, requireOverrideReason: false, configuration: input);
+			input.VariableFeeHeads, input.ProrationPolicyVersionId, requireOverrideReason: false, configuration: input,
+			allowIncompletePreview: input.DraftStructureId.HasValue);
 		return new()
 		{
 			JoiningDate = date, TotalAmount = calculated.Preview.ProratedTotal,
+			IsPartial = calculated.Preview.Heads.Any(head => head.Included && head.IsVariable && head.EffectiveAmount == null),
 			ScheduledAmount = calculated.Preview.ScheduledTotal, ReductionAmount = calculated.Preview.ReductionTotal,
+			FullYearTotal = calculated.Preview.FullYearTotal, Currency = calculated.Preview.Currency,
+			Heads = calculated.Preview.Heads, Lines = calculated.Preview.Lines,
 			Proration = AdmissionFeeCollectionAppService.ProrationResult(calculated.Preview, calculated.Dues),
 			ProrationPolicy = AdmissionFeeCollectionAppService.ProrationPolicy(calculated.Preview),
 			Warnings = calculated.Preview.Warnings

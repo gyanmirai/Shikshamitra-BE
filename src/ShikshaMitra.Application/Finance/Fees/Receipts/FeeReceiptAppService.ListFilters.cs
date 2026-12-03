@@ -30,7 +30,7 @@ public partial class FeeReceiptAppService
 			["receiptNumber"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => r.ReceiptNumber),
 			["studentName"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r =>
 				r.GrNo.HasValue && r.GrNo.Value != 0 ? r.StudentName + " (" + r.GrNo.Value + ")" : r.StudentName),
-			["receiptKind"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => r.ReceiptKindLabel),
+			["receiptKind"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => ReceiptTypeDisplay(r)),
 			["paymentMethodLabel"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r =>
 				string.IsNullOrEmpty(r.PaymentMethodLabel) ? "Not recorded" : r.PaymentMethodLabel),
 			["verificationStatus"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => VerificationDisplay(r)),
@@ -56,6 +56,9 @@ public partial class FeeReceiptAppService
 				[new ValidationResult("Choose a supported column, operator and value.", ["Filters"])]);
 		}
 	}
+
+	private static string ReceiptTypeDisplay(FeeReceiptListItemDto receipt) =>
+		$"{(FeeReceiptPresentation.IsProvisional(receipt.ReceiptKind) ? "Provisional " : "")}{FeeReceiptPresentation.GetScopeLabel(receipt.ReceiptScope)} Receipt";
 
 	private static string VerificationDisplay(FeeReceiptListItemDto receipt) =>
 		!string.IsNullOrEmpty(receipt.LinkedFinalReceiptNumber) ? "Receipt: " + receipt.LinkedFinalReceiptNumber :

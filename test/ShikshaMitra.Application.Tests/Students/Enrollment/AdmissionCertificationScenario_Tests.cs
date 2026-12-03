@@ -570,7 +570,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		string firstName,
 		bool completeIdentity,
 		bool createGuardian,
-		Guid? existingStudentId)
+		Guid? existingStudentId,
+		DateTime? birthDate = null)
 	{
 		return await WithUnitOfWorkAsync(async () =>
 		{
@@ -590,7 +591,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var applicant = new AdmissionApplicant(
 				Guid.NewGuid(), TestTenantId, family.Id, firstName, null,
 				completeIdentity ? "Patel" : null,
-				completeIdentity ? CertificationBirthDate : null,
+				completeIdentity ? birthDate ?? CertificationBirthDate : null,
 				completeIdentity ? "Male" : null,
 				existingStudentId,
 				Guid.NewGuid(),

@@ -889,6 +889,11 @@ The read adapter uses PostgreSQL and fails explicitly on unsupported providers r
 Multiple search terms may combine name and GR tokens; tenant, academic scope and student access predicates still apply.
 
 `GET /api/charges` accepts the optional `filters` JSON query parameter and forwards it to the existing allowlisted charge column-filter parser.
+The Charges worklist also accepts `chargeCategoryId` (an exact category ID), `dueDateFrom`
+(inclusive), and `dueDateBefore` (exclusive). Date bounds are optional ISO 8601 timestamps with offsets.
+They intersect with search, academic scope, and column filters before pagination and all four workflow counts.
+`GET /api/charges/category-options?academicYearId={id}` returns the selected year's category IDs and
+names, including inactive categories, under Charges View access and the caller's academic-year scope.
 The same criteria apply to list totals, lifecycle counts and paging; invalid criteria retain the parser’s existing validation behavior.
 
 

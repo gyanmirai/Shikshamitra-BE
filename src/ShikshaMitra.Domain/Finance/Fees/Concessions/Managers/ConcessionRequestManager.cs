@@ -406,11 +406,17 @@ public class ConcessionRequestManager(
 	public List<FeeHeadApprovalInput> BuildAutoApproveAllocations(
 		ConcessionRequest request,
 		List<DueFee> studentDueFees,
+		ConcessionPolicySnapshot policy) =>
+		BuildAutoApproveAllocations(request.ConcessionFeeHeadMappings, studentDueFees, policy);
+
+	public List<FeeHeadApprovalInput> BuildAutoApproveAllocations(
+		IEnumerable<ConcessionFeeHeadMapping> mappings,
+		List<DueFee> studentDueFees,
 		ConcessionPolicySnapshot policy)
 	{
 		var result = new List<FeeHeadApprovalInput>();
 
-		foreach (var mapping in request.ConcessionFeeHeadMappings)
+		foreach (var mapping in mappings)
 		{
 			var unpaid = studentDueFees
 				.Where(df => df.FeeHeadId == mapping.FeeHeadId && GetConcessionCapacity(df, policy) > 0)

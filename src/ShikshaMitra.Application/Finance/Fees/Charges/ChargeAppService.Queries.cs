@@ -20,10 +20,15 @@ public partial class ChargeAppService
 		if (input.AcademicYearId == Guid.Empty)
 			throw new Volo.Abp.Validation.AbpValidationException("academicYearId is required.");
 
+		if (input.DueDateFrom >= input.DueDateBefore)
+			throw new Volo.Abp.Validation.AbpValidationException("The due date range must end after it starts.");
+
 		var page = Math.Max(1, input.Page);
 		var pageSize = Math.Clamp(input.PageSize, 1, MaxPageSize);
 		var scopedStudentIds = await AsyncExecuter.ToListAsync(await GetChargeReadScopeAsync(input.AcademicYearId));
 		var columnFilters = ChargeColumnFilter.Parse(input.Filters);
+		var listFilter = new ChargeRequestListFilter(input.ChargeCategoryId,
+			input.DueDateFrom?.ToUniversalTime(), input.DueDateBefore?.ToUniversalTime());
 		var readScope = new ChargeRequestReadScope(scopedStudentIds,
 			input.AwaitingMyReview
 				? await GetReviewableChargeIdsAsync(input.AcademicYearId, input.StandardId, input.DivisionId)
@@ -32,12 +37,12 @@ public partial class ChargeAppService
 			input.AcademicYearId, input.Status, page, pageSize,
 			input.BoardId, input.EducationMediumId, input.StandardId, input.DivisionId, input.Search,
 			input.SortBy, input.SortOrder, scopedStudentIds, columnFilters: columnFilters,
-			readScope: readScope);
+			readScope: readScope, listFilter: listFilter);
 		if (!input.BoardId.HasValue || !input.EducationMediumId.HasValue)
 			statusCounts = await chargeRequestRepository.GetStatusCountsAsync(
 				input.AcademicYearId, input.BoardId, input.EducationMediumId,
 				input.StandardId, input.DivisionId, scopedStudentIds, search: input.Search,
-				columnFilters: columnFilters, readScope: readScope);
+				columnFilters: columnFilters, readScope: readScope, listFilter: listFilter);
 		var actionPermissions = new Dictionary<string, bool>();
 		if (items.Any(item => item.PendingCount == item.StudentCount))
 		{
@@ -78,6 +83,21 @@ public partial class ChargeAppService
 			InProcessCount = statusCounts.Processed, CompletedCount = statusCounts.Completed, RejectedCount = statusCounts.Rejected,
 			Message = "Charges retrieved successfully"
 		};
+	}
+
+	public async Task<List<ChargeCategoryOption>> GetCategoryOptionsAsync(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty)
+			throw new Volo.Abp.Validation.AbpValidationException("academicYearId is required.");
+
+		if (!await financeScopeAccessService.IsAcademicContextAccessibleAsync(academicYearId, null, null, null, null))
+			return [];
+
+		var categories = await chargeCategoryRepository.GetQueryableAsync();
+		return await AsyncExecuter.ToListAsync(categories
+			.Where(category => category.AcademicYearId == academicYearId)
+			.OrderBy(category => category.Name)
+			.Select(category => new ChargeCategoryOption(category.Id, category.Name)));
 	}
 
 	private async Task<IQueryable<Guid>> GetReviewableChargeIdsAsync(

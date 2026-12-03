@@ -15,18 +15,25 @@ namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
 
 public partial class StudentOnboardingAppService
 {
-	private const string GrRuleInUse = "InUse";
-	private const string GrRuleHasDependentVersion = "DependentVersion";
+	private const string RuleInUse = "InUse";
+	private const string RuleHasDependentVersion = "DependentVersion";
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
-	public async Task<StudentOnboardingSettingsDto> DeleteGrNumberRuleAsync(string ruleId, Guid? academicYearId, string? concurrencyStamp)
+	public Task<StudentOnboardingSettingsDto> DeleteGrNumberRuleAsync(string ruleId, Guid? academicYearId, string? concurrencyStamp) =>
+		DeleteNumberingRuleAsync(ruleId, academicYearId, concurrencyStamp, isRoll: false);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
+	public Task<StudentOnboardingSettingsDto> DeleteRollNumberRuleAsync(string ruleId, Guid? academicYearId, string? concurrencyStamp) =>
+		DeleteNumberingRuleAsync(ruleId, academicYearId, concurrencyStamp, isRoll: true);
+
+	private async Task<StudentOnboardingSettingsDto> DeleteNumberingRuleAsync(string ruleId, Guid? academicYearId, string? concurrencyStamp, bool isRoll)
 	{
-		var tenantId = CurrentTenant.Id ?? throw OnboardingRuleConfiguration.Invalid("Choose a school before deleting a GR number series.");
+		var tenantId = CurrentTenant.Id ?? throw OnboardingRuleConfiguration.Invalid("Choose a school before deleting a numbering rule.");
 		await EnsureSettingsScopeAsync(academicYearId);
 		StudentOnboardingSettings settings;
 		try
 		{
-			// GR assignment reads the rule and persists its counter in a serializable transaction.
+			// Identifier assignments read their settings and record usage in a serializable transaction.
 			using var deletion = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 			{
 				IsTransactional = true,
@@ -35,14 +42,27 @@ public partial class StudentOnboardingAppService
 			settings = await settingsRepository.FindAsync(item => item.TenantId == tenantId && item.AcademicYearId == academicYearId)
 				?? throw new EntityNotFoundException(typeof(StudentOnboardingSettings), ruleId);
 			EnsureConcurrency(settings, concurrencyStamp);
-			var candidate = GetGrDeleteCandidates(settings).SingleOrDefault(item => item.RuleId == ruleId)
-				?? throw new EntityNotFoundException(typeof(StudentOnboardingSettings), ruleId);
-			var usedKeys = await GetUsedGrRuleKeysAsync([candidate], tenantId);
-			var blocked = GrRuleDeleteBlockReason(candidate, usedKeys);
+			string? blocked;
+			if (isRoll)
+			{
+				var candidates = GetRollDeleteCandidates(settings, ruleId);
+				if (candidates.Length == 0) throw new EntityNotFoundException(typeof(StudentOnboardingSettings), ruleId);
+				var reasons = await GetRollDeleteBlockReasonsAsync(settings, candidates, tenantId);
+				blocked = reasons.GetValueOrDefault(ruleId);
+			}
+			else
+			{
+				var candidate = GetGrDeleteCandidates(settings).SingleOrDefault(item => item.RuleId == ruleId)
+					?? throw new EntityNotFoundException(typeof(StudentOnboardingSettings), ruleId);
+				var usedKeys = await GetUsedGrRuleKeysAsync([candidate], tenantId);
+				blocked = GrRuleDeleteBlockReason(candidate, usedKeys);
+			}
 			if (blocked != null)
 				throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesInUse)
-					.WithData("ReasonCode", blocked == GrRuleInUse ? "GrNumberRuleInUse" : "GrNumberRuleHasDependentVersion");
-			settings.DeleteUnusedGrNumberRule(ruleId);
+					.WithData("ReasonCode", (isRoll ? "RollNumberRule" : "GrNumberRule") +
+						(blocked == RuleInUse ? "InUse" : "HasDependentVersion"));
+			if (isRoll) settings.DeleteUnusedRollNumberRule(ruleId);
+			else settings.DeleteUnusedGrNumberRule(ruleId);
 			await settingsRepository.UpdateAsync(settings, autoSave: true);
 			await deletion.CompleteAsync();
 		}
@@ -50,10 +70,10 @@ public partial class StudentOnboardingAppService
 		{
 			throw new BusinessException(StudentOnboardingErrorCodes.ConcurrencyConflict);
 		}
-		return (await MapSettingsWithGrDeleteCapabilitiesAsync([settings]))[0];
+		return (await MapSettingsWithDeleteCapabilitiesAsync([settings]))[0];
 	}
 
-	private async Task<IReadOnlyList<StudentOnboardingSettingsDto>> MapSettingsWithGrDeleteCapabilitiesAsync(
+	private async Task<IReadOnlyList<StudentOnboardingSettingsDto>> MapSettingsWithDeleteCapabilitiesAsync(
 		IReadOnlyList<StudentOnboardingSettings> settings)
 	{
 		var results = settings.Select(MapSettings).ToArray();
@@ -61,8 +81,9 @@ public partial class StudentOnboardingAppService
 			!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)) return results;
 
 		var scope = await userScopeService.GetUserScopeAsync(userId);
-		var candidatesBySettings = settings.Where(item => CanManageSharedSettings(scope, item.AcademicYearId))
-			.ToDictionary(item => item.Id, GetGrDeleteCandidates);
+		var writable = settings.Where(item => CanManageSharedSettings(scope, item.AcademicYearId))
+			.ToDictionary(item => item.Id);
+		var candidatesBySettings = writable.ToDictionary(item => item.Key, item => GetGrDeleteCandidates(item.Value));
 		var usedKeys = await GetUsedGrRuleKeysAsync(candidatesBySettings.Values.SelectMany(items => items), tenantId);
 		foreach (var result in results)
 		{
@@ -77,6 +98,12 @@ public partial class StudentOnboardingAppService
 			}
 			result.DeletableGrNumberRuleIds = deletable;
 			result.GrNumberRuleDeleteBlockReasons = blocked;
+			var record = writable[result.Id];
+			var rollCandidates = GetRollDeleteCandidates(record);
+			var rollReasons = await GetRollDeleteBlockReasonsAsync(record, rollCandidates, tenantId);
+			result.DeletableRollNumberRuleIds = rollCandidates.Select(candidate => candidate.RuleId)
+				.Where(id => !rollReasons.ContainsKey(id)).ToArray();
+			result.RollNumberRuleDeleteBlockReasons = rollReasons;
 		}
 		return results;
 	}
@@ -119,8 +146,8 @@ public partial class StudentOnboardingAppService
 	}
 
 	private static string? GrRuleDeleteBlockReason(GrDeleteCandidate candidate, HashSet<string> usedKeys) =>
-		candidate.RuleKey != null && usedKeys.Contains(candidate.RuleKey) ? GrRuleInUse :
-		candidate.HasDependentVersion ? GrRuleHasDependentVersion : null;
+		candidate.RuleKey != null && usedKeys.Contains(candidate.RuleKey) ? RuleInUse :
+		candidate.HasDependentVersion ? RuleHasDependentVersion : null;
 
 	private sealed record GrDeleteCandidate(string RuleId, string? RuleKey, bool HasDependentVersion);
 }

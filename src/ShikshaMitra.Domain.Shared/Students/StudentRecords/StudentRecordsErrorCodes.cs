@@ -16,4 +16,12 @@ public static class StudentRecordsErrorCodes
 	public const string AppAccessEnrollmentRequired = "Students:Records:AppAccessEnrollmentRequired";
 	public const string AppAccessIdentityRestricted = "Students:Records:AppAccessIdentityRestricted";
 	public const string AppAccessConflict = "Students:Records:AppAccessConflict";
+	public const string PlacementChangeRetired = "Students:Records:PlacementChangeRetired";
+	public const string DivisionChangeRequiresActiveEnrollment = "Students:Records:DivisionChangeRequiresActiveEnrollment";
+	public const string DivisionChangeTargetInvalid = "Students:Records:DivisionChangeTargetInvalid";
+	public const string DivisionChangeRollConflict = "Students:Records:DivisionChangeRollConflict";
+	public const string DivisionChangeDivisionFull = "Students:Records:DivisionChangeDivisionFull";
+	public const string RollNumberChangeRequiresAssignedRoll = "Students:Records:RollNumberChangeRequiresAssignedRoll";
+	public const string RollNumberChangeManualUnavailable = "Students:Records:RollNumberChangeManualUnavailable";
+	public const string RollNumberChangePending = "Students:Records:RollNumberChangePending";
 }

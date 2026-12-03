@@ -85,6 +85,11 @@ public class MobileAcademicContextAppService(
 				admissionEffectiveDate = admissionApplication?.GetJoiningDate();
 			}
 		}
+		// Older formal enrollments predate AdmissionEffectiveDate persistence. Their
+		// audited enrollment creation date is the conservative earliest eligibility
+		// date available; never fall back to the student's account creation date.
+		if (!admissionEffectiveDate.HasValue && enrollment != null && enrollment.CreationTime != default)
+			admissionEffectiveDate = AdmissionCycleWindowEvaluator.GetInstitutionDate(enrollment.CreationTime);
 		return new(student, year, standardId.Value, divisionId.Value, standard.Name, division.Name,
 			enrollment?.RollNumber ?? (legacy ? student.RollNo : null), standard.MediumId, guardian, admissionEffectiveDate);
 	}

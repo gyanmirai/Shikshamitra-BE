@@ -31,6 +31,7 @@ public partial class FeeRefundAppService
         var visibleRequestIds = input.AcademicYearId.HasValue
             ? await GetVisibleRefundRequestIdsAsync(input.AcademicYearId.Value) : null;
         var externalRequestIds = await ExternalRefundAccess.GetReadableRequestIdsAsync();
+        var reviewableRequestIds = await GetReviewableRefundIdsAsync(input.AcademicYearId);
         var (items, count, statusCounts) = await feeRefundRepository.GetListWithDetailsAsync(input.StudentId, input.AcademicYearId,
             input.AcademicMediumId, input.StandardId, input.DivisionId, input.Status,
             input.LegacyHistory, input.WorkflowVersion, input.Search,
@@ -39,19 +40,23 @@ public partial class FeeRefundAppService
             columnFilters: FeeRefundColumnFilter.Parse(input.Filters), visibleRequestIdsQuery: visibleRequestIds,
             authorizedExternalRequestIdsQuery: externalRequestIds,
             financeExternalSourceLinkId: input.FinanceExternalSourceLinkId,
-            boardId: input.BoardId);
+            boardId: input.BoardId, reviewRequestIdsQuery: input.AwaitingMyReview ? reviewableRequestIds : null);
         var students = await BuildStudentMapAsync(items.Select(x => x.StudentId).Distinct());
         var placements = await BuildRefundYearPlacementsAsync(items, students);
         var accounts = await BuildAccountMapAsync(items.Select(x => x.FinanceFeeAccountId));
         var years = await BuildYearMapAsync(items.Select(x => x.AcademicYearId));
         var receipts = await BuildSourceReceiptMapAsync(items);
-        var itemIds = items.Select(x => x.Id).ToList();
-        var replacements = itemIds.Count == 0 ? new Dictionary<Guid, Guid>() :
+        var itemIds = items.Select(x => x.Id).ToArray();
+        var replacements = itemIds.Length == 0 ? new Dictionary<Guid, Guid>() :
             (await feeRefundRepository.GetListAsync(x =>
                 x.ReplacesRefundRequestId.HasValue && itemIds.Contains(x.ReplacesRefundRequestId.Value)))
             .ToDictionary(x => x.ReplacesRefundRequestId!.Value, x => x.Id);
         var dtos = new List<FeeRefundRequestDto>();
-        var actionChecks = new RefundActionCheckCache();
+        var actionChecks = new RefundActionCheckCache
+        {
+            ReviewableIds = itemIds.Length == 0 ? [] : (await AsyncExecuter.ToListAsync(
+                reviewableRequestIds.Where(id => Enumerable.Contains(itemIds, id)))).ToHashSet()
+        };
         foreach (var item in items)
         {
             var dto = MapToDto(item, students, accounts, years, receipts);
@@ -164,6 +169,7 @@ public partial class FeeRefundAppService
             if (hasPaidDues && dues.Count == 0 && !policy.IncludePaidCharges && !policy.IncludePaidLateFee)
                 throw new BusinessException(FeeRefundErrorCodes.FeeHeadNotEligible);
         }
+        var collectionStatuses = await GetRefundCollectionStatusesAsync(dues);
         var dueIds = dues.Select(x => x.Id).ToList();
         var collections = await collectionRepository.GetListAsync(x => (payer.FinanceFeeAccountId.HasValue
             ? x.FinanceFeeAccountId == payer.FinanceFeeAccountId : x.StudentId == payer.StudentId) &&
@@ -197,6 +203,7 @@ public partial class FeeRefundAppService
             {
                 DueFeeId = due.Id, SourceAllocationId = allocation.Id, SourceReceiptId = receipt.Id,
                 ReceiptNumber = receipt.ReceiptNumber, Month = due.Month, Year = due.Year,
+                Status = collectionStatuses[due.Id],
                 Total = due.OriginalAmount, Paid = Convert.ToDecimal(allocation.Amount),
                 Refunded = committed.GetValueOrDefault(allocation.Id), Refundable = available
             });

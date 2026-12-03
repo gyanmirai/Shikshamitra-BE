@@ -91,7 +91,8 @@ public static class HrReportingDocumentWriter
 						if (!string.IsNullOrEmpty(result.SchoolAddress)) column.Item().Text(result.SchoolAddress);
 						column.Item().Text(run.Name).FontSize(12).SemiBold();
 						column.Item().Text(Context(run));
-						column.Item().Text("Staff selection: " + (parameters.EmployeeIds.Count > 0 ? parameters.EmployeeIds.Count + " selected staff" : "All authorized staff") + "; departments: " + (parameters.Departments.Count > 0 ? string.Join(", ", parameters.Departments) : "All"));
+						if (design.DataSource != HrReportDataSources.PayrollRegister || run.DataSource != "table:hr-salary-documents")
+							column.Item().Text("Staff selection: " + (parameters.EmployeeIds.Count > 0 ? parameters.EmployeeIds.Count + " selected staff" : "All authorized staff") + "; departments: " + (parameters.Departments.Count > 0 ? string.Join(", ", parameters.Departments) : "All"));
 						column.Item().Text("Rules: " + Rules(run));
 						if (run.DataSource == "table:hr-salary-documents")
 							foreach (var warning in result.Warnings) column.Item().Text(warning);
@@ -119,7 +120,8 @@ public static class HrReportingDocumentWriter
 	{
 		var p = JsonSerializer.Deserialize<HrReportParametersDto>(run.ParametersJson, HrReportingEngine.Json)!;
 		var period = p.FromDate.HasValue ? $"{p.FromDate:dd MMM yyyy} to {p.ToDate:dd MMM yyyy}" : "Current records";
-		return $"Period: {period} | Captured: {TimeZoneInfo.ConvertTime(run.CapturedAt, TimeZoneInfo.FindSystemTimeZoneById(p.TimeZone)):dd MMM yyyy HH:mm} {p.TimeZone} | {run.RowCount} rows";
+		var context = $"Period: {period} | Captured: {TimeZoneInfo.ConvertTime(run.CapturedAt, TimeZoneInfo.FindSystemTimeZoneById(p.TimeZone)):dd MMM yyyy HH:mm} {p.TimeZone} | {run.RowCount} rows";
+		return run.DataSource == "table:hr-salary-documents" ? $"{context} | Export reference: {run.Id}" : context;
 	}
 	private static string Rules(HrReportRun run)
 	{

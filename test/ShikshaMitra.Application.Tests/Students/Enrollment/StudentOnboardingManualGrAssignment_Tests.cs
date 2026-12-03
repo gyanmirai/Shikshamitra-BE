@@ -30,7 +30,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 						"configurations": [{
 							"id": "legacy-gr", "status": "{{status}}", "isActive": {{active.ToString().ToLowerInvariant()}},
 							"boardMode": "all", "mediumMode": "all", "stageMode": "all", "classMode": "all", "divisionMode": "all",
-							"startingNumber": 1, "padding": 4, "formatPattern": "{PREFIX}{SEQUENCE}{SUFFIX}",
+							"startingNumber": 10, "maximumNumber": 20, "prefix": "REG-", "suffix": "-A", "padding": 4, "formatPattern": "{PREFIX}{SEQUENCE}{SUFFIX}",
 							"manualEntryAllowed": false
 						}]
 					},
@@ -51,28 +51,43 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
 			var item = await service.GetAsync(caseId);
 			var series = (await service.GetAvailableIdentifierSeriesAsync(caseId)).Single();
-			const string manualValue = "REGISTER-42";
-			Task<StudentOnboardingCaseDto> AssignAsync() => withRoll
+			const string manualValue = "REG-0013-A";
+			Task<StudentOnboardingCaseDto> AssignAsync(string value, long? sequence = null) => withRoll
 				? service.AllocateIdentifierAsync(caseId, new()
 				{
-					NumberSeriesId = series.Id, ManualValue = manualValue,
+					NumberSeriesId = series.Id, ManualValue = value, ManualSequence = sequence,
 					RollNumber = item.RollNumber!.Value, RollAssignmentMode = "manual",
 					OverrideReason = "Confirmed in school register", ConcurrencyStamp = item.ConcurrencyStamp
 				})
 				: service.AssignGrNumberAsync(caseId, new()
 				{
-					NumberSeriesId = series.Id, ManualValue = manualValue, ConcurrencyStamp = item.ConcurrencyStamp
+					NumberSeriesId = series.Id, ManualValue = value, ManualSequence = sequence, ConcurrencyStamp = item.ConcurrencyStamp
 				});
 
 			item.GrManualEntryAllowed.ShouldBe(assignmentMode == "both");
 			if (assignmentMode == "both")
 			{
-				(await AssignAsync()).GrNumber.ShouldBe(manualValue);
+				foreach (var (invalidValue, sequence, error) in new (string, long?, string)[]
+				{
+					("REGISTER-42", null, "Students.Onboarding.GrNumberFormatInvalid"),
+					("REG-13-A", null, "Students.Onboarding.GrNumberFormatInvalid"),
+					("REG-0013-B", null, "Students.Onboarding.GrNumberFormatInvalid"),
+					("REG-0013-A", 14, "Students.Onboarding.GrNumberFormatInvalid"),
+					("REG-0009-A", null, "Students.Onboarding.GrSequenceOutOfRange"),
+					("REG-0021-A", null, "Students.Onboarding.GrSequenceOutOfRange")
+				})
+				{
+					(await Should.ThrowAsync<BusinessException>(() => AssignAsync(invalidValue, sequence))).Code.ShouldBe(error);
+					(await service.GetAsync(caseId)).GrNumber.ShouldBeNullOrEmpty();
+				}
+				(await service.GetAvailableIdentifierSeriesAsync(caseId)).Single().NextSequence.ShouldBe(10);
+				(await AssignAsync(manualValue)).GrNumber.ShouldBe(manualValue);
 				(await service.GetAsync(caseId)).GrNumber.ShouldBe(manualValue);
+				(await service.GetAvailableIdentifierSeriesAsync(caseId)).Single().NextSequence.ShouldBe(14);
 			}
 			else
 			{
-				(await Should.ThrowAsync<BusinessException>(AssignAsync)).Code.ShouldBe(StudentOnboardingErrorCodes.PolicyScopeInvalid);
+				(await Should.ThrowAsync<BusinessException>(() => AssignAsync(manualValue))).Code.ShouldBe(StudentOnboardingErrorCodes.PolicyScopeInvalid);
 				(await service.GetAsync(caseId)).GrNumber.ShouldBeNullOrEmpty();
 			}
 		});

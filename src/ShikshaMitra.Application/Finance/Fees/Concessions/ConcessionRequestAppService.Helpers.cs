@@ -170,10 +170,18 @@ public partial class ConcessionRequestAppService
 			throw new Volo.Abp.BusinessException(FinanceConcessionErrorCodes.ApproverCannotBeRequestor)
 				.WithData("Message", "The request creator cannot manually approve or reject their own concession request.");
 		}
+		if (request.Status == ConcessionRequestStatus.Draft)
+		{
+			var familyDrafts = await financeReviewerAccessService.GetFamilyReviewReceiptsAsync("concession_draft");
+			if (await AsyncExecuter.AnyAsync(familyDrafts.Where(entry => entry.EntityId == request.Id &&
+				entry.AcademicYearId == request.AcademicYearId && entry.ActorUserId == request.CreatorId)))
+				throw new Volo.Abp.Authorization.AbpAuthorizationException("A family concession must be submitted before review.");
+		}
 		var makerId = request.CreatorId ?? Guid.Empty;
 		await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
 			makerId, request.StudentId, request.AcademicYearId,
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View, decisionPermission);
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View, decisionPermission,
+			requestId: request.Id, familyAction: "concession_submit");
 		return false;
 	}
 
@@ -193,9 +201,39 @@ public partial class ConcessionRequestAppService
 	{
 		var studentIds = await GetVisibleConcessionStudentIdsAsync(academicYearId);
 		var requests = await concessionRequestRepository.GetQueryableAsync();
+		var reviewable = await GetReviewableConcessionIdsAsync(academicYearId);
+		var actorId = CurrentUser.Id;
 		return requests.Where(request => request.TenantId == CurrentTenant.Id &&
-			request.AcademicYearId == academicYearId && studentIds.Contains(request.StudentId))
-			.Select(request => request.Id);
+			request.AcademicYearId == academicYearId && studentIds.Contains(request.StudentId) &&
+			(request.Status != ConcessionRequestStatus.Draft || request.CreatorId == actorId ||
+			 reviewable.Contains(request.Id))).Select(request => request.Id);
+	}
+
+	internal async Task<IQueryable<Guid>> GetReviewableConcessionIdsAsync(Guid academicYearId)
+	{
+		var requests = (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
+			request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
+			(request.Status == ConcessionRequestStatus.Draft || request.Status == ConcessionRequestStatus.Pending));
+		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve) &&
+			!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Reject))
+			return requests.Where(_ => false).Select(request => request.Id);
+
+		var scope = await financeReviewerAccessService.GetReportingScopeAsync();
+		var familyDrafts = await financeReviewerAccessService.GetFamilyReviewReceiptsAsync("concession_draft");
+		requests = requests.Where(request => request.CreatorId != scope.ActorId &&
+			(request.Status != ConcessionRequestStatus.Draft ||
+			 !familyDrafts.Any(entry => entry.EntityId == request.Id && entry.AcademicYearId == request.AcademicYearId &&
+				entry.ActorUserId == request.CreatorId)));
+		if (!scope.IsAdmin)
+		{
+			var familyReceipts = await financeReviewerAccessService.GetFamilyReviewReceiptsAsync("concession_submit");
+			var reporteeIds = scope.ReporteeIds;
+			requests = requests.Where(request => request.CreatorId.HasValue &&
+				(Enumerable.Contains(reporteeIds, request.CreatorId.Value) ||
+				 familyReceipts.Any(entry => entry.EntityId == request.Id && entry.AcademicYearId == request.AcademicYearId &&
+					entry.ActorUserId == request.CreatorId)));
+		}
+		return requests.Select(request => request.Id);
 	}
 
 	private static void EnsureRequiredDocumentsPresent(ConcessionRequest request)
@@ -500,16 +538,25 @@ public partial class ConcessionRequestAppService
 				.Select(x => x.DocumentId).ToList(),
             CreatedAt = request.CreationTime,
 			AvailableActions = await FilterStaffActionsAsync(
-				BuildAvailableActions(request)),
+				BuildAvailableActions(request, await CanReviewConcessionAsync(request))),
 			Timeline = BuildTimeline(request),
         };
     }
 
-	private List<string> BuildAvailableActions(ConcessionRequest request)
+	private async Task<bool> CanReviewConcessionAsync(ConcessionRequest request)
 	{
-		var isOwner = request.CreatorId.HasValue && request.CreatorId == currentUser.Id;
-		var canDecide = request.CreatorId.HasValue && currentUser.Id.HasValue && !isOwner;
-		return request.Status switch
+		if (request.Status is not (ConcessionRequestStatus.Draft or ConcessionRequestStatus.Pending))
+			return false;
+		var reviewable = await GetReviewableConcessionIdsAsync(request.AcademicYearId);
+		return await AsyncExecuter.AnyAsync(reviewable.Where(id => id == request.Id));
+	}
+
+	private bool IsRequestOwner(ConcessionRequest request) =>
+		currentUser.Id.HasValue && request.CreatorId == currentUser.Id;
+
+	private List<string> BuildAvailableActions(ConcessionRequest request, bool canDecide)
+	{
+		List<string> actions = request.Status switch
 		{
 			ConcessionRequestStatus.Draft =>
 				canDecide ? ["view", "edit", "delete", "upload-document", "cancel", "approve", "reject"] :
@@ -522,6 +569,9 @@ public partial class ConcessionRequestAppService
 				["view", "reverse"],
 			_ => ["view"],
 		};
+		if (request.Status == ConcessionRequestStatus.Pending && IsRequestOwner(request))
+			actions.Add("edit");
+		return actions;
 	}
 
 	private static Dictionary<string, bool> CreatePageActionGrants() => new(StringComparer.Ordinal);
@@ -716,7 +766,7 @@ public partial class ConcessionRequestAppService
 		ConcessionRequest request,
 		IReadOnlyCollection<ConcessionRequestDocument> replacements)
 	{
-		request.EnsureDraft();
+		request.EnsureEditable();
 		var retainedUrls = replacements.Where(x => !string.IsNullOrWhiteSpace(x.Url))
 			.Select(x => x.Url).ToHashSet(StringComparer.Ordinal);
 		var removedUrls = request.ConcessionRequestDocuments
@@ -793,7 +843,6 @@ public partial class ConcessionRequestAppService
             Message = request.ApproverMessage ?? request.RejectionReason,
 			ApprovedAt = request.GetApprovedOn(),
 			ConcurrencyStamp = request.ConcurrencyStamp,
-			AvailableActions = BuildAvailableActions(request),
 			Timeline = BuildTimeline(request),
         };
     }

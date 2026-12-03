@@ -13,6 +13,7 @@ using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
 using Volo.Abp;
+using Volo.Abp.Authorization;
 using Volo.Abp.Data;
 using Volo.Abp.Uow;
 using System.Text.Json;
@@ -309,26 +310,48 @@ public partial class ConcessionRequestAppService
 		}
 		var request = await concessionRequestRepository.GetWithDetailsAsync(id);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(request.StudentId);
+		var isPending = request.Status == ConcessionRequestStatus.Pending;
+		if (isPending && !IsRequestOwner(request))
+			throw new AbpAuthorizationException();
 		EnsureConcurrencyStamp(request, input.ConcurrencyStamp);
-		request.EnsureDraft();
+		request.EnsureEditable();
 
 		if (request.AcademicYearId != academicYearId
 			|| request.StudentId != input.StudentId
-			|| request.ConcessionTypeId != input.ConcessionTypeId)
+			|| request.ConcessionTypeId != input.ConcessionTypeId
+			|| (isPending && input.StudentFeeStructureId.HasValue && input.StudentFeeStructureId != request.StudentFeeStructureId))
 			throw new BusinessException(FinanceConcessionErrorCodes.InvalidTransition);
 
+		var previousAmount = request.GetTotalRequestedConcession();
 		await concessionRequestManager.ReplaceFeeHeadMappingsAsync(
 			request, input.ConcessionPolicyId, input.ConcessionPolicyVersionId,
-			MapFeeHeadInputs(input.FeeHeadConcessions), allowIncomplete: true,
+			MapFeeHeadInputs(input.FeeHeadConcessions), allowIncomplete: !isPending,
 			dueFeeConcessions: MapDueFeeInputs(input.DueFeeConcessions));
+		if (isPending)
+		{
+			var evaluation = await concessionRequestManager.EvaluateSubmittedAsync(request);
+			var fingerprint = ComputePreviewFingerprint(
+				request.ConcessionPolicyVersionId, evaluation.DueFees, evaluation.Mappings);
+			if (!string.Equals(input.PreviewFingerprint, fingerprint, StringComparison.OrdinalIgnoreCase))
+				throw new BusinessException(FinanceConcessionErrorCodes.PreviewChanged);
+		}
 		request.UpdateRemarks(input.Remarks);
 		var updatedDocuments = await ValidateAndBuildDocumentsAsync(request, input.Documents);
 		var replacementDocuments = await PreserveHiddenDocumentsAsync(request, updatedDocuments);
+		if (isPending && !request.ConcessionRequestDocuments
+			.Select(x => (x.DocumentId, x.Url, x.Status)).ToHashSet()
+			.SetEquals(replacementDocuments.Select(x => (x.DocumentId, x.Url, x.Status))))
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.UploadDocument);
 		await ReleaseRemovedDocumentUploadsAsync(request, replacementDocuments);
 		request.ReplaceDocuments(replacementDocuments);
+		if (isPending) EnsureRequiredDocumentsPresent(request);
 		await concessionRequestRepository.UpdateAsync(request, autoSave: false);
 		await RecordCommandReceiptAsync("update_draft", input.IdempotencyKey, input, request.Id);
-		await WriteRequestAuditAsync(request, "update", "Concession request draft updated.");
+		if (isPending)
+			await WriteRequestAuditAsync(request, "update", "Pending concession request updated.",
+				context: new { PreviousAmount = previousAmount, RequestedAmount = request.GetTotalRequestedConcession() });
+		else
+			await WriteRequestAuditAsync(request, "update", "Concession request draft updated.");
 		// This unit of work can join the HTTP request's ambient transaction. Its
 		// CompleteAsync then does not flush EF changes; flush before copying the
 		// concurrency stamp so an immediate submit uses the persisted version.
@@ -499,7 +522,8 @@ public partial class ConcessionRequestAppService
 		if (input.FeeHeadApprovals is { Count: > 0 })
 			throw new BusinessException(ConcessionPolicyErrorCodes.InputNotAllowed);
 		var request = await concessionRequestRepository.GetWithDetailsAsync(id);
-		await financeScopeAccessService.EnsureStudentAccessibleAsync(request.StudentId);
+		await EnsureConcessionVisibleAsync(request);
+		await EnsureDecisionActorAsync(request, ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve);
 		EnsureConcurrencyStamp(request, input.RequestConcurrencyStamp);
 		EnsurePendingDecisionStatus(request);
 		await concessionRequestManager.EnsureBenefitAvailableAsync(request.StudentId, request.ConcessionTypeId, request.AcademicYearId, request.Id, forMutation: false);

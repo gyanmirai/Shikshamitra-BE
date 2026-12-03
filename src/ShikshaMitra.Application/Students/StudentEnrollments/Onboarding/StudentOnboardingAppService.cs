@@ -144,13 +144,12 @@ public partial class StudentOnboardingAppService
 			query = query.Where(item => item.CreationTime >= from && item.CreationTime < until);
 		}
 		if (input.Status.HasValue) query = query.Where(item => item.Status == input.Status.Value);
+		if (input.Statuses.Count > 0) query = query.Where(item => Enumerable.Contains(input.Statuses, item.Status));
 		if (input.AcademicYearId.HasValue) query = query.Where(item => item.AcademicYearId == input.AcademicYearId.Value);
 		if (input.BoardId.HasValue) query = query.Where(item => item.IntendedBoardId == input.BoardId.Value);
 		if (input.MediumId.HasValue) query = query.Where(item => item.IntendedMediumId == input.MediumId.Value);
 		if (input.StandardId.HasValue) query = query.Where(item => item.IntendedStandardId == input.StandardId.Value);
-		if (input.DivisionId.HasValue) query = query.Where(item => item.DivisionId == input.DivisionId.Value);
 		if (input.StandardIds.Count > 0) query = query.Where(item => Enumerable.Contains(input.StandardIds, item.IntendedStandardId));
-		if (input.DivisionIds.Count > 0) query = query.Where(item => item.DivisionId.HasValue && Enumerable.Contains(input.DivisionIds, item.DivisionId.Value));
 		if (input.OverdueOnly == true)
 			query = query.Where(item => item.Status != StudentOnboardingStatus.Completed &&
 				item.Status != StudentOnboardingStatus.Cancelled && item.DueAt < DateTime.UtcNow);
@@ -191,22 +190,37 @@ public partial class StudentOnboardingAppService
 	{
 		var query = await GetScopedCasesAsync();
 		if (academicYearId.HasValue) query = query.Where(item => item.AcademicYearId == academicYearId.Value);
-		var academicYearIds = await AsyncExecuter.ToListAsync(query
-			.Select(item => item.AcademicYearId).Distinct());
-		var standardIds = await AsyncExecuter.ToListAsync(query
-			.Select(item => item.IntendedStandardId).Distinct());
+		var classYears = await AsyncExecuter.ToListAsync(query
+			.Select(item => new { item.AcademicYearId, item.IntendedStandardId }).Distinct());
+		var academicYearIds = classYears.Select(item => item.AcademicYearId).Distinct().ToList();
+		var standardIds = classYears.Select(item => item.IntendedStandardId).Distinct().ToList();
 		var boardIds = await AsyncExecuter.ToListAsync(query.Select(item => item.IntendedBoardId).Distinct());
 		var mediumIds = await AsyncExecuter.ToListAsync(query.Select(item => item.IntendedMediumId).Distinct());
-		var divisionIds = await AsyncExecuter.ToListAsync(query.Where(item => item.DivisionId.HasValue)
-			.Select(item => item.DivisionId!.Value).Distinct());
 		// Dropdown labels must not materialize the recursively auto-included academic graph.
-		// Keep every lookup bounded by IDs from the already tenant/user-scoped cases.
 		var boards = await AsyncExecuter.ToListAsync((await boardRepository.GetQueryableAsync())
 			.Where(item => boardIds.Contains(item.Id)).Select(item => new { item.Id, item.Type }));
 		var mediums = await AsyncExecuter.ToListAsync((await mediumRepository.GetQueryableAsync())
 			.Where(item => mediumIds.Contains(item.Id)).Select(item => new { item.Id, item.Name, item.EducationBoardId }));
-		var divisions = await AsyncExecuter.ToListAsync((await divisionRepository.GetQueryableAsync())
-			.Where(item => divisionIds.Contains(item.Id)).Select(item => new { item.Id, item.Name, item.StandardId, item.SortOrder }));
+		var divisions = new List<StudentOnboardingDivisionFilterOptionDto>();
+		var divisionAccess = LazyServiceProvider.LazyGetRequiredService<StudentScopeAccessService>();
+		var divisionQuery = await divisionRepository.GetQueryableAsync();
+		foreach (var year in classYears.GroupBy(item => item.AcademicYearId))
+		{
+			var yearStandardIds = year.Select(item => item.IntendedStandardId).ToArray();
+			var allowed = await divisionAccess.ApplyCurrentUserDivisionScopeAsync(
+				divisionQuery.Where(item => Enumerable.Contains(yearStandardIds, item.StandardId)), year.Key);
+			var options = await AsyncExecuter.ToListAsync(allowed
+				.Select(item => new { item.Id, item.Name, item.StandardId, item.SortOrder, item.ExtraProperties }));
+			divisions.AddRange(options.OrderBy(item => item.SortOrder).ThenBy(item => item.Name).ThenBy(item => item.Id)
+				.Select(item => new StudentOnboardingDivisionFilterOptionDto
+				{
+					Id = item.Id,
+					Name = item.Name,
+					ParentId = item.StandardId,
+					GrNumberLocked = IsIdentifierGroupLocked(item.ExtraProperties, year.Key, "gr"),
+					RollNumberLocked = IsIdentifierGroupLocked(item.ExtraProperties, year.Key, "roll")
+				}));
+		}
 		var standards = standardIds.Count == 0
 			? []
 			: await AsyncExecuter.ToListAsync((await standardRepository.GetQueryableAsync())
@@ -234,9 +248,7 @@ public partial class StudentOnboardingAppService
 			Standards = standards.OrderBy(item => item.MediumId).ThenBy(item => item.StageSortOrder).ThenBy(item => item.StageName).ThenBy(item => item.EducationMediumStageId).ThenBy(item => item.SortOrder).ThenBy(item => item.Name).ThenBy(item => item.Id)
 				.Select(item => new StudentOnboardingFilterOptionDto { Id = item.Id, Name = item.Name,
 					ParentId = mediumByStage.GetValueOrDefault(item.EducationMediumStageId) }).ToList(),
-			Divisions = divisions.OrderBy(item => item.StandardId).ThenBy(item => item.SortOrder).ThenBy(item => item.Name).ThenBy(item => item.Id)
-				.Select(item => new StudentOnboardingFilterOptionDto { Id = item.Id, Name = item.Name,
-					ParentId = item.StandardId }).ToList()
+			Divisions = divisions.OrderBy(item => item.ParentId).ToList()
 		};
 	}
 
@@ -624,8 +636,9 @@ public partial class StudentOnboardingAppService
 			}
 			else
 			{
+				var grRule = configuration?.ResolveRule("grNumber", onboardingCase, now);
 				var series = (configuration == null ? await seriesRepository.FindAsync(input.NumberSeriesId) :
-					await GetConfiguredSeriesAsync(configuration, onboardingCase, true)) ??
+					await GrNumbers.GetSeriesAsync(configuration, grRule, onboardingCase.AcademicYearId, persist: true)) ??
 					throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesUnavailable);
 				if (series.Id != input.NumberSeriesId || !series.IsActive ||
 				    configuration == null && series.AcademicYearId != onboardingCase.AcademicYearId ||
@@ -642,10 +655,13 @@ public partial class StudentOnboardingAppService
 					if (configuration?.AllowsManualGrAssignment(onboardingCase, now) == false)
 						throw OnboardingRuleConfiguration.Invalid("Manual GR entry is not allowed by the applicable numbering rule.");
 
-					sequence = input.ManualSequence ?? 0;
 					value = input.ManualValue!.Trim();
+					sequence = series.ValidateManualGrNumber(value, input.ManualSequence,
+						grRule.HasValue ? OnboardingRuleConfiguration.Number(grRule.Value, "startingNumber", 1) : 1);
 					if (await GrNumbers.IsInUseAsync(value, student.Id, null, collisionRead))
 						throw new BusinessException(StudentOnboardingErrorCodes.IdentifierAlreadyAllocated);
+					series.AdvancePastManualSequence(sequence);
+					await seriesRepository.UpdateAsync(series, false);
 				}
 				else
 				{
@@ -1043,7 +1059,7 @@ public partial class StudentOnboardingAppService
 				.EnsureCanAccessAcademicYearAsync(academicYearId.Value, nameof(GetSettingsAsync));
 		var settings = await settingsRepository.GetListAsync(item =>
 			!item.AcademicYearId.HasValue || academicYearId.HasValue && item.AcademicYearId == academicYearId);
-		return await MapSettingsWithGrDeleteCapabilitiesAsync(settings.OrderBy(item => item.AcademicYearId.HasValue).ToArray());
+		return await MapSettingsWithDeleteCapabilitiesAsync(settings.OrderBy(item => item.AcademicYearId.HasValue).ToArray());
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Configure)]
@@ -1081,13 +1097,13 @@ public partial class StudentOnboardingAppService
 			// safe, while a stale request that changes configuration must still be rejected below.
 			if (!string.Equals(input.ConcurrencyStamp, settings.ConcurrencyStamp, StringComparison.Ordinal) &&
 			    settings.MatchesConfiguration(input.SchemaVersion, input.ConfigurationJson))
-				return (await MapSettingsWithGrDeleteCapabilitiesAsync([settings]))[0];
+				return (await MapSettingsWithDeleteCapabilitiesAsync([settings]))[0];
 			EnsureConcurrency(settings, input.ConcurrencyStamp);
 			settings.Update(input.SchemaVersion, input.ConfigurationJson);
 			await settingsRepository.UpdateAsync(settings, true);
 		}
 
-		return (await MapSettingsWithGrDeleteCapabilitiesAsync([settings]))[0];
+		return (await MapSettingsWithDeleteCapabilitiesAsync([settings]))[0];
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
@@ -1480,6 +1496,7 @@ public partial class StudentOnboardingAppService
 			: await offeringRepository.FindAsync(onboardingCase.OfferingId);
 		if (!onboardingCase.HasCampusSnapshot) onboardingCase.UseLegacyCampusId(offering?.CampusId);
 		var detailReadContext = useDetailReadContext ? await LoadDetailReadContextAsync(onboardingCase) : null;
+		var currentEnrollments = listReadContext?.CurrentEnrollments ?? await LoadCurrentEnrollmentReadAsync([onboardingCase]);
 		var academicYear = listReadContext == null && detailReadContext == null ? await academicYearRepository.FindAsync(onboardingCase.AcademicYearId) : null;
 		var board = listReadContext == null && detailReadContext == null ? await boardRepository.FindAsync(onboardingCase.IntendedBoardId) : null;
 		var medium = listReadContext == null && detailReadContext == null ? await mediumRepository.FindAsync(onboardingCase.IntendedMediumId) : null;
@@ -1600,6 +1617,7 @@ public partial class StudentOnboardingAppService
 			RollAssignmentMode = listReadContext != null ? listReadContext.RollAssignmentModes[onboardingCase.AcademicYearId]
 				: await LazyServiceProvider.LazyGetRequiredService<StudentOnboardingRollRuleReader>().GetAssignmentModeAsync(onboardingCase.AcademicYearId),
 			StudentEnrollmentId = onboardingCase.StudentEnrollmentId,
+			CurrentEnrollment = currentEnrollments.GetValueOrDefault(onboardingCase.Id),
 			StartedAt = onboardingCase.StartedAt,
 			ReadyAt = onboardingCase.ReadyAt,
 			CompletedAt = onboardingCase.CompletedAt,

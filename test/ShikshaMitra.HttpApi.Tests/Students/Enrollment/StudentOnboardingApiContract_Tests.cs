@@ -80,6 +80,8 @@ public class StudentOnboardingApiContract_Tests
 			.ShouldBe("settings/configurations/{id:guid}");
 		Delete(nameof(StudentOnboardingController.DeleteGrNumberRuleAsync))
 			.ShouldBe("settings/gr-number-rules/{ruleId}");
+		Delete(nameof(StudentOnboardingController.DeleteRollNumberRuleAsync))
+			.ShouldBe("settings/roll-number-rules/{ruleId}");
 		Post(nameof(StudentOnboardingController.CreateIdentifierSeriesAsync)).ShouldBe("settings/identifier-series");
 		Post(nameof(StudentOnboardingController.DeactivateIdentifierSeriesAsync))
 			.ShouldBe("settings/identifier-series/{id:guid}/deactivate");
@@ -114,6 +116,7 @@ public class StudentOnboardingApiContract_Tests
 	[InlineData(nameof(StudentOnboardingAppService.SaveSettingsAsync), ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Configure)]
 	[InlineData(nameof(StudentOnboardingAppService.DeleteSettingsAsync), ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
 	[InlineData(nameof(StudentOnboardingAppService.DeleteGrNumberRuleAsync), ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
+	[InlineData(nameof(StudentOnboardingAppService.DeleteRollNumberRuleAsync), ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
 	[InlineData(nameof(StudentOnboardingAppService.GetHistoricalReconciliationAsync), ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
 	[InlineData(nameof(StudentOnboardingAppService.BackfillHistoricalAdmissionsAsync), ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Repair)]
 	public void Operations_require_granular_permissions(string methodName, string permission)

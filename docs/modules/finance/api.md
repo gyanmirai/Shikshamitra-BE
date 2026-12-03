@@ -17,13 +17,30 @@ administrator scope uses current school membership. Staff access requires the ex
 and an Academic Permission assignment configured in Security. The backend resolves the selected
 academic year, board, medium, stage, class, and division before serving scoped rows or applying a command.
 It uses explicit user and role scope assignments. Class Teacher assignments, synchronized academic
-access, and reporting relationships do not grant Finance scope. Missing scope yields no scoped results.
+access, and reporting relationships do not grant academic scope. Missing scope yields no scoped results.
 
 Security groups the existing Finance grants under **View**, **Add**, and **Delete**. Add includes the
 feature's supported edit and decision grants. Delete includes its supported deletion or cancellation
-grants. The server still checks the exact action and the request state. A reviewer with the required
-grant and academic scope can decide another person's request. The existing administrator creation
-exception, independent review, and settlement safeguards still apply.
+grants. The server still checks the exact action and the request state.
+
+### Review through the reporting hierarchy
+
+For staff-created charges, concessions, fee adjustments and student refunds, every ancestor in the
+requester's current HR reporting chain may independently review the request with the exact action
+grant and academic scope. A direct manager and a higher manager can both be eligible at the same
+time. Permissions or decisions at an intermediate level are unnecessary. Decisions are final under
+the owning workflow's existing state and concurrency rules.
+
+School administrators can review requests across the tenant, subject to the existing maker/checker
+rules and administrator submission exception. Staff requests with no eligible reporting link are
+available for administrator review. Family portal submissions remain reviewable by authorized staff
+in academic scope when the request has a matching durable family command receipt. Refund payment,
+payout verification, and financial registers keep their existing boundaries.
+
+The charge, concession, refund and adjustment application lists support `awaitingMyReview=true`.
+The review predicate is applied before counting and paging. Each response returns actor-specific
+decision actions. Viewing routine Finance records still follows the owning View grant and academic
+scope, with unsubmitted concession drafts restricted to their creator and eligible reviewers.
 
 `GET /api/finance/work-context?academicYearId={id}` returns request capabilities and scoped
 placement options from the selected year's academic setup for staff with a supported Finance View
@@ -39,6 +56,8 @@ rechecks eligibility and updates the reservation in its transaction.
 Both reads require `ShikshaMitra.Module.Finance.Dashboard`, an active school identity, and access to
 `academicYearId`. Source view grants govern which sections are returned. Student and fee-account
 rows follow the caller's academic scope, including eligible historical enrollments.
+Overview `reviewWork` reports the actor's review counts by feature for the selected academic year.
+It applies the same reporting and action rules as the review-filtered worklists.
 
 | Endpoint | Additional access | Result |
 | --- | --- | --- |
@@ -111,6 +130,17 @@ of an older saved response reads these totals from its original issued receipts,
 historical late-fee attribution. New Separate collections put principal on Fee receipts and
 all additional charges, including late fees, on Charge receipts; Combined returns one total.
 
+`POST /api/fee-collections/receipt-preview` requires Collections Add permission and accepts the
+reviewed student collection input without an idempotency key. It validates the allocation and
+returns a no-store array of `{ scope, pdf }` documents (`Fee`, `Charge`, or `Combined`, with
+base64 PDF bytes). Preview uses the issued receipt layout and payment-method policy. It records
+no payment, reserves no receipt number, and saves no PDF.
+
+Cash payments recorded from Collections commit the numbered receipt and its document data with
+the payment. The receipt PDF is rendered from that saved data and cached on the first download.
+`hasPdf` indicates that a PDF has been stored. The PDF endpoint can generate it as soon as
+collection succeeds.
+
 ## Staff collection pending balances
 
 `GET /api/fee-collections` returns `pendingFees` as all outstanding academic-year principal,
@@ -138,6 +168,12 @@ Summary rows add decimal `paidCharges` for active collected additional-charge pa
 Collection summary `paidFees` uses gross principal payments (`DueFee.PaidAmount`), excluding payment reversals without subtracting refunds or capping payments after concessions. Decimal `refundAmount` (INR) sums recorded principal refunds (`DueFee.RefundedAmount`), net of returns/reversals; approved refunds awaiting payout do not contribute. Pending fees and status continue to use the canonical outstanding balance. Numeric filters, sorting and CSV/XLSX exports use these same amounts. The fee columns in exports are Total Fees, Total Concession Amount, Refund Amount, Paid Fees and Pending Fees, followed by the existing overdue and charge fields.
 
 ### Installment refunds
+
+`GET /api/fee-refunds/eligibility` returns nullable `feeHeads[].months[].status` in the
+`FeeCollectionStatus` enum. Principal fee rows use the same current installment resolver as
+Collections, including outstanding balance, due date, reconciliation and optional-service
+cancellation. This is independent of the source receipt's allocation amount and the refund
+request status; non-installment sources without this collection fact return null.
 
 The collect-form ledger keeps `refundAmount` as cumulative completed principal
 refunds, separately from the additive decimal `pendingRefundAmount`. The latter
@@ -363,7 +399,7 @@ Concession Type settings use `GET/POST api/{academicYearId}/concession-types`, `
 
 Concession requests select their policy at request time. `GET api/concession-request/context` returns active academic-year policy/version options, eligible heads, outstanding due rows, types, and evidence requirements. When no heads are eligible, `blockers` explains whether the assignment has no outstanding dues, its heads are not concession-enabled/active for the year, its fee-structure scope excludes the enabled heads, or the selected policy has no matching installments. Blockers are explanatory and never relax server-side eligibility. If more than one current assignment matches, it returns `assignmentSelectionRequired=true` plus scoped assignment choices; the caller repeats the query with one `studentFeeStructureId`. It never selects an ambiguous assignment. Preview, draft, create, and update inputs carry `concessionPolicyId` plus `concessionPolicyVersionId`; the backend verifies that they identify the current active version and pins both values on the request. `POST api/concession-request/preview` returns server-calculated values and a 64-character fingerprint. An incomplete draft may omit fee selections and required evidence, but Submit always reruns strict policy, value, due-row, and evidence validation.
 
-Drafts use `POST api/concession-request/drafts`, `PUT api/concession-request/{id}`, and `POST api/concession-request/{id}/submit`; the compatibility `POST api/concession-request` performs create-and-submit and requires both Add and Submit. `POST api/concession-requests/{id}/approval-preview` is the authoritative pre-commit approval calculation, and `POST api/concession-requests/{id}/reversal-preview` returns the balance impact before reversal. Approve repeats approval validation using the preview fingerprint and request/due stamps. Reverse repeats reversal validation using request and allocation due-row stamps. Detail and list responses expose state-derived `availableActions`; detail and student applications also expose the stored lifecycle `timeline` so clients do not infer legal transitions from labels.
+Create drafts with `POST api/concession-request/drafts` and submit them with `POST api/concession-request/{id}/submit`. Staff update Draft requests and their own Pending requests with `PUT api/concession-request/{id}` using Edit, student scope, a current concurrency stamp and an idempotency key. Pending updates also require a current `previewFingerprint` and complete submission evidence, and leave the request Pending. The compatibility `POST api/concession-request` performs create-and-submit and requires Add and Submit. `POST api/concession-requests/{id}/approval-preview` is the authoritative pre-commit approval calculation. Approve repeats validation using the preview fingerprint and request/due stamps. `POST api/concession-requests/{id}/reversal-preview` returns the balance impact before reversal. Reverse repeats validation using request and allocation due-row stamps. Detail and list responses expose state-derived `availableActions`. Detail and student applications also expose the stored lifecycle `timeline`.
 
 An `AllFees` concession policy permits paid installments. Approval preview reports the paid refund amount and `autoCreateRefund` mode. The pinned policy controls automatic creation and approval in the concession approval transaction, or manual creation through `POST /api/concession-request/{id}/refund-requests` (Refund Add plus Concession View, student scope, request stamp and idempotency key). Linked requests are grouped by settled source fee receipt. Automatically generated refunds reserve their source balances and return `Approved` with the concession approver recorded on the refund. Manually created refunds follow the ordinary Refund approval workflow. Staff select the payout method and record the payout with Refund Process permission. Concession detail reports `paidConcessionAmount`, `autoCreateRefund`, `canCreateRefundRequests`, and refund references for callers with Refund View. Each refund exposes `concessionRequestId`. A linked refund blocks concession reversal until cancelled, rejected, or reversed, and linked concessions require a full reversal. See [the concession contract](./references/concession-policy-end-to-end.md#paid-concession-refund-creation).
 
@@ -449,7 +485,17 @@ Reject requires Reject. Explicit decisions require an independent reviewer with 
 the exact decision grant, and current student scope. Ordinary reviewers also require a
 current reporting-manager route.
 
-Paid-credit transfer sources are capped by retained overpayment from settled
+Staff eligibility lists installments with a positive outstanding balance. Create and update save
+the requested amount per installment. The apply context returns kind `2` and the selected
+installments with their current balances and exact requested amounts. Approval validates and
+applies the entire request atomically to those same installments. The credit reduces each
+installment's outstanding balance and is shown as an adjustment in Collections. A fully covered
+installment becomes Paid, and an installment with a remainder has a Partial settlement.
+Cash paid and receipt records are unaffected. A changed or insufficient balance requires editing
+the pending request. Pending unpaid transfers with zero prior applications use the new approval flow.
+Requests that already moved part of their balance require review of the recorded application history.
+
+Family paid-credit transfer sources are capped by retained overpayment from settled
 principal receipt allocations. Outstanding debt and provisional unverified
 collections contribute no source credit. Creating a request reserves the source
 on each due row after subtracting active refund reservations; approval consumes
@@ -465,8 +511,9 @@ may be rejected, but application returns
 `Finance:FeeAdjustment:PaidCreditTransferUnavailable`.
 
 For a configured administrator with View, Add, and Approve, `POST /api/fee-adjustments`
-creates and applies the request in one transaction. The response returns `Applied` or
-`PartiallyApplied`. Staff submissions outside the administrator creation path enter
+creates and applies the request in one transaction. The response returns `Applied` for the
+request, even when a selected installment retains part of its original balance.
+Staff submissions outside the administrator creation path enter
 `Pending`. See the [administrator approval contract](./references/admin-request-auto-approval-contract.md).
 
 Accounts settings use `Finance.Accounts.Settings.{IncomeCategory|ExpenseCategory|BankAccount}.{View|Add|Edit|ChangeStatus|Delete}`.

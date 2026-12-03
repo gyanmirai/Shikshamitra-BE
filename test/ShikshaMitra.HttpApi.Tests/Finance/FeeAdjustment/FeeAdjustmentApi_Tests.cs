@@ -79,8 +79,8 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
         var input = new CreateFeeAdjustmentDto
         {
             IdempotencyKey = Guid.NewGuid().ToString("N"), StudentId = student,
-            Reason = "Move the unpaid fee balance",
-            SourceLines = [new() { DueFeeId = source, Amount = 125.75 }],
+            Reason = "Adjust the outstanding fees on the selected installments",
+            SourceLines = [new() { DueFeeId = source, Amount = 500 }, new() { DueFeeId = destination, Amount = 10 }],
         };
 
         using var response = await client.PostAsJsonAsync(CreateUrl, input, JsonOptions);
@@ -95,9 +95,9 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
             if (expectedStatus == FeeAdjustmentStatus.Applied)
             {
                 detail.ProcessedByUserId.ShouldBe(actor);
-                detail.AppliedAmount.ShouldBe(125.75);
+                detail.AppliedAmount.ShouldBe(510);
                 detail.RemainingAmount.ShouldBe(0);
-                detail.TargetAllocations.Single().DueFeeId.ShouldBe(destination);
+                detail.TargetAllocations.Select(line => line.DueFeeId).ShouldBe([source, destination], ignoreOrder: true);
                 using var replay = await client.PostAsJsonAsync(CreateUrl, input, JsonOptions);
                 replay.StatusCode.ShouldBe(HttpStatusCode.Created);
                 (await replay.Content.ReadFromJsonAsync<FeeAdjustmentDetailDto>(JsonOptions))!.Id.ShouldBe(detail.Id);
@@ -109,15 +109,26 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
         using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
         using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
         var dues = services.GetRequiredService<IRepository<DueFee, Guid>>();
-        var applied = expectedStatus == FeeAdjustmentStatus.Applied ? 125.75m : 0m;
-        (await dues.GetAsync(source)).OutstandingAmount.ShouldBe(500m - applied);
-        (await dues.GetAsync(destination)).OutstandingAmount.ShouldBe(10m + applied);
+        var applied = expectedStatus == FeeAdjustmentStatus.Applied;
+        var first = await dues.GetAsync(source);
+        var second = await dues.GetAsync(destination);
+        first.OutstandingAmount.ShouldBe(applied ? 0m : 500m);
+        second.OutstandingAmount.ShouldBe(applied ? 0m : 10m);
+        first.AdjustmentCreditAmount.ShouldBe(applied ? 500m : 0m);
+        second.AdjustmentCreditAmount.ShouldBe(applied ? 10m : 0m);
+        first.PaidAmount.ShouldBe(0m);
+        second.PaidAmount.ShouldBe(0m);
+        if (applied)
+        {
+            first.Status.ShouldBe(FeeStatus.Paid);
+            second.Status.ShouldBe(FeeStatus.Paid);
+        }
         (await dues.GetAsync(laterDestination)).OutstandingAmount.ShouldBe(200m);
         var events = await services.GetRequiredService<IRepository<FinanceAuditEvent, Guid>>()
             .GetListAsync(item => item.StudentId == student && item.ActorUserId == actor &&
                 item.EntityType == FinanceAuditEntityTypes.FeeAdjustment);
-        events.Count.ShouldBe(expectedStatus == null ? 0 : applied > 0m ? 2 : 1);
-        if (applied > 0m)
+        events.Count.ShouldBe(expectedStatus == null ? 0 : applied ? 2 : 1);
+        if (applied)
             events.Single(item => item.Action == FinanceAuditActions.Approve).EntityId.ShouldBe(requestId!.Value);
         await uow.CompleteAsync();
     }
@@ -125,7 +136,7 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Administrator_paid_credit_applies_only_to_outstanding_balances(bool hasDestinations)
+    public async Task Staff_adjustment_rejects_settled_installments_with_paid_credit(bool hasDestinations)
     {
         var (actor, student, source, destination, laterDestination) = await SeedAsync(administrator: true);
         using var scope = Factory.Services.CreateScope();
@@ -176,27 +187,102 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
 
         using var verify = uowManager.Begin(requiresNew: true);
         var savedSource = await dues.GetAsync(source);
-        if (hasDestinations)
+        response.IsSuccessStatusCode.ShouldBeFalse();
+        (await response.Content.ReadAsStringAsync()).ShouldContain(FeeAdjustmentErrorCodes.SourceExceedsAdjustableBalance);
+        savedSource.ReservedPaidCreditAmount.ShouldBe(0m);
+        savedSource.TransferredPaidCreditAmount.ShouldBe(0m);
+        (await services.GetRequiredService<IRepository<FeeAdjustmentRequest, Guid>>()
+            .GetListAsync(item => item.StudentId == student)).ShouldBeEmpty();
+        await verify.CompleteAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Reviewer_applies_saved_amounts_to_the_selected_installments_as_one_batch(bool staleBalance)
+    {
+        var (maker, student, firstId, secondId, unrelatedId) = await SeedAsync(administrator: false);
+        var (checker, _, _, _, _) = await SeedAsync(administrator: true);
+        using var creator = CreateClientAs(maker);
+        creator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{Add},{View}");
+        using var created = await creator.PostAsJsonAsync(CreateUrl, new CreateFeeAdjustmentDto
         {
-            response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
-            var detail = (await response.Content.ReadFromJsonAsync<FeeAdjustmentDetailDto>(JsonOptions))!;
-            detail.Status.ShouldBe(FeeAdjustmentStatus.PartiallyApplied);
-            detail.AppliedAmount.ShouldBe(210);
-            detail.RemainingAmount.ShouldBe(15);
-            detail.TargetAllocations.Single(line => line.DueFeeId == destination).Amount.ShouldBe(10);
-            detail.TargetAllocations.Single(line => line.DueFeeId == laterDestination).Amount.ShouldBe(200);
-            savedSource.ReservedPaidCreditAmount.ShouldBe(15m);
-            savedSource.TransferredPaidCreditAmount.ShouldBe(210m);
+            IdempotencyKey = Guid.NewGuid().ToString("N"), StudentId = student,
+            Reason = "Adjust two selected installments",
+            SourceLines = [new() { DueFeeId = firstId, Amount = 125.75 }, new() { DueFeeId = secondId, Amount = 10 }],
+        }, JsonOptions);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        var detail = (await created.Content.ReadFromJsonAsync<FeeAdjustmentDetailDto>(JsonOptions))!;
+        detail.Status.ShouldBe(FeeAdjustmentStatus.Pending);
+        detail.Kind.ShouldBe(FeeAdjustmentKind.OutstandingReduction);
+        var path = $"/api/fee-adjustments/{detail.Id}";
+        using var reviewer = CreateClientAs(checker);
+        reviewer.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
+        reviewer.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{View},{Approve}");
+
+        using var preview = await reviewer.GetAsync($"{path}/apply-context");
+        preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+        var context = (await preview.Content.ReadFromJsonAsync<FeeAdjustmentApplyContextDto>(JsonOptions))!;
+        context.PendingFees.Select(line => line.DueFeeId).ShouldBe([firstId, secondId]);
+        context.PendingFees.Select(line => line.MaxApplicableAmount).ShouldBe([125.75, 10d]);
+
+        using var scope = Factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
+        var uowManager = services.GetRequiredService<IUnitOfWorkManager>();
+        var dues = services.GetRequiredService<IDueFeeRepository>();
+        if (staleBalance)
+        {
+            using var update = uowManager.Begin(requiresNew: true);
+            var paid = await dues.GetAsync(secondId);
+            paid.ApplyPayment(1m);
+            await dues.UpdateAsync(paid);
+            await update.CompleteAsync();
+        }
+
+        var input = new ApplyFeeAdjustmentDto
+        {
+            AllowPartialApply = false,
+            Lines = [new() { DueFeeId = firstId, AppliedAmount = 125.75 }, new() { DueFeeId = secondId, AppliedAmount = 10 }],
+        };
+        reviewer.DefaultRequestHeaders.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
+        using (var invalid = await reviewer.PostAsJsonAsync($"{path}/apply", new ApplyFeeAdjustmentDto
+        {
+            Lines = [new() { DueFeeId = firstId, AppliedAmount = 125.75 }, new() { DueFeeId = unrelatedId, AppliedAmount = 10 }],
+        }, JsonOptions))
+        {
+            invalid.IsSuccessStatusCode.ShouldBeFalse();
+            (await invalid.Content.ReadAsStringAsync()).ShouldContain(FeeAdjustmentErrorCodes.SelectedInstallmentsChanged);
+        }
+
+        using var applied = await reviewer.PostAsJsonAsync($"{path}/apply", input, JsonOptions);
+        if (staleBalance)
+        {
+            applied.IsSuccessStatusCode.ShouldBeFalse();
+            (await applied.Content.ReadAsStringAsync()).ShouldContain(FeeAdjustmentErrorCodes.SelectedInstallmentsChanged);
         }
         else
         {
-            response.IsSuccessStatusCode.ShouldBeFalse();
-            (await response.Content.ReadAsStringAsync()).ShouldContain(FeeAdjustmentErrorCodes.NoEligibleDestination);
-            savedSource.ReservedPaidCreditAmount.ShouldBe(0m);
-            savedSource.TransferredPaidCreditAmount.ShouldBe(0m);
-            (await services.GetRequiredService<IRepository<FeeAdjustmentRequest, Guid>>()
-                .GetListAsync(item => item.StudentId == student)).ShouldBeEmpty();
+            applied.StatusCode.ShouldBe(HttpStatusCode.OK, await applied.Content.ReadAsStringAsync());
+            var result = (await applied.Content.ReadFromJsonAsync<ApplyFeeAdjustmentResultDto>(JsonOptions))!;
+            result.Status.ShouldBe(FeeAdjustmentStatus.Applied);
+            result.Lines.Single(line => line.DueFeeId == firstId).FinalPendingAmount.ShouldBe(374.25);
+            result.Lines.Single(line => line.DueFeeId == secondId).FinalPendingAmount.ShouldBe(0);
+            using var replay = await reviewer.PostAsJsonAsync($"{path}/apply", input, JsonOptions);
+            replay.StatusCode.ShouldBe(HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
         }
+
+        using var verify = uowManager.Begin(requiresNew: true);
+        var first = await dues.GetAsync(firstId);
+        var second = await dues.GetAsync(secondId);
+        first.PaidAmount.ShouldBe(0m);
+        first.OutstandingAmount.ShouldBe(staleBalance ? 500m : 374.25m);
+        first.AdjustmentCreditAmount.ShouldBe(staleBalance ? 0m : 125.75m);
+        first.Status.ShouldBe(staleBalance ? FeeStatus.Pending : FeeStatus.Partial);
+        second.PaidAmount.ShouldBe(staleBalance ? 1m : 0m);
+        second.AdjustmentCreditAmount.ShouldBe(staleBalance ? 0m : 10m);
+        second.Status.ShouldBe(staleBalance ? FeeStatus.Partial : FeeStatus.Paid);
+        (await dues.GetAsync(unrelatedId)).OutstandingAmount.ShouldBe(200m);
         await verify.CompleteAsync();
     }
 

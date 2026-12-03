@@ -162,7 +162,7 @@ public class ConcessionRequestManager(
 		bool allowIncomplete = false,
 		IReadOnlyList<DueFeeConcessionInput>? dueFeeConcessions = null)
 	{
-		request.EnsureDraft();
+		request.EnsureEditable();
 		await EnsureBenefitAvailableAsync(request.StudentId, request.ConcessionTypeId, request.AcademicYearId, request.Id);
 		var assignment = await studentFeeStructureRepository.GetAsync(request.StudentFeeStructureId);
 		var policy = await LoadPolicySnapshotAsync(

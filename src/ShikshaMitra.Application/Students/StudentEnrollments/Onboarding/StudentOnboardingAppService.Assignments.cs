@@ -31,7 +31,9 @@ public partial class StudentOnboardingAppService
 		if (!string.IsNullOrWhiteSpace(student.GrNumber) || student.GrNo.HasValue)
 			throw new BusinessException(StudentOnboardingErrorCodes.CaseNotEditable).WithData("Reason", "Correct committed identifiers through Student Records.");
 		var config = await configurationManager.GetAsync(item.AcademicYearId);
-		var series = (config == null ? await seriesRepository.FindAsync(input.NumberSeriesId) : await GetConfiguredSeriesAsync(config, item, true))
+		var rule = config?.ResolveRule("grNumber", item, Clock.Now);
+		var series = (config == null ? await seriesRepository.FindAsync(input.NumberSeriesId) :
+			await GrNumbers.GetSeriesAsync(config, rule, item.AcademicYearId, persist: true))
 			?? throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesUnavailable);
 		if (series.Id != input.NumberSeriesId || series.IdentifierType != StudentIdentifierType.GrNumber ||
 			config == null && series.AcademicYearId != item.AcademicYearId || series.StandardId.HasValue && series.StandardId != item.IntendedStandardId)
@@ -43,10 +45,9 @@ public partial class StudentOnboardingAppService
 		var collisionRead = new GrCollisionReadContext();
 		if (manual)
 		{
-			sequence = input.ManualSequence ?? 0; value = input.ManualValue!.Trim();
-			if (sequence == 0 && value.StartsWith(series.Prefix, StringComparison.Ordinal) && value.EndsWith(series.Suffix, StringComparison.Ordinal) && value.Length > series.Prefix.Length + series.Suffix.Length)
-				long.TryParse(value.Substring(series.Prefix.Length, value.Length - series.Prefix.Length - series.Suffix.Length), out sequence);
-			if (sequence > 0) { series.AdvancePastManualSequence(sequence); await seriesRepository.UpdateAsync(series, false); }
+			value = input.ManualValue!.Trim();
+			sequence = series.ValidateManualGrNumber(value, input.ManualSequence,
+				rule.HasValue ? OnboardingRuleConfiguration.Number(rule.Value, "startingNumber", 1) : 1);
 		}
 		else
 		{
@@ -58,6 +59,11 @@ public partial class StudentOnboardingAppService
 		}
 		if (value.Length > 100 || await GrNumbers.IsInUseAsync(value, student.Id, existing?.Id, collisionRead))
 			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierAlreadyAllocated);
+		if (manual)
+		{
+			series.AdvancePastManualSequence(sequence);
+			await seriesRepository.UpdateAsync(series, false);
+		}
 		if (existing == null)
 		{
 			existing = new StudentIdentifierAllocation(GuidGenerator.Create(), CurrentTenant.Id, id, student.Id,

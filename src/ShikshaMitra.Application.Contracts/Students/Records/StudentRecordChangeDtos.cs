@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -19,6 +20,35 @@ public class CreateStudentRecordChangeDto
 	public DateTimeOffset? EffectiveAt { get; set; }
 	public Guid? CorrectsChangeId { get; set; }
 }
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public class CreateStudentDivisionChangeDto
+{
+	[Required] public Guid? DivisionId { get; set; }
+	[Required, MaxLength(80)] public string ClientKey { get; set; } = string.Empty;
+	[Required, MaxLength(2000)] public string Reason { get; set; } = string.Empty;
+	[Required] public string ExpectedSnapshot { get; set; } = string.Empty;
+}
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public class CreateStudentRollNumberChangeDto
+{
+	public Guid AcademicYearId { get; set; }
+	public Guid StandardId { get; set; }
+	public Guid DivisionId { get; set; }
+	public int? ExpectedRollNumber { get; set; }
+	[Range(1, int.MaxValue)] public int RollNumber { get; set; }
+	[Required, MaxLength(80)] public string ClientKey { get; set; } = string.Empty;
+	[Required, MaxLength(2000)] public string Reason { get; set; } = string.Empty;
+}
+public class StudentDivisionChangeOptionsDto
+{
+	public Guid AcademicYearId { get; set; }
+	public string StandardName { get; set; } = string.Empty;
+	public Guid DivisionId { get; set; }
+	public int? RollNumber { get; set; }
+	public string Snapshot { get; set; } = string.Empty;
+	public List<StudentDivisionChangeOptionDto> Divisions { get; set; } = [];
+}
+public sealed record StudentDivisionChangeOptionDto(Guid Id, string Name);
 public class StudentRecordChangeQueryDto : PagedAndSortedResultRequestDto
 {
 	public bool ApprovableOnly { get; set; }
@@ -47,6 +77,8 @@ public class StudentRecordChangeDto : EntityDto<Guid>
 	public Guid? PolicyVersionId { get; set; }
 	public string Section { get; set; } = string.Empty;
 	public string Action { get; set; } = string.Empty;
+	public bool IsDivisionChange { get; set; }
+	public bool IsRollNumberChange { get; set; }
 	public string Reason { get; set; } = string.Empty;
 	public string Status { get; set; } = string.Empty;
 	public string ConcurrencyStamp { get; set; } = string.Empty;
@@ -83,6 +115,9 @@ public interface IStudentRecordChangeAppService : IApplicationService
 	Task<PagedResultDto<StudentRecordChangeDto>> GetListAsync(StudentRecordChangeQueryDto input);
 	Task<StudentRecordChangeDto> GetAsync(Guid id);
 	Task<StudentRecordSectionSnapshotDto> GetSnapshotAsync(Guid studentId, string section);
+	Task<StudentDivisionChangeOptionsDto> GetDivisionChangeOptionsAsync(Guid studentId);
+	Task<StudentRecordChangeDto> CreateDivisionChangeAsync(Guid studentId, CreateStudentDivisionChangeDto input);
+	Task<StudentRecordChangeDto> CreateRollNumberChangeAsync(Guid studentId, CreateStudentRollNumberChangeDto input);
 	Task<StudentRecordChangeDto> CreateAsync(CreateStudentRecordChangeDto input);
 	Task<StudentRecordChangeDto> ApproveAsync(Guid id, StudentRecordDecisionDto input);
 	Task<StudentRecordChangeDto> RejectAsync(Guid id, StudentRecordDecisionDto input);

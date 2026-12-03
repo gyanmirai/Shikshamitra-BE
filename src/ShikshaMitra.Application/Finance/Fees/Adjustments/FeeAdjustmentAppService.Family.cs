@@ -85,7 +85,7 @@ public partial class FeeAdjustmentAppService : IFamilyAdjustmentService
 		}
 		var prepared = await PrepareFamilyAdjustmentAsync(child, year, input);
 		MobileFinanceCommandRules.RequireFingerprint(prepared.Fingerprint, input.PreviewFingerprint);
-		var request = await feeAdjustmentManager.CreateAsync(year, child, input.Reason, prepared.Lines);
+		var request = await feeAdjustmentManager.CreatePaidCreditAsync(year, child, input.Reason, prepared.Lines);
 		await feeAdjustmentRepository.InsertAsync(request, autoSave: false);
 		await store.RecordAsync("adjustment_create", input.IdempotencyKey, payload, request.Id, child, year);
 		var student = await studentRepository.GetAsync(child);

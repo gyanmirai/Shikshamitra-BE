@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-28
+updated_on: 2026-12-02
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -550,6 +550,31 @@ In Staging, `TeacherPerformancePilot:StagingSyntheticTenantId` must identify the
 Production rejects `Synthetic` even if the staging tenant is configured.
 Use `Live` only after the school rollout gates pass, and `Paused` to preserve authorized reads while stopping writes.
 
+### School CPD and personal staff records
+
+The CPD-only workspace uses `/api/hr/school-cpd`.
+A school tenant must be enabled through `SchoolCpd:Tenants:<tenant UUID>:Enabled`.
+Operator requests require tenant-wide HR scope and the specific action under `HR.PerformanceManagement.Pilot`.
+
+| Path under `/api/hr/school-cpd` | Use | Server authorization |
+| --- | --- | --- |
+| `/access` | Current workspace capabilities | Authenticated tenant identity |
+| `/boards`, `/employees`, `/periods`, `/periods/{id}/participants` | Period setup, employee selection and eligibility | `CpdSetup` for changes and setup queries |
+| `/periods/{id}/participants/bulk`, `/periods/{id}/participants/{participantId}` | Assign school-confirmed staff codes or correct eligibility dates | `CpdSetup`, with a current revision for date correction |
+| `/roster/preview`, `/roster` | Preview and record school-run or proxy training | `CpdRecord`, with a request UUID on save |
+| `/records?own=true`, `/records/my`, `/records/my/{id}` | Own records, outside claims and returns | `CpdSelf`, own employee link and eligible period for claims |
+| `/records/{id}/review` | Review, correct credit or reverse | `CpdVerify`, independent of the beneficiary and recorder |
+| `/records/{id}/correct-evidence` | Supply individual evidence for a returned entry | `CpdRecord` and original recorder |
+| `/records?unassigned=true`, `/records/{id}/attribute` | Reconcile legacy pilot records | `CpdSetup` |
+| `/periods/{id}/progress`, `/periods/{id}/inspection.xlsx` | Reviewed totals and inspection workbook | `CpdWorksheetView` |
+
+The read-only endpoints under `/api/staff/self` resolve a single active employee link from the current tenant and Identity user.
+Access flags are `StaffSelfService:Attendance` and `StaffSelfService:Payslips`, enabled by default.
+The attendance endpoint accepts a date and returns personal attendance facts and calendar context.
+The payslip list contains the current issued revision for each available pay period and accepts `skipCount` and `maxResultCount`.
+The private PDF route `/api/staff/self/payslips/{monthYear}/pdf` takes the pay period in `yyyy-MM` format and checks the current stored finalized or paid revision at download.
+These personal routes accept no employee or document ID selector.
+
 ### Staff attendance dashboard
 
 `GET /api/hr/dashboard/attendance?date=YYYY-MM-DD` requires `HR.AttendanceAndLeave.Dashboard.View`.
@@ -645,6 +670,19 @@ There is no public document URL or arbitrary email-recipient override.
 | PUT /api/payroll/payslip-settings | GenerateSalarySlip.Add | Presentation, AutomaticEmail, ConcurrencyStamp and IdempotencyKey; optimistic concurrency and idempotent retries under the payroll fence. Incoming school details are ignored. |
 
 These short permission suffixes refer to the existing HR payroll payslip permission catalogue, not new grants.
+
+School Payroll Register layouts use the existing HR Reports View and GenerateSalarySlip.View permissions under the current school tenant.
+The school write additionally requires GenerateSalarySlip.Add and HR-wide scope.
+
+| Endpoint | Contract |
+| --- | --- |
+| `GET /api/payroll/register-layouts` | Returns the school layout, caller's personal copy if present, and whether the caller may update the school layout. |
+| `PUT /api/payroll/register-layouts/personal` | Saves ordered column IDs for the caller after checking the current concurrency stamp. |
+| `PUT /api/payroll/register-layouts/school` | Updates the existing register preset after checking the current concurrency stamp and leaves other presentation fields and email settings intact. |
+
+The layout contains ordered IDs drawn from the register field allowlist and grants no access to employee records.
+Table Excel and PDF export validate the visible columns and current staff scope through the existing HR table export contract.
+The filtered register preview totals cover all matching rows before pagination.
 Payslip reads require an existing Finalized or Paid slip and its issued document. Employee/month reads, direct service-ID reads and both PDF-preview aliases never create or return drafts; unavailable reads return `HR:Payroll:PayslipNotAvailable`. The compatibility Generate command only returns an existing issued slip. Salary register/statement reads and exports exclude unlocked snapshots even when an older client sends `includeDrafts=true`; captured legacy draft reports require regeneration.
 Existing saved salary-register/statement definitions may declare the retired `includeDrafts` parameter. Validation removes that exact declaration from the working definition so preview, queued generation and saving remain usable with `IncludeDrafts=false`; explicit true run requests remain rejected. Reading or previewing never rewrites the stored published revision, and saving persists the normalized definition as the next ordinary revision. Captured legacy draft-report guards remain in force.
 
@@ -935,3 +973,30 @@ Dashed strokes repeat four stroke widths of ink and two widths of gap with flat 
 `GET /api/employees/i-card/templates/photos/{employeeId}` returns `{recordId,imageData,sourceHash}` for the authorized employee's full, uncropped raster photo. `sourceHash` is lowercase SHA-256 over the original blob bytes. The read requires the existing I-Card View action, current employee UserScope and tenant match before loading pixels. Missing/invalid photos return a structured configuration error. Existing PNG, JPEG, GIF and WebP originals are safely bounded to 5 MB, 8192 pixels per dimension and 32 million pixels before allocation. Rasters larger than 2048 in either dimension are proportionally resized with camera orientation preserved; GIF/WebP normalize to PNG using their first decoded frame. Returned pixels are PNG/JPEG and the hash always identifies the unchanged original blob. Photo responses disable browser/proxy caching.
 
 The existing `POST /api/employees/i-card/templates/{id}/pdf` request accepts optional `photoEdits: [{recordId,sourceHash,imageData}]`. IDs must be distinct members of the requested, authorized employee cohort, and each hash must match that employee's current original photo. Edited rasters use the same 512 KB/2048 limits and an 8 MB decoded aggregate limit. An unknown ID, duplicate, malformed raster or stale source rejects the request before rendering. `ShikshaMitra:IdentityCard:PhotoSourceChanged` asks the caller to reload and reapply the edit. Every requested employee retains the exact I-Card View and canonical employee scope checks. These transient overrides neither update profile-photo blobs nor enter reusable template JSON. `photoEdits` and nested `imageData` are excluded from ABP audit parameters; selected record IDs and other request metadata remain auditable.
+
+## Staff service book
+
+The staff tenant and standard employee scope are required for every service-book read.
+Reads require `HR.Employee.EmployeeList.View`; milestone writes also require `HR.Employee.EmployeeList.Edit`.
+The routes below are relative to `/api/employees/{employeeId}/service-book`.
+
+| Method and path | Response |
+| --- | --- |
+| `GET /?offset=0` | Up to 500 timeline entries, current operational status and date, effective last working day, and next probation decision date. |
+| `POST /milestones` | A new immutable milestone or a correction referencing the latest recorded entry. |
+| `GET /documents` and `GET /versions/{documentId}` | School-approved current Staff Documents and eligible known versions. |
+| `GET /evidence/{versionId}` | Scope-checked bytes of a cited version. |
+| `GET /clearance` | Separate Library loan scope and outstanding custody counts. |
+| `GET /inspection?offset=0` | Single-employee PDF summary and evidence index for one timeline part. |
+
+`GET /api/hr/staff-service-book/probation?offset=0` lists 25 scoped staff with a recorded pending probation date, earliest due first.
+Historical records do not start live probation, post payroll or change identity or staff status.
+Exit recording on the last working day in the school's India time zone or later permits independent clearance and does not execute Staff Status.
+Only a genuinely cited version can be downloaded through the Service Book.
+Replacing an approved file publishes a new Staff Documents version; ordinarily removing a versioned logical document leaves its historical versions retained.
+
+For pilot configuration, set `StaffServiceBook:Schools:{tenantId}:EvidenceDocumentSettings:0` and further numbered items to approved normal Staff Documents setting IDs.
+An empty list permits paper references and denies linking or retrieving digital evidence through the book.
+School leadership should keep separately restricted material out of Staff Documents evidence types and use neutral paper references.
+Setting `StaffServiceBook:Schools:{tenantId}:WritesEnabled` to `false` pauses milestone writes and preserves scoped reads.
+Account cut-off, retention, and exceptional disposal remain school-owned policies.

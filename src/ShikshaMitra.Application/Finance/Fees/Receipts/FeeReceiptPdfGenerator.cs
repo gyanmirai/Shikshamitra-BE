@@ -11,6 +11,7 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
@@ -34,9 +35,17 @@ public class FeeReceiptPdfGenerator(
 	IReadOnlyRepository<StudentFamilyDetail, Guid>? families = null,
 	IAsyncQueryableExecuter? queryExecuter = null) : IFeeReceiptPdfGenerator, ITransientDependency
 {
+	private const string CollectionDocumentProperty = "CollectionReceiptDocumentV1";
+
+	internal static bool HasCollectionDocument(FeePaymentReceipt receipt)
+		=> receipt.ExtraProperties.ContainsKey(CollectionDocumentProperty);
+
 	public async Task<byte[]> GenerateAsync(FeePaymentReceipt receipt, Student? student,
 		AcademicYear? academicYear, CancellationToken cancellationToken = default)
 	{
+		if (receipt.GetProperty<string>(CollectionDocumentProperty) is { } document)
+			return ClassicReceiptPdfRenderer.Render(System.Text.Json.JsonSerializer.Deserialize<ReceiptDocumentModel>(document)!);
+
 		var account = receipt.FinanceFeeAccountId.HasValue && accounts != null
 			? await accounts.GetAsync(receipt.FinanceFeeAccountId.Value, cancellationToken: cancellationToken) : null;
 		var metadata = transactions == null ? null
@@ -47,14 +56,7 @@ public class FeeReceiptPdfGenerator(
 			receipt.EmployeeId.HasValue && payer == null)
 			throw new BusinessException(LibraryFinanceErrorCodes.SourceRequiresReview);
 		var settlement = FinanceReceiptEvidence.ReadSettlement(receipt, metadata);
-		// A student's current placement may differ from the original payment context.
-		var organization = ReceiptCollectionSnapshot.ReadOrganization(metadata) ?? account?.MediumStageId;
-		var school = schoolIdentity == null ? new ReceiptSchoolIdentity(currentTenant?.Name ?? string.Empty)
-			: await schoolIdentity.ReadAsync(NonEmpty(receipt.BoardId), NonEmpty(receipt.EducationMediumId),
-				receipt.AcademicYearId, organization, cancellationToken);
-		var savedLines = ReceiptCollectionSnapshot.Read(metadata);
-		var lines = savedLines.Where(line => receipt.ReceiptScope == FeeReceiptScope.Combined ||
-			(line.IsCharge ? receipt.ReceiptScope == FeeReceiptScope.Charge : receipt.ReceiptScope == FeeReceiptScope.Fee)).ToList();
+		var lines = SelectLines(receipt.ReceiptScope, ReceiptCollectionSnapshot.Read(metadata));
 		if (lines.Count == 0) lines = await LegacyLinesAsync(receipt, cancellationToken);
 		if (settlement != null)
 		{
@@ -68,6 +70,42 @@ public class FeeReceiptPdfGenerator(
 			? await receipts.FindAsync(receipt.LinkedProvisionalReceiptId.Value, cancellationToken: cancellationToken) : null;
 		var payments = paymentRecords == null ? [] : await paymentRecords.GetListAsync(
 			payment => payment.FeeRecordMetadataId == receipt.FeeCollectionTransactionId, cancellationToken: cancellationToken);
+		// A student's current placement may differ from the original payment context.
+		var organization = ReceiptCollectionSnapshot.ReadOrganization(metadata) ?? account?.MediumStageId;
+		return ClassicReceiptPdfRenderer.Render(await BuildDocumentAsync(receipt, student, academicYear,
+			account, organization, lines, payments, cancellationToken, payer, settlement, predecessor?.ReceiptNumber));
+	}
+
+	internal async Task<byte[]> PreviewAsync(FeePaymentReceipt receipt, Student? student, AcademicYear academicYear,
+		FinanceFeeAccount? account, IReadOnlyList<ReceiptDocumentLine> lines, List<PaymentMethodRecord> payments,
+		CancellationToken cancellationToken)
+		=> ClassicReceiptPdfRenderer.Render(await BuildDocumentAsync(receipt, student, academicYear,
+			account, account?.MediumStageId ?? student?.AcademicMediumStageId, SelectLines(receipt.ReceiptScope, lines),
+			payments, cancellationToken, preview: true));
+
+	internal async Task CaptureCollectionDocumentAsync(FeePaymentReceipt receipt, Student? student,
+		AcademicYear academicYear, FinanceFeeAccount? account, IReadOnlyList<ReceiptDocumentLine> lines,
+		List<PaymentMethodRecord> payments, CancellationToken cancellationToken = default)
+	{
+		var model = await BuildDocumentAsync(receipt, student, academicYear, account,
+			account?.MediumStageId ?? student?.AcademicMediumStageId, SelectLines(receipt.ReceiptScope, lines),
+			payments, cancellationToken);
+		receipt.SetProperty(CollectionDocumentProperty, System.Text.Json.JsonSerializer.Serialize(model));
+	}
+
+	private static List<ReceiptDocumentLine> SelectLines(FeeReceiptScope scope, IEnumerable<ReceiptDocumentLine> lines)
+		=> lines.Where(line => scope == FeeReceiptScope.Combined ||
+			(line.IsCharge ? scope == FeeReceiptScope.Charge : scope == FeeReceiptScope.Fee)).ToList();
+
+	private async Task<ReceiptDocumentModel> BuildDocumentAsync(FeePaymentReceipt receipt, Student? student, AcademicYear? academicYear,
+		FinanceFeeAccount? account, Guid? organization, List<ReceiptDocumentLine> lines,
+		List<PaymentMethodRecord> payments, CancellationToken cancellationToken,
+		FinanceReceiptPayerEvidence? payer = null, FinanceReceiptSettlementEvidence? settlement = null,
+		string? relatedReceipt = null, bool preview = false)
+	{
+		var school = schoolIdentity == null ? new ReceiptSchoolIdentity(currentTenant?.Name ?? string.Empty)
+			: await schoolIdentity.ReadAsync(NonEmpty(receipt.BoardId), NonEmpty(receipt.EducationMediumId),
+				receipt.AcademicYearId, organization, cancellationToken);
 		var standardId = account?.StandardId ?? student?.StandardId;
 		var divisionId = account?.DivisionId ?? student?.DivisionId;
 		var standard = standards != null && queryExecuter != null && standardId.HasValue
@@ -81,7 +119,7 @@ public class FeeReceiptPdfGenerator(
 		{
 			FeeReceiptScope.Charge => "CHARGE RECEIPT", FeeReceiptScope.Combined => "FEES AND CHARGES RECEIPT", _ => "FEE RECEIPT"
 		};
-		return ClassicReceiptPdfRenderer.Render(new ReceiptDocumentModel
+		return new ReceiptDocumentModel
 		{
 			School = school, Title = (provisional ? "PROVISIONAL " : string.Empty) + scopeTitle,
 			Number = receipt.ReceiptNumber, Date = receipt.ReceiptDate, AcademicYear = academicYear?.Name,
@@ -98,9 +136,10 @@ public class FeeReceiptPdfGenerator(
 				new("Parent / guardian", guardian), new("Roll no.", student?.RollNo?.ToString(CultureInfo.InvariantCulture))],
 			PaymentFields = PaymentFields(payments), Lines = lines, Amount = (decimal)receipt.TotalPaidAmount,
 			AmountLabel = settlement != null && provisional ? "SUBMITTED AMOUNT" : null,
-			RelatedReceipt = predecessor?.ReceiptNumber,
-			Status = receipt.VerificationStatus == FeeReceiptVerificationStatus.Rejected ? "Rejected" : null
-		});
+			RelatedReceipt = relatedReceipt,
+			Status = preview ? "Preview only — payment not recorded"
+				: receipt.VerificationStatus == FeeReceiptVerificationStatus.Rejected ? "Rejected" : null
+		};
 	}
 
 	private static Guid? NonEmpty(Guid? value) => value == Guid.Empty ? null : value;

@@ -108,22 +108,14 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 	{
 		using var serializableUow = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 			{ IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
-		var sourceAccess = LazyServiceProvider.LazyGetRequiredService<FinanceChargeSettlementAccessService>();
-		await sourceAccess.EnsureLegacySourcesAsync(input.ChargePayments.Select(row => row.ChargeId),
-			input.StudentId, input.AcademicYearId, input.FinanceFeeAccountId);
-		if (input.AutomaticAllocation != null)
-			await sourceAccess.EnsureLegacySourcesAsync(input.AutomaticAllocation.ChargeIds, input.StudentId,
-				input.AcademicYearId, input.FinanceFeeAccountId, includesLateFeeSelections: true);
+		await EnsureCollectionChargeAccessAsync(input);
 		var admissionEntry = input.FinanceFeeAccountId.HasValue;
 		var commandFingerprint = ComputeCommandFingerprint(input);
 		if (!admissionEntry && input.StudentId.HasValue)
 		{
 			// Finance's existing Student collection entry joins the same ledger after
 			// activation. Preserve its original retry fingerprint for legacy clients.
-			var assignment = await studentFeeStructureRepository.FindAsync(a => a.StudentId == input.StudentId.Value && a.AcademicYearId == input.AcademicYearId);
-			var resolvedAccountId = assignment?.FinanceFeeAccountId ??
-				(await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().FindAsync(a =>
-					a.StudentId == input.StudentId.Value && a.AcademicYearId == input.AcademicYearId && a.AssignmentSnapshotJson != null))?.Id;
+			var resolvedAccountId = await ResolveCollectionAccountIdAsync(input.StudentId.Value, input.AcademicYearId);
 			if (resolvedAccountId.HasValue)
 			{
 				// Keep the caller's command unchanged, so an in-process retry uses the
@@ -169,27 +161,13 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 			return replayOutput;
 		}
 
-		if (account != null && (admissionEntry || !account.StudentFeeStructureId.HasValue))
-		{
-			var source = await LazyServiceProvider.LazyGetRequiredService<IAdmissionFinanceContextReader>().GetAsync(account.ApplicationId);
-			if (!source.CanCollect || source.StudentId != account.StudentId || source.AcademicYearId != account.AcademicYearId)
-				throw new BusinessException(AdmissionFeeCollectionErrorCodes.InvalidState);
-			var saved = account.AssignmentSnapshotJson == null ? null :
-				JsonSerializer.Deserialize<ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos.StudentFeeAssignmentPreviewDto>(account.AssignmentSnapshotJson);
-			if (saved == null || !AdmissionFeeCollectionAppService.SelectionMatches(source, saved))
-				throw new BusinessException(AdmissionFeeCollectionErrorCodes.SelectionChanged);
-		}
-		var student = account == null ? (await ValidateAndLoadStudentForCollectionAsync(input)).Student :
-			account.StudentId.HasValue ? await AsyncExecuter.FirstOrDefaultAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == account.StudentId.Value)) : null;
+		var student = await LoadCollectionStudentAsync(input, account, admissionEntry);
 		var academicYear = await academicYearRepository.GetAsync(input.AcademicYearId, includeDetails: false);
 		var effectivePolicy = await ValidatePaymentChannelPolicyAsync(input);
 		var allocationContext = await ValidateAutomaticAllocationAsync(input, account, effectivePolicy);
 		var dueFeeContext = await LoadAndValidateDueFeesContextAsync(input);
 		var chargeContext = await LoadAndValidateChargesContextAsync(input);
-		var lateFeeMap = await ValidateLateFeePaymentsAsync(input);
-		// Snapshot all accrued charges before principal can change, even when charges are unselected.
-		await lateFeeBalanceService.GetBalancesAsync(dueFeeContext.DueFeeMap.Values.ToList(),
-			input.AcademicYearId, clock.Now, preserveAssessment: true);
+		var lateFees = await ValidateLateFeePaymentsAsync(input, dueFeeContext, preserveAssessment: true);
 
 		var paymentMethods = input.Payments.Select(p => p.PaymentMethod).ToList();
 		var received = ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.ToLegacyDouble(
@@ -202,7 +180,7 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 			input.ChargePayments, chargeContext.PendingChargeMap,
 			paymentMethods, input.PaymentConfirmed ?? true);
 
-		var routing = await PrepareIncomeRoutingAsync(input, dueFeeContext, chargeContext, lateFeeMap);
+		var routing = await PrepareIncomeRoutingAsync(input, dueFeeContext, chargeContext, lateFees.DueFeeMap);
         var dueFeeBeforeSnapshots = BuildDueFeeBeforeSnapshots(input.DueFeePayments, dueFeeContext.DueFeeMap);
 
 		var feeHeadGroups = input.DueFeePayments
@@ -213,7 +191,7 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 		var paymentRows = input.Payments
 			.Select(p => (p.PaymentMethod, p.Amount, FeeCollectionManager.MapPaymentDetails(p.PaymentMethod, p.Details)))
 			.ToList();
-		var receiptLines = await CaptureReceiptLinesAsync(input, dueFeeContext, chargeContext, lateFeeMap);
+		var receiptLines = CaptureReceiptLines(input, dueFeeContext, chargeContext, lateFees);
 
 		var transaction = await feeCollectionManager.ExecuteCollectionTransactionAsync(
 			new FeeCollectionManager.CollectFeeTransactionCommand(
@@ -250,12 +228,21 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 			PolicyId = effectivePolicy?.Id, PolicyVersion = effectivePolicy?.Version
 		});
 
-		await SaveIncomeRoutingAsync(input, transaction, routing, status != FeeCollectionStatus.InReconciliation);
-        // Flush the unique retry key before creating external blob side effects. A racing
-		// duplicate fails here and the unit of work rolls back all collection mutations.
-		await CurrentUnitOfWork!.SaveChangesAsync();
-
-		await GenerateAndStoreReceiptPdfsAsync(transaction.Receipts, student, academicYear);
+		await SaveIncomeRoutingAsync(input, transaction, routing, status != FeeCollectionStatus.InReconciliation, student, account);
+		if (!admissionEntry && paymentMethods.All(method => method == PaymentMethodEnum.Cash))
+		{
+			// Freeze receipt evidence with the payment. The first download renders and caches the PDF.
+			var renderer = LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Application.Finance.Fees.Receipts.FeeReceiptPdfGenerator>();
+			foreach (var receipt in transaction.Receipts)
+				await renderer.CaptureCollectionDocumentAsync(receipt, student, academicYear, account,
+					receiptLines, transaction.PaymentRecords!);
+		}
+		else
+		{
+			// Flush the retry key before eager PDF storage.
+			await CurrentUnitOfWork!.SaveChangesAsync();
+			await GenerateAndStoreReceiptPdfsAsync(transaction.Receipts, student, academicYear);
+		}
 
 		var (auditEventIds, paymentChangedFields, allocationLines) =
 			await WriteAuditTrailAsync(input, received, status, dueFeeContext, dueFeeBeforeSnapshots,
@@ -286,7 +273,7 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 			PaidLateFees = input.LateFeePayments.Select(lfp => new PaidDueFeeInfoDto
 			{
 				DueFeeId = lfp.DueFeeId,
-				FeeHeadId = lateFeeMap[lfp.DueFeeId].FeeHeadId,
+				FeeHeadId = lateFees.DueFeeMap[lfp.DueFeeId].FeeHeadId,
 				AmountPaid = lfp.Amount,
 			}).ToList(),
 			PaidFeeHeads = transaction.FeeCollectionRecords.Select(r => new PaidFeeHeadInfoDto
@@ -314,7 +301,7 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 		};
 
 		transaction.Metadata.SetCommandResult(JsonSerializer.Serialize(output));
-		await CurrentUnitOfWork.SaveChangesAsync();
+		await CurrentUnitOfWork!.SaveChangesAsync();
 
 		await eventBus.PublishAsync(new FeeCollectedEto
 		{
@@ -335,6 +322,43 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 
 		await serializableUow.CompleteAsync();
 		return output;
+	}
+
+	private async Task EnsureCollectionChargeAccessAsync(FeeReceiptPreviewInput input)
+	{
+		var sourceAccess = LazyServiceProvider.LazyGetRequiredService<FinanceChargeSettlementAccessService>();
+		await sourceAccess.EnsureLegacySourcesAsync(input.ChargePayments.Select(row => row.ChargeId),
+			input.StudentId, input.AcademicYearId, input.FinanceFeeAccountId);
+		if (input.AutomaticAllocation != null)
+			await sourceAccess.EnsureLegacySourcesAsync(input.AutomaticAllocation.ChargeIds, input.StudentId,
+				input.AcademicYearId, input.FinanceFeeAccountId, includesLateFeeSelections: true);
+	}
+
+	private async Task<Guid?> ResolveCollectionAccountIdAsync(Guid studentId, Guid academicYearId)
+	{
+		var assignment = await studentFeeStructureRepository.FindAsync(a => a.StudentId == studentId && a.AcademicYearId == academicYearId);
+		return assignment?.FinanceFeeAccountId ??
+			(await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().FindAsync(a =>
+				a.StudentId == studentId && a.AcademicYearId == academicYearId && a.AssignmentSnapshotJson != null))?.Id;
+	}
+
+	private async Task<Student?> LoadCollectionStudentAsync(FeeReceiptPreviewInput input, FinanceFeeAccount? account, bool admissionEntry)
+	{
+		if (account == null) return (await ValidateAndLoadStudentForCollectionAsync(input)).Student;
+		if (admissionEntry || !account.StudentFeeStructureId.HasValue)
+		{
+			var source = await LazyServiceProvider.LazyGetRequiredService<IAdmissionFinanceContextReader>().GetAsync(account.ApplicationId);
+			if (!source.CanCollect || source.StudentId != account.StudentId || source.AcademicYearId != account.AcademicYearId)
+				throw new BusinessException(AdmissionFeeCollectionErrorCodes.InvalidState);
+			var saved = account.AssignmentSnapshotJson == null ? null :
+				JsonSerializer.Deserialize<ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos.StudentFeeAssignmentPreviewDto>(account.AssignmentSnapshotJson);
+			if (saved == null || !AdmissionFeeCollectionAppService.SelectionMatches(source, saved))
+				throw new BusinessException(AdmissionFeeCollectionErrorCodes.SelectionChanged);
+		}
+		return account.StudentId.HasValue
+			? await AsyncExecuter.FirstOrDefaultAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>()
+				.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == account.StudentId.Value))
+			: null;
 	}
 
 	private static string ComputeCommandFingerprint(CollectFeeInput input)

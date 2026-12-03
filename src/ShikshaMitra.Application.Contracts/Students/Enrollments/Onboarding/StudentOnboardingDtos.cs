@@ -8,11 +8,15 @@ public class StudentOnboardingListInput : PagedAndSortedResultRequestDto
 {
 	public string? Search { get; set; }
 	public StudentOnboardingStatus? Status { get; set; }
+	public List<StudentOnboardingStatus> Statuses { get; set; } = [];
 	public Guid? AcademicYearId { get; set; }
 	public Guid? BoardId { get; set; }
 	public Guid? MediumId { get; set; }
 	public Guid? DivisionId { get; set; }
 	public List<Guid> DivisionIds { get; set; } = [];
+	public bool? IncludeUnassignedDivisions { get; set; }
+	public bool? UnassignedDivisionOnly { get; set; }
+	public bool UseCurrentPlacement { get; set; }
 	public Guid? PlacementDivisionId { get; set; }
 	public string? StudentNameFilter { get; set; }
 	public string? StudentNameOperator { get; set; }
@@ -38,6 +42,12 @@ public class StudentOnboardingFilterOptionDto : EntityDto<Guid>
 	public Guid? ParentId { get; set; }
 }
 
+public class StudentOnboardingDivisionFilterOptionDto : StudentOnboardingFilterOptionDto
+{
+	public bool GrNumberLocked { get; set; }
+	public bool RollNumberLocked { get; set; }
+}
+
 public class StudentOnboardingCampusDto : EntityDto<Guid>
 {
 	public string Code { get; set; } = string.Empty;
@@ -51,7 +61,7 @@ public class StudentOnboardingFilterOptionsDto
 	public IReadOnlyList<StudentOnboardingFilterOptionDto> Boards { get; set; } = [];
 	public IReadOnlyList<StudentOnboardingFilterOptionDto> Mediums { get; set; } = [];
 	public IReadOnlyList<StudentOnboardingFilterOptionDto> Standards { get; set; } = [];
-	public IReadOnlyList<StudentOnboardingFilterOptionDto> Divisions { get; set; } = [];
+	public IReadOnlyList<StudentOnboardingDivisionFilterOptionDto> Divisions { get; set; } = [];
 }
 
 public class StudentOnboardingAnalyticsDto
@@ -167,6 +177,7 @@ public class StudentOnboardingCaseDto : FullAuditedEntityDto<Guid>
 	public int? RollNumber { get; set; }
 	public string RollAssignmentMode { get; set; } = "manual";
 	public Guid? StudentEnrollmentId { get; set; }
+	public StudentOnboardingCurrentEnrollmentDto? CurrentEnrollment { get; set; }
 	public DateTime? StartedAt { get; set; }
 	public DateTime? ReadyAt { get; set; }
 	public DateTime? CompletedAt { get; set; }
@@ -179,6 +190,9 @@ public class StudentOnboardingCaseDto : FullAuditedEntityDto<Guid>
 	public IReadOnlyList<StudentOnboardingStepDto> Steps { get; set; } = [];
 	public IReadOnlyList<StudentOnboardingEventDto> Events { get; set; } = [];
 }
+
+public sealed record StudentOnboardingCurrentEnrollmentDto(Guid AcademicYearId, Guid StandardId, string StandardName,
+	Guid DivisionId, string DivisionName, int? RollNumber, bool RollNumberLocked);
 
 public class StudentPortalAccountOwnerDto
 {
@@ -364,6 +378,8 @@ public class StudentOnboardingSettingsDto : EntityDto<Guid>
 	public int SchemaVersion { get; set; }
 	public string ConfigurationJson { get; set; } = "{}";
 	public IReadOnlyList<string>? DeletableGrNumberRuleIds { get; set; }
+	public IReadOnlyList<string>? DeletableRollNumberRuleIds { get; set; }
+	public IReadOnlyDictionary<string, string>? RollNumberRuleDeleteBlockReasons { get; set; }
 	public IReadOnlyDictionary<string, string>? GrNumberRuleDeleteBlockReasons { get; set; }
 }
 

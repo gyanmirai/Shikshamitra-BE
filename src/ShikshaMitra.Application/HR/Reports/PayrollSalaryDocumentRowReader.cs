@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -74,7 +74,8 @@ public class PayrollSalaryDocumentRowReader(IRepository<PayslipDocument, Guid> d
 		if (!statement)
 		{
 			var monthCoverage = await coverage.ReadAsync(firstMonth, await payrollScope.GetEmployeeQueryForUserAsync(scope.UserId));
-			warnings.Add($"{monthCoverage.Issued} of {monthCoverage.EligibleOrIssued} staff finalized.");
+			var scopeLabel = HrUserScopeAccess.HasHrWideAccess(scope) ? "across the school" : "within your staff access";
+			warnings.Add($"{monthCoverage.Issued} of {monthCoverage.EligibleOrIssued} staff finalized {scopeLabel}.");
 			warnings.Add($"{total} issued staff included in this report.");
 		}
 		var take = exportAllRows ? HrReportRequestProcessor.MaxExportRows : input.PageSize;

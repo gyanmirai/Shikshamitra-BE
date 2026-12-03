@@ -127,8 +127,10 @@ dated assigned paper are not listed. Status uses the complete exam window;
 returned papers remain restricted to the student's assigned subjects and to
 paper dates on or after the enrollment's verified `AdmissionEffectiveDate`.
 For older onboarding enrollments, the API can use a saved actual joining date on
-the linked admission application. If neither verified date exists, exam papers
-are hidden; no date is inferred from account creation.
+the linked admission application. For legacy formal enrollments with neither,
+the audited enrollment creation date is used as a conservative cutoff. Records
+without a formal enrollment or a usable date remain hidden; account creation
+date is never used.
 Within a multi-day exam, only eligible paper dates are returned. The exam's
 `resultStatus` is `published` only when this student has a non-withheld result
 detail under a published/frozen result header and has a published mark or

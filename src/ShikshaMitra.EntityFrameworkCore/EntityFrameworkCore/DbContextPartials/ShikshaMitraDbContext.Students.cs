@@ -36,6 +36,8 @@ public partial class ShikshaMitraDbContext
     public DbSet<StudentIdentityCompliance> StudentIdentityCompliances { get; set; }
     public DbSet<StudentDocumentAccessAudit> StudentDocumentAccessAudits { get; set; }
     public DbSet<StudentNote> StudentNotes { get; set; }
+    public DbSet<StudentMyDayNote> StudentMyDayNotes { get; set; }
+    public DbSet<StudentMyDayAcknowledgement> StudentMyDayAcknowledgements { get; set; }
     public DbSet<StudentEnrollment> StudentEnrollments { get; set; }
 
     // ───────────────────────────────────────────────

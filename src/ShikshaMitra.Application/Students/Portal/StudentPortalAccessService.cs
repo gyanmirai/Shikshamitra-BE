@@ -65,8 +65,8 @@ public class StudentPortalAccessService(
 		{
 			var studentIds = linkedIds.Concat(selfStudents.Select(x => x.Id)).Distinct().ToArray();
 			if (studentIds.Length > 0)
-				off = await AsyncExecuter.ToListAsync((await appAccess.GetOffRestrictionsAsync(CurrentTenant.Id))
-					.Where(x => studentIds.Contains(x.StudentId) && (x.UserId == null || x.UserId == user.Id)));
+			off = await AsyncExecuter.ToListAsync((await appAccess.GetOffRestrictionsAsync(CurrentTenant.Id))
+				.Where(x => Enumerable.Contains(studentIds, x.StudentId) && (x.UserId == null || x.UserId == user.Id)));
 		}
 		foreach (var link in activeLinks)
 		{

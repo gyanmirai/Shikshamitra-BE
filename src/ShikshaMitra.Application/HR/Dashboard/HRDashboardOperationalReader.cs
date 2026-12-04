@@ -59,12 +59,16 @@ public class HRDashboardOperationalReader(
 		{
 			var state = await ReadSectionAsync("attendance", async () =>
 			{
-				// Attendance alone uses the selected historical date. No dashboard staff filters are applied.
-				var population = await staffReader.LoadPopulationAsync(new() { Date = input.Date }, scope, date.AddDays(-6), date);
-				var dates = Enumerable.Range(0, 7).Select(offset => date.AddDays(offset - 6)).ToList();
-				var days = await staffReader.ReadDaysAsync(population, dates);
-				result.Summary = HRDashboardDailyStatusProjection.Count(result.Date, days[date]);
-				result.Trend = dates.Select(day => HRDashboardDailyStatusProjection.Count(day.ToString("yyyy-MM-dd"), days[day])).ToList();
+				// The overview needs classified counts, so staff-table stages, shifts, and rows can stay in the staff endpoint.
+				var daysBeforeDate = Math.Min(6, date.DayNumber);
+				var firstDay = date.AddDays(-daysBeforeDate);
+				var employeesInWindow = await staffReader.LoadEmployeesAsync(scope, firstDay, date);
+				var dates = Enumerable.Range(0, daysBeforeDate + 1).Select(firstDay.AddDays).ToList();
+				var days = await staffReader.ReadClassifiedDaysAsync(dates.ToDictionary(day => day, _ => employeesInWindow));
+				var trend = dates.Select(day => HRDashboardDailyStatusProjection.Count(
+					day.ToString("yyyy-MM-dd"), days[day].Select(row => (row.Status, row.Flags.Count > 0)))).ToList();
+				result.Summary = trend[^1];
+				result.Trend = trend;
 			});
 			result.AttendanceState = state;
 		}

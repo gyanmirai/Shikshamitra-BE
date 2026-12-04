@@ -81,10 +81,6 @@ public class LeaveManagementReader(
 			?? throw new EntityNotFoundException(typeof(AcademicYear), input.AcademicYearId);
 
 		var range = ResolveCalendarDateRange(input, academicYear);
-		var rangeStartOffset = new DateTimeOffset(
-			range.Start.Year, range.Start.Month, range.Start.Day, 0, 0, 0, input.RangeStart.Offset);
-		var rangeEndOffset = new DateTimeOffset(
-			range.End.Year, range.End.Month, range.End.Day, 23, 59, 59, 999, input.RangeEnd.Offset);
 
 		var actorContext = await leaveActorAccessService.ResolveContextAsync();
 		var scopedEmployeeIds = await leaveActorAccessService.ResolveScopedEmployeeIdsAsync(actorContext);
@@ -97,8 +93,8 @@ public class LeaveManagementReader(
 			ParsePaidType(input.PaidType));
 
 		var (totalCount, pageIds) = await employeeLeaveRepository.GetPagedIdsForCalendarAsync(
-			rangeStartOffset,
-			rangeEndOffset,
+			DateOnly.FromDateTime(range.Start),
+			DateOnly.FromDateTime(range.End),
 			filters,
 			input.Search,
 			skip,

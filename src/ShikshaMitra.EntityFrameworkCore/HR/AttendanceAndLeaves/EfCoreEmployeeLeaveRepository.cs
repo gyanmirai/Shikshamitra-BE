@@ -285,8 +285,8 @@ public class EfCoreEmployeeLeaveRepository(
 	}
 
 	public async Task<(int TotalCount, List<Guid> PageIds)> GetPagedIdsForCalendarAsync(
-		DateTimeOffset rangeStart,
-		DateTimeOffset rangeEnd,
+		DateOnly rangeStart,
+		DateOnly rangeEnd,
 		LeaveManagementListFilters filters,
 		string? search,
 		int skip,

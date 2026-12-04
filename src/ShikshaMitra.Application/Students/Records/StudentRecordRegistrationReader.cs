@@ -61,8 +61,14 @@ public class StudentRecordRegistrationReader(
 				OnboardingStatus = onboarding.Status, CompletedAt = onboarding.CompletedAt
 			};
 	}
-	internal async Task<List<Guid>> GetSourceYearIdsAsync(Guid studentId) =>
-		await AsyncExecuter.ToListAsync((await GetSourceRowsAsync(studentId, false)).Select(x => x.AcademicYearId).Distinct());
+	internal Task<List<Guid>> GetSourceYearIdsAsync(Guid studentId)
+	{
+		var read = StudentProfileReadContext.Get(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id, studentId);
+		return read == null ? LoadAsync() : read.ReadAsync(nameof(GetSourceYearIdsAsync), LoadAsync);
+
+		async Task<List<Guid>> LoadAsync() =>
+			await AsyncExecuter.ToListAsync((await GetSourceRowsAsync(studentId, false)).Select(x => x.AcademicYearId).Distinct());
+	}
 	internal async Task<Guid?> GetBaselineSubmissionIdAsync(Guid studentId)
 	{
 		var row = await AsyncExecuter.FirstOrDefaultAsync(await GetSourceRowsAsync(studentId, false));
@@ -71,7 +77,14 @@ public class StudentRecordRegistrationReader(
 			x.ApplicationId == row.ApplicationId && x.FormInstanceId == row.FormInstanceId && (!row.FinalizedAt.HasValue || x.SubmittedAt <= row.FinalizedAt))
 			.OrderByDescending(x => x.AttemptNumber).ThenByDescending(x => x.SubmittedAt).Select(x => (Guid?)x.Id));
 	}
-	internal async Task<(bool BaselineReadable, HashSet<Guid> SubmissionIds)> GetSourceVisibilityAsync(Guid studentId)
+	internal Task<(bool BaselineReadable, HashSet<Guid> SubmissionIds)> GetSourceVisibilityAsync(Guid studentId)
+	{
+		var read = StudentProfileReadContext.Get(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id, studentId);
+		return read == null ? LoadSourceVisibilityAsync(studentId)
+			: read.ReadAsync(nameof(GetSourceVisibilityAsync), () => LoadSourceVisibilityAsync(studentId));
+	}
+
+	private async Task<(bool BaselineReadable, HashSet<Guid> SubmissionIds)> LoadSourceVisibilityAsync(Guid studentId)
 	{
 		var rows = await AsyncExecuter.ToListAsync((await GetSourceRowsAsync(studentId, true)).Select(x => new { x.ApplicationId, x.FormInstanceId, x.FinalizedAt }));
 		var baseline = await AsyncExecuter.FirstOrDefaultAsync((await GetSourceRowsAsync(studentId, false)).Select(x => (Guid?)x.ApplicationId));

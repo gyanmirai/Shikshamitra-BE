@@ -19,17 +19,21 @@ namespace ShikshaMitra.Students.Records;
 [Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View)]
 public class StudentRecordDetailsAppService(StudentRecordsAccessService access, StudentRecordCustomDetailsService customDetails,
 	StudentRecordPayloadService payloads, IStudentRepository students, IPermissionChecker permissions,
-	StudentRecordsPolicyResolver policies, StudentRecordFieldOptionsService fieldOptions, StudentRecordFormProjection formProjection) : ApplicationService, IStudentRecordDetailsAppService
+	StudentRecordFieldOptionsService fieldOptions, StudentRecordFormProjection formProjection) : ApplicationService, IStudentRecordDetailsAppService
 {
 	private static readonly string[] Sections = ["general", "family", "communication", "additional", "medical", "bank", "previous-school"];
 	public async Task<StudentRecordDetailsDto> GetAsync(Guid studentId, Guid? academicYearId = null)
 	{
+		using var profileRead = access.BeginProfileRead(studentId);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		var record = await access.EnsureReadableAsync(studentId);
 		var roles = await access.GetDatabaseRoleNamesAsync();
-		var canCreate = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create) &&
-			await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.View);
-		var canReadCompliance = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View);
+		var changePermissions = await permissions.IsGrantedAsync([
+			ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create,
+			ShikshaMitraSubmodulePermissions.Students.Records_Changes.View]);
+		var canCreate = changePermissions.Result[ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create] == PermissionGrantResult.Granted &&
+			changePermissions.Result[ShikshaMitraSubmodulePermissions.Students.Records_Changes.View] == PermissionGrantResult.Granted;
+		var canReadCompliance = await access.HasReadPermissionAsync(studentId, ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View, permissions);
 		var result = new StudentRecordDetailsDto { StudentId = studentId, RecordsAccess = record.Access };
 		if (record.Access != "Full") return result;
 		var readScope = CurrentUnitOfWork == null ? null : new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
@@ -80,7 +84,7 @@ public class StudentRecordDetailsAppService(StudentRecordsAccessService access, 
 		foreach (var source in sources)
 		{
 			if (!yearPolicies.TryGetValue(source.AcademicYearId, out var sourcePolicy))
-				yearPolicies[source.AcademicYearId] = sourcePolicy = (await policies.ResolveAsync(source.AcademicYearId)).Policy;
+				yearPolicies[source.AcademicYearId] = sourcePolicy = (await access.ReadPolicyAsync(studentId, source.AcademicYearId)).Policy;
 			var masked = result.CustomDetailsMasked || StudentRecordVisibility.IsMasked(sourcePolicy, "custom-details", roles);
 			if (masked)
 			{

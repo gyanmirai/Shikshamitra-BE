@@ -120,6 +120,7 @@ public class MobileAbsenceInput : MobileAcademicInput
 
 public class MobileChapterDto
 {
+	public List<string> TeacherNames { get; set; } = [];
 	public Guid Id { get; set; }
 	public Guid StandardId { get; set; }
 	public Guid SubjectId { get; set; }
@@ -153,9 +154,13 @@ public class MobileChapterDto
 public record MobileChapterSummaryDto(int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, int CoveragePercentage);
 public class MobileChapterPageDto : MobilePage<MobileChapterDto>
 {
+	public List<string> TeacherNames { get; set; } = [];
 	public MobileChapterSummaryDto Summary { get; set; } = new(0, 0, 0, 0, 0);
 }
-public record MobileSubjectProgressDto(Guid Id, string Name, string Code, int CoveragePercentage, int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, string? Color = null);
+public record MobileSubjectProgressDto(Guid Id, string Name, string Code, int CoveragePercentage, int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, string? Color = null)
+{
+	public List<string> TeacherNames { get; init; } = [];
+}
 public record MobileSyllabusDto(Guid StudentId, Guid AcademicYearId, string StudentName, string Grade, int OverallCoveragePercentage, int ChaptersCovered, int TotalChapters, List<MobileSubjectProgressDto> Subjects);
 
 public class MobileExamSubjectDto

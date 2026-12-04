@@ -3,7 +3,7 @@ module: mobile-academics
 domain: contracts
 content_type: Reference
 status: canonical
-updated_on: 2026-10-31
+updated_on: 2026-12-04
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -74,6 +74,21 @@ Division publication and publish-time checks continue to apply to task reads.
 The syllabus dashboard includes overall counts in `data.totalChapters` and `data.chaptersCovered`, and per-subject counts in `data.subjects[]`: `totalChapters`, `completedChapters`, `inProgressChapters`, and `upcomingChapters`.
 
 The subject chapters endpoint additionally returns `data.summary` with `totalChapters`, `completedChapters`, `inProgressChapters`, `upcomingChapters`, and `coveragePercentage`. This summary covers all published chapters visible to the current student/guardian for the subject, before search, status filtering, or pagination. `totalCount` remains the count after filtering, before pagination. Completion means division progress is 100; in progress means 1-99; upcoming means 0. Coverage is the rounded mean chapter progress, or 0 for no visible chapters. Draft, in-review, archived, and audience-inaccessible chapters do not contribute to these counts.
+
+## Syllabus subject teachers
+
+Syllabus responses expose the additive teacherNames string array: each
+data.subjects[] entry on /syllabus/dashboard, the top-level chapter page on
+/syllabus/subjects/{subjectId}/chapters, and each chapter item/detail on
+/syllabus/chapters/{id}. The chapter-page array is returned even when no chapters
+have been published. An empty array means no eligible named teacher was found.
+
+Names come from the portal-authorized published AssignedSubject.Teachers
+mapping, joined to active teaching employees in the current tenant. Only display
+names (first/last name) are projected; no HR profile or contact information is
+exposed. Distinct employee identities are ordered by teacher type (primary first),
+then name and ID. The lookup is batched and does not infer assignments from a
+timetable occurrence, chapter author, or homework creator.
 
 ## Academics prefix: `/api/mobile/v1/academics`
 

@@ -48,7 +48,7 @@ public partial class SchoolCpdAppService
 			{
 				var period = row.Period!;
 				var actualMinutes = claim.ClaimedAttendanceMinutes!.Value;
-				var decision = claim.Decide(GuidGenerator.Create(), actor.User, DateTimeOffset.UtcNow, TeacherCpdStatus.Verified,
+				var decision = claim.Decide(GuidGenerator.Create(), actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()), TeacherCpdStatus.Verified,
 					actualMinutes, actualMinutes, period.IsCbse ? TeacherCpdChannel.SchoolComplex : TeacherCpdChannel.LocalOnly,
 					period.IsCbse ? row.Attendee.Domain : null, period.PolicyReference, "Signed roster confirmed by the school.", null);
 				await decisions.InsertAsync(decision);
@@ -70,7 +70,7 @@ public partial class SchoolCpdAppService
 			(input.SchoolRun && input.Kind != TeacherCpdKind.Attendance) ||
 			input.Attendees.GroupBy(x => x.EmployeeId).Any(x => x.Count() > 1))
 			throw new BusinessException(TeacherPilotErrors.InvalidInput);
-		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, DateTimeOffset.UtcNow,
+		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			input.EvidenceReference, input.NominationReference, input.DutyStartsAt, input.DutyEndsAt, input.SchoolRun);
 		var ids = input.Attendees.Select(x => x.EmployeeId).ToArray();
 		var periodIds = input.Attendees.Select(x => x.PeriodId).Distinct().ToArray();
@@ -153,9 +153,9 @@ public partial class SchoolCpdAppService
 	private static SchoolCpdRosterOutcome Outcome(SchoolCpdAttendeeInput attendee, string status, Guid? claimId = null) =>
 		new(attendee.EmployeeId, attendee.PeriodId, status, claimId);
 
-	private static void SetActivity(TeacherCpdClaim claim, SchoolCpdActivityInput input, int? actualMinutes = null)
+	private void SetActivity(TeacherCpdClaim claim, SchoolCpdActivityInput input, int? actualMinutes = null)
 	{
-		var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(330)).DateTime);
+		var today = DateOnly.FromDateTime(new DateTimeOffset(Clock.Now.ToUniversalTime()).ToOffset(TimeSpan.FromMinutes(330)).DateTime);
 		if (input.CompletedOn > today) throw new BusinessException(TeacherPilotErrors.InvalidInput);
 		claim.Edit(input.Activity, input.Provider, input.SessionReference, input.CompletedOn, input.Kind, input.Mode, actualMinutes ?? input.Minutes);
 	}
@@ -171,7 +171,7 @@ public partial class SchoolCpdAppService
 
 	private Task SaveReceiptAsync(Actor actor, Guid key, string operation, object input, TeacherPilotRecord record) =>
 		receipts.InsertAsync(new TeacherPilotCommandReceipt(GuidGenerator.Create(), actor.Tenant, actor.User, key,
-			Digest(operation, input), record.Id, record.Revision, DateTimeOffset.UtcNow));
+			Digest(operation, input), record.Id, record.Revision, new DateTimeOffset(Clock.Now.ToUniversalTime())));
 
 	private static string Digest(string operation, object input) =>
 		Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { operation, input })));

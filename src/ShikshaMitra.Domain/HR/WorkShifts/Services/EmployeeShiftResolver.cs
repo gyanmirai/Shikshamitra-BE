@@ -25,7 +25,15 @@ public class EmployeeShiftResolver(IRepository<EmployeeShiftAssignment, Guid> as
 	public async Task<List<EmployeeShiftAssignment>> LoadAsync(IEnumerable<Guid> employeeIds, DateOnly from, DateOnly to)
 	{
 		var ids = employeeIds.Distinct().ToArray();
-		return ids.Length == 0 ? [] : await assignments.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, x.EmployeeId) && x.EffectiveFrom <= to && (!x.EffectiveTo.HasValue || x.EffectiveTo > from));
+		if (ids.Length == 0)
+		{
+			return [];
+		}
+
+		var tenantId = CurrentTenant.Id;
+		return await assignments.GetListAsync(x => x.TenantId == tenantId &&
+			Enumerable.Contains(ids, x.EmployeeId) && x.EffectiveFrom <= to &&
+			(!x.EffectiveTo.HasValue || x.EffectiveTo > from));
 	}
 	public static EmployeeWorkShift Snapshot(EmployeeShiftAssignment x) => new(x.WorkShiftId, x.TenantId, x.ShiftName, x.StartTime, x.EndTime);
 	public async Task<EmployeeWorkShift?> FindShiftAsync(Guid employeeId, DateOnly date)

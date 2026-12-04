@@ -28,6 +28,30 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 	}
 
 	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Status_Update_Rejects_A_Reason_Too_Long_To_Store()
+	{
+		var invite = await CreateInviteAsync("status-reason-length");
+		var path = $"{BaseUrl}/{invite.Application.Id}/status";
+		var input = new EmployeeApplicationStatusUpdateDto
+		{
+			Status = EmployeeApplicationStatus.Rejected,
+			Reason = new string('x', 1025)
+		};
+
+		using var tooLong = await Client.PutAsJsonAsync(path, input, JsonOptions);
+		tooLong.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+		input.Reason = new string('x', 1024);
+		using var valid = await Client.PutAsJsonAsync(path, input, JsonOptions);
+		valid.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var application = await valid.Content.ReadFromJsonAsync<EmployeeApplicationDto>(JsonOptions);
+		application.ShouldNotBeNull();
+		application.Status.ShouldBe(EmployeeApplicationStatus.Rejected);
+		application.StatusReason.ShouldBe(input.Reason);
+	}
+
+	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Public_Submit_Should_Return_400_For_Reported_Bad_Multipart_Payload()
 	{

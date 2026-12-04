@@ -27,9 +27,10 @@ public class EmployeeAssignableRoleAppService(
 			throw new AbpAuthorizationException();
 		}
 
+		var tenantId = CurrentTenant.Id;
 		var roles = await roleRepository.GetListAsync();
 		var items = roles
-			.Where(role => role.TenantId == CurrentTenant.Id &&
+			.Where(role => role.TenantId == tenantId &&
 				EmployeeRoleEligibility.IsOnboardingAssignable(role))
 			.OrderBy(role => role.Name)
 			.ThenBy(role => role.Id)

@@ -44,7 +44,7 @@ public record TeacherPilotActor(Guid TenantId, Guid UserId, Guid? EmployeeId, Te
 
 public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEnvironment environment,
 	ICurrentUser currentUser, ICurrentTenant currentTenant, HrReportingAccess identities, IPermissionChecker permissions,
-	IUserScopeService scopes, HrEmployeeScopeQueryService employeeScope, IRepository<Employee, Guid> employees,
+	HrUserScopeAccessService scopes, HrEmployeeScopeQueryService employeeScope, IRepository<Employee, Guid> employees,
 	IRepository<SchoolCpdPeriod, Guid> cpdPeriods,
 	IAsyncQueryableExecuter queryer, ITeacherPilotWriteLock writeLock) : ITransientDependency
 {

@@ -375,11 +375,12 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Admin_Should_Create_Employee_Leave_And_Approve_It()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"AdminApproveLeave{Guid.NewGuid():N}");
+		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var leaveDate = FirstNonSunday(startDate);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
+			Client, $"AdminApproveLeave{Guid.NewGuid():N}", dateOfJoining: startDate);
 		var policy = await CreateLeavePolicyFixtureAsync("AdminApprove");
 		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
-		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
-		var leaveDate = FirstNonSunday(DateTime.UtcNow.Date < startDate ? startDate : DateTime.UtcNow.Date);
 		var created = await SeedPendingLeaveRequestAsync(
 			employee.Id,
 			policy.Id,
@@ -405,17 +406,19 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.ShouldNotBeNull();
 		detail.Status.ShouldBe("APPROVED");
 		detail.PaidType.ShouldBe("Paid");
+		detail.ApprovedLeaveUnits.ShouldBeGreaterThan(0m);
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Admin_Should_Cancel_Approved_Leave_Without_Hard_Delete()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"AdminCancelApproved{Guid.NewGuid():N}");
+		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var leaveDate = FirstNonSunday(startDate);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
+			Client, $"AdminCancelApproved{Guid.NewGuid():N}", dateOfJoining: startDate);
 		var policy = await CreateLeavePolicyFixtureAsync("AdminCancelApproved");
 		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
-		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
-		var leaveDate = FirstNonSunday(DateTime.UtcNow.Date < startDate ? startDate : DateTime.UtcNow.Date);
 		var created = await SeedPendingLeaveRequestAsync(
 			employee.Id,
 			policy.Id,
@@ -577,16 +580,39 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData("-07:00")]
+	[InlineData("+05:30")]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Get_Leave_Calendar_With_Offset_Timestamps()
+	public async Task Leave_Calendar_Should_Use_Inclusive_Business_Dates_Regardless_Of_Request_Offset(string offset)
 	{
-		var start = Uri.EscapeDataString($"{DateTime.UtcNow.Year}-06-01T00:00:00-07:00");
-		var end = Uri.EscapeDataString($"{DateTime.UtcNow.Year}-06-15T23:59:59-07:00");
-		var response = await Client.GetAsync(
-			$"{BaseUrl}/calendar?academicYearId={AcademicYearId}&rangeStart={start}&rangeEnd={end}&page=1&pageSize=10");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"LeaveCalendar{Guid.NewGuid():N}");
+		var policy = await CreateLeavePolicyFixtureAsync("Calendar");
+		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
+		var (yearStart, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var leaveDate = DateTime.SpecifyKind(FirstNonSunday(yearStart.AddDays(1)), DateTimeKind.Utc);
+		var visibleLeave = await SeedPendingLeaveRequestAsync(
+			employee.Id, policy.Id, paidRule.Id, LeavePaidType.Paid, leaveDate, "Visible calendar day");
+		await SeedPendingLeaveRequestAsync(
+			employee.Id, policy.Id, paidRule.Id, LeavePaidType.Paid, leaveDate.AddDays(-1), "Previous calendar day");
+		await SeedPendingLeaveRequestAsync(
+			employee.Id, policy.Id, paidRule.Id, LeavePaidType.Paid, leaveDate.AddDays(1), "Following calendar day");
 
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		using var employeeClient = CreateClientAs(employee.UserId!.Value);
+		employeeClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
+		var start = Uri.EscapeDataString($"{leaveDate:yyyy-MM-dd}T00:00:00{offset}");
+		var end = Uri.EscapeDataString($"{leaveDate:yyyy-MM-dd}T23:59:59{offset}");
+		using var response = await employeeClient.GetAsync(
+			$"{BaseUrl}/calendar?academicYearId={AcademicYearId}&rangeStart={start}&rangeEnd={end}");
+		var raw = await response.Content.ReadAsStringAsync();
+
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, raw);
+		var calendar = JsonSerializer.Deserialize<LeaveManagementCalendarResultDto>(raw, JsonOptions)!;
+		calendar.TotalCount.ShouldBe(1);
+		var item = calendar.Items.ShouldHaveSingleItem();
+		item.Id.ShouldBe(visibleLeave);
+		item.StartDate.Date.ShouldBe(leaveDate);
+		item.EndDate.Date.ShouldBe(leaveDate);
 	}
 
 	[Fact]

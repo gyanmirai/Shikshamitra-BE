@@ -86,6 +86,10 @@ public static class EmployeeTestHelper
 		if (dateOfJoining.HasValue)
 		{
 			personalInfo.Doj = dateOfJoining.Value;
+			var joiningDate = DateOnly.FromDateTime(personalInfo.Doj);
+			var initialShift = personalInfo.InitialWorkShiftAssignment!;
+			if (initialShift.EffectiveFrom < joiningDate)
+				initialShift.EffectiveFrom = joiningDate;
 		}
 		var jsonData = JsonSerializer.Serialize(personalInfo, JsonOptions);
 

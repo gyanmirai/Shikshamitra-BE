@@ -152,11 +152,12 @@ public class PayslipIssuanceService(
 
 	public async Task<PayslipSettings> EnsureSchoolConfiguredAsync()
 	{
-		if (cachedSchool?.TenantId == CurrentTenant.Id && cachedSchool != null) return cachedSchool;
+		var tenantId = CurrentTenant.Id;
+		if (cachedSchool is { } cached && cached.TenantId == tenantId) return cached;
 		cachedIdentity = null;
 		cachedLogo = null;
 		logoLoaded = false;
-		return cachedSchool = await settings.FindAsync(x => x.TenantId == CurrentTenant.Id)
+		return cachedSchool = await settings.FindAsync(x => x.TenantId == tenantId)
 			?? throw new BusinessException(HRErrorCodes.PayslipSchoolDetailsRequired);
 	}
 

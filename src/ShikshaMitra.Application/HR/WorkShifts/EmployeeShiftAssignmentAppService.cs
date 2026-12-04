@@ -38,7 +38,8 @@ public class EmployeeShiftAssignmentAppService(IEmployeeRepository employees, IE
 	{
 		var employee = await employees.GetAsync(employeeId);
 		var today = await resolver.TodayAsync();
-		var rows = (await assignments.GetListAsync(x => x.EmployeeId == employeeId && x.TenantId == CurrentTenant.Id)).OrderBy(x => x.EffectiveFrom).ToList();
+		var tenantId = CurrentTenant.Id;
+		var rows = (await assignments.GetListAsync(x => x.EmployeeId == employeeId && x.TenantId == tenantId)).OrderBy(x => x.EffectiveFrom).ToList();
 		return new() { Today = today, ConcurrencyStamp = employee.ConcurrencyStamp, Current = rows.Where(x => x.Covers(today)).Select(Map).SingleOrDefault(), Upcoming = rows.Where(x => x.EffectiveFrom > today).Select(Map).ToList(), History = rows.Where(x => x.EffectiveTo.HasValue && x.EffectiveTo <= today).Select(Map).ToList() };
 	}
 	internal static EmployeeShiftAssignmentDto Map(EmployeeShiftAssignment x) => new() { Id = x.Id, WorkShiftId = x.WorkShiftId, EffectiveFrom = x.EffectiveFrom, EffectiveTo = x.EffectiveTo, ShiftName = x.ShiftName, StartTime = x.StartTime, EndTime = x.EndTime, Provenance = x.Provenance, ConcurrencyStamp = x.ConcurrencyStamp };

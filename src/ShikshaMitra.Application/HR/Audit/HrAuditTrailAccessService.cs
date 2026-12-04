@@ -59,10 +59,10 @@ public class HrAuditTrailAccessService(IPermissionChecker permissionChecker, IUs
 
 	private async Task<bool> HasSchoolWidePayrollScopeAsync()
 	{
-		if (!CurrentTenant.Id.HasValue || !CurrentUser.Id.HasValue)
+		if (CurrentTenant.Id is not { } tenantId || CurrentUser.Id is not { } userId)
 			return false;
-		var scope = await userScopeService.GetUserScopeAsync(CurrentUser.Id.Value);
-		return scope.TenantId == CurrentTenant.Id && HrUserScopeAccess.HasHrWideAccess(scope);
+		var scope = await userScopeService.GetUserScopeAsync(userId);
+		return scope.TenantId == tenantId && HrUserScopeAccess.HasHrWideAccess(scope);
 	}
 
 	private static string ResolveAuditPermission(string? entityType)

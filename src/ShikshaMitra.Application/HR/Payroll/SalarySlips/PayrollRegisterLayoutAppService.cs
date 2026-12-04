@@ -21,7 +21,7 @@ public class PayrollRegisterLayoutAppService(
 	IRepository<PayslipSettings, Guid> payslipSettings,
 	ISettingManager preferences,
 	HrReportingAccess reports,
-	IUserScopeService scopes,
+	HrUserScopeAccessService scopes,
 	IPermissionChecker permissions,
 	IPayrollInputRevisionStore payrollFence,
 	PayrollDocumentSchoolService school) : ApplicationService, IPayrollRegisterLayoutAppService

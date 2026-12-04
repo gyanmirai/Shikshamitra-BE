@@ -101,7 +101,7 @@ public partial class TeacherPerformancePilotAppService
 				throw new BusinessException(TeacherPilotErrors.Conflict);
 		}
 
-		var decision = claim.Decide(GuidGenerator.Create(), actor.UserId, DateTimeOffset.UtcNow, input.Decision,
+		var decision = claim.Decide(GuidGenerator.Create(), actor.UserId, new DateTimeOffset(Clock.Now.ToUniversalTime()), input.Decision,
 			input.VerifiedAttendanceMinutes, input.CreditedMinutes, input.Channel, input.Domain,
 			cohort.WorksheetReference, input.Note, input.EvidenceReference);
 		await LockMembershipAsync(member);
@@ -128,7 +128,7 @@ public partial class TeacherPerformancePilotAppService
 		var totals = await AsyncExecuter.ToListAsync(current.GroupBy(x => new { x.Channel, x.Domain, x.Mode })
 			.OrderBy(x => x.Key.Channel).ThenBy(x => x.Key.Domain).ThenBy(x => x.Key.Mode)
 			.Select(x => new TeacherCpdCreditDto(x.Key.Channel!.Value, x.Key.Domain!.Value, x.Key.Mode, x.Sum(y => y.CreditedMinutes))));
-		return new(cohort.WorksheetReference, cohort.CpdStartsOn, cohort.CpdEndsOn, DateTimeOffset.UtcNow,
+		return new(cohort.WorksheetReference, cohort.CpdStartsOn, cohort.CpdEndsOn, new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			await AsyncExecuter.CountAsync(population), await AsyncExecuter.CountAsync(current), totals);
 	}
 
@@ -167,7 +167,7 @@ public partial class TeacherPerformancePilotAppService
 		(await claims.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.MemberId.HasValue &&
 			(!x.PeriodId.HasValue || !access.UsesSchoolCpdWorkspace(actor.TenantId)));
 
-	private static void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input)
+	private void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input)
 	{
 		if (input.CompletedOn > Today()) throw new BusinessException(TeacherPilotErrors.InvalidInput);
 		claim.Edit(input.Activity, input.Provider, input.SessionReference, input.CompletedOn, input.Kind, input.Mode, input.ClaimedAttendanceMinutes);

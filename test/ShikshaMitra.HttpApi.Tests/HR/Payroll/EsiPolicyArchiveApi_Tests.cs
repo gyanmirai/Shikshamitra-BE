@@ -95,7 +95,9 @@ public class EsiPolicyArchiveApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 		var review = await GetAndReadAsync<EsiPolicyArchiveReviewDto>($"{Url}/{policy.Id}/archive-review");
 		review.CanArchive.ShouldBeTrue();
 		review.Templates.ShouldBeEmpty();
-		(await Client.PostAsJsonAsync($"{Url}/{policy.Id}/archive", new { policy.ConcurrencyStamp })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		using var unconfirmed = await Client.PostAsJsonAsync($"{Url}/{policy.Id}/archive", new { policy.ConcurrencyStamp });
+		unconfirmed.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await unconfirmed.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EsiPolicyArchiveConfirmationRequired);
 		Guid templateId = Guid.Empty;
 		await InTenantAsync(async services => {
 			var tenantId = services.GetRequiredService<ICurrentTenant>().Id;

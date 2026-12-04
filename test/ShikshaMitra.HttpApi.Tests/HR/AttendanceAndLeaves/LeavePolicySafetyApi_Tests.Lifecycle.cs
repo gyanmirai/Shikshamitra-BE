@@ -2,6 +2,7 @@
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -15,6 +16,25 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class LeavePolicySafetyApi_Tests
 {
+	[Theory]
+	[InlineData("/api/leave-policies/impact/preview", """{"action":"inspect","asOfDate":"2026-12-04"}""", "AcademicYearId")]
+	[InlineData("/api/leave-policies/impact/details", "{}", "Assessment.AcademicYearId")]
+	[InlineData("/api/leave-policies/impact/details", """{"assessment":null}""", "Assessment")]
+	[InlineData("/api/leave-management/year-end-settlements/preview", "{}", "AcademicYearId")]
+	public async Task Leave_Preview_Requests_Reject_Missing_Boundary_Fields(string path, string json, string field)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var request = JsonDocument.Parse(json);
+		using var response = await Client.PostAsJsonAsync(path, request.RootElement, JsonOptions);
+		var body = await response.Content.ReadAsStringAsync();
+
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
+		using var problem = JsonDocument.Parse(body);
+		problem.RootElement.GetProperty("errorCode").GetString().ShouldBe("VALIDATION_ERROR");
+		problem.RootElement.GetProperty("errors").EnumerateObject()
+			.ShouldContain(error => string.Equals(error.Name, field, StringComparison.OrdinalIgnoreCase));
+	}
+
 	[Theory]
 	[InlineData("effectiveStaff")]
 	[InlineData("assignmentReferences")]

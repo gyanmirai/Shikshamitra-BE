@@ -35,9 +35,10 @@ public class HrPolicyVersionCaptureService(
 			_ => throw new BusinessException(HRErrorCodes.HrPolicyInvalidType)
 		};
 
+		var tenantId = CurrentTenant.Id;
 		var query = await versionRepository.GetQueryableAsync();
 		var exists = await AsyncExecuter.AnyAsync(query.Where(x =>
-			x.TenantId == CurrentTenant.Id &&
+			x.TenantId == tenantId &&
 			x.PolicyType == version.PolicyType &&
 			x.PolicyId == version.PolicyId &&
 			x.VersionNumber == version.VersionNumber));

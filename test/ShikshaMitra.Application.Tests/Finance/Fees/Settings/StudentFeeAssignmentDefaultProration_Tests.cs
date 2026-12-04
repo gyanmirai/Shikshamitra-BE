@@ -20,7 +20,8 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 	private async Task<(AssignStudentFeeStructureDto Input, ProrationPolicyDto Policy, Guid HeadId)> DefaultProrationAssignmentAsync(
 		DateTime? serviceEnd = null)
 	{
-		var input = await ReadyAssignmentAsync(amount: 12000m);
+		// Default resolution applies to published legacy structures without an explicit pin.
+		var input = await ReadyAssignmentAsync(withProration: true, amount: 12000m);
 		var structure = await GetRequiredService<IRepository<FeeStructure, Guid>>().GetAsync(input.StandardFeeStructureId);
 		var headId = structure.FeeStructureDetails.Single().FeeHeadId;
 		var policy = await GetRequiredService<IProrationPolicyAppService>().CreateAsync(new()

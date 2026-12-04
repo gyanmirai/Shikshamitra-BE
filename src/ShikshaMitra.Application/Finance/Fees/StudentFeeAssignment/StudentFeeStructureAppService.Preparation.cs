@@ -19,7 +19,8 @@ namespace ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 
 public partial class StudentFeeStructureAppService
 {
-	private async Task<PreparedAssignment> PrepareForContextAsync(AssignStudentFeeStructureDto input, AdmissionAssignmentContext? admission, StudentFeeAssignmentPreviewDto? previousAssignment = null)
+	private async Task<PreparedAssignment> PrepareForContextAsync(AssignStudentFeeStructureDto input, AdmissionAssignmentContext? admission,
+		StudentFeeAssignmentPreviewDto? previousAssignment = null, bool allowIncompletePreview = false)
 	{
 		ValidateInput(input, admission != null);
 		var enrollment = admission == null ? await RequireEnrollmentAsync(input.StudentId, input.AcademicYearId, true) : null;
@@ -40,7 +41,8 @@ public partial class StudentFeeStructureAppService
 		var year = await LoadPreviewEntityAsync(academicYearRepository, previewReadBatch.Value?.Years, input.AcademicYearId);
 		EducationBoard? board = null;
 		if (metadata.AcademicBoardId is Guid boardId &&
-			(input.ChargePeriodSource == "BoardAcademicYear" || input.ServicePeriods.Any(p => p.Source is "BoardAcademicYear" or "Registration")))
+			(admission?.JoiningDate != null || input.ChargePeriodSource == "BoardAcademicYear" ||
+			 input.ServicePeriods.Any(p => p.Source is "BoardAcademicYear" or "Registration")))
 			board = await LoadAssignmentBoardAsync(boardId);
 		var details = await LoadAssignmentDetailsAsync(structure.Id);
 		if (details.Count == 0 || details.Select(x => x.FeeHeadId).Distinct().Count() != details.Count ||
@@ -80,7 +82,6 @@ public partial class StudentFeeStructureAppService
 			throw new BusinessException(AssignmentErrorCodes.ConfigurationInvalid);
 		var headIds = details.Select(d => d.FeeHeadId).ToList();
 		var headRecords = await LoadAssignmentHeadsAsync(headIds);
-		var financeAssignment = admission == null || admission.IsFinanceAssignment;
 		var scheduleResolver = LazyServiceProvider.LazyGetRequiredService<PaymentTermScheduleResolver>();
 		var applicableProration = prorationRules?.Rules.Any(r => details.Any(d => d.FeeHeadId == r.FeeHeadId && !d.IsOneTime &&
 			(!d.IsOptional || input.SelectedOptionalFeeHeadIds.Contains(d.FeeHeadId))) && r.ApplyOnAdmission && r.RuleType != ProrationRuleType.FullCharge) == true;
@@ -90,12 +91,12 @@ public partial class StudentFeeStructureAppService
 			throw new BusinessException(ProrationPolicyErrorCodes.JoiningDateInvalid);
 		var admissionStart = admission?.JoiningDate?.Date > year.StartDate.Date ? admission.JoiningDate.Value.Date : year.StartDate.Date;
 		var hasBoardDates = board != null && HasAssignmentBoardDates(board, year);
+		var annualStart = hasBoardDates ? board!.StartDate.Date : year.StartDate.Date;
 		var registrationStart = hasBoardDates && board!.StartDate.Date > admissionStart ? board.StartDate.Date : admissionStart;
 		var registrationEnd = hasBoardDates ? board!.EndDate.Date : year.EndDate.Date;
-		if (admission is { IsFinanceAssignment: true, JoiningDate: not null } && registrationStart > registrationEnd)
+		var hasJoiningDate = admission?.JoiningDate != null;
+		if (hasJoiningDate && registrationStart > registrationEnd)
 			throw new BusinessException(ProrationPolicyErrorCodes.JoiningDateInvalid);
-		var usesRegistrationDates = admission is { IsFinanceAssignment: true, JoiningDate: not null } &&
-			input.ServicePeriods.Any(p => p.Source == "Registration");
 		var names = headRecords.ToDictionary(h => h.Key, h => h.Value.Name);
 		var preview = new StudentFeeAssignmentPreviewDto {
 			CalculationVersion = "assignment-v3",
@@ -103,15 +104,16 @@ public partial class StudentFeeStructureAppService
 			StudentId = studentId, AcademicYearId = year.Id, EnrollmentId = enrollment?.Id,
 			StructureId = structure.Id, StructureName = structure.Name, RevisionNumber = structure.RevisionNumber,
 			RegistrationJoiningDate = admission?.JoiningDate,
-			ChargeStartDate = DateTime.SpecifyKind(usesRegistrationDates ? registrationStart :
-				admission != null && applicableProration ? admissionStart : year.StartDate.Date, DateTimeKind.Utc),
-			ChargeEndDate = DateTime.SpecifyKind(usesRegistrationDates ? registrationEnd : year.EndDate.Date, DateTimeKind.Utc),
+			ChargeStartDate = DateTime.SpecifyKind(hasJoiningDate ? registrationStart : year.StartDate.Date, DateTimeKind.Utc),
+			ChargeEndDate = DateTime.SpecifyKind(hasJoiningDate ? registrationEnd : year.EndDate.Date, DateTimeKind.Utc),
 			OverrideReason = input.OverrideReason?.Trim(),
 			PolicyOverrideReason = input.PolicyOverrideReason?.Trim(),
 			ProrationPolicyId = proration?.PolicyId, ProrationPolicyVersionId = proration?.Id
 		};
 		var terms = await LoadAssignmentTermsAsync(details.Where(detail => !detail.IsOptional || input.SelectedOptionalFeeHeadIds.Contains(detail.FeeHeadId)));
 		var optionalDetails = new List<CustomOptionalFeeHeadDetail>();
+		var fullYearMonthlyAmounts = new Dictionary<Guid, decimal>();
+		var unpricedFeeHeads = new HashSet<Guid>();
 		foreach (var detail in details)
 		{
 			var included = !detail.IsOptional || input.SelectedOptionalFeeHeadIds.Contains(detail.FeeHeadId);
@@ -136,7 +138,12 @@ public partial class StudentFeeStructureAppService
             {
                 var variable = input.VariableFeeHeads.SingleOrDefault(x => x.FeeHeadId == detail.FeeHeadId);
                 if (variable?.Amount == null)
-                    throw new BusinessException(AssignmentErrorCodes.VariableAmountRequired).WithData("FeeHeadId", detail.FeeHeadId);
+                {
+                    if (!allowIncompletePreview)
+                        throw new BusinessException(AssignmentErrorCodes.VariableAmountRequired).WithData("FeeHeadId", detail.FeeHeadId);
+                    unpricedFeeHeads.Add(detail.FeeHeadId);
+                    continue;
+                }
                 head.EffectiveAmount = variable.Amount;
                 if (variable.IsMonthlyRate)
                     head.AmountBasis = "MonthlyRate";
@@ -156,6 +163,11 @@ public partial class StudentFeeStructureAppService
 					throw new BusinessException(AssignmentErrorCodes.InvalidInput).WithData("FeeHeadId", detail.FeeHeadId);
 			}
 			if (!detail.IsVariable) head.EffectiveAmount = fixedAmount;
+			var monthly = head.AmountBasis == "MonthlyRate";
+			var installments = scheduleResolver.ResolveFromTerms(detail, terms).Installments;
+			if (monthly)
+				fullYearMonthlyAmounts[detail.FeeHeadId] = MonthlyFeePricing.FullYearAmount(
+					installments, head.EffectiveAmount!.Value, annualStart, registrationEnd);
 			var priorPeriod = prior?.ServicePeriod;
 			var lockRequiredDates = previousAssignment != null && !detail.IsOptional;
 			var requested = input.ServicePeriods.FirstOrDefault(x => x.FeeHeadId == detail.FeeHeadId)
@@ -167,12 +179,11 @@ public partial class StudentFeeStructureAppService
 			if (admission != null && !admission.IsFinanceAssignment && requested.Source is not ("AcademicYear" or "ManualOverride"))
 				throw new BusinessException(AssignmentErrorCodes.SourceUnavailable);
 			var admissionRule = prorationRules?.Rules.FirstOrDefault(r => r.FeeHeadId == detail.FeeHeadId);
-			var useAdmission = admission != null && !detail.IsOneTime && admissionRule is { ApplyOnAdmission: true } && admissionRule.RuleType != ProrationRuleType.FullCharge;
-			var singleServiceMonth = requested.Source == "ManualOverride" && detail.IsOneTime || financeAssignment && (detail.IsOneTime ||
-				admission?.JoiningDate != null && !detail.IsOptional &&
+			var singleServiceMonth = detail.IsOneTime ||
+				!monthly && hasJoiningDate && !detail.IsOptional &&
 				IsFullChargeForServiceDates(admissionRule) &&
-				IsSingleAnnualInstallment(scheduleResolver.ResolveFromTerms(detail, terms).Installments,
-					hasBoardDates ? board!.StartDate : year.StartDate, registrationEnd));
+				IsSingleAnnualInstallment(installments, hasBoardDates ? board!.StartDate : year.StartDate, registrationEnd);
+			head.UsesSingleServiceMonth = singleServiceMonth;
 			var savedPeriod = priorPeriod != null && priorPeriod.Source == requested.Source &&
 				priorPeriod.SourceReferenceId == requested.SourceReferenceId &&
 				priorPeriod.StartDate?.Date == requested.StartDate?.Date && priorPeriod.EndDate?.Date == requested.EndDate?.Date;
@@ -184,29 +195,27 @@ public partial class StudentFeeStructureAppService
 			(AssignmentServicePeriodDto Period, string Verification, string? Revision) fact;
 			if (preserveRequiredDates)
 				fact = (priorPeriod!, prior!.Verification, prior.SourceRevision);
-			else if (requested.Source == "Registration" && admission is { IsFinanceAssignment: true, JoiningDate: not null })
+			else if (admission is { JoiningDate: DateTime joiningDate } &&
+				requested.Source is "Registration" or "AcademicYear" or "BoardAcademicYear")
 			{
 				var start = registrationStart;
-				var end = singleServiceMonth && (detail.IsOneTime || requested.EndDate?.Date != registrationEnd)
+				var explicitlyVerified = requested.Source == "Registration";
+				var end = singleServiceMonth && (detail.IsOneTime || !explicitlyVerified || requested.EndDate?.Date != registrationEnd)
 					? EndOfAssignmentServiceMonth(start, registrationEnd)
 					: registrationEnd;
-				var keepSaved = savedPeriod && previousAssignment!.RegistrationJoiningDate?.Date == admission.JoiningDate.Value.Date;
-				if (requested.SourceReferenceId != admission.ApplicationId || start > end ||
+				var keepSaved = explicitlyVerified && savedPeriod &&
+					previousAssignment!.RegistrationJoiningDate?.Date == joiningDate.Date;
+				if (explicitlyVerified && (requested.SourceReferenceId != admission.ApplicationId || start > end ||
 					(!keepSaved && (requested.StartDate.HasValue && requested.StartDate.Value.Date != start ||
-						requested.EndDate.HasValue && requested.EndDate.Value.Date != end)))
+						requested.EndDate.HasValue && requested.EndDate.Value.Date != end))))
 					throw new BusinessException(AssignmentErrorCodes.SourceUnavailable);
+				if (!explicitlyVerified)
+					await ResolveServiceAsync(input.StudentId, requested, year, board);
 				fact = (keepSaved ? priorPeriod! : new AssignmentServicePeriodDto
 				{
 					FeeHeadId = detail.FeeHeadId, Source = "Registration", SourceReferenceId = admission.ApplicationId,
 					StartDate = DateTime.SpecifyKind(start, DateTimeKind.Utc), EndDate = DateTime.SpecifyKind(end, DateTimeKind.Utc)
 				}, "Verified admission joining date", admission.SourceRevision);
-			}
-			else if (useAdmission && requested.Source is "AcademicYear" or "BoardAcademicYear")
-			{
-				await ResolveServiceAsync(input.StudentId, requested, year, board);
-				fact = (new AssignmentServicePeriodDto { FeeHeadId = detail.FeeHeadId, Source = "Registration", SourceReferenceId = admission!.ApplicationId,
-					StartDate = DateTime.SpecifyKind(admissionStart, DateTimeKind.Utc), EndDate = DateTime.SpecifyKind(year.EndDate.Date, DateTimeKind.Utc) },
-					"Verified admission joining date", admission.SourceRevision);
 			}
 			else
 			{
@@ -230,19 +239,31 @@ public partial class StudentFeeStructureAppService
 					fact.Period.EndDate = priorPeriod!.EndDate;
 			}
 			head.ServicePeriod = fact.Period;
+			head.UsesSelectedServicePeriodPricing = !singleServiceMonth && head.AmountBasis == "AnnualTotal" &&
+				(fact.Period.Source is "ManualOverride" or "Registration") &&
+				(fact.Period.StartDate?.Date > annualStart || fact.Period.EndDate?.Date < registrationEnd) &&
+				(!savedPeriod || prior?.UsesSelectedServicePeriodPricing == true);
 			head.Verification = detail.IsVariable && !preserveRequiredDates
 				? "Student amount entered during assignment; " + fact.Verification : fact.Verification;
 			head.SourceRevision = fact.Revision;
 			optionalDetails.Add(new CustomOptionalFeeHeadDetail { FeeHeadId = detail.FeeHeadId, Amount = head.EffectiveAmount ?? throw new BusinessException(AssignmentErrorCodes.VariableAmountRequired),
-				IsMonthlyRate = head.AmountBasis == "MonthlyRate", ChargeStartDate = fact.Period.StartDate, ChargeEndDate = fact.Period.EndDate });
+				IsMonthlyRate = monthly, UsesSelectedServicePeriodPricing = head.UsesSelectedServicePeriodPricing,
+				ChargeStartDate = fact.Period.StartDate, ChargeEndDate = fact.Period.EndDate });
 		}
-		var calculatedDues = previousAssignment != null
+		var annualCoverage = (Start: annualStart, End: registrationEnd);
+	if (annualStart != year.StartDate.Date || registrationEnd != year.EndDate.Date)
+	{
+		preview.AnnualCoverageStartDate = annualStart;
+		preview.AnnualCoverageEndDate = registrationEnd;
+	}
+		var calculatedDues = previousAssignment != null || allowIncompletePreview
 			? await dueFeeManager.CalculateForStudentAsync(studentId, structure, year,
 				input.SelectedOptionalFeeHeadIds, optionalDetails, prorationRules, proration?.Id, year.StartDate, year.EndDate,
-				financeFeeAccountId: admission?.AccountId, paymentTerms: terms)
+				financeFeeAccountId: admission?.AccountId, paymentTerms: terms, annualCoverage: annualCoverage,
+				unpricedFeeHeads: unpricedFeeHeads)
 			: await dueFeeManager.GenerateForStudentAsync(studentId, structure, year,
 				input.SelectedOptionalFeeHeadIds, optionalDetails, prorationRules, proration?.Id, year.StartDate, year.EndDate,
-				financeFeeAccountId: admission?.AccountId, paymentTerms: terms);
+				financeFeeAccountId: admission?.AccountId, paymentTerms: terms, annualCoverage: annualCoverage);
 		var dues = calculatedDues.OrderBy(x => x.FeeHeadId).ThenBy(x => x.InstallmentSequence).ToList();
 		foreach (var due in dues)
 		{
@@ -270,7 +291,9 @@ public partial class StudentFeeStructureAppService
 					"collection" => collectionRules.EnableLateFee && (collectionRules.ApplyLateFeeToAllFeeHeads || collectionRules.LateFeeApplyOnFeeHeads.Contains(head.FeeHeadId))
 						? "Configured for late-fee evaluation; overrides, grace and exemptions checked on collection. No penalty on assignment."
 						: "No base late-fee rule; collection and waiver conditions are checked on collection.",
-					"proration" => head.IsOneTime ? "One-time head: full charge" : prorationRules?.Rules.FirstOrDefault(x => x.FeeHeadId == head.FeeHeadId)?.RuleType.ToString() ?? "No matching rule: full charge",
+				"proration" => head.IsOneTime ? "One-time head: full charge" : head.UsesSelectedServicePeriodPricing
+					? "Annual fee priced for the selected service period"
+					: prorationRules?.Rules.FirstOrDefault(x => x.FeeHeadId == head.FeeHeadId)?.RuleType.ToString() ?? "No matching rule: full charge",
 					"concession" => "Selected policy for a separate concession request; no concession applied on assignment.",
 					_ => refundRules?.FeeHeadScope == RefundFeeHeadScope.AllFeeHeads || refundRules?.ApplicableFeeHeadIds.Contains(head.FeeHeadId) == true
 						? "Eligible head for a separate refund evaluation; no refund created." : "Excluded from refund policy"
@@ -278,6 +301,8 @@ public partial class StudentFeeStructureAppService
 			preview.Policies.Add(policy);
 		}
 		preview.ScheduledTotal = preview.Lines.Sum(x => x.ScheduledAmount);
+		preview.FullYearTotal = fullYearMonthlyAmounts.Values.Sum() +
+			preview.Lines.Where(x => !fullYearMonthlyAmounts.ContainsKey(x.FeeHeadId)).Sum(x => x.ScheduledAmount);
 		preview.ProratedTotal = preview.Lines.Sum(x => x.ProratedAmount);
 		preview.ReductionTotal = preview.ScheduledTotal - preview.ProratedTotal;
 		if (preview.Lines.Any(x => x.DueDate.Date < Clock.Now.Date)) preview.Warnings.Add("Some configured due dates are in the past. Assignment preserves those dates; it does not assess a late fee.");

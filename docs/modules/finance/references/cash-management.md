@@ -37,6 +37,7 @@ Cash Management owns the custody balance for newly accepted cash. It does not ch
 | Accept cash fee/charge payment | Issue the existing receipt; settle allocations immediately | Create unconfirmed category Income rows | Create one pending cash source per instrument |
 | Record manual cash Income | No student receipt/dues mutation | Keep the manual entry unconfirmed | Create a linked pending source |
 | Add paid cash expense | No student payment mutation | One paid Expense through the existing owning action | Automatically consume accessible sources in collection order |
+| Complete a new concession-linked cash refund | Keep the original receipt and record the linked fee refund | One paid Expense per refund payout, linked to the refund | Consume accessible sources in collection order and list their allocations under View expenses |
 | Deposit cash | Keep original receipt and allocations | Recognize the deposited share at its receiving bank | Immediately credit the requested amount from accessible sources in the selected academic year |
 | Approve cash and confirm deposit | Keep original receipt and allocations | Confirm only the deposited remainder as Income with the selected receiving bank | Close held cash to zero; record an immediately credited deposit when positive |
 | Dispatch legacy deposit | No receipt mutation | Preserve prior Income/Expense | Move an existing approved-held legacy amount to transit |

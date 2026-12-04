@@ -68,6 +68,9 @@ public class GetChargesRequest
 {
 	public bool AwaitingMyReview { get; set; }
 	public Guid AcademicYearId { get; set; }
+	public Guid? ChargeCategoryId { get; set; }
+	public DateTimeOffset? DueDateFrom { get; set; }
+	public DateTimeOffset? DueDateBefore { get; set; }
 
 	public int Page { get; set; } = 1;
 

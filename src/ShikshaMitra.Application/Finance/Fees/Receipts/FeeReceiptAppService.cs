@@ -105,7 +105,7 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
                 Id = row.Id,
                 ReceiptNumber = row.ReceiptNumber,
                 ReceiptKind = row.ReceiptKind,
-                ReceiptKindLabel = FeeReceiptPresentation.GetLabel(row.ReceiptKind, row.ReceiptScope),
+                ReceiptScope = row.ReceiptScope,
                 PaymentMethodLabel = row.PaymentMethodLabel,
                 VerificationStatus = row.VerificationStatus,
                 LinkedFinalReceiptNumber = row.LinkedFinalReceiptNumber,

@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Finance.Accounts.CashManagement;
+using ShikshaMitra.Finance.Accounts.Settings;
+using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Events;
 using ShikshaMitra.Finance.Fees.FeeRefund.Dtos;
@@ -66,7 +69,7 @@ public partial class FeeRefundAppService
             input.PaymentDate == default || string.IsNullOrWhiteSpace(reference))
             throw new BusinessException(FeeRefundErrorCodes.InsufficientRefundBalance);
         var category = await routingManager.RequireCategoryAsync(request.AcademicYearId,
-            input.ExpenseCategoryId, ShikshaMitra.Finance.Accounts.Transactions.TransactionType.Expense);
+            input.ExpenseCategoryId, TransactionType.Expense);
         var bank = input.Method == "Cash" ? null : await routingManager.RequireBankAsync(request.AcademicYearId,
             input.BankAccountId, input.PaymentDate);
         if (pendingPayout != null && (pendingPayout.Method != input.Method ||
@@ -120,6 +123,17 @@ public partial class FeeRefundAppService
     private async Task CompleteRecordedPayoutAsync(FeeRefundRequest request, FeeRefundSettlement payout,
         string idempotencyKey, string evidenceReference)
     {
+        var useCashPool = payout.Method == "Cash" && request.ConcessionRequestId.HasValue &&
+            request.ExtraProperties.TryGetValue(FeeRefundRequest.PooledConcessionCashKey, out var marker) &&
+            bool.TryParse(marker?.ToString(), out var enabled) && enabled;
+        if (useCashPool)
+        {
+            if (!request.ExpenseCategoryId.HasValue)
+                throw new BusinessException(FinanceRoutingErrorCodes.CategoryRequired);
+            if (payout.SettlementDate > new DateTimeOffset(Clock.Now).ToUniversalTime())
+                throw new BusinessException(CashManagementErrorCodes.InvalidEvidence);
+            await LazyServiceProvider.LazyGetRequiredService<ICashCollectionLock>().AcquireAsync(request.AcademicYearId);
+        }
         await ValidateRefundSourceEvidenceAsync(request);
         await feeRefundManager.ConfirmPayoutAsync(request, payout.Id, currentUser.GetId(),
             idempotencyKey, evidenceReference);
@@ -133,12 +147,17 @@ public partial class FeeRefundAppService
             payout.ExternalReference, amount, false, null, FeeHeadBreakdown(request),
             evidenceReference, currentUser.GetId()), autoSave: false);
         if (request.ExpenseCategoryId is { } categoryId)
-            await automaticTransactions.RecordAsync(request.AcademicYearId, categoryId,
-                request.ExpenseCategoryName!, payout.BankAccountId, request.PayingBankLabel,
-                request.VoucherNumber, amount, PayoutMethodValue(payout.Method),
-                ShikshaMitra.Finance.Accounts.Transactions.TransactionType.Expense,
-                $"refund:{payout.Id:N}", request.Id, request.StudentId, paymentDate: payout.SettlementDate.UtcDateTime,
-                financeFeeAccountId: request.FinanceFeeAccountId, employeeId: request.EmployeeId);
+        {
+            if (useCashPool)
+                await RecordPooledRefundExpenseAsync(request, payout, categoryId);
+            else
+                await automaticTransactions.RecordAsync(request.AcademicYearId, categoryId,
+                    request.ExpenseCategoryName!, payout.BankAccountId, request.PayingBankLabel,
+                    request.VoucherNumber, amount, PayoutMethodValue(payout.Method),
+                    TransactionType.Expense,
+                    $"refund:{payout.Id:N}", request.Id, request.StudentId, paymentDate: payout.SettlementDate.UtcDateTime,
+                    financeFeeAccountId: request.FinanceFeeAccountId, employeeId: request.EmployeeId);
+        }
         await WriteAuditAsync(request, FinanceAuditActions.Refund,
             $"Refund {request.VoucherNumber} completed.",
             context: new { PayoutId = payout.Id, request.ExpenseCategoryId, request.PayingBankAccountId });

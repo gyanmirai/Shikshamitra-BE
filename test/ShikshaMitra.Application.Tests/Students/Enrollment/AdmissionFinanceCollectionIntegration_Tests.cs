@@ -510,6 +510,48 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         });
 
     [Fact]
+    public Task Admission_Annual_Fee_Prices_Joining_And_Manual_Service_Months_Before_Collection() =>
+        RunCertificationScenarioAsync(async () =>
+        {
+            var fixture = await CreateCollectibleAdmissionAsync("SelectedFeeMonths", amount: 120000m,
+                oneTime: false, monthlyTerm: true, confirmStructure: false, monthlyInstallmentCount: 12);
+            var applicationId = fixture.Application.Id;
+            var year = await ReadAsync<AcademicYear>(fixture.YearId);
+            var startDate = year.StartDate.Date.AddMonths(5);
+            var joining = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
+            var request = new PreviewAdmissionPaymentJoiningDateDto
+            {
+                DraftStructureId = fixture.StructureId, ExpectedStructureId = fixture.StructureId,
+                ExpectedOptionalHeadIds = [], JoiningDate = startDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+            };
+            var fromJoining = await joining.PreviewAsync(applicationId, request);
+            fromJoining.FullYearTotal.ShouldBe(120000m);
+            fromJoining.TotalAmount.ShouldBe(70000m);
+            fromJoining.Lines.Count.ShouldBe(7);
+            fromJoining.Lines.ShouldAllBe(line => line.ProratedAmount == 10000m);
+
+            request.ServicePeriods = [new() { FeeHeadId = fromJoining.Heads.Single().FeeHeadId, Source = "ManualOverride",
+                StartDate = startDate, EndDate = startDate.AddMonths(3).AddDays(-1) }];
+            var limited = await joining.PreviewAsync(applicationId, request);
+            limited.TotalAmount.ShouldBe(30000m);
+            limited.Lines.Count.ShouldBe(3);
+            (await AccountCountAsync(applicationId)).ShouldBe(0);
+
+            var selections = GetRequiredService<IAdmissionFeeSelectionAppService>();
+            await selections.SaveAsync(applicationId, new() { StructureId = fixture.StructureId,
+                ConcurrencyStamp = (await selections.GetAsync(applicationId)).ConcurrencyStamp });
+            await joining.SaveAsync(applicationId, new() { JoiningDate = request.JoiningDate,
+                ConcurrencyStamp = (await joining.GetAsync(applicationId)).ConcurrencyStamp });
+            var fees = GetRequiredService<IAdmissionFeeCollectionAppService>();
+            var prepared = await fees.PrepareAsync(applicationId, new() { ServicePeriods = request.ServicePeriods });
+            prepared.TotalAmount.ShouldBe(limited.TotalAmount);
+            var dues = (await AccountDuesAsync(prepared.AccountId!.Value)).OrderBy(row => row.InstallmentSequence).ToList();
+            dues.Select(row => row.OriginalAmount).ShouldBe(limited.Lines.Select(line => line.ProratedAmount));
+            dues.Select(row => row.DueDate).ShouldBe(limited.Lines.Select(line => line.DueDate));
+            (await fees.GetSummaryAsync(applicationId)).TotalAmount.ShouldBe(30000m);
+        });
+
+    [Fact]
     public Task Admission_assignment_preview_and_preparation_use_the_same_service_dates_and_policy() =>
         RunCertificationScenarioAsync(async () =>
         {
@@ -538,6 +580,15 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             var year = await ReadAsync<AcademicYear>(fixture.YearId);
             var date = year.StartDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
             var head = editor.Structure.Heads.Single();
+            var incomplete = await joining.PreviewAsync(fixture.Application.Id, new()
+            {
+                DraftStructureId = revision.Id, ExpectedStructureId = revision.Id, ExpectedOptionalHeadIds = [],
+                JoiningDate = date
+            });
+            incomplete.IsPartial.ShouldBeTrue();
+            incomplete.Heads.Single().EffectiveAmount.ShouldBeNull();
+            incomplete.Lines.ShouldBeEmpty();
+            (await AccountCountAsync(fixture.Application.Id)).ShouldBe(0);
             var request = new PrepareAdmissionFeeCollectionDto
             {
                 VariableFeeHeads = [new() { FeeHeadId = head.FeeHeadId, Amount = 750m, IsMonthlyRate = true }],
@@ -554,6 +605,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
                 JoiningDate = date, VariableFeeHeads = request.VariableFeeHeads, ServicePeriods = request.ServicePeriods,
                 Policies = request.Policies, AssignmentPolicyOverrideReason = request.AssignmentPolicyOverrideReason
             });
+            preview.IsPartial.ShouldBeFalse();
             preview.TotalAmount.ShouldBe(750m);
             (await AccountCountAsync(fixture.Application.Id)).ShouldBe(0);
             (await selections.GetAsync(fixture.Application.Id)).Selection.ShouldBeNull();
@@ -766,7 +818,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
     private async Task<CollectibleAdmissionFixture> CreateCollectibleAdmissionAsync(string name, bool paymentStage = true,
         decimal amount = 1000m, bool oneTime = true, bool secondPaymentStage = false, bool optionalFee = false,
-        bool pendingPaymentStage = false, bool monthlyTerm = false, bool confirmStructure = true)
+        bool pendingPaymentStage = false, bool monthlyTerm = false, bool confirmStructure = true, int monthlyInstallmentCount = 2)
     {
         await WithUnitOfWorkAsync(async () =>
         {
@@ -819,7 +871,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         var offering = await CreateAvailableOfferingAsync(workflow.Id);
         var cycle = await WithUnitOfWorkAsync(() => _cycleRepository.GetAsync(offering.AdmissionCycleId));
         await ConfigureOfferingReadinessAsync(offering, cycle.AcademicYearId);
-        var applicant = await CreateCertificationApplicantAsync(name, true, true, null);
+        var academicYear = await ReadAsync<AcademicYear>(cycle.AcademicYearId);
+        var applicant = await CreateCertificationApplicantAsync(name, true, true, null,
+            birthDate: academicYear.StartDate.Date.AddYears(-10));
         var application = await StartFixtureApplicationAsync(applicant.Id, offering.Id);
         if (!pendingPaymentStage)
             (await _applicationAppService.SubmitAsync(application.Id)).ValidationErrors.ShouldBeEmpty();
@@ -849,13 +903,15 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             if (monthlyTerm)
             {
                 var start = new DateTime(year.StartDate.Year, year.StartDate.Month, 1);
-                var nextMonth = start.AddMonths(1);
-                version.SetInstallments([
-                    new(Guid.NewGuid(), version.Id, 1, "Month one", year.StartDate.Date, nextMonth.AddDays(-1),
-                        year.StartDate.Date, year.StartDate.Date.AddDays(10), 50m, true, false, allowPartialOverride: true),
-                    new(Guid.NewGuid(), version.Id, 2, "Month two", nextMonth, nextMonth.AddMonths(1).AddDays(-1),
-                        nextMonth, nextMonth.AddDays(10), 50m, true, false, allowPartialOverride: true)
-                ]);
+                var share = decimal.Floor(10000m / monthlyInstallmentCount) / 100m;
+                version.SetInstallments(Enumerable.Range(0, monthlyInstallmentCount).Select(index =>
+                {
+                    var from = index == 0 ? year.StartDate.Date : start.AddMonths(index);
+                    var to = start.AddMonths(index + 1).AddDays(-1);
+                    var allocation = index == monthlyInstallmentCount - 1 ? 100m - share * index : share;
+                    return new PaymentTermInstallment(Guid.NewGuid(), version.Id, index + 1, $"Month {index + 1}",
+                        from, to, from, from.AddDays(10), allocation, true, false, allowPartialOverride: true);
+                }).ToList());
             }
             else
             {

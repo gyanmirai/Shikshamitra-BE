@@ -46,6 +46,8 @@ public record ChargeLineJoinResult(
 public sealed record ChargeRequestReadScope(IReadOnlyCollection<Guid> StudentIds,
 	IQueryable<Guid>? ReviewRequestIds = null);
 
+public sealed record ChargeRequestListFilter(Guid? CategoryId, DateTimeOffset? DueDateFrom, DateTimeOffset? DueDateBefore);
+
 public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 {
 	Task<ChargeRequestDetailResult?> GetWithLinesAsync(
@@ -73,7 +75,8 @@ public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 		IReadOnlyCollection<Guid>? scopedStudentIds = null,
 		CancellationToken cancellationToken = default,
 		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null,
-		ChargeRequestReadScope? readScope = null);
+		ChargeRequestReadScope? readScope = null,
+		ChargeRequestListFilter? listFilter = null);
 
 	Task<IQueryable<ChargeLineJoinResult>> GetChargeLinesQueryAsync(
 		Guid academicYearId,
@@ -91,7 +94,8 @@ public interface IChargeRequestRepository : IRepository<ChargeRequest, Guid>
 		CancellationToken cancellationToken = default,
 		string? search = null,
 		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null,
-		ChargeRequestReadScope? readScope = null);
+		ChargeRequestReadScope? readScope = null,
+		ChargeRequestListFilter? listFilter = null);
 }
 
 public record ChargeRequestStatusCounts(int Pending, int Processed, int Completed = 0, int Rejected = 0);

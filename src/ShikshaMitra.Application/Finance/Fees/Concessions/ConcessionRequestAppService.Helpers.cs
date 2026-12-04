@@ -350,7 +350,7 @@ public partial class ConcessionRequestAppService
 			{
 				RefundRequestId = x.Id, VoucherNumber = x.VoucherNumber,
 				OriginalReceiptId = x.OriginalReceiptId!.Value,
-				Amount = x.CalculatedAmount, Status = x.Status.ToString()
+				Amount = x.CalculatedAmount, Status = x.Status.ToString(), Method = x.RefundMethod
 			}).ToList(),
 			DueFeeAllocations = request.ConcessionDueFeeAllocations.Select(x =>
 			{
@@ -506,7 +506,7 @@ public partial class ConcessionRequestAppService
 			{
 				RefundRequestId = x.Id, VoucherNumber = x.VoucherNumber,
 				OriginalReceiptId = x.OriginalReceiptId!.Value,
-				Amount = x.CalculatedAmount, Status = x.Status.ToString()
+				Amount = x.CalculatedAmount, Status = x.Status.ToString(), Method = x.RefundMethod
 			}).ToList(),
             Remarks = request.Remarks,
             BoardId = request.GetBoardId(), EducationMediumId = request.GetEducationMediumId(),

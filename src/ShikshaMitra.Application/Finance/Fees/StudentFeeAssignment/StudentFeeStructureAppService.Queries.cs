@@ -119,12 +119,12 @@ public partial class StudentFeeStructureAppService
 			try
 			{
 				var installments = scheduleResolver.ResolveFromTerms(detail, terms).Installments;
-				if (detail.IsVariable && MonthlyFeePricing.IsMonthlySchedule(installments))
+				if (detail.IsVariable && MonthlyFeePricing.SupportsMonthlyPricing(installments))
 					monthlyDetails.Add(detail.Id);
 				var scopeBoard = structureBoards[detail.FeeStructureId] is Guid scopeBoardId &&
 					boards.TryGetValue(scopeBoardId, out var configuredBoard) && HasAssignmentBoardDates(configuredBoard, year)
 					? configuredBoard : null;
-				if (!detail.IsOptional && IsSingleAnnualInstallment(installments,
+				if (!detail.IsVariable && !detail.IsOptional && IsSingleAnnualInstallment(installments,
 					scopeBoard?.StartDate ?? year.StartDate, scopeBoard?.EndDate ?? year.EndDate))
 					annualSingleInstallmentDetails.Add(detail.Id);
 			}

@@ -154,6 +154,13 @@ public class PaymentTermScheduleResolver(
 					.WithData("Reason", "Monthly pricing requires one installment per covered calendar month.");
 			annualAmount = installments.Sum(row => row.CalculatedAmount);
 		}
+		else if (annualAmount is decimal total && MonthlyFeePricing.HasEqualMonthlyShares(installments))
+		{
+			var amounts = MonthlyFeePricing.AllocateEqual(total, installments.Count);
+			// The published percentages still describe the installment template.
+			for (var index = 0; index < installments.Count; index++)
+				installments[index].CalculatedAmount = amounts[index];
+		}
 
 		return new ResolvedFeeHeadSchedule(
 			detail.Id,
@@ -260,7 +267,7 @@ public sealed class ResolvedInstallment
 	public DateTime DemandDate { get; }
 	public DateTime DueDate { get; }
 	public decimal AllocationPercentage { get; }
-	public decimal? CalculatedAmount { get; }
+	public decimal? CalculatedAmount { get; internal set; }
 	public bool? AllowPartialOverride { get; }
 	public int? GracePeriodDaysOverride { get; }
 

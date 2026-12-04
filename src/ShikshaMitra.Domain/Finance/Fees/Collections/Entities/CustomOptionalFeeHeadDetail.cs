@@ -8,6 +8,7 @@ public class CustomOptionalFeeHeadDetail
 	public Guid FeeHeadId { get; set; }
 	public decimal Amount { get; set; }
 	public bool IsMonthlyRate { get; set; }
+	public bool UsesSelectedServicePeriodPricing { get; set; }
 
 	// For one-time optional fees
 	public MonthEnum? PayableMonth { get; set; }

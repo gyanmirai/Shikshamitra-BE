@@ -9,6 +9,17 @@ namespace ShikshaMitra.Finance.Fees;
 
 public class AssignmentAmountCalculator_Tests
 {
+	[Fact]
+	public void Monthly_Cutoff_Charges_The_Full_Annual_Amount_When_Joining_On_A_Midmonth_Board_Start()
+	{
+		var rule = new ProrationPolicyRuleSnapshot(Guid.NewGuid(), ProrationRuleType.MonthlyCutoff,
+			ProrationRoundingMode.Currency, 10, ProrationAfterCutoffAction.HalfCharge);
+		var boardStart = new DateTime(2026, 4, 16);
+		var boardEnd = new DateTime(2027, 3, 31);
+		var result = AssignmentAmountCalculator.Calculate(new(), rule, 120000m, boardStart, boardEnd, boardStart, boardEnd);
+		Assert.Equal(120000m, result.ProratedAmount);
+	}
+
 	[Theory]
 	[InlineData(10000, 6000, 4000)]
 	[InlineData(8000, 4800, 3200)]

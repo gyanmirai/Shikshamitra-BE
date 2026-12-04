@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using ShikshaMitra.Finance.Fees.Concessions;
 
 namespace ShikshaMitra.Finance.Fees.Concessions.Dtos;
@@ -21,6 +22,8 @@ public class DueFeeConcessionDto
 
 public class CreateConcessionRequestDto
 {
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public ConcessionRefundPaymentDto? RefundPayment { get; set; }
 	public Guid StudentId { get; set; }
 	public Guid? StudentFeeStructureId { get; set; }
 	public Guid ConcessionPolicyId { get; set; }
@@ -44,6 +47,8 @@ public class UpdateConcessionRequestDto : CreateConcessionRequestDto
 
 public class SubmitConcessionRequestDto
 {
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public ConcessionRefundPaymentDto? RefundPayment { get; set; }
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public string? PreviewFingerprint { get; set; }
 	public string? IdempotencyKey { get; set; }
@@ -213,6 +218,8 @@ public class FeeHeadApprovalDto
 
 public class ApproveConcessionRequestDto
 {
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public ConcessionRefundPaymentDto? RefundPayment { get; set; }
 	public string? Message { get; set; }
 	public string RequestConcurrencyStamp { get; set; } = string.Empty;
 	public string? PreviewFingerprint { get; set; }
@@ -251,14 +258,38 @@ public class PreviewConcessionApprovalDto
 	public List<FeeHeadApprovalDto> FeeHeadApprovals { get; set; } = [];
 }
 
-public class ConcessionApprovalPreviewDto
+public class ConcessionRefundPaymentDto
 {
+	[Required, StringLength(100)]
+	public string Method { get; set; } = string.Empty;
+	public Dictionary<string, string> PaymentDetails { get; set; } = [];
+	public Guid? ExpenseCategoryId { get; set; }
+	public bool CashHandoverConfirmed { get; set; }
+	[StringLength(64)]
+	public string? PreviewFingerprint { get; set; }
+}
+
+public record ConcessionRefundSourceDto(Guid ReceiptId, string ReceiptNumber, decimal Amount);
+
+public class ConcessionRefundPreviewDto
+{
+	public Guid AcademicYearId { get; set; }
 	public bool AutoCreateRefund { get; set; }
+	public decimal RefundRequestAmount { get; set; }
+	public List<string> AllowedRefundMethods { get; set; } = [];
+	public bool CanCompleteCashRefund { get; set; }
+	public bool? CanFundCashRefund { get; set; }
+	public List<ConcessionRefundSourceDto> RefundSources { get; set; } = [];
+	public string? RefundPreviewFingerprint { get; set; }
+	public string? RefundBlocker { get; set; }
+}
+
+public class ConcessionApprovalPreviewDto : ConcessionRefundPreviewDto
+{
 	public Guid ConcessionRequestId { get; set; }
 	public string RequestConcurrencyStamp { get; set; } = string.Empty;
 	public string PreviewFingerprint { get; set; } = string.Empty;
 	public decimal TotalApprovedAmount { get; set; }
-	public decimal RefundRequestAmount { get; set; }
 	public List<ApprovedDueFeeAllocationDto> DueFeeAllocations { get; set; } = [];
 }
 
@@ -337,8 +368,9 @@ public class ConcessionRequestPreviewInputDto
 	public List<DueFeeConcessionDto> DueFeeConcessions { get; set; } = [];
 }
 
-public class ConcessionRequestPreviewDto
+public class ConcessionRequestPreviewDto : ConcessionRefundPreviewDto
 {
+	public bool WillAutoApprove { get; set; }
 	public Guid StudentFeeStructureId { get; set; }
 	public Guid ConcessionPolicyId { get; set; }
 	public Guid ConcessionPolicyVersionId { get; set; }
@@ -465,6 +497,7 @@ public class ConcessionApprovalResponseDto
 
 public class ConcessionRefundReferenceDto
 {
+	public string? Method { get; set; }
 	public Guid RefundRequestId { get; set; }
 	public string VoucherNumber { get; set; } = string.Empty;
 	public Guid OriginalReceiptId { get; set; }

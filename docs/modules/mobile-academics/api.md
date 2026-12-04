@@ -240,3 +240,34 @@ Malformed metadata, ambiguous answers, invalid attachment lists, oversized conte
 
 Apply migration `20261021110849_MobileHomeworkSubmissionReliability` before deploying this backend or the updated mobile client. It adds HTML/timestamps/concurrency stamps, backfills existing stamps, and creates receipt and final-snapshot tables. No seeding or permission changes are required.
 Apply `20261022072327_MobileHomeworkCompletionAcknowledgment` next; it adds a non-null `Acknowledged` flag with default `false` to submissions and final snapshots, preserving existing responses.
+
+## My Day note acknowledgement
+
+The student/linked-guardian My Day routes use persisted portal access and tenant
+checks. `GET /api/mobile/v1/students/{studentId}/my-day?preparationDate=YYYY-MM-DD`
+returns notes with `isAcknowledged` in addition to their text, author and dates.
+The existing note create/update responses include the same boolean.
+
+`PUT /api/mobile/v1/students/{studentId}/my-day/acknowledgements` accepts:
+
+```json
+{
+  "preparationDate": "2026-12-04",
+  "taskType": "note",
+  "taskId": "<note UUID>",
+  "isAcknowledged": true
+}
+```
+
+The preparation date must be the current school date (Asia/Kolkata). The note
+must belong to that tenant, student and preparation date. The UUID is normalized
+before saving; another student's, another date's, or a deleted note is rejected.
+The response confirms `taskType`, `taskId`, and `isAcknowledged`. A false value
+unchecks the note. Delete-note also removes its acknowledgement. Notes reuse the
+existing daily acknowledgement table and do not contribute to school-task
+progress. No schema migration or new permission is introduced.
+
+Source: `Students/Portal/MobileStudentMyDayAppService.cs` and
+`MobileStudentMyDayDtos.cs`. Deploy this extension before enabling note checks
+in the mobile client. Existing exam/event/timetable acknowledgement behavior is
+preserved.

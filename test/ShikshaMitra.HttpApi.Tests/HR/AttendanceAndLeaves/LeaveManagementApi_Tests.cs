@@ -375,11 +375,12 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Admin_Should_Create_Employee_Leave_And_Approve_It()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"AdminApproveLeave{Guid.NewGuid():N}");
+		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var leaveDate = FirstNonSunday(startDate);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
+			Client, $"AdminApproveLeave{Guid.NewGuid():N}", dateOfJoining: startDate);
 		var policy = await CreateLeavePolicyFixtureAsync("AdminApprove");
 		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
-		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
-		var leaveDate = FirstNonSunday(DateTime.UtcNow.Date < startDate ? startDate : DateTime.UtcNow.Date);
 		var created = await SeedPendingLeaveRequestAsync(
 			employee.Id,
 			policy.Id,
@@ -405,17 +406,19 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.ShouldNotBeNull();
 		detail.Status.ShouldBe("APPROVED");
 		detail.PaidType.ShouldBe("Paid");
+		detail.ApprovedLeaveUnits.ShouldBeGreaterThan(0m);
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Admin_Should_Cancel_Approved_Leave_Without_Hard_Delete()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"AdminCancelApproved{Guid.NewGuid():N}");
+		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var leaveDate = FirstNonSunday(startDate);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
+			Client, $"AdminCancelApproved{Guid.NewGuid():N}", dateOfJoining: startDate);
 		var policy = await CreateLeavePolicyFixtureAsync("AdminCancelApproved");
 		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
-		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
-		var leaveDate = FirstNonSunday(DateTime.UtcNow.Date < startDate ? startDate : DateTime.UtcNow.Date);
 		var created = await SeedPendingLeaveRequestAsync(
 			employee.Id,
 			policy.Id,

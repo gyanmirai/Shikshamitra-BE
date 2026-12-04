@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
@@ -33,7 +33,7 @@ public interface IPayrollPolicyAppService : IApplicationService
 
 public interface IAttendancePolicyAppService : IApplicationService
 {
-	Task<PagedResultDto<AttendancePolicyDto>> GetListAsync(PolicyListRequestDto input);
+	Task<AttendancePolicyPageDto> GetListAsync(PolicyListRequestDto input);
 	Task<AttendancePolicyDto> GetAsync(Guid id);
 	Task<AttendancePolicyDto> CreateAsync(CreateUpdateAttendancePolicyDto input);
 	Task<AttendancePolicyDto> UpdateAsync(Guid id, CreateUpdateAttendancePolicyDto input);

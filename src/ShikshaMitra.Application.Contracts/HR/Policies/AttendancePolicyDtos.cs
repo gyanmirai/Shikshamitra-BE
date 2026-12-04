@@ -5,10 +5,16 @@ using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.HR.Policies;
 
+public class AttendancePolicyPageDto : PagedResultDto<AttendancePolicyDto>
+{
+	public int ActiveDefaultCount { get; set; }
+}
+
 public class AttendancePolicyDto : EntityDto<Guid>
 {
 	public Guid AcademicYearId { get; set; }
 	public Guid WorkCalendarPolicyId { get; set; }
+	public string? WorkCalendarPolicyName { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string Status { get; set; } = "draft";
 	public bool IsDefault { get; set; }

@@ -15,6 +15,26 @@ public class LeaveYearEndSettlementListRequest
 	public Guid AcademicYearId { get; set; }
 }
 
+public class LeaveYearEndSettlementRowsRequest
+{
+	[RegularExpression("^(employeeName|amount|payrollMonth|carriedDays|encashedDays|forfeitedDays|unusedDays|accruedDays|carryInDays|approvedUsedDays|pendingDays|status)$")]
+	public string? SortBy { get; set; }
+	public bool Descending { get; set; }
+	public bool BlockedOnly { get; set; }
+}
+
+public class LeaveYearEndSettlementPageRequest : LeaveYearEndSettlementRowsRequest
+{
+	[Required]
+	public Guid AcademicYearId { get; set; }
+
+	[Range(0, int.MaxValue)]
+	public int SkipCount { get; set; }
+
+	[Range(1, 100)]
+	public int MaxResultCount { get; set; } = 25;
+}
+
 public class LeaveYearEndSettlementFinalizeRequest
 {
 	[Required]
@@ -72,6 +92,8 @@ public interface ILeaveYearEndSettlementAppService
 {
 	Task<List<LeaveYearEndSettlementRunDto>> GetListAsync(LeaveYearEndSettlementListRequest input);
 	Task<LeaveYearEndSettlementRunDto> GetAsync(Guid runId);
-	Task<LeaveYearEndSettlementRunDto> PreviewAsync(LeaveYearEndSettlementPreviewRequest input);
-	Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, LeaveYearEndSettlementFinalizeRequest input);
+	Task<LeaveYearEndSettlementRunDto?> GetPageAsync(LeaveYearEndSettlementPageRequest input);
+	Task<List<LeaveYearEndSettlementItemDto>> GetExportAsync(Guid runId, LeaveYearEndSettlementRowsRequest input);
+	Task<LeaveYearEndSettlementRunDto> PreviewAsync(LeaveYearEndSettlementPreviewRequest input, bool summaryOnly = false);
+	Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, LeaveYearEndSettlementFinalizeRequest input, bool summaryOnly = false);
 }

@@ -4,7 +4,6 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
-using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 
@@ -14,14 +13,17 @@ namespace ShikshaMitra.HR.Policies;
 [Authorize]
 public class AttendancePolicyAppService(
 	IRepository<AttendancePolicy, Guid> repository,
+	IRepository<WorkCalendarPolicy, Guid> calendarRepository,
 	AttendancePolicyMutationService mutationService)
 	: ApplicationService, IAttendancePolicyAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.View)]
-	public async Task<PagedResultDto<AttendancePolicyDto>> GetListAsync(PolicyListRequestDto input)
+	public async Task<AttendancePolicyPageDto> GetListAsync(PolicyListRequestDto input)
 	{
 		var query = await repository.GetQueryableAsync();
 		query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
+		var activeDefaults = await AsyncExecuter.CountAsync(query
+			.Where(x => x.Status == HrPolicyStatus.Active && x.IsDefault));
 		if (input.IsArchived.HasValue)
 		{
 			query = input.IsArchived.Value
@@ -35,13 +37,28 @@ public class AttendancePolicyAppService(
 		}
 
 		var total = await AsyncExecuter.CountAsync(query);
-		var rows = await AsyncExecuter.ToListAsync(query
-			.OrderByDescending(x => x.IsDefault)
+		var policies = query.OrderByDescending(x => x.IsDefault)
 			.ThenBy(x => x.Name).ThenBy(x => x.Id)
 			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount));
-
-		return new PagedResultDto<AttendancePolicyDto>(total, rows.Select(HrPolicyMapping.ToDto).ToList());
+			.Take(input.MaxResultCount <= 0 ? 50 : input.MaxResultCount);
+		var calendars = await calendarRepository.GetQueryableAsync();
+		var rows = await AsyncExecuter.ToListAsync(
+			from policy in policies
+			join calendar in calendars on policy.WorkCalendarPolicyId equals calendar.Id into matches
+			from calendar in matches.DefaultIfEmpty()
+			orderby policy.IsDefault descending, policy.Name, policy.Id
+			select new { Policy = policy, CalendarName = calendar == null ? null : calendar.Name });
+		return new AttendancePolicyPageDto
+		{
+			TotalCount = total,
+			ActiveDefaultCount = activeDefaults,
+			Items = rows.Select(row =>
+			{
+				var dto = HrPolicyMapping.ToDto(row.Policy);
+				dto.WorkCalendarPolicyName = row.CalendarName;
+				return dto;
+			}).ToList()
+		};
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Policies.View)]

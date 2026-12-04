@@ -18,7 +18,7 @@ namespace ShikshaMitra.Students.Records;
 [RemoteService(false)]
 public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader reader,
 	IRepository<StudentRecordCustomProfile, Guid> profiles, AdmissionApplicationFormValidator validator,
-	StudentRecordsAccessService access, StudentRecordsPolicyResolver policies, AdmissionFormMasterDataValidator masterDataValidator,
+	StudentRecordsAccessService access, AdmissionFormMasterDataValidator masterDataValidator,
 	StudentRecordCurrentRuleReader currentRules, StudentRecordFieldOptionsService fieldOptions)
 	: ApplicationService, ITransientDependency
 {
@@ -75,7 +75,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 			if (recorded?.Sources == null || recorded.Sources.Any(x => x == null || !visibility.SubmissionIds.Contains(x.SubmissionId))) return true;
 		}
 		foreach (var year in await reader.GetSourceYearIdsAsync(studentId))
-			if (StudentRecordVisibility.IsMasked((await policies.ResolveAsync(year)).Policy, "custom-details", roles)) return true;
+			if (StudentRecordVisibility.IsMasked((await access.ReadPolicyAsync(studentId, year)).Policy, "custom-details", roles)) return true;
 		return false;
 	}
 	public async Task<string> CaptureAsync(Guid studentId, string? sourceSetJson = null)

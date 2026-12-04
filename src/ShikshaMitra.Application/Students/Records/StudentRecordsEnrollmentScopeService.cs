@@ -86,13 +86,15 @@ public class StudentRecordsEnrollmentScopeService(IUserScopeAccessService scopes
 		return await studentScope.ApplyCurrentUserDivisionScopeAsync(targetDivisions, yearId);
 	}
 
-	public async Task<IQueryable<StudentDirectoryEnrollmentProjection>> GetDirectoryProjectionAsync()
+	public async Task<IQueryable<StudentDirectoryEnrollmentProjection>> GetDirectoryProjectionAsync() =>
+		await GetDirectoryProjectionAsync(await GetQueryableAsync());
+
+	internal async Task<IQueryable<StudentDirectoryEnrollmentProjection>> GetDirectoryProjectionAsync(IQueryable<StudentEnrollment> scopedEnrollments)
 	{
-		var query = await GetQueryableAsync();
 		var standardQuery = await standards.GetQueryableAsync();
 		var stageQuery = await stages.GetQueryableAsync();
 		var mediumQuery = await mediums.GetQueryableAsync();
-		return from e in query
+		return from e in scopedEnrollments
 			join s in standardQuery.Where(s => s.TenantId == CurrentTenant.Id) on e.StandardId equals (Guid?)s.Id
 			join stage in stageQuery.Where(s => s.TenantId == CurrentTenant.Id) on s.EducationMediumStageId equals stage.Id
 			join medium in mediumQuery.Where(m => m.TenantId == CurrentTenant.Id) on stage.EducationMediumId equals medium.Id

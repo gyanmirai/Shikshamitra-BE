@@ -5,6 +5,13 @@
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <!-- C# Dev Kit's project-data writer requires .NET 10, while the backend uses the .NET 9 SDK. -->
+  <PropertyGroup Condition="'$(EnableProjectDataOnBuild)' == 'true'
+                            And '$(MSBuildRuntimeType)' == 'Core'
+                            And '$(MSBuildVersion)' &lt; '18.0'
+                            And $([System.IO.Path]::GetFileName('$(CustomAfterMicrosoftCommonTargets)')) == 'Microsoft.NET.ProjectData.targets'">
+    <EnableProjectDataOnBuild>false</EnableProjectDataOnBuild>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Roslynator.Analyzers" Version="4.12.4" />
     <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" Version="4.12.4" />

@@ -11,6 +11,8 @@ namespace ShikshaMitra.Finance.Fees.FeeRefund;
 /// <summary>Auditable refund workflow. Approval reserves funds; settlement mutates the fee ledger.</summary>
 public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+    public const string PooledConcessionCashKey = "PooledConcessionCash";
+
     public Guid? TenantId { get; private set; }
     public Guid? StudentId { get; private set; }
     public Guid? EmployeeId { get; private set; }

@@ -78,7 +78,8 @@ public class EfCoreChargeRequestRepository(
 		IReadOnlyCollection<Guid>? scopedStudentIds = null,
 		CancellationToken cancellationToken = default,
 		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null,
-		ChargeRequestReadScope? readScope = null)
+		ChargeRequestReadScope? readScope = null,
+		ChargeRequestListFilter? listFilter = null)
 	{
 		var chargeQuery = await GetQueryableAsync();
 		chargeQuery = chargeQuery.Where(r => r.AcademicYearId == academicYearId && r.SchoolDueDate == null);
@@ -122,6 +123,7 @@ public class EfCoreChargeRequestRepository(
 		}
 
 		columnFilters ??= [];
+		chargeQuery = ApplyListFilters(chargeQuery, listFilter);
 		chargeQuery = ChargeColumnFilterQuery.Apply(chargeQuery, chargeLineQuery,
 			await chargeCategoryRepository.GetQueryableAsync(), columnFilters);
 		// Class/division and user scope select requests, but their lifecycle uses the entire batch.
@@ -248,7 +250,8 @@ public class EfCoreChargeRequestRepository(
 		CancellationToken cancellationToken = default,
 		string? search = null,
 		IReadOnlyCollection<ChargeColumnFilter>? columnFilters = null,
-		ChargeRequestReadScope? readScope = null)
+		ChargeRequestReadScope? readScope = null,
+		ChargeRequestListFilter? listFilter = null)
 	{
 		var db = await GetDbContextAsync();
 
@@ -291,6 +294,7 @@ public class EfCoreChargeRequestRepository(
 			requestQuery = requestQuery.Where(r => r.ChargeName.ToLower().Contains(term) || r.PurposeDescription.ToLower().Contains(term));
 		}
 		columnFilters ??= [];
+		requestQuery = ApplyListFilters(requestQuery, listFilter);
 		requestQuery = ChargeColumnFilterQuery.Apply(requestQuery, chargeLines, db.Set<ChargeCategory>(), columnFilters);
 		// Get all in-scope request IDs.
 		var requestIds = await requestQuery.Select(r => r.Id).ToListAsync(cancellationToken);
@@ -306,6 +310,18 @@ public class EfCoreChargeRequestRepository(
 			workflows.Count(x => x.Value == ChargeWorkflowStatus.InProcess),
 			workflows.Count(x => x.Value == ChargeWorkflowStatus.Completed),
 			workflows.Count(x => x.Value == ChargeWorkflowStatus.Rejected));
+	}
+
+	private static IQueryable<ChargeRequest> ApplyListFilters(
+		IQueryable<ChargeRequest> requests, ChargeRequestListFilter? filter)
+	{
+		if (filter?.CategoryId is Guid categoryId)
+			requests = requests.Where(request => request.ChargeCategoryId == categoryId);
+		if (filter?.DueDateFrom is DateTimeOffset from)
+			requests = requests.Where(request => request.DueDate >= from);
+		if (filter?.DueDateBefore is DateTimeOffset before)
+			requests = requests.Where(request => request.DueDate < before);
+		return requests;
 	}
 
 	private static IQueryable<ChargeRequest> ApplyCompleteLineReadScope(

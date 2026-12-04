@@ -18,6 +18,8 @@ public class AdmissionFeeCollectionDto
 	public string StructureName { get; set; } = string.Empty;
 	public int StructureRevision { get; set; }
 	public decimal? TotalAmount { get; set; }
+	public decimal? FullYearTotal { get; set; }
+	public decimal? ScheduledFeeAmount { get; set; }
 	public decimal ConfirmedPaidAmount { get; set; }
 	public decimal PendingVerificationAmount { get; set; }
 	public decimal? OutstandingAmount { get; set; }

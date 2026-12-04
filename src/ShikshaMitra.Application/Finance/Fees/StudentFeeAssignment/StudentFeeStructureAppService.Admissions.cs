@@ -31,6 +31,9 @@ public partial class StudentFeeStructureAppService
 		}
 
 		var structure = await feeStructureRepository.GetAsync(source.StructureId!.Value);
+		var year = await academicYearRepository.GetAsync(source.AcademicYearId);
+		var board = await LoadAssignmentBoardAsync(source.BoardId);
+		var hasBoardDates = board != null && HasAssignmentBoardDates(board, year);
 		var details = await LoadAssignmentDetailsAsync(structure.Id);
 		var names = await LoadAssignmentHeadsAsync(details.Select(d => d.FeeHeadId).Distinct().ToList());
 		var terms = await LoadAssignmentTermsAsync(details.Where(d => d.IsVariable && !d.IsOneTime));
@@ -50,6 +53,8 @@ public partial class StudentFeeStructureAppService
 			{
 				Id = structure.Id, Name = structure.Name, RevisionNumber = structure.RevisionNumber,
 				AcademicYearId = source.AcademicYearId, StandardId = source.StandardId,
+				BoardStartDate = hasBoardDates ? DateTime.SpecifyKind(board!.StartDate.Date, DateTimeKind.Utc) : null,
+				BoardEndDate = hasBoardDates ? DateTime.SpecifyKind(board!.EndDate.Date, DateTimeKind.Utc) : null,
 				Total = details.Sum(detail => detail.Amount ?? 0m),
 				Policies = defaults.Values.OfType<ShikshaMitra.Domain.Finance.Policies.FinancePolicyVersion>()
 					.Where(p => p.PolicyType is "refund" or "collection").Select(ToAssignmentPolicy).ToList(),
@@ -71,7 +76,7 @@ public partial class StudentFeeStructureAppService
 			if (detail.IsOneTime || !detail.PaymentTermVersionId.HasValue) return false;
 			try
 			{
-				return MonthlyFeePricing.IsMonthlySchedule(scheduleResolver.ResolveFromTerms(detail, terms).Installments);
+				return MonthlyFeePricing.SupportsMonthlyPricing(scheduleResolver.ResolveFromTerms(detail, terms).Installments);
 			}
 			catch (BusinessException)
 			{
@@ -109,7 +114,7 @@ public partial class StudentFeeStructureAppService
 	public async Task<AdmissionAssignmentPreparation> PrepareAdmissionAsync(
 		AdmissionFinanceContext source, Guid accountId, IReadOnlyList<VariableFeeHeadAmountDto> variableHeads,
 		Guid? prorationPolicyVersionId = null, string? policyOverrideReason = null, bool requireOverrideReason = true,
-		AdmissionFeeAssignmentInput? configuration = null)
+		AdmissionFeeAssignmentInput? configuration = null, bool allowIncompletePreview = false)
 	{
 		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View) &&
 			!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.Add))
@@ -152,7 +157,7 @@ public partial class StudentFeeStructureAppService
 			? configuration?.AssignmentPolicyOverrideReason?.Trim() : prorationOverrideReason;
 		var prepared = await PrepareForContextAsync(input, new(accountId, source.StudentId, source.StandardId, source.BoardId,
 			source.MediumId, source.StructureRevision.Value, source.SourceRevision, source.JoiningDate, proration, source.ApplicationId,
-			IsProrationOverride: isOverride));
+			IsProrationOverride: isOverride), allowIncompletePreview: allowIncompletePreview);
 		for (var i = 0; i < prepared.Dues.Count; i++) prepared.Preview.Lines[i].DueFeeId = prepared.Dues[i].Id;
 		if (input.Policies.Count > 0) prepared.Preview.AdmissionProrationOverrideReason = prorationOverrideReason;
 		prepared.Preview.HasAdmissionAssignmentOverrides = input.Policies.Count > 0 || input.ServicePeriods.Count > 0;

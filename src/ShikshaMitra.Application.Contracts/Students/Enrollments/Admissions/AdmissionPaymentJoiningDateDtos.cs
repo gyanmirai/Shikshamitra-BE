@@ -58,9 +58,14 @@ public class SaveAdmissionPaymentJoiningDateDto
 public class AdmissionPaymentJoiningDatePreviewDto
 {
 	public DateTime JoiningDate { get; set; }
+	public bool IsPartial { get; set; }
 	public decimal TotalAmount { get; set; }
 	public decimal ScheduledAmount { get; set; }
 	public decimal ReductionAmount { get; set; }
+	public decimal? FullYearTotal { get; set; }
+	public string Currency { get; set; } = "INR";
+	public List<AssignmentHeadDto> Heads { get; set; } = [];
+	public List<StudentFeeAssignmentPreviewLineDto> Lines { get; set; } = [];
 	public FeeProrationResultDto? Proration { get; set; }
 	public AdmissionProrationPolicyDto? ProrationPolicy { get; set; }
 	public List<string> Warnings { get; set; } = [];

@@ -59,6 +59,8 @@ public class WithdrawalProrationService(IRepository<StudentFeeStructure, Guid> a
 			(original != null && (original.Version.PolicyId != assignment.ProrationPolicyId || evidence.ProrationPolicyVersionId != original.Version.Id)))
 			throw new BusinessException(ProrationPolicyErrorCodes.WithdrawalEvidenceInvalid);
 		var year = await years.GetAsync(x => x.TenantId == CurrentTenant.Id && x.Id == yearId);
+		var annualStart = evidence.AnnualCoverageStartDate?.Date ?? year.StartDate.Date;
+		var annualEnd = evidence.AnnualCoverageEndDate?.Date ?? year.EndDate.Date;
 		if (leavingDate.Date >= year.EndDate.Date) return new();
 		var joining = evidence.RegistrationJoiningDate ?? evidence.ChargeStartDate;
 		if (leavingDate.Date < joining.Date || leavingDate.Date < year.StartDate.Date)
@@ -121,14 +123,17 @@ public class WithdrawalProrationService(IRepository<StudentFeeStructure, Guid> a
 					var rate = head.EffectiveAmount ?? throw new BusinessException(ProrationPolicyErrorCodes.WithdrawalEvidenceInvalid);
 					if (lines.Any(line => !line.CoverageStartDate.HasValue || !line.CoverageEndDate.HasValue))
 						throw new BusinessException(ProrationPolicyErrorCodes.WithdrawalEvidenceInvalid);
-					revisedAmount = lines.Sum(line => MonthlyFeePricing.Calculate(calculator, rule, rate,
-						line.CoverageStartDate!.Value, line.CoverageEndDate!.Value, start, end).ProratedAmount);
+					revisedAmount = lines.Sum(line => MonthlyFeePricing.CalculateTerm(calculator, rule, rate,
+						line.CoverageStartDate!.Value, line.CoverageEndDate!.Value, annualStart, annualEnd, start, end).ProratedAmount);
 					explanation = "Recalculated each covered month using the saved monthly rate and proration policy.";
 				}
 				else
 				{
-					var calculated = AssignmentAmountCalculator.Calculate(calculator, rule, lines.Sum(x => x.ScheduledAmount),
-						year.StartDate, year.EndDate, start, end);
+					var pricingRule = head.UsesSelectedServicePeriodPricing
+						? AssignmentAmountCalculator.ApplySelectedServicePeriod(rule, annualStart, annualEnd, start, serviceEnd)
+						: rule;
+					var calculated = AssignmentAmountCalculator.Calculate(calculator, pricingRule, lines.Sum(x => x.ScheduledAmount),
+						annualStart, annualEnd, start, end);
 					revisedAmount = calculated.ProratedAmount;
 					explanation = calculated.Explanation;
 				}

@@ -35,6 +35,12 @@ public class StudentFeeAssignmentPreviewDto
 	public DateTime? RegistrationJoiningDate { get; set; }
 	public DateTime ChargeStartDate { get; set; }
 	public DateTime ChargeEndDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateTime? AnnualCoverageStartDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateTime? AnnualCoverageEndDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public decimal? FullYearTotal { get; set; }
 	public decimal ScheduledTotal { get; set; }
 	public decimal ProratedTotal { get; set; }
 	public decimal ReductionTotal { get; set; }

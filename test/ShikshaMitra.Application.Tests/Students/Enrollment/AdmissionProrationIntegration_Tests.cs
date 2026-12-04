@@ -28,14 +28,24 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await SaveJoiningAnswerAsync(fixture, year.StartDate.AddMonths(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
 		await ConfigureProrationAsync(fixture);
 		var collection = GetRequiredService<IAdmissionFeeCollectionAppService>();
+		var quote = await GetRequiredService<IAdmissionPaymentJoiningDateAppService>().PreviewAsync(
+			fixture.Application.Id, new()
+			{
+				JoiningDate = year.StartDate.AddMonths(2).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+			});
 		var prepared = await collection.PrepareAsync(fixture.Application.Id, new());
 		var before = (await AccountDuesAsync(prepared.AccountId!.Value)).Single();
+		quote.FullYearTotal.ShouldBe(12000m);
+		quote.TotalAmount.ShouldBe(before.OriginalAmount);
+		quote.Lines.Single().ProratedAmount.ShouldBe(before.OriginalAmount);
+		prepared.TotalAmount.ShouldBe(quote.TotalAmount);
 		await collection.CollectAsync(fixture.Application.Id, AdmissionCashPayment(before, 100m, "proration-handoff"));
 		await CompleteCollectibleDecisionAsync(fixture.Application.Id);
 		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "proration-finalize");
 		var onboardingSummary = await collection.GetSummaryAsync(fixture.Application.Id);
 		onboardingSummary.Proration!.PolicyVersion.ShouldBe(prepared.Proration!.PolicyVersion);
 		onboardingSummary.ConfirmedPaidAmount.ShouldBe(100m);
+		onboardingSummary.OutstandingAmount.ShouldBe(quote.TotalAmount - 100m);
 		await ActivateCollectibleOnboardingAsync(fixture, finalized);
 		var assignment = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentFeeStructure, Guid>>().GetAsync(x => x.StudentId == finalized.StudentId && x.AcademicYearId == fixture.YearId));
 		assignment.ProrationPolicyVersionId.ShouldBe(before.ProrationPolicyVersionId);

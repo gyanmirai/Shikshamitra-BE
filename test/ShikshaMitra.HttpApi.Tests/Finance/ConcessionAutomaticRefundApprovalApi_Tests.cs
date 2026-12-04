@@ -8,6 +8,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Audit;
+using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Finance.FeeCollectionTests;
 using ShikshaMitra.Finance.FeeRefunds;
@@ -48,9 +49,12 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 	}
 
 	[Theory]
-	[InlineData(true)]
-	[InlineData(false)]
-	public async Task Approval_of_paid_concession_obeys_automatic_refund_policy_and_replays_once(bool automatic)
+	[InlineData(false, null)]
+	[InlineData(true, "UPI")]
+	[InlineData(true, "Cheque")]
+	[InlineData(true, "Demand Draft (DD)")]
+	[InlineData(true, "Bank Transfer (NEFT/RTGS/IMPS)")]
+	public async Task Approval_of_paid_concession_obeys_automatic_refund_policy_and_replays_once(bool automatic, string? method)
 	{
 		using var maker = await CreatePersistedCheckerClientAsync();
 		var draft = await CreatePaidDraftAsync(automatic, maker);
@@ -72,6 +76,8 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		(await submission.Content.ReadFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(JsonOptions))!
 			.Data!.Status.ShouldBe(ConcessionRequestStatus.Pending);
 		using var checker = await CreatePersistedCheckerClientAsync();
+		var reviewerId = Guid.Parse(checker.DefaultRequestHeaders.GetValues("X-Test-UserId").Single());
+		await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, reviewerId, true);
 		var context = (await checker.GetFromJsonAsync<ConcessionApprovalContextDto>(
 			$"{BaseUrl}/{draft.ConcessionRequestId}/approval-context", JsonOptions))!;
 		var command = new ApproveConcessionRequestDto
@@ -81,6 +87,23 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 			IdempotencyKey = Guid.NewGuid().ToString("N"),
 		};
 		var url = $"{ConcessionRequestsBaseUrl}/{draft.ConcessionRequestId}/approve";
+		if (automatic)
+		{
+			var missing = await checker.PostAsJsonAsync(url, command, JsonOptions);
+			missing.IsSuccessStatusCode.ShouldBeFalse();
+		}
+		var impact = await PreviewDecisionAsync(checker, draft.ConcessionRequestId, context);
+		impact.RefundRequestAmount.ShouldBe(1538m);
+		if (automatic)
+		{
+			impact.RefundSources.Single().Amount.ShouldBe(1538m);
+			impact.AllowedRefundMethods.ShouldContain(method!);
+			command.RefundPayment = MakeRefundPayment(method!, impact.RefundPreviewFingerprint!);
+			command.RefundPayment.PreviewFingerprint = new string('A', 64);
+			var stale = await checker.PostAsJsonAsync(url, command, JsonOptions);
+			stale.IsSuccessStatusCode.ShouldBeFalse();
+			command.RefundPayment.PreviewFingerprint = impact.RefundPreviewFingerprint;
+		}
 		var approval = await checker.PostAsJsonAsync(url, command, JsonOptions);
 		await EnsureHttpSuccessAsync(approval);
 		var result = (await approval.Content.ReadFromJsonAsync<ConcessionApprovalResponseDto>(JsonOptions))!;
@@ -108,7 +131,10 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 			refund.CalculatedAmount.ShouldBe(1538m);
 			refund.ApprovedAmount.ShouldBe(1538m);
 			refund.ProcessedAmount.ShouldBe(0m);
-			refund.RefundMethod.ShouldBeNull();
+			refund.RefundMethod.ShouldBe(method);
+			result.RefundRequests.Single().Method.ShouldBe(method);
+			var recipientField = method is "UPI" or "Bank Transfer (NEFT/RTGS/IMPS)" ? "beneficiaryName" : "payeeName";
+			refund.PaymentDetails![recipientField]!.ToString().ShouldBe("Test Parent");
 			refund.OriginalReceiptId.ShouldNotBeNull();
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -126,6 +152,27 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 					x.Action == FinanceAuditActions.Approve);
 			audit.Single().ActorUserId.ShouldBe(checkerId);
 			await uow.CompleteAsync();
+		}
+
+		if (automatic)
+		{
+			var refund = result.RefundRequests.Single();
+			var payout = new RecordRefundPayoutDto
+			{
+				IdempotencyKey = Guid.NewGuid().ToString("N"), Method = "Cash",
+				Amount = refund.Amount, PaymentDate = DateTimeOffset.UtcNow,
+				ExpenseCategoryId = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services),
+				BankAccountId = await FeeRefundTestHelper.SeedSchoolBankAccountAsync(Factory.Services),
+				ExternalReference = Guid.NewGuid().ToString("N"),
+			};
+			var payoutUrl = $"/api/fee-refunds/{refund.RefundRequestId}/payout";
+			var mismatched = await checker.PostAsJsonAsync(payoutUrl, payout, JsonOptions);
+			mismatched.IsSuccessStatusCode.ShouldBeFalse();
+			payout.Method = method!;
+			var recorded = await checker.PostAsJsonAsync(payoutUrl, payout, JsonOptions);
+			await EnsureHttpSuccessAsync(recorded);
+			(await recorded.Content.ReadFromJsonAsync<FeeRefundRequestDto>(JsonOptions))!.Status
+				.ShouldBe(FeeRefundStatus.Processed);
 		}
 	}
 
@@ -168,13 +215,13 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		var url = createAndSubmit
 			? $"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}"
 			: $"{BaseUrl}/{draft.ConcessionRequestId}/submit";
-		var submission = await administrator.PostAsJsonAsync(url, command, JsonOptions);
+		var submission = await administrator.PostAsJsonAsync(url, automatic ? WithUpiRefund(command, preview.RefundPreviewFingerprint!) : command, JsonOptions);
 		await EnsureHttpSuccessAsync(submission);
 		var detail = (await submission.Content.ReadFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(JsonOptions))!.Data!;
 		detail.Status.ShouldBe(ConcessionRequestStatus.Approved);
 		detail.PaidConcessionAmount.ShouldBe(1538m);
 		detail.RefundRequests.Count.ShouldBe(automatic ? 1 : 0);
-		var replay = await administrator.PostAsJsonAsync(url, command, JsonOptions);
+		var replay = await administrator.PostAsJsonAsync(url, automatic ? WithUpiRefund(command, preview.RefundPreviewFingerprint!) : command, JsonOptions);
 		await EnsureHttpSuccessAsync(replay);
 		var refunds = (await administrator.GetFromJsonAsync<PagedResultDto<FeeRefundRequestDto>>(
 			$"/api/fee-refunds?studentId={draft.StudentId}&academicYearId={Factory.SeededAcademicYearId}", JsonOptions))!;
@@ -189,6 +236,114 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 			refund.Settlements.ShouldBeEmpty();
 		}
 	}
+
+	private static object WithUpiRefund(object command, string fingerprint)
+	{
+		var payload = JsonSerializer.SerializeToNode(command, JsonOptions)!.AsObject();
+		payload["refundPayment"] = JsonSerializer.SerializeToNode(MakeRefundPayment("UPI", fingerprint), JsonOptions);
+		return payload;
+	}
+
+	[Fact]
+	public async Task Cash_approval_rolls_back_when_short_then_pays_once_from_multiple_sources()
+	{
+		using var administrator = await CreatePersistedCheckerClientAsync();
+		var administratorId = Guid.Parse(administrator.DefaultRequestHeaders.GetValues("X-Test-UserId").Single());
+		await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, administratorId, true);
+		using var maker = await CreatePersistedCheckerClientAsync();
+		var draft = await CreatePaidDraftAsync(true, maker);
+		var context = (await administrator.GetFromJsonAsync<ConcessionApprovalContextDto>(
+			$"{BaseUrl}/{draft.ConcessionRequestId}/approval-context", JsonOptions))!;
+		var impact = await PreviewDecisionAsync(administrator, draft.ConcessionRequestId, context);
+		impact.CanCompleteCashRefund.ShouldBeTrue();
+		var category = await FeeRefundTestHelper.SeedRefundExpenseCategoryAsync(Factory.Services);
+		var firstSource = await SeedCashAsync(draft.StudentId, administratorId, 900m);
+		var command = new ApproveConcessionRequestDto
+		{
+			RequestConcurrencyStamp = impact.RequestConcurrencyStamp, PreviewFingerprint = impact.PreviewFingerprint,
+			IdempotencyKey = Guid.NewGuid().ToString("N"),
+			RefundPayment = new ConcessionRefundPaymentDto
+			{
+				Method = "Cash", PreviewFingerprint = impact.RefundPreviewFingerprint,
+				PaymentDetails = new() { ["receivedBy"] = "Test Parent" },
+				CashHandoverConfirmed = true, ExpenseCategoryId = category,
+			},
+		};
+		var approveUrl = $"{ConcessionRequestsBaseUrl}/{draft.ConcessionRequestId}/approve";
+		var cashUrl = $"/api/finance/cash-management?academicYearId={Factory.SeededAcademicYearId}";
+		var before = await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions);
+		var blocked = await administrator.PostAsJsonAsync(approveUrl, command, JsonOptions);
+		blocked.IsSuccessStatusCode.ShouldBeFalse();
+		(await blocked.Content.ReadAsStringAsync()).ShouldContain("Finance:CashManagement:InsufficientCash");
+		var unchanged = (await administrator.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
+			$"{BaseUrl}/{draft.ConcessionRequestId}", JsonOptions))!.Data!;
+		unchanged.Status.ShouldBe(ConcessionRequestStatus.Draft);
+		unchanged.RefundRequests.ShouldBeEmpty();
+		(await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions))!.AvailableCash.ShouldBe(before!.AvailableCash);
+
+		var secondSource = await SeedCashAsync(draft.StudentId, administratorId, 700m);
+		before = await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions);
+		var approval = await administrator.PostAsJsonAsync(approveUrl, command, JsonOptions);
+		await EnsureHttpSuccessAsync(approval);
+		var refund = (await approval.Content.ReadFromJsonAsync<ConcessionApprovalResponseDto>(JsonOptions))!.RefundRequests.Single();
+		refund.Status.ShouldBe(nameof(FeeRefundStatus.Processed));
+		refund.Method.ShouldBe("Cash");
+		var replay = await administrator.PostAsJsonAsync(approveUrl, command, JsonOptions);
+		await EnsureHttpSuccessAsync(replay);
+		(await replay.Content.ReadFromJsonAsync<ConcessionApprovalResponseDto>(JsonOptions))!
+			.RefundRequests.Single().RefundRequestId.ShouldBe(refund.RefundRequestId);
+		(await administrator.GetFromJsonAsync<CashPage>(cashUrl, JsonOptions))!.AvailableCash
+			.ShouldBe(before!.AvailableCash - 1538m);
+		var expenses = await administrator.GetFromJsonAsync<CashExpensePage>(
+			$"/api/finance/cash-management/expenses?academicYearId={Factory.SeededAcademicYearId}", JsonOptions);
+		var allocations = expenses!.Items.Where(x => x.SourceReference == firstSource || x.SourceReference == secondSource).ToList();
+		allocations.Count.ShouldBe(2);
+		allocations.Sum(x => x.Amount).ShouldBe(1538m);
+	}
+
+	private async Task<string> SeedCashAsync(Guid studentId, Guid actorId, decimal amount)
+	{
+		var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var id = Guid.NewGuid();
+		var reference = $"refund-cash-{id:N}";
+		await services.GetRequiredService<IRepository<CashCollection, Guid>>().InsertAsync(
+			new CashCollection(id, tenantId, Factory.SeededAcademicYearId, id, $"fixture:{id:N}", null,
+				reference, "Cash source", amount, DateTimeOffset.UtcNow.AddDays(-1), actorId, studentId, null));
+		await uow.CompleteAsync();
+		return reference;
+	}
+
+	private async Task<ConcessionApprovalPreviewDto> PreviewDecisionAsync(System.Net.Http.HttpClient actor,
+		Guid id, ConcessionApprovalContextDto context)
+	{
+		var response = await actor.PostAsJsonAsync($"{ConcessionRequestsBaseUrl}/{id}/approval-preview",
+			new PreviewConcessionApprovalDto
+			{
+				RequestConcurrencyStamp = context.RequestConcurrencyStamp, PreviewFingerprint = context.PreviewFingerprint,
+			}, JsonOptions);
+		await EnsureHttpSuccessAsync(response);
+		return (await response.Content.ReadFromJsonAsync<ConcessionApprovalPreviewDto>(JsonOptions))!;
+	}
+
+	private static ConcessionRefundPaymentDto MakeRefundPayment(string method, string fingerprint) => new()
+	{
+		Method = method,
+		PreviewFingerprint = fingerprint,
+		PaymentDetails = method switch
+		{
+			"UPI" => new() { ["beneficiaryName"] = "Test Parent", ["upiId"] = "test.parent@bank" },
+			"Bank Transfer (NEFT/RTGS/IMPS)" => new()
+			{
+				["beneficiaryName"] = "Test Parent", ["beneficiaryBankName"] = "Test Bank",
+				["beneficiaryAccountNumber"] = "00123456789", ["ifscCode"] = "TEST0123456",
+			},
+			_ => new() { ["payeeName"] = "Test Parent" },
+		},
+	};
 
 	private async Task<System.Net.Http.HttpClient> CreatePersistedCheckerClientAsync()
 	{

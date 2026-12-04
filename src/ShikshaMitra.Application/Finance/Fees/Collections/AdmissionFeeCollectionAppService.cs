@@ -73,6 +73,8 @@ public partial class AdmissionFeeCollectionAppService(
 			var pending = await Allocations.GetListAsync(a => pendingIds.Contains(a.FeeRecordMetadataId));
 			var pendingByDue = pending.GroupBy(a => a.DueFeeId).ToDictionary(g => g.Key, g => g.Sum(a => (decimal)a.Amount));
 			result.TotalAmount = rows.Sum(d => d.OriginalAmount);
+			result.FullYearTotal = current.FullYearTotal;
+			result.ScheduledFeeAmount = rows.Sum(d => d.ScheduledAmount);
 			result.PendingVerificationAmount = pending.Sum(a => (decimal)a.Amount);
 			result.ConfirmedPaidAmount = Math.Max(0m, rows.Sum(d => d.PaidAmount - d.RefundedAmount) - result.PendingVerificationAmount);
 			result.OutstandingAmount = rows.Sum(d => d.OutstandingAmount);
@@ -135,6 +137,8 @@ public partial class AdmissionFeeCollectionAppService(
 				result.ProrationPolicy = ProrationPolicy(calculated.Preview);
 				result.StructureName = calculated.Preview.StructureName; result.StructureRevision = calculated.Preview.RevisionNumber;
 				result.TotalAmount = result.OutstandingAmount = calculated.Preview.ProratedTotal;
+				result.FullYearTotal = calculated.Preview.FullYearTotal;
+				result.ScheduledFeeAmount = calculated.Preview.ScheduledTotal;
 				result.FeeHeads = calculated.Preview.Heads.Where(h => h.Included).Select(h => new AdmissionCollectionFeeHeadDto
 				{ FeeHeadId = h.FeeHeadId, FeeHeadName = h.FeeHeadName, TotalAmount = h.Obligation, OutstandingAmount = h.Obligation }).ToList();
 			}

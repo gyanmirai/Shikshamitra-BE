@@ -1,6 +1,7 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Receiving;
@@ -19,6 +20,10 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 		modelBuilder.Entity<LibraryStockReceipt>().Property(receipt => receipt.RecordedAt)
 			.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 			.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(ChargeRequest)) != null)
+			modelBuilder.Entity<ChargeRequest>().Property(request => request.DueDate)
+				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
 		// SQLite NUMERIC affinity otherwise coerces the decimal(18,2) boundary
 		// to 10000000000000000. Native PostgreSQL tests verify actual precision.
 		if (modelBuilder.Model.FindEntityType(typeof(Book)) != null)

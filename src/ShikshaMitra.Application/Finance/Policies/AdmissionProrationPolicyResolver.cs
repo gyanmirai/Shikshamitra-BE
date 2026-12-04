@@ -22,6 +22,7 @@ public class AdmissionProrationPolicyResolver(IRepository<ProrationPolicy, Guid>
 	{
 		if (structureId is { } id)
 		{
+			using var tracking = structures.DisableTracking();
 			var structure = await structures.FindAsync(x => x.Id == id && x.TenantId == tenant.Id);
 			if (structure?.GetExplicitProrationPolicyVersionId() is { } versionId)
 			{

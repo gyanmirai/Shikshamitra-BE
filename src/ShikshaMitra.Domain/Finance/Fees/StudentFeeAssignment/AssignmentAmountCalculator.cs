@@ -28,6 +28,26 @@ public static class AssignmentAmountCalculator
 		return amounts;
 	}
 
+	public static ProrationPolicyRuleSnapshot ApplySelectedServicePeriod(
+		ProrationPolicyRuleSnapshot rule, DateTime coverageStart, DateTime coverageEnd, DateTime start, DateTime end)
+	{
+		var admission = rule.ApplyOnAdmission ? rule.RuleType : ProrationRuleType.FullCharge;
+		var withdrawal = rule.ApplyOnEarlyWithdrawal
+			? rule.EarlyWithdrawalRuleType ?? (rule.RuleType == ProrationRuleType.MonthlyCutoff ? ProrationRuleType.FullMonthCharge : rule.RuleType)
+			: ProrationRuleType.FullCharge;
+		var useSelectedStart = start > coverageStart && admission == ProrationRuleType.FullCharge;
+		var useSelectedEnd = end < coverageEnd && withdrawal == ProrationRuleType.FullCharge;
+		if (!useSelectedStart && !useSelectedEnd) return rule;
+
+		return rule with
+		{
+			RuleType = admission == ProrationRuleType.FullCharge ? ProrationRuleType.FullMonthCharge : admission,
+			ApplyOnAdmission = true,
+			EarlyWithdrawalRuleType = withdrawal == ProrationRuleType.FullCharge ? ProrationRuleType.FullMonthCharge : withdrawal,
+			ApplyOnEarlyWithdrawal = true
+		};
+	}
+
 	public static ProrationCalculationResult Calculate(
 		ProrationPolicyCalculationService calculator, ProrationPolicyRuleSnapshot rule,
 		decimal amount, DateTime coverageStart, DateTime coverageEnd, DateTime start, DateTime end)
@@ -50,7 +70,8 @@ public static class AssignmentAmountCalculator
 			if (rule.CutoffDay is null or < 1 or > 31)
 				throw new BusinessException(AssignmentErrorCodes.ConfigurationInvalid);
 			var cutoff = Math.Min(rule.CutoffDay.Value, DateTime.DaysInMonth(period.Start.Year, period.Start.Month));
-			var factor = eligibleStart.Day <= cutoff ? 1m : rule.AfterCutoffAction == ProrationAfterCutoffAction.HalfCharge ? .5m : 0m;
+			var factor = eligibleStart == period.Start || eligibleStart.Day <= cutoff
+				? 1m : rule.AfterCutoffAction == ProrationAfterCutoffAction.HalfCharge ? .5m : 0m;
 			raw += amount / periods.Count * factor;
 		}
 		var result = calculator.Calculate(rule with { RuleType = ProrationRuleType.Daily },

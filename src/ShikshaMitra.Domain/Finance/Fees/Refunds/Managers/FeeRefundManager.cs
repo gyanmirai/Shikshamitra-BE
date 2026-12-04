@@ -59,6 +59,7 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
             reason ?? $"Approved concession {concessionRequestId}", financeFeeAccountId: financeFeeAccountId);
         request.PinConcession(assignmentId, concessionRequestId, receiptId, receiptNumber,
             calculationSnapshot, calculationHash);
+        request.ExtraProperties[FeeRefundRequest.PooledConcessionCashKey] = true;
         foreach (var line in lines)
             request.AddLine(ToEntity(request.Id, line));
         request.UseSimpleWorkflow(submittedBy, idempotencyKey, replacesRequestId);

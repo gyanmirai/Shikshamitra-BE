@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Domain.Finance.Policies;
+using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
@@ -36,13 +37,14 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 	}
 
 	[Theory]
-	[InlineData("2025-10-01", "2026-03-31", 1, "Second half")]
-	[InlineData("2025-04-01", "2025-09-30", 1, "First half")]
-	[InlineData("2025-09-30", "2025-10-01", 2, "First half")]
-	public async Task Manual_Service_Period_Allocates_Only_To_Overlapping_Terms(string start, string end, int count, string firstLabel)
+	[InlineData("2025-10-01", "2026-03-31", 1, "Second half", 7000)]
+	[InlineData("2025-04-01", "2025-09-30", 1, "First half", 7000)]
+	[InlineData("2025-09-30", "2025-10-01", 2, "First half", 2334)]
+	[InlineData("2025-08-01", "2025-10-31", 2, "First half", 3500)]
+	public async Task Manual_Service_Period_Allocates_Only_To_Overlapping_Terms(string start, string end, int count, string firstLabel, decimal expected)
 	{
 		using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
-		var input = await ReadyAssignmentAsync(amount: 12000m);
+		var input = await ReadyAssignmentAsync(withProration: true, amount: 14000m);
 		var service = GetRequiredService<IStudentFeeStructureAppService>();
 		var head = (await service.PreviewAsync(input)).Heads.Single();
 		input.ServicePeriods = [new() { FeeHeadId = head.FeeHeadId, Source = "ManualOverride",
@@ -50,15 +52,37 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		var preview = await service.PreviewAsync(input);
 		preview.Lines.Count.ShouldBe(count);
 		preview.Lines.OrderBy(x => x.Sequence).First().InstallmentLabel.ShouldContain(firstLabel);
-		preview.ProratedTotal.ShouldBe(12000m); // Full-charge pricing is unchanged.
+		preview.FullYearTotal.ShouldBe(14000m);
+		preview.Heads.Single().Obligation.ShouldBe(expected);
+		preview.ProratedTotal.ShouldBe(expected);
+		preview.Lines.Sum(x => x.ProratedAmount).ShouldBe(expected);
 		preview.Lines.Sum(x => x.AllocationPercentage).ShouldBe(100m);
 		input.PreviewToken = preview.PreviewToken;
 		var committed = await service.AssignAsync(input);
 		var rows = await GetRequiredService<IRepository<DueFee, Guid>>().GetListAsync(x => x.StudentId == input.StudentId);
 		rows.Count.ShouldBe(count);
-		rows.Sum(x => x.OriginalAmount).ShouldBe(12000m);
+		rows.Sum(x => x.OriginalAmount).ShouldBe(expected);
+		rows.OrderBy(x => x.InstallmentSequence).Select(x => x.DueDate).ShouldBe(preview.Lines.Select(x => x.DueDate));
 		(await service.GetByStudentIdAsync(input.StudentId, input.AcademicYearId)).Assignment!.Lines.Count.ShouldBe(count);
 		(await service.AssignAsync(input)).AssignmentId.ShouldBe(committed.AssignmentId);
+	}
+
+	[Fact]
+	public async Task Withdrawal_Uses_The_Saved_Annual_Fee_Service_Start()
+	{
+		using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
+		var (input, headId) = await VariableAssignmentAsync(false, false, fixedAmount: 14000m);
+		input.ServicePeriods = [new() { FeeHeadId = headId, Source = "ManualOverride",
+			StartDate = new(2025, 8, 1), EndDate = new(2025, 10, 31) }];
+		var service = GetRequiredService<IStudentFeeStructureAppService>();
+		var preview = await service.PreviewAsync(input);
+		preview.ProratedTotal.ShouldBe(3500m);
+		input.PreviewToken = preview.PreviewToken;
+		await service.AssignAsync(input);
+
+		var withdrawal = await WithUnitOfWorkAsync(() => GetRequiredService<WithdrawalProrationService>()
+			.PreviewAsync(input.StudentId, input.AcademicYearId, new(2025, 9, 30)));
+		withdrawal.Lines.Sum(x => x.Credit).ShouldBe(1166m);
 	}
 
 	[Fact]

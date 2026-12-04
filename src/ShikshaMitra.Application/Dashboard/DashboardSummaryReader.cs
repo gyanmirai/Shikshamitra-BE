@@ -44,7 +44,7 @@ public class DashboardSummaryReader(
 		}
 
 		await FilterByPermissionsAsync(summary);
-		await focusReader.ApplyAsync(summary);
+		await focusReader.ApplyAsync(sliceContext);
 		ApplySemanticMetadata(summary);
 
 		return summary;
@@ -274,17 +274,37 @@ public class DashboardSummaryReader(
 
 	private async Task FilterByPermissionsAsync(DashboardSummaryDto summary)
 	{
-		summary.KpiCards = await FilterWidgetsAsync(summary.KpiCards, Kpis);
-		summary.ActionItems = await FilterWidgetsAsync(summary.ActionItems, Actions);
-		summary.RiskAlerts = await FilterWidgetsAsync(summary.RiskAlerts, Risks);
-		summary.CalendarItems = await FilterWidgetsAsync(summary.CalendarItems, DashboardZones.Calendar);
-		summary.ModuleSnapshots = await FilterWidgetsAsync(summary.ModuleSnapshots, Modules);
-		summary.Announcements = await FilterWidgetsAsync(summary.Announcements, Announcements);
+		(IEnumerable<DashboardWidgetDto> Widgets, string Zone)[] zones =
+		[
+			(summary.KpiCards, Kpis),
+			(summary.ActionItems, Actions),
+			(summary.RiskAlerts, Risks),
+			(summary.CalendarItems, DashboardZones.Calendar),
+			(summary.ModuleSnapshots, Modules),
+			(summary.Announcements, Announcements)
+		];
+		var names = zones.SelectMany(zone => zone.Widgets
+			.SelectMany(widget => WidgetDefinitions.TryGetValue(widget.Id, out var definition) && definition.Zone == zone.Zone
+				? definition.RequiredPermissions
+				: Array.Empty<string>()))
+			.Distinct(StringComparer.Ordinal)
+			.ToArray();
+		var grants = names.Length == 0
+			? new MultiplePermissionGrantResult()
+			: await permissionChecker.IsGrantedAsync(names);
+
+		summary.KpiCards = FilterWidgets(summary.KpiCards, Kpis, grants);
+		summary.ActionItems = FilterWidgets(summary.ActionItems, Actions, grants);
+		summary.RiskAlerts = FilterWidgets(summary.RiskAlerts, Risks, grants);
+		summary.CalendarItems = FilterWidgets(summary.CalendarItems, DashboardZones.Calendar, grants);
+		summary.ModuleSnapshots = FilterWidgets(summary.ModuleSnapshots, Modules, grants);
+		summary.Announcements = FilterWidgets(summary.Announcements, Announcements, grants);
 	}
 
-	private async Task<List<DashboardWidgetDto>> FilterWidgetsAsync(
+	private static List<DashboardWidgetDto> FilterWidgets(
 		IEnumerable<DashboardWidgetDto> widgets,
-		string zone)
+		string zone,
+		MultiplePermissionGrantResult grants)
 	{
 		var filtered = new List<DashboardWidgetDto>();
 		foreach (var widget in widgets)
@@ -294,7 +314,8 @@ public class DashboardSummaryReader(
 				continue;
 			}
 
-			if (!await HasAllPermissionsAsync(definition.RequiredPermissions))
+			if (definition.RequiredPermissions.Length == 0 || !definition.RequiredPermissions.All(name =>
+				grants.Result.TryGetValue(name, out var grant) && grant == PermissionGrantResult.Granted))
 			{
 				continue;
 			}
@@ -306,17 +327,6 @@ public class DashboardSummaryReader(
 		}
 
 		return filtered;
-	}
-
-	private async Task<bool> HasAllPermissionsAsync(IEnumerable<string> permissionNames)
-	{
-		var hasRequirement = false;
-		foreach (var permissionName in permissionNames)
-		{
-			hasRequirement = true;
-			if (!await permissionChecker.IsGrantedAsync(permissionName)) return false;
-		}
-		return hasRequirement;
 	}
 
 	private static void AddSharedCalendarAndAnnouncements(DashboardSummaryDto summary)

@@ -12,7 +12,13 @@ namespace ShikshaMitra.Students.Records;
 [RemoteService(false)]
 public class StudentRecordsActorService(IdentityUserManager users) : ApplicationService, ITransientDependency
 {
-	public async Task<IdentityUser> EnsureActiveAsync()
+	public Task<IdentityUser> EnsureActiveAsync()
+	{
+		var read = StudentProfileReadContext.Get(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
+		return read == null ? LoadActiveActorAsync() : read.ReadAsync(nameof(EnsureActiveAsync), LoadActiveActorAsync);
+	}
+
+	private async Task<IdentityUser> LoadActiveActorAsync()
 	{
 		if (!CurrentTenant.Id.HasValue || !CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
 		var user = await users.FindByIdAsync(CurrentUser.Id.Value.ToString());

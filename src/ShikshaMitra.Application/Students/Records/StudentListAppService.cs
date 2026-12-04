@@ -212,10 +212,11 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 
 	public async Task<StudentPhotoDownloadDto?> GetPhotoAsync(Guid studentId)
 	{
+		using var profileRead = StudentProfileReadContext.Begin(CurrentUnitOfWork, studentId, CurrentTenant.Id, CurrentUser.Id);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		var student = await studentScopeAccessService.GetStudentAsync(studentId, nameof(GetPhotoAsync));
 		if (student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left)
-			await LazyServiceProvider.LazyGetRequiredService<StudentRecordReadGuard>().EnsureAsync(studentId, "photo");
+			await LazyServiceProvider.LazyGetRequiredService<StudentRecordReadGuard>().EnsurePhotoAsync(student);
 
 		if (string.IsNullOrWhiteSpace(student.PhotoBlobName))
 		{

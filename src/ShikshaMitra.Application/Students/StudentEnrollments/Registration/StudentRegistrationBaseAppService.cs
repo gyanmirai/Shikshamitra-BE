@@ -6,6 +6,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students.Records;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Registration;
 
@@ -80,8 +81,12 @@ public abstract class StudentRegistrationBaseAppService(
 		bool includeStudentRecords = false,
 		bool forProfileWrite = false)
 	{
-		var student = await studentRepository.GetRegistrationAggregateAsync(studentId)
-			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Student), studentId);
+		var read = includeStudentRecords && !forProfileWrite && LazyServiceProvider.LazyGetService<IUnitOfWorkManager>()?.Current is { } work
+			? StudentProfileReadContext.Get(work, CurrentTenant.Id, CurrentUser.Id, studentId)
+			: null;
+		var aggregate = read == null ? await studentRepository.GetRegistrationAggregateAsync(studentId)
+			: await read.ReadAsync("registration-student", () => studentRepository.GetRegistrationAggregateAsync(studentId));
+		var student = aggregate ?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Student), studentId);
 		await studentScopeAccessService.EnsureCanAccessStudentAsync(student, operation);
 		if (Array.Exists(RegistrationStatuses, status => status == student.Status))
 			await AuthorizationService.CheckAsync(forProfileWrite
@@ -95,7 +100,7 @@ public abstract class StudentRegistrationBaseAppService(
 			invalidStatusErrorCode);
 		if (!forProfileWrite && student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left)
 			await LazyServiceProvider.LazyGetRequiredService<StudentRecordReadGuard>()
-				.EnsureAsync(studentId, StudentRecordReadGuard.Section(operation));
+				.EnsureAsync(studentId, StudentRecordReadGuard.Section(operation), read);
 		if (forProfileWrite && student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left)
 		{
 			var recordsGuard = LazyServiceProvider.LazyGetRequiredService<StudentRecordWriteGuard>();

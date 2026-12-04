@@ -12,10 +12,12 @@ internal sealed class SelectCommandCapture : IObserver<DiagnosticListener>,
 	private readonly IDisposable _all;
 	private readonly List<IDisposable> _subscriptions = [];
 	private readonly string _table;
+	private readonly string? _database;
 
-	public SelectCommandCapture(string table)
+	public SelectCommandCapture(string table, string? database = null)
 	{
 		_table = table;
+		_database = database;
 		_all = DiagnosticListener.AllListeners.Subscribe(this);
 	}
 
@@ -30,6 +32,7 @@ internal sealed class SelectCommandCapture : IObserver<DiagnosticListener>,
 	public void OnNext(KeyValuePair<string, object?> value)
 	{
 		if (value.Key != RelationalEventId.CommandExecuted.Name || value.Value is not CommandExecutedEventData data) return;
+		if (_database != null && data.Command.Connection?.Database != _database) return;
 		var sql = data.Command.CommandText;
 		if (sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
 			&& sql.Contains(_table, StringComparison.Ordinal))

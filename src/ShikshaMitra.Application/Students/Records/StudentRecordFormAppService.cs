@@ -28,9 +28,11 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 {
 	public async Task<StudentRecordSectionSnapshotDto> GetSnapshotAsync(Guid studentId)
 	{
+		using var profileRead = access.BeginProfileRead(studentId);
 		await EnsurePermissionsAsync();
 		await access.EnsureWritableAsync(studentId);
-		var json = await CaptureAsync(studentId);
+		var sections = CurrentUnitOfWork == null ? null : new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
+		var json = await CaptureAsync(studentId, sections: sections);
 		return new() { Section = "registration-form", Snapshot = StudentRecordPayloadService.Hash(json), Data = JsonSerializer.Deserialize<JsonElement>(json) };
 	}
 	public async Task<StudentRecordChangeDto> SaveAsync(Guid studentId, SaveStudentRecordFormDto input)
@@ -98,11 +100,14 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 					after.Sources.Single(x => x.SubmissionId == source.SubmissionId).Values[field.Code])) return true;
 		return false;
 	}
-	private async Task<string> CaptureAsync(Guid studentId, StudentRecordRegistrationReadScope? readScope = null)
+	private async Task<string> CaptureAsync(Guid studentId, StudentRecordRegistrationReadScope? readScope = null,
+		StudentRecordSectionReadScope? sections = null)
 	{
-		var sources = readScope == null ? await customDetails.ReadAsync(studentId) : await customDetails.ReadAsync(studentId, readScope);
+		var sources = sections != null ? await customDetails.ReadAsync(studentId, sections)
+			: readScope != null ? await customDetails.ReadAsync(studentId, readScope) : await customDetails.ReadAsync(studentId);
 		if (sources.Count == 0) throw new BusinessException("Students:Records:InvalidCustomSource");
-		await projection.PopulateAsync(studentId, sources, true);
+		if (sections == null) await projection.PopulateAsync(studentId, sources, true);
+		else await projection.PopulateAsync(studentId, sources, true, sections);
 		if (!sources.Any(x => x.FormEditableFieldCodes.Count > 0)) throw new BusinessException("Students:Records:ReadOnly");
 		return StudentRecordPayloadService.Canonical(JsonSerializer.Serialize(StudentRecordCustomDetailsService.ToPayload(sources, true), StudentRecordPayloadService.JsonOptions));
 	}

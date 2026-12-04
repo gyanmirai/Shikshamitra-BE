@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
-using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
@@ -12,6 +11,7 @@ using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.SalaryStructure;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -323,36 +323,12 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 			Client,
 			$"SlipMonth{Guid.NewGuid():N}",
 			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-		await UpdateSalaryStructureAsync(
-			employee.Id,
-			new UpdateSalaryStructureDto
-			{
-				EarningComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "April Normalizer Earning",
-						Amount = 100m,
-						IsFixed = true,
-						IsTemp = false
-					}
-				},
-				DeductionComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "April Normalizer Deduction",
-						Amount = 10m,
-						IsFixed = true,
-						IsTemp = false
-					}
-				}
-			});
-		await GetPayrollItemAsync(employee.Id, "2026-04");
+		var documentId = await SeedIssuedSalarySlipAsync(employee.Id, "2026-04");
 
 		var slip = await GetSalarySlipResponseAsync(employee.Id, Uri.EscapeDataString(monthYear));
 
 		slip.MonthYear.ShouldBe("APRIL-2026");
+		slip.DocumentId.ShouldBe(documentId);
 	}
 
 	[Fact]
@@ -460,63 +436,37 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 		}
 	}
 
-	private async Task SeedFinalizedSalarySlipAsync(Guid employeeId, string monthYear)
+	private async Task<Guid> SeedIssuedSalarySlipAsync(Guid employeeId, string monthYear)
 	{
 		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var salarySlipRepository = scope.ServiceProvider.GetRequiredService<IRepository<SalarySlip, Guid>>();
+		var services = scope.ServiceProvider;
+		var currentTenant = services.GetRequiredService<ICurrentTenant>();
+		var uowManager = services.GetRequiredService<IUnitOfWorkManager>();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
+		var documentId = Guid.NewGuid();
 		using (currentTenant.Change(tenantId))
 		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{
-			var salarySlip = CreateSalarySlip(tenantId, employeeId, monthYear);
+			var snapshot = new PayrollRunItemSnapshot(Guid.NewGuid(), tenantId, monthYear, employeeId) { NetPay = 100m };
+			var salarySlip = await services.GetRequiredService<SalarySlipSnapshotWriter>().GenerateOrGetSalarySlipFromSnapshotAsync(
+				snapshot, [new("Basic", 100m)], [], [], DayCalculationType.TotalMonthDays);
 			salarySlip.FinalizeSlip();
-			await salarySlipRepository.InsertAsync(salarySlip, autoSave: false);
+			await services.GetRequiredService<ISalarySlipRepository>().UpdateAsync(salarySlip);
+			var facts = new SalarySlipDto
+			{
+				Id = salarySlip.Id,
+				EmployeeId = employeeId,
+				MonthYear = monthYear,
+				DocumentId = documentId,
+				DocumentRevision = 1,
+				NetSalary = 100m
+			};
+			await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().InsertAsync(new(
+				documentId, tenantId, salarySlip.Id, employeeId, monthYear, 1, DateTime.UtcNow,
+				Guid.Parse(TestAuthHandler.TestUserId), JsonSerializer.Serialize(facts), "%PDF-1.7"u8.ToArray()));
 			await uow.CompleteAsync();
 		}
-	}
-
-	private static SalarySlip CreateSalarySlip(Guid tenantId, Guid employeeId, string monthYear)
-	{
-		var constructor = typeof(SalarySlip).GetConstructor(
-			BindingFlags.Instance | BindingFlags.NonPublic,
-			binder: null,
-			[
-				typeof(Guid),
-				typeof(Guid?),
-				typeof(Guid),
-				typeof(string),
-				typeof(List<SalarySlipLineItem>),
-				typeof(List<SalarySlipLineItem>),
-				typeof(DateTime),
-				typeof(string)
-			],
-			modifiers: null);
-
-		constructor.ShouldNotBeNull();
-		return (SalarySlip)constructor.Invoke(
-		[
-			Guid.NewGuid(),
-			tenantId,
-			employeeId,
-			monthYear,
-			new List<SalarySlipLineItem>
-			{
-				new()
-				{
-					Name = "Basic",
-					Amount = 1000m,
-					IsFixed = true,
-					ComponentType = SalaryComponentType.Fixed,
-					DependOn = SalaryComponentDependency.None
-				}
-			},
-			new List<SalarySlipLineItem>(),
-			DateTime.UtcNow,
-			"Salary slip month normalizer test"
-		]);
+		return documentId;
 	}
 
 	private async Task<RunPayrollItem> GetPayrollItemAsync(Guid employeeId, string month)

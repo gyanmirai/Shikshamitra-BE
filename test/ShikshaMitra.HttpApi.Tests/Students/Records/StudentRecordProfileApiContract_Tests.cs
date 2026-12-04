@@ -32,11 +32,12 @@ public class StudentRecordProfileApiContract_Tests
 	{
 		typeof(StudentRecordProfileDto).GetProperty("Id")!.PropertyType.ShouldBe(typeof(Guid));
 		typeof(StudentRecordProfileDto).GetProperty("StudentId")!.PropertyType.ShouldBe(typeof(Guid));
+		typeof(StudentRecordProfileDto).GetProperty("HasPhoto").ShouldNotBeNull().PropertyType.ShouldBe(typeof(bool));
 		typeof(StudentRecordProfileDto).GetProperties().Select(item => item.Name).ShouldBe(
 		[
 			"Id", "StudentId", "FirstName", "MiddleName", "LastName", "GrNo", "GrNumber", "RollNo",
 			"StandardId", "StandardName", "DivisionId", "DivisionName", "AcademicMediumId", "AcademicMediumName",
-			"Status", "DateOfBirth", "Gender", "RecordsAccess", "EntrySource", "MaskedFields", "EnrollmentHistory", "AcademicYearId", "AdmissionOnboarding"
+			"Status", "DateOfBirth", "Gender", "HasPhoto", "RecordsAccess", "EntrySource", "MaskedFields", "EnrollmentHistory", "AcademicYearId", "AdmissionOnboarding"
 		], ignoreOrder: true);
 	}
 }

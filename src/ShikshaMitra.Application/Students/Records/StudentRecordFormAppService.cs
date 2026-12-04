@@ -28,8 +28,8 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 {
 	public async Task<StudentRecordSectionSnapshotDto> GetSnapshotAsync(Guid studentId)
 	{
-		using var profileRead = access.BeginProfileRead(studentId);
 		await EnsurePermissionsAsync();
+		using var profileRead = access.BeginProfileRead(studentId);
 		await access.EnsureWritableAsync(studentId);
 		var sections = CurrentUnitOfWork == null ? null : new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
 		var json = await CaptureAsync(studentId, sections: sections);

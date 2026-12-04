@@ -10,6 +10,7 @@ public static class StudentCertificatePdfRenderer
 {
 	public static byte[] Render(StudentCertificateResponseDto certificate, SchoolIdentityDocumentAssets? identity = null)
 	{
+		if (certificate.Template.Design != null) return StudentCertificateDesign.Render(certificate, identity);
 		QuestPDF.Settings.License = LicenseType.Community;
 		var content = certificate.Template.Document ?? StudentCertificateDocumentFactory.Create(certificate);
 		return Document.Create(document => document.Page(page =>

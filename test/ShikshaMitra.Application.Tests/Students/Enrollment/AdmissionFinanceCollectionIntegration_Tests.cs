@@ -376,7 +376,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         });
 
     [Fact]
-    public Task Admission_pending_instrument_should_reserve_balance_once_and_keep_verification_status_after_handoff() =>
+    public Task Admission_pending_instrument_should_reserve_once_and_require_verification_before_handoff() =>
         RunCertificationScenarioAsync(async () =>
         {
             var fixture = await CreateCollectibleAdmissionAsync("PendingInstrument");
@@ -395,22 +395,55 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             await AssertOneCollectionAsync(pending, prepared.AccountId.Value);
             var before = await fees.GetSummaryAsync(fixture.Application.Id);
             before.ConfirmedPaidAmount.ShouldBe(0m);
+            before.ConfirmedReceivedAmount.ShouldBe(0m);
+            before.RefundedAmount.ShouldBe(0m);
             before.PendingVerificationAmount.ShouldBe(300m);
             before.OutstandingAmount.ShouldBe(700m);
             before.Receipts.Single().Status.ShouldBe("pendingVerification");
+            (await Should.ThrowAsync<BusinessException>(() => CompleteCollectibleDecisionAsync(fixture.Application.Id)))
+                .Code.ShouldBe(AdmissionFeeSelectionErrorCodes.CollectionOrDeferralRequired);
+
+            var confirmedReceiptId = await ConfirmAdmissionInstrumentAsync(
+                pending.FeeReceiptId!.Value, pending.Id, prepared.AccountId.Value);
             await CompleteCollectibleDecisionAsync(fixture.Application.Id);
             var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "pending-finance-finalize");
             await ActivateCollectibleOnboardingAsync(fixture, finalized);
             var stored = await ReadAsync<FeeRecordMetadata>(pending.Id);
             stored.StudentId.ShouldBe(finalized.StudentId);
-            stored.Status.ShouldBe(FeeCollectionStatus.InReconciliation);
+            stored.Status.ShouldBe(FeeCollectionStatus.Partial);
             var after = await fees.GetSummaryAsync(fixture.Application.Id);
-            after.ConfirmedPaidAmount.ShouldBe(0m);
-            after.PendingVerificationAmount.ShouldBe(300m);
+            after.ConfirmedPaidAmount.ShouldBe(300m);
+            after.PendingVerificationAmount.ShouldBe(0m);
             after.OutstandingAmount.ShouldBe(700m);
-            after.Receipts.Single().Id.ShouldBe(pending.FeeReceiptId!.Value);
+            after.Receipts.Single().Id.ShouldBe(confirmedReceiptId);
+            after.Receipts.Single().Status.ShouldBe("confirmed");
             (await AccountDuesAsync(prepared.AccountId.Value)).Single().Id.ShouldBe(due.Id);
-            await AssertOneCollectionAsync(pending, prepared.AccountId.Value);
+            (await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<FeeRecordMetadata, Guid>>()
+                .CountAsync(m => m.FinanceFeeAccountId == prepared.AccountId.Value))).ShouldBe(1);
+        });
+
+    private Task<Guid> ConfirmAdmissionInstrumentAsync(Guid provisionalId, Guid transactionId, Guid accountId) =>
+        WithUnitOfWorkAsync(async () =>
+        {
+            var receiptRepository = GetRequiredService<IRepository<FeePaymentReceipt, Guid>>();
+            var provisional = await receiptRepository.GetAsync(provisionalId);
+            var metadata = await GetRequiredService<IRepository<FeeRecordMetadata, Guid>>().GetAsync(transactionId);
+            var final = new FeePaymentReceipt(Guid.NewGuid())
+            {
+                TenantId = provisional.TenantId, FeeCollectionTransactionId = transactionId,
+                AcademicYearId = provisional.AcademicYearId, BoardId = provisional.BoardId,
+                EducationMediumId = provisional.EducationMediumId, ReceiptScope = FeeReceiptScope.Fee,
+                ReceiptKind = FeeReceiptKind.FinalFee, TotalPaidAmount = provisional.TotalPaidAmount,
+                ReceiptDate = provisional.ReceiptDate, ReceiptNumber = "FIN-QA-CLEARED"
+            };
+            final.SetFinanceFeeAccount(accountId);
+            final.SetLinkedProvisionalReceiptId(provisional.Id);
+            await receiptRepository.InsertAsync(final, true);
+            provisional.MarkVerified(final.Id, "Instrument cleared.");
+            metadata.MarkPartial();
+            await receiptRepository.UpdateAsync(provisional, true);
+            await GetRequiredService<IRepository<FeeRecordMetadata, Guid>>().UpdateAsync(metadata, true);
+            return final.Id;
         });
 
     [Fact]
@@ -633,14 +666,39 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         });
 
     [Fact]
-    public Task Admission_collection_summary_should_show_net_confirmed_payment_after_a_refund() =>
+    public Task Admission_collection_summary_should_show_applied_credits_with_the_finance_balance() =>
+        RunCertificationScenarioAsync(async () =>
+        {
+            var fixture = await CreateCollectibleAdmissionAsync("SummaryCredits");
+            var fees = GetRequiredService<IAdmissionFeeCollectionAppService>();
+            var account = await fees.PrepareAsync(fixture.Application.Id, new());
+            var due = (await AccountDuesAsync(account.AccountId!.Value)).Single();
+            await WithUnitOfWorkAsync(async () =>
+            {
+                var repository = GetRequiredService<IRepository<DueFee, Guid>>();
+                var persisted = await repository.GetAsync(due.Id);
+                persisted.ApplyConcession(150m);
+                persisted.ApplyAdjustmentCredit(250m);
+                await repository.UpdateAsync(persisted, true);
+            });
+            var summary = await fees.GetSummaryAsync(fixture.Application.Id);
+            summary.TotalAmount.ShouldBe(1000m);
+            summary.ConcessionAmount.ShouldBe(150m);
+            summary.AdjustmentCreditAmount.ShouldBe(250m);
+            summary.OutstandingAmount.ShouldBe(600m);
+        });
+
+    [Theory]
+    [InlineData(300, 700)]
+    [InlineData(1000, 0)]
+    public Task Admission_collection_summary_should_show_net_confirmed_payment_after_a_refund(int paid, int outstanding) =>
         RunCertificationScenarioAsync(async () =>
         {
             var fixture = await CreateCollectibleAdmissionAsync("NetRefund");
             var fees = GetRequiredService<IAdmissionFeeCollectionAppService>();
             var account = await fees.PrepareAsync(fixture.Application.Id, new());
             var due = (await AccountDuesAsync(account.AccountId!.Value)).Single();
-            await fees.CollectAsync(fixture.Application.Id, AdmissionCashPayment(due, 300m, "net-refund-payment"));
+            await fees.CollectAsync(fixture.Application.Id, AdmissionCashPayment(due, paid, "net-refund-payment"));
             await WithUnitOfWorkAsync(async () =>
             {
                 var repository = GetRequiredService<IRepository<DueFee, Guid>>();
@@ -649,10 +707,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
                 await repository.UpdateAsync(persisted, true);
             });
             var summary = await fees.GetSummaryAsync(fixture.Application.Id);
-            summary.ConfirmedPaidAmount.ShouldBe(200m);
-            summary.OutstandingAmount.ShouldBe(700m);
-            summary.FeeHeads.Single().PaidAmount.ShouldBe(200m);
-            summary.FeeHeads.Single().OutstandingAmount.ShouldBe(700m);
+            summary.ConfirmedReceivedAmount.ShouldBe((decimal)paid);
+            summary.RefundedAmount.ShouldBe(100m);
+            summary.ConfirmedPaidAmount.ShouldBe(paid - 100m);
+            summary.OutstandingAmount.ShouldBe((decimal)outstanding);
+            summary.FeeHeads.Single().PaidAmount.ShouldBe(paid - 100m);
+            summary.FeeHeads.Single().RefundedAmount.ShouldBe(100m);
+            summary.FeeHeads.Single().OutstandingAmount.ShouldBe((decimal)outstanding);
+            summary.IsSettled.ShouldBe(outstanding == 0);
             summary.HasPaymentEvidence.ShouldBeTrue();
         });
 
@@ -713,6 +775,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             summary.Receipts.Single().Id.ShouldBe(visibleReceiptId);
             summary.Receipts.Single().Status.ShouldBe(cleared ? "confirmed" : "reversed");
             summary.ConfirmedPaidAmount.ShouldBe(cleared ? 300m : 0m);
+            summary.ConfirmedReceivedAmount.ShouldBe(cleared ? 300m : 0m);
+            summary.RefundedAmount.ShouldBe(0m);
             summary.PendingVerificationAmount.ShouldBe(0m);
             summary.OutstandingAmount.ShouldBe(cleared ? 700m : 1000m);
             summary.HasPaymentEvidence.ShouldBeTrue();

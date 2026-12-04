@@ -12,9 +12,9 @@ public class StudentModuleVisibilityPermissionContract_Tests
 	[Fact]
 	public void House_management_registers_exactly_three_canonical_actions()
 	{
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(34);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(35);
 		var actions = ShikshaMitraSubmodulePermissions.Students.Submodules.Values.SelectMany(item => item.Permissions).ToArray();
-		actions.Length.ShouldBe(115);
+		actions.Length.ShouldBe(117);
 		actions.Distinct().Count().ShouldBe(actions.Length);
 		const string feature = "Students.Records.HouseManagement";
 		ShikshaMitraSubmodulePermissions.Students.Submodules.ShouldContainKey(feature);
@@ -73,6 +73,7 @@ public class StudentModuleVisibilityPermissionContract_Tests
 				var expected = submoduleName switch
 				{
 					"Students.Portal.ProfilePhoto" => new[] { $"{submoduleName}.View", $"{submoduleName}.Add" },
+					"Students.Records.CertificateTemplates" => new[] { $"{submoduleName}.View", $"{submoduleName}.Add" },
 					"Students.Records.Birthdays" => new[] { $"{submoduleName}.View", $"{submoduleName}.OfficeScope.View" },
 					_ => new[] { $"{submoduleName}.View", $"{submoduleName}.Add", $"{submoduleName}.Delete" }
 				};
@@ -85,8 +86,8 @@ public class StudentModuleVisibilityPermissionContract_Tests
 	[Fact]
 	public void Portal_Photo_Adds_One_Feature_And_Two_Leaves_Without_Staff_Visibility()
 	{
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(34);
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Values.Sum(item => item.Permissions.Length).ShouldBe(115);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(35);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Values.Sum(item => item.Permissions.Length).ShouldBe(117);
 		ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.All.ShouldBe(new[] {
 			"Students.Portal.ProfilePhoto.View", "Students.Portal.ProfilePhoto.Add" });
 		// Mobile Student profile is association-based; it has no configurable staff navigation flag.
@@ -106,6 +107,14 @@ public class StudentModuleVisibilityPermissionContract_Tests
 	public void App_access_uses_the_existing_student_records_visibility()
 	{
 		foreach (var action in ShikshaMitraSubmodulePermissions.Students.Records_AppAccess.All)
+			NavigationVisibilityPrerequisites.GetPaths(action).Single().ShouldBe(new[] {
+				"ShikshaMitra.Module.Students", "ShikshaMitra.Module.Students.Records" });
+	}
+
+	[Fact]
+	public void Certificate_template_actions_use_student_records_visibility()
+	{
+		foreach (var action in ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.All)
 			NavigationVisibilityPrerequisites.GetPaths(action).Single().ShouldBe(new[] {
 				"ShikshaMitra.Module.Students", "ShikshaMitra.Module.Students.Records" });
 	}

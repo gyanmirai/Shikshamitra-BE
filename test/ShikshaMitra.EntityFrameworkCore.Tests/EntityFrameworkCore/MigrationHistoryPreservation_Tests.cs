@@ -63,6 +63,29 @@ public class MigrationHistoryPreservation_Tests
 		Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
 	}
 
+	[Fact]
+	public void Certificate_design_migration_generates_additive_scripts_and_matches_current_model()
+	{
+		using var db = CreateContext();
+		const string current = "20261204100000_AddStudentCertificateDesignTemplates";
+		var migrations = db.GetService<IMigrationsAssembly>().Migrations;
+		Assert.Contains(current, migrations.Keys);
+		var previous = migrations.Keys.Where(id => string.CompareOrdinal(id, current) < 0).Max();
+		var migrator = db.GetService<IMigrator>();
+		var upgrade = migrator.GenerateScript(previous, current);
+		var downgrade = migrator.GenerateScript(current, previous);
+		Assert.Contains("CREATE TABLE \"AppStudentCertificateDesignTemplates\"", upgrade);
+		Assert.Contains("CREATE TABLE \"AppStudentCertificateDesignRevisions\"", upgrade);
+		Assert.Contains("REFERENCES \"AppStudentCertificateDesignTemplates\" (\"Id\") ON DELETE RESTRICT", upgrade);
+		Assert.Contains("CREATE UNIQUE INDEX \"UX_CertificateDesignTemplate_Tenant_Type_Default\" ON \"AppStudentCertificateDesignTemplates\" (\"TenantId\", \"CertificateType\") WHERE \"IsDefault\" = true", upgrade);
+		Assert.DoesNotContain("ALTER TABLE \"AppStudentCertificateTemplates\"", upgrade);
+		Assert.DoesNotContain("ALTER TABLE \"AppStudentCertificates\"", upgrade);
+		Assert.Contains("DROP TABLE \"AppStudentCertificateDesignRevisions\"", downgrade);
+		Assert.Contains("DROP TABLE \"AppStudentCertificateDesignTemplates\"", downgrade);
+		Assert.False(db.Database.HasPendingModelChanges());
+		Assert.Equal(System.Data.ConnectionState.Closed, db.Database.GetDbConnection().State);
+	}
+
 	[Theory]
 	[InlineData("20260818113000_ProductionizeAdmissionWorkflowEngine", 2)]
 	[InlineData("20260903083026_HardenConcessionPolicyLifecycle", 3)]

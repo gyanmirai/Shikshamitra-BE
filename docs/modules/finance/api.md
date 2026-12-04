@@ -64,6 +64,20 @@ It applies the same reporting and action rules as the review-filtered worklists.
 | `GET /api/finance/dashboard/overview` | Fee Collection View for balances. Charges View for separate charges. Refund and Concession View for their respective worklists. | Current unpaid fee principal, overdue principal, balances by class, and open requests. Optional inclusive `from` and `to` dates filter by due date for balances and submission date for requests. Supply both dates together. |
 | `GET /api/finance/dashboard/activity` | Fee Collection View for receipts. Income and Expense View for their respective totals. | Confirmed fee-only amounts by receipt date, recorded payment-method amounts, and recognized accounts entries for inclusive `from` and `to` dates. Unassigned accounts entries require year-wide scope. |
 
+The optional `boardId`, `mediumId`, `classId` and `divisionId` values narrow fee payer queries within the
+already authorized academic scope. Selected fee scope applies to balances, receipts, payment
+methods and role-view refund amounts. Scoped overview reads are balance-only. Accounts activity
+uses the caller's authorized academic scope. With `roleView=true`, overview returns academic
+options for permitted fee payers. Academic class options include board and medium IDs and their
+individual display names. Work queues use the current review and payout grants.
+For a role-view overview without a due-date range, `balances.overdueAging` partitions the current
+overdue fee principal by effective due date into 1–30, 31–60, 61–90, and 91+ days. It uses the same
+school calendar, authorized payer scope, and outstanding principal as the overdue total. All
+four buckets are returned, including zero amounts. Separate charges are excluded.
+Activity returns the year-wide Accounts scope
+indicator and, with Refund View, the sum of paid settlements within the selected dates. Missing
+legacy settlement evidence in the period makes the total unavailable.
+
 Use ISO calendar dates (`YYYY-MM-DD`) within the academic year. Timestamp filters use India
 calendar boundaries. Payment method totals reflect recorded payments tied to confirmed fee
 receipts, including charges paid in those transactions. The
@@ -874,7 +888,7 @@ Account numbers, IFSC, UPI and payment references are masked; creator labels rem
 
 All rows, counts, totals, method breakdowns, details and exports preserve original student/admission-account scope.
 Coverage is explicitly limited to visible recorded activity; no bank balance or excluded amount/count is inferred.
-Mixed-scope cash batches expose individual authorized source shares only.
+Direct cash deposits appear as one credit and one deposit-panel row per batch when the caller can view every included source. Both use the same `CD-` batch reference and support a receipt breakdown. Mixed-scope cash batches expose individual authorized source shares only. Separate legacy credits keep their original references and activity dates.
 Batch evidence downloads are deliberately unavailable from this aggregate detail because a source file can contain inaccessible shares; the existing Cash Management endpoint retains its own authorization.
 
 Exports read all matching rows in the same repeatable-read snapshot, ignoring table page selection.

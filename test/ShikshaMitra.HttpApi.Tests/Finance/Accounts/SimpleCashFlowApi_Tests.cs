@@ -96,6 +96,30 @@ public class SimpleCashFlowApi_Tests : ShikshaMitraApiTestBase
         }
         var after = await ReadAsync(Client, $"/api/finance/cash-management?academicYearId={year}&pageSize=100");
         after.GetProperty("availableCash").GetDecimal().ShouldBe(0m);
+        var batch = Guid.NewGuid();
+        foreach (var amount in new[] { 1000m, 900m, 5000m })
+            await PostAsync(Client, $"/api/incomes?academicYearId={year}", new { idempotencyKey = Guid.NewGuid(),
+                name = $"Batch receipt {amount}", categoryId = category.GetProperty("id").GetGuid(), amount,
+                counterparty = "Cash Test Payer", paymentMethod = 0, paymentDate = DateTimeOffset.UtcNow,
+                categoryTags = Array.Empty<string>() });
+        using (var form = new MultipartFormDataContent())
+        {
+            form.Add(new StringContent(year.ToString()), "academicYearId");
+            form.Add(new StringContent(bank.ToString()), "bankAccountId");
+            form.Add(new StringContent("6900"), "expectedAmount");
+            form.Add(new StringContent(batch.ToString()), "idempotencyKey");
+            (await Client.PostAsync("/api/finance/cash-management/bulk-deposit", form)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+        var register = await ReadAsync(Client, $"/api/accounts/register?academicYearId={year}&direction=income&search=CD-{batch:N}&pageSize=1");
+        register.GetProperty("totalCount").GetInt32().ShouldBe(1);
+        var batchRow = register.GetProperty("items").EnumerateArray().Single();
+        batchRow.GetProperty("amount").GetDecimal().ShouldBe(6900m);
+        batchRow.GetProperty("source").GetString().ShouldBe("Cash deposit");
+        var batchDetail = await ReadAsync(Client, $"/api/accounts/register/Cash%20deposit/{batch}?academicYearId={year}");
+        batchDetail.GetProperty("depositReceipts").EnumerateArray()
+            .Select(x => x.GetProperty("amount").GetDecimal()).Order().ShouldBe(new[] { 900m, 1000m, 5000m });
+        var sourceRows = await ReadAsync(Client, $"/api/accounts/register?academicYearId={year}&direction=income&search=Batch%20receipt");
+        sourceRows.GetProperty("totalCount").GetInt32().ShouldBe(0);
         var detail = await ReadAsync(Client, $"/api/finance/cash-management/{remainingId}?academicYearId={year}");
         detail.GetProperty("supportingDocumentName").GetString().ShouldBe("deposit.pdf");
         var download = await Client.GetAsync($"/api/finance/cash-management/{remainingId}/supporting-document?academicYearId={year}");

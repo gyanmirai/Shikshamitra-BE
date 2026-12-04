@@ -26,6 +26,8 @@ List input accepts `boardId`, `mediumId`, and an optional India-calendar `startD
 
 Optional deposit evidence uses the existing tenant database file storage in the same unit of work. Each source exposes `supportingDocumentName` in its detail. `GET /api/finance/cash-management/{id}/supporting-document?academicYearId=...` downloads the file only after Cash View and original source/year scope checks. Bank destination and per-source deposit amount are preserved in `ExtraProperties` keyed by batch command, including legacy-held sources whose previous bank history remains unchanged. No schema change or historical cash backfill is needed.
 
+Bank Activity and Incomes use the batch command reference to present one row for a direct deposit when the caller can view all constituent postings. The details show the amount attributed to each original receipt. Bank Activity totals use the actual confirmed credit and Incomes uses recognized postings, so depositing legacy held cash cannot recognize it twice. Existing deposits use recorded batch evidence; separate legacy credits and ambiguous historical Income links remain individually traceable.
+
 The following sections describe compatible legacy endpoints and accounting behavior. Where an older selected-source expense or approval workflow is described, the current automatic pooled expense/direct deposit flow above is the staff workflow.
 
 Cash Management owns the custody balance for newly accepted cash. It does not change the meaning of a receipt or the student's paid allocations. Historical receipts and confirmed register entries are not replayed into new cash balances.

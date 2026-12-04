@@ -37,10 +37,11 @@ public class FinanceDashboardAppService(
     IConcessionRequestRepository concessionRepository,
     IFeeRefundRepository refundRepository,
     IAcademicYearRepository years,
-    IFinanceAcademicScopeAccessService userScope) : ApplicationService, IFinanceDashboardAppService
+    IFinanceAcademicScopeAccessService userScope,
+    FinanceDashboardPayerScope payerScope) : ApplicationService, IFinanceDashboardAppService
 {
     public async Task<FinanceDashboardOverviewDto> GetOverviewAsync(Guid academicYearId, DateOnly? from = null,
-        DateOnly? to = null, CancellationToken cancellationToken = default)
+        DateOnly? to = null, CancellationToken cancellationToken = default, FinanceDashboardFilter? filter = null, bool roleView = false)
     {
         await EnsureYearAsync(academicYearId);
         if (from.HasValue != to.HasValue)
@@ -53,13 +54,19 @@ public class FinanceDashboardAppService(
             period = AccountsRegisterPeriod.Resolve(from.Value.ToDateTime(TimeOnly.MinValue),
                 to.Value.ToDateTime(TimeOnly.MinValue), null, null);
         }
-        var visibleBalances = await CanReadAsync(Permissions.Fees_FeeCollections.View)
+        var canReadCollections = await CanReadAsync(Permissions.Fees_FeeCollections.View);
+        var visibleBalances = canReadCollections
             ? await balances.ReadDashboardBalancesAsync(academicYearId,
-                await CanReadAsync(Permissions.Fees_Charges.View), cancellationToken, from, to)
+                await CanReadAsync(Permissions.Fees_Charges.View), cancellationToken, from, to, filter,
+                includeAging: roleView && !period.HasValue)
             : null;
 
+        if (filter is { HasSelection: true } || (roleView && period.HasValue))
+            return new(visibleBalances, [], null);
+
+        var legacyAdminView = !roleView && (await userScope.GetCurrentUserScopeAsync()).IsAdmin;
         var work = new List<FinanceDashboardWorkDto>();
-        if (await CanReadAsync(Permissions.Fees_Concession.View))
+        if (legacyAdminView && await CanReadAsync(Permissions.Fees_Concession.View))
         {
             var visibleIds = await concessions.GetVisibleConcessionRequestIdsAsync(academicYearId);
             var rows = (await concessionRepository.GetQueryableAsync()).Where(request =>
@@ -73,14 +80,19 @@ public class FinanceDashboardAppService(
         }
 
         FinanceDashboardWorkDto? awaitingPayment = null;
-        if (await CanReadAsync(Permissions.Fees_Refund.View))
+        var canReadRefunds = await CanReadAsync(Permissions.Fees_Refund.View);
+        var canSeePayouts = legacyAdminView || canReadRefunds && await CanReadAsync(Permissions.Fees_Refund.Process);
+        if (canReadRefunds && canSeePayouts)
         {
-            var visibleIds = await refunds.GetVisibleRefundRequestIdsAsync(academicYearId);
+            var visibleIds = legacyAdminView
+                ? await refunds.GetVisibleRefundRequestIdsAsync(academicYearId)
+                : await refunds.GetDashboardVisibleRefundRequestIdsAsync(academicYearId);
             var query = (await refundRepository.GetQueryableAsync())
                 .Where(request => request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
-                    visibleIds.Contains(request.Id) &&
-                    (request.Status == FeeRefundStatus.Submitted || request.Status == FeeRefundStatus.UnderReview ||
-                     request.Status == FeeRefundStatus.Approved || request.Status == FeeRefundStatus.Failed));
+                    visibleIds.Contains(request.Id) && (legacyAdminView || request.WorkflowVersion == 1) &&
+                    ((legacyAdminView && (request.Status == FeeRefundStatus.Submitted || request.Status == FeeRefundStatus.UnderReview)) ||
+                     (canSeePayouts && request.Status == FeeRefundStatus.Approved) ||
+                     (legacyAdminView && request.Status == FeeRefundStatus.Failed)));
             var requests = await AsyncExecuter.ToListAsync(query.Select(request => new
                 {
                     request.Status, request.SubmittedAt, request.CreationTime,
@@ -96,16 +108,23 @@ public class FinanceDashboardAppService(
                 { Status = group.Key, Count = group.Count(), Amount = group.Sum(request => request.Amount) }).ToList();
             var approved = rows.SingleOrDefault(row => row.Status == FeeRefundStatus.Approved);
             var failed = rows.SingleOrDefault(row => row.Status == FeeRefundStatus.Failed);
+            if (legacyAdminView)
+                work.Add(new("refundReview", rows.Where(row =>
+                    row.Status is FeeRefundStatus.Submitted or FeeRefundStatus.UnderReview).Sum(row => row.Count)));
+            if (legacyAdminView)
+                work.Add(new("refundFailed", failed?.Count ?? 0, failed?.Amount ?? 0m));
             awaitingPayment = new("refundPayment", approved?.Count ?? 0, approved?.Amount ?? 0m);
-            work.Add(new("refundReview", rows.Where(row =>
-                row.Status is FeeRefundStatus.Submitted or FeeRefundStatus.UnderReview).Sum(row => row.Count)));
-            work.Add(new("refundFailed", failed?.Count ?? 0, failed?.Amount ?? 0m));
             work.Add(awaitingPayment);
         }
 
+        var academic = roleView && (canReadCollections || canReadRefunds)
+            ? await payerScope.ReadAcademicOptionsAsync(academicYearId, cancellationToken)
+            : default;
         return new(visibleBalances, work, awaitingPayment)
         {
-            ReviewWork = await ReadReviewWorkAsync(academicYearId, cancellationToken)
+            ReviewWork = await ReadReviewWorkAsync(academicYearId, cancellationToken),
+            AcademicClasses = academic.Classes,
+            AcademicDivisions = academic.Divisions
         };
     }
 
@@ -142,16 +161,62 @@ public class FinanceDashboardAppService(
     }
 
     public async Task<FinanceDashboardActivityDto> GetActivityAsync(Guid academicYearId, DateOnly from, DateOnly to,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, FinanceDashboardFilter? filter = null, bool roleView = false)
     {
         await EnsureYearAsync(academicYearId);
         await ValidatePeriodAsync(academicYearId, from, to, cancellationToken);
         var scope = await userScope.GetCurrentUserScopeAsync();
-        return await activity.ReadAsync(academicYearId, from, to,
+        var yearWide = scope.HasAcademicYearWideScope(academicYearId);
+        var result = await activity.ReadAsync(academicYearId, from, to,
             await CanReadAsync(Permissions.Fees_FeeCollections.View),
             await CanReadAsync(Permissions.Accounts_IncomeTracking.View),
             await CanReadAsync(Permissions.Accounts_ExpenseTracking.View),
-            scope.HasAcademicYearWideScope(academicYearId), cancellationToken);
+            yearWide, cancellationToken, filter);
+        if (!roleView) return result;
+
+        return result with
+        {
+            YearWideAccounts = yearWide,
+            PaidRefunds = await ReadPaidRefundsAsync(academicYearId, from, to, filter, cancellationToken)
+        };
+    }
+
+    private async Task<decimal?> ReadPaidRefundsAsync(Guid academicYearId, DateOnly from, DateOnly to,
+        FinanceDashboardFilter? filter, CancellationToken cancellationToken)
+    {
+        if (!await CanReadAsync(Permissions.Fees_Refund.View)) return null;
+
+        var (start, end) = AccountsRegisterPeriod.Resolve(from.ToDateTime(TimeOnly.MinValue),
+            to.ToDateTime(TimeOnly.MinValue), null, null);
+        var startAt = new DateTimeOffset(start, TimeSpan.Zero);
+        var endAt = new DateTimeOffset(end, TimeSpan.Zero);
+        var visibleIds = await refunds.GetDashboardVisibleRefundRequestIdsAsync(academicYearId);
+        var requests = (await refundRepository.GetQueryableAsync()).Where(request =>
+            request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
+            visibleIds.Contains(request.Id));
+        if (filter is { HasSelection: true })
+        {
+            var payers = await payerScope.FilterAsync(await payerScope.ReadAsync(academicYearId, cancellationToken),
+                academicYearId, filter);
+            var students = payers.Placements.Select(row => row.StudentId);
+            var accounts = payers.Accounts.Select(row => row.Id);
+            requests = requests.Where(request => request.FinanceFeeAccountId.HasValue
+                ? accounts.Contains(request.FinanceFeeAccountId.Value)
+                : request.StudentId.HasValue && students.Contains(request.StudentId.Value));
+        }
+
+        var processedRequests = requests.Where(request => request.Status == FeeRefundStatus.Processed);
+        var legacy = await AsyncExecuter.ToListAsync(processedRequests.Where(request =>
+                request.ProcessedAmount > 0 &&
+                !request.Settlements.Any(settlement => settlement.Status == FeeRefundSettlementStatus.Processed))
+            .Select(request => request.ProcessedAt), cancellationToken);
+        if (legacy.Any(date => !date.HasValue || date.Value >= startAt && date.Value < endAt)) return null;
+
+        var payouts = await AsyncExecuter.ToListAsync(processedRequests.SelectMany(request => request.Settlements)
+            .Where(settlement => settlement.Status == FeeRefundSettlementStatus.Processed)
+            .Select(settlement => new { settlement.SettlementDate, settlement.Amount }), cancellationToken);
+        return payouts.Where(payout => payout.SettlementDate >= startAt && payout.SettlementDate < endAt)
+            .Sum(payout => payout.Amount);
     }
 
     private Task<bool> CanReadAsync(string permission) => AuthorizationService.IsGrantedAsync(permission);

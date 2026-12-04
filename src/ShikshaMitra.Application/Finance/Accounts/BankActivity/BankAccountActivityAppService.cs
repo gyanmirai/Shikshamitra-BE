@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Settings;
@@ -26,7 +27,7 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
  IRepository<TransactionCategory, Guid> categories, FinanceScopeAccessService scope, IUserScopeService userScopes,
  IUnitOfWorkManager units) : ApplicationService, IBankAccountActivityAppService
 {
-	private sealed record Context(BankAccount Bank, AcademicYear Year, IQueryable<BankActivityFact> Facts, BankActivityCoverage Coverage, BankActivityCapabilities Capabilities, bool CanOpenCollections, bool CanOpenRefunds);
+	private sealed record Context(BankAccount Bank, AcademicYear Year, IQueryable<BankActivityFact> Facts, IQueryable<BankActivityFact> Shares, BankActivityCoverage Coverage, BankActivityCapabilities Capabilities, bool CanOpenCollections, bool CanOpenRefunds);
 	[UnitOfWork(IsDisabled = true)]
 	public async Task<BankActivityPage> GetAsync(Guid id, BankActivityQuery query)
 	{
@@ -44,15 +45,25 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 		if (string.IsNullOrEmpty(movementKey) || movementKey.Length > 200) throw new BusinessException(BankActivityErrorCodes.InvalidQuery);
 		using var snapshot = units.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.RepeatableRead }, requiresNew: true);
 		var context = await ContextAsync(id, academicYearId);
-		var fact = await AsyncExecuter.FirstOrDefaultAsync(context.Facts.Where(x => x.Key == movementKey)) ?? throw new EntityNotFoundException();
+		var fact = await AsyncExecuter.FirstOrDefaultAsync(context.Facts.Where(x => x.Key == movementKey))
+			?? await AsyncExecuter.FirstOrDefaultAsync(context.Shares.Where(x => x.Key == movementKey))
+			?? throw new EntityNotFoundException();
 		var detail = Map(fact, context);
 		if (!detail.CanOpenSource) throw new AbpAuthorizationException();
 		detail.Notes = fact.Notes;
 		detail.Allocations = (JsonSerializer.Deserialize<List<Allocation>>(fact.AllocationsJson, JsonOptions) ?? [])
 		 .GroupBy(x => x.Category).Select(g => new BankActivityAllocation(g.Key, g.Sum(x => x.Amount))).ToList();
-		if (fact.DepositId.HasValue)
+		if (fact.BatchId is { } batchId && !fact.CashSourceId.HasValue)
 		{
-			var credits = await AsyncExecuter.ToListAsync(context.Facts.Where(x => x.Panel == "activity" && x.DepositId == fact.DepositId && x.BankConfirmationStatus == (int) BankActivityConfirmationStatus.CreditConfirmed));
+			detail.DepositReceipts = await AsyncExecuter.ToListAsync(context.Shares
+				.Where(x => x.BatchId == batchId && x.Panel == "deposits")
+				.OrderBy(x => x.ReceiptReference).ThenBy(x => x.DepositId)
+				.Select(x => new CashDepositReceiptDto(x.ReceiptReference ?? "", x.Counterparty, x.CreditedAmount)));
+			detail.Credits = [new(fact.CreditedAmount, fact.BankCreditAt ?? fact.OccurredAt, fact.Reference)];
+		}
+		else if (fact.DepositId.HasValue)
+		{
+			var credits = await AsyncExecuter.ToListAsync(context.Shares.Where(x => x.Panel == "activity" && x.DepositId == fact.DepositId && x.BankConfirmationStatus == (int) BankActivityConfirmationStatus.CreditConfirmed));
 			detail.Credits = credits.OrderBy(x => x.OccurredAt).Select(x => new BankActivityCredit(x.Incoming, x.OccurredAt, Mask(x.Reference))).ToList();
 		}
 		// Source files can cover a whole pooled batch and must not be delegated to partial-scope viewers.
@@ -77,10 +88,14 @@ public partial class BankAccountActivityAppService(IBankActivityQuerySource sour
 		var canOpenRefunds = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View);
 		facts = BankActivityQueryRules.AuthorizedSlices(facts, income, expense, cash, canOpenCollections);
 		var current = await userScopes.GetAssignedAcademicScopeAsync(CurrentUser.GetId());
-		facts = BankActivityQueryRules.Scope(facts, await scope.GetScopedStudentIdsQueryAsync(), await scope.GetScopedFeeAccountIdsQueryAsync(), current.HasAcademicYearWideScope(academicYearId));
+		var students = await scope.GetScopedStudentIdsQueryAsync();
+		var accounts = await scope.GetScopedFeeAccountIdsQueryAsync();
+		var manual = current.HasAcademicYearWideScope(academicYearId);
+		var scoped = BankActivityQueryRules.Scope(facts, students, accounts, manual);
+		var shares = BankActivityQueryRules.ScopeShares(facts, students, accounts, manual);
 		var at = new DateTimeOffset(Clock.Now.ToUniversalTime());
 		var enabled = bank.IsActive && (!bank.EffectiveFrom.HasValue || bank.EffectiveFrom <= at) && (!bank.EffectiveTo.HasValue || bank.EffectiveTo >= at);
-		return new(bank, year, facts, new() { Income = income, Expense = expense, Cash = cash }, new()
+		return new(bank, year, scoped, shares, new() { Income = income, Expense = expense, Cash = cash }, new()
 		{
 			CanAddIncome = enabled && income && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Accounts_IncomeTracking.Add),
 			CanAddExpense = enabled && expense && await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Accounts_ExpenseTracking.Add),

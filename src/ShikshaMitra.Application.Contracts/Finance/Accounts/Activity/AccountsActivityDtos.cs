@@ -72,6 +72,7 @@ public sealed class AccountsActivityDetailDto : AccountsActivityRowDto
     public List<AccountsAllocationDto> Allocations { get; set; } = [];
     public List<AccountsPaymentDto> Payments { get; set; } = [];
     public List<AccountsCategoryAmountDto> CategoryAmounts { get; set; } = [];
+    public List<ShikshaMitra.Finance.Accounts.CashManagement.CashDepositReceiptDto> DepositReceipts { get; set; } = [];
 }
 public sealed record AccountsAllocationDto(string Name, string? Period, decimal Amount,
     DateTime? CoverageStartDate = null, DateTime? CoverageEndDate = null);

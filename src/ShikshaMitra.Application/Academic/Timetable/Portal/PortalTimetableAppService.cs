@@ -174,10 +174,9 @@ public class PortalTimetableAppService(
                 }
             }
             // Breaks belong to the class slot configuration even when saved lesson slots omit them.
-            foreach (var group in config?.SlotGroups.Where(x => x.ActiveDays.Contains(dayIndex)) ?? [])
-                foreach (var slot in group.TimeSlots.Where(x => x.SlotType == SlotType.Break))
-                    if (!day.Periods.Any(x => x.StartDateTime == At(day.Date, slot.StartTime) && x.EndDateTime == At(day.Date, slot.EndTime)))
-                        day.Periods.Add(Break(slot.Id, slot.StartTime, slot.EndTime, slot.BreakType, day.Date));
+            foreach (var slot in config?.GetBreaksForDay(dayIndex) ?? [])
+                if (!day.Periods.Any(x => x.StartDateTime == At(day.Date, slot.StartTime) && x.EndDateTime == At(day.Date, slot.EndTime)))
+                    day.Periods.Add(Break(slot.Id, slot.StartTime, slot.EndTime, slot.BreakType, day.Date));
             day.Periods = day.Periods.OrderBy(x => x.StartDateTime).ThenBy(x => x.PeriodId).ToList();
             foreach (var halfDay in exceptions.Where(x => x.DayType == DayType.HalfDay))
             {

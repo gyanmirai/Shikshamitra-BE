@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
@@ -60,6 +61,10 @@ public class LectureSlotConfig : FullAuditedAggregateRoot<Guid>, IMultiTenant
     {
         SlotGroups.Add(group);
     }
+
+    public IEnumerable<LectureSlotTimeSlot> GetBreaksForDay(int day) =>
+        SlotGroups.Where(group => group.AppliesToDay(day))
+            .SelectMany(group => group.TimeSlots.Where(slot => slot.SlotType == SlotType.Break));
 
     public void ClearSlotGroups()
     {

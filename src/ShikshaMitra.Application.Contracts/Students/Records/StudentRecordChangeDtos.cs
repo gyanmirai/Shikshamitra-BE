@@ -49,7 +49,7 @@ public class StudentDivisionChangeOptionsDto
 	public List<StudentDivisionChangeOptionDto> Divisions { get; set; } = [];
 }
 public sealed record StudentDivisionChangeOptionDto(Guid Id, string Name);
-public class StudentRecordChangeQueryDto : PagedAndSortedResultRequestDto
+public class StudentRecordChangeQueryDto : PagedAndSortedResultRequestDto, IValidatableObject
 {
 	public bool ApprovableOnly { get; set; }
 	public Guid? BoardId { get; set; }
@@ -59,6 +59,14 @@ public class StudentRecordChangeQueryDto : PagedAndSortedResultRequestDto
 	public Guid? StudentId { get; set; }
 	public Guid? AcademicYearId { get; set; }
 	public string? Status { get; set; }
+	public DateTimeOffset? CreatedFrom { get; set; }
+	public DateTimeOffset? CreatedBefore { get; set; }
+
+	public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+	{
+		if (CreatedFrom >= CreatedBefore)
+			yield return new ValidationResult("Created before must be later than created from.", [nameof(CreatedBefore)]);
+	}
 }
 public class StudentRecordDecisionDto
 {

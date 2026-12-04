@@ -14,6 +14,19 @@ internal static class AdmissionSiblingFamilyLink
 
 	public static bool HasOwnContact(AdmissionApplicant applicant) => applicant.ExtraProperties.ContainsKey(ContactKey);
 
+	internal static Guid? ReadSourceApplicantId(AdmissionApplicant applicant)
+	{
+		var json = applicant.GetProperty<string>(ProofKey);
+		if (string.IsNullOrWhiteSpace(json)) return null;
+		try
+		{
+			var link = JsonSerializer.Deserialize<FamilyLink>(json);
+			return link is { Version: 1 } && link.FamilyId == applicant.FamilyId && link.ConfirmedBy != Guid.Empty &&
+				link.SourceApplicantId != Guid.Empty && link.SourceApplicantId != applicant.Id ? link.SourceApplicantId : null;
+		}
+		catch (JsonException) { return null; }
+	}
+
 	public static void Capture(AdmissionApplicant applicant, Guid sourceApplicantId, Guid actorId, DateTime now)
 	{
 		if (sourceApplicantId == Guid.Empty || sourceApplicantId == applicant.Id || actorId == Guid.Empty)

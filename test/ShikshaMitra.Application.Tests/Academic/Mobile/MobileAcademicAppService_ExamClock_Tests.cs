@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using NSubstitute;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Curriculum.Settings;
+using ShikshaMitra.Students.StudentEnrollments;
 using Shouldly;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -68,6 +69,9 @@ public partial class MobileAcademicAppService_Tests
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, false); using var identity = SignIn(f.User.Id);
 		var today = MobileAcademicContextAppService.SchoolToday;
+		// This legacy enrollment predates the assigned paper and has no saved admission date.
+		f.Enrollment.CreationTime = DateTime.SpecifyKind(today.AddDays(-1).AddHours(12), DateTimeKind.Utc);
+		await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(f.Enrollment, true);
 		var other = await Insert(new Subject(Guid.NewGuid(), tenantId, "Unassigned paper", "#008967", f.Student.AcademicMediumId));
 		f.Exam.AddSubject(new ExamSubject(Guid.NewGuid(), f.Exam.Id, other.Id, today.AddDays(1), today.AddHours(9), today.AddHours(10), 100, 35));
 		f.Exam.ChangeStatus(ExamStatus.Published);

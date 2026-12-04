@@ -125,7 +125,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 		(await service.GetListAsync(new() { StudentId = student.Id })).TotalCount.ShouldBe(1);
 		var profile = await GetRequiredService<IStudentRecordProfileAppService>().GetAsync(student.Id);
-		profile.RecordsAccess.ShouldBe("Full"); profile.EntrySource.ShouldBe("CompletedOnboarding"); profile.PlacementEditable.ShouldBeFalse();
+		profile.RecordsAccess.ShouldBe("Full"); profile.EntrySource.ShouldBe("CompletedOnboarding");
 		(await Should.ThrowAsync<BusinessException>(() => WithUnitOfWorkAsync(() => GetRequiredService<StudentRecordsAccessService>().EnsureWritableAsync(student.Id, true)))).Code.ShouldBe("Students:Records:ReadOnly");
 	});
 

@@ -6,6 +6,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Timetable;
+using ShikshaMitra.Academic.Timetable.Timetables;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
@@ -40,6 +42,86 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 {
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 	private const string DirectoryView = ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View;
+
+	[Theory, TestTier(TestTraits.Tiers.Critical)]
+	[InlineData("timetable", ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View)]
+	[InlineData("subject-performance", ShikshaMitraSubmodulePermissions.Academics.Dashboard.View)]
+	[InlineData("learning-tasks", ShikshaMitraSubmodulePermissions.Academics.HomeworkAndAssignment_LearningTasks.View)]
+	[InlineData("exams", ShikshaMitraSubmodulePermissions.Academics.Examination_ScheduleExam.View)]
+	public async Task Academic_profile_HTTP_requires_profile_and_exact_academic_grants(string section, string academicView)
+	{
+		var record = await CreateRecordAsync();
+		var actor = await CreateActorAsync(scopeRecord: record);
+		var route = $"/api/students/records/{record.StudentId}/academic/{section}?academicYearId={record.YearId}";
+
+		using var studentOnly = AsActor(actor, DirectoryView);
+		using var academicOnly = AsActor(actor, academicView);
+		using var allowed = AsActor(actor, $"{DirectoryView},{academicView}");
+		using var unscoped = AsActor(await CreateActorAsync(), $"{DirectoryView},{academicView}");
+		(await studentOnly.GetAsync(route)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await academicOnly.GetAsync(route)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var scopedResult = await allowed.GetAsync(route);
+		scopedResult.StatusCode.ShouldBe(HttpStatusCode.OK, await scopedResult.Content.ReadAsStringAsync());
+		using var payload = JsonDocument.Parse(await scopedResult.Content.ReadAsStringAsync());
+		payload.RootElement.GetProperty("data").GetProperty("studentId").GetGuid().ShouldBe(record.StudentId);
+		payload.RootElement.GetProperty("data").GetProperty("academicYearId").GetGuid().ShouldBe(record.YearId);
+		using var denied = await unscoped.GetAsync(route);
+		denied.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await denied.Content.ReadAsStringAsync()).ShouldContain(UserScopeErrorCodes.AccessDenied);
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Academic_profile_HTTP_uses_saved_enrollment_for_the_selected_historical_year()
+	{
+		var record = await CreateRecordAsync();
+		var historicalYearId = await InTenantAsync(TenantId, async services =>
+		{
+			var year = await services.GetRequiredService<AcademicYearManager>()
+				.CreateAsync($"History-{Guid.NewGuid():N}", new DateTime(2018, 6, 1), new DateTime(2019, 5, 31));
+			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, true);
+			var board = await services.GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE);
+			await services.GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(board, true);
+			var medium = await services.GetRequiredService<EducationMediumManager>().CreateAsync(board.Id, "Historical English");
+			await services.GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(medium, true);
+			var stage = await services.GetRequiredService<EducationMediumStageManager>().CreateAsync(medium.Id, "Historical stage");
+			await services.GetRequiredService<IRepository<EducationMediumStage, Guid>>().InsertAsync(stage, true);
+			var standard = await services.GetRequiredService<StandardManager>().CreateAsync(stage.Id, "Historical class", 6, null);
+			await services.GetRequiredService<IRepository<Standard, Guid>>().InsertAsync(standard, true);
+			var division = await services.GetRequiredService<DivisionManager>().CreateAsync(standard.Id, "Historical A", 30);
+			await services.GetRequiredService<IRepository<Division, Guid>>().InsertAsync(division, true);
+			var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, record.StudentId, year.Id,
+				standard.Id, division.Id, 12, admissionEffectiveDate: year.StartDate);
+			enrollment.Deactivate(year.EndDate);
+			await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment, true);
+			var timetable = new Timetable(Guid.NewGuid(), TenantId, standard.Id, division.Id);
+			timetable.AddSlot(new(Guid.NewGuid(), timetable.Id, TimetableDayOfWeek.Tuesday, 1,
+				new TimeOnly(10, 0), new TimeOnly(10, 15), SlotType.Break));
+			timetable.Publish();
+			await services.GetRequiredService<ITimetableRepository>().InsertAsync(timetable, true);
+			return year.Id;
+		});
+		var route = $"/api/students/records/{record.StudentId}/academic/timetable";
+		const string grants = DirectoryView + "," + ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View;
+		using var allowed = AsActor(await CreateActorAsync(tenantWide: true), grants);
+		using var historicalResponse = await allowed.GetAsync($"{route}?academicYearId={historicalYearId}");
+		historicalResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await historicalResponse.Content.ReadAsStringAsync());
+		var historical = (await historicalResponse.Content.ReadFromJsonAsync<Result<StudentProfileTimetable>>(JsonOptions))!.Data!;
+		historical.Availability.ShouldBe("available");
+		historical.Periods.Single().Day.ShouldBe("Tuesday");
+		historical.Periods.Single().IsBreak.ShouldBeTrue();
+
+		using var currentResponse = await allowed.GetAsync($"{route}?academicYearId={record.YearId}");
+		currentResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await currentResponse.Content.ReadAsStringAsync());
+		var current = (await currentResponse.Content.ReadFromJsonAsync<Result<StudentProfileTimetable>>(JsonOptions))!.Data!;
+		current.Availability.ShouldBe("noPublishedTimetable");
+		current.Periods.ShouldBeEmpty();
+
+		var restrictedActor = await CreateActorAsync(scopeRecord: record);
+		using var currentClassOnly = AsActor(restrictedActor, grants);
+		using var denied = await currentClassOnly.GetAsync($"{route}?academicYearId={historicalYearId}");
+		denied.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await denied.Content.ReadAsStringAsync()).ShouldContain(UserScopeErrorCodes.AccessDenied);
+	}
 
 	[Theory, TestTier(TestTraits.Tiers.Critical)]
 	[InlineData("settings/publish", "Students.Records.Settings.View")]
@@ -162,6 +244,10 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		using var profile = await foreign.GetAsync($"/api/students/records/{record.StudentId}/profile");
 		profile.StatusCode.ShouldBe(HttpStatusCode.NotFound, await profile.Content.ReadAsStringAsync());
 		(await profile.Content.ReadAsStringAsync()).ShouldNotContain(record.Name);
+		using var foreignAcademic = AsActor(actor,
+			DirectoryView + "," + ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View, foreignTenant);
+		using var timetable = await foreignAcademic.GetAsync($"/api/students/records/{record.StudentId}/academic/timetable?academicYearId={record.YearId}");
+		timetable.StatusCode.ShouldBe(HttpStatusCode.NotFound, await timetable.Content.ReadAsStringAsync());
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]

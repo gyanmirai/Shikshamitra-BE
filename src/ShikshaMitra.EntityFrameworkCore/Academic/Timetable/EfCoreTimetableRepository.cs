@@ -3,8 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Timetable.Timetables;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp.Domain.Repositories.EntityFrameworkCore;
 using Volo.Abp.EntityFrameworkCore;
@@ -23,6 +27,66 @@ public class EfCoreTimetableRepository(
             .Include(x => x.Slots)
                 .ThenInclude(s => s.Subjects)
             .FirstOrDefaultAsync(x => x.StandardId == standardId && x.DivisionId == divisionId);
+    }
+
+    public async Task<IReadOnlyList<PublishedTimetableSlot>?> ReadPublishedSlotsAsync(Guid? tenantId,
+        Guid standardId, Guid divisionId, Guid mediumId)
+    {
+        var db = await GetDbContextAsync();
+        var query =
+            from timetable in db.Set<Timetables.Timetable>()
+            where timetable.TenantId == tenantId && timetable.StandardId == standardId &&
+                timetable.DivisionId == divisionId && timetable.Status == TimetableStatus.Published
+            join slot in db.Set<TimetableSlot>() on timetable.Id equals slot.TimetableId into slotRows
+            from slot in slotRows.DefaultIfEmpty()
+            join entry in db.Set<TimetableSlotSubject>() on (Guid?)slot!.Id equals entry.TimetableSlotId into entryRows
+            from entry in entryRows.DefaultIfEmpty()
+            join subject in db.Set<Subject>().Where(x => x.TenantId == tenantId && x.EducationMediumId == mediumId)
+                on (Guid?)entry!.SubjectId equals subject.Id into subjectRows
+            from subject in subjectRows.DefaultIfEmpty()
+            join teacher in db.Set<Employee>().Where(x => x.TenantId == tenantId)
+                on entry!.TeacherId equals teacher.Id into teacherRows
+            from teacher in teacherRows.DefaultIfEmpty()
+            join room in db.Set<Room>().Where(x => x.TenantId == tenantId)
+                on entry!.RoomId equals room.Id into roomRows
+            from room in roomRows.DefaultIfEmpty()
+            select new
+            {
+                SlotId = (Guid?)slot!.Id,
+                Day = (TimetableDayOfWeek?)slot.Day,
+                Sequence = (int?)slot.Sequence,
+                StartTime = (TimeOnly?)slot.StartTime,
+                EndTime = (TimeOnly?)slot.EndTime,
+                Type = (SlotType?)slot.SlotType,
+                slot.ElectiveGroupId,
+                SubjectId = (Guid?)entry!.SubjectId,
+                SubjectName = subject!.Name,
+                subject.Color,
+                Status = (SubjectMasterStatus?)subject.Status,
+                TeacherId = (Guid?)teacher!.Id,
+                teacher.FirstName,
+                teacher.LastName,
+                room!.RoomName
+            };
+        var rows = await query.ToListAsync();
+        // A published week without saved slots can still display configured breaks.
+        if (rows.Count == 0)
+            return null;
+
+        return rows.Where(row => row.SlotId.HasValue).GroupBy(row => row.SlotId)
+            .Select(group =>
+            {
+                var slot = group.First();
+                var subjects = group.Where(row => row.SubjectId.HasValue)
+                    .Select(row => new PublishedTimetableSubject(row.SubjectId!.Value, row.SubjectName,
+                        row.Color, row.Status,
+                        row.TeacherId.HasValue
+                            ? string.Join(" ", new[] { row.FirstName, row.LastName }.Where(name => !string.IsNullOrWhiteSpace(name)))
+                            : null,
+                        row.RoomName)).ToList();
+                return new PublishedTimetableSlot(slot.Day!.Value, slot.Sequence!.Value, slot.StartTime!.Value,
+                    slot.EndTime!.Value, slot.Type!.Value, slot.ElectiveGroupId, subjects);
+            }).ToList();
     }
 
     public async Task<List<Timetables.Timetable>> GetByStandardIdAsync(Guid standardId)

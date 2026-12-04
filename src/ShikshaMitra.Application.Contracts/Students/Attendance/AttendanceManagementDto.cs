@@ -50,6 +50,7 @@ public class AttendanceSummaryDayDto
 	public AttendanceStatus Status { get; set; }
 	public bool Late { get; set; }
 	public bool HalfDay { get; set; }
+	public bool HasApprovedLeave { get; set; }
 	public string? Remarks { get; set; }
 	public bool Expected { get; set; }
 	public string? ExclusionReason { get; set; }

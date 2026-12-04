@@ -50,6 +50,7 @@ public class StudentRecordProfileAppService
 
 	public async Task<StudentRecordProfileDto> GetAsync(Guid studentId, Guid? academicYearId = null)
 	{
+		using var profileRead = access.BeginProfileRead(studentId);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		var recordsAccess = await access.EnsureReadableAsync(studentId);
 		var query = await students.GetQueryableWithoutAutoIncludesAsync();
@@ -76,7 +77,6 @@ public class StudentRecordProfileAppService
 		})) ?? throw new EntityNotFoundException(typeof(Student), studentId);
 		result.RecordsAccess = recordsAccess.Access;
 		result.EntrySource = recordsAccess.EntrySource;
-		result.PlacementEditable = recordsAccess.PlacementEditable;
 		if (recordsAccess.Access == "Full")
 		{
 			var enrollmentQuery = await enrollmentScope.GetQueryableAsync();
@@ -101,7 +101,7 @@ public class StudentRecordProfileAppService
 				result.AcademicYearId = academicYearId;
 				result.StandardId = selected?.StandardId; result.StandardName = selected?.StandardName;
 				result.DivisionId = selected?.DivisionId; result.DivisionName = selected?.DivisionName; result.RollNo = selected?.RollNumber;
-				var projection = await AsyncExecuter.FirstOrDefaultAsync((await enrollmentScope.GetDirectoryProjectionAsync())
+				var projection = await AsyncExecuter.FirstOrDefaultAsync((await enrollmentScope.GetDirectoryProjectionAsync(enrollmentQuery))
 					.Where(x => x.Enrollment.StudentId == studentId && x.Enrollment.AcademicYearId == academicYearId)
 					.OrderByDescending(x => x.Enrollment.CreationTime).Select(x => new { x.MediumId, x.MediumName }));
 				result.AcademicMediumId = projection?.MediumId ?? Guid.Empty; result.AcademicMediumName = projection?.MediumName;

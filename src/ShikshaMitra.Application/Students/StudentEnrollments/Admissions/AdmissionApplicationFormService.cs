@@ -159,7 +159,7 @@ public partial class AdmissionApplicationFormService(
 			var value = input.Values.FirstOrDefault(value => string.Equals(value.FieldCode, code, StringComparison.OrdinalIgnoreCase));
 			if (string.IsNullOrWhiteSpace(code) || !allowed.Contains(code) || !visibleCodes.Contains(code) ||
 				writableCodes != null && !writableCodes.Contains(code) || value == null || string.IsNullOrWhiteSpace(AdmissionApplicationValueConverter.Unwrap(value.ValueJson)))
-				throw new BusinessException(AdmissionApplicationErrorCodes.ValidationFailed, "Automatic field hints must refer to writable parent answers in this save.")
+				throw new BusinessException(AdmissionApplicationErrorCodes.ValidationFailed, "Automatic field hints must refer to writable registration answers in this save.")
 					.WithData("FieldCode", code);
 			hints.Add(code);
 		}
@@ -241,7 +241,8 @@ public partial class AdmissionApplicationFormService(
 				field.BindingKey?.StartsWith("Guardian.", StringComparison.OrdinalIgnoreCase) == true &&
 				!string.Equals(field.BindingKey, "Guardian.Relationship", StringComparison.OrdinalIgnoreCase)));
 			input = ProtectAutomaticOccupationAliases(definition, input, genericParent ? sibling?.Relationship : null, automaticCodes, writableCodes ?? visibleCodes);
-			if (automaticCodes.Count > 0 && sibling != null)
+			if (!parentAuthor && automaticCodes.Count > 0 && applicant != null &&
+				(sibling != null || AdmissionSiblingFamilyLink.ReadSourceApplicantId(applicant).HasValue))
 				prefill = await LazyServiceProvider.LazyGetRequiredService<AdmissionSiblingRegistrationPrefillService>().ProjectAsync(applicant!, instance,
 					definition, existingValues.Select(value => new AdmissionFormValueDto { FieldCode = value.FieldCode, ValueJson = value.ValueJson }).ToList());
 		}

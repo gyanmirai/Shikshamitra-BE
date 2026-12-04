@@ -45,6 +45,7 @@ public partial class ExamAppService(
 	IRepository<StudentElectiveSelection, Guid> studentElectiveSelectionRepository,
 	IRepository<ExamMark, Guid> examMarkRepository,
 	IRepository<Student, Guid> studentRepository,
+	IRepository<StudentEnrollment, Guid> studentEnrollmentRepository,
 	IRepository<GradingScale, Guid> gradingScaleRepository,
 	IRepository<ExamSubjectDivision, Guid> examSubjectDivisionRepository,
 	IRepository<ExamMarksWorkflowState, Guid> examMarksWorkflowStateRepository,
@@ -989,11 +990,20 @@ public partial class ExamAppService(
 	public async Task<GetExamMarksResponseDto> GetMarksAsync(GetExamMarksInput input)
 	{
 		var exam = await examRepository.GetAsync(input.ExamId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
+		await EnsureMarksDivisionAccessAsync(exam, input.DivisionId);
+		if (input.StandardId.HasValue && input.StandardId != exam.StandardId)
+			throw new UserFriendlyException("Selected class does not belong to this exam.");
 
 		var examSubject = exam.ExamSubjects.FirstOrDefault(s => s.SubjectId == input.SubjectId)
 			?? throw new UserFriendlyException("Subject not found in this exam");
 		var (studentQuery, electiveGroupId) = await GetEligibleStudentsQueryAsync(exam, input.SubjectId, input.DivisionId);
+		var lateEnrollments = await GetLateExamEnrollmentsAsync(exam, examSubject, input.DivisionId);
+		var lateEnrollmentDates = (await AsyncExecuter.ToListAsync(lateEnrollments
+			.Where(enrollment => studentQuery.Any(student => student.Id == enrollment.StudentId &&
+				student.AcademicYearId == enrollment.AcademicYearId))
+			.Select(enrollment => new { enrollment.StudentId, enrollment.AttendanceStartDate, enrollment.CreationTime })))
+			.ToDictionary(enrollment => enrollment.StudentId, enrollment => DateOnly.FromDateTime(
+				enrollment.AttendanceStartDate ?? ExamScheduleStatusResolver.GetInstitutionNow(enrollment.CreationTime)));
 		// Keep the existing CLR search and null-first roll ordering while loading only display fields.
 		var allStudents = await AsyncExecuter.ToListAsync(studentQuery.Select(student => new
 		{
@@ -1001,6 +1011,7 @@ public partial class ExamAppService(
 			student.FirstName,
 			student.MiddleName,
 			student.LastName,
+			student.GrNumber,
 			student.GrNo,
 			student.RollNo
 		}));
@@ -1012,12 +1023,12 @@ public partial class ExamAppService(
 		{
 			var q = input.Search.Trim().ToLower();
 			allStudents = allStudents.Where(s =>
-				($"{s.FirstName} {s.MiddleName} {s.LastName}").ToLower().Contains(q)
-				|| (s.GrNo?.ToString() ?? string.Empty).Contains(q)
+				string.Join(" ", new[] { s.FirstName, s.MiddleName, s.LastName }.Where(name => !string.IsNullOrWhiteSpace(name))).ToLower().Contains(q)
+				|| (s.GrNumber ?? s.GrNo?.ToString() ?? string.Empty).ToLower().Contains(q)
 				|| (s.RollNo?.ToString() ?? string.Empty).Contains(q)).ToList();
 		}
 
-		allStudents = allStudents.OrderBy(s => s.RollNo).ToList();
+		allStudents = allStudents.OrderBy(s => s.RollNo).ThenBy(s => s.Id).ToList();
 
 		var totalCount = allStudents.Count;
 		var totalPages = (int) Math.Ceiling(totalCount / (double) input.PageSize);
@@ -1072,15 +1083,16 @@ public partial class ExamAppService(
 			return new StudentExamMarksItemDto
 			{
 				StudentId = student.Id,
-				StudentName = $"{student.FirstName} {student.MiddleName} {student.LastName}".Trim(),
-				GrNo = student.GrNo?.ToString(),
+				LateEnrollmentDate = lateEnrollmentDates.TryGetValue(student.Id, out var lateDate) ? lateDate : null,
+				StudentName = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }.Where(name => !string.IsNullOrWhiteSpace(name))),
+				GrNo = student.GrNumber ?? student.GrNo?.ToString(),
 				RollNo = student.RollNo?.ToString(),
 				ObtainedMarks = mark?.MarksObtained,
 				TotalMarks = examSubject.TotalMarks,
 				PassingMarks = examSubject.PassingMarks,
 				Grade = assigned ? GetGrade(mark!.MarksObtained, examSubject.TotalMarks ?? 0) : null,
 				Feedback = mark?.Feedback,
-				Status = assigned ? 1 : 0,
+				Status = mark != null && (mark.MarksObtained.HasValue || mark.AttendanceStatus != ExamAttendanceStatus.Present) ? 1 : 0,
 				AttendanceStatus = mark != null ? (int) mark.AttendanceStatus : (int) ExamAttendanceStatus.Present,
 				GradeScalingId = examSubject.GradeScalingId
 			};
@@ -1105,6 +1117,7 @@ public partial class ExamAppService(
 			CurrentPage = input.Page,
 			PageSize = input.PageSize,
 			TotalCount = totalCount,
+			EligibleCount = allStudents.Count(student => !lateEnrollmentDates.ContainsKey(student.Id)),
 			TotalPages = totalPages,
 			Items = items
 		};
@@ -1123,7 +1136,14 @@ public partial class ExamAppService(
 		var student = await studentRepository.GetAsync(studentId);
 		var divisionId = student.DivisionId
 			?? throw new UserFriendlyException("Student is not assigned to a division.");
-		EnsureDivisionBelongsToExam(exam, divisionId);
+		await EnsureMarksDivisionAccessAsync(exam, divisionId);
+		if (!await AsyncExecuter.AnyAsync((await GetEnrolledExamStudentsQueryAsync(exam.StandardId, [divisionId]))
+			.Where(candidate => candidate.Id == studentId)))
+			throw new UserFriendlyException("Student is not actively enrolled in the selected exam division.");
+		var lateEnrollments = await GetLateExamEnrollmentsAsync(exam, examSubject, divisionId);
+		if (await AsyncExecuter.AnyAsync(lateEnrollments.Where(enrollment =>
+			enrollment.StudentId == studentId && enrollment.AcademicYearId == student.AcademicYearId)))
+			throw new UserFriendlyException(LateExamEnrollmentMessage);
 		await EnsureStudentCanTakeSubjectAsync(exam, subjectId, student);
 		await EnsureMarksEditableAsync(examId, subjectId, divisionId);
 
@@ -2141,18 +2161,14 @@ public partial class ExamAppService(
 
 	private async Task<List<Student>> GetEligibleStudentsForSubjectAsync(Exam exam, Guid subjectId, Guid divisionId)
 	{
-		var (query, _) = await GetEligibleStudentsQueryAsync(exam, subjectId, divisionId);
-		return await AsyncExecuter.ToListAsync(query);
+		var subject = exam.ExamSubjects.First(item => item.SubjectId == subjectId);
+		return await AsyncExecuter.ToListAsync(await GetMarkableStudentsQueryAsync(exam, subject, divisionId));
 	}
 
 	private async Task<(IQueryable<Student> Query, Guid? ElectiveGroupId)> GetEligibleStudentsQueryAsync(
 		Exam exam, Guid subjectId, Guid divisionId)
 	{
-		var students = (await studentRepository.GetQueryableAsync()).Where(s =>
-			s.DivisionId == divisionId &&
-			s.Status == StudentLifeCycleStatusEnum.Enrolled &&
-			s.AdmissionApprovalStatus == StudentEnrollmentApprovalState.Approved &&
-			!s.IsDeleted);
+		var students = await GetEnrolledExamStudentsQueryAsync(exam.StandardId, [divisionId]);
 
 		var electiveGroupId = await GetElectiveGroupIdForSubjectAsync(exam.StandardId, subjectId);
 		if (!electiveGroupId.HasValue)
@@ -2167,6 +2183,36 @@ public partial class ExamAppService(
 		return (students.Where(student => selections.Any(selection => selection.StudentId == student.Id)), electiveGroupId);
 	}
 
+	private async Task<IQueryable<Student>> GetEnrolledExamStudentsQueryAsync(Guid standardId, IReadOnlyCollection<Guid> divisionIds)
+	{
+		var tenantId = CurrentTenant.Id;
+		var placement = await AsyncExecuter.FirstOrDefaultAsync((await standardRepository.GetQueryableAsync())
+			.Where(standard => standard.Id == standardId && standard.TenantId == tenantId)
+			.Select(standard => new
+			{
+				StageId = standard.EducationMediumStageId,
+				MediumId = standard.EducationMediumStage.EducationMediumId,
+				BoardId = standard.EducationMediumStage.EducationMedium.EducationBoardId,
+				YearId = standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId
+			})) ?? throw new EntityNotFoundException(typeof(Standard), standardId);
+
+		var enrollments = (await studentEnrollmentRepository.GetQueryableAsync())
+			.Where(enrollment => enrollment.TenantId == tenantId && enrollment.AcademicYearId == placement.YearId);
+		return (await studentRepository.GetQueryableAsync()).Where(student =>
+			student.TenantId == tenantId &&
+			student.Status == StudentLifeCycleStatusEnum.Enrolled &&
+			student.AcademicYearId == placement.YearId &&
+			student.AcademicBoardId == placement.BoardId &&
+			student.AcademicMediumId == placement.MediumId &&
+			student.AcademicMediumStageId == placement.StageId &&
+			student.StandardId == standardId &&
+			student.DivisionId.HasValue && Enumerable.Contains(divisionIds, student.DivisionId.Value) &&
+			(enrollments.Any(enrollment => enrollment.StudentId == student.Id && enrollment.IsActive &&
+				enrollment.StandardId == standardId && enrollment.DivisionId == student.DivisionId) ||
+			 student.AdmissionApprovalStatus == StudentEnrollmentApprovalState.Approved &&
+			 !enrollments.Any(enrollment => enrollment.StudentId == student.Id)));
+	}
+
 	private async Task<List<Guid>> GetRequiredSubjectIdsForDivisionAsync(Exam exam, Guid divisionId)
 	{
 		var subjectIds = exam.ExamSubjects.Select(subject => subject.SubjectId).Distinct().ToList();
@@ -2176,8 +2222,7 @@ public partial class ExamAppService(
 		var groups = assignments.GroupBy(assignment => assignment.SubjectId)
 			.ToDictionary(group => group.Key, group => group.First().GroupId);
 		if (groups.Count == 0) return subjectIds;
-		var students = (await studentRepository.GetQueryableAsync()).Where(student => student.DivisionId == divisionId &&
-			student.Status == StudentLifeCycleStatusEnum.Enrolled && student.AdmissionApprovalStatus == StudentEnrollmentApprovalState.Approved && !student.IsDeleted);
+		var students = await GetEnrolledExamStudentsQueryAsync(exam.StandardId, [divisionId]);
 		var groupIds = groups.Values.Distinct().ToList();
 		var selections = await AsyncExecuter.ToListAsync((await studentElectiveSelectionRepository.GetQueryableAsync())
 			.Where(selection => selection.IsLocked && groupIds.Contains(selection.ElectiveGroupId) && students.Any(student => student.Id == selection.StudentId))
@@ -2194,8 +2239,8 @@ public partial class ExamAppService(
 			return;
 		}
 
-		var eligibleStudents = await GetEligibleStudentsForSubjectAsync(exam, subjectId, divisionId);
-		if (eligibleStudents.Count == 0)
+		var (students, _) = await GetEligibleStudentsQueryAsync(exam, subjectId, divisionId);
+		if (!await AsyncExecuter.AnyAsync(students))
 		{
 			throw new UserFriendlyException("No student in this class and division is assigned to the selected elective subject. Configure marks for the elective subject selected by students.");
 		}
@@ -2239,6 +2284,13 @@ public partial class ExamAppService(
 		{
 			throw new UserFriendlyException("Selected division does not belong to this exam.");
 		}
+	}
+
+	private async Task EnsureMarksDivisionAccessAsync(Exam exam, Guid divisionId)
+	{
+		EnsureDivisionBelongsToExam(exam, divisionId);
+		await EnsureCanAccessClassDivisionsAsync(exam.StandardId, [divisionId],
+			exam.ExamSubjects.Select(subject => subject.SubjectId).ToList());
 	}
 
 	private async Task ValidateScheduleConflictsAsync(Guid examId, Exam currentExam, List<NormalizedExamSubjectSchedule> subjects)
@@ -2334,8 +2386,7 @@ public partial class ExamAppService(
 	internal async Task<Exam> EnsureMarksWorkflowTargetAsync(Guid examId, Guid subjectId, Guid divisionId)
 	{
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
-		await EnsureCanAccessExamAsync(exam);
-		EnsureDivisionBelongsToExam(exam, divisionId);
+		await EnsureMarksDivisionAccessAsync(exam, divisionId);
 
 		if (exam.ExamSubjects.All(s => s.SubjectId != subjectId))
 		{
@@ -2543,6 +2594,7 @@ public partial class ExamAppService(
 	public async Task<GetExamMarksSummaryResponseDto> GetMarksSummaryAsync(GetExamMarksSummaryInput input)
 	{
 		var exam = await examRepository.GetAsync(input.ExamId, includeDetails: true);
+		await EnsureMarksDivisionAccessAsync(exam, input.DivisionId);
 
 		var examSubject = exam.ExamSubjects.FirstOrDefault(s => s.SubjectId == input.SubjectId)
 			?? throw new UserFriendlyException("Subject not found in this exam.");
@@ -2550,10 +2602,12 @@ public partial class ExamAppService(
 		var subjectName = await AsyncExecuter.FirstOrDefaultAsync((await subjectRepository.GetQueryableAsync()).Where(s => s.Id == input.SubjectId).Select(s => s.Name));
 		var divisionName = await AsyncExecuter.FirstOrDefaultAsync((await divisionRepository.GetQueryableAsync()).Where(d => d.Id == input.DivisionId).Select(d => d.Name));
 		var standardName = await AsyncExecuter.FirstOrDefaultAsync((await standardRepository.GetQueryableAsync()).Where(s => s.Id == exam.StandardId).Select(s => s.Name));
-		var (enrolledStudents, _) = await GetEligibleStudentsQueryAsync(exam, input.SubjectId, input.DivisionId);
+		var enrolledStudents = await GetMarkableStudentsQueryAsync(exam, examSubject, input.DivisionId);
 		var totalStudents = await AsyncExecuter.CountAsync(enrolledStudents);
 		var marksEntered = await AsyncExecuter.CountAsync((await examMarkRepository.GetQueryableAsync()).Where(m =>
-			m.ExamId == input.ExamId && m.SubjectId == input.SubjectId && m.DivisionId == input.DivisionId && m.MarksObtained.HasValue));
+			m.ExamId == input.ExamId && m.SubjectId == input.SubjectId && m.DivisionId == input.DivisionId &&
+			(m.MarksObtained.HasValue || m.AttendanceStatus != ExamAttendanceStatus.Present) &&
+			enrolledStudents.Any(student => student.Id == m.StudentId)));
 		var pending = totalStudents - marksEntered;
 
 		var allWorkflowStates = await examMarksWorkflowStateRepository.GetListAsync(
@@ -2621,6 +2675,16 @@ public partial class ExamAppService(
 			.Where(student => studentIds.Contains(student.Id))
 			.Select(student => new { student.Id, student.DivisionId }));
 		var studentsById = students.ToDictionary(student => student.Id);
+		var enrolledStudents = (await GetEnrolledExamStudentsQueryAsync(exam.StandardId, [input.DivisionId]))
+			.Where(student => studentIds.Contains(student.Id));
+		var lateEnrollments = await GetLateExamEnrollmentsAsync(exam, examSubject, input.DivisionId);
+		var eligibility = await AsyncExecuter.ToListAsync(enrolledStudents.Select(student => new
+		{
+			student.Id,
+			IsLate = lateEnrollments.Any(enrollment => enrollment.StudentId == student.Id &&
+				enrollment.AcademicYearId == student.AcademicYearId)
+		}));
+		var isLateByStudentId = eligibility.ToDictionary(student => student.Id, student => student.IsLate);
 		var electiveGroupId = await GetElectiveGroupIdForSubjectAsync(exam.StandardId, input.SubjectId);
 		var selections = electiveGroupId.HasValue
 			? await studentElectiveSelectionRepository.GetListAsync(selection =>
@@ -2636,6 +2700,10 @@ public partial class ExamAppService(
 				throw new EntityNotFoundException(typeof(Student), row.StudentId);
 			if (student.DivisionId != input.DivisionId)
 				throw new UserFriendlyException("Student does not belong to the selected division.");
+			if (!isLateByStudentId.TryGetValue(row.StudentId, out var isLate))
+				throw new UserFriendlyException("Student is not actively enrolled in the selected exam division.");
+			if (isLate)
+				throw new UserFriendlyException(LateExamEnrollmentMessage);
 			if (electiveGroupId.HasValue)
 			{
 				if (!selectionsByStudent.TryGetValue(row.StudentId, out var selection) || !selection.IsLocked)
@@ -2643,12 +2711,6 @@ public partial class ExamAppService(
 				if (selection.SelectedSubjectId != input.SubjectId)
 					throw new UserFriendlyException("This student is not assigned to the selected elective subject.");
 			}
-
-			var attendanceStatus = (ExamAttendanceStatus) row.AttendanceStatus;
-			var isPresent = attendanceStatus == ExamAttendanceStatus.Present;
-
-			if (isPresent && row.ObtainedMarks == null)
-				throw new UserFriendlyException("Obtained marks are required for present students.");
 
 			if (row.ObtainedMarks.HasValue && (row.ObtainedMarks.Value < 0 || row.ObtainedMarks.Value > (examSubject.TotalMarks ?? 100)))
 				throw new UserFriendlyException($"Obtained marks must be between 0 and {examSubject.TotalMarks ?? 100}");

@@ -10,6 +10,12 @@ audience: humans-and-agents
 
 # Validate Student Enrollment Admissions changes
 
+## Student Profile Academic validation
+
+- `StudentProfileTimetable_Tests` distinguishes two students assigned to different choices in one elective period and blocks unapproved or inconsistent choices.
+- `Academic_profile_HTTP` cases cover the Student and Academic grants, placement scope, and the saved timetable from a prior enrollment year. The Records foreign-tenant case covers the new read boundary.
+- Profile learning-task and exam Application tests cover student-specific submissions, assigned electives, exam date eligibility, released results and withholding. Run the existing mobile cases when shared Academic readers change.
+
 ## Student attendance notifications
 
 Run the focused rules, template, access and delivery tests. Set `ACADEMIC_PERF_TEST_POSTGRES` to a fresh empty loopback `academic_tests_*` database for the hosted delivery test. The fixture creates its own schema and synthetic tenant records.

@@ -40,6 +40,16 @@ public partial class StudentRecordChangeAppService(
 		if (input.StudentId.HasValue) query = query.Where(x => x.StudentId == input.StudentId);
 		if (input.AcademicYearId.HasValue) query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
 		if (!string.IsNullOrEmpty(input.Status)) query = query.Where(x => x.Status == input.Status);
+		if (input.CreatedFrom is { } createdFrom)
+		{
+			var from = Clock.Kind == DateTimeKind.Utc ? createdFrom.UtcDateTime : createdFrom.LocalDateTime;
+			query = query.Where(x => x.CreationTime >= from);
+		}
+		if (input.CreatedBefore is { } createdBefore)
+		{
+			var before = Clock.Kind == DateTimeKind.Utc ? createdBefore.UtcDateTime : createdBefore.LocalDateTime;
+			query = query.Where(x => x.CreationTime < before);
+		}
 		if (input.ApprovableOnly) query = await FilterApprovableAsync(query);
 		var count = await AsyncExecuter.CountAsync(query);
 		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id)

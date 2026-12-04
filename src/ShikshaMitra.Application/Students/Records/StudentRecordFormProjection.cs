@@ -47,11 +47,11 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 	{
 		var record = await access.EnsureReadableAsync(studentId);
 		var roles = await access.GetDatabaseRoleNamesAsync();
-		var compliance = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View);
+		var compliance = await access.HasReadPermissionAsync(studentId, ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View, permissions);
 		var baselineReadable = (await reader.GetSourceVisibilityAsync(studentId)).BaselineReadable;
 		var customMasked = !baselineReadable || StudentRecordVisibility.IsMasked(record.Policy, "custom-details", roles);
 		foreach (var year in await reader.GetSourceYearIdsAsync(studentId))
-			customMasked |= StudentRecordVisibility.IsMasked((await policies.ResolveAsync(year)).Policy, "custom-details", roles);
+			customMasked |= StudentRecordVisibility.IsMasked((await access.ReadPolicyAsync(studentId, year)).Policy, "custom-details", roles);
 		await PopulateCoreAsync(studentId, sources, canEdit, compliance, record.Access == "Full", record.Policy, roles, customMasked, null, scope);
 	}
 	internal async Task PopulateForPortalAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources, Func<string, Task<JsonObject>> readSection)
@@ -71,7 +71,7 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 	{
 		foreach (var source in sources)
 		{
-			var policy = (await policies.ResolveAsync(source.AcademicYearId)).Policy;
+			var policy = (await access.ReadPolicyAsync(studentId, source.AcademicYearId)).Policy;
 			source.FormEditableFieldCodes.Clear(); source.FormMaskedFieldCodes.Clear();
 			foreach (var field in Fields(source))
 			{

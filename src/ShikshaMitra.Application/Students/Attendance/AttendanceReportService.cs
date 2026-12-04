@@ -75,7 +75,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 			where day.TenantId == CurrentTenant.Id && day.AcademicYearId == yearId &&
 				day.Date >= start && day.Date <= end && Enumerable.Contains(ids, entry.StudentId)
 			select new AttendanceReportRecord(new AttendanceReportEntry(entry.StudentId, entry.EnrollmentId, entry.Status,
-				entry.Late, entry.HalfDay, entry.Remarks, entry.ExpectedAtSubmission, entry.ExcludedFromPercentage,
+				entry.Late, entry.HalfDay, entry.ApprovedLeaveId.HasValue, entry.Remarks, entry.ExpectedAtSubmission, entry.ExcludedFromPercentage,
 				entry.PresentCredit, entry.DenominatorCredit, entry.PolicySnapshotJson != null), day.Date, day.IsSubmitted, day.StandardId, day.DivisionId));
 		var recordsByPath = records.ToLookup(record => (record.StandardId, record.DivisionId));
 		return requests.Select(request => new AttendanceReportSlice(request.StandardId, request.DivisionId,
@@ -118,7 +118,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 				var expected = (recordedApplicability ? entry!.ExpectedAtSubmission!.Value : memberExpected && applicable.IsExpected &&
 					date <= AttendanceSchoolDate.Today(options[date], Clock.Now)) && !(entry?.ExcludedFromPercentage ?? false);
 				daily.Add(new() { Date = date, Status = entry?.Status ?? AttendanceStatus.Pending, Late = entry?.Late ?? false,
-					HalfDay = entry?.HalfDay ?? false, Remarks = entry?.Remarks, Expected = expected,
+					HalfDay = entry?.HalfDay ?? false, HasApprovedLeave = entry?.HasApprovedLeave ?? false, Remarks = entry?.Remarks, Expected = expected,
 					Recorded = !ambiguous && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent,
 					PresentCredit = entry?.PresentCredit ?? (entry?.Status == AttendanceStatus.Present ? 1 : 0), DenominatorCredit = entry?.DenominatorCredit ?? 1,
 					IsProvisional = ambiguous || expected && (record?.Submitted != true || entry?.HasPolicySnapshot != true) || !member.AttendanceStartDate.HasValue ||
@@ -141,7 +141,7 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 		row.IsBelowThreshold = result.Percentage.HasValue && (decimal)result.Percentage.Value < row.LowAttendanceThreshold;
 	}
 }
-internal sealed record AttendanceReportEntry(Guid StudentId, Guid? EnrollmentId, AttendanceStatus Status, bool Late, bool HalfDay,
+internal sealed record AttendanceReportEntry(Guid StudentId, Guid? EnrollmentId, AttendanceStatus Status, bool Late, bool HalfDay, bool HasApprovedLeave,
 	string? Remarks, bool? ExpectedAtSubmission, bool ExcludedFromPercentage, double? PresentCredit, double DenominatorCredit, bool HasPolicySnapshot);
 internal sealed record AttendanceReportIdentity(Guid Id, string? FirstName, string? MiddleName, string? LastName);
 internal sealed record AttendanceReportRecord(AttendanceReportEntry Entry, DateTime Date, bool Submitted, Guid StandardId, Guid DivisionId);

@@ -195,14 +195,35 @@ public partial class AttendanceReadPerformance_Tests
 		}
 	}
 
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Register_projects_recorded_approved_leave_for_both_credit_treatments(bool excluded)
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
+			var fixture = await SeedAsync(1);
+			var member = fixture.Members.Single();
+			var date = new DateTime(2026, 9, 1);
+			await SaveSnapshotAsync(fixture, member, fixture.DivisionId, date, AttendanceStatus.Absent, 0,
+				excluded ? 0 : 1, approvedLeaveId: Guid.NewGuid(), excluded: excluded);
+			var row = (await Register(fixture.Scope).BuildRowsAsync(fixture.YearId, date, date.AddDays(1),
+				fixture.Members, includeDaily: true)).Single();
+			row.Daily[0].HasApprovedLeave.ShouldBeTrue();
+			row.Daily[0].Expected.ShouldBe(!excluded);
+			row.Daily[1].HasApprovedLeave.ShouldBeFalse();
+		});
+	}
+
 	private async Task SaveSnapshotAsync(Fixture fixture, StudentEnrollment member, Guid divisionId, DateTime date,
-		AttendanceStatus status, double credit, double denominator)
+		AttendanceStatus status, double credit, double denominator, Guid? approvedLeaveId = null, bool excluded = false)
 	{
 		var day = new AttendanceDay(Guid.NewGuid(), fixture.TenantId, fixture.YearId, fixture.StandardId, divisionId, date, Guid.NewGuid());
 		day.SaveRevision(Guid.NewGuid(), "fixture", true, "fixture", "{}");
 		await GetRequiredService<IAttendanceDayRepository>().InsertAsync(day, true);
 		var entry = new AttendanceEntry(Guid.NewGuid(), fixture.TenantId, day.Id, member.StudentId, status, Guid.NewGuid());
-		entry.SetDailyDetails(member.Id, date, false, status == AttendanceStatus.Present, credit, false, null, "{}", denominatorCredit: denominator);
+		entry.SetDailyDetails(member.Id, date, false, status == AttendanceStatus.Present, credit, excluded, approvedLeaveId, "{}", denominatorCredit: denominator);
 		await GetRequiredService<IAttendanceEntryRepository>().InsertAsync(entry, true);
 	}
 

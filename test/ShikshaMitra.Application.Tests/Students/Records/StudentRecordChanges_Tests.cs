@@ -37,6 +37,28 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await Should.ThrowAsync<BusinessException>(() => fixture.Service.CreateAsync(fixture.Input))).Code.ShouldBe("Students:Records:IdempotencyConflict");
 	});
 	[Fact]
+	public Task Record_history_filters_creation_time_before_paging() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await RecordContactFixtureAsync();
+		var change = await fixture.Service.CreateAsync(fixture.Input);
+		var input = new StudentRecordChangeQueryDto
+		{
+			StudentId = fixture.Student.Id, CreatedFrom = change.CreationTime,
+			CreatedBefore = change.CreationTime.AddSeconds(1), MaxResultCount = 1
+		};
+		var matching = await fixture.Service.GetListAsync(input);
+		matching.TotalCount.ShouldBe(1);
+		matching.Items[0].Id.ShouldBe(change.Id);
+		input.SkipCount = 1;
+		var nextPage = await fixture.Service.GetListAsync(input);
+		nextPage.TotalCount.ShouldBe(1);
+		nextPage.Items.ShouldBeEmpty();
+		input.SkipCount = 0;
+		input.CreatedFrom = change.CreationTime.AddDays(-1);
+		input.CreatedBefore = change.CreationTime;
+		(await fixture.Service.GetListAsync(input)).TotalCount.ShouldBe(0);
+	});
+	[Fact]
 	public Task Record_stale_snapshot_cannot_overwrite_a_newer_contact_change() => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await RecordContactFixtureAsync();

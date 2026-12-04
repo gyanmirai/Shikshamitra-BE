@@ -56,6 +56,8 @@ The applicant retains original captured evidence. Finalization retries preserve 
 3. Submit changed answers, reason, client key and expected snapshot through the inline form command. Validation, canonical patches, custom value storage and one actor/time/before/after audit commit atomically and apply immediately, without changing generic approval policy.
 4. Read the resulting Applied audit from the existing Changes history API. The original submitted form remains immutable; conditional hidden custom answers remain stored, and guardian changes retain their configured access-review handoff.
 
+The Profile Details screen uses the retained form for eligible family fields. Student Setup continues to use the scoped Records division-change commands for enrolled students. Those commands and generic Records changes retain their existing authorization and approval policies.
+
 ## Deliver student and parent credentials
 
 For new explicit Father/Mother admissions, use this sibling branch:

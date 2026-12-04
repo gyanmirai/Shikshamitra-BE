@@ -3,9 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Examination.Exams;
-using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Examination.SeatAllocation;
 using ShikshaMitra.Academic.Syllabus;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
@@ -18,62 +16,34 @@ namespace ShikshaMitra.Academic.Mobile;
 
 [Authorize]
 [RemoteService(false)]
-public class MobileExamAppService(MobileAcademicContextAppService context, IRepository<Exam, Guid> exams,
-	IRepository<Subject, Guid> subjects, IRepository<ExamResultHeader, Guid> results,
-	IRepository<ExamResultDetail, Guid> resultDetails,
-	IRepository<ExamMark, Guid> marks,
+public class MobileExamAppService(MobileAcademicContextAppService context, PublishedStudentExamReader exams,
 	IRepository<ExamSeatAllocation, Guid> seats, IRepository<ExamSeatingPlanSubject, Guid> planSubjects,
 	IRepository<ExamSeatingPublication, Guid> publications, IRepository<Room, Guid> rooms,
 	MobileSyllabusAppService syllabus, MobileAttachmentStore files) : ApplicationService, IMobileExamAppService
 {
-	public async Task<List<Exam>> ReadExamsAsync(MobilePlacement p)
-	{
-		var query = (await exams.WithDetailsAsync(x => x.ExamSubjects, x => x.ExamDivisions)).Where(x => x.TenantId == CurrentTenant.Id &&
-			x.StandardId == p.StandardId && (x.Status == ExamStatus.Published || x.Status == ExamStatus.Completed) &&
-			x.ExamDivisions.Any(d => d.DivisionId == p.DivisionId));
-		return await AsyncExecuter.ToListAsync(query);
-	}
-
 	public async Task<List<MobileExamDto>> ReadDtosAsync(MobilePlacement p)
 	{
 		var utcNow = Clock.Now;
 		var today = ExamScheduleStatusResolver.GetInstitutionNow(utcNow).Date;
 		var assigned = (await context.GetSubjectsAsync(p)).Select(x => x.SubjectId).ToHashSet();
-		var list = await ReadExamsAsync(p);
-		var ids = list.SelectMany(x => x.ExamSubjects).Select(x => x.SubjectId).Distinct().ToArray();
-		var names = (await subjects.GetListAsync(x => Enumerable.Contains(ids, x.Id))).ToDictionary(x => x.Id, x => x.Name);
-		var examIds = list.Select(x => x.Id).ToArray();
-		var headers = await results.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(examIds, x.ExamId) && x.DivisionId == p.DivisionId &&
-			(x.Status == ExamResultStatus.Published || x.Status == ExamResultStatus.Frozen));
-		var headerIds = headers.Select(x => x.Id).ToArray();
-		var studentResults = await resultDetails.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id &&
-			Enumerable.Contains(headerIds, x.ResultHeaderId));
-		var studentMarks = await marks.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id &&
-			x.DivisionId == p.DivisionId && Enumerable.Contains(examIds, x.ExamId) && x.IsPublished);
-		return list.Select(e =>
+		var visible = (await exams.ReadExamsAsync(p))
+			.Select(exam => (Exam: exam, Papers: PublishedStudentExamReader.ConsumerPapers(exam, assigned, p.AdmissionEffectiveDate)))
+			.Where(row => row.Papers.Count > 0).ToList();
+		var names = await exams.ReadSubjectNamesAsync(visible.SelectMany(row => row.Papers));
+		var results = await exams.ReadResultsAsync(p, visible.Select(row => row.Exam.Id).ToArray());
+		return visible.Select(row =>
 		{
-			var schedule = e.ExamSubjects.Where(x => assigned.Contains(x.SubjectId) && x.ExamDate.HasValue &&
-				p.AdmissionEffectiveDate.HasValue && x.ExamDate.Value.Date >= p.AdmissionEffectiveDate.Value.Date)
-				.OrderBy(x => x.ExamDate).ThenBy(x => x.StartTime)
+			var schedule = row.Papers
 				.Select(x => new MobileExamSubjectDto { Id = x.Id, SubjectId = x.SubjectId, SubjectName = names.GetValueOrDefault(x.SubjectId, ""), ExamDate = x.ExamDate,
 					StartTime = x.StartTime, EndTime = x.EndTime, TotalMarks = x.TotalMarks, PassingMarks = x.PassingMarks, Notes = x.Notes }).ToList();
 			var window = ExamScheduleStatusResolver.GetWindow(schedule.Select(x => (x.ExamDate, x.StartTime, x.EndTime)));
-			var effectiveStatus = ExamScheduleStatusResolver.Resolve(e.Status, window.StartAt, window.EndAt, utcNow);
-			var status = effectiveStatus switch
-			{
-				ExamStatus.Completed => "completed",
-				ExamStatus.Ongoing => "ongoing",
-				_ => "upcoming"
-			};
-			var header = headers.SingleOrDefault(x => x.ExamId == e.Id);
-			var studentResult = header == null ? null : studentResults.SingleOrDefault(x => x.ResultHeaderId == header.Id);
-			var hasAllMarks = schedule.Count > 0 && schedule.All(subject => studentMarks.Any(mark => mark.ExamId == e.Id &&
-				mark.SubjectId == subject.SubjectId && (mark.IsAbsent || mark.MarksObtained.HasValue)));
-			var resultStatus = studentResult == null || !hasAllMarks ? "pending" :
-				studentResult.ResultStatus == ExamStudentResultStatus.Withheld ? "unavailable" : "published";
-			return new MobileExamDto(e.Id, e.ExamName, p.Year.Name, $"{p.StandardName} - {p.DivisionName}", status,
+			var status = PublishedStudentExamReader.ScheduleStatus(row.Exam, window, utcNow);
+			var result = results.GetValueOrDefault(row.Exam.Id);
+			var resultStatus = result == null || !result.HasCompleteMarks(row.Papers) ? "pending" :
+				result.IsWithheld ? "unavailable" : "published";
+			return new MobileExamDto(row.Exam.Id, row.Exam.ExamName, p.Year.Name, $"{p.StandardName} - {p.DivisionName}", status,
 				resultStatus, window.FirstDate.HasValue ? Math.Max(0, (window.FirstDate.Value - today).Days) : 0, schedule);
-		}).Where(x => x.Schedule.Count > 0).OrderBy(x => x.Schedule.FirstOrDefault()?.ExamDate).ThenBy(x => x.Id).ToList();
+		}).OrderBy(x => x.Schedule[0].ExamDate).ThenBy(x => x.Id).ToList();
 	}
 
 	public async Task<MobilePage<MobileExamDto>> GetListAsync(MobileListInput input)

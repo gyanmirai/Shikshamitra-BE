@@ -76,7 +76,6 @@ public class StudentRecordProfileAppService
 		})) ?? throw new EntityNotFoundException(typeof(Student), studentId);
 		result.RecordsAccess = recordsAccess.Access;
 		result.EntrySource = recordsAccess.EntrySource;
-		result.PlacementEditable = recordsAccess.PlacementEditable;
 		if (recordsAccess.Access == "Full")
 		{
 			var enrollmentQuery = await enrollmentScope.GetQueryableAsync();

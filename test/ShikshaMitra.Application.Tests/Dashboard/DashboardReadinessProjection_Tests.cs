@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Dashboard;
 using Shouldly;
 using Volo.Abp.Authorization.Permissions;
@@ -12,6 +15,49 @@ namespace ShikshaMitra.Application.Tests.Dashboard;
 
 public class DashboardReadinessProjection_Tests
 {
+	[Fact]
+	public async Task Leadership_widgets_check_distinct_permissions_once_and_observe_new_grants_on_the_next_read()
+	{
+		const string studentView = ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View;
+		const string examView = ShikshaMitraSubmodulePermissions.Academics.Examination_ScheduleExam.View;
+		const string feeView = ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View;
+		var granted = new HashSet<string>(StringComparer.Ordinal) { studentView, examView };
+		var batches = new List<string[]>();
+		var permissions = Substitute.For<IPermissionChecker>();
+		permissions.IsGrantedAsync(Arg.Any<string>()).Returns(call => granted.Contains(call.Arg<string>()));
+		permissions.IsGrantedAsync(Arg.Any<string[]>()).Returns(call =>
+		{
+			var names = call.Arg<string[]>();
+			batches.Add(names);
+			var result = new MultiplePermissionGrantResult(names);
+			foreach (var name in names)
+				result.Result[name] = granted.Contains(name) ? PermissionGrantResult.Granted : PermissionGrantResult.Prohibited;
+			return Task.FromResult(result);
+		});
+		var user = Substitute.For<ICurrentUser>();
+		user.Roles.Returns(Array.Empty<string>());
+		var focus = new DashboardFocusReader(permissions, null!, null!, null!, NullLogger<DashboardFocusReader>.Instance);
+		var reader = new DashboardSummaryReader(DashboardSummarySlicePipeline.CreateForTesting([]), permissions,
+			NullLogger<DashboardSummaryReader>.Instance, focus, null!, user);
+		var now = new DateTime(2026, 10, 29, 12, 0, 0, DateTimeKind.Utc);
+
+		var first = await reader.GetSummaryAsync(new() { DashboardTemplate = "leadership" }, now);
+
+		first.KpiCards.ShouldContain(widget => widget.Id == "leadership-total-students" && widget.DrilldownUrl == "/student/profile");
+		first.KpiCards.ShouldNotContain(widget => widget.Id == "leadership-fee-collection");
+		first.CalendarItems.ShouldContain(widget => widget.Id == "calendar-periodic-test");
+		first.Announcements.ShouldContain(widget => widget.Id == "announcement-board-practical");
+		var names = batches.ShouldHaveSingleItem();
+		names.Count(name => name == examView).ShouldBe(1);
+		names.ShouldContain(feeView);
+
+		granted.Remove(studentView);
+		var second = await reader.GetSummaryAsync(new() { DashboardTemplate = "leadership" }, now);
+
+		second.KpiCards.ShouldNotContain(widget => widget.Id == "leadership-total-students");
+		batches.Count.ShouldBe(2);
+	}
+
 	[Theory]
 	[InlineData("leadership")]
 	[InlineData("principalAdmin")]
@@ -21,6 +67,14 @@ public class DashboardReadinessProjection_Tests
 	{
 		var permissions = Substitute.For<IPermissionChecker>();
 		permissions.IsGrantedAsync(Arg.Any<string>()).Returns(true);
+		permissions.IsGrantedAsync(Arg.Any<string[]>()).Returns(call =>
+		{
+			var names = call.Arg<string[]>();
+			var grants = new MultiplePermissionGrantResult(names);
+			foreach (var name in names)
+				grants.Result[name] = PermissionGrantResult.Granted;
+			return Task.FromResult(grants);
+		});
 		var user = Substitute.For<ICurrentUser>();
 		user.Roles.Returns(Array.Empty<string>());
 		var focus = new DashboardFocusReader(permissions, null!, null!, null!, NullLogger<DashboardFocusReader>.Instance);

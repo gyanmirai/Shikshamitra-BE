@@ -18,8 +18,9 @@ public class DashboardFocusReader(IPermissionChecker permissions, DashboardColle
 			await permissions.IsGrantedAsync(P.Finance.Fees_FeeCollections.View),
 			await permissions.IsGrantedAsync(P.HR.PayrollManagement_Dashboard.View));
 
-	public async Task ApplyAsync(DashboardSummaryDto summary)
+	public async Task ApplyAsync(DashboardSummarySliceContext context)
 	{
+		var summary = context.Summary;
 		var focus = summary.PresentationRole switch
 		{
 			"leadership" or "finance" or "financeHr" => New("collections", summary.DashboardTemplate == "leadership" ? "leadership-fee-collection" : "finance-collection", "Fee collections", "Canonical receipt fee amounts in your permitted scope.", "INR", P.Finance.Fees_FeeCollections.View),
@@ -42,7 +43,7 @@ public class DashboardFocusReader(IPermissionChecker permissions, DashboardColle
 		{
 			switch (focus.Kind)
 			{
-				case "collections": await collections.FillAsync(focus, summary, year); break;
+				case "collections": await collections.FillAsync(focus, context, year); break;
 				case "attendance": await operations.FillAttendanceAsync(focus, summary, year); break;
 				case "pipeline": await operations.FillAdmissionsAsync(focus, year); break;
 				case "timetable": await operations.FillTimetableAsync(focus, year); break;

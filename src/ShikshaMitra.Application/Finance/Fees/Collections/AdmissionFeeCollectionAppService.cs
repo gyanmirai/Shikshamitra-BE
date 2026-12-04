@@ -75,33 +75,27 @@ public partial class AdmissionFeeCollectionAppService(
 			result.TotalAmount = rows.Sum(d => d.OriginalAmount);
 			result.FullYearTotal = current.FullYearTotal;
 			result.ScheduledFeeAmount = rows.Sum(d => d.ScheduledAmount);
+			result.ConcessionAmount = rows.Sum(d => d.ConcessionAmount);
+			result.AdjustmentCreditAmount = rows.Sum(d => d.AdjustmentCreditAmount);
 			result.PendingVerificationAmount = pending.Sum(a => (decimal)a.Amount);
-			result.ConfirmedPaidAmount = Math.Max(0m, rows.Sum(d => d.PaidAmount - d.RefundedAmount) - result.PendingVerificationAmount);
+			result.ConfirmedReceivedAmount = Math.Max(0m, rows.Sum(d => d.PaidAmount) - result.PendingVerificationAmount);
+			result.RefundedAmount = rows.Sum(d => d.RefundedAmount);
+			result.ConfirmedPaidAmount = Math.Max(0m, result.ConfirmedReceivedAmount - result.RefundedAmount);
 			result.OutstandingAmount = rows.Sum(d => d.OutstandingAmount);
 			result.FeeHeads = rows.GroupBy(d => d.FeeHeadId).Select(g => new AdmissionCollectionFeeHeadDto
 			{
 				FeeHeadId = g.Key, FeeHeadName = current.Heads.First(h => h.FeeHeadId == g.Key).FeeHeadName,
 				TotalAmount = g.Sum(d => d.OriginalAmount), PaidAmount = Math.Max(0m, g.Sum(d => d.PaidAmount - d.RefundedAmount) - g.Sum(d => pendingByDue.GetValueOrDefault(d.Id))),
+				RefundedAmount = g.Sum(d => d.RefundedAmount),
 				OutstandingAmount = g.Sum(d => d.OutstandingAmount), Status = g.Any(d => pendingByDue.GetValueOrDefault(d.Id) > 0m)
 					? "pendingVerification" : g.Sum(d => d.OutstandingAmount) == 0m ? "paid" : g.Sum(d => d.PaidAmount - d.RefundedAmount) > 0m ? "partial" : "pending"
 			}).ToList();
 			if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_InvoiceReceipt.View))
 			{
-				var receiptRows = (await Receipts.GetListAsync(r => r.FinanceFeeAccountId == account!.Id ||
-					r.FinanceFeeAccountId == null && account!.StudentId.HasValue && r.StudentId == account.StudentId && r.AcademicYearId == account.AcademicYearId))
-					.Where(r => r.LinkedFinalReceiptId == null)
-					.OrderByDescending(r => r.ReceiptDate).ThenByDescending(r => r.CreationTime).Take(10).ToList();
-				var ids = receiptRows.Select(r => r.FeeCollectionTransactionId).ToList();
-				var methods = await PaymentMethods.GetListAsync(p => ids.Contains(p.FeeRecordMetadataId));
-				result.Receipts = receiptRows.Select(r => new AdmissionCollectionReceiptDto
-				{
-					Id = r.Id, ReceiptNumber = r.ReceiptNumber, Amount = (decimal)r.TotalPaidAmount,
-					Scope = r.ReceiptScope != FeeReceiptScope.Charge ? "fee" : "charge",
-					CollectedAt = new DateTimeOffset(DateTime.SpecifyKind(r.CreationTime, DateTimeKind.Utc)),
-					Status = r.VerificationStatus == FeeReceiptVerificationStatus.Rejected ? "reversed" : tx.FirstOrDefault(t => t.Id == r.FeeCollectionTransactionId)?.Status is FeeCollectionStatus.InReconciliation
-						? "pendingVerification" : tx.FirstOrDefault(t => t.Id == r.FeeCollectionTransactionId)?.Status is FeeCollectionStatus.Reversed ? "reversed" : "confirmed",
-					PaymentMethods = methods.Where(m => m.FeeRecordMetadataId == r.FeeCollectionTransactionId).Select(m => m.PaymentMethod.ToString()).Distinct().ToList()
-				}).ToList();
+				const int recentReceiptCount = 10;
+				var receiptRows = await AsyncExecuter.ToListAsync((await ReceiptQueryAsync(account!)).Take(recentReceiptCount + 1));
+				result.HasMoreReceipts = receiptRows.Count > recentReceiptCount;
+				result.Receipts = await MapReceiptsAsync(receiptRows.Take(recentReceiptCount).ToList(), tx);
 			}
 			if (rows.Count > 0 && result.OutstandingAmount == 0m && result.PendingVerificationAmount == 0m &&
 				!tx.Any(t => t.Status == FeeCollectionStatus.InReconciliation))

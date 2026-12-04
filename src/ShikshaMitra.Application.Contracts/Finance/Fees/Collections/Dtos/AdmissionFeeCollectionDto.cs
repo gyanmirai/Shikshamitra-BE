@@ -20,6 +20,13 @@ public class AdmissionFeeCollectionDto
 	public decimal? TotalAmount { get; set; }
 	public decimal? FullYearTotal { get; set; }
 	public decimal? ScheduledFeeAmount { get; set; }
+	public decimal ConcessionAmount { get; set; }
+	public decimal AdjustmentCreditAmount { get; set; }
+	/// <summary>Confirmed principal payments before refunds, excluding amounts awaiting verification.</summary>
+	public decimal ConfirmedReceivedAmount { get; set; }
+	/// <summary>Recorded principal refunds net of any reversals or returns.</summary>
+	public decimal RefundedAmount { get; set; }
+	/// <summary>Principal payments retained after confirmed refunds.</summary>
 	public decimal ConfirmedPaidAmount { get; set; }
 	public decimal PendingVerificationAmount { get; set; }
 	public decimal? OutstandingAmount { get; set; }
@@ -32,6 +39,7 @@ public class AdmissionFeeCollectionDto
 	public AdmissionProrationPolicyDto? ProrationPolicy { get; set; }
 	public List<AdmissionCollectionFeeHeadDto> FeeHeads { get; set; } = [];
 	public List<AdmissionCollectionReceiptDto> Receipts { get; set; } = [];
+	public bool HasMoreReceipts { get; set; }
 	public List<AssignmentHeadDto> VariableFeeHeads { get; set; } = [];
 	public AdmissionFeeAssignmentEditorDto? AssignmentEditor { get; set; }
 }
@@ -70,6 +78,7 @@ public class AdmissionCollectionFeeHeadDto
 	public string FeeHeadName { get; set; } = string.Empty;
 	public decimal TotalAmount { get; set; }
 	public decimal PaidAmount { get; set; }
+	public decimal RefundedAmount { get; set; }
 	public decimal OutstandingAmount { get; set; }
 	public string Status { get; set; } = "pending";
 }

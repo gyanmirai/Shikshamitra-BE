@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Receiving;
 
@@ -29,6 +30,12 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 		if (modelBuilder.Model.FindEntityType(typeof(Book)) != null)
 			modelBuilder.Entity<Book>().Property(book => book.Price)
 				.HasConversion<string>().HasColumnType("TEXT");
+		// The professional-tax reader orders by a decimal(18,2) salary floor.
+		// Store its exact minor units so the SQLite provider can execute the same ordered query.
+		if (modelBuilder.Model.FindEntityType(typeof(ProfessionalTax)) != null)
+			modelBuilder.Entity<ProfessionalTax>().Property(range => range.FromSalary)
+				.HasConversion(value => decimal.ToInt64(value * 100m), cents => cents / 100m)
+				.HasColumnType("INTEGER");
 		// PostgreSQL's array default is only needed for its additive register migration.
 		if (modelBuilder.Model.FindEntityType(typeof(PayrollPreviewEmployee)) != null)
 			modelBuilder.Entity<PayrollPreviewEmployee>().Property(row => row.RegisterIssueCodes).HasDefaultValueSql(null);

@@ -9,7 +9,7 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 
-public class LeavePolicyManager : DomainService
+public partial class LeavePolicyManager : DomainService
 {
 	private readonly ILeavePolicyRepository _leavePolicyRepository;
 	private readonly IEmployeeLeaveRepository _employeeLeaveRepository;
@@ -101,9 +101,10 @@ public class LeavePolicyManager : DomainService
 		await _referenceLock.AcquireAsync(leavePolicy.Id, CurrentTenant.Id);
 		await EnsureDefaultCanChangeAsync(leavePolicy, isDefaultAfterUpdate: false, HrPolicyStatus.Archived);
 		var today = Clock.Now.Date;
+		var tenantId = CurrentTenant.Id;
 		var assignments = await _assignmentRepository.GetQueryableAsync();
 		var referenceCount = await AsyncExecuter.CountAsync(assignments.Where(assignment =>
-			assignment.TenantId == CurrentTenant.Id &&
+			assignment.TenantId == tenantId &&
 			assignment.AcademicYearId == leavePolicy.AcademicYearId &&
 			assignment.LeavePolicyId == leavePolicy.Id &&
 			assignment.IsActive &&
@@ -116,69 +117,12 @@ public class LeavePolicyManager : DomainService
 		}
 	}
 
-	public async Task SetDefaultAsync(LeavePolicy leavePolicy)
-	{
-		if (leavePolicy.Status != HrPolicyStatus.Active || !leavePolicy.IsActive)
-		{
-			throw new BusinessException(HRErrorCodes.LeavePolicyInactive);
-		}
-
-		await ClearDefaultsAsync(leavePolicy.AcademicYearId, leavePolicy.Id);
-		leavePolicy.SetDefault(true);
-	}
-
 	public async Task EnsurePolicyNameAvailableAsync(Guid academicYearId, string policyName, Guid? excludeId = null)
 	{
 		if (await _leavePolicyRepository.IsPolicyNameExistsAsync(academicYearId, policyName, excludeId))
 		{
 			throw new BusinessException(HRErrorCodes.LeavePolicyNameAlreadyExists)
 				.WithData("policyName", policyName);
-		}
-	}
-
-	private async Task<bool> ResolveDefaultAfterCreateAsync(Guid academicYearId, HrPolicyStatus status, bool requestedDefault)
-	{
-		if (requestedDefault && status != HrPolicyStatus.Active)
-		{
-			throw new BusinessException(HRErrorCodes.DefaultPolicyMustBeActive);
-		}
-
-		if (status != HrPolicyStatus.Active)
-		{
-			return false;
-		}
-
-		return requestedDefault || !await _leavePolicyRepository.HasActiveDefaultAsync(academicYearId);
-	}
-
-	private async Task EnsureDefaultCanChangeAsync(
-		LeavePolicy leavePolicy,
-		bool isDefaultAfterUpdate,
-		HrPolicyStatus statusAfterUpdate)
-	{
-		if (isDefaultAfterUpdate && statusAfterUpdate != HrPolicyStatus.Active)
-		{
-			throw new BusinessException(HRErrorCodes.DefaultPolicyMustBeActive);
-		}
-
-		if (!leavePolicy.IsDefault || (isDefaultAfterUpdate && statusAfterUpdate == HrPolicyStatus.Active))
-		{
-			return;
-		}
-
-		if (!await _leavePolicyRepository.HasActiveDefaultAsync(leavePolicy.AcademicYearId, leavePolicy.Id))
-		{
-			throw new BusinessException(HRErrorCodes.DefaultLeavePolicyRequired);
-		}
-	}
-
-	private async Task ClearDefaultsAsync(Guid academicYearId, Guid? excludeId = null)
-	{
-		var defaults = await _leavePolicyRepository.GetActiveDefaultsAsync(academicYearId, excludeId);
-		foreach (var item in defaults)
-		{
-			item.SetDefault(false);
-			await _leavePolicyRepository.UpdateAsync(item, autoSave: false);
 		}
 	}
 
@@ -231,20 +175,3 @@ public class LeavePolicyManager : DomainService
 		return result;
 	}
 }
-
-public sealed record LeavePolicyRuleInput(
-	LeavePaidType PaidType,
-	LeaveEntitlementMode EntitlementMode,
-	LeaveAccrualPolicyType AccrualPolicyType,
-	int? LeaveCount,
-	bool CarryForward,
-	int? CarryForwardLimit,
-	bool Encashable,
-	LeaveEncashmentTiming? EncashmentTiming,
-	bool RequiresApproval,
-	int MinNoticeDays,
-	int MaxDaysPerRequest,
-	bool AllowHalfDay,
-	int? AttachmentRequiredAfterDays,
-	bool AllowNegativeBalance,
-	bool IsActive, string PayrollCategory = "PAID");

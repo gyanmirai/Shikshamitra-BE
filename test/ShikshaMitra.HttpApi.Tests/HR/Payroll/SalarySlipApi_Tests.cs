@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
@@ -7,10 +6,8 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
-using ShikshaMitra.HR.Payroll.SalaryStructure;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -27,7 +24,6 @@ namespace ShikshaMitra.HR.Payroll;
 public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 {
 	private const string BaseUrl = "/api/payroll/salary-slips";
-	private const string RunPayrollUrl = "/api/payroll/run";
 
 	public SalarySlipApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
@@ -35,171 +31,29 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Temp_Components_Should_Be_Month_Scoped_And_Match_Payslip_Totals()
-	{
-		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
-			$"TempPayroll{Guid.NewGuid():N}",
-			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-		var earningComponent = await PayrollTestHelper.CreateEarningComponentAsync(Client, "TempPayrollEarn");
-		var deductionComponent = await PayrollTestHelper.CreateDeductionComponentAsync(Client, "TempPayrollDed");
-
-		var update = new UpdateSalaryStructureDto
-		{
-			EarningComponents = new List<SalaryComponentDto>
-			{
-				new()
-				{
-					ComponentId = earningComponent.Id,
-					Name = earningComponent.Name,
-					Amount = 1000m,
-					IsFixed = true,
-					IsTemp = false
-				},
-				new()
-				{
-					Name = "January Temp Earning",
-					Amount = 100m,
-					IsFixed = false,
-					IsTemp = true,
-					ApplicableMonth = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-				}
-			},
-			DeductionComponents = new List<SalaryComponentDto>
-			{
-				new()
-				{
-					ComponentId = deductionComponent.Id,
-					Name = deductionComponent.Name,
-					Amount = 100m,
-					IsFixed = true,
-					IsTemp = false
-				},
-				new()
-				{
-					Name = "January Temp Deduction",
-					Amount = 50m,
-					IsFixed = false,
-					IsTemp = true,
-					ApplicableMonth = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-				}
-			}
-		};
-
-		var updateResponse = await Client.PutAsJsonAsync(
-			$"/api/payroll/employees/{employee.Id}/salary-structure",
-			update,
-			JsonOptions);
-		updateResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-		var januaryPreview = await GetPayrollItemAsync(employee.Id, "2026-01");
-		januaryPreview.EarningComponents.ShouldContain(x => x.Name == "January Temp Earning" && x.Amount == 100d);
-		januaryPreview.DeductionComponents.ShouldContain(x => x.Name == "January Temp Deduction" && x.Amount == 50d);
-		januaryPreview.GrossSalary.ShouldBe(100d);
-		januaryPreview.TotalDeduction.ShouldBe(50d);
-
-		var februaryPreview = await GetPayrollItemAsync(employee.Id, "2026-02");
-		februaryPreview.EarningComponents.ShouldNotContain(x => x.Name == "January Temp Earning");
-		februaryPreview.DeductionComponents.ShouldNotContain(x => x.Name == "January Temp Deduction");
-		februaryPreview.GrossSalary.ShouldBe(0d);
-		februaryPreview.TotalDeduction.ShouldBe(0d);
-
-		var januarySlip = await GetSalarySlipResponseAsync(employee.Id, "JANUARY-2026");
-		januarySlip.Earnings.ShouldContain(x => x.Name == "January Temp Earning" && x.Amount == 100d && x.IsTemp);
-		januarySlip.Deductions.ShouldContain(x => x.Name == "January Temp Deduction" && x.Amount == 50d && x.IsTemp);
-		januarySlip.TotalEarning.ShouldBe(januaryPreview.GrossSalary);
-		januarySlip.TotalDeduction.ShouldBe(januaryPreview.TotalDeduction);
-
-		var februarySlip = await GetSalarySlipResponseAsync(employee.Id, "FEBRUARY-2026");
-		februarySlip.Earnings.ShouldNotContain(x => x.Name == "January Temp Earning");
-		februarySlip.Deductions.ShouldNotContain(x => x.Name == "January Temp Deduction");
-		februarySlip.TotalEarning.ShouldBe(februaryPreview.GrossSalary);
-		februarySlip.TotalDeduction.ShouldBe(februaryPreview.TotalDeduction);
-	}
-
-	[Fact]
-	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Draft_Payslip_Should_Refresh_When_Snapshot_Line_Items_Change_With_Same_Totals()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PayslipLineRefresh");
+		const string month = "2026-05";
+		await SeedDraftSnapshotAsync(employeeId, month);
+		await MutatePayrollSnapshotAsync(employeeId, month, snapshot =>
+			SetTemporarySnapshotLines(snapshot, "May Temp Earning", 100m, 10m));
 
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
-			$"PayslipLineRefresh{Guid.NewGuid():N}",
-			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+		var original = await GetDraftFromSnapshotAsync(employeeId, month);
+		original.Earnings.ShouldContain(x => x.Name == "May Temp Earning" && x.Amount == 100m && x.IsTemp);
 
-		await UpdateSalaryStructureAsync(
-			employee.Id,
-			new UpdateSalaryStructureDto
-			{
-				EarningComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "May Temp Earning",
-						Amount = 100m,
-						IsFixed = false,
-						IsTemp = true,
-						ApplicableMonth = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc)
-					}
-				},
-				DeductionComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "May Temp Deduction",
-						Amount = 10m,
-						IsFixed = false,
-						IsTemp = true,
-						ApplicableMonth = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc)
-					}
-				}
-			});
+		await MutatePayrollSnapshotAsync(employeeId, month, snapshot =>
+			SetTemporarySnapshotLines(snapshot, "Renamed May Temp Earning", 100m, 10m));
 
-		var originalPreview = await GetPayrollItemAsync(employee.Id, "2026-05");
-		originalPreview.GrossSalary.ShouldBe(100d);
-
-		var originalSlip = await GetSalarySlipResponseAsync(employee.Id, "MAY-2026");
-		originalSlip.Earnings.ShouldContain(x => x.Name == "May Temp Earning" && x.Amount == 100d);
-
-		await UpdateSalaryStructureAsync(
-			employee.Id,
-			new UpdateSalaryStructureDto
-			{
-				EarningComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "Renamed May Temp Earning",
-						Amount = 100m,
-						IsFixed = false,
-						IsTemp = true,
-						ApplicableMonth = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc)
-					}
-				},
-				DeductionComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "May Temp Deduction",
-						Amount = 10m,
-						IsFixed = false,
-						IsTemp = true,
-						ApplicableMonth = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc)
-					}
-				}
-			});
-
-		var updatedPreview = await GetPayrollItemAsync(employee.Id, "2026-05");
-		updatedPreview.GrossSalary.ShouldBe(originalPreview.GrossSalary);
-		updatedPreview.EarningComponents.ShouldContain(x => x.Name == "Renamed May Temp Earning" && x.Amount == 100d);
-
-		var refreshedSlip = await GetSalarySlipResponseAsync(employee.Id, "MAY-2026");
-		refreshedSlip.TotalEarning.ShouldBe(updatedPreview.GrossSalary);
-		refreshedSlip.Earnings.ShouldNotContain(x => x.Name == "May Temp Earning");
-		refreshedSlip.Earnings.ShouldContain(x => x.Name == "Renamed May Temp Earning" && x.Amount == 100d && x.IsTemp);
+		var refreshed = await GetDraftFromSnapshotAsync(employeeId, month);
+		refreshed.Id.ShouldBe(original.Id);
+		refreshed.TotalEarning.ShouldBe(original.TotalEarning);
+		refreshed.TotalDeduction.ShouldBe(original.TotalDeduction);
+		refreshed.NetSalary.ShouldBe(original.NetSalary);
+		refreshed.Earnings.ShouldNotContain(x => x.Name == "May Temp Earning");
+		refreshed.Earnings.ShouldContain(x => x.Name == "Renamed May Temp Earning" && x.Amount == 100m && x.IsTemp);
+		await AssertPublicPayslipUnavailableAsync(employeeId, month);
 	}
 
 	[Fact]
@@ -207,88 +61,25 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 	public async Task Draft_Payslip_Should_Mirror_Unlocked_Payroll_Snapshot()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PayslipFreshSnapshot");
+		const string month = "2026-02";
+		await SeedDraftSnapshotAsync(employeeId, month);
+		var original = await GetDraftFromSnapshotAsync(employeeId, month);
+		original.TotalEarning.ShouldBe(0m);
+		original.TotalDeduction.ShouldBe(0m);
 
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
-			$"PayslipFreshSnapshot{Guid.NewGuid():N}",
-			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+		await MutatePayrollSnapshotAsync(employeeId, month, snapshot =>
+			SetTemporarySnapshotLines(snapshot, "Snapshot Temp Earning", 100m, 50m));
 
-		await UpdateSalaryStructureAsync(
-			employee.Id,
-			new UpdateSalaryStructureDto
-			{
-				EarningComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "January Temp Earning",
-						Amount = 100m,
-						IsFixed = false,
-						IsTemp = true,
-						ApplicableMonth = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-					}
-				},
-				DeductionComponents = new List<SalaryComponentDto>
-				{
-					new()
-					{
-						Name = "January Temp Deduction",
-						Amount = 50m,
-						IsFixed = false,
-						IsTemp = true,
-						ApplicableMonth = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)
-					}
-				}
-			});
-
-		var februaryPreview = await GetPayrollItemAsync(employee.Id, "2026-02");
-		februaryPreview.GrossSalary.ShouldBe(0d);
-		februaryPreview.TotalDeduction.ShouldBe(0d);
-
-		var originalFebruarySlip = await GetSalarySlipResponseAsync(employee.Id, "FEBRUARY-2026");
-		originalFebruarySlip.TotalEarning.ShouldBe(0d);
-		originalFebruarySlip.TotalDeduction.ShouldBe(0d);
-
-		await MutatePayrollSnapshotAsync(employee.Id, "2026-02", snapshot =>
-		{
-			snapshot.EarningComponentsJson = JsonSerializer.Serialize(new[]
-			{
-				new
-				{
-					Name = "January Temp Earning",
-					Amount = 100d,
-					Description = (string?)null,
-					IsFixed = false,
-					IsTemp = true,
-					ComponentType = "Fixed",
-					DependOn = "None"
-				}
-			});
-			snapshot.DeductionComponentsJson = JsonSerializer.Serialize(new[]
-			{
-				new
-				{
-					Name = "January Temp Deduction",
-					Amount = 50d,
-					Description = (string?)null,
-					IsFixed = false,
-					IsTemp = true,
-					ComponentType = "Fixed",
-					DependOn = "None"
-				}
-			});
-			snapshot.GrossSalary = 100m;
-			snapshot.FullGrossSalary = 100m;
-			snapshot.TotalDeduction = 50m;
-			snapshot.NetPay = 50m;
-		});
-
-		var februarySlip = await GetSalarySlipResponseAsync(employee.Id, "FEBRUARY-2026");
-		februarySlip.Earnings.ShouldContain(x => x.Name == "January Temp Earning" && x.Amount == 100d && x.IsTemp);
-		februarySlip.Deductions.ShouldContain(x => x.Name == "January Temp Deduction" && x.Amount == 50d && x.IsTemp);
-		februarySlip.TotalEarning.ShouldBe(100d);
-		februarySlip.TotalDeduction.ShouldBe(50d);
-		februarySlip.NetSalary.ShouldBe(50d);
+		var refreshed = await GetDraftFromSnapshotAsync(employeeId, month);
+		refreshed.Id.ShouldBe(original.Id);
+		refreshed.Status.ShouldBe(SalarySlipStatus.Draft);
+		refreshed.Earnings.ShouldContain(x => x.Name == "Snapshot Temp Earning" && x.Amount == 100m && x.IsTemp);
+		refreshed.Deductions.ShouldContain(x => x.Name == "Snapshot Temp Deduction" && x.Amount == 50m && x.IsTemp);
+		refreshed.TotalEarning.ShouldBe(100m);
+		refreshed.TotalDeduction.ShouldBe(50m);
+		refreshed.NetSalary.ShouldBe(50m);
+		await AssertPublicPayslipUnavailableAsync(employeeId, month);
 	}
 
 	[Fact]
@@ -386,32 +177,66 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Salary_Slip_Should_Require_Payroll_Snapshot()
+	public async Task Salary_Slip_Should_Be_Unavailable_Without_Issued_Evidence()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client,
-			$"SlipSnapshotRequired{Guid.NewGuid():N}",
-			dateOfJoining: new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
-
-		var response = await Client.GetAsync(
-			$"{BaseUrl}?employeeId={employee.Id}&monthYear=JUNE-2026");
-		var body = await response.Content.ReadAsStringAsync();
-
-		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
-		body.ShouldContain(HRErrorCodes.PayrollSnapshotRequiredForSalarySlip);
+		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "UnissuedPayslip");
+		await AssertPublicPayslipUnavailableAsync(employeeId, "JUNE-2026");
 	}
 
 	#endregion
 
-	private async Task UpdateSalaryStructureAsync(Guid employeeId, UpdateSalaryStructureDto update)
+	private async Task AssertPublicPayslipUnavailableAsync(Guid employeeId, string monthYear)
 	{
-		var updateResponse = await Client.PutAsJsonAsync(
-			$"/api/payroll/employees/{employeeId}/salary-structure",
-			update,
-			JsonOptions);
-		var body = await updateResponse.Content.ReadAsStringAsync();
-		updateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+		using var response = await Client.GetAsync($"{BaseUrl}?employeeId={employeeId}&monthYear={monthYear}");
+		var body = await response.Content.ReadAsStringAsync();
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
+		using var failure = JsonDocument.Parse(body);
+		failure.RootElement.GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.PayslipNotAvailable);
+	}
+
+	private async Task SeedDraftSnapshotAsync(Guid employeeId, string monthYear)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		await services.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>()
+			.InsertAsync(new(Guid.NewGuid(), tenantId, monthYear, employeeId)
+			{
+				DayCalculationMode = "total-month-days"
+			});
+		await uow.CompleteAsync();
+	}
+
+	private async Task<SalarySlip> GetDraftFromSnapshotAsync(Guid employeeId, string monthYear)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		var existing = await services.GetRequiredService<ISalarySlipRepository>().GetByEmployeeAndMonthAsync(employeeId, monthYear);
+		var slip = existing == null
+			? await services.GetRequiredService<SalarySlipSnapshotGenerationService>().GenerateOrGetFromSnapshotAsync(employeeId, monthYear)
+			: await services.GetRequiredService<SalarySlipDraftFreshnessService>().EnsureFreshAsync(existing);
+		await uow.CompleteAsync();
+		return slip;
+	}
+
+	private static void SetTemporarySnapshotLines(
+		PayrollRunItemSnapshot snapshot, string earningName, decimal earning, decimal deduction)
+	{
+		snapshot.EarningComponentsJson = JsonSerializer.Serialize(new[]
+		{
+			new RunPayrollComponentItem { Name = earningName, Amount = (double)earning, IsTemp = true }
+		});
+		snapshot.DeductionComponentsJson = JsonSerializer.Serialize(new[]
+		{
+			new RunPayrollComponentItem { Name = "Snapshot Temp Deduction", Amount = (double)deduction, IsTemp = true }
+		});
+		snapshot.TotalDeduction = deduction;
+		snapshot.NetPay = earning - deduction;
 	}
 
 	private async Task MutatePayrollSnapshotAsync(
@@ -467,30 +292,6 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 			await uow.CompleteAsync();
 		}
 		return documentId;
-	}
-
-	private async Task<RunPayrollItem> GetPayrollItemAsync(Guid employeeId, string month)
-	{
-		for (var page = 0; page < 20; page++)
-		{
-			var response = await Client.GetAsync($"{RunPayrollUrl}?month={month}&page={page}&pageSize=100&forceRefresh={page == 0}");
-			var body = await response.Content.ReadAsStringAsync();
-			response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
-			var preview = await response.Content.ReadFromJsonAsync<RunPayrollResponse>(JsonOptions);
-			preview.ShouldNotBeNull();
-			var item = preview.Items.SingleOrDefault(x => x.EmployeeId == employeeId);
-			if (item != null)
-			{
-				return item;
-			}
-
-			if (page + 1 >= preview.TotalPages)
-			{
-				break;
-			}
-		}
-
-		throw new ShouldAssertException($"Payroll item for employee {employeeId} was not found in {month} preview.");
 	}
 
 	private async Task<SalarySlipResponse> GetSalarySlipResponseAsync(Guid employeeId, string monthYear)

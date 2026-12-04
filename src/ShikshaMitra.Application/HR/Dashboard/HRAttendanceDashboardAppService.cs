@@ -31,7 +31,7 @@ public class HRAttendanceDashboardAppService(
 		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
 		var canViewReview = await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View);
-		var now = DateTimeOffset.UtcNow;
+		var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
 		var today = DateOnly.FromDateTime(now.ToOffset(SchoolOffset).DateTime);
 		var selected = today;
 		if (!string.IsNullOrEmpty(date) &&

@@ -119,6 +119,55 @@ public partial class RunPayrollApi_Tests
 	}
 
 	[PayrollWorkflowPostgresFact]
+	public async Task Temp_Components_Should_Be_Month_Scoped_And_Match_Payslip_Totals()
+	{
+		var id = await PrepareCalculationEmployeeAsync("MonthlyAdjustments");
+		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 5, 11));
+		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
+		const string earningName = "May adjustment earning";
+		const string deductionName = "May adjustment deduction";
+		foreach (var adjustment in new[]
+		{
+			new PayrollAdjustmentRequest { Month = "2026-05", EmployeeId = id, Name = earningName, Amount = 100, IsEarning = true, Reason = "Synthetic monthly earning" },
+			new PayrollAdjustmentRequest { Month = "2026-05", EmployeeId = id, Name = deductionName, Amount = 50, Reason = "Synthetic monthly deduction" }
+		})
+		{
+			await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true");
+			using var review = await Client.PostAsJsonAsync(ReviewUrl, new
+			{
+				month = "2026-05",
+				previewRunId = LastPreviewId("2026-05"),
+				employeeIds = new[] { id }
+			}, JsonOptions);
+			review.StatusCode.ShouldBe(HttpStatusCode.OK, await review.Content.ReadAsStringAsync());
+			using var response = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", adjustment, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		}
+
+		var mayPreview = (await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-05&forceRefresh=true"))
+			.Items.Single(item => item.EmployeeId == id);
+		var junePreview = (await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true"))
+			.Items.Single(item => item.EmployeeId == id);
+		mayPreview.EarningComponents.ShouldContain(line => line.Name == earningName && line.Amount == 100d && line.IsTemp);
+		mayPreview.DeductionComponents.ShouldContain(line => line.Name == deductionName && line.Amount == 50d && line.IsTemp);
+		junePreview.EarningComponents.ShouldNotContain(line => line.Name == earningName);
+		junePreview.DeductionComponents.ShouldNotContain(line => line.Name == deductionName);
+
+		var mayDraft = await EnsureCalculationDraftAsync(id, "2026-05");
+		var juneDraft = await EnsureCalculationDraftAsync(id, "2026-06");
+		mayDraft.Earnings.ShouldContain(line => line.Name == earningName && line.Amount == 100m && line.IsTemp);
+		mayDraft.Deductions.ShouldContain(line => line.Name == deductionName && line.Amount == 50m && line.IsTemp);
+		juneDraft.Earnings.ShouldNotContain(line => line.Name == earningName);
+		juneDraft.Deductions.ShouldNotContain(line => line.Name == deductionName);
+		mayDraft.TotalEarning.ShouldBe(mayPreview.EarningComponents.Sum(line => (decimal)line.Amount));
+		mayDraft.TotalDeduction.ShouldBe((decimal)mayPreview.TotalDeduction);
+		mayDraft.NetSalary.ShouldBe((decimal)mayPreview.NetPay);
+		juneDraft.TotalEarning.ShouldBe(junePreview.EarningComponents.Sum(line => (decimal)line.Amount));
+		juneDraft.TotalDeduction.ShouldBe((decimal)junePreview.TotalDeduction);
+		juneDraft.NetSalary.ShouldBe((decimal)junePreview.NetPay);
+	}
+
+	[PayrollWorkflowPostgresFact]
 	public async Task CalculationFix_Zero_earned_basic_should_not_deduct_pf_from_adjustment()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

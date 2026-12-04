@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 
@@ -12,7 +11,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 [RemoteService(false)]
 public class LeaveYearEndSettlementAppService(
 	LeaveYearEndSettlementWorkflow workflow,
-	IUserScopeService userScopeService) : ApplicationService, ILeaveYearEndSettlementAppService
+	HrUserScopeAccessService userScopeService) : ApplicationService, ILeaveYearEndSettlementAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
 	public async Task<List<LeaveYearEndSettlementRunDto>> GetListAsync(LeaveYearEndSettlementListRequest input)

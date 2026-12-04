@@ -1,8 +1,13 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Reflection;
+using FluentValidation;
+using Microsoft.AspNetCore.Mvc;
+using ShikshaMitra.Controllers.HR.Dashboard;
+using ShikshaMitra.Controllers.HR.Payroll;
+using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -17,114 +22,57 @@ public class HrFromBodyValidatorCoverageGuard_Tests
 	[TestTier(TestTraits.Tiers.Important)]
 	public void Hr_FromBody_Request_Types_Should_Have_Validation_Coverage()
 	{
-		var repoRoot = FindRepositoryRoot();
-		var controllersRoot = Path.Combine(repoRoot, "src", "ShikshaMitra.HttpApi", "Controllers", "HR");
-		var contractsRoot = Path.Combine(repoRoot, "src", "ShikshaMitra.Application.Contracts", "HR");
+		var fromBodyTypes = GetFromBodyTypes();
+		var validatorTargets = GetValidatorTargets();
 
-		var fromBodyTypes = GetFromBodyTypes(controllersRoot);
-		var validatorTargets = GetValidatorTargets(contractsRoot);
-
-		var allowlist = new HashSet<string>(StringComparer.Ordinal)
+		var validatedInService = new HashSet<Type>
 		{
-			// Validation is performed by application service business flow.
-			"DocumentRequest"
+			// The service checks the current stamp and confirmation after the idempotent archive return.
+			// Covered by Archive_requires_confirmation_rechecks_live_dependencies_and_preserves_history.
+			typeof(ArchiveEsiPolicyDto),
+			// Preview and apply share service input validation and its typed business error.
+			// Covered by Protection_migration_preview_rejects_invalid_shape_with_business_error.
+			typeof(PreviewProtectionMigrationDto)
 		};
 
 		var missing = fromBodyTypes
 			.Where(t =>
 				!validatorTargets.Contains(t) &&
-				!allowlist.Contains(t))
-			.OrderBy(x => x, StringComparer.Ordinal)
+				!HasDeclarativeValidation(t) &&
+				!validatedInService.Contains(t))
+			.Select(type => type.FullName ?? type.Name)
+			.OrderBy(name => name, StringComparer.Ordinal)
 			.ToList();
 
 		missing.ShouldBeEmpty();
 	}
 
-	private static HashSet<string> GetFromBodyTypes(string controllersRoot)
-	{
-		var result = new HashSet<string>(StringComparer.Ordinal);
-		if (!Directory.Exists(controllersRoot))
-		{
-			return result;
-		}
+	private static IEnumerable<Type> GetFromBodyTypes() =>
+		typeof(HRDashboardController).Assembly.GetTypes()
+			.Where(type => type.Namespace?.StartsWith("ShikshaMitra.Controllers.HR.", StringComparison.Ordinal) == true ||
+				type.Namespace?.StartsWith("ShikshaMitra.HttpApi.Controllers.HR.", StringComparison.Ordinal) == true)
+			.SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+			.SelectMany(method => method.GetParameters())
+			.Where(parameter => parameter.IsDefined(typeof(FromBodyAttribute)))
+			.Select(parameter => GetRequestType(parameter.ParameterType))
+			.Distinct();
 
-		var pattern = new Regex(@"\[FromBody[^\]]*\]\s*(?<type>[A-Za-z_][A-Za-z0-9_<>?,\.\[\]]*)\s+[A-Za-z_][A-Za-z0-9_]*",
-			RegexOptions.Multiline | RegexOptions.CultureInvariant);
+	private static Type GetRequestType(Type type) =>
+		type.GetElementType() ?? (type.GenericTypeArguments is [var item] ? item : type);
 
-		foreach (var file in Directory.EnumerateFiles(controllersRoot, "*.cs", SearchOption.AllDirectories))
-		{
-			var text = File.ReadAllText(file);
-			foreach (Match match in pattern.Matches(text))
-			{
-				var rawType = match.Groups["type"].Value.Trim();
-				var normalized = NormalizeTypeName(rawType);
-				if (!string.IsNullOrWhiteSpace(normalized))
-				{
-					result.Add(normalized);
-				}
-			}
-		}
+	private static bool HasDeclarativeValidation(Type type) =>
+		typeof(IValidatableObject).IsAssignableFrom(type) ||
+		type.IsDefined(typeof(ValidationAttribute), inherit: true) ||
+		type.GetProperties().Any(property => property.IsDefined(typeof(ValidationAttribute), inherit: true)) ||
+		type.GetConstructors().SelectMany(constructor => constructor.GetParameters())
+			.Any(parameter => parameter.IsDefined(typeof(ValidationAttribute)));
 
-		return result;
-	}
-
-	private static HashSet<string> GetValidatorTargets(string contractsRoot)
-	{
-		var result = new HashSet<string>(StringComparer.Ordinal);
-		if (!Directory.Exists(contractsRoot))
-		{
-			return result;
-		}
-
-		var pattern = new Regex(@"AbstractValidator<\s*(?<type>[A-Za-z_][A-Za-z0-9_<>?,\.\[\]]*)\s*>",
-			RegexOptions.Multiline | RegexOptions.CultureInvariant);
-
-		foreach (var file in Directory.EnumerateFiles(contractsRoot, "*.cs", SearchOption.AllDirectories))
-		{
-			var text = File.ReadAllText(file);
-			foreach (Match match in pattern.Matches(text))
-			{
-				var rawType = match.Groups["type"].Value.Trim();
-				var normalized = NormalizeTypeName(rawType);
-				if (!string.IsNullOrWhiteSpace(normalized))
-				{
-					result.Add(normalized);
-				}
-			}
-		}
-
-		return result;
-	}
-
-	private static string NormalizeTypeName(string typeName)
-	{
-		var withoutNullable = typeName.Trim().TrimEnd('?');
-		var lastDot = withoutNullable.LastIndexOf('.');
-		var simple = lastDot >= 0 ? withoutNullable[(lastDot + 1)..] : withoutNullable;
-		var genericStart = simple.IndexOf('<');
-		var genericEnd = simple.LastIndexOf('>');
-		if (genericStart > 0 && genericEnd > genericStart)
-		{
-			var inner = simple[(genericStart + 1)..genericEnd].Trim();
-			return NormalizeTypeName(inner);
-		}
-
-		return simple;
-	}
-
-	private static string FindRepositoryRoot()
-	{
-		var current = new DirectoryInfo(AppContext.BaseDirectory);
-		while (current is not null)
-		{
-			if (File.Exists(Path.Combine(current.FullName, "ShikshaMitra.sln")))
-			{
-				return current.FullName;
-			}
-
-			current = current.Parent;
-		}
-
-		throw new InvalidOperationException("Could not find repository root from test execution directory.");
-	}
+	private static HashSet<Type> GetValidatorTargets() =>
+		new[] { typeof(PreviewProtectionMigrationDto).Assembly, typeof(HRDashboardController).Assembly }
+			.SelectMany(assembly => assembly.GetTypes())
+			.Where(type => !type.IsAbstract && !type.ContainsGenericParameters)
+			.SelectMany(type => type.GetInterfaces())
+			.Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IValidator<>))
+			.Select(type => type.GenericTypeArguments[0])
+			.ToHashSet();
 }

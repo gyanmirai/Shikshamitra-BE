@@ -11,7 +11,9 @@ public class StudentCertificatePreviewRequestDto
 	public Guid StudentId { get; set; }
 	public Guid? ExpectedAcademicYearId { get; set; }
 	public bool IncludeBranding { get; set; }
+	public bool IncludePdfPreview { get; set; }
 	public bool OmitSchoolBranding { get; set; }
+	public Guid? TemplateRevisionId { get; set; }
 	public StudentCertificateType CertificateType { get; set; }
 	public DateTimeOffset? IssueDate { get; set; }
 	public Dictionary<string, string?> CertificateFields { get; set; } = new();
@@ -21,6 +23,7 @@ public class StudentCertificatePreviewRequestDto
 public class CreateStudentCertificateDto : StudentCertificatePreviewRequestDto
 {
 	[Required, StringLength(100)] public string IdempotencyKey { get; set; } = "";
+	[StringLength(64, MinimumLength = 64)] public string? ExpectedPreviewFingerprint { get; set; }
 }
 
 public class StudentDocumentActionDto
@@ -43,6 +46,10 @@ public class StudentCertificateResponseDto
 	public Dictionary<string, string?> PlaceholderValues { get; set; } = new();
 	public StudentCertificateTemplateRenderDto Template { get; set; } = new();
 	public StudentCertificateBrandingDto? Branding { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? PreviewPdfBase64 { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? PreviewFingerprint { get; set; }
 }
 
 public sealed class StudentCertificateBrandingDto
@@ -75,6 +82,12 @@ public class StudentCertificateOrganizationDto
 
 public class StudentCertificateTemplateRenderDto
 {
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public StudentCertificateDesignDto? Design { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public Guid? TemplateRevisionId { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? TemplateVersion { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
 	public bool OmitSchoolBranding { get; set; }
 	public ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityTemplateChoicesDto? IdentityChoices { get; set; }

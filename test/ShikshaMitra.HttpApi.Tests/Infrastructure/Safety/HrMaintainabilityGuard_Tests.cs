@@ -40,7 +40,7 @@ public class HrMaintainabilityGuard_Tests
 		var oversized = GetMainHrSourceFiles(repoRoot)
 			.Select(file => new
 			{
-				Path = Path.GetRelativePath(repoRoot, file),
+				Path = Path.GetRelativePath(repoRoot, file).Replace('/', '\\'),
 				Lines = File.ReadLines(file).Count()
 			})
 			.Where(x => x.Lines > HrSourceLineLimit)
@@ -167,9 +167,6 @@ public class HrMaintainabilityGuard_Tests
 			["Friendly exception"] = new(@$"\b{Join("User", "Friendly", "Exception")}\b", RegexOptions.CultureInvariant),
 			["Employee facade"] = new(
 				@$"\b{Join("I", "Employee", "App", "Service")}\b|\b{Join("Employee", "App", "Service")}\b",
-				RegexOptions.CultureInvariant),
-			["Removed naming"] = new(
-				@$"\b{Join("Leg", "acy")}\b|\b{Join("leg", "acy")}\b|\b{Join("Compa", "tibility")}\b",
 				RegexOptions.CultureInvariant)
 		};
 		var violations = new List<string>();

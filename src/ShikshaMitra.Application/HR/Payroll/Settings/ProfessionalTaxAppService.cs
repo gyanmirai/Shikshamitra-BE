@@ -64,12 +64,12 @@ public class ProfessionalTaxAppService(
 		}
 
 		var jurisdiction = input.JurisdictionCode.Trim().ToUpperInvariant();
-		var effectiveEnd = input.EffectiveTo ?? DateTime.MaxValue;
-		var salaryEnd = input.ToSalary ?? decimal.MaxValue;
 		var overlappingSlabs = (await Repository.GetQueryableAsync()).Where(x =>
 			x.Id != excludedId && x.IsActive && x.JurisdictionCode == jurisdiction &&
-			x.EffectiveFrom <= effectiveEnd && input.EffectiveFrom <= (x.EffectiveTo ?? DateTime.MaxValue) &&
-			x.FromSalary <= salaryEnd && input.FromSalary <= (x.ToSalary ?? decimal.MaxValue));
+			(input.EffectiveTo == null || x.EffectiveFrom <= input.EffectiveTo) &&
+			(x.EffectiveTo == null || input.EffectiveFrom <= x.EffectiveTo) &&
+			(input.ToSalary == null || x.FromSalary <= input.ToSalary) &&
+			(x.ToSalary == null || input.FromSalary <= x.ToSalary));
 		if (await AsyncExecuter.AnyAsync(overlappingSlabs))
 		{
 			throw new BusinessException("HR:Payroll:ProfessionalTaxSlabOverlap")

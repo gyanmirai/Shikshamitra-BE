@@ -114,6 +114,8 @@ public partial class ShikshaMitraDbContext
     public DbSet<StudentDashboardPreview> StudentDashboardPreviews { get; set; }
     public DbSet<StudentCertificate> StudentCertificates { get; set; }
     public DbSet<StudentCertificateTemplate> StudentCertificateTemplates { get; set; }
+	public DbSet<StudentCertificateDesignTemplate> StudentCertificateDesignTemplates { get; set; }
+	public DbSet<StudentCertificateDesignRevision> StudentCertificateDesignRevisions { get; set; }
 	public DbSet<StudentRecordChange> StudentRecordChanges { get; set; }
 	public DbSet<StudentRecordCustomProfile> StudentRecordCustomProfiles { get; set; }
 	public DbSet<StudentRecordChangeDecision> StudentRecordChangeDecisions { get; set; }

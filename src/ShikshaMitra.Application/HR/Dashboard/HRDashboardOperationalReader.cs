@@ -25,9 +25,9 @@ public class HRDashboardOperationalReader(
 {
 	public async Task<HRDashboardOverviewDto> GetOverviewAsync(HRDashboardOverviewInput input)
 	{
-		var date = ParseDate(input.Date);
-		var now = DateTimeOffset.UtcNow;
-		var today = DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(5.5)).DateTime);
+		var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
+		var today = SchoolDate(now);
+		var date = ParseDate(input.Date, today);
 		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
 		var capabilities = await ReadCapabilitiesAsync();
 		capabilities.CanOpenOnboarding = capabilities.CanViewOnboarding && HrUserScopeAccess.HasHrWideAccess(scope);
@@ -101,7 +101,8 @@ public class HRDashboardOperationalReader(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View)]
 	public async Task<HRDashboardStaffPageDto> GetStaffAsync(HRDashboardStaffInput input)
 	{
-		var date = ParseDate(input.Date);
+		var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
+		var date = ParseDate(input.Date, SchoolDate(now));
 		if (input.MaxResultCount is < 1 or > 100 || input.SkipCount < 0 ||
 			(input.Status != null && input.Status != "" && !HRDashboardDailyStatusProjection.Statuses.Contains(input.Status) && input.Status != "Review") ||
 			!new[] { "name", "name desc", "status", "status desc" }.Contains(input.Sorting) || input.Search?.Length > 150)
@@ -114,7 +115,7 @@ public class HRDashboardOperationalReader(
 			rows = rows.Where(x => x.ReviewFlags.Count > 0).ToList();
 			input.Status = null;
 		}
-		return HRDashboardDailyStatusProjection.Page(rows, input, date.ToString("yyyy-MM-dd"), DateTimeOffset.UtcNow);
+		return HRDashboardDailyStatusProjection.Page(rows, input, date.ToString("yyyy-MM-dd"), now);
 	}
 
 	private async Task<HRDashboardSectionState> ReadSectionAsync(string section, Func<Task> read)
@@ -148,9 +149,11 @@ public class HRDashboardOperationalReader(
 	};
 
 	private Task<bool> IsGrantedAsync(string permission) => AuthorizationService.IsGrantedAsync(permission);
-	private DateOnly ParseDate(string? input)
+	private static DateOnly SchoolDate(DateTimeOffset now) =>
+		DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromMinutes(330)).DateTime);
+
+	private static DateOnly ParseDate(string? input, DateOnly today)
 	{
-		var today = DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(5.5)).DateTime);
 		if (string.IsNullOrWhiteSpace(input)) return today;
 		if (!DateOnly.TryParseExact(input, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) || date > today)
 			throw new BusinessException(HRErrorCodes.AttendanceInvalidDateFormat);

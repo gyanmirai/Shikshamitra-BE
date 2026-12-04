@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-11-16
+updated_on: 2026-12-04
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -162,6 +162,14 @@ dotnet test test/ShikshaMitra.HttpApi.Tests --filter "Module=HR&Tier=Smoke"
 ```
 
 Smoke tests require a running host and `APITEST_ENABLE_SMOKE=true`.
+
+### Request validation coverage
+
+`HrFromBodyValidatorCoverageGuard_Tests` checks MVC request types for FluentValidation or DataAnnotations by their compiled type.
+Keep stateful validation in the service when the result depends on current records or the order of idempotency checks.
+`EsiPolicyArchiveApi_Tests` covers that ordering, and `ProtectionMigrationApi_Tests` verifies the shared preview and apply validation returns the established payroll business error.
+`LeavePolicySafetyApi_Tests` checks missing academic years and missing nested assessments before the leave preview workflow starts.
+`EmployeeApplicationPublicApi_Tests` checks the maximum status-reason length against the persistence limit.
 
 ### Durable payroll PostgreSQL tests
 

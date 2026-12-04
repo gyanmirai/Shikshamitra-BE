@@ -1,4 +1,4 @@
-﻿using ShikshaMitra.HR.WorkShifts;
+using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -16,7 +16,7 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-public class PayrollLateArrivalDeductionSnapshotInvalidationReader(
+public partial class PayrollLateArrivalDeductionSnapshotInvalidationReader(
 	IRepository<Employee, Guid> employeeRepository,
 	IRepository<EmployeeAttendance, Guid> attendanceRepository,
 	EmployeeShiftResolver shiftResolver,
@@ -105,97 +105,10 @@ public class PayrollLateArrivalDeductionSnapshotInvalidationReader(
 		return rows.GroupBy(x => x.EmployeeId).ToDictionary(x => x.Key, x => new EmployeeWorkSchedule(x.ToList()));
 	}
 
-	private bool ConfigurationIssueChanged(
-		PayrollRunItemSnapshot snapshot,
-		Employee employee,
-		IReadOnlyCollection<EmployeeAttendance> attendanceRecords,
-		int year,
-		int month,
-		AttendancePolicy attendancePolicy,
-		EmployeeWorkSchedule? shift)
-	{
-		var warning = PayrollLateArrivalDeductionDiagnostics.BuildConfigurationWarning(
-			employee,
-			attendanceRecords,
-			year,
-			month,
-			attendancePolicy,
-			shift);
-		var issueCodes = Deserialize<List<string>>(snapshot.IssueCodesJson) ?? [];
-		var hasSnapshotIssue = issueCodes.Contains(IssueCodes.AttendanceSalaryDeductionConfiguration);
-		var shouldHaveIssue = !string.IsNullOrWhiteSpace(warning);
-		if (hasSnapshotIssue == shouldHaveIssue)
-		{
-			return false;
-		}
-
-		logger.LogDebug(
-			"Payroll snapshot for staff {EmployeeId} in {MonthYear} is stale after late deduction setup state changed.",
-			snapshot.EmployeeId,
-			snapshot.MonthYear);
-		return true;
-	}
-
-	private bool LateDeductionAdjustmentChanged(
-		PayrollRunItemSnapshot snapshot,
-		PayrollLateArrivalDeductionCalculation? expectedDeduction)
-	{
-		var snapshotAdjustments = (Deserialize<List<PayrollAdjustmentDto>>(snapshot.PayrollAdjustmentsJson) ?? [])
-			.Where(x => x.SourceType == PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction)
-			.ToList();
-		if (expectedDeduction == null)
-		{
-			if (snapshotAdjustments.Count == 0)
-			{
-				return false;
-			}
-
-			logger.LogDebug(
-				"Payroll snapshot for staff {EmployeeId} in {MonthYear} is stale because late deduction is no longer expected.",
-				snapshot.EmployeeId,
-				snapshot.MonthYear);
-			return true;
-		}
-
-		var current = snapshotAdjustments.Count == 1 ? snapshotAdjustments[0] : null;
-		var hasMatchingAdjustment =
-			current != null &&
-			current.SourceId == expectedDeduction.SourceId &&
-			Math.Round((decimal) current.Amount, 2, MidpointRounding.AwayFromZero) == expectedDeduction.Amount &&
-			!current.IsEarning &&
-			current.IsSystemGenerated;
-		var hasMatchingDeductionComponent = (Deserialize<List<RunPayrollComponentItem>>(snapshot.DeductionComponentsJson) ?? [])
-			.Any(x =>
-				x.Name == PayrollLateArrivalDeductionCalculator.AdjustmentName &&
-				Math.Round((decimal) x.Amount, 2, MidpointRounding.AwayFromZero) == expectedDeduction.Amount);
-		if (snapshotAdjustments.Count == 1 && hasMatchingAdjustment && hasMatchingDeductionComponent)
-		{
-			return false;
-		}
-
-		logger.LogDebug(
-			"Payroll snapshot for staff {EmployeeId} in {MonthYear} is stale after late deduction amount changed or was missing.",
-			snapshot.EmployeeId,
-			snapshot.MonthYear);
-		return true;
-	}
-
 	private static EmployeeWorkSchedule? ResolveShift(
 		Employee employee,
 		IReadOnlyDictionary<Guid, EmployeeWorkSchedule> shiftsById)
 	{
 		return shiftsById.GetValueOrDefault(employee.Id);
-	}
-
-	private static T? Deserialize<T>(string json)
-	{
-		try
-		{
-			return JsonSerializer.Deserialize<T>(json);
-		}
-		catch (JsonException)
-		{
-			return default;
-		}
 	}
 }

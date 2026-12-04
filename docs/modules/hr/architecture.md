@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-11-05
+updated_on: 2026-12-04
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -60,6 +60,11 @@ HR source paths are organized by subsystem:
 | Policies | `HR/Policies` | Work calendar, attendance policy, payroll policy, assignments, impact, versions, and audit |
 | Teacher performance pilot | `HR/ProfessionalManagement/TeacherPerformancePilot*` | Cohort, coaching and CPD with exact grants, canonical employee scope, tenant-qualified records and current participant checks |
 | Reports | `HR/Reports` | Report catalog, options, preview, export, and history |
+
+The HR source files group related workflows such as payroll review and issuance, captured report results, and onboarding finalization.
+Related partial files keep the same service registration and authorization boundary.
+Dashboard requests take one timestamp from the application clock for the selected school date and generated timestamp.
+Queries that explicitly require a tenant predicate use the tenant ID captured for that operation.
 
 ## Implementation rules
 

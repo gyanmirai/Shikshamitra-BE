@@ -40,7 +40,7 @@ public class ProfessionalManagementDashboardLookupReader(
 			query = query.Where(x => x.Status == status);
 		}
 
-		if (await asyncExecuter.CountAsync(query) > 50000) throw new Volo.Abp.UserFriendlyException("More than 50,000 reviews match. Choose a review cycle before loading this table.");
+		if (await asyncExecuter.CountAsync(query) > 50000) throw new Volo.Abp.BusinessException(HRErrorCodes.ProfessionalReviewTableLimitExceeded);
 		var assignments = await asyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime));
 		var cycles = await GetCyclesByIdsAsync(assignments.Select(x => x.CycleId).Distinct().ToList());
 		var employees = await GetEmployeesByIdsAsync(assignments.Select(x => x.EmployeeId).Distinct().ToList());

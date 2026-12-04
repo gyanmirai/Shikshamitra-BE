@@ -13,7 +13,7 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Policies;
 
-public class HrPolicyAssignmentImpactService(
+public partial class HrPolicyAssignmentImpactService(
 	HrPolicyImpactConfirmationService confirmationService,
 	HrPolicyAssignmentTargetValidator targetValidator,
 	HrPolicyAssignmentEmployeePreviewResolver employeePreviewResolver,
@@ -134,87 +134,6 @@ public class HrPolicyAssignmentImpactService(
 	public Task ValidateTargetAsync(HrPolicyAssignmentTargetType targetType, string targetKey, Guid academicYearId) =>
 		targetValidator.ValidateTargetAsync(targetType, targetKey, academicYearId);
 
-	public Task EnsureNoOverlapAsync(
-		HrPolicyAssignmentTargetType targetType,
-		string targetKey,
-		Guid academicYearId,
-		DateTime effectiveFrom,
-		DateTime? effectiveTo,
-		Guid? excludeId,
-		bool isActive) =>
-		overlapChecker.EnsureNoOverlapAsync(targetType, targetKey, academicYearId, effectiveFrom, effectiveTo, excludeId, isActive);
-
-	private async Task AddOverlapWarningAsync(
-		HrPolicyImpactPreviewDto preview,
-		string action,
-		HrPolicyAssignmentTargetType targetType,
-		string targetKey,
-		CreateUpdateHrPolicyAssignmentDto assignment,
-		Guid? assignmentId)
-	{
-		try
-		{
-			await EnsureNoOverlapAsync(
-				targetType,
-				targetKey,
-				assignment.AcademicYearId,
-				assignment.EffectiveFrom,
-				assignment.EffectiveTo,
-				assignmentId,
-				assignment.IsActive);
-		}
-		catch (BusinessException ex) when (ex.Code == HRErrorCodes.HrPolicyAssignmentOverlap)
-		{
-			var conflict = ReadAssignmentConflict(ex);
-			var isConfirmableEmployeeOverrideRepair = targetType == HrPolicyAssignmentTargetType.Employee &&
-				assignmentId.HasValue &&
-				string.Equals(action, EmployeeOverrideUpsertAction, StringComparison.OrdinalIgnoreCase);
-			preview.Warnings.Add(new HrPolicyImpactWarningDto
-			{
-				Severity = isConfirmableEmployeeOverrideRepair ? "warning" : "blocking",
-				Code = ex.Code,
-				Conflict = conflict,
-				Message = isConfirmableEmployeeOverrideRepair
-					? BuildOverlapMessage(conflict, "Confirming this change will deactivate the competing override.")
-					: BuildOverlapMessage(conflict, "Adjust the dates, deactivate the conflicting assignment, or edit it instead.")
-			});
-		}
-	}
-
-	private static HrPolicyAssignmentConflictDto? ReadAssignmentConflict(BusinessException exception)
-	{
-		var rawConflict = exception.Data["conflict"]?.ToString();
-		if (string.IsNullOrWhiteSpace(rawConflict))
-		{
-			return null;
-		}
-
-		try
-		{
-			return JsonSerializer.Deserialize<HrPolicyAssignmentConflictDto>(rawConflict);
-		}
-		catch (JsonException)
-		{
-			return null;
-		}
-	}
-
-	private static string BuildOverlapMessage(HrPolicyAssignmentConflictDto? conflict, string resolution)
-	{
-		if (conflict == null)
-		{
-			return $"This assignment overlaps an existing active assignment for the same target and date range. {resolution}";
-		}
-
-		var target = conflict.TargetDisplayName ?? conflict.TargetKey;
-		var start = conflict.EffectiveFrom.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
-		var end = conflict.EffectiveTo?.ToString("dd MMM yyyy", CultureInfo.InvariantCulture) ?? "No end date";
-		var leave = conflict.LeavePolicyName ?? "No leave policy";
-		return $"Conflicts with an existing active assignment for {target} " +
-			$"({start} - {end}). Payroll: {conflict.PayrollPolicyName}; " +
-			$"attendance: {conflict.AttendancePolicyName}; leave: {leave}. {resolution}";
-	}
-
 	private static string NormalizeAction(string? action) =>
 		string.IsNullOrWhiteSpace(action) ? "update" : action.Trim().ToLowerInvariant();
 
@@ -264,53 +183,6 @@ public class HrPolicyAssignmentImpactService(
 		{
 			return AffectedEmployeePreview.Empty;
 		}
-	}
-
-	private async Task AddAssignmentPayrollRiskAsync(
-		HrPolicyImpactPreviewDto preview,
-		AffectedEmployeePreview affectedEmployees,
-		CreateUpdateHrPolicyAssignmentDto assignment)
-	{
-		if (affectedEmployees.EmployeeIds.Count == 0)
-		{
-			return;
-		}
-
-		await payrollRiskReader.FillAssignmentPayrollRiskAsync(
-			preview,
-			affectedEmployees.EmployeeIds,
-			assignment.EffectiveFrom,
-			assignment.EffectiveTo);
-	}
-
-	private async Task<bool> AssignmentChangeCanAffectPayrollAsync(
-		string action,
-		Guid? assignmentId,
-		HrPolicyAssignmentTargetType targetType,
-		string targetKey,
-		CreateUpdateHrPolicyAssignmentDto assignment,
-		bool isDelete)
-	{
-		if (isDelete || !assignmentId.HasValue || !IsExistingAssignmentUpdate(action))
-		{
-			return true;
-		}
-
-		var existing = await assignmentRepository.FindAsync(assignmentId.Value);
-		if (existing == null)
-		{
-			return true;
-		}
-
-		return existing.AcademicYearId != assignment.AcademicYearId ||
-			   existing.TargetType != targetType ||
-			   !string.Equals(existing.TargetKey, targetKey, StringComparison.OrdinalIgnoreCase) ||
-			   existing.AttendancePolicyId != assignment.AttendancePolicyId ||
-			   existing.PayrollPolicyId != assignment.PayrollPolicyId ||
-			   existing.EffectiveFrom.Date != assignment.EffectiveFrom.Date ||
-			   existing.EffectiveTo?.Date != assignment.EffectiveTo?.Date ||
-			   existing.IsActive != assignment.IsActive ||
-			   existing.Priority != assignment.Priority;
 	}
 
 	private static bool IsExistingAssignmentUpdate(string action) =>

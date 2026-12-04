@@ -39,7 +39,7 @@ public partial class SchoolCpdAppService
 		using var snapshot = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
 		var actor = await RequireAsync(Permissions.CpdWorksheetView, writing: true);
 		var period = await GetPeriodAsync(actor, periodId);
-		var cutoff = DateTimeOffset.UtcNow;
+		var cutoff = new DateTimeOffset(Clock.Now.ToUniversalTime());
 		var (population, records) = await GetInspectionRowsAsync(actor, period);
 		var unassigned = from claim in await claims.GetQueryableAsync()
 			join member in await legacyMembers.GetQueryableAsync() on claim.MemberId equals (Guid?)member.Id

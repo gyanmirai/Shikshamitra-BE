@@ -22,6 +22,7 @@ public class MobileStudentMyDayNoteDto
     public string Text { get; set; } = "";
     public Guid? CreatorId { get; set; }
     public string? CreatorName { get; set; }
+    public bool IsAcknowledged { get; set; }
     public DateTime CreationTime { get; set; }
     public DateTime LastModificationTime { get; set; }
 }

@@ -24,6 +24,8 @@ using Volo.Abp.Threading;
 using Xunit;
 using Xunit.Abstractions;
 
+using Volo.Abp.Timing;
+
 namespace ShikshaMitra.HR.Reports;
 
 public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
@@ -168,7 +170,7 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 		var rows = Enumerable.Range(0, 125).Select(index => new EmployeeSummary { Id = Guid.NewGuid(), FullName = $"Staff {index:000}", Designation = index % 2 == 0 ? "Teacher" : "Clerk", MobileNo = "synthetic", ThumbnailPicture = "synthetic", EmployeeIdentifier = index > 25 ? null : "synthetic" }).ToList();
 		var reader = Substitute.For<IEmployeeSearchAppService>();
 		reader.GetFilteredListAsync(Arg.Any<GetEmployeeListInput>()).Returns(call => { var input = call.Arg<GetEmployeeListInput>(); return new EmployeeListResponse { TotalCount = rows.Count, Items = rows.Skip(input.SkipCount).Take(input.MaxResultCount).ToList() }; });
-		var services = Substitute.For<IAbpLazyServiceProvider>(); services.LazyGetRequiredService<IEmployeeSearchAppService>().Returns(reader);
+		var services = CreateServiceProvider(); services.LazyGetRequiredService<IEmployeeSearchAppService>().Returns(reader);
 		var settings = Substitute.For<ISettingProvider>(); settings.GetOrNullAsync(Arg.Any<string>()).Returns("Asia/Kolkata"); services.LazyGetRequiredService<HrReportingTimeZone>().Returns(new HrReportingTimeZone(settings));
 		var cancellation = Substitute.For<ICancellationTokenProvider>(); cancellation.Token.Returns(CancellationToken.None); services.LazyGetRequiredService<ICancellationTokenProvider>().Returns(cancellation);
 		var source = new HrTableExportSources(services);
@@ -196,7 +198,7 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 				Items = staff.Skip(input.SkipCount).Take(input.MaxResultCount).ToList()
 			};
 		});
-		var services = Substitute.For<IAbpLazyServiceProvider>();
+		var services = CreateServiceProvider();
 		services.LazyGetRequiredService<IEmployeeSearchAppService>().Returns(reader);
 		var settings = Substitute.For<ISettingProvider>();
 		settings.GetOrNullAsync(Arg.Any<string>()).Returns("Asia/Kolkata");
@@ -231,7 +233,7 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 			return new PagedResultDto<EmployeeApplicationListItemDto>(reportedTotal ?? data.Count + (changing && input.SkipCount > 0 ? 1 : 0),
 				incomplete && input.SkipCount > 0 ? [] : data.Skip(input.SkipCount).Take(input.MaxResultCount).ToList());
 		});
-		var services = Substitute.For<IAbpLazyServiceProvider>();
+		var services = CreateServiceProvider();
 		services.LazyGetRequiredService<IEmployeeApplicationAppService>().Returns(reader);
 		var settings = Substitute.For<ISettingProvider>();
 		settings.GetOrNullAsync(Arg.Any<string>()).Returns("Asia/Kolkata");
@@ -258,7 +260,7 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 			var input = call.Arg<GetAttendanceImportRowsInput>();
 			return new PagedResultDto<AttendanceImportRowDto>(data.Count, data.Skip(input.SkipCount).Take(input.MaxResultCount).ToList());
 		});
-		var services = Substitute.For<IAbpLazyServiceProvider>();
+		var services = CreateServiceProvider();
 		services.LazyGetRequiredService<IAttendanceImportLogAppService>().Returns(reader);
 		var authorization = Substitute.For<IAbpAuthorizationService>();
 		authorization.CurrentPrincipal.Returns(new ClaimsPrincipal(new ClaimsIdentity()));
@@ -364,7 +366,7 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 		}).ToList();
 		var reader = Substitute.For<IEsiStatutoryAppService>();
 		reader.GetTablePopulationAsync(Arg.Any<StatutoryImpactPreviewRequestDto>()).Returns(new StatutoryImpactPreviewDto { Items = rows, TotalCount = rows.Count });
-		var services = Substitute.For<IAbpLazyServiceProvider>();
+		var services = CreateServiceProvider();
 		services.LazyGetRequiredService<IEsiStatutoryAppService>().Returns(reader);
 		var settings = Substitute.For<ISettingProvider>(); settings.GetOrNullAsync(Arg.Any<string>()).Returns("Asia/Kolkata");
 		services.LazyGetRequiredService<HrReportingTimeZone>().Returns(new HrReportingTimeZone(settings));
@@ -445,4 +447,13 @@ public class HrOperationalTableQuery_UnitTests(ITestOutputHelper output)
 		HrTableExportProjection.Value("hr-manual-attendance", "status", attendance).ShouldBe("Pending");
 		HrTableExportProjection.Value("hr-manual-attendance", "timeIn", attendance).ShouldBe("09:05:00");
 	}
+	private static IAbpLazyServiceProvider CreateServiceProvider()
+	{
+		var services = Substitute.For<IAbpLazyServiceProvider>();
+		var clock = Substitute.For<IClock>();
+		clock.Now.Returns(new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc));
+		services.LazyGetRequiredService<IClock>().Returns(clock);
+		return services;
+	}
+
 }

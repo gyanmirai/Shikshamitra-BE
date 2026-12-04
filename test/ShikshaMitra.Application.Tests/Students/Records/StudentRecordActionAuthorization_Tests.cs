@@ -98,6 +98,8 @@ public class StudentRecordActionAuthorization_Tests
 	[InlineData("batch-view", "Students.Records.Certificates.View")]
 	[InlineData("preview-branding", "Students.Records.Certificates.View")]
 	[InlineData("view-branding", "Students.Records.Certificates.View")]
+	[InlineData("legacy-template-update", "Students.Records.CertificateTemplates.View")]
+	[InlineData("legacy-template-update", "Students.Records.CertificateTemplates.Add")]
 	public async Task Record_action_certificate_direct_service_rejects_denied_exact_permission(string action, string deniedPermission)
 	{
 		var service = new StudentCertificateAppService(null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!) { LazyServiceProvider = Denying(deniedPermission) };
@@ -110,6 +112,7 @@ public class StudentRecordActionAuthorization_Tests
 			"batch-view" => () => service.GetBatchAsync(Guid.NewGuid(), ShikshaMitra.Students.StudentRecords.StudentCertificateType.Bonafide),
 			"preview-branding" => () => service.PreviewAsync(new() { IncludeBranding = true }),
 			"view-branding" => () => service.GetAsync(Guid.NewGuid(), true),
+			"legacy-template-update" => () => service.UpsertTemplateAsync(ShikshaMitra.Students.StudentRecords.StudentCertificateType.Bonafide, new()),
 			_ => () => service.GeneratePdfAsync(Guid.NewGuid())
 		};
 		(await Should.ThrowAsync<AbpAuthorizationException>(call)).Data["PolicyName"].ShouldBe(deniedPermission);
@@ -134,5 +137,30 @@ public class StudentRecordActionAuthorization_Tests
 		const string deniedPermission = "Students.Records.GuardianAccess.Add";
 		var service = new StudentGuardianAccessAppService(null!, null!, null!, null!, null!, null!, null!) { LazyServiceProvider = Denying(deniedPermission) };
 		(await Should.ThrowAsync<AbpAuthorizationException>(() => service.ResolveAsync(Guid.NewGuid(), new()))).Data["PolicyName"].ShouldBe(deniedPermission);
+	}
+
+	[Theory]
+	[InlineData("list", "Students.Records.CertificateTemplates.View")]
+	[InlineData("preview", "Students.Records.CertificateTemplates.View")]
+	[InlineData("options", "Students.Records.Certificates.View")]
+	[InlineData("save", "Students.Records.CertificateTemplates.Add")]
+	[InlineData("publish", "Students.Records.CertificateTemplates.View")]
+	[InlineData("default", "Students.Records.CertificateTemplates.Add")]
+	[InlineData("archive", "Students.Records.CertificateTemplates.Add")]
+	public async Task Certificate_design_template_actions_require_exact_grants(string action, string deniedPermission)
+	{
+		var service = new StudentCertificateDesignTemplateAppService(null!, null!, null!) { LazyServiceProvider = Denying(deniedPermission) };
+		Func<Task> call = action switch
+		{
+			"list" => () => service.GetListAsync(ShikshaMitra.Students.StudentRecords.StudentCertificateType.Bonafide),
+			"preview" => () => service.PreviewAsync(new()),
+			"options" => () => service.GetOptionsAsync(ShikshaMitra.Students.StudentRecords.StudentCertificateType.Bonafide),
+			"save" => () => service.SaveDraftAsync(new()),
+			"publish" => () => service.PublishAsync(Guid.NewGuid(), new()),
+			"default" => () => service.SetDefaultAsync(Guid.NewGuid(), new()),
+			"archive" => () => service.ArchiveAsync(Guid.NewGuid(), new()),
+			_ => throw new ArgumentOutOfRangeException(nameof(action))
+		};
+		(await Should.ThrowAsync<AbpAuthorizationException>(call)).Data["PolicyName"].ShouldBe(deniedPermission);
 	}
 }

@@ -75,6 +75,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Students.Records.HouseManagement", new SubmoduleInfo(Records_HouseManagement.All, Records_HouseManagement.DisplayNames) },
 			{ "Students.Records.StudentICard", new SubmoduleInfo(Records_StudentICard.All, Records_StudentICard.DisplayNames) },
 			{ "Students.Records.Certificates", new SubmoduleInfo(Records_Certificates.All, Records_Certificates.DisplayNames) },
+			{ "Students.Records.CertificateTemplates", new SubmoduleInfo(Records_CertificateTemplates.All, Records_CertificateTemplates.DisplayNames) },
 			{ "Students.Records.Reports", new SubmoduleInfo(Records_Reports.All, Records_Reports.DisplayNames) },
 			{ "Students.Records.Settings", new SubmoduleInfo(Records_Settings.All, Records_Settings.DisplayNames) },
 

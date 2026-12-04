@@ -21,7 +21,7 @@ public class MobileStudentMyDayAppService(
     IRepository<StudentMyDayAcknowledgement, Guid> acknowledgements,
     IIdentityUserRepository users) : ApplicationService, IMobileStudentMyDayAppService
 {
-    private static readonly HashSet<string> SupportedTaskTypes = ["exam", "event", "timetable"];
+    private static readonly HashSet<string> SupportedTaskTypes = ["exam", "event", "timetable", "note"];
 
     public async Task<MobileStudentMyDayDto> GetAsync(Guid studentId, DateOnly preparationDate)
     {
@@ -62,6 +62,8 @@ public class MobileStudentMyDayAppService(
         var student = await portalAccess.ResolveStudentAsync(studentId);
         var note = await notes.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == noteId && x.StudentId == student.Id)
             ?? throw new EntityNotFoundException(typeof(StudentMyDayNote), noteId);
+        await acknowledgements.DeleteAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == student.Id &&
+            x.PreparationDate == note.PreparationDate && x.TaskType == "note" && x.TaskId == noteId.ToString("D"));
         await notes.DeleteAsync(note, autoSave: true);
     }
 
@@ -75,6 +77,16 @@ public class MobileStudentMyDayAppService(
         var taskId = input.TaskId.Trim();
         if (!SupportedTaskTypes.Contains(taskType) || taskId.Length == 0)
             throw MobileAcademicContextAppService.Invalid("Choose a valid My Day task.");
+
+        if (taskType == "note")
+        {
+            if (!Guid.TryParse(taskId, out var noteId))
+                throw MobileAcademicContextAppService.Invalid("Choose a valid My Day note.");
+            _ = await notes.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == student.Id &&
+                x.Id == noteId && x.PreparationDate == input.PreparationDate)
+                ?? throw new EntityNotFoundException(typeof(StudentMyDayNote), noteId);
+            taskId = noteId.ToString("D");
+        }
 
         var saved = await acknowledgements.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == student.Id &&
             x.PreparationDate == input.PreparationDate && x.TaskType == taskType && x.TaskId == taskId);
@@ -94,6 +106,12 @@ public class MobileStudentMyDayAppService(
 
     private async Task<List<MobileStudentMyDayNoteDto>> MapNotesAsync(IReadOnlyCollection<StudentMyDayNote> source)
     {
+        if (source.Count == 0) return [];
+        var noteIds = source.Select(x => x.Id.ToString("D")).ToArray();
+        var studentId = source.First().StudentId;
+        var checkedNotes = (await acknowledgements.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+            x.StudentId == studentId && x.TaskType == "note" && x.IsAcknowledged && noteIds.Contains(x.TaskId)))
+            .Select(x => (x.TaskId, x.PreparationDate)).ToHashSet();
         var creatorIds = source.Where(x => x.CreatorId.HasValue).Select(x => x.CreatorId!.Value).Distinct().ToArray();
         var userNames = creatorIds.Length == 0 ? new Dictionary<Guid, string>() :
             (await users.GetListByIdsAsync(creatorIds)).ToDictionary(x => x.Id, x =>
@@ -105,6 +123,7 @@ public class MobileStudentMyDayAppService(
             Id = x.Id,
             PreparationDate = x.PreparationDate,
             Text = x.Text,
+            IsAcknowledged = checkedNotes.Contains((x.Id.ToString("D"), x.PreparationDate)),
             CreatorId = x.CreatorId,
             CreatorName = x.CreatorId.HasValue ? userNames.GetValueOrDefault(x.CreatorId.Value) : null,
             CreationTime = x.CreationTime,

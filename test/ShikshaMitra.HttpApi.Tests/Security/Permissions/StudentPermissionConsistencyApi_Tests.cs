@@ -58,7 +58,9 @@ public partial class PermissionConsistencyApi_Tests
 		studentActions.ShouldContain(ShikshaMitraSubmodulePermissions.Students.Records_AppAccess.View);
 		studentActions.ShouldContain(ShikshaMitraSubmodulePermissions.Students.Records_AppAccess.Add);
 		studentActions.ShouldNotContain("Students.Records.AppAccess.Delete");
-		studentActions.Length.ShouldBe(115);
+		studentActions.Length.ShouldBe(117);
+		studentActions.Where(name => name.StartsWith("Students.Records.CertificateTemplates.", StringComparison.Ordinal))
+			.OrderBy(name => name).ShouldBe(new[] { "Students.Records.CertificateTemplates.Add", "Students.Records.CertificateTemplates.View" });
 		studentActions.Where(name => name.StartsWith("Students.Records.Birthdays.", StringComparison.Ordinal))
 			.OrderBy(name => name).ShouldBe(new[] { "Students.Records.Birthdays.OfficeScope.View", "Students.Records.Birthdays.View" });
 		studentActions.ShouldContain(ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.View);

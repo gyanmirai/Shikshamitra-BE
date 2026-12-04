@@ -53,7 +53,7 @@ public class StudentRecordPayloadService(
 		{
 			var student = await students.GetAsync(studentId);
 			return Canonical(JsonSerializer.Serialize(new { photoDraftId = (Guid?)null, currentBlobName = student.PhotoBlobName,
-				photoUrl = student.PhotoBlobName == null ? null : $"/api/students/records/{studentId}/photo" }, ValueJsonOptions));
+				photoUrl = string.IsNullOrWhiteSpace(student.PhotoBlobName) ? null : $"/api/students/records/{studentId}/photo" }, ValueJsonOptions));
 		}
 		var supplied = scope == null ? null : await sectionReader.ReadAsync(studentId, section, scope);
 		object value;

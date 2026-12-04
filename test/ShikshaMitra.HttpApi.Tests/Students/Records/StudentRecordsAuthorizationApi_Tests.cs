@@ -251,6 +251,32 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Records_HTTP_profile_reports_saved_photo_presence_and_missing_photo_still_returns_not_found()
+	{
+		var record = await CreateRecordAsync();
+		var actor = await CreateActorAsync(scopeRecord: record);
+		using var client = AsActor(actor, DirectoryView);
+		var route = $"/api/students/records/{record.StudentId}";
+		using var emptyProfile = await client.GetAsync(route + "/profile");
+		emptyProfile.StatusCode.ShouldBe(HttpStatusCode.OK, await emptyProfile.Content.ReadAsStringAsync());
+		(await emptyProfile.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("data").GetProperty("hasPhoto").GetBoolean().ShouldBeFalse();
+		using var missingPhoto = await client.GetAsync(route + "/photo");
+		missingPhoto.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+		await InTenantAsync(TenantId, async services =>
+		{
+			var repository = services.GetRequiredService<IStudentRepository>();
+			var student = await repository.GetInquiryForUpdateAsync(record.StudentId);
+			student.ShouldNotBeNull().SetPhotoBlobName($"test-photos/{record.StudentId}.jpg");
+			await repository.UpdateAsync(student, autoSave: true);
+			return true;
+		});
+		using var savedProfile = await client.GetAsync(route + "/profile");
+		savedProfile.StatusCode.ShouldBe(HttpStatusCode.OK, await savedProfile.Content.ReadAsStringAsync());
+		(await savedProfile.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("data").GetProperty("hasPhoto").GetBoolean().ShouldBeTrue();
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Records_HTTP_division_change_returns_only_same_class_options_and_refuses_a_different_class()
 	{
 		var record = await CreateRecordAsync(); var actor = await CreateActorAsync(scopeRecord: record);

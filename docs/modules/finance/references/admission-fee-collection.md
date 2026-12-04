@@ -19,6 +19,7 @@ The base route is `api/fee-collections/admission-applications/{applicationId}`.
 | Action | Method/path | Exact Finance capability |
 |---|---|---|
 | Read balances | `GET summary` | `Finance.Fees.FeeCollections.View` |
+| Read receipt history | `GET receipts` | Collection View and Invoice Receipt View |
 | Prepare canonical dues | `POST prepare` | Collection Add and View |
 | Read existing collection form | `GET collect-form` | Collection View |
 | Record payment | `POST` at the base route | Collection Add |
@@ -50,6 +51,10 @@ Any payment evidence freezes the chosen fee structure and included heads, includ
 ## Finance follow-up
 
 The collection summary exposes `isSettled` only for a prepared, matching assignment whose Finance checkout ledger, approved charges and late fees are clear with no money awaiting verification. It also returns `canCollect=false` for that state. Admissions and Onboarding display the same settled balance and receipts read-only; a zero principal balance alone does not establish settlement. Unprepared or unknown balances remain distinct, and partial payments, outstanding charges, reconciliation, refund/reversal and retry contracts remain unchanged. The internal scoped `IAdmissionFinanceIntegration.IsSettledForOnboardingAsync` exposes only this Finance decision to Student readiness, without requiring a Finance mutation or preparing dues. Automatically satisfied Admission choices use a read-only Fees task and the same decision in pending queues, case progress and activation validation; no manual confirmation actor/time or payment is fabricated on a read. Existing manual confirmation history remains intact, and other activation requirements are unchanged.
+
+The summary returns `confirmedReceivedAmount` before refunds, `refundedAmount` for recorded principal refunds net of reversals, and `confirmedPaidAmount` for the net retained payment. The received and retained figures exclude amounts awaiting verification. Each fee head also returns its recorded `refundedAmount`. `outstandingAmount` continues to come from Finance dues. Returning settled cash leaves the fee obligation settled, while reversing a payment can reopen the due.
+
+The summary returns applied `concessionAmount` and `adjustmentCreditAmount` from the same dues. For callers with Invoice Receipt View, it returns the latest ten receipts and `hasMoreReceipts`. `GET receipts` takes `skipCount` and `maxResultCount` and returns `items` and `totalCount` for that application and academic year. Both receipt views replace a provisional receipt with its linked final receipt when verification is complete.
 
 Invoice Receipt detail/list contracts expose nullable `studentId` and optional `financeFeeAccountId`. Applicant receipt PDFs use the account's name snapshot. Settled fee receipts can open the existing refund request form with locked account, source receipt and actual academic-year context. Eligibility, reservations, caps, approval, payout verification and maker-checker rules remain in the existing Refund services. Cancellation does not automatically refund or waive a payment.
 

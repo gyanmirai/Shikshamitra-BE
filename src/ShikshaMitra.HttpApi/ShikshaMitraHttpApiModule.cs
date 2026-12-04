@@ -27,6 +27,15 @@ public class ShikshaMitraHttpApiModule : AbpModule
 		ConfigureLocalization();
 		Configure<Volo.Abp.AspNetCore.ExceptionHandling.AbpExceptionHttpStatusCodeOptions>(options =>
 		{
+			options.Map("Students:Records:CertificateDesignInvalid", System.Net.HttpStatusCode.BadRequest);
+			options.Map("Students:Records:CertificateDesignDoesNotFit", System.Net.HttpStatusCode.BadRequest);
+			options.Map("Students:Records:CertificateTemplateInvalid", System.Net.HttpStatusCode.BadRequest);
+			options.Map("Students:Records:CertificateTemplateUnavailable", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplateNameExists", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplateArchived", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplateDraftRequired", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplatePublishedRequired", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificatePreviewStale", System.Net.HttpStatusCode.Conflict);
 			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.InvalidInput, System.Net.HttpStatusCode.BadRequest);
 			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Paused, System.Net.HttpStatusCode.Conflict);

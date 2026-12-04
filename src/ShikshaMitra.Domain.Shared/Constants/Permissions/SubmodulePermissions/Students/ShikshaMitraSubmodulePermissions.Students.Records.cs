@@ -111,6 +111,22 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
+		public static class Records_CertificateTemplates
+		{
+			private const string SubmoduleName = $"{ModuleName}.Records.CertificateTemplates";
+			private const string SubmoduleDisplayName = $"{DisplayName}.Records.Certificate Templates";
+
+			public const string View = $"{SubmoduleName}.View";
+			public const string Add = $"{SubmoduleName}.Add";
+
+			public static readonly string[] All = { View, Add };
+			public static readonly Dictionary<string, string> DisplayNames = new()
+			{
+				{ View, $"{SubmoduleDisplayName}.View" },
+				{ Add, $"{SubmoduleDisplayName}.Add" }
+			};
+		}
+
 		/// <summary>
 		/// Student Records - Reports permissions
 		/// </summary>

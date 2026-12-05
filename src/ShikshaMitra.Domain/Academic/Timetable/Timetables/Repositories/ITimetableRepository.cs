@@ -9,6 +9,9 @@ public interface ITimetableRepository : IRepository<Timetable, Guid>
 {
     Task<Timetable?> FindByStandardAndDivisionAsync(Guid standardId, Guid divisionId);
 
+    Task<IReadOnlyList<PublishedTimetableSlot>?> ReadPublishedSlotsAsync(Guid? tenantId,
+        Guid standardId, Guid divisionId, Guid mediumId);
+
     Task<List<Timetable>> GetByStandardIdAsync(Guid standardId);
 
     Task<List<Timetable>> GetByEmployeeIdAsync(Guid employeeId, Guid? academicYearId = null);

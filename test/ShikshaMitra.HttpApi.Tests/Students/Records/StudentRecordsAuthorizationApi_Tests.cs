@@ -6,11 +6,13 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Timetable;
 using ShikshaMitra.Academic.Timetable.Timetables;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.Portal;
@@ -32,13 +34,14 @@ using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.Students.Records;
 
 /// <summary>Real HTTP pipeline with the existing test authentication/grant checker and isolated SQLite data.</summary>
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.Students)]
-public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
+public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory factory, ITestOutputHelper output) : ShikshaMitraApiTestBase(factory)
 {
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 	private const string DirectoryView = ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View;
@@ -96,6 +99,12 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 			var timetable = new Timetable(Guid.NewGuid(), TenantId, standard.Id, division.Id);
 			timetable.AddSlot(new(Guid.NewGuid(), timetable.Id, TimetableDayOfWeek.Tuesday, 1,
 				new TimeOnly(10, 0), new TimeOnly(10, 15), SlotType.Break));
+			var subject = new Subject(Guid.NewGuid(), TenantId, "Historical mathematics", "#224466", medium.Id);
+			await services.GetRequiredService<IRepository<Subject, Guid>>().InsertAsync(subject, true);
+			var lesson = new TimetableSlot(Guid.NewGuid(), timetable.Id, TimetableDayOfWeek.Tuesday, 2,
+				new TimeOnly(10, 15), new TimeOnly(11, 0), SlotType.Period);
+			lesson.AddSubject(new(Guid.NewGuid(), lesson.Id, subject.Id));
+			timetable.AddSlot(lesson);
 			timetable.Publish();
 			await services.GetRequiredService<ITimetableRepository>().InsertAsync(timetable, true);
 			return year.Id;
@@ -103,12 +112,22 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var route = $"/api/students/records/{record.StudentId}/academic/timetable";
 		const string grants = DirectoryView + "," + ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View;
 		using var allowed = AsActor(await CreateActorAsync(tenantWide: true), grants);
+		var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+		using var commands = new SelectCommandCapture("");
 		using var historicalResponse = await allowed.GetAsync($"{route}?academicYearId={historicalYearId}");
+		var selects = commands.Commands.ToArray();
+		output.WriteLine($"Historical timetable HTTP: {stopwatch.Elapsed.TotalMilliseconds:F0} ms, {selects.Length} SELECT commands");
 		historicalResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await historicalResponse.Content.ReadAsStringAsync());
 		var historical = (await historicalResponse.Content.ReadFromJsonAsync<Result<StudentProfileTimetable>>(JsonOptions))!.Data!;
 		historical.Availability.ShouldBe("available");
-		historical.Periods.Single().Day.ShouldBe("Tuesday");
-		historical.Periods.Single().IsBreak.ShouldBeTrue();
+		historical.Periods.Count.ShouldBe(2);
+		historical.Periods[0].Day.ShouldBe("Tuesday");
+		historical.Periods[0].IsBreak.ShouldBeTrue();
+		historical.Periods[1].SubjectName.ShouldBe("Historical mathematics");
+		historical.Periods[1].SubjectColor.ShouldBe("#224466");
+		var week = selects.Where(sql => sql.Contains("academic_Timetables", StringComparison.Ordinal)).ShouldHaveSingleItem();
+		week.Contains("ConcurrencyStamp", StringComparison.Ordinal)
+			.ShouldBeFalse($"the week should read a projection. Total SELECTs: {selects.Length}");
 
 		using var currentResponse = await allowed.GetAsync($"{route}?academicYearId={record.YearId}");
 		currentResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await currentResponse.Content.ReadAsStringAsync());

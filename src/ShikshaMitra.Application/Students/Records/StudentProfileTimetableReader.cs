@@ -8,8 +8,6 @@ using ShikshaMitra.Academic.Mobile;
 using ShikshaMitra.Academic.Timetable;
 using ShikshaMitra.Academic.Timetable.Settings.LectureSlots;
 using ShikshaMitra.Academic.Timetable.Timetables;
-using ShikshaMitra.HR.Employees;
-using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -22,20 +20,18 @@ public class StudentProfileTimetableReader(
 	ITimetableRepository timetables,
 	ILectureSlotConfigRepository slotConfigs,
 	StudentAcademicSubjectReader studentSubjects,
-	IRepository<ElectiveGroup, Guid> groups,
-	IRepository<Subject, Guid> subjects,
-	IRepository<Employee, Guid> teachers,
-	IRepository<Room, Guid> rooms) : ApplicationService
+	IRepository<ElectiveGroup, Guid> groups) : ApplicationService
 {
 	internal async Task<StudentProfileTimetable> GetAsync(MobilePlacement placement)
 	{
 		var studentId = placement.Student.Id;
 		var academicYearId = placement.Year.Id;
-		var timetable = await timetables.FindByStandardAndDivisionAsync(placement.StandardId, placement.DivisionId);
-		if (timetable == null || timetable.TenantId != CurrentTenant.Id || timetable.Status != TimetableStatus.Published)
+		var slots = await timetables.ReadPublishedSlotsAsync(CurrentTenant.Id, placement.StandardId,
+			placement.DivisionId, placement.MediumId);
+		if (slots == null)
 			return new(studentId, academicYearId, "noPublishedTimetable", []);
 
-		var electiveGroupIds = timetable.Slots.Where(slot => slot.ElectiveGroupId.HasValue)
+		var electiveGroupIds = slots.Where(slot => slot.ElectiveGroupId.HasValue)
 			.Select(slot => slot.ElectiveGroupId!.Value).Distinct().ToArray();
 		var approvedElectives = new Dictionary<Guid, Guid>();
 		if (electiveGroupIds.Length > 0)
@@ -54,36 +50,21 @@ public class StudentProfileTimetableReader(
 			}
 		}
 
-		var selections = SelectPeriods(timetable.Slots, approvedElectives);
+		var selections = SelectPeriods(slots, approvedElectives);
 		if (selections == null)
 			return new(studentId, academicYearId, "electiveSetupRequired", []);
 
-		var scheduled = selections.Where(row => row.Subject != null).Select(row => row.Subject!).ToList();
-		var subjectIds = scheduled.Select(row => row.SubjectId).Distinct().ToArray();
-		var teacherIds = scheduled.Where(row => row.TeacherId.HasValue).Select(row => row.TeacherId!.Value).Distinct().ToArray();
-		var roomIds = scheduled.Where(row => row.RoomId.HasValue).Select(row => row.RoomId!.Value).Distinct().ToArray();
-		var subjectNames = (await subjects.GetListAsync(row => row.TenantId == CurrentTenant.Id &&
-			row.EducationMediumId == placement.MediumId && Enumerable.Contains(subjectIds, row.Id)))
-			.ToDictionary(row => row.Id);
-		var teacherNames = teacherIds.Length == 0 ? [] :
-			(await teachers.GetListAsync(row => row.TenantId == CurrentTenant.Id && Enumerable.Contains(teacherIds, row.Id)))
-			.ToDictionary(row => row.Id, row => row.EmployeeName);
-		var roomNames = roomIds.Length == 0 ? [] :
-			(await rooms.GetListAsync(row => row.TenantId == CurrentTenant.Id && Enumerable.Contains(roomIds, row.Id)))
-			.ToDictionary(row => row.Id, row => row.RoomName);
-
 		if (selections.Any(row => row.Slot.ElectiveGroupId.HasValue && row.Subject is { } selected &&
-			(!subjectNames.TryGetValue(selected.SubjectId, out var subject) || subject.Status != SubjectMasterStatus.Active)))
+			selected.Status != SubjectMasterStatus.Active))
 			return new(studentId, academicYearId, "electiveSetupRequired", []);
 
 		var periods = selections.Select(row =>
 		{
 			var (slot, selected) = row;
-			var subject = selected == null ? null : subjectNames.GetValueOrDefault(selected.SubjectId);
+			var visibleSubjectId = selected?.Status != null ? selected.SubjectId : (Guid?)null;
 			return new StudentProfileTimetablePeriod(slot.Day.ToString(), slot.StartTime, slot.EndTime,
-				slot.SlotType == SlotType.Break, subject?.Id, subject?.Name, subject?.Color,
-				selected?.TeacherId is Guid teacherId ? teacherNames.GetValueOrDefault(teacherId) : null,
-				selected?.RoomId is Guid roomId ? roomNames.GetValueOrDefault(roomId) : null);
+				slot.SlotType == SlotType.Break, visibleSubjectId, selected?.Name, selected?.Color,
+				selected?.TeacherName, selected?.RoomName);
 		}).ToList();
 		var config = await slotConfigs.FindByStandardIdAsync(placement.StandardId);
 		if (config != null && config.TenantId == CurrentTenant.Id)
@@ -109,10 +90,10 @@ public class StudentProfileTimetableReader(
 			.ThenBy(period => period.StartTime).ToList();
 	}
 
-	internal static List<(TimetableSlot Slot, TimetableSlotSubject? Subject)>? SelectPeriods(
-		IEnumerable<TimetableSlot> slots, IReadOnlyDictionary<Guid, Guid> approvedElectives)
+	internal static List<(PublishedTimetableSlot Slot, PublishedTimetableSubject? Subject)>? SelectPeriods(
+		IEnumerable<PublishedTimetableSlot> slots, IReadOnlyDictionary<Guid, Guid> approvedElectives)
 	{
-		var periods = new List<(TimetableSlot, TimetableSlotSubject?)>();
+		var periods = new List<(PublishedTimetableSlot, PublishedTimetableSubject?)>();
 		foreach (var slot in slots.OrderBy(slot => slot.Day).ThenBy(slot => slot.StartTime).ThenBy(slot => slot.Sequence))
 		{
 			if (slot.StartTime >= slot.EndTime)

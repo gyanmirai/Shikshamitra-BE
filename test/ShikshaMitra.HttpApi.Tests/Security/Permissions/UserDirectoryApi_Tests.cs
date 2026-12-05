@@ -30,6 +30,24 @@ public class UserDirectoryApi_Tests(UserDirectoryTestFactory factory)
     private const string DirectoryUrl = "/api/security/user-directory";
     private Guid _tenantId;
 
+    [Theory]
+    [InlineData("Vani")]
+    [InlineData("vani")]
+    [InlineData("VANI")]
+    [InlineData("solanki")]
+    [InlineData("SOLANKI")]
+    [InlineData("kyukuchki")]
+    [InlineData("KYUKUCHKI")]
+    public async Task Directory_searches_names_and_email_regardless_of_case(string filter)
+    {
+        var (_, userId) = await CreateTargetAsync(firstName: "Vanita", surname: "Solanki", email: "Kyukuchki@example.invalid");
+
+        var result = await Client.GetFromJsonAsync<JsonElement>($"{DirectoryUrl}?filter={filter}");
+
+        result.GetProperty("totalCount").GetInt64().ShouldBe(1);
+        result.GetProperty("items")[0].GetProperty("id").GetGuid().ShouldBe(userId);
+    }
+
     [Fact]
     public async Task Directory_returns_assigned_roles_and_excludes_other_tenants()
     {
@@ -124,7 +142,8 @@ public class UserDirectoryApi_Tests(UserDirectoryTestFactory factory)
         excluded.GetProperty("totalCount").GetInt64().ShouldBe(0);
     }
 
-    private async Task<(string Role, Guid User)> CreateTargetAsync(Guid? tenantId = null)
+    private async Task<(string Role, Guid User)> CreateTargetAsync(Guid? tenantId = null,
+        string? firstName = null, string? surname = null, string? email = null)
     {
         using var scope = Factory.Services.CreateScope();
         var services = scope.ServiceProvider;
@@ -141,7 +160,11 @@ public class UserDirectoryApi_Tests(UserDirectoryTestFactory factory)
         var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
         var name = "directory-" + Guid.NewGuid().ToString("N");
         var role = new IdentityRole(Guid.NewGuid(), name, tenantId ?? _tenantId);
-        var user = new IdentityUser(Guid.NewGuid(), name, name + "@example.invalid", role.TenantId);
+        var user = new IdentityUser(Guid.NewGuid(), name, email ?? name + "@example.invalid", role.TenantId)
+        {
+            Name = firstName,
+            Surname = surname
+        };
         user.AddRole(role.Id);
         db.Set<IdentityRole>().Add(role);
         db.Set<IdentityUser>().Add(user);

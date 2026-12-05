@@ -35,6 +35,8 @@ public sealed class BankActivityFact
 	public string? RecordedBy { get; set; }
 	public string? Notes { get; set; }
 	public string Panel { get; set; } = "activity";
+	public Guid? BatchId { get; set; }
+	public string? ReceiptReference { get; set; }
 }
 public interface IBankActivityQuerySource
 {

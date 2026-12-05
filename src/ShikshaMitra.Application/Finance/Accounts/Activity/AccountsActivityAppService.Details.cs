@@ -18,9 +18,9 @@ public partial class AccountsActivityAppService
     public async Task<AccountsActivityDetailDto> GetDetailAsync(Guid academicYearId, string source, Guid id)
     {
         source = source.Trim().ToLowerInvariant();
-        if (source is not ("income" or "expense" or "collection" or "refund"))
+        if (source is not ("income" or "expense" or "collection" or "refund" or "cash deposit"))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
-        var income = source is "income" or "collection";
+        var income = source is "income" or "collection" or "cash deposit";
         await CheckWorkspacePermissionAsync(income);
         var scopedAccounts = await scopeAccessService.GetScopedFeeAccountIdsQueryAsync();
         if (!await scopeAccessService.IsAcademicContextAccessibleAsync(academicYearId, null, null, null, null) &&
@@ -28,6 +28,11 @@ public partial class AccountsActivityAppService
                 .Where(a => a.AcademicYearId == academicYearId && scopedAccounts.Contains(a.Id)))) throw new AbpAuthorizationException();
         var year = await academicYears.GetAsync(academicYearId);
         var detail = new AccountsActivityDetailDto { Id = id, AcademicYearId = academicYearId, AcademicYearName = year.Name, CanOpenSource = true };
+        if (source == "cash deposit")
+        {
+            await PopulateCashDepositDetailAsync(detail, scopedAccounts);
+            return detail;
+        }
         var transaction = await transactionRepository.FindAsync(id);
         var recognizedTransactions = AccountsRecognitionQuery.ExcludeNone(await transactionRepository.GetQueryableAsync(),
             await categoryRepository.GetQueryableAsync());

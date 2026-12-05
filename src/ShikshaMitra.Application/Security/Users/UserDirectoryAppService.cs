@@ -41,8 +41,10 @@ public class UserDirectoryAppService(
 		{
 			var filter = input.Filter;
 			var normalized = filter.ToUpperInvariant();
-			query = query.Where(user => user.NormalizedUserName.Contains(normalized) || user.NormalizedEmail.Contains(normalized) ||
-				(user.Name != null && user.Name.Contains(filter)) || (user.Surname != null && user.Surname.Contains(filter)) ||
+			query = query.Where(user => user.NormalizedUserName.Contains(normalized) ||
+				user.NormalizedEmail.Contains(normalized) ||
+				(user.Name != null && user.Name.ToUpper().Contains(normalized)) ||
+				(user.Surname != null && user.Surname.ToUpper().Contains(normalized)) ||
 				(user.PhoneNumber != null && user.PhoneNumber.Contains(filter)));
 		}
 

@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.PeopleSearch;
 using ShikshaMitra.Students.StudentRecords;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
@@ -56,11 +57,13 @@ public class StudentPeopleSearchReader(
 				 student.AcademicYearId,
 				 AcademicYearName = student.AcademicYear != null ? student.AcademicYear!.Name : null,
 				 StandardName = student.Standard != null ? student.Standard!.Name : null,
-				 DivisionName = student.Division != null ? student.Division!.Name : null
+				 DivisionName = student.Division != null ? student.Division!.Name : null,
+				 BoardType = student.AcademicBoard != null ? (EducationBoardType?)student.AcademicBoard!.Type : null
 			 }).Take(rowLimit), cancellationToken);
 		return rows.Select(row => new StudentPeopleSearchMatch(row.Id,
 			string.Join(" ", new[] { row.FirstName, row.MiddleName, row.LastName }.Where(part => !string.IsNullOrWhiteSpace(part))),
 			string.IsNullOrWhiteSpace(row.GrNumber) ? row.GrNo?.ToString(CultureInfo.InvariantCulture) : row.GrNumber,
-			row.AcademicYearId, row.AcademicYearName, row.StandardName, row.DivisionName)).ToList();
+			row.AcademicYearId, row.AcademicYearName, row.StandardName, row.DivisionName,
+			row.BoardType is { } boardType ? EducationBoardNames.DisplayName(boardType) : null)).ToList();
 	}
 }

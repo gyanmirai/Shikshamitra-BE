@@ -514,7 +514,8 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		allowedResult.StatusCode.ShouldBe(HttpStatusCode.OK, await allowedResult.Content.ReadAsStringAsync());
 		allowedResult.Headers.CacheControl!.NoStore.ShouldBeTrue();
 		var allowed = await allowedResult.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
-		allowed.GetProperty("students").EnumerateArray().ShouldContain(row => row.GetProperty("id").GetGuid() == record.StudentId);
+		var student = allowed.GetProperty("students").EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == record.StudentId);
+		student.GetProperty("boardName").GetString().ShouldBe(record.BoardName);
 		allowed.GetProperty("staff").GetArrayLength().ShouldBe(0);
 
 		using var unscopedResult = await unscoped.PostAsJsonAsync("/api/people-search", input, JsonOptions);
@@ -643,7 +644,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var historical = new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, id, Guid.Parse(TestAuthHandler.TestUserId), "Verified isolated historical school register", null);
 		historical.Decide(reviewerId, true, "Historical evidence verified", DateTime.UtcNow);
 		await services.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>().InsertAsync(historical, true);
-		return new(id, name, board.AcademicYearId, Factory.SeededStandardId, division.Id, target.Id, targetDivision.Id);
+		return new(id, name, board.AcademicYearId, Factory.SeededStandardId, division.Id, target.Id, targetDivision.Id, board.Name);
 	});
 	private Task<Guid> CreateDivisionAsync(Guid standardId, int strength = 30) => InTenantAsync(TenantId, async services =>
 	{
@@ -658,6 +659,6 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		using var work = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
 		var result = await action(services.ServiceProvider); await work.CompleteAsync(); return result;
 	}
-	private sealed record RecordFixture(Guid StudentId, string Name, Guid YearId, Guid StandardId, Guid DivisionId, Guid TargetStandardId, Guid TargetDivisionId);
+	private sealed record RecordFixture(Guid StudentId, string Name, Guid YearId, Guid StandardId, Guid DivisionId, Guid TargetStandardId, Guid TargetDivisionId, string BoardName);
 	private sealed record TargetFixture(Guid YearId, Guid StandardId, Guid DivisionId);
 }

@@ -19,7 +19,7 @@ public sealed class PeopleSearchInput
 }
 
 public sealed record StudentPeopleSearchMatch(Guid Id, string Name, string? Identifier, Guid? AcademicYearId,
-	string? AcademicYearName, string? StandardName, string? DivisionName);
+	string? AcademicYearName, string? StandardName, string? DivisionName, string? BoardName);
 
 public sealed record StaffPeopleSearchMatch(Guid Id, string Name, string? Identifier, string? JobTitle, string? Department);
 

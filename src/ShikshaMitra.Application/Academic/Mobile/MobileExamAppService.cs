@@ -7,6 +7,7 @@ using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Examination.SeatAllocation;
 using ShikshaMitra.Academic.Syllabus;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
+using ShikshaMitra.TenantSettings.RoomsManagement.Rooms.Services;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -70,7 +71,12 @@ public class MobileExamAppService(MobileAcademicContextAppService context, Publi
 		var seat = await seats.FindAsync(x => x.TenantId == CurrentTenant.Id && x.ExamId == id && x.StudentId == p.Student.Id && Enumerable.Contains(plans, x.SeatingPlanId));
 		if (seat == null) return new("notAllocated", null, null, null, p.RollNumber);
 		var room = await rooms.GetAsync(seat.RoomId);
-		return new("available", room.RoomName, seat.SeatNumber, null, p.RollNumber);
+		var positions = RoomSeatingLayout.GetSeats(room)
+			.GroupBy(position => (position.Row, position.Column))
+			.SelectMany(group => group.Select((position, index) => new MobileSeatPositionDto(
+				position.SeatNumber, position.Row, position.Column, index)))
+			.ToList();
+		return new("available", room.RoomName, seat.SeatNumber, null, p.RollNumber, positions);
 	}
 
 	public async Task<List<MobileAttachmentDto>> GetResourcesAsync(Guid id, Guid scheduleId, MobileAcademicInput input, string type)

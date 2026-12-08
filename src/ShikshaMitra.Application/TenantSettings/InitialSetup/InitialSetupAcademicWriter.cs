@@ -90,10 +90,15 @@ public class InitialSetupAcademicWriter(
 		}
 		return division.Id;
 	}
-	private static string[] LookupNames(string raw, AcademicTextCase current) =>
-		new[] { raw, AcademicNameFormatter.Format(raw, current) }
-			.Concat(Enum.GetValues<AcademicTextCase>().Select(mode => AcademicNameFormatter.Format(raw, mode)))
+	private static string[] LookupNames(string raw, AcademicTextCase current)
+	{
+		var modes = Enum.GetValues<AcademicTextCase>();
+		var direct = modes.Select(mode => AcademicNameFormatter.Format(raw, mode)).ToArray();
+		return new[] { raw, AcademicNameFormatter.Format(raw, current) }
+			.Concat(direct)
+			.Concat(direct.SelectMany(name => modes.Select(mode => AcademicNameFormatter.Format(name, mode))))
 			.Distinct(StringComparer.Ordinal).ToArray();
+	}
 
 	private static T? Match<T>(IReadOnlyList<T> candidates, IReadOnlyList<string> names, Func<T, string> getName) where T : class =>
 		names.Select(name => candidates.FirstOrDefault(candidate => getName(candidate) == name)).FirstOrDefault(candidate => candidate != null);

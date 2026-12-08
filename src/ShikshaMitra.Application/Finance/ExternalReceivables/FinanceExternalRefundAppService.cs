@@ -84,7 +84,7 @@ public partial class FinanceExternalRefundAppService(FinanceExternalSettlementAu
 		request.SetProperty(FingerprintProperty, fingerprint);
 		await units.Current!.SaveChangesAsync();
 		await audit.WriteAsync(context.Link.AcademicYearId, FinanceAuditEntityTypes.FeeRefund, request.Id, request.VoucherNumber,
-			FinanceAuditActions.Create, "Submitted a source-bound refund request for Finance review.", reason: input.Reason.Trim(),
+			FinanceAuditActions.Submit, "Submitted a source-bound refund request for Finance review.", reason: input.Reason.Trim(),
 			context: new { SourceLinkId = context.Link.Id, request.OriginalReceiptId, request.RefundPolicyVersionId,
 				request.StudentId, request.EmployeeId, request.TotalAmount, request.CalculatedAmount });
 		await unit.CompleteAsync();

@@ -68,8 +68,9 @@ public class AcademicInsightsOperationalReader(IRepository<AcademicCalendar, Gui
 		(string Module, string Permission)[] policies = [(AcademicReportModules.Curriculum, P.CurriculumManagement_Reports.View),
 			(AcademicReportModules.Timetable, P.Timetable_Reports.View), (AcademicReportModules.HomeworkAssignment, P.HomeworkAndAssignment_Reports.View),
 			(AcademicReportModules.Examination, P.Examination_Reports.View)];
-		var allowed = new System.Collections.Generic.List<string>();
-		foreach (var policy in policies) if (await permissions.IsGrantedAsync(policy.Permission)) allowed.Add(policy.Module);
+		var grants = (await permissions.IsGrantedAsync(policies.Select(policy => policy.Permission).ToArray())).Result;
+		var allowed = policies.Where(policy => grants.TryGetValue(policy.Permission, out var grant) && grant == PermissionGrantResult.Granted)
+			.Select(policy => policy.Module).ToHashSet(StringComparer.Ordinal);
 		if (allowed.Count == 0) return null;
 		if (!c.WholeMedium) return AcademicInsightsAppService.Unavailable("reports", "Stored export jobs do not preserve a verifiable class and division authorization snapshot.");
 		var jobs = await AsyncExecuter.ToListAsync((await exports.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId &&

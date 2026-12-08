@@ -3,6 +3,8 @@ using System.Data;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Notifications;
 using ShikshaMitra.Students.Notifications;
 using Volo.Abp;
 using Volo.Abp.Auditing;
@@ -22,7 +24,8 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 	NotificationOutcomeLock outcomeLock, IRepository<NotificationDispatch, Guid> dispatches, IRepository<NotificationIntent, Guid> intents,
 	IRepository<NotificationInboxItem, Guid> inbox, IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter queries,
 	IGuidGenerator guids, NotificationTemplateVariableValidator validator, NotificationDeliveryProjection delivery,
-	StudentNotificationDeliveryGuard? studentDelivery = null)
+	StudentNotificationDeliveryGuard? studentDelivery = null, IDueFeeRepository? dueFees = null,
+	FinanceAuditNotificationDeliveryGuard? financeAuditDelivery = null)
 	: INotificationChannelSender, ITransientDependency
 {
 	public CommunicationChannelType Channel => CommunicationChannelType.InApp;
@@ -60,10 +63,25 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 
 		var intent = await queries.FirstOrDefaultAsync((await intents.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
 			x.Id == dispatch.IntentId && !x.IsDeleted && x.Status == NotificationIntentState.AwaitingDelivery &&
-			x.PlanningCompletedAt != null && x.CampaignId == operationId)
-			.Select(x => new { x.SourceId, x.SourceType, x.SourceRevision, x.ExpiresAt }), cancellationToken);
+			x.PlanningCompletedAt != null && x.CampaignId == operationId), cancellationToken);
 		if (intent == null || intent.ExpiresAt <= now) return Reject(NotificationErrorCodes.SourceUnavailable);
-		if (StudentNotificationEventKeys.IsSource(intent.SourceType))
+		if (intent.SourceType == FinanceAuditNotificationEvents.Source)
+		{
+			if (financeAuditDelivery == null || !await financeAuditDelivery.CanDeliverAsync(intent, recipient, now, cancellationToken))
+				return Reject(NotificationErrorCodes.RecipientIneligible);
+			now = new DateTimeOffset(clock.Now.ToUniversalTime());
+			if (dispatch.LeaseExpiresAt <= now || dispatch.ExpiresAt <= now || intent.ExpiresAt <= now)
+				return Reject("InboxDispatchUnavailable");
+		}
+		if (intent.SourceType == FinanceNotificationEventKeys.FeeSource)
+		{
+			if (dueFees == null) return Reject(NotificationErrorCodes.SourceUnavailable);
+			await dueFees.LockForReminderDeliveryAsync(tenantId, intent.SourceId, cancellationToken);
+			now = new DateTimeOffset(clock.Now.ToUniversalTime());
+			if (dispatch.LeaseExpiresAt <= now || dispatch.ExpiresAt <= now || intent.ExpiresAt <= now)
+				return Reject("InboxDispatchUnavailable");
+		}
+		if (StudentNotificationEventKeys.IsSource(intent.SourceType) || FinanceNotificationEventKeys.IsSource(intent.SourceType))
 		{
 			if (studentDelivery == null || recipient.StudentId is not Guid studentId) return Reject(NotificationErrorCodes.RecipientIneligible);
 			var exclusion = await studentDelivery.RecheckAsync(tenantId, studentId, dispatch, now, cancellationToken);

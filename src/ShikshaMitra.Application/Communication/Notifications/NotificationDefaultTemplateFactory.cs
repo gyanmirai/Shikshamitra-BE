@@ -17,6 +17,7 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 		var title = Words().Replace(action, "$1 $2");
 		var subject = definition.EventKey switch
 		{
+			_ when FinanceAuditNotificationEvents.Find(definition.EventKey) is { } audit => audit.Category + " " + title.ToLowerInvariant(),
 			AcademicNotificationEventKeys.SettingsOperationalImpact => "Academic settings change",
 			AcademicNotificationEventKeys.SummaryWeekly => "Weekly academic summary",
 			AcademicNotificationEventKeys.Student360GuardianMessage => "Academic update",
@@ -30,10 +31,20 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 			StudentNotificationEventKeys.ParentRegistrationReadyForReview => "Registration ready for review",
 			StudentNotificationEventKeys.OnboardingCaseReady => "Student setup ready",
 			StudentNotificationEventKeys.OnboardingLoginDeliveryFailed => "Login email needs follow-up",
+			FinanceNotificationEventKeys.ReceiptIssued => "Fee receipt available",
+			FinanceNotificationEventKeys.PendingVerification => "Fee payment awaiting verification",
+			FinanceNotificationEventKeys.VerificationRejected => "Fee payment could not be verified",
+			FinanceNotificationEventKeys.DueSoon => "Upcoming fee payment",
+			FinanceNotificationEventKeys.Overdue => "Overdue fee payment",
 			_ => definition.Category + ": " + title
 		};
 		var message = (recipientKind, definition.EventKey) switch
 		{
+			(_, FinanceNotificationEventKeys.ReceiptIssued) => "A fee receipt is available. Open Finance to see the payment details.",
+			(_, FinanceNotificationEventKeys.PendingVerification) => "The school recorded your fee payment and is checking it. A provisional receipt is available.",
+			(_, FinanceNotificationEventKeys.VerificationRejected) => "The school could not verify your fee payment. Open Finance to check the payment status.",
+			(_, FinanceNotificationEventKeys.DueSoon) => "A fee installment is due by {{fee_due_date}}. View fee details for the current balance.",
+			(_, FinanceNotificationEventKeys.Overdue) => "A fee installment due on {{fee_due_date}} still has a balance. View fee details for the current balance.",
 			("AssignedTeacher", AcademicNotificationEventKeys.HomeworkOverdue or AcademicNotificationEventKeys.AssignmentOverdue) =>
 				"{{task_title}} had {{missing_submission_count}} missing submissions when this summary was prepared.",
 			("AssignedTeacher", AcademicNotificationEventKeys.HomeworkSubmitted or AcademicNotificationEventKeys.AssignmentSubmitted) =>
@@ -137,6 +148,9 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 			(_, StudentNotificationEventKeys.OnboardingLoginDeliveryFailed) => "A requested login email failed. Review the delivery status in Student Setup.",
 			_ => subject + "."
 		};
+		if (FinanceNotificationEventKeys.Contains(definition.EventKey))
+			return new(subject, message + "\n{{school_name}}");
+
 		var body = channel == CommunicationChannelType.WebPush ? "An academic update is available. Open the school website for details." :
 			$"Hello {{{{recipient_name}}}},\n{message}\nView details: {{{{source_link}}}}\n{{{{school_name}}}}";
 		if (channel == CommunicationChannelType.Email)

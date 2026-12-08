@@ -4,6 +4,7 @@ using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Accounts.Settings.Dtos;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
@@ -62,6 +63,7 @@ public partial class BankAccountAppService(
 		{
 			throw conflict;
 		}
+		await AuditBankAccountAsync(entity, FinanceAuditActions.Create);
 		return await MapAsync(entity, includeSensitive: true);
 	}
 
@@ -137,6 +139,7 @@ public partial class BankAccountAppService(
 		{
 			throw conflict;
 		}
+		await AuditBankAccountAsync(entity, FinanceAuditActions.Update);
 		return await MapAsync(entity, includeSensitive: true);
 	}
 
@@ -153,6 +156,7 @@ public partial class BankAccountAppService(
 		else
 			entity.Deactivate(input.DeactivationReason ?? string.Empty);
 		await SaveDefaultChangeAsync(entity);
+		await AuditBankAccountAsync(entity, FinanceAuditActions.Update);
 		return await MapAsync(entity, includeSensitive: false);
 	}
 
@@ -176,6 +180,7 @@ public partial class BankAccountAppService(
 			}
 			entity.SetDefault(true);
 			await SaveDefaultChangeAsync(entity);
+			await AuditBankAccountAsync(entity, FinanceAuditActions.Update);
 		}
 		return await MapAsync(entity, includeSensitive: false);
 	}
@@ -205,7 +210,12 @@ public partial class BankAccountAppService(
 		if (entity.IsActive) throw new BusinessException(AccountSettingErrorCodes.ActiveRecordCannotBeDeleted);
 		if (await IsUsedAsync(id)) throw new BusinessException(AccountSettingErrorCodes.BankAccountInUse);
 		await bankAccountRepository.DeleteAsync(entity, autoSave: true);
+		await AuditBankAccountAsync(entity, FinanceAuditActions.Delete);
 	}
+
+	private Task<FinanceAuditWriteResult> AuditBankAccountAsync(BankAccount entity, string action) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
+			FinanceAuditEntityTypes.BankAccount, entity.Id, entity.BankName, action, "Bank account settings changed.");
 
 	private Task EnsureScopeAsync(Guid academicYearId) =>
 		financeScopeAccessService.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);

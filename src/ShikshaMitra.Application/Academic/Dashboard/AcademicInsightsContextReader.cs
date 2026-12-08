@@ -31,8 +31,12 @@ public class AcademicInsightsContextReader(AcademicSetupAccess identity, IUserSc
 	public async Task<AcademicInsightsContext> ReadAsync(AcademicInsightsInput input)
 	{
 		var tenant = await identity.RequireIdentityAsync();
-		if (!await boards.AnyAsync(x => x.TenantId == tenant && x.Id == input.BoardId && x.AcademicYearId == input.AcademicYearId) ||
-			!await mediums.AnyAsync(x => x.TenantId == tenant && x.Id == input.EducationMediumId && x.EducationBoardId == input.BoardId))
+		var selectedContext = from medium in await mediums.GetQueryableAsync()
+			join board in await boards.GetQueryableAsync() on medium.EducationBoardId equals board.Id
+			where medium.TenantId == tenant && board.TenantId == tenant &&
+				medium.Id == input.EducationMediumId && board.Id == input.BoardId && board.AcademicYearId == input.AcademicYearId
+			select medium.Id;
+		if (!await AsyncExecuter.AnyAsync(selectedContext))
 			throw new BusinessException("Academic:Insights:InvalidContext");
 		var scope = await scopes.GetCurrentUserScopeAsync();
 		if (scope.TenantId != tenant || !(scope.HasAcademicYearWideScope(input.AcademicYearId) || scope.AcademicYearIds.Contains(input.AcademicYearId)))

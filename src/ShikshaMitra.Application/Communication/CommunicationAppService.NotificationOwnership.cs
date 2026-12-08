@@ -18,7 +18,8 @@ public partial class CommunicationAppService
 	private static IQueryable<CommunicationCampaign> GenericCampaigns(IQueryable<CommunicationCampaign> query) =>
 		query.Where(x => x.CampaignType == null ||
 			(x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.AcademicNormalized &&
-				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.StudentNormalized));
+				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.StudentNormalized &&
+				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.FinanceNormalized));
 
 	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync()
 	{

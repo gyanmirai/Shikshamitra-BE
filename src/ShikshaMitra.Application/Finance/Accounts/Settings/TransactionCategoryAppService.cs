@@ -7,6 +7,7 @@ using ShikshaMitra.Finance.Accounts.Settings.Dtos;
 using ShikshaMitra.Finance.Accounts.Settings.TransactionCategories.Dtos;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Linq;
@@ -79,6 +80,7 @@ public partial class TransactionCategoryAppService(
 		var entity = new TransactionCategory(id, CurrentTenant.Id, academicYearId,
 			categoryType, input.Name, input.Description, input.Tags, true, code);
 		await categoryRepository.InsertAsync(entity, autoSave: true);
+		await AuditCategoryAsync(entity, categoryType, FinanceAuditActions.Create);
 		return await MapAsync(entity);
 	}
 
@@ -151,6 +153,7 @@ public partial class TransactionCategoryAppService(
 		entity.Update(entity.Code ?? id.ToString("N").ToUpperInvariant(), input.Name, input.Description, entity.DefaultAccountHeadId,
 			entity.EffectiveFrom, entity.EffectiveTo, input.Tags);
 		await categoryRepository.UpdateAsync(entity, autoSave: true);
+		await AuditCategoryAsync(entity, categoryType, FinanceAuditActions.Update);
 		return await MapAsync(entity);
 	}
 
@@ -170,6 +173,7 @@ public partial class TransactionCategoryAppService(
 				.WithData("Reason", "Remap active Fee Heads, policies, and open charges before deactivating this category.");
 		if (input.IsActive) entity.Activate(); else entity.Deactivate(input.DeactivationReason ?? string.Empty);
 		await categoryRepository.UpdateAsync(entity, autoSave: true);
+		await AuditCategoryAsync(entity, categoryType, FinanceAuditActions.Update);
 		return await MapAsync(entity);
 	}
 
@@ -190,7 +194,13 @@ public partial class TransactionCategoryAppService(
 		if (entity.IsActive)
 			throw new BusinessException(AccountSettingErrorCodes.ActiveRecordCannotBeDeleted);
 		await categoryRepository.DeleteAsync(entity, autoSave: true);
+		await AuditCategoryAsync(entity, categoryType, FinanceAuditActions.Delete);
 	}
+
+	private Task<FinanceAuditWriteResult> AuditCategoryAsync(TransactionCategory category, TransactionType type, string action) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(category.AcademicYearId,
+			type == TransactionType.Income ? FinanceAuditEntityTypes.IncomeCategory : FinanceAuditEntityTypes.ExpenseCategory,
+			category.Id, category.Name, action, "Account category changed.");
 
 	private Task EnsureScopeAsync(Guid academicYearId) =>
 		financeScopeAccessService.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);

@@ -12,6 +12,8 @@ namespace ShikshaMitra.Communication.Notifications;
 public sealed partial class NotificationTemplateVariableValidator(IEnumerable<INotificationEventDefinitionProvider> schemas,
 	IConfiguration configuration) : ITransientDependency
 {
+	internal const string FinancePreviewLink = "https://preview.example.invalid/";
+
 	public NotificationEventDefinition GetDefinition(string eventKey)
 	{
 		var matches = schemas.SelectMany(x => x.GetAll()).Where(x => x.EventKey == eventKey).ToArray();
@@ -31,7 +33,8 @@ public sealed partial class NotificationTemplateVariableValidator(IEnumerable<IN
 		return null;
 	}
 
-	public string? ValidateRender(NotificationRenderInput input, CommunicationTemplateRevision revision)
+	public string? ValidateRender(NotificationRenderInput input, CommunicationTemplateRevision revision,
+		bool useFinancePreviewLink = false)
 	{
 		var error = ValidatePublication(revision);
 		if (error != null) return error;
@@ -46,8 +49,11 @@ public sealed partial class NotificationTemplateVariableValidator(IEnumerable<IN
 			return NotificationErrorCodes.RequiredVariableMissing;
 		foreach (var (key, value) in input.Variables)
 		{
-			if (!fields.TryGetValue(key, out var field) || value == null || value.Type != field.Type || !ValidValue(value))
+			if (!fields.TryGetValue(key, out var field) || value == null || value.Type != field.Type)
 				return NotificationErrorCodes.TemplateInvalid;
+			if (useFinancePreviewLink && key == "source_link" && value.Type == NotificationVariableType.Link && value.Value == FinancePreviewLink)
+				continue;
+			if (!ValidValue(value)) return NotificationErrorCodes.TemplateInvalid;
 		}
 		return null;
 	}

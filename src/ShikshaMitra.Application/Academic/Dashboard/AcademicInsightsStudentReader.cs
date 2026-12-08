@@ -54,7 +54,7 @@ public class AcademicInsightsStudentReader(IStudentRepository students, StudentS
 			orderby pupil.FirstName, pupil.LastName, pupil.Id
 			select new { pupil.Id, Name = (pupil.FirstName ?? "") + " " + (pupil.LastName ?? ""), Attendance = a.Present * 100 / a.Denominator, score.Score };
 		var matched = await AsyncExecuter.CountAsync(scatter);
-		var points = await AsyncExecuter.ToListAsync(scatter.Take(60));
+		var points = matched == 0 ? [] : await AsyncExecuter.ToListAsync(scatter.Take(60));
 		return new() { Key = "student360", Status = total == 0 ? "empty" : "ready",
 			Summary = "Submitted attendance in the last 30 days against average published exam scores. Preview shows up to 60 students with both denominators; totals cover the selected scope.",
 			Metrics = [new("students", "Enrolled students", total), new("matched-students", "Students with attendance and scores", matched)],

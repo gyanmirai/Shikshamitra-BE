@@ -34,6 +34,7 @@ public sealed record NotificationIntentContext(
 {
 	public NotificationDuePhase? DuePhase { get; init; }
 	public NotificationRecipientRefDto? DeliveryRecipient { get; init; }
+	public DateTimeOffset? CheckedAt { get; init; }
 }
 
 public sealed record NotificationVariableValueDto(NotificationVariableType Type, string? Value);

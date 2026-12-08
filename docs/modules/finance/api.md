@@ -928,3 +928,29 @@ Adjustment applications add `Filters` alongside existing global `Filter`; the qu
 ## Policy list read bounds
 
 Refund Policy list filtering, display sorting (including selected fee-head and payout-method counts), deterministic ID ties and pagination execute before DTO mapping. Proration downstream-use flags project distinct policy references from fee structures and student assignments, without materializing assignment snapshots. Current-version IDs across all four policy families are resolved by exact policy/year/version keys using an ID-only projection; list and detail current-version lookups do not read historical snapshot payloads. Tenant and soft-delete filters remain active. Existing list and paged version endpoint contracts are unchanged.
+
+## Finance notifications
+
+Staff use `/api/finance/notifications` with `Finance.Notification.View`. Configuration also requires `Finance.Notification.Add`, and draft deletion requires `Finance.Notification.Delete`. The Finance Notification visibility permission controls navigation. Rule scope and template write scope use the shared academic hierarchy and the caller's current scoped access.
+
+| Endpoint | Behavior |
+| --- | --- |
+| `GET /catalogue`, `GET /rules` | Return the Finance event definitions and effective rules for the requested scope. An absent rule is disabled. |
+| `PUT /rules/{eventKey}` | Accept scope, enabled state, published template ID and current concurrency stamp. Internal events also accept `staffUserIds`, with up to 25 staff recipients. Student-facing events use the verified primary guardian. All events use the in-app channel. |
+| `GET /rules/{eventKey}/staff` | Search active staff accounts with the event's Finance view permission. The endpoint requires `Finance.Notification.Add` and accepts `search`, `skipCount`, and repeatable `selected` user IDs. |
+| `GET /templates`, `GET /templates/options`, `GET /templates/{id}/history` | List event-scoped drafts and revisions, published options, and template version history. |
+| `POST /templates`, `PUT /templates/{id}/draft`, `POST /templates/{id}/publish`, `DELETE /templates/{id}/draft` | Write versioned Finance templates. Draft mutation and publication check the template's owner module and revision. |
+| `POST /templates/initialize-defaults`, `POST /templates/preview` | Create an idempotent starter draft per event or render synthetic content. Finance templates can reference the school name and the authenticated inbox link. Reminder templates can also reference `fee_due_date`. |
+| `GET /history` | Page operations and attempts for authorized Finance records in the selected academic year. Fee reminder history requires Fee Collections View. Optional criteria are event, dispatch state and occurrence range, with an exclusive end. |
+
+Collection captures `Finance.Receipt.Issued` for an official receipt or `Finance.Payment.PendingVerification` for a provisional receipt. Verification approval captures `Finance.Receipt.Issued` and rejection captures `Finance.Payment.VerificationRejected`. Capture shares the financial transaction. Event identity combines the tenant, transition and payment transaction, including when one payment produces separate fee and charge receipts. The queue rechecks current receipt evidence, the enabled rule, the guardian association, and Finance permissions before inbox delivery. Guardian preferences apply.
+
+The [Finance audit event registry](../../../src/ShikshaMitra.Domain.Shared/Communication/Notifications/FinanceAuditNotificationEvents.cs) lists the supported refund, concession, charge, adjustment, waiver, reconciliation, manual income and expense, cash, external settlement, setup, and policy events.
+These events are captured from committed Finance audit transitions when an enabled rule applies.
+Delivery requires the selected staff member to retain their Finance permission and record scope, or the guardian to retain a verified relationship and Finance access.
+The new rules start disabled and use a published template for each enabled event.
+Audit-backed notices contain the school name and an authenticated navigation link. Detailed audit evidence stays in the authorized Finance records.
+
+`Finance.Fee.DueSoon` opens at 9 a.m. school time three calendar days before an installment is due, through the end of the due date. `Finance.Fee.Overdue` opens at 9 a.m. the day after the due date and expires at the start of the fourth day after it. Finance notification rules activate these schedules when the shared notification worker is enabled. Payment Terms supply the installment dates. The scheduler uses the billed installment's positive `OutstandingAmount` and reserves one operation per tenant, event, installment, and due date. A fresh balance check under a database row lock runs in the transaction that writes the inbox item. Posted payments, credits, and concessions can suppress a queued reminder. A partial settlement leaves the outstanding principal eligible.
+
+`GET /api/communication/notifications/me/inbox/{id}/finance-record` returns eligible receipt references and the current payment status, or the current due date and outstanding principal for a reminder. The request revalidates the verified guardian's access to the child, academic year, and relevant Finance feature. Receipt PDF downloads use the existing Mobile Finance access checks. Financial amounts are available in the authorized details response and excluded from templates and delivery history.

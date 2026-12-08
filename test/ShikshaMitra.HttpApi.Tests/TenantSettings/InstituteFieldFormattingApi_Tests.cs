@@ -14,6 +14,7 @@ using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using ShikshaMitra.TenantSettings.RoomsManagement.RoomTypes;
 using ShikshaMitra.TenantSettings.SchoolDocuments;
 using Shouldly;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
@@ -92,7 +93,7 @@ public partial class InstituteFieldFormattingApi_Tests(InstituteFieldFormattingA
 	}
 
 	[Fact]
-	public async Task Creates_apply_saved_rules_and_new_floors_format_without_rewriting_existing_records()
+	public async Task Rooms_buildings_room_types_and_shifts_apply_rules_to_saved_and_new_records()
 	{
 		using var client = factory.CreateClient();
 		await factory.SeedStageAsync();
@@ -121,30 +122,40 @@ public partial class InstituteFieldFormattingApi_Tests(InstituteFieldFormattingA
 		roomType.RoomTypeName.ShouldBe("SCIENCE LAB");
 		roomType.ShortName.ShouldBe("LAB");
 		var roomResponse = await client.PostAsJsonAsync("/api/institute-setup/rooms", new { roomName = "science one", capacity = 20, buildingId = building.Id,
-			floorId = building.Floors.Single().Id, roomTypeId = roomType.Id, totalBenches = 0, benchCapacity = 0, benchesPerRow = 0, benchesPerColumn = 0 });
+			floorId = building.Floors.Single().Id, roomTypeId = roomType.Id, features = new[] { feature.Name }, totalBenches = 0, benchCapacity = 0, benchesPerRow = 0, benchesPerColumn = 0 });
 		roomResponse.EnsureSuccessStatusCode();
-		(await roomResponse.Content.ReadFromJsonAsync<RoomDto>())!.RoomName.ShouldBe("ScienceOne");
+		var room = (await roomResponse.Content.ReadFromJsonAsync<RoomDto>())!;
+		room.RoomName.ShouldBe("ScienceOne");
+		await SetAsync(client, "rooms", AcademicTextCase.Uppercase);
+		await SetAsync(client, "roomTypes", AcademicTextCase.Capitalize);
+		var formattedRoom = (await client.GetFromJsonAsync<RoomDto>("/api/institute-setup/rooms/" + room.Id))!;
+		formattedRoom.RoomName.ShouldBe("SCIENCEONE");
+		formattedRoom.RoomTypeName.ShouldBe("Science Lab");
+		formattedRoom.Features!.ShouldBe(new[] { "SCIENCEEQUIPMENT" });
 		var shiftResponse = await client.PostAsJsonAsync("/api/app/shift-management", new { shiftName = "morning shift", startTime = "08:00:00", endTime = "12:00:00" });
 		shiftResponse.EnsureSuccessStatusCode();
 		var shift = (await shiftResponse.Content.ReadFromJsonAsync<ShiftManagementDto>())!;
 		shift.ShiftName.ShouldBe("Morning Shift");
 		await SetAsync(client, "shifts", AcademicTextCase.Uppercase);
-		(await client.PutAsJsonAsync("/api/app/shift-management/" + shift.Id, new { shiftName = shift.ShiftName, startTime = "09:00:00", endTime = "13:00:00" })).EnsureSuccessStatusCode();
-		(await client.GetFromJsonAsync<ShiftManagementDto>("/api/app/shift-management/" + shift.Id))!.ShiftName.ShouldBe("Morning Shift");
+		(await client.GetFromJsonAsync<ShiftManagementDto>("/api/app/shift-management/" + shift.Id))!.ShiftName.ShouldBe("MORNING SHIFT");
 		await SetAsync(client, "buildings", AcademicTextCase.Uppercase);
+		building = (await client.GetFromJsonAsync<BuildingDto>("/api/institute-setup/buildings/" + building.Id))!;
+		building.BuildingName.ShouldBe("NORTHWING");
+		building.Description.ShouldBe("MAINTEACHINGWING");
+		building.Floors.Single().FloorName.ShouldBe("GROUNDFLOOR");
 		var update = await client.PutAsJsonAsync("/api/institute-setup/buildings/" + building.Id, new {
 			buildingName = building.BuildingName, description = building.Description, totalFloors = 2,
 			floorsToUpdate = building.Floors.Select(floor => new { floor.Id, floor.FloorName, floor.FloorNo, floor.TotalRoom }),
 			floorsToAdd = new[] { new { floorName = "first floor", floorNo = 1, totalRoom = 10 } }, floorIdsToDelete = Array.Empty<Guid>() });
 		update.EnsureSuccessStatusCode();
 		var updated = (await update.Content.ReadFromJsonAsync<BuildingDto>())!;
-		updated.BuildingName.ShouldBe("northWing");
-		updated.Floors.Single(floor => floor.FloorNo == 0).FloorName.ShouldBe("groundFloor");
+		updated.BuildingName.ShouldBe("NORTHWING");
+		updated.Floors.Single(floor => floor.FloorNo == 0).FloorName.ShouldBe("GROUNDFLOOR");
 		updated.Floors.Single(floor => floor.FloorNo == 1).FloorName.ShouldBe("FIRST FLOOR");
 	}
 
 	[Fact]
-	public async Task New_document_details_follow_rules_while_attachment_edits_preserve_existing_text()
+	public async Task Formatting_existing_document_details_preserves_attachments()
 	{
 		using var client = factory.CreateClient();
 		await factory.SeedStageAsync();
@@ -156,12 +167,16 @@ public partial class InstituteFieldFormattingApi_Tests(InstituteFieldFormattingA
 		document.Name.ShouldBe("Board Approval");
 		document.Notes.ShouldBe("Government Approval Notes");
 		await SetAsync(client, "schoolDocuments", AcademicTextCase.Uppercase);
-		using var update = DocumentForm(document.Name, document.Notes!, document);
+		var formatted = (await client.GetFromJsonAsync<SchoolDocumentDto>("/api/institute-setup/school-documents/" + document.Id))!;
+		formatted.Name.ShouldBe("BOARD APPROVAL");
+		formatted.Notes.ShouldBe("GOVERNMENT APPROVAL NOTES");
+		formatted.Files.Single().Id.ShouldBe(document.Files.Single().Id);
+		using var update = DocumentForm(formatted.Name, formatted.Notes!, formatted);
 		var updated = await client.PutAsync("/api/institute-setup/school-documents/" + document.Id, update);
 		updated.EnsureSuccessStatusCode();
 		var saved = (await updated.Content.ReadFromJsonAsync<SchoolDocumentDto>())!;
-		saved.Name.ShouldBe("Board Approval");
-		saved.Notes.ShouldBe("Government Approval Notes");
+		saved.Name.ShouldBe("BOARD APPROVAL");
+		saved.Notes.ShouldBe("GOVERNMENT APPROVAL NOTES");
 	}
 
 	private static MultipartFormDataContent DocumentForm(string name, string notes, SchoolDocumentDto? original = null)
@@ -182,6 +197,31 @@ public partial class InstituteFieldFormattingApi_Tests(InstituteFieldFormattingA
 			form.Add(file, "files", "approval.png");
 		}
 		return form;
+	}
+
+	[Fact]
+	public async Task Seeding_room_features_again_reuses_the_formatted_catalogue_entries()
+	{
+		using var client = factory.CreateClient();
+		await factory.SeedStageAsync();
+		await SetAsync(client, "rooms", AcademicTextCase.Default);
+		await SeedFeaturesAsync();
+		await SetAsync(client, "rooms", AcademicTextCase.CamelCase);
+		await SeedFeaturesAsync();
+
+		var catalogue = (await client.GetFromJsonAsync<Volo.Abp.Application.Dtos.ListResultDto<RoomFeatureDto>>(
+			"/api/institute-setup/rooms/features"))!;
+		catalogue.Items.Count(x => x.Name == "airConditioning").ShouldBe(1);
+		catalogue.Items.ShouldNotContain(x => x.Name == "Air Conditioning");
+	}
+
+	private async Task SeedFeaturesAsync()
+	{
+		using var scope = factory.Services.CreateScope();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		await scope.ServiceProvider.GetRequiredService<RoomFeatureDataSeedContributor>().SeedAsync(new DataSeedContext(tenantId));
+		await unit.CompleteAsync();
 	}
 
 	private static async Task SetAsync(HttpClient client, string scope, AcademicTextCase mode)

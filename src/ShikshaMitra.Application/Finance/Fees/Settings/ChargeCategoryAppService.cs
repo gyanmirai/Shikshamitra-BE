@@ -9,6 +9,7 @@ using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -30,6 +31,10 @@ public partial class ChargeCategoryAppService(
 	FinanceScopeAccessService financeScopeAccessService
 ) : ApplicationService, IChargeCategoryAppService
 {
+	private Task<FinanceAuditWriteResult> AuditSettingAsync(ChargeCategory chargeCategory, string summary) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(chargeCategory.AcademicYearId,
+			FinanceAuditEntityTypes.ChargeCategory, chargeCategory.Id, chargeCategory.Name, FinanceAuditActions.Update, summary);
+
 	[UnitOfWork(isTransactional: true)]
     public async Task<ChargeCategoryResponse> CreateAsync(Guid academicYearId, CreateChargeCategoryRequest input)
     {
@@ -54,6 +59,7 @@ public partial class ChargeCategoryAppService(
 		chargeCategory.SetAccountingMapping(incomeCategory.Id, accountHead?.Id);
 
         await chargeCategoryRepository.InsertAsync(chargeCategory);
+		await AuditSettingAsync(chargeCategory, "Charge category created.");
 
 		return await ToResponseAsync(chargeCategory);
     }
@@ -147,6 +153,7 @@ public partial class ChargeCategoryAppService(
 		}
 
 		await chargeCategoryRepository.UpdateAsync(chargeCategory);
+		await AuditSettingAsync(chargeCategory, "Charge category updated.");
 
 		return await ToResponseAsync(chargeCategory);
     }
@@ -164,6 +171,7 @@ public partial class ChargeCategoryAppService(
 				category.IncomeCategoryId ?? Guid.Empty);
 		category.SetStatus(input.IsActive, CurrentUser.Id, input.Reason);
 		await chargeCategoryRepository.UpdateAsync(category, autoSave: true);
+		await AuditSettingAsync(category, "Charge category status changed.");
 		return await ToResponseAsync(category);
 	}
 
@@ -207,6 +215,7 @@ public partial class ChargeCategoryAppService(
 				.WithData("ChargeCount", chargeCount);
 
 		await chargeCategoryRepository.DeleteAsync(category, autoSave: true);
+		await AuditSettingAsync(category, "Charge category deleted.");
 	}
 
 	private async Task<IQueryable<Charge>> GetChargeLinesAsync(Guid id) =>

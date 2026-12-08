@@ -26,4 +26,14 @@ public class EfCoreDueFeeRepository(IDbContextProvider<ShikshaMitraDbContext> db
 				x.CoverageStartDate.Value <= periodEnd && x.CoverageEndDate.Value >= periodStart) ||
 			 (!x.CoverageStartDate.HasValue && x.Year >= periodStart.Year && x.Year <= periodEnd.Year)), ct);
 	}
+
+	public async Task LockForReminderDeliveryAsync(Guid tenantId, Guid dueFeeId, CancellationToken ct = default)
+	{
+		var db = await GetDbContextAsync();
+		await db.Database.ExecuteSqlInterpolatedAsync($"""
+			SELECT 1 FROM "Finance_DueFees"
+			WHERE "TenantId" = {tenantId} AND "Id" = {dueFeeId} AND NOT "IsDeleted"
+			FOR SHARE
+			""", ct);
+	}
 }

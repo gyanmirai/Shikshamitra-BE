@@ -5,6 +5,8 @@ using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.RoomsManagement.Buildings;
 using ShikshaMitra.TenantSettings.RoomsManagement.RoomTypes;
 using ShikshaMitra.Constants.Permissions;
@@ -152,8 +154,11 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 	public override async Task<RoomDto> UpdateAsync(Guid id, CreateUpdateRoomDto input)
 	{
 		await CheckUpdatePolicyAsync();
-		var room = await Repository.GetAsync(id);
 		var building = await Capacity.LockBuildingAsync(input.BuildingId);
+		var divisions = LazyServiceProvider.LazyGetRequiredService<IDivisionRepository>();
+		await divisions.LockRoomForAssignmentAsync(id);
+		var room = await Repository.GetAsync(id);
+		var previousCapacity = room.Capacity;
 		var floor = await ValidateFloorBelongsToBuildingAsync(input.FloorId, input.BuildingId);
 		var roomType = await _roomTypeRepository.GetAsync(input.RoomTypeId);
 		await Capacity.EnsureRoomSpaceAsync(floor, id);
@@ -161,6 +166,11 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		room.SetColumnLayout(input.ColumnRows, input.BenchCapacity);
 		room.Features = await ResolveFeaturesAsync(input.Features);
 		await ApplyImageAsync(room, input);
+		if (room.Capacity > previousCapacity)
+		{
+			var divisionManager = LazyServiceProvider.LazyGetRequiredService<DivisionManager>();
+			await divisionManager.IncreaseStrengthForRoomAsync(id, room.Capacity);
+		}
 		await Repository.UpdateAsync(room, autoSave: true);
 
 		var dto = ObjectMapper.Map<Room, RoomDto>(room);

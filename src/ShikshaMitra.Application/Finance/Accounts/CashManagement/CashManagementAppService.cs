@@ -11,6 +11,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Incomes;
 using ShikshaMitra.Finance.Accounts.Transactions;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Common;
 using ShikshaMitra.Finance.ExternalReceivables;
 using ShikshaMitra.Security.UserScope;
@@ -137,6 +138,15 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 		await sources.UpdateAsync(cash, autoSave: true);
 		var result = Map(cash, await FlagsAsync());
 		await commands.AppendAsync(cash.Id, input.IdempotencyKey, fingerprint, JsonSerializer.Serialize(result));
+		var auditAction = action switch
+		{
+			"approve" => FinanceAuditActions.Approve,
+			"deposit" => FinanceAuditActions.Deposit,
+			_ => FinanceAuditActions.Verify
+		};
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(input.AcademicYearId,
+			FinanceAuditEntityTypes.CashMovement, cash.Id, "Cash collection", auditAction, "Cash movement recorded.",
+			student: cash.StudentId.HasValue ? new FinanceAuditStudentContext { StudentId = cash.StudentId } : null);
 		await uow.CompleteAsync();
 		return result;
 	}

@@ -1,5 +1,6 @@
 using ShikshaMitra.Finance;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -401,6 +402,8 @@ public class ProrationPolicyAppService(
 
 	private async Task WriteVersionAsync(ProrationPolicy entity, string action, string? reason = null)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
+			FinanceAuditEntityTypes.ProrationPolicy, entity.Id, "Proration policy", FinanceAuditActions.Update, $"Policy {action}.");
 		await versionRepository.InsertAsync(new FinancePolicyVersion(
 			GuidGenerator.Create(), CurrentTenant.Id, "proration", entity.Id,
 			entity.AcademicYearId, entity.Version, entity.PolicyName, entity.Status.ToString(),

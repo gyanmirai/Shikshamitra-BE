@@ -151,7 +151,9 @@ Onboarding settings, policy, identifier-series, offering and historical-preview 
 
 On the onboarding list, `pendingTask=gr-number` (or `gr`) counts missing GR numbers only for cases without completed onboarding or a linked enrollment. The unfiltered worklist can still show those historical or enrolled cases.
 
-`GET /api/student/onboarding/settings/gr-number-previews?academicYearId={id}` uses Onboarding View and the same academic-year scope check as configuration reads. It returns published-rule `ruleId`, `nextSequence`, nullable `maximumNumber`, `limitReached`, `isEffective` and nullable `nextPreview`. Previews share the allocation rule identity, version lineage, format and year/school counter scope; continuous counters are read even when created in an earlier year. This read neither creates a series nor reserves a number. Exhausted or future-effective rules have no available preview. Allocation remains authoritative at save time. Exhaustion keeps `Students.Onboarding.IdentifierSeriesUnavailable` and adds `data.ReasonCode=SeriesLimitReached`, `MaximumNumber` and `NextSequence`; no numbering, permission or Finance invariant changes.
+`GET /api/student/onboarding/settings/gr-number-previews?academicYearId={id}` uses Onboarding View and the same academic-year scope check as configuration reads. It returns published-rule `ruleId`, `nextSequence`, nullable `maximumNumber`, `limitReached`, `isEffective` and nullable `nextPreview`. Previews share the allocation rule identity, version lineage, format and year/school counter scope. Continuous counters are read even when created in an earlier year. Explicitly scoped rules skip numbers already assigned or reserved in that scope. This read neither creates a series nor reserves a number. Exhausted or future-effective rules have no available preview. Allocation remains authoritative at save time. Exhaustion keeps `Students.Onboarding.IdentifierSeriesUnavailable` and adds `data.ReasonCode=SeriesLimitReached`, `MaximumNumber` and `NextSequence`.
+
+GR configurations accept optional `grUniquenessScope` values `section` and `board`. Both require one board. Section coverage accepts matching school-level IDs across mediums. Board coverage includes every section. Publishing establishes the board's duplicate policy across academic years. Publication checks assigned and reserved GR numbers, including historical and equivalent legacy numeric values. A conflict returns `Students.Onboarding.GrScopeConflict` with `data.Reason`. Boards without an explicit policy use the existing school-wide checks. No GR numbers are rewritten. Run `AddStudentGrUniquenessScopes` before using scoped numbering on PostgreSQL. Its down migration restores the school-wide unique indexes and will fail if legitimate scoped duplicates already exist.
 Selected-year reads require academic scope; class-specific configuration is limited to readable classes, while inherited school/year defaults remain visible.
 Configuration writes require the whole affected year or class; division-only scope cannot change shared class settings. School-default writes require tenant-wide scope.
 Historical reconciliation and placement options use scoped application/division queries; applying a backfill still requires Add.
@@ -390,7 +392,10 @@ This is a read-contract correction, not a new bulk assignment endpoint, permissi
 | PUT `/{id}/fee-structure` | Edit; `{structureId, optionalHeadIds, concurrencyStamp?}` confirms admission intent only. No Finance mutation. |
 | GET `/{id}/workflow-documents` | View; frozen applicable workflow requirements and canonical evidence. |
 | POST `/{id}/workflow-documents/{stageId}/{code}/upload` or `/original` | Edit plus AdmissionDocuments.Upload or RecordOriginal respectively; reuses canonical Admissions evidence contracts. |
+| POST `/{id}/workflow-documents/{stageId}/{code}/physical-original-check` | Edit plus AdmissionDocuments.RecordOriginal and the existing scoped case and application checks. Records the first staff member and timestamp for a configured physical check, including after activation. Retries preserve the original check. |
 | POST `/{id}/workflow-documents/evidence/{evidenceId}/review` | Edit plus AdmissionDocuments.Review; canonical verification, with no required-document waiver bypass. |
+
+The optional workflow requirement flag `requirePhysicalOriginal` is saved with the published policy and frozen into the onboarding case. A separate physical check does not change online evidence versions, decisions or activation readiness. Existing original-evidence records count as checks. The case worklist returns `physicalOriginalsPendingCount` and applies `physicalOriginalsPending=true` together with `enteredToday` and other filters before counting and paging.
 
 Case DTOs retain `requirementsNeedReview=false` for compatible clients, frozen document availability, admission confirmation, fee confirmation, identifier lock and credential pending flags. Pending case reads adopt common checks and current saved account choices once per change and preserve document snapshots; activated and terminal cases are not reconfigured. Filter options expose `canUnlockIdentifiers` and the persisted `grNumberLocked` and `rollNumberLocked` flags on each scoped division, including divisions with no students. List supports `enteredToday` and task filters including fees/credentials. A successful activation persists enrollment before access preparation; access failure leaves Records-visible enrollment and a retriable credential state.
 
@@ -451,6 +456,18 @@ A draft whose current rules require approval reports `requiresApproval`. Staff w
 
 The Class Teacher dashboard's Attendance Reports link sets `assignedClassesOnly=true` on the register read. This option intersects the report's existing tenant, academic scope, and supplied placement filters with the current employee's active class assignments before counting or paging.
 
+Eligible Attendance Register preview uses the same paged `/api/students/attendance/register` endpoint. The separate `/api/students/attendance/reports/exports` route lists requests owned by the signed-in staff member across academic years. It supports `reportType=EligibleRegister`, search, sorting and paging. Creating an export accepts the register's explicit dates and filters, `format` (`pdf` or `excel`), and a UUID `clientKey`. Repeating a key with the same filters returns the original job. Empty results and conflicting keys are rejected.
+
+Attendance Reports View permits reading history and downloading a ready file. Add is also required to queue or cancel. `POST /exports/{id}/cancel` cancels queued or running jobs. `GET /exports/{id}/download` returns the stored PDF or workbook while the job is ready and within its seven-day lifetime. The worker exports the full matching register in batches and rechecks the requesting user's permissions and class scope. Download rechecks current scope against the saved class paths and the exported enrollments, including historical placements within the saved dates.
+
+**Daily Strength & Attendance Summary** (`DailyStrengthAttendanceSummary`) and **Daily Strength & Gender Summary** (`DailyStrengthGenderSummary`) use `POST /api/students/attendance/reports/preview`. Pass `reportType`, the same academic scope, one school date in both `startDate` and `endDate`, and preview paging. The response contains `columns`, `rows`, and `totalCount`. The existing exports endpoint accepts the same `reportType` plus format and client key. `EligibleRegister` remains the default for requests that omit `reportType`. History supports each Attendance report type and existing saved jobs.
+
+Daily strength uses dated membership, applicable school days, and submitted roster evidence within authorized class and division paths. The class total includes only divisions in the effective report scope and is followed by the matching division rows. Each eligible enrollment contributes once to Present, Absent, Approved leave, or Unmarked. Draft marks and conflicting observations do not count as submitted attendance. Approved leave excluded from the denominator still contributes to strength. Percentages sum submitted present and denominator credits before division so half days and excused leave preserve the recorded attendance policy. The gender summary uses the same counts and credits by saved gender, with `Not recorded` for missing or invalid values. Existing Records masking rules protect the selected and source profile years during preview, export generation and download.
+
+**Monthly Strength & Attendance Summary** (`MonthlyStrengthAttendanceSummary`) and **Monthly Strength Summary** (`MonthlyStrengthSummary`) accept the natural first and last dates of one calendar month. The server intersects that month with the selected academic year. **Monthly Strength Summary (Date Range)** (`MonthlyStrengthSummaryDateRange`) requires both inclusive dates within the same selected academic year and returns one bucket per calendar month in that range. Monthly requests accept optional `gender` values `Male`, `Female`, `Other`, and `NotRecorded`. Omitting the filter includes all students without reading gender. Filtering by gender applies existing Records demographic masking to both the report and source profile years and requires no separate Records action grant. All three use the existing preview and export endpoints.
+
+Each monthly bucket shows opening and closing eligible headcounts on its first and last applicable school days. Date selection respects published calendars, submitted historical evidence, and school today. Class total rows count distinct students from the included divisions' opening and closing snapshots. When those dates differ, the class row shows the span of the contributing dates and a transfer between two snapshots is counted once. A midmonth entry or exit can contribute attendance during the month and produce a zero opening or closing headcount. Empty and future-only scopes return no rows. The Attendance variant also totals Present, Absent, Approved leave and Unmarked student-days and uses submitted policy credits for attendance percentage. The strength-only variants return endpoint headcounts. Preview and queued PDF/Excel exports use the same projection.
+
 `GET /api/students/attendance/students` accepts optional `includeCumulativeSummary=false` for daily facts without annual reporting.
 Omission, null or true retains the existing cumulative response.
 The opt-out preserves the daily roster, policy, revisions, daily counts and action capabilities; cumulative-only counters use their unavailable defaults (zero counters, null percentage and provisional).
@@ -507,7 +524,7 @@ Division changes require a writable Student Records profile and active enrollmen
 
 Manual roll corrections require matching active Student and enrollment placement, an assigned positive roll, manual numbering access under the current school rule, and unlocked roll identifiers. The command checks the supplied year, class, division and previous roll in its submission transaction. Action `Placement` uses the school's existing approval policy. The audit uses section `placement` and `isRollNumberChange: true`. Application rechecks the source placement, permissions, lock and number availability and changes the roll in both operational projections. Reusing the same client key and request returns the same change. Only one correction can be open for a student. Student Setup list and detail include `currentEnrollment` when the linked active enrollment still matches the permanent Student and falls inside the caller's live scope. It includes academic year, class and division IDs and labels, roll number, and roll lock status. Numeric roll filters and sorting use this scoped projection when present.
 
-GR requests require independent approval through the existing Records change workflow. They use the school's configured Correction review stages, with the standard admin stage as a fallback when no stages are configured. Only one open GR request per student is allowed. Both modes check the tenant's permanent and reserved numbers, including equivalent legacy numeric values. Auto uses the shared published GR series and advances its counter only when the approved proposal still matches the next available number at application. Application rechecks scope, the enrollment snapshot and the empty permanent GR fields, and writes the approved value and audit record in one transaction.
+GR requests require independent approval through the existing Records change workflow. They use the school's configured Correction review stages, with the standard admin stage as a fallback when no stages are configured. Only one open GR request per student is allowed. Both modes check permanent and reserved numbers in the published GR uniqueness scope, including equivalent legacy numeric values. Auto uses the shared published GR series and advances its counter only when the approved proposal still matches the next available number at application. Application rechecks scope, the enrollment snapshot and the empty permanent GR fields, and writes the approved value and audit record in one transaction.
 
 | API family | Commands and permissions |
 |---|---|
@@ -641,9 +658,20 @@ Base route: `/api/student/enrollment/admissions/cycles`.
 | POST | `/clone` | `Students.Admissions.Add` | Create independent Draft copy |
 | POST | `/{id}/close` | `Students.Admissions.Delete` | Stop new applications with reason and dependency acknowledgement |
 | POST | `/{id}/archive` | `Students.Admissions.Delete` | Archive a Closed cycle with reason |
-| DELETE | `/{id}` | `Students.Admissions.Delete` | Permanently remove only an unused Draft |
+| DELETE | `/{id}` | `Students.Admissions.Delete` | Delete an unused period after checking linked settings and saved records |
 
-Create, draft update, and clone reserve cycle names tenant-wide before writing. Matching ignores case and surrounding spaces, includes archived cycles, and excludes the edited ID. Conflicts return `Admissions.CycleNameAlreadyExists` or `Admissions.ArchivedCycleNameAlreadyExists`. New dates on create must be on or after the later of the institution date and January 1 of the selected academic start year. Draft edits and window revisions keep unchanged historical dates and reject changed past dates with `Admissions.CycleWindowDateTooEarly`. The closing date may equal the opening date.
+### Admission settings deletion review
+
+`GET /api/student/enrollment/admissions/settings-deletion/{kind}/{id}` returns the named target and its concurrency stamp, eligibility, linked settings in deletion order, and any visible record references. Supported kinds are `cycle`, `form`, `workflow`, `offering`, `public-link`, and `assessment-slot`.
+
+An offering row can include `context` with a `label` and `value` for its admission period when the caller can view that period. This context does not add a deletion dependency. A row blocked by one visible, actionable linked setting names that setting in its reason.
+
+`DELETE` on the same route accepts the current `concurrencyStamp` query parameter and rechecks eligibility before deleting the named setting. The review applies the target's View and Delete permissions and scope. Each linked row's details and action also use that setting's permissions and scope.
+
+Create, draft update, and clone reserve cycle names tenant-wide before writing. Matching ignores case and surrounding spaces, includes archived cycles, and excludes the edited ID. Conflicts return `Admissions.CycleNameAlreadyExists` or `Admissions.ArchivedCycleNameAlreadyExists`.
+On create, applications may open on or after the date one calendar year before the selected Academic Year's actual start date, including an opening before the institution date.
+Applications must close on or after both the institution date and the opening date. The closing date may equal the opening date.
+`Admissions.CycleWindowDateTooEarly` identifies the applicable earliest date. Draft edits and window revisions keep unchanged historical dates and reject changed past dates with the same error code.
 
 List results include `status`, computed `windowStatus`, `isAcceptingApplications`, Academic Year
 name, schedule timestamps, and usage counts. All action DTOs carry the current concurrency stamp.
@@ -1305,16 +1333,22 @@ Base route: `/api/students/dashboard`. DTOs and interface: `src/ShikshaMitra.App
 | Method and path | Contract and authority |
 |---|---|
 | GET `/context` | Dashboard.View; active tenant database identity. Returns `{mode,displayName,scopeLabel,sections,links,myStudents}`. Links include their exact action/visibility grants. Sections appear only with destination access and academic scope. Portal-only context returns verified linked student names. |
+| GET `/staff?academicYearId={guid}` | Dashboard View and Student Dashboard visibility. The context identifies eligible staff with `isCommonStaff`. Accepts `boardId`, `mediumId`, `standardId`, `divisionId`, and an optional attendance `date=YYYY-MM-DD`. Returns scoped filter options, class and division rows, and permitted attendance, active student and pending leave totals. |
 | GET `/sections/{section}?academicYearId={guid}` | Dashboard.View plus context section eligibility, destination action/visibility, tenant-owned year and current academic scope. `section` is records/admissions/attendance. Optional `boardId`, `mediumId`, `standardId`, `divisionId` constrain the Admin and Principal projections. Their attendance sections also accept `date=YYYY-MM-DD`. |
 | GET `/teacher?academicYearId={guid}` | Dashboard.View and persisted teacher mode. Optional `divisionId` selects an exact active class assignment, and optional `date=YYYY-MM-DD` defaults to the school date. The full authorized class options remain available after filtering. Domain counts require exact destination permission and visibility. |
 | GET `/teacher/trend?academicYearId={guid}` | Same actor and assignment rules plus Attendance Reports View and visibility. Optional `divisionId`, `from=YYYY-MM-DD`, `to=YYYY-MM-DD`. The default range is the previous school week clipped to the selected year. Explicit ranges can be at most 31 days and stop at the school date. The result returns dated attendance percentages, a below-target count and exact scoped report links. |
+| GET `/hod?academicYearId={guid}` | Dashboard View and persisted HOD mode. Uses active HR reportees' class-wide subject assignments and division-specific teaching allocations within the selected tenant year and caller's academic scope. Optional `subjectId`, `standardId`, and `divisionId` intersect that population. Optional `date=YYYY-MM-DD` selects the attendance day and defaults to the school date. |
 | GET `/filters?academicYearId={guid}` | Dashboard.View, database-resolved Admin or Principal mode, a permitted section and authorized tenant year. Returns scoped `{boards,mediums,standards,divisions}` option arrays with `{id,name,parentId}` from the existing academic hierarchy. Directory View is not required. |
 | GET `/attendance-registers?academicYearId={guid}` | Dashboard.View, Admin or Principal mode and permitted Attendance View/visibility. Accepts the same academic filters and optional `date=YYYY-MM-DD`, plus `skipCount` and `maxResultCount` (1–100). The default returns `{totalCount,items}` for the distinct missing/draft/submitted-needing-review registers. Optional `status=missing` filters both total and page. `status=all` is available in Principal mode. Items carry `{standardId,divisionId,className,divisionName,date,status,href}`. |
 | GET `/class-strength?academicYearId={guid}` | Dashboard.View, Admin or Principal mode and Records Student List View/visibility. Same academic filters plus `skipCount` and `maxResultCount` (default 4, max 100). Rows carry `standardId`, `className`, `boys`, `girls`, `notRecorded`, `otherRecorded`, and `totalStudents`. Gender counts are null when the Records Identity policy masks them in the selected year or in a current record year represented in the cohort. |
 
 The context and role-specific reads use the signed-in caller's persisted role, scope, and action permissions.
 
+The common staff read uses the owning feature's View and navigation visibility. Its register statuses and links are restricted to the caller's existing attendance assignments. Draft and missing registers form the pending queue. Submitted registers that require review remain submitted. Active student counts use the Active Directory population with active enrollment in the selected year. Pending leave counts use the Leave list's academic scope and status rules.
+
 The Teacher endpoints intersect active employee-linked Class Teacher assignments with the caller's tenant, selected year, and UserScope. `/teacher` returns `schoolDate`, `schoolToday`, `availability`, `provisional`, `classes`, `activeStudents`, `registers`, `absentCount`, `absences`, `pendingLeaveCount`, and flags for Birthdays and Attendance Trend access. Register statuses are `missing`, `draft`, `submitted`, `review`, and `notScheduled`. Student marks reflect submitted registers, and the named absence preview is limited to 50 identity-visible rows under Records policy. Exact class links preserve the selected year and date where applicable.
+
+The HOD endpoint returns authorized filter options, filtered class/division/subject rows, and at most one register per selected division. The HR department name labels the team. The Reporting Manager relationship determines team membership. Progress, evaluation, and attendance results each require their owning feature's effective view permission and navigation visibility. Evaluation task counts and the dashboard total use the same pending submission population. Attendance links are available where the caller can open the exact register under existing attendance assignment rules.
 
 Admin section additions are `workGroups`, `onboardingTasks`, `attentionItems`, `attentionTotalCount`, `classStrengthTotalCount`, `pipelineStages` (`id`, `label`, `value`) and nullable `attendanceToday`. The `pipeline` metric and its stages share the Admissions Pipeline population, including an explicit no-current-stage group when present. The stage breakdown includes zero-count stages from published or superseded workflow versions attached to offerings in scope. The `openInquiries` metric shares the scope and untransferred open population of the Inquiry list.
 
@@ -1429,7 +1463,7 @@ Business errors include `Students:Records:OutstandingReasonRequired`, `Outstandi
 | `GET forms/{id}/inheritance/sources?skipCount=0&maxResultCount=25` | `AdmissionForms.ViewUsage` plus scoped Offering discovery | Paged exact Inquiry versions, approval status and accessible Offering connections. |
 | `POST forms/inheritance/preview` | `AdmissionForms.Manage` | Read-only effective Registration definition, field issues and read-only Inquiry context for a selected source and optional unsaved Registration draft. |
 
-Form DTOs and existing draft writes add optional `inheritance` with `enabled` and source entries containing `inquiryFormDefinitionId` and reviewed `fieldMappings`. The retained `requiredFieldIdentities` and `layouts` properties are accepted for policy compatibility but cannot change Inquiry-owned requirements or placement during composition. Preview input contains `inquiryFormDefinitionId`, optional `registrationFormDefinitionId` and optional `draft`. A preview does not create a form/application, approve a source or modify routing. Effective fields carry `fieldIdentity` and optional `inheritedFrom` provenance, retaining the original source key for prefill even when a reserved legacy starter maps to a canonical Registration binding. The application-form response keeps the existing definition/value shape and adds safe source context.
+Form DTOs and draft writes carry optional `inheritance` with `enabled` and source entries containing `inquiryFormDefinitionId`, reviewed `fieldMappings`, and optional `sectionPlacements` entries with `sourceSectionCode` and `targetStepCode`. A placement changes the Registration step for a whole section from that exact Inquiry version in a step-by-step layout. The retained `requiredFieldIdentities` and `layouts` properties are accepted for policy compatibility and remain inactive. Preview input contains `inquiryFormDefinitionId`, optional `registrationFormDefinitionId` and optional `draft`. A preview does not create a form/application, approve a source or modify routing. Effective fields carry `fieldIdentity` and optional `inheritedFrom` provenance, retaining the original source key for prefill even when a reserved legacy starter maps to a canonical Registration binding. The application-form response keeps the existing definition/value shape and adds safe source context.
 
 New Registration drafts store `inheritance.useRegistrationSteps` after an inheritance write or version copy. Effective schemas place source sections at the start of the first Registration step and retain Inquiry step visibility as section visibility. Composed single-page definitions share a single `REGISTRATION_PAGE` group and retain their single-page layout type. An editable draft can set `inheritance.enabled` to false while retaining its approved sources. The existing published and frozen policies retain their saved layout. Historical policies without `useRegistrationSteps` continue to honor `inheritance.sources[].stepNames`, with at most 500 nonblank titles of at most 128 characters per source, keyed by the effective Inquiry step code.
 
@@ -1517,6 +1551,97 @@ Student `POST /api/students/records/ids/export` and `POST /api/students/records/
 The shared original-reader compatibility and safe decode/normalization rules apply to student photos as well. Photo responses disable browser/proxy caching. `photoEdits` and nested `imageData` are excluded from action audit parameters, and `StudentSnapshotJson` is excluded from entity property-change audit payloads. Selected students, document identifiers/status, operator metadata and explicit issuance/download/reprint events retain their existing auditing.
 
 
+## Student Records report history
+
+`GET /api/students/records/reports` lists the active caller’s own Records export jobs in the current tenant and requires Reports View.
+Optional `reportType` matches an exact Records report key.
+Optional `search` accepts up to 128 characters and matches part of a display title, generated filename prefix or current job status, ignoring case.
+Expired jobs match the `Expired` status even when they previously completed.
+Both filters apply before `totalCount` and paging.
+Optional `sorting` accepts one column and an `asc` or `desc` direction for `reportType`, `fileName`, `creationTime`, `completedAt`, `expiresAt`, `rowCount` or `status`.
+The default is newest creation time first, and job ID breaks ties for every order.
+`completedAt` comes from the audit timestamp of completed jobs and remains available after expiry when recorded.
+Download uses the existing owner, per-report authority, saved subject scope where applicable, and expiry checks.
+
+## Student Records report export formats
+
+`POST /api/students/records/reports` accepts optional `format` with the exact values `pdf` and `excel` for every supported Records report type.
+When it is omitted, `AddressLabels` and `StudentDetailForm` default to PDF and all other types default to Excel.
+Invalid format strings return `Students:Records:InvalidReport`.
+The saved request keeps the explicit format and filters, and existing jobs without a saved format use the same defaults.
+A replay with the same `clientKey` and equivalent default format returns the original job, while a different format triggers `Students:Records:IdempotencyConflict`.
+The job's resolved `format` and `fileName` match the download media type and extension (`application/pdf` and `.pdf`, or `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` and `.xlsx`).
+PDF uses the A4 label and detail layouts for those two printable reports and the school-branded table layout for other reports.
+Both formats reuse the same scoped and masked rows and publication and download checks.
+
+## Student Records summary reports
+
+The existing `/api/students/records/reports` preview and export job endpoints support five summary types.
+
+| Type | Columns |
+|---|---|
+| `DivisionStrength` | Board, Medium, Class, Division, Active students |
+| `GenderStrength` | Board, Medium, Class, Division, Gender, Active students |
+| `GenderSummary` | Gender, Active students |
+| `MotherTongueSummary` | Mother tongue, Active students |
+| `AgeSummary` | Age (years), Active students |
+
+All five require `academicYearId`. Optional `boardId`, `mediumId`, `standardId` and `divisionId` narrow the authorized cohort. The population is Directory-eligible active students with an active enrollment in the selected year, counted once. `studentId` and `status` are unsupported.
+Reports View and Student List View authorize the scoped read. Reports Add additionally authorizes queueing and cancellation. Existing job ownership, authority checks and expiration apply.
+Preview `totalCount` is the number of groups and `grandTotal` is the full-filter active student count, independent of paging. Both export formats include every group and a Grand total row.
+
+`AgeSummary` requires `ageAsOf` as a school calendar date in `YYYY-MM-DD`. The same saved date controls preview, queued generation and the workbook sheet name. The other summary types do not accept this field.
+Demographic summaries read stored profile fields. Missing values and dates of birth that cannot be used on the reference date are reported as Not recorded. Existing Records field masks can make the demographic report unavailable with `Students:Records:RestrictedFields`.
+
+## Student Records list reports
+
+The existing preview and export job endpoints accept four individual student lists. Each requires `academicYearId` and accepts optional board, medium, class and division filters. Reports View and Student List View are required. Left Student List also requires Transitions View. Queueing and cancellation additionally require Reports Add.
+
+| Type | Population and output |
+|---|---|
+| `DivisionStudentList` | Active Directory-eligible students with active enrollment in the selected year. Student, GR number, Board, Medium, Class and Division, with a serial that restarts per division and the saved enrollment roll number. |
+| `GrNumberStudentList` | Same active population and placement columns, ordered by the school GR number. Excel retains the GR number as text. |
+| `AgeStudentList` | Same active population and placement columns with age in completed years on required `ageAsOf`. Missing or unusable values display Not recorded. |
+| `LeftStudentList` | Directory-eligible students whose current lifecycle is Left and whose latest effective, applied school exit belongs to the selected academic year's date window. Uses the exit's scoped source enrollment for placement. The optional `exitFrom` and `exitTo` bounds are inclusive. Columns include the exit date. |
+
+`ageAsOf`, `exitFrom` and `exitTo` use calendar dates in `YYYY-MM-DD`, and are retained for regeneration. Open exit date bounds use the corresponding end of the selected academic year. The named lists respect Records field masks. Preview `totalCount` counts matching students. Exports contain every page in the same deterministic order.
+
+The job stores a private subject-scope manifest for the completed export. Publication and download recheck those students against the original report scope, their current visibility, and their originally exported enrollment or exit. The existing owner, grant, policy and expiration guards also apply.
+
+## Contact, Birthday, and demographic reports
+
+| `reportType` | Source and output |
+|---|---|
+| `StudentContactList` | Scoped active Records enrollment. Student, GR number, class, division and primary phone. Identity and contact masks apply and Excel preserves phones as text. |
+| `BirthdayWishList` | Existing Birthday roster, including its assignment restriction, Identity policy and leap-day convention. Student, class, division and birthday day/month. |
+| `ReligionSummary` | Scoped active Records enrollment, counts by recorded religion. |
+| `CasteCategorySummary` | Scoped active Records enrollment, counts by recorded caste category. |
+| `BloodGroupSummary` | Scoped active Records enrollment, counts by recorded blood group. |
+
+All five require `academicYearId` and support optional board, medium, class and division filters. Birthday requires `birthdayFrom` and `birthdayTo` in `YYYY-MM-DD`, with inclusive bounds and the roster's existing date range limit. Birthday View is the Birthday source grant. Student List View is the source grant for the other four. Reports View controls preview, and Reports Add controls queueing and cancellation.
+
+The demographic reports return counts, a Not recorded group when needed, and the full-scope student total. The relevant Records policies apply before demographic fields are used. Named contact and Birthday exports recheck their saved subject scope and access before file publication and download. The private Birthday scope records each date and class placement, so two included occurrences for one student can be rechecked independently.
+
+## Operational Student Records reports
+
+The existing Records report routes accept the following types. All require `academicYearId` and support optional `boardId`, `mediumId`, `standardId` and `divisionId`.
+
+| `reportType` | Selection and output | Default format |
+|---|---|---|
+| `AddressLabels` | One label per active student with a visible, printable local address. The permanent address is used as fallback. The preview returns `skippedCount` for students without a printable label. | A4 PDF |
+| `StudentDetailForm` | Requires `studentId`. Returns the permitted basic information, placement, GR number, guardian, contact and address fields as section, field and value rows. | A4 PDF |
+| `StudentRegister` | Operational register for the selected year, ordered by GR number. Displays recorded enrollment placement and status, including eligible former students. | Excel |
+| `StudentRegisterWithAddress` | Same register, with separate local and permanent address columns subject to field visibility. | Excel |
+| `NewStudentAdmissions` | Fresh admissions with a persisted activation event, including eligible direct registrations. Requires inclusive `admissionFrom` and `admissionTo` school calendar dates in `YYYY-MM-DD`. | Excel |
+| `AdmissionCategoryList` | Active students grouped by saved original Admission Track. Optional `admissionTrack` accepts `General`, `Rte`, `Management`, `Staff` or `NotRecorded`. | Excel |
+| `StudentDataVerification` | Read-only list of active students with missing visible DOB, GR number, division or primary phone. | Excel |
+
+Reports View and Student List View gate preview. Queueing requires Reports Add. The admission category list also requires Applications View. New admissions requires Applications View and Onboarding View. Registers show Transfer outcomes when Transitions View allows them; other users see the general Left status. All reports reuse academic scope and Records field masks. The saved subject scope is checked again on publication and download.
+
+The Student Detail picker uses the existing Directory endpoint with `requireEnrollment=true` and the selected academic year. The option limits results to Records-eligible students with a matching scoped enrollment, and applies Identity masks from both the selected and profile year.
+
+Address labels and student detail exports require at least one matching row in either format.
+
 ## Compliance report projections
 
 The existing `/api/students/records/reports` family accepts four additional string `reportType` values; the Directory, Changes, Documents and Transitions contracts remain supported.
@@ -1533,7 +1658,7 @@ All four require nonempty `academicYearId`; optional `boardId`, `mediumId`, `sta
 Current saved Student placement must match that year and the supplied filters; these outputs do not reconstruct historical identity snapshots.
 `status` is unsupported, preview pages are 1–100 rows, and export uses the complete deterministic Student-ID-ordered scope.
 Existing Reports View and Student List View plus `Students.IdentityCompliance.View` authorize preview/source reads; Reports Add additionally authorizes job creation and cancellation.
-The worker and download path retain per-user tenant ownership, permission/policy/UserScope authority snapshots, cancellation, expiry and full-scope XLSX generation.
+The worker and download path retain per-user tenant ownership, permission/policy/UserScope authority snapshots, cancellation, expiry and full-scope PDF and XLSX generation.
 
 Canonical Records `general` policy masking applies to baseline identity/location and identity-status columns (Identity and Contact mask groups); `additional` policy masking applies to benefit tracking (Identity, Medical and Contact groups).
 Identity Exceptions fails with `Students:Records:RestrictedFields` when the general section is masked, avoiding disclosure through exception membership/counts.
@@ -1594,8 +1719,8 @@ All routes below use `/api/student/enrollment/admissions/reports`. They require 
 |---|---|
 | `GET /options?academicYearId=...` | Report types and document sections permitted by source grants, scoped period/offering/counsellor options, and generation access. |
 | `POST /preview` | Named columns, filtered rows, total count and report-specific summary. Applies a required year and optional academic/report filters to the scoped data. |
-| `POST /exports` | Saves the normalized request and queues the full XLSX. The client supplies a UUID `clientKey` to retry the same request. |
-| `GET /exports` | Paged, requester-owned history with status, file availability and saved filters. |
-| `GET /exports/{id}/download` | Authenticated XLSX download for an unexpired completed job. Checks ownership, current source permissions and the captured academic scope. Detailed workbooks also recheck the exported records against their live source scope. |
+| `POST /exports` | Saves the normalized request and queues the full report. Send `format` as `pdf` or `excel`. Omitted format defaults to Excel. The client supplies a UUID `clientKey` to retry the same request. |
+| `GET /exports` | Paged, requester-owned history with file format, status, file availability and saved filters. Previously generated Excel jobs report `excel`. |
+| `GET /exports/{id}/download` | Authenticated PDF or XLSX download for an unexpired completed job. Checks ownership, current source permissions and the captured academic scope. Detailed reports also recheck exported records against their live source scope. |
 
-Source View grants are Inquiry for `Inquiry`, Applications for `Applications`, Applications and Onboarding for `Decisions`, and Inquiry, Applications and Onboarding for `Overview`. `Documents` authorizes Admissions document verification or Onboarding separately according to the selected section. Generation and preview use the same report readers. Preview returns up to 100 rows per request and XLSX generation limits the full result to 100,000 rows. Overview workbooks include separate activity and current-queue totals. Document Verification workbooks include document and case totals. Files are available for seven days. Admission and Student Records histories are separated in the shared job store.
+Source View grants are Inquiry for `Inquiry`, Applications for `Applications`, Applications and Onboarding for `Decisions`, and Inquiry, Applications and Onboarding for `Overview`. `Documents` authorizes Admissions document verification or Onboarding separately according to the selected section. Generation and preview use the same report readers. Preview returns up to 100 rows per request and generation limits the full result to 100,000 rows. PDF uses the school’s configured report branding. Overview exports include separate activity and current-queue totals. Document Verification exports include document and case totals. Files are available for seven days. Admission and Student Records histories are separated in the shared job store.

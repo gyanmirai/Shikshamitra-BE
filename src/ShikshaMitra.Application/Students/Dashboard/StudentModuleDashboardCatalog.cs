@@ -14,7 +14,8 @@ public static class StudentModuleDashboardCatalog
 			.Replace('_', ' ').Replace('-', ' '), @"\s+", " ").ToLowerInvariant()).ToHashSet();
 		if (names.Overlaps(["admin", "administrator", "super admin"])) return "admin";
 		if (names.Contains("principal")) return "principal";
-		if (names.Overlaps(["vice principal", "hod", "head of department", "academic coordinator"])) return "leadership";
+		if (names.Overlaps(["hod", "head of department", "h o d", "headofdepartment"])) return "hod";
+		if (names.Overlaps(["vice principal", "academic coordinator"])) return "leadership";
 		if (names.Overlaps(["teacher", "class teacher"])) return "teacher";
 		return "common";
 	}

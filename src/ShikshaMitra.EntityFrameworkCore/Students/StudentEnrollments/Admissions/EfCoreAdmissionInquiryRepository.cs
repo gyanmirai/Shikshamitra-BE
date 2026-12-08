@@ -15,7 +15,7 @@ public class EfCoreAdmissionInquiryRepository(
 	ICurrentTenant currentTenant)
 	: EfCoreRepository<ShikshaMitraDbContext, AdmissionInquiry, Guid>(dbContextProvider), IAdmissionInquiryRepository
 {
-	public async Task<IQueryable<AdmissionInquiryVersionMetadata>> GetVersionMetadataAsync()
+	public async Task<IQueryable<AdmissionInquiryVersionMetadata>> GetVersionMetadataAsync(bool includeHistory = false)
 	{
 		var db = await GetDbContextAsync();
 		// Extract only configuration keys from the JSON column. Never transfer historical answers to count versions.
@@ -23,13 +23,17 @@ public class EfCoreAdmissionInquiryRepository(
 		{
 			"Npgsql.EntityFrameworkCore.PostgreSQL" => db.Database.SqlQuery<AdmissionInquiryVersionMetadata>($"""
 				SELECT "Id", "AdmissionOfferingId", CAST("ExtraProperties" AS jsonb)->>{AdmissionIntakeVersions.PinProperty} AS "PinJson",
-				       CAST("ExtraProperties" AS jsonb)->>'AdmissionFormResponseDefinitionId' AS "CapturedDefinition"
-				FROM "AppAdmissionInquiries" WHERE "TenantId" IS NOT DISTINCT FROM {currentTenant.Id} AND NOT "IsDeleted"
+				       CAST("ExtraProperties" AS jsonb)->>'AdmissionFormResponseDefinitionId' AS "CapturedDefinition",
+				       CAST("ExtraProperties" AS jsonb)->>{AdmissionPublicInquirySubmissionProperties.LinkId} AS "PublicLinkId",
+				       CAST("ExtraProperties" AS jsonb)->>{AdmissionIntakeVersions.HistoricalUsageProperty} AS "HistoricalUsage"
+				FROM "AppAdmissionInquiries" WHERE "TenantId" IS NOT DISTINCT FROM {currentTenant.Id} AND ({includeHistory} OR NOT "IsDeleted")
 				"""),
 			"Microsoft.EntityFrameworkCore.Sqlite" => db.Database.SqlQuery<AdmissionInquiryVersionMetadata>($"""
 				SELECT "Id", "AdmissionOfferingId", json_extract("ExtraProperties", {"$." + AdmissionIntakeVersions.PinProperty}) AS "PinJson",
-				       json_extract("ExtraProperties", '$.AdmissionFormResponseDefinitionId') AS "CapturedDefinition"
-				FROM "AppAdmissionInquiries" WHERE "TenantId" IS {currentTenant.Id} AND NOT "IsDeleted"
+				       json_extract("ExtraProperties", '$.AdmissionFormResponseDefinitionId') AS "CapturedDefinition",
+				       json_extract("ExtraProperties", {"$." + AdmissionPublicInquirySubmissionProperties.LinkId}) AS "PublicLinkId",
+				       json_extract("ExtraProperties", {"$." + AdmissionIntakeVersions.HistoricalUsageProperty}) AS "HistoricalUsage"
+				FROM "AppAdmissionInquiries" WHERE "TenantId" IS {currentTenant.Id} AND ({includeHistory} OR NOT "IsDeleted")
 				"""),
 			_ => throw new NotSupportedException("Admission version counts require PostgreSQL or SQLite.")
 		};

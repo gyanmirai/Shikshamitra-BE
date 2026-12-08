@@ -141,6 +141,8 @@ public partial class AdmissionAssessmentPlanningService(
 	{
 		if (input == null || input.Session == null || input.Bookings == null || input.Bookings.Any(item => item == null) || input.IdempotencyKey == Guid.Empty || input.Bookings.Count > 200 || input.Bookings.Select(item => item.ApplicationId).Distinct().Count() != input.Bookings.Count || input.Bookings.Any(item => string.IsNullOrWhiteSpace(item.ConcurrencyStamp)))
 			throw AdmissionAssessmentSchedulingService.Invalid("Confirm up to 200 distinct applicants with their current versions.");
+		if (!input.SessionId.HasValue)
+			await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		await resourceLock.AcquireAsync(CurrentTenant.Id, input.Bookings.Select(item => item.ApplicationId).Append(input.IdempotencyKey).Append(input.Session.RoomId.GetValueOrDefault()).Append(input.Session.InterviewerId.GetValueOrDefault()));
 		var requestFingerprint = Hash(JsonSerializer.Serialize(input));
 		var replay = await ReadConfirmationReplayAsync(input.IdempotencyKey, requestFingerprint);
@@ -207,6 +209,7 @@ public partial class AdmissionAssessmentPlanningService(
 	[UnitOfWork(true)]
 	public async Task<AdmissionAssessmentSessionDto> CreateAsync(AdmissionAssessmentSessionInput input)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		await resourceLock.AcquireAsync(CurrentTenant.Id, [input.RoomId.GetValueOrDefault(), input.InterviewerId.GetValueOrDefault()]);
 		var plan = await PrepareAsync(input, null, null);
 		var session = await CreateEntityAsync(input, plan);

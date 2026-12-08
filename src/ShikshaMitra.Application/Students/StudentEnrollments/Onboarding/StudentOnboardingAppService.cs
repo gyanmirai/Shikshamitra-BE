@@ -171,6 +171,15 @@ public partial class StudentOnboardingAppService
 		query = await FilterDashboardQueueAsync(query, input.DashboardQueue);
 		query = await FilterPendingTaskAsync(query, input.PendingTask);
 		var worklist = await GetWorklistQueryAsync(query, input);
+		var originals = LazyServiceProvider.LazyGetRequiredService<StudentOnboardingPhysicalOriginals>();
+		Dictionary<Guid, int>? originalCounts = null;
+		if (input.PhysicalOriginalsPending == true)
+		{
+			var candidates = await AsyncExecuter.ToListAsync(worklist.Select(row => row.Case));
+			originalCounts = await originals.GetPendingCountsAsync(candidates);
+			var pendingIds = originalCounts.Where(row => row.Value > 0).Select(row => row.Key).ToArray();
+			worklist = worklist.Where(row => Enumerable.Contains(pendingIds, row.Case.Id));
+		}
 		var totalCount = await AsyncExecuter.CountAsync(worklist);
 		var cases = await AsyncExecuter.ToListAsync(SortWorklist(worklist, input.Sorting)
 			.Skip(input.SkipCount).Take(input.MaxResultCount).Select(row => row.Case));
@@ -180,8 +189,13 @@ public partial class StudentOnboardingAppService
 		foreach (var year in cases.Select(item => item.AcademicYearId).Distinct())
 			configurations[year] = await configurationManager.GetAsync(year);
 		var listReadContext = await LoadListReadContextAsync(cases, configurations);
+		originalCounts ??= await originals.GetPendingCountsAsync(cases);
 		foreach (var onboardingCase in cases)
-			rows.Add(await MapCaseAsync(onboardingCase, includeEvents: false, configurations: configurations, listReadContext: listReadContext));
+		{
+			var row = await MapCaseAsync(onboardingCase, includeEvents: false, configurations: configurations, listReadContext: listReadContext);
+			row.PhysicalOriginalsPendingCount = originalCounts.GetValueOrDefault(onboardingCase.Id);
+			rows.Add(row);
+		}
 		return new PagedResultDto<StudentOnboardingCaseDto>(totalCount, rows);
 	}
 
@@ -360,7 +374,14 @@ public partial class StudentOnboardingAppService
 		if (configuration != null)
 		{
 			var configured = await GetConfiguredSeriesAsync(configuration, onboardingCase, false);
-			return configured == null ? [] : [MapSeries(configured)];
+			if (configured == null) return [];
+			var student = await studentRepository.GetAsync(onboardingCase.StudentId);
+			var read = await GrNumbers.CreateReadAsync(student);
+			var preview = await GrNumbers.NextAvailableAsync(configured, student.Id, onboardingCase.IdentifierAllocationId, read, now);
+			var result = MapSeries(configured);
+			result.NextSequence = preview.Sequence;
+			result.NextPreview = preview.Value;
+			return [result];
 		}
 		return (await seriesRepository.GetListAsync(item =>
 			item.AcademicYearId == onboardingCase.AcademicYearId &&
@@ -636,6 +657,7 @@ public partial class StudentOnboardingAppService
 			}
 			else
 			{
+				await GrNumbers.LockAsync();
 				var grRule = configuration?.ResolveRule("grNumber", onboardingCase, now);
 				var series = (configuration == null ? await seriesRepository.FindAsync(input.NumberSeriesId) :
 					await GrNumbers.GetSeriesAsync(configuration, grRule, onboardingCase.AcademicYearId, persist: true)) ??
@@ -648,7 +670,8 @@ public partial class StudentOnboardingAppService
 				series.EnsureAvailable(now);
 				long sequence;
 				string value;
-				var collisionRead = new GrCollisionReadContext();
+				var collisionRead = series.IdentifierType == StudentIdentifierType.GrNumber
+					? await GrNumbers.CreateReadAsync(student) : new GrCollisionReadContext();
 				var isManual = !string.IsNullOrWhiteSpace(input.ManualValue);
 				if (isManual)
 				{
@@ -667,8 +690,7 @@ public partial class StudentOnboardingAppService
 				{
 					if (configuration != null && OnboardingRuleConfiguration.Text(configuration.Root.GetProperty("grNumber"), "assignmentMode") == "manual")
 						throw OnboardingRuleConfiguration.Invalid("Enter a GR number and reason under the manual assignment rule.");
-					do { (sequence, value) = series.Allocate(now); }
-					while (await GrNumbers.IsInUseAsync(value, student.Id, null, collisionRead));
+					(sequence, value) = await GrNumbers.NextAvailableAsync(series, student.Id, null, collisionRead, now);
 					await seriesRepository.UpdateAsync(series, false);
 				}
 				var allocation = new StudentIdentifierAllocation(GuidGenerator.Create(), CurrentTenant.Id, id,
@@ -1073,8 +1095,9 @@ public partial class StudentOnboardingAppService
 		var settings = await settingsRepository.FindAsync(item => item.AcademicYearId == input.AcademicYearId);
 		var inherited = settings == null && input.AcademicYearId.HasValue
 			? await settingsRepository.FindAsync(item => !item.AcademicYearId.HasValue) : null;
-		await configurationManager.ValidateAsync(input.ConfigurationJson, input.AcademicYearId,
-			settings?.ConfigurationJson ?? inherited?.ConfigurationJson);
+		var previousConfiguration = settings?.ConfigurationJson ?? inherited?.ConfigurationJson;
+		await configurationManager.ValidateAsync(input.ConfigurationJson, input.AcademicYearId, previousConfiguration);
+		var grUniqueness = LazyServiceProvider.LazyGetRequiredService<StudentGrUniquenessService>();
 		if (settings == null)
 		{
 			if (!string.IsNullOrWhiteSpace(input.ConcurrencyStamp))
@@ -1088,6 +1111,8 @@ public partial class StudentOnboardingAppService
                     input.AcademicYearId, input.SchemaVersion, "{}");
                 settings.Update(input.SchemaVersion, input.ConfigurationJson);
             }
+			var scopeChanges = await grUniqueness.PreparePublishedScopesAsync(input.ConfigurationJson, previousConfiguration);
+			await grUniqueness.StorePublishedScopesAsync(scopeChanges);
 			await settingsRepository.InsertAsync(settings, true);
 		}
 		else
@@ -1099,7 +1124,9 @@ public partial class StudentOnboardingAppService
 			    settings.MatchesConfiguration(input.SchemaVersion, input.ConfigurationJson))
 				return (await MapSettingsWithDeleteCapabilitiesAsync([settings]))[0];
 			EnsureConcurrency(settings, input.ConcurrencyStamp);
+			var scopeChanges = await grUniqueness.PreparePublishedScopesAsync(input.ConfigurationJson, previousConfiguration);
 			settings.Update(input.SchemaVersion, input.ConfigurationJson);
+			await grUniqueness.StorePublishedScopesAsync(scopeChanges);
 			await settingsRepository.UpdateAsync(settings, true);
 		}
 

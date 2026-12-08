@@ -17,8 +17,15 @@ public class AdmissionFormInheritanceSourceDto
 	public Guid InquiryFormDefinitionId { get; set; }
 	public List<string> RequiredFieldIdentities { get; set; } = [];
 	public Dictionary<string, string> StepNames { get; set; } = [];
+	public List<AdmissionFormInheritedSectionPlacementDto> SectionPlacements { get; set; } = [];
 	public List<AdmissionFormInheritanceMappingDto> FieldMappings { get; set; } = [];
 	public List<AdmissionFormInheritanceLayoutDto> Layouts { get; set; } = [];
+}
+
+public class AdmissionFormInheritedSectionPlacementDto
+{
+	public string SourceSectionCode { get; set; } = string.Empty;
+	public string TargetStepCode { get; set; } = string.Empty;
 }
 
 public class AdmissionFormInheritanceMappingDto

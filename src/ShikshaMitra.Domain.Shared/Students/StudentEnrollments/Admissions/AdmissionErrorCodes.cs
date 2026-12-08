@@ -12,6 +12,8 @@ public static class AdmissionErrorCodes
 	public const string CycleConcurrencyConflict = "Admissions.CycleConcurrencyConflict";
 	public const string CycleHasActiveOfferings = "Admissions.CycleHasActiveOfferings";
 	public const string CycleDeleteNotAllowed = "Admissions.CycleDeleteNotAllowed";
+	public const string SettingDeleteNotAllowed = "Admissions.SettingDeleteNotAllowed";
+	public const string SettingReferenceDeleted = "Admissions.SettingReferenceDeleted";
 	public const string CycleReopenDateExpired = "Admissions.CycleReopenDateExpired";
 	public const string CycleReasonRequired = "Admissions.CycleReasonRequired";
 	public const string CycleScheduleInvalid = "Admissions.CycleScheduleInvalid";

@@ -31,6 +31,8 @@ public partial class StudentDirectoryQueryService(
 			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
 		if (input.ActiveEnrollmentOnly && (!input.AcademicYearId.HasValue || input.Population != "Active" || input.IncludeActiveStudentList || legacyCandidates))
 			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
+		if (input.RequireEnrollment && (!input.AcademicYearId.HasValue || input.AcademicYearId == Guid.Empty || input.IncludeActiveStudentList || legacyCandidates))
+			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
 		if (input.BoardIds.Count > 100 || input.MediumIds.Count > 100 || input.StandardIds.Count > 100 || input.DivisionIds.Count > 100 ||
 			input.BoardIds.Contains(Guid.Empty) || input.MediumIds.Contains(Guid.Empty) || input.StandardIds.Contains(Guid.Empty) || input.DivisionIds.Contains(Guid.Empty))
 			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
@@ -69,7 +71,7 @@ public partial class StudentDirectoryQueryService(
 			var allEnrollmentQuery = await enrollments.GetQueryableAsync();
 			query = query.Where(s => enrollmentQuery.Any(e => e.TenantId == CurrentTenant.Id && e.StudentId == s.Id && e.AcademicYearId == input.AcademicYearId &&
 				(!input.StandardId.HasValue || e.StandardId == input.StandardId) && (!input.DivisionId.HasValue || e.DivisionId == input.DivisionId)) ||
-				((input.IncludeActiveStudentList && s.Status == StudentLifeCycleStatusEnum.Enrolled) ||
+				!input.RequireEnrollment && ((input.IncludeActiveStudentList && s.Status == StudentLifeCycleStatusEnum.Enrolled) ||
 				 !allEnrollmentQuery.Any(e => e.TenantId == CurrentTenant.Id && e.StudentId == s.Id) && s.Status == StudentLifeCycleStatusEnum.Left) && s.AcademicYearId == input.AcademicYearId &&
 				(!input.BoardId.HasValue || s.AcademicBoardId == input.BoardId) && (!input.MediumId.HasValue || s.AcademicMediumId == input.MediumId) &&
 				(!input.AcademicMediumStageId.HasValue || s.AcademicMediumStageId == input.AcademicMediumStageId) &&
@@ -142,6 +144,7 @@ public partial class StudentDirectoryQueryService(
 		var visibleIdentityYears = yearPolicies.Where(p => !p.Value.IsMasked("Identity", roles)).Select(p => p.Key).ToArray();
 		var showNullYear = !defaultPolicy.IsMasked("Identity", roles);
 		var selectedYearVisible = !input.AcademicYearId.HasValue || !yearPolicies[input.AcademicYearId.Value].IsMasked("Identity", roles);
+		var checkSourceYear = input.RequireEnrollment || !input.AcademicYearId.HasValue;
 		var search = input.Search?.Trim();
 		if (search?.Length > 150) throw new BusinessException("Students:Records:InvalidDirectoryQuery");
 		if (!string.IsNullOrEmpty(search))
@@ -149,14 +152,14 @@ public partial class StudentDirectoryQueryService(
 			var term = search.ToLower();
 			int? numericTerm = includeAttendanceIdentifiers && int.TryParse(search, out var numeric) ? numeric : null;
 			var identifierEnrollments = await enrollmentScope.GetQueryableAsync();
-			query = query.Where(s => (input.AcademicYearId.HasValue ? selectedYearVisible :
-				((s.AcademicYearId.HasValue && Enumerable.Contains(visibleIdentityYears, s.AcademicYearId.Value)) || (!s.AcademicYearId.HasValue && showNullYear))) &&
+			query = query.Where(s => selectedYearVisible && (!checkSourceYear ||
+				(s.AcademicYearId.HasValue && Enumerable.Contains(visibleIdentityYears, s.AcademicYearId.Value)) || (!s.AcademicYearId.HasValue && showNullYear)) &&
 				((s.FirstName != null && s.FirstName.ToLower().Contains(term)) || (s.LastName != null && s.LastName.ToLower().Contains(term)) ||
 				 (s.MiddleName != null && s.MiddleName.ToLower().Contains(term)) || (s.GrNumber != null && s.GrNumber.ToLower().Contains(term)) ||
 				 (s.GrNo.HasValue && s.GrNo.Value.ToString().Contains(term)) ||
-				 (input.IncludeActiveStudentList && (((s.FirstName ?? "") +
-					(s.MiddleName != null && s.MiddleName != "" ? " " + s.MiddleName : "") + " " + (s.LastName ?? "")).ToLower().Contains(term) ||
-					(s.AdditionalDetail != null && s.AdditionalDetail.RegistrationFormNo != null && s.AdditionalDetail.RegistrationFormNo.ToLower().Contains(term)))) ||
+				 ((input.IncludeActiveStudentList || input.RequireEnrollment) && ((s.FirstName ?? "") +
+					(s.MiddleName != null && s.MiddleName != "" ? " " + s.MiddleName : "") + " " + (s.LastName ?? "")).ToLower().Contains(term)) ||
+				 (input.IncludeActiveStudentList && s.AdditionalDetail != null && s.AdditionalDetail.RegistrationFormNo != null && s.AdditionalDetail.RegistrationFormNo.ToLower().Contains(term)) ||
 				 numericTerm.HasValue && (s.GrNo == numericTerm || identifierEnrollments.Any(e => e.StudentId == s.Id &&
 					e.AcademicYearId == input.AcademicYearId && e.RollNumber == numericTerm))));
 		}
@@ -164,8 +167,8 @@ public partial class StudentDirectoryQueryService(
 		if (filters.Length > 0)
 		{
 			if (filters.Any(filter => filter.Column is "name" or "grNumber"))
-				query = query.Where(s => input.AcademicYearId.HasValue ? selectedYearVisible :
-					(s.AcademicYearId.HasValue && Enumerable.Contains(visibleIdentityYears, s.AcademicYearId.Value)) || (!s.AcademicYearId.HasValue && showNullYear));
+				query = query.Where(s => selectedYearVisible && (!checkSourceYear ||
+					(s.AcademicYearId.HasValue && Enumerable.Contains(visibleIdentityYears, s.AcademicYearId.Value)) || (!s.AcademicYearId.HasValue && showNullYear)));
 			var matchingIds = StudentDirectoryColumnFilters.Apply(await GetColumnFilterRowsAsync(query, input), filters).Select(row => row.StudentId);
 			query = query.Where(student => matchingIds.Contains(student.Id));
 		}
@@ -178,7 +181,7 @@ public partial class StudentDirectoryQueryService(
 		}
 		var total = await AsyncExecuter.CountAsync(query);
 		var sorting = input.Sorting?.Trim().ToLowerInvariant();
-		if (!selectedYearVisible || (!input.AcademicYearId.HasValue && (visibleIdentityYears.Length < yearPolicies.Count || (!showNullYear && years.Any(y => !y.HasValue)))))
+		if (!selectedYearVisible || (checkSourceYear && (visibleIdentityYears.Length < yearPolicies.Count || (!showNullYear && years.Any(y => !y.HasValue)))))
 		{
 			// Sorting on hidden names/register numbers would still disclose their relative order.
 			if (sorting is null or "" or "name asc" or "name desc" or "grnumber asc" or "grnumber desc") sorting = "identity masked";
@@ -207,6 +210,7 @@ public partial class StudentDirectoryQueryService(
 			EntrySource = caseQuery.Any(c => c.TenantId == CurrentTenant.Id && c.StudentId == s.Id && c.Status == StudentOnboardingStatus.Completed) ? "CompletedOnboarding" : onboardingEligibleIds.Contains(s.Id) ? "ActivatedOnboarding" :
 				overrideQuery.Any(o => o.TenantId == CurrentTenant.Id && o.StudentId == s.Id && o.Status == "Approved") ? "LegacyOverride" : "ActiveStudentList"
 		}));
+		var profileYears = input.RequireEnrollment ? rows.ToDictionary(row => row.StudentId, row => row.AcademicYearId) : null;
 		if (input.AcademicYearId.HasValue && rows.Count > 0 && !(input.IncludeActiveStudentList && input.Population == "Active"))
 		{
 			var studentIds = rows.Select(r => r.StudentId).ToArray();
@@ -240,7 +244,9 @@ public partial class StudentDirectoryQueryService(
 			if (legacyCandidates) row.EntrySource = "LegacyNeedsApproval";
 			var policy = row.AcademicYearId.HasValue && yearPolicies.TryGetValue(row.AcademicYearId.Value, out var rowPolicy) ? rowPolicy :
 				(await policies.ResolveAsync(row.AcademicYearId)).Policy;
-			if (!policy.IsMasked("Identity", roles)) continue;
+			var sourceMasked = profileYears != null && (profileYears[row.StudentId] is { } sourceYear
+				? !Enumerable.Contains(visibleIdentityYears, sourceYear) : !showNullYear);
+			if (!sourceMasked && (!input.RequireEnrollment || selectedYearVisible) && !policy.IsMasked("Identity", roles)) continue;
 			row.FirstName = row.MiddleName = row.LastName = row.GrNumber = null;
 			row.GrNo = null; row.HasPhoto = false; row.MaskedFields.Add("Identity");
 		}

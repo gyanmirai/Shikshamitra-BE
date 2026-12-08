@@ -32,6 +32,7 @@ public class StudentOnboardingListInput : PagedAndSortedResultRequestDto
 	public bool? OverdueOnly { get; set; }
 	public bool? UnassignedOnly { get; set; }
 	public bool? EnteredToday { get; set; }
+	public bool? PhysicalOriginalsPending { get; set; }
 	public string? PendingTask { get; set; }
 	public string? DashboardQueue { get; set; }
 }
@@ -132,6 +133,7 @@ public class StudentOnboardingCaseDto : FullAuditedEntityDto<Guid>
 	public bool RequirementsNeedReview { get; set; }
 	public bool AdmissionConfirmed { get; set; }
     public bool HasDocumentRequirementsSnapshot { get; set; }
+    public int PhysicalOriginalsPendingCount { get; set; }
 	public bool CredentialsPending { get; set; }
 	public bool? RequiredCredentialDeliveryConfirmed { get; set; }
 	public IReadOnlyList<StudentOnboardingServiceHandoffDto> RequiredServiceHandoffs { get; set; } = [];

@@ -698,7 +698,7 @@ public class ChapterProgressAppService(
 		return count;
 	}
 
-	private static string CalculateChapterStatus(int progress, DateTime? plannedStartDate, DateTime? plannedEndDate)
+	internal static string CalculateChapterStatus(int progress, DateTime? plannedStartDate, DateTime? plannedEndDate)
 	{
 		var today = DateTime.UtcNow.Date;
 

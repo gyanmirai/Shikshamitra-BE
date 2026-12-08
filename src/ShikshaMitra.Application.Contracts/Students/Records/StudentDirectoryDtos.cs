@@ -19,6 +19,7 @@ public class StudentDirectoryRequest : PagedAndSortedResultRequestDto
 	public bool IncludeActiveStudentList { get; set; }
 	public bool IncludePendingDetails { get; set; }
 	public bool ActiveEnrollmentOnly { get; set; }
+	public bool RequireEnrollment { get; set; }
 	public Guid? BoardId { get; set; }
 	public Guid? MediumId { get; set; }
 	public Guid? AcademicMediumStageId { get; set; }

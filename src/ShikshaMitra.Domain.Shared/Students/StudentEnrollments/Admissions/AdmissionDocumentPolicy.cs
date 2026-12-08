@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -50,6 +51,8 @@ public sealed record AdmissionDocumentRequirement
 	public string Requirement { get; init; } = "required";
 	public string? ConditionJson { get; init; }
 	public string CollectionMode { get; init; } = "upload";
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool RequirePhysicalOriginal { get; init; }
 	public List<string> AllowedExtensions { get; init; } = ["pdf", "jpg", "jpeg", "png"];
 	public int MaxFileSizeMb { get; init; } = 10;
 	public Guid? DocumentTypeId { get; init; }

@@ -40,6 +40,7 @@ public class StudentModuleDashboardAppService(StudentRecordsActorService actors,
 				{ StudentId = group.Key, Name = group.First().StudentName, Relationship = group.First().Relationship }).ToList();
 			return context;
 		}
+		context.IsCommonStaff = roles.Count > 0 && context.Mode is ("common" or "leadership");
 		var scope = await scopes.GetCurrentUserScopeAsync();
 		context.ScopeLabel = !scope.HasAnyAccess ? "No academic scope is assigned" : scope.HasTenantWideScope() ? "School-wide access · permissions apply" : "Your assigned academic scope";
 		foreach (var link in StudentModuleDashboardCatalog.Links)
@@ -51,6 +52,31 @@ public class StudentModuleDashboardAppService(StudentRecordsActorService actors,
 		if (context.Links.Any(link => link.Id is "inquiries" or "applications" or "onboarding")) context.Sections.Add("admissions");
 		if (context.Links.Any(link => link.Id is "attendance" or "leave")) context.Sections.Add("attendance");
 		return context;
+	}
+
+	[Authorize(ShikshaMitraModulePermissions.Students)]
+	[Authorize(ShikshaMitraSubModulePermissions.StudentDashboard)]
+	public async Task<StudentStaffDashboardDto> GetStaffAsync(Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
+		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null)
+	{
+		var context = await GetContextAsync();
+		if (!context.IsCommonStaff || !CurrentTenant.Id.HasValue) throw new AbpAuthorizationException();
+		var year = await years.FindAsync(item => item.Id == academicYearId && item.TenantId == CurrentTenant.Id);
+		if (year == null) throw new AbpAuthorizationException();
+		return await LazyServiceProvider.LazyGetRequiredService<StudentStaffDashboardReader>()
+			.ReadAsync(context, year, new(academicYearId, boardId, mediumId, standardId, divisionId), date);
+	}
+
+	public async Task<StudentHodDashboardDto> GetHodAsync(Guid academicYearId, Guid? subjectId = null, Guid? standardId = null,
+		Guid? divisionId = null, DateOnly? date = null)
+	{
+		await actors.EnsureActiveAsync();
+		if (StudentModuleDashboardCatalog.ResolveMode(await access.GetDatabaseRoleNamesAsync()) != "hod")
+			throw new AbpAuthorizationException();
+		var year = await years.FindAsync(item => item.Id == academicYearId && item.TenantId == CurrentTenant.Id);
+		if (year == null) throw new AbpAuthorizationException();
+		return await LazyServiceProvider.LazyGetRequiredService<StudentHodDashboardReader>()
+			.ReadAsync(year, subjectId, standardId, divisionId, date);
 	}
 
 	public async Task<StudentTeacherDashboardDto> GetTeacherAsync(Guid academicYearId, Guid? divisionId = null,

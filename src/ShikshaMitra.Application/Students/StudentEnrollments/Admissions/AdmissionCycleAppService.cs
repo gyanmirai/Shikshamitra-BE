@@ -86,7 +86,8 @@ public class AdmissionCycleAppService(
 	public async Task<AdmissionCycleDto> CreateAsync(CreateUpdateAdmissionCycleDto input)
 	{
 		var academicYear = await EnsureAcademicYearExistsAsync(input.AcademicYearId);
-		EnsureWindowDates(input.StartDate, input.EndDate, academicYear: academicYear);
+		EnsureWindowDate(input.StartDate, academicYear.StartDate.Date.AddYears(-1));
+		EnsureWindowDate(input.EndDate, AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now));
 		var id = GuidGenerator.Create();
 		var code = AdmissionSettingsCode.ForCreate(input.Code, "CYCLE", id);
 		await EnsureNameAndCodeAvailableAsync(input.Name, code);
@@ -211,17 +212,9 @@ public class AdmissionCycleAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.Delete)]
-	public async Task DeleteAsync(Guid id, string? concurrencyStamp = null)
-	{
-		var cycle = await GetCycleAsync(id);
-		EnsureConcurrency(cycle, concurrencyStamp);
-		var impact = await GetImpactInternalAsync(id);
-		if (cycle.Status != AdmissionCycleStatus.Draft || impact.LinkedOfferingCount > 0 || impact.ApplicationCount > 0)
-		{
-			throw new BusinessException(AdmissionErrorCodes.CycleDeleteNotAllowed);
-		}
-		await cycleRepository.DeleteAsync(cycle, autoSave: true);
-	}
+	public Task DeleteAsync(Guid id, string? concurrencyStamp = null) =>
+		LazyServiceProvider.LazyGetRequiredService<IAdmissionSettingsDeletionAppService>()
+			.DeleteAsync(AdmissionSettingKind.Cycle, id, concurrencyStamp);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
 	public async Task<AdmissionCycleDto> CloneAsync(CloneAdmissionCycleDto input)
@@ -327,6 +320,7 @@ public class AdmissionCycleAppService(
 	public async Task<AdmissionCycleCapacitySummaryDto> UpdateOfferingCapacityAsync(Guid id, Guid offeringId,
 		UpdateAdmissionCycleOfferingCapacityDto input)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		var cycle = await GetCycleAsync(id);
 		if (cycle.Status is AdmissionCycleStatus.Closed or AdmissionCycleStatus.Archived)
 			throw new BusinessException(AdmissionErrorCodes.CycleCannotBeModified,
@@ -615,14 +609,16 @@ public class AdmissionCycleAppService(
 		return year;
 	}
 
-	private void EnsureWindowDates(DateTime startDate, DateTime endDate, AdmissionCycle? existing = null, AcademicYear? academicYear = null)
+	private void EnsureWindowDates(DateTime startDate, DateTime endDate, AdmissionCycle existing)
 	{
 		var minimum = AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now);
-		if (academicYear != null && academicYear.StartDate.Year > minimum.Year)
-			minimum = new DateTime(academicYear.StartDate.Year, 1, 1);
+		EnsureWindowDate(startDate, minimum, existing.StartDate);
+		EnsureWindowDate(endDate, minimum, existing.EndDate);
+	}
 
-		if ((startDate.Date < minimum && startDate.Date != existing?.StartDate.Date) ||
-			(endDate.Date < minimum && endDate.Date != existing?.EndDate.Date))
+	private static void EnsureWindowDate(DateTime date, DateTime minimum, DateTime? existing = null)
+	{
+		if (date.Date < minimum && date.Date != existing?.Date)
 		{
 			throw new BusinessException(AdmissionErrorCodes.CycleWindowDateTooEarly,
 				$"Choose an application date on or after {minimum:dd/MM/yyyy}.");

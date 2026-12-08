@@ -343,6 +343,45 @@ public class AdmissionFormInheritanceService_Tests
 	}
 
 	[Fact]
+	public async Task Saved_preview_moves_the_exact_inquiry_section_without_changing_the_source()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = new AdmissionFormDefinition(Guid.NewGuid(), school, "Registration", "REG_MOVE",
+			AdmissionFormLayoutType.Stepper, purpose: AdmissionFormPurpose.Registration);
+		var student = new AdmissionFormSectionDefinition(Guid.NewGuid(), registration.Id, "STUDENT", "Student", 0, null,
+			Guid.NewGuid(), "STUDENT_STEP", "Student", 0);
+		var family = new AdmissionFormSectionDefinition(Guid.NewGuid(), registration.Id, "FAMILY", "Family", 1, null,
+			Guid.NewGuid(), "FAMILY_STEP", "Family", 1);
+		var sourceSection = Section(source);
+		var sourceField = Field(source, sourceSection, "Captured date of birth");
+		AdmissionFormInheritanceMetadataStore.Write(registration, new()
+		{
+			Purpose = AdmissionFormPurpose.Registration,
+			Inheritance = new()
+			{
+				Enabled = true,
+				Sources = [new()
+				{
+					InquiryFormDefinitionId = source.Id,
+					SectionPlacements = [new() { SourceSectionCode = sourceSection.Code, TargetStepCode = "FAMILY_STEP" }]
+				}]
+			}
+		});
+		var preview = await Service(school, [registration, source], sourceSections: [sourceSection, student, family],
+			sourceFields: [sourceField]).GetSavedPreviewAsync(registration.Id, source.Id);
+
+		preview.IsValid.ShouldBeTrue();
+		var moved = preview.Definition.Sections.Single(section => section.SourceSectionCode == sourceSection.Code);
+		moved.StepId.ShouldBe(family.StepId);
+		moved.DisplayOrder.ShouldBeGreaterThan(preview.Definition.Sections.Single(section => section.Id == family.Id).DisplayOrder);
+		var field = moved.Fields.ShouldHaveSingleItem();
+		field.Label.ShouldBe(sourceField.Label);
+		field.InheritedFrom!.InquiryFormDefinitionId.ShouldBe(source.Id);
+		sourceSection.StepId.ShouldBeNull();
+	}
+
+	[Fact]
 	public async Task Saved_preview_never_loads_an_approved_source_from_another_tenant()
 	{
 		var school = Guid.NewGuid();

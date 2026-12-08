@@ -26,7 +26,9 @@ public partial class StudentModuleDashboardApi_Tests
 		StudentModuleDashboardCatalog.ResolveMode(["Principal", "teacher"]).ShouldBe("principal");
 		StudentModuleDashboardCatalog.ResolveMode(["Principal", "Admin"]).ShouldBe("admin");
 		StudentModuleDashboardCatalog.ResolveMode(["VicePrincipal"]).ShouldBe("leadership");
-		StudentModuleDashboardCatalog.ResolveMode(["head-of-department"]).ShouldBe("leadership");
+		StudentModuleDashboardCatalog.ResolveMode(["head-of-department"]).ShouldBe("hod");
+		StudentModuleDashboardCatalog.ResolveMode(["HOD", "Class Teacher"]).ShouldBe("hod");
+		StudentModuleDashboardCatalog.ResolveMode(["HOD", "Principal"]).ShouldBe("principal");
 		StudentModuleDashboardCatalog.ResolveMode(["Class Teacher"]).ShouldBe("teacher");
 	}
 

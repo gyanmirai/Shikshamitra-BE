@@ -85,6 +85,45 @@ public class AdmissionFormInheritanceContextLayout_Tests
 		JsonSerializer.Serialize(inquiry).ShouldBe(before);
 	}
 
+	[Fact]
+	public void Registration_moves_whole_Inquiry_section_and_context_after_the_destination_sections()
+	{
+		var source = Form("Inquiry", true,
+			Section("STUDENT", 0, Field("CHILD", "Applicant.FirstName", 0)),
+			Section("PARENTS", 1, Field("NAME", "Guardian.Name", 0), Field("ROLE", "Inquiry.ParentRelationship", 1)));
+		var registration = Form("Registration", true,
+			Section("STUDENT", 0, Field("DOB", "Applicant.DateOfBirth", 0)),
+			Section("FAMILY", 1, Field("EMAIL", "Guardian.Email", 0)));
+		const string sourceRule = """{"fieldCode":"CHILD","operator":"Equals","value":"source"}""";
+		const string familyRule = """{"fieldCode":"DOB","operator":"Equals","value":"local"}""";
+		source.Sections[1].StepVisibilityRuleJson = sourceRule;
+		registration.Sections[1].StepVisibilityRuleJson = familyRule;
+		var sourceBefore = JsonSerializer.Serialize(source);
+		var policy = JsonSerializer.Deserialize<AdmissionFormInheritancePolicy>($$"""
+			{"Enabled":true,"UseRegistrationSteps":true,"Sources":[{"InquiryFormDefinitionId":"{{source.Id}}","SectionPlacements":[{"SourceSectionCode":"PARENTS","TargetStepCode":"FAMILY"}]}]}
+			""")!;
+
+		var result = AdmissionFormInheritanceComposer.Compose(registration, source, policy);
+
+		result.Issues.ShouldBeEmpty();
+		var parents = result.Definition.Sections.Single(section => section.Code == "INQ_PARENTS");
+		var context = result.InquiryContextSections.Single();
+		var family = result.Definition.Sections.Single(section => section.Code == "FAMILY");
+		parents.StepId.ShouldBe(family.StepId);
+		parents.StepCode.ShouldBe("FAMILY");
+		parents.DisplayOrder.ShouldBeGreaterThan(family.DisplayOrder);
+		context.Id.ShouldBe(parents.Id);
+		context.StepId.ShouldBe(family.StepId);
+		context.DisplayOrder.ShouldBe(parents.DisplayOrder);
+		parents.StepVisibilityRuleJson.ShouldBeNull();
+		parents.VisibilityRuleJson.ShouldBe(sourceRule);
+		family.StepVisibilityRuleJson.ShouldBeNull();
+		family.VisibilityRuleJson.ShouldBe(familyRule);
+		parents.Fields.Single().InheritedFrom!.SourceFieldCode.ShouldBe("NAME");
+		context.Fields.Single().InheritedFrom!.SourceFieldCode.ShouldBe("ROLE");
+		JsonSerializer.Serialize(source).ShouldBe(sourceBefore);
+	}
+
 	private static AdmissionFormSchema Form(string name, bool stepper, params AdmissionFormSchemaSection[] sections)
 	{
 		var form = new AdmissionFormSchema { Id = Guid.NewGuid(), Name = name, LayoutType = stepper ? AdmissionFormLayoutType.Stepper : AdmissionFormLayoutType.SinglePage, Sections = sections.ToList() };

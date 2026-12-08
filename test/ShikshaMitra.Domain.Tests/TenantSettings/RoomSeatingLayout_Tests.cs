@@ -32,19 +32,26 @@ public class RoomSeatingLayout_Tests
 	}
 
 	[Theory]
-	[InlineData(true)]
-	[InlineData(false)]
-	public void Zero_layout_dimensions_do_not_generate_exam_seats_from_stale_totals(bool zeroColumns)
+	[InlineData(true, 2, 9, 3, 18, 18)]
+	[InlineData(false, 0, 99, 9, 198, 0)]
+	public void Empty_or_zero_capacity_layout_uses_saved_seat_data_consistently(
+		bool emptyColumnLayout,
+		int benchCapacity,
+		int totalBenches,
+		int benchesPerColumn,
+		int savedCapacity,
+		int expectedCapacity)
 	{
 		var room = new Room
 		{
-			ColumnRows = zeroColumns ? [] : [2, 3],
-			BenchCapacity = zeroColumns ? 2 : 0,
-			TotalBenches = 99,
-			Capacity = 198
+			ColumnRows = emptyColumnLayout ? [] : [2, 3],
+			BenchCapacity = benchCapacity,
+			TotalBenches = totalBenches,
+			BenchesPerColumn = benchesPerColumn,
+			Capacity = savedCapacity
 		};
-		RoomSeatingLayout.GetCapacity(room).ShouldBe(0);
-		RoomSeatingLayout.GetSeats(room).ShouldBeEmpty();
+		RoomSeatingLayout.GetCapacity(room).ShouldBe(expectedCapacity);
+		RoomSeatingLayout.GetSeats(room).Count.ShouldBe(expectedCapacity);
 	}
 
 	[Theory]

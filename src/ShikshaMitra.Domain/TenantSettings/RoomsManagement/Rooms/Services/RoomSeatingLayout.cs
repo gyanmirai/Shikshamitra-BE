@@ -8,8 +8,8 @@ public static class RoomSeatingLayout
 {
 	public sealed record SeatPosition(int SeatNumber, int Row, int Column);
 
-	public static int GetCapacity(Room room) => room.ColumnRows != null
-		? room.ColumnRows.Sum() * Math.Max(0, room.BenchCapacity)
+	public static int GetCapacity(Room room) => room.ColumnRows is { Length: > 0 } columnRows
+		? columnRows.Sum() * Math.Max(0, room.BenchCapacity)
 		: Math.Max(0, room.TotalBenches > 0 ? room.TotalBenches * room.BenchCapacity : room.Capacity);
 
 	public static int GetUsableCapacity(Room room)

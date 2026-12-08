@@ -1926,6 +1926,32 @@ namespace ShikshaMitra.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<string>("EvidenceFiles")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("LectureNotePublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("LectureNotePublishedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("LectureNoteDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LectureNoteTitle")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("LectureNoteSummary")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.Property<string>("LectureNoteFiles")
+                        .HasColumnType("text");
+
+                    b.Property<int>("LectureNoteFileCount")
+                        .HasColumnType("integer");
+
                     b.Property<string>("BackdatedReason")
                         .HasMaxLength(1024)
                         .HasColumnType("character varying(1024)");

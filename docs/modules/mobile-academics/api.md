@@ -37,6 +37,47 @@ migration. Deploy it before the mobile header update. See the
 [mobile binding guide](../../../../Gyanmirai-Mobile/docs/mobile-academics.md#dashboard-class-teacher)
 for the shared header/body state.
 
+## Lecture Notes
+
+The student and guardian experience starts with enrolled subjects from
+`GET /api/mobile/v1/academics/homework/subjects`, the shared published-subject
+read. Notes load after a subject is selected.
+
+| Route under `/api/mobile/v1/academics/lecture-notes` | Response |
+| --- | --- |
+| `GET /?subjectId={id}&pageNumber=1&pageSize=20` | Scoped page with the note ID, title, local lesson date, visible chapter name and material count |
+| `GET /{diaryId}` | Shared summary and selected material metadata, including category and optional caption |
+| `GET /{diaryId}/materials/{id}/content` | Authorized JPEG, PNG or PDF bytes |
+| `GET /{diaryId}/materials/{id}/thumbnail` | Authorized PNG thumbnail for images |
+
+These routes use the authenticated student and academic-year query scope
+described above. Each request checks the current division and eligible subjects.
+A linked guardian sees the selected child's notes. Chapter visibility controls
+the optional chapter name. Explicit diary sharing controls note visibility.
+Withdrawn notes and unselected materials are unavailable through direct URLs.
+
+The existing teacher web Diary can use the following backend endpoints under
+`/api/academic/curriculum/teacher-diaries/{diaryId}`. The teacher interface owns
+upload and share controls.
+
+| Route | Contract |
+| --- | --- |
+| `GET /evidence` | Evidence metadata, selected `sharedIds`, nullable `publishedAt` |
+| `POST /evidence` | Multipart `file`, `type` and optional `caption`. Returns the stored material ID. |
+| `GET /evidence/{id}/content` | Evidence preview for authorized diary viewers |
+| `DELETE /evidence/{id}` | Removes an unshared file. Withdraw or replace the share before deleting a selected file. |
+| `PUT /lecture-note/share` | Explicitly share a submitted, conducted diary with a topic, summary and `{ "evidenceIds": [...] }`. |
+| `DELETE /lecture-note/share` | Withdraw the shared note and its mobile file access. |
+
+Evidence uses the existing Lesson Plan View and Add policies and diary scope
+checks. Existing diary Submit leaves the note private. Sharing captures the
+summary, lesson date, topic and chosen files at that point. Images are bounded,
+re-encoded without camera metadata and stored with thumbnails. Accepted files
+are JPEG, PNG and PDF up to 10 MiB, with at most 20 per diary. Types are
+`ClassPhoto`, `BoardWorkPhoto`, `Worksheet`, `StudentActivityImage`,
+`PdfNotes`, `BookPage` and `Classwork`. Apply
+`20261208150000_AddTeacherDiaryLectureNotes` before deployment.
+
 ## Module reads
 
 Paged endpoints return `studentId`, `academicYearId`, `items`, `totalCount`, `pageNumber`, and `pageSize`. Pages start at 1; size defaults to 20 and is limited to 100. Supported filtering is implemented in each service, not every list: homework has search/status/tab/subject/date; chapters have search/status; exams and results have search/status; leave has status. Calendar takes numeric `year` and `month`. Dates use ISO `yyyy-MM-dd`; half-day times use `HH:mm:ss`.

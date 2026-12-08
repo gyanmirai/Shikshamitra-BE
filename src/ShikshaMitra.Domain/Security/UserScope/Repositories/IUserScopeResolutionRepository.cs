@@ -11,6 +11,8 @@ public sealed record ScopeReportingEmployee(Guid Id, Guid? UserId, Guid? Reporti
 public interface IUserScopeResolutionRepository
 {
 	Task<List<Guid>> GetActiveUserIdsAsync(IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default);
+	Task<Dictionary<Guid, List<string>>> GetActiveRoleNamesByUserIdsAsync(
+		IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default);
     Task<List<string>?> GetRoleNamesAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<Dictionary<Guid, List<string>>> GetRoleNamesByUserIdsAsync(
         IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default);

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -30,13 +31,34 @@ public class AttendanceRosterService(IRepository<StudentEnrollment, Guid> enroll
 			.Select(y => new { y.TenantId, y.StartDate, y.EndDate })) ?? throw new BusinessException(AttendanceOperationErrorCodes.DateOutsideAcademicYear);
 		if (year.TenantId != CurrentTenant.Id || date < year.StartDate.Date || date > year.EndDate.Date)
 			throw new BusinessException(AttendanceOperationErrorCodes.DateOutsideAcademicYear);
+		return await BuildRosterAsync(yearId, standardId, divisionId, date, null);
+	}
+
+	internal async Task<IReadOnlyDictionary<(Guid StandardId, Guid DivisionId), AttendanceRoster>> LoadForWorkspaceAsync(
+		Guid yearId, DateTime date, IReadOnlyCollection<(Guid StandardId, Guid DivisionId)> paths)
+	{
+		var result = new Dictionary<(Guid StandardId, Guid DivisionId), AttendanceRoster>(paths.Count);
+		if (paths.Count == 0) return result;
+		date = DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified);
+		var allowed = await scope.GetAllowedAttendancePathsAsync(yearId, paths);
+		if (paths.Any(path => !allowed.Contains(path)))
+			throw new BusinessException(UserScopeErrorCodes.AccessDenied).WithData("Operation", "read daily attendance roster");
+		var contexts = await applicability.LoadManyAsync(yearId, paths, date, date);
+		foreach (var path in paths)
+			result.Add(path, await BuildRosterAsync(yearId, path.StandardId, path.DivisionId, date, contexts[path.DivisionId]));
+		return result;
+	}
+
+	private async Task<AttendanceRoster> BuildRosterAsync(Guid yearId, Guid standardId, Guid divisionId, DateTime date,
+		AttendanceApplicabilityContext? context)
+	{
 		var day = await days.FindByDateAndDivisionAsync(yearId, standardId, divisionId, date, includeEntries: true);
 		var savedIds = day?.Entries.Where(entry => entry.EnrollmentId.HasValue && HasRecordedAttendance(entry))
 			.Select(entry => entry.EnrollmentId!.Value).ToHashSet() ?? [];
 		var members = await LoadMembersAsync(yearId, divisionId);
 		var candidates = members.Where(e => IsRosterCandidate(e, standardId, divisionId, date,
 			savedIds.Contains(e.Id) || day?.IsSubmitted == true && day.Entries.Any(entry => entry.EnrollmentId == e.Id && entry.ExpectedAtSubmission == true))).ToList();
-		var context = await applicability.LoadAsync(yearId, standardId, divisionId, date, date, candidates.Select(e => e.Id).ToArray());
+		context ??= await applicability.LoadAsync(yearId, standardId, divisionId, date, date, candidates.Select(e => e.Id).ToArray());
 		var policy = await policies.ResolveAsync(yearId, date, context.Scope);
 		var options = day?.PolicySnapshotJson != null ? JsonSerializer.Deserialize<AttendancePolicyOptions>(day.PolicySnapshotJson)! : policy.Options;
 		var currentSchoolDate = AttendanceSchoolDate.Today(options, Clock.Now);

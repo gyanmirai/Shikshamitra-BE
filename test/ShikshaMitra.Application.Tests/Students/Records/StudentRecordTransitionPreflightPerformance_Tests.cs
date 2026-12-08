@@ -5,8 +5,10 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentRecords;
+using ShikshaMitra.TenantSettings.Divisions;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
@@ -16,6 +18,60 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Transition_history_does_not_load_form_options_for_each_visible_year() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await TransitionFixtureAsync();
+		await NextRecordYearAsync(fixture.Input.AcademicYearId);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var counter = new AcademicQueryCounter(db.Database.GetDbConnection());
+			(await fixture.Service.GetListAsync(new() { StudentId = fixture.Student.Id })).TotalCount.ShouldBe(0);
+			counter.ReadCommands.ShouldNotBeEmpty();
+			counter.ReadCommands.ShouldNotContain(sql => sql.Contains("\"AppAdmissionOfferings\"", StringComparison.Ordinal));
+		});
+	});
+
+	[Fact]
+	public Task Transition_history_placement_scope_keeps_year_wildcards_in_their_own_year() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await TransitionFixtureAsync();
+		var sourceYearId = fixture.Input.AcademicYearId;
+		var next = await NextRecordYearAsync(sourceYearId);
+		var actor = Guid.NewGuid();
+		await EnsureTestIdentityUserAsync(actor, "transition-reader-" + actor.ToString("N"));
+		var (sourceDivisionId, siblingDivisionId) = await WithUnitOfWorkAsync(async () =>
+		{
+			var standard = await _standardRepository.GetAsync(next.Standard);
+			var stage = await _stageRepository.GetAsync(standard.EducationMediumStageId);
+			var medium = await _mediumRepository.GetAsync(stage.EducationMediumId);
+			var sibling = new Division(Guid.NewGuid(), TestTenantId, "B", next.Standard, 30, "Next B");
+			var divisionRepository = GetRequiredService<IRepository<Division, Guid>>();
+			await divisionRepository.InsertAsync(sibling, true);
+			var sourceDivision = new Division(Guid.NewGuid(), TestTenantId, "Transition source", fixture.Student.StandardId!.Value, 30, "Transition source");
+			await divisionRepository.InsertAsync(sourceDivision, true);
+			await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: actor,
+				academicYearId: sourceYearId), true);
+			await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: actor,
+				academicYearId: next.Year, educationBoardId: medium.EducationBoardId, educationMediumId: medium.Id,
+				educationMediumStageId: stage.Id, standardId: next.Standard, divisionId: next.Division), true);
+			return (sourceDivision.Id, sibling.Id);
+		});
+
+		using (_principalAccessor.Change(ProfilePrincipal(actor)))
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var options = GetRequiredService<StudentRecordTransitionOptionsService>();
+				var visible = await options.GetVisiblePlacementIdsAsync();
+				visible.Standards.ShouldContain(fixture.Student.StandardId!.Value);
+				visible.Standards.ShouldContain(next.Standard);
+				visible.Divisions.ShouldContain(sourceDivisionId);
+				visible.Divisions.ShouldContain(next.Division);
+				visible.Divisions.ShouldNotContain(siblingDivisionId);
+			});
+	});
+
 	[Fact]
 	public Task Records_hold_all_exit_reuses_current_preflight_inside_its_transaction_and_still_checks_sibling() => RunCertificationScenarioAsync(async () =>
 	{

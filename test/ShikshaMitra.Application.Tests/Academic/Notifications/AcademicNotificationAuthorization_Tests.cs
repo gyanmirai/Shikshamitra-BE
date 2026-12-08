@@ -12,6 +12,7 @@ using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -111,8 +112,15 @@ public class AcademicNotificationAuthorization_Tests
 		await _source.DidNotReceive().LoadAsync(Arg.Any<NotificationIntentContext>(), Arg.Any<CancellationToken>());
 	}
 
-	private AcademicNotificationAccessService Service(IEnumerable<IAcademicNotificationSourceAuthorizer>? authorizers = null) =>
-		new(_tenant, _current, _users, _scopes, _permissions, [_source], authorizers ?? [_authorizer], new([_source]));
+	private AcademicNotificationAccessService Service(IEnumerable<IAcademicNotificationSourceAuthorizer>? authorizers = null)
+	{
+		var services = Substitute.For<IAbpLazyServiceProvider>();
+		var catalogue = new AcademicNotificationCatalogue([_source]);
+		services.LazyGetRequiredService<AcademicNotificationCatalogue>().Returns(catalogue);
+		services.LazyGetRequiredService<IEnumerable<INotificationSourceAdapter>>().Returns(new[] { _source });
+		services.LazyGetRequiredService<IEnumerable<IAcademicNotificationSourceAuthorizer>>().Returns(authorizers ?? [_authorizer]);
+		return new(_tenant, _current, _users, _scopes, _permissions, services);
+	}
 
 	private static AcademicNotificationAudienceInput Input() => new("Academic.Homework.Published", "Academic.Homework",
 		Guid.Parse("7e96e744-cbdd-4cff-8e98-e7916c869063"), new(NotificationGuardianMode.PrimaryOnly, []), [CommunicationChannelType.Email], []);

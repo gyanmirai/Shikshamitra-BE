@@ -3,9 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
-using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments;
-using Volo.Abp;
 
 namespace ShikshaMitra.Students.Attendance;
 
@@ -14,16 +12,15 @@ public partial class AttendanceReportService
 	internal async Task<AttendanceReportBatch> BuildManyAsync(Guid yearId, DateTime start, DateTime end,
 		IReadOnlyCollection<AttendanceReportSliceRequest> requests, bool includeDaily)
 	{
+		var allowedPaths = await scope.GetAllowedAttendancePathsAsync(yearId,
+			requests.Select(request => (request.StandardId, request.DivisionId)).Distinct().ToArray());
 		var allowed = new List<AttendanceReportSliceRequest>();
 		var partial = new HashSet<Guid>();
 		foreach (var request in requests)
 		{
-			try
-			{
-				await scope.EnsureCanAccessAttendanceScopeAsync(yearId, request.StandardId, request.DivisionId, "attendance report");
+			if (allowedPaths.Contains((request.StandardId, request.DivisionId)))
 				allowed.Add(request);
-			}
-			catch (BusinessException exception) when (exception.Code == UserScopeErrorCodes.AccessDenied)
+			else
 			{
 				// Register/dashboard have always retained accessible historical slices while
 				// marking enrollments with another denied path as provisional.

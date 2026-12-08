@@ -61,10 +61,12 @@ public class AttendanceWorkspaceQueryService(StudentDirectoryQueryService direct
 			StandardId = input.StandardId, DivisionId = input.DivisionId, Search = input.Search, Sorting = input.Sorting,
 			SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount }, permittedDivisionIds: allowedDivisions, includeAttendanceIdentifiers: true);
 		var result = page.Items.Select(FromDirectory).ToList();
-		// Count and paginate first. Resolve once per class appearing on this page; never run cumulative reports per row.
-		foreach (var group in result.Where(r => r.StandardId.HasValue && r.DivisionId.HasValue).GroupBy(r => (r.StandardId!.Value, r.DivisionId!.Value)))
+		var groups = result.Where(row => row.StandardId.HasValue && row.DivisionId.HasValue)
+			.GroupBy(row => (StandardId: row.StandardId!.Value, DivisionId: row.DivisionId!.Value)).ToArray();
+		var pageRosters = await rosters.LoadForWorkspaceAsync(input.AcademicYearId, input.Date, groups.Select(group => group.Key).ToArray());
+		foreach (var group in groups)
 		{
-			var roster = await rosters.LoadAsync(input.AcademicYearId, group.Key.Item1, group.Key.Item2, input.Date);
+			var roster = pageRosters[group.Key];
 			var members = roster.Members.ToDictionary(m => m.Student.Id);
 			foreach (var row in group)
 			{
@@ -102,13 +104,13 @@ public class AttendanceWorkspaceQueryService(StudentDirectoryQueryService direct
 		var query = from entry in await entries.GetQueryableAsync()
 			join day in scopedDays on entry.AttendanceDayId equals day.Id
 			where day.TenantId == CurrentTenant.Id && entry.TenantId == CurrentTenant.Id && day.AcademicYearId == yearId &&
-				day.Date == date.Date && Enumerable.Contains(studentIds, entry.StudentId)
+				day.Date == date.Date && entry.Status != AttendanceStatus.Pending && Enumerable.Contains(studentIds, entry.StudentId)
 			orderby day.IsSubmitted descending, day.Id, entry.Id
 			select new { entry.StudentId, entry.Status, entry.Remarks, entry.Late, entry.HalfDay, entry.ApprovedLeaveId };
-		var observations = await AsyncExecuter.ToListAsync(query);
+		var observations = (await AsyncExecuter.ToListAsync(query)).ToLookup(entry => entry.StudentId);
 		foreach (var row in students)
 		{
-			var recorded = observations.FirstOrDefault(e => e.StudentId == row.StudentId && e.Status != AttendanceStatus.Pending);
+			var recorded = observations[row.StudentId].FirstOrDefault();
 			if (recorded == null) continue;
 			row.Status = recorded.Status; row.Remarks = recorded.Remarks; row.Late = recorded.Late; row.HalfDay = recorded.HalfDay;
 			row.ApprovedLeaveId = recorded.ApprovedLeaveId;

@@ -17,16 +17,16 @@ namespace ShikshaMitra.Students.Records;
 [RemoteService(false)]
 [Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Reports.View)]
 public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, Guid> jobs,
-	StudentRecordReportGenerator generator, StudentRecordReportAuthority authority, IBlobContainer blobs)
+	Lazy<StudentRecordReportGenerator> generator, StudentRecordReportAuthority authority, IBlobContainer blobs)
 	: ApplicationService, IStudentRecordReportAppService
 {
-	public Task<StudentRecordReportPreviewDto> PreviewAsync(StudentRecordReportInput input) => generator.GeneratePageAsync(input);
+	public Task<StudentRecordReportPreviewDto> PreviewAsync(StudentRecordReportInput input) => generator.Value.GeneratePageAsync(input);
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Reports.Add)]
 	public async Task<StudentRecordReportJobDto> CreateAsync(StudentRecordReportInput input)
 	{
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
 		if (!CurrentTenant.Id.HasValue || string.IsNullOrWhiteSpace(input.ClientKey)) throw new BusinessException("Students:Records:InvalidReport");
-		await generator.GeneratePageAsync(new() { ReportType = input.ReportType, AcademicYearId = input.AcademicYearId, StudentId = input.StudentId,
+		await generator.Value.GeneratePageAsync(new() { ReportType = input.ReportType, AcademicYearId = input.AcademicYearId, StudentId = input.StudentId,
 			BoardId = input.BoardId, MediumId = input.MediumId, StandardId = input.StandardId, DivisionId = input.DivisionId, Status = input.Status, MaxResultCount = 1 });
 		input.SkipCount = 0; input.MaxResultCount = 100;
 		var json = StudentRecordPayloadService.Canonical(JsonSerializer.Serialize(input, StudentRecordPayloadService.JsonOptions));

@@ -373,6 +373,26 @@ public class StudentScopeAccessService(
 			throw new BusinessException(UserScopeErrorCodes.AccessDenied).WithData("Operation", operation);
 	}
 
+	internal async Task<HashSet<(Guid StandardId, Guid DivisionId)>> GetAllowedAttendancePathsAsync(Guid academicYearId,
+		IReadOnlyCollection<(Guid StandardId, Guid DivisionId)> paths)
+	{
+		if (paths.Count == 0) return [];
+		var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
+		var divisionIds = paths.Select(path => path.DivisionId).Distinct().ToArray();
+		var divisions = (await divisionRepository.GetQueryableAsync()).Where(division => Enumerable.Contains(divisionIds, division.Id));
+		var hierarchy = (await AsyncExecuter.ToListAsync(await QueryDivisionScopesAsync(divisions)))
+			.ToDictionary(row => row.DivisionId!.Value);
+		var allowed = new HashSet<(Guid StandardId, Guid DivisionId)>();
+		foreach (var path in paths)
+		{
+			if (!hierarchy.TryGetValue(path.DivisionId, out var row))
+				throw new EntityNotFoundException(typeof(Division), path.DivisionId);
+			if (row.AcademicYearId == academicYearId && row.StandardId == path.StandardId && StudentRecordScope.HasAccess(row, scope))
+				allowed.Add(path);
+		}
+		return allowed;
+	}
+
 	public async Task EnsureStudentsMatchAttendanceScopeAsync(
 		IEnumerable<Guid> studentIds,
 		Guid academicYearId,
@@ -444,17 +464,23 @@ public class StudentScopeAccessService(
 
 	internal async Task<AcademicOrganizationScopeRow> BuildDivisionScopeAsync(Guid divisionId)
 	{
+		var divisions = (await divisionRepository.GetQueryableAsync()).Where(division => division.Id == divisionId);
+		return await AsyncExecuter.SingleOrDefaultAsync(await QueryDivisionScopesAsync(divisions))
+			?? throw new EntityNotFoundException(typeof(Division), divisionId);
+	}
+
+	private async Task<IQueryable<AcademicOrganizationScopeRow>> QueryDivisionScopesAsync(IQueryable<Division> divisions)
+	{
 		// Scope validation needs only hierarchy IDs; loading aggregate details expands the Academic Setup graph.
-		var query = from division in await divisionRepository.GetQueryableAsync()
+		return from division in divisions
 			join standard in await standardRepository.GetQueryableAsync() on division.StandardId equals standard.Id
 			join stage in await educationMediumStageRepository.GetQueryableAsync() on standard.EducationMediumStageId equals stage.Id
 			join medium in await educationMediumRepository.GetQueryableAsync() on stage.EducationMediumId equals medium.Id
 			join board in await educationBoardRepository.GetQueryableAsync() on medium.EducationBoardId equals board.Id
-			where division.Id == divisionId && division.TenantId == CurrentTenant.Id &&
+			where division.TenantId == CurrentTenant.Id &&
 				standard.TenantId == CurrentTenant.Id && stage.TenantId == CurrentTenant.Id &&
 				medium.TenantId == CurrentTenant.Id && board.TenantId == CurrentTenant.Id
 			select new AcademicOrganizationScopeRow(board.AcademicYearId, board.Id, medium.Id, stage.Id, standard.Id, division.Id);
-		return await AsyncExecuter.SingleOrDefaultAsync(query) ?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(Division), divisionId);
 	}
 
 	internal sealed record AcademicOrganizationScopeRow(

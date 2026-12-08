@@ -10,45 +10,32 @@ public partial class AcademicDashboardAppService
     public async Task<TeacherAcademicDashboardAnalyticsDto> GetTeacherAnalyticsAsync()
     {
         var result = new TeacherAcademicDashboardAnalyticsDto();
-        if (!CurrentUser.Id.HasValue)
-        {
-            return result;
-        }
-
-        var employees = await _employeeRepository.GetListAsync(employee =>
-            employee.UserId == CurrentUser.Id.Value);
-        var teacher = employees.FirstOrDefault();
-        if (teacher == null)
-        {
-            return result;
-        }
-
-        var assignments = await _assignedSubjectRepository.GetListAsync(assignment =>
-            assignment.Teachers.Any(item => item.TeacherId == teacher.Id));
+        var assignments = await GetCurrentTeacherAssignmentsAsync();
         if (assignments.Count == 0)
         {
             return result;
         }
 
         var standardIds = assignments.Select(item => item.StandardId).Distinct().ToList();
-        var divisions = await _divisionRepository.GetListAsync(division =>
-            standardIds.Contains(division.StandardId));
-        var divisionIds = divisions.Select(item => item.Id).ToList();
-        var results = divisionIds.Count > 0
-            ? await GetDashboardResultDetailsAsync(divisionIds: divisionIds)
-            : [];
-        result.PerformanceDistribution = new TeacherAcademicDashboardPerformanceDistributionDto
-        {
-            Excellent = results.Count(item => item.Percentage >= 85),
-            Good = results.Count(item => item.Percentage >= 70 && item.Percentage < 85),
-            Average = results.Count(item => item.Percentage >= 50 && item.Percentage < 70),
-            NeedsImprovement = results.Count(item => item.Percentage < 50)
-        };
+        var divisions = await _divisionRepository.GetQueryableAsync();
+        var divisionIds = divisions.Where(division => standardIds.Contains(division.StandardId)).Select(division => division.Id);
+        var results = await _examResultDetailRepository.GetQueryableAsync();
+        var distribution = await AsyncExecuter.FirstOrDefaultAsync(results.Where(item => divisionIds.Contains(item.DivisionId))
+            .GroupBy(_ => 1)
+            .Select(rows => new TeacherAcademicDashboardPerformanceDistributionDto
+            {
+                Excellent = rows.Count(item => item.Percentage >= 85),
+                Good = rows.Count(item => item.Percentage >= 70 && item.Percentage < 85),
+                Average = rows.Count(item => item.Percentage >= 50 && item.Percentage < 70),
+                NeedsImprovement = rows.Count(item => item.Percentage < 50)
+            }));
+        result.PerformanceDistribution = distribution ?? new();
 
         var assignmentIds = assignments.Select(item => item.Id).ToList();
-        var chapters = await _chapterRepository.GetListAsync(chapter =>
-            assignmentIds.Contains(chapter.AssignedSubjectId));
-        var chartChapters = chapters.OrderBy(chapter => chapter.ChapterNumber).Take(6).ToList();
+        var chapters = await _chapterRepository.GetQueryableAsync();
+        var labels = await AsyncExecuter.ToListAsync(chapters.Where(chapter => assignmentIds.Contains(chapter.AssignedSubjectId))
+            .Select(chapter => new { chapter.Id, chapter.ChapterNumber, chapter.ChapterName }));
+        var chartChapters = labels.OrderBy(chapter => chapter.ChapterNumber).Take(6).ToList();
         if (chartChapters.Count == 0)
         {
             return result;
@@ -56,12 +43,10 @@ public partial class AcademicDashboardAppService
 
         var chapterIds = chartChapters.Select(chapter => chapter.Id).ToList();
         var progressQuery = await _chapterProgressRepository.GetQueryableAsync();
-        var progressRows = await AsyncExecuter.ToListAsync(progressQuery
-            .Where(progress => chapterIds.Contains(progress.ChapterId))
-            .Select(progress => new { progress.ChapterId, progress.Progress }));
-        var progressByChapter = progressRows.GroupBy(item => item.ChapterId)
-            .ToDictionary(group => group.Key,
-                group => (int)Math.Round(group.Average(item => item.Progress)));
+        var progressRows = await AsyncExecuter.ToListAsync(progressQuery.Where(progress => chapterIds.Contains(progress.ChapterId))
+            .GroupBy(progress => progress.ChapterId)
+            .Select(rows => new { ChapterId = rows.Key, Progress = rows.Average(item => item.Progress) }));
+        var progressByChapter = progressRows.ToDictionary(row => row.ChapterId, row => (int)Math.Round(row.Progress));
         result.ChapterProgressChart = new AcademicDashboardChapterCompletionChartDto
         {
             StandardNames = chartChapters.Select(chapter => chapter.ChapterName).ToList(),

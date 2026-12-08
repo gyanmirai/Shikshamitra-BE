@@ -21,7 +21,7 @@ public sealed partial class AcademicNotificationOperationAccess(AcademicNotifica
 	AcademicNotificationRuleScopeAccess scopes, NotificationIntentSnapshotCodec snapshots, AcademicNotificationReviewService reviews,
 	IRepository<CommunicationCampaign, Guid> campaigns, IRepository<NotificationIntent, Guid> intents,
 	IRepository<NotificationSendReview, Guid> receipts, IAsyncQueryableExecuter queries,
-	NotificationTemplateRevisionService templates, AcademicNotificationCatalogue catalogue) : ITransientDependency
+	IAbpLazyServiceProvider services) : ITransientDependency
 {
 	internal sealed record Operation(Guid Id, string? SourceType, Guid? SourceId, CommunicationCampaignStatus Status,
 		bool ApprovalRequired, DateTime AuditCreatedAt, DateTimeOffset? ConfirmedAt, DateTimeOffset? PublishedAt,
@@ -56,9 +56,10 @@ public sealed partial class AcademicNotificationOperationAccess(AcademicNotifica
 		{
 			if (targetIntentId.HasValue || !templateTestViewerId.HasValue || ownedIntents.Count != 1 ||
 				ownedIntents[0].ActorUserId != templateTestViewerId) throw new AbpAuthorizationException();
+			var templates = services.LazyGetRequiredService<NotificationTemplateRevisionService>();
 			var template = await templates.GetAsync(sourceId, cancellationToken);
 			if (template.EventKey != ownedIntents[0].EventKey) throw new AbpAuthorizationException();
-			return new(operation, catalogue.Get(template.EventKey), ownedIntents);
+			return new(operation, AcademicNotificationCatalogue.GetDefinition(template.EventKey), ownedIntents);
 		}
 		var eventKeys = ownedIntents.Select(x => x.EventKey).Distinct(StringComparer.Ordinal).Take(2).ToArray();
 		if (eventKeys.Length > 1) throw new AbpAuthorizationException();

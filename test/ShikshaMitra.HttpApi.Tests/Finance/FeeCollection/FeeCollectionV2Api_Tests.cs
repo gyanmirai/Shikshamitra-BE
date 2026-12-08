@@ -149,6 +149,12 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
             body.TotalCount.ShouldBeGreaterThanOrEqualTo(1);
         }
 
+        var beyondLast = await Client.GetFromJsonAsync<PagedResultDto<FeeCollectionSummaryItemDto>>(
+            $"{baseUrl}&search=Diya%20Akbari&skipCount={int.MaxValue}", JsonOptions);
+        beyondLast.ShouldNotBeNull();
+        beyondLast.TotalCount.ShouldBeGreaterThanOrEqualTo(1);
+        beyondLast.Items.ShouldBeEmpty();
+
         var noMatch = await Client.GetAsync($"{baseUrl}&search=Diya%20Unknown");
         noMatch.StatusCode.ShouldBe(HttpStatusCode.OK);
         var emptyBody = await noMatch.Content.ReadFromJsonAsync<PagedResultDto<FeeCollectionSummaryItemDto>>(JsonOptions);

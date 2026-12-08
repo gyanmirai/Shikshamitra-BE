@@ -12,6 +12,18 @@ public static class RoomSeatingLayout
 		? room.ColumnRows.Sum() * Math.Max(0, room.BenchCapacity)
 		: Math.Max(0, room.TotalBenches > 0 ? room.TotalBenches * room.BenchCapacity : room.Capacity);
 
+	public static int GetUsableCapacity(Room room)
+	{
+		var capacity = GetCapacity(room);
+		var unavailableSeats = new HashSet<int>();
+		foreach (var value in $"{room.DisabledSeatNumbersCsv},{room.ReservedSeatNumbersCsv}".Split(',', StringSplitOptions.RemoveEmptyEntries))
+		{
+			if (int.TryParse(value, out var seat) && seat >= 1 && seat <= capacity)
+				unavailableSeats.Add(seat);
+		}
+		return capacity - unavailableSeats.Count;
+	}
+
 	public static List<SeatPosition> GetSeats(Room room)
 	{
 		var capacity = GetCapacity(room);

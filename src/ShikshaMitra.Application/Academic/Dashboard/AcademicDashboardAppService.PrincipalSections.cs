@@ -42,17 +42,19 @@ public partial class AcademicDashboardAppService
 
     public async Task<PrincipalAcademicDashboardCurriculumDto> GetPrincipalCurriculumAsync()
     {
-        var progress = await GetDashboardChapterProgressAsync();
+        var progress = await GetTenantDashboardProgressQueryAsync();
+        var average = await AsyncExecuter.AverageAsync(progress.Select(item => (double?)item.Progress));
         return new PrincipalAcademicDashboardCurriculumDto
         {
-            SyllabusProgress = progress.Count == 0
-                ? 0 : (int)Math.Round(progress.Average(item => item.Progress))
+            SyllabusProgress = (int)Math.Round(average ?? 0)
         };
     }
 
-    public async Task<PrincipalAcademicDashboardOperationsDto> GetPrincipalOperationsAsync()
+    public Task<PrincipalAcademicDashboardOperationsDto> GetPrincipalOperationsAsync() => ReadPrincipalOperationsAsync(combinedDashboard: false);
+
+    private async Task<PrincipalAcademicDashboardOperationsDto> ReadPrincipalOperationsAsync(bool combinedDashboard)
     {
-        var overview = await ReadDashboardSectionAggregatesAsync(teacherScope: false);
+        var overview = await ReadDashboardSectionAggregatesAsync(teacherScope: false, combinedDashboard: combinedDashboard);
         var result = new PrincipalAcademicDashboardOperationsDto
         {
             ReadinessRate = overview.ReadinessItems.Count > 0

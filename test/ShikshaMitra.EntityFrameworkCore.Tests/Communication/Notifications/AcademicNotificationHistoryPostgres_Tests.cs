@@ -4,11 +4,13 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Authorization;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
@@ -105,13 +107,14 @@ public class AcademicNotificationHistoryPostgres_Tests(NotificationPostgresFixtu
 		authorizer.EventKeys.Returns([eventKey]);
 		authorizer.EnsureCanViewAsync(eventKey, Arg.Is<Guid>(id => id != source), default)
 			.Returns(_ => Task.FromException(new AbpAuthorizationException()));
-		var access = new AcademicNotificationAccessService(null!, null!, null!, null!, null!, [], [authorizer],
-			new AcademicNotificationCatalogue([]));
+		using var services = new ServiceCollection().AddSingleton(authorizer).BuildServiceProvider();
+		var lazyServices = new AbpLazyServiceProvider(services);
+		var access = new AcademicNotificationAccessService(null!, null!, null!, null!, null!, lazyServices);
 		var queries = new AsyncQueryableExecuter([]);
 		var receipts = Repository<NotificationSendReview>(db);
 		var sut = new AcademicNotificationOperationAccess(access, null!, null!,
 			new AcademicNotificationReviewService(receipts, queries, protection, null!, null!),
-			Repository<CommunicationCampaign>(db), Repository<NotificationIntent>(db), receipts, queries, null!, null!);
+			Repository<CommunicationCampaign>(db), Repository<NotificationIntent>(db), receipts, queries, lazyServices);
 		var scope = new UserScopeContext { TenantId = tenant, UserId = approver, IsAdmin = true };
 		var first = await sut.ReadPendingApprovalsAsync(tenant, approver, scope, null, default);
 		first.Items.Select(x => x.OperationId).ShouldBe(Enumerable.Range(2, 10).Select(i => new Guid(i, 0, 0, new byte[8])));

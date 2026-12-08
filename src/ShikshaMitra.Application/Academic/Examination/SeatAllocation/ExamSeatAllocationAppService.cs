@@ -745,13 +745,7 @@ public partial class ExamSeatAllocationAppService(
         await seatingPlanRepository.DeleteAsync(plan, autoSave: true);
     }
 
-    private static int UsableCapacity(Room room)
-    {
-        var capacity = RoomSeatingLayout.GetCapacity(room);
-        var unavailable = ParseIntCsv(room.DisabledSeatNumbersCsv);
-        unavailable.UnionWith(ParseIntCsv(room.ReservedSeatNumbersCsv));
-        return capacity - unavailable.Count(seat => seat >= 1 && seat <= capacity);
-    }
+    private static int UsableCapacity(Room room) => RoomSeatingLayout.GetUsableCapacity(room);
 
     private static bool SubjectSchedulesOverlap(ExamSubject left, ExamSubject right) =>
         SubjectSchedulesOverlap(left.ExamDate, left.StartTime, left.EndTime,

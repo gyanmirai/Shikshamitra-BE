@@ -2,9 +2,19 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Academic.Curriculum.Settings;
+using ShikshaMitra.Academic.Examination.Exams;
+using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.HomeworkAssignment;
+using ShikshaMitra.Academic.Syllabus;
+using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Students;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
+using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Xunit;
 
 namespace ShikshaMitra.Academic.Dashboard;
@@ -85,6 +95,76 @@ public class AcademicDashboardTeacherAggregation_Tests : LessonPlanProgressTestB
 				dashboard.ActionCenterItems.Single(item => item.Id == "lesson-review").Count.ShouldBe(3);
 				dashboard.ReadinessItems.Single(item => item.Key == "lesson-diary-readiness").TotalCount.ShouldBe(3);
 			}
+		});
+	}
+
+	[Fact]
+	public async Task Combined_Dashboards_Should_Keep_Recorded_Results_And_Chapter_Progress()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var tenant = Tenant.Change(TenantId);
+			using var owner = AsLessonPlanOwner();
+			await SeedContextAsync();
+			await SeedLessonPlanOwnerAsync();
+			var assignments = GetRequiredService<IRepository<AssignedSubject, Guid>>();
+			var assignment = await assignments.GetAsync(item => item.SubjectId == SubjectId);
+			assignment.SetPrimaryTeacher(TeacherEmployeeId);
+			await assignments.UpdateAsync(assignment, autoSave: true);
+			await GetRequiredService<IRepository<ChapterProgress, Guid>>().InsertAsync(
+				new ChapterProgress(ChapterId, DivisionId) { Progress = 37 }, autoSave: true);
+
+			var exam = new Exam(Guid.NewGuid(), Guid.NewGuid(), "Dashboard results", StandardId, TenantId);
+			await GetRequiredService<IRepository<Exam, Guid>>().InsertAsync(exam, autoSave: true);
+			var header = new ExamResultHeader(Guid.NewGuid(), exam.Id, DivisionId, TeacherUserId, TenantId);
+			header.Publish(TeacherUserId);
+			await GetRequiredService<IRepository<ExamResultHeader, Guid>>().InsertAsync(header, autoSave: true);
+			var standard = await GetRequiredService<IRepository<Standard, Guid>>().GetAsync(StandardId);
+			var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().GetAsync(AcademicMediumId);
+			var board = await GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(medium.EducationBoardId);
+			var students = GetRequiredService<IRepository<Student, Guid>>();
+			foreach (var score in new[] { 85, 70, 50, 49 })
+			{
+				var student = new Student(Guid.NewGuid(), TenantId, "Learner", null, score.ToString(), board.AcademicYearId,
+					board.Id, medium.Id, standard.EducationMediumStageId, StandardId, DivisionId);
+				await students.InsertAsync(student, autoSave: true);
+				await GetRequiredService<IRepository<ExamResultDetail, Guid>>().InsertAsync(new ExamResultDetail(
+					Guid.NewGuid(), header.Id, exam.Id, student.Id, DivisionId, 100, score, score, score >= 50 ? "C" : "F",
+					null, null, score >= 50 ? ExamStudentResultStatus.Pass : ExamStudentResultStatus.Fail, TenantId), autoSave: true);
+			}
+
+			var service = GetRequiredService<IAcademicDashboardAppService>();
+			var teacher = await service.GetTeacherDashboardAsync();
+			teacher.StudentsAttention.Single().Name.ShouldBe("Learner 49");
+			teacher.PerformanceDistribution.Excellent.ShouldBe(1);
+			teacher.PerformanceDistribution.Good.ShouldBe(1);
+			teacher.PerformanceDistribution.Average.ShouldBe(1);
+			teacher.PerformanceDistribution.NeedsImprovement.ShouldBe(1);
+			teacher.ChapterProgressChart.CompletionPercentages.ShouldBe(new[] { 37 });
+			var principal = await service.GetPrincipalDashboardAsync();
+			principal.TotalStudents.ShouldBe(4);
+			principal.SchoolPerformanceIndex.ShouldBe(64);
+			principal.SchoolAverageGrade.ShouldBe("B");
+			principal.SyllabusProgress.ShouldBe(37);
+			principal.ChapterCompletionChart.CompletionPercentages.ShouldBe(new[] { 37 });
+			principal.SubjectPassFailChart.PassCounts.ShouldBe(new[] { 3 });
+			principal.SubjectPassFailChart.FailCounts.ShouldBe(new[] { 1 });
+			principal.TopPerformers[0].Name.ShouldBe("Learner 85");
+			principal.BottomPerformers[0].Name.ShouldBe("Learner 49");
+
+			await students.DeleteAsync(student => student.StandardId == StandardId, autoSave: true);
+			(await service.GetTeacherAttentionAsync()).StudentsAttentionCount.ShouldBe(1);
+			(await service.GetTeacherDashboardAsync()).StudentsAttention.ShouldBeEmpty();
+			(await service.GetTeacherOverviewAsync()).Insights.ShouldBeEmpty();
+
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			db.ChangeTracker.Clear();
+			(await service.GetTeacherAssignmentsAsync()).AssignedClassesCount.ShouldBe(1);
+			(await service.GetTeacherOverviewAsync()).AssignedClassesCount.ShouldBe(0);
+
+			await GetRequiredService<IRepository<EducationMediumStage, Guid>>().DeleteAsync(standard.EducationMediumStageId, autoSave: true);
+			db.ChangeTracker.Clear();
+			(await service.GetPrincipalAnalyticsAsync()).ChapterCompletionChart.StandardNames.ShouldNotContain(standard.Name);
 		});
 	}
 

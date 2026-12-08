@@ -42,19 +42,14 @@ public class FinanceReportScopeService(
         var userScope = await userScopeAccessService.GetCurrentUserScopeAsync();
         userScopeAccessService.EnsureHasAnyAccess(userScope, FinanceReportRequestGuard.AccessDenied);
 
-        var hierarchy = await GetHierarchyAsync();
-        var allowedRows = hierarchy
-            .Where(row => HasAccess(row, userScope))
-            .Select(row => HasWholeStandardAccess(row, userScope) ? row : row with
-                { Divisions = row.Divisions.Where(division => userScope.DivisionIds.Contains(division.Id)).ToList() })
-            .ToList();
+        var academicYears = await academicYearRepository.GetListAsync();
+        var allowedRows = FilterHierarchy(await GetHierarchyAsync(academicYears), userScope);
 
         var years = request.Filters.AcademicYearIds ?? [];
         var matchingRows = FinanceReportTypes.PhaseOne.Contains(request.ReportType)
             ? allowedRows.Where(row => years.Contains(row.AcademicYearId)).ToList() : allowedRows;
         EnsureSelectionsAreAccessible(request.Filters, matchingRows);
 
-        var academicYears = await academicYearRepository.GetListAsync();
         var existingAcademicYearIds = academicYears.Select(year => year.Id).ToHashSet();
         EnsureIdentifiersExist(request.Filters.AcademicYearIds, existingAcademicYearIds, "AcademicYearIds");
         if (request.Filters.BatchId.HasValue && !existingAcademicYearIds.Contains(request.Filters.BatchId.Value))
@@ -89,6 +84,35 @@ public class FinanceReportScopeService(
     public async Task<HashSet<string>> GetAllowedReportTypesAsync()
     {
         var aggregateYears = await GetAggregateAcademicYearIdsAsync();
+        var (reportTypes, _) = await ReadAllowedReportTypesAsync(aggregateYears.Count > 0);
+        return reportTypes;
+    }
+
+    internal async Task<FinanceReportOptionsScope> GetOptionsScopeAsync()
+    {
+        var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
+        var academicYears = await academicYearRepository.GetListAsync();
+        var aggregateYears = academicYears.Where(year => scope.HasAcademicYearWideScope(year.Id))
+            .Select(year => year.Id).ToHashSet();
+        var (reportTypes, summaryYearWide) = await ReadAllowedReportTypesAsync(aggregateYears.Count > 0);
+        if (reportTypes.Count == 0)
+            return new([], [], reportTypes, summaryYearWide);
+
+        var hierarchy = FilterHierarchy(await GetHierarchyAsync(academicYears), scope);
+        var accessibleYears = scope.HasTenantWideScope() ? null : GetAccessibleYearIds(scope, hierarchy).ToHashSet();
+        var yearOptions = academicYears.Where(year => accessibleYears == null || accessibleYears.Contains(year.Id))
+            .Select(year => new FinanceReportOptionDto
+            {
+                Id = year.Id.ToString(),
+                Label = year.Name,
+                YearWideOnly = aggregateYears.Contains(year.Id)
+            }).ToList();
+        return new(yearOptions, hierarchy, reportTypes, summaryYearWide);
+    }
+
+    private async Task<(HashSet<string> ReportTypes, bool SummaryYearWide)> ReadAllowedReportTypesAsync(
+        bool hasAggregateYears)
+    {
         var permissions = FinanceReportRequestGuard.SupportedReportTypes.Select(RequiredPermission)
             .OfType<string>().Distinct().ToArray();
         var grants = (await permissionChecker.IsGrantedAsync(permissions)).Result;
@@ -101,10 +125,10 @@ public class FinanceReportScopeService(
                 continue;
             foreach (var report in group.Where(report =>
                 !(FinanceReportRequestGuard.RequiresAcademicYearWideScope(report) ||
-                  (report == FinanceReportTypes.FeeDemandSummary && summaryYearWide)) || aggregateYears.Count > 0))
+                  (report == FinanceReportTypes.FeeDemandSummary && summaryYearWide)) || hasAggregateYears))
                 result.Add(report);
         }
-        return result;
+        return (result, summaryYearWide);
     }
 
     public async Task<bool> SummaryRequiresYearWideScopeAsync() =>
@@ -129,15 +153,16 @@ public class FinanceReportScopeService(
             return null;
         }
 
-        var hierarchy = await GetHierarchyAsync();
-        return hierarchy
-            .Where(row => HasAccess(row, scope))
+        var hierarchy = (await GetHierarchyAsync()).Where(row => HasAccess(row, scope));
+        return GetAccessibleYearIds(scope, hierarchy).Distinct().ToList();
+    }
+
+    private static IEnumerable<Guid> GetAccessibleYearIds(UserScopeContext scope,
+        IEnumerable<FinanceReportHierarchyOption> hierarchy) =>
+        hierarchy
             .Select(row => row.AcademicYearId)
             .Concat(scope.AcademicYearIds)
-            .Concat(scope.WildcardBoardAcademicYearIds)
-            .Distinct()
-            .ToList();
-    }
+            .Concat(scope.WildcardBoardAcademicYearIds);
 
     public async Task<IReadOnlyCollection<Guid>> GetAggregateAcademicYearIdsAsync()
     {
@@ -152,16 +177,20 @@ public class FinanceReportScopeService(
     public async Task<IReadOnlyList<FinanceReportHierarchyOption>> GetAccessibleHierarchyAsync()
     {
         var scope = await userScopeAccessService.GetCurrentUserScopeAsync();
-        return (await GetHierarchyAsync())
+        return FilterHierarchy(await GetHierarchyAsync(), scope);
+    }
+
+    private static List<FinanceReportHierarchyOption> FilterHierarchy(
+        List<FinanceReportHierarchyOption> hierarchy, UserScopeContext scope) =>
+        hierarchy
             .Where(row => HasAccess(row, scope))
             .Select(row => HasWholeStandardAccess(row, scope) ? row : row with
                 { Divisions = row.Divisions.Where(division => scope.DivisionIds.Contains(division.Id)).ToList() })
             .ToList();
-    }
 
-    private async Task<List<FinanceReportHierarchyOption>> GetHierarchyAsync()
+    private async Task<List<FinanceReportHierarchyOption>> GetHierarchyAsync(IReadOnlyList<AcademicYear>? academicYears = null)
     {
-        var academicYears = await academicYearRepository.GetListAsync();
+        academicYears ??= await academicYearRepository.GetListAsync();
         var boards = await boardRepository.GetListAsync();
         var mediums = await mediumRepository.GetListAsync();
         var stages = await stageRepository.GetListAsync();
@@ -329,6 +358,12 @@ public class FinanceReportScopeService(
             .WithData("Id", id);
 
 }
+
+internal sealed record FinanceReportOptionsScope(
+    List<FinanceReportOptionDto> AcademicYears,
+    IReadOnlyList<FinanceReportHierarchyOption> Hierarchy,
+    IReadOnlySet<string> ReportTypes,
+    bool SummaryYearWide);
 
 public sealed record FinanceReportHierarchyOption(
     Guid AcademicYearId,

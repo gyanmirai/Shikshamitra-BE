@@ -116,6 +116,17 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
         defaultRefundOverview.RefundsAwaitingPayment.ShouldBeNull();
 
         var period = Activity + yearId + "&from=2025-06-12&to=2025-06-12";
+        using var refundActivityResponse = await refundViewer.GetAsync(period + "&roleView=true&classId=" + visibleClass);
+        refundActivityResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var refundActivity = await refundActivityResponse.Content.ReadFromJsonAsync<FinanceDashboardActivityDto>(JsonOptions);
+        refundActivity.ShouldNotBeNull();
+        refundActivity.ConfirmedFees.ShouldBeNull();
+        refundActivity.ConfirmedIncome.ShouldBeNull();
+        refundActivity.ConfirmedExpenses.ShouldBeNull();
+        refundActivity.PaymentMethods.ShouldBeEmpty();
+        refundActivity.PaidRefunds.ShouldBe(0m);
+        refundActivity.YearWideAccounts.ShouldBe(false);
+
         var allActivity = await GetAndReadAsync<FinanceDashboardActivityDto>(period);
         allActivity.ConfirmedFees.ShouldBe(115m);
         allActivity.PaymentMethods.Single(row => row.Method == PaymentMethodEnum.Cash).Amount.ShouldBe(100m);

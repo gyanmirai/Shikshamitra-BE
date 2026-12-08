@@ -23,9 +23,14 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 		if (user == null || !user.IsActive || user.TenantId != tenant.Id) throw new AbpAuthorizationException();
 		var roleIds = user.Roles.Select(x => x.RoleId).ToArray();
 		var currentRoles = await roles.GetListAsync(x => Enumerable.Contains(roleIds, x.Id));
-		var claims = new List<Claim> { new(AbpClaimTypes.UserId, userId.ToString()), new(AbpClaimTypes.UserName, user.UserName) };
-		if (tenant.Id.HasValue) claims.Add(new(AbpClaimTypes.TenantId, tenant.Id.Value.ToString()));
-		claims.AddRange(currentRoles.Select(x => new Claim(AbpClaimTypes.Role, x.Name)));
+		return CreatePrincipal(userId, user.UserName, tenant.Id, currentRoles.Select(role => role.Name));
+	}
+
+	internal static ClaimsPrincipal CreatePrincipal(Guid userId, string userName, Guid? tenantId, IEnumerable<string> roleNames)
+	{
+		var claims = new List<Claim> { new(AbpClaimTypes.UserId, userId.ToString()), new(AbpClaimTypes.UserName, userName) };
+		if (tenantId.HasValue) claims.Add(new(AbpClaimTypes.TenantId, tenantId.Value.ToString()));
+		claims.AddRange(roleNames.Select(name => new Claim(AbpClaimTypes.Role, name)));
 		return new ClaimsPrincipal(new ClaimsIdentity(claims, "Reporting", AbpClaimTypes.UserName, AbpClaimTypes.Role));
 	}
 	public async Task<bool> CanReadAsync(string dataset, Guid userId)

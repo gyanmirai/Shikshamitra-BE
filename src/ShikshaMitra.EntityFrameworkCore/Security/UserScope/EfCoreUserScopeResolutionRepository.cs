@@ -27,17 +27,32 @@ public sealed class EfCoreUserScopeResolutionRepository(
 			.Select(user => user.Id).ToListAsync(cancellationToken);
 	}
 
+	public async Task<Dictionary<Guid, List<string>>> GetActiveRoleNamesByUserIdsAsync(
+		IReadOnlyCollection<Guid> userIds, CancellationToken cancellationToken = default)
+	{
+		if (userIds.Count == 0) return [];
+		var ids = userIds.ToArray();
+		var db = await contexts.GetDbContextAsync();
+		var users = db.Set<IdentityUser>().IgnoreAutoIncludes().AsNoTracking()
+			.Where(user => user.TenantId == tenant.Id && user.IsActive && Enumerable.Contains(ids, user.Id));
+		var memberships = from user in users
+						  from membership in user.Roles
+						  join role in db.Set<IdentityRole>() on membership.RoleId equals role.Id
+						  where role.TenantId == tenant.Id
+						  select new { UserId = user.Id, RoleName = role.Name };
+		var rows = await (from user in users
+						  join membership in memberships on user.Id equals membership.UserId into userRoles
+						  from role in userRoles.DefaultIfEmpty()
+						  select new { user.Id, RoleName = (string?)role!.RoleName })
+			.ToListAsync(cancellationToken);
+		return rows.GroupBy(row => row.Id).ToDictionary(group => group.Key, group =>
+			group.Select(row => row.RoleName).OfType<string>().Distinct(StringComparer.Ordinal).ToList());
+	}
+
     public async Task<List<string>?> GetRoleNamesAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        var db = await contexts.GetDbContextAsync();
-        var users = db.Set<IdentityUser>().IgnoreAutoIncludes().AsNoTracking()
-            .Where(user => user.TenantId == tenant.Id && user.Id == userId && user.IsActive);
-        if (!await users.AnyAsync(cancellationToken)) return null;
-        return await (from user in users
-                      from membership in user.Roles
-                      join role in db.Set<IdentityRole>() on membership.RoleId equals role.Id
-                      where role.TenantId == tenant.Id
-                      select role.Name).Distinct().ToListAsync(cancellationToken);
+        var roles = await GetActiveRoleNamesByUserIdsAsync([userId], cancellationToken);
+        return roles.GetValueOrDefault(userId);
     }
 
     public async Task<Dictionary<Guid, List<string>>> GetRoleNamesByUserIdsAsync(

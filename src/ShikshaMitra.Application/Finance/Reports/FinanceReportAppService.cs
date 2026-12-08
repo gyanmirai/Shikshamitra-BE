@@ -33,30 +33,31 @@ public class FinanceReportAppService(
     internal const string UsesApplicationClock = "FinanceUsesApplicationClock";
     public async Task<FinanceReportOptionsDto> GetOptionsAsync()
     {
-        var allowedAcademicYearIds = await reportScopeService.GetAccessibleAcademicYearIdsAsync();
-        var options = await reportGenerator.GetOptionsAsync(allowedAcademicYearIds);
-        var allowedReports = await reportScopeService.GetAllowedReportTypesAsync();
-        options.ReportTypes = options.ReportTypes.Where(report => allowedReports.Contains(report.Id)).ToList();
-        if (options.ReportTypes.Count == 0)
+        var scope = await reportScopeService.GetOptionsScopeAsync();
+        var reportTypes = reportGenerator.GetReportTypes().Where(scope.ReportTypes.Contains).ToList();
+        if (reportTypes.Count == 0)
             return new FinanceReportOptionsDto();
-        var aggregateYears = await reportScopeService.GetAggregateAcademicYearIdsAsync();
-        foreach (var year in options.AcademicYears)
-            year.YearWideOnly = aggregateYears.Contains(Guid.Parse(year.Id));
-        var summaryYearWide = await reportScopeService.SummaryRequiresYearWideScopeAsync();
-        foreach (var report in options.ReportTypes)
-            report.YearWideOnly = FinanceReportRequestGuard.RequiresAcademicYearWideScope(report.Id) ||
-                (report.Id == FinanceReportTypes.FeeDemandSummary && summaryYearWide);
 
-        var hierarchy = await reportScopeService.GetAccessibleHierarchyAsync();
-        options.Scope = hierarchy.Select(row => new FinanceReportScopeOptionDto
+        var options = new FinanceReportOptionsDto
         {
-            AcademicYearId = row.AcademicYearId.ToString(),
-            Board = Option(row.BoardId, row.BoardName), Medium = Option(row.MediumId, row.MediumName),
-            Stage = Option(row.StageId, row.StageName), Class = Option(row.StandardId, row.StandardName),
-            Divisions = row.Divisions.Select(division => Option(division.Id, division.Name)).ToList()
-        }).ToList();
+            ReportTypes = reportTypes.Select(type => new FinanceReportOptionDto
+            {
+                Id = type,
+                Label = type,
+                YearWideOnly = FinanceReportRequestGuard.RequiresAcademicYearWideScope(type) ||
+                    (type == FinanceReportTypes.FeeDemandSummary && scope.SummaryYearWide)
+            }).ToList(),
+            AcademicYears = scope.AcademicYears,
+            Scope = scope.Hierarchy.Select(row => new FinanceReportScopeOptionDto
+            {
+                AcademicYearId = row.AcademicYearId.ToString(),
+                Board = Option(row.BoardId, row.BoardName), Medium = Option(row.MediumId, row.MediumName),
+                Stage = Option(row.StageId, row.StageName), Class = Option(row.StandardId, row.StandardName),
+                Divisions = row.Divisions.Select(division => Option(division.Id, division.Name)).ToList()
+            }).ToList()
+        };
         var years = options.AcademicYears.Select(year => Guid.Parse(year.Id)).ToArray();
-        var stages = hierarchy.Select(row => row.StageId).Distinct().ToArray();
+        var stages = scope.Hierarchy.Select(row => row.StageId).Distinct().ToArray();
         options.FeeHeads = (await feeHeads.GetListAsync(head => Enumerable.Contains(years, head.AcademicYearId)))
             .Select(head => Option(head.Id, head.Name, head.AcademicYearId)).OrderBy(head => head.Label).ToList();
         options.ReceiptBooks = (await receiptBooks.GetListAsync(book => Enumerable.Contains(years, book.AcademicYearId) &&

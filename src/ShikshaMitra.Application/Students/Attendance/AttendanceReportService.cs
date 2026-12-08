@@ -87,25 +87,22 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 		IReadOnlyCollection<StudentEnrollment> members, bool includeDaily, AttendanceApplicabilityContext context,
 		IReadOnlyDictionary<Guid, AttendanceReportIdentity> identities, IEnumerable<AttendanceReportRecord> records)
 	{
-		var options = new Dictionary<DateTime, AttendancePolicyOptions>();
-		for (var date = start; date <= end; date = date.AddDays(1))
-		{
-			options[date] = new AttendancePolicyOptions();
-		}
+		var options = new AttendancePolicyOptions();
+		var currentSchoolDate = AttendanceSchoolDate.Today(options, Clock.Now);
 		var recordsByStudent = records.ToLookup(record => record.Entry.StudentId);
 		var result = new List<AttendanceSummaryDto>();
 		foreach (var member in members)
 		{
 			if (!identities.TryGetValue(member.StudentId, out var student)) continue;
 			var row = new AttendanceSummaryDto { StudentId = student.Id, EnrollmentId = member.Id, AcademicYearId = yearId,
-				LowAttendanceThreshold = options[end].LowAttendanceThreshold,
+				LowAttendanceThreshold = options.LowAttendanceThreshold,
 				FullName = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }.Where(s => !string.IsNullOrWhiteSpace(s))), RollNo = member.AttendancePlacementOn(end)?.RollNumber ?? member.RollNumber };
 			var memberRecords = recordsByStudent[member.StudentId].Where(r => !r.Entry.EnrollmentId.HasValue || r.Entry.EnrollmentId == member.Id)
 				.GroupBy(r => r.Date.Date).ToDictionary(g => g.Key, g => g.ToList());
 			var daily = new List<AttendanceSummaryDayDto>();
 			for (var date = start; date <= end; date = date.AddDays(1))
 			{
-				var placement = member.AttendancePlacementOn(date); var currentSchoolDate = AttendanceSchoolDate.Today(options[date], Clock.Now);
+				var placement = member.AttendancePlacementOn(date);
 				var applicable = context.For(member.Id, date, currentSchoolDate);
 				var memberExpected = (member.AttendanceStartDate.HasValue && member.AttendanceStartDate <= date && placement?.IsActive == true &&
 					placement.StandardId == standardId && placement.DivisionId == divisionId) ||
@@ -116,14 +113,14 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 				var record = ambiguous ? null : dateRecords?.SingleOrDefault(); var entry = record?.Entry;
 				var recordedApplicability = record?.Submitted == true && entry?.ExpectedAtSubmission.HasValue == true;
 				var expected = (recordedApplicability ? entry!.ExpectedAtSubmission!.Value : memberExpected && applicable.IsExpected &&
-					date <= AttendanceSchoolDate.Today(options[date], Clock.Now)) && !(entry?.ExcludedFromPercentage ?? false);
+					date <= currentSchoolDate) && !(entry?.ExcludedFromPercentage ?? false);
 				daily.Add(new() { Date = date, Status = entry?.Status ?? AttendanceStatus.Pending, Late = entry?.Late ?? false,
 					HalfDay = entry?.HalfDay ?? false, HasApprovedLeave = entry?.HasApprovedLeave ?? false, Remarks = entry?.Remarks, Expected = expected,
 					Recorded = !ambiguous && expected && entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent,
 					PresentCredit = entry?.PresentCredit ?? (entry?.Status == AttendanceStatus.Present ? 1 : 0), DenominatorCredit = entry?.DenominatorCredit ?? 1,
 					IsProvisional = ambiguous || expected && (record?.Submitted != true || entry?.HasPolicySnapshot != true) || !member.AttendanceStartDate.HasValue ||
-						!recordedApplicability && memberExpected && date <= AttendanceSchoolDate.Today(options[date], Clock.Now) && applicable.IsProvisional,
-					ExclusionReason = ambiguous ? "Conflicting historical attendance records require review" : expected ? null : entry?.ExcludedFromPercentage == true ? "Approved leave excluded by recorded policy" : !memberExpected ? "No confirmed attendance membership" : date > AttendanceSchoolDate.Today(options[date], Clock.Now) ? "Future date" : applicable.Reason });
+						!recordedApplicability && memberExpected && date <= currentSchoolDate && applicable.IsProvisional,
+					ExclusionReason = ambiguous ? "Conflicting historical attendance records require review" : expected ? null : entry?.ExcludedFromPercentage == true ? "Approved leave excluded by recorded policy" : !memberExpected ? "No confirmed attendance membership" : date > currentSchoolDate ? "Future date" : applicable.Reason });
 			}
 			ApplyCalculation(row, daily);
 			if (includeDaily) row.Daily = daily;

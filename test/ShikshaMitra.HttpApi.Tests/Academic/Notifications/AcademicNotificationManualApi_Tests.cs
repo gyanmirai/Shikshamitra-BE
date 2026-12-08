@@ -37,6 +37,22 @@ public partial class AcademicNotificationManualApi_Tests(AcademicNotificationPre
 	private const string Add = ShikshaMitraSubmodulePermissions.Academics.Notification.Add;
 	private const string Send = ShikshaMitraSubmodulePermissions.Academics.Notification.Send;
 
+	[Theory]
+	[InlineData("rules")]
+	[InlineData("history/recent")]
+	[InlineData("operations/pending-approvals")]
+	public async Task Staff_reads_do_not_resolve_notification_source_adapters(string path)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		Permissions(Client, $"{View},{Add}");
+		var before = factory.SourceAdapterResolutions;
+
+		using var result = await Client.GetAsync($"{BasePath}/{path}");
+
+		result.StatusCode.ShouldBe(HttpStatusCode.OK);
+		factory.SourceAdapterResolutions.ShouldBe(before);
+	}
+
 	[Fact]
 	public async Task Source_sender_without_add_can_review_a_published_template_and_receives_a_bound_expiring_token()
 	{

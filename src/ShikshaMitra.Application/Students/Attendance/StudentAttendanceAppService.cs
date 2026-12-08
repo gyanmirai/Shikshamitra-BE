@@ -30,6 +30,8 @@ public class StudentAttendanceAppService(AttendanceRosterService rosters, Attend
 		await AttendanceActionAuthorization.EnsureAsync(permissions, ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.View);
 		await workspaceAccess.EnsureCanReadClassAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
 		var roster = await rosters.LoadAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
+		var now = Clock.Now;
+		var schoolToday = AttendanceSchoolDate.Today(roster.Options, now);
 		Dictionary<Guid, AttendanceSummaryDto> cumulative = [];
 		if (input.IncludeCumulativeSummary != false)
 		{
@@ -46,28 +48,28 @@ public class StudentAttendanceAppService(AttendanceRosterService rosters, Attend
 			HalfDay = r.Entry?.HalfDay ?? false, IsExpected = r.Expected, NotExpectedReason = r.Reason,
 			NeedsCreditCorrection = AttendanceEntryRules.NeedsCreditCorrection(r, roster),
 			RequiresCorrectionApproval = r.Entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent &&
-				(roster.Day?.IsLocked == true && roster.Options.LockedCorrectionRequiresApproval || roster.Date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval),
+				(roster.Day?.IsLocked == true && roster.Options.LockedCorrectionRequiresApproval || roster.Date < schoolToday && roster.Options.PriorDayCorrectionRequiresApproval),
 			PresentDays = cumulative.GetValueOrDefault(r.Student.Id)?.PresentDays ?? 0, AttendancePercentage = cumulative.GetValueOrDefault(r.Student.Id)?.Percentage,
 			ExpectedDays = cumulative.GetValueOrDefault(r.Student.Id)?.ExpectedDays ?? 0, RecordedDays = cumulative.GetValueOrDefault(r.Student.Id)?.RecordedDays ?? 0,
 			MissingDays = cumulative.GetValueOrDefault(r.Student.Id)?.MissingDays ?? 0, IsProvisional = cumulative.GetValueOrDefault(r.Student.Id)?.IsProvisional ?? true,
 			ApprovedLeaveId = r.Leave?.Id, ScheduleLabel = r.ScheduleLabel }).ToList();
 		await workspace.AddDirectoryRowsAsync(students, input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
-		var canMark = roster.Date <= AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.SchoolDay.IsExpected &&
-			!(roster.Day?.IsLocked ?? false) && await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.Add) &&
-			await workspaceAccess.CanMarkClassAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
 		var needsReview = roster.Day?.IsSubmitted == true && (roster.Day.SubmittedRosterRevision != roster.Revision ||
 			roster.Members.Any(r => AttendanceEntryRules.NeedsCreditCorrection(r, roster)));
+		var hasExpectedStudents = students.Any(s => s.IsExpected);
+		var markable = roster.Date <= schoolToday && roster.SchoolDay.IsExpected && roster.Day?.IsLocked != true;
+		var lockable = roster.Day?.IsSubmitted == true && !roster.Day.IsLocked && !needsReview && hasExpectedStudents &&
+			!roster.Members.Any(r => r.Expected && (r.Entry == null || r.Entry.Status == AttendanceStatus.Pending));
+		// Read and mark use the same class assignment. The action permission is separate.
+		var canEdit = (markable || lockable) &&
+			await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.Add);
 		return new() { AttendanceDayId = roster.Day?.Id, Date = roster.Date, IsLocked = roster.Day?.IsLocked ?? false,
 			IsSubmitted = roster.Day?.IsSubmitted ?? false, Revision = roster.Day?.Revision.ToString() ?? "0",
 			NeedsReview = needsReview,
-			IsPastMarkingCutoff = roster.Day?.IsSubmitted != true && roster.SchoolDay.IsExpected && AttendanceSchoolDate.PastMarkingCutoff(roster.Options, roster.Date, Clock.Now),
+			IsPastMarkingCutoff = roster.Day?.IsSubmitted != true && roster.SchoolDay.IsExpected && AttendanceSchoolDate.PastMarkingCutoff(roster.Options, roster.Date, now),
 			RosterRevision = roster.Revision, Policy = roster.Options, IsExpected = roster.SchoolDay.IsExpected,
 			NotExpectedReason = roster.SchoolDay.IsExpected ? null : roster.SchoolDay.Reason,
-			CanMark = canMark, CanSubmit = canMark && students.Any(s => s.IsExpected),
-			CanLock = roster.Day?.IsSubmitted == true && !roster.Day.IsLocked && !needsReview &&
-				students.Any(s => s.IsExpected) && !roster.Members.Any(r => r.Expected && (r.Entry == null || r.Entry.Status == AttendanceStatus.Pending)) &&
-				await workspaceAccess.CanMarkClassAsync(input.AcademicYearId, input.StandardId, input.DivisionId) &&
-				await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.Add),
+			CanMark = markable && canEdit, CanSubmit = markable && canEdit && hasExpectedStudents, CanLock = lockable && canEdit,
 			TotalStudents = students.Count(s => s.IsExpected), PresentCount = students.Count(s => s.IsExpected && s.Status == AttendanceStatus.Present),
 			AbsentCount = students.Count(s => s.IsExpected && s.Status == AttendanceStatus.Absent), PendingCount = students.Count(s => s.IsExpected && s.Status == AttendanceStatus.Pending), Students = students };
 	}

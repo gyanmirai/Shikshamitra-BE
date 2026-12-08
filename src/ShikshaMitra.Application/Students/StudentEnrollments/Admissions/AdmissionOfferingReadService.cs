@@ -289,7 +289,8 @@ public class AdmissionOfferingReadService(
 				{
 					var policy = AdmissionFormInheritanceMetadataStore.ReadPolicy(reference.Registration);
 					if (policy?.Enabled == true && reference.InquiryFormDefinitionId.HasValue &&
-						policy.Sources.All(source => source.InquiryFormDefinitionId != reference.InquiryFormDefinitionId.Value))
+						!AdmissionInquiryVersionApproval.ApprovedSource(policy, reference.InquiryFormDefinitionId.Value,
+							reference.Inquiry == null ? [] : AdmissionInquiryVersionApproval.Read(reference.Inquiry)).HasValue)
 						blockers.Add(new(AdmissionFormInheritanceErrorCodes.SourceNotApproved,
 							"Review and approve this Inquiry version in the workflow's Registration form before activating the Offering.", ActivationOnly: true)
 						{
@@ -308,7 +309,9 @@ public class AdmissionOfferingReadService(
 				}
 			}
 			var linkedStages = reference.WorkflowDefinitionId.HasValue ? byWorkflow[reference.WorkflowDefinitionId.Value].ToList() : [];
-			foreach (var linked in linkedStages.Where(item => item.FormId != reference.ApplicationFormDefinitionId))
+			bool Matches(Guid? configuredId) => configuredId == reference.ApplicationFormDefinitionId ||
+				configuredId.HasValue && AdmissionFormVersionFamilyService.AreSuccessiveVersions(byForm.GetValueOrDefault(configuredId.Value), reference.Registration);
+			foreach (var linked in linkedStages.Where(item => !Matches(item.FormId)))
 			{
 				var form = byForm.GetValueOrDefault(linked.FormId!.Value);
 				if (form == null || form.Status != AdmissionFormStatus.Published)
@@ -321,7 +324,7 @@ public class AdmissionOfferingReadService(
 					});
 			}
 			if (linkedStages.Select(item => item.FormId).Distinct().Count() > 1 ||
-				reference.ApplicationFormDefinitionId.HasValue && linkedStages.Any(item => item.FormId != reference.ApplicationFormDefinitionId))
+				reference.ApplicationFormDefinitionId.HasValue && linkedStages.Any(item => !Matches(item.FormId)))
 				blockers.Add(new(AdmissionOfferingValidationCodes.WorkflowFormMismatch,
 					"Open the workflow and set every Registration Form stage to the same published form version, then select that workflow in this offering.")
 				{

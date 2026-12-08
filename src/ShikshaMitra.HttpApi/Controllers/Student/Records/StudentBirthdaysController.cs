@@ -19,6 +19,6 @@ public class StudentBirthdaysController(IStudentBirthdayAppService service) : Ab
 		Result.Success(await service.GetListAsync(input));
 
 	[HttpGet("options")]
-	public async Task<Result<StudentDirectoryOptionsDto>> GetOptionsAsync([FromQuery] Guid academicYearId) =>
-		Result.Success(await service.GetOptionsAsync(academicYearId));
+	public async Task<Result<StudentDirectoryOptionsDto>> GetOptionsAsync([FromQuery] Guid academicYearId, [FromQuery] bool assignedOnly = false) =>
+		Result.Success(await service.GetOptionsAsync(academicYearId, assignedOnly));
 }

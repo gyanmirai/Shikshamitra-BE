@@ -32,10 +32,13 @@ public class AdmissionOfferingConfigurationUsageService(
 
 	public async Task RecordAsync(AdmissionOffering? offering)
 	{
-		if (offering == null || offering.GetProperty<bool>(UsageProperty)) return;
+		if (offering == null) return;
 		var capturedContext = CaptureContext(offering);
-		await configurationLock.AcquireAndRefreshAsync(offering);
-		if (!Equals(capturedContext, CaptureContext(offering)))
+		// Concurrent intakes share the read lock once first usage has been recorded.
+		// Rollout and the first usage write both require the exclusive lock.
+		var used = offering.GetProperty<bool>(UsageProperty);
+		await configurationLock.AcquireAndRefreshAsync(offering, shared: used);
+		if (!Equals(capturedContext, CaptureContext(offering)) || (used && !offering.GetProperty<bool>(UsageProperty)))
 			throw new BusinessException(AdmissionErrorCodes.OfferingConcurrencyConflict,
 				"The admission setup changed while intake was starting. Refresh the offering and try again.");
 		// Another first intake may already have recorded usage while this request waited for the transaction lock.

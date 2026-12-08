@@ -1,7 +1,6 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -24,22 +23,26 @@ public sealed record StudentModuleDashboardFilter(Guid YearId, Guid? BoardId, Gu
 
 [RemoteService(false)]
 public partial class StudentModuleDashboardAdminReader(StudentDirectoryQueryService directory, StudentRecordsEnrollmentScopeService enrollmentScope,
-	StudentDirectoryOptionsService options, StudentOnboardingAppService onboarding, StudentRecordChangeAppService changes,
+	StudentDirectoryOptionsService options, StudentOnboardingAppService onboarding,
 	AdmissionApplicationScopeAccessService applicationScope, AdmissionInquiryScopeAccessService inquiryScope,
 	IRepository<AdmissionCycle, Guid> cycles, IRepository<AdmissionOffering, Guid> offerings,
 	IRepository<AdmissionApplication, Guid> applications, IRepository<AdmissionInquiryFollowUp, Guid> followUps,
-	IRepository<StudentRecordChange, Guid> recordChanges, IStudentRepository students) : ApplicationService
+	IStudentRepository students) : ApplicationService
 {
-	public async Task FillAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardContextDto context, StudentModuleDashboardFilter filter)
+	public async Task FillAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardContextDto context,
+		StudentModuleDashboardFilter filter, DateOnly? attendanceDate = null)
 	{
 		switch (result.Key)
 		{
 			case "records":
-				if (context.Links.Any(l => l.Id == "directory")) await FillRecordsAsync(result, filter);
-				if (context.Links.Any(l => l.Id == "changes")) await FillChangesAsync(result, filter);
+				if (context.Links.Any(l => l.Id == "directory"))
+				{
+					if (context.Mode == "principal") await FillPrincipalRecordsAsync(result, filter);
+					else await FillRecordsAsync(result, filter);
+				}
 				break;
 			case "admissions": await FillAdmissionsAsync(result, context, filter); break;
-			case "attendance": await FillAttendanceAsync(result, context, filter); break;
+			case "attendance": await FillAttendanceAsync(result, context, filter, attendanceDate); break;
 		}
 	}
 
@@ -52,6 +55,15 @@ public partial class StudentModuleDashboardAdminReader(StudentDirectoryQueryServ
 
 	private static StudentModuleDashboardMetricDto Metric(string id, string label, int value, string href, string permission, string tone = "neutral") =>
 		new() { Id = id, Label = label, Value = value, Href = href, Permission = permission, Tone = value == 0 ? "neutral" : tone };
+
+	private async Task FillPrincipalRecordsAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardFilter filter)
+	{
+		var active = await directory.GetPopulationAsync(new StudentDirectoryRequest {
+			AcademicYearId = filter.YearId, Population = "Active", ActiveEnrollmentOnly = true,
+			BoardId = filter.BoardId, MediumId = filter.MediumId, StandardId = filter.StandardId, DivisionId = filter.DivisionId });
+		result.Metrics.Add(Metric("classStrengthActive", "Active students", await AsyncExecuter.CountAsync(active),
+			filter.Link("/student/records/directory?population=Active", "class-strength"), P.Records_StudentList.View));
+	}
 
 	private async Task FillRecordsAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardFilter filter)
 	{
@@ -75,17 +87,5 @@ public partial class StudentModuleDashboardAdminReader(StudentDirectoryQueryServ
 			Divisions = g.OrderBy(s => names.Divisions.FirstOrDefault(d => d.Id == s.DivisionId)?.Name).Select(s => new StudentModuleDashboardDivisionStrengthDto {
 				DivisionId = s.DivisionId, Label = names.Divisions.FirstOrDefault(d => d.Id == s.DivisionId)?.Name ?? "Unassigned division", Students = s.Count,
 				Href = s.DivisionId.HasValue && g.Key.HasValue ? (filter with { StandardId = g.Key, DivisionId = s.DivisionId }).Link("/student/records/directory?population=Active", "directory") : "" }).ToList() }).ToList();
-	}
-
-	private async Task FillChangesAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardFilter filter)
-	{
-		if (!await AuthorizationService.IsGrantedAsync(P.Records_Changes.Approve)) return;
-		var studentQuery = await enrollmentScope.ApplyStudentScopeAsync(await students.GetQueryableWithoutAutoIncludesAsync());
-		studentQuery = studentQuery.Where(s => (!filter.BoardId.HasValue || s.AcademicBoardId == filter.BoardId) && (!filter.MediumId.HasValue || s.AcademicMediumId == filter.MediumId) &&
-			(!filter.StandardId.HasValue || s.StandardId == filter.StandardId) && (!filter.DivisionId.HasValue || s.DivisionId == filter.DivisionId));
-		var query = (await recordChanges.GetQueryableAsync()).Where(c => c.TenantId == CurrentTenant.Id && c.AcademicYearId == filter.YearId && studentQuery.Any(s => s.Id == c.StudentId));
-		query = await changes.FilterApprovableAsync(query);
-		result.WorkGroups.Add(Metric("recordApprovals", "Record changes awaiting your approval", await AsyncExecuter.CountAsync(query),
-			filter.Link("/student/records/changes", "approvable"), P.Records_Changes.View, "warning"));
 	}
 }

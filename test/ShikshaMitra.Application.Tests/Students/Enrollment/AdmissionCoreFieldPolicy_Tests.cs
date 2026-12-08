@@ -221,4 +221,39 @@ public class AdmissionCoreFieldPolicy_Tests
 		var draft = new CreateUpdateAdmissionFormDto { Purpose = AdmissionFormPurpose.Inquiry };
 		AdmissionCoreFieldPolicy.Validate(draft).ShouldBeEmpty();
 	}
+
+	[Theory]
+	[InlineData("label")]
+	[InlineData("options")]
+	[InlineData("order")]
+	[InlineData("section")]
+	[InlineData("help")]
+	[InlineData("translation")]
+	public void Editing_a_saved_draft_cannot_change_a_protected_field(string change)
+	{
+		var saved = new CreateUpdateAdmissionFormDto { Purpose = AdmissionFormPurpose.Registration };
+		AdmissionCoreFieldPolicy.PrepareNew(saved);
+		var draft = System.Text.Json.JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(
+			System.Text.Json.JsonSerializer.Serialize(saved))!;
+		var section = draft.Sections.Single();
+		var field = section.Fields.Single(item => item.BindingKey == "Applicant.Gender");
+		if (change == "label") field.Label = "Changed";
+		if (change == "options") field.OptionsJson = "[]";
+		if (change == "order") field.DisplayOrder += 100;
+		if (change == "section") section.Code = "MOVED";
+		if (change == "help") field.HelpText = "Changed";
+		if (change == "translation") field.Translations["hi"] = new() { Label = "Changed" };
+		Should.Throw<Volo.Abp.BusinessException>(() => AdmissionCoreFieldPolicy.EnsureUnchanged(saved, draft));
+	}
+
+	[Fact]
+	public void New_custom_questions_can_be_added_beside_protected_fields()
+	{
+		var saved = new CreateUpdateAdmissionFormDto { Purpose = AdmissionFormPurpose.Registration };
+		AdmissionCoreFieldPolicy.PrepareNew(saved);
+		var draft = System.Text.Json.JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(
+			System.Text.Json.JsonSerializer.Serialize(saved))!;
+		draft.Sections.Single().Fields.Add(new() { Code = "PREVIOUS_SCHOOL", Label = "Previous school", DisplayOrder = 10 });
+		Should.NotThrow(() => AdmissionCoreFieldPolicy.EnsureUnchanged(saved, draft));
+	}
 }

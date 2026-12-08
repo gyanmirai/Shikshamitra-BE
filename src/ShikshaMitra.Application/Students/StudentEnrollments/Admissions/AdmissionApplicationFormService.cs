@@ -498,6 +498,7 @@ public partial class AdmissionApplicationFormService(
 		IReadOnlyCollection<AdmissionFormFieldDefinition> fields)
 	{
 		var experience = AdmissionFormMetadataStore.ReadExperience(definition);
+		var identities = AdmissionFormInheritanceMetadataStore.ReadIdentities(definition);
 		return new AdmissionFormDto
 		{
 			Id = definition.Id, Name = definition.Name, Code = definition.Code, Description = definition.Description,
@@ -523,7 +524,13 @@ public partial class AdmissionApplicationFormService(
 					EntryLabel = sectionExperience?.EntryLabel,
 					Translations = sectionExperience?.Translations ?? new(StringComparer.OrdinalIgnoreCase),
 					Fields = fields.Where(field => field.SectionId == section.Id).OrderBy(field => field.DisplayOrder)
-						.Select(field => MapField(field, sectionExperience?.Fields.GetValueOrDefault(field.Code))).ToList()
+						.Select(field =>
+						{
+							var result = MapField(field, sectionExperience?.Fields.GetValueOrDefault(field.Code));
+							result.FieldIdentity = AdmissionFormInheritanceMetadataStore.Identity(definition, field, identities);
+							result.TemplateParentAttestation = experience.TemplateParentAttestations.GetValueOrDefault(result.FieldIdentity);
+							return result;
+						}).ToList()
 				};
 			}).ToList()
 		};

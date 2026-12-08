@@ -238,7 +238,8 @@ public partial class AttendanceReadPerformance_Tests
 		LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>() };
 	private AttendanceRegisterQueryService Register(StudentScopeAccessService scope) => new(GetRequiredService<IRepository<StudentEnrollment, Guid>>(),
 		null!, scope, GetRequiredService<IAttendanceDayRepository>(), GetRequiredService<IAttendanceEntryRepository>(), Reports(scope),
-		GetRequiredService<IRepository<Division, Guid>>()) { LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>() };
+		GetRequiredService<IRepository<Division, Guid>>(), GetRequiredService<AttendanceWorkspaceAccessService>())
+		{ LazyServiceProvider = GetRequiredService<IAbpLazyServiceProvider>() };
 	private StudentScopeAccessService Scope(UserScopeContext context)
 	{
 		var scopes = Substitute.For<IUserScopeAccessService>(); scopes.GetCurrentUserScopeAsync().Returns(Task.FromResult(context));

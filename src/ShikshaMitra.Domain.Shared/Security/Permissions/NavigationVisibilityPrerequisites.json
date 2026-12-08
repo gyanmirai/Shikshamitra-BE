@@ -206,6 +206,7 @@
   "Students.Admissions.Offers": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],
   "Students.Admissions.Payments": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],
   "Students.Admissions.Reviews": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],
+  "Students.Admissions.Reports": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],
   "Students.Admissions.Seats": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],
   "Students.Admissions.Workflows": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],
   "Students.Attendance.LeaveAndAbsent": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Attendance"]],

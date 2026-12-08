@@ -90,6 +90,7 @@ public class ConfirmAdmissionInquiryFamilyDto
 
 public class CreateAdmissionInquiryDto
 {
+	public Guid? ExpectedInquiryFormId { get; set; }
 	public bool FamilyLinkOnly { get; set; }
 	public bool GuardianResponsibilityConfirmed { get; set; }
 	public AdmissionFamilyContactsDto? FamilyContacts { get; set; }
@@ -130,6 +131,8 @@ public class AdmissionInquiryListInput : PagedAndSortedResultRequestDto
 	[System.ComponentModel.DataAnnotations.MaxLength(250)] public string? StandardName { get; set; }
 	public string? StandardNameFilterType { get; set; }
 	public bool DashboardFollowUpsDue { get; set; }
+	/// <summary>Open, untransferred inquiries shown in the Admin Student dashboard.</summary>
+	public bool DashboardOpenOnly { get; set; }
 	public Guid? DivisionId { get; set; }
 	public Guid? AcademicYearId { get; set; }
 	public Guid? BoardId { get; set; }
@@ -168,6 +171,7 @@ public class AdmissionInquiryListInput : PagedAndSortedResultRequestDto
 
 public class UpdateAdmissionInquiryDto
 {
+	public Guid? ExpectedInquiryFormId { get; set; }
 	public bool GuardianResponsibilityConfirmed { get; set; }
 	public Guid? AdmissionOfferingId { get; set; }
 	public Guid? BoardId { get; set; }

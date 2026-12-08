@@ -99,6 +99,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 					ConcurrencyStamp = existingLink.ConcurrencyStamp
 				});
 			updatedLink.InquiryFormDefinitionId.ShouldBe(offering.InquiryFormDefinitionId);
+			SubmitPublicAdmissionInquiryDto originalRequest;
 			using (_currentTenant.Change(null))
 			using (_principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity())))
 			{
@@ -119,8 +120,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 						FormValues = [new() { FieldCode = "APPLICANT_FIRST_NAME", ValueJson = "\"Aarav\"" }]
 					}));
 				missing.Code.ShouldBe(AdmissionApplicationErrorCodes.ValidationFailed);
-				await service.SubmitPublicAsync(existingLink.Token, new SubmitPublicAdmissionInquiryDto
+				originalRequest = new SubmitPublicAdmissionInquiryDto
 				{
+					RequestId = Guid.NewGuid(), ExpectedInquiryFormId = context.Form.Id,
 					AdmissionOfferingId = offering.Id, BoardId = offering.BoardId,
 					MediumId = offering.MediumId, StandardId = offering.StandardId,
 					GuardianFirstName = "Meera", ConsentToContact = true,
@@ -132,7 +134,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 						new() { FieldCode = "GUARDIAN_MOBILE", ValueJson = "\"9876543211\"" },
 						new() { FieldCode = "LEARNING_NOTES", ValueJson = "\"Enjoys reading\"" }
 					]
-				});
+				};
+				await service.SubmitPublicAsync(existingLink.Token, originalRequest);
 			}
 			var saved = (await inquiries.GetListAsync(item =>
 				item.AdmissionCycleId == offering.AdmissionCycleId && item.NormalizedPhone == "9876543211"))
@@ -145,6 +148,28 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			detail.FormResponseDefinitionId.ShouldBe(offering.InquiryFormDefinitionId);
 			detail.FormAnswers.ShouldContain(answer => answer.FieldCode == "LEARNING_NOTES" &&
 				answer.Value == "Enjoys reading");
+			var draft = await _formAppService.CreateNewVersionAsync(offering.InquiryFormDefinitionId!.Value);
+			var edit = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			edit.Description = "Updated Inquiry";
+			draft = await _formAppService.UpdateAsync(draft.Id, edit);
+			await ApplyFormVersionAsync(draft.Id);
+			using (_currentTenant.Change(null))
+			using (_principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity())))
+			{
+				var updated = await service.GetPublicAsync(existingLink.Token, offering.Id);
+				updated.Form.ShouldNotBeNull().Id.ShouldBe(draft.Id);
+				await service.SubmitPublicAsync(existingLink.Token, originalRequest);
+				var stale = await Should.ThrowAsync<BusinessException>(() => service.SubmitPublicAsync(existingLink.Token, new()
+				{
+					AdmissionOfferingId = offering.Id, BoardId = offering.BoardId, MediumId = offering.MediumId, StandardId = offering.StandardId,
+					RequestId = Guid.NewGuid(), ExpectedInquiryFormId = saved.FormResponseDefinitionId, ConsentToContact = true
+				}));
+				stale.Code.ShouldBe(AdmissionErrorCodes.OfferingConcurrencyConflict);
+			}
+			(await inquiries.GetAsync(saved.Id)).FormResponseDefinitionId.ShouldBe(offering.InquiryFormDefinitionId);
+			var count = await WithUnitOfWorkAsync(() => inquiries.CountAsync(item =>
+				item.AdmissionOfferingId == offering.Id && item.NormalizedPhone == "9876543211"));
+			count.ShouldBe(1);
 		});
 
 	[Fact]

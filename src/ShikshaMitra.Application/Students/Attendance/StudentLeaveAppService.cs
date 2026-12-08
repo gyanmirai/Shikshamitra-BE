@@ -75,7 +75,16 @@ public class StudentLeaveAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.View)]
-	public async Task<StudentLeaveStatusCountsDto> GetStatusCountsAsync(GetStudentLeaveListInput input)
+	public Task<StudentLeaveStatusCountsDto> GetStatusCountsAsync(GetStudentLeaveListInput input) => ReadStatusCountsAsync(input);
+
+	internal async Task<long> CountAssignedPendingAsync(Guid academicYearId, Guid[] divisionIds)
+	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.View);
+		if (divisionIds.Length == 0) return 0;
+		return (await ReadStatusCountsAsync(new() { AcademicYearId = academicYearId }, divisionIds)).PendingCount;
+	}
+
+	private async Task<StudentLeaveStatusCountsDto> ReadStatusCountsAsync(GetStudentLeaveListInput input, Guid[]? divisionIds = null)
 	{
 		var scopedStudentIds = await GetScopedStudentIdsAsync(input);
 		var tableFilters = ParseTableFilters(input.TableFilters)
@@ -91,7 +100,7 @@ public class StudentLeaveAppService(
 			input.EndDate,
 			scopedStudentIds,
 			CurrentTenant.Id,
-			tableFilters: tableFilters)).ToDictionary(row => row.Status, row => row.Count);
+			tableFilters: tableFilters, divisionIds: divisionIds)).ToDictionary(row => row.Status, row => row.Count);
 
 		return new StudentLeaveStatusCountsDto
 		{

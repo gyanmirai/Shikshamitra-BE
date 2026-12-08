@@ -12,9 +12,9 @@ public class StudentModuleVisibilityPermissionContract_Tests
 	[Fact]
 	public void House_management_registers_exactly_three_canonical_actions()
 	{
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(35);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(36);
 		var actions = ShikshaMitraSubmodulePermissions.Students.Submodules.Values.SelectMany(item => item.Permissions).ToArray();
-		actions.Length.ShouldBe(117);
+		actions.Length.ShouldBe(119);
 		actions.Distinct().Count().ShouldBe(actions.Length);
 		const string feature = "Students.Records.HouseManagement";
 		ShikshaMitraSubmodulePermissions.Students.Submodules.ShouldContainKey(feature);
@@ -72,7 +72,7 @@ public class StudentModuleVisibilityPermissionContract_Tests
 			{
 				var expected = submoduleName switch
 				{
-					"Students.Portal.ProfilePhoto" => new[] { $"{submoduleName}.View", $"{submoduleName}.Add" },
+					"Students.Portal.ProfilePhoto" or "Students.Admissions.Reports" => new[] { $"{submoduleName}.View", $"{submoduleName}.Add" },
 					"Students.Records.CertificateTemplates" => new[] { $"{submoduleName}.View", $"{submoduleName}.Add" },
 					"Students.Records.Birthdays" => new[] { $"{submoduleName}.View", $"{submoduleName}.OfficeScope.View" },
 					_ => new[] { $"{submoduleName}.View", $"{submoduleName}.Add", $"{submoduleName}.Delete" }
@@ -86,13 +86,21 @@ public class StudentModuleVisibilityPermissionContract_Tests
 	[Fact]
 	public void Portal_Photo_Adds_One_Feature_And_Two_Leaves_Without_Staff_Visibility()
 	{
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(35);
-		ShikshaMitraSubmodulePermissions.Students.Submodules.Values.Sum(item => item.Permissions.Length).ShouldBe(117);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Count.ShouldBe(36);
+		ShikshaMitraSubmodulePermissions.Students.Submodules.Values.Sum(item => item.Permissions.Length).ShouldBe(119);
 		ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.All.ShouldBe(new[] {
 			"Students.Portal.ProfilePhoto.View", "Students.Portal.ProfilePhoto.Add" });
 		// Mobile Student profile is association-based; it has no configurable staff navigation flag.
 		foreach (var action in ShikshaMitraSubmodulePermissions.Students.Portal_ProfilePhoto.All)
 			NavigationVisibilityPrerequisites.GetPaths(action).ShouldBeEmpty();
+	}
+
+	[Fact]
+	public void Admissions_reports_use_existing_admissions_visibility()
+	{
+		foreach (var action in ShikshaMitraSubmodulePermissions.Students.AdmissionReports.All)
+			NavigationVisibilityPrerequisites.GetPaths(action).Single().ShouldBe(new[] {
+				"ShikshaMitra.Module.Students", "ShikshaMitra.Module.Students.Enrollment" });
 	}
 
 	[Fact]

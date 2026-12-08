@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -29,7 +30,7 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 			BoardId = input.BoardId, MediumId = input.MediumId, StandardId = input.StandardId, DivisionId = input.DivisionId, Status = input.Status, MaxResultCount = 1 });
 		input.SkipCount = 0; input.MaxResultCount = 100;
 		var json = StudentRecordPayloadService.Canonical(JsonSerializer.Serialize(input, StudentRecordPayloadService.JsonOptions));
-		var existing = await jobs.FindAsync(x => x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id && x.ClientKey == input.ClientKey);
+		var existing = await jobs.FindAsync(x => x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id && !x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix) && x.ClientKey == input.ClientKey);
 		if (existing != null)
 		{
 			if (existing.RequestJson != json) throw new BusinessException("Students:Records:IdempotencyConflict");
@@ -43,7 +44,8 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 	public async Task<PagedResultDto<StudentRecordReportJobDto>> GetListAsync(PagedResultRequestDto input)
 	{
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
-		var query = (await jobs.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id);
+		var query = (await jobs.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id &&
+			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix));
 		var count = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Skip(input.SkipCount).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
 		var result = new System.Collections.Generic.List<StudentRecordReportJobDto>();
@@ -67,7 +69,8 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 	private async Task<StudentRecordReportJob> GetOwnedAsync(Guid id)
 	{
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
-		return await jobs.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id);
+		return await jobs.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id &&
+			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix));
 	}
 	private async Task<StudentRecordReportJobDto> MapAsync(StudentRecordReportJob job, System.Collections.Generic.Dictionary<string, string?>? authorityHashes = null)
 	{

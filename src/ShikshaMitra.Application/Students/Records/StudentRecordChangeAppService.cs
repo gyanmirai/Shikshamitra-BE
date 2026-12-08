@@ -39,7 +39,10 @@ public partial class StudentRecordChangeAppService(
 		var query = (await changes.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && studentQuery.Any(s => s.Id == x.StudentId));
 		if (input.StudentId.HasValue) query = query.Where(x => x.StudentId == input.StudentId);
 		if (input.AcademicYearId.HasValue) query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
+		var section = input.Section?.Trim();
+		if (!string.IsNullOrEmpty(section)) query = query.Where(x => x.Section == section);
 		if (!string.IsNullOrEmpty(input.Status)) query = query.Where(x => x.Status == input.Status);
+		if (input.InProgressOnly) query = query.Where(x => x.Status == "Pending" || x.Status == "Approved" || x.Status == "Scheduled");
 		if (input.CreatedFrom is { } createdFrom)
 		{
 			var from = Clock.Kind == DateTimeKind.Utc ? createdFrom.UtcDateTime : createdFrom.LocalDateTime;
@@ -68,9 +71,11 @@ public partial class StudentRecordChangeAppService(
 		var canApprove = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Approve);
 		var canCancel = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Cancel);
 		var actorNames = await GetActorNamesAsync(items.Select(x => x.RequestedBy).Concat(pageDecisions.Select(x => x.ActorId)).Distinct().ToArray());
+		var includeFamilyEmailRelationships = input.StudentId.HasValue && section == "family" && input.InProgressOnly;
 		foreach (var item in items) result.Add(await MapAsync(item, includePayload: false, pageStudents[item.StudentId],
 			yearPolicies[item.AcademicYearId], roles, pageDecisions.Where(x => x.ChangeId == item.Id).ToList(), canApprove, canCancel, actorNames,
-			pageStudents[item.StudentId].AcademicYearId is { } currentYear ? yearPolicies[currentYear] : defaultPolicy));
+			pageStudents[item.StudentId].AcademicYearId is { } currentYear ? yearPolicies[currentYear] : defaultPolicy,
+			includeFamilyEmailRelationships));
 		return new(count, result);
 	}
 	public async Task<StudentRecordChangeDto> GetAsync(Guid id) => await MapAsync(await GetScopedAsync(id), true);

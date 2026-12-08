@@ -26,7 +26,7 @@ internal static class AdmissionFormInheritanceMetadataStore
 		catch (JsonException) { throw InvalidPolicy(); }
 	}
 
-	public static void Write(AdmissionFormDefinition form, CreateUpdateAdmissionFormDto input)
+	public static Dictionary<string, string> Write(AdmissionFormDefinition form, CreateUpdateAdmissionFormDto input)
 	{
 		if (input.Inheritance?.Enabled == true && input.Purpose != AdmissionFormPurpose.Registration) throw InvalidPolicy();
 		var policy = input.Inheritance;
@@ -50,6 +50,7 @@ internal static class AdmissionFormInheritanceMetadataStore
 			identities[code] = known ?? proposed ?? "custom:" + stableFieldId.ToString("D");
 		}
 		form.SetProperty(IdentitiesKey, JsonSerializer.Serialize(identities, JsonOptions));
+		return identities;
 	}
 
 	internal static AdmissionFormInheritancePolicyDto ForRegistrationDraft(AdmissionFormInheritancePolicyDto policy) => new()
@@ -77,10 +78,10 @@ internal static class AdmissionFormInheritanceMetadataStore
 		}
 	}
 
-	public static string Identity(AdmissionFormDefinition form, AdmissionFormFieldDefinition field)
+	public static string Identity(AdmissionFormDefinition form, AdmissionFormFieldDefinition field, Dictionary<string, string>? identities = null)
 	{
 		if (field.BindingType == AdmissionFormBindingType.System) return "system:" + field.BindingKey?.ToUpperInvariant();
-		return ReadIdentities(form).GetValueOrDefault(field.Code) ?? "custom:" + form.Code.ToUpperInvariant() + ":" + field.Code.ToUpperInvariant();
+		return (identities ?? ReadIdentities(form)).GetValueOrDefault(field.Code) ?? "custom:" + form.Code.ToUpperInvariant() + ":" + field.Code.ToUpperInvariant();
 	}
 
 	public static void Copy(AdmissionFormDefinition source, AdmissionFormDefinition target)
@@ -99,7 +100,7 @@ internal static class AdmissionFormInheritanceMetadataStore
 		}
 	}
 
-	private static Dictionary<string, string> ReadIdentities(AdmissionFormDefinition form)
+	internal static Dictionary<string, string> ReadIdentities(AdmissionFormDefinition form)
 	{
 		var json = form.GetProperty<string>(IdentitiesKey);
 		if (string.IsNullOrWhiteSpace(json)) return new(StringComparer.OrdinalIgnoreCase);

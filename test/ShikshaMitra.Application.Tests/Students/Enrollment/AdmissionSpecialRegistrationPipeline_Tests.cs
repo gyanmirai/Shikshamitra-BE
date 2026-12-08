@@ -11,6 +11,27 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Pipeline_stage_counts_match_owner_list_before_and_after_decision() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var offering = await CreateSpecialRegistrationOfferingAsync(AdmissionTrack.Rte, AdmissionEntryMode.DirectRegistration);
+			var input = SpecialRegistrationInput(offering.Id);
+			input.ApplicantDateOfBirth = new DateTime(2015, 12, 5);
+			var application = await _applicationAppService.StartDirectRegistrationAsync(input);
+			var filter = new AdmissionPipelineListInput { AdmissionOfferingId = offering.Id };
+			var reader = GetRequiredService<AdmissionPipelineReadService>();
+			var summary = await WithUnitOfWorkAsync(() => reader.GetStageCountsAsync(filter));
+			summary.Sum(stage => stage.Value).ShouldBe((int)(await _applicationAppService.GetPipelineAsync(filter)).TotalCount);
+			summary.Single().Id.ShouldEndWith(":FORM");
+			var divided = new AdmissionPipelineListInput { AdmissionOfferingId = offering.Id, DivisionId = Guid.NewGuid() };
+			(await _applicationAppService.GetPipelineAsync(divided)).TotalCount.ShouldBe(0);
+			(await WithUnitOfWorkAsync(() => reader.GetStageCountsAsync(divided))).ShouldBeEmpty();
+			(await _applicationAppService.SubmitAsync(application.Id)).ValidationErrors.ShouldBeEmpty();
+			(await _applicationAppService.GetPipelineAsync(filter)).TotalCount.ShouldBe(0);
+			(await WithUnitOfWorkAsync(() => reader.GetStageCountsAsync(filter))).ShouldBeEmpty();
+		});
+
 	[Theory]
 	[InlineData(AdmissionTrack.Rte, AdmissionEntryMode.DirectRegistration)]
 	[InlineData(AdmissionTrack.Management, AdmissionEntryMode.DirectRegistration)]

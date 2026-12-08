@@ -4,12 +4,64 @@ using System.Threading.Tasks;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Domain.Repositories;
 using Xunit;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Open_inquiry_dashboard_count_reuses_the_scoped_list_population() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var offering = await CreateAvailableOfferingAsync((await CreateAndPublishWorkflowAsync()).Id);
+			var inquiries = GetRequiredService<IAdmissionInquiryAppService>();
+			var dashboardReader = GetRequiredService<AdmissionInquiryAppService>();
+			var inquiry = await inquiries.CreateAsync(ManagedInquiryInput(offering));
+			var cycle = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionCycle, Guid>>().GetAsync(offering.AdmissionCycleId));
+			Task<int> CountOpen(Guid? boardId, Guid? mediumId, Guid? standardId, Guid? divisionId) => WithUnitOfWorkAsync(() =>
+				dashboardReader.CountOpenForDashboardAsync(cycle.AcademicYearId, boardId, mediumId, standardId, divisionId));
+			var filter = new AdmissionInquiryListInput
+			{
+				DashboardOpenOnly = true, AcademicYearId = cycle.AcademicYearId, BoardId = offering.BoardId,
+				MediumId = offering.MediumId, StandardId = offering.StandardId
+			};
+			(await inquiries.GetListAsync(filter)).Items.Single().Id.ShouldBe(inquiry.Id);
+			(await CountOpen(offering.BoardId, offering.MediumId, offering.StandardId, null)).ShouldBe(1);
+			(await CountOpen(null, null, null, null))
+				.ShouldBe((int)(await inquiries.GetListAsync(new() { DashboardOpenOnly = true, AcademicYearId = cycle.AcademicYearId })).TotalCount);
+			filter.DivisionId = Guid.NewGuid();
+			(await inquiries.GetListAsync(filter)).TotalCount.ShouldBe(0);
+			(await CountOpen(offering.BoardId, offering.MediumId, offering.StandardId, filter.DivisionId)).ShouldBe(0);
+			filter.DivisionId = null;
+			var inquiryRepository = GetRequiredService<IRepository<AdmissionInquiry, Guid>>();
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var legacy = await inquiryRepository.GetAsync(inquiry.Id);
+				legacy.SetStatus(AdmissionInquiryStatus.Contacted);
+				await inquiryRepository.UpdateAsync(legacy, true);
+			});
+			(await inquiries.GetListAsync(filter)).TotalCount.ShouldBe(1);
+			inquiry = await inquiries.GetAsync(inquiry.Id);
+			inquiry = await inquiries.UpdateAsync(inquiry.Id, InquiryStatusUpdate(inquiry, AdmissionInquiryStatus.Interested));
+			(await inquiries.GetListAsync(filter)).TotalCount.ShouldBe(1);
+			var transferred = await _applicationAppService.StartAsync(inquiry.ApplicantId!.Value, offering.Id, inquiry.Id);
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var legacy = await inquiryRepository.GetAsync(inquiry.Id);
+				legacy.SetStatus(AdmissionInquiryStatus.FollowUp);
+				await inquiryRepository.UpdateAsync(legacy, true);
+			});
+			(await inquiries.GetListAsync(filter)).TotalCount.ShouldBe(0);
+			(await CountOpen(offering.BoardId, offering.MediumId, offering.StandardId, null)).ShouldBe(0);
+			var pipelineFilter = new AdmissionPipelineListInput { AcademicYearId = cycle.AcademicYearId };
+			(await _applicationAppService.GetPipelineAsync(pipelineFilter)).Items.ShouldContain(item => item.Id == transferred.Id);
+			var pipelineReader = GetRequiredService<AdmissionPipelineReadService>();
+			var stageCounts = await WithUnitOfWorkAsync(() => pipelineReader.GetStageCountsAsync(pipelineFilter));
+			stageCounts.Sum(stage => stage.Value).ShouldBe((int)(await _applicationAppService.GetPipelineAsync(pipelineFilter)).TotalCount);
+		});
+
 	[Fact]
 	public Task Inquiry_redesign_capture_context_should_keep_closed_offering_visible_for_original_form_edit() =>
 		RunCertificationScenarioAsync(async () =>

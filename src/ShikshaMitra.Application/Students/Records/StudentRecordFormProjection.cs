@@ -29,12 +29,27 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 	public async Task<bool> IsAuditMaskedAsync(Guid studentId, string recordedJson)
 	{
 		var recorded = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(recordedJson, StudentRecordPayloadService.JsonOptions)!;
-		var sources = await reader.GetAsync(studentId);
+		var sources = await reader.GetAsync(studentId, null, includeOfferingLayout: recorded.Sources.Any(s => s.ProfileDefinitionId.HasValue));
+		List<StudentRecordOfferingLayout.SavedSchema>? schemas = null;
+		foreach (var previous in recorded.Sources)
+		{
+			var source = sources.SingleOrDefault(x => x.SubmissionId == previous.SubmissionId);
+			if (source == null) return true;
+			if (!previous.ProfileDefinitionId.HasValue) source.OfferingLayout = null;
+			else if (source.OfferingLayout?.Id != previous.ProfileDefinitionId)
+			{
+				schemas ??= StudentRecordOfferingLayout.SavedSchemas(await profiles.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId));
+				source.OfferingLayout = schemas.FirstOrDefault(s => s.SubmissionId == source.SubmissionId &&
+					s.Definition?.Id == previous.ProfileDefinitionId)?.Definition;
+				if (source.OfferingLayout == null) return true;
+			}
+		}
 		await PopulateAsync(studentId, sources, false);
 		foreach (var previous in recorded.Sources)
 		{
 			var source = sources.SingleOrDefault(x => x.SubmissionId == previous.SubmissionId);
 			if (source == null) return true;
+			if (previous.Values.Keys.Except(Fields(source).Select(f => f.Code), StringComparer.OrdinalIgnoreCase).Any()) return true;
 			if (source.FormMaskedFieldCodes.Any(code => previous.Values.TryGetValue(code, out var value) &&
 				StudentRecordCustomDetailsService.HasValue(value) && StudentRecordCustomDetailsService.Unwrap(value) != "Restricted")) return true;
 		}
@@ -52,6 +67,13 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 		var customMasked = !baselineReadable || StudentRecordVisibility.IsMasked(record.Policy, "custom-details", roles);
 		foreach (var year in await reader.GetSourceYearIdsAsync(studentId))
 			customMasked |= StudentRecordVisibility.IsMasked((await access.ReadPolicyAsync(studentId, year)).Policy, "custom-details", roles);
+		await PopulateCoreAsync(studentId, sources, canEdit, compliance, record.Access == "Full", record.Policy, roles, customMasked, null, scope);
+		var evolved = sources.Where(source => source.OfferingLayout != null && source.Definition!.Id != source.OfferingLayout.Id).ToList();
+		if (evolved.Count == 0) return;
+		foreach (var source in sources) StudentRecordOfferingLayout.CaptureSubmission(source);
+		foreach (var source in evolved) StudentRecordOfferingLayout.Apply(source);
+		StudentRecordOfferingLayout.AlignCurrentKeys(sources);
+		await LazyServiceProvider.LazyGetRequiredService<StudentRecordCustomDetailsService>().PopulateCurrentValuesAsync(studentId, sources);
 		await PopulateCoreAsync(studentId, sources, canEdit, compliance, record.Access == "Full", record.Policy, roles, customMasked, null, scope);
 	}
 	internal async Task PopulateForPortalAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources, Func<string, Task<JsonObject>> readSection)
@@ -92,8 +114,9 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 			else await currentRules.RefreshAsync(studentId, sources, scope, allFields: true);
 		}
 		else await currentRules.RefreshForPortalAsync(studentId, sources, readSection);
-		var stored = await profiles.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId);
+		var stored = await LazyServiceProvider.LazyGetRequiredService<StudentRecordCustomDetailsService>().ReadStoredProfileAsync(studentId);
 		var atoms = stored == null ? new Dictionary<string, JsonElement>() : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(stored.ValuesJson) ?? [];
+		var previousSchemas = sources.Any(s => s.Definition?.Id != s.FormDefinitionId) ? StudentRecordOfferingLayout.SavedSchemas(stored) : [];
 		JsonObject? family = null;
 		foreach (var source in sources)
 		{
@@ -119,6 +142,8 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 					source.CurrentValues[field.Code] = JsonSerializer.SerializeToElement("Restricted");
 					source.OriginalValues[field.Code] = JsonSerializer.SerializeToElement("Restricted");
 				}
+				else if (source.Definition?.Id != source.FormDefinitionId && StudentRecordOfferingLayout.IsParentAttestation(field))
+					source.CurrentValues[field.Code] = source.OriginalValues.GetValueOrDefault(field.Code, JsonSerializer.SerializeToElement<object?>(null));
 				else if (field.FieldType == AdmissionFormFieldType.File || field.BindingKey == "Applicant.ProfilePhoto" || IsPhotoFormat(field))
 				{
 					field.DefaultValue = null;
@@ -134,6 +159,16 @@ public class StudentRecordFormProjection(StudentRecordCurrentRuleReader currentR
 					foreach (var values in new[] { source.CurrentValues, source.OriginalValues })
 						if (values.TryGetValue(field.Code, out var value))
 						{ var raw = StudentRecordCustomDetailsService.Unwrap(value); values[field.Code] = JsonSerializer.SerializeToElement(raw.Length >= 4 ? "********" + raw[^4..] : "Restricted"); }
+			}
+			if (previousSchemas.Count > 0 && fullAccess && source.Definition?.Id != source.FormDefinitionId)
+			{
+				var sourcePolicy = (await access.ReadPolicyAsync(studentId, source.AcademicYearId)).Policy;
+				StudentRecordOfferingLayout.AppendPreviousValues(source, previousSchemas, atoms, field =>
+				{
+					var target = field.BindingType == AdmissionFormBindingType.System ? Target(field.BindingKey) : null;
+					return target.HasValue ? !StudentRecordVisibility.IsMasked(recordPolicy, target.Value.Section, roles) &&
+						!StudentRecordVisibility.IsMasked(sourcePolicy, target.Value.Section, roles) : !customMasked;
+				});
 			}
 		}
 	}

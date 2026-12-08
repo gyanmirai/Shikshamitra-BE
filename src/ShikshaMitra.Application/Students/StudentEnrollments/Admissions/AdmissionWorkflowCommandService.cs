@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 
@@ -141,18 +142,47 @@ public class AdmissionWorkflowCommandService(
 		return validation;
 	}
 
-	public async Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp)
+	internal async Task<AdmissionPublicationImpactDto> GetPublicationImpactAsync(Guid id)
 	{
+		var workflow = await definitionStore.GetAsync(id);
+		var impact = await Deployment.WorkflowAsync(workflow);
+		var validation = await validationService.ValidateAsync(workflow, checkPublishedVersion: true);
+		impact.BlockingReasons.AddRange(validation.Issues.Where(issue => issue.Severity == AdmissionWorkflowValidationSeverity.Error)
+			.Select(issue => issue.Message).Except(impact.BlockingReasons, StringComparer.Ordinal));
+		return impact;
+	}
+
+	private AdmissionVersionDeploymentService Deployment => LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>();
+
+	public Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp) => PublishCoreAsync(id, concurrencyStamp, null);
+
+	internal Task<AdmissionWorkflowDto> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input) =>
+		PublishCoreAsync(id, input.ConcurrencyStamp, input);
+
+	private async Task<AdmissionWorkflowDto> PublishCoreAsync(Guid id, string? concurrencyStamp, ApplyAdmissionVersionDto? request)
+	{
+		await Deployment.LockAsync();
 		await AcquirePublicationLockAsync(id);
 		var workflow = await definitionStore.GetAsync(id);
 		if (workflow.Status == AdmissionWorkflowStatus.Published)
+		{
+			if (request != null && workflow.GetProperty<string>(AdmissionFormVersionFamilyService.AppliedReview) != request.ReviewToken)
+				throw AdmissionVersionDeploymentService.Blocked("This version was published using a different review. Refresh the page.");
 			return await definitionStore.GetDtoAsync(workflow);
+		}
 		EnsureConcurrency(workflow, concurrencyStamp);
 		if (workflow.Status is not (AdmissionWorkflowStatus.Draft or AdmissionWorkflowStatus.Validated or
 			AdmissionWorkflowStatus.Approved or AdmissionWorkflowStatus.Scheduled))
 			throw new BusinessException(AdmissionWorkflowErrorCodes.InvalidGovernanceTransition);
 		await EnsureNameAvailableAsync(workflow.Name, workflow.Code);
 		await EnsureValidAsync(workflow, checkPublishedVersion: true);
+		if (request != null)
+		{
+			await Deployment.WorkflowAsync(workflow, request);
+			workflow.SetProperty(AdmissionFormVersionFamilyService.AppliedReview, request.ReviewToken);
+		}
+		else if (workflow.Version > 1 && await Deployment.HasLinkedWorkflowsAsync(workflow))
+			throw AdmissionVersionDeploymentService.Blocked("Review changes and impact before applying this version to linked offerings.");
 		if (workflow.Status == AdmissionWorkflowStatus.Draft)
 		{
 			var fromStatus = workflow.Status;

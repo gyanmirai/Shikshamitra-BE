@@ -292,10 +292,12 @@ Responses return the saved array, and the zero-value behavior requires no additi
 | --- | --- | --- |
 | `GET /api/institute-setup/rooms/features` | `{ items: [{ id, name }] }` for the current tenant | Room Management View |
 | `POST /api/institute-setup/rooms/features` | `{ name }`, trimmed, 1 to 100 characters; returns `{ id, name }` | Room Management Add |
+| `PUT /api/institute-setup/rooms/features/{id}` | `{ name }` with the same limits as create. Returns `{ id, name }` and renames the feature on every assigned room. | Room Management Add |
+| `DELETE /api/institute-setup/rooms/features/{id}` | Returns 204 for an unused feature. An assigned feature returns `ShikshaMitra.TenantSettings:RoomFeatureInUse`. | Room Management Delete |
 
-Feature names are unique per tenant after case normalization. Adding an existing name returns the existing entry. Room selections remain string arrays in `features`; saving resolves them to catalogue names and rejects unknown names with `Rooms:UnknownFeature`. Invalid column layouts raise `Rooms:InvalidColumnLayout`. Read and write policies also run on direct room app-service calls.
+Feature names are unique per tenant after case normalization. Adding an existing name returns the existing entry. Renaming to another active name raises `ShikshaMitra.TenantSettings:DuplicateRoomFeature`. Room selections remain string arrays in `features`; saving resolves them to catalogue names and rejects unknown names with `Rooms:UnknownFeature`. Invalid column layouts raise `Rooms:InvalidColumnLayout`. Read and write policies also run on direct room app-service calls.
 
-Apply migration `20261019063242_AddRoomColumnLayoutAndFeatures` before starting the updated API. It adds the layout array, a tenant-owned audited feature catalogue, the ten existing default feature names for existing tenants/host, and valid legacy room feature names. `RoomFeatureDataSeedContributor` seeds missing defaults for newly seeded tenants. Defaults are available choices; rooms do not automatically select every feature.
+Migration `20261019063242_AddRoomColumnLayoutAndFeatures` adds the layout array, the tenant-owned audited feature catalogue, the ten default feature names for existing tenants and the host, and valid legacy room feature names. `RoomFeatureDataSeedContributor` initializes new catalogues and preserves subsequent edits and deletions. Defaults are available choices; rooms do not automatically select every feature.
 
 This table maps the active routes to controllers and contracts.
 

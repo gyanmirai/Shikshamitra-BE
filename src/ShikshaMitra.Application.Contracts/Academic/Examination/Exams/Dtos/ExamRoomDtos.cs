@@ -40,3 +40,9 @@ public class ExamRoomDivisionDto
 public class ExamRoomAssignmentResponseDto : ExamRoomAssignmentRequestDto
 {
 }
+
+public class ExamRoomCapacityDto
+{
+    public Dictionary<Guid, Dictionary<Guid, int>> RequiredSeats { get; set; } = new();
+    public Dictionary<Guid, int> UsableSeats { get; set; } = new();
+}

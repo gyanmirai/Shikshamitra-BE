@@ -326,8 +326,10 @@ public partial class ExamAppService(
 		return new ExamScheduleResponseDto { Subjects = result };
 	}
 
+	[UnitOfWork(true)]
 	public async Task AssignRoomsAsync(Guid examId, ExamRoomAssignmentRequestDto input)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<SeatingNotificationPublication>().LockPublicationAsync(examId);
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
 		await EnsureCanAccessExamAsync(exam);
 		EnsureExamSetupEditable(exam);
@@ -342,14 +344,7 @@ public partial class ExamAppService(
 			return;
 		}
 
-		var assignments = input.Subjects.Select(s => (
-			s.SubjectId,
-			s.Divisions.Select(d => (
-				d.DivisionId,
-				d.RoomIds,
-				d.Capacity
-			)).ToList()
-		)).ToList();
+		var assignments = await ValidateRoomAssignmentsAsync(exam, input.Subjects);
 
 		examManager.AssignRooms(exam, input.IsRoomAssigned, assignments);
 
@@ -1468,6 +1463,19 @@ public partial class ExamAppService(
 			throw new BusinessException("ShikshaMitra.Exam:ScheduleIncomplete")
 				.WithData("IncompleteSubjectCount", incompleteSubjectIds.Count)
 				.WithData("IncompleteSubjectIds", string.Join(", ", incompleteSubjectIds));
+		}
+
+		if (exam.ExamSubjects.Any(subject => subject.RoomAssignments.Count > 0))
+		{
+			await ValidateRoomAssignmentsAsync(exam, exam.ExamSubjects.Select(subject => new ExamRoomSubjectDto
+			{
+				SubjectId = subject.SubjectId,
+				Divisions = subject.RoomAssignments.Select(assignment => new ExamRoomDivisionDto
+				{
+					DivisionId = assignment.DivisionId,
+					RoomIds = assignment.RoomIds
+				}).ToList()
+			}).ToList());
 		}
 	}
 

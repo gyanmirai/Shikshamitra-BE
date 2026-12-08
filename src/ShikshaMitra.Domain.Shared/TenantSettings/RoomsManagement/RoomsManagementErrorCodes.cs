@@ -7,4 +7,6 @@ public static class RoomsManagementErrorCodes
 	public const string FloorInUse = "ShikshaMitra.TenantSettings:FloorInUse";
 	public const string FirstFloorCannotBeRemoved = "ShikshaMitra.TenantSettings:FirstFloorCannotBeRemoved";
 	public const string RoomInUse = "ShikshaMitra.TenantSettings:RoomInUse";
+	public const string RoomFeatureInUse = "ShikshaMitra.TenantSettings:RoomFeatureInUse";
+	public const string DuplicateRoomFeature = "ShikshaMitra.TenantSettings:DuplicateRoomFeature";
 }

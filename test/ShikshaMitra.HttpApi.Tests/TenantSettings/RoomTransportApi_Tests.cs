@@ -76,6 +76,58 @@ public class RoomTransportApi_Tests(RoomTransportTestFactory factory) : IClassFi
 	}
 
 	[Fact]
+	public async Task Feature_edits_update_room_assignments_and_only_unused_features_can_be_deleted()
+	{
+		var (client, input) = await ClientAsync();
+		using var owner = client;
+		var catalogue = Url + "/features";
+		using var created = await owner.PostAsJsonAsync(catalogue, new { name = "Document camera" }, Json);
+		var feature = (await created.Content.ReadFromJsonAsync<RoomFeatureDto>(Json))!;
+		var featureUrl = $"{catalogue}/{feature.Id}";
+		(await owner.PostAsJsonAsync(catalogue, new { name = "Microphone" }, Json)).EnsureSuccessStatusCode();
+		using var duplicate = await owner.PutAsJsonAsync(featureUrl, new { name = "microphone" }, Json);
+		(await duplicate.Content.ReadAsStringAsync()).ShouldContain("DuplicateRoomFeature");
+		input.Features = [feature.Name];
+		using var saved = await owner.PostAsJsonAsync(Url, input, Json);
+		saved.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var room = (await saved.Content.ReadFromJsonAsync<RoomDto>(Json))!;
+
+		(await owner.PutAsJsonAsync(featureUrl, new { name = "Teaching camera" }, Json))
+			.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await owner.GetFromJsonAsync<RoomDto>($"{Url}/{room.Id}", Json))!.Features.ShouldBe(["Teaching camera"]);
+		var blocked = await owner.DeleteAsync(featureUrl);
+		(await blocked.Content.ReadAsStringAsync()).ShouldContain("RoomFeatureInUse");
+
+		input.Features = [];
+		(await owner.PutAsJsonAsync($"{Url}/{room.Id}", input, Json)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await owner.DeleteAsync(featureUrl)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		(await owner.GetFromJsonAsync<Volo.Abp.Application.Dtos.ListResultDto<RoomFeatureDto>>(catalogue, Json))!
+			.Items.ShouldNotContain(item => item.Id == feature.Id);
+		(await owner.PostAsJsonAsync(catalogue, new { name = "Teaching camera" }, Json)).EnsureSuccessStatusCode();
+	}
+
+	[Fact]
+	public async Task Feature_writes_require_room_permissions_and_tenant_ownership()
+	{
+		var (client, _) = await ClientAsync();
+		using var owner = client;
+		var catalogue = Url + "/features";
+		using var created = await owner.PostAsJsonAsync(catalogue, new { name = "Document camera" }, Json);
+		var feature = (await created.Content.ReadFromJsonAsync<RoomFeatureDto>(Json))!;
+		var featureUrl = $"{catalogue}/{feature.Id}";
+		var (other, _) = await ClientAsync();
+		using var foreign = other;
+		(await foreign.PutAsJsonAsync(featureUrl, new { name = "Teaching camera" }, Json))
+			.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await foreign.DeleteAsync(featureUrl)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		owner.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.InstituteSetup.RoomManagement.View);
+		(await owner.PutAsJsonAsync(featureUrl, new { name = "Teaching camera" }, Json))
+			.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await owner.DeleteAsync(featureUrl)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
 	public async Task Multipart_room_and_image_save_together_and_binary_reads_preserve_content_type()
 	{
 		var (client, input) = await ClientAsync();

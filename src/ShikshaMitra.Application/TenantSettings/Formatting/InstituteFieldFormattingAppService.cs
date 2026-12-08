@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.AcademicSetups.Formatting;
+using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using ShikshaMitra.TenantSettings.SchoolDocuments;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp;
@@ -31,6 +32,8 @@ public class InstituteFieldFormattingAppService(InstituteFieldFormattingStore st
 		await CheckAsync(scope, true);
 		Check.NotNull(input, nameof(input));
 		InstituteFieldFormattingCatalog.Validate(scope, input.Fields);
+		if (scope == "rooms")
+			await LazyServiceProvider.LazyGetRequiredService<IRoomFeatureQuery>().LockCatalogueAsync(CurrentTenant.Id);
 		var previous = await store.GetAsync(scope);
 		var changes = input.Fields.ToDictionary(
 			field => field.Key,

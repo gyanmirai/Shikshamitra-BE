@@ -25,6 +25,8 @@ public interface IExamAppService : IApplicationService
 
     Task<ExamRoomAssignmentResponseDto> GetRoomAssignmentsAsync(Guid examId);
 
+    Task<ExamRoomCapacityDto> GetRoomCapacityAsync(Guid examId);
+
     Task<List<ExamSubjectResponseDto>> GetSubjectsAsync(Guid examId);
 
     Task<List<QuestionPaperExamLookupDto>> GetQuestionPaperLookupAsync(QuestionPaperExamLookupInput input);

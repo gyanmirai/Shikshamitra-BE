@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -16,6 +17,8 @@ public class StudentDirectoryRequest : PagedAndSortedResultRequestDto
 	public Guid? StudentId { get; set; }
 	public List<Guid> StudentIds { get; set; } = [];
 	public bool IncludeActiveStudentList { get; set; }
+	public bool IncludePendingDetails { get; set; }
+	public bool ActiveEnrollmentOnly { get; set; }
 	public Guid? BoardId { get; set; }
 	public Guid? MediumId { get; set; }
 	public Guid? AcademicMediumStageId { get; set; }
@@ -46,6 +49,8 @@ public class StudentDirectoryItemDto : EntityDto<Guid>
 	public int? GrNo { get; set; }
 	public int? RollNo { get; set; }
 	public StudentLifeCycleStatusEnum Status { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public int? PendingDetailsCount { get; set; }
 	public Guid? AcademicYearId { get; set; }
 	public bool? IsCurrentAcademicYear { get; set; }
 	public Guid? StandardId { get; set; }

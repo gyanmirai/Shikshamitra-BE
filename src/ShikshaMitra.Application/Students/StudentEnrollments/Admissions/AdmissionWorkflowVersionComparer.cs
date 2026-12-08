@@ -21,7 +21,7 @@ internal static class AdmissionWorkflowVersionComparer
 			workflow.DefaultInquiryFormDefinitionId,
 			Stages = stages.OrderBy(stage => stage.Code, StringComparer.Ordinal).Select(stage => new
 			{
-				stage.Code, stage.Name, stage.Description, stage.StageType, stage.DisplayOrder,
+				stage.Code, stage.Name, stage.Description, StageType = stage.StageType.ToString(), stage.DisplayOrder,
 				stage.IsRequired, stage.AllowManualSkip, stage.IsEntryStage, stage.IsTerminalStage,
 				Configuration = ReadJson(stage.ConfigurationJson)
 			}),

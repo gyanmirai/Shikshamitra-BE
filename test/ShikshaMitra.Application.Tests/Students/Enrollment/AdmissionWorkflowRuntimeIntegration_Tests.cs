@@ -101,7 +101,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var workflowV1 = await CreateAndPublishCurrentWorkflowAsync();
 			var offering = await CreateAvailableOfferingAsync(workflowV1.Id, registrationFormId:
 				AdmissionFormStageAccessService.ReadFormDefinitionId(workflowV1.Stages.Single(stage => stage.IsEntryStage).ConfigurationJson));
-			var aarav = await CreateApplicantAsync("Aarav");
+			var aarav = await CreateApplicantAsync("Aarav", dateOfBirth: new DateTime(2015, 5, 14));
 
 			var aaravApplication = await StartFixtureApplicationAsync(aarav.Id, offering.Id);
 			var aaravRuntime = await _applicationAppService.GetWorkflowAsync(aaravApplication.Id);
@@ -150,26 +150,22 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var v2Input = ToUpdateInput(workflowV2);
 			v2Input.Stages.Single(stage => stage.Code == "ADMISSION").Name = "Enrollment Decision";
 			workflowV2 = await _workflowAppService.UpdateAsync(workflowV2.Id, v2Input);
-			workflowV2 = await _workflowAppService.PublishAsync(workflowV2.Id, workflowV2.ConcurrencyStamp);
+			var impact = await _workflowAppService.GetPublicationImpactAsync(workflowV2.Id);
+			impact.Offerings.Count.ShouldBe(3);
+			workflowV2 = await _workflowAppService.ApplyVersionAsync(workflowV2.Id,
+				new() { ReviewToken = impact.ReviewToken, ConcurrencyStamp = impact.ConcurrencyStamp });
 			var versionHistory = await _workflowAppService.GetVersionHistoryAsync(workflowV2.Id);
 			versionHistory.Count.ShouldBe(2);
 			var versionOneHistory = versionHistory.Single(version => version.Version == 1);
 			versionOneHistory.Stages.Count.ShouldBe(2);
 			versionOneHistory.Transitions.Count.ShouldBe(1);
-			versionOneHistory.OfferingCount.ShouldBe(3);
-			versionOneHistory.CampusCount.ShouldBe(2);
+			versionOneHistory.OfferingCount.ShouldBe(0);
+			versionHistory.Single(version => version.Version == 2).OfferingCount.ShouldBe(3);
+			versionHistory.Single(version => version.Version == 2).CampusCount.ShouldBe(2);
 			versionHistory.Single(version => version.Version == 2).Stages
 				.Single(stage => stage.Code == "ADMISSION").Name.ShouldBe("Enrollment Decision");
 
-			await WithUnitOfWorkAsync(async () =>
-			{
-				var currentOffering = await _offeringRepository.GetAsync(offering.Id);
-				currentOffering.ConfigureReferences(
-					workflowV2.Id,
-					currentOffering.InquiryFormDefinitionId,
-					currentOffering.ApplicationFormDefinitionId);
-				await _offeringRepository.UpdateAsync(currentOffering, autoSave: true);
-			});
+
 
 			var diya = await CreateApplicantAsync("Diya");
 			var diyaApplication = await StartFixtureApplicationAsync(diya.Id, offering.Id);
@@ -414,7 +410,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			{
 				var draft = await _formAppService.CreateNewVersionAsync(formId!.Value);
 				draft.Status.ShouldBe(AdmissionFormStatus.Draft);
-				var published = await _formAppService.PublishAsync(draft.Id, draft.ConcurrencyStamp);
+				var published = await ApplyFormVersionAsync(draft.Id);
 				published.Status.ShouldBe(AdmissionFormStatus.Published);
 			}
 		}
@@ -436,14 +432,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
 			var formV2 = await _formAppService.CreateNewVersionAsync(aaravForm.FormDefinitionId);
 			formV2.Status.ShouldBe(AdmissionFormStatus.Draft);
-			formV2 = await _formAppService.PublishAsync(formV2.Id, formV2.ConcurrencyStamp);
+			formV2 = await ApplyFormVersionAsync(formV2.Id);
 			formV2.Status.ShouldBe(AdmissionFormStatus.Published);
-			await WithUnitOfWorkAsync(async () =>
-			{
-				var currentOffering = await _offeringRepository.GetAsync(offering.Id);
-				currentOffering.ConfigureReferences(currentOffering.WorkflowDefinitionId, currentOffering.InquiryFormDefinitionId, formV2.Id);
-				await _offeringRepository.UpdateAsync(currentOffering, autoSave: true);
-			});
+
 
 			var diya = await CreateApplicantAsync("Diya");
 			var diyaApplication = await StartFixtureApplicationAsync(diya.Id, offering.Id);
@@ -1212,12 +1203,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await _offeringRepository.InsertAsync(offering, autoSave: true);
 	});
 
-	private async Task<AdmissionApplicant> CreateApplicantAsync(string firstName, string? lastName = "Patel")
+	private async Task<AdmissionApplicant> CreateApplicantAsync(string firstName, string? lastName = "Patel", DateTime? dateOfBirth = null)
 	{
 		var family = new AdmissionFamily(Guid.NewGuid(), TestTenantId, $"FAM-{Guid.NewGuid():N}");
 		await _familyRepository.InsertAsync(family, autoSave: true);
 		var applicant = new AdmissionApplicant(
-			Guid.NewGuid(), TestTenantId, family.Id, firstName, null, lastName, new DateTime(2016, 5, 14), "Male", null,
+			Guid.NewGuid(), TestTenantId, family.Id, firstName, null, lastName, dateOfBirth ?? new DateTime(2016, 5, 14), "Male", null,
 			Guid.NewGuid());
 		await _applicantRepository.InsertAsync(applicant, autoSave: true);
 		return applicant;
@@ -1278,6 +1269,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				inquiryApplicantName ?? $"{applicant.FirstName} {applicant.LastName}".Trim(), "9876543210", null,
 				AdmissionInquirySource.Manual, "Integration fixture");
 			inquiry.LinkIdentity(applicant.FamilyId, applicantId);
+			inquiry.PinIntakeVersions(offering);
 			inquiry.SetStatus(AdmissionInquiryStatus.Interested);
 			await GetRequiredService<IRepository<AdmissionInquiry, Guid>>().InsertAsync(inquiry, autoSave: true);
 			return inquiry.Id;

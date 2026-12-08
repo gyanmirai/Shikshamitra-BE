@@ -21,29 +21,39 @@ public class StudentRecordRegistrationReader(
 	IRepository<AdmissionFormInstance, Guid> instances, IRepository<AdmissionFormSubmission, Guid> submissions,
 	IRepository<AdmissionFormDefinition, Guid> forms, IRepository<AdmissionFormSectionDefinition, Guid> sections,
 	IRepository<AdmissionFormFieldDefinition, Guid> fields,
+	IRepository<AdmissionOffering, Guid> offerings,
 	IRepository<StudentCredentialEmailRequest, Guid> emails,
 	IRepository<StudentEnrollment, Guid> allEnrollments,
 	IRepository<StudentOnboardingEvent, Guid> events,
 	StudentRecordsEnrollmentScopeService enrollmentScope) : ApplicationService, ITransientDependency
 {
-	private async Task<IQueryable<RegistrationRow>> GetSourceRowsAsync(Guid studentId, bool scoped)
+	private Task<IQueryable<RegistrationRow>> GetSourceRowsAsync(Guid studentId, bool scoped) =>
+		GetSourceRowsAsync([studentId], scoped);
+
+	private async Task<IQueryable<RegistrationRow>> GetSourceRowsAsync(Guid[] studentIds, bool scoped)
 	{
 		var enrollmentQuery = scoped ? await enrollmentScope.GetQueryableAsync() : await allEnrollments.GetQueryableAsync();
+		return await GetSourceRowsAsync(enrollmentQuery.Where(enrollment => Enumerable.Contains(studentIds, enrollment.StudentId)));
+	}
+
+	private async Task<IQueryable<RegistrationRow>> GetSourceRowsAsync(IQueryable<StudentEnrollment> enrollmentQuery)
+	{
 		var caseQuery = await cases.GetQueryableAsync();
 		var applicationQuery = await applications.GetQueryableAsync();
 		var instanceQuery = await instances.GetQueryableAsync();
 		var formQuery = await forms.GetQueryableAsync();
 		var submissionQuery = await submissions.GetQueryableAsync();
 		var eventQuery = await events.GetQueryableAsync();
+		var offeringQuery = await offerings.GetQueryableAsync();
 		return from enrollment in enrollmentQuery
 			join onboarding in caseQuery on (Guid?)enrollment.Id equals onboarding.StudentEnrollmentId
 			join application in applicationQuery on onboarding.ApplicationId equals application.Id
 			join instance in instanceQuery on application.Id equals instance.ApplicationId
 			join form in formQuery on instance.FormDefinitionId equals form.Id
-			where enrollment.StudentId == studentId && enrollment.TenantId == CurrentTenant.Id &&
-				onboarding.TenantId == CurrentTenant.Id && onboarding.StudentId == studentId &&
+			where enrollment.TenantId == CurrentTenant.Id &&
+				onboarding.TenantId == CurrentTenant.Id && onboarding.StudentId == enrollment.StudentId &&
 				onboarding.AcademicYearId == enrollment.AcademicYearId && onboarding.Status != StudentOnboardingStatus.Cancelled &&
-				application.TenantId == CurrentTenant.Id && (application.StudentId == studentId || application.EnrolledStudentId == studentId) &&
+				application.TenantId == CurrentTenant.Id && (application.StudentId == enrollment.StudentId || application.EnrolledStudentId == enrollment.StudentId) &&
 				(application.Status == AdmissionApplicationStatus.AdmissionFinalized || application.Status == AdmissionApplicationStatus.Enrolled) &&
 				instance.TenantId == CurrentTenant.Id && form.TenantId == CurrentTenant.Id &&
 				form.Purpose == AdmissionFormPurpose.Registration && form.Version == instance.FormVersion &&
@@ -52,14 +62,41 @@ public class StudentRecordRegistrationReader(
 			orderby onboarding.CreationTime, onboarding.Id
 			select new RegistrationRow
 			{
-				ApplicationId = application.Id, ApplicationNumber = application.ApplicationNumber,
+				StudentId = enrollment.StudentId, ApplicationId = application.Id, ApplicationNumber = application.ApplicationNumber,
 				AcademicYearId = enrollment.AcademicYearId, FormInstanceId = instance.Id,
 				FormDefinitionId = form.Id, FinalizedAt = application.FinalizedAt, OnboardingCaseId = onboarding.Id,
+				OfferingFormId = offeringQuery.Where(o => o.Id == application.AdmissionOfferingId && o.TenantId == CurrentTenant.Id)
+					.Select(o => o.ApplicationFormDefinitionId).FirstOrDefault(),
+				InquiryId = application.InquiryId,
+				ApplicantId = application.ApplicantId, OfferingId = application.AdmissionOfferingId, CycleId = application.AdmissionCycleId,
 				ActivatedAt = eventQuery.Where(e => e.TenantId == CurrentTenant.Id && e.OnboardingCaseId == onboarding.Id && e.EventType == "Activated")
 					.OrderBy(e => e.CreationTime).Select(e => (DateTime?)e.CreationTime).FirstOrDefault() ??
 					(enrollment.OnboardingCaseId == onboarding.Id ? (DateTime?)enrollment.CreationTime : onboarding.CompletedAt),
 				OnboardingStatus = onboarding.Status, CompletedAt = onboarding.CompletedAt
 			};
+	}
+
+	internal async Task<(HashSet<Guid> StudentIds, Dictionary<Guid, Guid?> Lineage)> GetOfferingLayoutCandidatesAsync(Guid[] studentIds) =>
+		await GetOfferingLayoutCandidatesAsync(await GetSourceRowsAsync(studentIds, true));
+
+	internal async Task<(HashSet<Guid> StudentIds, Dictionary<Guid, Guid?> Lineage)> GetOfferingLayoutCandidatesAsync(IQueryable<Guid> studentIds)
+	{
+		var scopedEnrollments = await enrollmentScope.GetQueryableAsync();
+		return await GetOfferingLayoutCandidatesAsync(await GetSourceRowsAsync(scopedEnrollments.Where(enrollment => studentIds.Contains(enrollment.StudentId))));
+	}
+
+	private async Task<(HashSet<Guid> StudentIds, Dictionary<Guid, Guid?> Lineage)> GetOfferingLayoutCandidatesAsync(IQueryable<RegistrationRow> rows)
+	{
+		var layouts = (await forms.GetQueryableAsync()).Where(form => form.TenantId == CurrentTenant.Id &&
+			form.Purpose == AdmissionFormPurpose.Registration && form.Status != AdmissionFormStatus.Draft);
+		var candidates = await AsyncExecuter.ToListAsync((from row in rows
+			join layout in layouts on row.OfferingFormId equals (Guid?)layout.Id
+			where row.FormDefinitionId != layout.Id
+			select new { row.StudentId, row.FormDefinitionId, LayoutId = layout.Id }).Distinct());
+		if (candidates.Count == 0) return ([], []);
+		var parents = await ReadLineageAsync();
+		return (candidates.Where(row => Family(row.FormDefinitionId, parents) == Family(row.LayoutId, parents))
+			.Select(row => row.StudentId).ToHashSet(), parents);
 	}
 	internal Task<List<Guid>> GetSourceYearIdsAsync(Guid studentId)
 	{
@@ -96,14 +133,15 @@ public class StudentRecordRegistrationReader(
 			.ThenByDescending(x => x.SubmittedAt).Select(x => x.Id).FirstOrDefault()).Where(id => id != Guid.Empty).ToHashSet());
 	}
 	public Task<List<StudentRecordRegistrationSourceDto>> GetAsync(Guid studentId) => ReadAsync(studentId, true, null);
-	internal Task<List<StudentRecordRegistrationSourceDto>> GetAsync(Guid studentId, StudentRecordRegistrationReadScope scope) =>
-		ReadAsync(studentId, true, scope);
+	internal Task<List<StudentRecordRegistrationSourceDto>> GetAsync(Guid studentId, StudentRecordRegistrationReadScope? scope, bool includeOfferingLayout = false,
+		IReadOnlyDictionary<Guid, Guid?>? layoutLineage = null) => ReadAsync(studentId, true, scope, includeOfferingLayout, layoutLineage);
 	internal async Task<List<StudentRecordRegistrationSourceDto>> GetForPortalAsync(Guid studentId)
 	{
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Portal.StudentPortalAccessService>().ResolveStudentAsync(studentId);
 		return await ReadAsync(studentId, false, null);
 	}
-	private async Task<List<StudentRecordRegistrationSourceDto>> ReadAsync(Guid studentId, bool scoped, StudentRecordRegistrationReadScope? readScope)
+	private async Task<List<StudentRecordRegistrationSourceDto>> ReadAsync(Guid studentId, bool scoped, StudentRecordRegistrationReadScope? readScope,
+		bool includeOfferingLayout = false, IReadOnlyDictionary<Guid, Guid?>? layoutLineage = null)
 	{
 		readScope?.RequireContext(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
 		// Scope and provenance remain fresh; only immutable material behind the exact
@@ -118,13 +156,12 @@ public class StudentRecordRegistrationReader(
 			.ToDictionary(instance => instance.Id);
 		var submissionRows = await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("submissions", instanceIds),
 			() => submissions.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(instanceIds, x.FormInstanceId)));
-		var definitionIds = rows.Select(x => x.FormDefinitionId).Distinct().ToArray();
+		// Tenant-bounded scalar ancestry resolves real version families; labels and reused codes are not identity.
+		var parents = layoutLineage ?? await ReadImmutableAsync(readScope, "lineage", ReadLineageAsync);
+		var definitionIds = rows.SelectMany(x => includeOfferingLayout && x.OfferingFormId.HasValue && Family(x.FormDefinitionId, parents) == Family(x.OfferingFormId.Value, parents)
+			? new[] { x.FormDefinitionId, x.OfferingFormId.Value } : new[] { x.FormDefinitionId }).Distinct().ToArray();
 		var definitions = (await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("definitions", definitionIds),
 			() => forms.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(definitionIds, x.Id)))).ToDictionary(x => x.Id);
-		// Tenant-bounded scalar ancestry resolves real version families; labels and reused codes are not identity.
-		var lineage = await ReadImmutableAsync(readScope, "lineage", async () => await AsyncExecuter.ToListAsync(
-			(await forms.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id).Select(x => new { x.Id, x.ParentVersionId })));
-		var parents = lineage.ToDictionary(x => x.Id, x => x.ParentVersionId);
 		var sectionRows = await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("sections", definitionIds),
 			() => sections.GetListAsync(x => Enumerable.Contains(definitionIds, x.FormDefinitionId)));
 		var fieldRows = await ReadImmutableAsync(readScope, StudentRecordRegistrationReadScope.Key("fields", definitionIds),
@@ -140,21 +177,63 @@ public class StudentRecordRegistrationReader(
 			if (frozen == null) AdmissionEffectiveFormStore.EnsureLegacyAllowed(definition);
 			var dto = frozen?.Definition ?? AdmissionApplicationFormService.MapDefinition(definition,
 				sectionRows.Where(x => x.FormDefinitionId == definition.Id), fieldRows.Where(x => x.FormDefinitionId == definition.Id).ToList());
-			var family = definition.Id;
-			var seen = new HashSet<Guid> { family };
-			while (parents.TryGetValue(family, out var parent) && parent.HasValue && parents.ContainsKey(parent.Value) && seen.Add(parent.Value)) family = parent.Value;
+			var family = Family(definition.Id, parents);
+			AdmissionFormDto? layout = null;
+			if (includeOfferingLayout && row.OfferingFormId is Guid currentId && currentId != definition.Id &&
+				definitions.TryGetValue(currentId, out var current) && current.Purpose == AdmissionFormPurpose.Registration &&
+				current.Status != AdmissionFormStatus.Draft && Family(current.Id, parents) == family)
+			{
+				var currentSections = sectionRows.Where(x => x.FormDefinitionId == currentId).OrderBy(x => x.DisplayOrder).ToList();
+				var currentFields = fieldRows.Where(x => x.FormDefinitionId == currentId).OrderBy(x => x.DisplayOrder).ToList();
+				layout = AdmissionFormAppService.Map(current, currentSections, currentFields);
+				if (layout.Inheritance?.Enabled == true && row.InquiryId.HasValue)
+				{
+					var inquiry = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiry, Guid>>()
+						.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == row.InquiryId.Value &&
+							x.ApplicantId == row.ApplicantId && x.AdmissionOfferingId == row.OfferingId && x.AdmissionCycleId == row.CycleId);
+					if (inquiry == null || !inquiry.FormResponseDefinitionId.HasValue ||
+						frozen?.InquiryFormDefinitionId is Guid capturedId && capturedId != inquiry.FormResponseDefinitionId)
+						throw new Volo.Abp.BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource);
+					var preview = await LazyServiceProvider.LazyGetRequiredService<AdmissionFormInheritanceService>()
+						.ComposeCapturedAsync(current.Id, inquiry);
+					if (!preview.IsValid) throw new Volo.Abp.BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource);
+					AdmissionEffectiveFormResolver.PrepareSourceContext(preview, AdmissionEffectiveFormResolver.ReadInquiryValues(inquiry.FormResponseSnapshotJson));
+					layout = preview.Definition;
+				}
+			}
+			if (includeOfferingLayout && frozen != null)
+			{
+				// Legacy runtime DTOs omitted authoring identities. Match only persisted questions.
+				var originals = fieldRows.Where(x => x.FormDefinitionId == definition.Id).ToDictionary(x => x.Id);
+				foreach (var field in dto.Sections.SelectMany(s => s.Fields))
+					if (field.FieldIdentity == null && originals.TryGetValue(field.Id, out var original))
+						field.FieldIdentity = AdmissionFormInheritanceMetadataStore.Identity(definition, original);
+			}
 			result.Add(new()
 			{
 				ApplicationId = row.ApplicationId, ApplicationNumber = row.ApplicationNumber, AcademicYearId = row.AcademicYearId,
 				FormInstanceId = row.FormInstanceId, SubmissionId = submission.Id, SubmittedAt = submission.SubmittedAt,
 				FinalizedAt = row.FinalizedAt, OnboardingCaseId = row.OnboardingCaseId, ActivatedAt = row.ActivatedAt,
 				OnboardingStatus = row.OnboardingStatus.ToString(), FormDefinitionId = definition.Id, FormFamilyId = family,
-				FormVersion = definition.Version, FormName = definition.Name, Definition = dto,
+				FormVersion = definition.Version, FormName = definition.Name, Definition = dto, OfferingLayout = layout,
 				OriginalValues = ReadValues(dto, submission.SnapshotJson), IsBaseline = row.ApplicationId == baseline
 			});
 		}
 		return result;
 	}
+
+	private async Task<Dictionary<Guid, Guid?>> ReadLineageAsync() => (await AsyncExecuter.ToListAsync(
+		(await forms.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id).Select(x => new { x.Id, x.ParentVersionId })))
+		.ToDictionary(x => x.Id, x => x.ParentVersionId);
+
+	private static Guid Family(Guid id, IReadOnlyDictionary<Guid, Guid?> parents)
+	{
+		var seen = new HashSet<Guid> { id };
+		while (parents.TryGetValue(id, out var parent) && parent.HasValue && parents.ContainsKey(parent.Value) && seen.Add(parent.Value))
+			id = parent.Value;
+		return id;
+	}
+
 	private static Task<T> ReadImmutableAsync<T>(StudentRecordRegistrationReadScope? scope, string key, Func<Task<T>> read) =>
 		scope == null ? read() : scope.ReadImmutableAsync(key, read);
 
@@ -219,11 +298,17 @@ public class StudentRecordRegistrationReader(
 	}
 	private sealed class RegistrationRow
 	{
+		public Guid StudentId { get; set; }
 		public Guid ApplicationId { get; set; }
 		public string ApplicationNumber { get; set; } = "";
 		public Guid AcademicYearId { get; set; }
 		public Guid FormInstanceId { get; set; }
 		public Guid FormDefinitionId { get; set; }
+		public Guid? OfferingFormId { get; set; }
+		public Guid? InquiryId { get; set; }
+		public Guid ApplicantId { get; set; }
+		public Guid OfferingId { get; set; }
+		public Guid CycleId { get; set; }
 		public DateTime? FinalizedAt { get; set; }
 		public Guid OnboardingCaseId { get; set; }
 		public DateTime? ActivatedAt { get; set; }

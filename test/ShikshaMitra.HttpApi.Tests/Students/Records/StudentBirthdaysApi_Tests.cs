@@ -45,6 +45,21 @@ public class StudentBirthdaysApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 		options.GetProperty("data").GetProperty("divisions").GetArrayLength().ShouldBe(0);
 	}
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Assigned_only_does_not_use_office_scope_for_list_or_options()
+	{
+		using var client = CreatePermissionClient(View, OfficeView);
+		var year = $"academicYearId={Factory.SeededAcademicYearId}";
+		var officeOptions = await client.GetFromJsonAsync<JsonElement>($"{BaseUrl}/options?{year}");
+		officeOptions.GetProperty("data").GetProperty("divisions").GetArrayLength().ShouldBeGreaterThan(0);
+
+		var assignedOptions = await client.GetFromJsonAsync<JsonElement>($"{BaseUrl}/options?{year}&assignedOnly=true");
+		assignedOptions.GetProperty("data").GetProperty("divisions").GetArrayLength().ShouldBe(0);
+		var roster = await client.GetFromJsonAsync<JsonElement>($"{BaseUrl}?{year}&assignedOnly=true&period=thisMonth");
+		roster.GetProperty("data").GetProperty("totalCount").GetInt64().ShouldBe(0);
+	}
+
 	[Theory]
 	[InlineData("period=custom&startDate=2026-02-01&endDate=2026-01-01")]
 	[InlineData("period=custom&startDate=2026-01-01&endDate=2027-01-02")]

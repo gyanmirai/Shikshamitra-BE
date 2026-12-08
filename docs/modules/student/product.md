@@ -12,6 +12,10 @@ audience: humans-and-agents
 
 TL;DR: an Admission Offering is the tenant-scoped, auditable configuration that connects one cycle and academic hierarchy to published workflow and form versions.
 
+## Editing a published Admission form or stage
+
+Saving an edit updates a successor draft. Applying the reviewed draft switches every linked offering to the new version for future intake. Each offering keeps its active or inactive status. A closed offering retains its workflow and inquiry routing, while a Registration form update advances the layout available to Student Records. Existing applications keep their captured form and workflow. Any incompatible linked offering blocks the entire publication, with the affected rule and offering shown in the review.
+
 ## Registration print settings and saved answers
 
 Registration forms retain Simple, Boxed Grid or Structured Classic print templates with independent Compact/Spacious spacing and A4/A5/Letter/Legal paper in their existing experience metadata, including school header, photo-space and signature-area flags. Existing definitions without a template retain Simple; new-client forms explicitly choose Boxed Grid.
@@ -74,7 +78,7 @@ Inquiry-only answers such as Relationship to student remain separate, immutable 
 
 ## Parents and the main school contact
 
-Parents are the normal intake path; both parents are not compulsory. New version-1 Inquiry definitions supply six canonical questions: required First name, optional Last name, required Parent name, Parent contact number, Parent email, and Relationship to student (Father, Mother or Guardian). Labels/translations remain editable; bindings, answer types, requiredness and relationship values are protected. Core questions remain visible, editable and nonrepeatable even when moved between sections. A new Guardian primary/main-contact choice requires authenticated staff acknowledgment that neither parent handles school-contact responsibility. Blank parent answers do not prove this condition. The UI uses a confirmation dialog, not a parents-unavailable checkbox. Existing saved Guardian selections and linked accounts remain readable; adding an unselected optional guardian does not itself change the primary contact.
+Parents are the normal intake path; both parents are not compulsory. New version-1 Inquiry definitions supply six canonical questions: required First name, optional Last name, required Parent name, Parent contact number, Parent email, and Relationship to student (Father, Mother or Guardian). The form builder and update API protect the saved labels, translations, settings and placement of core questions. Applicants can enter their answers. Core questions remain visible and nonrepeatable. A new Guardian primary/main-contact choice requires authenticated staff acknowledgment that neither parent handles school-contact responsibility. Blank parent answers do not prove this condition. The UI uses a confirmation dialog, not a parents-unavailable checkbox. Existing saved Guardian selections and linked accounts remain readable; adding an unselected optional guardian does not itself change the primary contact.
 
 The server persists the versioned core policy for new definitions; updates and persisted inheritance previews retain that saved policy even if a client omits its marker.
 Cloning or creating a new version upgrades only the new draft and preserves compatible labels/choices.
@@ -332,8 +336,8 @@ remain stored; a historical scheduled version changes only through an explicit p
 New Version and rollback can save a copy as an editable draft. To publish while the same workflow family has a Published version, the saved definition must differ from that version. Changes to workflow details, linked forms, stages and routes count. Generated record identifiers, version numbers, audit details and equivalent JSON formatting do not. An older definition can publish as a rollback when it differs from the currently published workflow.
 
 Publication continues to record actor/time/status history and supersede a previously published
-version of the same workflow. Existing Offerings and Applications remain pinned to their original
-versions. Validated workflows can still be edited; the first saved change returns them to Draft and
+version of the same workflow. Reviewed publication updates linked offerings in open cycles.
+Saved inquiries and applications keep their assigned versions. Validated workflows can still be edited. The first saved change returns them to Draft and
 clears old validation evidence. Published and historical versions remain immutable. Compatibility
 approval/recovery endpoints retain their existing authorization; they are absent from the current
 builder UI and do not gate immediate publication.
@@ -521,7 +525,7 @@ Finance ownership and monetary behavior are unchanged.
 
 ## Student dashboard
 
-One dashboard serves all authorized identities. Persisted roles select admin, leadership, teacher or common priorities; a role label never grants data access. Existing Dashboard View, exact destination action grants, submodule visibility, active database identity, tenant and current UserScope constrain every section read.
+One dashboard serves all authorized identities. Persisted roles select Admin, Principal, leadership, teacher or common priorities. Admin takes precedence on mixed-role accounts. Existing Dashboard View, exact destination action grants, submodule visibility, active database identity, tenant and current UserScope constrain every section read.
 
 | Section | Definitions |
 |---|---|
@@ -531,6 +535,12 @@ One dashboard serves all authorized identities. Persisted roles select admin, le
 | Attendance | Saved register counts grouped by submitted/draft status and pending leave requests within selected-year enrollment/division scope. These are year work summaries, not daily completeness or attendance percentages. |
 
 Student/Parent-only database roles receive names and relationships from persisted verified portal associations, including existing self-link revocation rules; they receive no staff sections or shortcuts. Mixed staff/portal roles follow staff grants and scope. No grants, seeders, snapshots or migrations are created by a dashboard read. Existing Attendance reports remain authoritative for credit, percentage, cutoff, provisional and missing-day behavior.
+
+The Admin workspace uses the open untransferred Inquiry and pre-decision Pipeline owning populations. Stage counts cover that entire Pipeline, including eligible rows without a recorded stage. Today's attendance groups expected registers into submitted, draft and not started. Submitted registers needing review remain inside submitted and also appear in the pending worklist. The Birthday preview uses today's authorized active roster. The class table counts distinct active enrollments among Directory-eligible active students, with the same cohort available through its Directory link. The Active students KPI retains the Directory's selected-year membership rule for historical records. Recorded Other, missing gender and policy-masked breakdowns stay distinct.
+
+The Principal workspace shares these scoped Inquiry, Pipeline and class-strength populations. It summarizes unfinished and ready setup counts, flags unfinished cases past their due date, and links authorized decision makers to the scoped active Approval-stage application list. The class-strength header counts the same active-enrollment population as its Directory link.
+
+The Class Teacher workspace uses active employee-linked class and division assignments for the selected academic year. Attendance shows dated register status and student counts from submitted registers. Named absence follow-up honors Records visibility and identity masking. Pending leave uses the owning Leave population, and Attendance Trend uses the owning report's credit, completeness and threshold rules. Birthdays reuse the assigned-class view of the active roster. The signed-in role's permissions govern every destination and action.
 
 ## Inquiry-to-Registration field inheritance
 
@@ -571,3 +581,11 @@ Completion does not create students, enrollments, credentials, payments, finance
 Published configuration presence is advisory for the selected context; a matching numbering rule does not establish readiness for all classes.
 The effective starter Records policy is already configured and is identified as a school default.
 Documents, I-Cards and Attendance do not have separate setup stages.
+
+## Admission Reports
+
+The Admissions workspace provides the Activity Overview, Inquiry Register and Follow-ups, Application Register and Pending Actions, Document Verification, and Decisions and Finalization reports and requester-owned XLSX history.
+
+The Overview applies the inclusive school-calendar dates to each event's own timestamp. Current pending totals describe the current queue. The activity counts decision-history events, while the Decisions register shows each application's current outcome. The application submission date uses the first recorded staff submission, with the saved application timestamp as a legacy fallback. Finalization counts the Admissions handoff, and activation counts operational enrollment. Direct registrations participate in application events without an inferred Inquiry.
+
+Applications distinguish observed parent hand-in from staff submission. Document Verification displays Admissions and Student Setup as separate sections, applying each owner's requirement and evidence rules. Summary counts separate pending requirements from applicants with required work remaining.

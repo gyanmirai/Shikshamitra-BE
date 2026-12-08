@@ -16,13 +16,53 @@ namespace ShikshaMitra.Students.Attendance;
 [RemoteService(false)]
 public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid> enrollments,
 	StudentRecordsEnrollmentScopeService enrollmentScopes, StudentScopeAccessService scope,
-	IAttendanceDayRepository days, IAttendanceEntryRepository entries, AttendanceReportService reports, IRepository<Division, Guid> divisions)
+	IAttendanceDayRepository days, IAttendanceEntryRepository entries, AttendanceReportService reports,
+	IRepository<Division, Guid> divisions, AttendanceWorkspaceAccessService assignments)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<AttendanceRegisterDto> ReadAsync(AttendanceRegisterInput input, CancellationToken cancellationToken = default)
 	{
 		using var enrollmentTracking = input.BelowTargetOnly ? enrollments.DisableTracking() : null;
 		var range = await reports.RangeAsync(input.AcademicYearId, input.StartDate, input.EndDate);
+		var assignedDivisions = input.AssignedClassesOnly
+			? (await assignments.AssignedClassesAsync(input.AcademicYearId)).Select(item => item.DivisionId).ToArray()
+			: null;
+		var (query, authorizedPaths) = await ReadCohortAsync(input, range, assignedDivisions, cancellationToken);
+		var ordered = query.OrderBy(e => e.RollNumber).ThenBy(e => e.Id);
+		if (input.BelowTargetOnly)
+			return await ReadBelowTargetPageAsync(input, range, ordered, authorizedPaths, cancellationToken);
+
+		var count = await AsyncExecuter.CountAsync(query, cancellationToken);
+		var members = await AsyncExecuter.ToListAsync(ordered.Skip(input.SkipCount).Take(input.MaxResultCount), cancellationToken);
+		return new() { TotalCount = count, Rows = await BuildRowsAsync(input.AcademicYearId, range.Start, range.End, members,
+			input.StandardId, input.DivisionId, includeDaily: false, allowedPaths: authorizedPaths) };
+	}
+
+	internal async Task<AttendanceReportTrend> ReadTrendAsync(AttendanceRegisterInput input, Guid[] assignedDivisions,
+		CancellationToken cancellationToken = default)
+	{
+		using var enrollmentTracking = enrollments.DisableTracking();
+		var range = await reports.RangeAsync(input.AcademicYearId, input.StartDate, input.EndDate);
+		var trend = new AttendanceReportTrend();
+		if (assignedDivisions.Length == 0) return trend;
+		var (candidates, authorizedPaths) = await ReadCohortAsync(input, range, assignedDivisions, cancellationToken);
+		var ordered = candidates.OrderBy(e => e.RollNumber).ThenBy(e => e.Id);
+		const int batchSize = 100;
+		for (var offset = 0; ; offset += batchSize)
+		{
+			var members = await AsyncExecuter.ToListAsync(ordered.Skip(offset).Take(batchSize), cancellationToken);
+			if (members.Count == 0) break;
+			var rows = await BuildRowsAsync(input.AcademicYearId, range.Start, range.End, members, input.StandardId, input.DivisionId,
+				includeDaily: true, allowedPaths: authorizedPaths);
+			trend.Add(rows);
+			if (members.Count < batchSize) break;
+		}
+		return trend;
+	}
+
+	private async Task<(IQueryable<StudentEnrollment> Members, HashSet<(Guid Standard, Guid Division)> Paths)> ReadCohortAsync(
+		AttendanceRegisterInput input, (DateTime Start, DateTime End) range, Guid[]? assignedDivisions, CancellationToken cancellationToken)
+	{
 		var scopedMembers = await enrollmentScopes.GetQueryableAsync();
 		var selectedDivisions = (await divisions.GetQueryableAsync()).Where(d => d.TenantId == CurrentTenant.Id &&
 			d.Standard.TenantId == CurrentTenant.Id && d.Standard.EducationMediumStage.TenantId == CurrentTenant.Id &&
@@ -32,6 +72,8 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 			(!input.BoardId.HasValue || d.Standard.EducationMediumStage.EducationMedium.EducationBoardId == input.BoardId) &&
 			(!input.EducationMediumId.HasValue || d.Standard.EducationMediumStage.EducationMediumId == input.EducationMediumId) &&
 			(!input.StandardId.HasValue || d.StandardId == input.StandardId) && (!input.DivisionId.HasValue || d.Id == input.DivisionId));
+		if (assignedDivisions != null)
+			selectedDivisions = selectedDivisions.Where(d => Enumerable.Contains(assignedDivisions, d.Id));
 		var scopedDays = (await scope.ApplyCurrentUserAttendanceDayScopeAsync(await days.GetQueryableAsync())).Where(d =>
 			d.TenantId == CurrentTenant.Id && d.AcademicYearId == input.AcademicYearId &&
 			selectedDivisions.Any(division => division.Id == d.DivisionId));
@@ -50,14 +92,7 @@ public class AttendanceRegisterQueryService(IRepository<StudentEnrollment, Guid>
 		var query = (await enrollments.GetQueryableAsync()).Where(e => e.TenantId == CurrentTenant.Id && e.AcademicYearId == input.AcademicYearId &&
 			(scopedMembers.Any(m => m.Id == e.Id) && authorizedDivisions.Any(d => d.Id == e.DivisionId) ||
 			 historicIds.Any(id => id == e.Id) || Enumerable.Contains(historicalEnrollmentIds, e.Id)));
-		var ordered = query.OrderBy(e => e.RollNumber).ThenBy(e => e.Id);
-		if (input.BelowTargetOnly)
-			return await ReadBelowTargetPageAsync(input, range, ordered, authorizedPaths, cancellationToken);
-
-		var count = await AsyncExecuter.CountAsync(query, cancellationToken);
-		var members = await AsyncExecuter.ToListAsync(ordered.Skip(input.SkipCount).Take(input.MaxResultCount), cancellationToken);
-		return new() { TotalCount = count, Rows = await BuildRowsAsync(input.AcademicYearId, range.Start, range.End, members,
-			input.StandardId, input.DivisionId, includeDaily: false, allowedPaths: authorizedPaths) };
+		return (query, authorizedPaths);
 	}
 
 	private async Task<AttendanceRegisterDto> ReadBelowTargetPageAsync(AttendanceRegisterInput input, (DateTime Start, DateTime End) range,

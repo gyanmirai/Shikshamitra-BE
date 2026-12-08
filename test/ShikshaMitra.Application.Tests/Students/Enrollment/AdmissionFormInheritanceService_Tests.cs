@@ -45,7 +45,7 @@ public class AdmissionFormInheritanceService_Tests
 	}
 
 	[Fact]
-	public async Task Exact_source_version_requires_explicit_approval()
+	public async Task Unrelated_source_requires_explicit_approval()
 	{
 		var school = Guid.NewGuid();
 		var approved = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
@@ -53,6 +53,22 @@ public class AdmissionFormInheritanceService_Tests
 		var registration = Registration(school, approved.Id);
 		var result = await Service(school, [registration, approved, otherVersion]).ComposeAsync(registration.Id, otherVersion.Id);
 		result.Issues.ShouldContain(issue => issue.Code == "SourceNotApproved");
+	}
+
+	[Fact]
+	public async Task Reviewed_successor_uses_approved_inheritance_rules_with_the_new_exact_source()
+	{
+		var school = Guid.NewGuid();
+		var original = Form(school, "Original", AdmissionFormPurpose.Inquiry);
+		var next = new AdmissionFormDefinition(Guid.NewGuid(), school, original.Name, original.Code, original.LayoutType,
+			2, original.Id, purpose: AdmissionFormPurpose.Inquiry);
+		AdmissionInquiryVersionApproval.CopyLineage(original, next);
+		next.SetProperty(AdmissionFormVersionFamilyService.AppliedReview, "reviewed");
+		next.Publish(Guid.NewGuid());
+		var registration = Registration(school, original.Id);
+		var result = await Service(school, [registration, original, next]).ComposeAsync(registration.Id, next.Id);
+		result.Issues.ShouldNotContain(issue => issue.Code == "SourceNotApproved");
+		result.InquiryFormDefinitionId.ShouldBe(next.Id);
 	}
 
 	[Fact]

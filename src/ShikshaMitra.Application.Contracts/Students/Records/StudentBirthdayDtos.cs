@@ -8,7 +8,7 @@ namespace ShikshaMitra.Students.Records;
 public interface IStudentBirthdayAppService : IApplicationService
 {
 	Task<StudentBirthdayPageDto> GetListAsync(StudentBirthdayQueryDto input);
-	Task<StudentDirectoryOptionsDto> GetOptionsAsync(Guid academicYearId);
+	Task<StudentDirectoryOptionsDto> GetOptionsAsync(Guid academicYearId, bool assignedOnly = false);
 }
 
 public class StudentBirthdayQueryDto
@@ -18,6 +18,7 @@ public class StudentBirthdayQueryDto
 	public Guid? MediumId { get; set; }
 	public Guid? StandardId { get; set; }
 	public Guid? DivisionId { get; set; }
+	public bool AssignedOnly { get; set; }
 	public string Period { get; set; } = "today";
 	public string? StartDate { get; set; }
 	public string? EndDate { get; set; }

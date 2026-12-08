@@ -31,7 +31,7 @@ public class StudentBirthdayAppService(
 			throw new BusinessException(StudentRecordsErrorCodes.InvalidBirthdayQuery);
 
 		var result = new StudentBirthdayPageDto { SchoolDate = schoolDate, StartDate = start, EndDate = end };
-		var context = await GetContextAsync(input.AcademicYearId);
+		var context = await GetContextAsync(input.AcademicYearId, input.AssignedOnly);
 		if (context == null) return result;
 		ValidateHierarchy(input, context.Options);
 		if (!context.OfficeScope && context.Options.Divisions.Count == 0) return result;
@@ -73,14 +73,14 @@ public class StudentBirthdayAppService(
 		return result;
 	}
 
-	public async Task<StudentDirectoryOptionsDto> GetOptionsAsync(Guid academicYearId)
+	public async Task<StudentDirectoryOptionsDto> GetOptionsAsync(Guid academicYearId, bool assignedOnly = false)
 	{
 		await AuthorizationService.CheckAsync(BirthdayPermissions.View);
-		var context = await GetContextAsync(academicYearId);
+		var context = await GetContextAsync(academicYearId, assignedOnly);
 		return context?.Options ?? new StudentDirectoryOptionsDto();
 	}
 
-	private async Task<BirthdayContext?> GetContextAsync(Guid yearId)
+	private async Task<BirthdayContext?> GetContextAsync(Guid yearId, bool assignedOnly)
 	{
 		await access.EnsureActiveActorAsync();
 		if (yearId == Guid.Empty) throw new BusinessException(StudentRecordsErrorCodes.InvalidBirthdayQuery);
@@ -90,7 +90,7 @@ public class StudentBirthdayAppService(
 		if (options.AcademicYears.Count == 0) return null;
 		var policy = (await policies.ResolveAsync(yearId)).Policy;
 		if (policy.IsMasked("Identity", await access.GetDatabaseRoleNamesAsync())) throw new AbpAuthorizationException();
-		var officeScope = await AuthorizationService.IsGrantedAsync(BirthdayPermissions.OfficeScopeView);
+		var officeScope = !assignedOnly && await AuthorizationService.IsGrantedAsync(BirthdayPermissions.OfficeScopeView);
 
 		if (!officeScope)
 		{

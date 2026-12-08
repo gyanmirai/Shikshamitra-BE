@@ -8,6 +8,56 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public class StudentRecordInheritedIdentity_Tests
 {
+	[Theory]
+	[InlineData("DECLARATION_ACCEPTED", "DECLARATION_ACCEPTED", AdmissionFormFieldType.Checkbox, true)]
+	[InlineData("PHOTO_CONSENT", "PHOTO_CONSENT", AdmissionFormFieldType.Select, true)]
+	[InlineData("CONSENT_GUARDIAN_NAME", "CONSENT_GUARDIAN_NAME", AdmissionFormFieldType.Text, true)]
+	[InlineData("PHOTO_CONSENT", "CUSTOM_PHOTO_POLICY", AdmissionFormFieldType.Select, false)]
+	[InlineData("SCHOOL_CONSENT", "SCHOOL_CONSENT", AdmissionFormFieldType.Select, false)]
+	[InlineData("DECLARATION_ACCEPTED", "DECLARATION_ACCEPTED", AdmissionFormFieldType.Text, false)]
+	public void Profile_attestation_uses_the_template_binding_type_and_code(string code, string binding, AdmissionFormFieldType type, bool expected)
+	{
+		StudentRecordOfferingLayout.IsParentAttestation(new() { Code = code, BindingKey = binding,
+			BindingType = AdmissionFormBindingType.Custom, FieldType = type, Label = "Parent consent" }).ShouldBe(expected);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	[InlineData(null)]
+	public void Profile_attestation_origin_survives_a_version_copy_and_code_change(bool? nativeTemplate)
+	{
+		var original = new AdmissionFormDefinition(Guid.NewGuid(), Guid.NewGuid(), "Registration", "REG", AdmissionFormLayoutType.SinglePage);
+		var input = new CreateUpdateAdmissionFormDto { Sections = [new() { Code = "DETAILS", Fields =
+			[new() { Code = "PHOTO_CONSENT", BindingType = AdmissionFormBindingType.Custom, FieldIdentity = "custom:stable",
+				BindingKey = "PHOTO_CONSENT", FieldType = AdmissionFormFieldType.Select, TemplateParentAttestation = nativeTemplate }] }] };
+		AdmissionFormMetadataStore.WriteExperience(original, input);
+		var version = new AdmissionFormDefinition(Guid.NewGuid(), original.TenantId, original.Name, original.Code, original.LayoutType, 2, original.Id);
+		AdmissionFormMetadataStore.CopyExperience(original, version);
+		var question = input.Sections[0].Fields[0];
+		question.Code = "RENAMED"; question.BindingKey = question.Code; question.TemplateParentAttestation = null;
+		AdmissionFormMetadataStore.WriteExperience(version, input, copyingDefinition: true);
+		var section = new AdmissionFormSectionDefinition(Guid.NewGuid(), version.Id, "DETAILS", "Details", 1, null);
+		var field = new AdmissionFormFieldDefinition(Guid.NewGuid(), version.Id, section.Id, question.Code, "New label",
+			question.FieldType, question.BindingType, question.BindingKey, false, false, 0, null, null, null, null, null);
+		var authored = AdmissionFormAppService.Map(version, [section], [field]).Sections[0].Fields[0];
+		var runtime = AdmissionApplicationFormService.MapDefinition(version, [section], [field]).Sections[0].Fields[0];
+		authored.TemplateParentAttestation.ShouldBe(nativeTemplate ?? false);
+		runtime.TemplateParentAttestation.ShouldBe(nativeTemplate ?? false);
+		StudentRecordOfferingLayout.IsParentAttestation(authored).ShouldBe(nativeTemplate ?? false);
+	}
+
+	[Fact]
+	public void Profile_attestation_recognizes_a_legacy_inquiry_question_after_effective_code_remapping()
+	{
+		var field = new AdmissionFormFieldDto { Code = "INQ_PHOTO_CONSENT", BindingKey = "PHOTO_CONSENT",
+			BindingType = AdmissionFormBindingType.Custom, FieldType = AdmissionFormFieldType.Select,
+			InheritedFrom = new() { SourceFieldCode = "PHOTO_CONSENT", SourceBindingKey = "PHOTO_CONSENT" } };
+		StudentRecordOfferingLayout.IsParentAttestation(field).ShouldBeTrue();
+		field.TemplateParentAttestation = false;
+		StudentRecordOfferingLayout.IsParentAttestation(field).ShouldBeFalse();
+	}
+
 	[Fact]
 	public void Inherited_question_identity_survives_effective_code_changes()
 	{

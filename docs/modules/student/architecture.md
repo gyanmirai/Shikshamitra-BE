@@ -3,7 +3,7 @@ module: student
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-11-19
+updated_on: 2026-12-07
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -18,7 +18,13 @@ audience: humans-and-agents
 
 TL;DR: Admissions remains inside the Student modular-monolith boundary and separates aggregate invariants, authoritative validation, reads, commands, and runtime availability.
 
-Saved-definition preview delegates through `AdmissionFormAppService.GetSavedInheritancePreviewAsync` to the existing inheritance service. It checks the persisted exact-source approval before loading that source and keeps the draft-preview Manage boundary separate. The Domain composer orders editable sections and Inquiry context as one source sequence while returning them separately for immutable runtime ownership.
+Saved-definition preview delegates through `AdmissionFormAppService.GetSavedInheritancePreviewAsync` to the inheritance service. A reviewed Inquiry successor can reuse its ancestor's source approval when the caller has access to a connected offering. Draft preview requires Manage permission. The domain composer preserves the source order and returns editable sections and Inquiry context separately.
+
+## Admission form and stage versions
+
+`AdmissionVersionDeploymentService` reviews a draft against the published versions used by linked offerings and applies the reviewed change in one transaction. Offering configuration locks coordinate publication with intake. A saved inquiry carries its exact Inquiry, Registration and stage versions in `AdmissionIntakeVersions`. For inquiries saved before version tracking, the offering retains its original configuration when its first update is applied. Application creation resolves the inquiry's saved versions and freezes the effective registration form for that application.
+
+`AdmissionLegacyIdentityCapture` adds required identity questions to the application's frozen form when an older configuration has no suitable capture. Student Records projects the current registration layout from the student's admission offering and reads the original submission separately for History.
 
 ## Registration print presentation
 

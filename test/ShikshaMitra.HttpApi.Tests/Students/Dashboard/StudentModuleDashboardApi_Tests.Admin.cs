@@ -33,7 +33,7 @@ public partial class StudentModuleDashboardApi_Tests
 	}
 
 	[Fact]
-	public async Task Admin_record_approval_count_matches_owning_filtered_list_and_excludes_self_wrong_stage_and_prior_actor()
+	public async Task Record_approval_list_remains_scoped_without_dashboard_change_shortcuts()
 	{
 		var id = await SeedAdminAsync(); var expectedId = Guid.NewGuid();
 		await WithTenantAsync(async services => {
@@ -50,14 +50,21 @@ public partial class StudentModuleDashboardApi_Tests
 			await services.GetRequiredService<IRepository<StudentRecordChangeDecision, Guid>>().InsertAsync(new(Guid.NewGuid(), tenant, prior.Id, id, 0, "Approved", "Prior decision"), true);
 		});
 		using var client = AdminClient(id, P.Records_Changes.View, P.Records_Changes.Approve, ShikshaMitraSubModulePermissions.Records);
-		var response = await client.GetAsync($"{Root}/sections/records?academicYearId={Factory.SeededAcademicYearId}");
-		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
-		var section = (await response.Content.ReadFromJsonAsync<StudentModuleDashboardSectionDto>(JsonOptions))!;
-		section.Metrics.ShouldBeEmpty(); section.WorkGroups.Single(g => g.Id == "recordApprovals").Value.ShouldBe(1);
+		var context = await ReadContextAsync(client);
+		context.Links.ShouldNotContain(link => link.Id == "changes");
+		context.Sections.ShouldNotContain("records");
 		var listResponse = await client.GetAsync($"/api/students/records/changes?academicYearId={Factory.SeededAcademicYearId}&approvableOnly=true");
 		listResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await listResponse.Content.ReadAsStringAsync());
 		var list = (await listResponse.Content.ReadFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<StudentRecordChangeDto>>(JsonOptions))!;
 		list.TotalCount.ShouldBe(1); list.Items.Single().Id.ShouldBe(expectedId); list.Items.Single().CanApprove.ShouldBeTrue();
+
+		using var withDirectory = AdminClient(id, P.Records_StudentList.View, P.Records_Changes.View,
+			P.Records_Changes.Approve, ShikshaMitraSubModulePermissions.Records);
+		var response = await withDirectory.GetAsync($"{Root}/sections/records?academicYearId={Factory.SeededAcademicYearId}");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var section = (await response.Content.ReadFromJsonAsync<StudentModuleDashboardSectionDto>(JsonOptions))!;
+		section.Metrics.ShouldContain(metric => metric.Id == "active");
+		section.WorkGroups.ShouldNotContain(metric => metric.Id == "recordApprovals");
 	}
 
 	[Fact]

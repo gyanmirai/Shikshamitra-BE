@@ -29,7 +29,11 @@ public class AdmissionInquiryFormEditService(
 	public async Task<Context> ApplyAsync(AdmissionInquiry inquiry, UpdateAdmissionInquiryDto input, AdmissionOffering offering)
 	{
 		var changedOffering = inquiry.AdmissionOfferingId != offering.Id;
-		var formId = changedOffering ? offering.InquiryFormDefinitionId : inquiry.FormResponseDefinitionId ?? offering.InquiryFormDefinitionId;
+		var formId = changedOffering ? offering.InquiryFormDefinitionId :
+			inquiry.FormResponseDefinitionId ?? AdmissionIntakeVersions.For(offering, inquiry).InquiryFormId;
+		if (input.ExpectedInquiryFormId.HasValue && input.ExpectedInquiryFormId != formId)
+			throw new BusinessException(AdmissionErrorCodes.OfferingConcurrencyConflict,
+				"The selected Inquiry form changed. Reload the form before saving.");
 		AdmissionFormDefinition? form = null;
 		List<AdmissionFormSectionDefinition>? formSections = null;
 		var applicant = inquiry.ApplicantId.HasValue ? await applicants.FindAsync(inquiry.ApplicantId.Value) : null;

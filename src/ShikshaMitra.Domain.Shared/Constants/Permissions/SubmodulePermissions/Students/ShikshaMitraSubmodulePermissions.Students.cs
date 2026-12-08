@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 using System.Linq;
 
@@ -59,6 +59,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Students.Admissions.Forms", new SubmoduleInfo(AdmissionForms.All, AdmissionForms.DisplayNames) },
 			{ "Students.Admissions.Applications", new SubmoduleInfo(AdmissionApplications.All, AdmissionApplications.DisplayNames) },
 			{ "Students.Admissions.Assessments", new SubmoduleInfo(AdmissionAssessments.All, AdmissionAssessments.DisplayNames) },
+			{ "Students.Admissions.Reports", new SubmoduleInfo(AdmissionReports.All, AdmissionReports.DisplayNames) },
 			{ "Students.Admissions.Payments", new SubmoduleInfo(AdmissionPayments.All, AdmissionPayments.DisplayNames) },
 			{ "Students.Admissions.Offers", new SubmoduleInfo(AdmissionOffers.All, AdmissionOffers.DisplayNames) },
 			{ "Students.Admissions.Seats", new SubmoduleInfo(AdmissionSeats.All, AdmissionSeats.DisplayNames) },

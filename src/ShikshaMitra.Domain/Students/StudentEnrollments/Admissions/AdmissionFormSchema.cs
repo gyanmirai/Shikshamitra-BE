@@ -57,6 +57,7 @@ public class AdmissionFormSchemaField
 	public AdmissionFormBindingType BindingType { get; set; }
 	public string? BindingKey { get; set; }
 	public string? FieldIdentity { get; set; }
+	public bool? TemplateParentAttestation { get; set; }
 	public AdmissionFormInheritedOrigin? InheritedFrom { get; set; }
 	public string? Placeholder { get; set; }
 	public string? HelpText { get; set; }

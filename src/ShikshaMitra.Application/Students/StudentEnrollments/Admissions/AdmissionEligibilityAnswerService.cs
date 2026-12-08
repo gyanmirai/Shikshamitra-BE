@@ -19,14 +19,14 @@ public sealed record AdmissionEligibilityAnswers(Dictionary<string, string> Valu
 [RemoteService(false)]
 public class AdmissionEligibilityAnswerService(IRepository<AdmissionFormInstance, Guid> instances,
 	IRepository<AdmissionFormFieldValue, Guid> values, IRepository<AdmissionFormFieldDefinition, Guid> fields,
-	IRepository<AdmissionFormDefinition, Guid> forms, IRepository<AdmissionInquiry, Guid> inquiries) : ITransientDependency
+	IRepository<AdmissionFormDefinition, Guid> forms, IRepository<AdmissionInquiry, Guid> inquiries,
+	AdmissionEligibilityFormCompatibility compatibility) : ITransientDependency
 {
 	public async Task<AdmissionEligibilityAnswers> ReadAsync(AdmissionApplication application, AdmissionEligibilityCriterion criterion)
 	{
 		var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		var form = await forms.FindAsync(criterion.FormDefinitionId!.Value);
 		if (form == null || form.Status == AdmissionFormStatus.Draft) return new(result, "unavailable", "Selected published form is unavailable");
-		var definitions = await fields.GetListAsync(item => item.FormDefinitionId == form.Id);
 		var types = new Dictionary<string, AdmissionFormFieldType>(StringComparer.OrdinalIgnoreCase);
 		var labels = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 		var requested = AdmissionDocumentCondition.GetFields(criterion.ConditionJson).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -34,16 +34,21 @@ public class AdmissionEligibilityAnswerService(IRepository<AdmissionFormInstance
 		string identity;
 		if (criterion.Kind == "application")
 		{
-			var instance = await instances.FindAsync(item => item.ApplicationId == application.Id && item.FormDefinitionId == form.Id);
-			if (instance == null) return new(result, "missing-application-form", form.Name);
+			var instance = await instances.FindAsync(item => item.ApplicationId == application.Id && item.FormDefinitionId == application.FormDefinitionId);
+			if (instance == null || (instance.FormDefinitionId != form.Id &&
+				!await compatibility.IsCompatibleAsync(criterion, instance.FormDefinitionId)))
+				return new(result, "missing-application-form", form.Name);
+			if (instance.FormDefinitionId != form.Id) form = await forms.GetAsync(instance.FormDefinitionId);
 			identity = $"application-form:{instance.Id}:{form.Id}:{instance.FormVersion}";
 			foreach (var value in await values.GetListAsync(item => item.FormInstanceId == instance.Id)) raw[value.FieldCode] = value.ValueJson;
 		}
 		else
 		{
 			var inquiry = application.InquiryId.HasValue ? await inquiries.FindAsync(application.InquiryId.Value) : null;
-			if (inquiry?.ApplicantId != application.ApplicantId || inquiry.FormResponseDefinitionId != form.Id)
+			if (inquiry?.ApplicantId != application.ApplicantId || inquiry.FormResponseDefinitionId is not Guid capturedId ||
+				(capturedId != form.Id && !await compatibility.IsCompatibleAsync(criterion, capturedId)))
 				return new(result, $"unconfirmed-inquiry:{inquiry?.Id}:{inquiry?.FormResponseDefinitionId}", "Inquiry source form has not been confirmed");
+			if (capturedId != form.Id) form = await forms.GetAsync(capturedId);
 			identity = $"inquiry:{inquiry.Id}:{form.Id}";
 			if (!string.IsNullOrWhiteSpace(inquiry.FormResponseSnapshotJson))
 			{
@@ -51,7 +56,7 @@ public class AdmissionEligibilityAnswerService(IRepository<AdmissionFormInstance
 				foreach (var value in json.RootElement.EnumerateObject()) raw[value.Name] = value.Value.ValueKind == JsonValueKind.String ? value.Value.GetString() : value.Value.GetRawText();
 			}
 		}
-		foreach (var definition in definitions)
+		foreach (var definition in await fields.GetListAsync(item => item.FormDefinitionId == form.Id))
 		{
 			var key = criterion.Kind == "inquiry" && !string.IsNullOrWhiteSpace(definition.BindingKey) ? definition.BindingKey! : definition.Code;
 			var name = criterion.Kind + "." + key;

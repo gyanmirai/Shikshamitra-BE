@@ -58,7 +58,9 @@ public class StudentRecordChangeQueryDto : PagedAndSortedResultRequestDto, IVali
 	public Guid? DivisionId { get; set; }
 	public Guid? StudentId { get; set; }
 	public Guid? AcademicYearId { get; set; }
+	[MaxLength(40)] public string? Section { get; set; }
 	public string? Status { get; set; }
+	public bool InProgressOnly { get; set; }
 	public DateTimeOffset? CreatedFrom { get; set; }
 	public DateTimeOffset? CreatedBefore { get; set; }
 
@@ -87,6 +89,8 @@ public class StudentRecordChangeDto : EntityDto<Guid>
 	public string Action { get; set; } = string.Empty;
 	public bool IsDivisionChange { get; set; }
 	public bool IsRollNumberChange { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string[]? FamilyEmailRelationships { get; set; }
 	public string Reason { get; set; } = string.Empty;
 	public string Status { get; set; } = string.Empty;
 	public string ConcurrencyStamp { get; set; } = string.Empty;

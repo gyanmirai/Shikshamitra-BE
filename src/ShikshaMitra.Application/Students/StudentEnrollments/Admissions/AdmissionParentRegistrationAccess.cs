@@ -44,26 +44,81 @@ public class AdmissionParentRegistrationAccess(IRepository<AdmissionParentRegist
 			(grant.Purpose == "initial" || !application.SubmittedAt.HasValue) && !documentOnly && !await data.IsInitialAllowedAsync(application)) throw AdmissionParentRegistrationData.Unavailable();
 		if (!await data.AreDocumentCorrectionStagesOpenAsync(application, grant)) throw AdmissionParentRegistrationData.Unavailable();
 		var applicant = await data.Repo<AdmissionApplicant>().GetAsync(application.ApplicantId);
-		var saved = JsonSerializer.Deserialize<AdmissionParentRecipientDto>(grant.RecipientJson)!;
-		var recipient = AdmissionParentRegistrationData.Recipients(applicant).SingleOrDefault(item => item.Relationship == saved.Relationship && item.CanSend);
-		if (recipient == null || AdmissionParentRegistrationData.RecipientFingerprint(applicant, recipient) != grant.RecipientFingerprint ||
+		if (!HasMatchingRecipient(applicant, grant.RecipientJson, grant.RecipientFingerprint) ||
 			(requireLiveGrant || requireSenderAuthority) && !await SenderAuthorizedAsync(grant, application)) throw AdmissionParentRegistrationData.Unavailable();
 		return application;
 	}
+
 	internal async Task<bool> SenderAuthorizedAsync(AdmissionParentRegistration grant, AdmissionApplication application)
 	{
-		var user = await users.FindByIdAsync(grant.RequestedBy.ToString());
-		if (user == null || !user.IsActive || user.TenantId != grant.TenantId) return false;
+		var principal = await GetSenderPrincipalAsync(grant.RequestedBy, grant.TenantId);
+		if (principal == null) return false;
+		using var checking = principals.Change(principal);
+		return await HasSenderApplicationPermissionsAsync() &&
+			(!grant.AllowsDocuments || await CanSenderUploadDocumentsAsync()) && await scope.CanAccessAsync(application);
+	}
+
+	internal async Task<Guid[]> GetWritableInitialApplicationIdsAsync(IQueryable<Guid> eligibleApplicationIds)
+	{
+		var tenantId = CurrentTenant.Id;
+		var now = AdmissionEventUtcTime.Normalize(Clock.Now);
+		var registrations = await grants.GetQueryableAsync();
+		var applications = await data.Repo<AdmissionApplication>().GetQueryableAsync();
+		var applicants = await data.Repo<AdmissionApplicant>().GetQueryableAsync();
+		// Candidate IDs were restricted to active Registration drafts and the report requester's data scope.
+		var candidates = await AsyncExecuter.ToListAsync(from grant in registrations
+			join application in applications on grant.ApplicationId equals application.Id
+			join applicant in applicants on application.ApplicantId equals applicant.Id
+			where grant.TenantId == tenantId && application.TenantId == tenantId && applicant.TenantId == tenantId &&
+				grant.Purpose == "initial" && grant.ExpiresAt > now && !grant.HandedInAt.HasValue &&
+				(grant.Status == "Invited" || grant.Status == "InProgress") && eligibleApplicationIds.Contains(application.Id)
+			select new { grant.RequestedBy, grant.ApplicationId, grant.RecipientJson, grant.RecipientFingerprint, grant.AllowsDocuments, Applicant = applicant });
+
+		var allowed = new HashSet<Guid>();
+		foreach (var sender in candidates.Where(row => HasMatchingRecipient(row.Applicant, row.RecipientJson, row.RecipientFingerprint))
+			.GroupBy(row => row.RequestedBy))
+		{
+			var principal = await GetSenderPrincipalAsync(sender.Key, tenantId);
+			if (principal == null) continue;
+			using var checking = principals.Change(principal);
+			if (!await HasSenderApplicationPermissionsAsync()) continue;
+			var mayUpload = sender.Any(row => row.AllowsDocuments) && await CanSenderUploadDocumentsAsync();
+			var ids = sender.Where(row => !row.AllowsDocuments || mayUpload).Select(row => row.ApplicationId).Distinct().ToArray();
+			if (ids.Length == 0) continue;
+			var scopedApplications = await scope.GetScopedApplicationsAsync();
+			allowed.UnionWith(await AsyncExecuter.ToListAsync(scopedApplications.Where(row => Enumerable.Contains(ids, row.Id)).Select(row => row.Id)));
+		}
+		return allowed.ToArray();
+	}
+
+	private static bool HasMatchingRecipient(AdmissionApplicant applicant, string recipientJson, string fingerprint)
+	{
+		AdmissionParentRecipientDto? saved;
+		try { saved = JsonSerializer.Deserialize<AdmissionParentRecipientDto>(recipientJson); }
+		catch (JsonException) { return false; }
+		if (saved == null) return false;
+		var recipient = AdmissionParentRegistrationData.Recipients(applicant).SingleOrDefault(item => item.Relationship == saved.Relationship && item.CanSend);
+		return recipient != null && AdmissionParentRegistrationData.RecipientFingerprint(applicant, recipient) == fingerprint;
+	}
+
+	private async Task<ClaimsPrincipal?> GetSenderPrincipalAsync(Guid senderId, Guid? tenantId)
+	{
+		var user = await users.FindByIdAsync(senderId.ToString());
+		if (user == null || !user.IsActive || user.TenantId != tenantId) return null;
 		var claims = new List<Claim> { new(AbpClaimTypes.UserId, user.Id.ToString()), new(AbpClaimTypes.UserName, user.UserName) };
 		if (user.TenantId.HasValue) claims.Add(new(AbpClaimTypes.TenantId, user.TenantId.Value.ToString()));
 		claims.AddRange((await users.GetRolesAsync(user)).Select(role => new Claim(AbpClaimTypes.Role, role)));
 		// This temporary identity is used ONLY to evaluate the sender's CURRENT permission/scope.
 		// It is disposed before any parent read projection, mutation, blob write or audit.
-		using var checking = principals.Change(new ClaimsPrincipal(new ClaimsIdentity(claims, "RegistrationAuthorityCheck", AbpClaimTypes.UserName, AbpClaimTypes.Role)));
-		return await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View) &&
-			await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Edit) &&
-			(!grant.AllowsDocuments || await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionDocuments.Upload)) && await scope.CanAccessAsync(application);
+		return new ClaimsPrincipal(new ClaimsIdentity(claims, "RegistrationAuthorityCheck", AbpClaimTypes.UserName, AbpClaimTypes.Role));
 	}
+
+	private async Task<bool> HasSenderApplicationPermissionsAsync() =>
+		await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View) &&
+		await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Edit);
+
+	private Task<bool> CanSenderUploadDocumentsAsync() =>
+		permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionDocuments.Upload);
 	internal async Task<AdmissionApplication> StaffAsync(Guid applicationId, bool write)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View);

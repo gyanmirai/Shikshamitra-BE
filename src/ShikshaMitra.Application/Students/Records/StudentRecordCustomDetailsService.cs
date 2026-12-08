@@ -26,9 +26,13 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 	public Task<List<StudentRecordRegistrationSourceDto>> ReadAsync(Guid studentId) => ReadCoreAsync(studentId, null);
 	internal Task<List<StudentRecordRegistrationSourceDto>> ReadAsync(Guid studentId, StudentRecordRegistrationReadScope scope) => ReadCoreAsync(studentId, scope);
 	internal Task<List<StudentRecordRegistrationSourceDto>> ReadAsync(Guid studentId, StudentRecordSectionReadScope scope) => ReadCoreAsync(studentId, null, scope);
-	private async Task<List<StudentRecordRegistrationSourceDto>> ReadCoreAsync(Guid studentId, StudentRecordRegistrationReadScope? scope, StudentRecordSectionReadScope? sectionScope = null)
+	internal Task<List<StudentRecordRegistrationSourceDto>> ReadForFormAsync(Guid studentId, StudentRecordRegistrationReadScope? scope = null,
+		StudentRecordSectionReadScope? sections = null, IReadOnlyDictionary<Guid, Guid?>? layoutLineage = null) =>
+		ReadCoreAsync(studentId, scope, sections, includeOfferingLayout: true, layoutLineage);
+	private async Task<List<StudentRecordRegistrationSourceDto>> ReadCoreAsync(Guid studentId, StudentRecordRegistrationReadScope? scope, StudentRecordSectionReadScope? sectionScope = null,
+		bool includeOfferingLayout = false, IReadOnlyDictionary<Guid, Guid?>? layoutLineage = null)
 	{
-		var sources = scope == null ? await reader.GetAsync(studentId) : await reader.GetAsync(studentId, scope);
+		var sources = await reader.GetAsync(studentId, scope, includeOfferingLayout, layoutLineage);
 		await PopulateCurrentValuesAsync(studentId, sources);
 		if (sources.Any(x => StudentRecordCurrentRuleReader.ReferencedFields(x).Count > 0) && !await IsMaskedAsync(studentId))
 		{
@@ -39,7 +43,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 	}
 	internal async Task PopulateCurrentValuesAsync(Guid studentId, List<StudentRecordRegistrationSourceDto> sources)
 	{
-		var stored = await profiles.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId);
+		var stored = await ReadStoredProfileAsync(studentId);
 		var current = BaselineValues(sources);
 		var readOnlyIdentities = sources.SelectMany(source => CustomFields(source).Where(field => field.ReadOnly || !CanEditField(field))
 			.Select(field => Identity(source, field))).ToHashSet(StringComparer.Ordinal);
@@ -47,6 +51,9 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 			foreach (var item in JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(stored.ValuesJson) ?? []) current[item.Key] = item.Value;
 		foreach (var source in sources)
 		{
+			source.CapturedFieldCodes.Clear();
+			source.EditableFieldCodes.Clear();
+			source.Differences.Clear();
 			source.CurrentValues = new(source.OriginalValues, StringComparer.OrdinalIgnoreCase);
 			foreach (var field in CustomFields(source))
 			{
@@ -60,6 +67,14 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 						SubmittedValue = submitted, CanReview = !readOnlyIdentities.Contains(key) });
 			}
 		}
+	}
+
+	internal Task<StudentRecordCustomProfile?> ReadStoredProfileAsync(Guid studentId)
+	{
+		var read = StudentProfileReadContext.Get(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id, studentId);
+		return read == null ? LoadAsync() : read.ReadAsync(nameof(ReadStoredProfileAsync), LoadAsync);
+
+		Task<StudentRecordCustomProfile?> LoadAsync() => profiles.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId);
 	}
 
 	public async Task<bool> IsMaskedAsync(Guid studentId, string? recordedSourceSet = null)
@@ -103,7 +118,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		try { input = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(payload.GetRawText(), StudentRecordPayloadService.JsonOptions)!; }
 		catch (JsonException) { throw new BusinessException("Students:Records:InvalidPayload"); }
 		if (input?.Sources == null || input.Sources.Any(x => x == null || x.Values == null)) throw new BusinessException("Students:Records:InvalidPayload");
-		var sources = await ReadCoreAsync(studentId, scope);
+		var sources = await ReadCoreAsync(studentId, scope, includeOfferingLayout: registrationForm);
 		if (registrationForm) await LazyServiceProvider.LazyGetRequiredService<StudentRecordFormProjection>().PopulateAsync(studentId, sources, true);
 		if (recordedSourceSet) sources = sources.Where(x => input.Sources.Any(p => p.SubmissionId == x.SubmissionId)).ToList();
 		if (sources.Count == 0 || input.Sources.Count != sources.Count || input.Sources.Select(x => x.SubmissionId).Distinct().Count() != sources.Count)
@@ -112,7 +127,8 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		foreach (var source in sources)
 		{
 			var proposed = input.Sources.SingleOrDefault(x => x.SubmissionId == source.SubmissionId);
-			if (proposed == null || proposed.ApplicationId != source.ApplicationId || proposed.FormInstanceId != source.FormInstanceId)
+			if (proposed == null || proposed.ApplicationId != source.ApplicationId || proposed.FormInstanceId != source.FormInstanceId ||
+				registrationForm && proposed.ProfileDefinitionId != (source.Definition?.Id == source.FormDefinitionId ? null : source.Definition?.Id))
 				throw new BusinessException("Students:Records:InvalidCustomSource");
 			var fields = Fields(source).ToList();
 			if (proposed.Values.Count != fields.Count || fields.Any(x => !proposed.Values.ContainsKey(x.Code)))
@@ -196,7 +212,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		// Revalidate captured provenance and server definitions at application time as well as request creation.
 		var normalized = await ValidateAndNormalizeCoreAsync(studentId, JsonSerializer.Deserialize<JsonElement>(json), true, registrationForm, scope);
 		var input = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(normalized, StudentRecordPayloadService.JsonOptions)!;
-		var sources = (await ReadCoreAsync(studentId, scope)).Where(x => input.Sources.Any(p => p.SubmissionId == x.SubmissionId)).ToList();
+		var sources = (await ReadCoreAsync(studentId, scope, includeOfferingLayout: registrationForm)).Where(x => input.Sources.Any(p => p.SubmissionId == x.SubmissionId)).ToList();
 		// Display redaction must never become stored current truth for fields this caller cannot edit.
 		var baselineValues = BaselineValues(sources);
 		if (registrationForm)
@@ -214,7 +230,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 				values[Identity(source, field)] = proposed.Values[field.Code];
 		}
 		var sourceJson = MergeProvenance(stored?.SourcesJson, JsonSerializer.Serialize(sources.Select(x => new { x.ApplicationId, x.AcademicYearId, x.FormInstanceId, x.SubmissionId, x.FormDefinitionId, x.FormFamilyId, x.FormVersion })));
-		var schemaJson = MergeProvenance(stored?.SchemaJson, JsonSerializer.Serialize(sources.Select(x => new { x.SubmissionId, x.Definition })));
+		var schemaJson = MergeProvenance(stored?.SchemaJson, JsonSerializer.Serialize(sources.Select(x => new { x.SubmissionId, x.Definition })), preserveVersions: true);
 		var valuesJson = JsonSerializer.Serialize(values);
 		if (stored == null) await profiles.InsertAsync(new StudentRecordCustomProfile(GuidGenerator.Create(), CurrentTenant.Id,
 			studentId, sources.FirstOrDefault(x => x.IsBaseline)?.SubmissionId ?? await reader.GetBaselineSubmissionIdAsync(studentId) ??
@@ -227,6 +243,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		Sources = sources.Select(source => new StudentRecordCustomSourcePayload
 		{
 			ApplicationId = source.ApplicationId, FormInstanceId = source.FormInstanceId, SubmissionId = source.SubmissionId,
+			ProfileDefinitionId = registrationForm && source.Definition?.Id != source.FormDefinitionId ? source.Definition?.Id : null,
 			Values = (registrationForm ? StudentRecordFormProjection.Fields(source) : CustomFields(source)).ToDictionary(x => x.Code, x => source.CurrentValues.GetValueOrDefault(x.Code, Null), StringComparer.OrdinalIgnoreCase)
 		}).ToList()
 	};
@@ -241,6 +258,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 			 AdmissionAdditionalStudentFieldCatalog.Metadata.TryGetValue(x.BindingKey, out var metadata) && metadata.Destination == "capturedAdmissionDetails")) ?? [];
 	internal static string Identity(StudentRecordRegistrationSourceDto source, AdmissionFormFieldDto field)
 	{
+		if (source.ProfileStorageKeys.TryGetValue(field.Code, out var key)) return key;
 		// Effective field codes can change when another source uses the same code. Only new
 		// inherited questions use semantic identity; existing stored profile keys stay intact.
 		var inheritedIdentity = field.InheritedFrom?.FieldIdentity;
@@ -262,7 +280,7 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 	internal static bool Equal(JsonElement left, JsonElement right) => StudentRecordPayloadService.Canonical(left.GetRawText()) == StudentRecordPayloadService.Canonical(right.GetRawText());
 	internal static bool HasValue(JsonElement value) => value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined) &&
 		(value.ValueKind != JsonValueKind.String || !string.IsNullOrWhiteSpace(value.GetString()));
-	private static bool HasStructuredValue(JsonElement value) => value.ValueKind switch
+	internal static bool HasStructuredValue(JsonElement value) => value.ValueKind switch
 	{
 		JsonValueKind.Array => value.EnumerateArray().Any(HasStructuredValue),
 		JsonValueKind.Object => value.EnumerateObject().Any(item => HasStructuredValue(item.Value)),
@@ -337,13 +355,14 @@ public class StudentRecordCustomDetailsService(StudentRecordRegistrationReader r
 		section.Fields.Select(x => values.GetValueOrDefault(x.Code, Null)).Where(x => x.ValueKind == JsonValueKind.Array)
 			.Select(x => x.GetArrayLength()).DefaultIfEmpty(0).Max();
 	private static JsonElement ArrayItem(JsonElement array, int index) => array.ValueKind == JsonValueKind.Array && index < array.GetArrayLength() ? array[index] : Null;
-	internal static string MergeProvenance(string? previous, string current)
+	internal static string MergeProvenance(string? previous, string current, bool preserveVersions = false)
 	{
 		var rows = (JsonNode.Parse(previous ?? "[]")?.AsArray() ?? new JsonArray()).ToList();
 		foreach (var row in JsonNode.Parse(current)!.AsArray())
 		{
 			var key = row!["SubmissionId"]?.ToString() ?? row["submissionId"]?.ToString();
-			rows.RemoveAll(x => (x!["SubmissionId"]?.ToString() ?? x["submissionId"]?.ToString()) == key);
+			rows.RemoveAll(x => (x!["SubmissionId"]?.ToString() ?? x["submissionId"]?.ToString()) == key &&
+				(!preserveVersions || x["Definition"]?["Id"]?.ToString() == row["Definition"]?["Id"]?.ToString()));
 			rows.Add(row.DeepClone());
 		}
 		return new JsonArray(rows.Select(x => x?.DeepClone()).ToArray()).ToJsonString();

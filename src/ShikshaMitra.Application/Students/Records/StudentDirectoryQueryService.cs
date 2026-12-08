@@ -20,13 +20,16 @@ public partial class StudentDirectoryQueryService(
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<StudentRecordLegacyOverride, Guid> overrides,
 	StudentRecordsPolicyResolver policies, StudentRecordsEnrollmentScopeService enrollmentScope,
-	IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions) : ApplicationService, Volo.Abp.DependencyInjection.ITransientDependency
+	IRepository<ShikshaMitra.TenantSettings.Divisions.Division, Guid> divisions,
+	StudentRecordPendingDetailsService pendingDetails) : ApplicationService, Volo.Abp.DependencyInjection.ITransientDependency
 {
 	public async Task<IQueryable<Student>> GetPopulationAsync(StudentDirectoryRequest input, bool legacyCandidates = false, Guid[]? permittedDivisionIds = null)
 	{
 
 		EnsureTenant();
 		if (input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100 || input.Population is not ("All" or "Active" or "Former"))
+			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
+		if (input.ActiveEnrollmentOnly && (!input.AcademicYearId.HasValue || input.Population != "Active" || input.IncludeActiveStudentList || legacyCandidates))
 			throw new BusinessException("Students:Records:InvalidDirectoryQuery");
 		if (input.BoardIds.Count > 100 || input.MediumIds.Count > 100 || input.StandardIds.Count > 100 || input.DivisionIds.Count > 100 ||
 			input.BoardIds.Contains(Guid.Empty) || input.MediumIds.Contains(Guid.Empty) || input.StandardIds.Contains(Guid.Empty) || input.DivisionIds.Contains(Guid.Empty))
@@ -54,6 +57,11 @@ public partial class StudentDirectoryQueryService(
 				(!input.BoardId.HasValue || s.AcademicBoardId == input.BoardId) && (!input.MediumId.HasValue || s.AcademicMediumId == input.MediumId) &&
 				(!input.AcademicMediumStageId.HasValue || s.AcademicMediumStageId == input.AcademicMediumStageId) &&
 				(!input.StandardId.HasValue || s.StandardId == input.StandardId) && (!input.DivisionId.HasValue || s.DivisionId == input.DivisionId));
+		}
+		else if (input.ActiveEnrollmentOnly)
+		{
+			var activeEnrollments = await GetScopedActiveEnrollmentsAsync(input);
+			query = query.Where(s => activeEnrollments.Any(e => e.StudentId == s.Id));
 		}
 		else if (input.AcademicYearId.HasValue)
 		{
@@ -91,8 +99,20 @@ public partial class StudentDirectoryQueryService(
 		return query;
 	}
 
+	internal async Task<IQueryable<StudentEnrollment>> GetScopedActiveEnrollmentsAsync(StudentDirectoryRequest input)
+	{
+		var query = await enrollmentScope.FilterHierarchyAsync(
+			await enrollmentScope.GetQueryableAsync(), input.BoardId, input.MediumId, input.AcademicMediumStageId);
+		return query.Where(e => e.IsActive && e.AcademicYearId == input.AcademicYearId &&
+			(!input.StandardId.HasValue || e.StandardId == input.StandardId) &&
+			(!input.DivisionId.HasValue || e.DivisionId == input.DivisionId));
+	}
+
 	public Task<PagedResultDto<StudentDirectoryItemDto>> GetAsync(StudentDirectoryRequest input, bool legacyCandidates = false, Guid[]? permittedDivisionIds = null,
 		bool includeAttendanceIdentifiers = false) => GetCoreAsync(input, legacyCandidates, permittedDivisionIds, includeAttendanceIdentifiers, false);
+
+	internal Task<PagedResultDto<StudentDirectoryItemDto>> GetStudentListAsync(StudentDirectoryRequest input, bool canViewList) =>
+		GetCoreAsync(input, false, null, false, false, allowPendingDetails: canViewList);
 
 	internal Task<PagedResultDto<StudentDirectoryItemDto>> GetCompleteAttendanceClassAsync(Guid yearId, Guid standardId, Guid divisionId)
 	{
@@ -105,9 +125,9 @@ public partial class StudentDirectoryQueryService(
 	}
 
 	private async Task<PagedResultDto<StudentDirectoryItemDto>> GetCoreAsync(StudentDirectoryRequest input, bool legacyCandidates,
-		Guid[]? permittedDivisionIds, bool includeAttendanceIdentifiers, bool completeAttendanceClass)
+		Guid[]? permittedDivisionIds, bool includeAttendanceIdentifiers, bool completeAttendanceClass, bool allowPendingDetails = false)
 	{
-		StudentDirectoryColumnFilters.Validate(input.ColumnFilters);
+		StudentDirectoryColumnFilters.Validate(input.ColumnFilters, allowPendingDetails);
 		var query = await GetPopulationAsync(input, legacyCandidates, permittedDivisionIds);
 		var caseQuery = await cases.GetQueryableAsync();
 		var onboardingEligibleIds = await access.GetOnboardingEligibleStudentIdsAsync();
@@ -140,13 +160,21 @@ public partial class StudentDirectoryQueryService(
 				 numericTerm.HasValue && (s.GrNo == numericTerm || identifierEnrollments.Any(e => e.StudentId == s.Id &&
 					e.AcademicYearId == input.AcademicYearId && e.RollNumber == numericTerm))));
 		}
-		if (input.ColumnFilters.Count > 0)
+		var filters = input.ColumnFilters.Where(filter => !StudentDirectoryColumnFilters.IsPendingDetails(filter)).ToArray();
+		if (filters.Length > 0)
 		{
-			if (input.ColumnFilters.Any(filter => filter.Column is "name" or "grNumber"))
+			if (filters.Any(filter => filter.Column is "name" or "grNumber"))
 				query = query.Where(s => input.AcademicYearId.HasValue ? selectedYearVisible :
 					(s.AcademicYearId.HasValue && Enumerable.Contains(visibleIdentityYears, s.AcademicYearId.Value)) || (!s.AcademicYearId.HasValue && showNullYear));
-			var matchingIds = StudentDirectoryColumnFilters.Apply(await GetColumnFilterRowsAsync(query, input), input.ColumnFilters).Select(row => row.StudentId);
+			var matchingIds = StudentDirectoryColumnFilters.Apply(await GetColumnFilterRowsAsync(query, input), filters).Select(row => row.StudentId);
 			query = query.Where(student => matchingIds.Contains(student.Id));
+		}
+		Dictionary<Guid, int>? pendingCounts = null;
+		if (filters.Length < input.ColumnFilters.Count)
+		{
+			pendingCounts = await pendingDetails.GetCountsAsync(query);
+			var matchingIds = pendingCounts.Keys.ToArray();
+			query = matchingIds.Length == 0 ? query.Where(_ => false) : query.Where(student => Enumerable.Contains(matchingIds, student.Id));
 		}
 		var total = await AsyncExecuter.CountAsync(query);
 		var sorting = input.Sorting?.Trim().ToLowerInvariant();
@@ -200,6 +228,12 @@ public partial class StudentDirectoryQueryService(
 				row.DivisionId = placement.DivisionId; row.DivisionName = placement.DivisionName;
 				row.RollNo = placement.RollNumber; row.AcademicMediumId = placement.MediumId; row.AcademicMediumName = placement.MediumName;
 			}
+		}
+		if (allowPendingDetails && input.IncludePendingDetails && rows.Count > 0)
+		{
+			pendingCounts ??= await pendingDetails.GetCountsAsync(rows);
+			foreach (var row in rows)
+				if (pendingCounts.TryGetValue(row.StudentId, out var count)) row.PendingDetailsCount = count;
 		}
 		foreach (var row in rows)
 		{

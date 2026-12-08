@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +15,26 @@ public class EfCoreAdmissionInquiryRepository(
 	ICurrentTenant currentTenant)
 	: EfCoreRepository<ShikshaMitraDbContext, AdmissionInquiry, Guid>(dbContextProvider), IAdmissionInquiryRepository
 {
+	public async Task<IQueryable<AdmissionInquiryVersionMetadata>> GetVersionMetadataAsync()
+	{
+		var db = await GetDbContextAsync();
+		// Extract only configuration keys from the JSON column. Never transfer historical answers to count versions.
+		return db.Database.ProviderName switch
+		{
+			"Npgsql.EntityFrameworkCore.PostgreSQL" => db.Database.SqlQuery<AdmissionInquiryVersionMetadata>($"""
+				SELECT "Id", "AdmissionOfferingId", CAST("ExtraProperties" AS jsonb)->>{AdmissionIntakeVersions.PinProperty} AS "PinJson",
+				       CAST("ExtraProperties" AS jsonb)->>'AdmissionFormResponseDefinitionId' AS "CapturedDefinition"
+				FROM "AppAdmissionInquiries" WHERE "TenantId" IS NOT DISTINCT FROM {currentTenant.Id} AND NOT "IsDeleted"
+				"""),
+			"Microsoft.EntityFrameworkCore.Sqlite" => db.Database.SqlQuery<AdmissionInquiryVersionMetadata>($"""
+				SELECT "Id", "AdmissionOfferingId", json_extract("ExtraProperties", {"$." + AdmissionIntakeVersions.PinProperty}) AS "PinJson",
+				       json_extract("ExtraProperties", '$.AdmissionFormResponseDefinitionId') AS "CapturedDefinition"
+				FROM "AppAdmissionInquiries" WHERE "TenantId" IS {currentTenant.Id} AND NOT "IsDeleted"
+				"""),
+			_ => throw new NotSupportedException("Admission version counts require PostgreSQL or SQLite.")
+		};
+	}
+
 	public async Task<AdmissionInquiry?> FindForApplicationStartAsync(Guid inquiryId, CancellationToken cancellationToken = default)
 	{
 		var dbContext = await GetDbContextAsync();

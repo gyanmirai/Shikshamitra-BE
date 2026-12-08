@@ -11,6 +11,7 @@ internal sealed class AdmissionFormExperienceMetadata
 {
 	public AdmissionFormPrintSettingsDto PrintSettings { get; set; } = new();
 	public int? CoreFieldPolicyVersion { get; set; }
+	public Dictionary<string, bool?> TemplateParentAttestations { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 	public string DefaultLanguage { get; set; } = "en";
 	public List<string> SupportedLanguages { get; set; } = ["en"];
 	public Dictionary<string, AdmissionFormSectionExperienceMetadata> Sections { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -75,11 +76,24 @@ internal static class AdmissionFormMetadataStore
 		AdmissionFormPrintSettingsValidation.Validate(settings.Advanced);
 	}
 
-	public static void WriteExperience(AdmissionFormDefinition form, CreateUpdateAdmissionFormDto input)
+	public static void WriteExperience(AdmissionFormDefinition form, CreateUpdateAdmissionFormDto input,
+		bool copyingDefinition = false, IEnumerable<string>? legacyFieldCodes = null)
 	{
 		ValidatePrintSettings(input.PrintSettings);
-		var printSettings = NormalizePrintSettings(input.PrintSettings, ReadExperience(form).PrintSettings);
-		AdmissionFormInheritanceMetadataStore.Write(form, input);
+		var previous = ReadExperience(form);
+		var printSettings = NormalizePrintSettings(input.PrintSettings, previous.PrintSettings);
+		var identities = AdmissionFormInheritanceMetadataStore.Write(form, input);
+		var oldCodes = previous.Sections.Values.SelectMany(s => s.Fields.Keys).Concat(legacyFieldCodes ?? [])
+			.ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var origins = new Dictionary<string, bool?>(StringComparer.OrdinalIgnoreCase);
+		foreach (var field in input.Sections.SelectMany(s => s.Fields).Where(f => f.BindingType == AdmissionFormBindingType.Custom))
+		{
+			var code = field.Code.Trim().ToUpperInvariant();
+			var identity = identities[code];
+			// Keep prior authorship by semantic identity. Historical versions have no origin marker.
+			origins[identity] = previous.TemplateParentAttestations.TryGetValue(identity, out var saved) ? saved :
+				field.TemplateParentAttestation ?? (copyingDefinition || oldCodes.Contains(code) ? null : false);
+		}
 		var languages = input.SupportedLanguages
 			.Where(language => !string.IsNullOrWhiteSpace(language))
 			.Select(language => language.Trim().ToLowerInvariant())
@@ -95,6 +109,7 @@ internal static class AdmissionFormMetadataStore
 		{
 			PrintSettings = printSettings,
 			CoreFieldPolicyVersion = input.CoreFieldPolicyVersion,
+			TemplateParentAttestations = origins,
 			DefaultLanguage = defaultLanguage,
 			SupportedLanguages = languages,
 			Sections = input.Sections

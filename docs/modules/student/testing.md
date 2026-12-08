@@ -121,6 +121,10 @@ dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~Off
 
 The production first-use lock requires an existing PostgreSQL transaction and refreshes only an unchanged tracked Offering. SQLite integration disables transactions and cannot prove PostgreSQL advisory scheduling or rollback. Actual PostgreSQL concurrency acceptance requires a dedicated disposable loopback test database; never repurpose the application database. Legacy pre-marker links without a surviving reference are not backfilled, as described in [product rules](./product.md#runtime-integrity).
 
+## Admission version rollout
+
+The publication integration tests exercise reviewed apply, retries, current offering references, and application pins. Use `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~Publishing_a_reviewed_registration_version|FullyQualifiedName~Published_Version_Should_Remain_Frozen|FullyQualifiedName~Published_Form_Version_Should_Remain_Frozen"`.
+
 ## Form version history integrity
 
 `AdmissionFormVersionComparison_Tests` checks rule, binding, editability, order, help/default, translation, section-layout and inherited-source changes, plus equivalent JSON and generated-ID handling. It also checks readable field/section names for additions, removals and changes, both names for renames, friendly legacy fallbacks, repeated labels and unchanged source DTOs. `Form_version_conflicts_identify_the_existing_draft_without_rewriting_history` and `Form_version_cannot_leave_its_original_family_when_an_api_changes_its_code` cover actionable conflicts, stable family identity, unchanged historical content and a no-change comparison through the service. The archive lifecycle scenario captures all current required parent fields for replacement intake, asserts the used offering stays locked, and uses a separate unused offering for the replacement; all ten original answer snapshots and the original public-link reference must remain unchanged. These are isolated test scenarios, not a migration of existing school data.
@@ -446,6 +450,9 @@ Real credential delivery remains unverified: the current case has no saved recip
 Run `StudentModuleVisibilityPermissionContract_Tests` for the complete canonical catalogue and `PermissionConsistencyApi_Tests` (including its `StudentPermissionConsistencyApi_Tests.cs` partial) for role/user grants, revocation, Development behavior and legacy denial compatibility.
 Run `StudentActionPermission_Tests` for direct-call denial before protected reads/writes, and the Records authorization suites for canonical action mappings.
 Attendance API tests must cover missing Add with a valid assignment, Add with an invalid assignment, assigned-teacher marking and lock/unlock, and assignment revocation.
+
+Run `AttendanceReportTrend_Tests` and `Teacher_trend_and_report_link_count_only_assigned_divisions` for weighted daily credits, unavailable days, range validation, and exact assignment filtering. The HTTP fixture compares the below-target trend count with the same period's assigned-classes report and verifies denial for an unassigned division.
+
 Roll batch tests must permit an authorized scoped operator without an administrator role while preserving approval and concurrency rules.
 Run application/API suites serially on memory-constrained workstations; local fixtures do not certify staging or production grants.
 
@@ -1402,8 +1409,11 @@ git diff --check
 Tests use real application services, scope resolution, active database identities and SQLite persistence; the permission test header only controls exact grants. Coverage includes anonymous/denied callers, action-without-visibility, unknown identity/tenant/year/section, translated aggregates, direct service authorization, forged administrator claims, no academic scope, sibling-division exclusion and verified Parent-only associations despite staff grants. The workload scenario grows owned inquiries from 10 to 510, retains 10 other-owner inquiries and one owned/one other-owner setup case, checks constant query count and payload under 16 KiB, and records cold latency plus 20 samples after three warmups. Fixture latency is local SQLite API evidence, not a production PostgreSQL SLA or query-plan benchmark.
 
 Admin regression cases add scoped filter authority without Directory permission, a bounded four-case setup preview, recorded task counts, primary-blocker precedence, and Records dashboard/list reconciliation excluding the requester, wrong stage roles and a prior approver.
+
+Teacher API cases exercise active class assignments, persisted role checks, selected-division results, wrong-division rejection, omitted permission-dependent data, and the Attendance Trend and owning report drill-down scope. Run them with `--filter FullyQualifiedName~StudentModuleDashboardApi_Tests.Teacher`.
 Attendance parity compares the batched owning projection with individual rosters for missing calendar, working/holiday dates, draft, clean submission and approved-leave/revision changes.
 The scale fixture seeds 50 divisions and checks a constant SQL read count for 1, 10 and 50 requested registers.
+Option A fixtures compare open Inquiry and Pipeline totals with paginated owning reads, reconcile pipeline stages, and distinguish the not-started subset from the complete pending-register queue. Class tests cover paged totals, active-enrollment Directory parity, duplicate class names, missing and Other gender values, masking and scope.
 Run the owning Attendance API regressions alongside dashboard tests after changing these shared evaluators:
 
 ```powershell
@@ -1710,3 +1720,15 @@ The branding scenario also exercises `omitSchoolBranding: true` for preview and 
 Run `Certificate_branding_is_opt_in_and_issued_and_duplicate_reads_keep_the_saved_images` and `Record_action_certificate_direct_service_rejects_denied_exact_permission` in `ShikshaMitra.Application.Tests`. The isolated scenario uploads valid logo/banner/signature fixtures, checks opt-in image payloads and signature exclusion, hides current defaults, then verifies saved and duplicate reads retain the captured assets. It also checks cross-tenant rejection. Exact View permission rejection covers both branded preview and saved reads. Keep the existing snapshot/idempotency/Leaving and active-student certificate scenarios in the focused regression run. No live Institute Setup change or certificate issuance is required for this test.
 
 The focused branding and governance run passed all 12 cases with no skips on 16 November 2026 (`.artifacts/certificate-branding-be-green.log`). After correcting the signature fixture's required principal details, the red run reproduced absent preview branding before hydration was implemented. This is isolated local integration evidence, not deployed acceptance.
+
+## Admission Reports verification
+
+Run the focused report readers, release and permission checks on the current source.
+
+```powershell
+dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~AdmissionReport|FullyQualifiedName~Admission_report_export_matches_preview|FullyQualifiedName~Inquiry_report|FullyQualifiedName~Document_report|FullyQualifiedName~Setup_document_report|FullyQualifiedName~Reports_distinguish|FullyQualifiedName~Reports_use_school|FullyQualifiedName~Record_report_release"
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~AdmissionReportsApi|FullyQualifiedName~Students_catalogue_contains_only_canonical_actions"
+dotnet test test/ShikshaMitra.Domain.Tests --filter "FullyQualifiedName~StudentModuleVisibilityPermissionContract_Tests|FullyQualifiedName~StudentRecordsPermissionMenu_Tests"
+```
+
+Verify school-local date boundaries, full export and preview parity, retained filters, document source scopes, unfinished registration responsibilities, finalization versus activation, and requester-only history across Admissions and Records. Revoke source View after generation and verify the completed file becomes unavailable.

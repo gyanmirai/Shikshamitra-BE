@@ -110,6 +110,14 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
+	public async Task<int> CountOpenForDashboardAsync(Guid yearId, Guid? boardId, Guid? mediumId, Guid? standardId, Guid? divisionId) =>
+		await AsyncExecuter.CountAsync(await BuildFilteredQueryAsync(new AdmissionInquiryListInput
+		{
+			DashboardOpenOnly = true, AcademicYearId = yearId, BoardId = boardId, MediumId = mediumId,
+			StandardId = standardId, DivisionId = divisionId
+		}));
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View)]
 	public async Task<PagedResultDto<AdmissionInquiryDto>> GetListAsync(AdmissionInquiryListInput input)
 	{
 		var query = await BuildFilteredQueryAsync(input);
@@ -421,6 +429,9 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		int? coreFieldPolicyVersion = null;
 		var managedPolicy = await policyResolver.ResolveAsync(offering?.Id);
 		var inquiryFormId = offering?.InquiryFormDefinitionId ?? publicFormDefinitionId;
+		if (input.ExpectedInquiryFormId.HasValue && input.ExpectedInquiryFormId != inquiryFormId)
+			throw new BusinessException(AdmissionErrorCodes.OfferingConcurrencyConflict,
+				"The Inquiry form was updated. Reload the form before saving.");
 		if (inquiryFormId.HasValue)
 		{
 			var form = await formRepository.FindAsync(inquiryFormId.Value);
@@ -714,6 +725,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			if (publicSource != null) AdmissionPublicInquirySchema.Capture(inquiry, publicSource);
 		}
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingConfigurationUsageService>().RecordAsync(offering);
+		if (offering != null) inquiry.PinIntakeVersions(offering);
 		await inquiryRepository.InsertAsync(inquiry, autoSave: false);
 		await inquiryRuntime.EnsureManagementAsync(inquiry);
 		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("InquiryCreated", "Inquiry created", applicant.Id, null, inquiry.Id,
@@ -777,6 +789,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var previousCounsellorId = inquiry.AssignedCounsellorId;
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingConfigurationUsageService>().RecordAsync(offering);
 		inquiry.ConfirmOffering(offering.Id);
+		inquiry.PinIntakeVersions(offering);
 
 		await inquiryRepository.UpdateAsync(inquiry, false);
 		await inquiryRuntime.EnsureManagementAsync(inquiry);
@@ -848,6 +861,7 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			var configurationUsage = LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingConfigurationUsageService>();
 			await configurationUsage.RecordTransferAsync(inquiry.AdmissionOfferingId, offering);
 			inquiry.ConfirmOffering(offering.Id);
+			inquiry.PinIntakeVersions(offering);
 			await inquiryRuntime.RefreshPolicyAsync(inquiry);
 		}
 		if (input.Status.HasValue)
@@ -1170,13 +1184,16 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 		var normalizedSearch = input.Search?.Trim();
 		var pipelineGroup = NormalizePipelineGroup(input.PipelineGroup);
 		var applications = await applicationRepository.GetQueryableAsync();
-		if (input.IsTransferred.HasValue || input.ExcludePostApplication || pipelineGroup != null)
+		if (input.DashboardOpenOnly || input.IsTransferred.HasValue || input.ExcludePostApplication || pipelineGroup != null)
 		{
-			var transferred = input.IsTransferred ?? (!input.ExcludePostApplication && pipelineGroup == "handoff");
+			var transferred = !input.DashboardOpenOnly && (input.IsTransferred ?? (!input.ExcludePostApplication && pipelineGroup == "handoff"));
 			query = transferred
 				? query.Where(inquiry => inquiry.Status == AdmissionInquiryStatus.ApplicationStarted || inquiry.Status == AdmissionInquiryStatus.Converted || applications.Any(application => application.InquiryId == inquiry.Id))
 				: query.Where(inquiry => inquiry.Status != AdmissionInquiryStatus.ApplicationStarted && inquiry.Status != AdmissionInquiryStatus.Converted && !applications.Any(application => application.InquiryId == inquiry.Id));
 		}
+		if (input.DashboardOpenOnly)
+			query = query.Where(inquiry => inquiry.Status == AdmissionInquiryStatus.New || inquiry.Status == AdmissionInquiryStatus.Contacted ||
+				inquiry.Status == AdmissionInquiryStatus.Interested || inquiry.Status == AdmissionInquiryStatus.FollowUp);
 		if (input.Status.HasValue)
 		{
 			query = input.Status.Value switch

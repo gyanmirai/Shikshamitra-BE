@@ -41,6 +41,14 @@ public class AdmissionFormsController(IAdmissionFormAppService service) : AbpCon
 	[HttpPost("{id:guid}/restore"), Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Archive)] public async Task<Result<AdmissionFormDto>> RestoreAsync(Guid id, [FromQuery] string? concurrencyStamp = null) => Result.Success(await service.RestoreAsync(id, concurrencyStamp));
 	[HttpGet("{id:guid}/archive-impact"), Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Archive)] public async Task<Result<AdmissionFormArchiveImpactDto>> GetArchiveImpactAsync(Guid id) => Result.Success(await service.GetArchiveImpactAsync(id));
 	[HttpPost("{id:guid}/validate"), Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.View)] public async Task<Result<AdmissionFormValidationResultDto>> ValidateAsync(Guid id) => Result.Success(await service.ValidateAsync(id));
+	[HttpGet("{id:guid}/publication-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Publish)]
+	public async Task<Result<AdmissionPublicationImpactDto>> GetPublicationImpactAsync(Guid id) =>
+		Result.Success(await service.GetPublicationImpactAsync(id));
+	[HttpPost("{id:guid}/apply-version")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Publish)]
+	public async Task<Result<AdmissionFormDto>> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input) =>
+		Result.Success(await service.ApplyVersionAsync(id, input));
 	[HttpPost("{id:guid}/publish"), Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Publish)] public async Task<Result<AdmissionFormDto>> PublishAsync(Guid id, [FromQuery] string? concurrencyStamp = null) => Result.Success(await service.PublishAsync(id, concurrencyStamp));
 	[HttpGet("{id:guid}/audit"), Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.View)] public async Task<Result<IReadOnlyList<AdmissionFormAuditEntryDto>>> GetAuditAsync(Guid id) => Result.Success(await service.GetAuditAsync(id));
 	[HttpGet("{id:guid}/versions"), Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.View)] public async Task<Result<IReadOnlyList<AdmissionFormVersionSummaryDto>>> GetVersionsAsync(Guid id) => Result.Success(await service.GetVersionsAsync(id));

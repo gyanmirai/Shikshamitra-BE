@@ -21,13 +21,14 @@ public class AdmissionInquiryPolicyResolver(
 {
 	private static readonly JsonSerializerOptions SnapshotOptions = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-	public async Task<AdmissionInquiryPolicyContext?> ResolveAsync(Guid? offeringId)
+	public async Task<AdmissionInquiryPolicyContext?> ResolveAsync(Guid? offeringId, AdmissionInquiry? inquiry = null)
 	{
 		if (!offeringId.HasValue) return null;
 		var offering = await offerings.GetAsync(offeringId.Value);
-		if (!offering.WorkflowDefinitionId.HasValue) return null;
+		var versions = AdmissionIntakeVersions.For(offering, inquiry);
+		if (!versions.WorkflowId.HasValue) return null;
 		var definitions = await stages.GetListAsync(item =>
-			item.WorkflowDefinitionId == offering.WorkflowDefinitionId.Value &&
+			item.WorkflowDefinitionId == versions.WorkflowId.Value &&
 			item.StageType == AdmissionWorkflowStageType.Inquiry);
 		var managed = definitions.Select(definition => (Definition: definition, Policy: Read(definition)))
 			.Where(item => item.Policy != null).ToList();

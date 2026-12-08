@@ -90,17 +90,9 @@ public class AdmissionOfferingCommandService(
 		return await readService.GetAsync(offering.Id);
 	}
 
-	public async Task DeleteAsync(Guid id, string concurrencyStamp)
-	{
-		var offering = await GetOfferingAsync(id);
-		EnsureConcurrency(offering, concurrencyStamp);
-		if (await applicationRepository.AnyAsync(application => application.AdmissionOfferingId == offering.Id))
-		{
-			throw new BusinessException(AdmissionErrorCodes.OfferingHasApplications,
-				"An Admission Offering with Applications cannot be deleted. Deactivate it instead.");
-		}
-		await offeringRepository.DeleteAsync(offering, autoSave: true);
-	}
+	public Task DeleteAsync(Guid id, string concurrencyStamp) =>
+		LazyServiceProvider.LazyGetRequiredService<IAdmissionSettingsDeletionAppService>()
+			.DeleteAsync(AdmissionSettingKind.Offering, id, concurrencyStamp);
 
 	public async Task<AdmissionOfferingDto> CloneAsync(Guid id, CloneAdmissionOfferingDto input)
 	{

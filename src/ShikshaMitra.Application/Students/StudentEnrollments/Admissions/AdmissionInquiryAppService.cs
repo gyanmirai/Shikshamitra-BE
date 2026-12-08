@@ -841,6 +841,8 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 				MediumId = input.MediumId ?? Guid.Empty, StandardId = input.StandardId ?? Guid.Empty
 			}, offering);
 		}
+		if (offeringId != inquiry.AdmissionOfferingId && inquiry.AdmissionOfferingId is Guid previousOfferingId)
+			inquiry.PreservePriorIntakeUsage(await offeringRepository.FindAsync(previousOfferingId));
 		var edited = await formEditService.ApplyAsync(inquiry, input, offering);
 		var normalizedPhone = AdmissionInquiryPhoneValidator.NormalizeAndValidateIndianMobile(input.Phone);
 		await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryStudentDuplicateGuard>()

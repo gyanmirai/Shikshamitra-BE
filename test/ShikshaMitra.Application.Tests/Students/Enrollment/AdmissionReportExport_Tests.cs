@@ -72,9 +72,25 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			history.Items.Single().RowCount.ShouldBe(preview.TotalCount);
 			history.Items.Single().Request.Search.ShouldBe("AcademicFilter");
 			var workbook = await WithUnitOfWorkAsync(() => reports.DownloadAsync(job.Id));
+			history.Items.Single().Format.ShouldBe("excel");
+			workbook.FileName.ShouldEndWith(".xlsx");
 			var xml = ReadReportProofXml(workbook.Content);
 			xml.ShouldContain(preview.Rows.Single()["Applicant"]!);
 			xml.ShouldNotContain("9876543210");
+
+			var pdfRequest = new AdmissionReportInput
+			{
+				ReportType = "Inquiry", AcademicYearId = year, OfferingId = fixture.Offering.Id,
+				Search = "AcademicFilter", ClientKey = Guid.NewGuid().ToString(), Format = "pdf"
+			};
+			var pdfJob = await WithUnitOfWorkAsync(() => reports.CreateAsync(pdfRequest));
+			pdfJob.Format.ShouldBe("pdf");
+			QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
+			await runner.RunAsync(pdfJob.Id);
+			var pdf = await WithUnitOfWorkAsync(() => reports.DownloadAsync(pdfJob.Id));
+			pdf.ContentType.ShouldBe("application/pdf");
+			pdf.FileName.ShouldEndWith(".pdf");
+			System.Text.Encoding.ASCII.GetString(pdf.Content.AsSpan(0, 5)).ShouldBe("%PDF-");
 
 			await WithUnitOfWorkAsync(async () =>
 			{
@@ -103,6 +119,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				await GetRequiredService<IRepository<AdmissionInquiry, Guid>>().DeleteAsync(application.InquiryId!.Value, true);
 			});
 			(await Should.ThrowAsync<BusinessException>(() => WithUnitOfWorkAsync(() => reports.DownloadAsync(job.Id))))
+				.Code.ShouldBe("Students:Admissions:ReportAuthorityChanged");
+
+			(await Should.ThrowAsync<BusinessException>(() => WithUnitOfWorkAsync(() => reports.DownloadAsync(pdfJob.Id))))
 				.Code.ShouldBe("Students:Admissions:ReportAuthorityChanged");
 
 			await SetReportProofGrantAsync(proof.ActorId, P.AdmissionInquiries.View, false);

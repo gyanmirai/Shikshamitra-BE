@@ -10,6 +10,10 @@ namespace ShikshaMitra.Students.Dashboard;
 public interface IStudentModuleDashboardAppService : IApplicationService
 {
 	Task<StudentModuleDashboardContextDto> GetContextAsync();
+	Task<StudentStaffDashboardDto> GetStaffAsync(Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
+		Guid? standardId = null, Guid? divisionId = null, DateOnly? date = null);
+	Task<StudentHodDashboardDto> GetHodAsync(Guid academicYearId, Guid? subjectId = null, Guid? standardId = null,
+		Guid? divisionId = null, DateOnly? date = null);
 	Task<StudentTeacherDashboardDto> GetTeacherAsync(Guid academicYearId, Guid? divisionId = null, DateOnly? date = null);
 	Task<StudentTeacherDashboardTrendDto> GetTeacherTrendAsync(Guid academicYearId, Guid? divisionId = null, DateOnly? from = null, DateOnly? to = null);
 	Task<StudentModuleDashboardSectionDto> GetSectionAsync(string section, Guid academicYearId, Guid? boardId = null, Guid? mediumId = null,
@@ -23,6 +27,8 @@ public interface IStudentModuleDashboardAppService : IApplicationService
 public class StudentModuleDashboardContextDto
 {
 	public string Mode { get; set; } = "common";
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public bool IsCommonStaff { get; set; }
 	public string DisplayName { get; set; } = "";
 	public string ScopeLabel { get; set; } = "Your permitted student work";
 	public List<string> Sections { get; set; } = [];

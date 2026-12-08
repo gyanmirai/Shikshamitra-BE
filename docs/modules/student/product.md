@@ -307,8 +307,8 @@ affected record through the existing governed edit/window-revision flow.
 Publishing performs a readiness check. Closing and archiving require a reason and show dependency
 counts. Closing a cycle with enabled Offerings requires explicit acknowledgement; existing
 applications remain available but new inquiries/applications stop. Archiving is allowed only after
-closure and only when no Offering remains active. Permanent deletion is restricted to an unused
-Draft with no Offering or Application references. Every create, update, publish, close, reopen,
+closure and only when no Offering remains active. Unused periods can be deleted after linked
+settings and saved records are checked. Every create, update, publish, close, reopen,
 archive, clone, and schedule change appends tenant-scoped history. Concurrency stamps reject stale
 commands.
 
@@ -320,7 +320,11 @@ an invalid cycle. Cloning creates a new Draft and never copies Offerings or Appl
 
 Admission Cycle uses exactly three assignable permissions: `View` for lists/details/impact/history,
 `Add` for create/edit/publish/reopen/clone/window/schedule, and `Delete` for close/archive/permanent
-draft deletion.
+deletion.
+
+## Delete unused admission settings
+
+Admission Periods, Forms, Stages, Offerings, Public Inquiry Links, and Assessment Slots share a deletion review. Draft and published settings are eligible when no saved record or linked setting protects them. Staff confirm one setting at a time. Newer versions and other linked settings are removed first, and the original setting requires its own confirmation. A saved inquiry or application protects its settings even after intake advances. A linked assessment session, including a cancelled session, continues to protect its slot. Separately configured seat capacity protects its offering.
 
 ## Workflow Builder publication
 
@@ -546,7 +550,7 @@ The Class Teacher workspace uses active employee-linked class and division assig
 
 Inheritance is an explicit versioned Registration setting. Offering references still determine Inquiry and workflow; the workflow supplies the one Registration form. Multiple Inquiry forms can share Registration, and separate routes can use other Registration forms. Approved source versions are checked against the application's exact captured Inquiry, rather than names, class ranges or the latest published version.
 
-Composition includes only that source's questions first, followed by additional Registration questions. Staff can switch reuse off in an editable Registration draft. Saved source approvals and adjustments remain available if enabled again. Registered Student bindings and reserved legacy starter identity aliases are deduplicated; unrelated custom questions retain lineage or explicit reviewed equivalence. Matched questions retain their original source sections, labels, translations, types, options, order, validation and repeatable structure. The first Registration step shows the applicable sections from each owner under their original visibility rules. Registration cannot edit or delete inherited definitions. Duplicate Registration controls and the sections emptied by suppression are omitted only from the effective schema. A captured full Student name remains a read-only reference beside separate Registration name parts in historical schemas. Inquiry-only bindings remain read-only source context.
+Composition uses questions from that exact source and additional Registration questions. Staff can switch reuse off in an editable Registration draft and retain its approvals and adjustments. Registered Student bindings and reserved legacy starter identity aliases are deduplicated. Unrelated custom questions retain lineage or explicit reviewed equivalence. In a step-by-step Registration, inherited sections start in the first step and can be placed in another Registration step as a whole. Each section retains its Inquiry question definitions, validation, order, visibility and repeatability. Duplicate Registration controls and the sections emptied by suppression are omitted only from the effective schema. A captured full Student name remains a read-only reference beside separate Registration name parts in historical schemas. Inquiry-only bindings remain read-only source context.
 
 Application start freezes the effective schema and safe source context in the existing form instance's extra properties. Rendering, writes, submission validation and retained Records evidence use that schema. Existing applications without a snapshot remain legacy; a corrupt enabled snapshot fails visibly. Registration edits and explicit clears are retained, source-only questions do not leak between paths, and later publications do not rewrite existing instances or submission history. No schema migration or automatic historical backfill is introduced.
 

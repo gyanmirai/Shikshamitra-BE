@@ -7,6 +7,7 @@ using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Users;
 using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Students;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
@@ -20,6 +21,7 @@ public class OnboardingWorkflowDocumentsAppService : ApplicationService, IOnboar
 	private readonly AdmissionDocumentReadService reader;
 	private readonly AdmissionDocumentCommandService commands;
 	private readonly IRepository<AdmissionDocumentEvidence, Guid> evidence;
+	private readonly AdmissionDocumentAccessService documentAccess;
 
 	public OnboardingWorkflowDocumentsAppService(
 		IStudentOnboardingAppService onboarding,
@@ -27,7 +29,7 @@ public class OnboardingWorkflowDocumentsAppService : ApplicationService, IOnboar
 		AdmissionDocumentReadService reader,
 		AdmissionDocumentCommandService commands,
 		IRepository<AdmissionDocumentEvidence, Guid> evidence,
-		OnboardingRequirementSnapshotService snapshots
+		AdmissionDocumentAccessService documentAccess
 	)
 	{
 		this.onboarding = onboarding;
@@ -35,14 +37,71 @@ public class OnboardingWorkflowDocumentsAppService : ApplicationService, IOnboar
 		this.reader = reader;
 		this.commands = commands;
 		this.evidence = evidence;
-		_ = snapshots;
+		this.documentAccess = documentAccess;
 	}
 
 	public async Task<List<AdmissionDocumentVerificationDto>> GetAsync(Guid id)
 	{
 		await onboarding.EnsureCaseAccessAsync(id);
 		var item = await cases.GetAsync(id);
-		return await reader.GetManyAsync(item.ApplicationId, OnboardingRequirementSnapshotService.Read(item).Select(policy => policy.StageId).ToArray(), onboarding: true);
+		var policies = OnboardingRequirementSnapshotService.Read(item).ToDictionary(policy => policy.StageId);
+		var result = await reader.GetManyAsync(item.ApplicationId, policies.Keys.ToArray(), onboarding: true);
+		var checks = StudentOnboardingPhysicalOriginals.Read(item);
+		var mayCheck = StudentOnboardingPhysicalOriginals.CanTrack(item) &&
+			await AuthorizationService.IsGrantedAsync(Permissions.StudentOnboarding.Edit) &&
+			await AuthorizationService.IsGrantedAsync(Permissions.AdmissionDocuments.RecordOriginal);
+		foreach (var stage in result)
+		{
+			var requirements = policies[stage.StageInstanceId].Policy.Requirements.ToDictionary(requirement => requirement.Code);
+			foreach (var row in stage.Requirements)
+			{
+				if (!requirements.TryGetValue(row.Code, out var policy)) continue;
+				row.PhysicalOriginalRequired = StudentOnboardingPhysicalOriginals.RequiresCheck(policy);
+				if (checks.TryGetValue(StudentOnboardingPhysicalOriginals.Key(stage.StageInstanceId, row.Code), out var check))
+				{
+					row.PhysicalOriginalCheckedAt = check.CheckedAt;
+					row.PhysicalOriginalCheckedBy = check.CheckedBy;
+					row.PhysicalOriginalCheckedByName = check.CheckedByName;
+				}
+				else
+				{
+					var previous = row.Evidence.LastOrDefault(version => version.OriginalSeen);
+					row.PhysicalOriginalCheckedAt = previous?.OriginalSeenAt;
+					row.PhysicalOriginalCheckedBy = previous?.OriginalSeenBy;
+				}
+				row.CanCheckPhysicalOriginal = mayCheck && !row.PhysicalOriginalCheckedAt.HasValue &&
+					StudentOnboardingPhysicalOriginals.AllowsSeparateCheck(policy);
+			}
+		}
+		return result;
+	}
+
+	[Authorize(Permissions.StudentOnboarding.Edit)]
+	[Authorize(Permissions.AdmissionDocuments.RecordOriginal)]
+	public async Task CheckPhysicalOriginalAsync(Guid id, Guid stageId, string code)
+	{
+		await onboarding.EnsureCaseAccessAsync(id);
+		var item = await cases.GetAsync(id);
+		var context = (await documentAccess.GetReadContextsAsync(item.ApplicationId, [stageId], onboarding: true)).Single();
+		var requirement = context.Policy?.Requirements
+			.FirstOrDefault(row => string.Equals(row.Code, code, StringComparison.Ordinal));
+		if (!StudentOnboardingPhysicalOriginals.CanTrack(item) || requirement == null ||
+			!StudentOnboardingPhysicalOriginals.AllowsSeparateCheck(requirement))
+			throw new BusinessException(AdmissionDocumentErrorCodes.InvalidState,
+				"This document cannot be marked as checked in Student Setup.");
+
+		var checks = StudentOnboardingPhysicalOriginals.Read(item);
+		var key = StudentOnboardingPhysicalOriginals.Key(stageId, requirement.Code);
+		if (checks.ContainsKey(key) || await evidence.AnyAsync(row =>
+			row.ApplicationId == item.ApplicationId && row.StageInstanceId == stageId &&
+			row.RequirementCode == requirement.Code && row.OriginalSeenBy.HasValue && row.OriginalSeenAt.HasValue))
+			return;
+
+		var name = string.Join(" ", new[] { CurrentUser.Name, CurrentUser.SurName }.Where(value => !string.IsNullOrWhiteSpace(value)));
+		checks.Add(key, new(CurrentUser.GetId(), string.IsNullOrEmpty(name) ? CurrentUser.UserName : name, Clock.Now));
+		StudentOnboardingPhysicalOriginals.Save(item, checks);
+		// The case's optimistic concurrency stamp prevents concurrent writes from overwriting other checks.
+		await cases.UpdateAsync(item, autoSave: true);
 	}
 
 	[Authorize(Permissions.StudentOnboarding.Edit)]

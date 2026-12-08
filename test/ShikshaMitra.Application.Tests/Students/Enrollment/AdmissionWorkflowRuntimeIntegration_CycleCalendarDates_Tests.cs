@@ -3,7 +3,10 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
+using Volo.Abp;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Json;
 using Xunit;
 
@@ -11,6 +14,50 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Cycle_create_validates_opening_and_closing_against_independent_calendar_dates() => RunCertificationScenarioAsync(async () =>
+	{
+		var today = AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow);
+		var service = GetRequiredService<IAdmissionCycleAppService>();
+		Task<AcademicYear> CreateAcademicYear(string name, DateTime start) => WithUnitOfWorkAsync(() =>
+			GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(new AcademicYear(Guid.NewGuid(), TestTenantId, name,
+				DateTime.SpecifyKind(start, DateTimeKind.Utc), DateTime.SpecifyKind(start.AddYears(1).AddDays(-1), DateTimeKind.Utc)), autoSave: true));
+
+		var futureYear = await CreateAcademicYear("Future intake year", new DateTime(today.Year + 1, 4, 1));
+		var openingFloor = futureYear.StartDate.Date.AddYears(-1);
+		var beforeJanuary = new DateTime(futureYear.StartDate.Year - 1, 12, 31);
+		var boundary = await service.CreateAsync(new()
+		{
+			Name = "One year opening boundary", AcademicYearId = futureYear.Id, StartDate = openingFloor, EndDate = beforeJanuary
+		});
+		boundary.StartDate.ShouldBe(openingFloor);
+		boundary.EndDate.ShouldBe(beforeJanuary);
+		var earlyOpening = await Should.ThrowAsync<BusinessException>(() => service.CreateAsync(new()
+		{
+			Name = "Opening before allowed year", AcademicYearId = futureYear.Id, StartDate = openingFloor.AddDays(-1), EndDate = beforeJanuary
+		}));
+		earlyOpening.Code.ShouldBe(AdmissionErrorCodes.CycleWindowDateTooEarly);
+		earlyOpening.Message.ShouldContain(openingFloor.ToString("dd/MM/yyyy"));
+
+		var graceYear = await CreateAcademicYear("Grace period intake year", today.AddDays(-2).AddYears(1));
+		var grace = new CreateUpdateAdmissionCycleDto
+		{
+			Name = "Recent opening", AcademicYearId = graceYear.Id, StartDate = today.AddDays(-1), EndDate = today
+		};
+		var draft = await service.CreateAsync(grace);
+		draft.StartDate.ShouldBe(grace.StartDate);
+		draft.EndDate.ShouldBe(today);
+		grace.ConcurrencyStamp = draft.ConcurrencyStamp;
+		grace.EndDate = today.AddDays(1);
+		(await service.UpdateAsync(draft.Id, grace)).StartDate.ShouldBe(grace.StartDate);
+		var earlyClosing = await Should.ThrowAsync<BusinessException>(() => service.CreateAsync(new()
+		{
+			Name = "Already closed", AcademicYearId = graceYear.Id, StartDate = today.AddDays(-2), EndDate = today.AddDays(-1)
+		}));
+		earlyClosing.Code.ShouldBe(AdmissionErrorCodes.CycleWindowDateTooEarly);
+		earlyClosing.Message.ShouldContain(today.ToString("dd/MM/yyyy"));
+	});
+
 	[Fact]
 	public async Task Cycle_calendar_dates_round_trip_through_abp_serialization_persistence_and_governed_commands()
 	{

@@ -300,6 +300,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			StartDate = new DateTime(2026, 1, 1), EndDate = new DateTime(2026, 12, 31)
 		};
 		cycleValidator.Validate(cycle).IsValid.ShouldBeTrue();
+		cycle.EndDate = cycle.StartDate.AddDays(-1);
+		cycleValidator.Validate(cycle).Errors.ShouldContain(error => error.PropertyName == nameof(cycle.EndDate));
+		cycle.EndDate = cycle.StartDate;
+		cycleValidator.Validate(cycle).IsValid.ShouldBeTrue();
 		cycle.Code = new string('A', AdmissionCycleConsts.MaxCodeLength + 1);
 		cycleValidator.Validate(cycle).IsValid.ShouldBeFalse();
 	}

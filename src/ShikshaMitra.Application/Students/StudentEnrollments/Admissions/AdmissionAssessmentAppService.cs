@@ -40,7 +40,7 @@ public class AdmissionAssessmentAppService(AdmissionAssessmentSessionService ses
 	[Authorize(Permissions.View)]
 	public Task<List<AdmissionAssessmentSessionDto>> GetSessionsAsync(Guid admissionOfferingId, Guid workflowStageDefinitionId) =>
 		sessions.GetListAsync(admissionOfferingId, workflowStageDefinitionId);
-	[Authorize(Permissions.ManageSessions)]
+	[Authorize(Permissions.ManageSessions), UnitOfWork(true)]
 	public Task<AdmissionAssessmentSessionDto> CreateSessionAsync(AdmissionAssessmentSessionInput input) => sessions.CreateAsync(input);
 	[Authorize(Permissions.ManageSessions)]
 	public Task<AdmissionAssessmentSessionDto> UpdateSessionAsync(Guid id, AdmissionAssessmentSessionInput input) => sessions.UpdateAsync(id, input);

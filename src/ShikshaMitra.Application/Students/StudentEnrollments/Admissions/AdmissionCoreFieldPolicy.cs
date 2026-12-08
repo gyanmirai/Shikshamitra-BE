@@ -34,9 +34,7 @@ internal static class AdmissionCoreFieldPolicy
 						: AdmissionJourneyIdentityConfiguration.CompatibleType(new() { FieldType = field.FieldType, OptionsJson = field.OptionsJson }, spec.Key);
 					if (spec.Options != null && !keepChoices)
 						field.OptionsJson = spec.Options;
-					var stepIsHidden = section.StepId.HasValue && input.Sections.Any(other =>
-						other.StepId == section.StepId && !Blank(other.StepVisibilityRuleJson));
-					if (!section.IsRepeatable && Blank(section.VisibilityRuleJson) && Blank(section.StepVisibilityRuleJson) && !stepIsHidden) continue;
+					if (HasAccessiblePlacement(section, input.Sections)) continue;
 					safeSection ??= CreateCoreSection(input);
 					section.Fields.Remove(field);
 					safeSection.Fields.Add(field);
@@ -91,19 +89,25 @@ internal static class AdmissionCoreFieldPolicy
 		if (input.Purpose == AdmissionFormPurpose.Inquiry || input.Inheritance?.Enabled != true)
 			foreach (var section in input.Sections)
 				section.Fields.RemoveAll(field => field.BindingType == AdmissionFormBindingType.System && string.Equals(field.BindingKey, "Applicant.Name", StringComparison.OrdinalIgnoreCase));
+		foreach (var field in input.Sections.SelectMany(section => section.Fields).Where(field => specs.Any(spec => IsBinding(field, spec.Key))))
+			AdmissionCoreFieldTranslations.FillMissing(field);
 		var missing = specs.Where(spec => guaranteedInheritedKeys?.Contains(spec.Key) != true &&
 			!input.Sections.SelectMany(section => section.Fields).Any(field => IsBinding(field, spec.Key))).ToList();
 		if (missing.Count == 0) return;
 		var core = CreateCoreSection(input);
 		var usedCodes = input.Sections.SelectMany(section => section.Fields).Select(field => field.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		foreach (var spec in missing)
-			core.Fields.Add(new()
+		{
+			var field = new CreateUpdateAdmissionFormFieldDto
 			{
 				Code = UniqueCode(spec.Code, usedCodes), Label = spec.Label,
 				BindingType = AdmissionFormBindingType.System, BindingKey = spec.Key,
 				FieldType = spec.Type, Required = spec.Required,
 				OptionsJson = spec.Options, DisplayOrder = core.Fields.Count
-			});
+			};
+			AdmissionCoreFieldTranslations.FillMissing(field);
+			core.Fields.Add(field);
+		}
 		input.Sections.Insert(0, core);
 	}
 
@@ -123,12 +127,9 @@ internal static class AdmissionCoreFieldPolicy
 				continue;
 			}
 			var (section, field) = matches[0];
-			var stepIsHidden = section.StepId.HasValue && input.Sections.Any(other =>
-				other.StepId == section.StepId && !Blank(other.StepVisibilityRuleJson));
 			if (!string.Equals(field.BindingKey, spec.Key, StringComparison.Ordinal) ||
-				field.FieldType != spec.Type || field.Required != spec.Required || field.ReadOnly || section.IsRepeatable ||
-				!Blank(field.VisibilityRuleJson) || !Blank(field.RequiredRuleJson) || !Blank(section.VisibilityRuleJson) || !Blank(section.StepVisibilityRuleJson) ||
-				stepIsHidden ||
+				field.FieldType != spec.Type || field.Required != spec.Required || field.ReadOnly ||
+				!Blank(field.VisibilityRuleJson) || !Blank(field.RequiredRuleJson) || !HasAccessiblePlacement(section, input.Sections) ||
 				(spec.Key == Relationship.Key && !HasExactChoices(field.OptionsJson, ["father", "mother", "guardian"])))
 				errors.Add("Admissions.FormCoreFieldProtected:" + spec.Key);
 		}
@@ -154,26 +155,22 @@ internal static class AdmissionCoreFieldPolicy
 			item.BindingKey != null && protectedKeys.Contains(item.BindingKey)))
 		{
 			var matches = positions[field.BindingKey!].ToList();
-			if (matches.Count == 1 && SameLocation(section, matches[0].Section) &&
-				(!matches[0].Section.StepId.HasValue || !proposed.Sections.Any(other =>
-					other.StepId == matches[0].Section.StepId && !Blank(other.StepVisibilityRuleJson))) &&
+			if (matches.Count == 1 && HasAccessiblePlacement(matches[0].Section, proposed.Sections) &&
 				JsonNode.DeepEquals(LockedSettings(field), LockedSettings(matches[0].Field))) continue;
 			throw new BusinessException(AdmissionFormErrorCodes.InvalidDefinition)
 				.WithData("Errors", "Admissions.FormCoreFieldProtected:" + field.BindingKey);
 		}
 	}
 
-	private static bool SameLocation(CreateUpdateAdmissionFormSectionDto saved, CreateUpdateAdmissionFormSectionDto proposed) =>
-		saved.Code == proposed.Code && saved.DisplayOrder == proposed.DisplayOrder &&
-		saved.StepId == proposed.StepId && saved.StepCode == proposed.StepCode && saved.StepDisplayOrder == proposed.StepDisplayOrder &&
-		saved.IsRepeatable == proposed.IsRepeatable && saved.VisibilityRuleJson == proposed.VisibilityRuleJson &&
-		saved.StepVisibilityRuleJson == proposed.StepVisibilityRuleJson;
+	private static bool HasAccessiblePlacement(CreateUpdateAdmissionFormSectionDto section, IEnumerable<CreateUpdateAdmissionFormSectionDto> sections) =>
+		!section.IsRepeatable && Blank(section.VisibilityRuleJson) && Blank(section.StepVisibilityRuleJson) &&
+		(!section.StepId.HasValue || !sections.Any(other => other.StepId == section.StepId && !Blank(other.StepVisibilityRuleJson)));
 
 	private static JsonNode? LockedSettings(CreateUpdateAdmissionFormFieldDto field) => JsonSerializer.SerializeToNode(new
 	{
-		field.Code, field.Label, field.FieldType, field.BindingType, field.BindingKey, field.Placeholder, field.HelpText,
-		field.DefaultValue, field.OptionsJson, field.Required, field.ReadOnly, field.DisplayOrder, field.ValidationJson,
-		field.VisibilityRuleJson, field.RequiredRuleJson, field.Translations
+		field.Code, field.FieldType, field.BindingType, field.BindingKey,
+		field.DefaultValue, field.OptionsJson, field.Required, field.ReadOnly, field.ValidationJson,
+		field.VisibilityRuleJson, field.RequiredRuleJson
 	});
 
 	public static bool IsGuaranteed(AdmissionFormDto form, string bindingKey) => form.Sections.Any(section =>

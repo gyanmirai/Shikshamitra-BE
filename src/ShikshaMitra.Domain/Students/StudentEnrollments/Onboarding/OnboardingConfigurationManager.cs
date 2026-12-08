@@ -60,7 +60,12 @@ public class OnboardingConfigurationManager(
 			divisions.ToDictionary(d => d.Id, d => (Guid?)d.StandardId)
 		};
 		var availableSchoolLevelNames = config.AvailableSchoolLevelNames;
-		if (availableSchoolLevelNames != null)
+		var publishedGrRules = ReadPublishedRules(previous, "grNumber");
+		var scopedGrRules = config.Rules("grNumber")
+			.Where(rule => OnboardingRuleConfiguration.Text(rule, "grUniquenessScope") == "section" &&
+				OnboardingRuleConfiguration.Text(rule, "status") != "superseded" &&
+				!publishedGrRules.ContainsKey(OnboardingRuleConfiguration.Text(rule, "id"))).ToArray();
+		if (availableSchoolLevelNames != null || scopedGrRules.Length > 0)
 		{
 			var mediumById = mediums.ToDictionary(m => m.Id);
 			var boardById = boards.ToDictionary(b => b.Id);
@@ -72,18 +77,24 @@ public class OnboardingConfigurationManager(
 				{
 					var medium = mediumById[stage.EducationMediumId];
 					var board = boardById[medium.EducationBoardId];
-					var prefix = $"{board.Type} - {medium.Name} - ";
-					return stage.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
-						? stage.Name[prefix.Length..].Trim() : stage.Name.Trim();
+					return SchoolLevelName(stage.Name, board.Type.ToString(), medium.Name);
 				});
-			var selectedNames = availableSchoolLevelNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
-			if (selectedNames.Any(name => !levelById.Values.Contains(name, StringComparer.OrdinalIgnoreCase)))
-				throw OnboardingRuleConfiguration.Invalid("Selected onboarding school levels are not configured for this scope.");
-			foreach (var rule in activeApplicabilities.Where(rule =>
-				OnboardingRuleConfiguration.Text(rule, "stageMode") == "selected"))
+			foreach (var rule in scopedGrRules)
 				if (OnboardingRuleConfiguration.Ids(rule, "academicMediumStageIds")
-					.Any(id => levelById.TryGetValue(id, out var name) && !selectedNames.Contains(name)))
-					throw OnboardingRuleConfiguration.Invalid("Existing rules target a hidden onboarding school level.");
+					.Where(levelById.ContainsKey).Select(id => levelById[id])
+					.Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any())
+					throw OnboardingRuleConfiguration.Invalid("Choose one school section for the GR series.");
+			if (availableSchoolLevelNames != null)
+			{
+				var selectedNames = availableSchoolLevelNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+				if (selectedNames.Any(name => !levelById.Values.Contains(name, StringComparer.OrdinalIgnoreCase)))
+					throw OnboardingRuleConfiguration.Invalid("Selected onboarding school levels are not configured for this scope.");
+				foreach (var rule in activeApplicabilities.Where(rule =>
+					OnboardingRuleConfiguration.Text(rule, "stageMode") == "selected"))
+					if (OnboardingRuleConfiguration.Ids(rule, "academicMediumStageIds")
+						.Any(id => levelById.TryGetValue(id, out var name) && !selectedNames.Contains(name)))
+						throw OnboardingRuleConfiguration.Invalid("Existing rules target a hidden onboarding school level.");
+			}
 		}
 		foreach (var rule in activeApplicabilities)
 		{
@@ -134,6 +145,12 @@ public class OnboardingConfigurationManager(
 						section == "grNumber" && OnboardingRuleConfiguration.Number(rule, "padding") is < 1 or > 20)
 						throw OnboardingRuleConfiguration.Invalid("Number series require a positive starting number and valid padding.");
 		}
+	}
+
+	public static string SchoolLevelName(string name, string boardType, string medium)
+	{
+		var prefix = $"{boardType} - {medium} - ";
+		return (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ? name[prefix.Length..] : name).Trim();
 	}
 
 	private static JsonDocument? ReadPreviousConfiguration(string? previousJson)

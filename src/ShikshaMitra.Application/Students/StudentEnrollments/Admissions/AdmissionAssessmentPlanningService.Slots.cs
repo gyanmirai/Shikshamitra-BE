@@ -47,6 +47,7 @@ public partial class AdmissionAssessmentPlanningService
 			input.Bookings.Select(item => item.ApplicationId).Distinct().Count() != input.Bookings.Count)
 			throw AdmissionAssessmentSchedulingService.Invalid("Confirm up to 200 distinct applicants with their current versions.");
 		var stageIds = ValidateSelectedStages(input.Bookings.Select(item => item.StageInstanceId).ToArray());
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		await resourceLock.AcquireAsync(CurrentTenant.Id, input.Bookings.Select(item => item.ApplicationId)
 			.Append(input.IdempotencyKey).Append(input.SlotId).Append(input.RoomId).Append(input.InterviewerId.GetValueOrDefault()));
 		var requestFingerprint = Hash("slot-assignment:" + JsonSerializer.Serialize(input));

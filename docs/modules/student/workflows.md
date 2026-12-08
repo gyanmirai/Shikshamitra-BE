@@ -147,7 +147,7 @@ Applicable required documents and fee-structure selection may be deferred from A
 
 Fee selection and confirmation save admission intent only. Onboarding does not assign Finance obligations, create dues, collect payments or wait for first payment before activation, completion or credentials. Finance source and APIs remain unchanged.
 
-GR and Roll assignment are separate commands. GR assignment does not require Roll; Roll assignment does not require a GR series. GR duplicates are rejected across boards. Roll uniqueness is academic year, Class and Division, starting at 1, so the same Roll is allowed in different divisions. Manual GR numbers in Onboarding must match the configured prefix, digit padding, suffix, starting number and maximum when configured. First manual GR assignment needs no correction reason. Later GR corrections require one. Exact GSEB school-level uniqueness and promotion policy remain backlog.
+GR and Roll assignment are separate commands. GR assignment does not require Roll, and Roll assignment does not require a GR series. A published GR scope makes numbers unique within a school section or across all sections of the selected board. School sections with the same name share the board's GR scope across mediums and academic years. A board keeps school-wide duplicate checks until a scoped series is published for that board. Publishing a scope that would contain duplicate numbers fails with the conflicting number and sections. Existing numbers remain assigned. Roll uniqueness is academic year, Class and Division, starting at 1, so the same Roll is allowed in different divisions. Manual GR numbers in Onboarding must match the configured prefix, digit padding, suffix, starting number and maximum when configured. First manual GR assignment needs no correction reason. Later GR corrections require one.
 
 With an applicable published GR series, staff can enter a GR number when the school-wide assignment mode permits manual assignment. The stored per-series `manualEntryAllowed` field is retained for configuration compatibility and has no effect on assignment.
 
@@ -399,7 +399,7 @@ Resource coordination has a precise boundary: Assessment writes check the curren
    When Documents comes before Registration, accepted evidence can advance a Draft application to the next configured stage without filling/submitting the form. Draft readiness and the advance command both enforce evidence and routing; they do not use Onboarding deferral for missing, pending, rejected or replaced required evidence.
 5. Finalize an Approved completed journey; link accepted evidence to the Student in the finalization unit of work and continue operational Onboarding. Mapped uploads can satisfy corresponding onboarding documents; unmet onboarding requirements retain their scoped upload flow.
 
-`standardIds: null` or omitted means All classes. Selected IDs must be nonempty, unique and tenant-local. Conditional requirement configuration and physical-original/evidence-mode setup are not offered in the supported editor.
+`standardIds: null` or omitted means All classes. Selected IDs must be nonempty, unique and tenant-local. Document verification collects uploads. Its optional `requirePhysicalOriginal` flag adds a separate onboarding check to the frozen, applicable requirement.
 
 ## Check eligibility
 

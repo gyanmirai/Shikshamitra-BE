@@ -66,6 +66,43 @@ public class AdmissionCoreFieldPolicy_Tests
 		AdmissionCoreFieldPolicy.Validate(draft).ShouldBeEmpty();
 	}
 
+	[Theory]
+	[InlineData(AdmissionFormPurpose.Inquiry, "Inquiry.ParentRelationship")]
+	[InlineData(AdmissionFormPurpose.Registration, "Applicant.Gender")]
+	public void Saved_core_fields_allow_text_changes_with_structure_unchanged(AdmissionFormPurpose purpose, string binding)
+	{
+		var saved = new CreateUpdateAdmissionFormDto { Purpose = purpose };
+		AdmissionCoreFieldPolicy.PrepareNew(saved);
+		var draft = System.Text.Json.JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(
+			System.Text.Json.JsonSerializer.Serialize(saved))!;
+		var field = draft.Sections.SelectMany(section => section.Fields).Single(item => item.BindingKey == binding);
+		field.Label = "School field label";
+		field.Placeholder = "Choose an answer";
+		field.HelpText = "School instructions";
+		field.Translations["hi"] = new() { Label = "नया नाम", ValidationMessage = "उत्तर चुनें।" };
+		AdmissionCoreFieldPolicy.EnsureUnchanged(saved, draft);
+		AdmissionCoreFieldPolicy.Validate(draft).ShouldBeEmpty();
+	}
+
+	[Fact]
+	public void Core_translation_defaults_fill_missing_copy_and_preserve_authored_values()
+	{
+		var draft = new CreateUpdateAdmissionFormDto { Purpose = AdmissionFormPurpose.Registration, Sections = [new() { Fields = [
+			new() { Code = "DATE_OF_BIRTH", BindingType = AdmissionFormBindingType.System, BindingKey = "Applicant.DateOfBirth",
+				FieldType = AdmissionFormFieldType.Date, Required = true, Label = "School date",
+				Translations = new() { ["hi"] = new() { Label = "विद्यालय की जन्म तिथि", ValidationMessage = "" } } }
+		] }] };
+		AdmissionCoreFieldPolicy.PrepareNew(draft);
+		var fields = draft.Sections.SelectMany(section => section.Fields).ToList();
+		var date = fields.Single(field => field.BindingKey == "Applicant.DateOfBirth");
+		date.Label.ShouldBe("School date");
+		date.Translations["gu"].Label.ShouldBe("જન્મ તારીખ");
+		date.Translations["hi"].Label.ShouldBe("विद्यालय की जन्म तिथि");
+		date.Translations["hi"].ValidationMessage.ShouldBeEmpty();
+		fields.Single(field => field.BindingKey == "Applicant.Gender")
+			.Translations["hi"].Choices["Other"].ShouldBe("अन्य");
+	}
+
 	[Fact]
 	public void Inheriting_registration_keeps_source_identity_and_adds_only_birth_date_and_gender()
 	{
@@ -223,12 +260,10 @@ public class AdmissionCoreFieldPolicy_Tests
 	}
 
 	[Theory]
-	[InlineData("label")]
 	[InlineData("options")]
-	[InlineData("order")]
-	[InlineData("section")]
-	[InlineData("help")]
-	[InlineData("translation")]
+	[InlineData("required")]
+	[InlineData("type")]
+	[InlineData("deletion")]
 	public void Editing_a_saved_draft_cannot_change_a_protected_field(string change)
 	{
 		var saved = new CreateUpdateAdmissionFormDto { Purpose = AdmissionFormPurpose.Registration };
@@ -237,13 +272,49 @@ public class AdmissionCoreFieldPolicy_Tests
 			System.Text.Json.JsonSerializer.Serialize(saved))!;
 		var section = draft.Sections.Single();
 		var field = section.Fields.Single(item => item.BindingKey == "Applicant.Gender");
-		if (change == "label") field.Label = "Changed";
 		if (change == "options") field.OptionsJson = "[]";
-		if (change == "order") field.DisplayOrder += 100;
-		if (change == "section") section.Code = "MOVED";
-		if (change == "help") field.HelpText = "Changed";
-		if (change == "translation") field.Translations["hi"] = new() { Label = "Changed" };
+		if (change == "required") field.Required = false;
+		if (change == "type") field.FieldType = AdmissionFormFieldType.Text;
+		if (change == "deletion") section.Fields.Remove(field);
 		Should.Throw<Volo.Abp.BusinessException>(() => AdmissionCoreFieldPolicy.EnsureUnchanged(saved, draft));
+	}
+
+	[Theory]
+	[InlineData(AdmissionFormPurpose.Inquiry, "unconditional", true)]
+	[InlineData(AdmissionFormPurpose.Inquiry, "repeatable", false)]
+	[InlineData(AdmissionFormPurpose.Inquiry, "conditional", false)]
+	[InlineData(AdmissionFormPurpose.Inquiry, "conditional step", false)]
+	[InlineData(AdmissionFormPurpose.Registration, "unconditional", true)]
+	[InlineData(AdmissionFormPurpose.Registration, "repeatable", false)]
+	[InlineData(AdmissionFormPurpose.Registration, "conditional", false)]
+	[InlineData(AdmissionFormPurpose.Registration, "conditional step", false)]
+	public void Core_fields_can_move_only_to_accessible_sections(AdmissionFormPurpose purpose, string placement, bool valid)
+	{
+		var saved = new CreateUpdateAdmissionFormDto { Purpose = purpose };
+		AdmissionCoreFieldPolicy.PrepareNew(saved);
+		var draft = System.Text.Json.JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(
+			System.Text.Json.JsonSerializer.Serialize(saved))!;
+		var source = draft.Sections.Single();
+		source.DisplayOrder = 1;
+		source.StepId = Guid.NewGuid();
+		var field = source.Fields.Single(item => item.BindingKey == "Applicant.FirstName");
+		source.Fields.Remove(field);
+		field.DisplayOrder = 4;
+		var stepId = Guid.NewGuid();
+		draft.Sections.Add(new() { Code = "MOVED", Name = "Moved", StepId = stepId, Fields = [field],
+			IsRepeatable = placement == "repeatable", VisibilityRuleJson = placement == "conditional" ? "{}" : null });
+		if (placement == "conditional step")
+			draft.Sections.Add(new() { Code = "CONDITIONAL", Name = "Conditional", StepId = stepId, StepVisibilityRuleJson = "{}" });
+		if (valid)
+		{
+			Should.NotThrow(() => AdmissionCoreFieldPolicy.EnsureUnchanged(saved, draft));
+			AdmissionCoreFieldPolicy.Validate(draft).ShouldBeEmpty();
+		}
+		else
+		{
+			Should.Throw<Volo.Abp.BusinessException>(() => AdmissionCoreFieldPolicy.EnsureUnchanged(saved, draft));
+			AdmissionCoreFieldPolicy.Validate(draft).ShouldContain("Admissions.FormCoreFieldProtected:Applicant.FirstName");
+		}
 	}
 
 	[Fact]

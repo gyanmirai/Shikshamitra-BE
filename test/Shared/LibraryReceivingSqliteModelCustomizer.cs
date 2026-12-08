@@ -6,6 +6,7 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Receiving;
+using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 namespace ShikshaMitra.Testing;
@@ -25,6 +26,10 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 		if (modelBuilder.Model.FindEntityType(typeof(ChargeRequest)) != null)
 			modelBuilder.Entity<ChargeRequest>().Property(request => request.DueDate)
 				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(StudentRecordReportJob)) != null)
+			modelBuilder.Entity<StudentRecordReportJob>().Property(job => job.ExpiresAt)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 				.HasColumnType("INTEGER");
 		// SQLite needs sortable UTC ticks for the due-reminder timestamp comparison.
 		if (modelBuilder.Model.FindEntityType(typeof(AdmissionInquiryFollowUp)) != null)

@@ -12,8 +12,10 @@ namespace ShikshaMitra.HttpApi.Controllers.Students.Records;
 [Route("api/students/records/reports")]
 public class StudentRecordReportsController(IStudentRecordReportAppService reports) : AbpController
 {
-	[HttpGet("preview")] public Task<StudentRecordReportPreviewDto> Preview([FromQuery] StudentRecordReportInput input) => reports.PreviewAsync(input);
-	[HttpGet] public Task<PagedResultDto<StudentRecordReportJobDto>> List([FromQuery] PagedResultRequestDto input) => reports.GetListAsync(input);
+	[HttpGet("preview")]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+	public Task<StudentRecordReportPreviewDto> Preview([FromQuery] StudentRecordReportInput input) => reports.PreviewAsync(input);
+	[HttpGet] public Task<PagedResultDto<StudentRecordReportJobDto>> List([FromQuery] StudentRecordReportHistoryInput input) => reports.GetListAsync(input);
 	[HttpPost]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Reports.Add)]
 	public Task<StudentRecordReportJobDto> Create(StudentRecordReportInput input) => reports.CreateAsync(input);
@@ -21,6 +23,7 @@ public class StudentRecordReportsController(IStudentRecordReportAppService repor
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Reports.Add)]
 	public Task<StudentRecordReportJobDto> Cancel(Guid id) => reports.CancelAsync(id);
 	[HttpGet("{id}/download")]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> Download(Guid id)
 	{
 		var file = await reports.DownloadAsync(id); return File(file.Content, file.ContentType, file.FileName);

@@ -20,6 +20,12 @@ public class StudentRecordReportGenerator(Lazy<IStudentDirectoryAppService> dire
 	{
 		await authority.EnsureAsync(input.ReportType);
 		if (input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100) throw new BusinessException("Students:Records:InvalidReport");
+		var isBirthdayReport = input.ReportType == StudentBirthdayReportQueryService.ReportType;
+		if (input.AgeAsOf.HasValue != (input.ReportType is "AgeSummary" or StudentActiveListReportQueryService.AgeReport) ||
+			(input.ReportType != "LeftStudentList" && (input.ExitFrom.HasValue || input.ExitTo.HasValue)) || input.ExitFrom > input.ExitTo ||
+			(!isBirthdayReport && (input.BirthdayFrom.HasValue || input.BirthdayTo.HasValue)))
+			throw new BusinessException("Students:Records:InvalidReport");
+		StudentOperationalReportTypes.Validate(input);
 		var result = new StudentRecordReportPreviewDto { AsOf = new DateTimeOffset(Clock.Now.ToUniversalTime()) };
 		switch (input.ReportType)
 		{
@@ -48,6 +54,26 @@ public class StudentRecordReportGenerator(Lazy<IStudentDirectoryAppService> dire
 					x.EffectiveDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), $"{x.CurrentApprovalStage}/{x.ApprovalStageCount}", x.Reason)).ToList();
 				break;
 			case "Documents": await AddDocumentsAsync(result, input); break;
+			case StudentDivisionStrengthReportQueryService.ReportType:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentDivisionStrengthReportQueryService>().GenerateAsync(input);
+			case "GenderStrength": case "GenderSummary": case "MotherTongueSummary": case "AgeSummary":
+			case StudentDemographicReportQueryService.ReligionReport:
+			case StudentDemographicReportQueryService.CasteCategoryReport:
+			case StudentDemographicReportQueryService.BloodGroupReport:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentDemographicReportQueryService>().GenerateAsync(input);
+			case StudentActiveListReportQueryService.DivisionReport:
+			case StudentActiveListReportQueryService.GrNumberReport:
+			case StudentActiveListReportQueryService.AgeReport:
+			case StudentActiveListReportQueryService.ContactReport:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentActiveListReportQueryService>().GenerateAsync(input);
+			case StudentBirthdayReportQueryService.ReportType:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentBirthdayReportQueryService>().GenerateAsync(input);
+			case var reportType when StudentOperationalReportTypes.IsRecordsReport(reportType):
+				return await LazyServiceProvider.LazyGetRequiredService<StudentOperationalReportQueryService>().GenerateAsync(input);
+			case var reportType when StudentOperationalReportTypes.IsAdmissionReport(reportType):
+				return await LazyServiceProvider.LazyGetRequiredService<StudentRecordsAdmissionReportQueryService>().GenerateAsync(input);
+			case "LeftStudentList":
+				return await LazyServiceProvider.LazyGetRequiredService<StudentLeftReportQueryService>().GenerateAsync(input);
 			case "UdiseBaseline": case "GujaratCompliance": case "IdentityExceptions": case "EligibilityTracking":
 				return await LazyServiceProvider.LazyGetRequiredService<StudentComplianceReportQueryService>().GenerateAsync(input);
 			default: throw new BusinessException("Students:Records:InvalidReport");

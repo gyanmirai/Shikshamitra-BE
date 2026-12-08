@@ -15,14 +15,15 @@ public class AdmissionWorkflowCommandService(
 	IRepository<AdmissionFormDefinition, Guid> formRepository,
 	IRepository<AdmissionWorkflowGovernanceHistory, Guid> historyRepository,
 	AdmissionWorkflowDefinitionStore definitionStore,
-	AdmissionWorkflowReadService readService,
 	AdmissionWorkflowValidationService validationService,
 	AdmissionWorkflowGovernanceService governanceService)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<AdmissionWorkflowDto> CreateAsync(CreateUpdateAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		AdmissionWorkflowDefinitionStore.EnsureWritableJourney(input, allowEmpty: true);
+		await EnsureStageFormsNotDeletedAsync(input);
 		var id = GuidGenerator.Create();
 		var code = AdmissionSettingsCode.ForCreate(input.Code, "WF", id);
 		await EnsureNameAvailableAsync(input.Name);
@@ -45,8 +46,10 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> UpdateAsync(Guid id, CreateUpdateAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		var workflow = await definitionStore.GetAsync(id);
 		AdmissionWorkflowDefinitionStore.EnsureWritableJourney(input);
+		await EnsureStageFormsNotDeletedAsync(input);
 		workflow.PrepareForEdit();
 		EnsureConcurrency(workflow, input.ConcurrencyStamp);
 		var code = AdmissionSettingsCode.ForUpdate(input.Code, workflow.Code);
@@ -66,22 +69,13 @@ public class AdmissionWorkflowCommandService(
 		return await definitionStore.GetDtoAsync(workflow);
 	}
 
-	public async Task DeleteAsync(Guid id, string? concurrencyStamp = null)
-	{
-		var workflow = await definitionStore.GetAsync(id);
-		workflow.EnsureDraft();
-		EnsureConcurrency(workflow, concurrencyStamp);
-		if (await readService.IsInUseAsync(id))
-		{
-			throw new BusinessException(AdmissionWorkflowErrorCodes.WorkflowInUse,
-				"A workflow used by an offering or application cannot be deleted.");
-		}
-		await definitionStore.DeleteChildrenAsync(id);
-		await workflowRepository.DeleteAsync(workflow, autoSave: true);
-	}
+	public Task DeleteAsync(Guid id, string? concurrencyStamp = null) =>
+		LazyServiceProvider.LazyGetRequiredService<IAdmissionSettingsDeletionAppService>()
+			.DeleteAsync(AdmissionSettingKind.Workflow, id, concurrencyStamp);
 
 	public async Task<AdmissionWorkflowDto> CloneAsync(Guid id, CloneAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		var source = await definitionStore.GetAsync(id);
 		await definitionStore.EnsureSupportedStagesAsync(source.Id);
 		var cloneId = GuidGenerator.Create();
@@ -103,6 +97,7 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> CreateNewVersionAsync(Guid id)
 	{
+		await Deployment.LockAsync();
 		await AcquirePublicationLockAsync(id);
 		var source = await definitionStore.GetAsync(id);
 		if (IsPending(source.Status))
@@ -153,6 +148,10 @@ public class AdmissionWorkflowCommandService(
 	}
 
 	private AdmissionVersionDeploymentService Deployment => LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>();
+
+	private Task EnsureStageFormsNotDeletedAsync(CreateUpdateAdmissionWorkflowDto input) => Deployment.EnsureNoDeletedFormsAsync(
+		input.Stages.Where(stage => stage.StageType == AdmissionWorkflowStageType.Form)
+			.Select(stage => AdmissionFormStageAccessService.ReadFormDefinitionId(stage.ConfigurationJson)).OfType<Guid>());
 
 	public Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp) => PublishCoreAsync(id, concurrencyStamp, null);
 
@@ -254,6 +253,7 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> CreateRollbackDraftAsync(Guid sourceId, RollbackAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		await AcquirePublicationLockAsync(sourceId);
 		var source = await definitionStore.GetAsync(sourceId);
 		if (IsPending(source.Status))

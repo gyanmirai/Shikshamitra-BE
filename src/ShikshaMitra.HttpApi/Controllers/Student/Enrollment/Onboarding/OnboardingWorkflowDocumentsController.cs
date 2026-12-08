@@ -29,6 +29,15 @@ public class OnboardingWorkflowDocumentsController(IOnboardingWorkflowDocumentsA
 	[Authorize(Permissions.AdmissionDocuments.RecordOriginal)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> RecordOriginalAsync(Guid id, Guid stageId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordOriginalAsync(id, stageId, code, input));
 
+	[HttpPost("{stageId:guid}/{code}/physical-original-check")]
+	[Authorize(Permissions.StudentOnboarding.Edit)]
+	[Authorize(Permissions.AdmissionDocuments.RecordOriginal)]
+	public async Task<Result> CheckPhysicalOriginalAsync(Guid id, Guid stageId, string code)
+	{
+		await service.CheckPhysicalOriginalAsync(id, stageId, code);
+		return Result.Success();
+	}
+
 	[HttpPost("evidence/{evidenceId:guid}/review")]
 	[Authorize(Permissions.StudentOnboarding.Edit)]
 	[Authorize(Permissions.AdmissionDocuments.Review)]

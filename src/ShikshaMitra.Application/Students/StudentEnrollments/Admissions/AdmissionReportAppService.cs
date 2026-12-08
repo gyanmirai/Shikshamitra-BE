@@ -36,6 +36,8 @@ public class AdmissionReportAppService(IRepository<StudentRecordReportJob, Guid>
 		["Decisions"] = "Admission Decisions and Finalization"
 	};
 
+	internal static string ReportTitle(string reportType) => ReportTitles[reportType];
+
 	public Task<AdmissionReportOptionsDto> GetOptionsAsync(Guid academicYearId) => options.ReadAsync(academicYearId);
 
 	public async Task<AdmissionReportPreviewDto> PreviewAsync(AdmissionReportInput input)
@@ -129,7 +131,9 @@ public class AdmissionReportAppService(IRepository<StudentRecordReportJob, Guid>
 		}
 
 		var content = await blobs.GetAllBytesOrNullAsync(job.BlobName) ?? throw new BusinessException(NotReady);
-		return new(content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", FileName(job, request.ReportType));
+		var isPdf = request.Format == AdmissionReportCriteria.PdfFormat;
+		return new(content, isPdf ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+			FileName(job, request));
 	}
 
 	private async Task<AdmissionReportJobDto> MapAsync(StudentRecordReportJob job,
@@ -154,15 +158,19 @@ public class AdmissionReportAppService(IRepository<StudentRecordReportJob, Guid>
 			Id = job.Id, ReportType = request.ReportType, Request = request, Status = expired ? "Expired" : job.Status,
 			CreationTime = job.CreationTime, CompletedAt = job.Status == "Completed" ? job.LastModificationTime : null,
 			ExpiresAt = job.ExpiresAt, RowCount = job.RowCount, CanDownload = canDownload && job.BlobName != null,
-			FileName = FileName(job, request.ReportType), ErrorCode = job.ErrorCode
+			Format = request.Format ?? AdmissionReportCriteria.ExcelFormat,
+			FileName = FileName(job, request), ErrorCode = job.ErrorCode
 		};
 	}
 
 	internal static AdmissionReportInput ReadRequest(StudentRecordReportJob job) =>
 		JsonSerializer.Deserialize<AdmissionReportInput>(job.RequestJson, StudentRecordPayloadService.JsonOptions)!;
 
-	private static string FileName(StudentRecordReportJob job, string type) =>
-		$"admissions-{type.ToLowerInvariant()}-{AdmissionReportCriteria.LocalDate(job.CreationTime):yyyy-MM-dd}.xlsx";
+	private static string FileName(StudentRecordReportJob job, AdmissionReportInput request)
+	{
+		var extension = request.Format == AdmissionReportCriteria.PdfFormat ? "pdf" : "xlsx";
+		return $"admissions-{request.ReportType.ToLowerInvariant()}-{AdmissionReportCriteria.LocalDate(job.CreationTime):yyyy-MM-dd}.{extension}";
+	}
 
 	private DateTimeOffset Now() => new(DateTime.SpecifyKind(Clock.Now.ToUniversalTime(), DateTimeKind.Utc));
 

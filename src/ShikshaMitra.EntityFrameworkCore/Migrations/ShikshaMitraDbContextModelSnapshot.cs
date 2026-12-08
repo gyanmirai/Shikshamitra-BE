@@ -32018,7 +32018,6 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("AdmissionApprovalStatus", "DivisionId");
 
                     b.HasIndex("TenantId", "GrNumber")
-                        .IsUnique()
                         .HasFilter("\"GrNumber\" IS NOT NULL");
 
                     b.ToTable("AppStudents", (string)null);
@@ -37108,6 +37107,45 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("AppAdmissionWorkflowTransitionHistory", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Students.StudentEnrollments.Onboarding.StudentGrUniquenessPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BoardKey")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsBoardWide")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "BoardKey")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("TenantId", "BoardKey"), false);
+
+                    b.ToTable("AppStudentGrUniquenessPolicies", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Students.StudentEnrollments.Onboarding.StudentIdentifierAllocation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -37203,8 +37241,12 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("StudentId");
 
+                    b.HasIndex("TenantId", "Value")
+                        .HasFilter("\"IdentifierType\" = 0");
+
                     b.HasIndex("TenantId", "IdentifierType", "Value")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"IdentifierType\" <> 0");
 
                     b.HasIndex("TenantId", "OnboardingCaseId", "IdentifierType")
                         .IsUnique();

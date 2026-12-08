@@ -67,6 +67,8 @@ internal static class AdmissionFormInheritanceMetadataStore
 		foreach (var source in policy.Sources)
 		{
 			if (source.FieldMappings == null || source.Layouts == null || source.RequiredFieldIdentities == null ||
+				source.SectionPlacements == null || source.SectionPlacements.Count > 500 ||
+				source.SectionPlacements.Any(placement => placement == null || !ValidSectionPlacementCode(placement.SourceSectionCode) || !ValidSectionPlacementCode(placement.TargetStepCode)) ||
 				source.StepNames == null || source.StepNames.Count > 500 ||
 				source.StepNames.Any(step => string.IsNullOrWhiteSpace(step.Key) || string.IsNullOrWhiteSpace(step.Value) || step.Value.Length > 128) ||
 				source.FieldMappings.Count > 500 || source.Layouts.Count > 500 || source.RequiredFieldIdentities.Count > 500 ||
@@ -74,9 +76,12 @@ internal static class AdmissionFormInheritanceMetadataStore
 				source.FieldMappings.Any(mapping => mapping == null || string.IsNullOrWhiteSpace(mapping.SourceFieldCode) || string.IsNullOrWhiteSpace(mapping.RegistrationFieldCode)) ||
 				source.Layouts.Any(layout => layout == null || string.IsNullOrWhiteSpace(layout.FieldIdentity) || layout.DisplayOrder < 0)) throw InvalidPolicy();
 			if (source.FieldMappings.Select(mapping => mapping.SourceFieldCode.Trim().ToUpperInvariant()).Distinct().Count() != source.FieldMappings.Count ||
+				source.SectionPlacements.Select(placement => placement.SourceSectionCode.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != source.SectionPlacements.Count ||
 				source.Layouts.Select(layout => layout.FieldIdentity.Trim().ToUpperInvariant()).Distinct().Count() != source.Layouts.Count) throw InvalidPolicy();
 		}
 	}
+
+	private static bool ValidSectionPlacementCode(string? code) => !string.IsNullOrWhiteSpace(code) && code.Length <= 128;
 
 	public static string Identity(AdmissionFormDefinition form, AdmissionFormFieldDefinition field, Dictionary<string, string>? identities = null)
 	{

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -10,12 +11,30 @@ namespace ShikshaMitra.Students.Records;
 public class StudentRecordReportInput : PagedResultRequestDto
 {
 	public string ReportType { get; set; } = "Directory";
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? Format { get; set; }
 	public Guid? AcademicYearId { get; set; }
 	public Guid? StudentId { get; set; }
 	public Guid? BoardId { get; set; }
 	public Guid? MediumId { get; set; }
 	public Guid? StandardId { get; set; }
 	public Guid? DivisionId { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? AgeAsOf { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? ExitFrom { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? ExitTo { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? BirthdayFrom { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? BirthdayTo { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? AdmissionFrom { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateOnly? AdmissionTo { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? AdmissionTrack { get; set; }
 	public string? Status { get; set; }
 	[StringLength(80)] public string ClientKey { get; set; } = string.Empty;
 }
@@ -24,7 +43,29 @@ public class StudentRecordReportPreviewDto
 	public List<string> Columns { get; set; } = [];
 	public List<Dictionary<string, string?>> Rows { get; set; } = [];
 	public long TotalCount { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public long? GrandTotal { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public long? SkippedCount { get; set; }
 	public DateTimeOffset AsOf { get; set; }
+	[JsonIgnore]
+	public List<StudentRecordReportSubject>? ExportSubjects { get; set; }
+}
+public sealed record StudentRecordReportSubject(Guid StudentId, Guid SourceId, Guid? ProfileYearId,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateOnly? OccurrenceDate = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? StandardId = null,
+	[property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? DivisionId = null)
+{
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public Guid? AdmissionSourceId { get; init; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? AdmissionEvidence { get; init; }
+}
+public class StudentRecordReportHistoryInput : PagedResultRequestDto
+{
+	[MaxLength(40)] public string? ReportType { get; set; }
+	[MaxLength(128)] public string? Search { get; set; }
+	[MaxLength(64)] public string? Sorting { get; set; }
 }
 public class StudentRecordReportJobDto
 {
@@ -34,8 +75,11 @@ public class StudentRecordReportJobDto
 	public string? ErrorCode { get; set; }
 	public int? RowCount { get; set; }
 	public DateTime CreationTime { get; set; }
+	public DateTime? CompletedAt { get; set; }
 	public DateTimeOffset ExpiresAt { get; set; }
 	public bool CanDownload { get; set; }
+	public string Format { get; set; } = "excel";
+	public string FileName { get; set; } = string.Empty;
 	public StudentRecordReportInput Request { get; set; } = new();
 }
 public interface IStudentRecordReportAppService : IApplicationService

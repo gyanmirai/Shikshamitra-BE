@@ -85,7 +85,8 @@ public class AdmissionFormStageAccessService(
 		try
 		{
 			using var document = JsonDocument.Parse(json);
-			return document.RootElement.TryGetProperty("formDefinitionId", out var value) &&
+			return document.RootElement.ValueKind == JsonValueKind.Object &&
+				document.RootElement.TryGetProperty("formDefinitionId", out var value) && value.ValueKind == JsonValueKind.String &&
 				Guid.TryParse(value.GetString(), out var id) ? id : null;
 		}
 		catch (JsonException) { return null; }

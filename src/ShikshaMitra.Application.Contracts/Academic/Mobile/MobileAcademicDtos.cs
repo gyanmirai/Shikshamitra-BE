@@ -176,7 +176,14 @@ public class MobileExamSubjectDto
 	public string? Notes { get; set; }
 }
 public record MobileExamDto(Guid Id, string Title, string AcademicYear, string ClassName, string Status, string ResultStatus, int DaysUntilStart, List<MobileExamSubjectDto> Schedule);
-public record MobileSeatingDto(string Availability, string? RoomName, int? SeatNumber, string? Building, int? RollNumber);
+public record MobileSeatPositionDto(int SeatNumber, int Row, int Column, int Position);
+public record MobileSeatingDto(
+	string Availability,
+	string? RoomName,
+	int? SeatNumber,
+	string? Building,
+	int? RollNumber,
+	List<MobileSeatPositionDto>? Seats = null);
 public class MobileResultDto
 {
   public string StudentName { get; set; } = "";

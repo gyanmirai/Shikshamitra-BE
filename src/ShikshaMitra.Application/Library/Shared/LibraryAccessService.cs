@@ -32,10 +32,11 @@ public class LibraryAccessService(
     {
         var scope = await scopeAccess.GetCurrentUserScopeAsync();
         scopeAccess.EnsureHasAnyAccess(scope, UserScopeErrorCodes.AccessDenied);
-        var years = await academicYears.GetListAsync(x => x.TenantId == CurrentTenant.Id);
-        var allowed = years.Where(x => scope.HasTenantWideScope() ||
-            scope.AcademicYearIds.Contains(x.Id) || scope.WildcardBoardAcademicYearIds.Contains(x.Id))
-            .Select(x => x.Id).ToList();
+        var yearQuery = (await academicYears.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+        if (!scope.HasTenantWideScope())
+            yearQuery = yearQuery.Where(x => scope.AcademicYearIds.Contains(x.Id) ||
+                scope.WildcardBoardAcademicYearIds.Contains(x.Id));
+        var allowed = await AsyncExecuter.ToListAsync(yearQuery.Select(x => x.Id));
         if (scope.TenantId != CurrentTenant.Id || allowed.Count == 0 ||
             academicYearId.HasValue && !allowed.Contains(academicYearId.Value))
             throw new BusinessException(UserScopeErrorCodes.AccessDenied);
@@ -81,29 +82,31 @@ public class LibraryAccessService(
 
     public async Task<Guid> EnsureMemberAsync(Guid memberId)
     {
-        var student = await students.FindAsync(memberId);
-        if (student == null)
-        {
-            var membership = await memberships.FindAsync(memberId);
-            if (membership != null) student = await students.FindAsync(membership.StudentId);
-        }
+        var studentQuery = (await students.GetQueryableWithoutAutoIncludesAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+        var aliases = (await memberships.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.Id == memberId);
+        var directIds = studentQuery.Where(x => x.Id == memberId).Select(x => x.Id);
+        var aliasIds = from alias in aliases
+                       join student in studentQuery on alias.StudentId equals student.Id
+                       select student.Id;
+        var studentId = await AsyncExecuter.FirstOrDefaultAsync(directIds.Concat(aliasIds)
+            .OrderByDescending(id => id == memberId).Select(id => (Guid?)id));
 
-        if (student != null)
+        if (studentId.HasValue)
         {
             var readable = await GetStudentsAsync();
-            if (!await AsyncExecuter.AnyAsync(readable.Where(x => x.Id == student.Id)))
+            if (!await AsyncExecuter.AnyAsync(readable.Where(x => x.Id == studentId.Value)))
                 throw new BusinessException(UserScopeErrorCodes.AccessDenied);
-            return student.Id;
+            return studentId.Value;
         }
 
-        var employee = await employees.FindAsync(memberId);
-        if (employee == null)
+        var employeeQuery = (await employees.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.Id == memberId);
+        if (!await AsyncExecuter.AnyAsync(employeeQuery))
             throw new BusinessException(LibraryErrorCodes.MemberNotFound, "Library member was not found.");
 
         var readableEmployees = await GetEmployeesAsync();
-        if (!await AsyncExecuter.AnyAsync(readableEmployees.Where(x => x.Id == employee.Id)))
+        if (!await AsyncExecuter.AnyAsync(readableEmployees.Where(x => x.Id == memberId)))
             throw new BusinessException(UserScopeErrorCodes.AccessDenied);
-        return employee.Id;
+        return memberId;
     }
 
     public async Task<List<Guid>> GetPersonMemberIdsAsync(Guid memberId)

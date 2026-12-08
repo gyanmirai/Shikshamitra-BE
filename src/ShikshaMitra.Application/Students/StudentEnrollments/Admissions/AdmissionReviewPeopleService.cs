@@ -78,15 +78,19 @@ public class AdmissionReviewPeopleService(IRepository<IdentityUser, Guid> users,
 			if (selected == null) return [];
 			query = query.Where(user => user.Roles.Any(item => item.RoleId == selected.Id));
 		}
-		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(user => user.UserName).Take(50));
+		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(user => user.UserName).Take(50)
+			.Select(user => new { user.Id, user.UserName, user.Name, user.Surname }));
+		var scopesById = await scopes.GetUserScopesAsync(rows.Select(user => user.Id).ToArray());
 		var result = new List<AdmissionReviewUserDto>();
 		foreach (var user in rows)
-			if ((await scopes.GetUserScopeAsync(user.Id)).HasAnyAccess)
-				result.Add(new() { Id = user.Id, UserName = user.UserName, Name = Display(user) });
+			if (scopesById.TryGetValue(user.Id, out var scope) && scope.HasAnyAccess)
+				result.Add(new() { Id = user.Id, UserName = user.UserName, Name = Display(user.Name, user.Surname, user.UserName) });
 		return result;
 	}
 	public async Task<string?> GetNameAsync(Guid? userId) => userId.HasValue && await users.FindAsync(userId.Value) is { } user ? Display(user) : null;
-	private static string Display(IdentityUser user) => string.IsNullOrWhiteSpace(user.Name) && string.IsNullOrWhiteSpace(user.Surname) ? user.UserName : $"{user.Name} {user.Surname}".Trim();
+	private static string Display(IdentityUser user) => Display(user.Name, user.Surname, user.UserName);
+	private static string Display(string? name, string? surname, string userName) =>
+		string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(surname) ? userName : $"{name} {surname}".Trim();
 	private async Task<bool> HasRoleAsync(IdentityUser user, string? role)
 	{
 		if (string.IsNullOrWhiteSpace(role)) return true;

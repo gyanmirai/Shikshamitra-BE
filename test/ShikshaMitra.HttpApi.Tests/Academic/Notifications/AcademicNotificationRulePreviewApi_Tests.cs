@@ -53,6 +53,8 @@ public class AcademicNotificationPreviewApiFactory : ShikshaMitraApiTestFactory
 	internal string SourceRevision { get; set; } = "homework-v1";
 	internal string PrimaryEmail { get; set; } = "private@example.invalid";
 	internal Guid[] AdditionalStudents { get; set; } = [];
+	internal int SourceAdapterResolutions => Volatile.Read(ref _sourceAdapterResolutions);
+	private int _sourceAdapterResolutions;
 	private readonly ConcurrentDictionary<(Guid Student, string Relationship), (Guid User, Guid Link, Guid Association)> _accountIds = new();
 
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -68,7 +70,11 @@ public class AcademicNotificationPreviewApiFactory : ShikshaMitraApiTestFactory
 			services.RemoveAll<INotificationSourceAdapter>();
 			services.RemoveAll<IAcademicNotificationSourceAuthorizer>();
 			var source = new PreviewSource(this);
-			services.AddSingleton<INotificationSourceAdapter>(source);
+			services.AddTransient<INotificationSourceAdapter>(_ =>
+			{
+				Interlocked.Increment(ref _sourceAdapterResolutions);
+				return source;
+			});
 			services.AddSingleton<IAcademicNotificationSourceAuthorizer>(source);
 			services.Replace(ServiceDescriptor.Singleton<IAcademicNotificationRecipientProjection>(new PreviewRecipients(this)));
 		});

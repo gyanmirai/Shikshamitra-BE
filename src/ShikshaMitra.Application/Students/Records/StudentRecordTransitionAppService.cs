@@ -23,11 +23,11 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 	IRepository<StudentRecordTransitionBatch, Guid> batches, IRepository<StudentRecordTransitionEvent, Guid> events,
 	IRepository<StudentRecordRenewalCase, Guid> renewalCases, IRepository<StudentEnrollment, Guid> enrollments,
 	IStudentRepository students, StudentScopeAccessService scope, StudentRecordsAccessService access,
-	StudentRecordsPolicyResolver policies, StudentRecordTransitionReadinessService readiness,
-	StudentRecordTransitionOptionsService options, StudentRecordTransitionApplication application,
-	StudentRecordRenewalCoordinator renewals, StudentRecordTransitionCorrectionService corrections,
-	StudentRecordReturnCoordinator returns, StudentRecordsEnrollmentScopeService enrollmentScope,
-	StudentRenewalPortalCoordinator renewalPortals, StudentRecordAdmissionReturnService admissionReturns,
+	StudentRecordsPolicyResolver policies, Lazy<StudentRecordTransitionReadinessService> readiness,
+	StudentRecordTransitionOptionsService options, Lazy<StudentRecordTransitionApplication> application,
+	Lazy<StudentRecordRenewalCoordinator> renewals, Lazy<StudentRecordTransitionCorrectionService> corrections,
+	Lazy<StudentRecordReturnCoordinator> returns, StudentRecordsEnrollmentScopeService enrollmentScope,
+	Lazy<StudentRenewalPortalCoordinator> renewalPortals, Lazy<StudentRecordAdmissionReturnService> admissionReturns,
 	IRepository<StudentRecordReturnHandoff, Guid> returnHandoffs) : ApplicationService, IStudentRecordTransitionAppService
 {
 	public Task<StudentRecordTransitionOptionsDto> GetOptionsAsync(Guid? academicYearId, Guid? studentId, Guid? admissionOfferingId = null) => options.GetAsync(academicYearId, studentId, admissionOfferingId);
@@ -42,7 +42,7 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		if (input.StudentId.HasValue) query = query.Where(x => x.StudentId == input.StudentId);
 		if (!string.IsNullOrWhiteSpace(input.Status)) query = query.Where(x => x.Status == input.Status);
 		// Target placement is part of the request, not merely the student's current school scope.
-		var visible = await GetVisiblePlacementIdsAsync();
+		var visible = await options.GetVisiblePlacementIdsAsync();
 		query = query.Where(x => (!x.TargetStandardId.HasValue || Enumerable.Contains(visible.Standards, x.TargetStandardId.Value)) && (!x.TargetDivisionId.HasValue || Enumerable.Contains(visible.Divisions, x.TargetDivisionId.Value)));
 		var total = await AsyncExecuter.CountAsync(query);
 		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).Skip(input.SkipCount).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
@@ -60,7 +60,7 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		if (!item.SourceEnrollmentId.HasValue)
 		{
 			if (!item.ReturnHandoffId.HasValue) throw new AbpAuthorizationException();
-			await admissionReturns.GetHandoffAsync(item); await admissionReturns.RequireLegacyAuthorityAsync(item.StudentId);
+			await admissionReturns.Value.GetHandoffAsync(item); await admissionReturns.Value.RequireLegacyAuthorityAsync(item.StudentId);
 		}
 		else
 		{
@@ -110,10 +110,10 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		var input = JsonSerializer.Deserialize<StudentRecordTransitionInput>(item.InputJson)!;
 		var history = context != null ? context.History[item.Id].ToList() : await events.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.TransitionId == item.Id);
 		var canStage = await IsStageApproverAsync(item, context);
-		var handoff = item.ReturnHandoffId.HasValue ? await admissionReturns.GetHandoffAsync(item) : null;
+		var handoff = item.ReturnHandoffId.HasValue ? await admissionReturns.Value.GetHandoffAsync(item) : null;
 		StudentRecordTransitionPreviewRowDto? exitReadiness = null;
 		if (StudentSchoolExitOutstanding.IsExit(item.Outcome) && item.Status is "Submitted" or "Approved" or "Scheduled" or "Exception")
-			exitReadiness = await readiness.PreviewAsync(item.AcademicYearId, input, StudentRecordsPolicy.FromJson(item.PolicyJson), false, validateDate: false);
+			exitReadiness = await readiness.Value.PreviewAsync(item.AcademicYearId, input, StudentRecordsPolicy.FromJson(item.PolicyJson), false, validateDate: false);
 		return new()
 		{
 			OutstandingOverrideRequired = exitReadiness?.OutstandingItems.Count > 0,
@@ -127,9 +127,9 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 			CurrentApprovalStage = item.CurrentApprovalStage, ApprovalStageCount = item.ApprovalStageCount, ConcurrencyStamp = item.ConcurrencyStamp,
 			RenewalCaseId = item.RenewalCaseId, CorrectionOfId = item.CorrectionOfId, LastError = item.LastError,
 			CanApprove = canStage,
-			CanCancel = ((item.Status is "Submitted" or "Approved" or "Scheduled" or "Exception") || await renewals.CanCancelAsync(item)) && CurrentUser.Id == item.RequestedBy && (context?.CanAdd ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add)),
+			CanCancel = ((item.Status is "Submitted" or "Approved" or "Scheduled" or "Exception") || await renewals.Value.CanCancelAsync(item)) && CurrentUser.Id == item.RequestedBy && (context?.CanAdd ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Add)),
 			CanApply = (item.Status is "Approved" or "Scheduled" or "Exception") && (context?.CanApply ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)),
-			CanCorrect = item.Status == "Applied" && !item.ReturnHandoffId.HasValue && !item.CorrectionOfId.HasValue && record.Access == "Full" && record.PlacementEditable && (context?.CanCreate ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)) && (await corrections.PreviewAsync(item)).Ready,
+			CanCorrect = item.Status == "Applied" && !item.ReturnHandoffId.HasValue && !item.CorrectionOfId.HasValue && record.Access == "Full" && record.PlacementEditable && (context?.CanCreate ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)) && (await corrections.Value.PreviewAsync(item)).Ready,
 			History = history.OrderBy(x => x.CreationTime).Select(x => new StudentRecordTransitionEventDto { Action = x.Action, ActorId = x.ActorId, Stage = x.Stage, Remarks = privateText ? "" : x.Remarks, OccurredAt = x.CreationTime }).ToList()
 		};
 	}
@@ -150,25 +150,16 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		if (input.AcademicYearId.HasValue) query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
 		if (input.StudentId.HasValue) query = query.Where(x => x.StudentId == input.StudentId);
 		if (!string.IsNullOrWhiteSpace(input.Status)) query = query.Where(x => x.Status == input.Status);
-		var targetIds = await GetVisiblePlacementIdsAsync();
+		var targetIds = await options.GetVisiblePlacementIdsAsync();
 		query = query.Where(x => Enumerable.Contains(targetIds.Standards, x.StandardId) && Enumerable.Contains(targetIds.Divisions, x.DivisionId));
 		var count = await AsyncExecuter.CountAsync(query); var rows = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).Skip(input.SkipCount).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
-		return new(count, await renewals.GetManyAsync(rows));
+		return rows.Count == 0 ? new(count, []) : new(count, await renewals.Value.GetManyAsync(rows));
 	}
-	public Task<StudentRecordRenewalDto> GetRenewalAsync(Guid id) => renewals.GetAsync(id);
-	private async Task<(Guid[] Standards, Guid[] Divisions)> GetVisiblePlacementIdsAsync()
-	{
-		var standards = new List<Guid>(); var divisions = new List<Guid>();
-		foreach (var year in (await options.GetAsync(null, null)).AcademicYears)
-		{
-			var placement = await options.GetAsync(year.Id, null); standards.AddRange(placement.Standards.Select(x => x.Id)); divisions.AddRange(placement.Divisions.Select(x => x.Id));
-		}
-		return (standards.ToArray(), divisions.ToArray());
-	}
+	public Task<StudentRecordRenewalDto> GetRenewalAsync(Guid id) => renewals.Value.GetAsync(id);
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
 	public async Task<StudentRecordRenewalDto> ConfirmRenewalAsync(Guid id, StudentRecordRenewalDecisionDto input)
 	{
-		await renewals.ConfirmAsync(id, input); return await renewals.GetAsync(id);
+		await renewals.Value.ConfirmAsync(id, input); return await renewals.Value.GetAsync(id);
 	}
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Apply)]
 	public async Task<StudentRecordRenewalDto> ActivateRenewalAsync(Guid id, StudentRecordRenewalDecisionDto input)
@@ -176,16 +167,16 @@ public partial class StudentRecordTransitionAppService(IRepository<StudentRecord
 		try
 		{
 			using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
-			await renewals.ActivateAsync(id, input); await work.CompleteAsync();
+			await renewals.Value.ActivateAsync(id, input); await work.CompleteAsync();
 		}
 		catch (Exception exception) when (StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
 		{
 			throw new BusinessException("Students:Records:ConcurrencyConflict");
 		}
-		return await renewals.GetAsync(id);
+		return await renewals.Value.GetAsync(id);
 	}
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
-	public Task<StudentRecordReturnDto> ReturnAsync(StudentRecordReturnInput input) => returns.ReturnAsync(input, SubmitBatchAsync);
+	public Task<StudentRecordReturnDto> ReturnAsync(StudentRecordReturnInput input) => returns.Value.ReturnAsync(input, SubmitBatchAsync);
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
-	public Task<StudentRecordTransitionPreviewRowDto> PreviewReturnAsync(StudentRecordReturnInput input) => returns.PreviewAsync(input);
+	public Task<StudentRecordTransitionPreviewRowDto> PreviewReturnAsync(StudentRecordReturnInput input) => returns.Value.PreviewAsync(input);
 }

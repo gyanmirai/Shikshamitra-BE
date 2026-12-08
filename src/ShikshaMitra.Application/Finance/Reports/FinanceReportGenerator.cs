@@ -1,47 +1,20 @@
-using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.Finance.Reports.Builders;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Linq;
 
 namespace ShikshaMitra.Finance.Reports;
 
 public class FinanceReportGenerator(
     IEnumerable<IFinanceReportBuilder> builders,
-    IRepository<AcademicYear, Guid> academicYearRepository,
     FinancePhaseOneDueReports dueReports,
     FinancePhaseOnePaymentReports paymentReports)
     : ITransientDependency
 {
-    public async Task<FinanceReportOptionsDto> GetOptionsAsync(IReadOnlyCollection<Guid>? allowedAcademicYearIds = null)
-    {
-        var academicYears = await academicYearRepository.GetListAsync();
-        if (allowedAcademicYearIds != null)
-        {
-            academicYears = academicYears
-                .Where(year => allowedAcademicYearIds.Contains(year.Id))
-                .ToList();
-        }
-
-        return new FinanceReportOptionsDto
-        {
-            ReportTypes = FinanceReportTypes.PhaseOne.Concat(builders.Select(b => b.ReportType)).Select(type => new FinanceReportOptionDto
-            {
-                Id = type,
-                Label = type
-            }).ToList(),
-            AcademicYears = academicYears.Select(y => new FinanceReportOptionDto
-            {
-                Id = y.Id.ToString(),
-                Label = y.Name
-            }).ToList()
-        };
-    }
+    internal IEnumerable<string> GetReportTypes() =>
+        FinanceReportTypes.PhaseOne.Concat(builders.Select(builder => builder.ReportType));
 
     public async Task<FinanceReportPreviewDto> GenerateAsync(
         FinanceReportRequestDto request,

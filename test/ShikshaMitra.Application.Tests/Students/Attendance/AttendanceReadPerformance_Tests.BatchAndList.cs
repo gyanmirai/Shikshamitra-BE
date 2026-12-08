@@ -146,8 +146,13 @@ public partial class AttendanceReadPerformance_Tests
 			result.Classes.ShouldHaveSingleItem().Divisions.Count.ShouldBe(divisions);
 			result.SchoolAttendancePercentage.ShouldBeNull(); result.ExpectedDays.ShouldBe(0); result.IsProvisional.ShouldBeTrue();
 			var entries = capture.ReadCommands.Count(sql => sql.Contains("AppAttendanceEntries", StringComparison.Ordinal));
-			output.WriteLine($"Synthetic SQLite cumulative dashboard divisions={divisions}; entry reads={entries}.");
+			var divisionTable = db.Model.FindEntityType(typeof(Division))!.GetTableName()!;
+			var boardTable = db.Model.FindEntityType(typeof(EducationBoard))!.GetTableName()!;
+			var hierarchy = capture.ReadCommands.Count(sql => sql.Contains($"\"{divisionTable}\"", StringComparison.Ordinal) &&
+				sql.Contains($"\"{boardTable}\"", StringComparison.Ordinal));
+			output.WriteLine($"Synthetic SQLite cumulative dashboard divisions={divisions}; entry reads={entries}, hierarchy reads={hierarchy}.");
 			entries.ShouldBe(2);
+			hierarchy.ShouldBe(2);
 		});
 	}
 

@@ -11,8 +11,8 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.Records;
 
-public class StudentRecordReportGenerator(IStudentDirectoryAppService directory, IStudentRecordChangeAppService changes,
-	IStudentRecordTransitionAppService transitions, IRepository<StudentRecordDocumentEvent, Guid> documents,
+public class StudentRecordReportGenerator(Lazy<IStudentDirectoryAppService> directory, Lazy<IStudentRecordChangeAppService> changes,
+	Lazy<IStudentRecordTransitionAppService> transitions, IRepository<StudentRecordDocumentEvent, Guid> documents,
 	IStudentRepository students, StudentRecordsEnrollmentScopeService scope, StudentRecordsAccessService access,
 	StudentRecordsPolicyResolver policies, StudentRecordReportAuthority authority) : ApplicationService, ITransientDependency
 {
@@ -24,7 +24,7 @@ public class StudentRecordReportGenerator(IStudentDirectoryAppService directory,
 		switch (input.ReportType)
 		{
 			case "Directory":
-				var list = await directory.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
+				var list = await directory.Value.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
 					AcademicYearId = input.AcademicYearId, StudentId = input.StudentId, Population = input.Status ?? "All" });
 				result.Columns = ["Student", "GR number", "Class", "Division", "Roll number", "Status", "Entry source"];
 				result.TotalCount = list.TotalCount;
@@ -32,7 +32,7 @@ public class StudentRecordReportGenerator(IStudentDirectoryAppService directory,
 					x.GrNumber ?? x.GrNo?.ToString(), x.StandardName, x.DivisionName, x.RollNo?.ToString(), x.Status.ToString(), x.EntrySource)).ToList();
 				break;
 			case "Changes":
-				var requests = await changes.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
+				var requests = await changes.Value.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
 					AcademicYearId = input.AcademicYearId, StudentId = input.StudentId, Status = input.Status });
 				result.Columns = ["Student", "Change", "Status", "Requested", "Effective", "Approvals", "Reason"];
 				result.TotalCount = requests.TotalCount;
@@ -40,7 +40,7 @@ public class StudentRecordReportGenerator(IStudentDirectoryAppService directory,
 					x.CreationTime.ToString("O"), x.EffectiveAt.ToString("O"), $"{x.ApprovalCount}/{x.RequiredApprovals}", x.Reason)).ToList();
 				break;
 			case "Transitions":
-				var moves = await transitions.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
+				var moves = await transitions.Value.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
 					AcademicYearId = input.AcademicYearId, StudentId = input.StudentId, Status = input.Status });
 				result.Columns = ["Student", "Outcome", "Status", "Effective", "Approvals", "Reason"];
 				result.TotalCount = moves.TotalCount;

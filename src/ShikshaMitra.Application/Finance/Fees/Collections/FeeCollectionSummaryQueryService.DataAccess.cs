@@ -24,6 +24,7 @@ public partial class FeeCollectionSummaryQueryService
 	{
 		EnsureSummaryContextIsValid(input);
 		var studentQuery = await BuildFilteredStudentQueryAsync(input, cancellationToken);
+		IQueryable<FinanceFeeAccount>? accountQuery = null;
 		var payerKeys = studentQuery.Select(s => new
 		{
 			StudentId = (Guid?) s.Id,
@@ -33,7 +34,7 @@ public partial class FeeCollectionSummaryQueryService
 		});
 		if (!input.StudentRecordsOnly)
 		{
-			var accountQuery = await BuildFilteredFeeAccountQueryAsync(input, studentQuery.Select(s => s.Id));
+			accountQuery = await BuildFilteredFeeAccountQueryAsync(input, studentQuery.Select(s => s.Id));
 			var singleAccountStudentIds = accountQuery.Where(a => a.StudentId.HasValue)
 				.GroupBy(a => a.StudentId!.Value).Where(group => group.Count() == 1).Select(group => group.Key);
 			payerKeys = payerKeys.Where(key => !singleAccountStudentIds.Contains(key.StudentId!.Value))
@@ -51,12 +52,15 @@ public partial class FeeCollectionSummaryQueryService
 			.OrderBy(key => key.LastName ?? string.Empty).ThenBy(key => key.FirstName ?? string.Empty)
 			.ThenBy(key => key.StudentId).ThenBy(key => key.FinanceFeeAccountId)
 			.Skip(input.SkipCount).Take(input.MaxResultCount), cancellationToken);
+		if (pageKeys.Count == 0) return ([], [], null, totalCount);
+
 		var studentIds = pageKeys.Where(key => !key.FinanceFeeAccountId.HasValue && key.StudentId.HasValue)
 			.Select(key => key.StudentId!.Value).ToArray();
 		var accountIds = pageKeys.Where(key => key.FinanceFeeAccountId.HasValue)
 			.Select(key => key.FinanceFeeAccountId!.Value).ToArray();
-		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(input, cancellationToken,
-			studentIds, accountIds);
+		accountQuery ??= await BuildFilteredFeeAccountQueryAsync(input, studentQuery.Select(s => s.Id));
+		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(
+			input, studentQuery, accountQuery, cancellationToken, studentIds, accountIds);
 		var byKey = rows.ToDictionary(row => (row.StudentId, row.FinanceFeeAccountId));
 		return (pageKeys.Select(key => byKey[(key.StudentId, key.FinanceFeeAccountId)]).ToList(),
 			singleAccountStudents, rosterAccountStudents, totalCount);
@@ -66,7 +70,11 @@ public partial class FeeCollectionSummaryQueryService
 		GetFeeCollectionSummaryInput input,
 		CancellationToken cancellationToken = default)
 	{
-		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(input, cancellationToken);
+		EnsureSummaryContextIsValid(input);
+		var studentQuery = await BuildFilteredStudentQueryAsync(input, cancellationToken);
+		var accountQuery = await BuildFilteredFeeAccountQueryAsync(input, studentQuery.Select(s => s.Id));
+		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(
+			input, studentQuery, accountQuery, cancellationToken);
 		await PopulateBalancesAsync(input, rows, singleAccountStudents, rosterAccountStudents, cancellationToken);
 		return rows;
 	}
@@ -74,25 +82,28 @@ public partial class FeeCollectionSummaryQueryService
 	private async Task<(List<FeeCollectionRawRow> Rows, HashSet<Guid> SingleAccountStudents,
 		Dictionary<Guid, Guid>? RosterAccountStudents)> BuildPayerRowsAsync(
 		GetFeeCollectionSummaryInput input,
+		IQueryable<Student> studentQuery,
+		IQueryable<FinanceFeeAccount> allAccountQuery,
 		CancellationToken cancellationToken,
 		Guid[]? pageStudentIds = null,
 		Guid[]? pageAccountIds = null)
 	{
-		EnsureSummaryContextIsValid(input);
-		var studentQuery = await BuildFilteredStudentQueryAsync(input, cancellationToken);
-		var allAccountQuery = await BuildFilteredFeeAccountQueryAsync(input, studentQuery.Select(s => s.Id));
 		var accountQuery = allAccountQuery;
-		if (input.StudentRecordsOnly && pageStudentIds is not null)
+		var rosterOnly = input.StudentRecordsOnly;
+		if (rosterOnly && pageStudentIds is not null)
 			accountQuery = accountQuery.Where(a => a.StudentId.HasValue && Enumerable.Contains(pageStudentIds, a.StudentId.Value));
 		else if (pageAccountIds is not null)
 			accountQuery = accountQuery.Where(a => Enumerable.Contains(pageAccountIds, a.Id));
-		var accounts = await AsyncExecuter.ToListAsync(accountQuery, cancellationToken);
+		var accounts = !rosterOnly && pageAccountIds is { Length: 0 }
+			? [] : await AsyncExecuter.ToListAsync(accountQuery, cancellationToken);
+		var linkedStudentIds = accounts.Where(a => a.StudentId.HasValue)
+			.Select(a => a.StudentId!.Value).Distinct().ToArray();
 		if (pageStudentIds is not null)
 		{
-			var linkedIds = accounts.Where(a => a.StudentId.HasValue).Select(a => a.StudentId!.Value).ToArray();
-			studentQuery = studentQuery.Where(s => Enumerable.Contains(pageStudentIds, s.Id) || Enumerable.Contains(linkedIds, s.Id));
+			studentQuery = studentQuery.Where(s => Enumerable.Contains(pageStudentIds, s.Id) || Enumerable.Contains(linkedStudentIds, s.Id));
 		}
-		var students = await AsyncExecuter.ToListAsync(studentQuery.Select(s => new
+		var students = pageStudentIds is { Length: 0 } && linkedStudentIds.Length == 0
+			? [] : await AsyncExecuter.ToListAsync(studentQuery.Select(s => new
 		{
 			s.Id,
 			s.FirstName,
@@ -112,7 +123,7 @@ public partial class FeeCollectionSummaryQueryService
 		var studentMap = students.ToDictionary(s => s.Id);
 		var historicalIds = students.Where(s => s.AcademicYearId != input.AcademicYearId)
 			.Select(s => s.Id).ToArray();
-		var historicalPlacements = await AsyncExecuter.ToListAsync(
+		var historicalPlacements = historicalIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync(
 			(await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentEnrollment, Guid>>()
 				.GetQueryableAsync()).Where(enrollment => enrollment.AcademicYearId == input.AcademicYearId &&
 					Enumerable.Contains(historicalIds, enrollment.StudentId))
@@ -125,7 +136,7 @@ public partial class FeeCollectionSummaryQueryService
 				}), cancellationToken);
 		var placementMap = historicalPlacements.GroupBy(p => p.StudentId)
 			.ToDictionary(group => group.Key, group => group.First());
-		var assignedHistoricalIds = await AsyncExecuter.ToListAsync(
+		var assignedHistoricalIds = historicalIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync(
 			(await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentFeeStructure, Guid>>()
 				.GetQueryableAsync()).Where(assignment => assignment.AcademicYearId == input.AcademicYearId &&
 					Enumerable.Contains(historicalIds, assignment.StudentId)).Select(assignment => assignment.StudentId),
@@ -137,18 +148,20 @@ public partial class FeeCollectionSummaryQueryService
 		var divisionIds = accounts.Where(a => a.DivisionId.HasValue).Select(a => a.DivisionId!.Value)
 			.Concat(historicalPlacements.Where(p => p.DivisionId.HasValue).Select(p => p.DivisionId!.Value))
 			.Distinct().ToList();
-		var standardNames = (await standardRepository.GetListAsync(s => standardIds.Contains(s.Id), cancellationToken: cancellationToken))
+		var standardNames = standardIds.Count == 0 ? [] :
+			(await standardRepository.GetListAsync(s => standardIds.Contains(s.Id), cancellationToken: cancellationToken))
 			.ToDictionary(s => s.Id, s => s.Name);
-		var divisionNames = (await divisionRepository.GetListAsync(d => divisionIds.Contains(d.Id), cancellationToken: cancellationToken))
+		var divisionNames = divisionIds.Count == 0 ? [] :
+			(await divisionRepository.GetListAsync(d => divisionIds.Contains(d.Id), cancellationToken: cancellationToken))
 			.ToDictionary(d => d.Id, d => d.Name);
-		var linkedStudentIds = accounts.Where(a => a.StudentId.HasValue).Select(a => a.StudentId!.Value).Distinct().ToArray();
-		List<Guid?> accountCounts = input.StudentRecordsOnly ? [] : pageAccountIds is null ? accounts.Select(a => a.StudentId).ToList()
+		List<Guid?> accountCounts = rosterOnly || linkedStudentIds.Length == 0 ? []
+			: pageAccountIds is null ? accounts.Select(a => a.StudentId).ToList()
 			: await AsyncExecuter.ToListAsync(allAccountQuery
 				.Where(a => a.StudentId.HasValue && Enumerable.Contains(linkedStudentIds, a.StudentId.Value))
 				.Select(a => a.StudentId), cancellationToken);
 		var singleAccountStudents = accountCounts.Where(id => id.HasValue).GroupBy(id => id!.Value)
 			.Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet();
-		HashSet<Guid> rosterLinkedStudents = input.StudentRecordsOnly ? linkedStudentIds.ToHashSet() : [];
+		HashSet<Guid> rosterLinkedStudents = rosterOnly ? linkedStudentIds.ToHashSet() : [];
 		var rows = students.Where(s => (pageStudentIds is null || pageStudentIds.Contains(s.Id))
 			&& !singleAccountStudents.Contains(s.Id)).Select(s => new FeeCollectionRawRow
 			{
@@ -175,7 +188,7 @@ public partial class FeeCollectionSummaryQueryService
 				PaidCharges = 0m,
 				PendingCharges = 0d
 			}).ToList();
-		if (input.StudentRecordsOnly)
+		if (rosterOnly)
 			return (rows, singleAccountStudents, accounts.ToDictionary(account => account.Id, account => account.StudentId!.Value));
 
 		foreach (var account in accounts)

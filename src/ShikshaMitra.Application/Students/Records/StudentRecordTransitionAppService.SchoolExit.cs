@@ -19,7 +19,7 @@ public partial class StudentRecordTransitionAppService
 	{
 		if (!StudentSchoolExitOutstanding.IsExit(outcome)) throw new BusinessException("Students:Records:InvalidTransition");
 		var record = await access.EnsureReadableAsync(studentId);
-		var source = await readiness.GetSourceAsync(studentId, academicYearId, writable: false);
+		var source = await readiness.Value.GetSourceAsync(studentId, academicYearId, writable: false);
 		if (!await AsyncExecuter.AnyAsync((await enrollmentScope.GetQueryableAsync()).Where(x => x.Id == source.Enrollment.Id))) throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		var policy = (await policies.ResolveAsync(academicYearId)).Policy;
 		var roles = await access.GetDatabaseRoleNamesAsync();

@@ -76,10 +76,49 @@ public class AcademicDashboardSectionQueries_Tests : LessonPlanProgressTestBase
 		});
 	}
 
+	[Fact]
+	public async Task Combined_Dashboards_Should_Keep_Parent_Status_Rules_For_Readiness()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var tenant = Tenant.Change(TenantId);
+			using var owner = AsLessonPlanOwner();
+			await SeedContextAsync();
+			await SeedLessonPlanOwnerAsync();
+			var allocations = GetRequiredService<IRepository<AssignedSubject, Guid>>();
+			var allocation = await allocations.GetAsync(item => item.SubjectId == SubjectId);
+			allocation.SetPrimaryTeacher(TeacherEmployeeId);
+			await allocations.UpdateAsync(allocation, autoSave: true);
+			var type = await GetRequiredService<AssignmentTypeManager>().CreateAsync(AcademicMediumId, "Readiness fixture",
+				defaultMarks: 10, defaultEvaluationMethod: EvaluationMethod.Marks);
+			var task = new AssignmentEntity(Guid.NewGuid(), StandardId, SubjectId, "Closed practice", "Read chapter",
+				type.Id, SubmissionType.OnlineText, 10, TenantId);
+			var schedule = new AssignmentDivisionSchedule(Guid.NewGuid(), task.Id, DivisionId, null, DateTime.UtcNow.AddDays(1), TenantId);
+			schedule.Publish();
+			task.AddDivisionSchedule(schedule);
+			task.ChangeStatus(AssignmentStatus.Published);
+			task.ChangeStatus(AssignmentStatus.Closed);
+			await GetRequiredService<IRepository<AssignmentEntity, Guid>>().InsertAsync(task, autoSave: true);
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			db.ChangeTracker.Clear();
+
+			var service = GetRequiredService<IAcademicDashboardAppService>();
+			const string key = "homework-assignment-readiness";
+			(await service.GetPrincipalDashboardAsync()).ReadinessItems.Single(item => item.Key == key).CompletedCount.ShouldBe(0);
+			(await service.GetTeacherOverviewAsync()).ReadinessItems.Single(item => item.Key == key).CompletedCount.ShouldBe(0);
+			(await service.GetPrincipalOperationsAsync()).ReadinessItems.Single(item => item.Key == key).CompletedCount.ShouldBe(1);
+			(await service.GetTeacherAssessmentAsync()).ReadinessItems.Single(item => item.Key == key).CompletedCount.ShouldBe(1);
+		});
+	}
+
 	[Theory]
-	[InlineData(true)]
-	[InlineData(false)]
-	public async Task Sections_Should_Keep_Read_Volume_Bounded_As_Unrelated_Curriculum_Grows(bool teacher)
+	[InlineData(true, null)]
+	[InlineData(false, null)]
+	[InlineData(true, false)]
+	[InlineData(false, false)]
+	[InlineData(true, true)]
+	[InlineData(false, true)]
+	public async Task Dashboard_Should_Keep_Read_Volume_Bounded_As_Unrelated_Curriculum_Grows(bool teacher, bool? includeAnalytics)
 	{
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -94,16 +133,23 @@ public class AcademicDashboardSectionQueries_Tests : LessonPlanProgressTestBase
 				await assignedRepository.UpdateAsync(teacherAssignment, autoSave: true);
 				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 				var service = GetRequiredService<IAcademicDashboardAppService>();
-				async Task ReadSectionAsync()
+				async Task ReadDashboardAsync()
 				{
-					if (teacher) await service.GetTeacherAssessmentAsync();
-					else await service.GetPrincipalOperationsAsync();
+					switch (teacher, includeAnalytics)
+					{
+						case (true, null): await service.GetTeacherAssessmentAsync(); break;
+						case (false, null): await service.GetPrincipalOperationsAsync(); break;
+						case (true, false): await service.GetTeacherOverviewAsync(); break;
+						case (false, false): await service.GetPrincipalOverviewAsync(); break;
+						case (true, true): await service.GetTeacherDashboardAsync(); break;
+						case (false, true): await service.GetPrincipalDashboardAsync(); break;
+					}
 				}
 				db.ChangeTracker.Clear();
 				int smallRows;
 				using (var capture = new SectionReads(db.Database.GetDbConnection()))
 				{
-					await ReadSectionAsync();
+					await ReadDashboardAsync();
 					smallRows = capture.Rows;
 					smallRows.ShouldBeGreaterThan(0, "The diagnostic observer must capture actual query reads.");
 				}
@@ -122,11 +168,11 @@ public class AcademicDashboardSectionQueries_Tests : LessonPlanProgressTestBase
 				}
 				db.ChangeTracker.Clear();
 				using var large = new SectionReads(db.Database.GetDbConnection());
-				await ReadSectionAsync();
+				await ReadDashboardAsync();
 				large.Rows.ShouldBeLessThanOrEqualTo(smallRows + 5,
-					"Section reads must aggregate school cohorts in SQL instead of returning one row per entity.");
+					"Dashboard reads must aggregate unrelated curriculum rows in SQL.");
 				db.ChangeTracker.Entries<Subject>().ShouldBeEmpty();
-				db.ChangeTracker.Entries<AssignedSubject>().ShouldBeEmpty();
+				db.ChangeTracker.Entries<AssignedSubject>().ShouldAllBe(entry => entry.Entity.SubjectId == SubjectId);
 				db.ChangeTracker.Entries<ChapterProgress>().ShouldBeEmpty();
 			}
 		});

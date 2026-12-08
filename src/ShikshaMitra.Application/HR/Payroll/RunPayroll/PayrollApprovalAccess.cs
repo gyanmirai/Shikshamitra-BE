@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Reports;
+using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Authorization;
@@ -22,8 +24,10 @@ public class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, Guid> se
 	IRepository<IdentityUser, Guid> users,
 	PayrollScopedEmployeeResolver staff, IUserScopeService scopes, HrReportingAccess principals,
 	IPermissionChecker permissions, IAsyncQueryableExecuter queries, ICurrentTenant tenant,
-	ICurrentUser currentUser, PayrollSectionScope sections) : ITransientDependency
+	ICurrentUser currentUser, PayrollSectionScope sections, AdminPermissionAccess permissionRoles) : ITransientDependency
 {
+	private static readonly string[] ApproverPermissions = [Permission.View, Permission.Lock];
+
 	internal Guid TenantId => tenant.Id ?? throw new AbpAuthorizationException();
 	internal Guid ActorId => currentUser.Id ?? throw new AbpAuthorizationException();
 
@@ -141,25 +145,48 @@ public class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, Guid> se
 	internal Task<bool> CanApproveAsync(Guid userId, bool selfFinalize) =>
 		selfFinalize
 			? CanAsync(userId, Permission.View, Permission.Add, Permission.Submit, Permission.Lock)
-			: CanAsync(userId, Permission.View, Permission.Lock);
+			: CanAsync(userId, ApproverPermissions);
 
 	internal async Task<List<PayrollApproverDto>> GetApproversAsync(string? search)
 	{
 		if (!await CanManageAsync()) throw new AbpAuthorizationException();
+		var tenantId = TenantId;
 		var term = search?.Trim().ToLowerInvariant();
-		var query = (await users.GetQueryableAsync()).Where(x => x.TenantId == TenantId && x.IsActive);
+		var query = (await users.GetQueryableAsync()).Where(x => x.TenantId == tenantId && x.IsActive);
 		if (!string.IsNullOrEmpty(term))
 			query = query.Where(x => x.UserName.ToLower().Contains(term) ||
 				(x.Name != null && x.Name.ToLower().Contains(term)) || (x.Surname != null && x.Surname.ToLower().Contains(term)));
-		var matches = new List<PayrollApproverDto>();
-		foreach (var user in await queries.ToListAsync(query.OrderBy(x => x.UserName).ThenBy(x => x.Id).Take(100)))
+		var candidates = await queries.ToListAsync(query.OrderBy(x => x.UserName).ThenBy(x => x.Id).Take(100)
+			.Select(user => new { user.Id, user.UserName, user.Name, user.Surname }));
+		if (candidates.Count == 0) return [];
+		return await permissionRoles.WithActiveRoleSnapshotAsync(candidates.Select(user => user.Id).ToArray(), async rolesByUser =>
 		{
-			if (!await CanApproveAsync(user.Id, false)) continue;
-			var name = $"{user.Name} {user.Surname}".Trim();
-			matches.Add(new(user.Id, name.Length > 0 ? $"{name} ({user.UserName})" : user.UserName));
-			if (matches.Count == 25) break;
+			var matches = new List<PayrollApproverDto>();
+			foreach (var user in candidates)
+			{
+				if (!rolesByUser.TryGetValue(user.Id, out var roleNames)) continue;
+				var principal = HrReportingAccess.CreatePrincipal(user.Id, user.UserName, tenantId, roleNames);
+				if (!await HasApproverGrantsAsync(principal)) continue;
+				var name = $"{user.Name} {user.Surname}".Trim();
+				matches.Add(new(user.Id, name.Length > 0 ? $"{name} ({user.UserName})" : user.UserName));
+				if (matches.Count == 25) break;
+			}
+			return matches;
+		});
+	}
+
+	private async Task<bool> HasApproverGrantsAsync(ClaimsPrincipal principal)
+	{
+		try
+		{
+			var grants = await permissions.IsGrantedAsync(principal, ApproverPermissions);
+			return ApproverPermissions.All(permission =>
+				grants.Result.TryGetValue(permission, out var result) && result == PermissionGrantResult.Granted);
 		}
-		return matches;
+		catch (AbpAuthorizationException)
+		{
+			return false;
+		}
 	}
 
 	internal static bool MatchesRoute(PayrollSubmission batch, PayrollApprovalSettings? setting) =>

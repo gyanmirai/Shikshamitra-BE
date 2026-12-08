@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -20,6 +21,10 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 [RemoteService(false)]
 public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 {
+	private Task<FinanceAuditWriteResult> AuditSettingAsync(FeeCategory feeCategory, string summary) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(feeCategory.AcademicYearId,
+			FinanceAuditEntityTypes.FeeCategory, feeCategory.Id, feeCategory.Name, FinanceAuditActions.Update, summary);
+
 	private const string ArchivePreservedFeeHeadStatusesProperty = "ArchivePreservedFeeHeadStatuses";
 
 	private readonly IRepository<FeeCategory, Guid> feeCategoryRepository;
@@ -102,6 +107,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 			await feeHeadRepository.InsertAsync(feeHead);
 		}
 
+		await AuditSettingAsync(feeCategory, "Fee category created.");
 		return await MapToResponseAsync(feeCategory, feeHeads);
 	}
 
@@ -339,6 +345,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 			}
 		}
 
+		await AuditSettingAsync(feeCategory, "Fee category updated.");
 		return await MapToResponseAsync(feeCategory, resultHeads);
 	}
 
@@ -361,6 +368,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 		}
 
 		await feeCategoryRepository.DeleteAsync(category);
+		await AuditSettingAsync(category, "Fee category deleted.");
 
 		return new MessageResponse
 		{
@@ -393,6 +401,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 			if (!input.IsActive)
 				feeCategory.SetProperty(ArchivePreservedFeeHeadStatusesProperty, true);
 			await feeCategoryRepository.UpdateAsync(feeCategory);
+			await AuditSettingAsync(feeCategory, "Fee category status changed.");
 		}
 
 		return await MapToResponseAsync(feeCategory, feeHeads);

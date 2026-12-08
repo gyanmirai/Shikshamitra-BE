@@ -46,9 +46,13 @@ public partial class InstituteFieldFormattingApi_Tests
 		saved.Choices.Signature!.PrincipalName.ShouldBe("JANE SMITH");
 		saved.Choices.Signature.Designation.ShouldBe("HEAD TEACHER");
 		await SetAsync(client, "schoolIdentity", AcademicTextCase.CamelCase);
-		var unchanged = await client.PostAsJsonAsync("/api/institute-setup/school-identity/preview", new SchoolIdentityPreviewDto { Choices = saved.Choices });
+		var formatted = (await client.GetFromJsonAsync<SchoolIdentityProfileDto>("/api/institute-setup/school-identity"))!;
+		formatted.Choices.Signature!.AssetId.ShouldBe(asset.Id);
+		formatted.Choices.Signature.PrincipalName.ShouldBe("janeSmith");
+		formatted.Choices.Signature.Designation.ShouldBe("headTeacher");
+		var unchanged = await client.PostAsJsonAsync("/api/institute-setup/school-identity/preview", new SchoolIdentityPreviewDto { Choices = formatted.Choices });
 		unchanged.EnsureSuccessStatusCode();
-		ExtractIdentityPdfText(await unchanged.Content.ReadAsByteArrayAsync()).Contains("JANE SMITH", StringComparison.Ordinal).ShouldBeTrue();
+		ExtractIdentityPdfText(await unchanged.Content.ReadAsByteArrayAsync()).Contains("janeSmith", StringComparison.Ordinal).ShouldBeTrue();
 	}
 
 	private static string ExtractIdentityPdfText(byte[] bytes)

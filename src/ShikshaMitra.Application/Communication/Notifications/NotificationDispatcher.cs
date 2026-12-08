@@ -138,7 +138,8 @@ public sealed class NotificationDispatcher(ICurrentTenant tenant, IUnitOfWorkMan
 		var operationIsCurrent = await queries.AnyAsync((await campaigns.GetQueryableAsync()).Where(x => x.Id == operationId &&
 			x.TenantId == tenantId && !x.IsDeleted &&
 			((x.CampaignType == NotificationCampaignTypes.Academic && x.SourceModule == CommunicationSourceModule.Academic) ||
-				(x.CampaignType == NotificationCampaignTypes.Student && x.SourceModule == CommunicationSourceModule.Student)) &&
+				(x.CampaignType == NotificationCampaignTypes.Student && x.SourceModule == CommunicationSourceModule.Student) ||
+				(x.CampaignType == NotificationCampaignTypes.Finance && x.SourceModule == CommunicationSourceModule.Finance)) &&
 			x.SourceEntityId == intent.SourceId && x.SourceEntityType == intent.SourceType && x.Status != CommunicationCampaignStatus.Cancelled),
 			cancellationToken);
 		return operationIsCurrent ? intent : null;

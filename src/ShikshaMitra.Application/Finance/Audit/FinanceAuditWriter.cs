@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Finance.Notifications;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
@@ -19,7 +20,7 @@ public class FinanceAuditWriter(
 	ICurrentTenant currentTenant,
 	ICurrentUser currentUser,
 	IClock clock,
-	IGuidGenerator guidGenerator) : ITransientDependency
+	IGuidGenerator guidGenerator, FinanceAuditNotificationCapture? notifications = null) : ITransientDependency
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 	private static readonly string[] DefaultIgnoredDiffFields =
@@ -83,6 +84,7 @@ public class FinanceAuditWriter(
 			sourceAuditLogId);
 
 		await repository.InsertAsync(entity, autoSave: false);
+		if (notifications != null) await notifications.CaptureAsync(entity);
 
 		return new FinanceAuditWriteResult
 		{

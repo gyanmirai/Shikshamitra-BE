@@ -162,6 +162,7 @@
   "ShikshaMitra.Module.Dashboard": [["ShikshaMitra.Module.Dashboard"]],
   "ShikshaMitra.Module.Finance.Dashboard": [["ShikshaMitra.Module.Finance","ShikshaMitra.Module.Finance.Dashboard"]],
   "ShikshaMitra.Module.Finance.Notification": [["ShikshaMitra.Module.Finance","ShikshaMitra.Module.Finance.Notification"]],
+  "Finance.Notification": [["ShikshaMitra.Module.Finance","ShikshaMitra.Module.Finance.Notification"]],
   "ShikshaMitra.Module.Finance.Reports": [["ShikshaMitra.Module.Finance","ShikshaMitra.Module.Finance.Reports"]],
   "ShikshaMitra.Module.Hostel.Dashboard": [["ShikshaMitra.Module.Hostel","ShikshaMitra.Module.Hostel.Dashboard"]],
   "ShikshaMitra.Module.Hostel.NewRequest": [["ShikshaMitra.Module.Hostel","ShikshaMitra.Module.Hostel.NewRequest"]],

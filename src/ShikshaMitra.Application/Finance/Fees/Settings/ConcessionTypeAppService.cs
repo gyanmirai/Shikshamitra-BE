@@ -8,6 +8,7 @@ using ShikshaMitra.Finance.Fees.Settings.ConcessionType.Dtos;
 using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -39,6 +40,10 @@ public partial class ConcessionTypeAppService(
 	IRepository<IdentityUser, Guid> userRepository
 ) : ApplicationService, IConcessionTypeAppService
 {
+	private Task<FinanceAuditWriteResult> AuditSettingAsync(ConcessionType concessionType, string summary) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(concessionType.AcademicYearId,
+			FinanceAuditEntityTypes.ConcessionType, concessionType.Id, concessionType.Name, FinanceAuditActions.Update, summary);
+
 	private const int MaxPageSize = 1000;
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.Add)]
@@ -56,6 +61,7 @@ public partial class ConcessionTypeAppService(
 
 		AddDocuments(concessionType, input.Documents);
 		await concessionTypeRepository.InsertAsync(concessionType, autoSave: true);
+		await AuditSettingAsync(concessionType, "Concession type created.");
 		RecordDocumentChanges(concessionType, input.Documents
 			.OrderBy(document => ConcessionTypeConsts.NormalizeNameKey(document.DocumentName), StringComparer.Ordinal)
 			.Select((document, index) => new EntityPropertyChangeInfo
@@ -243,6 +249,7 @@ public partial class ConcessionTypeAppService(
 		}
 
 		await concessionTypeRepository.UpdateAsync(concessionType, autoSave: true);
+		await AuditSettingAsync(concessionType, "Concession type updated.");
 		RecordDocumentChanges(concessionType, documentChanges);
 		await referenceCache.InvalidateConcessionTypesAsync();
 	}
@@ -265,6 +272,7 @@ public partial class ConcessionTypeAppService(
 		}
 
 		await concessionTypeRepository.UpdateAsync(concessionType, autoSave: true);
+		await AuditSettingAsync(concessionType, "Concession type status changed.");
 		await referenceCache.InvalidateConcessionTypesAsync();
 		var isUsed = await IsUsedAsync(id);
 		return MapResponse(concessionType, isUsed);
@@ -286,6 +294,7 @@ public partial class ConcessionTypeAppService(
 		}
 
 		await concessionTypeRepository.DeleteAsync(concessionType, autoSave: true);
+		await AuditSettingAsync(concessionType, "Concession type deleted.");
 		await referenceCache.InvalidateConcessionTypesAsync();
 	}
 

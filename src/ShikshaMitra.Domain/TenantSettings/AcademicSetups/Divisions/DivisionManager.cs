@@ -90,6 +90,17 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 		return division;
 	}
 
+	public async Task IncreaseStrengthForRoomAsync(Guid roomId, int capacity)
+	{
+		var tenantId = CurrentTenant.Id;
+		var divisions = await divisionRepository.GetListAsync(division =>
+			division.TenantId == tenantId && division.RoomId == roomId && division.Strength < capacity);
+		foreach (var division in divisions)
+			division.SetStrength(capacity);
+		if (divisions.Count > 0)
+			await divisionRepository.UpdateManyAsync(divisions);
+	}
+
 	private async Task<Guid?> ResolveRoomAsync(string roomNumber)
 	{
 		if (string.IsNullOrWhiteSpace(roomNumber)) return null;

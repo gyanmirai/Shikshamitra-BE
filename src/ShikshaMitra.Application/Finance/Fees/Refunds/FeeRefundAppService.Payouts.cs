@@ -195,7 +195,7 @@ public partial class FeeRefundAppService
             throw new BusinessException(FeeRefundErrorCodes.MakerCheckerViolation);
         request.FailPayout(payoutId, currentUser.GetId(), input.IdempotencyKey,
             input.Reason, input.EvidenceReference);
-        await WriteAuditAsync(request, FinanceAuditActions.Update,
+        await WriteAuditAsync(request, FinanceAuditActions.Fail,
             $"Refund payout failed for {request.VoucherNumber}.", input.Reason,
             new { PayoutId = payoutId });
         await uow.CompleteAsync();

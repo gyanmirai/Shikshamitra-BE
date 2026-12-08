@@ -1,4 +1,6 @@
 using System;
+using System.Data;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
@@ -23,11 +25,25 @@ public class InstituteFieldFormattingAppService(InstituteFieldFormattingStore st
 		return new() { Fields = await store.GetAsync(scope) };
 	}
 
-	[UnitOfWork(true)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.Serializable)]
 	public async Task<InstituteFieldFormattingDto> UpdateAsync(string scope, InstituteFieldFormattingDto input)
 	{
 		await CheckAsync(scope, true);
 		Check.NotNull(input, nameof(input));
+		InstituteFieldFormattingCatalog.Validate(scope, input.Fields);
+		var previous = await store.GetAsync(scope);
+		var changes = input.Fields.ToDictionary(
+			field => field.Key,
+			field => field.Value == previous[field.Key] ? AcademicTextCase.Default : field.Value,
+			StringComparer.Ordinal);
+		if (changes.Values.Any(mode => mode != AcademicTextCase.Default))
+		{
+			if (scope == "schoolIdentity")
+				await LazyServiceProvider.LazyGetRequiredService<SchoolIdentityExistingFieldFormatter>().ApplyAsync(changes);
+			else
+				await LazyServiceProvider.LazyGetRequiredService<InstituteExistingFieldFormatter>().ApplyAsync(scope, changes);
+		}
+		await CurrentUnitOfWork!.SaveChangesAsync();
 		await store.SetAsync(scope, input.Fields);
 		return new() { Fields = input.Fields };
 	}

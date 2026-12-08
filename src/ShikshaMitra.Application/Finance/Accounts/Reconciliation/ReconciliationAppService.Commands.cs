@@ -9,6 +9,9 @@ using Microsoft.Extensions.Logging;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Accounts.Reconciliation.Dtos;
 using ShikshaMitra.Finance.Events;
+using ShikshaMitra.Finance.Audit;
+using ShikshaMitra.Finance.Notifications;
+using ShikshaMitra.Communication.Notifications;
 
 namespace ShikshaMitra.Finance.Accounts.Reconciliation;
 
@@ -32,12 +35,16 @@ public partial class ReconciliationAppService
 
         var finalReceipt = await reconciliationManager.ApproveAsync(
             provisionalReceiptId, input.Remarks, cancellationToken);
+        await AuditReconciliationAsync(provisionalForScope, FinanceAuditActions.Approve, "Payment reconciliation approved.");
 
         logger.LogInformation(
             "[ReconciliationAppService] Approved: ProvisionalId={ProvisionalId}, FinalReceiptId={FinalId}, ActedBy={Actor}",
             provisionalReceiptId, finalReceipt.Id, currentUser.Id);
 
         await verificationUow.SaveChangesAsync(cancellationToken);
+        await LazyServiceProvider.LazyGetRequiredService<FinancePaymentNotificationCapture>()
+            .CaptureAsync(FinanceNotificationEventKeys.ReceiptIssued, finalReceipt.FeeCollectionTransactionId,
+                finalReceipt.StudentId, cancellationToken);
         var finals = await receiptRepository.GetListAsync(r => r.FeeCollectionTransactionId == finalReceipt.FeeCollectionTransactionId &&
             r.LinkedProvisionalReceiptId != null, cancellationToken: cancellationToken);
         foreach (var document in finals)
@@ -74,6 +81,11 @@ public partial class ReconciliationAppService
 
         var rejected = await reconciliationManager.RejectAsync(
             provisionalReceiptId, input.Remarks, cancellationToken);
+        await AuditReconciliationAsync(provisionalForScope, FinanceAuditActions.Reject, "Payment reconciliation rejected.");
+        await verificationUow.SaveChangesAsync(cancellationToken);
+        await LazyServiceProvider.LazyGetRequiredService<FinancePaymentNotificationCapture>()
+            .CaptureAsync(FinanceNotificationEventKeys.VerificationRejected, rejected.FeeCollectionTransactionId,
+                rejected.StudentId, cancellationToken);
 
         logger.LogInformation(
             "[ReconciliationAppService] Rejected: ReceiptId={ReceiptId}, ActedBy={Actor}, Remarks={Remarks}",
@@ -93,4 +105,9 @@ public partial class ReconciliationAppService
 
         return BuildActionResponse(rejected, null, input.Remarks);
     }
+
+    private Task<FinanceAuditWriteResult> AuditReconciliationAsync(FeePaymentReceipt receipt, string action, string summary) =>
+        LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(receipt.AcademicYearId,
+            FinanceAuditEntityTypes.BankReconciliation, receipt.Id, receipt.ReceiptNumber, action, summary,
+            new FinanceAuditStudentContext { StudentId = receipt.StudentId });
 }

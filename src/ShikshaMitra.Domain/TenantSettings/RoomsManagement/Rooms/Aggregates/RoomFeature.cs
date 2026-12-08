@@ -7,6 +7,7 @@ namespace ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 
 public class RoomFeature : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	public const int MaxNameLength = 100;
 	public Guid? TenantId { get; private set; }
 	public string Name { get; private set; } = null!;
 	public string NormalizedName { get; private set; } = null!;
@@ -15,8 +16,13 @@ public class RoomFeature : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public RoomFeature(Guid id, Guid? tenantId, string name) : base(id)
 	{
-		Name = Check.NotNullOrWhiteSpace(name, nameof(name), 100).Trim();
-		NormalizedName = Name.ToUpperInvariant();
 		TenantId = tenantId;
+		SetName(name);
+	}
+
+	internal void SetName(string name)
+	{
+		Name = Check.NotNullOrWhiteSpace(name, nameof(name), MaxNameLength).Trim();
+		NormalizedName = Name.ToUpperInvariant();
 	}
 }

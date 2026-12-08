@@ -2,6 +2,7 @@ using ShikshaMitra.Finance;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Data;
 using System.Linq;
@@ -450,6 +451,8 @@ public class RefundPolicyAppService(
 
 	private async Task WriteVersionAsync(RefundPolicy entity, string action, string? reason = null)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
+			FinanceAuditEntityTypes.RefundPolicy, entity.Id, "Refund policy", FinanceAuditActions.Update, $"Policy {action}.");
 		var snapshot = entity.ToSnapshot();
 		var previousVersion = (await versionRepository.GetListAsync(x => x.PolicyType == "refund" && x.PolicyId == entity.Id))
 			.OrderByDescending(x => x.VersionNumber).FirstOrDefault();

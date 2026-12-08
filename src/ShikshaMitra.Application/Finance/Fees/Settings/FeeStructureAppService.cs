@@ -14,6 +14,7 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -188,6 +189,9 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		entity.SetProperty("PublicationReview", JsonSerializer.Serialize(review));
 		entity.Lock();
 		await feeStructureRepository.UpdateAsync(entity, autoSave: true);
+		var metadata = await feeStructureMetadataRepository.GetAsync(entity.FeeStructureMetadataId);
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(metadata.AcademicYearId,
+			FinanceAuditEntityTypes.FeeStructure, entity.Id, entity.Name, FinanceAuditActions.Approve, "Fee structure published.");
 		return await MapAsync(entity);
 	}
 

@@ -81,7 +81,7 @@ public class AcademicFieldFormattingApi_Tests(AcademicFieldFormattingApiFactory 
 	}
 
 	[Fact]
-	public async Task New_names_use_the_current_rule_once_while_saved_names_and_updates_keep_their_format()
+	public async Task Camel_case_formats_saved_names_and_repeated_saves_preserve_word_boundaries()
 	{
 		using var client = factory.CreateClient();
 		await factory.SeedStageAsync();
@@ -96,9 +96,10 @@ public class AcademicFieldFormattingApi_Tests(AcademicFieldFormattingApiFactory 
 		createdResponse.EnsureSuccessStatusCode();
 		var created = (await createdResponse.Content.ReadFromJsonAsync<StandardDto>())!;
 		created.Name.ShouldBe("secondaryStage");
-		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!.Name.ShouldBe("mIxEd class");
-		(await client.PutAsJsonAsync($"/api/app/standard/{original.Id}", Standard(stage.Id, original.Name, 7))).EnsureSuccessStatusCode();
-		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!.Name.ShouldBe("mIxEd class");
+		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!.Name.ShouldBe("mixedClass");
+		(await client.PutAsJsonAsync(Route, Rules(AcademicTextCase.CamelCase))).EnsureSuccessStatusCode();
+		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!.Name.ShouldBe("mixedClass");
+		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{created.Id}"))!.Name.ShouldBe("secondaryStage");
 		var duplicate = await client.PostAsJsonAsync("/api/app/standard", Standard(stage.Id, "secondary\tstage"));
 		duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict, await duplicate.Content.ReadAsStringAsync());
 		var divisionResponse = await client.PostAsJsonAsync("/api/app/division", new { name = "section one", strength = 40, standardId = created.Id });
@@ -132,7 +133,7 @@ public class AcademicFieldFormattingApi_Tests(AcademicFieldFormattingApiFactory 
 	}
 
 	[Fact]
-	public async Task Uppercase_formats_new_names_and_preserves_existing_names_during_other_edits()
+	public async Task Uppercase_formats_existing_and_new_academic_names()
 	{
 		using var client = factory.CreateClient();
 		var stageId = await factory.SeedStageAsync();
@@ -156,11 +157,33 @@ public class AcademicFieldFormattingApi_Tests(AcademicFieldFormattingApiFactory 
 		var mediumResponse = await client.PostAsJsonAsync("/api/app/education-medium", new { name = "regional language", educationBoardId = medium.EducationBoardId });
 		mediumResponse.EnsureSuccessStatusCode();
 		(await mediumResponse.Content.ReadFromJsonAsync<EducationMediumDto>())!.Name.ShouldBe("REGIONAL LANGUAGE");
-		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!.Name.ShouldBe("mIxEd legacy");
-		(await client.PutAsJsonAsync($"/api/app/standard/{original.Id}", Standard(stage.Id, original.Name, 7))).EnsureSuccessStatusCode();
+		(await client.GetFromJsonAsync<EducationMediumStageDto>($"/api/app/education-medium-stage/{stage.Id}"))!.Name.ShouldBe("PRIMARY");
+		medium.Name.ShouldBe("ENGLISH");
+		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!.Name.ShouldBe("MIXED LEGACY");
+		(await client.PutAsJsonAsync($"/api/app/standard/{original.Id}", Standard(stage.Id, "MIXED LEGACY", 7))).EnsureSuccessStatusCode();
 		var updated = (await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!;
-		updated.Name.ShouldBe("mIxEd legacy");
+		updated.Name.ShouldBe("MIXED LEGACY");
 		updated.AgeLowerLimit.ShouldBe(7);
+	}
+
+	[Fact]
+	public async Task Colliding_academic_names_reject_the_entire_formatting_update()
+	{
+		using var client = factory.CreateClient();
+		await factory.SeedStageAsync();
+		(await client.PutAsJsonAsync(Route, Rules(AcademicTextCase.Default))).EnsureSuccessStatusCode();
+		var stage = await factory.SeedStageAsync();
+		var spaced = await client.PostAsJsonAsync("/api/app/standard", Standard(stage, "class twelve"));
+		spaced.EnsureSuccessStatusCode();
+		(await client.PostAsJsonAsync("/api/app/standard", Standard(stage, "classTwelve"))).EnsureSuccessStatusCode();
+		var original = (await spaced.Content.ReadFromJsonAsync<StandardDto>())!;
+
+		var result = await client.PutAsJsonAsync(Route, Rules(AcademicTextCase.CamelCase));
+
+		result.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await result.Content.ReadAsStringAsync());
+		(await client.GetFromJsonAsync<AcademicFieldFormattingDto>(Route))!.Standard.ShouldBe(AcademicTextCase.Default);
+		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{original.Id}"))!.Name.ShouldBe("class twelve");
+		(await client.GetFromJsonAsync<EducationMediumStageDto>($"/api/app/education-medium-stage/{stage}"))!.Name.ShouldBe("Primary");
 	}
 
 	private static AcademicFieldFormattingDto Rules(AcademicTextCase mode) => new() { Medium = mode, Stage = mode, Standard = mode, Division = mode };

@@ -23,16 +23,14 @@ When an academic year's dates change, boards whose full range matched the previo
 
 ## Academic field formatting
 
-Each school can choose Default, Capitalize each word, camelCase, PascalCase, or Uppercase independently for new medium, stage, standard, and division names.
-Default preserves the current name-entry behavior; existing trimming and validation still apply.
-Uppercase converts letters with .NET invariant casing without changing internal whitespace; existing entity trimming and validation still apply.
+Each school can choose Default, Capitalize each word, camelCase, PascalCase, or Uppercase independently for medium, stage, standard, and division names.
+Default preserves current text. Uppercase converts letters with .NET invariant casing and preserves internal whitespace.
 The server formats the raw name once during creation, before duplicate and entity-length checks.
-Changing a rule never rewrites saved records, and update/read paths do not apply the current rule to historical names.
+Changing a nondefault rule applies it to saved names and new entries. Each change starts from the currently saved text, so choosing Default preserves the latest spelling.
 CBSE and GSEB keep their canonical spelling; the board rule is fixed to Default.
 Rules belong to the current tenant, are independent of academic year, and persist through ABP setting management without a schema migration.
 The [API guide](api.md#academic-field-formatting) owns payloads, permissions, and validation.
-Initial setup retries reuse an exact raw-name match first, then the current formatted name, then the remaining supported case representations within the same parent.
-This deterministic lookup preserves legacy names and retries after rule changes without renaming reused records.
+Initial setup retries prefer the exact raw name, then the current format and other case representations within the same parent. The lookup includes names that were formatted again after a rule change.
 
 ## Academic hierarchy order
 

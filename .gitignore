@@ -281,6 +281,8 @@ src/ShikshaMitra.Blazor.Server.Tiered/Logs/*
 .agents/skills/*
 !.agents/skills/shikshamitra-module-docs/
 !.agents/skills/shikshamitra-module-docs/**
+!.agents/skills/shikshamitra-performance/
+!.agents/skills/shikshamitra-performance/**
 skills-lock.json
 skills-output.txt
 /.gemini/*

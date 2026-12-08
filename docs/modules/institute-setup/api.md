@@ -114,7 +114,7 @@ Validation errors return 400, missing actions or host context 403, missing/cross
 | Method and route | Contract |
 | --- | --- |
 | `GET /api/app/institute-field-formatting/{scope}` | Returns `{ fields: { fieldKey: textCase } }`; absent tenant settings return Default for every field |
-| `PUT /api/app/institute-field-formatting/{scope}` | Accepts and returns the complete scope settings object; rejects missing/unknown fields and unsupported modes atomically |
+| `PUT /api/app/institute-field-formatting/{scope}` | Accepts and returns the complete scope settings object. Applies changed nondefault rules to saved tenant records together with the settings write. Invalid rules and conflicting names reject the save. |
 | `POST /api/app/institute-field-formatting/{scope}/preview` | Accepts `{ value, textCase }`, up to 2000 characters, and returns `{ value }` using the server formatter |
 
 | Scope | Field keys | Read/preview permission | Write permission |
@@ -126,12 +126,16 @@ Validation errors return 400, missing actions or host context 403, missing/cross
 | `schoolIdentity` | `principalName`, `designation` | School Identity View | School Identity ManageDefaults and AccessSignature |
 | `schoolDocuments` | `name`, `notes` | School Documents View | School Documents Add |
 
-Modes use the existing `AcademicTextCase` values: 0 Default, 1 Capitalize each word, 2 camelCase, 3 PascalCase and 4 Uppercase. Default preserves entered case. Settings use separate tenant-only ABP setting values per scope, without global fallback. Creates normalize text on the server and validate required values and maximum lengths after formatting. Updates preserve existing spelling; new floors, new feature catalogue entries and explicitly changed School Identity signature fields use the current settings. Signature fields are compared independently, so changing one does not reformat the other. Existing catalogue matches retain their stored names.
+Modes use the existing `AcademicTextCase` values. 0 is Default, 1 is Capitalize each word, 2 is camelCase, 3 is PascalCase, and 4 is Uppercase. Settings use separate tenant-only ABP setting values per scope. A rule change formats the current stored text. Unchanged rules are skipped, and Default preserves the stored text. The Rooms scope also updates feature labels held by rooms and text-based division references to renamed rooms.
+
+School Identity bulk updates require tenant-wide scope. When an affected signature is an override, the caller also needs ManageOverrides. Signature assets and historical revisions retain their original contents. The update records a new revision for each changed profile.
+
+Creates continue to normalize text on the server and validate required values and maximum lengths after formatting. New floors, new catalogue entries, and changed signature fields use the current settings through their ordinary edit flows.
 
 ## Academic field formatting
 
 `GET /api/app/academic-field-formatting` reads the current school's rules with Academic Setup View.
-`PUT /api/app/academic-field-formatting` writes all five rules atomically with Academic Setup Edit and returns the saved rules.
+`PUT /api/app/academic-field-formatting` writes all five rules atomically with Academic Setup Edit and tenant-wide scope. It returns the saved rules.
 Both the controller and application service enforce these actions, and host context is rejected with 403.
 The server chooses the tenant; requests cannot select another school.
 
@@ -139,7 +143,7 @@ The request/response has numeric properties `board`, `medium`, `stage`, `standar
 Modes are `0` Default, `1` Capitalize each word, `2` camelCase, `3` PascalCase, and `4` Uppercase.
 Missing saved rules default to `0`; the board value must remain `0` because CBSE/GSEB are canonical catalogue values.
 Unsupported modes and a nondefault board rule return 400 without saving any part of the request.
-Rules are stored as one tenant-provider ABP setting; no migration or historical data rewrite is required.
+Rules are stored as one tenant-provider ABP setting. Changed nondefault rules format existing tenant names within the same transaction. New collisions within a sibling group reject the update with HTTP 400.
 
 `POST /api/app/academic-field-formatting/preview` requires the same View action and tenant context, accepts `{ "value": "raw name", "textCase": 2 }`, and returns `{ "value": "rawName" }` without changing settings or school records.
 Values may be empty but cannot be null or exceed 512 UTF-16 characters; `textCase` must be 0-4.
@@ -148,8 +152,7 @@ Uppercase changes letter case only and preserves whitespace; Default returns the
 
 Create requests must send the raw name; the server performs one transformation before domain duplicate and entity-length validation.
 Clients may preview the result but must not pre-format their payload, because camelCase and PascalCase are not idempotent under repeated word normalization.
-Only new medium, stage, standard, and division names use the selected rule.
-Updates and read projections preserve the saved spelling regardless of later rule changes.
+Medium, stage, standard, and division names use the selected rule when created or when their rule is changed. Reads return the persisted name.
 
 ## Academic Setup validation
 

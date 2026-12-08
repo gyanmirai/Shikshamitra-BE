@@ -264,7 +264,7 @@ $mdFiles = Get-ChildItem -Path $docsRoot -Recurse -File -Filter *.md
 $repoFiles = @(rg --files | ForEach-Object { $_ -replace '\\','/' })
 
 foreach($file in $mdFiles){
-  $content = Get-Content -Path $file.FullName -Raw
+  $content = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
   $relativeFile = Get-RelativePath $file.FullName
   $isModuleDoc = $relativeFile -match '^docs/modules/([^/]+)/'
 

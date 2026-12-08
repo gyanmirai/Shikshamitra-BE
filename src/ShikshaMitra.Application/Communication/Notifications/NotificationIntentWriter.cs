@@ -39,10 +39,13 @@ public sealed class NotificationIntentWriter(ICurrentTenant tenant, IUnitOfWorkM
 		var moduleName = definition.EventKey.Split('.')[0];
 		if (!Enum.GetNames<CommunicationSourceModule>().Contains(moduleName, StringComparer.Ordinal)) throw new BusinessException(NotificationErrorCodes.SourceUnavailable);
 		var module = Enum.Parse<CommunicationSourceModule>(moduleName);
-		var campaignType = module == CommunicationSourceModule.Student ? NotificationCampaignTypes.Student : NotificationCampaignTypes.Academic;
+		var campaignType = NotificationCampaignTypes.ForModule(module)
+			?? throw new BusinessException(NotificationErrorCodes.SourceUnavailable);
 		// A cutoff edit in an already captured school week must not create a second digest operation.
 		var eventIdentity = input.EventKey == AcademicNotificationEventKeys.SummaryWeekly && input.DueOccurrence is { } weekly
 			? WeeklyIdentity(tenantId, input, weekly)
+			: FinanceNotificationEventKeys.IsFeeReminder(input.EventKey)
+			? JsonSerializer.Serialize(new { tenantId, input.EventKey, input.SourceType, input.SourceId, input.SourceRevision }, Json)
 			: input.DueOccurrence is { Phase: not null } phased
 			? JsonSerializer.Serialize(new { tenantId, input.EventKey, input.SourceType, input.SourceId, input.SourceRevision,
 				Occurrence = phased.OccurrenceAt.ToUniversalTime(), phased.Scope, phased.Phase }, Json)

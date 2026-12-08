@@ -8,6 +8,7 @@ using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Incomes;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions.Dtos;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using Volo.Abp;
 using Volo.Abp.Uow;
@@ -187,6 +188,7 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
         transaction.ExtraProperties["Counterparty"] = input.Counterparty?.Trim();
 		await RouteCashAsync(transaction, input);
         await transactionRepository.InsertAsync(transaction, autoSave: true);
+		await AuditManualTransactionAsync(transaction, FinanceAuditActions.Create);
 		return MapToCreateUpdateResponse(transaction, category);
 	}
 
@@ -255,9 +257,11 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		transaction.Update(input.CategoryId, input.Name, input.CategoryTags,
 			input.Amount, input.PaymentMethod, input.PaymentDate, input.Notes, category.Name);
 		await transactionRepository.UpdateAsync(transaction, autoSave: true);
+		await AuditManualTransactionAsync(transaction, FinanceAuditActions.Update);
 		return MapToCreateUpdateResponse(transaction, category);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<TransactionDeleteResponse> DeleteAsync(Guid transactionId, TransactionType transactionType)
 	{
 		await CheckPermissionAsync(transactionType, "Delete");
@@ -269,7 +273,17 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		if (transaction.IsAutomatic) throw new BusinessException("Finance:AutomaticEntryImmutable");
 		if (transaction.CashCollectionId.HasValue) throw new BusinessException(ShikshaMitra.Finance.Accounts.CashManagement.CashManagementErrorCodes.Immutable);
         await transactionRepository.DeleteAsync(transaction, autoSave: true);
+		await AuditManualTransactionAsync(transaction, FinanceAuditActions.Delete);
 		return new TransactionDeleteResponse { Success = true, Message = "Transaction deleted successfully" };
+	}
+
+	private Task<FinanceAuditWriteResult> AuditManualTransactionAsync(Transaction transaction, string action)
+	{
+		var entityType = transaction.TransactionType == TransactionType.Income
+			? FinanceAuditEntityTypes.IncomeEntry : FinanceAuditEntityTypes.ExpenseEntry;
+		return LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(transaction.AcademicYearId,
+			entityType, transaction.Id, transaction.Name, action, "Manual account entry changed.",
+			student: transaction.StudentId.HasValue ? new FinanceAuditStudentContext { StudentId = transaction.StudentId } : null);
 	}
 
 	private void EnsureCategoryAvailable(TransactionCategory category, Guid academicYearId,

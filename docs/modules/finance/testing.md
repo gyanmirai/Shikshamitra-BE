@@ -437,3 +437,9 @@ Use `AccountsRegisterApi_Tests`, `AccountSettingsQaRegressionApi_Tests`, `CashAc
 `AccountsScalarPaging_Tests` and `CashReadQueries_Tests` in the EntityFrameworkCore test project cover PostgreSQL translation and bounded row projections without connecting to a database.
 `BankActivityQuery_Tests` covers combined method totals; the dedicated PostgreSQL bank-activity suite additionally checks native query composition when its disposable database is configured.
 These checks do not establish production latency or concurrent-load acceptance.
+
+## Finance notification delivery
+
+Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~FinanceNotification|FullyQualifiedName~FinanceFeeReminderSchedule|FullyQualifiedName~NotificationIntentTransaction"` for event ownership, receipt-state eligibility, notification capture behavior, and school-local reminder windows.
+
+Run the Finance notification API tests with `ACADEMIC_PERF_TEST_POSTGRES` set to a separate new, empty loopback `academic_tests_*` PostgreSQL database for each test. Filter by `FullyQualifiedName~Finance_rules_and_receipt_capture` for payment, reconciliation and receipt delivery. Filter by `FullyQualifiedName~Scheduled_fee_reminders_recheck` for scheduled capture, deduplication, unbilled dues, post-capture settlement, waivers posted at the point of delivery, live balances, delivery history and guardian access.

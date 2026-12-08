@@ -36,6 +36,12 @@ public sealed class NotificationRuleConfigurationCodec : ITransientDependency
 			config.StaffAudienceSelectors.Distinct(StringComparer.Ordinal).Count() == config.StaffAudienceSelectors.Count &&
 			config.StaffAudienceSelectors.All(x => x is not ("PrimaryGuardian" or "AdditionalGuardians" or "StudentAccount") && definition.RecipientSelectors.Contains(x)));
 		Require(definition.RecipientSelectors.Contains("PrimaryGuardian") || config.IncludeStudentAccount || config.StaffAudienceSelectors.Count > 0);
+		var financeStaff = FinanceAuditNotificationEvents.Find(definition.EventKey) is { StaffOnly: true };
+		var staffIds = config.FinanceStaffUserIds ?? [];
+		Require(financeStaff
+			? (allowNoTemplates || staffIds.Count > 0) && staffIds.Count <= FinanceAuditNotificationEvents.MaxStaffRecipients &&
+				staffIds.All(x => x != Guid.Empty) && staffIds.Distinct().Count() == staffIds.Count
+			: staffIds.Count == 0);
 		Require(config.Channels.Count is > 0 and <= 4 && config.Channels.Contains(CommunicationChannelType.InApp) &&
 			config.Channels.Distinct().Count() == config.Channels.Count && config.Channels.All(definition.SupportedChannels.Contains));
 		Require((allowNoTemplates || config.TemplateIds.Count > 0) && config.TemplateIds.Count <= 256 && config.TemplateIds.All(x => x != Guid.Empty) &&

@@ -26,6 +26,11 @@ public sealed record NotificationInboxItemDto(Guid Id, string Title, string Body
 public sealed record StudentNotificationRecordDto(string SourceType, string StudentName, DateOnly Date, string Status,
 	DateOnly? EndDate = null, string? DecisionReason = null);
 
+public sealed record FinanceNotificationReceiptDto(Guid Id, string ReceiptNumber, bool IsProvisional);
+public sealed record FinanceNotificationDueDto(DateOnly DueDate, decimal OutstandingAmount);
+public sealed record FinanceNotificationRecordDto(Guid StudentId, Guid AcademicYearId, string StudentName, string Status,
+	IReadOnlyList<FinanceNotificationReceiptDto> Receipts, FinanceNotificationDueDto? Due = null);
+
 public sealed record NotificationUnreadCountDto(long UnreadCount);
 public sealed record SaveNotificationPreferenceDto(string Category, Guid? StudentId,
 	IReadOnlyList<CommunicationChannelType> EnabledChannels, string LanguageCode, bool QuietHoursEnabled,
@@ -43,6 +48,7 @@ public interface INotificationInboxAppService : IApplicationService
 	Task<PagedResultDto<NotificationInboxItemDto>> GetListAsync(GetNotificationInboxInput input, CancellationToken cancellationToken = default);
 	Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken = default);
 	Task<StudentNotificationRecordDto> GetStudentRecordAsync(Guid id, CancellationToken cancellationToken = default);
+	Task<FinanceNotificationRecordDto> GetFinanceRecordAsync(Guid id, CancellationToken cancellationToken = default);
 	Task<NotificationInboxItemDto> MarkReadAsync(Guid id, CancellationToken cancellationToken = default);
 	Task<NotificationInboxItemDto> AcknowledgeAsync(Guid id, CancellationToken cancellationToken = default);
 }

@@ -128,11 +128,12 @@ public sealed class NotificationDispatchMaterializer(ICurrentTenant tenant, IRep
 		if (link == null) return Exclude(NotificationErrorCodes.SourceUnavailable);
 		var variables = new Dictionary<string, NotificationVariableValueDto>(content?.Variables ?? source.Snapshot!.Variables, StringComparer.Ordinal)
 		{
-			["source_link"] = new(NotificationVariableType.Link, link),
-			["recipient_name"] = new(NotificationVariableType.Text, string.IsNullOrWhiteSpace(recipient.RecipientName)
-				? FallbackName(recipient.Recipient.Kind) : recipient.RecipientName)
+			["source_link"] = new(NotificationVariableType.Link, link)
 		};
-		if (!string.IsNullOrWhiteSpace(recipient.StudentName))
+		if (source.Definition.Variables.Any(x => x.Key == "recipient_name"))
+			variables["recipient_name"] = new(NotificationVariableType.Text, string.IsNullOrWhiteSpace(recipient.RecipientName)
+				? FallbackName(recipient.Recipient.Kind) : recipient.RecipientName);
+		if (source.Definition.Variables.Any(x => x.Key == "student_name") && !string.IsNullOrWhiteSpace(recipient.StudentName))
 			variables["student_name"] = new(NotificationVariableType.Text, recipient.StudentName);
 		var rendered = renderer.RenderPublished(revision, new(revision.Id, source.Definition.EventKey, source.Definition.SchemaVersion,
 			recipient.Recipient.Kind, recipient.Channel, revision.LanguageCode, variables));

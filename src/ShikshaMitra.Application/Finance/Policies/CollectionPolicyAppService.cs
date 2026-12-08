@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -564,5 +565,7 @@ public class CollectionPolicyAppService(
 			changeReason);
 
 		await versionRepository.InsertAsync(version, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
+			FinanceAuditEntityTypes.CollectionPolicy, entity.Id, "Collection policy", FinanceAuditActions.Update, $"Policy {changeAction}.");
 	}
 }

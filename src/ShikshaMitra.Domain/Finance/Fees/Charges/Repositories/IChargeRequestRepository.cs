@@ -36,11 +36,13 @@ public record ChargeRequestDetailResult(
 	AcademicYear AcademicYear,
 	IReadOnlyList<ChargeLineJoinResult> Lines);
 
-public record ChargeLineJoinResult(
-	Charge Charge,
-	Student Student,
-	Standard Standard,
-	Division Division);
+public sealed record ChargeLineJoinResult
+{
+	public required Charge Charge { get; init; }
+	public required Student Student { get; init; }
+	public required Standard Standard { get; init; }
+	public required Division Division { get; init; }
+}
 
 /// <summary>Complete-line visibility for request-level totals and counts.</summary>
 public sealed record ChargeRequestReadScope(IReadOnlyCollection<Guid> StudentIds,

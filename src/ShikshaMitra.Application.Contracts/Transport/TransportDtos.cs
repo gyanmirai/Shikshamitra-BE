@@ -701,6 +701,7 @@ public class TransportFeeConfigurationDto : AuditedEntityDto<Guid>
 	public string Frequency { get; set; } = string.Empty;
 	public decimal? RatePerKm { get; set; }
 	public Guid ChargeCategoryId { get; set; }
+	public string? ChargeCategoryName { get; set; }
 	public DateTime EffectiveFrom { get; set; }
 	public bool IsActive { get; set; }
 	public string? Remarks { get; set; }

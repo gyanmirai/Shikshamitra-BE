@@ -3,7 +3,9 @@ using ShikshaMitra.Finance.Accounts.Transactions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -11,6 +13,8 @@ namespace ShikshaMitra.Domain.Finance.Accounts.Settings;
 
 public class TransactionCategory : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string TransactionDisplayHistoryProperty = "TransactionDisplayHistory";
+	private const string RevisionReasonProperty = "TransactionCategoryRevisionReason";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicYearId { get; private set; }
 	public TransactionType? CategoryType { get; private set; }
@@ -25,7 +29,11 @@ public class TransactionCategory : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public bool IsActive { get; private set; }
 	public string? DeactivationReason { get; private set; }
 	public int Version { get; private set; }
+	public Guid RevisionFamilyId { get; private set; }
+	public DateTimeOffset? SupersededAt { get; private set; }
 	public bool IsSystemCategory => string.Equals(Name.Trim(), "None", StringComparison.OrdinalIgnoreCase);
+	public string? TransactionDisplayNameOverride { get; private set; }
+	public string? RevisionReason => this.GetProperty<string>(RevisionReasonProperty);
 
 	private readonly List<Tag> _tags = [];
 	public IReadOnlyCollection<Tag> Tags => _tags.AsReadOnly();
@@ -39,6 +47,7 @@ public class TransactionCategory : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		DateTimeOffset? effectiveFrom = null, DateTimeOffset? effectiveTo = null) : base(id)
 	{
 		TenantId = tenantId;
+		RevisionFamilyId = id;
 		AcademicYearId = academicYearId;
 		CategoryType = categoryType;
 		Version = 1;
@@ -46,6 +55,51 @@ public class TransactionCategory : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		SetTags(tags ?? []);
 		IsActive = isActive;
 	}
+
+	public TransactionCategory CreateRevision(Guid id, string name, string? description, IEnumerable<string> tags,
+		string code, TransactionType categoryType, DateTimeOffset supersededAt, string? reason)
+	{
+		EnsureUserEditable();
+		EnsureCurrentVersion();
+		var revision = new TransactionCategory(id, TenantId, AcademicYearId, categoryType, name, description, tags,
+			IsActive, code, DefaultAccountHeadId, EffectiveFrom, EffectiveTo)
+		{
+			RevisionFamilyId = RevisionFamilyId,
+			Version = Math.Max(1, Version) + 1,
+			DeactivationReason = DeactivationReason
+		};
+		if (reason != null)
+			revision.SetProperty(RevisionReasonProperty, reason);
+		SupersededAt = supersededAt;
+		return revision;
+	}
+
+	public void EnsureCurrentVersion()
+	{
+		if (SupersededAt.HasValue)
+			throw new BusinessException(AccountSettingErrorCodes.CategoryVersionSuperseded);
+	}
+
+	public void UpdateTransactionDisplayName(TransactionCategory revision, Guid? actorId, DateTimeOffset occurredAt,
+		string reason)
+	{
+		if (!SupersededAt.HasValue || revision.RevisionFamilyId != RevisionFamilyId)
+			throw new BusinessException(AccountSettingErrorCodes.CategoryVersionImpactChanged);
+		if (TransactionDisplayNameOverride == revision.Name)
+			return;
+
+		var serialized = this.GetProperty<string>(TransactionDisplayHistoryProperty);
+		List<DisplayNameChange> history = serialized == null
+			? []
+			: JsonSerializer.Deserialize<List<DisplayNameChange>>(serialized) ?? [];
+		history.Add(new DisplayNameChange(TransactionDisplayNameOverride ?? Name, revision.Name, revision.Id,
+			actorId, occurredAt, reason));
+		this.SetProperty(TransactionDisplayHistoryProperty, JsonSerializer.Serialize(history));
+		TransactionDisplayNameOverride = revision.Name;
+	}
+
+	private sealed record DisplayNameChange(string PreviousName, string DisplayName, Guid RevisionId,
+		Guid? ActorId, DateTimeOffset OccurredAt, string Reason);
 
 	public void Update(string? code, string name, string? description, Guid? defaultAccountHeadId,
 		DateTimeOffset? effectiveFrom, DateTimeOffset? effectiveTo, IEnumerable<string> tags)

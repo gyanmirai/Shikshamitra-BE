@@ -3,7 +3,7 @@ module: finance
 domain: fee-structure
 content_type: Reference
 status: canonical
-updated_on: 2026-11-26
+updated_on: 2026-12-08
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -109,11 +109,15 @@ Amounts are nonnegative, have at most two decimal places and are capped at 9,999
 | Retry revision | Reuse the same optional `requestId` to return that command's canonical revision. A new ID creates another draft; requests without an ID are fresh actions. Reusing a key for another source/body or a deleted draft is rejected. |
 | Revise an earlier publication | A new draft can start from any published version in scope, including when another revision has been published. Its parent is the selected publication and its number is the next number in the lineage. |
 | Revision name | Prefill the published parent's name in the new draft. Revision saves and publication require a class-unique name, including against the published source. An empty PATCH still verifies this rule. |
-| Revision fee heads | A draft revision must change the effective Fee Heads & Terms configuration of its immediate published parent before it can be saved, pass readiness review, or publish. Comparison uses fee-head IDs, stored amounts, pricing and optional flags, one-time timing, exact Payment Term and version, schedule mode, and installment overrides. A rename, policy change, or row reorder alone does not qualify. |
+| Material revision change | Saving, readiness review, and publication compare the draft with its immediate published parent. A change to the effective Fee Heads & Terms configuration or the Proration policy selection qualifies. A Collection or Refund policy version update also qualifies when every changed Collection or Refund selection points to a newer immutable snapshot of the same attached policy. A rename or row reorder alone does not qualify. |
 | Legacy unlocked but used | Reject update, delete and publication; do not rewrite data already referenced by student fees |
 | Legacy published row | Remains protected; does not gain an invented historical review. Its first new revision must meet current publication rules |
 
 Policy versions, schedule pins and local overrides are copied from the selected publication, not another draft. Revision creation deliberately reads history without EF tracking to avoid changing the published parent's concurrency stamp through relationship fixup. Multiple drafts can share a published parent; renaming and saving one does not prevent another creation action. Revision numbering includes deleted rows and is serialized per tenant/root using a PostgreSQL transaction advisory lock in a Read Committed transaction. Live parent names cannot collide within a class; a filtered unique normalized-name index is the final race guard. A unique `(RevisionRootId, RevisionNumber)` index remains the final duplicate-number guard. Request IDs use the existing primary key and command hashes use ExtraProperties; no schema migration is needed.
+
+Fee Heads & Terms comparison uses fee-head IDs, stored amounts, pricing and optional flags, one-time timing, exact Payment Term and version, schedule mode, and installment overrides. Policy version updates use the existing attachment permissions and current-version validation. A published revision keeps its own policy pins for future assignments. The source publication, existing student assignments, and financial records retain their original pins.
+
+Applying a new Payment Term or attached policy version to its published uses creates validated, published replacements in the same transaction as the setup change. Each replacement keeps its lineage and records the change reason and the previous and new setup versions in the Finance audit trail. The replacement takes the source's place in new assignment and admission selections. A class default follows its replacement when it pointed to the source. Existing assignments and saved Admission selections can still use their pinned publication. Manually published revisions remain independent choices unless they receive their own automatic replacement.
 
 ## API and permissions
 
@@ -139,7 +143,7 @@ Academic workspace, scope and calendar lookups project only the required fields.
 
 Permission prefix in abbreviated rows is `Finance.Settings.FeeStructure`. Changed attachments additionally require `Finance.Policies.{CollectionPolicy|ConcessionPolicy|RefundPolicy|ProrationPolicy}.Add`; changing selected concession coverage is an attachment change. Existing unchanged attachments do not require every policy-management permission merely to edit a fee amount.
 
-The `Finance:FeeStructure:*` error family includes InvalidConfiguration, ScopeMismatch, VersionMismatch, ConcurrencyConflict, DuplicateName and RevisionRequiresPublication. Validation failures include human-readable `error.data.Errors`; clients should retain unsaved input and display this list. Database uniqueness/concurrency failures must not be interpreted as a successful save; refresh the canonical resource before retrying.
+The `Finance:FeeStructure:*` error family includes InvalidConfiguration, ScopeMismatch, VersionMismatch, ConcurrencyConflict, DuplicateName, RevisionRequiresPublication and UnchangedRevisionFeeHeads. The last code covers revisions without a qualifying material change. Validation failures include human-readable `error.data.Errors`. Clients should retain unsaved input and display this list. Refresh the canonical resource before retrying after a database uniqueness or concurrency failure.
 
 ## Migration and rollout
 

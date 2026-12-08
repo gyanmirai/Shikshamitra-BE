@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -7,6 +11,7 @@ namespace ShikshaMitra.Transport;
 
 public class TransportFeeConfiguration : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string ChargeCategoryHistoryKey = "ChargeCategoryHistory";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public TransportFeeModelType ModelType { get; private set; }
@@ -56,6 +61,33 @@ public class TransportFeeConfiguration : FullAuditedAggregateRoot<Guid>, IMultiT
 		Remarks = NormalizeNullable(remarks);
 		Validate();
 	}
+
+	public void ChangeChargeCategory(Guid categoryId, DateTime changedAt, Guid? changedBy, string? reason)
+	{
+		if (categoryId == Guid.Empty)
+			throw new BusinessException(TransportErrorCodes.FeeConfigurationInvalid)
+				.WithData("ChargeCategoryId", categoryId);
+		if (categoryId == ChargeCategoryId)
+			return;
+
+		var history = ReadChargeCategoryHistory();
+		history.Add(new ChargeCategoryChange(ChargeCategoryId, categoryId, changedAt, changedBy, reason));
+		this.SetProperty(ChargeCategoryHistoryKey, JsonSerializer.Serialize(history));
+		ChargeCategoryId = categoryId;
+	}
+
+	public Guid ChargeCategoryAt(DateTime generatedAt) =>
+		ReadChargeCategoryHistory().FirstOrDefault(change => change.ChangedAt > generatedAt)?.PreviousCategoryId
+		?? ChargeCategoryId;
+
+	private List<ChargeCategoryChange> ReadChargeCategoryHistory()
+	{
+		var history = this.GetProperty<string>(ChargeCategoryHistoryKey);
+		return history == null ? [] : JsonSerializer.Deserialize<List<ChargeCategoryChange>>(history) ?? [];
+	}
+
+	private sealed record ChargeCategoryChange(Guid PreviousCategoryId, Guid NewCategoryId, DateTime ChangedAt,
+		Guid? ChangedBy, string? Reason);
 
 	private void Validate()
 	{

@@ -26,6 +26,8 @@ public class ConcessionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid ConcessionPolicyId { get; private set; }
 	public Guid ConcessionPolicyVersionId { get; private set; }
 	public Guid ConcessionTypeId { get; private set; }
+	public string? ConcessionTypeNameSnapshot { get; private set; }
+	public string? ConcessionTypeDisplayName { get; private set; }
 	public Guid AcademicYearId { get; private set; }
 	public Guid BoardId { get; private set; }
 	public Guid EducationMediumId { get; private set; }
@@ -162,6 +164,20 @@ public class ConcessionRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		SelectedDueFeeIdsJson = "[]";
 		RequestInputSnapshotJson = null;
 		TypeRequirementsSnapshotJson = null;
+	}
+
+	public void ApplyConcessionTypeNameToDraft(string name)
+	{
+		EnsureDraft();
+		ConcessionTypeNameSnapshot = name;
+	}
+
+	public void DisplayRevisedConcessionTypeName(string name)
+	{
+		if (Status == ConcessionRequestStatus.Draft)
+			ApplyConcessionTypeNameToDraft(name);
+		else
+			ConcessionTypeDisplayName = name;
 	}
 
 	public void Submit(DateTime submittedOn)

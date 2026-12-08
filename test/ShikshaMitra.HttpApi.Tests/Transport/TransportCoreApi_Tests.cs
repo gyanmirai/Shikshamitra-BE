@@ -10,6 +10,8 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Responses;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Finance.Charges;
 using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
@@ -869,21 +871,22 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var dueDate = DateTime.UtcNow.Date.AddDays(30);
 		var effectiveDate = periodFrom.AddDays(4);
 
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "TransportBillingStudent");
-		await MoveRegistrationToEnrolledAsync(student.StudentId);
+		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
 		var studentMember = await CreateApprovedTransportMemberAsync(
 			mediumId,
 			TransportMemberType.Student,
-			student.StudentId,
+			studentId,
 			route.Id,
 			stop.Id,
 			effectiveDate);
 
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TransportBillingEmployee");
+		var employees = await GetAndReadAsync<Result<PagedResultDto<TransportMemberCandidateDto>>>(
+			$"/api/transport/member-candidates?academicMediumId={mediumId}&memberType=Employee&search=API%20Test%20Operator");
+		var employee = employees.Data!.Items.Single(candidate => candidate.Role == "API Test Operator");
 		var employeeMember = await CreateApprovedTransportMemberAsync(
 			mediumId,
 			TransportMemberType.Employee,
-			employee.Id,
+			employee.SourceId,
 			route.Id,
 			stop.Id,
 			effectiveDate);
@@ -937,6 +940,73 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		dues.Data.Items.ShouldContain(due => due.MemberId == studentMember.Id && due.Status == TransportFeeDueStatus.Pending);
 		dues.Data.Items.ShouldContain(due => due.MemberId == employeeMember.Id && due.Status == TransportFeeDueStatus.Pending);
 
+		var categoryPath = $"/api/charge-categories/{chargeCategoryId}";
+		var category = await GetAndReadAsync<ChargeCategoryResponse>(categoryPath);
+		var futureOnlyResponse = await Client.PutAsJsonAsync(categoryPath, new UpdateChargeCategoryRequest
+		{
+			Name = category.Name,
+			IncomeCategoryId = category.IncomeCategoryId!.Value,
+			IsApprovalRequired = false
+		}, JsonOptions);
+		futureOnlyResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await futureOnlyResponse.Content.ReadAsStringAsync());
+		var futureOnly = await futureOnlyResponse.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions);
+		futureOnly.ShouldNotBeNull();
+		var configurationPath = $"/api/transport/fee-configuration?academicMediumId={mediumId}";
+		var savedSetup = await GetAndReadAsync<Result<TransportFeeConfigurationDto>>(configurationPath);
+		savedSetup.Data!.ChargeCategoryId.ShouldBe(chargeCategoryId);
+
+		var futurePath = $"/api/charge-categories/{futureOnly.Id}";
+		var impact = await GetAndReadAsync<ChargeCategoryVersionImpactResponse>($"{futurePath}/version-impact");
+		impact.UpdatableTransportConfigurationCount.ShouldBe(1);
+		impact.UsageAreas.ShouldContain("1 published Transport fee configuration");
+		impact.ExistingUsesToken.ShouldNotBeNullOrEmpty();
+		var apply = new UpdateChargeCategoryRequest
+		{
+			Name = category.Name,
+			IncomeCategoryId = category.IncomeCategoryId.Value,
+			IsApprovalRequired = false,
+			UpdateExistingUses = true,
+			ExpectedExistingUseCount = impact.UpdatableTransportConfigurationCount,
+			ExistingUsesToken = impact.ExistingUsesToken
+		};
+		var missingReason = await Client.PutAsJsonAsync(futurePath, apply, JsonOptions);
+		missingReason.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await missingReason.Content.ReadAsStringAsync());
+		apply.ChangeReason = "Use the refreshed Transport billing category";
+		using var transportReader = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		transportReader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Edit}," +
+			ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View);
+		var readOnlyImpact = await transportReader.GetFromJsonAsync<ChargeCategoryVersionImpactResponse>(
+			$"{futurePath}/version-impact", JsonOptions);
+		readOnlyImpact.ShouldNotBeNull();
+		readOnlyImpact.UsageAreas.ShouldContain("1 published Transport fee configuration");
+		readOnlyImpact.UpdatableTransportConfigurationCount.ShouldBe(0);
+		var forbidden = await transportReader.PutAsJsonAsync(futurePath, apply, JsonOptions);
+		forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await forbidden.Content.ReadAsStringAsync());
+
+		apply.ExistingUsesToken = new string('0', 64);
+		var staleResponse = await Client.PutAsJsonAsync(futurePath, apply, JsonOptions);
+		staleResponse.StatusCode.ShouldBe(HttpStatusCode.Conflict, await staleResponse.Content.ReadAsStringAsync());
+		var unchangedSetup = await GetAndReadAsync<Result<TransportFeeConfigurationDto>>(configurationPath);
+		unchangedSetup.Data!.ChargeCategoryId.ShouldBe(chargeCategoryId);
+
+		apply.ExistingUsesToken = impact.ExistingUsesToken;
+		var appliedResponse = await Client.PutAsJsonAsync(futurePath, apply, JsonOptions);
+		appliedResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await appliedResponse.Content.ReadAsStringAsync());
+		var applied = await appliedResponse.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions);
+		applied.ShouldNotBeNull();
+		var revisedSetup = await GetAndReadAsync<Result<TransportFeeConfigurationDto>>(configurationPath);
+		revisedSetup.Data!.Id.ShouldBe(configuration.Id);
+		revisedSetup.Data.ChargeCategoryId.ShouldBe(applied.Id);
+		var historicalRun = await GetAndReadAsync<Result<TransportFeeRunDto>>(
+			$"/api/transport/fees/runs/{createdRun.Data.Id}?academicMediumId={mediumId}");
+		historicalRun.Data!.Configuration!.ChargeCategoryId.ShouldBe(chargeCategoryId);
+		historicalRun.Data.Dues.ShouldAllBe(due => due.ChargeCategoryId == chargeCategoryId);
+
+		var duplicateAfterRevision = await Client.PostAsJsonAsync(
+			$"/api/transport/fees/runs?academicMediumId={mediumId}", runRequest, JsonOptions);
+		duplicateAfterRevision.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
 		var postFinanceResponse = await Client.PostAsync(
 			$"/api/transport/fees/runs/{createdRun.Data.Id}/post-finance?academicMediumId={mediumId}",
 			content: null);
@@ -955,6 +1025,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		studentDues.Data.ShouldNotBeNull();
 		var postedStudentDue = studentDues.Data!.Items.Single(due => due.FeeRunId == createdRun.Data.Id);
 		postedStudentDue.Status.ShouldBe(TransportFeeDueStatus.PostedToFinance);
+		postedStudentDue.ChargeCategoryId.ShouldBe(chargeCategoryId);
 		postedStudentDue.FinanceChargeRequestId.ShouldNotBeNull();
 		postedStudentDue.FinanceChargeLineId.ShouldNotBeNull();
 
@@ -1143,23 +1214,8 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		return body.Data!;
 	}
 
-	private async Task<Guid> CreateChargeCategoryAsync(bool isApprovalRequired = true)
-	{
-		var response = await Client.PostAsJsonAsync(
-			$"/api/charge-categories?academicYearId={Factory.SeededAcademicYearId}",
-			new CreateChargeCategoryRequest
-			{
-				Name = UniqueName("Transport Charge"),
-				IsApprovalRequired = isApprovalRequired,
-				Description = "Transport billing regression category"
-			},
-			JsonOptions);
-
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var body = await response.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions);
-		body.ShouldNotBeNull();
-		return body!.Id;
-	}
+	private Task<Guid> CreateChargeCategoryAsync(bool isApprovalRequired = true) =>
+		ChargeTestHelper.CreateChargeCategoryAsync(Client, isApprovalRequired, Factory.SeededAcademicYearId);
 
 	private async Task<TransportFeeConfigurationDto> EnsureActiveFeeConfigurationAsync(Guid mediumId, Guid chargeCategoryId)
 	{

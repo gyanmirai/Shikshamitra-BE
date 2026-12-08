@@ -32,6 +32,10 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 				.HasConversion(value => (value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value).Ticks,
 					ticks => new DateTime(ticks, DateTimeKind.Utc))
 				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(Charge)) != null)
+			modelBuilder.Entity<Charge>().Property(charge => charge.AppliedOn)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
 		// SQLite NUMERIC affinity otherwise coerces the decimal(18,2) boundary
 		// to 10000000000000000. Native PostgreSQL tests verify actual precision.
 		if (modelBuilder.Model.FindEntityType(typeof(Book)) != null)

@@ -15,6 +15,7 @@ public static class PaymentTermErrorCodes
 	public const string NoDraftVersion = $"{Prefix}:000010";
 	public const string VersionNotEditable = $"{Prefix}:000011";
 	public const string VersionNotPublishable = $"{Prefix}:000012";
+	public const string ArchiveWithDraftMappings = $"{Prefix}:ArchiveWithDraftMappings";
 	public const string ArchiveInUse = $"{Prefix}:000013";
 	public const string DeleteWithReferences = $"{Prefix}:000014";
 	public const string ChangeReasonRequired = $"{Prefix}:000015";

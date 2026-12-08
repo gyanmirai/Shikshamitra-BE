@@ -39,6 +39,9 @@ public partial class ChargeCategoryAppService
 		IncomeCategoryName = MappingName(labels.Income, category.IncomeCategoryId),
 		IncomeAccountHeadName = MappingName(labels.Accounts, category.IncomeAccountHeadId),
 		IsAccountingReady = category.IsAccountingReady,
-		ConcurrencyStamp = category.ConcurrencyStamp
+		ConcurrencyStamp = category.ConcurrencyStamp,
+		RevisionFamilyId = category.RevisionFamilyId,
+		VersionNumber = category.VersionNumber,
+		IsCurrentVersion = !category.SupersededAt.HasValue
 	};
 }

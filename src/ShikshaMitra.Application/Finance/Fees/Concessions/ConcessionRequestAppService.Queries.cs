@@ -205,6 +205,49 @@ public partial class ConcessionRequestAppService
 	}
 
 	[Authorize(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View)]
+	public async Task<PagedResultDto<ConcessionTypeUsageRequestDto>> GetTypeRequestsAsync(
+		Guid concessionTypeId, Guid academicYearId, PagedResultRequestDto input)
+	{
+		if (concessionTypeId == Guid.Empty || academicYearId == Guid.Empty ||
+			input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100)
+			throw new Volo.Abp.Validation.AbpValidationException("Select a concession type and academic year and use a valid page.");
+
+		var visibleIds = await GetVisibleConcessionRequestIdsAsync(academicYearId);
+		var requests = (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
+			request.ConcessionTypeId == concessionTypeId && visibleIds.Contains(request.Id));
+		var total = await AsyncExecuter.CountAsync(requests);
+		var page = await AsyncExecuter.ToListAsync(requests
+			.OrderByDescending(request => request.Status == ConcessionRequestStatus.Draft ||
+				request.Status == ConcessionRequestStatus.Pending)
+			.ThenByDescending(request => request.CreationTime)
+			.ThenBy(request => request.Id)
+			.Skip(input.SkipCount)
+			.Take(input.MaxResultCount)
+			.Select(request => new { request.Id, request.StudentId, request.Status, request.CreationTime }));
+
+		if (page.Count == 0)
+			return new PagedResultDto<ConcessionTypeUsageRequestDto>(total, []);
+
+		var studentIds = page.Select(request => request.StudentId).Distinct().ToArray();
+		var students = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableWithoutAutoIncludesAsync())
+			.Where(student => Enumerable.Contains(studentIds, student.Id)));
+		var studentMap = students.ToDictionary(student => student.Id);
+
+		return new PagedResultDto<ConcessionTypeUsageRequestDto>(total, page.Select(request =>
+		{
+			studentMap.TryGetValue(request.StudentId, out var student);
+			return new ConcessionTypeUsageRequestDto
+			{
+				Id = request.Id,
+				StudentName = FormatStudentName(student),
+				GrNumber = FormatStudentGrNumber(student),
+				Status = request.Status,
+				CreatedAt = request.CreationTime,
+			};
+		}).ToList());
+	}
+
+	[Authorize(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View)]
 	public async Task<ConcessionApplicationsDto> GetApplicationsAsync(GetConcessionApplicationsInput input)
 	{
 		if (input.AcademicYearId == Guid.Empty || input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100)
@@ -252,7 +295,7 @@ public partial class ConcessionRequestAppService
 
 		var typeIds     = items.Select(i => i.ConcessionTypeId).Distinct().ToList();
 		var types       = await concessionTypeRepository.GetListAsync(t => typeIds.Contains(t.Id));
-		var typeMap     = types.ToDictionary(t => t.Id, t => t.Name);
+		var typeMap     = types.ToDictionary(t => t.Id, t => t.OriginalRequestName ?? t.Name);
 		var policyVersionIds = items.Select(x => x.ConcessionPolicyVersionId).Distinct().ToList();
 		var policyVersions = policyVersionIds.Count == 0
 			? []
@@ -295,7 +338,7 @@ public partial class ConcessionRequestAppService
 					RollNo             = student?.RollNo?.ToString() ?? string.Empty,
 					StandardName       = standardMap.GetValueOrDefault(r.StandardId, string.Empty),
 					DivisionName       = divisionMap.GetValueOrDefault(r.DivisionId, string.Empty),
-					ConcessionTypeName = typeName ?? string.Empty,
+					ConcessionTypeName = r.ConcessionTypeDisplayName ?? r.ConcessionTypeNameSnapshot ?? typeName ?? string.Empty,
 					ConcessionPolicyCode = policySnapshot?.PolicyCode ?? string.Empty,
 					ConcessionPolicyVersion = policySnapshot?.Version ?? 0,
 					DocumentSubmissionState = GetDocumentSubmissionState(r),

@@ -16,6 +16,17 @@ public class ChargeCategoryResponse
 	public bool IsAccountingReady { get; set; }
 	public bool IsActive { get; set; }
 	public string ConcurrencyStamp { get; set; } = string.Empty;
+	public Guid RevisionFamilyId { get; set; }
+	public int VersionNumber { get; set; }
+	public bool IsCurrentVersion { get; set; }
+}
+
+public class ChargeCategoryVersionImpactResponse
+{
+	public List<string> UsageAreas { get; set; } = [];
+	public int UpdatableTransportConfigurationCount { get; set; }
+	public int UpdatableStudentChargeCount { get; set; }
+	public string? ExistingUsesToken { get; set; }
 }
 
 public class PaginatedChargeCategoryResponse
@@ -29,12 +40,14 @@ public class PaginatedChargeCategoryResponse
 
 public class ChargeCategoryUsageResponse
 {
+	public bool HasOpenCharges { get; set; }
 	public Guid CategoryId { get; set; }
 	public string CategoryName { get; set; } = string.Empty;
 	/// <summary>Distinct charge requests, including requests without assignment lines.</summary>
 	public int ChargeCount { get; set; }
 	public int StudentAssignmentCount { get; set; }
+	public bool HasProtectedReferences { get; set; }
 	/// <summary>Up to ten charge names within the caller's permitted student scope.</summary>
 	public List<string> ChargeNames { get; set; } = [];
-	public bool CanDelete => ChargeCount == 0;
+	public bool CanDelete => ChargeCount == 0 && !HasProtectedReferences;
 }

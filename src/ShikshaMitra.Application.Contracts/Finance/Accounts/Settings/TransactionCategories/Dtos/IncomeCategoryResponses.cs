@@ -19,10 +19,21 @@ public class TransactionCategoryResponse
 	public bool IsSystemCategory { get; set; }
 	public string? DeactivationReason { get; set; }
 	public int Version { get; set; }
+	public Guid RevisionFamilyId { get; set; }
+	public bool IsCurrentVersion { get; set; }
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public bool IsUsedInDownstream { get; set; }
 	public string? DeletionBlockedReason { get; set; }
+	public List<string> UsageAreas { get; set; } = [];
+	public List<string> DeactivationBlockers { get; set; } = [];
 	public bool CanDelete { get; set; }
+}
+
+public class TransactionCategoryVersionImpactResponse
+{
+	public List<string> UsageAreas { get; set; } = [];
+	public int UpdatableTransactionCount { get; set; }
+	public string? ExistingUsesToken { get; set; }
 }
 
 public class PaginatedTransactionCategoryResponse

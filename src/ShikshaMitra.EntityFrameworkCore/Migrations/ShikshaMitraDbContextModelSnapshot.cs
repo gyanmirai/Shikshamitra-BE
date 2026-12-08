@@ -9638,9 +9638,19 @@ namespace ShikshaMitra.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<Guid>("RevisionFamilyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("SupersededAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("TenantId");
+
+                    b.Property<string>("TransactionDisplayNameOverride")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
 
                     b.Property<int>("Version")
                         .HasColumnType("integer");
@@ -9649,13 +9659,23 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("DefaultAccountHeadId");
 
+                    b.HasIndex("RevisionFamilyId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Finance_TransactionCategories_CurrentFamily")
+                        .HasFilter("\"IsDeleted\" = false AND \"SupersededAt\" IS NULL");
+
+                    b.HasIndex("RevisionFamilyId", "Version")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Finance_TransactionCategories_FamilyVersion");
+
                     b.HasIndex("TenantId", "AcademicYearId", "CategoryType", "NormalizedCode")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"SupersededAt\" IS NULL");
 
                     b.HasIndex("TenantId", "AcademicYearId", "CategoryType", "NormalizedName")
                         .IsUnique()
                         .HasDatabaseName("IX_Finance_TransactionCategories_TenantId_AcademicYearId_Cate~1")
-                        .HasFilter("\"IsDeleted\" = false");
+                        .HasFilter("\"IsDeleted\" = false AND \"SupersededAt\" IS NULL");
 
                     b.ToTable("Finance_TransactionCategories", (string)null);
                 });
@@ -9723,11 +9743,29 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid>("RevisionFamilyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("SupersededAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("TenantId")
                         .HasColumnType("uuid")
                         .HasColumnName("TenantId");
 
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("RevisionFamilyId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Finance_ChargeCategories_CurrentFamily")
+                        .HasFilter("\"SupersededAt\" IS NULL AND \"IsDeleted\" = false");
+
+                    b.HasIndex("RevisionFamilyId", "VersionNumber")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Finance_ChargeCategories_FamilyVersion");
 
                     b.ToTable("Finance_ChargeCategories", (string)null);
                 });
@@ -10052,6 +10090,53 @@ namespace ShikshaMitra.Migrations
                         .HasFilter("\"PreviousRevisionId\" IS NULL AND NOT \"IsDeleted\"");
 
                     b.ToTable("Finance_FeeStructures", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Domain.Finance.Fees.Settings.FeeStructureClassDefault", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<Guid?>("FeeStructureId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FeeStructureId");
+
+                    b.ToTable("Finance_FeeStructureClassDefaults", (string)null);
                 });
 
             modelBuilder.Entity("ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms.FeeStructureDetailScheduleOverride", b =>
@@ -11565,6 +11650,10 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<Guid?>("BankAccountId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("BankDisplayLabel")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("BankLabelSnapshot")
                         .HasMaxLength(500)
@@ -13205,6 +13294,14 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<Guid>("ConcessionTypeId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ConcessionTypeDisplayName")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("ConcessionTypeNameSnapshot")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
 
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
@@ -15262,6 +15359,10 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("NormalizedName")
                         .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<string>("OriginalRequestName")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
@@ -45198,6 +45299,21 @@ namespace ShikshaMitra.Migrations
                         .WithMany()
                         .HasForeignKey("RefundPolicyVersionId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Domain.Finance.Fees.Settings.FeeStructureClassDefault", b =>
+                {
+                    b.HasOne("ShikshaMitra.Domain.Finance.Fees.Settings.FeeStructure", null)
+                        .WithMany()
+                        .HasForeignKey("FeeStructureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("FK_FeeStructureClassDefault_FeeStructure");
+
+                    b.HasOne("ShikshaMitra.TenantSettings.Standards.Standard", null)
+                        .WithOne()
+                        .HasForeignKey("ShikshaMitra.Domain.Finance.Fees.Settings.FeeStructureClassDefault", "Id")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms.FeeStructureDetailScheduleOverride", b =>

@@ -17,7 +17,8 @@ public class FinanceRoutingLookupReader(
     public async Task<List<FinanceRoutingLookup>> GetCategoriesAsync(Guid? tenantId, Guid academicYearId, TransactionType categoryType, DateTimeOffset instant)
     {
         var sqlite = (await contextProvider.GetDbContextAsync()).Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite";
-        var query = (await categories.GetQueryableAsync()).AsNoTracking().Where(x => x.TenantId == tenantId && x.AcademicYearId == academicYearId && x.IsActive && x.CategoryType == categoryType);
+        var query = (await categories.GetQueryableAsync()).AsNoTracking().Where(x => x.TenantId == tenantId &&
+            x.AcademicYearId == academicYearId && x.IsActive && x.CategoryType == categoryType && !x.SupersededAt.HasValue);
         if (!sqlite) query = query.Where(x => (!x.EffectiveFrom.HasValue || x.EffectiveFrom <= instant) && (!x.EffectiveTo.HasValue || x.EffectiveTo >= instant));
         var rows = await query.OrderBy(x => x.Name.Trim().ToUpper() == "NONE" ? 0 : 1).ThenBy(x => x.Name).ThenBy(x => x.Id)
             .Select(x => new { x.Id, x.Name, x.EffectiveFrom, x.EffectiveTo }).ToListAsync();

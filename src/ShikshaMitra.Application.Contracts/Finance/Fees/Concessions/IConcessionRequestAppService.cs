@@ -30,6 +30,8 @@ public interface IConcessionRequestAppService : IApplicationService
 		Guid documentId,
 		UploadConcessionDocumentFileDto input);
 	Task<ConcessionApplicationsDto> GetApplicationsAsync(GetConcessionApplicationsInput input);
+	Task<PagedResultDto<ConcessionTypeUsageRequestDto>> GetTypeRequestsAsync(
+		Guid concessionTypeId, Guid academicYearId, PagedResultRequestDto input);
 	Task<StudentConcessionRequestsDto> GetStudentRequestsAsync(Guid studentId, Guid academicYearId, PagedResultRequestDto input);
 	Task<ConcessionApprovalContextDto> GetApprovalContextAsync(Guid id);
 	Task<ConcessionApprovalPreviewDto> PreviewApprovalAsync(Guid id, PreviewConcessionApprovalDto input);

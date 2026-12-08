@@ -110,9 +110,7 @@ public partial class ReceiptBookAppService(
 		await scopeAccess.EnsureCurrentUserCanAccessAsync(
 			new ReceiptBookScope(book.AcademicYearId, book.BoardId, book.MediumId, book.MediumStageId));
 
-		if (await feeStructureMetadataRepository.AnyAsync(metadata => metadata.ReceiptBookId == receiptBookId) ||
-			await feeStructureRepository.AnyAsync(structure => structure.ReceiptBookId == receiptBookId) ||
-			await HasIssuedReceiptAsync(receiptBookId))
+		if (await HasReceiptBookConfigurationAsync(receiptBookId) || await HasIssuedReceiptAsync(receiptBookId))
 		{
 			throw new BusinessException(ReceiptBookErrorCodes.CannotDeleteInUse).WithData("Name", book.Name);
 		}
@@ -120,6 +118,10 @@ public partial class ReceiptBookAppService(
 		await receiptBookRepository.DeleteAsync(book);
 		return new MessageResponse { Message = "Receipt book deleted successfully" };
 	}
+
+	private async Task<bool> HasReceiptBookConfigurationAsync(Guid receiptBookId) =>
+		await feeStructureMetadataRepository.AnyAsync(metadata => metadata.ReceiptBookId == receiptBookId) ||
+		await feeStructureRepository.AnyAsync(structure => structure.ReceiptBookId == receiptBookId);
 
 	private async Task<bool> HasIssuedReceiptAsync(Guid receiptBookId)
 	{
@@ -131,7 +133,11 @@ public partial class ReceiptBookAppService(
 	public async Task<ReceiptBookStatusUpdateResponse> UpdateStatusAsync(Guid receiptBookId, ReceiptBookStatusUpdateRequest input)
 	{
 		var receiptBook    = await receiptBookRepository.GetAsync(receiptBookId);
+		await scopeAccess.EnsureCurrentUserCanAccessAsync(
+			new ReceiptBookScope(receiptBook.AcademicYearId, receiptBook.BoardId, receiptBook.MediumId, receiptBook.MediumStageId));
 		var previousStatus = receiptBook.IsActive;
+		if (previousStatus && !input.IsActive && await HasReceiptBookConfigurationAsync(receiptBookId))
+			throw new BusinessException(ReceiptBookErrorCodes.CannotDeactivateInUse);
 		receiptBook.SetActiveStatus(input.IsActive);
 		await receiptBookRepository.UpdateAsync(receiptBook);
 

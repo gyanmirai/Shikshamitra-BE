@@ -92,6 +92,7 @@ public class ConcessionRequestManager(
 			sourceRequestId,
 			idempotencyKey,
 			payloadHash);
+		request.ApplyConcessionTypeNameToDraft(concessionType.Name);
 
 		if (feeHeadConcessions.Count == 0 && (dueFeeConcessions?.Count ?? 0) == 0 && !allowIncomplete)
 			throw new BusinessException(FinanceConcessionErrorCodes.DiscountExceedsBase)

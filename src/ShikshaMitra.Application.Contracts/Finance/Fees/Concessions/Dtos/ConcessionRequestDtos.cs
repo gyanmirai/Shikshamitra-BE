@@ -659,6 +659,16 @@ public class StudentConcessionRequestsDto
 	public List<StudentConcessionRequestItemDto> Items { get; set; } = [];
 }
 
+public sealed class ConcessionTypeUsageRequestDto
+{
+	public Guid Id { get; set; }
+	public string StudentName { get; set; } = string.Empty;
+	public string GrNumber { get; set; } = string.Empty;
+	public ConcessionRequestStatus Status { get; set; }
+	public string StatusName => Status.ToString();
+	public DateTime CreatedAt { get; set; }
+}
+
 public class ConcessionRequestListItemDto
 {
 	public Guid ConcessionRequestId { get; set; }

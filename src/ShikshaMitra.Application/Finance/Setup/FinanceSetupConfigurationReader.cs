@@ -37,12 +37,15 @@ public class FinanceSetupConfigurationReader(
 			if (!setting.CanView) continue;
 			var tenantId = CurrentTenant.Id;
 			var configured = setting.Key switch {
-				"income-categories" => await categories.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.CategoryType == TransactionType.Income && x.IsActive),
-				"expense-categories" => await categories.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.CategoryType == TransactionType.Expense && x.IsActive),
+				"income-categories" => await categories.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId &&
+					x.CategoryType == TransactionType.Income && x.IsActive && !x.SupersededAt.HasValue),
+				"expense-categories" => await categories.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId &&
+					x.CategoryType == TransactionType.Expense && x.IsActive && !x.SupersededAt.HasValue),
 				"bank-accounts" => await banks.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive),
 				"fee-categories" => await HasFeeCategoriesAsync(yearId),
 				"payment-terms" => await HasPaymentTermsAsync(yearId),
-				"charge-categories" => await charges.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive),
+				"charge-categories" => await charges.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId &&
+					x.IsActive && !x.SupersededAt.HasValue),
 				"concession-types" => await concessions.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive),
 				"collection-policy" => await collectionPolicies.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == CollectionPolicyStatus.Active),
 				"refund-policy" => await refundPolicies.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == RefundPolicyStatus.Active),

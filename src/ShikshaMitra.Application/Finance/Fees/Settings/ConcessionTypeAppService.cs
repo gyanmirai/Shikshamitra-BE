@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Finance;
 using ShikshaMitra.Finance.Cache;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Concessions;
@@ -37,7 +38,8 @@ public partial class ConcessionTypeAppService(
 	IDataFilter<ISoftDelete> softDeleteFilter,
 	IAuditLogRepository auditLogRepository,
 	IAuditingManager auditingManager,
-	IRepository<IdentityUser, Guid> userRepository
+	IRepository<IdentityUser, Guid> userRepository,
+	FinanceScopeAccessService financeScopeAccessService
 ) : ApplicationService, IConcessionTypeAppService
 {
 	private Task<FinanceAuditWriteResult> AuditSettingAsync(ConcessionType concessionType, string summary) =>
@@ -45,6 +47,7 @@ public partial class ConcessionTypeAppService(
 			FinanceAuditEntityTypes.ConcessionType, concessionType.Id, concessionType.Name, FinanceAuditActions.Update, summary);
 
 	private const int MaxPageSize = 1000;
+	private const string ExistingUsesReasonField = "ExistingUsesChangeReason";
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.Add)]
 	public async Task CreateAsync(Guid academicYearId, ConcessionTypeRequest input)
@@ -111,10 +114,11 @@ public partial class ConcessionTypeAppService(
 				.Skip(Math.Max(0, skipCount))
 				.Take(Math.Clamp(maxResultCount, 1, MaxPageSize)));
 		var usedIds = await GetUsedIdsAsync(result.Select(x => x.Id));
+		var openRequestCounts = await GetOpenRequestCountsAsync(result.Where(x => x.IsActive).Select(x => x.Id));
 
 		return new PagedResultDto<ConcessionTypeResponse>(
 			totalCount,
-			result.Select(x => MapResponse(x, usedIds.Contains(x.Id))).ToList());
+			result.Select(x => MapResponse(x, usedIds.Contains(x.Id), openRequestCounts.GetValueOrDefault(x.Id))).ToList());
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.View)]
@@ -122,7 +126,17 @@ public partial class ConcessionTypeAppService(
 	{
 		var concessionType = await concessionTypeRepository.GetAsync(id);
 		var isUsed = await IsUsedAsync(id);
-		return MapResponse(concessionType, isUsed);
+		var response = MapResponse(concessionType, isUsed);
+		if (isUsed && CurrentUser.Id.HasValue &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Edit))
+		{
+			var scopedRequests = await GetScopedVersionUsesAsync(concessionType);
+			var counts = await AsyncExecuter.ToListAsync(scopedRequests.GroupBy(x => x.Status == ConcessionRequestStatus.Draft)
+				.Select(group => new { IsDraft = group.Key, Count = group.Count() }));
+			response.EligibleDraftRequestCount = counts.SingleOrDefault(x => x.IsDraft)?.Count ?? 0;
+			response.EligibleHistoricalRequestCount = counts.SingleOrDefault(x => !x.IsDraft)?.Count ?? 0;
+		}
+		return response;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.View)]
@@ -170,6 +184,7 @@ public partial class ConcessionTypeAppService(
 				Id = change.Id,
 				VersionNumber = index + 1,
 				ChangeAction = change.ChangeType.ToString().ToLowerInvariant(),
+				ChangeReason = change.PropertyChanges.FirstOrDefault(x => x.PropertyName == ExistingUsesReasonField)?.NewValue,
 				ChangeTime = change.ChangeTime,
 				ActorId = actorId,
 				ActorName = actorId.HasValue ? actorNames.GetValueOrDefault(actorId.Value) : null,
@@ -221,6 +236,7 @@ public partial class ConcessionTypeAppService(
 		});
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.Edit)]
+	[UnitOfWork(isTransactional: true)]
 	public async Task UpdateAsync(Guid id, ConcessionTypeRequest input)
 	{
 		var concessionType = await concessionTypeRepository.GetAsync(id);
@@ -228,6 +244,9 @@ public partial class ConcessionTypeAppService(
 		await EnsureNameIsUniqueAsync(concessionType.AcademicYearId, input.Name, id);
 
 		var isUsed = await IsUsedAsync(id);
+		var changeReason = input.ExistingUsesChangeReason?.Trim();
+		List<ConcessionRequest> existingUses = input.UpdateExistingUses
+			? await ConfirmExistingUsesAsync(concessionType, input, changeReason) : [];
 		var documentsChanged = DocumentDefinitionsChanged(concessionType, input.Documents);
 		if (isUsed && documentsChanged)
 		{
@@ -237,8 +256,11 @@ public partial class ConcessionTypeAppService(
 		var previousName = concessionType.Name;
 		var previousDescription = concessionType.Description;
 		concessionType.Update(input.Name, input.Description);
+		var requestUpdates = existingUses.Where(request =>
+			(request.ConcessionTypeDisplayName ?? request.ConcessionTypeNameSnapshot ??
+				concessionType.OriginalRequestName ?? previousName) != concessionType.Name).ToList();
 		if (!documentsChanged && previousName == concessionType.Name &&
-			previousDescription == concessionType.Description)
+			previousDescription == concessionType.Description && requestUpdates.Count == 0)
 			return;
 		var documentChanges = documentsChanged
 			? GetDocumentChanges(concessionType, input.Documents)
@@ -247,11 +269,45 @@ public partial class ConcessionTypeAppService(
 		{
 			concessionType.ReplaceDocuments(input.Documents.Select(ToDocumentTuple).ToList());
 		}
+		foreach (var request in requestUpdates)
+			request.DisplayRevisedConcessionTypeName(concessionType.Name);
+		if (requestUpdates.Count > 0)
+		{
+			await concessionRequestRepository.UpdateManyAsync(requestUpdates);
+			documentChanges.Add(new EntityPropertyChangeInfo
+			{
+				PropertyName = ExistingUsesReasonField,
+				PropertyTypeFullName = typeof(string).FullName!,
+				NewValue = changeReason
+			});
+		}
 
 		await concessionTypeRepository.UpdateAsync(concessionType, autoSave: true);
 		await AuditSettingAsync(concessionType, "Concession type updated.");
 		RecordDocumentChanges(concessionType, documentChanges);
 		await referenceCache.InvalidateConcessionTypesAsync();
+	}
+
+	private async Task<List<ConcessionRequest>> ConfirmExistingUsesAsync(
+		ConcessionType type, ConcessionTypeRequest input, string? reason)
+	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Edit);
+		if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+			throw new UserFriendlyException("Enter a reason of up to 500 characters to update existing requests.");
+		var uses = await AsyncExecuter.ToListAsync(await GetScopedVersionUsesAsync(type));
+		var draftCount = uses.Count(request => request.Status == ConcessionRequestStatus.Draft);
+		if (string.IsNullOrWhiteSpace(input.ConcurrencyStamp) || uses.Count == 0 || draftCount != input.ExpectedDraftRequestCount ||
+			uses.Count - draftCount != input.ExpectedHistoricalRequestCount)
+			throw new UserFriendlyException("Eligible requests changed. Reopen the editor and review usage again.");
+		return uses;
+	}
+
+	private async Task<IQueryable<ConcessionRequest>> GetScopedVersionUsesAsync(ConcessionType type)
+	{
+		var scopedStudents = await financeScopeAccessService.GetScopedStudentIdsQueryAsync();
+		return (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
+			request.ConcessionTypeId == type.Id && request.AcademicYearId == type.AcademicYearId &&
+			scopedStudents.Contains(request.StudentId));
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.ChangeStatus)]
@@ -268,6 +324,8 @@ public partial class ConcessionTypeAppService(
 		}
 		else
 		{
+			if (concessionType.IsActive && (await GetOpenRequestCountsAsync([id])).ContainsKey(id))
+				throw new BusinessException(ConcessionTypeErrorCodes.CannotArchiveInUse);
 			concessionType.Deactivate(input.DeactivationReason ?? string.Empty);
 		}
 
@@ -326,6 +384,19 @@ public partial class ConcessionTypeAppService(
 			.Where(x => idList.Contains(x.ConcessionTypeId))
 			.Select(x => x.ConcessionTypeId).Distinct());
 		return usedIds.ToHashSet();
+	}
+
+	private async Task<Dictionary<Guid, int>> GetOpenRequestCountsAsync(IEnumerable<Guid> concessionTypeIds)
+	{
+		var ids = concessionTypeIds.ToArray();
+		if (ids.Length == 0) return [];
+		var requests = await concessionRequestRepository.GetQueryableAsync();
+		var counts = await AsyncExecuter.ToListAsync(requests
+			.Where(x => Enumerable.Contains(ids, x.ConcessionTypeId) &&
+				(x.Status == ConcessionRequestStatus.Draft || x.Status == ConcessionRequestStatus.Pending))
+			.GroupBy(x => x.ConcessionTypeId)
+			.Select(x => new { Id = x.Key, Count = x.Count() }));
+		return counts.ToDictionary(x => x.Id, x => x.Count);
 	}
 
 	private async Task<bool> IsUsedAsync(Guid concessionTypeId)
@@ -448,7 +519,7 @@ public partial class ConcessionTypeAppService(
 		entityChange.PropertyChanges.AddRange(documentChanges);
 	}
 
-	private static ConcessionTypeResponse MapResponse(ConcessionType concessionType, bool isUsed) => new()
+	private static ConcessionTypeResponse MapResponse(ConcessionType concessionType, bool isUsed, int openRequestCount = 0) => new()
 	{
 		Id = concessionType.Id,
 		Name = concessionType.Name,
@@ -456,6 +527,7 @@ public partial class ConcessionTypeAppService(
 		IsActive = concessionType.IsActive,
 		DeactivationReason = concessionType.DeactivationReason,
 		IsUsedInDownstream = isUsed,
+		OpenRequestCount = openRequestCount,
 		IsDocumentRequired = concessionType.ConcessionTypeDocuments.Any(document => document.IsRequired),
 		ConcurrencyStamp = concessionType.ConcurrencyStamp,
 		Documents = concessionType.ConcessionTypeDocuments.Select(document => new ConcessionTypeDocumentDto

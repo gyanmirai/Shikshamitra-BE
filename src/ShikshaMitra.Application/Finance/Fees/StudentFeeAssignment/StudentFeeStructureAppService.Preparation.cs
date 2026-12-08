@@ -38,6 +38,9 @@ public partial class StudentFeeStructureAppService
 		if (!structure.IsLocked || structure.StandardId != standardId || metadata.AcademicYearId != input.AcademicYearId ||
 			(admission != null && (metadata.AcademicBoardId != admission.BoardId || metadata.AcademicMediumId != admission.MediumId || admission.StructureRevision.HasValue && structure.RevisionNumber != admission.StructureRevision)))
 			throw new BusinessException(AssignmentErrorCodes.StructureMismatch);
+		if (previousAssignment?.StructureId != structure.Id && admission?.StructureRevision == null &&
+			await IsReplacedStructureAsync(structure.Id))
+			throw new BusinessException(AssignmentErrorCodes.StructureMismatch);
 		var year = await LoadPreviewEntityAsync(academicYearRepository, previewReadBatch.Value?.Years, input.AcademicYearId);
 		EducationBoard? board = null;
 		if (metadata.AcademicBoardId is Guid boardId &&

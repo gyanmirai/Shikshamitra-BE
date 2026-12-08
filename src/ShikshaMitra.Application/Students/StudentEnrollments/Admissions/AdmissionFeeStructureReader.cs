@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 using Volo.Abp;
@@ -33,6 +34,10 @@ public class AdmissionFeeStructureReader(
 			m.AcademicBoardId == offering.BoardId && m.AcademicMediumId == offering.MediumId)).Select(m => m.Id).ToArray();
 		var rows = await structures.GetListAsync(s => s.TenantId == application.TenantId && s.IsLocked && s.StandardId == offering.StandardId &&
 			Enumerable.Contains(metadataIds, s.FeeStructureMetadataId));
+		var replaced = await PublishedFeeStructureSelection.GetReplacedIdsAsync(structures,
+			rows.Select(row => row.Id).ToArray());
+		var retainedId = application.GetFeeSelection()?.StructureId;
+		rows.RemoveAll(row => row.Id != retainedId && replaced.Contains(row.Id));
 		var ids = rows.Select(s => s.Id).ToArray();
 		var lines = await details.GetListAsync(d => d.TenantId == application.TenantId && Enumerable.Contains(ids, d.FeeStructureId));
 		var headIds = lines.Select(d => d.FeeHeadId).Distinct().ToArray();

@@ -209,10 +209,21 @@ public class RefundPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add)]
+	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
+	{
+		var entity = await GetRequiredAsync(id);
+		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+			.PreviewAsync("refund", id, entity.AcademicYearId, entity.Version);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_RefundPolicy.Add)]
 	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public async Task<RefundPolicyDto> UpdateAsync(Guid id, CreateUpdateRefundPolicyDto input)
 	{
 		var entity = await GetRequiredAsync(id);
+		var adoptVersion = input.UpdateDraftUses || input.UpdateExistingUses;
+		FinancePolicyVersionUses.CheckExpectedVersion(input.ExpectedPolicyVersion, entity.Version, adoptVersion,
+			RefundPolicyErrorCodes.ConcurrencyConflict);
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
 		if (entity.Status == RefundPolicyStatus.Archived)
 			throw new BusinessException(RefundPolicyErrorCodes.ArchivedPolicyNotEditable);
@@ -241,6 +252,11 @@ public class RefundPolicyAppService(
 		entity.Update(model);
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		if (adoptVersion)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+				.ApplyAsync("refund", id, entity.AcademicYearId, entity.Version,
+					input.ExpectedDraftUseCount, input.UpdateExistingUses, input.ExpectedPublishedUseCount,
+					input.ExistingUsesChangeReason ?? input.ChangeReason);
 		return RefundPolicyMapping.ToDto(entity);
 	}
 

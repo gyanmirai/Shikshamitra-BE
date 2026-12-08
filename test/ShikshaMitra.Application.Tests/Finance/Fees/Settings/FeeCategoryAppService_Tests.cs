@@ -4,6 +4,9 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Domain.Finance.Accounts.Settings;
+using ShikshaMitra.Finance.Fees.Settings.Dtos;
+using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Xunit;
@@ -35,6 +38,34 @@ public class FeeCategoryAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		error.Data["Location"].ShouldBe("Archived");
 		await manager.EnsureNameIsUniqueAsync(year, "8th fee category", archived.Id);
 		await manager.EnsureNameIsUniqueAsync(Guid.NewGuid(), "8th fee category");
+	}
+
+	[Fact]
+	public async Task Used_Fee_Category_Blocks_Archive_And_Delete()
+	{
+		var yearId = Guid.NewGuid();
+		var category = new FeeCategory(Guid.NewGuid(), null, yearId, "School fees", null);
+		await _feeCategoryRepository.InsertAsync(category, autoSave: true);
+		var incomeId = await FeeHeadAccountingTestData.CreateIncomeCategoryAsync(
+			GetRequiredService<IRepository<AccountHead, Guid>>(), GetRequiredService<IRepository<TransactionCategory, Guid>>(),
+			yearId, null, "Tuition");
+		var head = new FeeHead(Guid.NewGuid(), null, yearId, category.Id, "Tuition", null, false, null, incomeId);
+		await GetRequiredService<IRepository<FeeHead, Guid>>().InsertAsync(head, autoSave: true);
+		var structure = new FeeStructure(Guid.NewGuid(), null, Guid.NewGuid(), Guid.NewGuid(), "Grade 8");
+		await GetRequiredService<IRepository<FeeStructure, Guid>>().InsertAsync(structure, autoSave: true);
+		var detail = new FeeStructureDetail(Guid.NewGuid(), null, structure.Id, head.Id, 100m, false, false, null, null);
+		await GetRequiredService<IRepository<FeeStructureDetail, Guid>>().InsertAsync(detail, autoSave: true);
+
+		var item = (await _feeCategories.GetListAsync(yearId)).Items.Single();
+		item.IsUsedInDownstream.ShouldBeTrue();
+		item.FeeHeads.Single().Dependencies.FeeStructureCount.ShouldBe(1);
+
+		var archiveError = await Should.ThrowAsync<BusinessException>(() => _feeCategories.UpdateStatusAsync(
+			category.Id, new FeeCategoryStatusUpdateRequest { IsActive = false, DeactivationReason = "End of setup" }));
+		archiveError.Code.ShouldBe(FinanceFeeCategoryErrorCodes.CannotArchiveInUse);
+		var deleteError = await Should.ThrowAsync<BusinessException>(() => _feeCategories.DeleteAsync(category.Id));
+		deleteError.Code.ShouldBe(FinanceFeeCategoryErrorCodes.CannotDeleteInUse);
+		(await _feeCategoryRepository.GetAsync(category.Id)).IsActive.ShouldBeTrue();
 	}
 
 	[Fact]

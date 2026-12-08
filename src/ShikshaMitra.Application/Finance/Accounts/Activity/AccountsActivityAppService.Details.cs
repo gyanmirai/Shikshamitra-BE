@@ -54,9 +54,10 @@ public partial class AccountsActivityAppService
             detail.Reference = transaction.Name;
             detail.Source = source == "income" ? "Income" : source == "expense" ? "Expense" : income ? "Collection" : "Refund";
             detail.CategoryId = transaction.CategoryId;
-            detail.CategoryName = transaction.CategoryNameSnapshot ?? category?.Name ?? "Unavailable category";
+            detail.CategoryName = (transaction.IsConfirmed ? category?.TransactionDisplayNameOverride : null) ??
+                transaction.CategoryNameSnapshot ?? category?.Name ?? "Unavailable category";
             detail.BankAccountId = transaction.BankAccountId;
-            detail.BankLabel = transaction.BankLabelSnapshot ?? "";
+            detail.BankLabel = transaction.BankDisplayLabel ?? transaction.BankLabelSnapshot ?? "";
             detail.Amount = transaction.Amount;
             detail.OccurredAt = Utc(transaction.PaymentDate);
             detail.SourceStatus = transaction.Amount < 0 ? (income ? "Reversed" : "Returned") : income ? "Received" : "Paid";
@@ -67,7 +68,7 @@ public partial class AccountsActivityAppService
                 transaction.ExtraProperties.TryGetValue("Counterparty", out var counterparty);
                 detail.Counterparty = counterparty?.ToString();
                 detail.Payments.Add(new(((PaymentMethodEnum)transaction.PaymentMethod).ToString(), transaction.Amount,
-                    detail.OccurredAt, detail.BankLabel, reference?.ToString()));
+                    detail.OccurredAt, transaction.BankLabelSnapshot, reference?.ToString()));
             }
             else
             {

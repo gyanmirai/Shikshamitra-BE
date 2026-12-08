@@ -10,6 +10,54 @@ audience: humans-and-agents
 
 # Use Finance backend APIs
 
+## Version impact before saving
+
+For Collection, Concession, Refund, and Proration Policies, read
+`GET /api/finance/{family}-policies/{id}/version-impact` with the family's existing Add permission.
+The response counts editable drafts, other drafts, published fee structures, and published fee
+structures eligible for revision in the caller's scope. To apply the policy to existing setup,
+send `updateExistingUses`, `expectedPolicyVersion`, `expectedDraftUseCount`, and
+`expectedPublishedUseCount` with `existingUsesChangeReason` when published uses are affected.
+The server rechecks eligibility and writes draft changes, published revisions, and audit records in
+one transaction with the new policy version. Existing `updateDraftUses` clients can still update
+drafts. Retired Concession Policy attachments and concession requests retain their saved versions.
+
+Payment Terms expose draft mapping and published structure counts on `GET /api/finance/payment-terms/{id}/usage`.
+To update existing uses on publication, send `updateExistingUses`, `expectedPublishedVersionId`,
+`expectedEditableDraftMappingCount`, and `expectedPublishedUseCount` on
+`PUT /api/finance/payment-terms/{id}/draft`. Include `existingUsesChangeReason` for eligible published
+uses. Fee Structure Add permission is required. The legacy `updateExistingDraftUses` option still
+updates eligible drafts only. Ordinary publication keeps existing version references.
+
+Charge Category version impact is available at `GET /api/charge-categories/{id}/version-impact`
+with Charge Category Edit permission. To update existing uses, send `updateExistingUses`,
+`expectedExistingUseCount`, `existingUsesToken` from the preview, and `changeReason` on the PUT.
+Charges View and Update permissions allow a display name update for category versions whose
+student charges all fall within the caller's scope. Transport Fee Configuration Add permission
+allows eligible active configurations to adopt the version for future billing. The command
+rechecks both target sets. Existing charges, billing runs, and generated dues retain their recorded
+category version.
+
+Concession Type details return the scoped draft and submitted or decided request counts eligible
+for updating the displayed name. The Concession Type PUT uses `updateExistingUses`,
+`expectedDraftRequestCount`, `expectedHistoricalRequestCount`, and `existingUsesChangeReason`.
+Applying the version requires Concession Edit permission. The server rechecks counts and updates
+in-scope requests in the same transaction as the type edit. Recorded names and evidence on
+submitted and decided requests stay in their original snapshots.
+
+Income and Expense Category edits read `GET /api/{income,expense}-categories/{id}/version-impact`.
+The PUT saves a new category revision. Send `updateExistingUses`, `expectedExistingUseCount`,
+`existingUsesToken`, and `changeReason` to refresh the register label on eligible existing
+transactions. This requires View and Add for the corresponding tracker and scope over all
+transactions sharing the affected category version. Existing category references, routing, and
+stored transaction evidence retain their saved versions.
+
+For a Bank Account name change, read `GET /api/bank-accounts/{id}/version-impact?bankName=...`.
+The PUT designates an existing-use update with `updateExistingUses`, `expectedExistingUseCount`,
+`existingUsesToken`, and `existingUsesChangeReason`. The command rechecks corresponding tracker
+View and Add grants and the eligible confirmed manual entries for the account. The physical bank
+account ID and recorded bank evidence are preserved.
+
 ## Staff access and academic scope
 
 The built-in `admin` role receives the eligible Finance action grants automatically. The configured
@@ -201,6 +249,21 @@ retain tenant filters and restrict pending requests to the student and academic 
 The collect form also exposes decimal `summary.refundedAmount` for the selected payer and
 academic year. It totals completed payouts across fee and charge sources, net of reversals.
 
+## Class default fee structure
+
+`PUT /api/fee-structures/class/{standardId}/default` requires Fee Structure Add and access to the class.
+Send the replacement's `structureId` and the effective current default's `expectedStructureId`.
+The replacement must be an eligible published structure for the same class, tenant, academic
+year, board and medium. Repeating the current choice succeeds. A stale expected choice requires
+refreshing and retrying. A null `structureId` returns `Finance:FeeStructure:ClassDefaultRequired`.
+
+Class summaries and student assignment candidates return `isClassDefault`. The Finance setting
+stores one reference per academic-year class. The first publication becomes the default. A class
+with eligible publications and no saved default uses the earliest created eligible structure, with
+the structure ID breaking date ties. Setup-version replacements inherit the default from the
+publication they replace. Default changes use a separate audit record and affect selection for
+future assignments.
+
 ## Fee structure copy policy preflight
 
 `GET /api/fee-structures/{id}/copy-policies?feeStructureMetadataId=...&standardId=...`
@@ -380,9 +443,9 @@ Fee Head list/detail responses and nested Fee Category heads expose `dependencie
 
 Charge Category creation defaults omitted `isApprovalRequired` to true and accepts explicit false; omitted update values preserve the stored flag. Charge Category search matches name, description and linked Income Category name before pagination. Interactive charge creation with explicit no-approval configuration applies collectible lines through the existing approval side effects and pins the approval rule on the request. Approval-required categories retain the existing checker flow and documented administrator creation exception. Existing pending requests and source-module commands keep their current workflow.
 
-Charge Category deletion first reads `GET /api/charge-categories/{id}/usage` with the category Delete permission. The tenant- and year-scoped response includes the category name, distinct charge count, student assignment count, `canDelete`, and up to ten names visible with Charges View and student scope. DELETE repeats the dependency check in a transaction under the reference lock used by charge creation. In-use categories return `409 Conflict` with `Finance:Charge:010028`. Staff can deactivate the category to prevent new use.
+Charge Category deletion first reads `GET /api/charge-categories/{id}/usage` with the category Delete or ChangeStatus permission. The tenant- and year-scoped response includes the category name, distinct charge count, student assignment count, `canDelete`, `hasOpenCharges`, and up to ten names visible with Charges View and student scope. DELETE repeats the dependency check in a transaction under the reference lock used by charge creation. In-use categories return `409 Conflict` with `Finance:Charge:010028`. Archive stops new use after pending approvals and outstanding charges are resolved. Posted charge history is retained.
 
-Fee Category deletion and standalone Fee Head creation and updates share the tenant transaction reference lock. Fee Head writes validate that the target Fee Category still exists in the same tenant and academic year before saving it.
+Fee Category archive and deletion share the tenant transaction reference lock with standalone Fee Head creation and updates. Both actions reject a category with fee heads still linked to fee structures or fee assignments. Fee Head writes validate that the target Fee Category still exists in the same tenant and academic year before saving it.
 
 Fee Head status changes reject an archived parent category with `Finance:FeeHead:010007` (restore the category before changing status). This rejects both activation and deactivation; active-head lookups also exclude archived categories.
 
@@ -398,7 +461,7 @@ Payment-term installment coverage, demand, due, and reminder fields are calendar
 
 Payment-term version history is exposed separately from the full detail snapshot through `GET api/finance/payment-terms/{paymentTermId}/versions`. It accepts the standard `skipCount` and `maxResultCount` paging parameters and returns version number, lifecycle status, change action/reason, creation time, creator id, and hydrated creator name for the history drawer.
 
-`DELETE api/finance/payment-terms/{paymentTermId}` soft-deletes an unused term with a working Draft, including an unused draft revision. Existing version and installment snapshots remain stored. The server rejects Active and Archived terms, the current board default, and terms referenced by a fee structure or student schedule. These conflicts return HTTP 409. The term's human-readable code becomes available again within the same tenant and academic year after deletion.
+`DELETE api/finance/payment-terms/{paymentTermId}` soft-deletes an unused term with a working Draft, including an unused draft revision. Existing version and installment snapshots remain stored. The server rejects Active and Archived terms, the current board default, and terms referenced by a fee structure or student schedule. These conflicts return HTTP 409. The term's human-readable code becomes available again within the same tenant and academic year after deletion. Payment Term list rows include `archiveBlockingMappingCount`. Archive rejects draft fee-structure mappings and retains published mappings and student schedule snapshots.
 
 `POST api/finance/payment-terms/templates/preview` is an Add-permission authoring preview. It accepts a board, built-in template (`Annual`, `HalfYearly`, `Quarterly`, `Monthly`, or `Custom`), due-date rule, custom count when applicable, and the selected invoice rule (`demandGenerationRule`) with `demandOffsetDays` for `XDaysBeforeDue`.
 The optional additive `specificDemandDates` array contains user-selected invoice calendar dates in generated installment sequence order and is required with exactly one date per installment for `SpecificDate`; no date is silently substituted.
@@ -409,7 +472,9 @@ The preview does not persist data; the returned installment DTOs may be reviewed
 
 Create, update, publish, template preview and resolved fee-structure customization reject invoice dates before their installment start or after their payment due date. Coverage and schedule events must remain within the selected board's academic period. `XDaysBeforeDue` requires an integer of at least one day and at most the smallest start-to-due gap across installments. Errors `Finance:PaymentTerm:000040` (invoice before start) and `:000041` (offset exceeds maximum) identify the violated rule; save-time errors identify the affected installment, and offset errors include `Maximum` and `Actual`. Dates inside the valid range may precede today for backfilled terms. Due dates after coverage end remain supported within the board period. Existing published snapshots are not rewritten.
 
-Concession Type settings use `GET/POST api/{academicYearId}/concession-types`, `GET/PUT/DELETE api/concession-types/{id}`, `PATCH api/concession-types/{id}/status`, `GET api/concession-types/{id}/versions`, and `GET api/concession-types/document-defaults`. The paged versions endpoint returns the audited action, actor, timestamp, version number, and changed business fields. Administrative lists pass `includeInactive=true`; request creation omits it so only active types are returned. Document contracts use `documentName`, `maxFileSizeBytes`, `acceptedFormats`, and `isRequired`. Active records and used records cannot be deleted; deletion is allowed only after deactivation and while unused. Duplicate normalized names, edits to used document definitions, and missing deactivation reasons return stable business errors. `POST api/concession-request/types/{concessionTypeId}/documents/{documentId}/file` accepts multipart `File` and validates the selected definition's size, extension, MIME type, and file signature before storage. It returns an opaque staged route; `GET api/concession-request/staged-documents/{uploadId}/file` works only for the uploader while the receipt remains unattached and unexpired. Attached evidence is downloaded through `GET api/concession-request/{id}/documents/{documentId}/file`, which requires `ViewDocument` and repeats student-scope validation. Concession responses never expose the underlying shared-storage identifier.
+Concession Type settings use `GET/POST api/{academicYearId}/concession-types`, `GET/PUT/DELETE api/concession-types/{id}`, `PATCH api/concession-types/{id}/status`, `GET api/concession-types/{id}/versions`, and `GET api/concession-types/document-defaults`. The paged versions endpoint returns the audited action, actor, timestamp, version number, and changed business fields. Administrative lists pass `includeInactive=true`; request creation omits it so only active types are returned. Document contracts use `documentName`, `maxFileSizeBytes`, `acceptedFormats`, and `isRequired`. Active records and used records cannot be deleted; deletion is allowed only after deactivation and while unused. The list exposes `openRequestCount`, and archive rejects draft or pending requests. Duplicate normalized names, edits to used document definitions, and missing deactivation reasons return stable business errors. `POST api/concession-request/types/{concessionTypeId}/documents/{documentId}/file` accepts multipart `File` and validates the selected definition's size, extension, MIME type, and file signature before storage. It returns an opaque staged route; `GET api/concession-request/staged-documents/{uploadId}/file` works only for the uploader while the receipt remains unattached and unexpired. Attached evidence is downloaded through `GET api/concession-request/{id}/documents/{documentId}/file`, which requires `ViewDocument` and repeats student-scope validation. Concession responses never expose the underlying shared-storage identifier.
+
+The Concession Type impact dialogs use `GET api/concession-request/types/{concessionTypeId}/requests?academicYearId={id}&page=1&pageSize=5`. The paged response requires Concessions View and follows the existing tenant, student, and request visibility checks. It returns the visible request IDs, student names, GR numbers, statuses, and creation dates, with draft and pending requests first.
 
 Concession requests select their policy at request time. `GET api/concession-request/context` returns active academic-year policy/version options, eligible heads, outstanding due rows, types, and evidence requirements. When no heads are eligible, `blockers` explains whether the assignment has no outstanding dues, its heads are not concession-enabled/active for the year, its fee-structure scope excludes the enabled heads, or the selected policy has no matching installments. Blockers are explanatory and never relax server-side eligibility. If more than one current assignment matches, it returns `assignmentSelectionRequired=true` plus scoped assignment choices; the caller repeats the query with one `studentFeeStructureId`. It never selects an ambiguous assignment. Preview, draft, create, and update inputs carry `concessionPolicyId` plus `concessionPolicyVersionId`; the backend verifies that they identify the current active version and pins both values on the request. `POST api/concession-request/preview` returns server-calculated values and a 64-character fingerprint. An incomplete draft may omit fee selections and required evidence, but Submit always reruns strict policy, value, due-row, and evidence validation.
 
@@ -536,7 +601,7 @@ Authenticated requests to `/api/account-heads`, including former options and CRU
 
 Creating an Income or Expense Category requires an `academicYearId` query parameter. An omitted or empty GUID returns HTTP 400 for callers with the Add permission. The tenant and academic-year scope checks apply to the supplied year.
 
-Income and Expense Category names are case-insensitively unique within the tenant, academic year, and category type. Deleting an unused category releases its name and retains the deleted record for audit. Inactive categories still reserve their name until deleted. Income Categories, Expense Categories and Bank Accounts must be deactivated before deletion. Referenced records remain protected. Duplicate names and policy or dependency blocks return a conflict with a user-facing reason.
+Income and Expense Category names are case-insensitively unique within the tenant, academic year, and category type. Deleting an unused category releases its name and retains the deleted record for audit. Inactive categories still reserve their name until deleted. Income Categories, Expense Categories and Bank Accounts must be deactivated before deletion. List responses include `usageAreas` for deletion impact and `deactivationBlockers` for open items and active routing that must be resolved first. Referenced records remain protected. Duplicate names and policy or dependency blocks return a conflict with a user-facing reason.
 
 Bank Accounts require school bank details, year/scope, uniqueness, and concurrency checks. They no longer require an Asset Account Head. Refer to [Income, expense, and bank routing](./references/income-expense-routing.md) for the required charge, policy, collection, and refund fields and the workflow-owned options endpoint.
 
@@ -567,7 +632,7 @@ Do not restore generated exports under `docs/`.
 Receipt Book list/detail reads require `Finance.Settings.ReceiptBook.View`.
 Creation, editing and status changes require `.Add`; deletion requires `.Delete`.
 These checks apply in the application service, including direct service calls.
-Receipt Book deletion checks the book's academic scope and preserves books referenced by fee structures, structure metadata, or issued receipts. A referenced book returns `409 Conflict` with `Finance:ReceiptBook:010001`. A missing book returns `404 Not Found`.
+Receipt Book deletion checks the book's academic scope and preserves books referenced by fee structures, structure metadata, or issued receipts. A referenced book returns `409 Conflict` with `Finance:ReceiptBook:010001`. Deactivation requires replacing current structure and workspace mappings. The list includes usage flags for these mappings and issued receipts. A missing book returns `404 Not Found`.
 
 Finance audit list, detail, correlation, entity, student history and student lookup
 require `Finance.Auditing.View`. Module visibility, `Finance.AuditTrail.View` and

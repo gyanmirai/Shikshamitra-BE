@@ -45,7 +45,8 @@ public partial class FinanceExternalOperatorAppService
 		if (kind == FinanceExternalOperatorOptionKind.ChargeCategory)
 		{
 			var query = (await LazyServiceProvider.LazyGetRequiredService<IRepository<ChargeCategory, Guid>>().GetQueryableAsync())
-				.Where(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == facts.AcademicYearId && row.IsActive);
+				.Where(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == facts.AcademicYearId &&
+					row.IsActive && !row.SupersededAt.HasValue);
 			if (!string.IsNullOrEmpty(text)) query = query.Where(row => row.Name.ToLower().Contains(text));
 			var total = await AsyncExecuter.CountAsync(query);
 			if (offset >= total) return new(total, []);

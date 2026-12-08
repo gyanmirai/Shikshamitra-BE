@@ -56,12 +56,124 @@ public class ChargeCoreApi_Tests : ChargeApiTestsBase
 		search.ShouldNotBeNull();
 		search.TotalCount.ShouldBe(1);
 		search.Items.Single().Id.ShouldBe(category.Id);
+
+		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
+		var originalChargeId = await ChargeTestHelper.CreateChargeAsync(Client, studentId, category.Id);
+		var impact = await Client.GetFromJsonAsync<ChargeCategoryVersionImpactResponse>(
+			$"{ChargeCategoriesUrl}/{category.Id}/version-impact", JsonOptions);
+		impact.ShouldNotBeNull();
+		impact.UsageAreas.ShouldContain("Student charges");
+
 		var updated = await Client.PutAsJsonAsync($"{ChargeCategoriesUrl}/{category.Id}",
 			new UpdateChargeCategoryRequest { Name = name, IncomeCategoryId = incomeId, IsApprovalRequired = false }, JsonOptions);
 		updated.StatusCode.ShouldBe(HttpStatusCode.OK, await updated.Content.ReadAsStringAsync());
-		var saved = await Client.GetFromJsonAsync<ChargeCategoryResponse>($"{ChargeCategoriesUrl}/{category.Id}", JsonOptions);
+		var saved = await updated.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions);
 		saved.ShouldNotBeNull();
+		saved.Id.ShouldNotBe(category.Id);
+		saved.RevisionFamilyId.ShouldBe(category.Id);
+		saved.VersionNumber.ShouldBe(2);
 		saved.IsApprovalRequired.ShouldBeFalse();
+
+		var original = await Client.GetFromJsonAsync<ChargeCategoryResponse>($"{ChargeCategoriesUrl}/{category.Id}", JsonOptions);
+		original.ShouldNotBeNull();
+		original.IsApprovalRequired.ShouldBeTrue();
+		original.VersionNumber.ShouldBe(1);
+		original.IsCurrentVersion.ShouldBeFalse();
+		var originalCharge = await Client.GetFromJsonAsync<ChargeDetailResponse>($"{BaseUrl}/{originalChargeId}", JsonOptions);
+		originalCharge.ShouldNotBeNull();
+		originalCharge.Data.ChargeCategoryId.ShouldBe(category.Id);
+		originalCharge.Data.IsApprovalRequired.ShouldBeTrue();
+		var current = await Client.GetFromJsonAsync<PaginatedChargeCategoryResponse>(
+			$"{ChargeCategoriesUrl}?academicYearId={Factory.SeededAcademicYearId}&search={Uri.EscapeDataString(name)}", JsonOptions);
+		current.ShouldNotBeNull();
+		current.Items.Single().Id.ShouldBe(saved.Id);
+
+		var staleUpdate = await Client.PutAsJsonAsync($"{ChargeCategoriesUrl}/{category.Id}",
+			new UpdateChargeCategoryRequest { Name = name, IncomeCategoryId = incomeId, IsApprovalRequired = true }, JsonOptions);
+		staleUpdate.StatusCode.ShouldBe(HttpStatusCode.Conflict, await staleUpdate.Content.ReadAsStringAsync());
+
+		var staleCharge = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}",
+			ChargeTestHelper.BuildCreateDto(studentId, category.Id), JsonOptions);
+		staleCharge.StatusCode.ShouldBe(HttpStatusCode.Conflict, await staleCharge.Content.ReadAsStringAsync());
+		var newChargeId = await ChargeTestHelper.CreateChargeAsync(Client, studentId, saved.Id);
+		var newCharge = await Client.GetFromJsonAsync<ChargeDetailResponse>($"{BaseUrl}/{newChargeId}", JsonOptions);
+		newCharge.ShouldNotBeNull();
+		newCharge.Data.ChargeCategoryId.ShouldBe(saved.Id);
+		newCharge.Data.IsApprovalRequired.ShouldBeFalse();
+
+		foreach (var charge in new[] { originalCharge.Data, newCharge.Data })
+		{
+			var familyCharges = await Client.GetFromJsonAsync<ChargeListResponse>(
+				$"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}&chargeCategoryId={saved.Id}&status={(int)charge.WorkflowStatus}",
+				JsonOptions);
+			familyCharges.ShouldNotBeNull();
+			familyCharges.Items.ShouldContain(item => item.ChargeId == charge.ChargeId &&
+				item.ChargeCategoryId == charge.ChargeCategoryId);
+		}
+
+		var currentPath = $"{ChargeCategoriesUrl}/{saved.Id}";
+		var labelImpact = await Client.GetFromJsonAsync<ChargeCategoryVersionImpactResponse>(
+			$"{currentPath}/version-impact", JsonOptions);
+		labelImpact.ShouldNotBeNull();
+		labelImpact.UpdatableStudentChargeCount.ShouldBe(2);
+		labelImpact.UpdatableTransportConfigurationCount.ShouldBe(0);
+		var renamed = $"{name} Revised";
+		var applyLabel = new UpdateChargeCategoryRequest
+		{
+			Name = renamed,
+			IncomeCategoryId = incomeId,
+			UpdateExistingUses = true,
+			ExpectedExistingUseCount = 2,
+			ExistingUsesToken = labelImpact.ExistingUsesToken,
+			ChangeReason = "Correct the category label shown on existing charges."
+		};
+		using var chargesReader = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		chargesReader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Edit}," +
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View);
+		var denied = await chargesReader.PutAsJsonAsync(currentPath, applyLabel, JsonOptions);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
+
+		var applied = await Client.PutAsJsonAsync(currentPath, applyLabel, JsonOptions);
+		applied.StatusCode.ShouldBe(HttpStatusCode.OK, await applied.Content.ReadAsStringAsync());
+		var latest = await applied.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions);
+		latest.ShouldNotBeNull();
+		var labelFilter = Uri.EscapeDataString(JsonSerializer.Serialize(new[]
+		{
+			new { column = "categoryName", type = "equals", value = renamed }
+		}));
+		foreach (var charge in new[] { originalCharge.Data, newCharge.Data })
+		{
+			var detail = await Client.GetFromJsonAsync<ChargeDetailResponse>($"{BaseUrl}/{charge.ChargeId}", JsonOptions);
+			detail.ShouldNotBeNull();
+			detail.Data.CategoryName.ShouldBe(renamed);
+			detail.Data.ChargeCategoryId.ShouldBe(charge.ChargeCategoryId);
+			detail.Data.Amount.ShouldBe(charge.Amount);
+			detail.Data.Status.ShouldBe(charge.Status);
+			var labelMatches = await Client.GetFromJsonAsync<ChargeListResponse>(
+				$"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}&status={(int)charge.WorkflowStatus}&filters={labelFilter}",
+				JsonOptions);
+			labelMatches.ShouldNotBeNull();
+			labelMatches.Items.ShouldContain(item => item.ChargeId == charge.ChargeId &&
+				item.ChargeCategoryId == charge.ChargeCategoryId && item.CategoryName == renamed);
+		}
+		using var linesResponse = await Client.GetAsync($"{BaseUrl}/lines?academicYearId={Factory.SeededAcademicYearId}");
+		linesResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await linesResponse.Content.ReadAsStringAsync());
+		var lines = await linesResponse.Content.ReadFromJsonAsync<ChargeLineListResponse>(JsonOptions);
+		lines.ShouldNotBeNull();
+		lines.Items.ShouldContain(row => row.ChargeId == originalChargeId &&
+			row.ChargeCategoryId == category.Id && row.CategoryName == renamed);
+		var historicalCategory = await Client.GetFromJsonAsync<ChargeCategoryResponse>(
+			$"{ChargeCategoriesUrl}/{category.Id}", JsonOptions);
+		historicalCategory!.Name.ShouldBe(name);
+		historicalCategory.IncomeCategoryId.ShouldBe(incomeId);
+
+		var laterFutureOnly = await Client.PutAsJsonAsync($"{ChargeCategoriesUrl}/{latest.Id}",
+			new UpdateChargeCategoryRequest { Name = $"{name} Future", IncomeCategoryId = incomeId }, JsonOptions);
+		laterFutureOnly.StatusCode.ShouldBe(HttpStatusCode.OK, await laterFutureOnly.Content.ReadAsStringAsync());
+		var originalAfterFutureOnly = await Client.GetFromJsonAsync<ChargeDetailResponse>(
+			$"{BaseUrl}/{originalChargeId}", JsonOptions);
+		originalAfterFutureOnly!.Data.CategoryName.ShouldBe(renamed);
 	}
 
 	#region Tier 0 — Critical

@@ -8,12 +8,14 @@ using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance;
+using ShikshaMitra.Transport;
 using System;
 using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
+using Volo.Abp.Authorization;
 using Volo.Abp.Uow;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -25,9 +27,13 @@ public partial class ChargeCategoryAppService(
 	IRepository<ChargeCategory, Guid> chargeCategoryRepository,
 	IRepository<Charge, Guid> chargeRepository,
 	IRepository<ChargeRequest, Guid> chargeRequestRepository,
+	IRepository<TransportFeeConfiguration, Guid> transportConfigurations,
+	IRepository<TransportFeeDue, Guid> transportDues,
 	IRepository<TransactionCategory, Guid> transactionCategoryRepository,
 	IRepository<AccountHead, Guid> accountHeadRepository,
 	ITransactionCategoryReferenceLock referenceLock,
+	ChargeRoutingUsageManager chargeRoutingUsage,
+	TransportChargeCategoryReferences transportCategoryReferences,
 	FinanceScopeAccessService financeScopeAccessService
 ) : ApplicationService, IChargeCategoryAppService
 {
@@ -41,7 +47,8 @@ public partial class ChargeCategoryAppService(
 		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
 		var (incomeCategory, accountHead) = await ValidateAccountingMappingAsync(academicYearId, input.IncomeCategoryId);
 		// Check for duplicate name within the same academic year
-		var existingCategory = await chargeCategoryRepository.AnyAsync(x => x.AcademicYearId == academicYearId && x.Name == input.Name);
+		var existingCategory = await chargeCategoryRepository.AnyAsync(x => x.AcademicYearId == academicYearId &&
+			x.Name == input.Name && !x.SupersededAt.HasValue);
 
 		if (existingCategory)
 		{
@@ -71,7 +78,7 @@ public partial class ChargeCategoryAppService(
 			return new PaginatedChargeCategoryResponse { CurrentPage = page, PageSize = pageSize, Items = [] };
         var query = await chargeCategoryRepository.GetQueryableAsync();
 
-        query = query.Where(x => x.AcademicYearId == academicYearId);
+        query = query.Where(x => x.AcademicYearId == academicYearId && !x.SupersededAt.HasValue);
 
         if (isActive.HasValue)
         {
@@ -125,37 +132,53 @@ public partial class ChargeCategoryAppService(
 		return await ToResponseAsync(chargeCategory);
     }
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Edit)]
 	[UnitOfWork(isTransactional: true)]
     public async Task<ChargeCategoryResponse> UpdateAsync(Guid id, UpdateChargeCategoryRequest input)
     {
+		await referenceLock.AcquireAsync();
         var chargeCategory = await chargeCategoryRepository.GetAsync(id);
 		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(chargeCategory.AcademicYearId, null, null, null, null);
+		chargeCategory.EnsureCurrentVersion();
+		ExistingUsePlan? existingUses = null;
+		var reason = input.ChangeReason?.Trim();
+		if (input.UpdateExistingUses)
+		{
+			if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+				throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryVersionChangeReasonRequired);
+			existingUses = await BuildExistingUsePlanAsync(chargeCategory);
+			if (!existingUses.HasAnyWritePermission)
+				throw new AbpAuthorizationException();
+			if (existingUses.Count == 0 || existingUses.Count != input.ExpectedExistingUseCount ||
+				!string.Equals(existingUses.Token, input.ExistingUsesToken, StringComparison.Ordinal))
+				throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryVersionImpactChanged);
+		}
+
 		var (incomeCategory, accountHead) = await ValidateAccountingMappingAsync(
 			chargeCategory.AcademicYearId, input.IncomeCategoryId);
-		if (await chargeRepository.AnyAsync(x => x.ChargeCategoryId == id) &&
-			chargeCategory.IncomeCategoryId != input.IncomeCategoryId)
-			throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryAccountingLocked);
-
-        chargeCategory.Name = input.Name;
-        if (input.IsApprovalRequired.HasValue)
-        {
-            chargeCategory.IsApprovalRequired = input.IsApprovalRequired.Value;
-        }
-        chargeCategory.Description = input.Description;
-		chargeCategory.SetAccountingMapping(incomeCategory.Id, accountHead?.Id);
-
-		// validate for duplicate name within the same academic year
-		var existingCategory = await chargeCategoryRepository.AnyAsync(x => x.AcademicYearId == chargeCategory.AcademicYearId && x.Name == input.Name && x.Id != id);
+		var existingCategory = await chargeCategoryRepository.AnyAsync(x => x.AcademicYearId == chargeCategory.AcademicYearId &&
+			x.Name == input.Name && x.Id != id && !x.SupersededAt.HasValue);
 
 		if (existingCategory)
 		{
 			throw new BusinessException("A charge category with the same name already exists for this academic year.");
 		}
 
-		await chargeCategoryRepository.UpdateAsync(chargeCategory);
-		await AuditSettingAsync(chargeCategory, "Charge category updated.");
-
-		return await ToResponseAsync(chargeCategory);
+		var updatedAt = DateTimeOffset.UtcNow;
+		var revision = chargeCategory.CreateRevision(GuidGenerator.Create(), input.Name, input.IsApprovalRequired,
+			input.Description, incomeCategory.Id, accountHead?.Id, updatedAt);
+		// Save the predecessor first to release the current-family index inside this transaction.
+		await chargeCategoryRepository.UpdateAsync(chargeCategory, autoSave: true);
+		await chargeCategoryRepository.InsertAsync(revision, autoSave: true);
+		if (existingUses != null)
+		{
+			await UpdateStudentChargeLabelsAsync(chargeCategory, revision, existingUses.StudentCharges, updatedAt, reason!);
+			if (existingUses.EditableConfigurations.Count > 0)
+				await transportCategoryReferences.UpdateAsync(existingUses.EditableConfigurations, revision,
+					updatedAt.UtcDateTime, CurrentUser.Id, reason!);
+		}
+		await AuditSettingAsync(revision, "Charge category updated.");
+		return await ToResponseAsync(revision);
     }
 
 	[UnitOfWork(isTransactional: true)]
@@ -164,8 +187,11 @@ public partial class ChargeCategoryAppService(
 		await referenceLock.AcquireAsync();
 		var category = await chargeCategoryRepository.GetAsync(id);
 		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(category.AcademicYearId, null, null, null, null);
+		category.EnsureCurrentVersion();
 		if (!input.IsActive && string.IsNullOrWhiteSpace(input.Reason))
 			throw new UserFriendlyException("A deactivation reason is required.");
+		if (!input.IsActive && category.IsActive && await chargeRoutingUsage.HasOpenChargesAsync(chargeCategoryId: id))
+			throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryArchiveInUse);
 		if (input.IsActive)
 			await ValidateAccountingMappingAsync(category.AcademicYearId,
 				category.IncomeCategoryId ?? Guid.Empty);
@@ -175,9 +201,11 @@ public partial class ChargeCategoryAppService(
 		return await ToResponseAsync(category);
 	}
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Delete)]
+	[Authorize]
 	public async Task<ChargeCategoryUsageResponse> GetUsageAsync(Guid id)
 	{
+		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Delete))
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.ChangeStatus);
 		var category = await chargeCategoryRepository.GetAsync(id);
 		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(category.AcademicYearId, null, null, null, null);
 		var lines = await GetChargeLinesAsync(id);
@@ -186,7 +214,9 @@ public partial class ChargeCategoryAppService(
 		{
 			CategoryId = category.Id,
 			CategoryName = category.Name,
+			HasOpenCharges = await chargeRoutingUsage.HasOpenChargesAsync(chargeCategoryId: id),
 			ChargeCount = await GetChargeCountAsync(id, lines),
+			HasProtectedReferences = await HasProtectedCategoryReferencesAsync(category),
 			StudentAssignmentCount = await AsyncExecuter.CountAsync(studentLines)
 		};
 		if (usage.StudentAssignmentCount > 0 &&
@@ -200,6 +230,50 @@ public partial class ChargeCategoryAppService(
 		return usage;
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Edit)]
+	public async Task<ChargeCategoryVersionImpactResponse> GetVersionImpactAsync(Guid id)
+	{
+		var category = await chargeCategoryRepository.GetAsync(id);
+		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(category.AcademicYearId, null, null, null, null);
+		var impact = new ChargeCategoryVersionImpactResponse();
+		var familyIds = (await chargeCategoryRepository.GetQueryableAsync()).FindFamilyVersionIds(id);
+		var plan = await BuildExistingUsePlanAsync(category);
+		if (plan.HasVisibleStudentCharges)
+			impact.UsageAreas.Add("Student charges");
+		impact.UpdatableTransportConfigurationCount = plan.EditableConfigurations.Count;
+		impact.UpdatableStudentChargeCount = plan.StudentCharges.Count;
+		impact.ExistingUsesToken = plan.Count > 0 ? plan.Token : null;
+		var activeConfigurationCount = plan.VisibleConfigurations.Count(row => row.IsActive);
+		AddConfigurationUsage(impact.UsageAreas, activeConfigurationCount, "published");
+		AddConfigurationUsage(impact.UsageAreas, plan.VisibleConfigurations.Count - activeConfigurationCount, "inactive");
+
+		if (await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View))
+		{
+			var dues = (await transportDues.GetQueryableAsync())
+				.Where(x => familyIds.Contains(x.ChargeCategoryId) && x.AcademicYearId == category.AcademicYearId)
+				.Select(x => x.AcademicMediumId);
+			if (await HasVisibleTransportUseAsync(dues, category.AcademicYearId))
+				impact.UsageAreas.Add("Transport dues");
+		}
+		return impact;
+	}
+
+	private static void AddConfigurationUsage(List<string> usages, int count, string status)
+	{
+		if (count > 0)
+			usages.Add($"{count} {status} Transport fee configuration{(count == 1 ? "" : "s")}");
+	}
+
+	private async Task<bool> HasVisibleTransportUseAsync(IQueryable<Guid> media, Guid yearId)
+	{
+		foreach (var mediumId in await AsyncExecuter.ToListAsync(media.Distinct()))
+		{
+			if (await transportCategoryReferences.CanAccessMediumAsync(mediumId, yearId))
+				return true;
+		}
+		return false;
+	}
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Delete)]
 	[UnitOfWork(isTransactional: true)]
 	public async Task DeleteAsync(Guid id)
@@ -208,8 +282,9 @@ public partial class ChargeCategoryAppService(
 		await referenceLock.AcquireAsync();
 		var category = await chargeCategoryRepository.GetAsync(id);
 		await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(category.AcademicYearId, null, null, null, null);
+		category.EnsureCurrentVersion();
 		var chargeCount = await GetChargeCountAsync(id, await GetChargeLinesAsync(id));
-		if (chargeCount > 0)
+		if (chargeCount > 0 || await HasProtectedCategoryReferencesAsync(category))
 			throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryInUse)
 				.WithData("CategoryName", category.Name)
 				.WithData("ChargeCount", chargeCount);
@@ -217,6 +292,11 @@ public partial class ChargeCategoryAppService(
 		await chargeCategoryRepository.DeleteAsync(category, autoSave: true);
 		await AuditSettingAsync(category, "Charge category deleted.");
 	}
+
+	private async Task<bool> HasProtectedCategoryReferencesAsync(ChargeCategory category) =>
+		category.SupersededAt.HasValue || category.VersionNumber > 1 ||
+		await transportConfigurations.AnyAsync(x => x.ChargeCategoryId == category.Id) ||
+		await transportDues.AnyAsync(x => x.ChargeCategoryId == category.Id);
 
 	private async Task<IQueryable<Charge>> GetChargeLinesAsync(Guid id) =>
 		(await chargeRepository.GetQueryableAsync()).Where(x => x.ChargeCategoryId == id);

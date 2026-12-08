@@ -11,6 +11,7 @@ using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using Volo.Abp;
+using Volo.Abp.Uow;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -224,9 +225,23 @@ public class ConcessionPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.Add)]
+	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
+	{
+		var entity = await GetRequiredAsync(id);
+		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+			.PreviewAsync("concession", id, entity.AcademicYearId, entity.Version);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ConcessionPolicy.Add)]
+	[UnitOfWork(isTransactional: true)]
 	public async Task<ConcessionPolicyDto> UpdateAsync(Guid id, CreateUpdateConcessionPolicyDto input)
 	{
 		var entity = await GetRequiredAsync(id);
+		if (input.ExpectedPolicyVersion.HasValue)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>().EnsureAcademicYearAccessAsync(entity.AcademicYearId);
+		var adoptVersion = input.UpdateDraftUses || input.UpdateExistingUses;
+		FinancePolicyVersionUses.CheckExpectedVersion(input.ExpectedPolicyVersion, entity.Version, adoptVersion,
+			ConcessionPolicyErrorCodes.ConcurrencyConflict);
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
 		if (entity.Status == ConcessionPolicyStatus.Archived)
 			throw new BusinessException(ConcessionPolicyErrorCodes.ArchivedPolicyNotEditable);
@@ -254,6 +269,11 @@ public class ConcessionPolicyAppService(
 		entity.Update(model);
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		if (adoptVersion)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+				.ApplyAsync("concession", id, entity.AcademicYearId, entity.Version,
+					input.ExpectedDraftUseCount, input.UpdateExistingUses, input.ExpectedPublishedUseCount,
+					input.ExistingUsesChangeReason ?? input.ChangeReason);
 		return ConcessionPolicyMapping.ToDto(entity);
 	}
 

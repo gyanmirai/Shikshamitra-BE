@@ -69,6 +69,11 @@ public class ExamController(
         return await examAppService.GetRoomAssignmentsAsync(examId);
     }
 
+    [HttpGet("{examId}/room-capacity")]
+    [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ScheduleExam.View)]
+    public Task<ExamRoomCapacityDto> GetRoomCapacityAsync(Guid examId) =>
+        examAppService.GetRoomCapacityAsync(examId);
+
     [HttpGet("{examId}/subjects")]
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ScheduleExam.View)]
     public async Task<List<ExamSubjectResponseDto>> GetSubjectsAsync(Guid examId)

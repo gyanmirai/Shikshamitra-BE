@@ -23,6 +23,14 @@ public class RoomFeature : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	internal void SetName(string name)
 	{
 		Name = Check.NotNullOrWhiteSpace(name, nameof(name), MaxNameLength).Trim();
-		NormalizedName = Name.ToUpperInvariant();
+		NormalizedName = NormalizeName(Name);
+	}
+
+	internal static string NormalizeName(string name) => name.Trim().ToUpperInvariant();
+
+	internal void ReleaseNameForDeletion()
+	{
+		// The unique index includes soft-deleted rows. Leading whitespace is reserved for retired keys.
+		NormalizedName = $" {Id:N}";
 	}
 }

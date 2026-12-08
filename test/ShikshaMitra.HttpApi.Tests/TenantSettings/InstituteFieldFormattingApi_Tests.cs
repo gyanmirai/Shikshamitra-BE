@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Infrastructure.Auth;
@@ -14,6 +15,7 @@ using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using ShikshaMitra.TenantSettings.RoomsManagement.RoomTypes;
 using ShikshaMitra.TenantSettings.SchoolDocuments;
 using Shouldly;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
@@ -29,6 +31,75 @@ public class InstituteFieldFormattingApiFactory : AcademicSetupValidationFactory
 public partial class InstituteFieldFormattingApi_Tests(InstituteFieldFormattingApiFactory factory) : IClassFixture<InstituteFieldFormattingApiFactory>
 {
 	private const string Route = "/api/app/institute-field-formatting/";
+	private const string RoomTypesRoute = "/api/app/room-type";
+
+	[Fact]
+	public async Task Room_type_names_are_unique_per_tenant_on_create_and_rename()
+	{
+		using var client = factory.CreateClient();
+		var tenantId = Guid.NewGuid();
+		await EnsureTenantAsync(tenantId);
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenantId.ToString());
+		using var original = await client.PostAsJsonAsync(RoomTypesRoute, new { roomTypeName = "ClassRoom", shortName = "Class" });
+		original.EnsureSuccessStatusCode();
+		var classroom = (await original.Content.ReadFromJsonAsync<RoomTypeDto>())!;
+		using var second = await client.PostAsJsonAsync(RoomTypesRoute, new { roomTypeName = "Sports Room", shortName = "Sports" });
+		second.EnsureSuccessStatusCode();
+		var sports = (await second.Content.ReadFromJsonAsync<RoomTypeDto>())!;
+
+		foreach (var name in new[] { "ClassRoom", "  classroom  " })
+		{
+			using var duplicate = await client.PostAsJsonAsync(RoomTypesRoute, new { roomTypeName = name, shortName = "clas" });
+			await AssertRoomTypeDuplicateAsync(duplicate);
+		}
+		using var rename = await client.PutAsJsonAsync($"{RoomTypesRoute}/{sports.Id}", new { roomTypeName = "CLASSROOM", shortName = "Sports" });
+		await AssertRoomTypeDuplicateAsync(rename);
+		using var edit = await client.PutAsJsonAsync($"{RoomTypesRoute}/{classroom.Id}", new { roomTypeName = "ClassRoom", shortName = "CR" });
+		edit.EnsureSuccessStatusCode();
+		var page = (await client.GetFromJsonAsync<PagedResultDto<RoomTypeDto>>(RoomTypesRoute))!;
+		page.TotalCount.ShouldBe(2);
+		page.Items.Single(x => x.Id == classroom.Id).ShortName.ShouldBe("CR");
+		page.Items.Single(x => x.Id == sports.Id).RoomTypeName.ShouldBe("Sports Room");
+
+		var otherTenantId = Guid.NewGuid();
+		await EnsureTenantAsync(otherTenantId);
+		using var other = factory.CreateClient();
+		other.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, otherTenantId.ToString());
+		using var sameName = await other.PostAsJsonAsync(RoomTypesRoute, new { roomTypeName = "ClassRoom", shortName = "Class" });
+		sameName.EnsureSuccessStatusCode();
+	}
+
+	[Fact]
+	public async Task Room_type_pages_keep_all_eleven_records()
+	{
+		using var client = factory.CreateClient();
+		var tenantId = Guid.NewGuid();
+		await EnsureTenantAsync(tenantId);
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenantId.ToString());
+		var created = new List<Guid>();
+		for (var number = 1; number <= 11; number++)
+		{
+			using var response = await client.PostAsJsonAsync(RoomTypesRoute, new { roomTypeName = $"Room type {number:00}", shortName = $"R{number}" });
+			response.EnsureSuccessStatusCode();
+			created.Add((await response.Content.ReadFromJsonAsync<RoomTypeDto>())!.Id);
+		}
+		const string sorting = "?sorting=CreationTime%20desc%2CId%20desc";
+		var first = (await client.GetFromJsonAsync<PagedResultDto<RoomTypeDto>>(RoomTypesRoute + sorting))!;
+		var second = (await client.GetFromJsonAsync<PagedResultDto<RoomTypeDto>>(RoomTypesRoute + sorting + "&skipCount=10"))!;
+		first.TotalCount.ShouldBe(11);
+		first.Items.Count.ShouldBe(10);
+		second.Items.Count.ShouldBe(1);
+		first.Items.Concat(second.Items).Select(item => item.Id).ShouldBe(created.AsEnumerable().Reverse());
+	}
+
+	private static async Task AssertRoomTypeDuplicateAsync(HttpResponseMessage response)
+	{
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+		var field = body.RootElement.GetProperty("errors").EnumerateObject()
+			.Single(error => string.Equals(error.Name, nameof(CreateUpdateRoomTypeDto.RoomTypeName), StringComparison.OrdinalIgnoreCase));
+		field.Value[0].GetString().ShouldBe("Room type already exists.");
+	}
 
 	[Theory]
 	[InlineData("buildings", "buildingName", 3)]

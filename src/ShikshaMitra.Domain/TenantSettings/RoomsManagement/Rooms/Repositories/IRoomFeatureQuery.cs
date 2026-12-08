@@ -12,4 +12,5 @@ public sealed record RoomFeatureTextFilter(RoomFeatureTextOperator Operator, str
 public interface IRoomFeatureQuery
 {
 	Task<IQueryable<Guid>> GetMatchingRoomIdsAsync(IReadOnlyList<RoomFeatureTextFilter> filters);
+	Task LockCatalogueAsync(Guid? tenantId);
 }

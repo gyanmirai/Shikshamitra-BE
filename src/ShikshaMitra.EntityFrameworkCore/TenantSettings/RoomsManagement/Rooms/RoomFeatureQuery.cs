@@ -11,6 +11,18 @@ namespace ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 
 public class RoomFeatureQuery(IDbContextProvider<ShikshaMitraDbContext> contexts) : IRoomFeatureQuery, ITransientDependency
 {
+	public async Task LockCatalogueAsync(Guid? tenantId)
+	{
+		var db = await contexts.GetDbContextAsync();
+		if (!db.Database.IsNpgsql()) return;
+		if (db.Database.CurrentTransaction == null)
+			throw new InvalidOperationException("Room feature writes require a transaction.");
+
+		// Room assignments store feature names, so catalogue writes and room saves must serialize.
+		var key = $"room-feature-catalogue/{tenantId?.ToString("N") ?? "host"}";
+		await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))");
+	}
+
 	public async Task<IQueryable<Guid>> GetMatchingRoomIdsAsync(IReadOnlyList<RoomFeatureTextFilter> filters)
 	{
 		var db = await contexts.GetDbContextAsync();

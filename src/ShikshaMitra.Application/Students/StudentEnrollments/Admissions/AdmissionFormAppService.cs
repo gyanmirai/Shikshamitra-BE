@@ -9,6 +9,8 @@ using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Uow;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 
@@ -167,16 +169,25 @@ public class AdmissionFormAppService(
 		var form = await GetFormAsync(id);
 		EnsureConcurrency(form, input.ConcurrencyStamp);
 		await EnsureNameAvailableAsync(input.Name, form.Code);
-		input.CoreFieldPolicyVersion = AdmissionFormMetadataStore.ReadExperience(form).CoreFieldPolicyVersion;
+		var experience = AdmissionFormMetadataStore.ReadExperience(form);
+		input.CoreFieldPolicyVersion = experience.CoreFieldPolicyVersion;
+		var lacksFieldMetadata = experience.Sections.Count == 0 && input.Sections.SelectMany(s => s.Fields)
+			.Any(f => f.BindingType == AdmissionFormBindingType.Custom && !f.TemplateParentAttestation.HasValue);
+		var savedDefinition = input.CoreFieldPolicyVersion.HasValue || lacksFieldMetadata ? await MapAsync(form) : null;
+		if (input.CoreFieldPolicyVersion.HasValue)
+			AdmissionCoreFieldPolicy.EnsureUnchanged(ToInput(savedDefinition!), input);
 		AdmissionCoreFieldPolicy.EnsureValid(input, await GuaranteedInheritedCoreKeysAsync(input));
 		AdmissionGenderChoices.NormalizeDraftDefinition(input);
 		var code = AdmissionSettingsCode.ForUpdate(input.Code, form.Code);
+		if ((form.ParentVersionId.HasValue || form.Version > 1) && input.Purpose != form.Purpose)
+			throw new BusinessException(AdmissionFormErrorCodes.InvalidDefinition, "A version must keep the purpose of its existing form.");
 		if ((form.ParentVersionId.HasValue || form.Version > 1) && !string.Equals(code, form.Code, StringComparison.Ordinal))
 			throw new BusinessException(AdmissionFormErrorCodes.VersionCodeImmutable);
 		if (!string.Equals(code, form.Code, StringComparison.Ordinal))
 			await EnsureCodeAvailableAsync(code, id);
 		form.UpdateDetails(input.Name, code, input.LayoutType, input.Description, input.FieldsPerRow, input.Purpose);
-		AdmissionFormMetadataStore.WriteExperience(form, input);
+		AdmissionFormMetadataStore.WriteExperience(form, input,
+			legacyFieldCodes: lacksFieldMetadata ? savedDefinition!.Sections.SelectMany(s => s.Fields).Select(f => f.Code) : null);
 		AdmissionFormMetadataStore.AddAudit(form, "Updated", CurrentUser.Id);
 		await ReplaceChildrenAsync(id, input);
 		await formRepository.UpdateAsync(form, autoSave: false);
@@ -207,6 +218,7 @@ public class AdmissionFormAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.CreateVersion)]
 	public async Task<AdmissionFormDto> CreateNewVersionAsync(Guid id)
 	{
+		await Deployment.LockAsync();
 		var source = await GetFormAsync(id);
 		EnsureSupportedPurpose(source.Purpose);
 		if (source.Status == AdmissionFormStatus.Draft) throw new BusinessException(AdmissionFormErrorCodes.VersionSourceRequired);
@@ -218,6 +230,7 @@ public class AdmissionFormAppService(
 		var version = new AdmissionFormDefinition(GuidGenerator.Create(), CurrentTenant.Id, source.Name, source.Code,
 			source.LayoutType, versions.Max(form => form.Version) + 1, source.Id, source.Description, source.FieldsPerRow, source.Purpose);
 		AdmissionFormMetadataStore.CopyExperience(source, version);
+		AdmissionInquiryVersionApproval.CopyLineage(source, version);
 		AdmissionFormMetadataStore.AddAudit(version, "VersionCreated", CurrentUser.Id, $"Based on version {source.Version}");
 		await formRepository.InsertAsync(version, autoSave: false);
 		await CopyGovernedChildrenAsync(source, version);
@@ -282,9 +295,33 @@ public class AdmissionFormAppService(
 		LazyServiceProvider.LazyGetRequiredService<AdmissionFormArchiveImpactService>().ReadAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Publish)]
-	public async Task<AdmissionFormDto> PublishAsync(Guid id, string? concurrencyStamp = null)
+	public async Task<AdmissionPublicationImpactDto> GetPublicationImpactAsync(Guid id)
 	{
 		var form = await GetFormAsync(id);
+		var result = await Deployment.FormAsync(form);
+		var validation = await ValidateAsync(id);
+		result.BlockingReasons.AddRange(validation.Errors.Except(result.BlockingReasons, StringComparer.Ordinal));
+		return result;
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Publish)]
+	[UnitOfWork(isTransactional: true)]
+	public Task<AdmissionFormDto> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input) =>
+		PublishCoreAsync(id, input.ConcurrencyStamp, input);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Publish)]
+	public Task<AdmissionFormDto> PublishAsync(Guid id, string? concurrencyStamp = null) =>
+		PublishCoreAsync(id, concurrencyStamp, null);
+
+	private AdmissionVersionDeploymentService Deployment => LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>();
+
+	private async Task<AdmissionFormDto> PublishCoreAsync(Guid id, string? concurrencyStamp, ApplyAdmissionVersionDto? request)
+	{
+		await Deployment.LockAsync();
+		var form = await GetFormAsync(id);
+		if (request != null && form.Status == AdmissionFormStatus.Published &&
+			form.GetProperty<string>(AdmissionFormVersionFamilyService.AppliedReview) == request.ReviewToken)
+			return await MapAsync(form);
 		EnsureConcurrency(form, concurrencyStamp);
 		var (validation, matchingVersion) = await ValidateDefinitionAsync(form, checkPublishedVersion: true);
 		if (!validation.IsValid) throw new BusinessException(AdmissionFormErrorCodes.InvalidDefinition).WithData("Errors", string.Join(";", validation.Errors));
@@ -292,6 +329,13 @@ public class AdmissionFormAppService(
 			throw new BusinessException(AdmissionFormErrorCodes.VersionUnchanged)
 				.WithData("Version", version)
 				.WithData("Reason", $"This draft matches published v{version}. Make a change before publishing, or keep using v{version}.");
+		if (request != null)
+		{
+			await Deployment.FormAsync(form, request);
+			form.SetProperty(AdmissionFormVersionFamilyService.AppliedReview, request.ReviewToken);
+		}
+		else if (form.Version > 1 && await Deployment.HasLinkedFormsAsync(form))
+			throw AdmissionVersionDeploymentService.Blocked("Review changes and impact before applying this version to linked offerings.");
 		if (form.Status == AdmissionFormStatus.Draft)
 		{
 			var fields = await GetFieldsAsync(id);
@@ -482,18 +526,23 @@ public class AdmissionFormAppService(
 		}
 		result.Errors.AddRange(addressErrors.Distinct(StringComparer.Ordinal));
 		var matchingVersion = checkPublishedVersion && result.IsValid && form.Status == AdmissionFormStatus.Draft
-			? await FindMatchingPublishedVersionAsync(definition)
+			? await FindMatchingPublishedVersionAsync(definition, result)
 			: null;
 		return (result, matchingVersion);
 	}
 
-	private async Task<int?> FindMatchingPublishedVersionAsync(AdmissionFormDto draft)
+	private async Task<int?> FindMatchingPublishedVersionAsync(AdmissionFormDto draft, AdmissionFormValidationResultDto validation)
 	{
 		var query = await formRepository.GetQueryableAsync();
 		var latest = await AsyncExecuter.FirstOrDefaultAsync(query
 			.Where(form => form.Code == draft.Code && form.Status == AdmissionFormStatus.Published)
 			.OrderByDescending(form => form.Version));
 		if (latest is null) return null;
+		if (latest.Version > draft.Version)
+		{
+			validation.Errors.Add(AdmissionVersionDeploymentService.NewerFormPublished);
+			return null;
+		}
 
 		return Compare(await MapAsync(latest), draft).Count == 0 ? latest.Version : null;
 	}
@@ -710,9 +759,9 @@ public class AdmissionFormAppService(
 	private async Task CopyGovernedChildrenAsync(AdmissionFormDefinition source, AdmissionFormDefinition target)
 	{
 		var draft = ToInput(await MapAsync(source));
-		AdmissionCoreFieldPolicy.PrepareNew(draft);
+		AdmissionCoreFieldPolicy.PrepareNew(draft, await GuaranteedInheritedCoreKeysAsync(draft));
 		AdmissionCoreFieldPolicy.UpgradeDraft(draft);
-		AdmissionFormMetadataStore.WriteExperience(target, draft);
+		AdmissionFormMetadataStore.WriteExperience(target, draft, copyingDefinition: true);
 		await ReplaceChildrenAsync(target.Id, draft);
 	}
 
@@ -763,11 +812,13 @@ public class AdmissionFormAppService(
 	internal static AdmissionFormDto Map(AdmissionFormDefinition form, List<AdmissionFormSectionDefinition> sections, List<AdmissionFormFieldDefinition> fields)
 	{
 		var experience = AdmissionFormMetadataStore.ReadExperience(form);
+		var identities = AdmissionFormInheritanceMetadataStore.ReadIdentities(form);
 		return new AdmissionFormDto
 		{
 			Id = form.Id, Name = form.Name, Code = form.Code, Description = form.Description,
 			Version = form.Version, Status = form.Status, LayoutType = form.LayoutType, Purpose = form.Purpose,
 			CoreFieldPolicyVersion = experience.CoreFieldPolicyVersion,
+			ReviewedInquiryPredecessors = AdmissionInquiryVersionApproval.Read(form),
 			PrintSettings = experience.PrintSettings ?? new(),
 			FieldsPerRow = form.FieldsPerRow, DefaultLanguage = experience.DefaultLanguage,
 			SupportedLanguages = experience.SupportedLanguages,
@@ -793,7 +844,8 @@ public class AdmissionFormAppService(
 					{
 						Id = field.Id, FormDefinitionId = field.FormDefinitionId, SectionId = field.SectionId,
 						Code = field.Code, Label = field.Label, FieldType = field.FieldType, BindingType = field.BindingType,
-						FieldIdentity = AdmissionFormInheritanceMetadataStore.Identity(form, field),
+						FieldIdentity = AdmissionFormInheritanceMetadataStore.Identity(form, field, identities),
+						TemplateParentAttestation = experience.TemplateParentAttestations.GetValueOrDefault(AdmissionFormInheritanceMetadataStore.Identity(form, field, identities)),
 						BindingKey = field.BindingKey, Placeholder = field.Placeholder, HelpText = field.HelpText,
 						DefaultValue = field.DefaultValue, OptionsJson = field.OptionsJson, Required = field.Required,
 						ReadOnly = field.ReadOnly, DisplayOrder = field.DisplayOrder, ValidationJson = field.ValidationJson,

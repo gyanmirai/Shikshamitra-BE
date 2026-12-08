@@ -17,16 +17,20 @@ namespace ShikshaMitra.Academic.Dashboard;
 [Authorize, RemoteService(false)]
 public class AcademicInsightsAppService(AcademicSetupAccess identity, IPermissionChecker permissions,
 	IIdentityUserRepository users, AcademicInsightsContextReader contexts, AcademicInsightsTeachingReader teaching,
-	AcademicInsightsTaskReader tasks, AcademicInsightsStudentReader students, AcademicInsightsOperationalReader operations,
-	AcademicInsightsPersonalReader personal) : ApplicationService, IAcademicInsightsAppService
+	AcademicInsightsTaskReader tasks, AcademicInsightsStudentReader students, AcademicInsightsOperationalReader operations)
+	: ApplicationService, IAcademicInsightsAppService
 {
+	private sealed record Section(string Key, Func<Task<AcademicInsightSectionDto?>> Read,
+		string? Permission = null, params string[] SiblingPermissions);
+
 	public async Task<AcademicInsightsDto> GetAsync(AcademicInsightsInput input)
 	{
 		Validator.ValidateObject(input, new ValidationContext(input), true);
 		await identity.RequireIdentityAsync();
 		var persistedRoles = (await users.GetRolesAsync(CurrentUser.Id!.Value)).Select(x => x.Name).ToArray();
 		return await AcademicInsightsEntryAccess.ReadAsync(persistedRoles, await permissions.IsGrantedAsync(P.Dashboard.View),
-			() => personal.ReadAsync(input), () => ReadStaffAsync(input, persistedRoles));
+			() => LazyServiceProvider.LazyGetRequiredService<AcademicInsightsPersonalReader>().ReadAsync(input),
+			() => ReadStaffAsync(input, persistedRoles));
 	}
 
 	private async Task<AcademicInsightsDto> ReadStaffAsync(AcademicInsightsInput input, string[] persistedRoles)
@@ -35,39 +39,54 @@ public class AcademicInsightsAppService(AcademicSetupAccess identity, IPermissio
 		var roles = persistedRoles.Select(x => x.Replace(" ", "").Replace("-", "").ToLowerInvariant()).ToArray();
 		var response = new AcademicInsightsDto { GeneratedAt = Clock.Now.ToUniversalTime(),
 			Role = ResolveRole(roles), ScopeLabel = context.WholeMedium ? "Selected academic medium" : "Assigned classes and divisions" };
-		if (await operations.IsClassTeacherAsync(context)) response.Role = response.Role is "teacher" or "common" ? "classTeacher" : response.Role;
-		async Task Add(string key, string permission, Func<Task<AcademicInsightSectionDto>> read, params string[] siblings)
+		if ((response.Role is "teacher" or "common") && await operations.IsClassTeacherAsync(context))
+			response.Role = "classTeacher";
+
+		Section[] sections =
+		[
+			new("classrooms", async () => await teaching.ClassroomsAsync(context), ShikshaMitraSubmodulePermissions.ClassManagement.ClassTeacherAssignment.View,
+				ShikshaMitraSubmodulePermissions.ClassManagement.StudentElectiveAssignment.View, ShikshaMitraSubmodulePermissions.ClassManagement.TeachersAssignment.View,
+				ShikshaMitraSubmodulePermissions.ClassManagement.ChaptersProgress.View),
+			new("student360", async () => await students.ReadAsync(context)),
+			new("calendar", async () => await operations.CalendarAsync(context), P.AcademicCalendar_CalendarManagement.View,
+				P.AcademicCalendar_Dashboard.View, P.AcademicCalendar_EmergencyClosure.View, P.AcademicCalendar_ImpactLogs.View,
+				P.AcademicCalendar_AuditLogs.View, P.AcademicCalendar_Settings.View),
+			new("curriculum", async () => await teaching.CurriculumAsync(context), P.CurriculumManagement_ChapterManagement.View,
+				P.CurriculumManagement_SubjectAssignment.View, P.CurriculumManagement_ElectiveAssignment.View, P.CurriculumManagement_Resources.View),
+			new("lesson", async () => await teaching.LessonsAsync(context), P.CurriculumManagement_LessonPlan.View),
+			new("timetable", async () => await teaching.TimetableAsync(context), P.Timetable_TimetableManagement.View),
+			new("tasks", async () => await tasks.TasksAsync(context), P.HomeworkAndAssignment_LearningTasks.View),
+			new("evaluation", async () => await tasks.EvaluationAsync(context), P.HomeworkAndAssignment_AssessmentAndFeedback.View),
+			new("exams", async () => await teaching.ExamsAsync(context), P.Examination_ScheduleExam.View,
+				P.Examination_SeatAllocation.View, P.Examination_RecordMarks.View, P.Examination_ResultCreation.View),
+			new("reports", () => operations.ReportsAsync(context)),
+			new("notifications", ReadNotificationsAsync, P.Notification.View),
+			new("audits", async () => await operations.AuditsAsync(context), P.Audits.View),
+			new("settings", () => operations.SettingsAsync(context))
+		];
+		var permissionNames = sections.Where(section => section.Permission != null)
+			.SelectMany(section => section.SiblingPermissions.Prepend(section.Permission!))
+			.Distinct(StringComparer.Ordinal).ToArray();
+		var grants = (await permissions.IsGrantedAsync(permissionNames)).Result;
+		foreach (var section in sections)
 		{
-			var section = await AcademicInsightsSectionAccess.ReadFeatureAsync(permissions, key, permission, siblings, read, Logger);
-			if (section != null) response.Sections.Add(section);
+			var result = await AcademicInsightsSectionAccess.ReadFeatureAsync(grants, section.Key, section.Permission,
+				section.SiblingPermissions, section.Read, Logger);
+			if (result != null) response.Sections.Add(result);
 		}
-		await Add("classrooms", ShikshaMitraSubmodulePermissions.ClassManagement.ClassTeacherAssignment.View, () => teaching.ClassroomsAsync(context),
-			ShikshaMitraSubmodulePermissions.ClassManagement.StudentElectiveAssignment.View, ShikshaMitraSubmodulePermissions.ClassManagement.TeachersAssignment.View,
-			ShikshaMitraSubmodulePermissions.ClassManagement.ChaptersProgress.View);
-		await Add("student360", P.Dashboard.View, () => students.ReadAsync(context));
-		await Add("calendar", P.AcademicCalendar_CalendarManagement.View, () => operations.CalendarAsync(context), P.AcademicCalendar_Dashboard.View,
-			P.AcademicCalendar_EmergencyClosure.View, P.AcademicCalendar_ImpactLogs.View, P.AcademicCalendar_AuditLogs.View, P.AcademicCalendar_Settings.View);
-		await Add("curriculum", P.CurriculumManagement_ChapterManagement.View, () => teaching.CurriculumAsync(context),
-			P.CurriculumManagement_SubjectAssignment.View, P.CurriculumManagement_ElectiveAssignment.View, P.CurriculumManagement_Resources.View);
-		await Add("lesson", P.CurriculumManagement_LessonPlan.View, () => teaching.LessonsAsync(context));
-		await Add("timetable", P.Timetable_TimetableManagement.View, () => teaching.TimetableAsync(context));
-		await Add("tasks", P.HomeworkAndAssignment_LearningTasks.View, () => tasks.TasksAsync(context));
-		await Add("evaluation", P.HomeworkAndAssignment_AssessmentAndFeedback.View, () => tasks.EvaluationAsync(context));
-		await Add("exams", P.Examination_ScheduleExam.View, () => teaching.ExamsAsync(context),
-			P.Examination_SeatAllocation.View, P.Examination_RecordMarks.View, P.Examination_ResultCreation.View);
-		var reportSection = await AcademicInsightsSectionAccess.SafeReadAsync("reports", () => operations.ReportsAsync(context), Logger);
-		if (reportSection != null) response.Sections.Add(reportSection);
-		await Add("notifications", P.Notification.View, () => Task.FromResult(new AcademicInsightSectionDto { Key = "notifications", Status = "ready",
-			Summary = "Read-only template library. Saving and automatic sending are unavailable.",
-			Items = [new("curriculum", "Curriculum", "Read-only template library; saving and automatic sending unavailable"),
-				new("timetable", "Timetable", "Read-only template library; saving and automatic sending unavailable"),
-				new("homework-assignment", "Homework and assignment", "Read-only template library; saving and automatic sending unavailable"),
-				new("examination", "Examination", "Read-only template library; saving and automatic sending unavailable")] }));
-		await Add("audits", P.Audits.View, () => operations.AuditsAsync(context));
-		var settings = await AcademicInsightsSectionAccess.SafeReadAsync("settings", () => operations.SettingsAsync(context), Logger);
-		if (settings != null) response.Sections.Add(settings);
 		return response;
 	}
+
+	private static Task<AcademicInsightSectionDto?> ReadNotificationsAsync() => Task.FromResult<AcademicInsightSectionDto?>(new()
+	{
+		Key = "notifications",
+		Status = "ready",
+		Summary = "Read-only template library. Saving and automatic sending are unavailable.",
+		Items = [new("curriculum", "Curriculum", "Read-only template library; saving and automatic sending unavailable"),
+			new("timetable", "Timetable", "Read-only template library; saving and automatic sending unavailable"),
+			new("homework-assignment", "Homework and assignment", "Read-only template library; saving and automatic sending unavailable"),
+			new("examination", "Examination", "Read-only template library; saving and automatic sending unavailable")]
+	});
 
 	public static AcademicInsightSectionDto Unavailable(string key, string summary) => new() { Key = key, Status = "unavailable", Summary = summary };
 	private static string ResolveRole(string[] roles)

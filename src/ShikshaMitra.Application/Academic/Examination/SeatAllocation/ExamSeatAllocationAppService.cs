@@ -653,7 +653,9 @@ public partial class ExamSeatAllocationAppService(
     public async Task<SeatingPlanScopeListResponseDto> GetSeatingPlanScopesAsync(Guid examId)
     {
         var exam = await GetScopedExamAsync(examId);
-        await EnsureDefaultPlanAsync(exam);
+        if (await FindSeatingPublicationAsync(examId) == null)
+            await EnsureDefaultPlanAsync(exam);
+
         var plans = await seatingPlanRepository.GetListAsync(p => p.ExamId == examId);
         var items = new List<SeatingPlanScopeDto>();
         foreach (var plan in plans.OrderBy(p => p.ScopeType).ThenBy(p => p.Name))
@@ -3139,10 +3141,12 @@ public partial class ExamSeatAllocationAppService(
         var dates = currentSubjects.Select(subject => subject.ExamDate!.Value.Date).Distinct().ToArray();
         if (dates.Length == 0) return [];
 
-        // Query through parent exams to retain their tenant and soft-delete boundaries.
+        var firstDate = dates.Min();
+        var afterLastDate = dates.Max().AddDays(1);
+        // Keep the nullable date comparison in SQL and check exact schedule overlaps below.
         var candidates = await AsyncExecuter.ToListAsync((await examRepository.GetQueryableAsync())
             .SelectMany(candidate => candidate.ExamSubjects)
-            .Where(subject => subject.ExamDate.HasValue && Enumerable.Contains(dates, subject.ExamDate.Value.Date))
+            .Where(subject => subject.ExamDate >= firstDate && subject.ExamDate < afterLastDate)
             .Select(subject => new { subject.Id, subject.ExamDate, subject.StartTime, subject.EndTime }));
         var overlappingSubjectIds = candidates.Where(other => currentSubjects.Any(current =>
                 SubjectSchedulesOverlap(current.ExamDate, current.StartTime, current.EndTime,

@@ -47,6 +47,11 @@ Keep `Enumerable.Contains` explicit for captured arrays inside EF expression tre
 
 ---
 
+## Performance
+
+Before planning, implementing, or reviewing a change that affects API latency, database access, caching, or background jobs, read and apply the [backend performance skill](.agents/skills/shikshamitra-performance/SKILL.md).
+For new or materially changed interactive APIs, target **p95 below 1,000 ms** per endpoint for the complete HTTP response under representative steady-state load.
+
 ## Agentic documentation practice
 
 - Trace source code before changing module docs.

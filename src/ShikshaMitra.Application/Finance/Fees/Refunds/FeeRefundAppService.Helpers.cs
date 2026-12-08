@@ -344,6 +344,16 @@ public partial class FeeRefundAppService
 				scopedAccounts.Contains(r.FinanceFeeAccountId.Value)))).Select(r => r.Id);
 	}
 
+    internal async Task<IQueryable<Guid>> GetDashboardVisibleRefundRequestIdsAsync(Guid academicYearId)
+    {
+        var visible = await GetVisibleRefundRequestIdsAsync(academicYearId);
+        var external = await ExternalRefundAccess.GetReadableRequestIdsAsync();
+        return (await feeRefundRepository.GetQueryableAsync()).Where(request =>
+            request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
+            (request.FinanceExternalSourceLinkId.HasValue ? external.Contains(request.Id) : visible.Contains(request.Id)))
+            .Select(request => request.Id);
+    }
+
 	internal async Task<IQueryable<Guid>> GetReviewableRefundIdsAsync(Guid? academicYearId)
 	{
 		var canApprove = await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);

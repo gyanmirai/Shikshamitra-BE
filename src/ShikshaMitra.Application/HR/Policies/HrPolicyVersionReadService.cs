@@ -27,8 +27,9 @@ public class HrPolicyVersionReadService(
 		PagedAndSortedResultRequestDto input, string? search = null, string? action = null)
 	{
 		var normalized = HrPolicyVersionProjection.NormalizePolicyType(policyType);
+		var tenantId = CurrentTenant.Id;
 		var query = (await versionRepository.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && x.PolicyType == normalized && x.PolicyId == policyId);
+			.Where(x => x.TenantId == tenantId && x.PolicyType == normalized && x.PolicyId == policyId);
 		if (!string.IsNullOrWhiteSpace(action) && action != "all") query = query.Where(x => x.ChangeAction == action);
 		if (!string.IsNullOrWhiteSpace(search))
 		{

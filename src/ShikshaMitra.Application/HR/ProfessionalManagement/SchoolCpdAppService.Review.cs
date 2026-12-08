@@ -22,7 +22,7 @@ public partial class SchoolCpdAppService
 		if (await FindReceiptAsync(actor, input.RequestId, operation, input) is not null) return;
 		claim.Expect(input.ExpectedRevision);
 		var previous = await sessions.FindAsync(x => x.TenantId == actor.Tenant && x.Id == claim.SessionId);
-		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, DateTimeOffset.UtcNow,
+		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			input.EvidenceReference, previous?.NominationReference, previous?.DutyStartsAt, previous?.DutyEndsAt);
 		claim.CorrectRecordedEvidence(session, actor.User);
 		await sessions.InsertAsync(session);
@@ -41,7 +41,7 @@ public partial class SchoolCpdAppService
 		var operation = id.HasValue ? $"school-cpd-resubmit:{id:N}" : "school-cpd-own";
 		var replay = await FindReceiptAsync(actor, input.RequestId, operation, input);
 		if (replay is not null) return replay.ResourceId;
-		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, DateTimeOffset.UtcNow,
+		var session = new SchoolCpdSession(GuidGenerator.Create(), actor.Tenant, actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			input.EvidenceReference, null, null, null);
 		var claim = id.HasValue
 			? await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.EmployeeId == employee &&
@@ -105,7 +105,7 @@ public partial class SchoolCpdAppService
 				throw new BusinessException(TeacherPilotErrors.Conflict, message: "Another reviewed record already counts this activity.");
 		}
 		var verified = input.Decision == TeacherCpdStatus.Verified;
-		var choice = claim.Decide(GuidGenerator.Create(), actor.User, DateTimeOffset.UtcNow, input.Decision,
+		var choice = claim.Decide(GuidGenerator.Create(), actor.User, new DateTimeOffset(Clock.Now.ToUniversalTime()), input.Decision,
 			input.VerifiedAttendanceMinutes, input.CreditedMinutes,
 			verified && period?.IsCbse == false ? TeacherCpdChannel.LocalOnly : input.Channel,
 			verified && period?.IsCbse == false ? null : input.Domain, period?.PolicyReference, input.Note, evidence);

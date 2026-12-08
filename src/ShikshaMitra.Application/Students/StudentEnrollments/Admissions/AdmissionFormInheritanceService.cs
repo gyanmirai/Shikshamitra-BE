@@ -29,13 +29,21 @@ public class AdmissionFormInheritanceService(
 	public async Task<AdmissionFormInheritancePreviewDto> GetSavedPreviewAsync(Guid registrationFormId, Guid inquiryFormDefinitionId)
 	{
 		var registration = await ReadDefinitionAsync(registrationFormId);
-		if (registration.Purpose != AdmissionFormPurpose.Registration || registration.Inheritance?.Enabled != true ||
-			registration.Inheritance.Sources.All(source => source.InquiryFormDefinitionId != inquiryFormDefinitionId))
+		if (registration.Purpose != AdmissionFormPurpose.Registration || registration.Inheritance?.Enabled != true)
 			throw new BusinessException(AdmissionFormInheritanceErrorCodes.InvalidPolicy,
 				"Choose an Inquiry version approved by this saved Registration form.");
-		// Check persisted approval before reading the source; View is not authority to
-		// preview an arbitrary caller-supplied Inquiry through this saved-form route.
+		if (registration.Inheritance.Sources.All(source => source.InquiryFormDefinitionId != inquiryFormDefinitionId))
+		{
+			// A successor must already be in use on a route accessible to this staff member.
+			var offerings = await applicationScope.GetScopedOfferingsAsync();
+			if (!await AsyncExecuter.AnyAsync(offerings.Where(offering => offering.ApplicationFormDefinitionId == registration.Id &&
+				offering.InquiryFormDefinitionId == inquiryFormDefinitionId)))
+				throw new BusinessException(AdmissionFormInheritanceErrorCodes.InvalidPolicy,
+					"Choose an Inquiry version approved by this saved Registration form.");
+		}
 		var inquiry = await ReadDefinitionAsync(inquiryFormDefinitionId);
+		if (!AdmissionInquiryVersionApproval.ApprovedSource(registration.Inheritance, inquiry.Id, inquiry.ReviewedInquiryPredecessors).HasValue)
+			throw new BusinessException(AdmissionFormInheritanceErrorCodes.InvalidPolicy);
 		if (inquiry.Status is not (AdmissionFormStatus.Published or AdmissionFormStatus.Archived))
 			throw new BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource,
 				"The saved Inquiry source is not a published version.");
@@ -61,6 +69,7 @@ public class AdmissionFormInheritanceService(
 		var inquiry = await ReadDefinitionAsync(inquiryFormId.Value);
 		if (inquiry.Status is not (AdmissionFormStatus.Published or AdmissionFormStatus.Archived))
 			throw new BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource, "The source Inquiry version is not published.");
+		if (effectiveSource != null) effectiveSource.ReviewedInquiryPredecessors = inquiry.ReviewedInquiryPredecessors;
 		return ComposeCore(registration, effectiveSource ?? inquiry, requireApprovedSource, effectiveSource != null);
 	}
 
@@ -113,7 +122,9 @@ public class AdmissionFormInheritanceService(
 			.Skip(Math.Max(0, input.SkipCount)).Take(Math.Clamp(input.MaxResultCount, 1, 100));
 		return new(sourceForms.Count, page.Select(form => new AdmissionFormInheritanceSourceSummaryDto
 		{
-			InquiryFormDefinitionId = form.Id, Name = form.Name, Version = form.Version, IsApproved = approvedIds.Contains(form.Id),
+			InquiryFormDefinitionId = form.Id, Name = form.Name, Version = form.Version,
+			IsApproved = approvedIds.Contains(form.Id) || (registration.Inheritance?.Enabled == true &&
+				AdmissionInquiryVersionApproval.ApprovedSource(registration.Inheritance, form.Id, AdmissionInquiryVersionApproval.Read(form)).HasValue),
 			Connections = connections.Where(connection => connection.SourceId == form.Id)
 				.Select(connection => new AdmissionFormInheritanceConnectionDto { OfferingId = connection.Id, OfferingName = connection.Name }).ToList()
 		}).ToList());
@@ -226,6 +237,12 @@ public class AdmissionFormInheritanceService(
 		}
 		if (structuralIssues.Count > 0) return new() { Definition = registration, InquiryFormDefinitionId = inquiry.Id, Issues = structuralIssues };
 		var policy = Convert<AdmissionFormInheritancePolicy>(registration.Inheritance ?? new AdmissionFormInheritancePolicyDto());
+		if (requireApprovedSource && registration.Inheritance is { Enabled: true } stored &&
+			AdmissionInquiryVersionApproval.ApprovedSource(stored, inquiry.Id, inquiry.ReviewedInquiryPredecessors) is Guid approved && approved != inquiry.Id)
+		{
+			// Reuse the saved rules in the transient composition. The frozen origin is the exact new Inquiry.
+			policy.Sources.Single(source => source.InquiryFormDefinitionId == approved).InquiryFormDefinitionId = inquiry.Id;
+		}
 		if (!requireApprovedSource)
 		{
 			policy.Enabled = true;

@@ -4,12 +4,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Finance.Mobile;
+using ShikshaMitra.Finance.Notifications;
 using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.Notifications;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Auditing;
+using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Uow;
@@ -70,6 +73,19 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
 	}
 
+	[DisableAuditing]
+	public virtual async Task<FinanceNotificationRecordDto> GetFinanceRecordAsync(Guid id, CancellationToken cancellationToken = default)
+	{
+		var owned = (await GetOwnedQueryAsync(cancellationToken)).Where(row => row.Item.Id == id &&
+			(row.Item.SourceType == FinanceNotificationEventKeys.PaymentSource || row.Item.SourceType == FinanceNotificationEventKeys.FeeSource));
+		var entry = await AsyncExecuter.SingleOrDefaultAsync(owned, cancellationToken);
+		if (entry != null && FinanceNotificationEventKeys.Contains(entry.EventKey) &&
+			await LazyServiceProvider.LazyGetRequiredService<FinanceNotificationRecordReader>()
+				.ReadAsync(entry.Item, entry.EventKey, cancellationToken) is { } record)
+			return record;
+		throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
+	}
+
 	[UnitOfWork(true)]
 	public virtual Task<NotificationInboxItemDto> MarkReadAsync(Guid id, CancellationToken cancellationToken = default) => ChangeStateAsync(id, false, cancellationToken);
 
@@ -92,6 +108,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 	{
 		var row = entry.Item;
 		var studentSource = row.StudentId.HasValue && StudentNotificationEventKeys.IsSource(row.SourceType);
+		var financeSource = row.StudentId.HasValue && FinanceNotificationEventKeys.IsSource(row.SourceType) &&
+			FinanceNotificationEventKeys.Contains(entry.EventKey);
+		var financeAuditEvent = row.SourceType == FinanceAuditNotificationEvents.Source &&
+			FinanceAuditNotificationEvents.Find(entry.EventKey) != null;
 		var hasGuardianRecord = studentSource && StudentNotificationRecordReader.Supports(row.SourceType, entry.EventKey);
 		var isDigest = entry.EventKey == StudentNotificationEventKeys.LowAttendanceDigest &&
 			row.SourceType == StudentNotificationEventKeys.DigestSource;
@@ -99,10 +119,10 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		return new(row.Id, row.Title, row.Body, SafeLink(row.RelativeLink), row.CreationTime, row.ReadAt,
 			row.AcknowledgedAt, entry.RequiresReview, entry.RequiresAcknowledgement)
 		{
-			SourceType = studentSource || isLifecycle ? row.SourceType : null,
-			SourceId = studentSource || isLifecycle ? row.SourceId : null,
-			StudentId = studentSource ? row.StudentId : null,
-			EventKey = hasGuardianRecord || isDigest || isLifecycle ? entry.EventKey : null,
+			SourceType = studentSource || isLifecycle || financeSource ? row.SourceType : null,
+			SourceId = studentSource || isLifecycle || financeSource ? row.SourceId : null,
+			StudentId = studentSource || financeSource ? row.StudentId : null,
+			EventKey = hasGuardianRecord || isDigest || isLifecycle || financeSource || financeAuditEvent ? entry.EventKey : null,
 			SchoolDate = hasGuardianRecord ? (entry.AttendanceDate, entry.LeaveStart) switch
 			{
 				(DateTime date, _) => DateOnly.FromDateTime(date),
@@ -145,14 +165,32 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		var owner = await identity.RequireAsync(cancellationToken);
 		var guardians = await students.GetStudentIdsQueryAsync(owner, "guardian");
 		var self = await students.GetStudentIdsQueryAsync(owner, "student");
-		return from item in await inbox.GetQueryableAsync()
+		var permissions = LazyServiceProvider.LazyGetRequiredService<IPermissionChecker>();
+		var canViewPayments = owner.IsVerifiedPortalAccount && await permissions.IsGrantedAsync(MobileFinancePermissions.View);
+		var canViewReceipts = owner.IsVerifiedPortalAccount && await permissions.IsGrantedAsync(MobileFinancePermissions.ViewReceipts);
+		var items = await inbox.GetQueryableAsync();
+		var auditVisibility = LazyServiceProvider.LazyGetRequiredService<FinanceAuditNotificationVisibility>();
+		var ownerItems = items.Where(item => item.TenantId == owner.TenantId && item.UserId == owner.UserId && !item.IsDeleted);
+		var hasAudit = await AsyncExecuter.AnyAsync(ownerItems.Where(item => item.SourceType == FinanceAuditNotificationEvents.Source), cancellationToken);
+		var auditKeys = hasAudit ? await auditVisibility.ReadableKeysAsync(staffOnly: !owner.IsVerifiedPortalAccount) : [];
+		var visibleAuditIds = ownerItems.Where(_ => false).Select(x => x.Id);
+		if (auditKeys.Length != 0 && (canViewPayments || !owner.IsVerifiedPortalAccount))
+			visibleAuditIds = owner.IsVerifiedPortalAccount ? await auditVisibility.VisibleForGuardiansAsync(owner.TenantId, guardians)
+				: await auditVisibility.VisibleForStaffAsync(owner.TenantId);
+		return from item in ownerItems
 			join dispatch in await dispatches.GetQueryableAsync() on item.DispatchId equals dispatch.Id
 			join revision in await revisions.GetQueryableAsync() on dispatch.TemplateRevisionId equals revision.Id
 			where item.TenantId == owner.TenantId && item.UserId == owner.UserId && !item.IsDeleted &&
 				dispatch.TenantId == owner.TenantId && !dispatch.IsDeleted && revision.TenantId == owner.TenantId &&
 				!revision.IsDeleted &&
-				((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource) ||
+				((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource &&
+					item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource) ||
 					(owner.IsVerifiedPortalAccount && revision.RecipientKind == "Guardian")) &&
+				(item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
+					(revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&
+				(item.SourceType != FinanceNotificationEventKeys.FeeSource || canViewPayments) &&
+				(item.SourceType != FinanceAuditNotificationEvents.Source ||
+					(Enumerable.Contains(auditKeys, revision.EventKey) && visibleAuditIds.Contains(item.SourceId))) &&
 				(item.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource ? !item.StudentId.HasValue :
 				 revision.IsPublished && (revision.RecipientKind == "Guardian" ? item.StudentId.HasValue && guardians.Contains(item.StudentId.Value) :
 				 revision.RecipientKind == "StudentAccount" ? item.StudentId.HasValue && self.Contains(item.StudentId.Value) : true))

@@ -22,14 +22,19 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
 
+// Employee activation tests depend on seeded payroll configuration that other suites change.
+public sealed class EmployeeStatusApiTestFactory : ShikshaMitraApiTestFactory
+{
+}
+
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase
+public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<EmployeeStatusApiTestFactory>
 {
 	private const string BaseUrl = "/api/employees";
 	private static readonly DateOnly TestEffectiveDate = new(2026, 5, 31);
 
-	public EmployeeStatusApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
+	public EmployeeStatusApi_Tests(EmployeeStatusApiTestFactory factory) : base(factory) { }
 
 	#region Tier 0 — Critical
 

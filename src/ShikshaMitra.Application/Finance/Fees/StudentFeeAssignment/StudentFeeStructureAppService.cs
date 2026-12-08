@@ -13,6 +13,7 @@ using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 using ShikshaMitra.Students;
@@ -140,6 +141,7 @@ public partial class StudentFeeStructureAppService(
 		if (input.EditAssignmentId.HasValue)
 		{
 			var corrected = await CommitCorrectionAsync(input, prepared, existing!, assignment, commandFingerprint);
+			await AuditAssignmentAsync(assignment, FinanceAuditActions.Update);
 			await uow.CompleteAsync();
 			return corrected;
 		}
@@ -171,9 +173,15 @@ public partial class StudentFeeStructureAppService(
 		var student = await studentRepository.GetForFeeAssignmentAsync(input.StudentId)
 			?? throw new BusinessException(AssignmentErrorCodes.EnrollmentRequired);
 		if (student.AcademicYearId == input.AcademicYearId) student.AssignFeeStructure(structure.Id);
+		await AuditAssignmentAsync(assignment, FinanceAuditActions.Create);
 		await uow.CompleteAsync();
 		return new AssignmentCommitResultDto { AssignmentId = id, Assignment = prepared.Preview };
 	}
+
+	private Task<FinanceAuditWriteResult> AuditAssignmentAsync(StudentFeeStructure assignment, string action) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(assignment.AcademicYearId,
+			FinanceAuditEntityTypes.FeeAssignment, assignment.Id, "Fee structure assignment", action,
+			"Student fee structure assignment changed.", new FinanceAuditStudentContext { StudentId = assignment.StudentId });
 
 	private async Task<AssignmentCommitResultDto> ExistingResultAsync(StudentFeeStructure existing, string fingerprint)
 	{

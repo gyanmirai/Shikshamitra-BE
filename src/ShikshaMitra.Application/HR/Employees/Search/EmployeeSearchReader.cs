@@ -23,7 +23,8 @@ public class EmployeeSearchReader(
 	{
 		var queryable = await employeeRepository.GetQueryableAsync();
 		queryable = await visibilityService.ApplyVisibilityScopeAsync(queryable);
-		queryable = await EmployeeSearchQuery.ApplyFiltersAsync(queryable, input, organizationScopeResolver);
+		queryable = await EmployeeSearchQuery.ApplyFiltersAsync(queryable, input, organizationScopeResolver,
+			DateOnly.FromDateTime(Clock.Now.ToUniversalTime()));
 		queryable = await ApplyStandardFilterAsync(queryable, input.StandardId);
 		var pageSize = Math.Clamp(input.MaxResultCount, 1, 50);
 
@@ -54,7 +55,8 @@ public class EmployeeSearchReader(
 	{
 		var queryable = await employeeRepository.GetQueryableAsync();
 		queryable = await visibilityService.ApplyVisibilityScopeAsync(queryable);
-		queryable = await EmployeeSearchQuery.ApplyFiltersAsync(queryable, input, organizationScopeResolver);
+		queryable = await EmployeeSearchQuery.ApplyFiltersAsync(queryable, input, organizationScopeResolver,
+			DateOnly.FromDateTime(Clock.Now.ToUniversalTime()));
 		queryable = await ApplyStandardFilterAsync(queryable, input.StandardId);
 
 		var totalCount = await AsyncExecuter.CountAsync(queryable);

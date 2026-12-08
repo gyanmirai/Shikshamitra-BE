@@ -9,6 +9,7 @@ using ShikshaMitra.Students.StudentRecords;
 using ShikshaMitra.Students.ValueObjects;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
 using Xunit;
 
@@ -16,12 +17,161 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Inline_form_uses_offering_revision_without_rewriting_submitted_evidence() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CustomRecordFixtureAsync();
+		Task SetStatus(StudentLifeCycleStatusEnum status) => WithUnitOfWorkAsync(async () =>
+		{
+			var student = await _studentRepository.GetAsync(fixture.Student.Id);
+			student.ChangeStatus(status);
+			await _studentRepository.UpdateAsync(student, autoSave: true);
+		});
+		await SetStatus(StudentLifeCycleStatusEnum.Enrolled);
+		Task<Guid> Revise(Guid parent, params string[] codes) => WithUnitOfWorkAsync(async () =>
+		{
+			var forms = GetRequiredService<IRepository<AdmissionFormDefinition, Guid>>();
+			var original = await forms.GetAsync(parent);
+			var form = new AdmissionFormDefinition(Guid.NewGuid(), TestTenantId, original.Name, original.Code, original.LayoutType, original.Version + 1, original.Id);
+			var draft = new CreateUpdateAdmissionFormDto { Sections = [new() { Code = "CUSTOM", Fields = codes.Select(code =>
+				new CreateUpdateAdmissionFormFieldDto { Code = code, FieldIdentity = $"custom:{original.Code}:{code}", BindingType = AdmissionFormBindingType.Custom,
+					TemplateParentAttestation = code == "DECLARATION_ACCEPTED" }).ToList() }] };
+			AdmissionFormMetadataStore.WriteExperience(form, draft);
+			form.Publish(TestUserId);
+			await forms.InsertAsync(form);
+			var section = new AdmissionFormSectionDefinition(Guid.NewGuid(), form.Id, "CUSTOM", "Updated details", 1, null);
+			await GetRequiredService<IRepository<AdmissionFormSectionDefinition, Guid>>().InsertAsync(section);
+			var fields = GetRequiredService<IRepository<AdmissionFormFieldDefinition, Guid>>();
+			foreach (var code in codes)
+				await fields.InsertAsync(new(Guid.NewGuid(), form.Id, section.Id, code, code,
+					code switch { "DECLARATION_ACCEPTED" => AdmissionFormFieldType.Checkbox, "PHOTO_CONSENT" => AdmissionFormFieldType.Select, _ => AdmissionFormFieldType.Text },
+					AdmissionFormBindingType.Custom, code, true, false, 1, null, null, null, null, null, null));
+			var offerings = GetRequiredService<IRepository<AdmissionOffering, Guid>>();
+			var offering = await offerings.GetAsync((await _applicationRepository.GetAsync(fixture.ApplicationId)).AdmissionOfferingId);
+			offering.ConfigureReferences(offering.WorkflowDefinitionId, offering.InquiryFormDefinitionId, form.Id);
+			await offerings.UpdateAsync(offering);
+			return form.Id;
+		});
+		var directory = GetRequiredService<IStudentDirectoryAppService>();
+		var offering = await WithUnitOfWorkAsync(async () =>
+			await _offeringRepository.GetAsync((await _applicationRepository.GetAsync(fixture.ApplicationId)).AdmissionOfferingId));
+		var firstStudent = await CreateExistingStudentAsync(offering, "Aardvark CustomRecord", "Student");
+		await GrantCompletedRecordAsync(firstStudent);
+		var ordinaryPage = await directory.GetListAsync(new() { AcademicYearId = fixture.Student.AcademicYearId, Search = "CustomRecord", MaxResultCount = 1 });
+		ordinaryPage.TotalCount.ShouldBe(2);
+		ordinaryPage.Items.Single().StudentId.ShouldBe(firstStudent.Id);
+		var pendingFilter = new StudentDirectoryColumnFilterDto { Column = "status", Operator = "equals", Value = "detailsPending" };
+		Task<PagedResultDto<StudentDirectoryItemDto>> FilterPendingAsync(bool include = false, string? name = null, int skip = 0) =>
+			directory.GetListAsync(new()
+			{
+				AcademicYearId = fixture.Student.AcademicYearId, Search = "CustomRecord", MaxResultCount = 1, SkipCount = skip,
+				IncludePendingDetails = include, ColumnFilters = name == null ? [pendingFilter] :
+					[pendingFilter, new() { Column = "name", Operator = "startsWith", Value = name }]
+			});
+		async Task<int?> GetPendingCountAsync(bool include = true) => (await directory.GetListAsync(new()
+			{ StudentId = fixture.Student.Id, IncludePendingDetails = include })).Items.Single().PendingDetailsCount;
+		(await GetPendingCountAsync()).ShouldBeNull();
+		var formId = await Revise(fixture.DefinitionId, "BLOOD", "PRIOR_SCHOOL", "BUS_STOP", "DECLARATION_ACCEPTED", "PHOTO_CONSENT");
+		(await GetPendingCountAsync(false)).ShouldBeNull();
+		(await GetPendingCountAsync()).ShouldBe(3);
+		var filteredPage = await FilterPendingAsync();
+		filteredPage.TotalCount.ShouldBe(1);
+		filteredPage.Items.Single().StudentId.ShouldBe(fixture.Student.Id);
+		filteredPage.Items.Single().PendingDetailsCount.ShouldBeNull();
+		var combinedPage = await FilterPendingAsync(true, "CustomRecord");
+		combinedPage.Items.Single().PendingDetailsCount.ShouldBe(3);
+		(await FilterPendingAsync(name: "Aardvark")).TotalCount.ShouldBe(0);
+		var secondPage = await FilterPendingAsync(skip: 1);
+		secondPage.TotalCount.ShouldBe(1);
+		secondPage.Items.ShouldBeEmpty();
+		var unassigned = Guid.NewGuid();
+		await EnsureTestIdentityUserAsync(unassigned, $"pending-unassigned-{unassigned:N}");
+		using (_principalAccessor.Change(ProfilePrincipal(unassigned)))
+			(await FilterPendingAsync()).TotalCount.ShouldBe(0);
+		await SetStatus(StudentLifeCycleStatusEnum.InActive);
+		(await GetPendingCountAsync()).ShouldBeNull();
+		(await FilterPendingAsync()).TotalCount.ShouldBe(0);
+		await SetStatus(StudentLifeCycleStatusEnum.Enrolled);
+		var details = await GetRequiredService<IStudentRecordDetailsAppService>().GetAsync(fixture.Student.Id);
+		var current = details.FormSources.Single();
+		current.Definition!.Id.ShouldBe(formId);
+		current.CurrentValues["BLOOD"].GetString().ShouldBe("B+");
+		current.CurrentValues["BUS_STOP"].ValueKind.ShouldBe(JsonValueKind.Null);
+		current.FormEditableFieldCodes.ShouldNotContain("DECLARATION_ACCEPTED");
+		current.NotCollectedFieldCodes.ShouldContain("DECLARATION_ACCEPTED");
+		current.FormEditableFieldCodes.ShouldContain("PHOTO_CONSENT");
+		current.PreviousDetails.ShouldContain(item => item.Label == "PICKUP" && item.Value.GetString() == "Satellite");
+		current.SubmittedDetails.ShouldContain(item => item.Label == "PICKUP" && item.Value.GetString() == "Satellite");
+		var original = details.RegistrationSources.Single();
+		original.Definition!.Id.ShouldBe(fixture.DefinitionId);
+		original.OriginalValues["PICKUP"].GetString().ShouldBe("Satellite");
+		var service = GetRequiredService<IStudentRecordFormAppService>();
+		(await service.SaveAsync(fixture.Student.Id, InlineFormEdit(await service.GetSnapshotAsync(fixture.Student.Id),
+			("PRIOR_SCHOOL", JsonValue.Create("Riverside"))))).Status.ShouldBe("Applied");
+		(await GetPendingCountAsync()).ShouldBe(2);
+		var updated = await GetRequiredService<IStudentRecordDetailsAppService>().GetAsync(fixture.Student.Id);
+		updated.FormSources.Single().CurrentValues["PRIOR_SCHOOL"].GetString().ShouldBe("Riverside");
+		updated.RegistrationSources.Single().OriginalValues.ShouldNotContainKey("PRIOR_SCHOOL");
+		var stale = await service.GetSnapshotAsync(fixture.Student.Id);
+		await Revise(formId, "BLOOD", "BUS_STOP");
+		var latest = (await GetRequiredService<IStudentRecordDetailsAppService>().GetAsync(fixture.Student.Id)).FormSources.Single();
+		latest.PreviousDetails.ShouldContain(item => item.Label == "PRIOR_SCHOOL" && item.Value.GetString() == "Riverside");
+		latest.CurrentValues.ShouldNotContainKey("PRIOR_SCHOOL");
+		(await Should.ThrowAsync<BusinessException>(() => service.SaveAsync(fixture.Student.Id, InlineFormEdit(stale,
+			("BUS_STOP", JsonValue.Create("West")))))).Code.ShouldBe("Students:Records:StaleSnapshot");
+		(await GetPendingCountAsync()).ShouldBe(1);
+		var mask = StudentRecordsPolicy.Starter();
+		mask.Access.Masks = [new() { FieldGroup = "Bank", AllowedRoleNames = ["other-role"] }];
+		await SetInlineFormPolicyAsync(mask, 2);
+		var restricted = (await GetRequiredService<IStudentRecordDetailsAppService>().GetAsync(fixture.Student.Id)).FormSources.Single();
+		(await GetPendingCountAsync()).GetValueOrDefault().ShouldBe(0);
+		(await FilterPendingAsync()).TotalCount.ShouldBe(0);
+		restricted.FormMaskedFieldCodes.ShouldContain("BLOOD");
+		restricted.PreviousDetails.ShouldNotContain(item => item.Label == "PICKUP" || item.Label == "PRIOR_SCHOOL");
+		restricted.SubmittedDetails.ShouldNotContain(item => item.Label == "PICKUP");
+		await SetInlineFormPolicyAsync(StudentRecordsPolicy.Starter(), 3);
+		(await service.SaveAsync(fixture.Student.Id, InlineFormEdit(await service.GetSnapshotAsync(fixture.Student.Id),
+			("BUS_STOP", JsonValue.Create("West"))))).Status.ShouldBe("Applied");
+		(await GetPendingCountAsync()).ShouldBeNull();
+		(await FilterPendingAsync()).TotalCount.ShouldBe(0);
+	});
+
 	private static SaveStudentRecordFormDto InlineFormEdit(StudentRecordSectionSnapshotDto snapshot, params (string Code, JsonNode? Value)[] values)
 	{
 		var payload = JsonNode.Parse(snapshot.Data.GetRawText())!;
 		foreach (var value in values) payload["sources"]![0]!["values"]![value.Code] = value.Value;
 		return new() { ClientKey = Guid.NewGuid().ToString("N"), Reason = "Correct retained Registration form details", ExpectedSnapshot = snapshot.Snapshot, Payload = JsonSerializer.SerializeToElement(payload) };
 	}
+
+	[Fact]
+	public Task Returning_student_keeps_both_submissions_when_the_offering_adopts_the_second_layout() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CustomRecordFixtureAsync();
+		await AddCustomReturningSubmissionAsync(fixture.Student, fixture.DefinitionId, fixture.ApplicationId, false);
+		var target = await WithUnitOfWorkAsync(async () =>
+		{
+			var submitted = await GetRequiredService<StudentRecordRegistrationReader>().GetAsync(fixture.Student.Id);
+			var second = submitted.Single(s => !s.IsBaseline);
+			var application = await _applicationRepository.GetAsync(second.ApplicationId);
+			var offering = await _offeringRepository.GetAsync(application.AdmissionOfferingId);
+			offering.ConfigureReferences(offering.WorkflowDefinitionId, offering.InquiryFormDefinitionId, second.FormDefinitionId);
+			await _offeringRepository.UpdateAsync(offering);
+			return second.FormDefinitionId;
+		});
+		var reader = GetRequiredService<IStudentRecordDetailsAppService>();
+		var details = await reader.GetAsync(fixture.Student.Id);
+		details.FormSources.Count.ShouldBe(2);
+		details.FormSources.ShouldAllBe(s => s.Definition!.Id == target);
+		details.FormSources.Single(s => !s.IsBaseline).SubmittedDetails.ShouldContain(a => a.Label == "Second language" && a.Value.GetString() == "Hindi");
+		details.RegistrationSources.Single(s => s.IsBaseline).Definition!.Id.ShouldBe(fixture.DefinitionId);
+		details.RegistrationSources.Single(s => !s.IsBaseline).OriginalValues["NEW_FIELD"].GetString().ShouldBe("Hindi");
+		var service = GetRequiredService<IStudentRecordFormAppService>();
+		await service.SaveAsync(fixture.Student.Id, InlineFormEdit(await service.GetSnapshotAsync(fixture.Student.Id),
+			("NEW_FIELD", JsonValue.Create("French"))));
+		details = await reader.GetAsync(fixture.Student.Id);
+		details.FormSources.ShouldAllBe(s => s.CurrentValues["NEW_FIELD"].GetString() == "French");
+		details.RegistrationSources.Single(s => !s.IsBaseline).OriginalValues["NEW_FIELD"].GetString().ShouldBe("Hindi");
+	});
 
 	[Theory]
 	[InlineData(false)]

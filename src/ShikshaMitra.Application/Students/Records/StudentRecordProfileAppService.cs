@@ -113,6 +113,10 @@ public class StudentRecordProfileAppService
 			result.FirstName = result.MiddleName = result.LastName = result.GrNumber = null;
 			result.GrNo = null; result.DateOfBirth = null; result.Gender = null; result.MaskedFields.Add("Identity");
 		}
+		else if (recordsAccess.Access == "Full")
+		{
+			result.HasPhoto = !string.IsNullOrWhiteSpace(recordsAccess.Student.PhotoBlobName);
+		}
 		return result;
 	}
 }

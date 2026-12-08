@@ -16,8 +16,8 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests
 {
-	private const int ExpectedEndpointCount = 302;
-	private const string ExpectedSnapshotHash = "484ca04960fad682ceecb0a7390a224737c8cd62b5f19c1f8efe9f01f71820fa";
+	private const int ExpectedEndpointCount = 360;
+	private const string ExpectedSnapshotHash = "9fa090ca20c91700c32a956097a86a98d48e7f92c8f643e3a179a502e3bbfdf5";
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
@@ -103,11 +103,11 @@ public class HrEndpointContractSnapshotGuard_Tests
 			new PolicyPermissionExpectation("HrPolicyAssignmentAppService.cs", "GetPreviewAsync", "View"),
 			new PolicyPermissionExpectation("HrPolicySafetyAppService.cs", "PreviewPolicyImpactAsync", "PreviewImpact"),
 			new PolicyPermissionExpectation("HrPolicySafetyAppService.cs", "GetAuditSummaryAsync", "ViewAudit"),
-			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "GetListAsync", "View"),
-			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "GetAsync", "View"),
-			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "CompareAsync", "View"),
-			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "GetRestorePreviewAsync", "PreviewImpact"),
-			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "RestoreDraftAsync", "Clone"),
+			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "GetListAsync", "View", LeavePermission: "View"),
+			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "GetAsync", "View", LeavePermission: "View"),
+			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "CompareAsync", "View", LeavePermission: "View"),
+			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "GetRestorePreviewAsync", "PreviewImpact", LeavePermission: "Create"),
+			new PolicyPermissionExpectation("HrPolicyVersionAppService.cs", "RestoreDraftAsync", "Clone", LeavePermission: "Create"),
 			new PolicyPermissionExpectation("PolicyHolidayImpactAppService.cs", "GetPreviewAsync", "PreviewImpact"),
 			new PolicyPermissionExpectation("AttendanceAndLeaves/Settings/LeavePolicyAppService.cs", "GetListAsync", "View", "LeaveManagement_SettingLeavePolicy"),
 			new PolicyPermissionExpectation("AttendanceAndLeaves/Settings/LeavePolicyAppService.cs", "GetAsync", "View", "LeaveManagement_SettingLeavePolicy"),
@@ -125,6 +125,11 @@ public class HrEndpointContractSnapshotGuard_Tests
 					? Path.Combine(applicationHrRoot, expectation.FileName.Replace('/', Path.DirectorySeparatorChar))
 					: Path.Combine(policyRoot, expectation.FileName);
 				var text = File.ReadAllText(servicePath);
+				if (expectation.LeavePermission is { } leavePermission)
+				{
+					return !HasVersionPermissionCheck(text, expectation.MethodName, expectation.Permission, leavePermission);
+				}
+
 				return !HasPermissionAttributeForMethod(
 					text,
 					expectation.MethodName,
@@ -157,7 +162,7 @@ public class HrEndpointContractSnapshotGuard_Tests
 			"src",
 			"ShikshaMitra.EntityFrameworkCore",
 			"Migrations",
-			"20260804061356_v1.cs");
+			"20260810165956_Initial.cs");
 		var snapshotPath = Path.Combine(
 			repoRoot,
 			"src",
@@ -235,24 +240,17 @@ public class HrEndpointContractSnapshotGuard_Tests
 		foreach (var file in files)
 		{
 			var text = File.ReadAllText(file);
-			var classMatch = Regex.Match(
+			var classes = Regex.Matches(
 				text,
-				@"class\s+(?<class>[A-Za-z_][A-Za-z0-9_]*)",
-				RegexOptions.CultureInvariant);
-
-			if (!classMatch.Success)
-			{
-				continue;
-			}
-
-			var className = classMatch.Groups["class"].Value;
-			if (!classRoutes.TryGetValue(className, out var baseRoute))
-			{
-				continue;
-			}
+				@"^\s*public\s+(?:(?:partial|sealed|abstract)\s+)*class\s+(?<class>[A-Za-z_][A-Za-z0-9_]*)",
+				RegexOptions.CultureInvariant | RegexOptions.Multiline);
 
 			foreach (Match action in ActionStartPattern().Matches(text))
 			{
+				var className = classes.Cast<Match>().LastOrDefault(match => match.Index < action.Index)
+					?.Groups["class"].Value;
+				if (className is null || !classRoutes.TryGetValue(className, out var baseRoute)) continue;
+
 				var parameters = ReadBalancedParameters(text, action.Index + action.Length);
 				foreach (Match httpAttribute in HttpAttributePattern().Matches(action.Groups["attrs"].Value))
 				{
@@ -276,10 +274,20 @@ public class HrEndpointContractSnapshotGuard_Tests
 		foreach (var file in files)
 		{
 			var text = File.ReadAllText(file);
-			var match = ClassRoutePattern().Match(text);
-			if (match.Success)
+			foreach (Match match in ClassRoutePattern().Matches(text))
 			{
-				routes[match.Groups["class"].Value] = match.Groups["route"].Value;
+				var className = match.Groups["class"].Value;
+				var route = match.Groups["route"];
+				if (route.Success)
+				{
+					routes[className] = route.Value;
+					continue;
+				}
+
+				var constant = match.Groups["constant"].Value;
+				var declaration = Regex.Match(text, $@"\bconst\s+string\s+{constant}\s*=\s*""(?<route>[^""]+)""");
+				if (!declaration.Success) throw new InvalidOperationException($"Could not resolve {className}.{constant}.");
+				routes[className] = declaration.Groups["route"].Value;
 			}
 		}
 
@@ -287,7 +295,9 @@ public class HrEndpointContractSnapshotGuard_Tests
 	}
 
 	private static string CombineRoute(string baseRoute, string actionRoute) =>
-		$"{baseRoute.TrimEnd('/')}/{actionRoute.TrimStart('/')}".TrimEnd('/');
+		actionRoute.StartsWith("~/", StringComparison.Ordinal) ? actionRoute[2..].TrimEnd('/') :
+		actionRoute.StartsWith('/') ? actionRoute.Trim('/') :
+		$"{baseRoute.Trim('/')}/{actionRoute}".TrimEnd('/');
 
 	private static string NormalizeSignaturePart(string value) =>
 		Regex.Replace(value, @"\s+", " ", RegexOptions.CultureInvariant).Trim();
@@ -338,9 +348,19 @@ public class HrEndpointContractSnapshotGuard_Tests
 			StringComparison.Ordinal);
 	}
 
+	private static bool HasVersionPermissionCheck(string text, string method, string permission, string leavePermission)
+	{
+		var actionStart = Regex.Match(text, $@"\bpublic\s+async\s+Task[^\r\n]*\s+{method}\s*\(\s*string policyType\b[^{{]*\{{");
+		if (!actionStart.Success) return false;
+
+		return Regex.IsMatch(text[(actionStart.Index + actionStart.Length)..],
+				$@"\A\s*await CheckTypePermissionAsync\(policyType,\s*ShikshaMitraSubmodulePermissions\.HR\.Policies\.{permission},\s*ShikshaMitraSubmodulePermissions\.HR\.LeaveManagement_SettingLeavePolicy\.{leavePermission}\);") &&
+			text.Contains("AuthorizationService.CheckAsync(HrPolicyVersionProjection.NormalizePolicyType(policyType) == \"leave\" ? leave : existing)", StringComparison.Ordinal);
+	}
+
 	private static Regex ClassRoutePattern() =>
 		new(
-			@"\[Route\(""(?<route>[^""]+)""\)\][\s\S]*?class\s+(?<class>[A-Za-z_][A-Za-z0-9_]*)",
+			@"\[Route\((?:""(?<route>[^""]+)""|[A-Za-z_][A-Za-z0-9_]*\.(?<constant>[A-Za-z_][A-Za-z0-9_]*))\)\][\s\S]*?class\s+(?<class>[A-Za-z_][A-Za-z0-9_]*)",
 			RegexOptions.CultureInvariant);
 
 	private static Regex ActionStartPattern() =>
@@ -408,5 +428,6 @@ public class HrEndpointContractSnapshotGuard_Tests
 		string FileName,
 		string MethodName,
 		string Permission,
-		string PermissionRoot = "Policies");
+		string PermissionRoot = "Policies",
+		string? LeavePermission = null);
 }

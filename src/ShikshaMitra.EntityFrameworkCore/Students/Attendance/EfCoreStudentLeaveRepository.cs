@@ -131,12 +131,15 @@ public partial class EfCoreStudentLeaveRepository : EfCoreRepository<ShikshaMitr
 		Guid? standardId = null, Guid? divisionId = null, Guid? studentLeaveTypeId = null,
 		DateTimeOffset? startDate = null, DateTimeOffset? endDate = null,
 		IReadOnlyCollection<Guid>? studentIds = null, Guid? tenantId = null,
-		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null)
+		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null,
+		Guid[]? divisionIds = null)
 	{
 		var isSqlite = (await GetDbContextAsync()).Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
 		var query = ApplyFilter(await GetQueryableAsync(), filterText, studentId, educationMediumId,
 			standardId, divisionId, studentLeaveTypeId, null, isSqlite ? null : startDate,
 			isSqlite ? null : endDate, studentIds, tenantId, tableFilters, isSqlite);
+		if (divisionIds != null)
+			query = query.Where(leave => leave.DivisionId.HasValue && Enumerable.Contains(divisionIds, leave.DivisionId.Value));
 		if (isSqlite && (startDate.HasValue || endDate.HasValue || HasDeferredTableFilters(tableFilters)))
 		{
 			// SQLite cannot compare DateTimeOffset. Keep its established predicates while

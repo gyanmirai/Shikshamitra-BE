@@ -4,18 +4,24 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Timetable;
 using ShikshaMitra.Academic.Timetable.Timetables;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.StudentRecords;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.Students.StudentRecords;
+using ShikshaMitra.Students.ValueObjects;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -32,13 +38,14 @@ using Volo.Abp.MultiTenancy;
 using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.Students.Records;
 
 /// <summary>Real HTTP pipeline with the existing test authentication/grant checker and isolated SQLite data.</summary>
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.Students)]
-public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
+public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory factory, ITestOutputHelper output) : ShikshaMitraApiTestBase(factory)
 {
 	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 	private const string DirectoryView = ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View;
@@ -96,6 +103,12 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 			var timetable = new Timetable(Guid.NewGuid(), TenantId, standard.Id, division.Id);
 			timetable.AddSlot(new(Guid.NewGuid(), timetable.Id, TimetableDayOfWeek.Tuesday, 1,
 				new TimeOnly(10, 0), new TimeOnly(10, 15), SlotType.Break));
+			var subject = new Subject(Guid.NewGuid(), TenantId, "Historical mathematics", "#224466", medium.Id);
+			await services.GetRequiredService<IRepository<Subject, Guid>>().InsertAsync(subject, true);
+			var lesson = new TimetableSlot(Guid.NewGuid(), timetable.Id, TimetableDayOfWeek.Tuesday, 2,
+				new TimeOnly(10, 15), new TimeOnly(11, 0), SlotType.Period);
+			lesson.AddSubject(new(Guid.NewGuid(), lesson.Id, subject.Id));
+			timetable.AddSlot(lesson);
 			timetable.Publish();
 			await services.GetRequiredService<ITimetableRepository>().InsertAsync(timetable, true);
 			return year.Id;
@@ -103,12 +116,22 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var route = $"/api/students/records/{record.StudentId}/academic/timetable";
 		const string grants = DirectoryView + "," + ShikshaMitraSubmodulePermissions.Academics.Timetable_TimetableManagement.View;
 		using var allowed = AsActor(await CreateActorAsync(tenantWide: true), grants);
+		var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+		using var commands = new SelectCommandCapture("");
 		using var historicalResponse = await allowed.GetAsync($"{route}?academicYearId={historicalYearId}");
+		var selects = commands.Commands.ToArray();
+		output.WriteLine($"Historical timetable HTTP: {stopwatch.Elapsed.TotalMilliseconds:F0} ms, {selects.Length} SELECT commands");
 		historicalResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await historicalResponse.Content.ReadAsStringAsync());
 		var historical = (await historicalResponse.Content.ReadFromJsonAsync<Result<StudentProfileTimetable>>(JsonOptions))!.Data!;
 		historical.Availability.ShouldBe("available");
-		historical.Periods.Single().Day.ShouldBe("Tuesday");
-		historical.Periods.Single().IsBreak.ShouldBeTrue();
+		historical.Periods.Count.ShouldBe(2);
+		historical.Periods[0].Day.ShouldBe("Tuesday");
+		historical.Periods[0].IsBreak.ShouldBeTrue();
+		historical.Periods[1].SubjectName.ShouldBe("Historical mathematics");
+		historical.Periods[1].SubjectColor.ShouldBe("#224466");
+		var week = selects.Where(sql => sql.Contains("academic_Timetables", StringComparison.Ordinal)).ShouldHaveSingleItem();
+		week.Contains("ConcurrencyStamp", StringComparison.Ordinal)
+			.ShouldBeFalse($"the week should read a projection. Total SELECTs: {selects.Length}");
 
 		using var currentResponse = await allowed.GetAsync($"{route}?academicYearId={record.YearId}");
 		currentResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await currentResponse.Content.ReadAsStringAsync());
@@ -251,6 +274,32 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Records_HTTP_profile_reports_saved_photo_presence_and_missing_photo_still_returns_not_found()
+	{
+		var record = await CreateRecordAsync();
+		var actor = await CreateActorAsync(scopeRecord: record);
+		using var client = AsActor(actor, DirectoryView);
+		var route = $"/api/students/records/{record.StudentId}";
+		using var emptyProfile = await client.GetAsync(route + "/profile");
+		emptyProfile.StatusCode.ShouldBe(HttpStatusCode.OK, await emptyProfile.Content.ReadAsStringAsync());
+		(await emptyProfile.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("data").GetProperty("hasPhoto").GetBoolean().ShouldBeFalse();
+		using var missingPhoto = await client.GetAsync(route + "/photo");
+		missingPhoto.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+		await InTenantAsync(TenantId, async services =>
+		{
+			var repository = services.GetRequiredService<IStudentRepository>();
+			var student = await repository.GetInquiryForUpdateAsync(record.StudentId);
+			student.ShouldNotBeNull().SetPhotoBlobName($"test-photos/{record.StudentId}.jpg");
+			await repository.UpdateAsync(student, autoSave: true);
+			return true;
+		});
+		using var savedProfile = await client.GetAsync(route + "/profile");
+		savedProfile.StatusCode.ShouldBe(HttpStatusCode.OK, await savedProfile.Content.ReadAsStringAsync());
+		(await savedProfile.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("data").GetProperty("hasPhoto").GetBoolean().ShouldBeTrue();
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
 	public async Task Records_HTTP_division_change_returns_only_same_class_options_and_refuses_a_different_class()
 	{
 		var record = await CreateRecordAsync(); var actor = await CreateActorAsync(scopeRecord: record);
@@ -288,6 +337,191 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 			(await services.GetRequiredService<IRepository<StudentRecordChange, Guid>>().CountAsync(c => c.StudentId == record.StudentId && c.ClientKey == key)).ShouldBe(0);
 			await AssertUnchangedClassAsync(services, record); return true;
 		});
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Records_HTTP_GR_review_reopens_the_pending_request_and_filters_before_paging()
+	{
+		const string route = "/api/students/records/changes";
+		const string view = ShikshaMitraSubmodulePermissions.Students.Records_Changes.View;
+		const string grants = view + "," + ShikshaMitraSubmodulePermissions.Students.Records_Changes.Add;
+		var record = await CreateRecordAsync();
+		var requesterId = await CreateActorAsync(scopeRecord: record);
+		var reviewerId = await CreateActorAsync(scopeRecord: record);
+		await InTenantAsync(TenantId, async services =>
+		{
+			var users = services.GetRequiredService<IdentityUserManager>();
+			(await users.AddToRoleAsync((await users.FindByIdAsync(reviewerId.ToString()))!, "admin")).Succeeded.ShouldBeTrue();
+			return true;
+		});
+
+		using var requester = AsActor(requesterId, grants);
+		using var reviewer = AsActor(reviewerId, grants);
+		using var viewOnly = AsActor(reviewerId, view);
+		using var denied = AsActor(reviewerId, DirectoryView);
+		using var preview = await requester.GetAsync($"{route}/students/{record.StudentId}/snapshot/gr-number");
+		preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+		var snapshot = (await preview.Content.ReadFromJsonAsync<StudentRecordSectionSnapshotDto>(JsonOptions))!;
+		var grNumber = $"GR-{Guid.NewGuid():N}";
+		using var submitted = await requester.PostAsJsonAsync(route, new CreateStudentRecordChangeDto
+		{
+			StudentId = record.StudentId, Section = "gr-number", ClientKey = Guid.NewGuid().ToString("N"),
+			ExpectedSnapshot = snapshot.Snapshot, Reason = "Assign missing GR number from the verified register",
+			Payload = JsonSerializer.SerializeToElement(new { mode = "manual", grNumber, registerReference = "Register page 42" })
+		}, JsonOptions);
+		submitted.StatusCode.ShouldBe(HttpStatusCode.OK, await submitted.Content.ReadAsStringAsync());
+		var pending = (await submitted.Content.ReadFromJsonAsync<StudentRecordChangeDto>(JsonOptions))!;
+		pending.Status.ShouldBe("Pending");
+		pending.CanApprove.ShouldBeFalse();
+		pending.CanCancel.ShouldBeTrue();
+
+		var familyYearId = await InTenantAsync(TenantId, async services =>
+		{
+			var familyYear = await services.GetRequiredService<AcademicYearManager>()
+				.CreateAsync($"Family review {Guid.NewGuid():N}", new DateTime(2018, 6, 1), new DateTime(2019, 5, 31));
+			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(familyYear, true);
+			var changes = services.GetRequiredService<IRepository<StudentRecordChange, Guid>>();
+			var now = DateTimeOffset.UtcNow;
+			StudentRecordChange NewChange(string section, string action, int approvals, DateTimeOffset effectiveAt,
+				string before = "{}", string proposed = "{}") =>
+				new(Guid.NewGuid(), TenantId, record.StudentId, section == "family" ? familyYear.Id : record.YearId, requesterId, section, action,
+					Guid.NewGuid().ToString("N"), "Existing record history", before, proposed, "{}", null,
+					approvals == 0 ? "[]" : "[{\"roleNames\":[\"admin\"]}]", approvals, effectiveAt);
+			var completed = NewChange("gr-number", "Correction", 0, now);
+			completed.Apply(now);
+			await changes.InsertAsync(completed, true);
+			var scheduled = NewChange("family", "Guardian", 0, now.AddDays(2),
+				"""{"fatherDetails":{"email":"FATHER@example.test","contactNo":"1111111111"}}""",
+				"""{"fatherDetails":{"email":"father@example.test","contactNo":"2222222222"}}""");
+			scheduled.Schedule();
+			await changes.InsertAsync(scheduled, true);
+			await changes.InsertAsync(NewChange("family", "Guardian", 1, now,
+				"""{"fatherDetails":null,"motherDetails":{"email":"old@example.test"}}""",
+				"""{"fatherDetails":{"email":"new@example.test"},"motherDetails":null}"""), true);
+			await changes.InsertAsync(NewChange("family", "Guardian", 0, now), true);
+
+			var policy = StudentRecordsPolicy.Starter();
+			policy.Access.Masks.Add(new() { FieldGroup = "Guardian", AllowedRoleNames = ["admin"] });
+			var configuration = new StudentRecordsConfiguration(Guid.NewGuid(), TenantId, familyYear.Id, policy.ToJson());
+			var configurations = services.GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>();
+			await configurations.InsertAsync(configuration, true);
+			var version = new StudentRecordsPolicyVersion(Guid.NewGuid(), TenantId, configuration.Id, familyYear.Id, 1, policy.ToJson());
+			await services.GetRequiredService<IRepository<StudentRecordsPolicyVersion, Guid>>().InsertAsync(version, true);
+			configuration.Publish(version.Id);
+			await configurations.UpdateAsync(configuration, true);
+			return familyYear.Id;
+		});
+
+		var filteredRoute = $"{route}?studentId={record.StudentId}&section=gr-number&inProgressOnly=true&maxResultCount=1";
+		using var deniedList = await denied.GetAsync(filteredRoute);
+		deniedList.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var matching = (await reviewer.GetFromJsonAsync<PagedResultDto<StudentRecordChangeDto>>(filteredRoute, JsonOptions))!;
+		matching.TotalCount.ShouldBe(1);
+		matching.Items.ShouldHaveSingleItem().Id.ShouldBe(pending.Id);
+		matching.Items[0].CanApprove.ShouldBeTrue();
+		var familyRoute = $"{route}?studentId={record.StudentId}&section=family&inProgressOnly=true";
+		using var familyResponse = await viewOnly.GetAsync(familyRoute);
+		familyResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await familyResponse.Content.ReadAsStringAsync());
+		var familyJson = await familyResponse.Content.ReadAsStringAsync();
+		familyJson.ShouldNotContain("example.test");
+		var family = JsonSerializer.Deserialize<PagedResultDto<StudentRecordChangeDto>>(familyJson, JsonOptions)!;
+		family.Items.Select(x => x.Status).ShouldBe(["Approved", "Pending", "Scheduled"], ignoreOrder: true);
+		family.Items.Single(x => x.Status == "Pending").FamilyEmailRelationships.ShouldBe(["father", "mother"]);
+		family.Items.Single(x => x.Status == "Scheduled").FamilyEmailRelationships!.ShouldBeEmpty();
+		using var unscopedFamily = await viewOnly.GetAsync($"{route}?academicYearId={familyYearId}&section=family&inProgressOnly=true");
+		unscopedFamily.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var unscopedJson = await unscopedFamily.Content.ReadAsStringAsync();
+		unscopedJson.ShouldNotContain("familyEmailRelationships");
+		JsonSerializer.Deserialize<PagedResultDto<StudentRecordChangeDto>>(unscopedJson, JsonOptions)!.Items.Count.ShouldBe(3);
+		using var maskedFamily = await requester.GetAsync(familyRoute);
+		maskedFamily.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var maskedJson = await maskedFamily.Content.ReadAsStringAsync();
+		maskedJson.ShouldNotContain("familyEmailRelationships");
+		var masked = JsonSerializer.Deserialize<PagedResultDto<StudentRecordChangeDto>>(maskedJson, JsonOptions)!;
+		masked.Items.Count.ShouldBe(3);
+		masked.Items.ShouldAllBe(x => x.PayloadMasked);
+
+		var reopened = (await reviewer.GetFromJsonAsync<StudentRecordChangeDto>($"{route}/{pending.Id}", JsonOptions))!;
+		reopened.CanApprove.ShouldBeTrue();
+		reopened.Proposed!.Value.GetProperty("grNumber").GetString().ShouldBe(grNumber);
+		var decision = new StudentRecordDecisionDto { Reason = "Verified register page 42", ConcurrencyStamp = reopened.ConcurrencyStamp };
+		using var forbiddenApproval = await viewOnly.PostAsJsonAsync($"{route}/{pending.Id}/approve", decision, JsonOptions);
+		forbiddenApproval.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var selfApproval = await requester.PostAsJsonAsync($"{route}/{pending.Id}/approve", decision, JsonOptions);
+		(await selfApproval.Content.ReadAsStringAsync()).ShouldContain("Students:Records:ApproverRequired");
+		using var approved = await reviewer.PostAsJsonAsync($"{route}/{pending.Id}/approve", decision, JsonOptions);
+		approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+		var applied = (await approved.Content.ReadFromJsonAsync<StudentRecordChangeDto>(JsonOptions))!;
+		applied.Id.ShouldBe(pending.Id);
+		applied.Status.ShouldBe("Applied");
+		applied.Decisions.ShouldHaveSingleItem().ActorId.ShouldBe(reviewerId);
+		var remaining = (await reviewer.GetFromJsonAsync<PagedResultDto<StudentRecordChangeDto>>(filteredRoute, JsonOptions))!;
+		remaining.TotalCount.ShouldBe(0);
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task Records_HTTP_family_email_approval_updates_profile_details_and_retains_history()
+	{
+		const string changes = "/api/students/records/changes";
+		const string grants = DirectoryView + ",Students.Records.Changes.View,Students.Records.Changes.Add";
+		const string email = "approved-father@example.test";
+		const string reason = "Add the missing email for the main school contact";
+		var record = await CreateRecordAsync(new ParentGuardianDetails("Saved Father", null, null, null, "9000000002",
+			null, null, null, null, null, null, null, null));
+		var requesterId = await CreateActorAsync(scopeRecord: record);
+		var reviewerId = await CreateActorAsync(scopeRecord: record);
+		await InTenantAsync(TenantId, async services =>
+		{
+			var users = services.GetRequiredService<IdentityUserManager>();
+			(await users.AddToRoleAsync((await users.FindByIdAsync(reviewerId.ToString()))!, "admin")).Succeeded.ShouldBeTrue();
+			return true;
+		});
+
+		using var requester = AsActor(requesterId, grants);
+		using var reviewer = AsActor(reviewerId, grants);
+		var detailsUrl = $"/api/students/records/{record.StudentId}/details?academicYearId={record.YearId}";
+		async Task<string?> ReadMainContactEmailAsync()
+		{
+			var details = (await requester.GetFromJsonAsync<Result<StudentRecordDetailsDto>>(detailsUrl, JsonOptions))!.Data!;
+			var family = details.StructuredSections.Single(section => section.Section == "family").Data!.Value;
+			family.GetProperty("mainContactRelationship").GetString().ShouldBe("father");
+			return family.GetProperty("fatherDetails").GetProperty("email").GetString();
+		}
+		(await ReadMainContactEmailAsync()).ShouldBeNullOrEmpty();
+		var snapshot = (await requester.GetFromJsonAsync<StudentRecordSectionSnapshotDto>(
+			$"{changes}/students/{record.StudentId}/snapshot/family", JsonOptions))!;
+		var payload = JsonNode.Parse(snapshot.Data.GetRawText())!.AsObject();
+		payload["fatherDetails"]!["email"] = email;
+		using var submitted = await requester.PostAsJsonAsync(changes, new CreateStudentRecordChangeDto
+		{
+			StudentId = record.StudentId, Section = "family", ClientKey = Guid.NewGuid().ToString("N"),
+			ExpectedSnapshot = snapshot.Snapshot, Reason = reason, Payload = JsonSerializer.SerializeToElement(payload)
+		}, JsonOptions);
+		submitted.StatusCode.ShouldBe(HttpStatusCode.OK, await submitted.Content.ReadAsStringAsync());
+		var pending = (await submitted.Content.ReadFromJsonAsync<StudentRecordChangeDto>(JsonOptions))!;
+		pending.Status.ShouldBe("Pending");
+		pending.CanApprove.ShouldBeFalse();
+		(await ReadMainContactEmailAsync()).ShouldBeNullOrEmpty();
+
+		var reopened = (await reviewer.GetFromJsonAsync<StudentRecordChangeDto>($"{changes}/{pending.Id}", JsonOptions))!;
+		reopened.CanApprove.ShouldBeTrue();
+		using var approved = await reviewer.PostAsJsonAsync($"{changes}/{pending.Id}/approve", new StudentRecordDecisionDto
+		{
+			ConcurrencyStamp = reopened.ConcurrencyStamp, Reason = "Verified the email correction"
+		}, JsonOptions);
+		approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
+		(await ReadMainContactEmailAsync()).ShouldBe(email);
+
+		var history = (await requester.GetFromJsonAsync<PagedResultDto<StudentRecordChangeDto>>(
+			$"{changes}?studentId={record.StudentId}&section=family", JsonOptions))!;
+		var entry = history.Items.ShouldHaveSingleItem();
+		entry.Id.ShouldBe(pending.Id);
+		entry.Status.ShouldBe("Applied");
+		entry.Reason.ShouldBe(reason);
+		var audit = (await requester.GetFromJsonAsync<StudentRecordChangeDto>($"{changes}/{entry.Id}", JsonOptions))!;
+		audit.Decisions.ShouldHaveSingleItem().ActorId.ShouldBe(reviewerId);
+		audit.Before!.Value.GetProperty("fatherDetails").GetProperty("email").GetString().ShouldBeNullOrEmpty();
+		audit.Proposed!.Value.GetProperty("fatherDetails").GetProperty("email").GetString().ShouldBe(email);
 	}
 
 	[Fact, TestTier(TestTraits.Tiers.Critical)]
@@ -447,6 +681,106 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		});
 	}
 
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task People_search_requires_a_directory_grant_and_student_scope()
+	{
+		const string staffView = ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View;
+		var record = await CreateRecordAsync();
+		var name = record.Name;
+		var actor = await CreateActorAsync(scopeRecord: record);
+		using var none = AsActor(actor, ShikshaMitraModulePermissions.Students);
+		using var staffOnly = AsActor(actor, staffView);
+		using var scoped = AsActor(actor, DirectoryView);
+		using var unscoped = AsActor(await CreateActorAsync(), DirectoryView);
+		var input = new { Query = name, Scope = "all", AcademicYearId = record.YearId };
+
+		(await none.PostAsJsonAsync("/api/people-search", input, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await staffOnly.PostAsJsonAsync("/api/people-search", new { Query = name, Scope = "students" }, JsonOptions))
+			.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		using var allowedResult = await scoped.PostAsJsonAsync("/api/people-search", input, JsonOptions);
+		allowedResult.StatusCode.ShouldBe(HttpStatusCode.OK, await allowedResult.Content.ReadAsStringAsync());
+		allowedResult.Headers.CacheControl!.NoStore.ShouldBeTrue();
+		var allowed = await allowedResult.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		var student = allowed.GetProperty("students").EnumerateArray().Single(row => row.GetProperty("id").GetGuid() == record.StudentId);
+		student.GetProperty("boardName").GetString().ShouldBe(record.BoardName);
+		allowed.GetProperty("staff").GetArrayLength().ShouldBe(0);
+
+		using var unscopedResult = await unscoped.PostAsJsonAsync("/api/people-search", input, JsonOptions);
+		unscopedResult.StatusCode.ShouldBe(HttpStatusCode.OK, await unscopedResult.Content.ReadAsStringAsync());
+		var denied = await unscopedResult.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		denied.GetProperty("students").GetArrayLength().ShouldBe(0);
+	}
+
+	[Fact, TestTier(TestTraits.Tiers.Important)]
+	public async Task People_search_matches_staff_ID_and_rejects_an_oversized_query()
+	{
+		var employee = await ShikshaMitra.HR.Employees.EmployeeTestHelper.CreateEmployeeAsync(Client, "PeopleSearch");
+		var code = employee.EmployeeCode;
+		using var staff = AsActor(await CreateActorAsync(tenantWide: true), ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		using var match = await staff.PostAsJsonAsync("/api/people-search", new { Query = code, Scope = "staff" }, JsonOptions);
+		match.StatusCode.ShouldBe(HttpStatusCode.OK, await match.Content.ReadAsStringAsync());
+		var results = await match.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		results.GetProperty("staff")[0].GetProperty("id").GetGuid().ShouldBe(employee.Id);
+		results.GetProperty("staff")[0].TryGetProperty("email", out _).ShouldBeFalse();
+		results.GetProperty("students").GetArrayLength().ShouldBe(0);
+
+		const string staffView = ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View;
+		using var unscoped = AsActor(await CreateActorAsync(), staffView);
+		using var restricted = await unscoped.PostAsJsonAsync("/api/people-search", new { Query = code, Scope = "staff" }, JsonOptions);
+		restricted.StatusCode.ShouldBe(HttpStatusCode.OK, await restricted.Content.ReadAsStringAsync());
+		(await restricted.Content.ReadFromJsonAsync<JsonElement>(JsonOptions)).GetProperty("staff").GetArrayLength().ShouldBe(0);
+
+		using var inactive = AsActor(await CreateActorAsync(tenantWide: true, active: false), staffView);
+		using var inactiveResponse = await inactive.PostAsJsonAsync("/api/people-search", new { Query = code, Scope = "staff" }, JsonOptions);
+		inactiveResponse.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		using var invalid = await staff.PostAsJsonAsync("/api/people-search", new { Query = new string('a', 81), Scope = "staff" }, JsonOptions);
+		invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+
+	[Fact, TestTier(TestTraits.Tiers.Critical)]
+	public async Task People_search_excludes_students_with_a_published_identity_mask()
+	{
+		var name = $"MaskedSearch-{Guid.NewGuid():N}";
+		var yearId = await InTenantAsync(TenantId, async services =>
+		{
+			var year = await services.GetRequiredService<AcademicYearManager>()
+				.CreateAsync(name, new DateTime(1999, 6, 1), new DateTime(2000, 5, 31));
+			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, true);
+			var board = await services.GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE);
+			await services.GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(board, true);
+			var medium = await services.GetRequiredService<EducationMediumManager>().CreateAsync(board.Id, "Masked English");
+			await services.GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(medium, true);
+			var stage = await services.GetRequiredService<EducationMediumStageManager>().CreateAsync(medium.Id, "Masked stage");
+			await services.GetRequiredService<IRepository<EducationMediumStage, Guid>>().InsertAsync(stage, true);
+			var student = new Student(Guid.NewGuid(), TenantId, name, null, "Student", year.Id, board.Id,
+				medium.Id, stage.Id, status: StudentLifeCycleStatusEnum.Enrolled);
+			await services.GetRequiredService<IStudentRepository>().InsertAsync(student, true);
+			var approved = new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, student.Id,
+				Guid.Parse(TestAuthHandler.TestUserId), "Verified masked search fixture", null);
+			approved.Decide(Guid.NewGuid(), true, "Verified by a different reviewer", DateTime.UtcNow);
+			await services.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>().InsertAsync(approved, true);
+
+			var policy = StudentRecordsPolicy.Starter();
+			policy.Access.Masks.Add(new() { FieldGroup = "Identity", AllowedRoleNames = ["UnassignedSearchRole"] });
+			var config = new StudentRecordsConfiguration(Guid.NewGuid(), TenantId, year.Id, policy.ToJson());
+			var version = new StudentRecordsPolicyVersion(Guid.NewGuid(), TenantId, config.Id, year.Id, 1, policy.ToJson());
+			await services.GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>().InsertAsync(config, true);
+			await services.GetRequiredService<IRepository<StudentRecordsPolicyVersion, Guid>>().InsertAsync(version, true);
+			config.Publish(version.Id);
+			await services.GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>().UpdateAsync(config, true);
+			return year.Id;
+		});
+		using var actor = AsActor(await CreateActorAsync(tenantWide: true), DirectoryView);
+		using var response = await actor.PostAsJsonAsync("/api/people-search",
+			new { Query = name, Scope = "students", AcademicYearId = yearId }, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var result = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		result.GetProperty("students").GetArrayLength().ShouldBe(0);
+	}
+
 	private static async Task AssertUnchangedClassAsync(IServiceProvider services, RecordFixture record)
 	{
 		var query = await services.GetRequiredService<IStudentRepository>().GetQueryableAsync();
@@ -479,7 +813,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 				standardId: scopeRecord?.StandardId, description: "Isolated Records HTTP regression actor"), true);
 		return id;
 	});
-	private Task<RecordFixture> CreateRecordAsync() => InTenantAsync<RecordFixture>(TenantId, async services =>
+	private Task<RecordFixture> CreateRecordAsync(ParentGuardianDetails? father = null) => InTenantAsync<RecordFixture>(TenantId, async services =>
 	{
 		var board = await services.GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(Factory.SeededBoardId);
 		var division = await services.GetRequiredService<DivisionManager>().CreateAsync(Factory.SeededStandardId, $"Http-{Guid.NewGuid():N}", 30);
@@ -491,6 +825,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var id = Guid.NewGuid(); var name = $"RecordHttp-{id:N}";
 		var student = new Student(id, TenantId, name, null, "Student", board.AcademicYearId, board.Id, Factory.SeededMediumId, Factory.SeededMediumStageId,
 			Factory.SeededStandardId, division.Id, status: StudentLifeCycleStatusEnum.Enrolled);
+		if (father != null) student.UpdateFamilyInfo(father, null, null, null);
 		await services.GetRequiredService<IStudentRepository>().InsertAsync(student, true);
 		await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(StudentEnrollment.Create(Guid.NewGuid(), TenantId, id, board.AcademicYearId, student.StandardId, division.Id, 12), true);
 		var reviewerId = Guid.NewGuid();
@@ -498,7 +833,7 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		var historical = new StudentRecordLegacyOverride(Guid.NewGuid(), TenantId, id, Guid.Parse(TestAuthHandler.TestUserId), "Verified isolated historical school register", null);
 		historical.Decide(reviewerId, true, "Historical evidence verified", DateTime.UtcNow);
 		await services.GetRequiredService<IRepository<StudentRecordLegacyOverride, Guid>>().InsertAsync(historical, true);
-		return new(id, name, board.AcademicYearId, Factory.SeededStandardId, division.Id, target.Id, targetDivision.Id);
+		return new(id, name, board.AcademicYearId, Factory.SeededStandardId, division.Id, target.Id, targetDivision.Id, board.Name);
 	});
 	private Task<Guid> CreateDivisionAsync(Guid standardId, int strength = 30) => InTenantAsync(TenantId, async services =>
 	{
@@ -513,6 +848,6 @@ public class StudentRecordsAuthorizationApi_Tests(ShikshaMitraApiTestFactory fac
 		using var work = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
 		var result = await action(services.ServiceProvider); await work.CompleteAsync(); return result;
 	}
-	private sealed record RecordFixture(Guid StudentId, string Name, Guid YearId, Guid StandardId, Guid DivisionId, Guid TargetStandardId, Guid TargetDivisionId);
+	private sealed record RecordFixture(Guid StudentId, string Name, Guid YearId, Guid StandardId, Guid DivisionId, Guid TargetStandardId, Guid TargetDivisionId, string BoardName);
 	private sealed record TargetFixture(Guid YearId, Guid StandardId, Guid DivisionId);
 }

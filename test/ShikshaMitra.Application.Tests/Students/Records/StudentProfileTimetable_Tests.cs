@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Timetable;
 using ShikshaMitra.Academic.Timetable.Settings.LectureSlots;
 using ShikshaMitra.Academic.Timetable.Timetables;
@@ -33,16 +34,14 @@ public class StudentProfileTimetable_Tests
 	[Fact]
 	public void A_shared_elective_period_contains_only_the_selected_students_subject()
 	{
-		var weekId = Guid.NewGuid();
 		var group = Guid.NewGuid();
 		var art = Guid.NewGuid();
 		var music = Guid.NewGuid();
-		var lesson = new TimetableSlot(Guid.NewGuid(), weekId, TimetableDayOfWeek.Monday, 1,
-			new TimeOnly(9, 0), new TimeOnly(10, 0), SlotType.Period, electiveGroupId: group);
-		lesson.AddSubject(new(Guid.NewGuid(), lesson.Id, art));
-		lesson.AddSubject(new(Guid.NewGuid(), lesson.Id, music));
-		var recess = new TimetableSlot(Guid.NewGuid(), weekId, TimetableDayOfWeek.Monday, 2,
-			new TimeOnly(10, 0), new TimeOnly(10, 15), SlotType.Break);
+		var lesson = new PublishedTimetableSlot(TimetableDayOfWeek.Monday, 1, new TimeOnly(9, 0),
+			new TimeOnly(10, 0), SlotType.Period, group,
+			[new(art, "Art", null, SubjectMasterStatus.Active), new(music, "Music", null, SubjectMasterStatus.Active)]);
+		var recess = new PublishedTimetableSlot(TimetableDayOfWeek.Monday, 2, new TimeOnly(10, 0),
+			new TimeOnly(10, 15), SlotType.Break, null, []);
 
 		var artWeek = StudentProfileTimetableReader.SelectPeriods([recess, lesson], new Dictionary<Guid, Guid> { [group] = art });
 		var musicWeek = StudentProfileTimetableReader.SelectPeriods([recess, lesson], new Dictionary<Guid, Guid> { [group] = music });
@@ -58,24 +57,23 @@ public class StudentProfileTimetable_Tests
 	public void An_unapproved_or_inconsistent_elective_does_not_return_other_students_periods()
 	{
 		var group = Guid.NewGuid();
-		var slot = new TimetableSlot(Guid.NewGuid(), Guid.NewGuid(), TimetableDayOfWeek.Tuesday, 1,
-			new TimeOnly(9, 0), new TimeOnly(10, 0), SlotType.Period, electiveGroupId: group);
-		var subject = Guid.NewGuid();
-		slot.AddSubject(new(Guid.NewGuid(), slot.Id, subject));
+		var subject = new PublishedTimetableSubject(Guid.NewGuid(), "Art", null, SubjectMasterStatus.Active);
+		var slot = new PublishedTimetableSlot(TimetableDayOfWeek.Tuesday, 1, new TimeOnly(9, 0),
+			new TimeOnly(10, 0), SlotType.Period, group, [subject]);
 		var choice = new Dictionary<Guid, Guid>();
 		StudentProfileTimetableReader.SelectPeriods([slot], choice).ShouldBeNull();
 		choice[group] = Guid.NewGuid();
 		StudentProfileTimetableReader.SelectPeriods([slot], choice).ShouldBeNull();
-		choice[group] = subject;
-		slot.AddSubject(new(Guid.NewGuid(), slot.Id, subject));
-		StudentProfileTimetableReader.SelectPeriods([slot], choice).ShouldBeNull();
+		choice[group] = subject.SubjectId;
+		StudentProfileTimetableReader.SelectPeriods([slot with { Subjects = [subject, subject] }], choice)
+			.ShouldBeNull();
 	}
 
 	[Fact]
 	public void An_invalid_saved_period_is_reported_as_an_error()
 	{
-		var slot = new TimetableSlot(Guid.NewGuid(), Guid.NewGuid(), TimetableDayOfWeek.Monday, 1,
-			new TimeOnly(10, 0), new TimeOnly(9, 0), SlotType.Period);
+		var slot = new PublishedTimetableSlot(TimetableDayOfWeek.Monday, 1, new TimeOnly(10, 0),
+			new TimeOnly(9, 0), SlotType.Period, null, []);
 		var error = Should.Throw<BusinessException>(() =>
 			StudentProfileTimetableReader.SelectPeriods([slot], new Dictionary<Guid, Guid>()));
 		error.Code.ShouldBe("Academic:Timetable:InvalidStudentPeriod");

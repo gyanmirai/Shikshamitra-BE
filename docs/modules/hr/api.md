@@ -210,6 +210,9 @@ Preview reports out-of-scope codes as unknown, and confirmation rejects the enti
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
+`GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
+Calendar items return those stored dates at midnight in the existing date-time fields.
+
 ### Leave impact and immutable versions
 
 | Endpoint | Existing permission and contract |
@@ -501,14 +504,17 @@ Mark attendance additionally requires its existing View and Add grants, and open
 Overview accepts ISO `date` for attendance only.
 Staff reads additionally accept optional `isTeaching`, `educationMediumStageId`, `department`, and `shiftId`.
 Date defaults to today in IST and rejects future dates.
+The overview returns up to seven attendance days ending on the selected date, bounded by the first representable calendar date.
 Staff reads additionally accept name/code `search`, `status`, `sorting` of `name`, `name desc`, `status`, or `status desc`, nonnegative `skipCount`, and `maxResultCount` from 1 to 100.
 Name ordering uses employee ID as the final stable tie-breaker.
 Staff search and status selection narrow only the separate staff response.
 Overview attendance covers the whole authorized daily population without staff filters.
+It counts the shared attendance classifications directly and leaves stage, shift, and staff row details to the staff endpoint.
 `Review` filters secondary review flags without inventing another primary attendance status.
 
 Workforce counts eligible current staff with teaching/non-teaching totals and joins from the current IST month.
-Leave counts current pending requests using the existing approval hierarchy inside employee scope.
+Leave counts current pending requests visible through the existing Leave Center read scope.
+The count can include the viewer's own requests and does not determine which requests the viewer can approve.
 Onboarding requires `HR.Employee.EmployeeOnboarding.View` and HR-wide scope because pending applications have no reliable school/stage ownership.
 Restricted users receive Unavailable, a safe explanation, and `canOpenOnboarding=false` rather than an unscoped count or shortcut.
 Onboarding counts ReadyForOnboarding separately from Applied, Screening, Interviewing, and Offered applications; invitations and completed/rejected applications are excluded.
@@ -787,14 +793,16 @@ The statutory wage reference remains separately visible through reconciliation w
 Rates, contribution-period continuity, exemptions, and upward rounding continue to apply.
 New writes reject the retired `wageBasis` and shared `basicComponentId` contract.
 Stored legacy settings and historical snapshots remain readable without rewriting issued evidence.
-Optional `employeePercentage` and `employerPercentage` overrides require `overrideReason` and `evidenceReference`; omitted rates resolve from the statutory rule.
+Configuration saves and draft previews reject `employeePercentage` and `employerPercentage`, including when `overrideReason` and `evidenceReference` are supplied.
+New calculation settings use the contribution rates from the effective statutory rule.
 Saving configuration requires the exact Edit, Activate, and `HR.PayrollManagement.Settings.StatutorySchemes.ConfigureCalculation` capabilities plus school-wide UserScope.
 New built-in administrator roles receive ConfigureCalculation during creation; existing roles are never granted it by reseeding.
 Impact preview accepts an optional `configurationDraft`, requires ConfigureCalculation for that draft, and rejects a draft whose effective month differs from `monthYear` (`MM-yyyy`).
 Past-month configuration writes are rejected; saving versions invalidates unlocked affected payroll only.
 Payroll items expose `esiCalculationDetailsJson` and `pfEligibilityDetailsJson` containing the resolved calculation evidence.
 Locked and finalized snapshots retain their recorded settings and amounts.
-`ESI_RATE_OVERRIDE`, registration suppression, reconciliation differences, and explained enrollment-related CTC variance are visible warnings.
+`ESI_RATE_OVERRIDE` can appear on historical configurations that retain legacy override evidence.
+Registration suppression, reconciliation differences, and explained enrollment-related CTC variance are also visible warnings.
 Missing required salary rules, invalid selected components, unknown coverage, stale previews, unauthorized actions, and unexplained target variance remain blockers.
 
 ## Canonical employee statutory profile and salary documents

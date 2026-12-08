@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Diagnostics;
 
@@ -13,11 +14,13 @@ internal sealed class SelectCommandCapture : IObserver<DiagnosticListener>,
 	private readonly List<IDisposable> _subscriptions = [];
 	private readonly string _table;
 	private readonly string? _database;
+	private readonly DbConnection? _connection;
 
-	public SelectCommandCapture(string table, string? database = null)
+	public SelectCommandCapture(string table, string? database = null, DbConnection? connection = null)
 	{
 		_table = table;
 		_database = database;
+		_connection = connection;
 		_all = DiagnosticListener.AllListeners.Subscribe(this);
 	}
 
@@ -33,6 +36,7 @@ internal sealed class SelectCommandCapture : IObserver<DiagnosticListener>,
 	{
 		if (value.Key != RelationalEventId.CommandExecuted.Name || value.Value is not CommandExecutedEventData data) return;
 		if (_database != null && data.Command.Connection?.Database != _database) return;
+		if (_connection != null && !ReferenceEquals(data.Command.Connection, _connection)) return;
 		var sql = data.Command.CommandText;
 		if (sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
 			&& sql.Contains(_table, StringComparison.Ordinal))

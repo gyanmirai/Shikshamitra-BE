@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -37,16 +38,8 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Assign_Reporting_Manager()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMAssignee");
-		var managerId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMManager");
-
-		var request = new ReportingManagerRequest
-		{
-			ReportingManagerId = managerId.ToString(),
-		};
-
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/reporting-manager", request, JsonOptions);
-
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var managerId = await CreateActiveManagerAsync("RMManager");
+		await AssignManagerAsync(empId, managerId);
 	}
 
 	[Fact]
@@ -138,10 +131,8 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Assign_Then_Verify_Reporting_Manager()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMVerifyEmp");
-		var managerId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMVerifyMgr");
-
-		var request = new ReportingManagerRequest { ReportingManagerId = managerId.ToString() };
-		await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/reporting-manager", request, JsonOptions);
+		var managerId = await CreateActiveManagerAsync("RMVerifyMgr");
+		await AssignManagerAsync(empId, managerId);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/reporting-manager");
 		getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -157,18 +148,11 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reassign_Manager_From_A_To_B()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMReassignE");
-		var managerA = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMReassignA");
-		var managerB = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMReassignB");
+		var managerA = await CreateActiveManagerAsync("RMReassignA");
+		var managerB = await CreateActiveManagerAsync("RMReassignB");
 
-		await Client.PutAsJsonAsync(
-			$"{BaseUrl}/{empId}/reporting-manager",
-			new ReportingManagerRequest { ReportingManagerId = managerA.ToString() },
-			JsonOptions);
-
-		await Client.PutAsJsonAsync(
-			$"{BaseUrl}/{empId}/reporting-manager",
-			new ReportingManagerRequest { ReportingManagerId = managerB.ToString() },
-			JsonOptions);
+		await AssignManagerAsync(empId, managerA);
+		await AssignManagerAsync(empId, managerB);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/reporting-manager");
 		getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -182,25 +166,36 @@ public class ReportingManagerApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Extended)]
 	public async Task Should_Return_Correct_Count_Of_Employees_Under_Manager()
 	{
-		var managerId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMCountMgr");
+		var managerId = await CreateActiveManagerAsync("RMCountMgr");
 		var emp1 = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMCountE1");
 		var emp2 = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "RMCountE2");
 
-		await Client.PutAsJsonAsync(
-			$"{BaseUrl}/{emp1}/reporting-manager",
-			new ReportingManagerRequest { ReportingManagerId = managerId.ToString() },
-			JsonOptions);
-		await Client.PutAsJsonAsync(
-			$"{BaseUrl}/{emp2}/reporting-manager",
-			new ReportingManagerRequest { ReportingManagerId = managerId.ToString() },
-			JsonOptions);
+		await AssignManagerAsync(emp1, managerId);
+		await AssignManagerAsync(emp2, managerId);
 
 		var response = await Client.GetAsync($"{BaseUrl}/reporting-manager/{managerId}/employees");
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var body = await response.Content.ReadFromJsonAsync<EmployeesUnderManagerResponse>(JsonOptions);
 		body.ShouldNotBeNull();
-		body.Employees.Count.ShouldBeGreaterThanOrEqualTo(2);
+		body.Employees.Select(employee => employee.Id).OrderBy(id => id)
+			.ShouldBe(new[] { emp1, emp2 }.OrderBy(id => id));
 	}
 
 	#endregion
+
+	private async Task<Guid> CreateActiveManagerAsync(string fixtureName)
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, fixtureName);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, id);
+		return id;
+	}
+
+	private async Task AssignManagerAsync(Guid employeeId, Guid managerId)
+	{
+		using var response = await Client.PutAsJsonAsync(
+			$"{BaseUrl}/{employeeId}/reporting-manager",
+			new ReportingManagerRequest { ReportingManagerId = managerId.ToString() },
+			JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+	}
 }

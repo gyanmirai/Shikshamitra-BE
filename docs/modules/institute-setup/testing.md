@@ -108,10 +108,10 @@ The [frontend testing page](../../../../Shikshamitra-FE/docs/initial-setup/testi
 
 Run `dotnet test test/ShikshaMitra.Domain.Tests --filter FullyQualifiedName~AcademicNameFormatter_Tests` for all case modes, literal Default input, Unicode words, and invalid-mode handling.
 Run `dotnet test test/ShikshaMitra.Application.Tests --filter FullyQualifiedName~AcademicFieldFormattingAuthorization_Tests` for exact read/write permissions and host denial on direct calls.
-Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AcademicFieldFormattingApi_Tests` for the real GET/PUT route, default rules, tenant isolation, atomic invalid-input rejection, permissions, all four create paths, normalized duplicates/length checks, and historical-name preservation after policy changes and unrelated edits.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~FieldFormattingApi_Tests` for the formatting routes, default rules, tenant isolation, permissions, updates to saved and new records, and atomic collision rejection.
 These HTTP checks use disposable SQLite and synthetic authentication; deployed-school acceptance remains separate.
-`InitialSetupApi_Tests.FieldFormatting.cs` covers repeated raw structure drafts, legacy Default names, changes between Uppercase and CamelCase and from CamelCase to Capitalize/PascalCase, and unrelated age/strength updates without renaming saved records.
-`AcademicFieldFormattingApi_Tests` also verifies Uppercase settings round trips, creation at all four mutable levels, unchanged historical names, and rejection of mode 5 and nondefault board rules.
+`InitialSetupApi_Tests.FieldFormatting.cs` covers repeated raw structure drafts after saved names have been reformatted. Changes to age and strength reuse the existing records.
+`AcademicFieldFormattingApi_Tests` also verifies Uppercase settings round trips, creation at all four mutable levels, stability on repeated saves, and rejection of mode 5 and nondefault board rules.
 `AcademicNamePreviewApi_Tests` covers authoritative Unicode previews including accented letters, Greek, sharp S and whitespace-preserving Uppercase, literal Default and empty inputs, invalid modes and bounds, View permission, host denial, and unchanged settings.
 `AcademicNamePreviewAuthorization_Tests` checks the same authorization/tenant boundary on direct calls and verifies preview works without settings storage.
 The [frontend testing guide](../../../../Shikshamitra-FE/docs/institute-setup/testing.md) owns the popover and live-preview browser checks.

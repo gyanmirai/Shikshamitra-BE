@@ -71,4 +71,20 @@ public static partial class HRErrorCodes
 	public const string EmployeeICardAssetBlobInvalid = "HR:Employee:010304";
 	public const string EmployeeICardPdfEmployeeMissing = "HR:Employee:010305";
 	public const string EmployeeICardFieldSchemaUnsupported = "HR:Employee:010306";
+	public const string ServiceBookRecordingPaused = "HR:ServiceBook:010001";
+	public const string ServiceBookLatestVersionRequired = "HR:ServiceBook:010002";
+	public const string ServiceBookDecisionRecorded = "HR:ServiceBook:010003";
+	public const string ServiceBookProbationClosed = "HR:ServiceBook:010004";
+	public const string ServiceBookEvidenceRequired = "HR:ServiceBook:010005";
+	public const string ServiceBookMilestoneDetailsRequired = "HR:ServiceBook:010006";
+	public const string ServiceBookEffectiveDateRequired = "HR:ServiceBook:010007";
+	public const string ServiceBookHistoricalEntryRequired = "HR:ServiceBook:010008";
+	public const string ServiceBookExitTooEarly = "HR:ServiceBook:010009";
+	public const string ServiceBookProbationEndDateInvalid = "HR:ServiceBook:010010";
+	public const string ServiceBookProbationEndDateRequired = "HR:ServiceBook:010011";
+	public const string ServiceBookEvidenceSelectionInvalid = "HR:ServiceBook:010012";
+	public const string ServiceBookCorrectionReasonRequired = "HR:ServiceBook:010013";
+	public const string ServiceBookAppointmentRequired = "HR:ServiceBook:010014";
+	public const string ServiceBookEmploymentTermsInvalid = "HR:ServiceBook:010015";
+	public const string ServiceBookPostingInvalid = "HR:ServiceBook:010016";
 }

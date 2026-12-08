@@ -74,27 +74,27 @@ internal static class AdmissionFormVersionComparer
 
 	// Record IDs, audit/status metadata and version numbers identify the snapshot;
 	// they are not changes to the questions or their behavior.
-	private static Dictionary<string, string[]> StepMemberships(AdmissionFormDto form)
+	internal static Dictionary<string, string[]> StepMemberships(AdmissionFormDto form)
 	{
 		var groups = form.Sections.GroupBy(section => section.StepId ?? section.Id)
 			.ToDictionary(group => group.Key, group => group.Select(section => section.Code.ToUpperInvariant())
 				.OrderBy(code => code, StringComparer.Ordinal).ToArray());
 		return form.Sections.ToDictionary(section => section.Code, section => groups[section.StepId ?? section.Id], StringComparer.OrdinalIgnoreCase);
 	}
-	private static object SectionBehavior(AdmissionFormSectionDto section, string[] stepMembers) => new
+	internal static object SectionBehavior(AdmissionFormSectionDto section, string[] stepMembers) => new
 	{
 		section.DisplayOrder, section.FieldsPerRow, StepMembers = stepMembers, section.StepCode, section.StepName,
 		section.StepDisplayOrder, section.EntryLabel, section.Translations,
 		Visibility = Rule(section.VisibilityRuleJson), StepVisibility = Rule(section.StepVisibilityRuleJson)
 	};
-	private static object FieldBehavior(AdmissionFormFieldDto field) => new
+	internal static object FieldBehavior(AdmissionFormFieldDto field) => new
 	{
 		field.Label, field.FieldType, field.BindingType, field.BindingKey, field.Required, field.ReadOnly,
 		field.DisplayOrder, field.Placeholder, field.HelpText, field.DefaultValue, field.Translations,
 		Options = Rule(field.OptionsJson), Validation = Rule(field.ValidationJson),
 		Visibility = Rule(field.VisibilityRuleJson), RequiredRule = Rule(field.RequiredRuleJson)
 	};
-	private static object? InheritanceBehavior(AdmissionFormInheritancePolicyDto? policy) =>
+	internal static object? InheritanceBehavior(AdmissionFormInheritancePolicyDto? policy) =>
 		policy == null ? null : new { policy.Enabled, UseRegistrationSteps = policy.Enabled && policy.UseRegistrationSteps == true, policy.Sources };
 	private static bool Equivalent(object? before, object? after) =>
 		JsonNode.DeepEquals(JsonSerializer.SerializeToNode(before), JsonSerializer.SerializeToNode(after));

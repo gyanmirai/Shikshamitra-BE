@@ -19,6 +19,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Data;
 using Volo.Abp;
@@ -302,6 +303,15 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 
 		transaction.Metadata.SetCommandResult(JsonSerializer.Serialize(output));
 		await CurrentUnitOfWork!.SaveChangesAsync();
+
+		if (input.StudentId.HasValue && transaction.Receipts.Count > 0)
+		{
+			var eventKey = status == FeeCollectionStatus.InReconciliation
+				? ShikshaMitra.Communication.Notifications.FinanceNotificationEventKeys.PendingVerification
+				: ShikshaMitra.Communication.Notifications.FinanceNotificationEventKeys.ReceiptIssued;
+			await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Finance.Notifications.FinancePaymentNotificationCapture>()
+				.CaptureAsync(eventKey, transaction.Metadata.Id, input.StudentId, CancellationToken.None);
+		}
 
 		await eventBus.PublishAsync(new FeeCollectedEto
 		{

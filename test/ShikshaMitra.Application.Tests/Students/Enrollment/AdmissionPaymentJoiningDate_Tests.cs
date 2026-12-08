@@ -8,6 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -245,5 +247,37 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await GetRequiredService<IAdmissionFinanceContextReader>().GetAsync(fixture.Application.Id)).JoiningDate.ShouldBe(date);
 		(await ReadAsync<Student>(finalized.StudentId)).ExtraProperties["AdmissionStudentField.Academic.JoiningDate"].ShouldNotBeNull();
 		(await AccountCountAsync(fixture.Application.Id)).ShouldBe(0);
+	});
+
+	[Fact]
+	public Task Onboarding_fee_preview_uses_reconfirmed_optional_heads_and_rejects_a_stale_selection() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await CreateCollectibleAdmissionAsync("OnboardingPreview", optionalFee: true);
+		var applicationId = fixture.Application.Id;
+		await CompleteCollectibleDecisionAsync(applicationId);
+		var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(applicationId), true, "fee-preview-onboarding");
+		var onboarding = GetRequiredService<IStudentOnboardingAppService>();
+		var collection = GetRequiredService<IAdmissionFeeCollectionAppService>();
+		var dates = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
+		var original = (await collection.GetSummaryAsync(applicationId)).AssignmentEditor!.Structure;
+		var optionalHeadId = original.Heads.Single(head => head.IsOptional).FeeHeadId;
+		var date = (await dates.GetAsync(applicationId)).AcademicYearStartDate.ToString("yyyy-MM-dd");
+		var input = new PreviewAdmissionPaymentJoiningDateDto
+		{ JoiningDate = date, ExpectedStructureId = original.Id, ExpectedOptionalHeadIds = [] };
+		(await dates.PreviewAsync(applicationId, input)).TotalAmount.ShouldBe(1000m);
+
+		var item = await onboarding.GetAsync(finalized.OnboardingCaseId);
+		var saved = await onboarding.SaveFeeStructureAsync(item.Id, new()
+		{ StructureId = original.Id, OptionalHeadIds = [optionalHeadId], ConcurrencyStamp = item.ConcurrencyStamp });
+		saved.OnboardingConfirmed.ShouldBeTrue();
+		(await Should.ThrowAsync<BusinessException>(() => dates.PreviewAsync(applicationId, input))).Code
+			.ShouldBe(AssignmentErrorCodes.StructureMismatch);
+
+		var current = (await collection.GetSummaryAsync(applicationId)).AssignmentEditor!.Structure;
+		input.ExpectedStructureId = current.Id;
+		input.ExpectedOptionalHeadIds = current.Heads.Where(head => head.IsOptional && head.Included).Select(head => head.FeeHeadId).ToList();
+		input.ExpectedOptionalHeadIds.ShouldBe([optionalHeadId]);
+		(await dates.PreviewAsync(applicationId, input)).TotalAmount.ShouldBe(1500m);
+		(await AccountCountAsync(applicationId)).ShouldBe(0);
 	});
 }

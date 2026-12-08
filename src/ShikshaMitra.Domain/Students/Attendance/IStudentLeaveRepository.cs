@@ -28,7 +28,8 @@ public interface IStudentLeaveRepository : IRepository<StudentLeave, Guid>
 		Guid? standardId = null, Guid? divisionId = null, Guid? studentLeaveTypeId = null,
 		DateTimeOffset? startDate = null, DateTimeOffset? endDate = null,
 		IReadOnlyCollection<Guid>? studentIds = null, Guid? tenantId = null,
-		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null);
+		CancellationToken cancellationToken = default, IReadOnlyList<StudentLeaveTableFilter>? tableFilters = null,
+		Guid[]? divisionIds = null);
 
 	Task<List<StudentLeaveListItem>> GetListProjectionAsync(
 		string? filterText = null, Guid? studentId = null, Guid? educationMediumId = null,

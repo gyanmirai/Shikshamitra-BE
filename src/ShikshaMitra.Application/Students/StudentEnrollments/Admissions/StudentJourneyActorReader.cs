@@ -14,7 +14,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 [RemoteService(false)]
 public class StudentJourneyActorReader(IRepository<IdentityUser, Guid> users) : ApplicationService, ITransientDependency
 {
-	public async Task<Dictionary<Guid, string>> ReadAsync(IEnumerable<Guid?> actorIds)
+	public async Task<Dictionary<Guid, string>> ReadAsync(IEnumerable<Guid?> actorIds, bool includeUserNameFallback = true)
 	{
 		var ids = actorIds.Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
 		if (ids.Length == 0) return [];
@@ -22,7 +22,7 @@ public class StudentJourneyActorReader(IRepository<IdentityUser, Guid> users) : 
 		var names = await AsyncExecuter.ToListAsync(query.Select(user => new { user.Id, user.Name, user.Surname, user.UserName }));
 		return names.ToDictionary(user => user.Id, user =>
 			string.IsNullOrWhiteSpace(user.Name) && string.IsNullOrWhiteSpace(user.Surname)
-				? user.UserName : $"{user.Name} {user.Surname}".Trim());
+				? (includeUserNameFallback ? user.UserName : "Staff name unavailable") : $"{user.Name} {user.Surname}".Trim());
 	}
 
 	public static string? Name(Dictionary<Guid, string> names, Guid? actorId) =>

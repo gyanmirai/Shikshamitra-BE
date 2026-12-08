@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 using System.Linq;
 
@@ -59,6 +59,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Students.Admissions.Forms", new SubmoduleInfo(AdmissionForms.All, AdmissionForms.DisplayNames) },
 			{ "Students.Admissions.Applications", new SubmoduleInfo(AdmissionApplications.All, AdmissionApplications.DisplayNames) },
 			{ "Students.Admissions.Assessments", new SubmoduleInfo(AdmissionAssessments.All, AdmissionAssessments.DisplayNames) },
+			{ "Students.Admissions.Reports", new SubmoduleInfo(AdmissionReports.All, AdmissionReports.DisplayNames) },
 			{ "Students.Admissions.Payments", new SubmoduleInfo(AdmissionPayments.All, AdmissionPayments.DisplayNames) },
 			{ "Students.Admissions.Offers", new SubmoduleInfo(AdmissionOffers.All, AdmissionOffers.DisplayNames) },
 			{ "Students.Admissions.Seats", new SubmoduleInfo(AdmissionSeats.All, AdmissionSeats.DisplayNames) },
@@ -75,6 +76,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Students.Records.HouseManagement", new SubmoduleInfo(Records_HouseManagement.All, Records_HouseManagement.DisplayNames) },
 			{ "Students.Records.StudentICard", new SubmoduleInfo(Records_StudentICard.All, Records_StudentICard.DisplayNames) },
 			{ "Students.Records.Certificates", new SubmoduleInfo(Records_Certificates.All, Records_Certificates.DisplayNames) },
+			{ "Students.Records.CertificateTemplates", new SubmoduleInfo(Records_CertificateTemplates.All, Records_CertificateTemplates.DisplayNames) },
 			{ "Students.Records.Reports", new SubmoduleInfo(Records_Reports.All, Records_Reports.DisplayNames) },
 			{ "Students.Records.Settings", new SubmoduleInfo(Records_Settings.All, Records_Settings.DisplayNames) },
 

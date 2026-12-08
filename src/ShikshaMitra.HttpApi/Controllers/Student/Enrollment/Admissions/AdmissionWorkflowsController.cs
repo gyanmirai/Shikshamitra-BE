@@ -50,6 +50,14 @@ public class AdmissionWorkflowsController(IAdmissionWorkflowAppService appServic
 	[HttpPost("{id:guid}/validate-preview")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Validate)]
 	public async Task<Result<AdmissionWorkflowValidationResultDto>> ValidatePreview(Guid id, AdmissionWorkflowValidationPreviewDto input) => Result.Success(await appService.ValidatePreviewAsync(id, input));
+	[HttpGet("{id:guid}/publication-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
+	public async Task<Result<AdmissionPublicationImpactDto>> GetPublicationImpactAsync(Guid id) =>
+		Result.Success(await appService.GetPublicationImpactAsync(id));
+	[HttpPost("{id:guid}/apply-version")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
+	public async Task<Result<AdmissionWorkflowDto>> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input) =>
+		Result.Success(await appService.ApplyVersionAsync(id, input));
 	[HttpPost("{id:guid}/publish")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
 	public async Task<Result<AdmissionWorkflowDto>> Publish(Guid id, [FromQuery] string? concurrencyStamp = null) => Result.Success(await appService.PublishAsync(id, concurrencyStamp));

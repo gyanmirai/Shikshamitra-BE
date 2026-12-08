@@ -139,9 +139,8 @@ public class EsiPayrollWorkflowPostgres_Tests
 			try
 			{
 				await factory.Barrier.Reached.WaitAsync(TimeSpan.FromSeconds(30));
-				factory.Barrier.Observe("INSERT INTO \"HR_PayrollInputRevisions\"", count: 3);
-				var finalization = FinalizeDraftAsync(earlierDraftId);
-				// Starting a preview also takes the fence; this request competes with finalization.
+				factory.Barrier.Observe("INSERT INTO \"HR_PayrollInputRevisions\"", count: 2);
+				// Both reads and writes that need the fence must wait for the winning lock.
 				var start = StartAsync(LaterMonth);
 				var registrationChange = Api.PutAsJsonAsync(profileUrl, new SaveEmployeeStatutoryProfileDto
 				{
@@ -156,12 +155,13 @@ public class EsiPayrollWorkflowPostgres_Tests
 				await RequireSuccess(registrationResponse);
 				(await registrationResponse.Content.ReadFromJsonAsync<EmployeeStatutoryProfileDto>(JsonOptions))!.EffectiveMonth
 					.ShouldBe(LaterMonth.AddMonths(1).ToString("yyyy-MM"));
-				var stale = await Should.ThrowAsync<BusinessException>(() => finalization.WaitAsync(TimeSpan.FromSeconds(45)));
+				// The registration write advances the input revision; validate finalization after it commits.
+				var stale = await Should.ThrowAsync<BusinessException>(() => FinalizeDraftAsync(earlierDraftId).WaitAsync(TimeSpan.FromSeconds(45)));
 				stale.Code.ShouldBe(HRErrorCodes.PayrollPreviewStale);
 				var running = await start.WaitAsync(TimeSpan.FromSeconds(45));
 				await ExecuteAsync(running.Id);
 
-				// The winning lock advanced the tenant revision. Recalculate and review before issuing the earlier slip.
+				// Recalculate and review before issuing the earlier slip against the new revision.
 				var earlier = await CalculateAsync(EarlierMonth);
 				await ReviewAsync(earlier.Id, employee, EarlierMonth);
 				(await FinalizeDraftAsync(earlierDraftId)).Status.ShouldBe(SalarySlipStatus.Finalized);

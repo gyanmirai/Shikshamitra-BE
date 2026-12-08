@@ -13,7 +13,8 @@ public static class StudentModuleDashboardCatalog
 		var names = roles.Select(role => Regex.Replace(Regex.Replace(role.Trim(), "([a-z])([A-Z])", "$1 $2")
 			.Replace('_', ' ').Replace('-', ' '), @"\s+", " ").ToLowerInvariant()).ToHashSet();
 		if (names.Overlaps(["admin", "administrator", "super admin"])) return "admin";
-		if (names.Overlaps(["principal", "vice principal", "hod", "head of department", "academic coordinator"])) return "leadership";
+		if (names.Contains("principal")) return "principal";
+		if (names.Overlaps(["vice principal", "hod", "head of department", "academic coordinator"])) return "leadership";
 		if (names.Overlaps(["teacher", "class teacher"])) return "teacher";
 		return "common";
 	}
@@ -26,7 +27,7 @@ public static class StudentModuleDashboardCatalog
 		Link("reviews", "Application reviews", "Review applications assigned for a decision.", "/student/admissions/reviews", "mdi:clipboard-check-outline", P.AdmissionReviews.View, ShikshaMitraSubModulePermissions.Enrollment),
 		Link("onboarding", "Student setup", "Complete readiness, placement and account handoffs.", "/student/onboarding/setup", "mdi:account-check-outline", P.StudentOnboarding.View, ShikshaMitraSubModulePermissions.StudentOnboarding),
 		Link("directory", "Student directory", "Find active and former permanent records.", "/student/records/directory", "mdi:account-school-outline", P.Records_StudentList.View, ShikshaMitraSubModulePermissions.Records),
-		Link("changes", "Record changes", "Follow requests and approvals.", "/student/records/changes", "mdi:account-edit-outline", P.Records_Changes.View, ShikshaMitraSubModulePermissions.Records),
+		Link("birthdays", "Student birthdays", "View birthdays in your assigned classes.", "/student/records/birthdays", "mdi:cake-variant-outline", P.Records_Birthdays.View, ShikshaMitraSubModulePermissions.Records),
 		Link("transitions", "Student transitions", "Manage promotions, exits and annual renewals.", "/student/records/transitions", "mdi:transfer-outline", P.Records_Transitions.View, ShikshaMitraSubModulePermissions.Records),
 		Link("documents", "Student documents", "Issue and review certificates and identity cards.", "/student/records/documents", "mdi:file-document-outline", P.Records_Certificates.View, ShikshaMitraSubModulePermissions.Records),
 		Link("reports", "Student reports", "Generate scoped student reports.", "/student/records/reports", "mdi:chart-box-outline", P.Records_Reports.View, ShikshaMitraSubModulePermissions.Records),

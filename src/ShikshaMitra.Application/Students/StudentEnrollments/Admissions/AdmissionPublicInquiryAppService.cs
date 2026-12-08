@@ -349,9 +349,19 @@ public partial class AdmissionPublicInquiryAppService(
 					"Choose the board, medium and class belonging to this admission option.");
 			await availabilityService.EnsureAvailableForPublicAsync(offering);
 			var sourceId = offering.InquiryFormDefinitionId ?? throw new BusinessException(AdmissionErrorCodes.OfferingConfigurationIncomplete);
-			var source = AdmissionFormAppService.Map(await forms.GetAsync(sourceId),
-				await formSections.GetListAsync(section => section.FormDefinitionId == sourceId),
-				await formFields.GetListAsync(field => field.FormDefinitionId == sourceId));
+			var currentForm = await forms.GetAsync(sourceId);
+			var submittedForm = currentForm;
+			var staleForm = input.ExpectedInquiryFormId.HasValue && input.ExpectedInquiryFormId != sourceId;
+			if (staleForm)
+			{
+				// A lost response can be retried after publication. Use the original schema only to verify a saved request.
+				var previous = input.RequestId.HasValue ? await forms.FindAsync(input.ExpectedInquiryFormId!.Value) : null;
+				if (previous == null || !AdmissionFormVersionFamilyService.AreSuccessiveVersions(previous, currentForm)) throw StalePublicForm();
+				submittedForm = previous;
+			}
+			var source = AdmissionFormAppService.Map(submittedForm,
+				await formSections.GetListAsync(section => section.FormDefinitionId == submittedForm.Id),
+				await formFields.GetListAsync(field => field.FormDefinitionId == submittedForm.Id));
 			var projected = AdmissionPublicInquirySchema.Project(source);
 			input = AdmissionPublicInquirySubmissionStore.ProjectInput(input, source, projected);
 			var fingerprint = AdmissionPublicInquirySubmissionStore.Fingerprint(input, projected);
@@ -363,7 +373,7 @@ public partial class AdmissionPublicInquiryAppService(
 			var tokenHash = Hash(token);
 			if (!await AsyncExecuter.AnyAsync((await links.GetQueryableAsync()).Where(item => item.Id == link.Id && item.IsActive &&
 				item.TokenHash == tokenHash &&
-				item.AdmissionCycleId == cycle.Id && (!item.InquiryFormDefinitionId.HasValue || item.InquiryFormDefinitionId == sourceId) &&
+				item.AdmissionCycleId == cycle.Id && item.InquiryFormDefinitionId == link.InquiryFormDefinitionId &&
 				(!item.ExpiresAtUtc.HasValue || item.ExpiresAtUtc > now))) ||
 				!await AsyncExecuter.AnyAsync((await cycles.GetQueryableAsync()).Where(item => item.Id == cycle.Id && item.Status == AdmissionCycleStatus.Published &&
 					item.StartDate.Date <= now.Date && item.EndDate.Date >= now.Date)) ||
@@ -378,6 +388,7 @@ public partial class AdmissionPublicInquiryAppService(
 				await submission.CompleteAsync();
 				return;
 			}
+			if (staleForm) throw StalePublicForm();
 			var details = link.SourceDetail ?? link.Name;
 			if (!string.IsNullOrWhiteSpace(input.ClassInterest))
 				details = $"{details}; Class interest: {input.ClassInterest.Trim()}";
@@ -418,10 +429,21 @@ public partial class AdmissionPublicInquiryAppService(
 		}
 	}
 
-	private Task<List<AdmissionOffering>> GetLinkOfferingsAsync(AdmissionPublicInquiryLink link) =>
-		offerings.GetListAsync(item => item.AdmissionCycleId == link.AdmissionCycleId &&
-			item.EntryMode != AdmissionEntryMode.DirectRegistration &&
-			(!link.InquiryFormDefinitionId.HasValue || item.InquiryFormDefinitionId == link.InquiryFormDefinitionId));
+	private static BusinessException StalePublicForm() => new(AdmissionErrorCodes.OfferingConcurrencyConflict,
+		"The Inquiry form was updated. Reload the form before submitting.");
+
+	private async Task<List<AdmissionOffering>> GetLinkOfferingsAsync(AdmissionPublicInquiryLink link)
+	{
+		var candidates = (await offerings.GetQueryableAsync()).Where(item =>
+			item.AdmissionCycleId == link.AdmissionCycleId && item.EntryMode != AdmissionEntryMode.DirectRegistration);
+		if (!link.InquiryFormDefinitionId.HasValue) return await AsyncExecuter.ToListAsync(candidates);
+		var source = await forms.GetAsync(link.InquiryFormDefinitionId.Value);
+		var successors = await forms.GetListAsync(form => form.Code == source.Code && form.Version > source.Version &&
+			form.Status == AdmissionFormStatus.Published && form.Purpose == AdmissionFormPurpose.Inquiry);
+		var approved = successors.Where(form => form.HasProperty(AdmissionFormVersionFamilyService.AppliedReview))
+			.Select(form => (Guid?)form.Id).Append(source.Id).ToArray();
+		return await AsyncExecuter.ToListAsync(candidates.Where(offering => Enumerable.Contains(approved, offering.InquiryFormDefinitionId)));
+	}
 
 	private async Task<List<PublicAdmissionInquiryAcademicOptionDto>> GetAcademicOptionsAsync(AdmissionCycle cycle)
 	{

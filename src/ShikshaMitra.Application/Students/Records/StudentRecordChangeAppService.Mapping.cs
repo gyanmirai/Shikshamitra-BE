@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentRecords;
 using Volo.Abp.Data;
 
@@ -16,7 +17,8 @@ public partial class StudentRecordChangeAppService
 	private async Task<StudentRecordChangeDto> MapAsync(StudentRecordChange item, bool includePayload, ChangeStudentIdentity? suppliedStudent = null,
 		StudentRecordsPolicy? suppliedPolicy = null, List<string>? suppliedRoles = null,
 		List<StudentRecordChangeDecision>? suppliedDecisions = null, bool? suppliedCanApprove = null, bool? suppliedCanCancel = null,
-		Dictionary<Guid, string>? suppliedActorNames = null, StudentRecordsPolicy? suppliedCurrentPolicy = null)
+		Dictionary<Guid, string>? suppliedActorNames = null, StudentRecordsPolicy? suppliedCurrentPolicy = null,
+		bool includeFamilyEmailRelationships = false)
 	{
 		var student = suppliedStudent;
 		if (student == null)
@@ -49,6 +51,8 @@ public partial class StudentRecordChangeAppService
 			PayloadMasked = masked, CanApprove = !masked && canApprove && IsStageApprover(item, roles, history),
 			CanCancel = item.RequestedBy == CurrentUser.Id && (item.Status is "Pending" or "Scheduled") && canCancel
 		};
+		if (includeFamilyEmailRelationships && !masked && item.Section == "family")
+			result.FamilyEmailRelationships = GetChangedFamilyEmails(item);
 		if (includePayload && !masked)
 		{
 			result.Before = JsonSerializer.Deserialize<JsonElement>(item.BeforeJson);
@@ -62,6 +66,28 @@ public partial class StudentRecordChangeAppService
 					Decision = x.Decision, Reason = masked ? "Restricted" : x.Reason, CreationTime = x.CreationTime }).ToList();
 		return result;
 	}
+
+	private static string[] GetChangedFamilyEmails(StudentRecordChange item)
+	{
+		try
+		{
+			using var before = JsonDocument.Parse(item.BeforeJson);
+			using var proposed = JsonDocument.Parse(item.PayloadJson);
+			return new[] { "father", "mother", "guardian" }
+				.Where(relationship => !StudentPortalProfileEmail.Same(
+					ReadFamilyEmail(before.RootElement, relationship), ReadFamilyEmail(proposed.RootElement, relationship))).ToArray();
+		}
+		catch (JsonException)
+		{
+			return [];
+		}
+	}
+
+	private static string? ReadFamilyEmail(JsonElement family, string relationship) =>
+		family.ValueKind == JsonValueKind.Object && family.TryGetProperty(relationship + "Details", out var person) &&
+		person.ValueKind == JsonValueKind.Object && person.TryGetProperty("email", out var email) &&
+		email.ValueKind == JsonValueKind.String ? email.GetString() : null;
+
 	private async Task<Dictionary<Guid, string>> GetActorNamesAsync(Guid[] ids)
 	{
 		var query = await actors.GetQueryableAsync();

@@ -39,6 +39,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 
 		public static readonly Dictionary<string, SubmoduleInfo> Submodules = new()
 		{
+			{ Notification.Default, new SubmoduleInfo(Notification.All, Notification.DisplayNames) },
 			{ "Finance.SelfService", new SubmoduleInfo(SelfService.All, SelfService.DisplayNames) },
 			// Fees submodules
 			{ "Finance.Fees.FeeCollections", new SubmoduleInfo(Fees_FeeCollections.All, Fees_FeeCollections.DisplayNames) },

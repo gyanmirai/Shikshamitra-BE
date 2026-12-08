@@ -88,7 +88,7 @@ public class AdmissionDocumentEvaluationService(IRepository<AdmissionDocumentEvi
 		return (requests, null);
 	}
 
-	private static AdmissionDocumentRequirementEvaluation Evaluate(AdmissionDocumentRequirement requirement, AdmissionDocumentPolicy policy,
+	internal static AdmissionDocumentRequirementEvaluation Evaluate(AdmissionDocumentRequirement requirement, AdmissionDocumentPolicy policy,
 		IReadOnlyDictionary<string, string> values, List<AdmissionDocumentEvidence> rows, List<AdmissionDocumentReview> decisions, Guid? standardId)
 	{
 		var versions = rows.Where(item => item.RequirementCode == requirement.Code).OrderBy(item => item.VersionNumber).ToList();

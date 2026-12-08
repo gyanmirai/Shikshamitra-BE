@@ -105,6 +105,48 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 	public class Identifier { public Guid Id { get; set; } }
 
 	[Fact]
+	public async Task Increasing_room_capacity_raises_assigned_division_strength_across_academic_years()
+	{
+		using var client = factory.CreateClient();
+		var currentYear = await factory.SeedBranchAsync();
+		var anotherYear = await factory.SeedBranchAsync();
+		await factory.SetScopeAsync(null);
+		var roomId = await factory.SeedRoomAsync("Shared classroom");
+		var room = (await client.GetFromJsonAsync<RoomDto>($"/api/app/room/{roomId}"))!;
+		var assignedDivisions = new List<Guid>();
+		foreach (var branch in new[] { currentYear, anotherYear })
+		{
+			using var created = await client.PostAsJsonAsync("/api/app/division", new {
+				name = "Room owner", strength = 20, standardId = branch.StandardId, roomNumber = roomId.ToString() });
+			created.EnsureSuccessStatusCode();
+			var division = (await created.Content.ReadFromJsonAsync<DivisionDto>())!;
+			division.Strength.ShouldBe(20);
+			assignedDivisions.Add(division.Id);
+		}
+
+		var input = new CreateUpdateRoomDto {
+			RoomName = room.RoomName, BuildingId = room.BuildingId, FloorId = room.FloorId, RoomTypeId = room.RoomTypeId,
+			ColumnRows = [25], BenchCapacity = 2 };
+		using var increased = await client.PutAsJsonAsync($"/api/institute-setup/rooms/{roomId}", input);
+		increased.StatusCode.ShouldBe(HttpStatusCode.OK, await increased.Content.ReadAsStringAsync());
+		(await increased.Content.ReadFromJsonAsync<RoomDto>())!.Capacity.ShouldBe(50);
+		foreach (var divisionId in assignedDivisions)
+			(await client.GetFromJsonAsync<DivisionDto>($"/api/app/division/{divisionId}"))!.Strength.ShouldBe(50);
+		(await client.GetFromJsonAsync<DivisionDto>($"/api/app/division/{currentYear.DivisionId}"))!.Strength.ShouldBe(40);
+
+		input.ColumnRows = [10];
+		using var decreased = await client.PutAsJsonAsync($"/api/institute-setup/rooms/{roomId}", input);
+		decreased.EnsureSuccessStatusCode();
+		(await decreased.Content.ReadFromJsonAsync<RoomDto>())!.Capacity.ShouldBe(20);
+		input.ColumnRows = [12];
+		using var increasedAgain = await client.PutAsJsonAsync($"/api/institute-setup/rooms/{roomId}", input);
+		increasedAgain.EnsureSuccessStatusCode();
+		(await increasedAgain.Content.ReadFromJsonAsync<RoomDto>())!.Capacity.ShouldBe(24);
+		foreach (var divisionId in assignedDivisions)
+			(await client.GetFromJsonAsync<DivisionDto>($"/api/app/division/{divisionId}"))!.Strength.ShouldBe(50);
+	}
+
+	[Fact]
 	public async Task Division_room_capacity_and_availability_follow_the_academic_year()
 	{
 		using var client = factory.CreateClient();

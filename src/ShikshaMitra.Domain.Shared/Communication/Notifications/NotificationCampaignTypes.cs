@@ -9,6 +9,18 @@ public static class NotificationCampaignTypes
 	public const string AcademicTemplateTestSource = "Academic.NotificationTemplateTest";
 	public const string Student = "StudentNotification";
 	public const string StudentNormalized = "studentnotification";
-	public static bool IsWorkflowOwned(string? value) => IsAcademic(value) || string.Equals(value?.Trim(), Student, StringComparison.OrdinalIgnoreCase);
+	public const string Finance = "FinanceNotification";
+	public const string FinanceNormalized = "financenotification";
+
+	public static string? ForModule(CommunicationSourceModule module) => module switch
+	{
+		CommunicationSourceModule.Academic => Academic,
+		CommunicationSourceModule.Student => Student,
+		CommunicationSourceModule.Finance => Finance,
+		_ => null
+	};
+
+	public static bool IsWorkflowOwned(string? value) => value?.Trim().ToLowerInvariant() is
+		AcademicNormalized or StudentNormalized or FinanceNormalized;
 	public static bool IsAcademic(string? value) => string.Equals(value?.Trim(), Academic, StringComparison.OrdinalIgnoreCase);
 }

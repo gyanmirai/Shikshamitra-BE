@@ -25,7 +25,7 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
 {
     internal async Task<FinanceDashboardActivityDto> ReadAsync(Guid yearId, DateOnly from, DateOnly to,
         bool canReadCollections, bool canReadIncome, bool canReadExpenses, bool yearWide,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, FinanceDashboardFilter? filter = null)
     {
         if (!canReadCollections && !canReadIncome && !canReadExpenses)
             return new(null, null, [], null, null, null, null, []);
@@ -41,6 +41,9 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
         IReadOnlyList<FinanceDashboardPaymentMethodDto> paymentMethods = [];
         if (canReadCollections)
         {
+            var selected = await payerScope.FilterAsync(scope, yearId, filter);
+            var selectedStudents = selected.Placements.Select(row => row.StudentId);
+            var selectedAccounts = selected.Accounts.Select(row => row.Id);
             var validCollections = (await collections.GetQueryableAsync())
                 .Where(DashboardCollectionEvidence.ConfirmedTransaction)
                 .Where(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == yearId);
@@ -50,8 +53,8 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
                     row.ReceiptDate >= from && row.ReceiptDate <= to &&
                     validCollections.Any(collection => collection.Id == row.FeeCollectionTransactionId &&
                         collection.StudentId == row.StudentId && collection.FinanceFeeAccountId == row.FinanceFeeAccountId) &&
-                    (row.FinanceFeeAccountId.HasValue ? accounts.Contains(row.FinanceFeeAccountId.Value) :
-                        row.StudentId.HasValue && students.Contains(row.StudentId.Value)));
+                    (row.FinanceFeeAccountId.HasValue ? selectedAccounts.Contains(row.FinanceFeeAccountId.Value) :
+                        row.StudentId.HasValue && selectedStudents.Contains(row.StudentId.Value)));
             var rows = await AsyncExecuter.ToListAsync(confirmedReceipts
                 .Select(row => new { row.Id, row.ReceiptDate, row.TotalPaidAmount, row.ReceiptScope, row.ExtraProperties }),
                 cancellationToken);

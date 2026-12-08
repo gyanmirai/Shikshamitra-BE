@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using System.ComponentModel.DataAnnotations;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Extensions.Logging;
 using Volo.Abp;
 using Volo.Abp.Authorization;
@@ -13,17 +14,14 @@ namespace ShikshaMitra.Academic.Dashboard;
 
 public static class AcademicInsightsSectionAccess
 {
-	public static async Task<AcademicInsightSectionDto?> ReadAsync(IPermissionChecker permissions, string permission, Func<Task<AcademicInsightSectionDto>> read) =>
-		await permissions.IsGrantedAsync(permission) ? await SafeReadAsync("", async () => await read()) : null;
-
-	public static async Task<AcademicInsightSectionDto?> ReadFeatureAsync(IPermissionChecker permissions, string key, string primaryPermission,
-		IReadOnlyCollection<string> siblingPermissions, Func<Task<AcademicInsightSectionDto>> read, ILogger? logger)
+	public static Task<AcademicInsightSectionDto?> ReadFeatureAsync(IReadOnlyDictionary<string, PermissionGrantResult> grants, string key,
+		string? primaryPermission, IReadOnlyCollection<string> siblingPermissions, Func<Task<AcademicInsightSectionDto?>> read, ILogger? logger = null)
 	{
-		if (await permissions.IsGrantedAsync(primaryPermission)) return await SafeReadAsync(key, async () => await read(), logger);
-		foreach (var sibling in siblingPermissions)
-			if (await permissions.IsGrantedAsync(sibling)) return AcademicInsightsAppService.Unavailable(key,
-				"The aggregate requires its feature View access. Open a permitted workflow in this section.");
-		return null;
+		bool IsGranted(string permission) => grants.TryGetValue(permission, out var grant) && grant == PermissionGrantResult.Granted;
+		if (primaryPermission == null || IsGranted(primaryPermission)) return SafeReadAsync(key, read, logger);
+		return Task.FromResult(siblingPermissions.Any(IsGranted)
+			? AcademicInsightsAppService.Unavailable(key, "The aggregate requires its feature View access. Open a permitted workflow in this section.")
+			: null);
 	}
 
 	public static async Task<AcademicInsightSectionDto?> SafeReadAsync(string key, Func<Task<AcademicInsightSectionDto?>> read, ILogger? logger = null)

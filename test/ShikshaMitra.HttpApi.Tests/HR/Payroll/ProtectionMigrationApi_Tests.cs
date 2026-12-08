@@ -61,6 +61,26 @@ public partial class CompensationRevisionApi_Tests
 	}
 
 	[Fact]
+	public async Task Protection_migration_preview_rejects_invalid_shape_with_business_error()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "MigrationInvalidInput");
+		var endpoint = $"/api/payroll/employees/{employeeId}/compensation/protection-migration/preview";
+		foreach (var input in new[]
+		{
+			new PreviewProtectionMigrationDto { EffectiveMonth = new DateTime(2026, 12, 1) },
+			new PreviewProtectionMigrationDto { SourceRevisionId = Guid.NewGuid(), EffectiveMonth = new DateTime(2026, 12, 2) },
+			new PreviewProtectionMigrationDto { SourceRevisionId = Guid.NewGuid(), EffectiveMonth = new DateTime(1899, 12, 1) }
+		})
+		{
+			using var response = await Client.PostAsJsonAsync(endpoint, input, JsonOptions);
+			var body = await response.Content.ReadAsStringAsync();
+			response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
+			body.ShouldContain("HR:Payroll:ProtectionMigrationInvalidInput");
+		}
+	}
+
+	[Fact]
 	public async Task Protection_migration_requires_preview_and_converts_approved_gross_cost_idempotently()
 	{
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);

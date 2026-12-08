@@ -30,8 +30,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 	[Theory]
 	[InlineData(AdmissionEntryMode.DirectRegistration, false)]
-	[InlineData(AdmissionEntryMode.Both, true)]
-	public Task Journey_identity_direct_capture_guarantees_do_not_leak_into_an_inquiry_path(AdmissionEntryMode mode, bool identityMissing) => RunCertificationScenarioAsync(async () =>
+	[InlineData(AdmissionEntryMode.Both, false)]
+	public Task Journey_identity_both_entry_modes_can_collect_missing_legacy_gender(AdmissionEntryMode mode, bool identityMissing) => RunCertificationScenarioAsync(async () =>
 	{
 		var offering = await CreateOptionalIntakeOfferingAsync();
 		await WithUnitOfWorkAsync(async () =>
@@ -59,7 +59,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Fact]
-	public Task Journey_identity_is_checked_on_activation_without_disabling_existing_legacy_runtime() => RunCertificationScenarioAsync(async () =>
+	public Task Journey_identity_missing_legacy_gender_can_be_collected_in_registration() => RunCertificationScenarioAsync(async () =>
 	{
 		var offering = await CreateOptionalIntakeOfferingAsync();
 		await WithUnitOfWorkAsync(async () =>
@@ -76,12 +76,18 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		runtime.Errors.ShouldNotContain(error => error.Code == AdmissionOfferingValidationCodes.ApplicationFormIdentityIncomplete);
 		var activation = await WithUnitOfWorkAsync(async () =>
 			await _offeringValidator.ValidateForActivationAsync(await _offeringRepository.GetAsync(offering.Id)));
-		var missing = activation.Errors.Single(error => error.Code == AdmissionOfferingValidationCodes.ApplicationFormIdentityIncomplete);
-		missing.Message.ShouldNotContain("Applicant.LastName");
-		missing.Message.ShouldContain("Gender");
-		missing.Message.ShouldNotContain("Applicant.");
-		missing.ActivationOnly.ShouldBeTrue();
-		AdmissionOfferingConfigurationValidator.GetBlockingErrors(new([missing]), isActive: false).ShouldBeEmpty();
-		AdmissionOfferingConfigurationValidator.GetBlockingErrors(new([missing]), isActive: true).Count.ShouldBe(1);
+		activation.Errors.ShouldNotContain(error => error.Code == AdmissionOfferingValidationCodes.ApplicationFormIdentityIncomplete);
+		var input = ManagedInquiryInput(offering);
+		input.FormValues.RemoveAll(value => value.FieldCode == "APPLICANT_GENDER");
+		var inquiries = GetRequiredService<IAdmissionInquiryAppService>();
+		var saved = await inquiries.CreateAsync(input);
+		saved = await inquiries.UpdateAsync(saved.Id, InquiryStatusUpdate(saved, AdmissionInquiryStatus.Interested));
+		var application = await _applicationAppService.StartAsync(saved.ApplicantId!.Value, offering.Id, saved.Id);
+		var runtimeForm = await _applicationAppService.GetFormAsync(application.Id);
+		var question = runtimeForm.Definition.Sections.SelectMany(section => section.Fields).Single(field => field.BindingKey == "Applicant.Gender");
+		question.Required.ShouldBeTrue();
+		question.ReadOnly.ShouldBeFalse();
+		var published = await _formAppService.GetAsync(offering.ApplicationFormDefinitionId!.Value);
+		published.Sections.SelectMany(section => section.Fields).ShouldNotContain(field => field.BindingKey == "Applicant.Gender");
 	});
 }

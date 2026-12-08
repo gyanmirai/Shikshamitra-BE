@@ -1,7 +1,9 @@
 using System.Threading.Tasks;
 using System;
+using System.Data;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups.Formatting;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -36,7 +38,7 @@ public class AcademicFieldFormattingAppService(AcademicFieldFormattingStore stor
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit)]
-	[UnitOfWork(true)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.Serializable)]
 	public async Task<AcademicFieldFormattingDto> UpdateAsync(AcademicFieldFormattingDto input)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit);
@@ -47,6 +49,14 @@ public class AcademicFieldFormattingAppService(AcademicFieldFormattingStore stor
 			Board = input.Board, Medium = input.Medium, Stage = input.Stage,
 			Standard = input.Standard, Division = input.Division
 		};
+		AcademicFieldFormattingStore.Validate(rules);
+		var previous = await store.GetAsync();
+		if (previous == rules) return Map(rules);
+		var scopes = LazyServiceProvider.LazyGetRequiredService<IUserScopeAccessService>();
+		if (!await scopes.CurrentUserHasTenantWideScopeAsync())
+			throw new BusinessException(UserScopeErrorCodes.AccessDenied);
+		await LazyServiceProvider.LazyGetRequiredService<AcademicExistingFieldFormatter>().ApplyAsync(previous, rules);
+		await CurrentUnitOfWork!.SaveChangesAsync();
 		await store.SetAsync(rules);
 		return Map(rules);
 	}

@@ -31,7 +31,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 
 			input.ConcurrencyStamp = retained.ConcurrencyStamp;
 			if (purpose == AdmissionFormPurpose.Inquiry)
-				input.Sections.SelectMany(section => section.Fields).First().Label = "Student given name";
+				input.Description = "Student and guardian details";
 			else
 				input.PrintSettings!.ShowSignature = !input.PrintSettings.ShowSignature;
 			draft = await _formAppService.UpdateAsync(draft.Id, input);

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students.Dashboard;
 using Volo.Abp;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.Student;
@@ -18,17 +19,36 @@ public class StudentModuleDashboardController(IStudentModuleDashboardAppService 
 	[HttpGet("context")]
 	public Task<StudentModuleDashboardContextDto> GetContextAsync() => service.GetContextAsync();
 
+	[HttpGet("teacher")]
+	public Task<StudentTeacherDashboardDto> GetTeacherAsync([FromQuery] Guid academicYearId, [FromQuery] Guid? divisionId = null,
+		[FromQuery] DateOnly? date = null) =>
+		service.GetTeacherAsync(academicYearId, divisionId, date);
+
+	[HttpGet("teacher/trend")]
+	public Task<StudentTeacherDashboardTrendDto> GetTeacherTrendAsync([FromQuery] Guid academicYearId, [FromQuery] Guid? divisionId = null,
+		[FromQuery] DateOnly? from = null, [FromQuery] DateOnly? to = null) =>
+		service.GetTeacherTrendAsync(academicYearId, divisionId, from, to);
+
 	[HttpGet("sections/{section}")]
 	public Task<StudentModuleDashboardSectionDto> GetSectionAsync(string section, [FromQuery] Guid academicYearId,
-		[FromQuery] Guid? boardId = null, [FromQuery] Guid? mediumId = null, [FromQuery] Guid? standardId = null, [FromQuery] Guid? divisionId = null) =>
-		service.GetSectionAsync(section, academicYearId, boardId, mediumId, standardId, divisionId);
+		[FromQuery] Guid? boardId = null, [FromQuery] Guid? mediumId = null, [FromQuery] Guid? standardId = null,
+		[FromQuery] Guid? divisionId = null, [FromQuery] DateOnly? date = null) =>
+		service.GetSectionAsync(section, academicYearId, boardId, mediumId, standardId, divisionId, date);
 
 	[HttpGet("filters")]
 	public Task<StudentModuleDashboardFiltersDto> GetFiltersAsync([FromQuery] Guid academicYearId) => service.GetFiltersAsync(academicYearId);
 
 	[HttpGet("attendance-registers")]
-	public Task<Volo.Abp.Application.Dtos.PagedResultDto<StudentModuleDashboardRegisterDto>> GetAttendanceRegistersAsync(
+	public Task<PagedResultDto<StudentModuleDashboardRegisterDto>> GetAttendanceRegistersAsync(
 		[FromQuery] Guid academicYearId, [FromQuery] Guid? boardId = null, [FromQuery] Guid? mediumId = null,
-		[FromQuery] Guid? standardId = null, [FromQuery] Guid? divisionId = null, [FromQuery] int skipCount = 0, [FromQuery] int maxResultCount = 20) =>
-		service.GetAttendanceRegistersAsync(academicYearId, boardId, mediumId, standardId, divisionId, skipCount, maxResultCount);
+		[FromQuery] Guid? standardId = null, [FromQuery] Guid? divisionId = null, [FromQuery] int skipCount = 0,
+		[FromQuery] int maxResultCount = 20, [FromQuery] string? status = null, [FromQuery] DateOnly? date = null) =>
+		service.GetAttendanceRegistersAsync(academicYearId, boardId, mediumId, standardId, divisionId, skipCount, maxResultCount, status, date);
+
+	[HttpGet("class-strength")]
+	public Task<PagedResultDto<StudentModuleDashboardClassStrengthDto>> GetClassStrengthAsync(
+		[FromQuery] Guid academicYearId, [FromQuery] Guid? boardId = null, [FromQuery] Guid? mediumId = null,
+		[FromQuery] Guid? standardId = null, [FromQuery] Guid? divisionId = null, [FromQuery] int skipCount = 0,
+		[FromQuery] int maxResultCount = 4) =>
+		service.GetClassStrengthAsync(academicYearId, boardId, mediumId, standardId, divisionId, skipCount, maxResultCount);
 }

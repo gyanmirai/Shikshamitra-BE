@@ -94,7 +94,7 @@ public partial class FeeRefundAppService : IFamilyRefundService
 			prepared.PolicyId, prepared.PolicyVersionId, prepared.Receipt.Id, prepared.Receipt.ReceiptNumber, prepared.Lines,
 			create.RefundMethod, FeeRefundManager.MapRefundPaymentDetails(create.RefundMethod, create.PaymentDetails), create.Reason,
 			prepared.PolicyJson, prepared.CalculationJson, prepared.Hash, currentUser.GetId(), domainKey, replacesRequestId: null, financeFeeAccountId: prepared.FinanceFeeAccountId);
-		await WriteAuditAsync(request, FinanceAuditActions.Create, "Family refund submitted for staff review.");
+		await WriteAuditAsync(request, FinanceAuditActions.Submit, "Family refund submitted for staff review.");
 		await store.RecordAsync("refund_create", input.IdempotencyKey, payload, request.Id, child, year);
 		await uow.CompleteAsync();
 		return MobileFinanceReadService.RefundDto(request,request.Reason);

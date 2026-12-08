@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Application.Contracts.Groups;
 using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -37,8 +38,8 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Create_Group_With_Multiple_Active_Employees()
 	{
-		var employeeA = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarGroupA");
-		var employeeB = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarGroupB");
+		var employeeA = await CreateActiveEmployeeAsync("CalendarGroupA");
+		var employeeB = await CreateActiveEmployeeAsync("CalendarGroupB");
 
 		var created = await CreateEmployeeGroupAsync("CalendarMulti", new[]
 		{
@@ -58,7 +59,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Deduplicate_Duplicate_Employee_Members()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarDedupe");
+		var employee = await CreateActiveEmployeeAsync("CalendarDedupe");
 
 		var created = await CreateEmployeeGroupAsync("CalendarDedupe", new[]
 		{
@@ -76,15 +77,15 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Lightweight_List_Should_Return_Member_Counts()
 	{
-		var employeeA = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarLightListA");
-		var employeeB = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarLightListB");
+		var employeeA = await CreateActiveEmployeeAsync("CalendarLightListA");
+		var employeeB = await CreateActiveEmployeeAsync("CalendarLightListB");
 		var manualGroup = await CreateEmployeeGroupAsync("CalendarLightList", new[]
 		{
 			employeeA.Id,
 			employeeB.Id
 		});
 		var ruleMarker = $"RuleLight{Guid.NewGuid():N}"[..20];
-		var ruleEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, ruleMarker);
+		var ruleEmployee = await CreateActiveEmployeeAsync(ruleMarker);
 		var ruleGroupInput = new CreateUpdateGroupDto
 		{
 			Name = TestDataHelper.UniqueName("CalendarLightRule"),
@@ -132,7 +133,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Allow_Same_Group_Name_In_Different_Academic_Years()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarSameName");
+		var employee = await CreateActiveEmployeeAsync("CalendarSameName");
 		var otherAcademicYearId = await CreateAcademicYearAsync();
 		var groupName = TestDataHelper.UniqueName("CalendarSameName");
 
@@ -183,7 +184,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Resolve_Rule_Based_Employees_As_Active_Only()
 	{
 		var marker = $"RuleCalendar{Guid.NewGuid():N}"[..20];
-		var activeEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker);
+		var activeEmployee = await CreateActiveEmployeeAsync(marker);
 		var inactiveEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker);
 		await SetEmployeeInactiveAsync(inactiveEmployee.Id);
 
@@ -215,6 +216,13 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		created.ShouldNotBeNull();
 		created.EmployeeCount.ShouldBe(1);
 		created.MemberCount.ShouldBe(1);
+	}
+
+	private async Task<PersonalInfoResponse> CreateActiveEmployeeAsync(string fixtureName)
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, fixtureName);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		return employee;
 	}
 
 	private async Task<GroupDto> CreateEmployeeGroupAsync(

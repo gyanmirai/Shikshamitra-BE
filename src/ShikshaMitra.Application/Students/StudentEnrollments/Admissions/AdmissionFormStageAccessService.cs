@@ -48,7 +48,10 @@ public class AdmissionFormStageAccessService(
 		var form = await forms.FindAsync(item => item.ApplicationId == application.Id) ??
 			throw new EntityNotFoundException(typeof(AdmissionFormInstance), application.Id);
 		var configuredFormId = ReadFormDefinitionId(definition.ConfigurationJson);
-		if (configuredFormId.HasValue && configuredFormId != form.FormDefinitionId)
+		if (form.FormDefinitionId != application.FormDefinitionId ||
+			(configuredFormId is Guid configured && configured != form.FormDefinitionId &&
+			!await LazyServiceProvider.LazyGetRequiredService<AdmissionFormVersionFamilyService>()
+				.ArePublishedVersionsAsync(configured, form.FormDefinitionId)))
 			throw new BusinessException(AdmissionFormStageErrorCodes.OfferingFormMismatch,
 				"The workflow Form stage does not match the form frozen for this application.");
 		var context = new AdmissionFormStageContext(application, workflow, stage, definition, form, ReadPolicy(definition));

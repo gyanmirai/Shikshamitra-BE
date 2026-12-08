@@ -34,7 +34,7 @@ public class StaffSelfServiceAppService(
 	public async Task<EmployeeDashboardDto> GetAttendanceAsync(DateTime? date)
 	{
 		var actor = await RequireEmployeeAsync("Attendance");
-		var today = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromMinutes(330)).Date;
+		var today = new DateTimeOffset(Clock.Now).ToOffset(TimeSpan.FromMinutes(330)).Date;
 		var selected = date?.Date ?? today;
 		if (selected > today) throw new BusinessException(HRErrorCodes.StaffSelfServiceDateInvalid);
 

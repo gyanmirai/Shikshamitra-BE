@@ -78,7 +78,7 @@ public partial class FeeRefundAppService
                 currentUser.GetId(), input.RefundMethod,
                 FeeRefundManager.MapRefundPaymentDetails(input.RefundMethod, input.PaymentDetails),
                 input.Reason, input.IdempotencyKey, replaced.Id, replaced.FinanceFeeAccountId);
-            await WriteAuditAsync(concessionReplacement, FinanceAuditActions.Create,
+            await WriteAuditAsync(concessionReplacement, FinanceAuditActions.Submit,
                 $"Linked refund replacement {concessionReplacement.VoucherNumber} submitted.", input.Reason);
             if (autoApprove)
                 await ApproveOnAdministratorSubmissionAsync(concessionReplacement, new FeeRefundActionDto
@@ -98,7 +98,7 @@ public partial class FeeRefundAppService
             FeeRefundManager.MapRefundPaymentDetails(input.RefundMethod, input.PaymentDetails), input.Reason,
             prepared.PolicyJson, prepared.CalculationJson, prepared.Hash,
             currentUser.GetId(), input.IdempotencyKey, input.ReplacesRefundRequestId, prepared.FinanceFeeAccountId);
-        await WriteAuditAsync(request, FinanceAuditActions.Create,
+        await WriteAuditAsync(request, FinanceAuditActions.Submit,
             $"Refund request {request.VoucherNumber} submitted for review.", input.Reason);
         if (autoApprove)
             await ApproveOnAdministratorSubmissionAsync(request, new FeeRefundActionDto
@@ -167,7 +167,7 @@ public partial class FeeRefundAppService
             await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
         request.Submit(currentUser.GetId());
         await feeRefundRepository.UpdateAsync(request, autoSave: true);
-        await WriteAuditAsync(request, FinanceAuditActions.Update,
+        await WriteAuditAsync(request, FinanceAuditActions.Submit,
             $"Refund request {request.VoucherNumber} submitted for review.");
         if (autoApprove)
             await ApproveOnAdministratorSubmissionAsync(request);
@@ -277,7 +277,7 @@ public partial class FeeRefundAppService
         await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
         request.Cancel(currentUser.GetId(), input.Notes);
         await feeRefundRepository.UpdateAsync(request, autoSave: true);
-        await WriteAuditAsync(request, FinanceAuditActions.Update,
+        await WriteAuditAsync(request, FinanceAuditActions.Cancel,
             $"Refund request {request.VoucherNumber} cancelled and active reservations released.", input.Notes);
         return await MapAsync(request);
     }

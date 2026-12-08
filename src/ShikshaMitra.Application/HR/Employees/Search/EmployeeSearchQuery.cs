@@ -11,7 +11,8 @@ public static class EmployeeSearchQuery
 	public static async Task<IQueryable<Employee>> ApplyFiltersAsync(
 		IQueryable<Employee> queryable,
 		GetEmployeeListInput input,
-		EmployeeOrganizationScopeResolver organizationScopeResolver)
+		EmployeeOrganizationScopeResolver organizationScopeResolver,
+		DateOnly today)
 	{
 		if (!string.IsNullOrEmpty(input.Status) &&
 			Enum.TryParse<EmployeeStatusType>(input.Status, true, out var statusType))
@@ -19,7 +20,6 @@ public static class EmployeeSearchQuery
 			queryable = queryable.Where(e => e.EmployeeStatusType == statusType);
 			if (statusType == EmployeeStatusType.Active)
 			{
-				var today = DateOnly.FromDateTime(DateTime.UtcNow);
 				queryable = queryable.Where(e => e.DateOfJoining == null || e.DateOfJoining <= today);
 			}
 		}

@@ -51,7 +51,7 @@ The applicant retains original captured evidence. Finalization retries preserve 
 
 ## Edit the retained form on an active student profile
 
-1. Read the originally attached Registration version and safe current answers through Records Details. New published questions do not retrofit earlier form versions. Inquiry answers stay owned by Admissions.
+1. Open Records Details to read the current layout for each originating offering, with safe current values. History retains the original Registration version and captured answers. Inquiry answers stay owned by Admissions.
 2. Obtain the full form snapshot with existing Records read/change-create authority. Protected or masked fields remain read-only; eligible mapped and school-specific questions share the same retained form rules and dynamic option scope.
 3. Submit changed answers, reason, client key and expected snapshot through the inline form command. Validation, canonical patches, custom value storage and one actor/time/before/after audit commit atomically and apply immediately, without changing generic approval policy.
 4. Read the resulting Applied audit from the existing Changes history API. The original submitted form remains immutable; conditional hidden custom answers remain stored, and guardian changes retain their configured access-review handoff.
@@ -315,6 +315,14 @@ Reminder inputs retain an absolute offset-bearing instant, and new scheduled tas
 For previously shifted tasks, the current-reminder projection can recover an original offset only through exact task-ID history; existing database rows are not migrated or repaired by this read.
 Once the inquiry is handed off, its details and qualification remain locked and the linked active application owns subsequent follow-up commands.
 
+## Apply a new admission form version
+
+1. Edit the published form to create or resume its draft. Staff can add, update and remove school-defined questions. The server protects saved system questions, including their wording, translations, choices and position.
+2. Review changes and each affected class. Save and apply switches linked offerings together after the server rechecks access, versions and dependent rules.
+3. A saved Inquiry keeps its Inquiry form, Registration form and workflow. Direct Registration selects its versions when the application starts. Existing public links open the reviewed Inquiry version for the selected offering.
+4. A legacy Registration can collect missing date of birth or gender when its binding is absent or safely editable. Conditional, read-only or incompatible questions still require a configuration fix. Staff can correct missing applicant identity before an earlier age check. Submission and finalization validate actual identity values.
+5. Finalized students can complete newly required profile details under the existing Records access and audit rules. Each original admission submission remains available in History.
+
 ## Configure and publish a workflow
 
 1. Create a draft identity and, optionally, its stages and routes in the same request. Blank workflow setup creates an empty draft identity before the journey is configured. A selected template's published Registration form is attached to its Form stage. The workflow may also store a published Inquiry form as a default for future Offerings; it does not replace the Offering's own Inquiry form reference. Clone, new-version, and rollback operations preserve this default.
@@ -337,8 +345,7 @@ Every new form version carries an Inquiry or Registration purpose. Clone and new
    `DraftId`; workflow-list clients should offer a direct link to that draft. Version creation uses
    the workflow-family publication lock so concurrent requests cannot create duplicate drafts.
    Independent clones use a distinct workflow code and default to `[Workflow Name] Copy`, then
-   `[Workflow Name] Copy 2`, and so on when that name is already reserved. Existing Offerings and
-   Applications continue to use their pinned Published, Superseded, or Archived version.
+   `[Workflow Name] Copy 2`, and so on when that name is already reserved. Staff review the changes and affected offerings before applying a version. Each offering keeps its activation state. Saved inquiries and applications continue on their assigned versions.
 8. Historical scheduled records do not auto-publish. An explicit publish request revalidates and
    publishes an eligible historical schedule immediately, preserving its existing audit history.
 9. Archive a Published or Superseded version only when the existing usage rule permits it.

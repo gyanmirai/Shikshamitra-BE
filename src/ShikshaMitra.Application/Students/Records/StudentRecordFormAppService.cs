@@ -28,8 +28,8 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 {
 	public async Task<StudentRecordSectionSnapshotDto> GetSnapshotAsync(Guid studentId)
 	{
-		using var profileRead = access.BeginProfileRead(studentId);
 		await EnsurePermissionsAsync();
+		using var profileRead = access.BeginProfileRead(studentId);
 		await access.EnsureWritableAsync(studentId);
 		var sections = CurrentUnitOfWork == null ? null : new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
 		var json = await CaptureAsync(studentId, sections: sections);
@@ -94,7 +94,9 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 	{
 		var before = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(beforeJson, StudentRecordPayloadService.JsonOptions)!;
 		var after = JsonSerializer.Deserialize<StudentRecordCustomDetailsPayload>(afterJson, StudentRecordPayloadService.JsonOptions)!;
-		foreach (var source in await customDetails.ReadAsync(studentId, readScope))
+		var sources = await customDetails.ReadForFormAsync(studentId, readScope);
+		if (sources.Any(s => s.OfferingLayout != null)) await projection.PopulateAsync(studentId, sources, true);
+		foreach (var source in sources)
 			foreach (var field in StudentRecordFormProjection.Fields(source).Where(f => f.BindingType == AdmissionFormBindingType.System && StudentRecordFormProjection.Target(f.BindingKey)?.Section == "family"))
 				if (!StudentRecordCustomDetailsService.Equal(before.Sources.Single(x => x.SubmissionId == source.SubmissionId).Values[field.Code],
 					after.Sources.Single(x => x.SubmissionId == source.SubmissionId).Values[field.Code])) return true;
@@ -103,8 +105,7 @@ public class StudentRecordFormAppService(StudentRecordCustomDetailsService custo
 	private async Task<string> CaptureAsync(Guid studentId, StudentRecordRegistrationReadScope? readScope = null,
 		StudentRecordSectionReadScope? sections = null)
 	{
-		var sources = sections != null ? await customDetails.ReadAsync(studentId, sections)
-			: readScope != null ? await customDetails.ReadAsync(studentId, readScope) : await customDetails.ReadAsync(studentId);
+		var sources = await customDetails.ReadForFormAsync(studentId, readScope, sections);
 		if (sources.Count == 0) throw new BusinessException("Students:Records:InvalidCustomSource");
 		if (sections == null) await projection.PopulateAsync(studentId, sources, true);
 		else await projection.PopulateAsync(studentId, sources, true, sections);

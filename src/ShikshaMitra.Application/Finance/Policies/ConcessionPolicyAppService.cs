@@ -1,5 +1,6 @@
 using ShikshaMitra.Finance;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -404,6 +405,8 @@ public class ConcessionPolicyAppService(
 
 	private async Task WriteVersionAsync(ConcessionPolicy entity, string action, string? reason = null)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
+			FinanceAuditEntityTypes.ConcessionPolicy, entity.Id, "Concession policy", FinanceAuditActions.Update, $"Policy {action}.");
 		await versionRepository.InsertAsync(new FinancePolicyVersion(
 			GuidGenerator.Create(), CurrentTenant.Id, "concession", entity.Id,
 			entity.AcademicYearId, entity.Version, entity.PolicyName, entity.Status.ToString(),

@@ -10,6 +10,10 @@ public class PaymentTermUsageDto
 	public int FeeHeadCount { get; set; }
 	public int FeeStructureCount { get; set; }
 	public int ClassCount { get; set; }
+	public int EditableDraftMappingCount { get; set; }
+	public int PublishedStructureCount { get; set; }
+	public int EligiblePublishedStructureCount { get; set; }
+	public Guid? PublishedVersionId { get; set; }
 	public List<PaymentTermUsageAssignmentDto> Assignments { get; set; } = new();
 }
 
@@ -23,6 +27,7 @@ public class PaymentTermUsageAssignmentDto
 	public string FeeHeadName { get; set; } = string.Empty;
 	public Guid? VersionId { get; set; }
 	public int? VersionNumber { get; set; }
+	public bool IsPublishedStructure { get; set; }
 }
 
 public class PaymentTermDefaultImpactDto

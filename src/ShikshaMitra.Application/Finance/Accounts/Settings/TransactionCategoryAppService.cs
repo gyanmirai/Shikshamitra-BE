@@ -15,6 +15,7 @@ using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
@@ -95,7 +96,8 @@ public partial class TransactionCategoryAppService(
 			return new PaginatedTransactionCategoryResponse { TotalCount = 0, CurrentPage = page, PageSize = pageSize, TotalPages = 0, Items = [] };
 		var query = await categoryRepository.GetQueryableAsync();
 		query = from category in query
-			where category.AcademicYearId == academicYearId && category.CategoryType == categoryType
+			where category.AcademicYearId == academicYearId && category.CategoryType == categoryType &&
+				!category.SupersededAt.HasValue
 			let normalizedName = category.Name.Trim().ToUpper()
 			where normalizedName != "NONE"
 			select category;
@@ -134,8 +136,7 @@ public partial class TransactionCategoryAppService(
 		var entity = await categoryRepository.GetAsync(id);
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureCategoryType(entity, categoryType);
-		return await historyReader.ReadAsync<TransactionCategory>(id, entity.CreationTime, entity.CreatorId,
-			HistoryFields, skipCount, maxResultCount, entity.Version);
+		return await ReadFamilyHistoryAsync(entity, skipCount, maxResultCount);
 	}
 
 	[UnitOfWork(isTransactional: true)]
@@ -148,13 +149,34 @@ public partial class TransactionCategoryAppService(
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureCategoryType(entity, categoryType);
 		entity.EnsureUserEditable();
+		entity.EnsureCurrentVersion();
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
-		await EnsureUniqueAsync(entity.AcademicYearId, categoryType, entity.Code ?? id.ToString("N").ToUpperInvariant(), input.Name, id);
-		entity.Update(entity.Code ?? id.ToString("N").ToUpperInvariant(), input.Name, input.Description, entity.DefaultAccountHeadId,
-			entity.EffectiveFrom, entity.EffectiveTo, input.Tags);
+		DisplayImpact? impact = null;
+		var reason = input.ChangeReason?.Trim();
+		if (input.UpdateExistingUses)
+		{
+			if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+				throw new BusinessException(AccountSettingErrorCodes.CategoryVersionChangeReasonRequired);
+			impact = await BuildDisplayImpactAsync(entity, categoryType);
+			if (!impact.CanWrite)
+				throw new AbpAuthorizationException();
+			if (impact.Targets.Count == 0 || impact.Targets.Count != input.ExpectedExistingUseCount ||
+				!string.Equals(impact.Token, input.ExistingUsesToken, StringComparison.Ordinal))
+				throw new BusinessException(AccountSettingErrorCodes.CategoryVersionImpactChanged);
+		}
+
+		var code = entity.Code ?? id.ToString("N").ToUpperInvariant();
+		await EnsureUniqueAsync(entity.AcademicYearId, categoryType, code, input.Name, id);
+		var occurredAt = DateTimeOffset.UtcNow;
+		var revision = entity.CreateRevision(GuidGenerator.Create(), input.Name, input.Description, input.Tags,
+			code, categoryType, occurredAt, impact != null ? reason : null);
+		// Free the unique current row and business keys before inserting the successor, within the same transaction.
 		await categoryRepository.UpdateAsync(entity, autoSave: true);
-		await AuditCategoryAsync(entity, categoryType, FinanceAuditActions.Update);
-		return await MapAsync(entity);
+		await categoryRepository.InsertAsync(revision, autoSave: true);
+		if (impact != null)
+			await UpdateExistingLabelsAsync(revision, impact, occurredAt, reason!);
+		await AuditCategoryAsync(revision, categoryType, FinanceAuditActions.Update);
+		return await MapAsync(revision);
 	}
 
 	[UnitOfWork(isTransactional: true)]
@@ -167,6 +189,7 @@ public partial class TransactionCategoryAppService(
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureCategoryType(entity, categoryType);
 		entity.EnsureUserEditable();
+		entity.EnsureCurrentVersion();
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
 		if (!input.IsActive && await IsConfiguredForFuturePaymentsAsync(id))
 			throw new BusinessException(AccountSettingErrorCodes.CategoryInUse)
@@ -186,6 +209,9 @@ public partial class TransactionCategoryAppService(
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureCategoryType(entity, categoryType);
 		entity.EnsureUserEditable();
+		entity.EnsureCurrentVersion();
+		if (entity.RevisionFamilyId != entity.Id)
+			throw new BusinessException(AccountSettingErrorCodes.CategoryInUse).WithData("Reason", "Used by category version history.");
 		var blockedReason = categoryType == TransactionType.Income || !entity.IsActive
 			? await GetDeletionBlockedReasonAsync(id)
 			: null;
@@ -211,10 +237,10 @@ public partial class TransactionCategoryAppService(
 		var normalizedCode = AccountSettingConsts.NormalizeCode(code);
 		var normalizedName = AccountSettingConsts.NormalizeName(name);
 		if (await categoryRepository.AnyAsync(x => x.AcademicYearId == academicYearId && x.CategoryType == type &&
-			x.NormalizedCode == normalizedCode && (!excludingId.HasValue || x.Id != excludingId.Value)))
+			!x.SupersededAt.HasValue && x.NormalizedCode == normalizedCode && (!excludingId.HasValue || x.Id != excludingId.Value)))
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateCode).WithData("Code", code);
 		if (await categoryRepository.AnyAsync(x => x.AcademicYearId == academicYearId && x.CategoryType == type &&
-			((x.NormalizedName != null && x.NormalizedName == normalizedName) || x.Name.ToUpper() == normalizedName) &&
+			!x.SupersededAt.HasValue && ((x.NormalizedName != null && x.NormalizedName == normalizedName) || x.Name.ToUpper() == normalizedName) &&
 			(!excludingId.HasValue || x.Id != excludingId.Value)))
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateName).WithData("Name", name);
 	}
@@ -250,7 +276,11 @@ public partial class TransactionCategoryAppService(
 		return Map(entity, account?.Name, blockedReason);
 	}
 
-	private static TransactionCategoryResponse Map(TransactionCategory entity, string? accountName, string? blockedReason) => new TransactionCategoryResponse
+	private static TransactionCategoryResponse Map(TransactionCategory entity, string? accountName, string? blockedReason)
+	{
+		if (entity.RevisionFamilyId != entity.Id || entity.SupersededAt.HasValue)
+			blockedReason ??= "Used by category version history.";
+		return new TransactionCategoryResponse
 		{
 			Id = entity.Id, AcademicYearId = entity.AcademicYearId, Code = entity.Code,
 			Name = entity.Name, Description = entity.Description, Tags = entity.Tags.Select(x => x.Value).ToList(),
@@ -259,40 +289,62 @@ public partial class TransactionCategoryAppService(
 			IsActive = entity.IsActive, DeactivationReason = entity.DeactivationReason,
 			IsSystemCategory = entity.IsSystemCategory,
 			Version = entity.Version, ConcurrencyStamp = entity.ConcurrencyStamp,
+			RevisionFamilyId = entity.RevisionFamilyId, IsCurrentVersion = !entity.SupersededAt.HasValue,
 			IsUsedInDownstream = !entity.IsSystemCategory && blockedReason != null,
 			DeletionBlockedReason = blockedReason ?? (entity.IsActive
 				? "Deactivate this category before deleting it." : null),
 			CanDelete = blockedReason == null && !entity.IsActive
 		};
+	}
 
 
     private async Task<List<TransactionCategoryResponse>> MapPageAsync(List<TransactionCategory> rows)
     {
         if (rows.Count == 0) return [];
         var ids = rows.Where(x => !x.IsSystemCategory).Select(x => x.Id).ToArray();
-        var reasons = new Dictionary<Guid, string>();
-        void Record(HashSet<Guid> referenced, string reason)
-        {
-            foreach (var id in referenced) reasons.TryAdd(id, reason);
-        }
+        var usage = new Dictionary<Guid, List<string>>();
+        var blockers = new Dictionary<Guid, List<string>>();
+        void Record(HashSet<Guid> referenced, string area) => SettingsUsageBatch.Record(usage, referenced, area);
         if (ids.Length > 0)
         {
-            Record(await SettingsUsageBatch.ReadAsync((await transactionRepository.GetQueryableAsync()).Select(x => (Guid?)x.CategoryId), ids, AsyncExecuter), "Used by transactions.");
-            Record(await SettingsUsageBatch.ReadAsync((await feeHeadRepository.GetQueryableAsync()).Select(x => (Guid?)x.IncomeCategoryId), ids, AsyncExecuter), "Used by fee heads.");
-            Record(await SettingsUsageBatch.ReadAsync((await chargeRequests.GetQueryableAsync()).Select(x => (Guid?)x.IncomeCategoryId), ids, AsyncExecuter), "Used by charge requests.");
-            Record(await SettingsUsageBatch.ReadAsync((await refunds.GetQueryableAsync()).Select(x => (Guid?)x.ExpenseCategoryId), ids, AsyncExecuter), "Used by refund requests.");
-            Record(await SettingsUsageBatch.ReadAsync((await collectionPolicies.GetQueryableAsync()).Select(x => (Guid?)x.LateFeeIncomeCategoryId), ids, AsyncExecuter), "Used by collection policies.");
-            Record(await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.ExpenseCategoryId), ids, AsyncExecuter), "Used by refund policies.");
-            Record(await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter), "Used by policy versions.");
+            Record(await SettingsUsageBatch.ReadAsync((await transactionRepository.GetQueryableAsync()).Select(x => (Guid?)x.CategoryId), ids, AsyncExecuter), "Transactions");
+            Record(await SettingsUsageBatch.ReadAsync((await feeHeadRepository.GetQueryableAsync()).Select(x => (Guid?)x.IncomeCategoryId), ids, AsyncExecuter), "Fee heads");
+            Record(await SettingsUsageBatch.ReadAsync((await chargeRequests.GetQueryableAsync()).Select(x => (Guid?)x.IncomeCategoryId), ids, AsyncExecuter), "Charge requests");
+            Record(await SettingsUsageBatch.ReadAsync((await refunds.GetQueryableAsync()).Select(x => (Guid?)x.ExpenseCategoryId), ids, AsyncExecuter), "Refund requests");
+            Record(await SettingsUsageBatch.ReadAsync((await collectionPolicies.GetQueryableAsync()).Select(x => (Guid?)x.LateFeeIncomeCategoryId), ids, AsyncExecuter), "Collection policies");
+            Record(await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.ExpenseCategoryId), ids, AsyncExecuter), "Refund policies");
+            Record(await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter), "Policy versions");
             // ExtraProperties has no mapped category reference; read it once per page.
             var configuredCharges = await chargeCategories.GetListAsync();
-            Record(configuredCharges.Where(x => x.IncomeCategoryId.HasValue && Enumerable.Contains(ids, x.IncomeCategoryId.Value)).Select(x => x.IncomeCategoryId!.Value).ToHashSet(), "Used by charge categories.");
+            Record(configuredCharges.Where(x => x.IncomeCategoryId.HasValue && Enumerable.Contains(ids, x.IncomeCategoryId.Value)).Select(x => x.IncomeCategoryId!.Value).ToHashSet(), "Charge categories");
+        }
+        var activeIds = rows.Where(x => x.IsActive && !x.IsSystemCategory).Select(x => x.Id).ToArray();
+        if (activeIds.Length > 0)
+        {
+            SettingsUsageBatch.Record(blockers, await SettingsUsageBatch.ReadAsync(
+                (await feeHeadRepository.GetQueryableAsync()).Where(x => x.IsActive).Select(x => (Guid?)x.IncomeCategoryId), activeIds, AsyncExecuter), "Active fee heads");
+            SettingsUsageBatch.Record(blockers, await SettingsUsageBatch.ReadAsync(
+                (await collectionPolicies.GetQueryableAsync()).Where(x => x.Status == ShikshaMitra.Domain.Finance.Policies.CollectionPolicyStatus.Active)
+                    .Select(x => (Guid?)x.LateFeeIncomeCategoryId), activeIds, AsyncExecuter), "Active collection policies");
+            SettingsUsageBatch.Record(blockers, await SettingsUsageBatch.ReadAsync(
+                (await refundPolicies.GetQueryableAsync()).Where(x => x.Status == ShikshaMitra.Domain.Finance.Policies.RefundPolicyStatus.Active)
+                    .Select(x => (Guid?)x.ExpenseCategoryId), activeIds, AsyncExecuter), "Active refund policies");
+            SettingsUsageBatch.Record(blockers, (await chargeRoutingUsage.GetOpenIncomeCategoryIdsAsync(activeIds))
+                .OfType<Guid>(), "Open charges");
         }
         var headIds = rows.Where(x => x.DefaultAccountHeadId.HasValue).Select(x => x.DefaultAccountHeadId!.Value).Distinct().ToArray();
         var heads = await AsyncExecuter.ToListAsync((await accountHeadRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(headIds, x.Id)).Select(x => new { x.Id, x.Name }));
         var names = heads.ToDictionary(x => x.Id, x => x.Name);
-        return rows.Select(row => Map(row, row.DefaultAccountHeadId.HasValue ? names.GetValueOrDefault(row.DefaultAccountHeadId.Value) : null,
-            row.IsSystemCategory ? "None is a built-in category and cannot be changed or deleted." : reasons.GetValueOrDefault(row.Id))).ToList();
+        return rows.Select(row =>
+        {
+            var areas = usage.GetValueOrDefault(row.Id) ?? [];
+            var reason = row.IsSystemCategory ? "None is a built-in category and cannot be changed or deleted."
+                : areas.Count > 0 ? $"Used by {areas[0].ToLowerInvariant()}." : null;
+            var response = Map(row, row.DefaultAccountHeadId.HasValue ? names.GetValueOrDefault(row.DefaultAccountHeadId.Value) : null, reason);
+            response.UsageAreas = areas;
+            response.DeactivationBlockers = blockers.GetValueOrDefault(row.Id) ?? [];
+            return response;
+        }).ToList();
     }
 
 	private async Task CheckPermissionAsync(TransactionType type, string action)

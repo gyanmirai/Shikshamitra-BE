@@ -120,7 +120,8 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 		}
 		if (problem == "missing-policy") await policies.DeleteAsync(policy.Id, autoSave: true);
 		var currentVersion = (await policies.FindAsync(policy.Id))?.Version ?? policy.Version;
-		var preflight = (await _feeStructures.GetCopyPoliciesAsync(source.Id, metadata, standard)).Single();
+		var preflight = (await _feeStructures.GetCopyPoliciesAsync(source.Id, metadata, standard))
+			.Single(attachment => attachment.Family == "collection");
 		if (problem != "stale") { preflight.Error.ShouldNotBeNullOrEmpty(); preflight.CurrentVersionId.ShouldBeNull(); }
 		var copy = AsRequest(source); copy.Name = "Blocked copy";
 		foreach (var head in copy.FeeHeads) head.Id = null;

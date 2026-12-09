@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Security.UserScope;
@@ -510,6 +511,9 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 
 		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
 		var charges = await chargeRepository.GetQueryableAsync();
+		var chargeCategories = LazyServiceProvider.LazyGetRequiredService<IRepository<ChargeCategory, Guid>>();
+		var familyVersionIds = (await chargeCategories.GetQueryableAsync())
+			.FindFamilyVersionIds(input.ChargeCategoryId.GetValueOrDefault());
 		if (input.OnlyWithFeeStructureAssignment || input.HasFeeStructureAssignment == true)
 		{
 			query = query.Where(student => assignments.Any(assignment =>
@@ -520,7 +524,7 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 			query = query.Where(student => !assignments.Any(assignment => assignment.StudentId == student.Id && assignment.AcademicYearId == input.AcademicYearId));
 		if (input.AlreadyCharged.HasValue)
 			query = query.Where(student => charges.Any(charge => charge.StudentId == student.Id
-				&& charge.AcademicYearId == input.AcademicYearId && charge.ChargeCategoryId == input.ChargeCategoryId
+				&& charge.AcademicYearId == input.AcademicYearId && familyVersionIds.Contains(charge.ChargeCategoryId)
 				&& (charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved)) == input.AlreadyCharged.Value);
 
 		// 4. Enforce row-level query filtering based on user scope
@@ -536,7 +540,7 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 					Gender = s.AdditionalDetail != null ? s.AdditionalDetail.Gender : null,
 					HasFeeStructureAssignment = assignments.Any(assignment => assignment.StudentId == s.Id && assignment.AcademicYearId == input.AcademicYearId),
 					HasChargeInCategory = input.ChargeCategoryId.HasValue && charges.Any(charge => charge.StudentId == s.Id
-						&& charge.AcademicYearId == input.AcademicYearId && charge.ChargeCategoryId == input.ChargeCategoryId
+						&& charge.AcademicYearId == input.AcademicYearId && familyVersionIds.Contains(charge.ChargeCategoryId)
 						&& (charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved)),
 					StudentName = (s.FirstName + " " + (s.MiddleName ?? string.Empty) + " " + s.LastName).Trim(),
 					GrNo = s.GrNo,

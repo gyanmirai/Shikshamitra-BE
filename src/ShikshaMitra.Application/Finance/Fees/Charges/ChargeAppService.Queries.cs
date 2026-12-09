@@ -95,7 +95,7 @@ public partial class ChargeAppService
 
 		var categories = await chargeCategoryRepository.GetQueryableAsync();
 		return await AsyncExecuter.ToListAsync(categories
-			.Where(category => category.AcademicYearId == academicYearId)
+			.Where(category => category.AcademicYearId == academicYearId && !category.SupersededAt.HasValue)
 			.OrderBy(category => category.Name)
 			.Select(category => new ChargeCategoryOption(category.Id, category.Name)));
 	}
@@ -223,7 +223,7 @@ public partial class ChargeAppService
 			Data = new ChargeDetailData
 			{
 				ChargeId = detail.Request.Id, ChargeName = detail.Request.ChargeName,
-				ChargeCategoryId = detail.Request.ChargeCategoryId, CategoryName = detail.Category.Name,
+				ChargeCategoryId = detail.Request.ChargeCategoryId, CategoryName = detail.Category.StudentChargeDisplayName,
 				PurposeDescription = detail.Request.PurposeDescription, Amount = detail.Request.Amount,
 				DueDate = detail.Request.DueDate!.Value, AppliedOn = detail.Request.AppliedOn,
 				Priority = (int)detail.Request.Priority,

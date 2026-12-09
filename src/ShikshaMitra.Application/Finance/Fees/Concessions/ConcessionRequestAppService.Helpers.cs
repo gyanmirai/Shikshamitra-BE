@@ -489,7 +489,8 @@ public partial class ConcessionRequestAppService
 				request.Status is ConcessionRequestStatus.Approved or ConcessionRequestStatus.PartiallyReversed &&
 				request.GetRemainingPaidConcessionAmounts().Values.Sum() > 0m,
             StudentName = FormatStudentName(student), ConcessionTypeId = request.ConcessionTypeId,
-			ConcessionTypeName = type.Name, Status = request.Status, StatusName = request.Status.ToString(),
+			ConcessionTypeName = request.ConcessionTypeDisplayName ?? request.ConcessionTypeNameSnapshot ?? type.OriginalRequestName ?? type.Name,
+			Status = request.Status, StatusName = request.Status.ToString(),
 			ConcurrencyStamp = request.ConcurrencyStamp,
 			RequesterId = request.CreatorId,
 			SubmittedById = request.SubmittedOn.HasValue ? request.CreatorId : null,
@@ -808,7 +809,8 @@ public partial class ConcessionRequestAppService
         {
             StudentConcessionTypeRequestId = request.Id, ConcessionTypeId = request.ConcessionTypeId,
             RequesterId = request.CreatorId,
-            ConcessionTypeName = type?.Name ?? string.Empty, Status = request.Status,
+            ConcessionTypeName = request.ConcessionTypeDisplayName ?? request.ConcessionTypeNameSnapshot ?? type?.OriginalRequestName ?? type?.Name ?? string.Empty,
+            Status = request.Status,
             TotalAmount = request.GetTotalRequestedConcession(),
             TotalRequestedAmount = request.GetTotalRequestedConcession(),
             TotalApprovedAmount = request.GetTotalApprovedConcession(),

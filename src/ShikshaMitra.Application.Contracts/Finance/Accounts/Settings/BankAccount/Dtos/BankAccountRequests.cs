@@ -36,7 +36,14 @@ public class CreateBankAccountRequest
 	public string? ConcurrencyStamp { get; set; }
 }
 
-public class UpdateBankAccountRequest : CreateBankAccountRequest;
+public class UpdateBankAccountRequest : CreateBankAccountRequest
+{
+	public bool UpdateExistingUses { get; set; }
+	public int? ExpectedExistingUseCount { get; set; }
+	public string? ExistingUsesToken { get; set; }
+	[StringLength(500)]
+	public string? ExistingUsesChangeReason { get; set; }
+}
 
 public class SetDefaultBankAccountRequest
 {

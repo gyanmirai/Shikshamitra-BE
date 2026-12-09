@@ -33,6 +33,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<FeeCategory> FeeCategories { get; set; }
 	public DbSet<FeeStructureMetadata> FeeStructureMetadatas { get; set; }
 	public DbSet<FeeStructure> FeeStructures { get; set; }
+	public DbSet<FeeStructureClassDefault> FeeStructureClassDefaults { get; set; }
 	public DbSet<FeeStructureDetail> FeeStructureDetails { get; set; }
 	public DbSet<PaymentTerm> PaymentTerms { get; set; }
 	public DbSet<PaymentTermVersion> PaymentTermVersions { get; set; }

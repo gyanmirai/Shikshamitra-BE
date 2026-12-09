@@ -56,6 +56,11 @@ public class BankAccountController : AbpController
 		return _bankAccountAppService.UpdateAsync(bankAccountId, input);
 	}
 
+	[HttpGet("{bankAccountId:guid}/version-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Edit)]
+	public Task<BankAccountVersionImpactResponse> GetVersionImpactAsync(Guid bankAccountId, [FromQuery] string bankName) =>
+		_bankAccountAppService.GetVersionImpactAsync(bankAccountId, bankName);
+
 	[HttpDelete("{bankAccountId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Delete)]
 	public Task DeleteAsync(Guid bankAccountId)

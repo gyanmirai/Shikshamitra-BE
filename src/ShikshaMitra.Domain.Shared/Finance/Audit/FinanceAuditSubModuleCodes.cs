@@ -9,6 +9,7 @@ public static class FinanceAuditSubModuleCodes
 	public const string InvoiceReceipts = "invoice_receipts";
 	public const string Concessions = "concessions";
 	public const string Reconciliation = "reconciliation";
+	public const string BankAccounts = "bank_accounts";
 	public const string IncomeTracking = "income_tracking";
 	public const string ExpenseTracking = "expense_tracking";
 	public const string Adjustments = "adjustments";
@@ -29,6 +30,7 @@ public static class FinanceAuditSubModuleCodes
 			FinanceAuditEntityTypes.ConcessionRequest => Concessions,
 			FinanceAuditEntityTypes.FeeAdjustment => Adjustments,
 			FinanceAuditEntityTypes.BankReconciliation => Reconciliation,
+			FinanceAuditEntityTypes.BankAccount => BankAccounts,
 			FinanceAuditEntityTypes.IncomeEntry => IncomeTracking,
 			FinanceAuditEntityTypes.ExpenseEntry => ExpenseTracking,
 			FinanceAuditEntityTypes.CashMovement => CashManagement,
@@ -49,6 +51,7 @@ public static class FinanceAuditSubModuleCodes
 			InvoiceReceipts => "Invoice & Receipts",
 			Concessions => "Concessions",
 			Reconciliation => "Reconciliation",
+			BankAccounts => "Bank Accounts",
 			IncomeTracking => "Income Tracking",
 			ExpenseTracking => "Expense Tracking",
 			Adjustments => "Adjustments",

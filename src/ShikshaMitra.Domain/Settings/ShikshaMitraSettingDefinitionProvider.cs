@@ -12,5 +12,8 @@ public class ShikshaMitraSettingDefinitionProvider : SettingDefinitionProvider
 		context.Add(new SettingDefinition(NotificationSettingNames.SchoolTimeZone, "Asia/Kolkata", isVisibleToClients: false));
 		context.Add(new SettingDefinition(PayrollRegisterLayoutSetting.Name, isVisibleToClients: false, isInherited: false)
 			.WithProviders(UserSettingValueProvider.ProviderName));
+		foreach (var name in new[] { ToastPreferenceSettings.Position, ToastPreferenceSettings.ButtonMode, ToastPreferenceSettings.DisplayTime })
+			context.Add(new SettingDefinition(name, isVisibleToClients: false, isInherited: false)
+				.WithProviders(UserSettingValueProvider.ProviderName));
 	}
 }

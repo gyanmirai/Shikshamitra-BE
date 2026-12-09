@@ -183,10 +183,21 @@ public class CollectionPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]
+	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
+	{
+		var entity = await GetEntityOrThrowAsync(id);
+		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+			.PreviewAsync("collection", id, entity.AcademicYearId, entity.Version);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]
 	[UnitOfWork(isTransactional: true)]
 	public async Task<CollectionPolicyDto> UpdateAsync(Guid id, CreateUpdateCollectionPolicyDto input)
 	{
 		var entity = await GetEntityOrThrowAsync(id);
+		var adoptVersion = input.UpdateDraftUses || input.UpdateExistingUses;
+		FinancePolicyVersionUses.CheckExpectedVersion(input.ExpectedPolicyVersion, entity.Version, adoptVersion,
+			ShikshaMitra.Finance.Fees.Settings.FeeStructures.FeeStructureErrorCodes.ConcurrencyConflict);
 
 		if (entity.AcademicYearId != input.AcademicYearId)
 		{
@@ -223,6 +234,11 @@ public class CollectionPolicyAppService(
 
 		var dto = CollectionPolicyMapping.ToDto(entity);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		if (adoptVersion)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+				.ApplyAsync("collection", id, entity.AcademicYearId, entity.Version,
+					input.ExpectedDraftUseCount, input.UpdateExistingUses, input.ExpectedPublishedUseCount,
+					input.ExistingUsesChangeReason ?? input.ChangeReason);
 		return dto;
 	}
 

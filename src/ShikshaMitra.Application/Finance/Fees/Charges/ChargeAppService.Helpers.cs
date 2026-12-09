@@ -44,7 +44,7 @@ public partial class ChargeAppService
 			{
 				ChargeId = request.Id, ChargeName = request.ChargeName,
 				ResolvedStudentCount = studentCount,
-			ChargeCategoryId = request.ChargeCategoryId, CategoryName = category.Name,
+				ChargeCategoryId = request.ChargeCategoryId, CategoryName = category.StudentChargeDisplayName,
 				PurposeDescription = request.PurposeDescription, Amount = request.Amount,
 				DueDate = request.DueDate!.Value, AppliedOn = request.AppliedOn,
 				Priority = (int)request.Priority, Status = (int)status, WorkflowStatus = workflowStatus,
@@ -70,7 +70,7 @@ public partial class ChargeAppService
 		{
 			ChargeId = r.Request.Id, ChargeName = r.Request.ChargeName,
 			BoardId = r.Request.BoardId!.Value, EducationMediumId = r.Request.EducationMediumId!.Value,
-			ChargeCategoryId = r.Category.Id, CategoryName = r.Category.Name,
+			ChargeCategoryId = r.Category.Id, CategoryName = r.Category.StudentChargeDisplayName,
 			Amount = r.Request.Amount, PurposeDescription = r.Request.PurposeDescription,
 			DueDate = r.Request.DueDate!.Value, AppliedOn = r.Request.AppliedOn,
 			Priority = (int)r.Request.Priority,
@@ -95,7 +95,7 @@ public partial class ChargeAppService
 			GrNumber = student.GrNo?.ToString() ?? string.Empty,
 			RollNumber = student.RollNo?.ToString() ?? string.Empty,
 			StandardName = line.Standard.Name, DivisionName = line.Division.Name,
-			ChargeCategoryId = line.Charge.ChargeCategoryId, CategoryName = category?.Name ?? string.Empty,
+			ChargeCategoryId = line.Charge.ChargeCategoryId, CategoryName = category?.StudentChargeDisplayName ?? string.Empty,
 			Amount = line.Charge.Amount, PurposeDescription = line.Charge.PurposeDescription,
 			DueDate = line.Charge.DueDate!.Value, Status = (int)line.Charge.Status,
 			CollectedAmount = 0m, OutstandingAmount = line.Charge.Status == ChargeStatus.Approved ? line.Charge.Amount : 0m

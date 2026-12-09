@@ -41,6 +41,13 @@ public class ConcessionPolicyDto : EntityDto<Guid>, ICurrentPolicyDto
 
 public class CreateUpdateConcessionPolicyDto
 {
+	public int? ExpectedPolicyVersion { get; set; }
+	public bool UpdateDraftUses { get; set; }
+	public int? ExpectedDraftUseCount { get; set; }
+	public bool UpdateExistingUses { get; set; }
+	public int? ExpectedPublishedUseCount { get; set; }
+	public string? ExistingUsesChangeReason { get; set; }
+
 	public Guid AcademicYearId { get; set; }
 	public string PolicyName { get; set; } = string.Empty;
 	public string? PolicyCode { get; set; }

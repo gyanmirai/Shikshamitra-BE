@@ -21,6 +21,11 @@ public class FeeStructureController(
  [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.View)]
  public Task<List<FeeStructureSummaryDto>> GetSummariesAsync([FromQuery] Guid standardId) => feeStructureAppService.GetSummariesAsync(standardId);
 
+ [HttpPut("class/{standardId:guid}/default")]
+ [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.Add)]
+ public Task SetClassDefaultAsync(Guid standardId, [FromBody] FeeStructureClassDefaultRequest input) =>
+  feeStructureAppService.SetClassDefaultAsync(standardId, input);
+
  [HttpGet("{id:guid}")]
  [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.View)]
  public Task<FeeStructureCreateResponse> GetDetailAsync(Guid id) => feeStructureAppService.GetDetailAsync(id);

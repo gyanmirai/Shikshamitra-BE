@@ -45,6 +45,7 @@ public class StandardFeeStructureResponse
 
 public class StandardFeeStructureResponseItem : EntityDto<Guid>
 {
+	public int DraftAssignmentCount { get; set; }
 	public Dictionary<string, string> PolicyLabels { get; set; } = [];
 	public FeeStructurePreviewDto? PublicationReview { get; set; }
 	public string ConcurrencyStamp { get; set; } = string.Empty;

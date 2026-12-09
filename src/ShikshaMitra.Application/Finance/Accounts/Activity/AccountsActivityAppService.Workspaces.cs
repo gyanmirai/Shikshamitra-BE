@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Receipts;
@@ -105,8 +106,9 @@ public partial class AccountsActivityAppService
                     {
                         Id = t.Id, SourceId = t.SourceId ?? t.Id, StudentId = t.StudentId, FinanceFeeAccountId = t.FinanceFeeAccountId,
                         StudentName = a != null ? a.ApplicantName : s == null ? t.Name : ((s.FirstName ?? "") + " " + (s.MiddleName == null || s.MiddleName == "" ? "" : s.MiddleName + " ") + (s.LastName ?? "")).Trim(),
-                        CategoryId = t.CategoryId, CategoryName = t.CategoryNameSnapshot ?? (c == null ? "Unavailable category" : c.Name),
-                        BankAccountId = t.BankAccountId, BankLabel = t.BankLabelSnapshot ?? "",
+                        CategoryId = t.CategoryId, CategoryName = (c == null ? null : c.TransactionDisplayNameOverride) ??
+                            t.CategoryNameSnapshot ?? (c == null ? "Unavailable category" : c.Name),
+                        BankAccountId = t.BankAccountId, BankLabel = t.BankDisplayLabel ?? t.BankLabelSnapshot ?? "",
                         Reference = t.Name, Amount = t.Amount, Date = t.PaymentDate,
                         Counterparty = t.SourceKey == null ? party.Counterparty : "",
                         Source = t.SourceKey == null ? (income ? "Income" : "Expense") : (income ? "Collection" : "Refund"),
@@ -230,20 +232,27 @@ public partial class AccountsActivityAppService
         {
             var depositCategories = await AsyncExecuter.ToListAsync((from line in depositLines
                 join category in categories on line.Transaction.CategoryId equals category.Id
-                select new { category.Id, Label = line.Transaction.CategoryNameSnapshot ?? category.Name }).Distinct());
+                select new { category.Id, Label = category.TransactionDisplayNameOverride ??
+                    line.Transaction.CategoryNameSnapshot ?? category.Name }).Distinct());
             options.AddRange(depositCategories.Select(x => new AccountsCategoryOptionDto(x.Id, x.Label)));
         }
         combined = WithWorkspaceStudents(combined, profiles);
         var allMonths = !input.Month.HasValue;
         combined = combined.Where(x => x.Date >= period.StartUtc &&
             (x.Date < period.EndUtc || (allMonths && x.Source == "Cash deposit")));
+        Guid[]? categoryFilter = null;
         if (input.CategoryId is { } categoryId)
         {
-            if (depositLines == null) combined = combined.Where(x => x.CategoryId == categoryId);
+            var familyIds = await AsyncExecuter.ToListAsync(categories.FindFamilyVersionIds(categoryId));
+            categoryFilter = familyIds.Count == 0 ? [categoryId] : familyIds.ToArray();
+            var ids = categoryFilter;
+            if (depositLines == null)
+                combined = combined.Where(x => x.CategoryId.HasValue && Enumerable.Contains(ids, x.CategoryId.Value));
             else
             {
-                var categorizedBatches = depositLines.Where(x => x.Transaction.CategoryId == categoryId).Select(x => x.Link.BatchId);
-                combined = combined.Where(x => x.CategoryId == categoryId ||
+                var categorizedBatches = depositLines.Where(x => Enumerable.Contains(ids, x.Transaction.CategoryId))
+                    .Select(x => x.Link.BatchId);
+                combined = combined.Where(x => (x.CategoryId.HasValue && Enumerable.Contains(ids, x.CategoryId.Value)) ||
                     (x.Source == "Cash deposit" && categorizedBatches.Contains(x.Id)));
             }
         }
@@ -261,7 +270,7 @@ public partial class AccountsActivityAppService
         historical = rowFilters.Apply(historical.AsQueryable(), WorkspaceFields).Where(x =>
             !tableQuery.Filters.Any(f => f.Column == "counterparty") &&
             x.Date >= period.StartUtc && x.Date < period.EndUtc &&
-            (!input.CategoryId.HasValue || x.CategoryId == input.CategoryId) &&
+            (categoryFilter == null || x.CategoryId.HasValue && categoryFilter.Contains(x.CategoryId.Value)) &&
             (string.IsNullOrEmpty(term) || x.Reference.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              x.StudentName.Contains(term, StringComparison.OrdinalIgnoreCase) || x.GrNumber.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              x.CategoryName.Contains(term, StringComparison.OrdinalIgnoreCase) || x.BankLabel.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();

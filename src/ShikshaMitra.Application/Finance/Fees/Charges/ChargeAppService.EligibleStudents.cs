@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Records;
@@ -35,6 +36,9 @@ public partial class ChargeAppService
 		if (input.ChargeCategoryId.HasValue && !await chargeCategoryRepository.AnyAsync(category =>
 			category.Id == input.ChargeCategoryId.Value && category.AcademicYearId == input.AcademicYearId))
 			throw new AbpValidationException("Charge category does not belong to the academic year.");
+
+		var familyVersionIds = (await chargeCategoryRepository.GetQueryableAsync())
+			.FindFamilyVersionIds(input.ChargeCategoryId.GetValueOrDefault());
 
 		var scopedIds = await financeScopeAccessService.GetRequestScopedStudentIdsQueryAsync(
 			input.AcademicYearId, actionPermission);
@@ -82,7 +86,7 @@ public partial class ChargeAppService
 		if (input.Charged.HasValue)
 			matching = matching.Where(student => charges.Any(charge =>
 				charge.StudentId == student.Id && charge.AcademicYearId == input.AcademicYearId &&
-				charge.ChargeCategoryId == input.ChargeCategoryId!.Value &&
+				familyVersionIds.Contains(charge.ChargeCategoryId) &&
 				(charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved)) == input.Charged.Value);
 
 		var hasDisplayFilter = input.DivisionFilterId.HasValue || !string.IsNullOrWhiteSpace(input.Search) ||
@@ -111,7 +115,7 @@ public partial class ChargeAppService
 				HasFeeStructureAssignment = true,
 				HasChargeInCategory = input.ChargeCategoryId.HasValue && charges.Any(charge =>
 					charge.StudentId == student.Id && charge.AcademicYearId == input.AcademicYearId &&
-					charge.ChargeCategoryId == input.ChargeCategoryId.Value &&
+					familyVersionIds.Contains(charge.ChargeCategoryId) &&
 					(charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved))
 			}));
 		return new ChargeEligibleStudentsResponse

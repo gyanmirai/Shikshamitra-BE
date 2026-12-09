@@ -126,6 +126,7 @@ public class PaymentTermListDto : EntityDto<Guid>
 	public bool HasPublishedVersion { get; set; }
 	public int InstallmentCount { get; set; }
 	public int ReferencedStructureCount { get; set; }
+	public int ArchiveBlockingMappingCount { get; set; }
 	public bool CanDirectEdit { get; set; }
 }
 
@@ -156,6 +157,14 @@ public class CreatePaymentTermDto
 
 public class UpdatePaymentTermDraftDto
 {
+	public bool UpdateExistingDraftUses { get; set; }
+	public bool UpdateExistingUses { get; set; }
+	public Guid? ExpectedPublishedVersionId { get; set; }
+	public int? ExpectedEditableDraftMappingCount { get; set; }
+	public int? ExpectedPublishedUseCount { get; set; }
+	[StringLength(500)]
+	public string? ExistingUsesChangeReason { get; set; }
+
 	private string _name = string.Empty;
 
 	[Required, StringLength(100, MinimumLength = 3)]

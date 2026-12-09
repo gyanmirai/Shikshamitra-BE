@@ -135,6 +135,102 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
             .Name.ShouldBe("Revised fees");
     }
 
+    [Theory]
+    [InlineData("collection")]
+    [InlineData("refund")]
+    public async Task Draft_Revision_Can_Publish_With_Only_A_Newer_Attached_Policy_Version(string family)
+    {
+        using var reviewer = Reviewer();
+        using var tenant = _currentTenant.Change(TestTenantId);
+        var (metadata, standard, candidate) = await ReadyCandidateAsync();
+        var year = (await _metadataRepo.GetAsync(metadata)).AcademicYearId!.Value;
+        var refunds = GetRequiredService<IRefundPolicyAppService>();
+        var refundInput = new CreateUpdateRefundPolicyDto
+        {
+            AcademicYearId = year, PolicyName = "School Refund", Status = "Active",
+            ExpenseCategoryId = await CreateRefundExpenseCategoryAsync(year), AllowedPayoutMethods = ["Cash"]
+        };
+        var refund = await refunds.CreateAsync(refundInput);
+        candidate.RefundPolicyId = refund.Id;
+        var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
+        var source = await _feeStructures.PublishAsync(draft.Id, new() { ConcurrencyStamp = draft.ConcurrencyStamp });
+
+        Guid policyId;
+        Guid versionId;
+        if (family == "collection")
+        {
+            var collection = await _collectionPolicies.GetAsync(source.CollectionPolicyId!.Value);
+            await _collectionPolicies.UpdateAsync(collection.Id, new CreateUpdateCollectionPolicyDto
+            {
+                AcademicYearId = year, PolicyName = collection.PolicyName, PolicyCode = collection.PolicyCode,
+                Status = "Active", IsDefault = collection.IsDefault, ChangeReason = "Enable online collection",
+                AllowOnlineCollection = true
+            });
+            policyId = collection.Id;
+            versionId = (await _collectionPolicies.GetAsync(policyId)).CurrentVersionId!.Value;
+            versionId.ShouldNotBe(source.CollectionPolicyVersionId!.Value);
+        }
+        else
+        {
+            refund = await refunds.GetAsync(refund.Id);
+            refundInput.ProcessingTargetDays = 10;
+            refundInput.ChangeReason = "Update refund processing target";
+            refundInput.ConcurrencyStamp = refund.ConcurrencyStamp;
+            refundInput.IsDefault = refund.IsDefault;
+            await refunds.UpdateAsync(refund.Id, refundInput);
+            policyId = refund.Id;
+            versionId = (await refunds.GetAsync(policyId)).CurrentVersionId!.Value;
+            versionId.ShouldNotBe(source.RefundPolicyVersionId!.Value);
+        }
+
+        var revision = await _feeStructures.CreateRevisionAsync(source.Id, new() { ConcurrencyStamp = source.ConcurrencyStamp });
+        revision.CollectionPolicyVersionId.ShouldBe(source.CollectionPolicyVersionId);
+        revision.RefundPolicyVersionId.ShouldBe(source.RefundPolicyVersionId);
+        var proposed = AsRequest(revision);
+        proposed.Name = "Fees with current policy";
+        if (family == "collection")
+        {
+            proposed.CollectionPolicyVersionId = versionId;
+            var removalWithUpgrade = await Should.ThrowAsync<BusinessException>(() =>
+                _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new
+                {
+                    name = proposed.Name,
+                    policies = new { collection = new { policyId, policyVersionId = versionId }, refund = (object?)null }
+                })));
+            removalWithUpgrade.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
+        }
+        else
+            proposed.RefundPolicyVersionId = versionId;
+
+        var preview = await _feeStructures.PreviewAsync(new()
+        {
+            FeeStructureMetadataId = metadata, StandardId = standard,
+            StructureId = revision.Id, StandardFeeStructures = proposed
+        });
+        preview.Errors.ShouldBeEmpty();
+        var saved = await _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new
+        {
+            name = proposed.Name,
+            policies = new System.Collections.Generic.Dictionary<string, object>
+            {
+                [family] = new { policyId, policyVersionId = versionId }
+            }
+        }));
+        var published = await _feeStructures.PublishAsync(saved.Id, new() { ConcurrencyStamp = saved.ConcurrencyStamp });
+        published.Status.ShouldBe(FeeStructureStatus.Locked);
+        published.PreviousRevisionId.ShouldBe(source.Id);
+        published.CollectionPolicyVersionId.ShouldBe(proposed.CollectionPolicyVersionId);
+        published.RefundPolicyVersionId.ShouldBe(proposed.RefundPolicyVersionId);
+        published.ProrationPolicyVersionId.ShouldBe(source.ProrationPolicyVersionId);
+        published.FeeHeads.Single().Amount.ShouldBe(source.FeeHeads.Single().Amount);
+        published.FeeHeads.Single().PaymentTermVersionId.ShouldBe(source.FeeHeads.Single().PaymentTermVersionId);
+
+        var historical = (await _feeStructures.GetByStandardAsync(standard)).StandardFeeStructures.Single(x => x.Id == source.Id);
+        historical.ConcurrencyStamp.ShouldBe(source.ConcurrencyStamp);
+        historical.CollectionPolicyVersionId.ShouldBe(source.CollectionPolicyVersionId);
+        historical.RefundPolicyVersionId.ShouldBe(source.RefundPolicyVersionId);
+    }
+
     [Fact]
     public async Task Patch_Clear_And_NoOp_Have_Explicit_Semantics()
     {

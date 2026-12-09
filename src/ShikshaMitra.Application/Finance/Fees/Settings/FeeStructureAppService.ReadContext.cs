@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Settings.PaymentTerms;
+using Volo.Abp;
 
 namespace ShikshaMitra.Finance.Fees.Settings;
 
@@ -26,7 +27,8 @@ public partial class FeeStructureAppService
 	private sealed record StructureMappingContext(
 		Dictionary<Guid, MappingHead> Heads,
 		Dictionary<Guid, MappingTerm> Terms,
-		Dictionary<Guid, MappingPolicy> Policies);
+		Dictionary<Guid, MappingPolicy> Policies,
+		Dictionary<Guid, int> DraftAssignmentCounts);
 
 	private async Task<StructureMappingContext> LoadMappingContextAsync(IEnumerable<FeeStructure> structures)
 	{
@@ -52,6 +54,19 @@ public partial class FeeStructureAppService
 		var policies = policyIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync(
 			(await financePolicyVersionRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(policyIds, x.Id))
 			.Select(x => new MappingPolicy(x.Id, x.PolicyType, x.PolicyName, x.VersionNumber)));
-		return new StructureMappingContext(heads.ToDictionary(x => x.Id), terms.ToDictionary(x => x.Id), policies.ToDictionary(x => x.Id));
+		var draftIds = entities.Where(x => !x.IsLocked).Select(x => x.Id).ToArray();
+		var assignmentCounts = new Dictionary<Guid, int>();
+		if (draftIds.Length > 0)
+		{
+			using var historicalReferences = dataFilter.Disable<ISoftDelete>();
+			var counts = await AsyncExecuter.ToListAsync((await studentStructureRepository.GetQueryableAsync())
+				.Where(x => Enumerable.Contains(draftIds, x.FeeStructureStandardId))
+				.GroupBy(x => x.FeeStructureStandardId)
+				.Select(group => new { Id = group.Key, Count = group.Count() }));
+			assignmentCounts = counts.ToDictionary(x => x.Id, x => x.Count);
+		}
+
+		return new StructureMappingContext(heads.ToDictionary(x => x.Id), terms.ToDictionary(x => x.Id),
+			policies.ToDictionary(x => x.Id), assignmentCounts);
 	}
 }

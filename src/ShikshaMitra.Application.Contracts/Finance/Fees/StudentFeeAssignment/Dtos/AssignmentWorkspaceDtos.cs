@@ -60,6 +60,7 @@ public class AssignmentStudentDto
 
 public class AssignmentCandidateDto
 {
+	public bool IsClassDefault { get; set; }
 	public List<AssignmentPolicyDto> Policies { get; set; } = [];
 	public Guid Id { get; set; }
 	public string Name { get; set; } = "";

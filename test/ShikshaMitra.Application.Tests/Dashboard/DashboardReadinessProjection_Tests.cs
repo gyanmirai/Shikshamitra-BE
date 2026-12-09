@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Dashboard;
+using ShikshaMitra.Students.Records;
 using Shouldly;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Users;
@@ -56,6 +57,53 @@ public class DashboardReadinessProjection_Tests
 
 		second.KpiCards.ShouldNotContain(widget => widget.Id == "leadership-total-students");
 		batches.Count.ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task Principal_attendance_widget_and_focus_share_one_report_per_summary()
+	{
+		var reports = Substitute.For<IStudentListAppService>();
+		reports.GetAttendanceDashboardSummaryAsync(Arg.Any<GetStudentAttendanceDashboardSummaryInput>())
+			.Returns(new StudentAttendanceDashboardSummaryDto
+			{
+				SchoolAttendancePercentage = 91,
+				ExpectedDays = 100,
+				RecordedDays = 100,
+				Classes = [new() { Name = "Class 1", Percentage = 91 }]
+			});
+		var permissions = Substitute.For<IPermissionChecker>();
+		permissions.IsGrantedAsync(Arg.Any<string>()).Returns(true);
+		permissions.IsGrantedAsync(Arg.Any<string[]>()).Returns(call =>
+		{
+			var names = call.Arg<string[]>();
+			var grants = new MultiplePermissionGrantResult(names);
+			foreach (var name in names)
+				grants.Result[name] = PermissionGrantResult.Granted;
+			return Task.FromResult(grants);
+		});
+		var user = Substitute.For<ICurrentUser>();
+		user.Roles.Returns(Array.Empty<string>());
+		var attendance = new DashboardStudentAttendanceSliceProvider(reports, permissions);
+		var operations = new DashboardOperationalFocusReader(reports, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!);
+		var focus = new DashboardFocusReader(permissions, null!, operations, null!, NullLogger<DashboardFocusReader>.Instance);
+		var pipeline = DashboardSummarySlicePipeline.CreateForTesting([new("attendance", 20, "kpis", "Attendance unavailable.", attendance)]);
+		var reader = new DashboardSummaryReader(pipeline, permissions, NullLogger<DashboardSummaryReader>.Instance, focus, null!, user);
+		var year = Guid.NewGuid();
+		var date = new DateTime(2026, 12, 9);
+		var request = new DashboardSummaryRequestDto { DashboardTemplate = "principalAdmin", PresentationRole = "principal",
+			AcademicYearId = year.ToString(), From = "2026-12-09", To = "2026-12-09" };
+
+		var first = await reader.GetSummaryAsync(request, date);
+
+		first.KpiCards.Single(card => card.Id == "principal-student-attendance").Value!.ToString().ShouldBe("91%");
+		first.Focus!.Metrics.Single(metric => metric.Key == "attendance").Value.ShouldBe(91m);
+		first.Focus.Series.Single().Points.Single().Label.ShouldBe("Class 1");
+		await reports.Received(1).GetAttendanceDashboardSummaryAsync(Arg.Is<GetStudentAttendanceDashboardSummaryInput>(
+			input => input.AcademicYearId == year && input.StartDate == date && input.EndDate == date));
+
+		await reader.GetSummaryAsync(request, date);
+
+		await reports.Received(2).GetAttendanceDashboardSummaryAsync(Arg.Any<GetStudentAttendanceDashboardSummaryInput>());
 	}
 
 	[Theory]

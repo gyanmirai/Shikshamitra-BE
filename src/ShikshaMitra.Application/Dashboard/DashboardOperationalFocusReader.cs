@@ -23,11 +23,9 @@ public class DashboardOperationalFocusReader(IStudentListAppService studentList,
 	IRepository<Division, Guid> divisions, IRepository<Standard, Guid> standards, IRepository<Subject, Guid> subjects,
 	AdmissionDashboardQueryService admissionDashboard) : ApplicationService
 {
-	public async Task FillAttendanceAsync(DashboardFocusDto focus, DashboardSummaryDto summary, Guid year)
+	public async Task FillAttendanceAsync(DashboardFocusDto focus, DashboardSummarySliceContext context, Guid year)
 	{
-		var data = await studentList.GetAttendanceDashboardSummaryAsync(new() { AcademicYearId = year,
-			StartDate = DateTime.ParseExact(summary.DateRange.From!, "yyyy-MM-dd", CultureInfo.InvariantCulture),
-			EndDate = DateTime.ParseExact(summary.DateRange.To!, "yyyy-MM-dd", CultureInfo.InvariantCulture) });
+		var data = await context.ReadStudentAttendanceAsync(studentList, year);
 		focus.Status = data.Classes.Count == 0 ? "empty" : "ready";
 		focus.Message = data.IsProvisional ? "Attendance is provisional because expected registers are incomplete." : null;
 		focus.Series = [new("classes", "Class attendance", data.Classes.OrderBy(x => x.Name).Take(30)

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
+using ShikshaMitra.Students.Records;
 
 namespace ShikshaMitra.Dashboard;
 
@@ -19,6 +21,23 @@ public sealed class DashboardSummarySliceContext(
 	public DashboardDateRangeDto DateRange { get; } = dateRange;
 	internal Dictionary<(Guid? TenantId, Guid? UserId, Guid Year, DateOnly From, DateOnly To), DashboardCollectionReadResult>
 		ConfirmedCollections { get; } = [];
+	private (Guid? AcademicYearId, StudentAttendanceDashboardSummaryDto Report)? attendance;
+
+	internal async Task<StudentAttendanceDashboardSummaryDto> ReadStudentAttendanceAsync(
+		IStudentListAppService students, Guid? academicYearId)
+	{
+		if (attendance is { } prior && prior.AcademicYearId == academicYearId)
+			return prior.Report;
+
+		var report = await students.GetAttendanceDashboardSummaryAsync(new()
+		{
+			AcademicYearId = academicYearId,
+			StartDate = DateTime.ParseExact(DateRange.From!, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+			EndDate = DateTime.ParseExact(DateRange.To!, "yyyy-MM-dd", CultureInfo.InvariantCulture)
+		});
+		attendance = (academicYearId, report);
+		return report;
+	}
 }
 
 public interface IDashboardSummarySliceProvider

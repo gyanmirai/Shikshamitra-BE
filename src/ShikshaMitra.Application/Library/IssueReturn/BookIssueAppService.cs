@@ -10,6 +10,7 @@ using ShikshaMitra.Library;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Circulation;
 using ShikshaMitra.Library.Catalogue;
+using ShikshaMitra.Library.Members;
 using ShikshaMitra.Library.Setting.GeneralSetting.BookCategory;
 using ShikshaMitra.Library.Shared;
 using ShikshaMitra.Students;
@@ -98,16 +99,21 @@ public partial class BookIssueAppService(
 	public async Task<LibraryMemberDto> GetMemberAsync(Guid memberId)
 	{
 		memberId = await libraryAccess.EnsureMemberAsync(memberId);
-		var student = await studentRepository.FindAsync(memberId);
+		var students = (await studentRepository.GetQueryableAsync()).Where(row => row.Id == memberId && row.TenantId == CurrentTenant.Id);
+		var student = await AsyncExecuter.FirstOrDefaultAsync(LibraryMemberProfiles.SelectStudents(students));
 		if (student != null)
 		{
-			return await BuildStudentMemberDtoAsync(student);
+			var identifier = (await libraryMemberRepository.FindAsync(row => row.StudentId == student.Id))?.MemberIdentifier;
+			var statistics = await statisticsReader.ReadAsync([student.Id]);
+			return student.ToDto(identifier, statistics[student.Id], preferSecondaryPhone: false);
 		}
 
-		var employee = await employeeRepository.FindAsync(memberId);
+		var employees = (await employeeRepository.GetQueryableAsync()).Where(row => row.Id == memberId && row.TenantId == CurrentTenant.Id);
+		var employee = await AsyncExecuter.FirstOrDefaultAsync(LibraryMemberProfiles.SelectEmployees(employees));
 		if (employee != null)
 		{
-			return await BuildEmployeeMemberDtoAsync(employee);
+			var statistics = await statisticsReader.ReadAsync([employee.Id]);
+			return employee.ToDto(statistics[employee.Id], directory: false);
 		}
 
 		throw LibraryException(LibraryErrorCodes.MemberNotFound, $"Member with id '{memberId}' was not found.");
@@ -178,53 +184,6 @@ public partial class BookIssueAppService(
 		var copy = matches.SingleOrDefault();
 		return copy != null && (string.Equals(copy.AccessionNumber, scan, StringComparison.OrdinalIgnoreCase) ||
 			string.Equals(LibraryCopyScanCode.For(copy), scan, StringComparison.OrdinalIgnoreCase)) ? copy : null;
-	}
-
-	private async Task<LibraryMemberDto> BuildStudentMemberDtoAsync(Student student)
-	{
-		var classDivision = await ResolveStudentClassDivisionAsync(student);
-		var statistics = (await statisticsReader.ReadAsync([student.Id]))[student.Id];
-
-		var libMember = await libraryMemberRepository.FindAsync(x => x.StudentId == student.Id);
-
-		return new LibraryMemberDto
-		{
-			Id = student.Id,
-			MemberName = $"{student.FirstName} {student.MiddleName} {student.LastName}".Trim(),
-			MemberIdentifier = libMember?.MemberIdentifier,
-			Avatar = student.AdditionalDetail?.ProfilePictureUrl,
-			Email = student.ContactDetail?.Email,
-			Role = "Student",
-			ClassDivision = classDivision,
-			RollNo = student.RollNo?.ToString(),
-			GrNo = student.GrNo?.ToString(),
-			ContactNo = student.ContactDetail?.PrimaryContactNo,
-			Phone = student.ContactDetail?.PrimaryContactNo,
-			JoinDate = student.CreationTime,
-			Statistics = statistics
-		};
-	}
-
-	private async Task<LibraryMemberDto> BuildEmployeeMemberDtoAsync(Employee employee)
-	{
-		var statistics = (await statisticsReader.ReadAsync([employee.Id]))[employee.Id];
-
-		return new LibraryMemberDto
-		{
-			Id = employee.Id,
-			MemberName = $"{employee.FirstName} {employee.LastName}".Trim(),
-			MemberIdentifier = employee.EmployeeCode,
-			Avatar = employee.ProfilePictureBlobName,
-			Email = employee.Email,
-			Role = employee.EmployeeGroup == EmployeeGroupType.Teaching ? "Teacher" : "Staff",
-			ClassDivision = null,
-			RollNo = null,
-			GrNo = null,
-			ContactNo = employee.MobileNo,
-			Phone = employee.MobileNo,
-			JoinDate = employee.CreationTime,
-			Statistics = statistics
-		};
 	}
 
 	private async Task<ReturnBookSearchMemberDto> BuildReturnMemberDetailsAsync(BookIssue issue)

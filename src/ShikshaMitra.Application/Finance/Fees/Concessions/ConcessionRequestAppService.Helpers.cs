@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Text.Json;
 using System.Security.Cryptography;
@@ -207,6 +208,35 @@ public partial class ConcessionRequestAppService
 			request.AcademicYearId == academicYearId && studentIds.Contains(request.StudentId) &&
 			(request.Status != ConcessionRequestStatus.Draft || request.CreatorId == actorId ||
 			 reviewable.Contains(request.Id))).Select(request => request.Id);
+	}
+
+
+	internal async Task<(int? Pending, int? Reviewable)> CountDashboardConcessionsAsync(Guid academicYearId,
+		bool includePending, bool includeReviewable, (DateTime StartUtc, DateTime EndUtc)? period, CancellationToken cancellationToken)
+	{
+		if (!includePending && !includeReviewable) return default;
+
+		var studentIds = await GetVisibleConcessionStudentIdsAsync(academicYearId);
+		var requests = (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
+			request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
+			studentIds.Contains(request.StudentId));
+		int? pending = null;
+		if (includePending)
+		{
+			var open = requests.Where(request => request.Status == ConcessionRequestStatus.Pending);
+			if (period is { } range)
+				open = open.Where(request => (request.SubmittedOn ?? request.CreationTime) >= range.StartUtc &&
+					(request.SubmittedOn ?? request.CreationTime) < range.EndUtc);
+			pending = await AsyncExecuter.CountAsync(open, cancellationToken);
+		}
+		int? reviewable = null;
+		if (includeReviewable)
+		{
+			var reviewIds = await GetReviewableConcessionIdsAsync(academicYearId);
+			reviewable = await AsyncExecuter.CountAsync(requests.Where(request => reviewIds.Contains(request.Id)),
+				cancellationToken);
+		}
+		return (pending, reviewable);
 	}
 
 	internal async Task<IQueryable<Guid>> GetReviewableConcessionIdsAsync(Guid academicYearId)

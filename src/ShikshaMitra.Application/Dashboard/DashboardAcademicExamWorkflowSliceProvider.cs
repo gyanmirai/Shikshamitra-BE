@@ -79,23 +79,11 @@ public class DashboardAcademicExamWorkflowSliceProvider(
 			return ExamWorkflowSnapshot.Empty;
 		}
 
-		var scopedDivisionIds = scopedDivisionRows
-			.Select(row => row.DivisionId)
-			.Distinct()
-			.ToList();
-
+		var scopedDivisionIds = scopedDivisionRows.Select(row => row.DivisionId).Distinct().ToArray();
 		var workflows = await workflowStateRepository.GetQueryableAsync();
-		var candidateRows = await asyncExecuter.ToListAsync(
-			workflows
-				.Where(workflow =>
-					scopedDivisionIds.Contains(workflow.DivisionId) &&
-					workflow.Status != ExamMarksWorkflowStatus.Published)
-				.Select(workflow => workflow.DivisionId));
-
-		var scopedDivisionIdSet = scopedDivisionRows
-			.Select(row => row.DivisionId)
-			.ToHashSet();
-		var pending = candidateRows.Count(scopedDivisionIdSet.Contains);
+		var pending = await asyncExecuter.CountAsync(workflows.Where(workflow =>
+			Enumerable.Contains(scopedDivisionIds, workflow.DivisionId) &&
+			workflow.Status != ExamMarksWorkflowStatus.Published));
 		return new ExamWorkflowSnapshot(true, pending);
 	}
 
@@ -111,68 +99,37 @@ public class DashboardAcademicExamWorkflowSliceProvider(
 			return ResultOutcomeSnapshot.Empty;
 		}
 
-		var scopedDivisionIds = scopedDivisionRows
-			.Select(row => row.DivisionId)
-			.Distinct()
-			.ToList();
-		var headers = await resultHeaderRepository.GetQueryableAsync();
-		var publishedHeaderRows = await asyncExecuter.ToListAsync(headers
-			.Where(header =>
-				scopedDivisionIds.Contains(header.DivisionId) &&
-				(header.Status == ExamResultStatus.Published || header.Status == ExamResultStatus.Frozen))
-			.Select(header => new ResultHeaderRow
-			{
-				Id = header.Id,
-				DivisionId = header.DivisionId
-			}));
-
-		if (publishedHeaderRows.Count == 0)
+		var scopedDivisionIds = scopedDivisionRows.Select(row => row.DivisionId).Distinct().ToArray();
+		var headers = (await resultHeaderRepository.GetQueryableAsync()).Where(header =>
+			Enumerable.Contains(scopedDivisionIds, header.DivisionId) &&
+			(header.Status == ExamResultStatus.Published || header.Status == ExamResultStatus.Frozen));
+		var headerCount = await asyncExecuter.CountAsync(headers);
+		if (headerCount == 0)
 		{
 			return ResultOutcomeSnapshot.Empty;
 		}
 
-		var scopedDivisionIdSet = scopedDivisionRows
-			.Select(row => row.DivisionId)
-			.ToHashSet();
-		var headerIds = publishedHeaderRows
-			.Where(header => scopedDivisionIdSet.Contains(header.DivisionId))
-			.Select(header => header.Id)
-			.Distinct()
-			.ToList();
-		if (headerIds.Count == 0)
+		var details = await resultDetailRepository.GetQueryableAsync();
+		var outcomes = await asyncExecuter.FirstOrDefaultAsync(
+			(from detail in details
+			 join header in headers on detail.ResultHeaderId equals header.Id
+			 where detail.ResultStatus != ExamStudentResultStatus.Absent
+			 select detail).GroupBy(_ => 1).Select(group => new
+			 {
+				 Appeared = group.Count(),
+				 Passed = group.Count(row => row.ResultStatus == ExamStudentResultStatus.Pass ||
+					 row.ResultStatus == ExamStudentResultStatus.Compartment),
+				 Failed = group.Count(row => row.ResultStatus == ExamStudentResultStatus.Fail),
+				 Average = group.Average(row => row.Percentage)
+			 }));
+		if (outcomes == null)
 		{
-			return ResultOutcomeSnapshot.Empty;
+			return new ResultOutcomeSnapshot(true, headerCount, 0, 0, 0, 0);
 		}
 
-		var detailRows = await asyncExecuter.ToListAsync((await resultDetailRepository.GetQueryableAsync())
-			.Where(detail => headerIds.Contains(detail.ResultHeaderId))
-			.Select(detail => new ResultDetailRow
-			{
-				Status = detail.ResultStatus,
-				Percentage = detail.Percentage
-			}));
-		var appeared = detailRows.Count(row => row.Status != ExamStudentResultStatus.Absent);
-		if (appeared == 0)
-		{
-			return new ResultOutcomeSnapshot(true, headerIds.Count, 0, 0, 0, 0);
-		}
-
-		var passed = detailRows.Count(row =>
-			row.Status is ExamStudentResultStatus.Pass or ExamStudentResultStatus.Compartment);
-		var failed = detailRows.Count(row => row.Status == ExamStudentResultStatus.Fail);
-		var averagePercentage = detailRows
-			.Where(row => row.Status != ExamStudentResultStatus.Absent)
-			.Average(row => row.Percentage);
-		var passPercentage = (int)Math.Round(passed / (double)appeared * 100, MidpointRounding.AwayFromZero);
-
-		return new ResultOutcomeSnapshot(
-			true,
-			headerIds.Count,
-			appeared,
-			passed,
-			failed,
-			passPercentage,
-			(int)Math.Round(averagePercentage, MidpointRounding.AwayFromZero));
+		return new ResultOutcomeSnapshot(true, headerCount, outcomes.Appeared, outcomes.Passed, outcomes.Failed,
+			(int)Math.Round(outcomes.Passed / (double)outcomes.Appeared * 100, MidpointRounding.AwayFromZero),
+			(int)Math.Round(outcomes.Average, MidpointRounding.AwayFromZero));
 	}
 
 	private void ApplyPrincipalAcademicDashboard(
@@ -324,18 +281,6 @@ public class DashboardAcademicExamWorkflowSliceProvider(
 	{
 		public static ResultOutcomeSnapshot Unavailable { get; } = new(false, 0, 0, 0, 0, 0);
 		public static ResultOutcomeSnapshot Empty { get; } = new(true, 0, 0, 0, 0, 0);
-	}
-
-	private sealed class ResultHeaderRow
-	{
-		public Guid Id { get; init; }
-		public Guid DivisionId { get; init; }
-	}
-
-	private sealed class ResultDetailRow
-	{
-		public ExamStudentResultStatus Status { get; init; }
-		public double Percentage { get; init; }
 	}
 
 	private sealed class ScopedAcademicOrganizationRow

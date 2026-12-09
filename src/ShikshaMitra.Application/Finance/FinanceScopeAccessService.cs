@@ -90,7 +90,7 @@ public partial class FinanceScopeAccessService(
 
 	private async Task GetActiveIdentityAsync(Guid userId)
 	{
-		var identity = await identityUsers.FindAsync(userId);
+		var identity = await identityUsers.FindAsync(userId, includeDetails: false);
 		if (!CurrentTenant.Id.HasValue || identity == null || !identity.IsActive || identity.TenantId != CurrentTenant.Id)
 			throw new AbpAuthorizationException("Finance request identity is unavailable.");
 	}
@@ -222,7 +222,7 @@ public partial class FinanceScopeAccessService(
 		}
 	}
 
-	private async Task<IQueryable<Student>> GetScopedStudentsQueryAsync()
+	internal async Task<IQueryable<Student>> GetScopedStudentsQueryAsync()
 	{
 		var currentUserId = CurrentUser.Id;
 		if (!currentUserId.HasValue)

@@ -67,13 +67,15 @@ public partial class AttendanceReportService : ApplicationService, ITransientDep
 
 	private async Task<List<AttendanceReportSlice>> BuildAuthorizedAsync(Guid yearId, DateTime start, DateTime end,
 		IReadOnlyCollection<AttendanceReportSliceRequest> requests, bool includeDaily, bool includeStrengthFacts = false,
-		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null)
+		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null)
 	{
 		var contexts = strengthContexts ?? await applicability.LoadManyAsync(yearId, requests.Select(request => (request.StandardId, request.DivisionId)).Distinct().ToArray(), start, end);
 		var ids = requests.SelectMany(request => request.Members).Select(member => member.StudentId).Distinct().ToArray();
-		var identities = (await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync())
-			.Where(s => s.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, s.Id))
-			.Select(s => new AttendanceReportIdentity(s.Id, s.FirstName, s.MiddleName, s.LastName)))).ToDictionary(s => s.Id);
+		var identities = ids.Length == 1 && knownIdentity?.Id == ids[0]
+			? new Dictionary<Guid, AttendanceReportIdentity> { [knownIdentity.Id] = knownIdentity }
+			: (await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync())
+				.Where(s => s.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, s.Id))
+				.Select(s => new AttendanceReportIdentity(s.Id, s.FirstName, s.MiddleName, s.LastName)))).ToDictionary(s => s.Id);
 		var dayQuery = FilterPaths(await days.GetQueryableAsync(), requests);
 		var entryQuery = await entries.GetQueryableAsync();
 		var records = await AsyncExecuter.ToListAsync(from entry in entryQuery

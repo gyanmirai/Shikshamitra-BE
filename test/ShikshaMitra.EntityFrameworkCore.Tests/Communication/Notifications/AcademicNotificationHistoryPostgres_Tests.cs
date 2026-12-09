@@ -112,14 +112,16 @@ public class AcademicNotificationHistoryPostgres_Tests(NotificationPostgresFixtu
 		var access = new AcademicNotificationAccessService(null!, null!, null!, null!, null!, lazyServices);
 		var queries = new AsyncQueryableExecuter([]);
 		var receipts = Repository<NotificationSendReview>(db);
+		var intentRepository = Repository<NotificationIntent>(db);
 		var sut = new AcademicNotificationOperationAccess(access, null!, null!,
 			new AcademicNotificationReviewService(receipts, queries, protection, null!, null!),
-			Repository<CommunicationCampaign>(db), Repository<NotificationIntent>(db), receipts, queries, lazyServices);
+			Repository<CommunicationCampaign>(db), intentRepository, receipts, queries, lazyServices);
 		var scope = new UserScopeContext { TenantId = tenant, UserId = approver, IsAdmin = true };
 		var first = await sut.ReadPendingApprovalsAsync(tenant, approver, scope, null, default);
 		first.Items.Select(x => x.OperationId).ShouldBe(Enumerable.Range(2, 10).Select(i => new Guid(i, 0, 0, new byte[8])));
 		first.Items.ShouldAllBe(x => x.CreatedAt == now);
 		first.NextAfterId.ShouldBe(first.Items[^1].OperationId);
+		await intentRepository.Received(1).GetQueryableAsync();
 		var second = await sut.ReadPendingApprovalsAsync(tenant, approver, scope, first.NextAfterId, default);
 		second.Items.Single().OperationId.ShouldBe(new Guid(12, 0, 0, new byte[8]));
 		second.NextAfterId.ShouldBeNull();

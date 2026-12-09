@@ -11,7 +11,7 @@ public partial class AttendanceReportService
 {
 	internal async Task<AttendanceReportBatch> BuildManyAsync(Guid yearId, DateTime start, DateTime end,
 		IReadOnlyCollection<AttendanceReportSliceRequest> requests, bool includeDaily, bool includeStrengthFacts = false,
-		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null)
+		IReadOnlyDictionary<Guid, AttendanceApplicabilityContext>? strengthContexts = null, AttendanceReportIdentity? knownIdentity = null)
 	{
 		var allowedPaths = await scope.GetAllowedAttendancePathsAsync(yearId,
 			requests.Select(request => (request.StandardId, request.DivisionId)).Distinct().ToArray());
@@ -28,7 +28,8 @@ public partial class AttendanceReportService
 				partial.UnionWith(request.Members.Select(member => member.Id));
 			}
 		}
-		return new(allowed.Count == 0 ? [] : await BuildAuthorizedAsync(yearId, start, end, allowed, includeDaily, includeStrengthFacts, strengthContexts), partial);
+		return new(allowed.Count == 0 ? [] : await BuildAuthorizedAsync(yearId, start, end, allowed, includeDaily,
+			includeStrengthFacts, strengthContexts, knownIdentity), partial);
 	}
 
 	internal async Task<AttendanceStrengthCalendar> ReadStrengthCalendarAsync(Guid yearId, DateTime start, DateTime end,

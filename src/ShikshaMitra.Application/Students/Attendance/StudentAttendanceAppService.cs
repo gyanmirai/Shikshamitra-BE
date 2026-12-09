@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Students.Records;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -27,9 +28,10 @@ public class StudentAttendanceAppService(AttendanceRosterService rosters, Attend
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.View)]
 	public async Task<StudentAttendanceListDto> GetStudentsForDateAsync(GetStudentsForAttendanceInput input)
 	{
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
 		await AttendanceActionAuthorization.EnsureAsync(permissions, ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.View);
 		await workspaceAccess.EnsureCanReadClassAsync(input.AcademicYearId, input.StandardId, input.DivisionId);
-		var roster = await rosters.LoadAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
+		var (roster, directoryRows) = await rosters.LoadForDailyReadAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
 		var now = Clock.Now;
 		var schoolToday = AttendanceSchoolDate.Today(roster.Options, now);
 		Dictionary<Guid, AttendanceSummaryDto> cumulative = [];
@@ -53,7 +55,7 @@ public class StudentAttendanceAppService(AttendanceRosterService rosters, Attend
 			ExpectedDays = cumulative.GetValueOrDefault(r.Student.Id)?.ExpectedDays ?? 0, RecordedDays = cumulative.GetValueOrDefault(r.Student.Id)?.RecordedDays ?? 0,
 			MissingDays = cumulative.GetValueOrDefault(r.Student.Id)?.MissingDays ?? 0, IsProvisional = cumulative.GetValueOrDefault(r.Student.Id)?.IsProvisional ?? true,
 			ApprovedLeaveId = r.Leave?.Id, ScheduleLabel = r.ScheduleLabel }).ToList();
-		await workspace.AddDirectoryRowsAsync(students, input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
+		await workspace.AddDirectoryRowsAsync(students, directoryRows, input.AcademicYearId, input.Date);
 		var needsReview = roster.Day?.IsSubmitted == true && (roster.Day.SubmittedRosterRevision != roster.Revision ||
 			roster.Members.Any(r => AttendanceEntryRules.NeedsCreditCorrection(r, roster)));
 		var hasExpectedStudents = students.Any(s => s.IsExpected);

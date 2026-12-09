@@ -93,8 +93,10 @@ public class LibraryAccessService(
 
         if (studentId.HasValue)
         {
-            var readable = await GetStudentsAsync();
-            if (!await AsyncExecuter.AnyAsync(readable.Where(x => x.Id == studentId.Value)))
+            var scope = await scopeAccess.GetCurrentUserScopeAsync();
+            if (scope.TenantId != CurrentTenant.Id ||
+                !scope.HasTenantWideScope() && !await AsyncExecuter.AnyAsync(
+                    StudentScopeAccessService.ApplyScope(studentQuery.Where(x => x.Id == studentId.Value), scope)))
                 throw new BusinessException(UserScopeErrorCodes.AccessDenied);
             return studentId.Value;
         }

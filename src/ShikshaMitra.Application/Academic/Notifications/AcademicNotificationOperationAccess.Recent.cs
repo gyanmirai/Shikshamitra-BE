@@ -36,11 +36,16 @@ public sealed partial class AcademicNotificationOperationAccess
 		}
 		var batch = await queries.ToListAsync(candidates.OrderByDescending(x => x.CreationTime)
 			.ThenByDescending(x => x.OperationId).Take(scanSize), cancellationToken);
+		var batchIntents = callerScope.HasTenantWideScope()
+			? await ReadBatchIntentSourcesAsync(tenantId, batch.Select(x => x.OperationId).Distinct().ToArray(), cancellationToken)
+			: null;
 		var visible = new List<AcademicNotificationRecentDeliveryDto>(pageSize + 1);
 		foreach (var candidate in batch)
 		{
 			var row = new RecentCandidate(candidate.OperationId, candidate.EventKey, candidate.SourceType,
 				candidate.SourceId, candidate.CreationTime);
+			if (batchIntents != null &&
+				ReadUniformEventKey(batchIntents[row.OperationId], row.SourceType, row.SourceId) != row.EventKey) continue;
 			var item = await ReadRecentItemAsync(row, tenantId, callerScope, cancellationToken);
 			if (item != null) visible.Add(item);
 			if (visible.Count > pageSize) break;
@@ -51,14 +56,16 @@ public sealed partial class AcademicNotificationOperationAccess
 		return (visible, new(last.CreatedAt, last.OperationId));
 	}
 
-	private async Task<AcademicNotificationRecentDeliveryDto?> ReadRecentItemAsync(RecentCandidate item, Guid tenantId,
-		UserScopeContext callerScope, CancellationToken cancellationToken)
+	private async Task<AcademicNotificationRecentDeliveryDto?> ReadRecentItemAsync(RecentCandidate item, Guid tenantId, UserScopeContext callerScope, CancellationToken cancellationToken)
 	{
 		try
 		{
 			var definition = await access.RequireSourceViewAsync(item.EventKey, item.SourceType, item.SourceId, cancellationToken);
+			if (callerScope.HasTenantWideScope())
+				return new(item.OperationId, item.EventKey, item.SourceType, item.SourceId,
+					AcademicNotificationHistoryRows.Utc(item.CreationTime), true);
 			var owned = await ReadIntentsAsync(tenantId, item.SourceType, item.SourceId, item.OperationId, item.EventKey,
-				intentId: null, includeRuntime: !callerScope.HasTenantWideScope(), cancellationToken);
+				intentId: null, includeRuntime: true, cancellationToken);
 			var allowed = await AuthorizeIntentsAsync(owned, definition, tenantId, callerScope, cancellationToken);
 			return allowed.Count == 0 ? null : new(item.OperationId, item.EventKey, item.SourceType, item.SourceId,
 				AcademicNotificationHistoryRows.Utc(item.CreationTime), allowed.Count == owned.Count);

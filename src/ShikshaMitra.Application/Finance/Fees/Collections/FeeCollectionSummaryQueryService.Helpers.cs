@@ -134,24 +134,24 @@ public partial class FeeCollectionSummaryQueryService
 		GetFeeCollectionSummaryInput input,
 		CancellationToken cancellationToken = default)
 	{
-		var studentQ = await studentRepository.GetQueryableAsync();
-		var currentScopedIds = await financeScopeAccessService.GetScopedStudentIdsQueryAsync();
-		var historicalIds = input.StudentRecordsOnly
-			? studentQ.Where(_ => false).Select(student => student.Id)
-			: await financeScopeAccessService.GetScopedFeeCollectionEnrollmentIdsQueryAsync(
+		var privileged = !input.StudentRecordsOnly && IsPrivilegedUser();
+		var studentQ = (await financeScopeAccessService.GetScopedStudentsQueryAsync()).Where(s =>
+			s.AcademicYearId == input.AcademicYearId && s.AcademicBoardId == input.BoardId &&
+			s.AcademicMediumId == input.EducationMediumId &&
+			(!input.StandardId.HasValue || s.StandardId == input.StandardId.Value) &&
+			(!input.DivisionId.HasValue || s.DivisionId == input.DivisionId.Value) &&
+			(s.Status == StudentLifeCycleStatusEnum.Enrolled ||
+			 privileged && (s.Status == StudentLifeCycleStatusEnum.Left ||
+			                s.Status == StudentLifeCycleStatusEnum.InActive)));
+		if (!input.StudentRecordsOnly)
+		{
+			var historicalIds = await financeScopeAccessService.GetScopedFeeCollectionEnrollmentIdsQueryAsync(
 				input.AcademicYearId, input.BoardId, input.EducationMediumId, input.StandardId,
 				input.DivisionId, cancellationToken);
-		var privileged = !input.StudentRecordsOnly && IsPrivilegedUser();
-		studentQ = studentQ.Where(s =>
-			(s.AcademicYearId == input.AcademicYearId && s.AcademicBoardId == input.BoardId &&
-			 s.AcademicMediumId == input.EducationMediumId &&
-			 (!input.StandardId.HasValue || s.StandardId == input.StandardId.Value) &&
-			 (!input.DivisionId.HasValue || s.DivisionId == input.DivisionId.Value) &&
-			 currentScopedIds.Contains(s.Id) &&
-			 (s.Status == StudentLifeCycleStatusEnum.Enrolled ||
-			  privileged && (s.Status == StudentLifeCycleStatusEnum.Left ||
-			                         s.Status == StudentLifeCycleStatusEnum.InActive))) ||
-			(s.AcademicYearId != input.AcademicYearId && historicalIds.Contains(s.Id)));
+			var historical = (await studentRepository.GetQueryableAsync()).Where(s =>
+				s.AcademicYearId != input.AcademicYearId && historicalIds.Contains(s.Id));
+			studentQ = studentQ.Concat(historical);
+		}
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var terms = input.Search.Split((char[]?)null,
@@ -190,11 +190,8 @@ public partial class FeeCollectionSummaryQueryService
 	private async Task<IQueryable<FinanceFeeAccount>> BuildFilteredFeeAccountQueryAsync(
 		GetFeeCollectionSummaryInput input, IQueryable<Guid> matchingStudentIds)
 	{
-		var accountIds = await financeScopeAccessService.GetScopedFeeCollectionAccountIdsQueryAsync(
-			input.AcademicYearId);
-		var query = (await accountRepository.GetQueryableAsync()).Where(a =>
-			accountIds.Contains(a.Id) && a.AcademicYearId == input.AcademicYearId &&
-			a.StructureId.HasValue);
+		var query = (await financeScopeAccessService.GetScopedFeeCollectionAccountsQueryAsync(input.AcademicYearId))
+			.Where(a => a.StructureId.HasValue);
 		if (input.StudentRecordsOnly)
 			return query.Where(a => a.StudentId.HasValue && matchingStudentIds.Contains(a.StudentId.Value));
 

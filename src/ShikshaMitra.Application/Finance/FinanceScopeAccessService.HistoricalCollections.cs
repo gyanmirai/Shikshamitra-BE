@@ -16,6 +16,10 @@ public partial class FinanceScopeAccessService
 {
 	public async Task<IQueryable<Guid>> GetScopedFeeCollectionAccountIdsQueryAsync(Guid academicYearId,
 		CancellationToken cancellationToken = default)
+		=> (await GetScopedFeeCollectionAccountsQueryAsync(academicYearId, cancellationToken)).Select(account => account.Id);
+
+	internal async Task<IQueryable<FinanceFeeAccount>> GetScopedFeeCollectionAccountsQueryAsync(Guid academicYearId,
+		CancellationToken cancellationToken = default)
 	{
 		if (!CurrentUser.Id.HasValue || !CurrentTenant.Id.HasValue)
 			throw new AbpAuthorizationException("Fee collection context is unavailable.");
@@ -26,8 +30,7 @@ public partial class FinanceScopeAccessService
 			.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetQueryableAsync())
 			.Where(account => account.TenantId == CurrentTenant.Id &&
 				account.AcademicYearId == academicYearId);
-		query = FinanceFeeAccountScopeQueryBuilder.ApplyScope(query, scope);
-		return query.Select(account => account.Id);
+		return FinanceFeeAccountScopeQueryBuilder.ApplyScope(query, scope);
 	}
 
 	public async Task EnsureFeeCollectionAccountAccessibleAsync(FinanceFeeAccount account,

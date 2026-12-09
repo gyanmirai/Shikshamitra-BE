@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Linq.Expressions;
-using System.Threading;
 using System.Threading.Tasks;
 using NSubstitute;
 using ShikshaMitra.Constants.Permissions;
@@ -20,6 +18,7 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Linq;
 using Xunit;
 
 namespace ShikshaMitra.Finance;
@@ -59,10 +58,11 @@ public class FinanceReportOptions_Tests
                     ? PermissionGrantResult.Granted : PermissionGrantResult.Prohibited;
             return Task.FromResult(grants);
         });
+        var queries = new AsyncQueryableExecuter([]);
         var scopeService = new FinanceReportScopeService(new(), scopes, years, boards, Repository(medium),
-            Repository(stage), Repository(standard), divisions, Substitute.For<ICurrentTenant>(), permissions);
+            Repository(stage), Repository(standard), divisions, Substitute.For<ICurrentTenant>(), permissions, queries);
         var service = new FinanceReportAppService(new([], null!, null!), scopeService, null!, null!, null!,
-            Repository<FeeHead>(), Repository<ReceiptBook>(), null!);
+            Repository<FeeHead>(), Repository<ReceiptBook>(), null!, queries);
 
         var options = await service.GetOptionsAsync();
 
@@ -85,8 +85,7 @@ public class FinanceReportOptions_Tests
     {
         var repository = Substitute.For<IRepository<TEntity, Guid>>();
         repository.GetListAsync().Returns(Task.FromResult(rows.ToList()));
-        repository.GetListAsync(Arg.Any<Expression<Func<TEntity, bool>>>(), Arg.Any<bool>(),
-            Arg.Any<CancellationToken>()).Returns(Task.FromResult(new List<TEntity>()));
+        repository.GetQueryableAsync().Returns(Task.FromResult(rows.AsQueryable()));
         return repository;
     }
 }

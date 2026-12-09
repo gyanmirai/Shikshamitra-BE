@@ -335,17 +335,20 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 			foreach (var member in members)
 			{
 				Add(member.StandardId, member.DivisionId, member.Id);
-				for (var date = start; date <= end; date = date.AddDays(1))
+				var changeDates = member.AttendancePlacementsBetween(start, end).Select(placement => placement.Date <= start ? start :
+					placement.Date == placement.Date.Date ? placement.Date : placement.Date.Date.AddDays(1)).Distinct();
+				foreach (var date in changeDates)
 				{
 					var placement = member.AttendancePlacementOn(date);
 					Add(placement?.StandardId, placement?.DivisionId, member.Id);
 				}
 			}
 			// Submitted day scopes retain the original class even after a later move or exit.
-			var historic = await AsyncExecuter.ToListAsync(from entry in await attendanceEntryRepository.GetQueryableAsync()
+			var historicQuery = from entry in await attendanceEntryRepository.GetQueryableAsync()
 														   join day in scopedDays on entry.AttendanceDayId equals day.Id
 														   where day.TenantId == CurrentTenant.Id && day.AcademicYearId == year.Id && day.Date >= start && day.Date <= end
-														   select new { entry.EnrollmentId, entry.StudentId, day.StandardId, day.DivisionId });
+														   select new { entry.EnrollmentId, entry.StudentId, day.StandardId, day.DivisionId };
+			var historic = await AsyncExecuter.ToListAsync(historicQuery.Distinct());
 			var membersById = members.ToDictionary(member => member.Id);
 			var membersByStudent = members.ToLookup(member => member.StudentId);
 			foreach (var item in historic)

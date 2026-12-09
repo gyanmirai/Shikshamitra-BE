@@ -24,7 +24,8 @@ public class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, Guid> se
 	IRepository<IdentityUser, Guid> users,
 	PayrollScopedEmployeeResolver staff, IUserScopeService scopes, HrReportingAccess principals,
 	IPermissionChecker permissions, IAsyncQueryableExecuter queries, ICurrentTenant tenant,
-	ICurrentUser currentUser, PayrollSectionScope sections, AdminPermissionAccess permissionRoles) : ITransientDependency
+	ICurrentUser currentUser, PayrollSectionScope sections, AdminPermissionAccess permissionRoles,
+	IUserPermissionDenyStore permissionDenies) : ITransientDependency
 {
 	private static readonly string[] ApproverPermissions = [Permission.View, Permission.Lock];
 
@@ -161,6 +162,9 @@ public class PayrollApprovalAccess(IRepository<PayrollApprovalSettings, Guid> se
 		if (candidates.Count == 0) return [];
 		return await permissionRoles.WithActiveRoleSnapshotAsync(candidates.Select(user => user.Id).ToArray(), async rolesByUser =>
 		{
+			await permissionDenies.LoadForCurrentUnitOfWorkAsync(rolesByUser
+				.Where(pair => !pair.Value.Contains(AdminPermissionAccess.RoleName, StringComparer.OrdinalIgnoreCase))
+				.Select(pair => pair.Key).ToArray());
 			var matches = new List<PayrollApproverDto>();
 			foreach (var user in candidates)
 			{

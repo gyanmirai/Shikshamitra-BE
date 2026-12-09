@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Threading;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Repositories;
 
@@ -27,4 +28,6 @@ public interface IAttendanceDayRepository : IRepository<AttendanceDay, Guid>
 	Task<AttendanceDay?> GetWithEntriesAsync(
 		Guid id,
 		CancellationToken cancellationToken = default);
+
+	Task<List<AttendanceDay>> ListWithEntriesAsync(Guid academicYearId, Guid[] divisionIds, DateTime date, Guid[] studentIds);
 }

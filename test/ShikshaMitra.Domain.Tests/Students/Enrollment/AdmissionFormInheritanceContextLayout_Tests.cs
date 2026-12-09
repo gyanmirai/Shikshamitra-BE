@@ -124,6 +124,44 @@ public class AdmissionFormInheritanceContextLayout_Tests
 		JsonSerializer.Serialize(source).ShouldBe(sourceBefore);
 	}
 
+	[Fact]
+	public void Registration_field_moves_once_into_the_exact_inquiry_section_and_keeps_its_ownership()
+	{
+		var source = Form("Inquiry", true, Section("STUDENT_PROFILE", 0,
+			Field("CHILD", "Applicant.FirstName", 3), Field("ROLE", "Inquiry.ParentRelationship", 7)));
+		var registration = Form("Registration", true, Section("ADDITIONAL", 0,
+			Field("DISABILITY_DETAILS", "Applicant.DisabilityDetails", 0)));
+		var field = registration.Sections.Single().Fields.Single();
+		field.InquirySectionPlacements = new() { [source.Id] = "STUDENT_PROFILE" };
+		var sourceBefore = JsonSerializer.Serialize(source);
+		var registrationBefore = JsonSerializer.Serialize(registration);
+		var policy = new AdmissionFormInheritancePolicy
+		{
+			Enabled = true, UseRegistrationSteps = true, Sources = [new() { InquiryFormDefinitionId = source.Id }]
+		};
+
+		var result = AdmissionFormInheritanceComposer.Compose(registration, source, policy);
+
+		result.Issues.ShouldBeEmpty();
+		var section = result.Definition.Sections.Single(item => item.SourceSectionCode == "STUDENT_PROFILE");
+		result.Definition.Sections.Single(item => item.Code == "ADDITIONAL").Fields.ShouldBeEmpty();
+		var placed = section.Fields.Single(item => item.Id == field.Id);
+		placed.SectionId.ShouldBe(section.Id);
+		placed.DisplayOrder.ShouldBeGreaterThan(result.InquiryContextSections.Single().Fields.Single().DisplayOrder);
+		placed.InheritedFrom.ShouldBeNull();
+		placed.BindingKey.ShouldBe("Applicant.DisabilityDetails");
+		JsonSerializer.Serialize(source).ShouldBe(sourceBefore);
+		JsonSerializer.Serialize(registration).ShouldBe(registrationBefore);
+
+		var differentVersion = Form("Inquiry v2", true, Section("STUDENT_PROFILE", 0,
+			Field("CHILD", "Applicant.FirstName", 0)));
+		policy.Sources.Add(new() { InquiryFormDefinitionId = differentVersion.Id });
+		var fallback = AdmissionFormInheritanceComposer.Compose(registration, differentVersion, policy);
+		fallback.Issues.ShouldBeEmpty();
+		fallback.Definition.Sections.Single(item => item.Code == "ADDITIONAL")
+			.Fields.Single().Id.ShouldBe(field.Id);
+	}
+
 	private static AdmissionFormSchema Form(string name, bool stepper, params AdmissionFormSchemaSection[] sections)
 	{
 		var form = new AdmissionFormSchema { Id = Guid.NewGuid(), Name = name, LayoutType = stepper ? AdmissionFormLayoutType.Stepper : AdmissionFormLayoutType.SinglePage, Sections = sections.ToList() };

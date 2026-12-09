@@ -10,6 +10,54 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Registration_field_in_reused_inquiry_section_survives_save_reopen_and_publish() => RunCertificationScenarioAsync(async () =>
+	{
+		var inquiry = await _formAppService.CreateAsync(new() { Name = "Placement source Inquiry", Purpose = AdmissionFormPurpose.Inquiry });
+		inquiry = await _formAppService.PublishAsync(inquiry.Id, inquiry.ConcurrencyStamp);
+		var sourceSection = inquiry.Sections.Single();
+		var registration = await _formAppService.CreateAsync(new()
+		{
+			Name = "Field placement Registration",
+			LayoutType = AdmissionFormLayoutType.Stepper,
+			Inheritance = new() { Enabled = true, Sources = [new() { InquiryFormDefinitionId = inquiry.Id }] },
+			Sections = [new() { Code = "ADDITIONAL", Name = "Additional details", Fields = [new()
+			{
+				Code = "DISABILITY", Label = "Disability details", FieldType = AdmissionFormFieldType.Textarea,
+				BindingType = AdmissionFormBindingType.System, BindingKey = "Applicant.DisabilityDetails"
+			}] }]
+		});
+		registration = await _formAppService.PublishAsync(registration.Id, registration.ConcurrencyStamp);
+		var draft = await _formAppService.CreateNewVersionAsync(registration.Id);
+		var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+		var field = input.Sections.SelectMany(section => section.Fields).Single(item => item.Code == "DISABILITY");
+		field.InquirySectionPlacements = new() { [inquiry.Id] = sourceSection.Code };
+		await _formAppService.UpdateAsync(draft.Id, input);
+
+		var reopened = await _formAppService.GetAsync(draft.Id);
+		reopened.Sections.Single(section => section.Code == "ADDITIONAL").Fields.Single()
+			.InquirySectionPlacements![inquiry.Id].ShouldBe(sourceSection.Code);
+		(await _formAppService.ValidateAsync(reopened.Id)).Errors.ShouldBeEmpty();
+		var preview = await _formAppService.GetSavedInheritancePreviewAsync(reopened.Id, inquiry.Id);
+		AssertPlacement(preview);
+		var published = await _formAppService.PublishAsync(reopened.Id, reopened.ConcurrencyStamp);
+		published.Status.ShouldBe(AdmissionFormStatus.Published);
+		AssertPlacement(await GetRequiredService<AdmissionFormInheritanceService>().ComposeAsync(published.Id, inquiry.Id));
+		JsonSerializer.Serialize((await _formAppService.GetAsync(inquiry.Id)).Sections).ShouldBe(JsonSerializer.Serialize(inquiry.Sections));
+
+		void AssertPlacement(AdmissionFormInheritancePreviewDto composition)
+		{
+			composition.IsValid.ShouldBeTrue();
+			var section = composition.Definition.Sections.Single(item => item.SourceSectionCode == sourceSection.Code);
+			var placed = section.Fields.Single(item => item.Code == "DISABILITY");
+			placed.SectionId.ShouldBe(section.Id);
+			placed.InheritedFrom.ShouldBeNull();
+			placed.ReadOnly.ShouldBeFalse();
+			section.Fields.ShouldContain(item => item.InheritedFrom != null);
+			composition.Definition.Sections.SelectMany(item => item.Fields).Count(item => item.Code == "DISABILITY").ShouldBe(1);
+		}
+	});
+
 	[Theory]
 	[InlineData(AdmissionFormPurpose.Inquiry)]
 	[InlineData(AdmissionFormPurpose.Registration)]

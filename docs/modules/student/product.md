@@ -138,7 +138,7 @@ The browser Student module uses the authenticated staff member's existing Academ
 | Applicant identity | Reads and notes require an accessible linked application or inquiry. Applicant 360 includes only scoped applications and activity references. Shared profile changes reject links outside scope, including family links when guardian contact is edited. |
 | Unallocated inquiries | Year-wide staff can read the year backlog. Narrow staff can read their own created or assigned unallocated inquiries within an authorized year. |
 | Offerings | Lists, details and existing-offering commands share the canonical class-level offering scope. A division grant makes its class offering accessible because pre-enrollment admissions have no division placement. |
-| Linked applications | Offering access governs pre-placement applications. Reserved Onboarding placement and current cycle-year enrollment add the student division boundary. Current enrollment overrides completed Onboarding snapshots after a Records move. Converted inquiry/identity reads cannot bypass an outside placed application. |
+| Linked applications | Offering access governs pre-placement applications. Saved Onboarding placement and current cycle-year enrollment add the student division boundary. Current enrollment overrides completed Onboarding snapshots after a Records move. Converted inquiry/identity reads cannot bypass an outside placed application. |
 | Admission cycles | List/detail counts include only scoped offerings/applications. Whole-cycle lifecycle, history, validation, impact and capacity operations require year-wide scope. |
 | Shared settings | Records policy changes require year-wide scope, or tenant-wide scope for school policy. Academic-term changes require year-wide scope. House configuration changes require medium-wide or broader scope; scoped staff may read their medium's catalogue. |
 
@@ -292,9 +292,9 @@ Lifecycle and time window are deliberately separate:
 | `Ended` | Close date has passed, even if lifecycle remains Published |
 | `Closed` / `Archived` | Lifecycle overrides the calendar window |
 
-Cycle codes are tenant-unique and normalized to uppercase. The close date must be after the open
-date. Draft details are editable; after publication, only the controlled window-revision command
-can change dates, and all linked Offering overrides must still fit inside the revised window.
+Cycle codes are tenant-unique and normalized to uppercase. The close date must be on or after the
+open date. Draft details are editable. Use **Revise Application Window** to correct published or
+closed cycle dates, including past dates. Linked Offering date overrides must fit within the revised window.
 
 Application-window boundaries are calendar dates. Create/edit, clone, window revision and the
 optional reopen end date preserve the date written by the client, including offset-bearing

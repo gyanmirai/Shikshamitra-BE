@@ -46,7 +46,6 @@ public class StudentRecordTransitionReadinessService
 	private readonly IRepository<AcademicYear, Guid> years;
 	private readonly IRepository<Standard, Guid> standards;
 	private readonly IRepository<Division, Guid> divisions;
-	private readonly IRepository<StudentSeatReservation, Guid> reservations;
 	private readonly IRepository<StudentOnboardingCase, Guid> onboarding;
 	private readonly IRepository<ExamResultDetail, Guid> results;
 	private readonly IRepository<ExamResultHeader, Guid> headers;
@@ -67,7 +66,6 @@ public class StudentRecordTransitionReadinessService
 		IRepository<AcademicYear, Guid> years,
 		IRepository<Standard, Guid> standards,
 		IRepository<Division, Guid> divisions,
-		IRepository<StudentSeatReservation, Guid> reservations,
 		IRepository<StudentOnboardingCase, Guid> onboarding,
 		IRepository<ExamResultDetail, Guid> results,
 		IRepository<ExamResultHeader, Guid> headers,
@@ -90,7 +88,6 @@ public class StudentRecordTransitionReadinessService
 		this.years = years;
 		this.standards = standards;
 		this.divisions = divisions;
-		this.reservations = reservations;
 		this.onboarding = onboarding;
 		this.results = results;
 		this.headers = headers;
@@ -207,7 +204,7 @@ public class StudentRecordTransitionReadinessService
 	}
 	public Task<string> CaptureRollRuleAsync(StudentRecordTransitionInput input) => rollRules.CaptureAsync(input.StudentId, input.TargetAcademicYearId!.Value, input.TargetStandardId!.Value, input.TargetDivisionId!.Value);
 	public Task ValidateRollRuleAsync(StudentRecordRenewalCase item, string frozenJson, string reason) => rollRules.ValidateAsync(item.StudentId, item.AcademicYearId, item.StandardId, item.DivisionId, item.RollNumber, reason, frozenJson);
-	public async Task<Standard> ValidateTargetAsync(Guid studentId, Guid sourceYearId, Guid yearId, Guid standardId, Guid divisionId, int? roll, bool reviewedReturn = false, bool allowHistoricalFirstEnrollment = false, Guid? excludeOnboardingCaseId = null)
+	public async Task<Standard> ValidateTargetAsync(Guid studentId, Guid sourceYearId, Guid yearId, Guid standardId, Guid divisionId, int? roll, bool reviewedReturn = false, bool allowHistoricalFirstEnrollment = false)
 	{
 		await scope.EnsureCanAccessStandardAsync(standardId, "target transition class");
 		await scope.EnsureCanAccessDivisionAsync(divisionId, "target transition division");
@@ -224,7 +221,7 @@ public class StudentRecordTransitionReadinessService
 		if (sameYearReturn && (existing == null && !allowHistoricalFirstEnrollment || existing?.IsActive == true || (await access.GetScopedStudentAsync(studentId)).Status != StudentLifeCycleStatusEnum.Left)) throw new BusinessException("Students:Records:InvalidTransition");
 		if (sameYearReturn && (existing?.StandardId ?? (await access.GetScopedStudentAsync(studentId)).StandardId) != standardId && await feeReadiness.HasAssignmentAsync(studentId, yearId)) throw new BusinessException("Students:Records:FinancialPlacementImpactRequired");
 		if (existing != null && !sameYearReturn && !await CanReuseCorrectedTargetAsync(existing)) throw new BusinessException("Students:Records:TargetEnrollmentExists");
-		await ValidateCapacityAsync(studentId, yearId, divisionId, roll, division.Strength, excludeOnboardingCaseId);
+		await ValidateCapacityAsync(studentId, yearId, divisionId, roll, division.Strength);
 		return standard;
 	}
 	private async Task<bool> CanReuseCorrectedTargetAsync(StudentEnrollment enrollment)
@@ -246,12 +243,10 @@ public class StudentRecordTransitionReadinessService
 		if (effectiveDate.HasValue) existing.ConfirmAdmissionEffectiveDate(effectiveDate.Value);
 		existing.Activate(effectiveDate); return await enrollments.UpdateAsync(existing);
 	}
-	public async Task ValidateCapacityAsync(Guid studentId, Guid yearId, Guid divisionId, int? roll, int strength, Guid? excludeOnboardingCaseId = null)
+	public async Task ValidateCapacityAsync(Guid studentId, Guid yearId, Guid divisionId, int? roll, int strength)
 	{
-		var now = Clock.Now.ToUniversalTime();
 		var occupied = await enrollments.CountAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.DivisionId == divisionId && x.IsActive);
-		var reserved = await reservations.CountAsync(x => x.TenantId == CurrentTenant.Id && x.OnboardingCaseId != excludeOnboardingCaseId && x.AcademicYearId == yearId && x.DivisionId == divisionId && x.Status == StudentSeatReservationStatus.Reserved && x.ExpiresAt > now);
-		if (occupied + reserved >= strength) throw new BusinessException(StudentOnboardingErrorCodes.DivisionFull);
+		if (occupied >= strength) throw new BusinessException(StudentOnboardingErrorCodes.DivisionFull);
 		if (roll.HasValue && (roll <= 0 || await enrollments.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.DivisionId == divisionId && x.RollNumber == roll && x.IsActive) ||
 			await onboarding.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.DivisionId == divisionId && x.RollNumber == roll && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled)))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
@@ -273,9 +268,7 @@ public class StudentRecordTransitionReadinessService
 		{
 			var division = await divisions.GetAsync(x => x.Id == group.Key.TargetDivisionId && x.TenantId == CurrentTenant.Id);
 			var occupied = await enrollments.CountAsync(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == group.Key.TargetAcademicYearId && x.DivisionId == group.Key.TargetDivisionId && x.IsActive);
-			var now = Clock.Now.ToUniversalTime();
-			var reserved = await reservations.CountAsync(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == group.Key.TargetAcademicYearId && x.DivisionId == group.Key.TargetDivisionId && x.Status == StudentSeatReservationStatus.Reserved && x.ExpiresAt > now);
-			var available = Math.Max(0, division.Strength - occupied - reserved);
+			var available = Math.Max(0, division.Strength - occupied);
 			var rolls = new System.Collections.Generic.HashSet<int>(); var accepted = 0;
 			foreach (var input in group)
 			{

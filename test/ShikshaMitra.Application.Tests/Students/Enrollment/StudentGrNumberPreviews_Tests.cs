@@ -13,6 +13,49 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Gr_preview_resolves_the_selected_division_without_saving_it() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var fixture = await CreateOnboardingWorklistFixtureAsync();
+			var item = fixture.Cases[0];
+			var service = GetRequiredService<IStudentOnboardingAppService>();
+			await ConfigureOfferingReadinessAsync(fixture.Offering, item.AcademicYearId);
+			var settings = (await service.GetSettingsAsync(item.AcademicYearId)).Single(s => s.AcademicYearId == item.AcademicYearId);
+			var configuration = JsonNode.Parse(settings.ConfigurationJson)!;
+			var rules = configuration["grNumber"]!["configurations"]!.AsArray();
+			var divisionRule = rules[0]!.DeepClone();
+			divisionRule["id"] = "gr-preview-division";
+			divisionRule["divisionMode"] = "selected";
+			divisionRule["divisionIds"] = new JsonArray(fixture.DivisionB.ToString());
+			divisionRule["prefix"] = "B-";
+			divisionRule["status"] = "draft";
+			divisionRule["isActive"] = false;
+			rules.Add(divisionRule);
+			settings = await service.SaveSettingsAsync(new()
+			{
+				AcademicYearId = item.AcademicYearId, ConcurrencyStamp = settings.ConcurrencyStamp, ConfigurationJson = configuration.ToJsonString()
+			});
+			divisionRule["status"] = "published";
+			divisionRule["isActive"] = true;
+			await service.SaveSettingsAsync(new()
+			{
+				AcademicYearId = item.AcademicYearId, ConcurrencyStamp = settings.ConcurrencyStamp, ConfigurationJson = configuration.ToJsonString()
+			});
+
+			var savedDivision = (await service.GetAvailableIdentifierSeriesAsync(item.Id)).Single();
+			var selectedDivision = (await service.GetAvailableIdentifierSeriesAsync(item.Id, fixture.DivisionB)).Single();
+			selectedDivision.NextPreview.ShouldStartWith("B-");
+			selectedDivision.Id.ShouldNotBe(savedDivision.Id);
+			(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<StudentIdentifierSeries, Guid>>()
+				.FindAsync(selectedDivision.Id))).ShouldBeNull();
+			var current = await service.GetAsync(item.Id);
+			current.DivisionId.ShouldBe(fixture.DivisionA);
+			current.GrNumber.ShouldBeNull();
+			(await Should.ThrowAsync<BusinessException>(() => service.GetAvailableIdentifierSeriesAsync(item.Id, Guid.NewGuid())))
+				.Code.ShouldBe(StudentOnboardingErrorCodes.PlacementInvalid);
+		});
+
 	[Theory]
 	[InlineData(1001, false)]
 	[InlineData(1002, false)]

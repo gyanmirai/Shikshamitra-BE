@@ -132,8 +132,8 @@ public class StudentOnboardingController(IStudentOnboardingAppService service) :
 
 	[HttpGet("{id:guid}/identifier-series")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
-	public async Task<Result<IReadOnlyList<StudentIdentifierSeriesDto>>> GetAvailableIdentifierSeriesAsync(Guid id) =>
-		Result.Success(await service.GetAvailableIdentifierSeriesAsync(id));
+	public async Task<Result<IReadOnlyList<StudentIdentifierSeriesDto>>> GetAvailableIdentifierSeriesAsync(Guid id, [FromQuery] Guid? divisionId = null) =>
+		Result.Success(await service.GetAvailableIdentifierSeriesAsync(id, divisionId));
 
 	[HttpPost("{id:guid}/readiness/refresh")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]

@@ -79,7 +79,9 @@ public class AdmissionDocumentReadService(AdmissionDocumentAccessService access,
 			catch (BusinessException) { result.Blockers.Add("Configure an eligible next-stage route before completing document verification."); }
 		}
 		result.CanComplete = !onboarding && routeReady && (result.Blockers.Count == 0 || canDefer);
-		result.Requirements = evaluation.Requirements.Select(item => MapRequirement(item, context, grants)).ToList();
+		var receipts = context.Application.GetPhysicalDocumentReceipts(context.Stage.Id);
+		result.Requirements = evaluation.Requirements.Select(item =>
+			MapRequirement(item, context, grants, receipts.GetValueOrDefault(item.Requirement.Code), onboarding)).ToList();
 		foreach (var row in result.Requirements)
 		{
 			var requirement = context.Policy.Requirements.Single(item => item.Code == row.Code);
@@ -101,7 +103,7 @@ public class AdmissionDocumentReadService(AdmissionDocumentAccessService access,
 	}
 
 	private AdmissionDocumentRequirementDto MapRequirement(AdmissionDocumentRequirementEvaluation item, AdmissionDocumentContext context,
-		Dictionary<string, bool> grants)
+		Dictionary<string, bool> grants, AdmissionDocumentPhysicalReceipt? receipt, bool onboarding)
 	{
 		var latest = item.Latest;
 		var active = context.CanPrepare && item.ConditionStatus is not "notMatched" and not "undetermined";
@@ -115,6 +117,8 @@ public class AdmissionDocumentReadService(AdmissionDocumentAccessService access,
 			ConditionStatus = item.ConditionStatus, Status = item.Status, Blockers = item.Blockers,
 			CanUpload = canCollect && grants[Permissions.Upload] && item.Requirement.CollectionMode is "upload" or "either" or "both",
 			CanRecordOriginal = active && grants[Permissions.RecordOriginal] && item.Requirement.CollectionMode is "original" or "either" or "both",
+			CanRecordPhysicalReceipt = !onboarding && active && grants[Permissions.Add] && receipt == null,
+			PhysicalReceipt = receipt == null ? null : new(receipt.ReceivedBy, receipt.ReceivedByName, receipt.ReceivedAt),
 			CanWaive = active && grants[Permissions.Waive] && context.Policy.AllowWaivers && item.Status != "waived",
 			CanReview = active && grants[Permissions.Review] && reviewerAllowed && item.Status == "pendingReview" && latest != null,
 			CanAccept = active && grants[Permissions.Review] && reviewerAllowed && item.Status == "pendingReview" && latest != null &&

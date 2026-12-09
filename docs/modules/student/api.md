@@ -151,6 +151,8 @@ Onboarding settings, policy, identifier-series, offering and historical-preview 
 
 On the onboarding list, `pendingTask=gr-number` (or `gr`) counts missing GR numbers only for cases without completed onboarding or a linked enrollment. The unfiltered worklist can still show those historical or enrolled cases.
 
+`GET /api/student/onboarding/{id}/identifier-series` accepts an optional `divisionId` for previewing the GR series before saving a division. The proposed division must belong to the student's intended class and be within the staff member's academic scope. The request resolves the published rule for that division and returns the next available preview without reserving a number or changing placement.
+
 `GET /api/student/onboarding/settings/gr-number-previews?academicYearId={id}` uses Onboarding View and the same academic-year scope check as configuration reads. It returns published-rule `ruleId`, `nextSequence`, nullable `maximumNumber`, `limitReached`, `isEffective` and nullable `nextPreview`. Previews share the allocation rule identity, version lineage, format and year/school counter scope. Continuous counters are read even when created in an earlier year. Explicitly scoped rules skip numbers already assigned or reserved in that scope. This read neither creates a series nor reserves a number. Exhausted or future-effective rules have no available preview. Allocation remains authoritative at save time. Exhaustion keeps `Students.Onboarding.IdentifierSeriesUnavailable` and adds `data.ReasonCode=SeriesLimitReached`, `MaximumNumber` and `NextSequence`.
 
 GR configurations accept optional `grUniquenessScope` values `section` and `board`. Both require one board. Section coverage accepts matching school-level IDs across mediums. Board coverage includes every section. Publishing establishes the board's duplicate policy across academic years. Publication checks assigned and reserved GR numbers, including historical and equivalent legacy numeric values. A conflict returns `Students.Onboarding.GrScopeConflict` with `data.Reason`. Boards without an explicit policy use the existing school-wide checks. No GR numbers are rewritten. Run `AddStudentGrUniquenessScopes` before using scoped numbering on PostgreSQL. Its down migration restores the school-wide unique indexes and will fail if legitimate scoped duplicates already exist.
@@ -358,6 +360,10 @@ An ambiguous mobile match fails closed; the owner verifies the mailbox and chang
 ## Admission-derived Onboarding operations
 
 All routes below are under `/api/student/onboarding`, enforce tenant/academic scope, and retain existing Onboarding permission aliases.
+
+`POST /{id}/placement` saves the selected division for the case. It checks current capacity against active enrollments and creates no temporary seat hold. `GET /{id}/placement-options` reports capacity and active enrollments for the case's academic year. Its legacy `liveReservations` field returns zero.
+
+`GET /{id}/activation-preview` reports `activationBlockerCode: "Students.Onboarding.DivisionFull"` and the saved `divisionName` when the division is full. `POST /{id}/activate` rechecks capacity in the enrollment transaction and returns the same code with `data.DivisionName` if the division is full. Staff can save another available division and retry. Legacy seat holds remain in history and do not count against available capacity.
 
 `GET /filter-options` returns scalar academic IDs, names and parent links, with the optional year filter applied first.
 Years, boards, mediums and classes come from scoped cases.
@@ -670,8 +676,9 @@ An offering row can include `context` with a `label` and `value` for its admissi
 
 Create, draft update, and clone reserve cycle names tenant-wide before writing. Matching ignores case and surrounding spaces, includes archived cycles, and excludes the edited ID. Conflicts return `Admissions.CycleNameAlreadyExists` or `Admissions.ArchivedCycleNameAlreadyExists`.
 On create, applications may open on or after the date one calendar year before the selected Academic Year's actual start date, including an opening before the institution date.
-Applications must close on or after both the institution date and the opening date. The closing date may equal the opening date.
-`Admissions.CycleWindowDateTooEarly` identifies the applicable earliest date. Draft edits and window revisions keep unchanged historical dates and reject changed past dates with the same error code.
+On create, the closing date must be on or after both the institution date and the opening date.
+`Admissions.CycleWindowDateTooEarly` identifies the applicable earliest date. Draft edits keep unchanged historical dates and reject changed past dates with the same error code.
+Window revisions allow past opening and closing dates when the closing date is on or after the opening date and linked offering overrides fit within the revised window.
 
 List results include `status`, computed `windowStatus`, `isAcceptingApplications`, Academic Year
 name, schedule timestamps, and usage counts. All action DTOs carry the current concurrency stamp.
@@ -1194,6 +1201,7 @@ Base: `/api/student/enrollment/admissions/document-verification`. Responses use 
 | GET `applications/{applicationId}/stages/{stageInstanceId}` | `Students.Admissions.Documents.View` | Pinned requirements, applicability, chronological evidence/reviews, blockers, effective file limits, action flags, application concurrency stamp |
 | POST `applications/{applicationId}/stages/{stageInstanceId}/requirements/{code}/upload` | `Students.Admissions.Documents.Add` | Multipart `file`, `concurrencyStamp`, optional `notes`; appends a fresh revision |
 | POST same requirement route `/original` | `Students.Admissions.Documents.Add` | Retained endpoint; unavailable for current upload-only stage policies |
+| POST same requirement route `/physical-receipt` | `Students.Admissions.Documents.Add` | JSON `concurrencyStamp`. Records the current staff member and server receipt time once per applicable requirement and stage, including upload-only policies. Returns `physicalReceipt` and `canRecordPhysicalReceipt` in the checklist. |
 | POST same requirement route `/waive` | `Students.Admissions.Documents.Add` | Retained endpoint; unavailable because current stage policies disable waivers |
 | POST `evidence/{evidenceId}/review` | `Students.Admissions.Documents.Add` | JSON `concurrencyStamp`, `decision: accepted/rejected`, optional `reason` (required for rejection) |
 | GET `evidence/{evidenceId}/download` | `Students.Admissions.Documents.View` | Scoped private attachment, no-store response, audit activity; storage keys never exposed |
@@ -1202,6 +1210,8 @@ Base: `/api/student/enrollment/admissions/document-verification`. Responses use 
 
 All mutations return refreshed stage state and serialize against the application stamp. History is read-only after leaving the stage. Server authorization validates tenant, offering UserScope, application-stage ownership, frozen workflow version, current stage, policy, and evidence revision. Error family `Admissions:Documents:*` provides localized invalid-policy/state/evidence/review, stale-stamp, and completion-gate messages.
 The current stage policy clears collectionFormStageCode and disables early Form collection, original checks and waivers. Uploads require the active Documents stage; accepted/rejected evidence review remains available. Student document category mapping is retained.
+
+Physical receipt uses the application stamp and the same scope, open stage and applicability checks as document collection. Its audit event and receipt save share one transaction. Physical receipt records custody only. The evidence review, Onboarding original check and stage readiness use their existing rules.
 
 Linked Student evidence uses GET `/api/student/records/students/{studentId}/admission-evidence` with both `Students.Records.StudentList.View` and `Students.Admissions.Documents.View`. Its `/{evidenceId}/download` uses the same Admissions document `View` permission and verifies the finalized source application and Student link.
 
@@ -1468,6 +1478,8 @@ Form DTOs and draft writes carry optional `inheritance` with `enabled` and sourc
 New Registration drafts store `inheritance.useRegistrationSteps` after an inheritance write or version copy. Effective schemas place source sections at the start of the first Registration step and retain Inquiry step visibility as section visibility. Composed single-page definitions share a single `REGISTRATION_PAGE` group and retain their single-page layout type. An editable draft can set `inheritance.enabled` to false while retaining its approved sources. The existing published and frozen policies retain their saved layout. Historical policies without `useRegistrationSteps` continue to honor `inheritance.sources[].stepNames`, with at most 500 nonblank titles of at most 128 characters per source, keyed by the effective Inquiry step code.
 
 Existing publish validates every approved source composition. Active routes and application start enforce compatibility; incomplete inactive drafts retain their existing save behavior. Published/base definitions stay immutable. Legacy requests without inheritance settings retain existing behavior. `Admissions.FormInheritance...` business failures identify invalid policy, incompatible source or unavailable frozen schema without weakening existing tenant, permission, ownership or concurrency checks.
+
+Registration draft fields can carry `inquirySectionPlacements`, an optional object keyed by approved Inquiry version ID with the destination’s original section code as its value. The saved field keeps its own code and Registration binding. Composition places it after the source questions without marking it as inherited. Other Inquiry versions continue to use the field’s authored section unless they have their own placement. The mapping is saved in existing form metadata and counts as a change between form versions.
 
 Discovery includes exact versions captured by tenant inquiries on accessible connected Offerings. Archived source retention requires this captured history or an enabled previously Published/Archived Registration-family approval; an unsaved draft cannot manufacture that proof. New Offering source selection still requires Published. Discovery returns source/version and connection metadata, not applicant answers.
 

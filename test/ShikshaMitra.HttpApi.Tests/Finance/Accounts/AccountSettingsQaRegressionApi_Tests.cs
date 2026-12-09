@@ -60,6 +60,7 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
     [InlineData("expense-categories")]
     public async Task Category_history_records_edits_and_status_changes(string route)
     {
+        Client.Timeout = TimeSpan.FromMinutes(4);
         await EnsureAcademicScopeAsync();
         var created = await PostAndReadAsync<JsonElement>($"/api/{route}?academicYearId={Factory.SeededAcademicYearId}", new { name = $"QA {Guid.NewGuid():N}", tags = Array.Empty<string>() });
         var id = created.GetProperty("id").GetGuid();

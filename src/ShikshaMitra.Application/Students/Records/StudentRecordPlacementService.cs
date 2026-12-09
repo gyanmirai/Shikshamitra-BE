@@ -56,7 +56,7 @@ public partial class StudentRecordPlacementService(
 			AcademicYearId = current.AcademicYearId, StandardId = current.StandardId, DivisionId = divisionId, RollNumber = current.RollNumber
 		};
 		var target = await GetDivisionChangeTargetAsync(current, proposed);
-		await ValidateDivisionAvailabilityAsync(studentId, proposed, target.Strength, Clock.Now.ToUniversalTime(), divisionOnly: true);
+		await ValidateDivisionAvailabilityAsync(studentId, proposed, target.Strength, divisionOnly: true);
 		return proposed;
 	}
 
@@ -108,7 +108,7 @@ public partial class StudentRecordPlacementService(
 			throw new BusinessException(StudentOnboardingErrorCodes.PlacementInvalid);
 		await EnsureClassFinancialImpactAsync(enrollment, input.StandardId);
 		var now = Clock.Now.ToUniversalTime();
-		var seatNumber = await ValidateDivisionAvailabilityAsync(studentId, input, division.Strength, now, divisionOnly);
+		var seatNumber = await ValidateDivisionAvailabilityAsync(studentId, input, division.Strength, divisionOnly);
 		var stage = standard.EducationMediumStage; var medium = stage.EducationMedium;
 		var provisioningCase = await cases.FindAsync(c => c.TenantId == CurrentTenant.Id && c.StudentId == studentId &&
 			c.StudentEnrollmentId == enrollment.Id && c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled);
@@ -152,13 +152,11 @@ public partial class StudentRecordPlacementService(
 		await students.UpdateAsync(student);
 	}
 
-	private async Task<int> ValidateDivisionAvailabilityAsync(Guid studentId, StudentRecordPlacementPayload input, int strength, DateTime now, bool divisionOnly)
+	private async Task<int> ValidateDivisionAvailabilityAsync(Guid studentId, StudentRecordPlacementPayload input, int strength, bool divisionOnly)
 	{
 		var occupied = await enrollments.CountAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId != studentId &&
 			e.AcademicYearId == input.AcademicYearId && e.DivisionId == input.DivisionId && e.IsActive);
-		var reserved = await reservations.CountAsync(r => r.TenantId == CurrentTenant.Id && r.AcademicYearId == input.AcademicYearId &&
-			r.DivisionId == input.DivisionId && r.Status == StudentSeatReservationStatus.Reserved && r.ExpiresAt > now);
-		if (occupied + reserved >= strength) throw new BusinessException(divisionOnly
+		if (occupied >= strength) throw new BusinessException(divisionOnly
 			? StudentRecordsErrorCodes.DivisionChangeDivisionFull : StudentOnboardingErrorCodes.DivisionFull);
 		if (input.RollNumber is { } roll)
 		{
@@ -175,7 +173,7 @@ public partial class StudentRecordPlacementService(
 					!c.StudentEnrollmentId.HasValue && c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled))
 				throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
 		}
-		return occupied + reserved + 1;
+		return occupied + 1;
 	}
 	public async Task ValidateImpactAsync(Guid studentId, StudentRecordPlacementPayload input)
 	{

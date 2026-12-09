@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments.Settings;
+using Shouldly;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
 
@@ -67,7 +68,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		Guid? studentId = existingStudent ? (await CreateExistingStudentAsync(offering, "Handoff", "Patel")).Id : null;
 		var applicant = await CreateCertificationApplicantAsync("Handoff", true, true, studentId);
 		var application = await StartFixtureApplicationAsync(applicant.Id, offering.Id);
-		if (!documentsBeforeForm) await _applicationAppService.SubmitAsync(application.Id);
+		if (!documentsBeforeForm)
+		{
+			var submitted = await _applicationAppService.SubmitAsync(application.Id);
+			submitted.ValidationErrors.ShouldBeEmpty();
+		}
 		var workflow = await _applicationAppService.GetWorkflowAsync(application.Id);
 		if (workflow.Stages.Single(item => item.Id == workflow.CurrentStageInstanceId).StageType != AdmissionWorkflowStageType.DocumentVerification)
 			workflow = await _applicationAppService.AdvanceWorkflowAsync(application.Id, new AdvanceAdmissionWorkflowDto

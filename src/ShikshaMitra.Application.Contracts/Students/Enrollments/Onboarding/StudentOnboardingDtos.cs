@@ -186,6 +186,7 @@ public class StudentOnboardingCaseDto : FullAuditedEntityDto<Guid>
 	public DateTime? CancelledAt { get; set; }
 	public string? CancellationReason { get; set; }
 	public string? LastError { get; set; }
+	public string? ActivationBlockerCode { get; set; }
 	public string? PrimaryBlocker { get; set; }
 	public int ProgressPercent { get; set; }
 	public bool IsOverdue { get; set; }

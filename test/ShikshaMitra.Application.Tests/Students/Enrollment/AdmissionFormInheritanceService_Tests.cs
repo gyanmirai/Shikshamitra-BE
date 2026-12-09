@@ -382,6 +382,50 @@ public class AdmissionFormInheritanceService_Tests
 	}
 
 	[Fact]
+	public async Task Saved_preview_and_runtime_use_registration_field_placement_from_draft_metadata()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Registration(school, source.Id);
+		var inquirySection = Section(source);
+		var inquiryField = Field(source, inquirySection, "Captured date of birth");
+		var registrationSection = Section(registration);
+		var local = new AdmissionFormFieldDefinition(Guid.NewGuid(), registration.Id, registrationSection.Id,
+			"DISABILITY", "Disability details", AdmissionFormFieldType.Textarea, AdmissionFormBindingType.System,
+			"Applicant.DisabilityDetails", false, false, 0, null, null, null, null, null);
+		var placements = new Dictionary<Guid, string> { [source.Id] = inquirySection.Code };
+		AdmissionFormMetadataStore.WriteExperience(registration, new()
+		{
+			Inheritance = AdmissionFormInheritanceMetadataStore.ReadPolicy(registration),
+			Sections = [new() { Code = registrationSection.Code, Fields = [new()
+			{
+				Code = local.Code, BindingType = AdmissionFormBindingType.System, InquirySectionPlacements = placements
+			}] }]
+		});
+		var service = Service(school, [registration, source], sourceSections: [inquirySection, registrationSection],
+			sourceFields: [inquiryField, local]);
+		var saved = await service.ReadDefinitionAsync(registration.Id);
+		saved.Sections.Single().Fields.Single().InquirySectionPlacements.ShouldBe(placements);
+		var sourceBefore = System.Text.Json.JsonSerializer.Serialize(await service.ReadDefinitionAsync(source.Id));
+
+		foreach (var result in new[]
+		{
+			await service.GetSavedPreviewAsync(registration.Id, source.Id),
+			await service.ComposeAsync(registration.Id, source.Id)
+		})
+		{
+			result.IsValid.ShouldBeTrue();
+			var section = result.Definition.Sections.Single(item => item.SourceSectionCode == inquirySection.Code);
+			var placed = section.Fields.Single(field => field.Code == local.Code);
+			placed.InheritedFrom.ShouldBeNull();
+			placed.SectionId.ShouldBe(section.Id);
+			placed.Label.ShouldBe("Disability details");
+			placed.ReadOnly.ShouldBeFalse();
+		}
+		System.Text.Json.JsonSerializer.Serialize(await service.ReadDefinitionAsync(source.Id)).ShouldBe(sourceBefore);
+	}
+
+	[Fact]
 	public async Task Saved_preview_never_loads_an_approved_source_from_another_tenant()
 	{
 		var school = Guid.NewGuid();

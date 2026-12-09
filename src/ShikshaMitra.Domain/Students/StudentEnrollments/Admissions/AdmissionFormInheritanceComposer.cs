@@ -13,7 +13,7 @@ public static class AdmissionFormInheritanceComposer
 {
 	public static AdmissionFormInheritanceComposition Compose(
 		AdmissionFormSchema registration, AdmissionFormSchema? inquiry, AdmissionFormInheritancePolicy policy,
-		int? coreFieldPolicyVersion = null)
+		int? coreFieldPolicyVersion = null, bool allowMissingPlacementSections = false)
 	{
 		var result = new AdmissionFormInheritanceComposition { Definition = Clone(registration) };
 		if (!policy.Enabled || inquiry == null) return result;
@@ -89,6 +89,7 @@ public static class AdmissionFormInheritanceComposer
 		var nextSectionOrder = 0;
 		var nextStepOrder = 0;
 		var sourceSectionIds = new HashSet<Guid>();
+		var placementTargets = new Dictionary<string, AdmissionFormSchemaSection>(StringComparer.OrdinalIgnoreCase);
 		var sourceStepOrders = inquiry.Sections
 			.GroupBy(section => section.StepId ?? section.Id).OrderBy(group => group.Min(section => section.StepDisplayOrder ?? section.DisplayOrder))
 			.Select((group, index) => new { group.Key, Order = nextStepOrder + index }).ToDictionary(item => item.Key, item => item.Order);
@@ -256,8 +257,10 @@ public static class AdmissionFormInheritanceComposer
 			}
 			if (inheritedSection.Fields.Count > 0) result.Definition.Sections.Add(inheritedSection);
 			if (contextSection.Fields.Count > 0) result.InquiryContextSections.Add(contextSection);
+			if (sourceSection.Fields.Count > 0) placementTargets.TryAdd(sourceSection.Code, inheritedSection);
 		}
 		RemoveUnusedAcademicParents(result.Definition, replacedAcademicParents);
+		PlaceRegistrationFields(result, inquiry.Id, placementTargets, authoredEmptySections, allowMissingPlacementSections);
 		if (firstRegistrationSection != null)
 		{
 			// A shared step remains visible while either owner has a visible section.
@@ -274,6 +277,43 @@ public static class AdmissionFormInheritanceComposer
 		OrderSections(result.Definition, result.InquiryContextSections, sourceSectionIds, authoredEmptySections, movedSectionOrders, useRegistrationSteps);
 		result.Definition.SupportedLanguages = languages;
 		return result;
+	}
+
+	private static void PlaceRegistrationFields(AdmissionFormInheritanceComposition result, Guid inquiryId,
+		IReadOnlyDictionary<string, AdmissionFormSchemaSection> targets, ISet<Guid> authoredEmptySections, bool allowMissingSections)
+	{
+		var sections = result.Definition.Sections;
+		var placements = sections.OrderBy(section => section.StepDisplayOrder ?? section.DisplayOrder)
+			.ThenBy(section => section.DisplayOrder).SelectMany(section => section.Fields
+			.Where(field => field.InheritedFrom == null && field.InquirySectionPlacements?.ContainsKey(inquiryId) == true)
+			.OrderBy(field => field.DisplayOrder)
+			.Select(field => (Section: section, Field: field)))
+			.ToList();
+		var contextEnd = result.InquiryContextSections.ToDictionary(section => section.Id,
+			section => section.Fields.Max(field => field.DisplayOrder));
+		foreach (var (section, field) in placements)
+		{
+			var sourceCode = field.InquirySectionPlacements![inquiryId];
+			if (!targets.TryGetValue(sourceCode, out var destination))
+			{
+				if (!allowMissingSections)
+					Issue(result, "InvalidRegistrationFieldPlacement", $"Choose an available Inquiry section for {field.Label}.", field.FieldIdentity);
+				continue;
+			}
+			if (destination.IsRepeatable && field.BindingType == AdmissionFormBindingType.System)
+			{
+				Issue(result, "InvalidRegistrationFieldPlacement", $"Move {field.Label} to a non-repeatable section.", field.FieldIdentity);
+				continue;
+			}
+			section.Fields.Remove(field);
+			if (section.Fields.Count == 0) authoredEmptySections.Add(section.Id);
+			field.SectionId = destination.Id;
+			field.DisplayOrder = Math.Max(contextEnd.GetValueOrDefault(destination.Id, -1),
+				destination.Fields.Select(item => item.DisplayOrder).DefaultIfEmpty(-1).Max()) + 1;
+			destination.Fields.Add(field);
+			if (!sections.Contains(destination)) sections.Add(destination);
+		}
+		foreach (var field in sections.SelectMany(section => section.Fields)) field.InquirySectionPlacements = null;
 	}
 
 	public static string Identity(AdmissionFormSchemaField field, Guid formId) =>

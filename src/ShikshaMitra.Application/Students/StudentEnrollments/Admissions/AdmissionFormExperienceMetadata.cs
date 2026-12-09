@@ -25,6 +25,7 @@ internal sealed class AdmissionFormSectionExperienceMetadata
 	public string? EntryLabel { get; set; }
 	public Dictionary<string, AdmissionFormTranslationDto> Translations { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 	public Dictionary<string, Dictionary<string, AdmissionFormTranslationDto>> Fields { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+	public Dictionary<string, Dictionary<Guid, string>> InquirySectionPlacements { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal static class AdmissionFormMetadataStore
@@ -83,6 +84,7 @@ internal static class AdmissionFormMetadataStore
 		var previous = ReadExperience(form);
 		var printSettings = NormalizePrintSettings(input.PrintSettings, previous.PrintSettings);
 		var identities = AdmissionFormInheritanceMetadataStore.Write(form, input);
+		NormalizeInquirySectionPlacements(input);
 		var oldCodes = previous.Sections.Values.SelectMany(s => s.Fields.Keys).Concat(legacyFieldCodes ?? [])
 			.ToHashSet(StringComparer.OrdinalIgnoreCase);
 		var origins = new Dictionary<string, bool?>(StringComparer.OrdinalIgnoreCase);
@@ -131,12 +133,34 @@ internal static class AdmissionFormMetadataStore
 						.ToDictionary(
 						group => group.Key,
 						group => NormalizeTranslations(group.Last().Translations, languages),
-						StringComparer.OrdinalIgnoreCase)
+						StringComparer.OrdinalIgnoreCase),
+					InquirySectionPlacements = section.Fields
+						.GroupBy(field => field.Code.Trim().ToUpperInvariant(), StringComparer.OrdinalIgnoreCase)
+						.Where(group => group.Last().InquirySectionPlacements != null)
+						.ToDictionary(group => group.Key, group => group.Last().InquirySectionPlacements!, StringComparer.OrdinalIgnoreCase)
 					};
 				},
 				StringComparer.OrdinalIgnoreCase)
 		};
 		form.SetProperty(ExperienceKey, JsonSerializer.Serialize(metadata, JsonOptions));
+	}
+
+	internal static void NormalizeInquirySectionPlacements(CreateUpdateAdmissionFormDto input)
+	{
+		var approved = input.Inheritance?.Sources?.Select(source => source.InquiryFormDefinitionId).ToHashSet() ?? [];
+		foreach (var field in input.Sections.SelectMany(section => section.Fields))
+		{
+			if (field.InquirySectionPlacements is not { Count: > 0 } placements)
+			{
+				field.InquirySectionPlacements = null;
+				continue;
+			}
+			if (input.Purpose != AdmissionFormPurpose.Registration ||
+				placements.Any(pair => !approved.Contains(pair.Key) || string.IsNullOrWhiteSpace(pair.Value) || pair.Value.Length > 128))
+				throw new UserFriendlyException("Choose a section from an approved Inquiry version for this Registration field.",
+					code: AdmissionFormInheritanceErrorCodes.InvalidPolicy);
+			field.InquirySectionPlacements = placements.ToDictionary(pair => pair.Key, pair => pair.Value.Trim());
+		}
 	}
 
 	public static void CopyExperience(AdmissionFormDefinition source, AdmissionFormDefinition target)

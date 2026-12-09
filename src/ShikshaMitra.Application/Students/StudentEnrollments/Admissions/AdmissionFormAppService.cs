@@ -845,6 +845,7 @@ public class AdmissionFormAppService(
 						Code = field.Code, Label = field.Label, FieldType = field.FieldType, BindingType = field.BindingType,
 						FieldIdentity = AdmissionFormInheritanceMetadataStore.Identity(form, field, identities),
 						TemplateParentAttestation = experience.TemplateParentAttestations.GetValueOrDefault(AdmissionFormInheritanceMetadataStore.Identity(form, field, identities)),
+						InquirySectionPlacements = sectionExperience?.InquirySectionPlacements.GetValueOrDefault(field.Code),
 						BindingKey = field.BindingKey, Placeholder = field.Placeholder, HelpText = field.HelpText,
 						DefaultValue = field.DefaultValue, OptionsJson = field.OptionsJson, Required = field.Required,
 						ReadOnly = field.ReadOnly, DisplayOrder = field.DisplayOrder, ValidationJson = field.ValidationJson,

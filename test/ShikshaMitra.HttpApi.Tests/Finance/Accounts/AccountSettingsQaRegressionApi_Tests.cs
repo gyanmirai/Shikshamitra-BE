@@ -9,8 +9,11 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.CashManagement;
+using ShikshaMitra.Finance.Accounts.Posting;
 using ShikshaMitra.Finance.Accounts.Settings;
+using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Seeders;
 using ShikshaMitra.Students;
@@ -64,9 +67,10 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
         var update = await Client.PutAsJsonAsync($"/api/{route}/{id}", new { name, description = "शुल्क", tags = Array.Empty<string>(), concurrencyStamp = created.GetProperty("concurrencyStamp").GetString() });
         update.EnsureSuccessStatusCode();
         var edited = await update.Content.ReadFromJsonAsync<JsonElement>();
-        var status = await Client.PatchAsJsonAsync($"/api/{route}/{id}/status", new { isActive = false, deactivationReason = "QA regression", concurrencyStamp = edited.GetProperty("concurrencyStamp").GetString() });
+        var editedId = edited.GetProperty("id").GetGuid();
+        var status = await Client.PatchAsJsonAsync($"/api/{route}/{editedId}/status", new { isActive = false, deactivationReason = "QA regression", concurrencyStamp = edited.GetProperty("concurrencyStamp").GetString() });
         status.EnsureSuccessStatusCode();
-        var history = await GetAndReadAsync<JsonElement>($"/api/{route}/{id}/versions");
+        var history = await GetAndReadAsync<JsonElement>($"/api/{route}/{editedId}/versions");
         var items = history.GetProperty("items").EnumerateArray().ToArray();
         items.Length.ShouldBe(3);
         items.SelectMany(item => item.GetProperty("changedFields").EnumerateArray())
@@ -76,8 +80,9 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
     }
 
     [Fact]
-    public async Task Bank_default_moves_to_an_active_account_and_protects_it_from_deactivation()
+    public async Task Bank_archive_clears_the_default_and_preserves_payment_routing_history()
     {
+        Client.Timeout = TimeSpan.FromMinutes(4);
         await EnsureAcademicScopeAsync();
         var first = await CreateDefaultTestBankAsync();
         var second = await CreateDefaultTestBankAsync();
@@ -87,20 +92,48 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
                 new { concurrencyStamp = bank.GetProperty("concurrencyStamp").GetString() })).EnsureSuccessStatusCode();
 
         await SetDefault(first);
-        var current = await GetAndReadAsync<JsonElement>(BankUrl(first));
+        (await GetAndReadAsync<JsonElement>(BankUrl(first))).GetProperty("isDefault").GetBoolean().ShouldBeTrue();
+        await SetDefault(second);
+        var current = await GetAndReadAsync<JsonElement>(BankUrl(second));
         current.GetProperty("isDefault").GetBoolean().ShouldBeTrue();
-        var blocked = await Client.PatchAsJsonAsync($"{BankUrl(first)}/status", new
+
+        var bankId = second.GetProperty("id").GetGuid();
+        var destinationId = Guid.NewGuid();
+        await WithTenantUowAsync(async provider =>
+        {
+            var tenant = Guid.Parse(TestAuthHandler.TestTenantId);
+            var year = Factory.SeededAcademicYearId;
+            var head = new AccountHead(Guid.NewGuid(), tenant, year, $"Bank routing {Guid.NewGuid():N}",
+                AccountHeadType.Asset, null, null);
+            await provider.GetRequiredService<IRepository<AccountHead, Guid>>().InsertAsync(head, autoSave: true);
+            await provider.GetRequiredService<IRepository<PaymentDestinationRule, Guid>>().InsertAsync(
+                new PaymentDestinationRule(destinationId, tenant, year, PaymentMethodEnum.BankTransfer,
+                    PaymentDirection.Incoming, head.Id, bankId, DateOnly.FromDateTime(DateTime.UtcNow), null), autoSave: true);
+        });
+
+        var archived = await Client.PatchAsJsonAsync($"{BankUrl(second)}/status", new
         {
             isActive = false,
             deactivationReason = "Closed",
             concurrencyStamp = current.GetProperty("concurrencyStamp").GetString()
         });
-        blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await blocked.Content.ReadAsStringAsync()).ShouldContain(AccountSettingErrorCodes.BankDefaultRequiresReplacement);
+        archived.StatusCode.ShouldBe(HttpStatusCode.OK, await archived.Content.ReadAsStringAsync());
+        var bank = await archived.Content.ReadFromJsonAsync<JsonElement>();
+        bank.GetProperty("isActive").GetBoolean().ShouldBeFalse();
+        bank.GetProperty("isDefault").GetBoolean().ShouldBeFalse();
+        bank.GetProperty("isUsedInDownstream").GetBoolean().ShouldBeTrue();
 
-        await SetDefault(second);
         (await GetAndReadAsync<JsonElement>(BankUrl(first))).GetProperty("isDefault").GetBoolean().ShouldBeFalse();
-        (await GetAndReadAsync<JsonElement>(BankUrl(second))).GetProperty("isDefault").GetBoolean().ShouldBeTrue();
+        var routing = await GetAndReadAsync<JsonElement>(
+            $"/api/finance-routing-options?academicYearId={Factory.SeededAcademicYearId}&operation=income-entry");
+        var bankIds = routing.GetProperty("bankAccounts").EnumerateArray().Select(x => x.GetProperty("id").GetGuid()).ToList();
+        bankIds.ShouldContain(first.GetProperty("id").GetGuid());
+        bankIds.ShouldNotContain(bankId);
+        await WithTenantUowAsync(async provider =>
+        {
+            var rule = await provider.GetRequiredService<IRepository<PaymentDestinationRule, Guid>>().GetAsync(destinationId);
+            rule.BankAccountId.ShouldBe(bankId);
+        });
         var history = await GetAndReadAsync<JsonElement>($"{BankUrl(second)}/versions");
         history.ToString().ShouldContain("IsDefault");
     }

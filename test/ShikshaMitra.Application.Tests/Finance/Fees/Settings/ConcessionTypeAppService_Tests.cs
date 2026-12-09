@@ -90,6 +90,21 @@ public class ConcessionTypeAppService_Tests :
 		Assert.Equal("New and draft requests", (await requests.GetAsync(pending.Id)).ConcessionTypeDisplayName);
 		Assert.Equal(ConcessionRequestStatus.Pending, (await requests.GetAsync(pending.Id)).Status);
 		Assert.Equal("Original name", (await types.GetAsync(type.Id)).OriginalRequestName);
+
+		var lastVersion = await service.GetAsync(type.Id);
+		var archived = await service.UpdateStatusAsync(type.Id, new ConcessionTypeStatusUpdateRequest
+		{
+			IsActive = false,
+			ConcurrencyStamp = lastVersion.ConcurrencyStamp,
+			DeactivationReason = "Archived from new request choices"
+		});
+
+		Assert.False(archived.IsActive);
+		Assert.DoesNotContain((await service.GetListAsync(year.Id)).Items, item => item.Id == type.Id);
+		Assert.Equal(type.Id, (await requests.GetAsync(draft.Id)).ConcessionTypeId);
+		Assert.Equal(ConcessionRequestStatus.Draft, (await requests.GetAsync(draft.Id)).Status);
+		Assert.Equal(type.Id, (await requests.GetAsync(pending.Id)).ConcessionTypeId);
+		Assert.Equal(ConcessionRequestStatus.Pending, (await requests.GetAsync(pending.Id)).Status);
 	}
 
 	[Fact]

@@ -324,8 +324,6 @@ public partial class ConcessionTypeAppService(
 		}
 		else
 		{
-			if (concessionType.IsActive && (await GetOpenRequestCountsAsync([id])).ContainsKey(id))
-				throw new BusinessException(ConcessionTypeErrorCodes.CannotArchiveInUse);
 			concessionType.Deactivate(input.DeactivationReason ?? string.Empty);
 		}
 

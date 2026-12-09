@@ -322,8 +322,6 @@ public class RefundPolicyAppService(
 		if (entity.Status == RefundPolicyStatus.Archived) return;
 		if (entity.IsDefault)
 			throw new BusinessException(RefundPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
-		if ((await GetUsedIdsAsync([id])).Contains(id))
-			throw new BusinessException(RefundPolicyErrorCodes.PolicyInUse);
 		entity.Archive();
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "archived");

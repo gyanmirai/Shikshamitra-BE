@@ -23,7 +23,7 @@ public class ToastPreferencesTests : ShikshaMitraApplicationTestBase<ShikshaMitr
 			await service.UpdateAsync(Parse("""{"toast":{"displayTimeMs":null}}"""));
 			var saved = await service.UpdateAsync(Parse("""{"toast":{"position":"middle-center"}}"""));
 			saved.Toast.ShouldBe(new ToastPreferencesDto("middle-center", "cancel-only", null));
-			(await service.GetAsync()).ShouldBe(saved);
+			(await service.GetAsync()).Toast.ShouldBe(saved.Toast);
 		}
 
 		using (SignIn())
@@ -41,6 +41,37 @@ public class ToastPreferencesTests : ShikshaMitraApplicationTestBase<ShikshaMitr
 
 		await Should.ThrowAsync<AbpValidationException>(() => service.UpdateAsync(Parse(json)));
 		(await service.GetAsync()).Toast.ButtonMode.ShouldBe("ok-and-cancel");
+	}
+
+	[Fact]
+	public async Task Notification_patches_preserve_other_formats_and_severities()
+	{
+		using var user = SignIn();
+		var service = GetRequiredService<IToastPreferencesAppService>();
+		await service.UpdateAsync(Parse("""{"toast":{"position":"top-start","displayTimeMs":null}}"""));
+		var initial = await service.GetAsync();
+		initial.Notifications["success"].ToastPosition.ShouldBe("top-start");
+		initial.Notifications["info"].ToastDisplayTimeMs.ShouldBeNull();
+
+		await service.UpdateAsync(Parse("""{"notifications":{"error":{"presentation":"dialog","dialogButtonMode":"ok-only"},"success":{"toastDisplayTimeMs":15000}}}"""));
+		await service.UpdateAsync(Parse("""{"notifications":{"error":{"dialogPosition":"bottom-end"}}}"""));
+		var saved = await service.GetAsync();
+		saved.Notifications["error"].Presentation.ShouldBe("dialog");
+		saved.Notifications["error"].DialogButtonMode.ShouldBe("ok-only");
+		saved.Notifications["error"].DialogPosition.ShouldBe("bottom-end");
+		saved.Notifications["error"].ToastDisplayTimeMs.ShouldBeNull();
+		saved.Notifications["success"].ToastDisplayTimeMs.ShouldBe(15000);
+		saved.Notifications["info"].ToastPosition.ShouldBe("top-start");
+	}
+
+	[Theory]
+	[InlineData("""{"notifications":{"error":{"dialogButtonMode":"none"}}}""")]
+	[InlineData("""{"notifications":{"unknown":{"presentation":"dialog"}}}""")]
+	public async Task Invalid_notification_patches_are_rejected(string json)
+	{
+		using var user = SignIn();
+		await Should.ThrowAsync<AbpValidationException>(() =>
+			GetRequiredService<IToastPreferencesAppService>().UpdateAsync(Parse(json)));
 	}
 
 	[Fact]

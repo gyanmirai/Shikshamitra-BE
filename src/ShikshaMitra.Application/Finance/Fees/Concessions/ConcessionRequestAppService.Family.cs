@@ -148,8 +148,16 @@ public partial class ConcessionRequestAppService : IFamilyConcessionService
 			!await FamilyAccess.IsGrantedAsync(MobileFinancePermissions.EditConcession) &&
 			!await FamilyAccess.IsGrantedAsync(MobileFinancePermissions.SubmitConcession)) throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		await RequireAssignedFamilyPolicyAsync(child, year, input);
+		Guid? draftId = null;
+		if (!string.IsNullOrWhiteSpace(input.ConcurrencyStamp))
+		{
+			var drafts = await GetOwnedFamilyDraftsAsync(child, year, input.ConcessionTypeId);
+			draftId = await AsyncExecuter.FirstOrDefaultAsync(drafts
+				.Where(request => request.ConcurrencyStamp == input.ConcurrencyStamp)
+				.Select(request => (Guid?)request.Id));
+		}
 		var preview = await concessionRequestManager.PreviewAsync(CurrentTenant.Id, year, child, input.ConcessionPolicyId,
-			input.ConcessionPolicyVersionId, input.ConcessionTypeId, FamilyHeads(input), input.StudentFeeStructureId, FamilyDues(input));
+			input.ConcessionPolicyVersionId, input.ConcessionTypeId, FamilyHeads(input), input.StudentFeeStructureId, FamilyDues(input), draftId);
 		var headIds = preview.EligibleDueFees.Select(x => x.FeeHeadId).Distinct().ToArray();
 		var names = (await feeHeadRepository.GetListAsync(x => Enumerable.Contains(headIds, x.Id))).ToDictionary(x => x.Id, x => x.Name);
 		var total = preview.Mappings.Sum(x => x.FeeHeadConcessionAmount);
@@ -192,6 +200,15 @@ public partial class ConcessionRequestAppService : IFamilyConcessionService
 		var request = await concessionRequestRepository.GetWithDetailsAsync(requestId);
 		MobileFinanceCommandRules.RequireOwner(child, year, currentUser.GetId(), request.StudentId, request.AcademicYearId, request.CreatorId);
 		return request;
+	}
+
+	private async Task<IQueryable<ConcessionRequest>> GetOwnedFamilyDraftsAsync(Guid child, Guid year, Guid concessionTypeId)
+	{
+		var owner = currentUser.GetId();
+		return (await concessionRequestRepository.GetQueryableAsync()).Where(request =>
+			request.StudentId == child && request.AcademicYearId == year &&
+			request.ConcessionTypeId == concessionTypeId && request.CreatorId == owner &&
+			request.Status == ConcessionRequestStatus.Draft);
 	}
 
 	private async Task<MobileConcessionRequestDetail> FamilyDetailAsync(ConcessionRequest request)
@@ -397,7 +414,9 @@ public partial class ConcessionRequestAppService : IFamilyConcessionService
 		await RequireFamilyAsync(child, year, MobileFinancePermissions.UploadConcessionDocument);
 		if (input.Content == null || input.Content.Length > 10 * 1024 * 1024) throw new BusinessException(ConcessionTypeErrorCodes.FileTooLarge);
 		var type = await concessionTypeRepository.GetAsync(concessionTypeId);
-		if (type.AcademicYearId != year || !type.IsActive) throw new BusinessException(ConcessionTypeErrorCodes.InvalidDocument);
+		if (type.AcademicYearId != year || (!type.IsActive &&
+			!await AsyncExecuter.AnyAsync(await GetOwnedFamilyDraftsAsync(child, year, concessionTypeId))))
+			throw new BusinessException(ConcessionTypeErrorCodes.InvalidDocument);
 		var requirement = type.ConcessionTypeDocuments.FirstOrDefault(document => document.Id == documentId)
 			?? throw new BusinessException(ConcessionTypeErrorCodes.InvalidDocument);
 

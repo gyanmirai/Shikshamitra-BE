@@ -20,11 +20,12 @@ public class MobileLectureNoteAppService(
     IReadOnlyRepository<AssignedSubjectChapter, Guid> chapters,
     LectureNoteEvidenceStore evidence) : ApplicationService, IMobileLectureNoteAppService
 {
-    private sealed class SharedNote
+    private sealed class DiaryNote
     {
         public required TeacherDiary Diary { get; init; }
         public Guid ChapterId { get; init; }
         public Guid SubjectId { get; init; }
+        public required string PlanTopic { get; init; }
     }
 
     public async Task<MobilePage<MobileLectureNoteRow>> GetListAsync(Guid subjectId, MobileListInput input)
@@ -34,20 +35,20 @@ public class MobileLectureNoteAppService(
         var placement = await context.ResolveAsync(input);
         var assignments = (await context.GetSubjectsAsync(placement)).Where(x => x.SubjectId == subjectId).ToList();
         if (assignments.Count == 0) throw new EntityNotFoundException(typeof(AssignedSubject), subjectId);
-        var query = await SharedAsync(placement, [subjectId]);
+        var query = await VisibleDiariesAsync(placement, [subjectId]);
         var count = await AsyncExecuter.CountAsync(query);
         var skip = (int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue);
         var rows = await AsyncExecuter.ToListAsync(query
-            .OrderByDescending(x => x.Diary.LectureNoteDate).ThenByDescending(x => x.Diary.Id)
+            .OrderByDescending(x => x.Diary.ActualDate).ThenByDescending(x => x.Diary.Id)
             .Skip(skip).Take(input.PageSize)
-            .Select(x => new { x.Diary.Id, x.Diary.LectureNoteTitle, x.Diary.LectureNoteDate, x.Diary.LectureNoteFileCount, x.ChapterId }));
+            .Select(x => new { x.Diary.Id, x.Diary.ActualTopicCovered, x.Diary.ActualDate, x.Diary.EvidenceFiles, x.ChapterId, x.PlanTopic }));
         var names = await ChapterNamesAsync(placement, assignments, rows.Select(x => x.ChapterId).Distinct().ToArray());
         return new()
         {
             StudentId = placement.Student.Id, AcademicYearId = placement.Year.Id, TotalCount = count,
             PageNumber = input.PageNumber, PageSize = input.PageSize,
-            Items = rows.Select(x => new MobileLectureNoteRow(x.Id, x.LectureNoteTitle!, Date(x.LectureNoteDate),
-                names.GetValueOrDefault(x.ChapterId), x.LectureNoteFileCount)).ToList()
+            Items = rows.Select(x => new MobileLectureNoteRow(x.Id, Title(x.ActualTopicCovered, x.PlanTopic), Date(x.ActualDate),
+                names.GetValueOrDefault(x.ChapterId), LectureNoteEvidenceStore.Read(x.EvidenceFiles).Count)).ToList()
         };
     }
 
@@ -57,36 +58,39 @@ public class MobileLectureNoteAppService(
         var assignments = await context.GetSubjectsAsync(placement);
         var note = await FindAsync(id, placement, assignments);
         var names = await ChapterNamesAsync(placement, assignments.Where(x => x.SubjectId == note.SubjectId).ToList(), [note.ChapterId]);
-        return new(id, note.Diary.LectureNoteTitle!, Date(note.Diary.LectureNoteDate),
-            names.GetValueOrDefault(note.ChapterId), note.Diary.LectureNoteSummary!, LectureNoteEvidenceStore.Read(note.Diary.LectureNoteFiles));
+        return new(id, Title(note.Diary.ActualTopicCovered, note.PlanTopic), Date(note.Diary.ActualDate),
+            names.GetValueOrDefault(note.ChapterId), note.Diary.ActualContentSummary ?? "", LectureNoteEvidenceStore.Read(note.Diary.EvidenceFiles));
     }
 
     public async Task<MobileFileDto> GetFileAsync(Guid id, Guid materialId, MobileAcademicInput input, bool thumbnail = false)
     {
         var placement = await context.ResolveAsync(input);
         var note = await FindAsync(id, placement, await context.GetSubjectsAsync(placement));
-        var file = LectureNoteEvidenceStore.Read(note.Diary.LectureNoteFiles).Find(x => x.Id == materialId)
+        var file = LectureNoteEvidenceStore.Read(note.Diary.EvidenceFiles).Find(x => x.Id == materialId)
             ?? throw new EntityNotFoundException(typeof(LectureNoteMaterialDto), materialId);
         return await evidence.ReadFileAsync(note.Diary.TenantId!.Value, id, file, thumbnail);
     }
 
-    private async Task<SharedNote> FindAsync(Guid id, MobilePlacement placement, List<AssignedSubject> assignments)
+    private async Task<DiaryNote> FindAsync(Guid id, MobilePlacement placement, List<AssignedSubject> assignments)
     {
-        var query = await SharedAsync(placement, assignments.Select(x => x.SubjectId).Distinct().ToArray());
+        var query = await VisibleDiariesAsync(placement, assignments.Select(x => x.SubjectId).Distinct().ToArray());
         return await AsyncExecuter.SingleOrDefaultAsync(query.Where(x => x.Diary.Id == id))
             ?? throw new EntityNotFoundException(typeof(TeacherDiary), id);
     }
 
-    private async Task<IQueryable<SharedNote>> SharedAsync(MobilePlacement placement, Guid[] subjects)
+    private async Task<IQueryable<DiaryNote>> VisibleDiariesAsync(MobilePlacement placement, Guid[] subjects)
     {
         var tenantId = CurrentTenant.Id ?? throw new Volo.Abp.Authorization.AbpAuthorizationException();
         return from diary in await diaries.GetQueryableAsync()
                join plan in await plans.GetQueryableAsync() on diary.LessonPlanId equals plan.Id
                where diary.TenantId == tenantId && plan.TenantId == tenantId &&
-                     diary.LectureNotePublishedAt != null && plan.Status == LessonPlanStatus.Approved &&
+                     diary.Status == TeacherDiaryStatus.Submitted && diary.ClassConducted &&
+                     (!string.IsNullOrWhiteSpace(diary.ActualContentSummary) ||
+                         diary.EvidenceFiles != null && diary.EvidenceFiles != "[]") &&
+                     plan.Status == LessonPlanStatus.Approved &&
                      plan.AcademicYearId == placement.Year.Id && plan.StandardId == placement.StandardId &&
                      plan.DivisionId == placement.DivisionId && Enumerable.Contains(subjects, plan.SubjectId)
-               select new SharedNote { Diary = diary, ChapterId = plan.ChapterId, SubjectId = plan.SubjectId };
+               select new DiaryNote { Diary = diary, ChapterId = plan.ChapterId, SubjectId = plan.SubjectId, PlanTopic = plan.Topic };
     }
 
     private async Task<Dictionary<Guid, string>> ChapterNamesAsync(MobilePlacement placement, List<AssignedSubject> assignments, Guid[] ids)
@@ -99,6 +103,9 @@ public class MobileLectureNoteAppService(
         return rows.ToDictionary(x => x.Id, x => x.ChapterName);
     }
 
-    private static DateOnly Date(DateTime? value) =>
-        DateOnly.FromDateTime(LessonPlanCalendarDate.FromStoredInstant(value!.Value));
+    private static string Title(string? topic, string planTopic) =>
+        string.IsNullOrWhiteSpace(topic) ? planTopic : topic;
+
+    private static DateOnly Date(DateTime value) =>
+        DateOnly.FromDateTime(LessonPlanCalendarDate.FromStoredInstant(value));
 }

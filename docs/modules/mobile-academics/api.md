@@ -46,19 +46,21 @@ read. Notes load after a subject is selected.
 | Route under `/api/mobile/v1/academics/lecture-notes` | Response |
 | --- | --- |
 | `GET /?subjectId={id}&pageNumber=1&pageSize=20` | Scoped page with the note ID, title, local lesson date, visible chapter name and material count |
-| `GET /{diaryId}` | Shared summary and selected material metadata, including category and optional caption |
+| `GET /{diaryId}` | Saved actual content summary and evidence metadata, including category and optional caption |
 | `GET /{diaryId}/materials/{id}/content` | Authorized JPEG, PNG or PDF bytes |
 | `GET /{diaryId}/materials/{id}/thumbnail` | Authorized PNG thumbnail for images |
 
 These routes use the authenticated student and academic-year query scope
 described above. Each request checks the current division and eligible subjects.
 A linked guardian sees the selected child's notes. Chapter visibility controls
-the optional chapter name. Explicit diary sharing controls note visibility.
-Withdrawn notes and unselected materials are unavailable through direct URLs.
+the optional chapter name. A submitted diary for a conducted lesson with an
+approved plan is eligible when it has an actual content summary or saved
+evidence. Its saved summary and all attached evidence are visible within the
+student's academic scope. Mobile reads use the diary's current saved content
+and do not require a separate share action.
 
-The existing teacher web Diary can use the following backend endpoints under
-`/api/academic/curriculum/teacher-diaries/{diaryId}`. The teacher interface owns
-upload and share controls.
+Teacher Diary evidence endpoints remain under
+`/api/academic/curriculum/teacher-diaries/{diaryId}`.
 
 | Route | Contract |
 | --- | --- |
@@ -66,12 +68,11 @@ upload and share controls.
 | `POST /evidence` | Multipart `file`, `type` and optional `caption`. Returns the stored material ID. |
 | `GET /evidence/{id}/content` | Evidence preview for authorized diary viewers |
 | `DELETE /evidence/{id}` | Removes an unshared file. Withdraw or replace the share before deleting a selected file. |
-| `PUT /lecture-note/share` | Explicitly share a submitted, conducted diary with a topic, summary and `{ "evidenceIds": [...] }`. |
-| `DELETE /lecture-note/share` | Withdraw the shared note and its mobile file access. |
+| `PUT /lecture-note/share` | Updates the legacy sharing record. |
+| `DELETE /lecture-note/share` | Clears the legacy sharing record. |
 
 Evidence uses the existing Lesson Plan View and Add policies and diary scope
-checks. Existing diary Submit leaves the note private. Sharing captures the
-summary, lesson date, topic and chosen files at that point. Images are bounded,
+checks. The legacy sharing record has no effect on mobile visibility. Images are bounded,
 re-encoded without camera metadata and stored with thumbnails. Accepted files
 are JPEG, PNG and PDF up to 10 MiB, with at most 20 per diary. Types are
 `ClassPhoto`, `BoardWorkPhoto`, `Worksheet`, `StudentActivityImage`,

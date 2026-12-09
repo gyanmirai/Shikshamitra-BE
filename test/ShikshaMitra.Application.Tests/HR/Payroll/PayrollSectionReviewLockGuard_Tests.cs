@@ -70,7 +70,7 @@ public class PayrollSectionReviewLockGuard_Tests
 	{
 		var tenant = Substitute.For<ICurrentTenant>();
 		tenant.Id.Returns(tenantId);
-		var access = new PayrollApprovalAccess(null!, null!, null!, null!, null!, null!, null!, tenant, null!, null!, null!);
+		var access = new PayrollApprovalAccess(null!, null!, null!, null!, null!, null!, null!, tenant, null!, null!, null!, null!);
 		var rows = batches.Select(batch => new PayrollSubmissionEmployee(Guid.NewGuid(), tenantId, batch.Id,
 			employeeId, Guid.NewGuid(), "test", batch.NetPay)).ToArray();
 		return new PayrollSectionReviewLockGuard(access, Repository(batches), Repository(rows),

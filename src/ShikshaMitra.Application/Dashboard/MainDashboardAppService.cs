@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Security.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 
@@ -10,11 +11,16 @@ namespace ShikshaMitra.Dashboard;
 
 [Authorize(ShikshaMitraModulePermissions.Dashboard)]
 [RemoteService(false)]
-public class MainDashboardAppService(DashboardSummaryReader summaryReader)
+public class MainDashboardAppService(DashboardSummaryReader summaryReader, AdminPermissionAccess permissionRoles)
 	: ApplicationService, IMainDashboardAppService
 {
-	public Task<DashboardSummaryDto> GetSummaryAsync(DashboardSummaryRequestDto input) =>
-		summaryReader.GetSummaryAsync(input, Clock.Now);
+	public Task<DashboardSummaryDto> GetSummaryAsync(DashboardSummaryRequestDto input)
+	{
+		var now = Clock.Now;
+		return CurrentUser.Id is { } userId
+			? permissionRoles.WithActiveRoleSnapshotAsync([userId], _ => summaryReader.GetSummaryAsync(input, now))
+			: summaryReader.GetSummaryAsync(input, now);
+	}
 
 	public Task<List<DashboardWidgetMetadataDto>> GetWidgetMetadataAsync() =>
 		Task.FromResult(DashboardWidgetCatalog.WidgetDefinitions

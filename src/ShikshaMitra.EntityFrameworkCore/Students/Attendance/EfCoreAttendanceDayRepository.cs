@@ -1,6 +1,8 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Students.Attendance;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Repositories.EntityFrameworkCore;
@@ -46,5 +48,13 @@ public class EfCoreAttendanceDayRepository(IDbContextProvider<ShikshaMitraDbCont
 			.IgnoreAutoIncludes()
 			.Include(ad => ad.Entries)
 			.FirstOrDefaultAsync(ad => ad.Id == id, cancellationToken);
+	}
+
+	public async Task<List<AttendanceDay>> ListWithEntriesAsync(Guid academicYearId, Guid[] divisionIds, DateTime date, Guid[] studentIds)
+	{
+		return await (await GetDbSetAsync()).AsNoTracking().IgnoreAutoIncludes()
+			.Include(day => day.Entries.Where(entry => Enumerable.Contains(studentIds, entry.StudentId)))
+			.Where(day => day.TenantId == CurrentTenant.Id && day.AcademicYearId == academicYearId && day.Date == date.Date &&
+				Enumerable.Contains(divisionIds, day.DivisionId)).ToListAsync(GetCancellationToken());
 	}
 }

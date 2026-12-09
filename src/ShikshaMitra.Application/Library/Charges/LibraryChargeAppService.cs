@@ -116,22 +116,34 @@ public partial class LibraryChargeAppService(
 		var totalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
 
 		var offset = ((long)page - 1) * pageSize;
-		List<LibraryCharge> charges = offset >= totalCount ? [] : await AsyncExecuter.ToListAsync(
-			query
-				.OrderByDescending(x => x.CreationTime)
-				.Skip((int)offset)
-				.Take(pageSize));
-
-		var items = await BuildChargeListDtosAsync(charges);
-
-		return new PaginatedResponse<ChargeListItemDto>
+		var result = new PaginatedResponse<ChargeListItemDto>
 		{
 			TotalCount = totalCount,
 			CurrentPage = page,
 			PageSize = pageSize,
-			TotalPages = totalPages,
-			Items = items
+			TotalPages = totalPages
 		};
+		if (offset >= totalCount) return result;
+
+		var pageQuery = query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Skip((int)offset).Take(pageSize);
+		var categories = await chargeCategoryRepository.GetQueryableAsync();
+		var students = await studentRepository.GetQueryableAsync();
+		var employees = await employeeRepository.GetQueryableAsync();
+		var charges = await AsyncExecuter.ToListAsync(
+			from charge in pageQuery
+			join category in categories on charge.ChargeCategoryId equals category.Id into categoryMatches
+			from category in categoryMatches.DefaultIfEmpty()
+			join student in students on charge.MemberId equals student.Id into studentMatches
+			from student in studentMatches.DefaultIfEmpty()
+			join employee in employees on charge.MemberId equals employee.Id into employeeMatches
+			from employee in employeeMatches.DefaultIfEmpty()
+			orderby charge.CreationTime descending, charge.Id
+			select new ChargeListReadRow(charge, category == null ? null : category.ChargeType,
+				student != null || employee != null,
+				student != null ? student.FirstName : employee == null ? null : employee.FirstName,
+				student != null ? student.LastName : employee == null ? null : employee.LastName));
+		result.Items = await BuildChargeListDtosAsync(charges);
+		return result;
 	}
 
 	public async Task<ChargeDetailDto> GetAsync(Guid id)
@@ -227,30 +239,16 @@ public partial class LibraryChargeAppService(
 		await chargeRepository.DeleteAsync(charge, autoSave: true);
 	}
 
-	private async Task<List<ChargeListItemDto>> BuildChargeListDtosAsync(IReadOnlyCollection<LibraryCharge> charges)
+	private async Task<List<ChargeListItemDto>> BuildChargeListDtosAsync(IReadOnlyCollection<ChargeListReadRow> charges)
 	{
-		var memberIds = charges.Select(c => c.MemberId).Distinct().ToList();
-		var categoryIds = charges.Select(c => c.ChargeCategoryId).Distinct().ToList();
-		var issueIds = charges.Where(c => c.BookIssueId.HasValue).Select(c => c.BookIssueId!.Value).Distinct().ToList();
-
-		var catQuery = await chargeCategoryRepository.GetQueryableAsync();
-		var categories = await AsyncExecuter.ToListAsync(catQuery.Where(c => categoryIds.Contains(c.Id)));
-		var catLookup = categories.ToDictionary(c => c.Id, c => c.ChargeType);
-
-		var studentQuery = await studentRepository.GetQueryableAsync();
-		var students = await AsyncExecuter.ToListAsync(studentQuery.Where(s => memberIds.Contains(s.Id)));
-		var studentLookup = students.ToDictionary(s => s.Id);
-
-		var empQuery = await employeeRepository.GetQueryableAsync();
-		var employees = await AsyncExecuter.ToListAsync(empQuery.Where(e => memberIds.Contains(e.Id)));
-		var empLookup = employees.ToDictionary(e => e.Id);
+		var issueIds = charges.Select(row => row.Charge.BookIssueId).OfType<Guid>().Distinct().ToArray();
 
 		var issueLookup = new Dictionary<Guid, BookIssue>();
 		var accessionTitleLookup = new Dictionary<string, string>();
-		if (issueIds.Count > 0)
+		if (issueIds.Length > 0)
 		{
 			var issueQuery = await issueRepository.GetQueryableAsync();
-			var issues = await AsyncExecuter.ToListAsync(issueQuery.Where(i => issueIds.Contains(i.Id)));
+			var issues = await AsyncExecuter.ToListAsync(issueQuery.Where(i => Enumerable.Contains(issueIds, i.Id)));
 			issueLookup = issues.ToDictionary(i => i.Id);
 
 			var accessionNos = issues.Select(i => i.AccessionNumber).Distinct().ToList();
@@ -271,14 +269,15 @@ public partial class LibraryChargeAppService(
 			}
 		}
 
-		return charges.Select(charge =>
+		return charges.Select(row =>
 		{
+			var charge = row.Charge;
 			var dto = new ChargeListItemDto
 			{
 				Id = charge.Id,
 				MemberId = charge.MemberId,
 				Role = charge.MemberRole,
-				ChargeType = catLookup.GetValueOrDefault(charge.ChargeCategoryId, "Unknown"),
+				ChargeType = row.ChargeType ?? "Unknown",
 				Amount = charge.Amount,
 				ChargeDate = charge.ChargeDate,
 				DueDate = charge.DueDate,
@@ -295,13 +294,9 @@ public partial class LibraryChargeAppService(
 				PaidDate = charge.PaidDate
 			};
 
-			if (studentLookup.TryGetValue(charge.MemberId, out var student))
+			if (row.HasMember)
 			{
-				dto.MemberName = $"{student.FirstName} {student.LastName}".Trim();
-			}
-			else if (empLookup.TryGetValue(charge.MemberId, out var emp))
-			{
-				dto.MemberName = $"{emp.FirstName} {emp.LastName}".Trim();
+				dto.MemberName = $"{row.FirstName} {row.LastName}".Trim();
 			}
 
 			if (charge.BookIssueId.HasValue && issueLookup.TryGetValue(charge.BookIssueId.Value, out var issue))
@@ -314,6 +309,8 @@ public partial class LibraryChargeAppService(
 			return dto;
 		}).ToList();
 	}
+
+	private sealed record ChargeListReadRow(LibraryCharge Charge, string? ChargeType, bool HasMember, string? FirstName, string? LastName);
 
 	private async Task EnrichChargeMemberAsync(ChargeDetailDto dto, LibraryCharge charge)
 	{

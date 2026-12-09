@@ -56,14 +56,14 @@ public class FinanceDashboardActivityReader(FinanceDashboardPayerScope payerScop
                     (row.FinanceFeeAccountId.HasValue ? selectedAccounts.Contains(row.FinanceFeeAccountId.Value) :
                         row.StudentId.HasValue && selectedStudents.Contains(row.StudentId.Value)));
             var rows = await AsyncExecuter.ToListAsync(confirmedReceipts
-                .Select(row => new { row.Id, row.ReceiptDate, row.TotalPaidAmount, row.ReceiptScope, row.ExtraProperties }),
+                .Select(row => new { row.Id, row.FeeCollectionTransactionId, row.ReceiptDate, row.TotalPaidAmount, row.ReceiptScope, row.ExtraProperties }),
                 cancellationToken);
-            var receiptCollectionIds = confirmedReceipts.Select(row => row.FeeCollectionTransactionId);
             if (rows.Count > 0)
             {
+                var receiptCollectionIds = rows.Select(row => row.FeeCollectionTransactionId).Distinct().ToArray();
                 paymentMethods = await AsyncExecuter.ToListAsync((await paymentRecords.GetQueryableAsync())
                     .Where(payment => payment.TenantId == CurrentTenant.Id &&
-                        receiptCollectionIds.Contains(payment.FeeRecordMetadataId))
+                        Enumerable.Contains(receiptCollectionIds, payment.FeeRecordMetadataId))
                     .GroupBy(payment => payment.PaymentMethod)
                     .Select(group => new FinanceDashboardPaymentMethodDto(group.Key, group.Sum(payment => payment.Amount))),
                     cancellationToken);

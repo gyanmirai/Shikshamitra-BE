@@ -114,7 +114,11 @@ public class UserScopeService(
 
         // Resolve the reporting tree and roles once for the entire candidate page.
         var hierarchy = await repository.GetReportingHierarchyAsync(cancellationToken);
-        var populations = unresolved.ToDictionary(id => id, id => ResolveReportingUsers(id, hierarchy));
+        var managersByUser = hierarchy.Where(employee => employee.UserId.HasValue).ToLookup(employee => employee.UserId!.Value);
+        var reportees = hierarchy.Where(employee => employee.ReportingManagerId.HasValue)
+            .ToLookup(employee => employee.ReportingManagerId!.Value);
+        var populations = unresolved.ToDictionary(id => id,
+            id => ResolveReportingUsers(id, managersByUser[id].FirstOrDefault(), reportees));
         var populationIds = populations.Values.SelectMany(population => population).Distinct().ToArray();
         var rolesByUser = await repository.GetRoleNamesByUserIdsAsync(populationIds, cancellationToken);
         var nonAdminIds = unresolved.Where(id =>
@@ -162,11 +166,17 @@ public class UserScopeService(
 
     public static HashSet<Guid> ResolveReportingUsers(Guid userId, List<ScopeReportingEmployee> employees)
     {
-        var result = new HashSet<Guid> { userId };
         var manager = employees.FirstOrDefault(employee => employee.UserId == userId);
-        if (manager == null) return result;
         var reportees = employees.Where(employee => employee.ReportingManagerId.HasValue)
             .ToLookup(employee => employee.ReportingManagerId!.Value);
+        return ResolveReportingUsers(userId, manager, reportees);
+    }
+
+    private static HashSet<Guid> ResolveReportingUsers(Guid userId, ScopeReportingEmployee? manager,
+        ILookup<Guid, ScopeReportingEmployee> reportees)
+    {
+        var result = new HashSet<Guid> { userId };
+        if (manager == null) return result;
         var visited = new HashSet<Guid> { manager.Id };
         var pending = new Queue<Guid>();
         pending.Enqueue(manager.Id);

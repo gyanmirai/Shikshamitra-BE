@@ -48,6 +48,7 @@ public class AttendanceWorkspaceQueryService(StudentDirectoryQueryService direct
 
 	public async Task<PagedResultDto<StudentAttendanceDto>> ReadAsync(AttendanceWorkspaceInput input)
 	{
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
 		await AttendanceActionAuthorization.EnsureAsync(permissions, ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.View);
 		await scope.EnsureCanAccessAcademicYearAsync(input.AcademicYearId, "read attendance workspace");
 		var year = await AsyncExecuter.SingleOrDefaultAsync((await years.GetQueryableAsync())
@@ -63,26 +64,25 @@ public class AttendanceWorkspaceQueryService(StudentDirectoryQueryService direct
 		var result = page.Items.Select(FromDirectory).ToList();
 		var groups = result.Where(row => row.StandardId.HasValue && row.DivisionId.HasValue)
 			.GroupBy(row => (StandardId: row.StandardId!.Value, DivisionId: row.DivisionId!.Value)).ToArray();
-		var pageRosters = await rosters.LoadForWorkspaceAsync(input.AcademicYearId, input.Date, groups.Select(group => group.Key).ToArray());
+		var pageRosters = await rosters.LoadForWorkspaceAsync(input.AcademicYearId, input.Date,
+			groups.ToDictionary(group => group.Key, group => group.Select(row => row.StudentId).ToHashSet()));
 		foreach (var group in groups)
 		{
 			var roster = pageRosters[group.Key];
-			var members = roster.Members.ToDictionary(m => m.Student.Id);
 			foreach (var row in group)
 			{
-				if (!members.TryGetValue(row.StudentId, out var member)) continue;
-				ApplyAttendance(row, member, roster);
+				if (!roster.Members.TryGetValue(row.StudentId, out var member)) continue;
+				ApplyAttendance(row, member, roster, input.Date.Date);
 			}
 		}
 		await FillRecordedStatusesAsync(result.Where(r => !r.IsExpected && r.Status == AttendanceStatus.Pending).ToList(), input.AcademicYearId, input.Date);
 		return new(page.TotalCount, result);
 	}
 
-	public async Task AddDirectoryRowsAsync(List<StudentAttendanceDto> students, Guid yearId, Guid standardId, Guid divisionId, DateTime date)
+	internal async Task AddDirectoryRowsAsync(List<StudentAttendanceDto> students, IReadOnlyList<StudentDirectoryItemDto> directoryRows, Guid yearId, DateTime date)
 	{
-		var rows = new Dictionary<Guid, StudentAttendanceDto>(students.ToDictionary(s => s.StudentId));
-		var page = await directory.GetCompleteAttendanceClassAsync(yearId, standardId, divisionId);
-		foreach (var item in page.Items)
+		var rows = students.ToDictionary(s => s.StudentId);
+		foreach (var item in directoryRows)
 		{
 			if (!rows.TryGetValue(item.StudentId, out var row))
 			{
@@ -124,16 +124,17 @@ public class AttendanceWorkspaceQueryService(StudentDirectoryQueryService direct
 		StandardName = row.StandardName, ClassName = row.StandardName, DivisionName = row.DivisionName,
 		IsExpected = false, IsProvisional = true, NotExpectedReason = "No eligible enrollment or active placement for this date" };
 
-	private void ApplyAttendance(StudentAttendanceDto row, AttendanceRosterMember member, AttendanceRoster roster)
+	private void ApplyAttendance(StudentAttendanceDto row, AttendanceRosterMember member, AttendanceWorkspaceRoster roster, DateTime date)
 	{
 		row.EnrollmentId = member.Enrollment.Id; row.RollNo = member.RollNumber;
 		row.Status = member.Entry?.Status ?? AttendanceStatus.Pending; row.Remarks = member.Entry?.Remarks;
 		row.Late = member.Entry?.Late ?? false; row.HalfDay = member.Entry?.HalfDay ?? false;
 		row.IsExpected = member.Expected; row.NotExpectedReason = member.Reason;
 		row.ApprovedLeaveId = member.Leave?.Id; row.ScheduleLabel = member.ScheduleLabel;
-		row.NeedsCreditCorrection = AttendanceEntryRules.NeedsCreditCorrection(member, roster);
+		row.NeedsCreditCorrection = roster.Day?.IsSubmitted == true && member.Entry != null &&
+			AttendanceEntryRules.NeedsCreditCorrection(member.Entry, member.Leave, roster.Options);
 		row.RequiresCorrectionApproval = member.Entry?.Status is AttendanceStatus.Present or AttendanceStatus.Absent &&
 			(roster.Day?.IsLocked == true && roster.Options.LockedCorrectionRequiresApproval ||
-			 roster.Date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval);
+			 date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval);
 	}
 }

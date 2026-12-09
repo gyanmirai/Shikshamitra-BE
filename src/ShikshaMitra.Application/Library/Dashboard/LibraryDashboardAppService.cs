@@ -256,11 +256,16 @@ public partial class LibraryDashboardAppService(
 		Guid? BookId(BookIssue issue) => issue.BookCopyId != Guid.Empty
 			? copyBookLookup.TryGetValue(issue.BookCopyId, out var id) ? id : null
 			: accessionBookLookup.TryGetValue(issue.AccessionNumber.Trim().ToUpperInvariant(), out var legacyId) ? legacyId : null;
+		var issuesByBook = issues.Select(issue => new { BookId = BookId(issue), issue.Status })
+			.Where(issue => issue.BookId.HasValue).GroupBy(issue => issue.BookId!.Value)
+			.ToDictionary(group => group.Key, group => (Total: group.Count(), Active: group.Count(issue => issue.Status == BookIssueStatus.Issued)));
+		var reservationsByBook = reservations.GroupBy(request => request.BookId)
+			.ToDictionary(group => group.Key, group => group.Count());
 
 		return books
 			.Select(book =>
 			{
-				var issueCount = issues.Count(issue => BookId(issue) == book.Id);
+				var counts = issuesByBook.GetValueOrDefault(book.Id);
 
 				return new LibraryDashboardPopularBookDto
 				{
@@ -268,9 +273,9 @@ public partial class LibraryDashboardAppService(
 					Title = book.Title,
 					Author = book.Author,
 					CategoryName = categories.GetValueOrDefault(book.CategoryId, string.Empty),
-					IssueCount = issueCount,
-					ActiveIssues = issues.Count(issue => issue.Status == BookIssueStatus.Issued && BookId(issue) == book.Id),
-					ReservationCount = reservations.Count(x => x.BookId == book.Id)
+					IssueCount = counts.Total,
+					ActiveIssues = counts.Active,
+					ReservationCount = reservationsByBook.GetValueOrDefault(book.Id)
 				};
 			})
 			.Where(x => x.IssueCount > 0 || x.ReservationCount > 0)

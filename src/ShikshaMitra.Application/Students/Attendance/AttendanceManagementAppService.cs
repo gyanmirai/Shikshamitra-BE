@@ -25,10 +25,10 @@ public class AttendanceManagementAppService(AttendanceReportService reports,
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.View)]
 	public async Task<AttendanceSummaryDto> GetSummaryAsync(AttendanceSummaryInput input)
 	{
-		await scope.GetStudentAsync(input.StudentId, "attendance summary");
+		var student = await scope.GetStudentAsync(input.StudentId, "attendance summary");
 		var member = await enrollments.GetAsync(e => e.TenantId == CurrentTenant.Id && e.StudentId == input.StudentId && e.AcademicYearId == input.AcademicYearId);
 		var range = await reports.RangeAsync(input.AcademicYearId, input.StartDate, input.EndDate);
-		return (await register.BuildRowsAsync(input.AcademicYearId, range.Start, range.End, [member], includeDaily: true)).SingleOrDefault()
+		return (await register.BuildRowsAsync(input.AcademicYearId, range.Start, range.End, [member], includeDaily: true, knownStudent: student)).SingleOrDefault()
 			?? new() { StudentId = member.StudentId, EnrollmentId = member.Id, AcademicYearId = input.AcademicYearId, IsProvisional = true };
 	}
 

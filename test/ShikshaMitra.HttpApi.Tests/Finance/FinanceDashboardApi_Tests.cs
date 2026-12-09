@@ -13,10 +13,14 @@ using ShikshaMitra.Finance.Accounts;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Dashboard;
+using ShikshaMitra.Finance.Fees.ConcessionRequests;
+using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Finance.Fees.Settings;
+using ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
+using ShikshaMitra.Finance.Reports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
@@ -173,6 +177,95 @@ public class FinanceDashboardApi_Tests(FinanceRoutingApiTestFactory factory) : S
         var (foreignYearId, _, _, _) = await SeedAsync(Guid.NewGuid());
         using var forbidden = await Client.GetAsync(Overview + foreignYearId);
         forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task Report_options_keep_classes_without_divisions_and_preview_pages_only_the_selected_demand_dates()
+    {
+        await EnsureDefaultTestUserHasTenantWideScopeAsync();
+        var (yearId, visibleClass, _, _) = await SeedAsync(TenantId);
+
+        var options = await GetAndReadAsync<FinanceReportOptionsDto>("/api/app/finance-report/options");
+        options.Scope.Single(option => option.Class.Id == visibleClass.ToString()).Divisions.ShouldBeEmpty();
+        options.FeeHeads.Single(option => option.AcademicYearId == yearId.ToString()).Label
+            .ShouldBe("Dashboard tuition");
+
+        var request = new FinanceReportRequestDto
+        {
+            ReportType = FinanceReportTypes.OutstandingFees,
+            PageSize = 1,
+            Filters = new FinanceReportFilterDto
+            {
+                AcademicYearIds = [yearId],
+                FromDate = new DateTime(2025, 6, 1),
+                ToDate = new DateTime(2025, 6, 1)
+            }
+        };
+
+        async Task<FinanceReportPreviewDto> ReadPageAsync(int page)
+        {
+            request.Page = page;
+            using var response = await Client.PostAsJsonAsync("/api/app/finance-report/preview", request);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+            var preview = await response.Content.ReadFromJsonAsync<FinanceReportPreviewDto>(JsonOptions);
+            preview.ShouldNotBeNull();
+            preview.Page.ShouldBe(page);
+            preview.TotalCount.ShouldBe(2);
+            return preview;
+        }
+
+        var first = await ReadPageAsync(1);
+        var second = await ReadPageAsync(2);
+        first.Rows.Concat(second.Rows).Select(row => row["Student"])
+            .ShouldBe(["Dashboard Applicant", "Dashboard Visible"]);
+        (await ReadPageAsync(3)).Rows.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Dashboard_pending_concessions_and_review_work_keep_distinct_status_and_permission_rules()
+    {
+        var (yearId, visibleClass, _, requesterId) = await SeedAsync(TenantId);
+        var reviewerId = Guid.NewGuid();
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var services = scope.ServiceProvider;
+            using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
+            using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+            var roles = services.GetRequiredService<IRepository<IdentityRole, Guid>>();
+            var admin = await roles.FindAsync(role => role.NormalizedName == "ADMIN") ??
+                await roles.InsertAsync(new IdentityRole(Guid.NewGuid(), "admin", TenantId), autoSave: true);
+            var reviewer = new IdentityUser(reviewerId, $"finance-reviewer-{reviewerId:N}", $"{reviewerId:N}@example.test", TenantId);
+            reviewer.AddRole(admin.Id);
+            await services.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(reviewer, autoSave: true);
+
+            var student = await services.GetRequiredService<IRepository<Student, Guid>>().GetAsync(row => row.StandardId == visibleClass);
+            var type = await services.GetRequiredService<IRepository<ConcessionType, Guid>>().InsertAsync(
+                new ConcessionType(Guid.NewGuid(), TenantId, yearId, "Dashboard concessions"), autoSave: true);
+            var requests = services.GetRequiredService<IConcessionRequestRepository>();
+            foreach (var (status, creator) in new[]
+            {
+                (ConcessionRequestStatus.Pending, requesterId),
+                (ConcessionRequestStatus.Draft, requesterId),
+                (ConcessionRequestStatus.Draft, reviewerId)
+            })
+                await requests.InsertAsync(new ConcessionRequest(Guid.NewGuid(), TenantId, student.Id, Guid.NewGuid(),
+                    Guid.NewGuid(), Guid.NewGuid(), type.Id, yearId, student.AcademicBoardId!.Value, student.AcademicMediumId,
+                    visibleClass, Guid.NewGuid(), null, status) { CreatorId = creator }, autoSave: true);
+            await uow.CompleteAsync();
+        }
+
+        using var reviewerClient = CreateClientAs(reviewerId);
+        var all = await reviewerClient.GetFromJsonAsync<FinanceDashboardOverviewDto>(Overview + yearId, JsonOptions);
+        all.ShouldNotBeNull();
+        all.Work.Single(item => item.Kind == "concessionReview").Count.ShouldBe(1);
+        all.ReviewWork.Single(item => item.Kind == "concessionReview").Count.ShouldBe(2);
+
+        reviewerClient.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+            ShikshaMitraSubModulePermissions.FinanceDashboard + "," + ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View);
+        var viewOnly = await reviewerClient.GetFromJsonAsync<FinanceDashboardOverviewDto>(Overview + yearId, JsonOptions);
+        viewOnly.ShouldNotBeNull();
+        viewOnly.Work.Single(item => item.Kind == "concessionReview").Count.ShouldBe(1);
+        viewOnly.ReviewWork.ShouldBeEmpty();
     }
 
     private async Task<(Guid Year, Guid VisibleClass, Guid HiddenClass, Guid RestrictedUser)> SeedAsync(Guid tenantId)

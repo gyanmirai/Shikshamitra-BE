@@ -15,13 +15,29 @@ public class StudentRecordsPolicyResolver(IRepository<StudentRecordsConfiguratio
 	IRepository<StudentRecordsPolicyVersion, Guid> versions) : DomainService
 {
 	public async Task<IReadOnlyList<StudentRecordsPolicySnapshot>> ListPublishedAsync(CancellationToken cancellationToken = default)
+		=> await ReadPublishedAsync(null, cancellationToken);
+
+	public async Task<(StudentRecordsPolicy Default, IReadOnlyDictionary<Guid, StudentRecordsPolicy> Years)> ResolvePoliciesAsync(Guid[] academicYearIds)
+	{
+		var published = await ReadPublishedAsync(academicYearIds);
+		var defaultPolicy = published.SingleOrDefault(policy => !policy.ScopeAcademicYearId.HasValue)?.Policy ?? StudentRecordsPolicy.Starter();
+		var years = published.Where(policy => policy.ScopeAcademicYearId.HasValue)
+			.ToDictionary(policy => policy.ScopeAcademicYearId!.Value, policy => policy.Policy);
+		return (defaultPolicy, academicYearIds.Distinct().ToDictionary(id => id, id => years.GetValueOrDefault(id, defaultPolicy)));
+	}
+
+	private async Task<IReadOnlyList<StudentRecordsPolicySnapshot>> ReadPublishedAsync(Guid[]? academicYearIds,
+		CancellationToken cancellationToken = default)
 	{
 		var tenantId = CurrentTenant.Id ?? throw new BusinessException(StudentRecordsErrorCodes.TenantRequired);
 		var configurationQuery = await configurations.GetQueryableAsync();
+		var publishedConfigurations = configurationQuery.Where(configuration => configuration.TenantId == tenantId && configuration.PublishedVersionId.HasValue);
+		if (academicYearIds != null)
+			publishedConfigurations = publishedConfigurations.Where(configuration => !configuration.AcademicYearId.HasValue ||
+				Enumerable.Contains(academicYearIds, configuration.AcademicYearId.Value));
 		var versionQuery = await versions.GetQueryableAsync();
 		var rows = await AsyncExecuter.ToListAsync(
-			from configuration in configurationQuery
-			where configuration.TenantId == tenantId && configuration.PublishedVersionId.HasValue
+			from configuration in publishedConfigurations
 			join version in versionQuery.Where(x => x.TenantId == tenantId)
 				on configuration.PublishedVersionId equals (Guid?)version.Id into versionRows
 			from version in versionRows.DefaultIfEmpty()

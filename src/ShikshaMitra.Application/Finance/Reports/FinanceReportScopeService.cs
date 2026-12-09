@@ -15,6 +15,7 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Linq;
 
 namespace ShikshaMitra.Finance.Reports;
 
@@ -28,7 +29,8 @@ public class FinanceReportScopeService(
     IRepository<Standard, Guid> standardRepository,
     IRepository<Division, Guid> divisionRepository,
     ICurrentTenant currentTenant,
-    IPermissionChecker permissionChecker)
+    IPermissionChecker permissionChecker,
+    IAsyncQueryableExecuter queries)
     : ITransientDependency
 {
     public async Task<FinanceReportExecutionScope> AuthorizeAndNormalizeAsync(
@@ -43,7 +45,7 @@ public class FinanceReportScopeService(
         userScopeAccessService.EnsureHasAnyAccess(userScope, FinanceReportRequestGuard.AccessDenied);
 
         var academicYears = await academicYearRepository.GetListAsync();
-        var allowedRows = FilterHierarchy(await GetHierarchyAsync(academicYears), userScope);
+        var allowedRows = FilterHierarchy(await GetHierarchyProjectionAsync(academicYears), userScope);
 
         var years = request.Filters.AcademicYearIds ?? [];
         var matchingRows = FinanceReportTypes.PhaseOne.Contains(request.ReportType)
@@ -191,11 +193,17 @@ public class FinanceReportScopeService(
     private async Task<List<FinanceReportHierarchyOption>> GetHierarchyAsync(IReadOnlyList<AcademicYear>? academicYears = null)
     {
         academicYears ??= await academicYearRepository.GetListAsync();
-        var boards = await boardRepository.GetListAsync();
-        var mediums = await mediumRepository.GetListAsync();
-        var stages = await stageRepository.GetListAsync();
-        var standards = await standardRepository.GetListAsync();
-        var divisions = await divisionRepository.GetListAsync();
+        var boards = await queries.ToListAsync((await boardRepository.GetQueryableAsync())
+            .Select(board => new { board.Id, board.AcademicYearId, board.Type }));
+        var mediums = await queries.ToListAsync((await mediumRepository.GetQueryableAsync())
+            .Select(medium => new { medium.Id, medium.EducationBoardId, medium.Name }));
+        var stages = await queries.ToListAsync((await stageRepository.GetQueryableAsync())
+            .Select(stage => new { stage.Id, stage.EducationMediumId, stage.Name }));
+        var standards = await queries.ToListAsync((await standardRepository.GetQueryableAsync())
+            .OrderBy(standard => standard.Id)
+            .Select(standard => new { standard.Id, standard.EducationMediumStageId, standard.Name }));
+        var divisions = await queries.ToListAsync((await divisionRepository.GetQueryableAsync())
+            .Select(division => new { division.Id, division.StandardId, division.Name }));
 
         var academicYearById = academicYears.ToDictionary(year => year.Id);
         var boardById = boards.ToDictionary(board => board.Id);
@@ -232,6 +240,37 @@ public class FinanceReportScopeService(
         }
 
         return rows;
+    }
+
+    private async Task<List<FinanceReportHierarchyOption>> GetHierarchyProjectionAsync(IReadOnlyList<AcademicYear> academicYears)
+    {
+        var rows = await queries.ToListAsync(
+            from standard in await standardRepository.GetQueryableAsync()
+            join stage in await stageRepository.GetQueryableAsync() on standard.EducationMediumStageId equals stage.Id
+            join medium in await mediumRepository.GetQueryableAsync() on stage.EducationMediumId equals medium.Id
+            join board in await boardRepository.GetQueryableAsync() on medium.EducationBoardId equals board.Id
+            join division in await divisionRepository.GetQueryableAsync() on standard.Id equals division.StandardId into divisions
+            from division in divisions.DefaultIfEmpty()
+            select new
+            {
+                board.AcademicYearId, BoardId = board.Id, BoardType = board.Type,
+                MediumId = medium.Id, MediumName = medium.Name,
+                StageId = stage.Id, StageName = stage.Name,
+                StandardId = standard.Id, StandardName = standard.Name,
+                DivisionId = division == null ? (Guid?)null : division.Id,
+                DivisionName = division == null ? string.Empty : division.Name
+            });
+        var yearNames = academicYears.ToDictionary(year => year.Id, year => year.Name);
+        return rows.GroupBy(row => row.StandardId).Select(group =>
+        {
+            var row = group.First();
+            return new FinanceReportHierarchyOption(row.AcademicYearId,
+                yearNames.GetValueOrDefault(row.AcademicYearId) ?? "Academic year",
+                row.BoardId, row.BoardType.ToString(), row.MediumId, row.MediumName,
+                row.StageId, row.StageName, row.StandardId, row.StandardName,
+                group.Where(item => item.DivisionId.HasValue)
+                    .Select(item => new FinanceReportNamedOption(item.DivisionId!.Value, item.DivisionName)).ToList());
+        }).ToList();
     }
 
     private static bool HasAccess(FinanceReportHierarchyOption row, UserScopeContext scope) =>

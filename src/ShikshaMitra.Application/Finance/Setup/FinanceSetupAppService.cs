@@ -21,19 +21,19 @@ public class FinanceSetupAppService(
 
 	public async Task<FinanceSetupStateDto> GetAsync(Guid academicYearId)
 	{
-		await access.RequireIdentityAsync();
+		var tenantId = await access.RequireIdentityAsync();
 		var settings = await access.RequireGuidePermissionsAsync();
-		return await MapAsync(await access.LoadContextAsync(academicYearId), settings);
+		return await MapAsync(await access.LoadContextAsync(academicYearId, tenantId), settings);
 	}
 
 	[UnitOfWork(isTransactional: true)]
 	public async Task<FinanceSetupStateDto> SaveProgressAsync(Guid academicYearId, FinanceSetupProgressInput input)
 	{
-		await access.RequireIdentityAsync();
+		var tenantId = await access.RequireIdentityAsync();
 		var settings = await access.RequireGuidePermissionsAsync();
 		if (!FinanceSetupProgress.IsValid(input.CurrentStageKey, input.CurrentSettingKey, input.DeferredSettingKeys) ||
 			input.FinishReview && input.CurrentStageKey != "review") throw new BusinessException(FinanceSetupKeys.Invalid);
-		var year = await access.LoadContextAsync(academicYearId);
+		var year = await access.LoadContextAsync(academicYearId, tenantId);
 		if (string.IsNullOrWhiteSpace(input.ConcurrencyStamp) || input.ConcurrencyStamp != year.ConcurrencyStamp) throw new AbpDbConcurrencyException();
 		var readable = settings.Where(x => x.CanView).Select(x => x.Key).ToHashSet(StringComparer.Ordinal);
 		if (input.CurrentSettingKey != null && !readable.Contains(input.CurrentSettingKey) || input.DeferredSettingKeys.Any(x => !readable.Contains(x)))

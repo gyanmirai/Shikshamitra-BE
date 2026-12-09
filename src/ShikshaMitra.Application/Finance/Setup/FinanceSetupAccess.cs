@@ -54,7 +54,7 @@ public class FinanceSetupAccess(
 	{
 		if (!CurrentUser.IsAuthenticated || CurrentTenant.Id is not Guid tenantId || CurrentUser.TenantId != tenantId || CurrentUser.Id is not Guid actorId)
 			throw new AbpAuthorizationException();
-		var actor = await users.FindAsync(actorId);
+		var actor = await users.FindAsync(actorId, includeDetails: false);
 		if (actor?.TenantId != tenantId || !actor.IsActive) throw new AbpAuthorizationException();
 		return tenantId;
 	}
@@ -76,9 +76,8 @@ public class FinanceSetupAccess(
 		return result;
 	}
 
-	public async Task<AcademicYear> LoadContextAsync(Guid yearId)
+	internal async Task<AcademicYear> LoadContextAsync(Guid yearId, Guid tenantId)
 	{
-		var tenantId = await RequireIdentityAsync();
 		var year = await years.FindAsync(x => x.Id == yearId && x.TenantId == tenantId) ?? throw new EntityNotFoundException(typeof(AcademicYear), yearId);
 		await scopeAccess.EnsureCollectionYearAccessibleAsync(yearId);
 		return year;

@@ -23,39 +23,39 @@ public class LibraryMemberStatisticsReader(IRepository<LibraryMember, Guid> memb
 {
 	public async Task<Dictionary<Guid, LibraryMemberStatisticsDto>> ReadAsync(IEnumerable<Guid> personIds)
 	{
-		var people = personIds.Distinct().ToList();
+		var people = personIds.Distinct().ToArray();
 		var result = people.ToDictionary(id => id, _ => new LibraryMemberStatisticsDto());
-		if (people.Count == 0) return result;
+		if (people.Length == 0) return result;
 		var scope = await scopeAccess.GetCurrentUserScopeAsync();
 		var aliases = await AsyncExecuter.ToListAsync((await memberships.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && people.Contains(x.StudentId)).Select(x => new { x.Id, x.StudentId }));
+			.Where(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(people, x.StudentId)).Select(x => new { x.Id, x.StudentId }));
 		var canonicalIds = aliases.ToDictionary(x => x.Id, x => x.StudentId);
-		var memberIds = people.Concat(aliases.Select(x => x.Id)).Distinct().ToList();
+		var memberIds = people.Concat(aliases.Select(x => x.Id)).Distinct().ToArray();
 		var today = await ConfirmedSchoolDayAsync();
-		var loanCounts = await AsyncExecuter.ToListAsync((await loans.GetReadableLoansAsync(scope))
-			.Where(x => memberIds.Contains(x.MemberId) && x.Status == BookIssueStatus.Issued)
+		var loanCounts = (await loans.GetReadableLoansAsync(scope))
+			.Where(x => Enumerable.Contains(memberIds, x.MemberId) && x.Status == BookIssueStatus.Issued)
 			.GroupBy(x => x.MemberId).Select(group => new
 			{
-				MemberId = group.Key, Count = group.Count(), Overdue = group.Count(x => today.HasValue &&
+				MemberId = group.Key, Issued = group.Count(), Reserved = 0, Overdue = group.Count(x => today.HasValue &&
 					(x.DueDateProvenance == LibraryCivilDateProvenance.ExplicitSchoolDate || x.DueDateProvenance == LibraryCivilDateProvenance.ReviewedLegacy) &&
 					x.SchoolDueDate < today),
 				UnknownDue = group.Count(x => !x.SchoolDueDate.HasValue ||
 					(x.DueDateProvenance != LibraryCivilDateProvenance.ExplicitSchoolDate && x.DueDateProvenance != LibraryCivilDateProvenance.ReviewedLegacy))
-			}));
-		foreach (var group in loanCounts)
+			});
+		var requestCounts = (await requests.GetReadableRequestsAsync(scope))
+			.Where(x => (x.State == LibraryReservationState.Waiting || x.State == LibraryReservationState.Ready) &&
+				(x.CanonicalMemberId.HasValue && Enumerable.Contains(memberIds, x.CanonicalMemberId.Value) ||
+				 !x.CanonicalMemberId.HasValue && Enumerable.Contains(memberIds, x.MemberId)))
+			.GroupBy(x => x.CanonicalMemberId ?? x.MemberId)
+			.Select(group => new { MemberId = group.Key, Issued = 0, Reserved = group.Count(), Overdue = 0, UnknownDue = 0 });
+		foreach (var group in await AsyncExecuter.ToListAsync(loanCounts.Concat(requestCounts)))
 		{
 			var stats = result[canonicalIds.GetValueOrDefault(group.MemberId, group.MemberId)];
-			stats.CurrentIssue += group.Count;
+			stats.CurrentIssue += group.Issued;
+			stats.ReservedBooks += group.Reserved;
 			stats.OverdueReturnBooks += group.Overdue;
 			stats.UnknownDueDateCount += group.UnknownDue;
 		}
-		var holds = await AsyncExecuter.ToListAsync((await requests.GetReadableRequestsAsync(scope))
-			.Where(x => x.State == LibraryReservationState.Waiting || x.State == LibraryReservationState.Ready)
-			.Select(x => new { MemberId = x.CanonicalMemberId ?? x.MemberId })
-			.Where(x => memberIds.Contains(x.MemberId)).GroupBy(x => x.MemberId)
-			.Select(group => new { MemberId = group.Key, Count = group.Count() }));
-		foreach (var group in holds)
-			result[canonicalIds.GetValueOrDefault(group.MemberId, group.MemberId)].ReservedBooks += group.Count;
 		foreach (var stats in result.Values)
 		{
 			stats.OverdueAsOfDate = today;

@@ -56,10 +56,11 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 		["EligibilityTracking"] = "RTE/Scholarship/Caste Certificate Tracking Report"
 	};
 
-	public Task<StudentRecordReportPreviewDto> PreviewAsync(StudentRecordReportInput input)
+	public async Task<StudentRecordReportPreviewDto> PreviewAsync(StudentRecordReportInput input)
 	{
 		StudentRecordReportFormats.Validate(input.Format);
-		return generator.Value.GeneratePageAsync(input);
+		using var read = StudentProfileReadContext.BeginActorRead(CurrentUnitOfWork, CurrentTenant.Id, CurrentUser.Id);
+		return await generator.Value.GeneratePageAsync(input);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Reports.Add)]

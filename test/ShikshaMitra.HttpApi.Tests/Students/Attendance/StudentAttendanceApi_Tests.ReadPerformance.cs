@@ -59,7 +59,7 @@ public partial class StudentAttendanceApi_Tests
 	}
 
 	[Fact]
-	public async Task Workspace_reads_calendar_settings_once_for_a_page_spanning_two_divisions()
+	public async Task Workspace_batches_calendar_and_register_reads_for_a_page_spanning_two_divisions()
 	{
 		var context = await ResolveSeededDivisionContextAsync(currentYear: true);
 		var firstDivision = await CreateDivisionAsync(context.StandardId, "WorkspaceBatchA");
@@ -77,6 +77,7 @@ public partial class StudentAttendanceApi_Tests
 		page.Items.Select(row => (row.StudentId, row.DivisionId)).ShouldBe(new[] { (first.StudentId, (Guid?)firstDivision), (second.StudentId, (Guid?)secondDivision) });
 		page.Items.ShouldAllBe(row => row.IsExpected && row.Status == AttendanceStatus.Pending);
 		reads.CalendarSettingsReads.ShouldBe(1);
+		reads.RegisterWithEntriesReads.ShouldBe(1);
 	}
 
 	private async Task<DbConnection> GetAttendanceTestConnectionAsync()
@@ -104,6 +105,8 @@ public partial class StudentAttendanceApi_Tests
 		public int AnnualReads => commands.Count(sql => sql.Contains("AppAttendanceEntries", StringComparison.Ordinal) &&
 			sql.Contains("\"Date\" >=", StringComparison.Ordinal) && sql.Contains("\"Date\" <=", StringComparison.Ordinal));
 		public int CalendarSettingsReads => commands.Count(sql => sql.Contains("academic_CalendarSettings", StringComparison.Ordinal));
+		public int RegisterWithEntriesReads => commands.Count(sql => sql.Contains("AppAttendanceDays", StringComparison.Ordinal) &&
+			sql.Contains("LEFT JOIN", StringComparison.Ordinal) && sql.Contains("AppAttendanceEntries", StringComparison.Ordinal));
 		public void OnNext(DiagnosticListener listener)
 		{
 			if (listener.Name == "Microsoft.EntityFrameworkCore")

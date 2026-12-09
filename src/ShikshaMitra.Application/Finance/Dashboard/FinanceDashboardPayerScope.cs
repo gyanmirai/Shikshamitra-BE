@@ -14,7 +14,7 @@ namespace ShikshaMitra.Finance.Dashboard;
 
 [Volo.Abp.RemoteService(false)]
 public class FinanceDashboardPayerScope(FinanceScopeAccessService scope, IReadOnlyRepository<Student, Guid> students,
-    IReadOnlyRepository<FinanceFeeAccount, Guid> accounts, IReadOnlyRepository<Standard, Guid> standards, IReadOnlyRepository<Division, Guid> divisions) : ApplicationService
+    IReadOnlyRepository<Standard, Guid> standards, IReadOnlyRepository<Division, Guid> divisions) : ApplicationService
 {
     internal sealed class Placement
     {
@@ -27,10 +27,9 @@ public class FinanceDashboardPayerScope(FinanceScopeAccessService scope, IReadOn
     internal async Task<Payers> ReadAsync(Guid yearId, CancellationToken cancellationToken)
     {
         var tenantStudents = (await students.GetQueryableAsync()).Where(student => student.TenantId == CurrentTenant.Id);
-        var visibleStudents = await scope.GetScopedStudentIdsQueryAsync();
+        var visibleStudents = await scope.GetScopedStudentsQueryAsync();
         var enrollments = await scope.GetScopedFeeCollectionEnrollmentsQueryAsync(yearId, cancellationToken);
-        var current = tenantStudents.Where(student => student.AcademicYearId == yearId);
-        var currentPlacements = current.Where(student => visibleStudents.Contains(student.Id))
+        var currentPlacements = visibleStudents.Where(student => student.AcademicYearId == yearId)
             .Select(student => new { StudentId = student.Id, ClassId = student.StandardId, student.DivisionId });
         var historicalPlacements = enrollments.Where(enrollment => tenantStudents.Any(student =>
             student.Id == enrollment.StudentId && student.AcademicYearId != yearId))
@@ -39,12 +38,10 @@ public class FinanceDashboardPayerScope(FinanceScopeAccessService scope, IReadOn
         // A year has one enrollment per student. Current placement wins for students still in that year.
         var placements = currentPlacements.Concat(historicalPlacements)
             .Select(row => new Placement { StudentId = row.StudentId, ClassId = row.ClassId, DivisionId = row.DivisionId });
-        var visibleAccounts = await scope.GetScopedFeeCollectionAccountIdsQueryAsync(yearId, cancellationToken);
+        var visibleAccounts = await scope.GetScopedFeeCollectionAccountsQueryAsync(yearId, cancellationToken);
         var visibleStudentIds = placements.Select(row => row.StudentId);
-        var scopedAccounts = (await accounts.GetQueryableAsync()).Where(account =>
-            account.TenantId == CurrentTenant.Id && account.AcademicYearId == yearId &&
-            visibleAccounts.Contains(account.Id) &&
-            (!account.StudentId.HasValue || visibleStudentIds.Contains(account.StudentId.Value)));
+        var scopedAccounts = visibleAccounts.Where(account =>
+            !account.StudentId.HasValue || visibleStudentIds.Contains(account.StudentId.Value));
         return new(placements, scopedAccounts);
     }
 

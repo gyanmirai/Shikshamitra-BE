@@ -193,11 +193,17 @@ public class FinanceReportScopeService(
     private async Task<List<FinanceReportHierarchyOption>> GetHierarchyAsync(IReadOnlyList<AcademicYear>? academicYears = null)
     {
         academicYears ??= await academicYearRepository.GetListAsync();
-        var boards = await boardRepository.GetListAsync();
-        var mediums = await mediumRepository.GetListAsync();
-        var stages = await stageRepository.GetListAsync();
-        var standards = await standardRepository.GetListAsync();
-        var divisions = await divisionRepository.GetListAsync();
+        var boards = await queries.ToListAsync((await boardRepository.GetQueryableAsync())
+            .Select(board => new { board.Id, board.AcademicYearId, board.Type }));
+        var mediums = await queries.ToListAsync((await mediumRepository.GetQueryableAsync())
+            .Select(medium => new { medium.Id, medium.EducationBoardId, medium.Name }));
+        var stages = await queries.ToListAsync((await stageRepository.GetQueryableAsync())
+            .Select(stage => new { stage.Id, stage.EducationMediumId, stage.Name }));
+        var standards = await queries.ToListAsync((await standardRepository.GetQueryableAsync())
+            .OrderBy(standard => standard.Id)
+            .Select(standard => new { standard.Id, standard.EducationMediumStageId, standard.Name }));
+        var divisions = await queries.ToListAsync((await divisionRepository.GetQueryableAsync())
+            .Select(division => new { division.Id, division.StandardId, division.Name }));
 
         var academicYearById = academicYears.ToDictionary(year => year.Id);
         var boardById = boards.ToDictionary(board => board.Id);

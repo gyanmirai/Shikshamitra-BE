@@ -73,8 +73,10 @@ public class FinanceReportOptions_Tests
         options.ReportTypes.Select(option => option.YearWideOnly).ShouldBe([true, false]);
         await scopes.Received(1).GetCurrentUserScopeAsync();
         await years.Received(1).GetListAsync();
-        await boards.Received(1).GetListAsync();
-        await divisions.Received(1).GetListAsync();
+        await boards.Received(1).GetQueryableAsync();
+        await boards.DidNotReceive().GetListAsync();
+        await divisions.Received(1).GetQueryableAsync();
+        await divisions.DidNotReceive().GetListAsync();
 
         AcademicYear Year(string name) => new(Guid.NewGuid(), tenantId, name,
             new DateTime(2026, 4, 1), new DateTime(2027, 3, 31));

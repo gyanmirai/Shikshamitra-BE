@@ -13,6 +13,7 @@ public interface IBankAccountAppService : IApplicationService
 		string? search = null, bool includeInactive = true, string? filters = null);
 	Task<BankAccountResponse> GetAsync(Guid id);
 	Task<PagedResultDto<AccountSettingVersionHistoryItemDto>> GetVersionHistoryAsync(Guid id, int skipCount = 0, int maxResultCount = 50);
+	Task<BankAccountVersionImpactResponse> GetVersionImpactAsync(Guid id, string bankName);
 	Task<BankAccountResponse> UpdateAsync(Guid id, UpdateBankAccountRequest input);
 	Task<BankAccountResponse> UpdateStatusAsync(Guid id, AccountSettingStatusUpdateRequest input);
 	Task<BankAccountResponse> SetDefaultAsync(Guid id, SetDefaultBankAccountRequest input);

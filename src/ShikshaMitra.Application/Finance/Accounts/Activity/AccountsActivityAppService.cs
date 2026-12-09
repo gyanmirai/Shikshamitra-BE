@@ -211,13 +211,13 @@ public partial class AccountsActivityAppService(
                 {
                     x.transaction.Id, x.transaction.Name, x.transaction.Amount,
                     x.transaction.PaymentDate, x.transaction.TransactionType, x.transaction.SourceKey, x.transaction.SourceId, x.transaction.StudentId, x.transaction.FinanceFeeAccountId,
-                    x.transaction.BankAccountId, x.transaction.BankLabelSnapshot, x.transaction.CategoryNameSnapshot,
+                    x.transaction.BankAccountId, BankLabel = x.transaction.BankDisplayLabel ?? x.transaction.BankLabelSnapshot, x.transaction.CategoryNameSnapshot,
                     CategoryName = x.category.Name
                 }));
             rows.AddRange(selected.Select(x => new AccountsActivityRowDto
             {
                 Id = x.Id, SourceId = x.SourceId ?? x.Id, StudentId = x.StudentId, FinanceFeeAccountId = x.FinanceFeeAccountId,
-                BankAccountId = x.BankAccountId, BankLabel = x.BankLabelSnapshot ?? "",
+                BankAccountId = x.BankAccountId, BankLabel = x.BankLabel ?? "",
                 Source = x.SourceKey == null ? (x.TransactionType == TransactionType.Income ? "Income" : "Expense") : (x.TransactionType == TransactionType.Income ? "Collection" : "Refund"),
                 Reference = x.Name, CategoryName = x.CategoryNameSnapshot ?? x.CategoryName,
                 SourceStatus = x.SourceKey == null ? "Recorded (legacy)" : x.Amount < 0 ? "Returned" : "Confirmed",

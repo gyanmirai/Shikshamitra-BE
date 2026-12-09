@@ -26,8 +26,11 @@ public class ClosedXmlExcelService : IExcelService, ITransientDependency
 					var row = sheet.Rows[rowIndex];
 					for (var colIndex = 0; colIndex < row.Cells.Count; colIndex++)
 					{
-						worksheet.Cell(rowIndex + 1, colIndex + 1).Value =
-							XLCellValue.FromObject(row.Cells[colIndex].Value);
+						var source = row.Cells[colIndex];
+						var cell = worksheet.Cell(rowIndex + 1, colIndex + 1);
+						cell.Value = XLCellValue.FromObject(source.Value);
+						if (source.BackgroundColor is { } backgroundColor)
+							cell.Style.Fill.BackgroundColor = XLColor.FromHtml(backgroundColor);
 					}
 				}
 			}

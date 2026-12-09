@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text.Json;
 using Volo.Abp;
 using Volo.Abp.Data;
@@ -9,6 +10,7 @@ public sealed record AdmissionIntakeVersions(Guid OfferingId, Guid? WorkflowId, 
 {
 	public const string InitialProperty = "AdmissionInitialIntakeVersions";
 	public const string PinProperty = "AdmissionPinnedIntakeVersions";
+	public const string HistoricalUsageProperty = "AdmissionPriorIntakeDefinitions";
 
 	public static AdmissionIntakeVersions Current(AdmissionOffering offering) =>
 		new(offering.Id, offering.WorkflowDefinitionId, offering.InquiryFormDefinitionId, offering.ApplicationFormDefinitionId);
@@ -43,6 +45,18 @@ public sealed record AdmissionIntakeVersions(Guid OfferingId, Guid? WorkflowId, 
 
 public static class AdmissionIntakeVersionExtensions
 {
+	public static void PreservePriorIntakeUsage(this AdmissionInquiry inquiry, AdmissionOffering? offering)
+	{
+		var previous = offering != null ? AdmissionIntakeVersions.For(offering, inquiry) :
+			inquiry.GetProperty<string>(AdmissionIntakeVersions.PinProperty) is string pin ? AdmissionIntakeVersions.Parse(pin) : null;
+		var saved = inquiry.GetProperty<string>(AdmissionIntakeVersions.HistoricalUsageProperty);
+		var used = saved == null ? new HashSet<Guid>() : JsonSerializer.Deserialize<HashSet<Guid>>(saved) ?? [];
+		foreach (var id in new[] { inquiry.AdmissionOfferingId, inquiry.FormResponseDefinitionId,
+			previous?.WorkflowId, previous?.InquiryFormId, previous?.RegistrationFormId })
+			if (id.HasValue) used.Add(id.Value);
+		inquiry.SetProperty(AdmissionIntakeVersions.HistoricalUsageProperty, JsonSerializer.Serialize(used));
+	}
+
 	// Legacy inquiries predate per-inquiry pins. Keep the exact setup in use before the first rollout.
 	public static void PreserveInitialIntakeVersions(this AdmissionOffering offering)
 	{

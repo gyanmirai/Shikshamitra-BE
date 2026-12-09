@@ -19,6 +19,17 @@ public class StudentModuleDashboardController(IStudentModuleDashboardAppService 
 	[HttpGet("context")]
 	public Task<StudentModuleDashboardContextDto> GetContextAsync() => service.GetContextAsync();
 
+	[HttpGet("staff")]
+	public Task<StudentStaffDashboardDto> GetStaffAsync([FromQuery] Guid academicYearId, [FromQuery] Guid? boardId = null,
+		[FromQuery] Guid? mediumId = null, [FromQuery] Guid? standardId = null, [FromQuery] Guid? divisionId = null,
+		[FromQuery] DateOnly? date = null) =>
+		service.GetStaffAsync(academicYearId, boardId, mediumId, standardId, divisionId, date);
+
+	[HttpGet("hod")]
+	public Task<StudentHodDashboardDto> GetHodAsync([FromQuery] Guid academicYearId, [FromQuery] Guid? subjectId = null,
+		[FromQuery] Guid? standardId = null, [FromQuery] Guid? divisionId = null, [FromQuery] DateOnly? date = null) =>
+		service.GetHodAsync(academicYearId, subjectId, standardId, divisionId, date);
+
 	[HttpGet("teacher")]
 	public Task<StudentTeacherDashboardDto> GetTeacherAsync([FromQuery] Guid academicYearId, [FromQuery] Guid? divisionId = null,
 		[FromQuery] DateOnly? date = null) =>

@@ -1,4 +1,5 @@
 using System;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -6,6 +7,7 @@ namespace ShikshaMitra.Transport;
 
 public class TransportFeeRun : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string ChargeCategorySnapshotKey = "ChargeCategorySnapshot";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public Guid AcademicYearId { get; private set; }
@@ -21,6 +23,7 @@ public class TransportFeeRun : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public DateTime? FinancePostedAt { get; private set; }
 	public int FinanceChargeRequestCount { get; private set; }
 	public string? Remarks { get; private set; }
+	public Guid? ChargeCategorySnapshotId => this.GetProperty<Guid?>(ChargeCategorySnapshotKey);
 
 	private TransportFeeRun()
 	{
@@ -39,7 +42,8 @@ public class TransportFeeRun : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		int studentDueCount,
 		int employeeDueCount,
 		decimal totalAmount,
-		string? remarks) : base(id)
+		string? remarks,
+		Guid? chargeCategorySnapshotId = null) : base(id)
 	{
 		TenantId = tenantId;
 		AcademicMediumId = academicMediumId;
@@ -54,6 +58,8 @@ public class TransportFeeRun : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		EmployeeDueCount = employeeDueCount;
 		TotalAmount = totalAmount;
 		Remarks = NormalizeNullable(remarks);
+		if (chargeCategorySnapshotId.HasValue)
+			this.SetProperty(ChargeCategorySnapshotKey, chargeCategorySnapshotId.Value);
 	}
 
 	public void MarkFinancePosted(int chargeRequestCount, bool hasUnpostedStudentDues)

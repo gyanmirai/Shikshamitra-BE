@@ -6,18 +6,17 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Students.Records;
 
-/// <summary>Reuses verified reads only while one profile GET is composing one student's response.</summary>
 internal sealed class StudentProfileReadContext : IDisposable
 {
 	private const string ContextKey = "ShikshaMitra.Students.ProfileRead";
 	private readonly IUnitOfWork work;
-	private readonly Guid studentId;
+	private readonly Guid? studentId;
 	private readonly Guid tenantId;
 	private readonly Guid actorId;
 	private readonly object? previous;
 	private readonly Dictionary<string, object?> reads = new(StringComparer.Ordinal);
 
-	private StudentProfileReadContext(IUnitOfWork work, Guid studentId, Guid tenantId, Guid actorId)
+	private StudentProfileReadContext(IUnitOfWork work, Guid? studentId, Guid tenantId, Guid actorId)
 	{
 		this.work = work;
 		this.studentId = studentId;
@@ -30,6 +29,11 @@ internal sealed class StudentProfileReadContext : IDisposable
 	internal static IDisposable? Begin(IUnitOfWork? work, Guid studentId, Guid? tenantId, Guid? actorId) =>
 		work != null && tenantId.HasValue && actorId.HasValue
 			? new StudentProfileReadContext(work, studentId, tenantId.Value, actorId.Value)
+			: null;
+
+	internal static IDisposable? BeginActorRead(IUnitOfWork? work, Guid? tenantId, Guid? actorId) =>
+		work != null && tenantId.HasValue && actorId.HasValue && Get(work, tenantId, actorId) == null
+			? new StudentProfileReadContext(work, null, tenantId.Value, actorId.Value)
 			: null;
 
 	internal static StudentProfileReadContext? Get(IUnitOfWork? work, Guid? tenantId, Guid? actorId, Guid? studentId = null) =>

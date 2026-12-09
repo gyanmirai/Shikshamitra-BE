@@ -82,6 +82,7 @@ public class AdmissionAssessmentSessionService(
 	{
 		if (input.RoomId.HasValue || input.Scopes.Count > 0)
 			return await LazyServiceProvider.LazyGetRequiredService<AdmissionAssessmentPlanningService>().CreateAsync(input);
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		await access.GetSessionDefinitionAsync(input.AdmissionOfferingId, input.WorkflowStageDefinitionId);
 		EnsureFuture(input.StartsAt);
 		var session = new AdmissionAssessmentSession(GuidGenerator.Create(), CurrentTenant.Id, input.AdmissionOfferingId,

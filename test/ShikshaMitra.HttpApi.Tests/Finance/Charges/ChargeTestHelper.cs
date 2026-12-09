@@ -61,8 +61,8 @@ public static class ChargeTestHelper
 		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
 		{
 			var student = new Student(studentId, tenantId, TestDataHelper.UniqueName("Charge"), null, "Student",
-				DefaultAcademicYearId, factory.SeededBoardId, DefaultMediumId, factory.SeededMediumStageId,
-				DefaultStandardId, DefaultDivisionId, status: StudentLifeCycleStatusEnum.Enrolled);
+				factory.SeededAcademicYearId, factory.SeededBoardId, factory.SeededMediumId, factory.SeededMediumStageId,
+				factory.SeededStandardId, factory.SeededDivisionId, status: StudentLifeCycleStatusEnum.Enrolled);
 			await scope.ServiceProvider.GetRequiredService<IRepository<Student, Guid>>().InsertAsync(student, autoSave: false);
 			await uow.CompleteAsync();
 		}
@@ -70,7 +70,7 @@ public static class ChargeTestHelper
 		return (studentId, factory.SeededBoardId);
 	}
 
-	private static async Task AddFeeStructureAssignmentAsync(
+	public static async Task AddFeeStructureAssignmentAsync(
 		Guid studentId,
 		ShikshaMitraApiTestFactory factory)
 	{
@@ -81,19 +81,19 @@ public static class ChargeTestHelper
 		using (var uow = provider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
 		{
 			var structures = await provider.GetRequiredService<IRepository<FeeStructure, Guid>>()
-				.GetListAsync(structure => structure.StandardId == DefaultStandardId);
+				.GetListAsync(structure => structure.StandardId == factory.SeededStandardId);
 			var structure = structures.FirstOrDefault();
 			if (structure == null)
 			{
 				// Own the prerequisite graph instead of depending on optional demo seeders.
-				var income = new TransactionCategory(Guid.NewGuid(), tenantId, DefaultAcademicYearId,
+				var income = new TransactionCategory(Guid.NewGuid(), tenantId, factory.SeededAcademicYearId,
 					TransactionType.Income, "Charge fixture income", null);
-				var category = new FeeCategory(Guid.NewGuid(), tenantId, DefaultAcademicYearId, "Charge fixture fees", null);
-				var head = new FeeHead(Guid.NewGuid(), tenantId, DefaultAcademicYearId, category.Id,
+				var category = new FeeCategory(Guid.NewGuid(), tenantId, factory.SeededAcademicYearId, "Charge fixture fees", null);
+				var head = new FeeHead(Guid.NewGuid(), tenantId, factory.SeededAcademicYearId, category.Id,
 					"Charge fixture tuition", null, false, null, income.Id);
-				var metadata = new FeeStructureMetadata(Guid.NewGuid(), tenantId, DefaultAcademicYearId,
-					factory.SeededBoardId, DefaultMediumId, null, "Charge fixture structure");
-				structure = new FeeStructure(Guid.NewGuid(), tenantId, metadata.Id, DefaultStandardId, "Charge fixture class fees");
+				var metadata = new FeeStructureMetadata(Guid.NewGuid(), tenantId, factory.SeededAcademicYearId,
+					factory.SeededBoardId, factory.SeededMediumId, null, "Charge fixture structure");
+				structure = new FeeStructure(Guid.NewGuid(), tenantId, metadata.Id, factory.SeededStandardId, "Charge fixture class fees");
 				structure.AddDetail(new FeeStructureDetail(Guid.NewGuid(), tenantId, structure.Id,
 					head.Id, 1000m, false, false, null, null));
 				structure.Lock();
@@ -105,7 +105,7 @@ public static class ChargeTestHelper
 			}
 			await provider.GetRequiredService<IRepository<StudentFeeStructure, Guid>>().InsertAsync(
 				new StudentFeeStructure(
-					Guid.NewGuid(), tenantId, studentId, structure.Id, DefaultAcademicYearId),
+					Guid.NewGuid(), tenantId, studentId, structure.Id, factory.SeededAcademicYearId),
 				autoSave: false);
 			await uow.CompleteAsync();
 		}
@@ -119,11 +119,14 @@ public static class ChargeTestHelper
 	/// When <c>true</c> (default), charges under this category start as Pending.
 	/// When <c>false</c>, charges are auto-approved at creation time.
 	/// </param>
+	/// <param name="academicYearId">Overrides the Charge API fixture's default academic year.</param>
 	public static async Task<Guid> CreateChargeCategoryAsync(
 		HttpClient client,
-		bool isApprovalRequired = true)
+		bool isApprovalRequired = true,
+		Guid? academicYearId = null)
 	{
-		var incomeResponse = await client.PostAsJsonAsync($"/api/income-categories?academicYearId={DefaultAcademicYearId}",
+		var yearId = academicYearId ?? DefaultAcademicYearId;
+		var incomeResponse = await client.PostAsJsonAsync($"/api/income-categories?academicYearId={yearId}",
 			new { name = $"Charge income {Guid.NewGuid():N}"[..39], tags = Array.Empty<string>() }, JsonOptions);
 		await EnsureSuccessAsync(incomeResponse, "Charge category income mapping creation failed");
 		var income = await incomeResponse.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
@@ -136,7 +139,7 @@ public static class ChargeTestHelper
 		};
 
 		var response = await client.PostAsJsonAsync(
-			$"{ChargeCategoriesUrl}?academicYearId={DefaultAcademicYearId}", request, JsonOptions);
+			$"{ChargeCategoriesUrl}?academicYearId={yearId}", request, JsonOptions);
 		await EnsureSuccessAsync(response, "Charge category creation failed");
 
 		var result = await response.Content

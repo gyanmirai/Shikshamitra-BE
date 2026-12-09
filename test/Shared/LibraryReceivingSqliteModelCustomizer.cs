@@ -6,6 +6,7 @@ using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Receiving;
+using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 namespace ShikshaMitra.Testing;
@@ -26,11 +27,19 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 			modelBuilder.Entity<ChargeRequest>().Property(request => request.DueDate)
 				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(StudentRecordReportJob)) != null)
+			modelBuilder.Entity<StudentRecordReportJob>().Property(job => job.ExpiresAt)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
 		// SQLite needs sortable UTC ticks for the due-reminder timestamp comparison.
 		if (modelBuilder.Model.FindEntityType(typeof(AdmissionInquiryFollowUp)) != null)
 			modelBuilder.Entity<AdmissionInquiryFollowUp>().Property(followUp => followUp.ScheduledAt)
 				.HasConversion(value => (value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value).Ticks,
 					ticks => new DateTime(ticks, DateTimeKind.Utc))
+				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(Charge)) != null)
+			modelBuilder.Entity<Charge>().Property(charge => charge.AppliedOn)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 				.HasColumnType("INTEGER");
 		// SQLite NUMERIC affinity otherwise coerces the decimal(18,2) boundary
 		// to 10000000000000000. Native PostgreSQL tests verify actual precision.

@@ -75,6 +75,11 @@ public static class AdmissionFormInheritanceComposer
 			? result.Definition.Sections.OrderBy(section => section.StepDisplayOrder ?? section.DisplayOrder)
 				.ThenBy(section => section.DisplayOrder).FirstOrDefault()
 			: null;
+		var registrationSteps = firstRegistrationSection == null
+			? []
+			: result.Definition.Sections.GroupBy(section => section.StepId ?? section.Id)
+				.Select(group => group.OrderBy(section => section.DisplayOrder).First()).ToList();
+		var movedSectionOrders = new Dictionary<Guid, int>();
 		result.Definition.LayoutType = combinedStepper ? AdmissionFormLayoutType.Stepper : AdmissionFormLayoutType.SinglePage;
 		if (registration.LayoutType == AdmissionFormLayoutType.SinglePage)
 			foreach (var section in result.Definition.Sections)
@@ -110,6 +115,7 @@ public static class AdmissionFormInheritanceComposer
 		{
 			var inheritedSection = Clone(sourceSection);
 			inheritedSection.FormDefinitionId = registration.Id;
+			inheritedSection.SourceSectionCode = sourceSection.Code;
 			inheritedSection.Code = UniqueCode("INQ_" + sourceSection.Code, sectionCodes);
 			inheritedSection.Id = StableId(registration.Id, inquiry.Id, inheritedSection.Code);
 			sourceSectionIds.Add(inheritedSection.Id);
@@ -125,12 +131,18 @@ public static class AdmissionFormInheritanceComposer
 			{
 				if (inquiryStepper)
 					inheritedSection.VisibilityRuleJson = CombineVisibilityRules(inheritedSection.VisibilityRuleJson, inheritedSection.StepVisibilityRuleJson);
-				if (combinedStepper && firstRegistrationSection != null)
+				if (firstRegistrationSection != null)
 				{
-					inheritedSection.StepId = firstRegistrationSection.StepId ?? firstRegistrationSection.Id;
-					inheritedSection.StepCode = firstRegistrationSection.StepCode ?? firstRegistrationSection.Code;
-					inheritedSection.StepName = firstRegistrationSection.StepName ?? firstRegistrationSection.Name;
-					inheritedSection.StepDisplayOrder = firstRegistrationSection.StepDisplayOrder ?? firstRegistrationSection.DisplayOrder;
+					var order = sourcePolicy.SectionPlacements.FindIndex(placement =>
+						string.Equals(placement.SourceSectionCode.Trim(), sourceSection.Code, StringComparison.OrdinalIgnoreCase));
+					var chosenStep = order < 0 ? null : registrationSteps.Find(section =>
+						string.Equals(section.StepCode ?? section.Code, sourcePolicy.SectionPlacements[order].TargetStepCode.Trim(), StringComparison.OrdinalIgnoreCase));
+					if (chosenStep != null) movedSectionOrders[inheritedSection.Id] = order;
+					var targetStep = chosenStep ?? firstRegistrationSection;
+					inheritedSection.StepId = targetStep.StepId ?? targetStep.Id;
+					inheritedSection.StepCode = targetStep.StepCode ?? targetStep.Code;
+					inheritedSection.StepName = targetStep.StepName ?? targetStep.Name;
+					inheritedSection.StepDisplayOrder = targetStep.StepDisplayOrder ?? targetStep.DisplayOrder;
 					inheritedSection.StepVisibilityRuleJson = null;
 				}
 				else SetSinglePageStep(inheritedSection, registration, true, registration.Id, "REGISTRATION_PAGE", 0);
@@ -248,17 +260,18 @@ public static class AdmissionFormInheritanceComposer
 		RemoveUnusedAcademicParents(result.Definition, replacedAcademicParents);
 		if (firstRegistrationSection != null)
 		{
-			// The shared first step remains visible while either owner has a visible section.
-			// Keep the original Registration step condition scoped to Registration sections.
-			var firstStepId = firstRegistrationSection.StepId ?? firstRegistrationSection.Id;
+			// A shared step remains visible while either owner has a visible section.
+			// The original Registration step condition applies to its own sections.
+			var sharedSteps = result.Definition.Sections.Concat(result.InquiryContextSections)
+				.Where(section => sourceSectionIds.Contains(section.Id)).Select(section => section.StepId ?? section.Id).ToHashSet();
 			foreach (var section in result.Definition.Sections.Where(section =>
-				!sourceSectionIds.Contains(section.Id) && (section.StepId ?? section.Id) == firstStepId))
+				!sourceSectionIds.Contains(section.Id) && sharedSteps.Contains(section.StepId ?? section.Id)))
 			{
 				section.VisibilityRuleJson = CombineVisibilityRules(section.VisibilityRuleJson, section.StepVisibilityRuleJson);
 				section.StepVisibilityRuleJson = null;
 			}
 		}
-		OrderInquiryFirst(result.Definition, result.InquiryContextSections, sourceSectionIds, authoredEmptySections, useRegistrationSteps);
+		OrderSections(result.Definition, result.InquiryContextSections, sourceSectionIds, authoredEmptySections, movedSectionOrders, useRegistrationSteps);
 		result.Definition.SupportedLanguages = languages;
 		return result;
 	}
@@ -348,8 +361,9 @@ public static class AdmissionFormInheritanceComposer
 		catch (JsonException) { return (null, null); }
 	}
 
-	private static void OrderInquiryFirst(AdmissionFormSchema definition, IReadOnlyCollection<AdmissionFormSchemaSection> contextSections,
-		IReadOnlySet<Guid> sourceSectionIds, IReadOnlySet<Guid> authoredEmptySections, bool useRegistrationSteps)
+	private static void OrderSections(AdmissionFormSchema definition, IReadOnlyCollection<AdmissionFormSchemaSection> contextSections,
+		IReadOnlySet<Guid> sourceSectionIds, IReadOnlySet<Guid> authoredEmptySections,
+		IReadOnlyDictionary<Guid, int> movedSectionOrders, bool useRegistrationSteps)
 	{
 		var source = definition.Sections.Where(section => sourceSectionIds.Contains(section.Id)).OrderBy(section => section.DisplayOrder).ToList();
 		// A source-only section can live entirely in the immutable context payload.
@@ -361,10 +375,17 @@ public static class AdmissionFormInheritanceComposer
 		var registration = definition.Sections.Where(section => !sourceSectionIds.Contains(section.Id) &&
 			(section.Fields.Count > 0 || authoredEmptySections.Contains(section.Id)))
 			.OrderBy(section => section.DisplayOrder).ToList();
-		definition.Sections = source.Concat(registration).ToList();
-		for (var index = 0; index < sourceGroups.Count; index++)
-			foreach (var section in sourceGroups[index]) section.DisplayOrder = index;
-		for (var index = 0; index < registration.Count; index++) registration[index].DisplayOrder = sourceGroups.Count + index;
+		var orderedSections = sourceGroups.Where(group => !movedSectionOrders.ContainsKey(group.Key))
+			.Cast<IEnumerable<AdmissionFormSchemaSection>>()
+			.Concat(registration.Select(section => new[] { section }))
+			.Concat(sourceGroups.Where(group => movedSectionOrders.ContainsKey(group.Key)).OrderBy(group => movedSectionOrders[group.Key]));
+		var sectionOrder = 0;
+		foreach (var group in orderedSections)
+		{
+			foreach (var section in group) section.DisplayOrder = sectionOrder;
+			sectionOrder++;
+		}
+		definition.Sections = source.Concat(registration).OrderBy(section => section.DisplayOrder).ToList();
 		if (definition.LayoutType != AdmissionFormLayoutType.Stepper) return;
 		var stepOrder = 0;
 		IEnumerable<AdmissionFormSchemaSection>[] stepSections = useRegistrationSteps

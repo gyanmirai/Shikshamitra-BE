@@ -211,11 +211,12 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		var scopedAccountIds = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
 		var transactionQuery = await financeScopeAccessService.FilterPooledCashTransactionsAsync(
 			await transactionRepository.GetQueryableAsync(), transaction.AcademicYearId);
-		transactionQuery = AccountsRecognitionQuery.ExcludeNone(transactionQuery,
-			await transactionCategoryRepository.GetQueryableAsync());
+		var categories = await transactionCategoryRepository.GetQueryableAsync();
+		transactionQuery = AccountsRecognitionQuery.ExcludeNone(transactionQuery, categories);
+		var familyIds = categories.FindFamilyVersionIds(category.Id);
 		var relatedTransactions = await AsyncExecuter.ToListAsync(
 			transactionQuery.Where(x =>
-				x.IsConfirmed && (x.FinanceFeeAccountId.HasValue ? scopedAccountIds.Contains(x.FinanceFeeAccountId.Value) : x.StudentId == null || scopedStudentIds.Contains(x.StudentId.Value)) && x.CategoryId == transaction.CategoryId &&
+				x.IsConfirmed && (x.FinanceFeeAccountId.HasValue ? scopedAccountIds.Contains(x.FinanceFeeAccountId.Value) : x.StudentId == null || scopedStudentIds.Contains(x.StudentId.Value)) && familyIds.Contains(x.CategoryId) &&
 				x.AcademicYearId == transaction.AcademicYearId &&
 				x.TransactionType == transactionType));
 
@@ -224,7 +225,7 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 			TransactionInformation = new TransactionInformation
 			{
 				TransactionCategoryId   = category.Id,
-				TransactionCategoryName = category.Name,
+				TransactionCategoryName = category.TransactionDisplayNameOverride ?? transaction.CategoryNameSnapshot ?? category.Name,
 				CategoryTags            = ToTagValues(category.Tags),
 				TotalAmountReceived     = relatedTransactions.Sum(x => x.Amount),
 			},
@@ -252,10 +253,12 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		if (category.CategoryType.HasValue && category.CategoryType.Value != transactionType)
 			throw new BusinessException("ShikshaMitra:TransactionCategoryTypeMismatch")
 				.WithData("CategoryId", category.Id).WithData("Expected", transactionType).WithData("Actual", category.CategoryType!);
-		EnsureCategoryAvailable(category, transaction.AcademicYearId, input.PaymentDate, transactionType);
+		var retainingVersion = transaction.CategoryId == category.Id;
+		EnsureCategoryAvailable(category, transaction.AcademicYearId, input.PaymentDate, transactionType, retainingVersion);
 
 		transaction.Update(input.CategoryId, input.Name, input.CategoryTags,
-			input.Amount, input.PaymentMethod, input.PaymentDate, input.Notes, category.Name);
+			input.Amount, input.PaymentMethod, input.PaymentDate, input.Notes,
+			retainingVersion ? transaction.CategoryNameSnapshot ?? category.Name : category.Name);
 		await transactionRepository.UpdateAsync(transaction, autoSave: true);
 		await AuditManualTransactionAsync(transaction, FinanceAuditActions.Update);
 		return MapToCreateUpdateResponse(transaction, category);
@@ -287,10 +290,11 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 	}
 
 	private void EnsureCategoryAvailable(TransactionCategory category, Guid academicYearId,
-		DateTime paymentDate, TransactionType transactionType)
+		DateTime paymentDate, TransactionType transactionType, bool retainingVersion = false)
 	{
 		var postingTime = new DateTimeOffset(DateTime.SpecifyKind(paymentDate, DateTimeKind.Utc));
 		if (!category.IsActive || category.AcademicYearId != academicYearId ||
+			(category.SupersededAt.HasValue && !retainingVersion) ||
 			(category.EffectiveFrom.HasValue && postingTime < category.EffectiveFrom.Value) ||
 			(category.EffectiveTo.HasValue && postingTime > category.EffectiveTo.Value))
 		{

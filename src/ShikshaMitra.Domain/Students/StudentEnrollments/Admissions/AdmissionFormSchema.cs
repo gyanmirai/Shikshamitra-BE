@@ -25,6 +25,7 @@ public class AdmissionFormSchema
 
 public class AdmissionFormSchemaSection
 {
+	public string? SourceSectionCode { get; set; }
 	// Effective composition only; the source form owns inherited section columns.
 	public int? FieldsPerRow { get; set; }
 	public Guid Id { get; set; }

@@ -9,7 +9,6 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Accounts;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Charges;
-using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.FeeAdjustment;
 using ShikshaMitra.Finance.Fees.FeeRefund;
@@ -35,7 +34,6 @@ public class FinanceDashboardAppService(
     ConcessionRequestAppService concessions,
     FeeRefundAppService refunds,
     FeeAdjustmentAppService adjustments,
-    IConcessionRequestRepository concessionRepository,
     IFeeRefundRepository refundRepository,
     IAcademicYearRepository years,
     IFinanceAcademicScopeAccessService userScope,
@@ -84,18 +82,14 @@ public class FinanceDashboardAppService(
 
         var legacyAdminView = !roleView && (await userScope.GetCurrentUserScopeAsync()).IsAdmin;
         var work = new List<FinanceDashboardWorkDto>();
-        if (legacyAdminView && CanRead(grants, Permissions.Fees_Concession.View))
-        {
-            var visibleIds = await concessions.GetVisibleConcessionRequestIdsAsync(academicYearId);
-            var rows = (await concessionRepository.GetQueryableAsync()).Where(request =>
-                request.TenantId == CurrentTenant.Id && request.AcademicYearId == academicYearId &&
-                request.Status == ConcessionRequestStatus.Pending && visibleIds.Contains(request.Id));
-            if (period is { } concessionPeriod)
-                rows = rows.Where(request => (request.SubmittedOn ?? request.CreationTime) >= concessionPeriod.StartUtc &&
-                    (request.SubmittedOn ?? request.CreationTime) < concessionPeriod.EndUtc);
-            var count = await AsyncExecuter.CountAsync(rows, cancellationToken);
-            work.Add(new("concessionReview", count));
-        }
+        var canReadConcessions = CanRead(grants, Permissions.Fees_Concession.View);
+        var concessionCounts = await concessions.CountDashboardConcessionsAsync(academicYearId,
+            includePending: legacyAdminView && canReadConcessions,
+            includeReviewable: canReadConcessions &&
+                (CanRead(grants, Permissions.Fees_Concession.Approve) || CanRead(grants, Permissions.Fees_Concession.Reject)),
+            period, cancellationToken);
+        if (concessionCounts.Pending is { } pendingConcessions)
+            work.Add(new("concessionReview", pendingConcessions));
 
         FinanceDashboardWorkDto? awaitingPayment = null;
         var canReadRefunds = CanRead(grants, Permissions.Fees_Refund.View);
@@ -140,28 +134,22 @@ public class FinanceDashboardAppService(
             : default;
         return new(visibleBalances, work, awaitingPayment)
         {
-            ReviewWork = await ReadReviewWorkAsync(academicYearId, grants, cancellationToken),
+            ReviewWork = await ReadReviewWorkAsync(academicYearId, grants, concessionCounts.Reviewable),
             AcademicClasses = academic.Classes,
             AcademicDivisions = academic.Divisions
         };
     }
 
     private async Task<IReadOnlyList<FinanceDashboardWorkDto>> ReadReviewWorkAsync(
-        Guid academicYearId, MultiplePermissionGrantResult grants, CancellationToken cancellationToken)
+        Guid academicYearId, MultiplePermissionGrantResult grants, int? reviewableConcessions)
     {
         var work = new List<FinanceDashboardWorkDto>();
         if (CanRead(grants, Permissions.Fees_Charges.View) &&
             (CanRead(grants, Permissions.Fees_Charges.Approve) || CanRead(grants, Permissions.Fees_Charges.Reject)))
             work.Add(new("chargeReview", await charges.CountReviewableChargesAsync(academicYearId)));
 
-        if (CanRead(grants, Permissions.Fees_Concession.View) &&
-            (CanRead(grants, Permissions.Fees_Concession.Approve) || CanRead(grants, Permissions.Fees_Concession.Reject)))
-        {
-            var visible = await concessions.GetVisibleConcessionRequestIdsAsync(academicYearId);
-            var reviewable = await concessions.GetReviewableConcessionIdsAsync(academicYearId);
-            work.Add(new("concessionReview", await AsyncExecuter.CountAsync(
-                reviewable.Where(id => visible.Contains(id)), cancellationToken)));
-        }
+        if (reviewableConcessions.HasValue)
+            work.Add(new("concessionReview", reviewableConcessions.Value));
 
         if (CanRead(grants, Permissions.Fees_Refund.View) &&
             (CanRead(grants, Permissions.Fees_Refund.Approve) || CanRead(grants, Permissions.Fees_Refund.Reject)))

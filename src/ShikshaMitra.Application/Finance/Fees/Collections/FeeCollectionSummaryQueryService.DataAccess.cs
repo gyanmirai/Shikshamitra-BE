@@ -95,7 +95,10 @@ public partial class FeeCollectionSummaryQueryService
 		else if (pageAccountIds is not null)
 			accountQuery = accountQuery.Where(a => Enumerable.Contains(pageAccountIds, a.Id));
 		var accounts = !rosterOnly && pageAccountIds is { Length: 0 }
-			? [] : await AsyncExecuter.ToListAsync(accountQuery, cancellationToken);
+			? [] : await AsyncExecuter.ToListAsync(accountQuery.Select(a => new
+			{
+				a.Id, a.StudentId, a.ApplicantName, a.StandardId, a.DivisionId
+			}), cancellationToken);
 		var linkedStudentIds = accounts.Where(a => a.StudentId.HasValue)
 			.Select(a => a.StudentId!.Value).Distinct().ToArray();
 		if (pageStudentIds is not null)
@@ -114,8 +117,8 @@ public partial class FeeCollectionSummaryQueryService
 			s.RollNo,
 			s.StandardId,
 			s.DivisionId,
-			s.Standard,
-			s.Division,
+			StandardName = s.Standard != null ? s.Standard.Name : string.Empty,
+			DivisionName = s.Division != null ? s.Division.Name : string.Empty,
 			s.FeeStructureId,
 			s.AcademicYearId
 		}), cancellationToken);
@@ -173,10 +176,10 @@ public partial class FeeCollectionSummaryQueryService
 				RollNo = placementMap.TryGetValue(s.Id, out var placement) ? placement.RollNumber?.ToString() ?? string.Empty : s.RollNo?.ToString() ?? string.Empty,
 				StandardId = placementMap.TryGetValue(s.Id, out var placed) ? placed.StandardId ?? Guid.Empty : s.StandardId ?? Guid.Empty,
 				StandardName = placementMap.TryGetValue(s.Id, out var named) && named.StandardId.HasValue
-				? standardNames.GetValueOrDefault(named.StandardId.Value) ?? string.Empty : s.Standard?.Name ?? string.Empty,
+				? standardNames.GetValueOrDefault(named.StandardId.Value) ?? string.Empty : s.StandardName,
 				DivisionId = placementMap.TryGetValue(s.Id, out var divided) ? divided.DivisionId ?? Guid.Empty : s.DivisionId ?? Guid.Empty,
 				DivisionName = placementMap.TryGetValue(s.Id, out var division) && division.DivisionId.HasValue
-				? divisionNames.GetValueOrDefault(division.DivisionId.Value) ?? string.Empty : s.Division?.Name ?? string.Empty,
+				? divisionNames.GetValueOrDefault(division.DivisionId.Value) ?? string.Empty : s.DivisionName,
 				IsFeeStructureAssigned = s.AcademicYearId == input.AcademicYearId
 				? s.FeeStructureId.HasValue || rosterLinkedStudents.Contains(s.Id)
 				: assignedHistoricalSet.Contains(s.Id),
@@ -339,9 +342,12 @@ public partial class FeeCollectionSummaryQueryService
 		// Convert each legacy allocation before adding it: the new paid-money projection is decimal.
 		var paidDict = paymentFacts.GroupBy(x => x.ChargeId)
 			.ToDictionary(g => g.Key, g => g.Sum(x => Convert.ToDecimal(x.Amount)));
-		var waivedPerCharge = (await chargeWaiverRepository.GetListAsync(x => chargeIds.Contains(x.ChargeId)))
-			.GroupBy(x => x.ChargeId)
-			.ToDictionary(x => x.Key, x => x.Sum(w => w.EffectiveAmount));
+		var waivers = await AsyncExecuter.ToListAsync((await chargeWaiverRepository.GetQueryableAsync())
+			.Where(waiver => chargeIds.Contains(waiver.ChargeId))
+			.GroupBy(waiver => waiver.ChargeId)
+			.Select(group => new { ChargeId = group.Key, Amount = group.Sum(waiver => waiver.EffectiveAmount) }),
+			cancellationToken);
+		var waivedPerCharge = waivers.ToDictionary(waiver => waiver.ChargeId, waiver => waiver.Amount);
 
 		foreach (var group in approvedCharges.GroupBy(c => c.StudentId))
 		{

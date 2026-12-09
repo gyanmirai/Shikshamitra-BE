@@ -61,10 +61,23 @@ public sealed partial class AcademicNotificationOperationAccess(AcademicNotifica
 			if (template.EventKey != ownedIntents[0].EventKey) throw new AbpAuthorizationException();
 			return new(operation, AcademicNotificationCatalogue.GetDefinition(template.EventKey), ownedIntents);
 		}
+		return await AuthorizeOperationAsync(operation, ownedIntents, tenantId, callerScope, cancellationToken);
+	}
+
+	private async Task<AuthorizedOperation> AuthorizeOperationAsync(Operation operation,
+		IReadOnlyList<HistoricalIntent> ownedIntents, Guid tenantId, UserScopeContext callerScope,
+		CancellationToken cancellationToken, string? tenantWideIntentEventKey = null)
+	{
+		if (operation.SourceId is not Guid sourceId || operation.SourceType == null ||
+			operation.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource)
+			throw new AbpAuthorizationException();
 		var eventKeys = ownedIntents.Select(x => x.EventKey).Distinct(StringComparer.Ordinal).Take(2).ToArray();
 		if (eventKeys.Length > 1) throw new AbpAuthorizationException();
-		var pending = ownedIntents.Count == 0 ? await ReadProtectedReviewAsync(tenantId, operation, cancellationToken) : null;
-		var eventKey = pending?.Request.EventKey ?? eventKeys.SingleOrDefault() ?? throw new AbpAuthorizationException();
+		AcademicNotificationProtectedReview? pending = null;
+		if (ownedIntents.Count == 0 && tenantWideIntentEventKey == null)
+			pending = await ReadProtectedReviewAsync(tenantId, operation, cancellationToken);
+		var eventKey = pending?.Request.EventKey ?? tenantWideIntentEventKey ?? eventKeys.SingleOrDefault()
+			?? throw new AbpAuthorizationException();
 		var definition = await access.RequireSourceViewAsync(eventKey, operation.SourceType, sourceId, cancellationToken);
 		if (pending != null && !callerScope.HasTenantWideScope())
 		{
@@ -87,17 +100,39 @@ public sealed partial class AcademicNotificationOperationAccess(AcademicNotifica
 		var candidates = from campaign in owned
 			join review in assigned on (Guid?)campaign.Id equals review.OperationId
 			where campaign.ApprovalRequired && campaign.Status == CommunicationCampaignStatus.PendingApproval
-			select new { campaign.Id, campaign.EligibleRecipientCount };
+			select new
+			{
+				campaign.Id,
+				campaign.EligibleRecipientCount,
+				Operation = new Operation(campaign.Id, campaign.SourceEntityType, campaign.SourceEntityId, campaign.Status,
+					campaign.ApprovalRequired, campaign.CreationTime, review.ConsumedAt, campaign.PublishedAt,
+					campaign.ScheduledAt, campaign.ApprovedAt, false)
+			};
 		var visible = new List<AcademicNotificationPendingApprovalDto>(pageSize);
 		var cursor = afterId;
 		while (true)
 		{
 			var scan = cursor is Guid after ? candidates.Where(x => x.Id.CompareTo(after) > 0) : candidates;
 			var batch = await queries.ToListAsync(scan.OrderBy(x => x.Id).Take(scanBatch), cancellationToken);
+			var tenantWide = callerScope.HasTenantWideScope();
+			var batchIntents = tenantWide
+				? await ReadBatchIntentSourcesAsync(tenantId, batch.Select(x => x.Id).ToArray(), cancellationToken)
+				: null;
 			foreach (var candidate in batch)
 			{
 				AuthorizedOperation operation;
-				try { operation = await RequireAsync(candidate.Id, null, tenantId, callerScope, cancellationToken); }
+				try
+				{
+					var record = candidate.Operation;
+					if (record.SourceId is not Guid sourceId || record.SourceType == null ||
+						record.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource) continue;
+					IReadOnlyList<HistoricalIntent> ownedIntents = tenantWide ? [] : await ReadIntentsAsync(tenantId, record.SourceType, sourceId,
+						record.Id, null, intentId: null, includeRuntime: true, cancellationToken);
+					var eventKey = batchIntents == null ? null :
+						ReadUniformEventKey(batchIntents[record.Id], record.SourceType, sourceId);
+					operation = await AuthorizeOperationAsync(record, ownedIntents, tenantId, callerScope,
+						cancellationToken, tenantWideIntentEventKey: eventKey);
+				}
 				catch (AbpAuthorizationException) { continue; }
 				catch (EntityNotFoundException) { continue; }
 				catch (BusinessException error) when (error.Code is NotificationErrorCodes.ReviewChanged or
@@ -118,6 +153,11 @@ public sealed partial class AcademicNotificationOperationAccess(AcademicNotifica
 		var row = await queries.SingleOrDefaultAsync((await receipts.GetQueryableAsync()).Where(x =>
 			x.TenantId == tenantId && !x.IsDeleted && x.OperationId == operation.Id), cancellationToken)
 			?? throw new EntityNotFoundException(typeof(CommunicationCampaign), operation.Id);
+		return ValidateProtectedReview(row, operation);
+	}
+
+	private AcademicNotificationProtectedReview ValidateProtectedReview(NotificationSendReview row, Operation operation)
+	{
 		var review = reviews.ReadReview(row);
 		if (review.Request.SourceId != operation.SourceId || review.Request.SourceType != operation.SourceType)
 			throw new AbpAuthorizationException();
@@ -142,6 +182,29 @@ public sealed partial class AcademicNotificationOperationAccess(AcademicNotifica
 				intent.ExpiresAt);
 		return await queries.ToListAsync(query, cancellationToken);
 	}
+
+	private async Task<ILookup<Guid, IntentSource>> ReadBatchIntentSourcesAsync(Guid tenantId, Guid[] operationIds,
+		CancellationToken cancellationToken)
+	{
+		if (operationIds.Length == 0) return Array.Empty<IntentSource>().ToLookup(x => x.OperationId);
+		var query = (await intents.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
+			x.CampaignId.HasValue && Enumerable.Contains(operationIds, x.CampaignId.Value));
+		var rows = await queries.ToListAsync(query.Select(x => new
+			{ OperationId = x.CampaignId!.Value, x.SourceType, x.SourceId, x.EventKey }).Distinct(), cancellationToken);
+		return rows.Select(x => new IntentSource(x.OperationId, x.SourceType, x.SourceId, x.EventKey))
+			.ToLookup(x => x.OperationId);
+	}
+
+	private static string? ReadUniformEventKey(IEnumerable<IntentSource> sources, string sourceType, Guid sourceId)
+	{
+		using var rows = sources.GetEnumerator();
+		if (!rows.MoveNext()) return null;
+		var source = rows.Current;
+		return source.SourceType == sourceType && source.SourceId == sourceId && !rows.MoveNext()
+			? source.EventKey : null;
+	}
+
+	private sealed record IntentSource(Guid OperationId, string SourceType, Guid SourceId, string EventKey);
 
 	private async Task<IQueryable<CommunicationCampaign>> OwnedOperationsAsync(Guid tenantId) =>
 		(await campaigns.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&

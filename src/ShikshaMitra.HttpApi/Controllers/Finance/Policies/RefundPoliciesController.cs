@@ -39,6 +39,9 @@ public class RefundPoliciesController(IRefundPolicyAppService appService) : AbpC
 	[HttpPost("{id:guid}/unarchive")]
 	public Task<RefundPolicyDto> UnarchiveAsync(Guid id) => appService.UnarchiveAsync(id);
 
+	[HttpGet("{id:guid}/version-impact")]
+	public Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id) => appService.GetVersionImpactAsync(id);
+
 	[HttpGet("{id:guid}/versions")]
 	public Task<PagedResultDto<FinancePolicyVersionDto>> GetVersionsAsync(Guid id, [FromQuery] FinancePolicyVersionListRequestDto input) => appService.GetVersionsAsync(id, input);
 

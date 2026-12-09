@@ -4,8 +4,10 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms.Services;
 using ShikshaMitra.Domain.Finance.Policies;
+using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 using ShikshaMitra.Finance.Policies;
 using ShikshaMitra.TenantSettings.EducationBoards;
@@ -98,7 +100,25 @@ public partial class StudentFeeStructureAppService
 			.ToDictionary(x => x.Id);
 		var metadataIds = metadata.Keys.ToList();
 		var structures = await feeStructureRepository.GetListAsync(x => x.IsLocked && x.StandardId == enrollment.StandardId && metadataIds.Contains(x.FeeStructureMetadataId));
+		var replaced = await PublishedFeeStructureSelection.GetReplacedIdsAsync(feeStructureRepository,
+			structures.Select(row => row.Id).ToArray());
+		if (replaced.Count > 0)
+		{
+			var retainedId = (await studentFeeStructureRepository.FirstOrDefaultAsync(row =>
+				row.StudentId == studentId && row.AcademicYearId == academicYearId))?.FeeStructureStandardId;
+			if (!retainedId.HasValue)
+			{
+				var admissions = await ReadAssignmentAdmissionsAsync(
+					new Dictionary<Guid, Guid?> { [studentId] = enrollment.StandardId }, academicYearId);
+				retainedId = admissions[studentId].Facts?.Selection?.StructureId;
+			}
+			structures.RemoveAll(row => row.Id != retainedId && replaced.Contains(row.Id));
+		}
 		if (structures.Count == 0) return [];
+		var defaults = LazyServiceProvider.LazyGetRequiredService<IRepository<FeeStructureClassDefault, Guid>>();
+		var selectedId = (await defaults.FindAsync(enrollment.StandardId!.Value))?.FeeStructureId;
+		var defaultId = PublishedFeeStructureSelection.ResolveClassDefault(selectedId,
+			structures.OrderBy(row => row.CreationTime).ThenBy(row => row.Id).Select(row => row.Id), replaced);
 		var boardIds = structures.Select(s => metadata[s.FeeStructureMetadataId].AcademicBoardId)
 			.OfType<Guid>().Distinct().ToArray();
 		var structureBoards = structures.ToDictionary(s => s.Id, s => metadata[s.FeeStructureMetadataId].AcademicBoardId);
@@ -135,6 +155,7 @@ public partial class StudentFeeStructureAppService
 		}
 		var candidates = structures.OrderBy(x => x.Name).ThenByDescending(x => x.RevisionNumber).Select(s => new AssignmentCandidateDto {
 			Id = s.Id, Name = s.Name, RevisionNumber = s.RevisionNumber, AcademicYearId = academicYearId, StandardId = s.StandardId,
+			IsClassDefault = s.Id == defaultId,
 			Total = details.Where(d => d.FeeStructureId == s.Id).Sum(d => d.Amount ?? 0m),
 			Heads = details.Where(d => d.FeeStructureId == s.Id).Select(d => new AssignmentHeadDto {
 				FeeHeadId = d.FeeHeadId, FeeHeadName = heads.GetValueOrDefault(d.FeeHeadId)?.Name ?? "Fee head", SupportsTransportSource = !d.IsVariable && heads.GetValueOrDefault(d.FeeHeadId)?.Module == ShikshaMitra.Finance.Fees.Settings.FeeHeadModule.Transport, IsOptional = d.IsOptional,

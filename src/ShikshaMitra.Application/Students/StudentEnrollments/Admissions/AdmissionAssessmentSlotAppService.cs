@@ -71,17 +71,9 @@ public class AdmissionAssessmentSlotAppService(
 	}
 
 	[Authorize(Permissions.Delete), UnitOfWork(true)]
-	public async Task DeleteSlotAsync(Guid id, string? concurrencyStamp)
-	{
-		var tenantId = RequireSchool();
-		await resourceLock.AcquireAsync(tenantId, [id]);
-		var slot = await GetSlotAsync(tenantId, id);
-		if (string.IsNullOrWhiteSpace(concurrencyStamp) || slot.ConcurrencyStamp != concurrencyStamp)
-			throw new AbpDbConcurrencyException("Refresh the slot before deleting it.");
-		if ((await GetLinkedSlotIdsAsync(tenantId, [id])).Count > 0)
-			throw new BusinessException(AdmissionAssessmentErrorCodes.SlotInUse);
-		await slots.DeleteAsync(slot, autoSave: true);
-	}
+	public Task DeleteSlotAsync(Guid id, string? concurrencyStamp) =>
+		LazyServiceProvider.LazyGetRequiredService<IAdmissionSettingsDeletionAppService>()
+			.DeleteAsync(AdmissionSettingKind.Slot, id, concurrencyStamp);
 
 	[Authorize(Permissions.ManageSessions)]
 	public Task<AdmissionAssessmentSlotOccupancyDto> GetAssignmentOccupancyAsync(AdmissionAssessmentSlotAssignmentPreviewInput input) =>

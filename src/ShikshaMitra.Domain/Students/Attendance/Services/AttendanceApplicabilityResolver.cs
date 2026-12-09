@@ -71,10 +71,11 @@ public class AttendanceApplicabilityResolver(IRepository<AcademicCalendar, Guid>
 			var calendarSetting = settingList.Where(x => x.AcademicMediumId == scope.MediumId || x.AcademicMediumId == null)
 				.OrderByDescending(x => x.AcademicYearId.HasValue).ThenByDescending(x => x.AcademicMediumId.HasValue).FirstOrDefault();
 			var applicableCalendars = calendarList.Where(x => x.AcademicMediumId == scope.MediumId || x.AcademicMediumId == null).ToList();
-			var applicableDays = dayList.Where(x => x.AppliesToAll || (!x.StandardId.HasValue || x.StandardId == scope.StandardId) && (!x.DivisionId.HasValue || x.DivisionId == scope.DivisionId)).ToList();
+			var applicableDays = dayList.Where(x => x.AppliesToAll || (!x.StandardId.HasValue || x.StandardId == scope.StandardId) && (!x.DivisionId.HasValue || x.DivisionId == scope.DivisionId))
+				.ToLookup(day => day.Date.Date);
 			var resolved = new Dictionary<DateTime, AttendanceApplicabilityResult>();
 			for (var date = startDate.Date; date <= endDate.Date; date = date.AddDays(1))
-				resolved[date] = AttendanceCalendarDayEvaluator.Resolve(date, applicableCalendars, applicableDays, calendarSetting);
+				resolved[date] = AttendanceCalendarDayEvaluator.Resolve(date, applicableCalendars, applicableDays[date], calendarSetting);
 			result[scope.DivisionId!.Value] = new(scope, resolved);
 		}
 		return result;
@@ -86,7 +87,7 @@ public class AttendanceApplicabilityResolver(IRepository<AcademicCalendar, Guid>
 public static class AttendanceCalendarDayEvaluator
 {
 	public static AttendanceApplicabilityResult Resolve(DateTime date, IReadOnlyList<AcademicCalendar> calendars,
-		IReadOnlyList<AcademicCalendarDay> days, AcademicCalendarSetting? setting)
+		IEnumerable<AcademicCalendarDay> days, AcademicCalendarSetting? setting)
 	{
 		var applicable = calendars.Where(x => x.Status == CalendarStatus.Published && x.StartDate.Date <= date.Date && x.EndDate.Date >= date.Date)
 			.OrderByDescending(x => x.AcademicYearId.HasValue).ThenByDescending(x => x.AcademicMediumId.HasValue).ThenByDescending(x => x.IsDefault).ToList();

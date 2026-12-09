@@ -50,6 +50,7 @@ public sealed class OnboardingRuleConfiguration
 					if (section == "grNumber")
 					{
 						ValidateGrFormat(rule);
+						ValidateGrUniquenessScope(rule);
 						ValidateChoice(rule, "sequenceScope", "school", "academic-year");
 						ValidateChoice(rule, "resetPolicy", "continuous", "academic-year");
 						ValidateBoolean(rule, "manualEntryAllowed");
@@ -143,6 +144,28 @@ public sealed class OnboardingRuleConfiguration
 			Text(rule, "prefix").IndexOfAny(['{', '}']) >= 0 ||
 			Text(rule, "suffix").IndexOfAny(['{', '}']) >= 0)
 			throw Invalid("GR format contains unsupported tokens or braces in its prefix/suffix.");
+	}
+
+	private static void ValidateGrUniquenessScope(JsonElement rule)
+	{
+		if (!rule.TryGetProperty("grUniquenessScope", out _)) return;
+		ValidateChoice(rule, "grUniquenessScope", "section", "board");
+		if (Text(rule, "boardMode") != "selected" || Ids(rule, "boardIds").Length != 1)
+			throw Invalid("Choose one board for the GR series.");
+
+		var boardWide = Text(rule, "grUniquenessScope") == "board";
+		if (Text(rule, "mediumMode") != "all" ||
+			boardWide && Text(rule, "stageMode") != "all" ||
+			!boardWide && (Text(rule, "stageMode") != "selected" || Ids(rule, "academicMediumStageIds").Length == 0))
+			throw Invalid(boardWide ? "Include all sections and mediums in this board." : "Choose one school section for the GR series.");
+		if (Text(rule, "classMode") != "all" || Text(rule, "divisionMode") != "all" || Text(rule, "campusMode", "all") != "all")
+			throw Invalid("Include every class, division, and campus in the selected GR scope.");
+		const long maximumSafeSequence = 9_007_199_254_740_991;
+		if (Number(rule, "startingNumber") is < 1 or > maximumSafeSequence)
+			throw Invalid("Enter a positive whole starting number within the supported range.");
+		if (rule.TryGetProperty("maximumNumber", out var maximum) && maximum.ValueKind == JsonValueKind.Number &&
+			(maximum.GetInt64() < Number(rule, "startingNumber") || maximum.GetInt64() > maximumSafeSequence))
+			throw Invalid("Enter a maximum number at or above the starting number and within the supported range.");
 	}
 
 	public static string GrNumberFormatPattern(JsonElement rule) =>

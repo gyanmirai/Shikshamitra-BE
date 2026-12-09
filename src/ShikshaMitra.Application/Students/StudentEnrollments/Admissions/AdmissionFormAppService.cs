@@ -142,7 +142,9 @@ public class AdmissionFormAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Manage)]
 	public async Task<AdmissionFormDto> CreateAsync(CreateUpdateAdmissionFormDto input)
 	{
+		await Deployment.LockAsync();
 		EnsureSupportedPurpose(input.Purpose);
+		await EnsureInheritanceSourcesNotDeletedAsync(input);
 		await EnsureNameAvailableAsync(input.Name, null);
 		AdmissionFormMetadataStore.ValidatePrintSettings(input.PrintSettings);
 		AdmissionCoreFieldPolicy.PrepareNew(input);
@@ -164,7 +166,9 @@ public class AdmissionFormAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Manage)]
 	public async Task<AdmissionFormDto> UpdateAsync(Guid id, CreateUpdateAdmissionFormDto input)
 	{
+		await Deployment.LockAsync();
 		EnsureSupportedPurpose(input.Purpose);
+		await EnsureInheritanceSourcesNotDeletedAsync(input);
 		AdmissionFormMetadataStore.ValidatePrintSettings(input.PrintSettings);
 		var form = await GetFormAsync(id);
 		EnsureConcurrency(form, input.ConcurrencyStamp);
@@ -198,6 +202,7 @@ public class AdmissionFormAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Manage)]
 	public async Task<AdmissionFormDto> CloneAsync(Guid id, CloneAdmissionFormDto input)
 	{
+		await Deployment.LockAsync();
 		var source = await GetFormAsync(id);
 		EnsureSupportedPurpose(source.Purpose);
 		var cloneId = GuidGenerator.Create();
@@ -239,19 +244,9 @@ public class AdmissionFormAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Delete)]
-	public async Task DeleteAsync(Guid id, string? concurrencyStamp = null)
-	{
-		var form = await GetFormAsync(id);
-		EnsureConcurrency(form, concurrencyStamp);
-		if (form.Status != AdmissionFormStatus.Draft) throw new BusinessException(AdmissionFormErrorCodes.DraftRequired);
-		var usage = await GetUsageAsync(id);
-		if (!usage.CanDelete)
-			throw new BusinessException(AdmissionFormErrorCodes.FormInUse)
-				.WithData(nameof(usage.OfferingCount), usage.OfferingCount)
-				.WithData(nameof(usage.ApplicationCount), usage.ApplicationCount)
-				.WithData(nameof(usage.PublicLinkCount), usage.PublicLinkCount);
-		await formRepository.DeleteAsync(form, autoSave: true);
-	}
+	public Task DeleteAsync(Guid id, string? concurrencyStamp = null) =>
+		LazyServiceProvider.LazyGetRequiredService<IAdmissionSettingsDeletionAppService>()
+			.DeleteAsync(AdmissionSettingKind.Form, id, concurrencyStamp);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.Archive)]
 	public async Task<AdmissionFormDto> ArchiveAsync(Guid id, string? concurrencyStamp = null)
@@ -314,6 +309,10 @@ public class AdmissionFormAppService(
 		PublishCoreAsync(id, concurrencyStamp, null);
 
 	private AdmissionVersionDeploymentService Deployment => LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>();
+
+	private Task EnsureInheritanceSourcesNotDeletedAsync(CreateUpdateAdmissionFormDto input) =>
+		Deployment.EnsureNoDeletedFormsAsync(input.Inheritance?.Sources?.Where(source => source != null)
+			.Select(source => source.InquiryFormDefinitionId) ?? []);
 
 	private async Task<AdmissionFormDto> PublishCoreAsync(Guid id, string? concurrencyStamp, ApplyAdmissionVersionDto? request)
 	{

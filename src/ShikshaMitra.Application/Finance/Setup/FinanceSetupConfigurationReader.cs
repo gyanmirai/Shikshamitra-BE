@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
@@ -15,6 +16,7 @@ using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Finance.Setup;
@@ -31,50 +33,66 @@ public class FinanceSetupConfigurationReader(
 {
 	public async Task ReadAsync(List<FinanceSetupSettingStateDto> settings, Guid yearId)
 	{
-		foreach (var setting in settings)
+		var readable = settings.Where(setting => setting.CanView).ToList();
+		if (readable.Count == 0) return;
+
+		var tenantId = CurrentTenant.Id;
+		var checks = new List<IQueryable<string>>();
+		foreach (var setting in readable)
 		{
-			// Never read configuration belonging to a setting whose exact View is absent.
-			if (!setting.CanView) continue;
-			var tenantId = CurrentTenant.Id;
-			var configured = setting.Key switch {
-				"income-categories" => await categories.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.CategoryType == TransactionType.Income && x.IsActive),
-				"expense-categories" => await categories.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.CategoryType == TransactionType.Expense && x.IsActive),
-				"bank-accounts" => await banks.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive),
-				"fee-categories" => await HasFeeCategoriesAsync(yearId),
-				"payment-terms" => await HasPaymentTermsAsync(yearId),
-				"charge-categories" => await charges.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive),
-				"concession-types" => await concessions.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive),
-				"collection-policy" => await collectionPolicies.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == CollectionPolicyStatus.Active),
-				"refund-policy" => await refundPolicies.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == RefundPolicyStatus.Active),
-				"concession-policy" => await concessionPolicies.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == ConcessionPolicyStatus.Active),
-				"proration-policy" => await prorationPolicies.AnyAsync(x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == ProrationPolicyStatus.Active),
-				"fee-structures" => await HasStructuresAsync(yearId),
+			var key = setting.Key;
+			checks.Add(key switch
+			{
+				"income-categories" => await PresenceAsync(categories, x => x.TenantId == tenantId && x.AcademicYearId == yearId &&
+					x.CategoryType == TransactionType.Income && x.IsActive && !x.SupersededAt.HasValue, key),
+				"expense-categories" => await PresenceAsync(categories, x => x.TenantId == tenantId && x.AcademicYearId == yearId &&
+					x.CategoryType == TransactionType.Expense && x.IsActive && !x.SupersededAt.HasValue, key),
+				"bank-accounts" => await PresenceAsync(banks, x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive, key),
+				"fee-categories" => await FeeCategoriesAsync(yearId, key),
+				"payment-terms" => await PaymentTermsAsync(yearId, key),
+				"charge-categories" => await PresenceAsync(charges, x => x.TenantId == tenantId && x.AcademicYearId == yearId &&
+					x.IsActive && !x.SupersededAt.HasValue, key),
+				"concession-types" => await PresenceAsync(concessions, x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.IsActive, key),
+				"collection-policy" => await PresenceAsync(collectionPolicies, x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == CollectionPolicyStatus.Active, key),
+				"refund-policy" => await PresenceAsync(refundPolicies, x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == RefundPolicyStatus.Active, key),
+				"concession-policy" => await PresenceAsync(concessionPolicies, x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == ConcessionPolicyStatus.Active, key),
+				"proration-policy" => await PresenceAsync(prorationPolicies, x => x.TenantId == tenantId && x.AcademicYearId == yearId && x.Status == ProrationPolicyStatus.Active, key),
+				"fee-structures" => await StructuresAsync(yearId, key),
 				_ => throw new BusinessException(FinanceSetupKeys.Invalid)
-			};
-			setting.ConfigurationState = configured ? "configured" : "empty";
+			});
 		}
+
+		var configured = (await AsyncExecuter.ToListAsync(checks.Aggregate((query, next) => query.Concat(next))))
+			.ToHashSet(StringComparer.Ordinal);
+		foreach (var setting in readable)
+			setting.ConfigurationState = configured.Contains(setting.Key) ? "configured" : "empty";
 	}
 
-	private async Task<bool> HasPaymentTermsAsync(Guid yearId)
+	private static async Task<IQueryable<string>> PresenceAsync<TEntity>(
+		IRepository<TEntity, Guid> repository, Expression<Func<TEntity, bool>> predicate, string key)
+		where TEntity : class, IEntity<Guid> =>
+		(await repository.GetQueryableAsync()).Where(predicate).Select(_ => key).Take(1);
+
+	private async Task<IQueryable<string>> PaymentTermsAsync(Guid yearId, string key)
 	{
 		var scope = await scopes.GetCurrentUserScopeAsync();
 		var boardIds = scope.BoardIds.ToArray();
 		var yearWide = scope.HasAcademicYearWideScope(yearId);
-		return await terms.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == yearId &&
+		return await PresenceAsync(terms, x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == yearId &&
 			x.Status == PaymentTermStatus.Active && x.Versions.Any(v => v.Status == PaymentTermVersionStatus.Published) &&
-			(yearWide || Enumerable.Contains(boardIds, x.BoardId)));
+			(yearWide || Enumerable.Contains(boardIds, x.BoardId)), key);
 	}
 
-	private async Task<bool> HasFeeCategoriesAsync(Guid yearId)
+	private async Task<IQueryable<string>> FeeCategoriesAsync(Guid yearId, string key)
 	{
 		var activeCategories = (await fees.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == yearId && x.IsActive);
 		var activeHeads = (await heads.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == yearId && x.IsActive);
-		return await AsyncExecuter.AnyAsync(from category in activeCategories
+		return (from category in activeCategories
 			join head in activeHeads on category.Id equals head.FeeCategoryId
-			select category.Id);
+			select key).Take(1);
 	}
 
-	private async Task<bool> HasStructuresAsync(Guid yearId)
+	private async Task<IQueryable<string>> StructuresAsync(Guid yearId, string key)
 	{
 		// Ancestor IDs describe a class assignment's placement, not access to sibling classes.
 		// Reuse the academic hierarchy's exact wildcard-boundary-aware class projection.
@@ -86,10 +104,10 @@ public class FinanceSetupConfigurationReader(
 			});
 		var containers = (await metadata.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == yearId);
 		var published = (await structures.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.IsLocked && x.FeeStructureDetails.Any());
-		return await AsyncExecuter.AnyAsync(from structure in published
+		return (from structure in published
 			join container in containers on structure.FeeStructureMetadataId equals container.Id
 			join standard in classes on structure.StandardId equals standard.StandardId
 			where container.AcademicBoardId == standard.EducationBoardId && container.AcademicMediumId == standard.EducationMediumId
-			select structure.Id);
+			select key).Take(1);
 	}
 }

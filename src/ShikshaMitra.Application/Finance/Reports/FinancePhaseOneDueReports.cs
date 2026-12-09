@@ -41,19 +41,26 @@ public class FinancePhaseOneDueReports(
         var headIds = filters.FeeHeadIds?.ToArray() ?? [];
         var headQuery = (await heads.GetQueryableAsync()).Where(h => h.TenantId == scope.TenantId &&
             h.AcademicYearId == yearId && (headIds.Length == 0 || Enumerable.Contains(headIds, h.Id)));
-        var feeHeads = await queries.ToListAsync(headQuery);
+        var feeHeads = await queries.ToListAsync(headQuery.Select(head => new { head.Id, head.Name }));
         var headMap = feeHeads.ToDictionary(h => h.Id, h => h.Name);
         var selectedHeadIds = headMap.Keys.ToArray();
         var dueQuery = (await dues.GetQueryableAsync()).Where(d => d.TenantId == scope.TenantId &&
             Enumerable.Contains(selectedHeadIds, d.FeeHeadId) &&
             ((d.FinanceFeeAccountId.HasValue && Enumerable.Contains(accountIds, d.FinanceFeeAccountId.Value)) ||
              (!d.FinanceFeeAccountId.HasValue && d.StudentId.HasValue && Enumerable.Contains(studentIds, d.StudentId.Value))));
+        if (request.ReportType == FinanceReportTypes.OutstandingFees)
+            dueQuery = dueQuery.Where(due => due.OutstandingAmount > 0);
         var dueRows = await queries.ToListAsync(dueQuery);
         var today = DateTimeOffset.UtcNow.ToOffset(FinancePhaseOneReportRows.SchoolOffset).Date;
         var classIds = payerRows.Where(p => p.StandardId.HasValue).Select(p => p.StandardId!.Value).Distinct().ToArray();
         var divisionIds = payerRows.Where(p => p.DivisionId.HasValue).Select(p => p.DivisionId!.Value).Distinct().ToArray();
-        var classMap = (await standards.GetListAsync(s => Enumerable.Contains(classIds, s.Id))).ToDictionary(s => s.Id, s => s.Name);
-        var divisionMap = (await divisions.GetListAsync(d => Enumerable.Contains(divisionIds, d.Id))).ToDictionary(d => d.Id, d => d.Name);
+        var classNames = (await standards.GetQueryableAsync()).Where(standard => Enumerable.Contains(classIds, standard.Id))
+            .Select(standard => new { standard.Id, standard.Name, IsClass = true });
+        var divisionNames = (await divisions.GetQueryableAsync()).Where(division => Enumerable.Contains(divisionIds, division.Id))
+            .Select(division => new { division.Id, division.Name, IsClass = false });
+        var names = await queries.ToListAsync(classNames.Concat(divisionNames));
+        var classMap = names.Where(name => name.IsClass).ToDictionary(name => name.Id, name => name.Name);
+        var divisionMap = names.Where(name => !name.IsClass).ToDictionary(name => name.Id, name => name.Name);
         var lines = dueRows.Select(d =>
         {
             var payer = payerMap[FinanceReportPayerKey.From(d.StudentId, d.FinanceFeeAccountId)];
@@ -61,28 +68,31 @@ public class FinancePhaseOneDueReports(
                 divisionMap.GetValueOrDefault(payer.DivisionId ?? Guid.Empty));
         });
         if (filters.FromDate is { } from && filters.ToDate is { } to)
-            lines = lines.Where(l => l.ReportDemandDate >= from.Date && l.ReportDemandDate <= to.Date);
+            lines = lines.Where(line => line.ReportDemandDate >= from.Date && line.ReportDemandDate <= to.Date);
+        var matchingLines = lines.ToList();
 
         var rows = new FinancePhaseOneReportRows(payload);
         var evidence = request.ReportType == FinanceReportTypes.FeeDemandSummary
             ? new Dictionary<Guid, DuePaymentEvidence>() : await GetEvidenceAsync(
-                lines.Select(l => l.Due.Id).ToArray(), scope.TenantId, yearId);
+                matchingLines.Select(line => line.Due.Id).ToArray(), scope.TenantId, yearId,
+                pendingOnly: request.ReportType == FinanceReportTypes.OutstandingFees);
         switch (request.ReportType)
         {
             case FinanceReportTypes.FeeDemandSummary:
-                WriteSummary(rows, lines, today, filters.GroupBy);
+                WriteSummary(rows, matchingLines, today, filters.GroupBy);
                 break;
             case FinanceReportTypes.OutstandingFees:
-                WriteOutstanding(rows, lines, evidence, today, filters);
+                WriteOutstanding(rows, matchingLines, evidence, today, filters);
                 break;
             default:
-                WriteStatement(rows, lines, evidence, today);
+                WriteStatement(rows, matchingLines, evidence, today);
                 break;
         }
         return rows.Finish(request, exportAllRows);
     }
 
-    private async Task<Dictionary<Guid, DuePaymentEvidence>> GetEvidenceAsync(Guid[] dueIds, Guid? tenantId, Guid yearId)
+    private async Task<Dictionary<Guid, DuePaymentEvidence>> GetEvidenceAsync(
+        Guid[] dueIds, Guid? tenantId, Guid yearId, bool pendingOnly)
     {
         if (dueIds.Length == 0)
             return [];
@@ -90,7 +100,8 @@ public class FinancePhaseOneDueReports(
             from allocation in await allocations.GetQueryableAsync()
             join collection in await collections.GetQueryableAsync() on allocation.FeeRecordMetadataId equals collection.Id
             where allocation.TenantId == tenantId && collection.TenantId == tenantId &&
-                collection.AcademicYearId == yearId && Enumerable.Contains(dueIds, allocation.DueFeeId)
+                collection.AcademicYearId == yearId && Enumerable.Contains(dueIds, allocation.DueFeeId) &&
+                (!pendingOnly || collection.Status == FeeCollectionStatus.InReconciliation)
             select new { allocation.DueFeeId, allocation.Amount, collection.Status, collection.Id });
         return rows.GroupBy(row => row.DueFeeId).ToDictionary(group => group.Key, group => new DuePaymentEvidence(
             group.Where(row => row.Status == FeeCollectionStatus.InReconciliation).Sum(row => row.Amount),

@@ -8,6 +8,16 @@ using Volo.Abp.Linq;
 namespace ShikshaMitra.Finance.Accounts.Settings;
 internal static class SettingsUsageBatch
 {
+    public static void Record(Dictionary<Guid, List<string>> usages, IEnumerable<Guid> ids, string label)
+    {
+        foreach (var id in ids)
+        {
+            if (!usages.TryGetValue(id, out var areas))
+                usages[id] = areas = [];
+            areas.Add(label);
+        }
+    }
+
     public static async Task<HashSet<Guid>> ReadAsync(IQueryable<Guid?> references, Guid[] ids, IAsyncQueryableExecuter executer) =>
         (await executer.ToListAsync(references.Where(id => id.HasValue && Enumerable.Contains(ids, id.Value)).Select(id => id!.Value).Distinct())).ToHashSet();
 

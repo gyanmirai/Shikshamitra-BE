@@ -27,6 +27,7 @@ public class TransactionConfiguration : IEntityTypeConfiguration<Transaction>
   builder.Property(x => x.SourceKey).HasMaxLength(200);
   builder.Property(x => x.CategoryNameSnapshot).HasMaxLength(500);
   builder.Property(x => x.BankLabelSnapshot).HasMaxLength(500);
+  builder.Property(x => x.BankDisplayLabel).HasMaxLength(500);
   builder.Property(x => x.IsConfirmed).HasDefaultValue(true);
   builder.HasIndex(x => x.SourceKey).IsUnique().HasFilter("\"SourceKey\" IS NOT NULL");
   builder.Property(x => x.Name).IsRequired().HasMaxLength(500);

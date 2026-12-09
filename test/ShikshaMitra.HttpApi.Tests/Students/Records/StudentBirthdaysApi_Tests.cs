@@ -16,8 +16,10 @@ namespace ShikshaMitra.Students.Records;
 public class StudentBirthdaysApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/students/records/birthdays";
+	private const string ReportsUrl = "/api/students/records/reports/preview?reportType=BirthdayWishList";
 	private const string View = "Students.Records.Birthdays.View";
 	private const string OfficeView = "Students.Records.Birthdays.OfficeScope.View";
+	private const string ReportsView = "Students.Records.Reports.View";
 
 	[Theory]
 	[InlineData("")]
@@ -89,6 +91,42 @@ public class StudentBirthdaysApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 		var options = await optionsResponse.Content.ReadFromJsonAsync<JsonElement>();
 		options.GetProperty("data").GetProperty("academicYears").GetArrayLength().ShouldBe(0);
 		options.GetProperty("data").GetProperty("divisions").GetArrayLength().ShouldBe(0);
+	}
+
+	[Theory]
+	[InlineData(ReportsView)]
+	[InlineData(View)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Birthday_report_preview_requires_both_birthday_and_reports_view(string view)
+	{
+		using var client = CreatePermissionClient(view, OfficeView);
+		using var response = await client.GetAsync($"{ReportsUrl}&academicYearId={Factory.SeededAcademicYearId}&birthdayFrom=2026-02-28&birthdayTo=2026-03-01");
+		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Birthday_report_preview_keeps_assignment_scope_without_requiring_student_list_view()
+	{
+		using var client = CreatePermissionClient(ReportsView, View);
+		using var response = await client.GetAsync($"{ReportsUrl}&academicYearId={Factory.SeededAcademicYearId}&birthdayFrom=2026-02-28&birthdayTo=2026-03-01");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var report = await response.Content.ReadFromJsonAsync<JsonElement>();
+		report.GetProperty("totalCount").GetInt64().ShouldBe(0);
+		report.GetProperty("rows").GetArrayLength().ShouldBe(0);
+	}
+
+	[Theory]
+	[InlineData("birthdayTo=2026-02-28")]
+	[InlineData("birthdayFrom=2026-02-28")]
+	[InlineData("birthdayFrom=2026-02-28&birthdayTo=2026-02-27")]
+	[InlineData("birthdayFrom=2026-01-01&birthdayTo=2027-01-02")]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Birthday_report_preview_requires_both_dates_and_a_valid_roster_range(string dates)
+	{
+		using var client = CreatePermissionClient(ReportsView, View, OfficeView);
+		using var response = await client.GetAsync($"{ReportsUrl}&academicYearId={Factory.SeededAcademicYearId}&{dates}");
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
 	}
 
 	private HttpClient CreatePermissionClient(params string[] permissions)

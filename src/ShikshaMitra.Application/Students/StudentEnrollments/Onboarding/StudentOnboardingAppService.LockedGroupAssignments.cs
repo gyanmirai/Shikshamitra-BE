@@ -16,12 +16,12 @@ public partial class StudentOnboardingAppService
 		var student = await studentRepository.GetAsync(item.StudentId);
 		if (grLocked && item.IdentifierAllocationId == null && string.IsNullOrWhiteSpace(student.GrNumber) && !student.GrNo.HasValue)
 		{
+			await GrNumbers.LockAsync();
 			var config = await configurationManager.GetAsync(item.AcademicYearId);
 			var series = config == null ? null : await GetConfiguredSeriesAsync(config, item, true);
 			if (series == null) throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesUnavailable);
-			var collisionRead = new GrCollisionReadContext();
-			long sequence; string value;
-			do { (sequence, value) = series.Allocate(Clock.Now); } while (await GrNumbers.IsInUseAsync(value, student.Id, null, collisionRead));
+			var collisionRead = await GrNumbers.CreateReadAsync(student);
+			var (sequence, value) = await GrNumbers.NextAvailableAsync(series, student.Id, null, collisionRead, Clock.Now);
 			await seriesRepository.UpdateAsync(series, false);
 			var allocation = new StudentIdentifierAllocation(GuidGenerator.Create(), CurrentTenant.Id, item.Id, student.Id,
 				series.Id, StudentIdentifierType.GrNumber, sequence, value, Clock.Now);

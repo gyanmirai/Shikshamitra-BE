@@ -16,6 +16,7 @@ public class ConcessionType : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid AcademicYearId { get; private set; }
 	public string Name { get; private set; }
 	public string NormalizedName { get; private set; }
+	public string? OriginalRequestName { get; private set; }
 	public string? Description { get; private set; }
 	public bool IsActive { get; private set; } = true;
 	public string? DeactivationReason { get; private set; }
@@ -60,7 +61,10 @@ public class ConcessionType : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		string? description
 	)
 	{
+		var previousName = Name;
 		SetDetails(name, description);
+		if (previousName != Name)
+			OriginalRequestName ??= previousName;
 	}
 
 	public void Activate()

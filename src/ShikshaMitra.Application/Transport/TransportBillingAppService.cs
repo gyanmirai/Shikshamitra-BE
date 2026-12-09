@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
@@ -15,6 +16,7 @@ using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Transport;
 
@@ -33,6 +35,7 @@ public class TransportBillingAppService(
 	IRepository<AcademicYear, Guid> academicYearRepository,
 	IStudentRepository studentRepository,
 	IRepository<ChargeCategory, Guid> chargeCategoryRepository,
+	ITransactionCategoryReferenceLock chargeCategoryReferenceLock,
 	StudentScopeAccessService studentScopeAccessService,
 	ChargeRequestManager chargeRequestManager
 ) : ApplicationService, ITransportBillingAppService
@@ -96,14 +99,18 @@ public class TransportBillingAppService(
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetFeeConfigurationAsync));
 		var configuration = await GetActiveConfigurationOrNullAsync(academicMediumId);
-		return configuration == null ? null : MapConfiguration(configuration);
+		if (configuration == null)
+			return null;
+		var category = await chargeCategoryRepository.FindAsync(configuration.ChargeCategoryId);
+		return MapConfiguration(configuration, category?.Name);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<TransportFeeConfigurationDto> CreateFeeConfigurationAsync(Guid academicMediumId, CreateUpdateTransportFeeConfigurationDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateFeeConfigurationAsync));
 		var details = NormalizeConfigurationInput(input);
-		await EnsureChargeCategoryExistsAsync(details.ChargeCategoryId);
+		var category = await EnsureChargeCategoryExistsAsync(details.ChargeCategoryId);
 		if (details.IsActive)
 		{
 			await EnsureNoOtherActiveConfigurationAsync(academicMediumId);
@@ -122,20 +129,22 @@ public class TransportBillingAppService(
 			input.Remarks);
 
 		await feeConfigurationRepository.InsertAsync(configuration, autoSave: true);
-		return MapConfiguration(configuration);
+		return MapConfiguration(configuration, category.Name);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<TransportFeeConfigurationDto> UpdateFeeConfigurationAsync(Guid configurationId, Guid academicMediumId, CreateUpdateTransportFeeConfigurationDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateFeeConfigurationAsync));
 		var details = NormalizeConfigurationInput(input);
-		await EnsureChargeCategoryExistsAsync(details.ChargeCategoryId);
 		var configuration = await GetConfigurationForMediumAsync(configurationId, academicMediumId);
+		var category = await EnsureChargeCategoryExistsAsync(details.ChargeCategoryId, configuration.ChargeCategoryId);
 		if (details.IsActive)
 		{
 			await EnsureNoOtherActiveConfigurationAsync(academicMediumId, configurationId);
 		}
 
+		configuration.ChangeChargeCategory(details.ChargeCategoryId, DateTime.UtcNow, CurrentUser.Id, null);
 		configuration.UpdateDetails(
 			details.ModelType,
 			details.Frequency,
@@ -146,7 +155,7 @@ public class TransportBillingAppService(
 			input.Remarks);
 
 		await feeConfigurationRepository.UpdateAsync(configuration, autoSave: true);
-		return MapConfiguration(configuration);
+		return MapConfiguration(configuration, category.Name);
 	}
 
 	public async Task<TransportFeeRunPreviewDto> PreviewRunAsync(Guid academicMediumId, TransportFeeRunRequestDto input)
@@ -157,9 +166,11 @@ public class TransportBillingAppService(
 		return MapPreview(context, rows);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<TransportFeeRunDto> CreateRunAsync(Guid academicMediumId, TransportFeeRunRequestDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateRunAsync));
+		await chargeCategoryReferenceLock.AcquireAsync();
 		var context = await BuildRunContextAsync(academicMediumId, input);
 		await EnsureRunDoesNotExistAsync(context);
 
@@ -184,7 +195,8 @@ public class TransportBillingAppService(
 			rows.Count(row => row.MemberType == TransportMemberType.Student),
 			rows.Count(row => row.MemberType == TransportMemberType.Employee),
 			rows.Sum(row => row.Amount),
-			input.Remarks);
+			input.Remarks,
+			context.Configuration.ChargeCategoryId);
 
 		await feeRunRepository.InsertAsync(run, autoSave: false);
 
@@ -362,7 +374,7 @@ public class TransportBillingAppService(
 					audience,
 					JsonSerializer.Serialize(audienceDto, JsonOptions),
 					requestorId,
-					$"Generated from transport fee run {run.Id}");
+					$"Generated from transport fee run {run.Id}", usePinnedCategoryVersion: true);
 
 				chargeRequestCount++;
 				var lineMap = lines.ToDictionary(line => line.StudentId!.Value);
@@ -599,6 +611,7 @@ public class TransportBillingAppService(
 		var configurations = (await feeConfigurationRepository.GetListAsync(config => configurationIds.Contains(config.Id)))
 			.ToDictionary(config => config.Id);
 		var dueLookup = new Dictionary<Guid, List<TransportFeeDue>>();
+		var legacyDueCategoryIds = new Dictionary<Guid, Guid>();
 
 		if (includeDues)
 		{
@@ -608,12 +621,28 @@ public class TransportBillingAppService(
 				.GroupBy(due => due.FeeRunId)
 				.ToDictionary(group => group.Key, group => group.OrderBy(due => due.MemberName).ToList());
 		}
+		else
+		{
+			var legacyRunIds = runs.Where(run => run.ChargeCategorySnapshotId == null && run.GeneratedDueCount > 0)
+				.Select(run => run.Id).ToArray();
+			if (legacyRunIds.Length > 0)
+			{
+				var pins = await AsyncExecuter.ToListAsync((await feeDueRepository.GetQueryableAsync())
+					.Where(due => Enumerable.Contains(legacyRunIds, due.FeeRunId))
+					.Select(due => new { due.FeeRunId, due.ChargeCategoryId }).Distinct());
+				legacyDueCategoryIds = pins.GroupBy(pin => pin.FeeRunId)
+					.ToDictionary(group => group.Key, group => group.First().ChargeCategoryId);
+			}
+		}
 
 		return runs.Select(run =>
 		{
 			configurations.TryGetValue(run.FeeConfigurationId, out var configuration);
 			dueLookup.TryGetValue(run.Id, out var dues);
-			return MapRun(run, configuration, dues ?? []);
+			var historicalCategoryId = run.ChargeCategorySnapshotId ?? dues?.FirstOrDefault()?.ChargeCategoryId;
+			if (!historicalCategoryId.HasValue && legacyDueCategoryIds.TryGetValue(run.Id, out var legacyCategoryId))
+				historicalCategoryId = legacyCategoryId;
+			return MapRun(run, configuration, dues ?? [], historicalCategoryId);
 		}).ToList();
 	}
 
@@ -667,14 +696,17 @@ public class TransportBillingAppService(
 		}
 	}
 
-	private async Task EnsureChargeCategoryExistsAsync(Guid chargeCategoryId)
+	private async Task<ChargeCategory> EnsureChargeCategoryExistsAsync(Guid chargeCategoryId, Guid? previousCategoryId = null)
 	{
+		await chargeCategoryReferenceLock.AcquireAsync();
 		var category = await chargeCategoryRepository.FindAsync(chargeCategoryId);
-		if (category == null || !category.IsActive)
+		if (category == null || !category.IsActive ||
+			(category.SupersededAt.HasValue && category.Id != previousCategoryId))
 		{
 			throw new BusinessException(TransportErrorCodes.FeeConfigurationInvalid)
 				.WithData("ChargeCategoryId", chargeCategoryId);
 		}
+		return category;
 	}
 
 	private async Task<TransportZoneArea> GetZoneAreaForMediumAsync(Guid zoneAreaId, Guid academicMediumId)
@@ -782,7 +814,8 @@ public class TransportBillingAppService(
 		LastModifierId = row.LastModifierId
 	};
 
-	private static TransportFeeConfigurationDto MapConfiguration(TransportFeeConfiguration configuration) => new()
+	private static TransportFeeConfigurationDto MapConfiguration(
+		TransportFeeConfiguration configuration, string? chargeCategoryName = null, Guid? chargeCategoryId = null) => new()
 	{
 		Id = configuration.Id,
 		AcademicMediumId = configuration.AcademicMediumId,
@@ -792,7 +825,8 @@ public class TransportBillingAppService(
 		FeeFrequency = configuration.FeeFrequency,
 		Frequency = configuration.FeeFrequency.ToString(),
 		RatePerKm = configuration.RatePerKm,
-		ChargeCategoryId = configuration.ChargeCategoryId,
+		ChargeCategoryId = chargeCategoryId ?? configuration.ChargeCategoryId,
+		ChargeCategoryName = chargeCategoryName,
 		EffectiveFrom = configuration.EffectiveFrom,
 		IsActive = configuration.IsActive,
 		Remarks = configuration.Remarks,
@@ -802,7 +836,8 @@ public class TransportBillingAppService(
 		LastModifierId = configuration.LastModifierId
 	};
 
-	private static TransportFeeRunDto MapRun(TransportFeeRun run, TransportFeeConfiguration? configuration, List<TransportFeeDue> dues) => new()
+	private static TransportFeeRunDto MapRun(TransportFeeRun run, TransportFeeConfiguration? configuration,
+		List<TransportFeeDue> dues, Guid? historicalCategoryId) => new()
 	{
 		Id = run.Id,
 		AcademicMediumId = run.AcademicMediumId,
@@ -820,7 +855,8 @@ public class TransportBillingAppService(
 		FinancePostedAt = run.FinancePostedAt,
 		FinanceChargeRequestCount = run.FinanceChargeRequestCount,
 		Remarks = run.Remarks,
-		Configuration = configuration == null ? null : MapConfiguration(configuration),
+		Configuration = configuration == null ? null : MapConfiguration(configuration,
+			chargeCategoryId: historicalCategoryId ?? configuration.ChargeCategoryAt(run.CreationTime)),
 		Dues = dues.Select(MapDue).ToList(),
 		CreationTime = run.CreationTime,
 		CreatorId = run.CreatorId,

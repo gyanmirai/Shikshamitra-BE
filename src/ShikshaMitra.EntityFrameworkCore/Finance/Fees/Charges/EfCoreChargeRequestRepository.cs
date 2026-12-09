@@ -52,7 +52,7 @@ public class EfCoreChargeRequestRepository(
 			join standard in db.Set<Standard>().AsNoTracking() on charge.StandardId equals (Guid?)standard.Id
 			join division in db.Set<Division>().AsNoTracking() on charge.DivisionId equals (Guid?)division.Id
 			where charge.ChargeRequestId == chargeRequestId && charge.SchoolDueDate == null
-			select new ChargeLineJoinResult(charge, student, standard, division)
+			select new ChargeLineJoinResult { Charge = charge, Student = student, Standard = standard, Division = division }
 		).IgnoreAutoIncludes().ToListAsync(cancellationToken);
 
 		return new ChargeRequestDetailResult(
@@ -123,9 +123,9 @@ public class EfCoreChargeRequestRepository(
 		}
 
 		columnFilters ??= [];
-		chargeQuery = ApplyListFilters(chargeQuery, listFilter);
-		chargeQuery = ChargeColumnFilterQuery.Apply(chargeQuery, chargeLineQuery,
-			await chargeCategoryRepository.GetQueryableAsync(), columnFilters);
+		chargeQuery = ApplyListFilters(chargeQuery, listFilter, await chargeCategoryRepository.GetQueryableAsync());
+		chargeQuery = await ChargeColumnFilterQuery.ApplyAsync(chargeQuery, chargeLineQuery,
+			await chargeCategoryRepository.GetQueryableAsync(), columnFilters, cancellationToken);
 		// Class/division and user scope select requests, but their lifecycle uses the entire batch.
 		var candidateIds = await chargeQuery.Select(r => r.Id).ToListAsync(cancellationToken);
 		var progress = await GetPaymentProgressAsync(candidateIds, cancellationToken, chargeLineQuery);
@@ -237,7 +237,7 @@ public class EfCoreChargeRequestRepository(
 			where !status.HasValue || charge.Status == (ChargeStatus)status.Value
 			where !boardId.HasValue || charge.BoardId == boardId.Value
 			where !educationMediumId.HasValue || charge.EducationMediumId == educationMediumId.Value
-			select new ChargeLineJoinResult(charge, student, standard, division);
+			select new ChargeLineJoinResult { Charge = charge, Student = student, Standard = standard, Division = division };
 	}
 
 	public async Task<ChargeRequestStatusCounts> GetStatusCountsAsync(
@@ -294,8 +294,9 @@ public class EfCoreChargeRequestRepository(
 			requestQuery = requestQuery.Where(r => r.ChargeName.ToLower().Contains(term) || r.PurposeDescription.ToLower().Contains(term));
 		}
 		columnFilters ??= [];
-		requestQuery = ApplyListFilters(requestQuery, listFilter);
-		requestQuery = ChargeColumnFilterQuery.Apply(requestQuery, chargeLines, db.Set<ChargeCategory>(), columnFilters);
+		requestQuery = ApplyListFilters(requestQuery, listFilter, await chargeCategoryRepository.GetQueryableAsync());
+		requestQuery = await ChargeColumnFilterQuery.ApplyAsync(
+			requestQuery, chargeLines, db.Set<ChargeCategory>(), columnFilters, cancellationToken);
 		// Get all in-scope request IDs.
 		var requestIds = await requestQuery.Select(r => r.Id).ToListAsync(cancellationToken);
 
@@ -313,10 +314,13 @@ public class EfCoreChargeRequestRepository(
 	}
 
 	private static IQueryable<ChargeRequest> ApplyListFilters(
-		IQueryable<ChargeRequest> requests, ChargeRequestListFilter? filter)
+		IQueryable<ChargeRequest> requests, ChargeRequestListFilter? filter, IQueryable<ChargeCategory> categories)
 	{
 		if (filter?.CategoryId is Guid categoryId)
-			requests = requests.Where(request => request.ChargeCategoryId == categoryId);
+		{
+			var familyVersionIds = categories.FindFamilyVersionIds(categoryId);
+			requests = requests.Where(request => familyVersionIds.Contains(request.ChargeCategoryId));
+		}
 		if (filter?.DueDateFrom is DateTimeOffset from)
 			requests = requests.Where(request => request.DueDate >= from);
 		if (filter?.DueDateBefore is DateTimeOffset before)

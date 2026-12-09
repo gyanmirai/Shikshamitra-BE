@@ -95,6 +95,7 @@ public partial class AdmissionPublicInquiryAppService(
 	[UnitOfWork(isTransactional: true)]
 	public async Task<AdmissionPublicInquiryLinkCreatedDto> CreateLinkAsync(CreateAdmissionPublicInquiryLinkDto input)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		if (input.AdmissionCycleId == Guid.Empty || !input.InquiryFormDefinitionId.HasValue ||
 			string.IsNullOrWhiteSpace(input.Name) || !Enum.IsDefined(input.Source))
 			throw new BusinessException(AdmissionIntakeProfileErrorCodes.InvalidConfiguration);
@@ -210,6 +211,7 @@ public partial class AdmissionPublicInquiryAppService(
 	public async Task<AdmissionPublicInquiryLinkDto> SetLinkFormAsync(Guid id,
 		SetAdmissionPublicInquiryLinkFormDto input)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		var link = await links.FindAsync(id) ??
 			throw new EntityNotFoundException(typeof(AdmissionPublicInquiryLink), id);
 		if (string.IsNullOrWhiteSpace(input.ConcurrencyStamp) ||

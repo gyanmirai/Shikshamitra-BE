@@ -29,6 +29,8 @@ public class BankAccountResponse
 	public int Version { get; set; }
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public bool IsUsedInDownstream { get; set; }
+	public List<string> UsageAreas { get; set; } = [];
+	public List<string> DeactivationBlockers { get; set; } = [];
 	public bool CanDelete => !IsActive && !IsUsedInDownstream;
 }
 
@@ -39,4 +41,12 @@ public class PaginatedBankAccountResponse
 	public int PageSize { get; set; }
 	public int TotalPages { get; set; }
 	public List<BankAccountResponse> Items { get; set; } = [];
+}
+
+public class BankAccountVersionImpactResponse
+{
+	public int UpdatableIncomeCount { get; set; }
+	public int UpdatableExpenseCount { get; set; }
+	public int UpdatableUseCount => UpdatableIncomeCount + UpdatableExpenseCount;
+	public string? ExistingUsesToken { get; set; }
 }

@@ -368,6 +368,7 @@ public partial class FeeStructureAppService
 		var policyIds = new[] { entity.CollectionPolicyVersionId, entity.ConcessionPolicyVersionId, entity.RefundPolicyVersionId, entity.GetExplicitProrationPolicyVersionId() }.Where(x => x.HasValue).Select(x => x!.Value).ToList();
 
 		context ??= await LoadMappingContextAsync([entity]);
+		result.DraftAssignmentCount = context.DraftAssignmentCounts.GetValueOrDefault(entity.Id);
 		result.PolicyLabels = frozen?.PolicyLabels ?? context.Policies.Values.Where(x => policyIds.Contains(x.Id))
 
 			.ToDictionary(x => x.PolicyType, x => $"{x.PolicyName} · v{x.VersionNumber}");

@@ -29,6 +29,15 @@ public class UpdateChargeCategoryRequest
 
 	[Required]
 	public Guid IncomeCategoryId { get; set; }
+
+	public bool UpdateExistingUses { get; set; }
+	public int? ExpectedExistingUseCount { get; set; }
+
+	[MaxLength(64)]
+	public string? ExistingUsesToken { get; set; }
+
+	[MaxLength(500)]
+	public string? ChangeReason { get; set; }
 }
 
 public class UpdateChargeCategoryStatusRequest

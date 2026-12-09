@@ -221,7 +221,7 @@ public partial class StudentFeeDetailsQueryService
 		return approvedConcessions.Select(r => new ConcessionDetailDto
 		{
 			ConcessionRequestConcessionTypeId = r.Id,
-			ConcessionTypeName = typeMap.GetValueOrDefault(r.ConcessionTypeId, string.Empty),
+			ConcessionTypeName = r.ConcessionTypeNameSnapshot ?? typeMap.GetValueOrDefault(r.ConcessionTypeId, string.Empty),
 			Amount = (double)r.GetNetApprovedConcession() is > 0d and var total ? total : null,
 		}).ToList();
 	}

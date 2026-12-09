@@ -261,7 +261,7 @@ public partial class ConcessionRequestAppService : IFamilyConcessionService
 			ConcessionPolicyId = request.ConcessionPolicyId,
 			ConcessionPolicyVersionId = request.ConcessionPolicyVersionId,
 			ConcessionTypeId = request.ConcessionTypeId,
-			ConcessionTypeName = type.Name,
+			ConcessionTypeName = request.ConcessionTypeDisplayName ?? request.ConcessionTypeNameSnapshot ?? type.OriginalRequestName ?? type.Name,
 			FeeHeadConcessions = request.ConcessionFeeHeadMappings.Select(x => new MobileFeeHeadConcessionDetail
 			{
 				FeeHeadId = x.FeeHeadId,

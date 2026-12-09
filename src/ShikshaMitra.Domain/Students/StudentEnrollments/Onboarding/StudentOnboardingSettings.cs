@@ -164,13 +164,14 @@ public class StudentOnboardingSettings : FullAuditedAggregateRoot<Guid>, IMultiT
 			(previousMode != "selected" || OnboardingRuleConfiguration.Ids(previous, ids).ToHashSet().SetEquals(OnboardingRuleConfiguration.Ids(draft, ids)));
 	}
 
-	private static (string Format, long Start, long Padding, long Maximum, bool Yearly) GrSettings(JsonElement rule) =>
+	private static (string Format, long Start, long Padding, long Maximum, bool Yearly, string UniquenessScope) GrSettings(JsonElement rule) =>
 		(string.Join("{SEQUENCE}", OnboardingRuleConfiguration.GrNumberFormatPattern(rule).Split("{SEQUENCE}", StringSplitOptions.TrimEntries)),
 			OnboardingRuleConfiguration.Number(rule, "startingNumber", 1),
 			OnboardingRuleConfiguration.Number(rule, "padding", 6),
 			OnboardingRuleConfiguration.Number(rule, "maximumNumber"),
 			OnboardingRuleConfiguration.Text(rule, "sequenceScope") == "academic-year" ||
-				OnboardingRuleConfiguration.Text(rule, "resetPolicy") == "academic-year");
+				OnboardingRuleConfiguration.Text(rule, "resetPolicy") == "academic-year",
+			OnboardingRuleConfiguration.Text(rule, "grUniquenessScope"));
 
 	private static (string Ordering, bool PreserveExisting, string Scope, string Timing, string MidYear, bool Reason, bool Approval)
 		RollSettings(JsonElement rule) =>

@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.Concessions.Dtos;
@@ -165,6 +166,43 @@ public class ConcessionRequestCoreApi_Tests : ConcessionRequestApiTestsBase
 		ownRequest.RequesterId.ShouldBe(Guid.Parse(TestAuthHandler.TestUserId));
 		ownRequest.AvailableActions.ShouldNotContain("approve");
 		ownRequest.AvailableActions.ShouldNotContain("reject");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Should_List_Only_Requests_Using_The_Selected_Concession_Type()
+	{
+		var requestId = await CreatePendingRequestWithFeeHeadAsync();
+		var detail = await Client.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
+			$"{BaseUrl}/{requestId}", JsonOptions);
+		var typeId = detail!.Data!.ConcessionTypeId;
+		var unrelatedRequestId = await CreatePendingRequestWithFeeHeadAsync();
+		var yearId = Factory.SeededAcademicYearId;
+		var route = $"{BaseUrl}/types/{typeId}/requests?academicYearId={yearId}&pageSize=1";
+
+		using var response = await Client.GetAsync(route);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var payload = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+		var result = payload.RootElement;
+		result.GetProperty("totalCount").GetInt64().ShouldBe(1);
+		var item = result.GetProperty("items")[0];
+		item.GetProperty("id").GetGuid().ShouldBe(requestId);
+		item.GetProperty("id").GetGuid().ShouldNotBe(unrelatedRequestId);
+		item.GetProperty("studentName").GetString().ShouldNotBeNullOrWhiteSpace();
+		item.GetProperty("status").GetInt32().ShouldBe((int)ConcessionRequestStatus.Pending);
+
+		using var settingsOnly = Factory.CreateClient();
+		settingsOnly.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ConcessionType.View);
+		using var forbidden = await settingsOnly.GetAsync(route);
+		forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		using var wrongYearResponse = await Client.GetAsync(
+			$"{BaseUrl}/types/{typeId}/requests?academicYearId={Guid.NewGuid()}");
+		wrongYearResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var wrongYearPayload = System.Text.Json.JsonDocument.Parse(
+			await wrongYearResponse.Content.ReadAsStringAsync());
+		wrongYearPayload.RootElement.GetProperty("totalCount").GetInt64().ShouldBe(0);
 	}
 
 	[Fact]

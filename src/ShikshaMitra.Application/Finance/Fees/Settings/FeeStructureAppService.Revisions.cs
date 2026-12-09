@@ -14,7 +14,7 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public partial class FeeStructureAppService
 {
 	private const string UnchangedRevisionFeeHeadsMessage =
-		"Change at least one fee head or payment schedule from the published structure before saving this revision.";
+		"Change at least one fee head, payment schedule, or policy version from the published structure before saving this revision. For Collection and Refund, select a newer version of the same attached policy.";
 
 	private async Task EnsureRevisionFeeHeadsChangedAsync(FeeStructure entity, StandardFeeStructureRequest candidate)
 	{
@@ -26,11 +26,37 @@ public partial class FeeStructureAppService
 		var candidateHeads = candidate.FeeHeads.OrderBy(line => line.FeeHeadId);
 		if (previous.ProrationPolicyVersionId == candidate.ProrationPolicyVersionId &&
 			previous.FeeHeads.Count == candidate.FeeHeads.Count &&
-			previousHeads.Zip(candidateHeads, SameFeeHeadConfiguration).All(same => same))
+			previousHeads.Zip(candidateHeads, SameFeeHeadConfiguration).All(same => same) &&
+			!await HasOnlyNewerAttachedPolicyVersionsAsync(previous, candidate))
 		{
 			throw new BusinessException(FeeStructureErrorCodes.UnchangedRevisionFeeHeads)
 				.WithData("Errors", new[] { UnchangedRevisionFeeHeadsMessage });
 		}
+	}
+
+	private async Task<bool> HasOnlyNewerAttachedPolicyVersionsAsync(StandardFeeStructureRequest previous,
+		StandardFeeStructureRequest candidate)
+	{
+		var changed = new[]
+		{
+			(Family: "collection", PreviousPolicy: previous.CollectionPolicyId, PreviousVersion: previous.CollectionPolicyVersionId,
+				NextPolicy: candidate.CollectionPolicyId, NextVersion: candidate.CollectionPolicyVersionId),
+			(Family: "refund", PreviousPolicy: previous.RefundPolicyId, PreviousVersion: previous.RefundPolicyVersionId,
+				NextPolicy: candidate.RefundPolicyId, NextVersion: candidate.RefundPolicyVersionId)
+		}.Where(pick => pick.PreviousPolicy != pick.NextPolicy || pick.PreviousVersion != pick.NextVersion).ToArray();
+		if (changed.Length == 0 || changed.Any(pick => pick.PreviousPolicy == null || pick.PreviousPolicy != pick.NextPolicy ||
+			pick.PreviousVersion == null || pick.NextVersion == null))
+			return false;
+
+		var versionIds = changed.SelectMany(pick => new[] { pick.PreviousVersion!.Value, pick.NextVersion!.Value }).Distinct().ToArray();
+		var snapshots = (await financePolicyVersionRepository.GetListAsync(x => Enumerable.Contains(versionIds, x.Id)))
+			.ToDictionary(x => x.Id);
+		return changed.All(pick =>
+			snapshots.TryGetValue(pick.PreviousVersion!.Value, out var from) &&
+			snapshots.TryGetValue(pick.NextVersion!.Value, out var to) &&
+			from.PolicyType == pick.Family && to.PolicyType == pick.Family &&
+			from.PolicyId == pick.PreviousPolicy && to.PolicyId == pick.NextPolicy &&
+			from.AcademicYearId == to.AcademicYearId && to.VersionNumber > from.VersionNumber);
 	}
 
 	private static bool SameFeeHeadConfiguration(FeeHeadAssignmentRequest previous, FeeHeadAssignmentRequest candidate) =>

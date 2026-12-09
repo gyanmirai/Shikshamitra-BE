@@ -36,6 +36,7 @@ public class AdmissionReportInput : PagedAndSortedResultRequestDto
 	[MaxLength(24)] public string? DocumentStatus { get; set; }
 	public bool? Required { get; set; }
 	[MaxLength(8)] public string? GroupBy { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), MaxLength(8)] public string? Format { get; set; }
 	[MaxLength(36)] public string? ClientKey { get; set; }
 }
 
@@ -75,6 +76,7 @@ public class AdmissionReportJobDto
 	public Guid Id { get; set; }
 	public string ReportType { get; set; } = string.Empty;
 	public string Status { get; set; } = string.Empty;
+	public string Format { get; set; } = "excel";
 	public DateTime CreationTime { get; set; }
 	public DateTime? CompletedAt { get; set; }
 	public DateTimeOffset ExpiresAt { get; set; }

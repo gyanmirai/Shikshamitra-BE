@@ -7,6 +7,10 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
+using ShikshaMitra.Finance.Accounts.Incomes;
+using ShikshaMitra.Finance.Accounts.Settings.TransactionCategories.Dtos;
+using ShikshaMitra.Finance.Accounts.Transactions;
+using ShikshaMitra.Finance.Accounts.Transactions.Dtos;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Students;
 using Shouldly;
@@ -22,10 +26,92 @@ public class IncomeCategoryDeletionApi_Tests(FinanceRoutingApiTestFactory factor
 	: ShikshaMitraApiTestBase(factory)
 {
 	[Theory]
+	[InlineData("income", TransactionType.Income)]
+	[InlineData("expense", TransactionType.Expense)]
+	public async Task Category_versions_preserve_transaction_pins_and_update_only_existing_display_labels(
+		string kind, TransactionType transactionType)
+	{
+		await EnsureAcademicScopeAsync();
+		var yearId = Factory.SeededAcademicYearId;
+		var settingsUrl = $"/api/{kind}-categories";
+		var transactionsUrl = $"/api/{kind}s?academicYearId={yearId}";
+		var originalName = $"Version {Guid.NewGuid():N}"[..21];
+		var category = await PostAndReadAsync<TransactionCategoryResponse>($"{settingsUrl}?academicYearId={yearId}",
+			new { name = originalName, tags = new[] { "old tag" } });
+		var transactionId = Guid.NewGuid();
+		var transactionName = $"Versioned transaction {Guid.NewGuid():N}";
+		await WithTenantUowAsync(async services =>
+		{
+			var transaction = new Transaction(transactionId, Guid.Parse(TestAuthHandler.TestTenantId), yearId,
+				category.Id, transactionName, null, 42m, 0, DateTime.UtcNow, transactionType: transactionType);
+			transaction.SetManualRouting(originalName, null, null, null);
+			await services.GetRequiredService<IRepository<Transaction, Guid>>().InsertAsync(transaction, autoSave: true);
+		});
+		async Task<TransactionListItem> ReadTransactionAsync() =>
+			(await GetAndReadAsync<TransactionListResponse>($"{transactionsUrl}&search={Uri.EscapeDataString(transactionName)}"))
+				.Items.Single(item => item.Id == transactionId);
+
+		var originalPath = $"{settingsUrl}/{category.Id}";
+		var futureResponse = await Client.PutAsJsonAsync(originalPath, new UpdateTransactionCategoryRequest
+		{
+			Name = $"{originalName} Future", Tags = ["future tag"], ConcurrencyStamp = category.ConcurrencyStamp
+		}, JsonOptions);
+		futureResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await futureResponse.Content.ReadAsStringAsync());
+		var future = (await futureResponse.Content.ReadFromJsonAsync<TransactionCategoryResponse>(JsonOptions))!;
+		future.Id.ShouldNotBe(category.Id);
+		future.RevisionFamilyId.ShouldBe(category.Id);
+		future.Code.ShouldBe(category.Code);
+		future.Version.ShouldBe(2);
+		(await ReadTransactionAsync()).CategoryName.ShouldBe(originalName);
+		var original = await GetAndReadAsync<TransactionCategoryResponse>(originalPath);
+		original.Name.ShouldBe(originalName);
+		original.Tags.ShouldBe(["old tag"]);
+		original.IsCurrentVersion.ShouldBeFalse();
+
+		var versionPath = $"{settingsUrl}/{future.Id}";
+		var impact = await GetAndReadAsync<TransactionCategoryVersionImpactResponse>($"{versionPath}/version-impact");
+		impact.UpdatableTransactionCount.ShouldBe(1);
+		impact.UsageAreas.ShouldContain("Transactions");
+		var input = new UpdateTransactionCategoryRequest
+		{
+			Name = $"{originalName} Display", Tags = ["display tag"], ConcurrencyStamp = future.ConcurrencyStamp,
+			UpdateExistingUses = true, ExpectedExistingUseCount = 1, ExistingUsesToken = new string('0', 64),
+			ChangeReason = "Update the presentation label for existing transactions."
+		};
+		var stale = await Client.PutAsJsonAsync(versionPath, input, JsonOptions);
+		stale.StatusCode.ShouldBe(HttpStatusCode.Conflict, await stale.Content.ReadAsStringAsync());
+		input.ExistingUsesToken = impact.ExistingUsesToken;
+		var applied = await Client.PutAsJsonAsync(versionPath, input, JsonOptions);
+		applied.StatusCode.ShouldBe(HttpStatusCode.OK, await applied.Content.ReadAsStringAsync());
+		var latest = (await applied.Content.ReadFromJsonAsync<TransactionCategoryResponse>(JsonOptions))!;
+		var after = await ReadTransactionAsync();
+		after.CategoryName.ShouldBe(input.Name);
+		after.CategoryId.ShouldBe(category.Id);
+		after.Amount.ShouldBe(42m);
+		await WithTenantUowAsync(async services =>
+		{
+			var transaction = await services.GetRequiredService<IRepository<Transaction, Guid>>().GetAsync(transactionId);
+			transaction.CategoryNameSnapshot.ShouldBe(originalName);
+		});
+		var current = await GetAndReadAsync<PaginatedTransactionCategoryResponse>(
+			$"{settingsUrl}?academicYearId={yearId}&search={Uri.EscapeDataString(originalName)}");
+		current.Items.Single().Id.ShouldBe(latest.Id);
+		var history = await GetAndReadAsync<JsonElement>($"{settingsUrl}/{latest.Id}/versions");
+		history.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("id").GetGuid())
+			.ShouldContain(category.Id);
+		var routing = await GetAndReadAsync<JsonElement>($"/api/finance-routing-options?academicYearId={yearId}&operation={kind}-entry");
+		var options = routing.GetProperty($"{kind}Categories").EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ToList();
+		options.ShouldContain(latest.Id);
+		options.ShouldNotContain(category.Id);
+	}
+
+	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public async Task Unused_income_category_can_only_be_deleted_after_deactivation(bool deactivate)
 	{
+		// The first audited request can spend additional time compiling queries on a cold test host.
+		Client.Timeout = TimeSpan.FromMinutes(3);
 		await EnsureAcademicScopeAsync();
 		var created = await CreateCategoryAsync();
 		var id = created.GetProperty("id").GetGuid();

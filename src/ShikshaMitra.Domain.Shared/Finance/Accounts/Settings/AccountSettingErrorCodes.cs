@@ -19,4 +19,7 @@ public static class AccountSettingErrorCodes
 	public const string AccountHeadMustBeActive = "Finance:Accounts:Settings:AccountHeadMustBeActive";
 	public const string BankAccountHeadAlreadyAssigned = "Finance:Accounts:Settings:BankAccountHeadAlreadyAssigned";
 	public const string ConcurrencyStampRequired = "Finance:Accounts:Settings:ConcurrencyStampRequired";
+	public const string CategoryVersionSuperseded = "Finance:Accounts:Settings:CategoryVersionSuperseded";
+	public const string CategoryVersionImpactChanged = "Finance:Accounts:Settings:CategoryVersionImpactChanged";
+	public const string CategoryVersionChangeReasonRequired = "Finance:Accounts:Settings:CategoryVersionChangeReasonRequired";
 }

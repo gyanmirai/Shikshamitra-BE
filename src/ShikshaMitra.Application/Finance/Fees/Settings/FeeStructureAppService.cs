@@ -175,6 +175,7 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 	{
 		var entity = await GetScopedAsync(id);
 		if (entity.IsLocked) return await MapAsync(entity);
+		await revisionLock.AcquireClassDefaultAsync(entity.StandardId);
 		await revisionLock.AcquireAsync(entity.RevisionRootId);
 		EnsureStamp(entity, input.ConcurrencyStamp);
 		await EnsureUnusedAsync(entity.Id);
@@ -185,10 +186,22 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		ThrowIfInvalid(review);
 		await EnsureRevisionFeeHeadsChangedAsync(entity, candidate);
 		await CheckAttachmentsAsync(candidate, entity);
+		var classDefault = await ClassDefaults.FindAsync(entity.StandardId);
+		var existingDefaultId = classDefault?.FeeStructureId == null
+			? await ReadEffectiveDefaultIdAsync(entity.StandardId, null)
+			: classDefault.FeeStructureId;
 		ApplyCandidate(entity, candidate);
 		entity.SetProperty("PublicationReview", JsonSerializer.Serialize(review));
 		entity.Lock();
 		await feeStructureRepository.UpdateAsync(entity, autoSave: true);
+		if (classDefault?.FeeStructureId == null)
+		{
+			using var untrackedPublication = feeStructureRepository.DisableTracking();
+			var defaultStructure = existingDefaultId.HasValue
+				? await feeStructureRepository.GetAsync(existingDefaultId.Value)
+				: entity;
+			await SaveClassDefaultAsync(classDefault, defaultStructure);
+		}
 		var metadata = await feeStructureMetadataRepository.GetAsync(entity.FeeStructureMetadataId);
 		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(metadata.AcademicYearId,
 			FinanceAuditEntityTypes.FeeStructure, entity.Id, entity.Name, FinanceAuditActions.Approve, "Fee structure published.");

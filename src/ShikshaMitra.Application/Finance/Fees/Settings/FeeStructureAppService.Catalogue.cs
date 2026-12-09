@@ -21,11 +21,20 @@ public partial class FeeStructureAppService
  public async Task<List<FeeStructureSummaryDto>> GetSummariesAsync(Guid standardId)
  {
   await EnsureStandardScopeAsync(standardId);
-  return await AsyncExecuter.ToListAsync((await feeStructureRepository.GetQueryableAsync())
+  var summaries = await AsyncExecuter.ToListAsync((await feeStructureRepository.GetQueryableAsync())
    .Where(x => x.StandardId == standardId).OrderBy(x => x.CreationTime).ThenBy(x => x.Id)
    .Select(x => new FeeStructureSummaryDto { Id = x.Id, Name = x.Name,
     Status = x.IsLocked ? FeeStructureStatus.Locked : FeeStructureStatus.Unlocked,
     ConcurrencyStamp = x.ConcurrencyStamp, RevisionNumber = x.RevisionNumber }));
+  var publishedIds = summaries.Where(row => row.Status == FeeStructureStatus.Locked).Select(row => row.Id).ToArray();
+  if (publishedIds.Length > 0)
+  {
+   var selectedId = (await ClassDefaults.FindAsync(standardId))?.FeeStructureId;
+   var defaultId = await ResolveClassDefaultIdAsync(selectedId, publishedIds);
+   var defaultRow = summaries.Find(row => row.Id == defaultId);
+   if (defaultRow != null) defaultRow.IsClassDefault = true;
+  }
+  return summaries;
  }
 
  [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.View)]

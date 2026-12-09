@@ -107,7 +107,8 @@ public partial class AttendanceReadPerformance_Tests
 				EnrollmentId = fixture.Members[0].Id, Status = AttendanceStatus.Present, Remarks = "Preserved roster remark", RollNo = 1 } };
 			var db = await DatabaseAsync(); db.ChangeTracker.Clear();
 			using var capture = new AcademicQueryCounter(db.Database.GetDbConnection());
-			await GetRequiredService<AttendanceWorkspaceQueryService>().AddDirectoryRowsAsync(rows, fixture.YearId, fixture.StandardId, fixture.DivisionId, date);
+			var completeClass = await directory.GetCompleteAttendanceClassAsync(fixture.YearId, fixture.StandardId, fixture.DivisionId);
+			await GetRequiredService<AttendanceWorkspaceQueryService>().AddDirectoryRowsAsync(rows, completeClass.Items, fixture.YearId, date);
 			rows.Select(row => row.StudentId).ShouldBe(new[] { firstId }.Concat(expected.Where(row => row.StudentId != firstId).Select(row => row.StudentId)));
 			foreach (var item in expected)
 			{
@@ -129,7 +130,7 @@ public partial class AttendanceReadPerformance_Tests
 			var countReads = capture.ReadCommands.Count(sql => sql.Contains("SELECT COUNT(*)", StringComparison.OrdinalIgnoreCase) && sql.Contains("AppStudents", StringComparison.Ordinal));
 			var policyReads = capture.ReadCommands.Count(sql => sql.Contains("AppStudentRecordsConfigurations", StringComparison.Ordinal) || sql.Contains("AppStudentRecordsPolicyVersions", StringComparison.Ordinal));
 			output.WriteLine($"Synthetic complete class members={memberCount}; masked={masked}; student counts={countReads}; display policy reads={policyReads}; total reads={capture.ReadCount}.");
-			countReads.ShouldBe(1); policyReads.ShouldBeLessThanOrEqualTo(memberCount == 1 ? 3 : 5);
+			countReads.ShouldBe(0); policyReads.ShouldBe(1);
 		});
 	}
 }

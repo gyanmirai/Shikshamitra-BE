@@ -104,6 +104,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<StudentSeatReservation> StudentSeatReservations { get; set; }
 	public DbSet<StudentIdentifierSeries> StudentIdentifierSeries { get; set; }
 	public DbSet<StudentIdentifierAllocation> StudentIdentifierAllocations { get; set; }
+	public DbSet<StudentGrUniquenessPolicy> StudentGrUniquenessPolicies { get; set; }
 	public DbSet<StudentOnboardingServiceHandoff> StudentOnboardingServiceHandoffs { get; set; }
 
     // ───────────────────────────────────────────────

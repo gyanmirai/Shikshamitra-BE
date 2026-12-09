@@ -20,10 +20,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	public Task Gr_preview_uses_the_shared_saved_counter_and_reports_the_limit_without_allocating(long next, bool exhausted) =>
 		RunCertificationScenarioAsync(async () =>
 		{
-			var fixture = await CreateAutomaticRegressionFixtureAsync("GrLivePreview");
-			var year = (await WithUnitOfWorkAsync(() => _cycleRepository.GetAsync(fixture.Offering.AdmissionCycleId))).AcademicYearId;
+			var fixture = await CreateOnboardingWorklistFixtureAsync();
+			var year = fixture.Cases[0].AcademicYearId;
+			await ConfigureOfferingReadinessAsync(fixture.Offering, year);
 			var service = GetRequiredService<IStudentOnboardingAppService>();
-			var caseId = (await FinalizeAsync(fixture.Application, true, "gr-preview-case")).OnboardingCaseId;
+			var caseId = fixture.Cases[0].Id;
 			var initialSeries = (await service.GetAvailableIdentifierSeriesAsync(caseId)).Single();
 			var settings = (await service.GetSettingsAsync(year)).Single(s => s.AcademicYearId == year);
 			var config = JsonNode.Parse(settings.ConfigurationJson)!;

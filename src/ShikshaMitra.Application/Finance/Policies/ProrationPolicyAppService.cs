@@ -11,6 +11,7 @@ using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
+using Volo.Abp.Uow;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -168,9 +169,23 @@ public class ProrationPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add)]
+	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
+	{
+		var entity = await GetRequiredAsync(id);
+		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+			.PreviewAsync("proration", id, entity.AcademicYearId, entity.Version);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add)]
+	[UnitOfWork(isTransactional: true)]
 	public async Task<ProrationPolicyDto> UpdateAsync(Guid id, CreateUpdateProrationPolicyDto input)
 	{
 		var entity = await GetRequiredAsync(id);
+		if (input.ExpectedPolicyVersion.HasValue)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>().EnsureAcademicYearAccessAsync(entity.AcademicYearId);
+		var adoptVersion = input.UpdateDraftUses || input.UpdateExistingUses;
+		FinancePolicyVersionUses.CheckExpectedVersion(input.ExpectedPolicyVersion, entity.Version, adoptVersion,
+			ProrationPolicyErrorCodes.ConcurrencyConflict);
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
 		if (entity.AcademicYearId != input.AcademicYearId)
 			throw new BusinessException(ProrationPolicyErrorCodes.AcademicYearCannotChange);
@@ -198,6 +213,11 @@ public class ProrationPolicyAppService(
 		entity.Update(model);
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		if (adoptVersion)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+				.ApplyAsync("proration", id, entity.AcademicYearId, entity.Version,
+					input.ExpectedDraftUseCount, input.UpdateExistingUses, input.ExpectedPublishedUseCount,
+					input.ExistingUsesChangeReason ?? input.ChangeReason);
 		return await ToDtoAsync(entity);
 	}
 

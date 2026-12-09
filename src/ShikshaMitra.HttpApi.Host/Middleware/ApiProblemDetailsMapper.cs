@@ -59,13 +59,21 @@ public static class ApiProblemDetailsMapper
 			TenantSettingsDomainErrorCodes.DivisionRoomAlreadyAssigned => StatusCodes.Status409Conflict,
 			FeeCollectionErrorCodes.IdempotencyConflict => StatusCodes.Status409Conflict,
 			AccountSettingErrorCodes.DuplicateName or AccountSettingErrorCodes.DuplicateCode or
+				AccountSettingErrorCodes.CategoryVersionSuperseded or AccountSettingErrorCodes.CategoryVersionImpactChanged or
 				AccountSettingErrorCodes.ActiveRecordCannotBeDeleted or AccountSettingErrorCodes.CategoryInUse or
 				AccountSettingErrorCodes.BankAccountInUse or AccountSettingErrorCodes.BankDefaultRequiresActive or
 					AccountSettingErrorCodes.BankDefaultRequiresReplacement => StatusCodes.Status409Conflict,
-			Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryInUse => StatusCodes.Status409Conflict,
+			AccountSettingErrorCodes.CategoryVersionChangeReasonRequired => StatusCodes.Status400BadRequest,
+			Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryInUse or
+				Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryVersionSuperseded or
+				Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryVersionImpactChanged or
+				Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryArchiveInUse => StatusCodes.Status409Conflict,
+			Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryVersionChangeReasonRequired => StatusCodes.Status400BadRequest,
 			FinanceFeeCategoryErrorCodes.CannotDeleteInUse or FinanceFeeHeadErrorCodes.CannotDeleteInUse or
 				FeeStructureErrorCodes.CannotDeleteInUse or ReceiptBookErrorCodes.CannotDeleteInUse or
 				ConcessionTypeErrorCodes.CannotDeleteInUse or ConcessionTypeErrorCodes.ActiveCannotBeDeleted or
+				FinanceFeeCategoryErrorCodes.CannotArchiveInUse or ConcessionTypeErrorCodes.CannotArchiveInUse or
+				ReceiptBookErrorCodes.CannotDeactivateInUse or PaymentTermErrorCodes.ArchiveWithDraftMappings or
 				PaymentTermErrorCodes.DeleteWithReferences or PaymentTermErrorCodes.DeleteRequiresDraft or
 				PaymentTermErrorCodes.DefaultTermRequired or
 				PaymentTermErrorCodes.DeleteBoardDefault or PaymentTermErrorCodes.DuplicateCode or

@@ -9,6 +9,7 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public interface IFeeStructureAppService : IApplicationService
 {
  Task<List<FeeStructureSummaryDto>> GetSummariesAsync(Guid standardId);
+ Task SetClassDefaultAsync(Guid standardId, FeeStructureClassDefaultRequest input);
  Task<FeeStructureCreateResponse> GetDetailAsync(Guid id);
  Task<FeeStructureCatalogueDto> GetCatalogueAsync(Guid feeStructureMetadataId, Guid standardId);
  Task<FeeStructureTermOptionDto> GetTermScheduleAsync(Guid feeStructureMetadataId, Guid standardId, Guid paymentTermId, Guid versionId);

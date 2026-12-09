@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 
@@ -28,6 +29,16 @@ public class AdmissionVersionDeploymentService(
 	internal const string NewerWorkflowPublished = "A newer stage version is already published. Start from its current version.";
 	internal Task LockAsync() => LazyServiceProvider.LazyGetRequiredService<IAdmissionWorkflowPublicationLock>()
 		.AcquireAsync(CurrentTenant.Id, OfferingSetLock);
+
+	internal async Task EnsureNoDeletedFormsAsync(IEnumerable<Guid> references)
+	{
+		var ids = references.Distinct().ToArray();
+		if (ids.Length == 0) return;
+		using var includeDeleted = LazyServiceProvider.LazyGetRequiredService<IDataFilter>().Disable<ISoftDelete>();
+		if (await forms.AnyAsync(row => row.TenantId == CurrentTenant.Id && row.IsDeleted && Enumerable.Contains(ids, row.Id)))
+			throw new BusinessException(AdmissionErrorCodes.SettingReferenceDeleted,
+				"A selected form was deleted. Reload and choose an available form.");
+	}
 
 	internal async Task<bool> HasLinkedFormsAsync(AdmissionFormDefinition form)
 	{

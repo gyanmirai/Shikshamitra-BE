@@ -23,6 +23,7 @@ public static class StudentOnboardingErrorCodes
 	public const string GrNumberFormatInvalid = "Students.Onboarding.GrNumberFormatInvalid";
 	public const string GrSequenceOutOfRange = "Students.Onboarding.GrSequenceOutOfRange";
 	public const string PolicyScopeInvalid = "Students.Onboarding.PolicyScopeInvalid";
+	public const string GrScopeConflict = "Students.Onboarding.GrScopeConflict";
 	public const string IdentifierSeriesAlreadyExists = "Students.Onboarding.IdentifierSeriesAlreadyExists";
 	public const string RequiredStepsIncomplete = "Students.Onboarding.RequiredStepsIncomplete";
 	public const string EnrollmentAlreadyExists = "Students.Onboarding.EnrollmentAlreadyExists";

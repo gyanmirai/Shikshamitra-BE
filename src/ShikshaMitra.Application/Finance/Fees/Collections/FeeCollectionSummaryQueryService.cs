@@ -22,7 +22,6 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 [RemoteService(false)]
 public partial class FeeCollectionSummaryQueryService(
 	IReadOnlyRepository<Student, Guid> studentRepository,
-	IReadOnlyRepository<FinanceFeeAccount, Guid> accountRepository,
 	IReadOnlyRepository<Standard, Guid> standardRepository,
 	IReadOnlyRepository<Division, Guid> divisionRepository,
 	IReadOnlyRepository<FeeHead, Guid> feeHeadRepository,

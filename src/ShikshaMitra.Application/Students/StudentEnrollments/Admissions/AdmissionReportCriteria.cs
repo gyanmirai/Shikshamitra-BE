@@ -7,6 +7,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public static class AdmissionReportCriteria
 {
 	internal const string JobPrefix = "Admissions:";
+	internal const string ExcelFormat = "excel";
+	internal const string PdfFormat = "pdf";
 	internal const string InvalidCode = "Students:Admissions:InvalidReport";
 	internal static readonly string[] Types = ["Overview", "Inquiry", "Applications", "Documents", "Decisions"];
 
@@ -22,6 +24,8 @@ public static class AdmissionReportCriteria
 			input.ApplicationStatus.HasValue && !Enum.IsDefined((AdmissionApplicationStatus)input.ApplicationStatus.Value))
 			throw new BusinessException(InvalidCode);
 
+		// Preserve the serialized request for Excel jobs created before formats were introduced.
+		input.Format = Pick(input.Format, PdfFormat, ExcelFormat) == PdfFormat ? PdfFormat : null;
 		input.Search = Clean(input.Search);
 		input.Sorting = Clean(input.Sorting);
 		input.Stage = Clean(input.Stage);
@@ -45,6 +49,8 @@ public static class AdmissionReportCriteria
 
 	public static (DateTime? Start, DateTime? EndExclusive) LocalWindow(AdmissionReportInput input) =>
 		(input.From.HasValue ? StartOfDay(input.From.Value) : null, input.To.HasValue ? StartOfDay(input.To.Value.AddDays(1)) : null);
+
+	internal static bool IsQueueMetric(string key) => key.StartsWith("Currently ", StringComparison.Ordinal);
 
 	public static DateOnly LocalDate(DateTime utc) =>
 		DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), SchoolZone));

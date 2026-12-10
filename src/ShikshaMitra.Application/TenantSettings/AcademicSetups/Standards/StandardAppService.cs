@@ -9,6 +9,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Divisions;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -31,7 +32,10 @@ public class StandardAppService(
 	AcademicReorderAccessService reorderAccessService,
 	AcademicHierarchyQueryScope queryScope,
 	AcademicHierarchyReader hierarchy,
-	ShiftReferenceValidator shiftReferenceValidator) : CrudAppService<
+	ShiftReferenceValidator shiftReferenceValidator,
+	IDivisionRepository divisionBookingRepository,
+	DivisionRoomBookingManager roomBookings,
+	DivisionRoomConflictFeedback roomConflictFeedback) : CrudAppService<
 	Standard,
 	StandardDto,
 	Guid,
@@ -95,12 +99,19 @@ public class StandardAppService(
 		return ObjectMapper.Map<Standard, StandardDto>(standard);
 	}
 
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public override async Task<StandardDto> UpdateAsync(Guid id, CreateUpdateStandardDto input)
 	{
+		await divisionBookingRepository.LockRoomBookingScheduleAsync();
 		await shiftReferenceValidator.EnsureExistsAsync(input.ShiftId);
 
 		Standard standard = await standardRepository.GetAsync(id);
-		await standardManager.UpdateAsync(standard, input.Name, input.AgeLowerLimit, input.ShiftId);
+		await roomConflictFeedback.WithConflictDetailsAsync(async () =>
+		{
+			if (standard.ShiftId != input.ShiftId)
+				await roomBookings.ValidateClassShiftChangeAsync(id, input.ShiftId);
+			return await standardManager.UpdateAsync(standard, input.Name, input.AgeLowerLimit, input.ShiftId);
+		});
 		return ObjectMapper.Map<Standard, StandardDto>(standard);
 	}
 

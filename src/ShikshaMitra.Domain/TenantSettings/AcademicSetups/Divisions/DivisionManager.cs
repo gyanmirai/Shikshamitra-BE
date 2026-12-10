@@ -17,7 +17,7 @@ namespace ShikshaMitra.TenantSettings.AcademicSetups;
 
 public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenerator guidGenerator,
 	AcademicFieldFormattingStore formatting, IRepository<Room, Guid> rooms,
-	IAsyncQueryableExecuter asyncExecuter) : DomainService
+	IAsyncQueryableExecuter asyncExecuter, DivisionRoomBookingManager bookings) : DomainService
 {
 	public async Task<Division> CreateAsync(
 		Guid standardId,
@@ -120,6 +120,8 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 			return strength;
 		}
 
+		if (division?.RoomId != id)
+			await divisionRepository.LockRoomBookingScheduleAsync();
 		await divisionRepository.LockRoomForAssignmentAsync(id);
 		var tenantId = CurrentTenant.Id;
 		var capacity = await asyncExecuter.FirstOrDefaultAsync((await rooms.GetQueryableAsync())
@@ -129,11 +131,7 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 		if (capacity <= 0)
 			throw new BusinessException(TenantSettingsDomainErrorCodes.InvalidDivisionRoom, "Select a room with a positive capacity.");
 		if (division?.RoomId != id)
-		{
-			var assigned = await divisionRepository.GetAssignedRoomIdsAsync(standardId, division?.Id);
-			if (await asyncExecuter.AnyAsync(assigned.Where(room => room == id)))
-				throw new BusinessException(TenantSettingsDomainErrorCodes.DivisionRoomAlreadyAssigned);
-		}
+			await bookings.EnsureRoomAvailableAsync(standardId, id, division?.Id);
 		return capacity.Value;
 	}
 

@@ -64,9 +64,9 @@ public class StudentRecordRegistrationReader(
 			{
 				StudentId = enrollment.StudentId, ApplicationId = application.Id, ApplicationNumber = application.ApplicationNumber,
 				AcademicYearId = enrollment.AcademicYearId, FormInstanceId = instance.Id,
-				FormDefinitionId = form.Id, FinalizedAt = application.FinalizedAt, OnboardingCaseId = onboarding.Id,
+				FormDefinitionId = form.Id, FormVersion = form.Version, FinalizedAt = application.FinalizedAt, OnboardingCaseId = onboarding.Id,
 				OfferingFormId = offeringQuery.Where(o => o.Id == application.AdmissionOfferingId && o.TenantId == CurrentTenant.Id)
-					.Select(o => o.ApplicationFormDefinitionId).FirstOrDefault(),
+					.Select(o => o.AdmittedStudentFormDefinitionId ?? o.ApplicationFormDefinitionId).FirstOrDefault(),
 				InquiryId = application.InquiryId,
 				ApplicantId = application.ApplicantId, OfferingId = application.AdmissionOfferingId, CycleId = application.AdmissionCycleId,
 				ActivatedAt = eventQuery.Where(e => e.TenantId == CurrentTenant.Id && e.OnboardingCaseId == onboarding.Id && e.EventType == "Activated")
@@ -91,7 +91,7 @@ public class StudentRecordRegistrationReader(
 			form.Purpose == AdmissionFormPurpose.Registration && form.Status != AdmissionFormStatus.Draft);
 		var candidates = await AsyncExecuter.ToListAsync((from row in rows
 			join layout in layouts on row.OfferingFormId equals (Guid?)layout.Id
-			where row.FormDefinitionId != layout.Id
+			where layout.Version > row.FormVersion
 			select new { row.StudentId, row.FormDefinitionId, LayoutId = layout.Id }).Distinct());
 		if (candidates.Count == 0) return ([], []);
 		var parents = await ReadLineageAsync();
@@ -181,7 +181,7 @@ public class StudentRecordRegistrationReader(
 			AdmissionFormDto? layout = null;
 			if (includeOfferingLayout && row.OfferingFormId is Guid currentId && currentId != definition.Id &&
 				definitions.TryGetValue(currentId, out var current) && current.Purpose == AdmissionFormPurpose.Registration &&
-				current.Status != AdmissionFormStatus.Draft && Family(current.Id, parents) == family)
+				current.Status != AdmissionFormStatus.Draft && current.Version > definition.Version && Family(current.Id, parents) == family)
 			{
 				var currentSections = sectionRows.Where(x => x.FormDefinitionId == currentId).OrderBy(x => x.DisplayOrder).ToList();
 				var currentFields = fieldRows.Where(x => x.FormDefinitionId == currentId).OrderBy(x => x.DisplayOrder).ToList();
@@ -304,6 +304,7 @@ public class StudentRecordRegistrationReader(
 		public Guid AcademicYearId { get; set; }
 		public Guid FormInstanceId { get; set; }
 		public Guid FormDefinitionId { get; set; }
+		public int FormVersion { get; set; }
 		public Guid? OfferingFormId { get; set; }
 		public Guid? InquiryId { get; set; }
 		public Guid ApplicantId { get; set; }

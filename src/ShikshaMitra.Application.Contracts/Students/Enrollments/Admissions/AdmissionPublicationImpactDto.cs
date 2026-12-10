@@ -8,6 +8,7 @@ public sealed class ApplyAdmissionVersionDto
 {
 	[Required] public string ReviewToken { get; set; } = string.Empty;
 	[Required] public string ConcurrencyStamp { get; set; } = string.Empty;
+	public bool? UpdateAdmittedStudentDetails { get; set; }
 }
 
 public sealed class AdmissionPublicationImpactDto

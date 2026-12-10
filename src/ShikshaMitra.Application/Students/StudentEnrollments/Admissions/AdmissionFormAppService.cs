@@ -309,6 +309,7 @@ public class AdmissionFormAppService(
 		PublishCoreAsync(id, concurrencyStamp, null);
 
 	private AdmissionVersionDeploymentService Deployment => LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>();
+	private const string AppliedAdmittedDetails = "AppliedAdmittedDetails";
 
 	private Task EnsureInheritanceSourcesNotDeletedAsync(CreateUpdateAdmissionFormDto input) =>
 		Deployment.EnsureNoDeletedFormsAsync(input.Inheritance?.Sources?.Where(source => source != null)
@@ -318,9 +319,16 @@ public class AdmissionFormAppService(
 	{
 		await Deployment.LockAsync();
 		var form = await GetFormAsync(id);
+		if (request?.UpdateAdmittedStudentDetails.HasValue == true && form.Purpose != AdmissionFormPurpose.Registration)
+			throw AdmissionVersionDeploymentService.Blocked("Choose a student audience only for a Registration form update.");
+		var updateAdmittedDetails = request?.UpdateAdmittedStudentDetails ?? true;
 		if (request != null && form.Status == AdmissionFormStatus.Published &&
 			form.GetProperty<string>(AdmissionFormVersionFamilyService.AppliedReview) == request.ReviewToken)
+		{
+			if (form.GetProperty(AppliedAdmittedDetails, true) != updateAdmittedDetails)
+				throw AdmissionVersionDeploymentService.Blocked("This version was published for a different student audience.");
 			return await MapAsync(form);
+		}
 		EnsureConcurrency(form, concurrencyStamp);
 		var (validation, matchingVersion) = await ValidateDefinitionAsync(form, checkPublishedVersion: true);
 		if (!validation.IsValid) throw new BusinessException(AdmissionFormErrorCodes.InvalidDefinition).WithData("Errors", string.Join(";", validation.Errors));
@@ -332,6 +340,8 @@ public class AdmissionFormAppService(
 		{
 			await Deployment.FormAsync(form, request);
 			form.SetProperty(AdmissionFormVersionFamilyService.AppliedReview, request.ReviewToken);
+			if (form.Purpose == AdmissionFormPurpose.Registration)
+				form.SetProperty(AppliedAdmittedDetails, updateAdmittedDetails);
 		}
 		else if (form.Version > 1 && await Deployment.HasLinkedFormsAsync(form))
 			throw AdmissionVersionDeploymentService.Blocked("Review changes and impact before applying this version to linked offerings.");

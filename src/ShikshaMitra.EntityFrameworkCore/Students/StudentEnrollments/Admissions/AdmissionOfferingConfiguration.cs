@@ -44,6 +44,7 @@ public class AdmissionOfferingConfiguration : IEntityTypeConfiguration<Admission
 		builder.HasOne<AdmissionWorkflowDefinition>().WithMany().HasForeignKey(x => x.WorkflowDefinitionId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<AdmissionFormDefinition>().WithMany().HasForeignKey(x => x.InquiryFormDefinitionId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<AdmissionFormDefinition>().WithMany().HasForeignKey(x => x.ApplicationFormDefinitionId).OnDelete(DeleteBehavior.Restrict);
+		builder.HasOne<AdmissionFormDefinition>().WithMany().HasForeignKey(x => x.AdmittedStudentFormDefinitionId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<AdmissionIntakeProfile>().WithMany().HasForeignKey(x => x.InquiryIntakeProfileId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<AdmissionIntakeProfile>().WithMany().HasForeignKey(x => x.CounsellorAssignmentProfileId).OnDelete(DeleteBehavior.Restrict);
 	}

@@ -159,8 +159,6 @@ public partial class BankAccountAppService(
 		var entity = await bankAccountRepository.GetAsync(id);
 		await EnsureScopeAsync(entity.AcademicYearId);
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
-		if (!input.IsActive && await IsConfiguredForFuturePaymentsAsync(id))
-			throw new BusinessException(AccountSettingErrorCodes.BankAccountInUse);
 		if (input.IsActive)
 			entity.Activate(await FindDefaultAsync(entity.AcademicYearId) is null);
 		else
@@ -230,10 +228,6 @@ public partial class BankAccountAppService(
 	private Task EnsureScopeAsync(Guid academicYearId) =>
 		financeScopeAccessService.EnsureAcademicContextAccessibleAsync(academicYearId, null, null, null, null);
 
- private async Task<bool> IsConfiguredForFuturePaymentsAsync(Guid id) =>
-   await destinationRuleRepository.AnyAsync(x=>x.BankAccountId == id && x.IsActive) ||
-       await refundPolicies.AnyAsync(x=>x.DefaultPayingBankAccountId == id && x.Status == ShikshaMitra.Domain.Finance.Policies.RefundPolicyStatus.Active) ||
-       await refundRequestRepository.AnyAsync(x=>x.PayingBankAccountId == id && x.Status == ShikshaMitra.Finance.Fees.FeeRefund.FeeRefundStatus.Approved && !x.Settlements.Any());
 	private async Task<bool> IsUsedAsync(Guid id) =>
 		await refundRequestRepository.AnyAsync(x => x.Settlements.Any(s => s.BankAccountId == id)) ||
 		await refundAccountingRepository.AnyAsync(x => x.BankAccountId == id) ||
@@ -311,31 +305,18 @@ public partial class BankAccountAppService(
         if (rows.Count == 0) return [];
         var ids = rows.Select(x => x.Id).ToArray();
         var usage = new Dictionary<Guid, List<string>>();
-        var blockers = new Dictionary<Guid, List<string>>();
-        void Record(Dictionary<Guid, List<string>> destination, HashSet<Guid> idsWithUsage, string label) =>
-            SettingsUsageBatch.Record(destination, idsWithUsage, label);
+        void Record(HashSet<Guid> idsWithUsage, string label) =>
+            SettingsUsageBatch.Record(usage, idsWithUsage, label);
         var requests = await refundRequestRepository.GetQueryableAsync();
-        Record(usage, await SettingsUsageBatch.ReadAsync(requests.SelectMany(x => x.Settlements).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Refund settlements");
-        Record(usage, await SettingsUsageBatch.ReadAsync(requests.Select(x => (Guid?)x.PayingBankAccountId), ids, AsyncExecuter), "Refund requests");
-        Record(usage, await SettingsUsageBatch.ReadAsync((await refundAccountingRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Refund accounting entries");
-        Record(usage, await SettingsUsageBatch.ReadAsync((await destinationRuleRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Payment destination rules");
-        Record(usage, await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.DefaultPayingBankAccountId), ids, AsyncExecuter), "Refund policies");
-        Record(usage, await SettingsUsageBatch.ReadAsync((await payments.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Fee payments");
-        Record(usage, await SettingsUsageBatch.ReadAsync((await transactions.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Account transactions");
-        Record(usage, await SettingsUsageBatch.ReadAsync((await cashCollections.GetQueryableAsync()).Select(x => x.BankAccountId), ids, AsyncExecuter), "Cash collections");
-        Record(usage, await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter), "Saved policy versions");
-        var activeIds = rows.Where(x => x.IsActive).Select(x => x.Id).ToArray();
-        if (activeIds.Length > 0)
-        {
-            Record(blockers, await SettingsUsageBatch.ReadAsync((await destinationRuleRepository.GetQueryableAsync())
-                .Where(x => x.IsActive).Select(x => (Guid?)x.BankAccountId), activeIds, AsyncExecuter), "Active payment destination rules");
-            Record(blockers, await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync())
-                .Where(x => x.Status == ShikshaMitra.Domain.Finance.Policies.RefundPolicyStatus.Active)
-                .Select(x => (Guid?)x.DefaultPayingBankAccountId), activeIds, AsyncExecuter), "Active refund policies");
-            Record(blockers, await SettingsUsageBatch.ReadAsync(requests
-                .Where(x => x.Status == ShikshaMitra.Finance.Fees.FeeRefund.FeeRefundStatus.Approved && !x.Settlements.Any())
-                .Select(x => (Guid?)x.PayingBankAccountId), activeIds, AsyncExecuter), "Approved refunds awaiting settlement");
-        }
+        Record(await SettingsUsageBatch.ReadAsync(requests.SelectMany(x => x.Settlements).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Refund settlements");
+        Record(await SettingsUsageBatch.ReadAsync(requests.Select(x => (Guid?)x.PayingBankAccountId), ids, AsyncExecuter), "Refund requests");
+        Record(await SettingsUsageBatch.ReadAsync((await refundAccountingRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Refund accounting entries");
+        Record(await SettingsUsageBatch.ReadAsync((await destinationRuleRepository.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Payment destination rules");
+        Record(await SettingsUsageBatch.ReadAsync((await refundPolicies.GetQueryableAsync()).Select(x => (Guid?)x.DefaultPayingBankAccountId), ids, AsyncExecuter), "Refund policies");
+        Record(await SettingsUsageBatch.ReadAsync((await payments.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Fee payments");
+        Record(await SettingsUsageBatch.ReadAsync((await transactions.GetQueryableAsync()).Select(x => (Guid?)x.BankAccountId), ids, AsyncExecuter), "Account transactions");
+        Record(await SettingsUsageBatch.ReadAsync((await cashCollections.GetQueryableAsync()).Select(x => x.BankAccountId), ids, AsyncExecuter), "Cash collections");
+        Record(await SettingsUsageBatch.ReadPolicyUsageAsync(await policyVersions.GetQueryableAsync(), ids, AsyncExecuter), "Saved policy versions");
         var headIds = rows.Where(x => x.AccountHeadId.HasValue).Select(x => x.AccountHeadId!.Value).Distinct().ToArray();
         var heads = await AsyncExecuter.ToListAsync((await accountHeadRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(headIds, x.Id)).Select(x => new { x.Id, x.Name }));
         var names = heads.ToDictionary(x => x.Id, x => x.Name);
@@ -344,7 +325,6 @@ public partial class BankAccountAppService(
             var areas = usage.GetValueOrDefault(row.Id) ?? [];
             var response = Map(row, false, row.AccountHeadId.HasValue ? names.GetValueOrDefault(row.AccountHeadId.Value) : null, areas.Count > 0);
             response.UsageAreas = areas;
-            response.DeactivationBlockers = blockers.GetValueOrDefault(row.Id) ?? [];
             return response;
         }).ToList();
     }

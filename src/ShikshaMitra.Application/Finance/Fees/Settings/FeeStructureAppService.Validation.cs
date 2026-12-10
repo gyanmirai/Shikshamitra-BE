@@ -183,6 +183,8 @@ public partial class FeeStructureAppService
 			{
 				var historical = (await financePolicyVersionRepository.GetListAsync(x => x.PolicyType == family && x.PolicyId == id && x.AcademicYearId == year.Id))
 					.SingleOrDefault(x => x.Id == effective);
+				if (id == previousId && effective == previousVersion && historical is { Status: "Active" })
+					return historical;
 				var label = historical == null ? familyLabel : $"{familyLabel} \"{historical.PolicyName}\" (selected snapshot v{historical.VersionNumber})";
 				result.Errors.Add($"{label}: selected policy/version is unavailable, inactive or belongs to another academic year. Refresh and select an active current version.");
 			}

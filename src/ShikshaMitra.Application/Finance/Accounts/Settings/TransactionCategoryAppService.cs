@@ -33,7 +33,6 @@ public partial class TransactionCategoryAppService(
 	IRepository<ChargeCategory, Guid> chargeCategories,
 	ITransactionCategoryReferenceLock referenceLock,
 	IRepository<ShikshaMitra.Finance.Fees.Charges.ChargeRequest, Guid> chargeRequests,
- ChargeRoutingUsageManager chargeRoutingUsage,
  IRepository<ShikshaMitra.Domain.Finance.Policies.FinancePolicyVersion, Guid> policyVersions,
  IRepository<ShikshaMitra.Finance.Fees.FeeRefund.FeeRefundRequest, Guid> refunds,
  IRepository<ShikshaMitra.Domain.Finance.Policies.CollectionPolicy, Guid> collectionPolicies,
@@ -191,9 +190,6 @@ public partial class TransactionCategoryAppService(
 		entity.EnsureUserEditable();
 		entity.EnsureCurrentVersion();
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
-		if (!input.IsActive && await IsConfiguredForFuturePaymentsAsync(id))
-			throw new BusinessException(AccountSettingErrorCodes.CategoryInUse)
-				.WithData("Reason", "Remap active Fee Heads, policies, and open charges before deactivating this category.");
 		if (input.IsActive) entity.Activate(); else entity.Deactivate(input.DeactivationReason ?? string.Empty);
 		await categoryRepository.UpdateAsync(entity, autoSave: true);
 		await AuditCategoryAsync(entity, categoryType, FinanceAuditActions.Update);
@@ -259,14 +255,6 @@ public partial class TransactionCategoryAppService(
 		return configuredCharges.Any(x => x.IncomeCategoryId == id) ? "Used by charge categories." : null;
 	}
 
- private async Task<bool> IsConfiguredForFuturePaymentsAsync(Guid id)
- {
-   if (await feeHeadRepository.AnyAsync(x=>x.IncomeCategoryId == id && x.IsActive) ||
-       await collectionPolicies.AnyAsync(x=>x.LateFeeIncomeCategoryId == id && x.Status == ShikshaMitra.Domain.Finance.Policies.CollectionPolicyStatus.Active) ||
-       await refundPolicies.AnyAsync(x=>x.ExpenseCategoryId == id && x.Status == ShikshaMitra.Domain.Finance.Policies.RefundPolicyStatus.Active)) return true;
-   return await chargeRoutingUsage.HasOpenChargesAsync(categoryId: id);
- }
-
 	private async Task<TransactionCategoryResponse> MapAsync(TransactionCategory entity)
 	{
 		var account = entity.DefaultAccountHeadId.HasValue ? await accountHeadRepository.FindAsync(entity.DefaultAccountHeadId.Value) : null;
@@ -303,7 +291,6 @@ public partial class TransactionCategoryAppService(
         if (rows.Count == 0) return [];
         var ids = rows.Where(x => !x.IsSystemCategory).Select(x => x.Id).ToArray();
         var usage = new Dictionary<Guid, List<string>>();
-        var blockers = new Dictionary<Guid, List<string>>();
         void Record(HashSet<Guid> referenced, string area) => SettingsUsageBatch.Record(usage, referenced, area);
         if (ids.Length > 0)
         {
@@ -318,20 +305,6 @@ public partial class TransactionCategoryAppService(
             var configuredCharges = await chargeCategories.GetListAsync();
             Record(configuredCharges.Where(x => x.IncomeCategoryId.HasValue && Enumerable.Contains(ids, x.IncomeCategoryId.Value)).Select(x => x.IncomeCategoryId!.Value).ToHashSet(), "Charge categories");
         }
-        var activeIds = rows.Where(x => x.IsActive && !x.IsSystemCategory).Select(x => x.Id).ToArray();
-        if (activeIds.Length > 0)
-        {
-            SettingsUsageBatch.Record(blockers, await SettingsUsageBatch.ReadAsync(
-                (await feeHeadRepository.GetQueryableAsync()).Where(x => x.IsActive).Select(x => (Guid?)x.IncomeCategoryId), activeIds, AsyncExecuter), "Active fee heads");
-            SettingsUsageBatch.Record(blockers, await SettingsUsageBatch.ReadAsync(
-                (await collectionPolicies.GetQueryableAsync()).Where(x => x.Status == ShikshaMitra.Domain.Finance.Policies.CollectionPolicyStatus.Active)
-                    .Select(x => (Guid?)x.LateFeeIncomeCategoryId), activeIds, AsyncExecuter), "Active collection policies");
-            SettingsUsageBatch.Record(blockers, await SettingsUsageBatch.ReadAsync(
-                (await refundPolicies.GetQueryableAsync()).Where(x => x.Status == ShikshaMitra.Domain.Finance.Policies.RefundPolicyStatus.Active)
-                    .Select(x => (Guid?)x.ExpenseCategoryId), activeIds, AsyncExecuter), "Active refund policies");
-            SettingsUsageBatch.Record(blockers, (await chargeRoutingUsage.GetOpenIncomeCategoryIdsAsync(activeIds))
-                .OfType<Guid>(), "Open charges");
-        }
         var headIds = rows.Where(x => x.DefaultAccountHeadId.HasValue).Select(x => x.DefaultAccountHeadId!.Value).Distinct().ToArray();
         var heads = await AsyncExecuter.ToListAsync((await accountHeadRepository.GetQueryableAsync()).Where(x => Enumerable.Contains(headIds, x.Id)).Select(x => new { x.Id, x.Name }));
         var names = heads.ToDictionary(x => x.Id, x => x.Name);
@@ -342,7 +315,6 @@ public partial class TransactionCategoryAppService(
                 : areas.Count > 0 ? $"Used by {areas[0].ToLowerInvariant()}." : null;
             var response = Map(row, row.DefaultAccountHeadId.HasValue ? names.GetValueOrDefault(row.DefaultAccountHeadId.Value) : null, reason);
             response.UsageAreas = areas;
-            response.DeactivationBlockers = blockers.GetValueOrDefault(row.Id) ?? [];
             return response;
         }).ToList();
     }

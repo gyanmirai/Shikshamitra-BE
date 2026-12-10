@@ -20,6 +20,28 @@ namespace ShikshaMitra.Finance.Fees.Concessions;
 
 public partial class ConcessionRequestAppService
 {
+	private static ConcessionPolicyOptionDto ToPolicyOption(ConcessionPolicySnapshot policy, Guid versionId, int version) => new()
+	{
+		ConcessionPolicyId = policy.PolicyId,
+		ConcessionPolicyVersionId = versionId,
+		PolicyName = policy.PolicyName,
+		PolicyCode = policy.PolicyCode,
+		Version = version,
+		IsDefault = policy.IsDefault,
+		ValueSource = policy.ValueSource.ToString(),
+		CalculationMethod = policy.CalculationMethod.ToString(),
+		PercentageValue = policy.PercentageValue,
+		FixedAmount = policy.FixedAmount,
+		MaximumPercentage = policy.MaximumPercentage,
+		MaximumFixedAmount = policy.MaximumFixedAmount,
+		ApplyOn = policy.ApplyOn.ToString(),
+		AutoCreateRefund = policy.ShouldAutoCreateRefund,
+		RoundingMethod = policy.RoundingMethod.ToString(),
+		ApplicableConcessionTypeIds = policy.ApplicableConcessionTypeIds ?? [],
+		FeeHeadScope = policy.FeeHeadScope.ToString(),
+		ApplicableFeeHeadIds = policy.ApplicableFeeHeadIds ?? [],
+	};
+
 	[Authorize(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View)]
 	public async Task<ApiDataResponseDto<ConcessionRequestDetailDto>> GetAsync(Guid id)
 	{
@@ -42,7 +64,12 @@ public partial class ConcessionRequestAppService
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Edit,
 			ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Submit);
 		await financeScopeAccessService.EnsureStudentAccessibleAsync(studentId);
-		await ValidateContextRequestAsync(requestId, studentId, academicYearId);
+		var savedRequest = await ValidateContextRequestAsync(requestId, studentId, academicYearId);
+		var retainedTypeId = savedRequest?.ConcessionTypeId;
+		var retainedPolicy = savedRequest is { Status: ConcessionRequestStatus.Draft or ConcessionRequestStatus.Pending }
+			? savedRequest : null;
+		var retainingPolicy = retainedPolicy is not null && retainedPolicy.PolicyId == concessionPolicyId &&
+			retainedPolicy.PolicyVersionId == concessionPolicyVersionId;
 		var benefits = await concessionRequestRepository.GetBlockingBenefitsAsync(studentId, academicYearId, requestId);
 		var activePolicies = await concessionPolicyRepository.GetListAsync(x =>
 			x.AcademicYearId == academicYearId && x.Status == ConcessionPolicyStatus.Active);
@@ -59,28 +86,17 @@ public partial class ConcessionRequestAppService
 			.Where(policy => currentVersionByPolicyId.ContainsKey(policy.Id))
 			.OrderByDescending(policy => policy.IsDefault)
 			.ThenBy(policy => policy.PolicyName)
-			.Select(policy => new ConcessionPolicyOptionDto
-			{
-				ConcessionPolicyId = policy.Id,
-				ConcessionPolicyVersionId = currentVersionByPolicyId[policy.Id].Id,
-				PolicyName = policy.PolicyName,
-				PolicyCode = policy.PolicyCode,
-				Version = currentVersionByPolicyId[policy.Id].VersionNumber,
-				IsDefault = policy.IsDefault,
-				ValueSource = policy.ValueSource.ToString(),
-				CalculationMethod = policy.CalculationMethod.ToString(),
-				PercentageValue = policy.PercentageValue,
-				FixedAmount = policy.FixedAmount,
-				MaximumPercentage = policy.MaximumPercentage,
-				MaximumFixedAmount = policy.MaximumFixedAmount,
-				ApplyOn = policy.ApplyOn.ToString(),
-				AutoCreateRefund = policy.AutoCreateRefund,
-				RoundingMethod = policy.RoundingMethod.ToString(),
-				ApplicableConcessionTypeIds = policy.ApplicableConcessionTypeIds.ToList(),
-				FeeHeadScope = policy.FeeHeadScope.ToString(),
-				ApplicableFeeHeadIds = policy.ApplicableFeeHeadIds.ToList(),
-			})
+			.Select(policy => ToPolicyOption(policy.ToSnapshot(), currentVersionByPolicyId[policy.Id].Id,
+				currentVersionByPolicyId[policy.Id].VersionNumber))
 			.ToList();
+		if (retainedPolicy is not null && !policyOptions.Any(x => x.ConcessionPolicyVersionId == retainedPolicy.PolicyVersionId))
+		{
+			var version = await financePolicyVersionRepository.FindAsync(retainedPolicy.PolicyVersionId);
+			if (version is not null && version.PolicyType == "concession" &&
+				version.PolicyId == retainedPolicy.PolicyId && version.AcademicYearId == academicYearId &&
+				JsonSerializer.Deserialize<ConcessionPolicySnapshot>(version.SnapshotJson) is { } snapshot)
+				policyOptions.Add(ToPolicyOption(snapshot with { IsDefault = false }, version.Id, version.VersionNumber));
+		}
 		var assignments = await studentFeeStructureRepository.GetListAsync(x =>
 			x.StudentId == studentId && x.AcademicYearId == academicYearId);
 		var feeStructureIds = assignments.Select(x => x.FeeStructureStandardId).Distinct().ToList();
@@ -116,7 +132,7 @@ public partial class ConcessionRequestAppService
 				Blockers = ["Select the fee assignment for this concession request."],
 			};
 		}
-		if (concessionPolicyId.HasValue || concessionPolicyVersionId.HasValue)
+		if (!retainingPolicy && (concessionPolicyId.HasValue || concessionPolicyVersionId.HasValue))
 		{
 			var selected = activePolicies.FirstOrDefault(x => x.Id == concessionPolicyId);
 			if (selected is null || !currentVersionByPolicyId.TryGetValue(selected.Id, out var version) ||
@@ -124,7 +140,7 @@ public partial class ConcessionRequestAppService
 				throw new BusinessException(ConcessionPolicyErrorCodes.PolicyVersionNotFound);
 		}
 		var context = await concessionRequestManager.GetContextAsync(
-			academicYearId, studentId, studentFeeStructureId, concessionPolicyId, concessionPolicyVersionId);
+			academicYearId, studentId, studentFeeStructureId, concessionPolicyId, concessionPolicyVersionId, retainingPolicy);
 		var feeHeadIds = context.EligibleDueFees.Select(x => x.FeeHeadId).Distinct().ToList();
 		var feeHeads = feeHeadIds.Count == 0
 			? []
@@ -138,7 +154,7 @@ public partial class ConcessionRequestAppService
 		var eligibleDues = context.EligibleDueFees.Where(x => concessionEnabledHeadIds.Contains(x.FeeHeadId)).ToList();
 		var includePaid = context.ApplyOn == ConcessionApplyOn.AllFees;
 		var concessionTypes = await concessionTypeRepository.GetListAsync(x =>
-			x.AcademicYearId == academicYearId && x.IsActive);
+			x.AcademicYearId == academicYearId && (x.IsActive || x.Id == retainedTypeId));
 		if (concessionPolicyId.HasValue || concessionPolicyVersionId.HasValue)
 		{
 			eligibleDues = ConcessionRequestManager.GetEligibleDueFees(eligibleDues, context.ApplyOn);

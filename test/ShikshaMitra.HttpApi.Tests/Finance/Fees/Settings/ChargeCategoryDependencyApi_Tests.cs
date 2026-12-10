@@ -36,6 +36,29 @@ public class ChargeCategoryDependencyApi_Tests(ShikshaMitraApiTestFactory factor
 	}
 
 	[Fact]
+	public async Task Archive_allows_pending_charges_and_rejects_new_selections()
+	{
+		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
+		var id = await ChargeTestHelper.CreateChargeCategoryAsync(Client);
+		await ChargeTestHelper.CreateChargeAsync(Client, studentId, id);
+		var url = $"{ChargeCategoriesUrl}/{id}";
+		var usage = await Client.GetFromJsonAsync<ChargeCategoryUsageResponse>($"{url}/usage", JsonOptions);
+		usage!.HasOpenCharges.ShouldBeTrue();
+
+		var archived = await Client.PatchAsJsonAsync($"{url}/status",
+			new UpdateChargeCategoryStatusRequest { IsActive = false, Reason = "Archive from settings" }, JsonOptions);
+		archived.StatusCode.ShouldBe(HttpStatusCode.OK, await archived.Content.ReadAsStringAsync());
+		(await archived.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions))!.IsActive.ShouldBeFalse();
+		(await Client.GetFromJsonAsync<ChargeCategoryUsageResponse>($"{url}/usage", JsonOptions))!.ChargeCount
+			.ShouldBe(usage.ChargeCount);
+
+		var created = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}",
+			ChargeTestHelper.BuildCreateDto(studentId, id), JsonOptions);
+		created.IsSuccessStatusCode.ShouldBeFalse();
+		(await created.Content.ReadAsStringAsync()).ShouldContain(FinanceChargeErrorCodes.ChargeCategoryInactive);
+	}
+
+	[Fact]
 	public async Task Delete_rechecks_charge_requests_added_since_usage_check()
 	{
 		var id = await ChargeTestHelper.CreateChargeCategoryAsync(Client);

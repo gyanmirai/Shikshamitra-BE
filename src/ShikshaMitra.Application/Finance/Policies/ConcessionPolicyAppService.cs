@@ -316,8 +316,6 @@ public class ConcessionPolicyAppService(
 		if (entity.Status == ConcessionPolicyStatus.Archived) return;
 		if (entity.IsDefault)
 			throw new BusinessException(ConcessionPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
-		if ((await GetUsedIdsAsync([id])).Contains(id))
-			throw new BusinessException(ConcessionPolicyErrorCodes.PolicyInUse);
 		entity.Archive();
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "archived");

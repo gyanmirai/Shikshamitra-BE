@@ -41,7 +41,7 @@ public class FeeCategoryAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 	}
 
 	[Fact]
-	public async Task Used_Fee_Category_Blocks_Archive_And_Delete()
+	public async Task Used_Fee_Category_Can_Be_Archived_But_Not_Deleted()
 	{
 		var yearId = Guid.NewGuid();
 		var category = new FeeCategory(Guid.NewGuid(), null, yearId, "School fees", null);
@@ -60,12 +60,14 @@ public class FeeCategoryAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 		item.IsUsedInDownstream.ShouldBeTrue();
 		item.FeeHeads.Single().Dependencies.FeeStructureCount.ShouldBe(1);
 
-		var archiveError = await Should.ThrowAsync<BusinessException>(() => _feeCategories.UpdateStatusAsync(
-			category.Id, new FeeCategoryStatusUpdateRequest { IsActive = false, DeactivationReason = "End of setup" }));
-		archiveError.Code.ShouldBe(FinanceFeeCategoryErrorCodes.CannotArchiveInUse);
+		var archived = await _feeCategories.UpdateStatusAsync(category.Id,
+			new FeeCategoryStatusUpdateRequest { IsActive = false, DeactivationReason = "End of setup" });
+		archived.IsActive.ShouldBeFalse();
+		archived.IsUsedInDownstream.ShouldBeTrue();
+		archived.FeeHeads.Single().Dependencies.FeeStructureCount.ShouldBe(1);
 		var deleteError = await Should.ThrowAsync<BusinessException>(() => _feeCategories.DeleteAsync(category.Id));
 		deleteError.Code.ShouldBe(FinanceFeeCategoryErrorCodes.CannotDeleteInUse);
-		(await _feeCategoryRepository.GetAsync(category.Id)).IsActive.ShouldBeTrue();
+		(await _feeCategoryRepository.GetAsync(category.Id)).IsActive.ShouldBeFalse();
 	}
 
 	[Fact]

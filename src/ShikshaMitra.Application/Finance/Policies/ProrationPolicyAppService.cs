@@ -276,8 +276,6 @@ public class ProrationPolicyAppService(
 		if (entity.Status == ProrationPolicyStatus.Archived) return;
 		if (entity.IsDefault)
 			throw new BusinessException(ProrationPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
-		if ((await GetUsedIdsAsync([id])).Contains(id))
-			throw new BusinessException(ProrationPolicyErrorCodes.PolicyInUse);
 		entity.Archive();
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "archived");

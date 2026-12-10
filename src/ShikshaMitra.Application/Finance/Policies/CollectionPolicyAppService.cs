@@ -311,10 +311,6 @@ public class CollectionPolicyAppService(
 		if (entity.IsDefault)
 			throw new BusinessException(CollectionPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
 
-		if ((await GetUsageCountsAsync(new[] { id })).Contains(id))
-		{
-			throw new BusinessException(CollectionPolicyErrorCodes.PolicyInUse);
-		}
 		entity.Archive();
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "archived");

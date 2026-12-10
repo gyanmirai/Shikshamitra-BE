@@ -22,7 +22,9 @@ public partial class FeeRefundAppService
         await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
         var policy = string.IsNullOrWhiteSpace(request.PolicySnapshotJson) ? null
             : JsonSerializer.Deserialize<RefundPolicySnapshot>(request.PolicySnapshotJson);
-        await CompleteCashPayoutAsync(request, input?.ExpenseCategoryId ?? policy?.ExpenseCategoryId);
+        var categoryId = input?.ExpenseCategoryId ?? policy?.ExpenseCategoryId;
+        await CompleteCashPayoutAsync(request, categoryId,
+            retainingReference: categoryId == policy?.ExpenseCategoryId);
     }
 
     // The concession approval owns the transactional unit of work and replay key.
@@ -40,11 +42,13 @@ public partial class FeeRefundAppService
         await LazyServiceProvider.LazyGetRequiredService<CashExpenseAllocator>()
             .GetAvailableAsync(academicYearId, new DateTimeOffset(Clock.Now).ToUniversalTime()) >= amount;
 
-    private async Task CompleteCashPayoutAsync(FeeRefundRequest request, Guid? expenseCategoryId)
+    private async Task CompleteCashPayoutAsync(FeeRefundRequest request, Guid? expenseCategoryId,
+        bool retainingReference = false)
     {
         if (request.RefundPaymentDetails is not CashRefundDetails cash || string.IsNullOrWhiteSpace(cash.ReceivedBy))
             throw new BusinessException(FeeRefundErrorCodes.PaymentNotSettled);
-        var category = await routingManager.RequireCategoryAsync(request.AcademicYearId, expenseCategoryId, TransactionType.Expense);
+        var category = await routingManager.RequireCategoryAsync(request.AcademicYearId, expenseCategoryId,
+            TransactionType.Expense, retainingReference: retainingReference);
         var date = new DateTimeOffset(Clock.Now).ToUniversalTime();
         request.SetPayoutRouting(category.Id, category.Name, null, null, "Cash");
         var key = $"cash-approval:{request.Id:N}";

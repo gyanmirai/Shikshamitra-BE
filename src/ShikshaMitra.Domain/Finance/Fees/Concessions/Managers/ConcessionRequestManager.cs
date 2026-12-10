@@ -127,11 +127,23 @@ public class ConcessionRequestManager(
 		Guid? requestId = null)
 	{
 		await LoadStudentAsync(studentId);
-		await LoadConcessionTypeAsync(concessionTypeId, academicYearId);
+		var concessionType = await LoadConcessionTypeAsync(concessionTypeId, academicYearId, allowArchived: true);
+		var existingRequest = requestId.HasValue
+			? await concessionRequestRepository.FindAsync(request =>
+				request.Id == requestId.Value && request.TenantId == tenantId &&
+				request.StudentId == studentId && request.AcademicYearId == academicYearId &&
+				request.ConcessionTypeId == concessionTypeId &&
+				(request.Status == ConcessionRequestStatus.Draft || request.Status == ConcessionRequestStatus.Pending),
+				includeDetails: false)
+			: null;
+		if (!concessionType.IsActive && existingRequest is null)
+			throw InactiveConcessionType(concessionTypeId);
 		await EnsureBenefitAvailableAsync(studentId, concessionTypeId, academicYearId, requestId, forMutation: false);
 		var assignment = await ResolveAssignmentAsync(studentId, academicYearId, studentFeeStructureId);
+		var retainingPolicy = existingRequest is not null && existingRequest.ConcessionPolicyId == concessionPolicyId &&
+			existingRequest.ConcessionPolicyVersionId == concessionPolicyVersionId;
 		var policy = await LoadPolicySnapshotAsync(
-			assignment, concessionPolicyId, concessionPolicyVersionId, requireActive: true);
+			assignment, concessionPolicyId, concessionPolicyVersionId, requireActive: !retainingPolicy);
 		if (dueFeeConcessions is { Count: > 0 } && feeHeadConcessions.Count > 0)
 			throw new BusinessException(ConcessionPolicyErrorCodes.InputNotAllowed);
 		var dueFees = await dueFeeRepository.GetListAsync(df =>
@@ -166,8 +178,10 @@ public class ConcessionRequestManager(
 		request.EnsureEditable();
 		await EnsureBenefitAvailableAsync(request.StudentId, request.ConcessionTypeId, request.AcademicYearId, request.Id);
 		var assignment = await studentFeeStructureRepository.GetAsync(request.StudentFeeStructureId);
+		var retainingPolicy = request.ConcessionPolicyId == concessionPolicyId &&
+			request.ConcessionPolicyVersionId == concessionPolicyVersionId;
 		var policy = await LoadPolicySnapshotAsync(
-			assignment, concessionPolicyId, concessionPolicyVersionId, requireActive: true);
+			assignment, concessionPolicyId, concessionPolicyVersionId, requireActive: !retainingPolicy);
 		if (dueFeeConcessions is { Count: > 0 } && feeHeadConcessions.Count > 0)
 			throw new BusinessException(ConcessionPolicyErrorCodes.InputNotAllowed);
 		request.ChangePolicySnapshot(concessionPolicyId, concessionPolicyVersionId);
@@ -190,7 +204,7 @@ public class ConcessionRequestManager(
 			policy,
 			await GetPermittedFeeHeadIdsAsync(assignment, dueFees, policy), allowIncomplete);
 		request.ReplaceFeeHeadMappings(mappings);
-		var type = await LoadConcessionTypeAsync(request.ConcessionTypeId, request.AcademicYearId);
+		var type = await LoadConcessionTypeAsync(request.ConcessionTypeId, request.AcademicYearId, allowArchived: true);
 		PrepareSubmissionEvidence(request, type, dueFees, policy, dueFeeConcessions);
 	}
 
@@ -206,7 +220,7 @@ public class ConcessionRequestManager(
 		await PreviewAsync(request.TenantId, request.AcademicYearId, request.StudentId,
 			request.ConcessionPolicyId, request.ConcessionPolicyVersionId, request.ConcessionTypeId,
 			inputs, request.StudentFeeStructureId, dueInputs, request.Id);
-		var type = await LoadConcessionTypeAsync(request.ConcessionTypeId, request.AcademicYearId);
+		var type = await LoadConcessionTypeAsync(request.ConcessionTypeId, request.AcademicYearId, allowArchived: true);
 		var uploadedIds = request.ConcessionRequestDocuments
 			.Where(x => x.Status == 1 && !string.IsNullOrWhiteSpace(x.Url)).Select(x => x.DocumentId).ToHashSet();
 		var missing = type.ConcessionTypeDocuments.Where(x => x.IsRequired && !uploadedIds.Contains(x.Id)).ToList();
@@ -235,7 +249,8 @@ public class ConcessionRequestManager(
 		Guid studentId,
 		Guid? studentFeeStructureId = null,
 		Guid? concessionPolicyId = null,
-		Guid? concessionPolicyVersionId = null)
+		Guid? concessionPolicyVersionId = null,
+		bool retainingPolicy = false)
 	{
 		var student = await LoadStudentAsync(studentId);
 		var assignment = await ResolveAssignmentAsync(studentId, academicYearId, studentFeeStructureId);
@@ -246,7 +261,7 @@ public class ConcessionRequestManager(
 			if (!concessionPolicyId.HasValue || !concessionPolicyVersionId.HasValue)
 				throw new BusinessException(ConcessionPolicyErrorCodes.PolicyVersionNotFound);
 			policy = await LoadPolicySnapshotAsync(assignment,
-				concessionPolicyId.Value, concessionPolicyVersionId.Value, requireActive: true);
+				concessionPolicyId.Value, concessionPolicyVersionId.Value, requireActive: !retainingPolicy);
 		}
 		else if (assignment.ConcessionPolicyId.HasValue && assignment.ConcessionPolicyVersionId.HasValue)
 		{
@@ -863,7 +878,7 @@ public class ConcessionRequestManager(
 		return student;
 	}
 
-	private async Task<ConcessionType> LoadConcessionTypeAsync(Guid concessionTypeId, Guid academicYearId)
+	private async Task<ConcessionType> LoadConcessionTypeAsync(Guid concessionTypeId, Guid academicYearId, bool allowArchived = false)
 	{
 		var type = await concessionTypeRepository.FindAsync(concessionTypeId)
 			?? throw new BusinessException(FinanceConcessionErrorCodes.ConcessionTypeNotFound);
@@ -873,14 +888,14 @@ public class ConcessionRequestManager(
 			throw new BusinessException(FinanceConcessionErrorCodes.ConcessionTypeNotFound);
 		}
 
-		if (!type.IsActive)
-		{
-			throw new BusinessException(ConcessionTypeErrorCodes.Inactive)
-				.WithData("ConcessionTypeId", concessionTypeId);
-		}
+		if (!allowArchived && !type.IsActive)
+			throw InactiveConcessionType(concessionTypeId);
 
 		return type;
 	}
+
+	private static BusinessException InactiveConcessionType(Guid concessionTypeId) =>
+		new BusinessException(ConcessionTypeErrorCodes.Inactive).WithData("ConcessionTypeId", concessionTypeId);
 }
 
 public record FeeHeadConcessionInput(Guid FeeHeadId, DiscountBasis BasedOn, decimal Amount);

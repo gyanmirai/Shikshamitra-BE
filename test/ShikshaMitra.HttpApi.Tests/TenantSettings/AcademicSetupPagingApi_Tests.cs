@@ -16,6 +16,9 @@ using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
+using ShikshaMitra.TenantSettings.AcademicSetups.Standards;
+using ShikshaMitra.Academic.Timetable.RoomAvailability;
+using System.Text.Json;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Standards;
@@ -50,7 +53,7 @@ public class AcademicSetupPagingFactory : AcademicSetupValidationFactory
 	}
 	public record Branch(Guid YearId, Guid BoardId, Guid MediumId, Guid StageId, Guid StandardId, Guid DivisionId);
 
-	public async Task<Branch> SeedBranchAsync()
+	public async Task<Branch> SeedBranchAsync(Guid? shiftId = null)
 	{
 		var stageId = await SeedStageAsync();
 		using var scope = Services.CreateScope();
@@ -58,7 +61,7 @@ public class AcademicSetupPagingFactory : AcademicSetupValidationFactory
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var stage = await services.GetRequiredService<IRepository<EducationMediumStage, Guid>>().GetAsync(stageId);
-		var standard = await services.GetRequiredService<StandardManager>().CreateAsync(stage.Id, "Class 1", 6, null);
+		var standard = await services.GetRequiredService<StandardManager>().CreateAsync(stage.Id, "Class 1", 6, shiftId);
 		await services.GetRequiredService<IRepository<Standard, Guid>>().InsertAsync(standard, true);
 		var division = await services.GetRequiredService<DivisionManager>().CreateAsync(standard.Id, "A", 40);
 		await services.GetRequiredService<IRepository<Division, Guid>>().InsertAsync(division, true);
@@ -108,8 +111,10 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 	public async Task Increasing_room_capacity_raises_assigned_division_strength_across_academic_years()
 	{
 		using var client = factory.CreateClient();
-		var currentYear = await factory.SeedBranchAsync();
-		var anotherYear = await factory.SeedBranchAsync();
+		await factory.SeedStageAsync();
+		var shift = await CreateShiftAsync(client, "Capacity shift", "07:00", "12:00");
+		var currentYear = await factory.SeedBranchAsync(shift);
+		var anotherYear = await factory.SeedBranchAsync(shift);
 		await factory.SetScopeAsync(null);
 		var roomId = await factory.SeedRoomAsync("Shared classroom");
 		var room = (await client.GetFromJsonAsync<RoomDto>($"/api/app/room/{roomId}"))!;
@@ -147,11 +152,15 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 	}
 
 	[Fact]
-	public async Task Division_room_capacity_and_availability_follow_the_academic_year()
+	public async Task Division_room_bookings_follow_shift_times_within_the_academic_year()
 	{
 		using var client = factory.CreateClient();
-		var branch = await factory.SeedBranchAsync();
-		var anotherYear = await factory.SeedBranchAsync();
+		await factory.SeedStageAsync();
+		var morning = await CreateShiftAsync(client, "Morning", "07:00", "12:00");
+		var afternoon = await CreateShiftAsync(client, "Afternoon", "12:00", "17:30");
+		var overlapping = await CreateShiftAsync(client, "Overlapping", "11:30", "13:00");
+		var branch = await factory.SeedBranchAsync(morning);
+		var anotherYear = await factory.SeedBranchAsync(morning);
 		await factory.SetScopeAsync(null);
 		var room = await factory.SeedRoomAsync("Capacity classroom");
 		var assignment = new { name = "Room owner", strength = 99, standardId = branch.StandardId, roomNumber = room.ToString() };
@@ -160,20 +169,69 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 		var owner = (await response.Content.ReadFromJsonAsync<DivisionDto>())!;
 		owner.Strength.ShouldBe(20);
 
-		var standardResponse = await client.PostAsJsonAsync("/api/app/standard", new {
-			name = "Class 2", ageLowerLimit = 7, educationMediumStageId = branch.StageId });
-		standardResponse.EnsureSuccessStatusCode();
-		var sameYearStandard = (await standardResponse.Content.ReadFromJsonAsync<Identifier>())!.Id;
-		var occupied = await client.PostAsJsonAsync("/api/app/division", assignment with { standardId = sameYearStandard });
-		occupied.StatusCode.ShouldBe(HttpStatusCode.Conflict, await occupied.Content.ReadAsStringAsync());
+		async Task<Guid> CreateClassAsync(string name, Guid? shiftId)
+		{
+			using var created = await client.PostAsJsonAsync("/api/app/standard", new {
+				name, ageLowerLimit = 7, educationMediumStageId = branch.StageId, shiftId });
+			created.EnsureSuccessStatusCode();
+			return (await created.Content.ReadFromJsonAsync<Identifier>())!.Id;
+		}
+
+		var afternoonClass = await CreateClassAsync("Class 2", afternoon);
+		var overlappingClass = await CreateClassAsync("Class 3", overlapping);
+		var noShiftClass = await CreateClassAsync("Class 4", null);
+		async Task SetRoomAsync(Guid standardId, HttpStatusCode expected)
+		{
+			using var result = await client.PostAsJsonAsync("/api/app/division", assignment with { standardId = standardId, name = "New occupant" });
+			result.StatusCode.ShouldBe(expected, await result.Content.ReadAsStringAsync());
+		}
+		await SetRoomAsync(afternoonClass, HttpStatusCode.OK);
+		await SetRoomAsync(overlappingClass, HttpStatusCode.Conflict);
+		await SetRoomAsync(branch.StandardId, HttpStatusCode.Conflict);
+		await SetRoomAsync(noShiftClass, HttpStatusCode.BadRequest);
 		var rejectedEdit = await client.PutAsJsonAsync($"/api/app/division/{branch.DivisionId}", assignment with { name = "A" });
 		rejectedEdit.StatusCode.ShouldBe(HttpStatusCode.Conflict, await rejectedEdit.Content.ReadAsStringAsync());
+		(await rejectedEdit.Content.ReadFromJsonAsync<Microsoft.AspNetCore.Mvc.ProblemDetails>())!.Detail
+			.ShouldBe("Room already booked for Room owner in Morning");
 		(await client.GetFromJsonAsync<DivisionDto>($"/api/app/division/{branch.DivisionId}"))!.Strength.ShouldBe(40);
 
 		var lookup = $"/api/app/room?filter=Capacity%20classroom&divisionStandardId={branch.StandardId}";
-		(await client.GetFromJsonAsync<PagedResultDto<RoomDto>>(lookup))!.TotalCount.ShouldBe(0);
-		var availableToOwner = (await client.GetFromJsonAsync<PagedResultDto<RoomDto>>($"{lookup}&divisionId={owner.Id}"))!;
-		availableToOwner.Items.Single().Id.ShouldBe(room);
+		var booked = (await client.GetFromJsonAsync<PagedResultDto<JsonElement>>(lookup))!.Items.Single();
+		booked.GetProperty("divisionBookingConflict").GetString().ShouldBe("Room already booked for Room owner in Morning");
+		var availableToOwner = (await client.GetFromJsonAsync<PagedResultDto<JsonElement>>($"{lookup}&divisionId={owner.Id}"))!.Items.Single();
+		availableToOwner.GetProperty("id").GetGuid().ShouldBe(room);
+		availableToOwner.TryGetProperty("divisionBookingConflict", out _).ShouldBeFalse();
+		(await client.GetFromJsonAsync<PagedResultDto<RoomDto>>(
+			$"/api/app/room?divisionStandardId={noShiftClass}"))!.TotalCount.ShouldBe(0);
+
+		await factory.SetScopeAsync(branch);
+		var hidden = (await client.GetFromJsonAsync<PagedResultDto<JsonElement>>(lookup))!.Items.Single();
+		hidden.GetProperty("divisionBookingConflict").GetString().ShouldBe("Room already booked for another division");
+		await factory.SetScopeAsync(null);
+
+		var availability = "/api/academics/timetable/room-availability?date=2026-12-07&weeklyTimetableDay=Monday&includeOccupied=true";
+		var assignedToAfternoon = (await client.GetFromJsonAsync<PagedResultDto<DivisionDto>>("/api/app/division?maxResultCount=1000"))!
+			.Items.Single(division => division.StandardId == afternoonClass);
+		var afternoonPeriod = await client.GetFromJsonAsync<List<RoomAvailabilityDto>>(
+			$"{availability}&standardId={afternoonClass}&divisionId={assignedToAfternoon.Id}&startTime=12:00:00&endTime=13:00:00");
+		afternoonPeriod!.Single(row => row.RoomId == room).Status.ShouldBe("available");
+		var morningPeriod = await client.GetFromJsonAsync<List<RoomAvailabilityDto>>(
+			$"{availability}&standardId={branch.StandardId}&divisionId={owner.Id}&startTime=11:00:00&endTime=12:00:00");
+		morningPeriod!.Single(row => row.RoomId == room).Status.ShouldBe("available");
+		var sharedRoomRecord = await client.GetFromJsonAsync<RoomDto>($"/api/app/room/{room}");
+		sharedRoomRecord!.Id.ShouldBe(room);
+
+		var rejectedTiming = await client.PutAsJsonAsync($"/api/app/shift-management/{afternoon}", new {
+			shiftName = "Afternoon", startTime = "11:59:00", endTime = "17:30:00" });
+		rejectedTiming.StatusCode.ShouldBe(HttpStatusCode.Conflict, await rejectedTiming.Content.ReadAsStringAsync());
+		(await rejectedTiming.Content.ReadFromJsonAsync<Microsoft.AspNetCore.Mvc.ProblemDetails>())!.Detail
+			.ShouldBe("Room already booked for Room owner in Morning");
+
+		var rejectedClass = await client.PutAsJsonAsync($"/api/app/standard/{afternoonClass}", new {
+			name = "Class 2", ageLowerLimit = 7, educationMediumStageId = branch.StageId, shiftId = overlapping });
+		rejectedClass.StatusCode.ShouldBe(HttpStatusCode.Conflict, await rejectedClass.Content.ReadAsStringAsync());
+		(await client.GetFromJsonAsync<StandardDto>($"/api/app/standard/{afternoonClass}"))!.ShiftId.ShouldBe(afternoon);
+		(await client.GetFromJsonAsync<ShiftManagementDto>($"/api/app/shift-management/{afternoon}"))!.StartTime.ShouldBe(new TimeOnly(12, 0));
 
 		var edited = await client.PutAsJsonAsync($"/api/app/division/{owner.Id}", assignment with { name = "Renamed room owner" });
 		edited.EnsureSuccessStatusCode();
@@ -185,7 +243,8 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 	public async Task Foreign_room_reassignment_is_rejected_and_preserves_the_current_division_room()
 	{
 		using var client = factory.CreateClient();
-		var branch = await factory.SeedBranchAsync();
+		await factory.SeedStageAsync();
+		var branch = await factory.SeedBranchAsync(await CreateShiftAsync(client, "Foreign room test shift", "07:00", "12:00"));
 		await factory.SetScopeAsync(null);
 		var room = await factory.SeedRoomAsync("Owned classroom");
 		var foreign = await factory.SeedRoomAsync("Foreign classroom", true);
@@ -196,6 +255,14 @@ public class AcademicSetupPagingApi_Tests(AcademicSetupPagingFactory factory) : 
 			name = "Room test", strength = 20, standardId = branch.StandardId, roomNumber = foreign.ToString() });
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await client.GetFromJsonAsync<DivisionDto>($"/api/app/division/{division.Id}"))!.RoomId.ShouldBe(room.ToString());
+	}
+
+	private static async Task<Guid> CreateShiftAsync(System.Net.Http.HttpClient client, string shiftName, string start, string end)
+	{
+		using var response = await client.PostAsJsonAsync("/api/app/shift-management", new {
+			shiftName, startTime = start + ":00", endTime = end + ":00" });
+		response.EnsureSuccessStatusCode();
+		return (await response.Content.ReadFromJsonAsync<ShiftManagementDto>())!.Id;
 	}
 
 	[Fact]

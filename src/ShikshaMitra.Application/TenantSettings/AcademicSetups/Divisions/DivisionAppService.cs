@@ -3,6 +3,7 @@ using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using System;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
@@ -22,7 +23,8 @@ public class DivisionAppService(
 	AcademicReorderAccessService reorderAccessService,
 	AcademicOrganizationScopeAccessService scopeAccessService,
 	AcademicHierarchyQueryScope queryScope,
-	AcademicHierarchyReader hierarchy) : CrudAppService<
+	AcademicHierarchyReader hierarchy,
+	DivisionRoomConflictFeedback roomConflictFeedback) : CrudAppService<
 		Division,
 		DivisionDto,
 		Guid,
@@ -47,15 +49,15 @@ public class DivisionAppService(
 			? query.OrderBy(x => x.StandardId).ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id)
 			: base.ApplySorting(query, input);
 
-	[UnitOfWork(isTransactional: true)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public override async Task<DivisionDto> CreateAsync(CreateUpdateDivisionDto input)
 	{
-		Division division = await divisionManager.CreateAsync(
+		Division division = await roomConflictFeedback.WithConflictDetailsAsync(() => divisionManager.CreateAsync(
 			input.StandardId,
 			input.Name,
 			input.Strength,
 			input.RoomNumber ?? string.Empty
-		);
+		));
 
 		await divisionRepository.InsertAsync(division);
 		var dto = ObjectMapper.Map<Division, DivisionDto>(division);
@@ -63,11 +65,12 @@ public class DivisionAppService(
 		return dto;
 	}
 
-	[UnitOfWork(isTransactional: true)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public override async Task<DivisionDto> UpdateAsync(Guid id, CreateUpdateDivisionDto input)
 	{
 		Division division = await divisionRepository.GetAsync(id);
-		await divisionManager.UpdateAsync(division, input.Name, input.Strength, input.RoomNumber);
+		await roomConflictFeedback.WithConflictDetailsAsync(
+			() => divisionManager.UpdateAsync(division, input.Name, input.Strength, input.RoomNumber));
 		await divisionRepository.UpdateAsync(division);
 		var dto = ObjectMapper.Map<Division, DivisionDto>(division);
 		await scopeAccessService.ResolveRoomIdsAsync(new[] { dto });

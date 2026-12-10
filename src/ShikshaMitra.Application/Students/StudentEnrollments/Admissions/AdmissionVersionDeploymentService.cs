@@ -167,7 +167,10 @@ public class AdmissionVersionDeploymentService(
 		foreach (var (offering, input) in updates)
 		{
 			offering.PreserveInitialIntakeVersions();
-			offering.ConfigureReferences(input.WorkflowDefinitionId, input.InquiryFormDefinitionId, input.ApplicationFormDefinitionId);
+			if (purpose == AdmissionFormPurpose.Registration)
+				offering.ApplyRegistrationFormVersion(result.DraftId, request.UpdateAdmittedStudentDetails ?? true);
+			else
+				offering.ConfigureReferences(input.WorkflowDefinitionId, input.InquiryFormDefinitionId, input.ApplicationFormDefinitionId);
 			await offerings.UpdateAsync(offering, autoSave: false);
 		}
 		return result;

@@ -239,7 +239,6 @@ public class AdmissionCycleAppService(
 		var cycle = await GetCycleAsync(id);
 		EnsureConcurrency(cycle, input.ConcurrencyStamp);
 		EnsureReason(input.Reason);
-		EnsureWindowDates(input.StartDate, input.EndDate, cycle);
 		await EnsureOfferingsFitWindowAsync(id, input.StartDate, input.EndDate);
 		cycle.ReviseWindow(input.StartDate, input.EndDate);
 		await cycleRepository.UpdateAsync(cycle, autoSave: false);

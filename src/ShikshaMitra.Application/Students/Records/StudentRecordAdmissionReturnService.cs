@@ -203,7 +203,7 @@ public class StudentRecordAdmissionReturnService(
 		var rollRules = LazyServiceProvider.LazyGetRequiredService<StudentOnboardingRollRuleReader>();
 		await rollRules.ValidateAsync(item.StudentId, item.AcademicYearId, item.IntendedStandardId, item.DivisionId!.Value, item.RollNumber, transition.Reason, await rollRules.CaptureForCaseAsync(item));
 		await Readiness.ValidateTargetAsync(item.StudentId, transition.AcademicYearId, item.AcademicYearId, item.IntendedStandardId,
-			item.DivisionId!.Value, item.RollNumber, true, allowHistoricalFirstEnrollment: !transition.SourceEnrollmentId.HasValue, excludeOnboardingCaseId: item.Id);
+			item.DivisionId!.Value, item.RollNumber, true, allowHistoricalFirstEnrollment: !transition.SourceEnrollmentId.HasValue);
 		var enrollment = await enrollments.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == item.StudentId && x.AcademicYearId == item.AcademicYearId);
 		if (enrollment == null)
 			return await enrollments.InsertAsync(StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, item.StudentId, item.AcademicYearId, item.IntendedStandardId, item.DivisionId, item.RollNumber, item.Id, transition.EffectiveDate));

@@ -80,12 +80,11 @@ public class BankAccount : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void Deactivate(string reason)
 	{
-		if (IsDefault)
-			throw new BusinessException(AccountSettingErrorCodes.BankDefaultRequiresReplacement);
 		var normalizedReason = reason?.Trim();
 		if (string.IsNullOrWhiteSpace(normalizedReason) || normalizedReason.Length > AccountSettingConsts.MaxDeactivationReasonLength)
 			throw new BusinessException(AccountSettingErrorCodes.DeactivationReasonRequired);
 		IsActive = false;
+		IsDefault = false;
 		DeactivationReason = normalizedReason;
 		Version++;
 	}

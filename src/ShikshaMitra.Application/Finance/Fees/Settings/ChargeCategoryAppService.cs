@@ -190,8 +190,6 @@ public partial class ChargeCategoryAppService(
 		category.EnsureCurrentVersion();
 		if (!input.IsActive && string.IsNullOrWhiteSpace(input.Reason))
 			throw new UserFriendlyException("A deactivation reason is required.");
-		if (!input.IsActive && category.IsActive && await chargeRoutingUsage.HasOpenChargesAsync(chargeCategoryId: id))
-			throw new BusinessException(FinanceChargeErrorCodes.ChargeCategoryArchiveInUse);
 		if (input.IsActive)
 			await ValidateAccountingMappingAsync(category.AcademicYearId,
 				category.IncomeCategoryId ?? Guid.Empty);

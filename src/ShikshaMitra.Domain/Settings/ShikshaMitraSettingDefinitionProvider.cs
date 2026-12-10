@@ -1,3 +1,4 @@
+using System.Linq;
 using Volo.Abp.Settings;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.HR.Payroll.SalarySlips;
@@ -12,7 +13,8 @@ public class ShikshaMitraSettingDefinitionProvider : SettingDefinitionProvider
 		context.Add(new SettingDefinition(NotificationSettingNames.SchoolTimeZone, "Asia/Kolkata", isVisibleToClients: false));
 		context.Add(new SettingDefinition(PayrollRegisterLayoutSetting.Name, isVisibleToClients: false, isInherited: false)
 			.WithProviders(UserSettingValueProvider.ProviderName));
-		foreach (var name in new[] { ToastPreferenceSettings.Position, ToastPreferenceSettings.ButtonMode, ToastPreferenceSettings.DisplayTime })
+		var legacyToastSettings = new[] { ToastPreferenceSettings.Position, ToastPreferenceSettings.ButtonMode, ToastPreferenceSettings.DisplayTime };
+		foreach (var name in legacyToastSettings.Concat(ToastPreferenceSettings.Severities.Select(ToastPreferenceSettings.Notification)))
 			context.Add(new SettingDefinition(name, isVisibleToClients: false, isInherited: false)
 				.WithProviders(UserSettingValueProvider.ProviderName));
 	}

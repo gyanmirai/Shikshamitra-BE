@@ -258,7 +258,7 @@ public class AdmissionFormInheritanceService(
 				section.Fields.RemoveAll(field => field.BindingType == AdmissionFormBindingType.System &&
 					field.BindingKey is "Applicant.FirstName" or "Applicant.MiddleName" or "Applicant.LastName");
 		var composition = AdmissionFormInheritanceComposer.Compose(registrationSchema, Convert<AdmissionFormSchema>(inquiry), policy,
-			registration.CoreFieldPolicyVersion);
+			registration.CoreFieldPolicyVersion, allowMissingPlacementSections: publicSourceProjection);
 		var definition = Convert<AdmissionFormDto>(composition.Definition);
 		definition.CoreFieldPolicyVersion = registration.CoreFieldPolicyVersion;
 		definition.PrintSettings = AdmissionFormMetadataStore.NormalizePrintSettings(registration.PrintSettings);
@@ -345,6 +345,7 @@ public class AdmissionFormInheritanceService(
 
 	private static AdmissionFormDto DraftDefinition(CreateUpdateAdmissionFormDto input, Guid id)
 	{
+		AdmissionFormMetadataStore.NormalizeInquirySectionPlacements(input);
 		var node = JsonSerializer.SerializeToNode(input, JsonOptions)!.AsObject();
 		node["id"] = id;
 		foreach (var section in node["sections"]!.AsArray())

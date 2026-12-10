@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace ShikshaMitra.Settings;
 
 public static class ToastPreferenceSettings
@@ -9,6 +11,9 @@ public static class ToastPreferenceSettings
 	public const string DefaultButtonMode = "ok-and-cancel";
 	public const int DefaultDisplayTime = 5000;
 	public const string UntilDismissed = "until-dismissed";
+	public static IReadOnlyList<string> Severities { get; } = ["success", "error", "warning", "info"];
+
+	public static string Notification(string severity) => $"ShikshaMitra.Appearance.Notification.{severity}";
 
 	public static bool IsPosition(string? value) =>
 		value is "top-start" or "top-center" or "top-end" or "middle-center" or "bottom-start" or "bottom-center" or "bottom-end";

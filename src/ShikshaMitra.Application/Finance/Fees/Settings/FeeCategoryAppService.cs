@@ -397,9 +397,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 
 		if (feeCategory.IsActive != input.IsActive)
 		{
-			if (!input.IsActive && (await GetUsedFeeHeadIdsAsync(feeHeads.Select(x => x.Id).ToList())).Count > 0)
-				throw new BusinessException(FinanceFeeCategoryErrorCodes.CannotArchiveInUse);
-
+			// Category status controls new setup choices. Existing references retain their fee heads.
 			feeCategory.SetStatus(input.IsActive, input.DeactivationReason);
 			if (!input.IsActive)
 				feeCategory.SetProperty(ArchivePreservedFeeHeadStatusesProperty, true);

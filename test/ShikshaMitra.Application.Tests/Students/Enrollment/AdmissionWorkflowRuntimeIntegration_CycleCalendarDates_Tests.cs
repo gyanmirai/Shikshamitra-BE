@@ -137,10 +137,16 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var retained = await service.UpdateWindowAsync(retainedCycle.Id, retainStart);
 		retained.StartDate.ShouldBe(historicalStart);
 		retained.EndDate.ShouldBe(retainStart.EndDate);
-		retainStart.StartDate = historicalStart.AddDays(1);
-		retainStart.ConcurrencyStamp = retained.ConcurrencyStamp;
-		(await Should.ThrowAsync<Volo.Abp.BusinessException>(() => service.UpdateWindowAsync(retainedCycle.Id, retainStart)))
-			.Code.ShouldBe(AdmissionErrorCodes.CycleWindowDateTooEarly);
+		var correctedDate = historicalStart.AddDays(-1);
+		var corrected = await service.UpdateWindowAsync(retainedCycle.Id, new UpdateAdmissionCycleWindowDto
+		{
+			StartDate = correctedDate,
+			EndDate = correctedDate,
+			Reason = "Correct the recorded dates",
+			ConcurrencyStamp = retained.ConcurrencyStamp
+		});
+		var correctedCalendarDate = correctedDate.ToString("yyyy-MM-dd");
+		await AssertStoredCalendarDates(corrected.Id, correctedCalendarDate, correctedCalendarDate);
 
 		async Task AssertStoredCalendarDates(Guid id, string expectedStart, string expectedEnd)
 		{

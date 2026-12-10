@@ -59,6 +59,7 @@ public class AdmissionFormSchemaField
 	public string? BindingKey { get; set; }
 	public string? FieldIdentity { get; set; }
 	public bool? TemplateParentAttestation { get; set; }
+	public Dictionary<Guid, string>? InquirySectionPlacements { get; set; }
 	public AdmissionFormInheritedOrigin? InheritedFrom { get; set; }
 	public string? Placeholder { get; set; }
 	public string? HelpText { get; set; }

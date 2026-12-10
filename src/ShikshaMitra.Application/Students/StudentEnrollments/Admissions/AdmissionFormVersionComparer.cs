@@ -91,6 +91,8 @@ internal static class AdmissionFormVersionComparer
 	{
 		field.Label, field.FieldType, field.BindingType, field.BindingKey, field.Required, field.ReadOnly,
 		field.DisplayOrder, field.Placeholder, field.HelpText, field.DefaultValue, field.Translations,
+		InquirySectionPlacements = field.InquirySectionPlacements?.OrderBy(placement => placement.Key)
+			.Select(placement => new { placement.Key, SectionCode = placement.Value.ToUpperInvariant() }),
 		Options = Rule(field.OptionsJson), Validation = Rule(field.ValidationJson),
 		Visibility = Rule(field.VisibilityRuleJson), RequiredRule = Rule(field.RequiredRuleJson)
 	};

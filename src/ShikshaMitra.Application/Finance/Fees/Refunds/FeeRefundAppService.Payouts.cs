@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
@@ -68,10 +69,15 @@ public partial class FeeRefundAppService
             input.Amount != request.ApprovedAmount ||
             input.PaymentDate == default || string.IsNullOrWhiteSpace(reference))
             throw new BusinessException(FeeRefundErrorCodes.InsufficientRefundBalance);
+        var policy = string.IsNullOrWhiteSpace(request.PolicySnapshotJson) ? null
+            : JsonSerializer.Deserialize<RefundPolicySnapshot>(request.PolicySnapshotJson);
         var category = await routingManager.RequireCategoryAsync(request.AcademicYearId,
-            input.ExpenseCategoryId, TransactionType.Expense);
+            input.ExpenseCategoryId, TransactionType.Expense,
+            retainingReference: input.ExpenseCategoryId == request.ExpenseCategoryId ||
+                input.ExpenseCategoryId == policy?.ExpenseCategoryId);
         var bank = input.Method == "Cash" ? null : await routingManager.RequireBankAsync(request.AcademicYearId,
-            input.BankAccountId, input.PaymentDate);
+            input.BankAccountId, input.PaymentDate,
+            retainingReference: input.BankAccountId == storedPayout?.BankAccountId);
         if (pendingPayout != null && (pendingPayout.Method != input.Method ||
             pendingPayout.Amount != input.Amount || pendingPayout.ExternalReference != reference ||
             (pendingPayout.SettlementDate - input.PaymentDate).Duration() > TimeSpan.FromMilliseconds(1)))

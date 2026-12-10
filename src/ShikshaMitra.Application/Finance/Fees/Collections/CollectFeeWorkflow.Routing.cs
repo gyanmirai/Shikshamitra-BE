@@ -23,7 +23,8 @@ public partial class CollectFeeWorkflow
    async Task<TransactionCategory> RequireIncomeCategoryAsync(Guid? id)
    {
      if (id.HasValue && categories.TryGetValue(id.Value, out var existing)) return existing;
-     var category = await routingManager.RequireCategoryAsync(input.AcademicYearId, id, TransactionType.Income);
+     var category = await routingManager.RequireCategoryAsync(input.AcademicYearId, id, TransactionType.Income,
+       retainingReference: true);
      categories.Add(category.Id, category);
      return category;
    }

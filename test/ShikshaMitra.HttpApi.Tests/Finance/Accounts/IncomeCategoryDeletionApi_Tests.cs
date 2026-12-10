@@ -150,9 +150,12 @@ public class IncomeCategoryDeletionApi_Tests(FinanceRoutingApiTestFactory factor
 		await EnsureAcademicScopeAsync();
 		var category = await CreateCategoryAsync();
 		var id = category.GetProperty("id").GetGuid();
-		await DeactivateCategoryAsync(category);
-		var beforeReference = await GetAndReadAsync<JsonElement>($"/api/income-categories/{id}");
-		beforeReference.GetProperty("canDelete").GetBoolean().ShouldBeTrue();
+		if (!activeFeeHead)
+		{
+			await DeactivateCategoryAsync(category);
+			var beforeReference = await GetAndReadAsync<JsonElement>($"/api/income-categories/{id}");
+			beforeReference.GetProperty("canDelete").GetBoolean().ShouldBeTrue();
+		}
 		await WithTenantUowAsync(async provider =>
 		{
 			var categories = provider.GetRequiredService<IRepository<FeeCategory, Guid>>();
@@ -163,6 +166,7 @@ public class IncomeCategoryDeletionApi_Tests(FinanceRoutingApiTestFactory factor
 			if (!activeFeeHead) head.SetActiveStatus(false, "Historical dependency");
 			await provider.GetRequiredService<IRepository<FeeHead, Guid>>().InsertAsync(head, autoSave: true);
 		});
+		if (activeFeeHead) await DeactivateCategoryAsync(category);
 
 		var response = await Client.DeleteAsync($"/api/income-categories/{id}");
 		response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -170,6 +174,7 @@ public class IncomeCategoryDeletionApi_Tests(FinanceRoutingApiTestFactory factor
 		problem.ShouldContain("Finance:Accounts:Settings:CategoryInUse");
 		problem.ShouldContain("Used by fee heads.");
 		var detail = await GetAndReadAsync<JsonElement>($"/api/income-categories/{id}");
+		detail.GetProperty("isActive").GetBoolean().ShouldBeFalse();
 		detail.GetProperty("isUsedInDownstream").GetBoolean().ShouldBeTrue();
 		detail.GetProperty("deletionBlockedReason").GetString().ShouldBe("Used by fee heads.");
 		detail.GetProperty("canDelete").GetBoolean().ShouldBeFalse();

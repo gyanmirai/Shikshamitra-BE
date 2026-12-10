@@ -23,6 +23,8 @@ public class AdmissionDocumentVerificationAppService(AdmissionDocumentReadServic
 	public Task<AdmissionDocumentVerificationDto> UploadAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentUploadInput input) => commands.UploadAsync(applicationId, stageInstanceId, code, input);
 	[Authorize(Permissions.RecordOriginal)]
 	public Task<AdmissionDocumentVerificationDto> RecordOriginalAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentActionInput input) => commands.RecordOriginalAsync(applicationId, stageInstanceId, code, input);
+	[Authorize(Permissions.Add)]
+	public Task<AdmissionDocumentVerificationDto> RecordPhysicalReceiptAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentActionInput input) => commands.RecordPhysicalReceiptAsync(applicationId, stageInstanceId, code, input);
 	[Authorize(Permissions.Waive)]
 	public Task<AdmissionDocumentVerificationDto> WaiveAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentWaiverInput input) => commands.WaiveAsync(applicationId, stageInstanceId, code, input);
 	[Authorize(Permissions.Review)]

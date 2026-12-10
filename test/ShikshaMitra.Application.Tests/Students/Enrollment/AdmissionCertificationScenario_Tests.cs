@@ -17,7 +17,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
-	private static readonly DateTime CertificationBirthDate = new(2016, 4, 12);
+	// The shared Grade 5 offering requires age 10 at the academic-year start on 1 April 2026.
+	private static readonly DateTime CertificationBirthDate = new(2016, 3, 12);
 
 	[Fact]
 	public Task Certification_onboarding_settings_accept_a_GSEB_school_level_and_reject_invalid_coverage() =>

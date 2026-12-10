@@ -443,7 +443,7 @@ Seat is not selectable in new workflow drafts. Published workflow versions and a
 
 For those historical journeys, capacity, expiry, and waitlist facts remain server-computed. Confirm, renew, release, promote, or adjust capacity only when the returned server capability permits it; every action records immutable history. Staff should refresh and retry after a concurrency conflict instead of overwriting a newer allocation decision.
 
-Admission Offering details no longer configure rooms or show admission capacity. Staff/public Inquiry and Registration intake are independent of room and historical Seat-pool occupancy. Historical Seat-stage actions still govern their own later workflow step; actual Student Setup division placement still enforces division strength and live reservations. Shared division-derived class capacity remains future backlog only.
+Admission Offering details no longer configure rooms or show admission capacity. Staff/public Inquiry and Registration intake are independent of room and historical Seat-pool occupancy. Historical Seat-stage actions still govern their own later workflow step. Student Setup saves the selected division without holding a seat. Activation checks current capacity against active enrollments, and staff select another available division if it is full. Shared division-derived class capacity remains future backlog only.
 ## Student dashboard reads
 
 1. Authenticate with Dashboard.View; resolve an active user and role membership from the tenant database.

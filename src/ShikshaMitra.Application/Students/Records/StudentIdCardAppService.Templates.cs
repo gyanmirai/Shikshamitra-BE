@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Common.IdentityCards;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp;
@@ -31,6 +32,13 @@ public partial class StudentIdCardAppService
 	{
 		await EnsureTemplateActorAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.View);
 		return (await VisibleTemplatesAsync([await LoadTemplateAsync()])).Single();
+	}
+	public async Task<List<StudentIdCardTextFitIssueDto>> CheckTemplateTextFitAsync(StudentIdCardTemplateDto input)
+	{
+		await EnsureTemplateActorAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add);
+		if (input.SchemaVersion != 2 || (input.Fields?.Count != 0 && !StudentIdCardDesign.HasValidStudentFields(input.Fields, 2)))
+			throw new BusinessException("Students:Records:InvalidIdTemplate");
+		return StudentIdCardDesign.CheckTemplateTextFit(StudentIdCardDesign.ParseLayout(input), input).ToList();
 	}
 	public async Task<StudentIdCardTemplateDto> CreateTemplateAsync(StudentIdCardTemplateDto input)
 	{
@@ -148,7 +156,12 @@ public partial class StudentIdCardAppService
 			!StudentIdCardDesign.HasValidStudentFields(input.Fields, input.SchemaVersion)) throw new BusinessException("Students:Records:InvalidIdTemplate");
 		if (input.SchemaVersion is not (1 or 2) || (input.SchemaVersion == 1 && (input.BackSideEnabled || input.LayoutJson != null || input.PrintSettingsJson != null || input.Signature != null)))
 			throw new BusinessException("Students:Records:InvalidIdTemplate");
-		if (input.SchemaVersion == 2) _ = StudentIdCardDesign.Resolve(input);
+		if (input.SchemaVersion == 2)
+		{
+			var (layout, _) = StudentIdCardDesign.Resolve(input);
+			var issue = StudentIdCardDesign.CheckTemplateTextFit(layout, input).FirstOrDefault();
+			if (issue != null) throw IdentityCardGeometry.Invalid(issue.Message);
+		}
 		if (input.Selection is { } selection && (!ValidSelectionMembers(selection) || new[] { selection.BoardIds, selection.MediumIds, selection.StandardIds, selection.DivisionIds, selection.StudentIds }.Any(ids => ids.Count > 100)))
 			throw new BusinessException("Students:Records:InvalidIdTemplate");
 	}

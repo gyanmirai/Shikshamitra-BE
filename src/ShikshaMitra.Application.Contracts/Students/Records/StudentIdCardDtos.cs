@@ -36,6 +36,8 @@ public class StudentIdCardTemplateDto
 	public string? ConcurrencyStamp { get; set; }
 }
 
+public record StudentIdCardTextFitIssueDto(string Side, string ElementId, string Label, float? SmallerFontSize, string Message);
+
 public class StudentIdCardSelectionDto
 {
 	public Guid? AcademicYearId { get; set; }
@@ -103,6 +105,7 @@ public interface IStudentIdCardAppService : IApplicationService
 	Task<ShikshaMitra.Common.IdentityCards.IdentityCardPhotoDto> GetPhotoAsync(Guid studentId);
 	Task<List<StudentIdCardTemplateDto>> GetTemplatesAsync();
 	Task<StudentIdCardTemplateDto> GetTemplateByIdAsync(Guid id);
+	Task<List<StudentIdCardTextFitIssueDto>> CheckTemplateTextFitAsync(StudentIdCardTemplateDto input);
 	Task<StudentIdCardTemplateDto> CreateTemplateAsync(StudentIdCardTemplateDto input);
 	Task<StudentIdCardTemplateDto> UpdateTemplateAsync(Guid id, StudentIdCardTemplateDto input);
 	Task DeleteTemplateAsync(Guid id);

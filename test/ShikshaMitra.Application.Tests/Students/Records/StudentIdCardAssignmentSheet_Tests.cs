@@ -6,12 +6,56 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using ShikshaMitra.Common.IdentityCards;
 using Shouldly;
+using Volo.Abp;
 using Xunit;
 
 namespace ShikshaMitra.Students.Records;
 
 public class StudentIdCardAssignmentSheet_Tests
 {
+	[Fact]
+	public void Template_checks_static_back_text_and_ignores_inactive_layers()
+	{
+		var template = new StudentIdCardTemplateDto
+		{
+			SchemaVersion = 2, BackSideEnabled = true,
+			LayoutJson = """
+				{"width":428,"height":270,"widthMm":85.6,"heightMm":53.98,
+				 "front":{"elements":[{"id":"hidden","type":"text","value":"Hidden text","w":1,"h":1,"visible":false},
+				 {"id":"transparent","type":"text","value":"Transparent text","w":1,"h":1,"opacity":0}]},
+				 "back":{"elements":[{"id":"note","label":"Return note","type":"text","fieldKey":"static",
+				 "value":"Return to the office","w":90,"h":15,"style":{"fontSize":20}}]}}
+				"""
+		};
+		var layout = StudentIdCardDesign.ParseLayout(template);
+		var issue = StudentIdCardDesign.CheckTemplateTextFit(layout, template).ShouldHaveSingleItem();
+		issue.Label.ShouldBe("Return note");
+		issue.Side.ShouldBe("back");
+		layout.Back!.Elements[0].Style.FontSize = issue.SmallerFontSize.ShouldNotBeNull();
+		StudentIdCardDesign.CheckTemplateTextFit(layout, template).ShouldBeEmpty();
+		layout.Back.Elements[0].Style.FontSize = 20;
+		template.BackSideEnabled = false;
+		StudentIdCardDesign.CheckTemplateTextFit(layout, template).ShouldBeEmpty();
+	}
+
+	[Fact]
+	public void Assignment_reports_the_element_and_student_for_record_specific_overflow()
+	{
+		var template = new StudentIdCardTemplateDto
+		{
+			SchemaVersion = 2, Fields = ["GRNumber"],
+			LayoutJson = """
+				{"width":428,"height":270,"widthMm":85.6,"heightMm":53.98,
+				 "front":{"elements":[{"id":"gr","label":"GR number","type":"text","fieldKey":"GRNumber",
+				 "w":40,"h":15,"style":{"fontSize":10}}]}}
+				"""
+		};
+		StudentIdCardDesign.CheckTemplateTextFit(StudentIdCardDesign.ParseLayout(template), template).ShouldBeEmpty();
+		var error = Should.Throw<BusinessException>(() => StudentIdCardDesign.PrepareAssignmentText(template,
+			new() { ["StudentName"] = "Synthetic Student", ["GRNumber"] = "GR-UNUSUALLY-LONG-123456789" }, null));
+		error.Data["detail"].ShouldBeOfType<string>().ShouldContain("'GR number' on the front for student 'Synthetic Student'");
+	}
+
 	[Fact]
 	public void Assignment_artwork_omits_print_placeholders_and_redundant_classic_year()
 	{

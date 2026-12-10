@@ -46,6 +46,7 @@ public class FinanceReportAppService(
             {
                 Id = type,
                 Label = type,
+                GroupingOptions = FinanceReportGrouping.Options(type),
                 YearWideOnly = FinanceReportRequestGuard.RequiresAcademicYearWideScope(type) ||
                     (type == FinanceReportTypes.FeeDemandSummary && scope.SummaryYearWide)
             }).ToList(),
@@ -94,6 +95,8 @@ public class FinanceReportAppService(
     public async Task<FinanceReportExportCreateResponseDto> CreateExportAsync(FinanceReportRequestDto input)
     {
         var executionScope = await reportScopeService.AuthorizeAndNormalizeAsync(input);
+        if (executionScope.Pdf is { } pdf && executionScope.OutstandingReport == null)
+            await AddPdfMasterFiltersAsync(pdf, input.Filters);
         var tenantId = CurrentTenant.Id;
         var userId = CurrentUser.Id ?? throw new UnauthorizedAccessException();
         var jobId = GuidGenerator.Create();
@@ -130,6 +133,30 @@ public class FinanceReportAppService(
             JobId = job.Id,
             Status = job.Status
         };
+    }
+
+    private async Task AddPdfMasterFiltersAsync(FinanceReportPdfScope pdf, FinanceReportFilterDto filters)
+    {
+        var years = pdf.FilterAcademicYearIds;
+        if (filters.FeeHeadIds is { Count: > 0 } heads)
+        {
+            var ids = heads.ToArray();
+            var names = await queries.ToListAsync((await feeHeads.GetQueryableAsync())
+                .Where(head => Enumerable.Contains(ids, head.Id) && Enumerable.Contains(years, head.AcademicYearId))
+                .Select(head => head.Name));
+            FinanceReportPdfMetadata.Add(pdf.AppliedFilters, "Fee head", names.Count == 0 ? ["Unavailable fee head"] : names);
+        }
+
+        if (filters.ReceiptBookIds is { Count: > 0 } books)
+        {
+            var ids = books.ToArray();
+            var organizations = pdf.FilterOrganizationIds;
+            var names = await queries.ToListAsync((await receiptBooks.GetQueryableAsync())
+                .Where(book => Enumerable.Contains(ids, book.Id) && Enumerable.Contains(years, book.AcademicYearId)
+                    && Enumerable.Contains(organizations, book.MediumStageId))
+                .Select(book => book.Name));
+            FinanceReportPdfMetadata.Add(pdf.AppliedFilters, "Receipt book", names.Count == 0 ? ["Unavailable receipt book"] : names);
+        }
     }
 
     public async Task<List<FinanceReportExportDto>> GetExportsAsync()

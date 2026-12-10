@@ -1,11 +1,13 @@
 using System;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
@@ -28,7 +30,29 @@ public class AcademicSetupValidationFactory : ShikshaMitraApiTestFactory
 {
 	protected override bool InitializeTestData => false;
 
-	public async Task<Guid> SeedStageAsync(Guid? tenantId = null)
+	public async Task<Guid> SeedStageAsync(Guid? tenantId = null) => (await SeedHierarchyAsync(tenantId, true)).StageId;
+
+	public async Task<Guid> SeedBoardAsync(bool withMedium = false, Guid? tenantId = null) =>
+		(await SeedHierarchyAsync(tenantId, withMedium)).BoardId;
+
+	public async Task SetBoardAttendancePolicyAsync(Guid boardId)
+	{
+		using var scope = Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var board = await services.GetRequiredService<IEducationBoardRepository>().GetAsync(boardId);
+		var policy = new AttendancePolicy
+		{
+			Exceptions = [new() { Id = Guid.NewGuid(), Name = "Board attendance", BoardId = boardId }]
+		};
+		await services.GetRequiredService<IRepository<StudentAttendanceConfiguration, Guid>>()
+			.InsertAsync(new(Guid.NewGuid(), tenantId, board.AcademicYearId, policy.ToJson()));
+		await unit.CompleteAsync();
+	}
+
+	private async Task<(Guid BoardId, Guid StageId)> SeedHierarchyAsync(Guid? tenantId, bool withMedium)
 	{
 		tenantId ??= Guid.Parse(TestAuthHandler.TestTenantId);
 		using var scope = Services.CreateScope();
@@ -62,12 +86,17 @@ public class AcademicSetupValidationFactory : ShikshaMitraApiTestFactory
 		await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, autoSave: true);
 		var board = await services.GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE);
 		await services.GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(board, autoSave: true);
+		if (!withMedium)
+		{
+			await unit.CompleteAsync();
+			return (board.Id, Guid.Empty);
+		}
 		var medium = await services.GetRequiredService<EducationMediumManager>().CreateAsync(board.Id, "English");
 		await services.GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(medium, autoSave: true);
 		var stage = await services.GetRequiredService<EducationMediumStageManager>().CreateAsync(medium.Id, "Primary");
 		await services.GetRequiredService<IRepository<EducationMediumStage, Guid>>().InsertAsync(stage);
 		await unit.CompleteAsync();
-		return stage.Id;
+		return (board.Id, stage.Id);
 	}
 
 	public async Task<long> CountStandardsAsync(Guid stageId)
@@ -112,6 +141,66 @@ public class AcademicSetupValidationApi_Tests(AcademicSetupValidationFactory fac
 			startDate = new DateTime(2026, 4, 1), endDate = new DateTime(2027, 3, 31) });
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
 		(await response.Content.ReadAsStringAsync()).ShouldContain(EducationBoardNames.InvalidType);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Board_edit_usage_should_match_the_update_guard(bool withMedium)
+	{
+		using var client = factory.CreateClient();
+		var board = await factory.SeedBoardAsync(withMedium);
+		var path = $"/api/app/education-board/{board}";
+		var preview = await client.GetFromJsonAsync<JsonElement>($"{path}/edit-impact");
+		if (withMedium)
+		{
+			preview.GetArrayLength().ShouldBe(1);
+			preview[0].GetProperty("label").GetString().ShouldBe("Mediums of instruction");
+			preview[0].GetProperty("count").GetInt32().ShouldBe(1);
+		}
+		else
+		{
+			preview.GetArrayLength().ShouldBe(0);
+		}
+
+		var original = (await client.GetFromJsonAsync<EducationBoardDto>(path))!;
+		var response = await client.PutAsJsonAsync(path, new {
+			type = EducationBoardType.GSEB, original.AcademicYearId,
+			startDate = new DateTime(2026, 4, 1), endDate = new DateTime(2027, 3, 31) });
+		if (withMedium)
+		{
+			var body = await response.Content.ReadAsStringAsync();
+			response.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
+			body.ShouldContain("ShikshaMitra.TenantSettings:EducationBoardInUse");
+			body.ShouldContain("Remove or reassign the board's uses before editing it.");
+		}
+		else
+		{
+			response.EnsureSuccessStatusCode();
+		}
+		var saved = (await client.GetFromJsonAsync<EducationBoardDto>(path))!;
+		saved.Type.ShouldBe(withMedium ? EducationBoardType.CBSE : EducationBoardType.GSEB);
+	}
+
+	[Fact]
+	public async Task A_board_reference_added_after_the_preview_should_block_the_save()
+	{
+		using var client = factory.CreateClient();
+		var board = await factory.SeedBoardAsync();
+		var path = $"/api/app/education-board/{board}";
+		var preview = await client.GetFromJsonAsync<JsonElement>($"{path}/edit-impact");
+		preview.GetArrayLength().ShouldBe(0);
+
+		await factory.SetBoardAttendancePolicyAsync(board);
+
+		var original = (await client.GetFromJsonAsync<EducationBoardDto>(path))!;
+		var response = await client.PutAsJsonAsync(path, new {
+			type = EducationBoardType.GSEB, original.AcademicYearId,
+			startDate = new DateTime(2026, 4, 1), endDate = new DateTime(2027, 3, 31) });
+		response.StatusCode.ShouldBe(HttpStatusCode.Conflict, await response.Content.ReadAsStringAsync());
+		var updatedPreview = await client.GetFromJsonAsync<JsonElement>($"{path}/edit-impact");
+		updatedPreview.GetArrayLength().ShouldBe(1);
+		updatedPreview[0].GetProperty("label").GetString().ShouldBe("Student attendance policies");
 	}
 
 	[Theory]

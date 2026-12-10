@@ -47,7 +47,7 @@ public class FeeCollectionBatchwiseBuilder(
         var targetYearIds = targetAcademicYears.Select(x => x.Id).ToList();
 
         var receiptBooks = await asyncExecuter.ToListAsync(await receiptBookRepository.GetQueryableAsync());
-        var rbMap = receiptBooks.ToDictionary(r => r.Id, r => r.Name);
+        var rbMap = receiptBooks.ToDictionary(r => r.Id);
 
         var receiptsQuery = FinanceReportPayerQueryService.FilterReceipts(await feePaymentReceiptRepository.GetQueryableAsync(), payers)
             .Where(r => targetYearIds.Contains(r.AcademicYearId));
@@ -108,7 +108,7 @@ public class FeeCollectionBatchwiseBuilder(
 
             var row = new Dictionary<string, string?>
             {
-                { "ReceiptBook", rbMap.GetValueOrDefault(rbId, "Unknown") }
+                { "ReceiptBook", rbMap.GetValueOrDefault(rbId)?.Name ?? "Unknown" }
             };
 
             foreach (var year in targetAcademicYears)
@@ -126,6 +126,8 @@ public class FeeCollectionBatchwiseBuilder(
                     row[$"Total_{year.Id}"] = "0.00";
                 }
             }
+            if (request.Filters.GroupBy == "organization")
+                FinanceReportGrouping.Stamp(row, "Organization", rbMap.GetValueOrDefault(rbId)?.MediumStageId.ToString());
             rows.Add(row);
         }
 

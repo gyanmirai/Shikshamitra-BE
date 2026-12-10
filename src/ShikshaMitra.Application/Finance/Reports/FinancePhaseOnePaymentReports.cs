@@ -135,12 +135,15 @@ public class FinancePhaseOnePaymentReports(
                 continue;
             var linked = byId.GetValueOrDefault(receipt.LinkedProvisionalReceiptId ?? receipt.LinkedFinalReceiptId ?? Guid.Empty);
             var corrected = status is "Rejected" or "Reversed";
-            rows.Add(receipt.ReceiptNumber, receipt.ReceiptDate, books.GetValueOrDefault(receipt.ReceiptBookId ?? Guid.Empty),
+            var row = rows.Add(receipt.ReceiptNumber, receipt.ReceiptDate, books.GetValueOrDefault(receipt.ReceiptBookId ?? Guid.Empty),
                 payer.DisplayName, classes.GetValueOrDefault(payer.StandardId ?? Guid.Empty),
                 divisions.GetValueOrDefault(payer.DivisionId ?? Guid.Empty), receipt.ReceiptScope, kind, status,
                 (decimal)receipt.TotalPaidAmount, linked?.ReceiptNumber,
                 corrected ? transaction.ReceiptNumber : null, corrected ? receipt.Remarks : null,
                 corrected ? actors.GetValueOrDefault(receipt.LastModifierId ?? Guid.Empty) : null);
+            if (filters.GroupBy == "receiptBook")
+                FinanceReportGrouping.Stamp(row, "Book", receipt.ReceiptBookId?.ToString());
+            FinanceReportGrouping.StampPlacement(row, filters, payer);
         }
     }
 
@@ -222,13 +225,16 @@ public class FinancePhaseOnePaymentReports(
                     string.Join(", ", official.Where(r => evidence.Any(p => p.Id == r.LinkedProvisionalReceiptId)).Select(r => r.ReceiptNumber)),
                     status == "Rejected" ? decision?.Remarks : null);
             else
-                rows.Add(transaction.Id, instrument.PaymentDate, payer.DisplayName,
+            {
+                var row = rows.Add(transaction.Id, instrument.PaymentDate, payer.DisplayName,
                     payer.FinanceFeeAccountId.HasValue ? "Applicant account" : "Student",
                     classes.GetValueOrDefault(payer.StandardId ?? Guid.Empty), divisions.GetValueOrDefault(payer.DivisionId ?? Guid.Empty),
                     instrument.PaymentMethod, reference, instrument.Amount, status, collector,
                     string.Join(", ", documents.Where(r => r.ReceiptBookId.HasValue)
                         .Select(r => books.GetValueOrDefault(r.ReceiptBookId!.Value)).OfType<string>().Distinct().Order()),
                     string.Join(", ", documents.Select(r => r.ReceiptNumber).Order()));
+                FinanceReportGrouping.StampPlacement(row, filters, payer);
+            }
         }
     }
 

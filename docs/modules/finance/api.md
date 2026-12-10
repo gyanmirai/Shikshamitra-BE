@@ -536,13 +536,21 @@ The report workspace uses `GET /api/app/finance-report/options` for available re
 | Phase 1 report | Additional access | Row and date basis |
 | --- | --- | --- |
 | Fee demand and collection summary | Academic year-wide scope, or scoped `Finance.Fees.FeeCollections.View` | Class/division or fee head. Current amounts across installments selected by demand date. |
-| Outstanding fees and ageing | `Finance.Fees.FeeCollections.View` | Unpaid installment. Age uses the current school date and the canonical bill and due dates. |
+| Outstanding fees and ageing | `Finance.Fees.FeeCollections.View` | One row per installment with a positive balance. Age uses the current school date and the canonical bill and due dates. |
 | Student fee statement | `Finance.Fees.FeeCollections.View` | Installment for one scoped student or applicant account, using current balances. |
 | Daily collection register | `Finance.Fees.FeeCollections.View` | Payment instrument, using its payment date in India Standard Time. |
 | Receipt register and corrections | `Finance.Fees.InvoiceReceipt.View` | Receipt document, using its issue date. Linked provisional and official documents have separate rows. |
 | Payment verification and clearing ageing | `Finance.Accounts.Reconciliation.View` | Non-cash instrument, using its payment date or recorded verification decision date. |
 
 Each Phase 1 request selects one academic year. The Reports permission is required throughout. Legacy reports remain available with the source feature's View permission and their existing scope rules. Payment references are masked in report rows and exports. Dates on balance reports filter the installment population, and the balance date identifies the current snapshot.
+
+Each report returned by `/options` includes its ordered `groupingOptions`. The first option is the default. Existing row layouts remain the default, including the class/division breakdown for the fee demand summary. The request accepts only the grouping IDs advertised for that report. Report sections are built over the full filtered result before paging, and preview returns the section spans that overlap the current page. PDF and Excel show the selected sections while retaining their report's row grain and amounts.
+
+All Fees and Accounts report PDFs share the Institute Setup header and landscape table layout. The header uses the School Identity logo for a single organization and the institute logo setting for reports spanning organizations. Hidden or unavailable logos leave the school name and public details centered. The PDF includes report metadata, selected filters, repeating table and group headings, and page numbers.
+
+Outstanding fees accepts `filters.groupBy` values `classDivision`, `organizationClassDivision`, and `feeHead`. Omitting the value selects a flat report. Preview includes the applied filter labels, group spans for the current page, and decimal totals over the full filtered result. The PDF shows group subtotals and a grand total for positive-balance dues. Excel uses the same detail ordering and retains the existing worksheet columns. Exports read current balances when the job runs.
+
+Collection group needs a persisted Finance Setup entity and a due-to-group relationship. Receipt register grouping uses the receipt's saved book ID. Receipt book grouping of outstanding dues needs a reliable assignment for each due, including legacy dues and one-time charges with no payment. The retired fee-structure book fields do not cover the full due population. The older collection group-wise Fee Status form has no report endpoint for a paid/unpaid installment matrix.
 
 | Family              | Controller path                                            |
 | ------------------- | ---------------------------------------------------------- |

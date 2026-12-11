@@ -43,6 +43,9 @@ The student and guardian experience starts from the published timetable. The
 selected date shows its class periods in timetable order, using each timetable
 card's subject title and any matching approved daily lesson plan and teacher
 diary for the chapter and topic.
+The student and guardian experience starts with enrolled subjects from
+`GET /api/mobile/v1/academics/homework/subjects`, the shared published-subject
+read. Notes load for the selected school-calendar date across the student's assigned subjects.
 
 | Route under `/api/mobile/v1/academics/lecture-notes` | Response |
 | --- | --- |

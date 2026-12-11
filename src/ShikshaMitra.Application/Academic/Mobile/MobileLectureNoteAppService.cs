@@ -40,7 +40,7 @@ public class MobileLectureNoteAppService(
         if (assignments.Count == 0) throw new EntityNotFoundException(typeof(AssignedSubject), subjectId);
         var query = await VisibleDiariesAsync(placement, [subjectId]);
         var count = await AsyncExecuter.CountAsync(query);
-        var skip = (int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue);
+        var skip = (int) Math.Min((long) (input.PageNumber - 1) * input.PageSize, int.MaxValue);
         var rows = await AsyncExecuter.ToListAsync(query
             .OrderByDescending(x => x.Diary.ActualDate).ThenByDescending(x => x.Diary.Id)
             .Skip(skip).Take(input.PageSize)
@@ -48,8 +48,11 @@ public class MobileLectureNoteAppService(
         var names = await ChapterNamesAsync(placement, assignments, rows.Select(x => x.ChapterId).Distinct().ToArray());
         return new()
         {
-            StudentId = placement.Student.Id, AcademicYearId = placement.Year.Id, TotalCount = count,
-            PageNumber = input.PageNumber, PageSize = input.PageSize,
+            StudentId = placement.Student.Id,
+            AcademicYearId = placement.Year.Id,
+            TotalCount = count,
+            PageNumber = input.PageNumber,
+            PageSize = input.PageSize,
             Items = rows.Select(x => new MobileLectureNoteRow(x.Id, Title(x.ActualTopicCovered, x.PlanTopic), Date(x.ActualDate),
                 names.GetValueOrDefault(x.ChapterId), LectureNoteEvidenceStore.Read(x.EvidenceFiles).Count)).ToList()
         };
@@ -120,7 +123,7 @@ public class MobileLectureNoteAppService(
                 !string.IsNullOrWhiteSpace(summary) || materials.Count > 0);
         }).ToList();
         var count = rows.Count;
-        var skip = (int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue);
+        var skip = (int) Math.Min((long) (input.PageNumber - 1) * input.PageSize, int.MaxValue);
 
         return new()
         {

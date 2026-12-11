@@ -82,10 +82,10 @@ public class FinancePhaseOneDueReports(
                 WriteSummary(rows, matchingLines, today, filters.GroupBy);
                 break;
             case FinanceReportTypes.OutstandingFees:
-                WriteOutstanding(rows, matchingLines, evidence, today, filters);
+                WriteOutstanding(rows, payload, matchingLines, evidence, today, filters, scope.OutstandingReport, headMap);
                 break;
             default:
-                WriteStatement(rows, matchingLines, evidence, today);
+                WriteStatement(rows, matchingLines, evidence, today, filters);
                 break;
         }
         return rows.Finish(request, exportAllRows);
@@ -152,8 +152,9 @@ public class FinancePhaseOneDueReports(
         }
     }
 
-    private static void WriteOutstanding(FinancePhaseOneReportRows rows, IEnumerable<DueLine> lines,
-        Dictionary<Guid, DuePaymentEvidence> evidence, DateTime today, FinanceReportFilterDto filters)
+    private static void WriteOutstanding(FinancePhaseOneReportRows rows, FinanceReportPreviewDto payload,
+        IEnumerable<DueLine> lines, Dictionary<Guid, DuePaymentEvidence> evidence, DateTime today,
+        FinanceReportFilterDto filters, FinanceOutstandingReportScope? scope, Dictionary<Guid, string> feeHeads)
     {
         rows.Define(("Student", "Payer", null), ("GRNo", "Admission / GR no.", null), ("Class", "Class", null),
             ("Division", "Division", null), ("FeeHead", "Fee head", null), ("Installment", "Installment", null),
@@ -161,8 +162,8 @@ public class FinancePhaseOneDueReports(
             ("Applied", "Applied payment (INR)", "money"), ("Outstanding", "Outstanding principal (INR)", "money"),
             ("DaysOverdue", "Days overdue", "number"), ("AgeingBucket", "Ageing bucket", null),
             ("Status", "Fee status", null), ("BalanceDate", "Balance date (IST)", null));
-        foreach (var line in lines.Where(l => l.Due.OutstandingAmount > 0).OrderBy(l => l.DueDate)
-                     .ThenBy(l => l.Payer.DisplayName).ThenBy(l => l.Due.Id))
+        var matches = new List<OutstandingLine>();
+        foreach (var line in lines.Where(l => l.Due.OutstandingAmount > 0))
         {
             var days = line.DaysOverdue(today);
             var bucket = FinancePhaseOneReportRows.AgeingBucket(days);
@@ -172,14 +173,109 @@ public class FinancePhaseOneDueReports(
                 (!string.IsNullOrWhiteSpace(filters.AgeingBucket) && filters.AgeingBucket != bucket) ||
                 (!string.IsNullOrWhiteSpace(filters.Status) && filters.Status != status))
                 continue;
-            rows.Add(line.Payer.DisplayName, line.Payer.GrNo, line.Class, line.Division, line.FeeHead, line.Installment,
-                line.Due.DemandDate, line.DueDate, line.Due.NetPayableAmount, line.Due.AppliedPaymentAmount,
-                line.Due.OutstandingAmount, days, bucket, status, today);
+            matches.Add(new OutstandingLine(line, days, bucket, status));
+        }
+
+        var hierarchy = scope?.Hierarchy ?? [];
+        var organizations = hierarchy.DistinctBy(row => row.StageId).ToDictionary(row => row.StageId, row => row.StageName);
+        var placement = hierarchy.ToDictionary(row => row.StandardId);
+        var grouping = filters.GroupBy switch
+        {
+            "classDivision" => "Class → Division",
+            "organizationClassDivision" => "Organization → Class → Division",
+            "feeHead" => "Fee head",
+            _ => "No grouping"
+        };
+        Func<OutstandingLine, (Guid? Id, string Label)>[] levels = filters.GroupBy switch
+        {
+            "feeHead" => [item => (item.Line.Due.FeeHeadId, $"Fee head: {item.Line.FeeHead}")],
+            "organizationClassDivision" => [OrganizationGroup, ClassGroup, DivisionGroup],
+            "classDivision" => [ClassGroup, DivisionGroup],
+            _ => []
+        };
+        var sorted = matches.OrderBy(item => item.Line.DueDate).ThenBy(item => item.Line.Payer.DisplayName)
+            .ThenBy(item => item.Line.Due.Id).ToList();
+        var nextRow = 0;
+        var groups = WriteGroups(sorted, 0);
+        payload.Outstanding = new FinanceOutstandingReportDto(scope?.AcademicYear ?? "", DateOnly.FromDateTime(today),
+            grouping, OutstandingFilters(filters, hierarchy, feeHeads), groups, Total(matches));
+        (Guid?, string) OrganizationGroup(OutstandingLine item)
+        {
+            var payer = item.Line.Payer;
+            var id = payer.OrganizationId ?? placement.GetValueOrDefault(payer.StandardId ?? Guid.Empty)?.StageId;
+            return (id, $"Organization: {organizations.GetValueOrDefault(id ?? Guid.Empty) ?? "Unassigned"}");
+        }
+
+        static (Guid?, string) ClassGroup(OutstandingLine item) =>
+            (item.Line.Payer.StandardId, $"Class: {item.Line.Class ?? "Unassigned"}");
+
+        static (Guid?, string) DivisionGroup(OutstandingLine item) =>
+            (item.Line.Payer.DivisionId, $"Division: {item.Line.Division ?? "Unassigned"}");
+
+        List<FinanceOutstandingGroupDto> WriteGroups(List<OutstandingLine> items, int level)
+        {
+            if (level == levels.Length)
+            {
+                foreach (var item in items)
+                {
+                    var line = item.Line;
+                    rows.Add(line.Payer.DisplayName, line.Payer.GrNo, line.Class, line.Division, line.FeeHead, line.Installment,
+                        line.Due.DemandDate, line.DueDate, line.Due.NetPayableAmount, line.Due.AppliedPaymentAmount,
+                        line.Due.OutstandingAmount, item.Days, item.Bucket, item.Status, today);
+                }
+                nextRow += items.Count;
+                return [];
+            }
+
+            var result = new List<FinanceOutstandingGroupDto>();
+            foreach (var group in items.GroupBy(item => levels[level](item).Id)
+                .OrderBy(group => levels[level](group.First()).Label).ThenBy(group => group.Key))
+            {
+                var groupRows = group.ToList();
+                var label = levels[level](groupRows[0]).Label;
+                var start = nextRow;
+                var children = WriteGroups(groupRows, level + 1);
+                result.Add(new(label, start, groupRows.Count, Total(groupRows), children));
+            }
+            return result;
+        }
+    }
+
+    private static FinanceOutstandingTotalsDto Total(List<OutstandingLine> items) => new(
+        items.Sum(item => item.Line.Due.NetPayableAmount),
+        items.Sum(item => item.Line.Due.AppliedPaymentAmount),
+        items.Sum(item => item.Line.Due.OutstandingAmount));
+
+    private static List<string> OutstandingFilters(FinanceReportFilterDto filters,
+        List<FinanceReportHierarchyOption> hierarchy, Dictionary<Guid, string> feeHeads)
+    {
+        var result = new List<string>();
+        Add("Board", hierarchy.Where(row => row.BoardId == filters.BoardId).Select(row => row.BoardName));
+        Add("Medium", hierarchy.Where(row => row.MediumId == filters.MediumId).Select(row => row.MediumName));
+        Add("Organization", hierarchy.Where(row => filters.OrganizationIds?.Contains(row.StageId) == true).Select(row => row.StageName));
+        Add("Class", hierarchy.Where(row => filters.ClassIds?.Contains(row.StandardId) == true).Select(row => row.StandardName));
+        Add("Division", hierarchy.SelectMany(row => row.Divisions)
+            .Where(division => filters.DivisionIds?.Contains(division.Id) == true).Select(division => division.Name));
+        if (filters.FeeHeadIds is { Count: > 0 })
+            Add("Fee head", filters.FeeHeadIds.Select(id => feeHeads.GetValueOrDefault(id) ?? "Unavailable fee head"));
+        Add("Installment contains", [filters.Installment]);
+        Add("Ageing bucket", [filters.AgeingBucket]);
+        Add("Fee status", [filters.Status]);
+        if (filters.FromDate is { } from && filters.ToDate is { } to)
+            Add("Demand date", [$"{from:yyyy-MM-dd} to {to:yyyy-MM-dd}"]);
+        return result;
+
+        void Add(string label, IEnumerable<string?> values)
+        {
+            var text = string.Join(", ", values.Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => value!.Trim()).Distinct().Order());
+            if (text.Length > 0)
+                result.Add($"{label}: {text}");
         }
     }
 
     private static void WriteStatement(FinancePhaseOneReportRows rows, IEnumerable<DueLine> lines,
-        Dictionary<Guid, DuePaymentEvidence> evidence, DateTime today)
+        Dictionary<Guid, DuePaymentEvidence> evidence, DateTime today, FinanceReportFilterDto filters)
     {
         rows.Define(("Payer", "Payer", null), ("GRNo", "Admission / GR no.", null), ("Class", "Class", null),
             ("Division", "Division", null), ("Date", "Demand date", null), ("DueDate", "Due date", null),
@@ -195,21 +291,25 @@ public class FinancePhaseOneDueReports(
         {
             var due = line.Due;
             var payment = evidence.GetValueOrDefault(due.Id);
-            rows.Add(line.Payer.DisplayName, line.Payer.GrNo, line.Class, line.Division, due.DemandDate, line.DueDate,
+            var row = rows.Add(line.Payer.DisplayName, line.Payer.GrNo, line.Class, line.Division, due.DemandDate, line.DueDate,
                 "Fee installment", line.Installment, line.FeeHead, due.Id, payment?.CollectionReferences, due.OriginalAmount,
                 due.ConcessionAmount, due.AdjustmentCreditAmount, due.PaidAmount, due.RefundedAmount,
                 payment?.Reversed ?? 0, due.OutstandingAmount,
                 due.OverpaymentAmount, today);
+            if (filters.GroupBy == "feeHead")
+                FinanceReportGrouping.Stamp(row, "FeeHead", due.FeeHeadId.ToString());
         }
     }
 
     private sealed record DuePaymentEvidence(double Pending, decimal Reversed, string CollectionReferences);
 
+    private sealed record OutstandingLine(DueLine Line, int Days, string Bucket, string Status);
+
     private sealed record DueLine(DueFee Due, FinanceReportPayer Payer, string FeeHead, string? Class, string? Division)
     {
         public DateTime DueDate => (Due.ScheduleDueDate ?? Due.DueDate).Date;
         public DateTime ReportDemandDate => Due.DemandDate?.Date ?? DueDate;
-        public string Installment => Due.InstallmentName ?? $"{Due.Month} {Due.Year}";
+        public string Installment => Due.GetDisplayInstallmentLabel();
         public int DaysOverdue(DateTime today) =>
             Due.OutstandingAmount > 0 && Due.IsBillGeneratedOn(today) ? Math.Max(0, (today - DueDate).Days) : 0;
     }

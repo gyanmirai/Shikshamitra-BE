@@ -79,8 +79,77 @@ public class FinanceReportScopeService(
                 .ToList(),
             AllowedWholeStandardIds = allowedRows.Where(row => HasWholeStandardAccess(row, userScope))
                 .Select(row => row.StandardId).ToList(),
-            AllowedDivisionIds = userScope.DivisionIds.ToList()
+            AllowedDivisionIds = userScope.DivisionIds.ToList(),
+            OrganizationNames = request.ReportType != FinanceReportTypes.OutstandingFees &&
+                request.Filters.GroupBy is "organization" or "organizationClassDivision"
+                ? matchingRows.DistinctBy(row => row.StageId).ToDictionary(row => row.StageId, row => row.StageName)
+                : null,
+            OutstandingReport = request.ReportType == FinanceReportTypes.OutstandingFees
+                ? OutstandingScope(academicYears, matchingRows, request.Filters)
+                : null,
+            Pdf = request.Format == "pdf" ? PdfScope(request, academicYears, allowedRows) : null
         };
+    }
+
+    private static FinanceOutstandingReportScope OutstandingScope(
+        List<AcademicYear> years, List<FinanceReportHierarchyOption> hierarchy, FinanceReportFilterDto filters)
+    {
+        var identity = SingleIdentity(MatchPlacement(hierarchy, filters));
+        return new(years.Single(year => year.Id == filters.AcademicYearIds!.Single()).Name, hierarchy,
+            identity?.BoardId, identity?.MediumId, identity?.OrganizationId);
+    }
+
+    internal static FinanceReportPdfScope PdfScope(FinanceReportRequestDto request, IReadOnlyList<AcademicYear> years,
+        IReadOnlyList<FinanceReportHierarchyOption> hierarchy)
+    {
+        var filters = request.Filters;
+        var isFeeSetup = request.ReportType == FinanceReportTypes.ClasswiseFeeSetup;
+        var requestedYears = filters.AcademicYearIds ?? [];
+        var hasYearFilter = filters.BatchId.HasValue || requestedYears.Count > 0;
+        var eligibleYears = years.Where(year =>
+            (!filters.BatchId.HasValue || filters.BatchId == year.Id) &&
+            (requestedYears.Count == 0 || requestedYears.Contains(year.Id))).ToList();
+        var eligibleYearIds = eligibleYears.Select(year => year.Id).ToHashSet();
+        var eligible = hierarchy.Where(row => eligibleYearIds.Contains(row.AcademicYearId)).ToList();
+        var covered = MatchPlacement(eligible, filters, includeDivision: !isFeeSetup).ToList();
+        var single = SingleIdentity(covered);
+        var yearNames = hasYearFilter ? eligibleYears.OrderBy(year => year.StartDate).Select(year => year.Name).ToList()
+            : single is null ? [] : [eligibleYears.Single(year => year.Id == single.AcademicYearId).Name];
+        var labels = new List<string>();
+        FinanceReportPdfMetadata.Add(labels, "Board", eligible.Where(row => row.BoardId == filters.BoardId).Select(row => row.BoardName));
+        FinanceReportPdfMetadata.Add(labels, "Medium", eligible.Where(row => row.MediumId == filters.MediumId).Select(row => row.MediumName));
+        FinanceReportPdfMetadata.Add(labels, "Organization",
+            eligible.Where(row => filters.OrganizationIds?.Contains(row.StageId) == true).Select(row => row.StageName));
+        FinanceReportPdfMetadata.Add(labels, "Class",
+            eligible.Where(row => filters.ClassIds?.Contains(row.StandardId) == true).Select(row => row.StandardName));
+        if (!isFeeSetup)
+            FinanceReportPdfMetadata.Add(labels, "Division", eligible.SelectMany(row => row.Divisions)
+                .Where(division => filters.DivisionIds?.Contains(division.Id) == true).Select(division => division.Name));
+        return new(yearNames, single, labels)
+        {
+            FilterAcademicYearIds = hasYearFilter ? eligibleYearIds.ToArray()
+                : eligible.Select(row => row.AcademicYearId).Distinct().ToArray(),
+            FilterOrganizationIds = eligible.Select(row => row.StageId).Distinct().ToArray()
+        };
+    }
+
+    private static IEnumerable<FinanceReportHierarchyOption> MatchPlacement(IEnumerable<FinanceReportHierarchyOption> hierarchy,
+        FinanceReportFilterDto filters, bool includeDivision = true) =>
+        hierarchy.Where(row =>
+            (!filters.BoardId.HasValue || filters.BoardId == row.BoardId) &&
+            (!filters.MediumId.HasValue || filters.MediumId == row.MediumId) &&
+            (filters.OrganizationIds is not { Count: > 0 } || filters.OrganizationIds.Contains(row.StageId)) &&
+            (filters.ClassIds is not { Count: > 0 } || filters.ClassIds.Contains(row.StandardId)) &&
+            (!includeDivision || filters.DivisionIds is not { Count: > 0 } ||
+                row.Divisions.Any(division => filters.DivisionIds.Contains(division.Id))));
+
+    private static FinanceReportIdentityScope? SingleIdentity(IEnumerable<FinanceReportHierarchyOption> hierarchy)
+    {
+        var organizations = hierarchy.DistinctBy(row => (row.AcademicYearId, row.StageId)).Take(2).ToList();
+        if (organizations.Count != 1)
+            return null;
+        var row = organizations[0];
+        return new(row.AcademicYearId, row.BoardId, row.MediumId, row.StageId);
     }
 
     public async Task<HashSet<string>> GetAllowedReportTypesAsync()

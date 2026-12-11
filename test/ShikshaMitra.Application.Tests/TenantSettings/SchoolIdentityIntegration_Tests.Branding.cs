@@ -1,7 +1,9 @@
 using System;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Finance.Fees.Receipts;
+using ShikshaMitra.Finance.Reports;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Shouldly;
 using Volo.Abp.BlobStoring;
@@ -62,6 +64,39 @@ public partial class SchoolIdentityIntegration_Tests
 		await GetRequiredService<IRepository<SchoolIdentityProfile, Guid>>().InsertAsync(profile, true);
 		(await GetRequiredService<IReceiptSchoolIdentityReader>().ReadAsync(null, null, null, null))
 			.Logo.ShouldBe(Png);
+
+		var reportBranding = GetRequiredService<FinanceReportBrandingReader>();
+		var instituteHeader = await reportBranding.ReadAsync(tenant.Id, null);
+		instituteHeader!.Institute.SchoolName.ShouldBe("Sample School");
+		instituteHeader.Institute.AddressLines.ShouldBe(result.AddressLines);
+		instituteHeader.Institute.SchoolEmail.ShouldBe("office@example.test");
+		instituteHeader.Logo.ShouldBe(Png);
+
+		var year = Guid.NewGuid();
+		var board = Guid.NewGuid();
+		var medium = Guid.NewGuid();
+		var organization = Guid.NewGuid();
+		var organizationScope = new FinanceReportIdentityScope(year, board, medium, organization);
+		var overrideBytes = Png.Append((byte)0).ToArray();
+		var overrideId = Guid.NewGuid();
+		var overrideBlob = $"test-school-logo/{overrideId:N}.png";
+		await GetRequiredService<IBlobContainer>().SaveAsync(overrideBlob, overrideBytes);
+		var overrideLogo = new SchoolIdentityAsset(overrideId, tenant.Id, SchoolIdentityAssetKind.Logo,
+			overrideBlob, "organization.png", "image/png", overrideBytes.Length, 1400, 300, board, medium, organization);
+		overrideLogo.Retain();
+		await GetRequiredService<IRepository<SchoolIdentityAsset, Guid>>().InsertAsync(overrideLogo, true);
+		var organizationProfile = new SchoolIdentityProfile(Guid.NewGuid(), tenant.Id, year, board, medium, organization);
+		organizationProfile.Replace(new() { Logo = new() { Mode = SchoolIdentityAssetMode.Custom, AssetId = overrideId } },
+			organizationProfile.ConcurrencyStamp);
+		var profiles = GetRequiredService<IRepository<SchoolIdentityProfile, Guid>>();
+		await profiles.InsertAsync(organizationProfile, true);
+		(await reportBranding.ReadAsync(tenant.Id, organizationScope))!.Logo.ShouldBe(overrideBytes);
+		await GetRequiredService<IBlobContainer>().DeleteAsync(overrideBlob);
+		(await reportBranding.ReadAsync(tenant.Id, organizationScope))!.Logo.ShouldBeNull();
+		organizationProfile.Replace(new() { Logo = new() { Mode = SchoolIdentityAssetMode.Hidden } },
+			organizationProfile.ConcurrencyStamp);
+		await profiles.UpdateAsync(organizationProfile, true);
+		(await reportBranding.ReadAsync(tenant.Id, organizationScope))!.Logo.ShouldBeNull();
 	});
 
 	[Fact]

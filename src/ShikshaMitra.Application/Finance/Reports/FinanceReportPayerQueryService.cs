@@ -27,6 +27,7 @@ public sealed record FinanceReportPayer(
     int? GrNo, int? RollNo, Guid? StandardId, Guid? DivisionId)
 {
     public FinanceReportPayerKey Key => FinanceReportPayerKey.From(StudentId, FinanceFeeAccountId);
+    public Guid? OrganizationId { get; init; }
 }
 
 public class FinanceReportPayerQueryService(
@@ -82,7 +83,7 @@ public class FinanceReportPayerQueryService(
         var students = await asyncExecuter.ToListAsync(studentQuery.Select(s => new
         {
             s.Id, s.FirstName, s.MiddleName, s.LastName,
-            s.GrNo, s.RollNo, s.StandardId, s.DivisionId
+            s.GrNo, s.RollNo, s.StandardId, s.DivisionId, s.AcademicMediumStageId
         }));
         var accountsQuery = FinanceFeeAccountScopeQueryBuilder.ApplyScope(
                 (await accountRepository.GetQueryableAsync()).Where(a => a.TenantId == scope.TenantId), scope.UserScope)
@@ -95,19 +96,19 @@ public class FinanceReportPayerQueryService(
             .WhereIf(divisions.Count > 0, a => a.DivisionId.HasValue && divisions.Contains(a.DivisionId.Value));
         var accounts = await asyncExecuter.ToListAsync(accountsQuery.Select(a => new
         {
-            a.Id, a.StudentId, a.ApplicantName, a.StandardId, a.DivisionId
+            a.Id, a.StudentId, a.ApplicantName, a.StandardId, a.DivisionId, a.MediumStageId
         }));
         var studentMap = students.ToDictionary(s => s.Id);
         var result = students.Select(s => new FinanceReportPayer(s.Id, null,
             string.Join(" ", new[] { s.FirstName, s.MiddleName, s.LastName }.Where(p => !string.IsNullOrWhiteSpace(p))),
-            s.GrNo, s.RollNo, s.StandardId, s.DivisionId)).ToList();
+            s.GrNo, s.RollNo, s.StandardId, s.DivisionId) { OrganizationId = s.AcademicMediumStageId }).ToList();
         if (useHistoricalPlacement)
             result.AddRange(await GetHistoricalPayersAsync(filters, scope, years.Single()));
         result.AddRange(accounts.Select(a =>
         {
             var student = a.StudentId.HasValue ? studentMap.GetValueOrDefault(a.StudentId.Value) : null;
             return new FinanceReportPayer(a.StudentId, a.Id, a.ApplicantName,
-                student?.GrNo, student?.RollNo, a.StandardId, a.DivisionId);
+                student?.GrNo, student?.RollNo, a.StandardId, a.DivisionId) { OrganizationId = a.MediumStageId };
         }));
         return result;
     }
@@ -138,9 +139,9 @@ public class FinanceReportPayerQueryService(
                 (divisionIds.Length == 0 || (enrollment.DivisionId.HasValue && Enumerable.Contains(divisionIds, enrollment.DivisionId.Value)))
             orderby enrollment.IsActive descending, enrollment.CreationTime descending, enrollment.Id
             select new { student.Id, student.FirstName, student.MiddleName, student.LastName, student.GrNo,
-                enrollment.RollNumber, enrollment.StandardId, enrollment.DivisionId });
+                enrollment.RollNumber, enrollment.StandardId, enrollment.DivisionId, OrganizationId = stage.Id });
         return records.DistinctBy(s => s.Id).Select(s => new FinanceReportPayer(s.Id, null,
             string.Join(" ", new[] { s.FirstName, s.MiddleName, s.LastName }.Where(p => !string.IsNullOrWhiteSpace(p))),
-            s.GrNo, s.RollNumber, s.StandardId, s.DivisionId)).ToList();
+            s.GrNo, s.RollNumber, s.StandardId, s.DivisionId) { OrganizationId = s.OrganizationId }).ToList();
     }
 }

@@ -1,8 +1,9 @@
 ﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.Divisions;
-using ShikshaMitra.TenantSettings.Standards;
 using System;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.Domain.Repositories.EntityFrameworkCore;
@@ -13,17 +14,35 @@ namespace ShikshaMitra.EntityFrameworkCore.Configurations.Divisions;
 public class EfCoreDivisionRepository(IDbContextProvider<ShikshaMitraDbContext> dbContextProvider)
 	: EfCoreRepository<ShikshaMitraDbContext, Division, Guid>(dbContextProvider), IDivisionRepository
 {
-	public async Task<IQueryable<Guid>> GetAssignedRoomIdsAsync(Guid standardId, Guid? excludedDivisionId = null)
+	public async Task<IQueryable<DivisionRoomBooking>> GetRoomBookingsAsync()
+	{
+		var tenantId = CurrentTenant.Id;
+		return (await GetDbSetAsync())
+			.Where(x => x.TenantId == tenantId && x.Standard.TenantId == tenantId && x.RoomId.HasValue)
+			.Select(x => new DivisionRoomBooking
+			{
+				DivisionId = x.Id,
+				DivisionName = x.Name,
+				StandardId = x.StandardId,
+				AcademicYearId = x.Standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId,
+				RoomId = x.RoomId!.Value,
+				ShiftId = x.Standard.ShiftId,
+				ShiftName = x.Standard.Shift != null && x.Standard.Shift.TenantId == tenantId ? x.Standard.Shift.ShiftName : null,
+				StartTime = x.Standard.Shift != null && x.Standard.Shift.TenantId == tenantId ? x.Standard.Shift.StartTime : null,
+				EndTime = x.Standard.Shift != null && x.Standard.Shift.TenantId == tenantId ? x.Standard.Shift.EndTime : null,
+			});
+	}
+
+	public async Task LockRoomBookingScheduleAsync()
 	{
 		var context = await GetDbContextAsync();
-		var tenantId = CurrentTenant.Id;
-		var years = context.Set<Standard>().Where(x => x.Id == standardId && x.TenantId == tenantId)
-			.Select(x => x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId);
-		return (await GetDbSetAsync())
-			.Where(x => x.TenantId == tenantId && x.RoomId.HasValue
-				&& (x.StandardId != standardId || x.Id != excludedDivisionId)
-				&& years.Contains(x.Standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId))
-			.Select(x => x.RoomId!.Value);
+		if (!context.Database.IsNpgsql()) return;
+		if (context.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.ReadCommitted)
+			throw new InvalidOperationException("Division room bookings require a Read Committed transaction.");
+
+		// Timing edits can affect several rooms and years. Share the lock with assignment writes.
+		var key = $"division-room-schedule:{CurrentTenant.Id}";
+		await context.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))");
 	}
 
 	public async Task LockRoomForAssignmentAsync(Guid roomId)

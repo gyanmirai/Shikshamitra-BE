@@ -9,6 +9,7 @@ namespace ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 public interface IDivisionRepository : IRepository<Division, Guid>
 {
 	Task<Division?> FindByNameAndStandardIdAsync(string name, Guid standardId, Guid? excludedId = null);
-	Task<IQueryable<Guid>> GetAssignedRoomIdsAsync(Guid standardId, Guid? excludedDivisionId = null);
+	Task<IQueryable<DivisionRoomBooking>> GetRoomBookingsAsync();
+	Task LockRoomBookingScheduleAsync();
 	Task LockRoomForAssignmentAsync(Guid roomId);
 }

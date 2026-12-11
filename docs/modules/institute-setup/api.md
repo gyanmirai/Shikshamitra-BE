@@ -40,9 +40,15 @@ Unassign current and retained historical division references before deleting a r
 Removing the first saved floor returns `FirstFloorCannotBeRemoved` when the floor is empty. The first floor is determined by saved floor number, with floor ID as the tie-breaker.
 Every saved room on the floor counts. Moving or deleting the last room allows floor details to be edited again.
 
+## Education board edit impact
+
+`GET /api/app/education-board/{id}/edit-impact` returns a list of `{ label, count }` entries for the board's current uses. An empty list means the board can be edited. A medium of instruction represents the hierarchy attached through that medium.
+
+Preview and update require Academic Setup Edit and scope covering the whole board. The update rechecks usages in its transaction and returns HTTP 409 with `ShikshaMitra.TenantSettings:EducationBoardInUse` when any remain.
+
 ## Academic date updates
 
-`PUT /api/app/education-board/{id}` retains its existing `startDate` and `endDate` request fields and synchronizes the board's active calendars. `PUT /api/app/academic-year/{id}` retains `startYear` and `endYear`; boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
+`PUT /api/app/education-board/{id}` accepts `startDate` and `endDate` for unused boards. `PUT /api/app/academic-year/{id}` accepts `startYear` and `endYear`. Boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
 
 `Academic:Calendar:DatesExcludeMarkers` rejects a range that would exclude active calendar entries, with `Calendar` in the exception data. `Academic:Calendar:BoardOutsideAcademicYear` rejects a year range that excludes a custom board range, with `Board` in the exception data. These failures preserve the existing records through the application transaction.
 
@@ -158,9 +164,11 @@ Medium, stage, standard, and division names use the selected rule when created o
 
 Standards use the ABP routes `POST /api/app/standard` and `PUT /api/app/standard/{id}`. Duplicate names within the same medium stage return HTTP 409 with the existing ProblemDetails format: `errorCode: ShikshaMitra.TenantSettings:DuplicateStandardName`, `detail: A standard named 'Class 3' already exists in this academic stage.`, and `data.name`. Names are compared literally after trimming and case normalization; editing excludes the current standard. Repository tenant filters remain enabled. The same name is allowed in another stage.
 
-Division create and update use `/api/app/division` and `/api/app/division/{id}`. Omit `roomNumber` or send null to keep the existing assignment on update or create an unassigned division. Send an empty string to clear the room. When `roomNumber` resolves to a room, the API uses the room's positive capacity as the division strength. A new assignment to a room already used by another division in the same academic year returns HTTP 409 with `errorCode: ShikshaMitra.TenantSettings:DivisionRoomAlreadyAssigned`. The same room can be used in different academic years.
+Division create and update use `/api/app/division` and `/api/app/division/{id}`. Omit `roomNumber` or send null to keep the existing assignment on update or create an unassigned division. Send an empty string to clear the room. When `roomNumber` resolves to a room, the API uses the room's positive capacity as the division strength. New room assignments require a valid class shift. The API returns HTTP 400 with `ShikshaMitra.TenantSettings:DivisionRoomShiftRequired` when a class needs a shift.
 
-For the division room picker, `GET /api/app/room?divisionStandardId={standardId}` returns rooms with positive capacity that are available in the selected standard's academic year. Include `divisionId` on edit to exclude that division's own assignment from the availability check. Search and pagination apply to the available rooms.
+Divisions can share a room in the same academic year when their class shifts have no overlap. A shift may start when another ends. An overlapping room assignment, class shift change, or edit to the shift hours returns HTTP 409 with `ShikshaMitra.TenantSettings:DivisionRoomAlreadyAssigned`. The detail is `Room already booked for [Division] in [Shift]` when the conflict is in the user's academic scope. Existing assignments without a valid class shift stay in place and block reuse until their shift is resolved.
+
+For the division room picker, `GET /api/app/room?divisionStandardId={standardId}` returns rooms with positive capacity and adds `divisionBookingConflict` to rooms booked during the class shift. Include `divisionId` on edit to exclude that division's own assignment. Search and pagination include booked rooms. The list is empty until the class has a valid shift. Conflict details outside the user's scope use a generic message.
 
 Division creation without a room requires `name`, `strength` (a whole number from 1 to 500), and `standardId`. Within the current tenant and standard, names are trimmed and compared case-insensitively as literal text. Duplicate creation or renaming returns HTTP 409 with `errorCode: ShikshaMitra.TenantSettings:DuplicateDivisionName` and `detail: A division named '{name}' already exists in this standard.` Editing excludes the current record, including case-only name changes.
 

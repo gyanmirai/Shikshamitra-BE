@@ -23,9 +23,11 @@ Both `forms/{id}` and `workflows/{id}` under `api/student/enrollment/admissions`
 | Method and suffix | Response or request |
 |---|---|
 | GET `publication-impact` | Returns the previous definition ID, field or stage changes with before/after values, linked offerings with saved inquiry, in-progress and finalized application counts, a per-offering `versionCounts` breakdown using actual saved version IDs (null denotes an unverified or unrelated version), blocking reasons, the concurrency stamp and a review token. |
-| POST `apply-version` | Accepts `{ concurrencyStamp, reviewToken }`. Rechecks permissions, draft content, offering setup and compatibility, then publishes and updates every eligible linked offering within the same transaction. Returns the published definition. |
+| POST `apply-version` | Accepts `{ concurrencyStamp, reviewToken }` and the optional Registration-only boolean `updateAdmittedStudentDetails`. Rechecks permissions, draft content, offering setup and compatibility, then publishes and updates every eligible linked offering within the same transaction. Returns the published definition. |
 
 Use the owning Forms or Workflows publication grant. A rollout with linked offerings also requires Offerings View/Add, Applications View, Inquiries View and access to all affected records. A restricted impact returns a blocking reason without names or counts. An outdated impact requires a fresh review. A successful request can be retried with its original token. Initial publication continues to use `publish`.
+
+For Registration, `false` updates future intake and retains the previous Details layout for existing students. `true` updates intake and the Details layout together. Omitting the value preserves the original behavior of updating both. The same review covers either selection. A retry must preserve the effective selection. Existing inquiries and applications retain their assigned forms. Students whose submitted version is newer than the retained Details layout keep their submitted layout.
 
 ## Saved Registration composition preview
 

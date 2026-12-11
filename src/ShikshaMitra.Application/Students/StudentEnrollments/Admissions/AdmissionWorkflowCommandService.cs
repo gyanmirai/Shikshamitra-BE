@@ -160,6 +160,8 @@ public class AdmissionWorkflowCommandService(
 
 	private async Task<AdmissionWorkflowDto> PublishCoreAsync(Guid id, string? concurrencyStamp, ApplyAdmissionVersionDto? request)
 	{
+		if (request?.UpdateAdmittedStudentDetails.HasValue == true)
+			throw AdmissionVersionDeploymentService.Blocked("Choose a student audience only for a Registration form update.");
 		await Deployment.LockAsync();
 		await AcquirePublicationLockAsync(id);
 		var workflow = await definitionStore.GetAsync(id);

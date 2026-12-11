@@ -15,7 +15,7 @@ internal sealed class FinancePhaseOneReportRows(FinanceReportPreviewDto payload)
         payload.Columns = columns.Select(c => new FinanceReportColumnDto
             { Id = c.Id, Label = c.Label, Kind = c.Kind }).ToList();
 
-    public void Add(params object?[] values)
+    public Dictionary<string, string?> Add(params object?[] values)
     {
         var row = new Dictionary<string, string?>(payload.Columns.Count);
         for (var index = 0; index < payload.Columns.Count; index++)
@@ -31,6 +31,7 @@ internal sealed class FinancePhaseOneReportRows(FinanceReportPreviewDto payload)
             };
         }
         rows.Add(row);
+        return row;
     }
 
     public FinanceReportPreviewDto Finish(FinanceReportRequestDto request, bool exportAllRows)
@@ -41,8 +42,15 @@ internal sealed class FinancePhaseOneReportRows(FinanceReportPreviewDto payload)
         var offset = (long)(request.Page - 1) * request.PageSize;
         payload.Rows = exportAllRows ? rows : offset >= rows.Count ? [] :
             rows.Skip((int)offset).Take(request.PageSize).ToList();
+        if (!exportAllRows && payload.Outstanding is { } outstanding)
+            payload.Outstanding = outstanding with { Groups = PageGroups(outstanding.Groups, offset, offset + payload.Rows.Count) };
         return payload;
     }
+
+    private static List<FinanceOutstandingGroupDto> PageGroups(
+        IReadOnlyList<FinanceOutstandingGroupDto> groups, long start, long end) =>
+        groups.Where(group => group.StartRow < end && group.StartRow + group.RowCount > start)
+            .Select(group => group with { Children = PageGroups(group.Children, start, end) }).ToList();
 
     public static bool Matches(string? text, string? filter) =>
         string.IsNullOrWhiteSpace(filter) || (text?.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase) ?? false);

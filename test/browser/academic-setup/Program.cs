@@ -5,12 +5,23 @@ using ShikshaMitra.TenantSettings;
 await using var factory = new BrowserFactory();
 using var client = factory.CreateClient();
 var stageId = await factory.SeedStageAsync();
+await factory.SetScopeAsync(null);
 await factory.SeedRoomAsync("B101", capacity: 25);
 await factory.SeedRoomAsync("B102", capacity: 32);
-foreach (var name in new[] { "Class 1", "Class 3" })
+async Task<ShiftManagementDto> CreateShiftAsync(string shiftName, string startTime, string endTime)
+{
+	using var response = await client.PostAsJsonAsync("/api/app/shift-management", new { shiftName, startTime, endTime });
+	response.EnsureSuccessStatusCode();
+	return (await response.Content.ReadFromJsonAsync<ShiftManagementDto>())!;
+}
+var morning = await CreateShiftAsync("Morning", "07:00:00", "12:00:00");
+var afternoon = await CreateShiftAsync("Afternoon", "12:30:00", "17:30:00");
+var overlap = await CreateShiftAsync("Midday", "11:30:00", "13:00:00");
+foreach (var (name, shiftId) in new (string, Guid?)[] {
+	("Class 1", morning.Id), ("Class 3", afternoon.Id), ("Class 4", overlap.Id), ("Class 7", null) })
 {
 	using var response = await client.PostAsJsonAsync("/api/app/standard", new {
-		name, ageLowerLimit = 6, educationMediumStageId = stageId });
+		name, ageLowerLimit = 6, educationMediumStageId = stageId, shiftId });
 	response.EnsureSuccessStatusCode();
 }
 using var listener = new HttpListener();
@@ -25,7 +36,11 @@ while (true)
 		if (context.Request.RawUrl == "/fixture/context")
 		{
 			context.Response.ContentType = "application/json";
-			await System.Text.Json.JsonSerializer.SerializeAsync(context.Response.OutputStream, new { stageId });
+			await System.Text.Json.JsonSerializer.SerializeAsync(context.Response.OutputStream, new
+			{
+				stageId,
+				afternoon = new { id = afternoon.Id, shiftName = afternoon.ShiftName, startTime = afternoon.StartTime, endTime = afternoon.EndTime }
+			});
 			context.Response.Close();
 			continue;
 		}

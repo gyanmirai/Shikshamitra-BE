@@ -75,7 +75,8 @@ public class AdmissionSettingsDeletionDependencies(
 		var tenant = CurrentTenant.Id;
 		result.AddRange((await links.GetListAsync(link => link.TenantId == tenant && link.InquiryFormDefinitionId == id)).Select(ToTarget));
 		result.AddRange((await offerings.GetListAsync(row => row.TenantId == tenant &&
-			(row.InquiryFormDefinitionId == id || row.ApplicationFormDefinitionId == id))).Select(ToTarget));
+			(row.InquiryFormDefinitionId == id || row.ApplicationFormDefinitionId == id ||
+				row.AdmittedStudentFormDefinitionId == id))).Select(ToTarget));
 		var candidateForms = await forms.GetListAsync(row => row.TenantId == tenant && row.Id != id &&
 			(row.ParentVersionId == id || (form.Purpose == AdmissionFormPurpose.Inquiry && row.Purpose == AdmissionFormPurpose.Registration)));
 		result.AddRange(candidateForms.Where(row => row.ParentVersionId == id || ReusesInquiryForm(row, id)).Select(ToTarget));

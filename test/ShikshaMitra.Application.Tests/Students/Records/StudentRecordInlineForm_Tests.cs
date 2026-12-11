@@ -28,7 +28,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			await _studentRepository.UpdateAsync(student, autoSave: true);
 		});
 		await SetStatus(StudentLifeCycleStatusEnum.Enrolled);
-		Task<Guid> Revise(Guid parent, params string[] codes) => WithUnitOfWorkAsync(async () =>
+		Task<Guid> Revise(Guid parent, bool updateDetails, params string[] codes) => WithUnitOfWorkAsync(async () =>
 		{
 			var forms = GetRequiredService<IRepository<AdmissionFormDefinition, Guid>>();
 			var original = await forms.GetAsync(parent);
@@ -48,7 +48,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 					AdmissionFormBindingType.Custom, code, true, false, 1, null, null, null, null, null, null));
 			var offerings = GetRequiredService<IRepository<AdmissionOffering, Guid>>();
 			var offering = await offerings.GetAsync((await _applicationRepository.GetAsync(fixture.ApplicationId)).AdmissionOfferingId);
-			offering.ConfigureReferences(offering.WorkflowDefinitionId, offering.InquiryFormDefinitionId, form.Id);
+			offering.ApplyRegistrationFormVersion(form.Id, updateDetails);
 			await offerings.UpdateAsync(offering);
 			return form.Id;
 		});
@@ -71,7 +71,13 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		async Task<int?> GetPendingCountAsync(bool include = true) => (await directory.GetListAsync(new()
 			{ StudentId = fixture.Student.Id, IncludePendingDetails = include })).Items.Single().PendingDetailsCount;
 		(await GetPendingCountAsync()).ShouldBeNull();
-		var formId = await Revise(fixture.DefinitionId, "BLOOD", "PRIOR_SCHOOL", "BUS_STOP", "DECLARATION_ACCEPTED", "PHOTO_CONSENT");
+		var intakeOnlyId = await Revise(fixture.DefinitionId, false, "BLOOD", "PRIOR_SCHOOL");
+		(await GetPendingCountAsync()).ShouldBeNull();
+		var retained = await GetRequiredService<IStudentRecordDetailsAppService>().GetAsync(fixture.Student.Id);
+		retained.FormSources.Single().Definition!.Id.ShouldBe(fixture.DefinitionId);
+		retained.RegistrationSources.Single().Definition!.Id.ShouldBe(fixture.DefinitionId);
+
+		var formId = await Revise(intakeOnlyId, true, "BLOOD", "PRIOR_SCHOOL", "BUS_STOP", "DECLARATION_ACCEPTED", "PHOTO_CONSENT");
 		(await GetPendingCountAsync(false)).ShouldBeNull();
 		(await GetPendingCountAsync()).ShouldBe(3);
 		var filteredPage = await FilterPendingAsync();
@@ -113,7 +119,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		updated.FormSources.Single().CurrentValues["PRIOR_SCHOOL"].GetString().ShouldBe("Riverside");
 		updated.RegistrationSources.Single().OriginalValues.ShouldNotContainKey("PRIOR_SCHOOL");
 		var stale = await service.GetSnapshotAsync(fixture.Student.Id);
-		await Revise(formId, "BLOOD", "BUS_STOP");
+		await Revise(formId, true, "BLOOD", "BUS_STOP");
 		var latest = (await GetRequiredService<IStudentRecordDetailsAppService>().GetAsync(fixture.Student.Id)).FormSources.Single();
 		latest.PreviousDetails.ShouldContain(item => item.Label == "PRIOR_SCHOOL" && item.Value.GetString() == "Riverside");
 		latest.CurrentValues.ShouldNotContainKey("PRIOR_SCHOOL");

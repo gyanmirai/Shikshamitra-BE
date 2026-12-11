@@ -37,7 +37,7 @@ public partial class StudentIdCardAppService
 			var snapshot = cohort[studentId];
 			template ??= await LoadTemplateAsync(input.TemplateId);
 			var photo = await LoadPhotoAsync(template, snapshot.Fields);
-			var frozen = await CaptureIdentityTemplateAsync(template, snapshot, identitySnapshots, fitStudentName: forAssignmentPrint);
+			var frozen = await CaptureIdentityTemplateAsync(template, snapshot, identitySnapshots, forAssignment: forAssignmentPrint);
 			var assets = await schoolIdentity.LoadAsync(frozen.SchoolIdentity);
 			cards.Add((new StudentIdCardDto { StudentId = studentId, HasPhoto = photo != null,
 				StudentSnapshot = PublicFields(snapshot.Fields), TemplateSnapshot = frozen }, photo, assets));

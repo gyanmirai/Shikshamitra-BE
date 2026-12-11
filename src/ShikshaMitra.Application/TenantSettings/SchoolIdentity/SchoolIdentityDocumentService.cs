@@ -57,6 +57,26 @@ public class SchoolIdentityDocumentService(SchoolIdentityReadService reader,
 			await BytesAsync(snapshot.SignatureAssetId, SchoolIdentityAssetKind.Signature), snapshot.PrincipalName, snapshot.Designation);
 	}
 
+	public async Task<byte[]?> LoadOptionalLogoAsync(Guid? boardId, Guid? mediumId, Guid? yearId, Guid? organizationId)
+	{
+		try
+		{
+			var profile = await reader.ReadAsync(boardId, mediumId, yearId, signature: false,
+				organizationId: organizationId, includeBanner: false);
+			var selection = profile.Effective["logo"].Selection;
+			if (selection.Mode != SchoolIdentityAssetMode.Custom || !selection.AssetId.HasValue) return null;
+			var asset = await assets.FindAsync(selection.AssetId.Value);
+			if (asset == null) return null;
+			if (asset.TenantId != CurrentTenant.Id || asset.Kind != SchoolIdentityAssetKind.Logo)
+				throw new BusinessException(SchoolIdentityErrorCodes.AssetInvalid);
+			return await blobs.GetAllBytesOrNullAsync(asset.BlobName);
+		}
+		catch (BusinessException exception) when (exception.Code == SchoolIdentityErrorCodes.AssetMissing)
+		{
+			return null;
+		}
+	}
+
 	private async Task<byte[]?> BytesAsync(Guid? id, SchoolIdentityAssetKind kind)
 	{
 		if (!id.HasValue) return null;

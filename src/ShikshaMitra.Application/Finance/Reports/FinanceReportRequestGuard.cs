@@ -62,6 +62,10 @@ public class FinanceReportRequestGuard : ITransientDependency
 
         request.Filters ??= new FinanceReportFilterDto();
         var filters = request.Filters;
+        if (filters.GroupBy == "none")
+            filters.GroupBy = null;
+        if (filters.GroupBy != null && FinanceReportGrouping.Find(request.ReportType, filters.GroupBy) == null)
+            throw Invalid("GroupBy", "Choose a grouping supported by this report.");
 
         if (filters.FromDate.HasValue && filters.ToDate.HasValue && filters.FromDate > filters.ToDate)
         {
@@ -89,8 +93,6 @@ public class FinanceReportRequestGuard : ITransientDependency
                 throw Invalid("DateRange", "Provide both dates or leave the range empty.");
             if (filters.FromDate?.Year < 1900 || filters.ToDate?.Year > 2200)
                 throw Invalid("DateRange", "Select a date between 1900 and 2200.");
-            if (filters.GroupBy is not (null or "classDivision" or "feeHead"))
-                throw Invalid("GroupBy", "Select class and division or fee head.");
             if (filters.DateBasis is not (null or "payment" or "decision") ||
                 (filters.DateBasis == "decision" && request.ReportType != FinanceReportTypes.PaymentVerification))
                 throw Invalid("DateBasis", "Choose a date basis supported by the report.");

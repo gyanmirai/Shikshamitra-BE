@@ -35775,6 +35775,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid>("AdmissionCycleId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("AdmittedStudentFormDefinitionId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("ApplicationFormDefinitionId")
                         .HasColumnType("uuid");
 
@@ -35889,6 +35892,8 @@ namespace ShikshaMitra.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AdmissionCycleId");
+
+                    b.HasIndex("AdmittedStudentFormDefinitionId");
 
                     b.HasIndex("ApplicationFormDefinitionId");
 
@@ -49138,6 +49143,11 @@ namespace ShikshaMitra.Migrations
                     b.HasOne("ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionFormDefinition", null)
                         .WithMany()
                         .HasForeignKey("ApplicationFormDefinitionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionFormDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("AdmittedStudentFormDefinitionId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("ShikshaMitra.TenantSettings.EducationBoards.EducationBoard", null)

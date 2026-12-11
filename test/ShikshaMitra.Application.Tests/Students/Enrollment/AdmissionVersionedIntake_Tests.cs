@@ -10,6 +10,56 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
+	public Task Reviewed_registration_publication_keeps_intake_and_admitted_layout_audiences_separate() => RunCertificationScenarioAsync(async () =>
+	{
+		var offering = await CreateOptionalIntakeOfferingAsync();
+		var v1 = offering.ApplicationFormDefinitionId!.Value;
+		var first = await CreateApplicantAsync("Intake v1");
+		var active = await StartFixtureApplicationAsync(first.Id, offering.Id);
+
+		async Task<AdmissionFormDto> Apply(Guid parent, string code, bool updateDetails)
+		{
+			var draft = await _formAppService.CreateNewVersionAsync(parent);
+			var input = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(draft))!;
+			input.Sections.Last().Fields.Add(new()
+			{
+				Code = code, Label = code, DisplayOrder = input.Sections.Last().Fields.Count + 100,
+				BindingType = AdmissionFormBindingType.Custom, BindingKey = code, FieldType = AdmissionFormFieldType.Text
+			});
+			draft = await _formAppService.UpdateAsync(draft.Id, input);
+			var review = await _formAppService.GetPublicationImpactAsync(draft.Id);
+			var command = new ApplyAdmissionVersionDto { ReviewToken = review.ReviewToken, ConcurrencyStamp = review.ConcurrencyStamp,
+				UpdateAdmittedStudentDetails = updateDetails };
+			var published = await _formAppService.ApplyVersionAsync(draft.Id, command);
+			(await _formAppService.ApplyVersionAsync(draft.Id, command)).Id.ShouldBe(published.Id);
+			command.UpdateAdmittedStudentDetails = !updateDetails;
+			await Should.ThrowAsync<Volo.Abp.BusinessException>(() => _formAppService.ApplyVersionAsync(draft.Id, command));
+			return published;
+		}
+
+		var v2 = await Apply(v1, "QA_SECOND", false);
+		var v3 = await Apply(v2.Id, "QA_THIRD", false);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var stored = await _offeringRepository.GetAsync(offering.Id);
+			stored.ApplicationFormDefinitionId.ShouldBe(v3.Id);
+			stored.AdmittedStudentFormDefinitionId.ShouldBe(v1);
+			(await _applicationRepository.GetAsync(active.Id)).FormDefinitionId.ShouldBe(v1);
+		});
+		var newApplicant = await CreateApplicantAsync("Intake v3");
+		var started = await StartFixtureApplicationAsync(newApplicant.Id, offering.Id);
+		(await _applicationAppService.GetFormAsync(started.Id)).FormDefinitionId.ShouldBe(v3.Id);
+		var v4 = await Apply(v3.Id, "QA_FOURTH", true);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var stored = await _offeringRepository.GetAsync(offering.Id);
+			stored.ApplicationFormDefinitionId.ShouldBe(v4.Id);
+			stored.AdmittedStudentFormDefinitionId.ShouldBeNull();
+			(await _applicationRepository.GetAsync(started.Id)).FormDefinitionId.ShouldBe(v3.Id);
+		});
+	});
+
+	[Fact]
 	public Task Reviewed_publication_keeps_saved_inquiry_on_its_form_and_stage() => RunCertificationScenarioAsync(async () =>
 	{
 		var offering = await CreateOptionalIntakeOfferingAsync();

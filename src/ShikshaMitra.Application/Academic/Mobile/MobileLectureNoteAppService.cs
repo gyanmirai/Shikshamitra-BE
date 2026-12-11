@@ -97,7 +97,7 @@ public class MobileLectureNoteAppService(
         var plansBySlotSubject = planRows.GroupBy(x => (x.TimetableSlotId, x.SubjectId))
             .ToDictionary(x => x.Key, x => x.OrderByDescending(plan => plan.CreationTime).First());
         var diariesByPlan = diaryRows.ToDictionary(x => x.LessonPlanId);
-        var chapterNames = await ChapterNamesAsync(placement, assignments, planRows.Select(x => x.ChapterId).Distinct().ToArray());
+        var chapterNames = await PlannedChapterNamesAsync(assignments, planRows.Select(x => x.ChapterId).Distinct().ToArray());
         var rows = periods.Select(period =>
         {
             var subject = period.Subject!;
@@ -184,6 +184,15 @@ public class MobileLectureNoteAppService(
         var rows = await chapters.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, x.Id) &&
             Enumerable.Contains(allowed, x.AssignedSubjectId) && (x.PublishStatus == "Published" || x.PublishStatus == "published") &&
             (x.Visibility == "Students" || x.Visibility == "All" || placement.IsGuardian && x.Visibility == "Parents"));
+        return rows.ToDictionary(x => x.Id, x => x.ChapterName);
+    }
+
+    private async Task<Dictionary<Guid, string>> PlannedChapterNamesAsync(List<AssignedSubject> assignments, Guid[] ids)
+    {
+        if (ids.Length == 0) return [];
+        var allowed = assignments.Select(x => x.Id).ToArray();
+        var rows = await chapters.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+            Enumerable.Contains(ids, x.Id) && Enumerable.Contains(allowed, x.AssignedSubjectId));
         return rows.ToDictionary(x => x.Id, x => x.ChapterName);
     }
 

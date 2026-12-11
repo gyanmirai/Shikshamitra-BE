@@ -93,4 +93,6 @@ public static partial class HRErrorCodes
 	public const string AttendanceImportPayrollLocked = "HR:Leave:020215";
 	public const string AttendanceImportRowMismatch = "HR:Leave:020216";
 	public const string AttendanceImportDuplicateHeaders = "HR:Leave:020217";
+	public const string AttendanceImportPreviewStale = "HR:Leave:020218";
+	public const string AttendanceImportConfirmationRequired = "HR:Leave:020219";
 }

@@ -16,6 +16,10 @@ public class AttendanceImportPreviewCacheRow
 {
 	public Guid EmployeeId { get; set; }
 	public DateOnly AttendanceDate { get; set; }
+	public string? Action { get; set; }
+	public Guid? ExistingAttendanceId { get; set; }
+	public DateTime? AttendanceLastModifiedAt { get; set; }
+	public AttendanceCaptureMode CaptureMode { get; set; }
 	public DateTimeOffset? TimeIn { get; set; }
 	public DateTimeOffset? TimeOut { get; set; }
 	public EmployeeAttendanceStatusType StatusType { get; set; }

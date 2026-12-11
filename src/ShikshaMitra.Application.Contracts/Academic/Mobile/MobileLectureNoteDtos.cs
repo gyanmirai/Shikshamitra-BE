@@ -9,6 +9,7 @@ namespace ShikshaMitra.Academic.Mobile;
 
 public record LectureNoteMaterialDto(Guid Id, string Name, string Type, string ContentType, long Size, string? Caption);
 public record MobileLectureNoteRow(Guid Id, string Title, DateOnly Date, string? Chapter, int MaterialCount);
+public record MobileLectureNoteByDateRow(Guid Id, Guid SubjectId, string SubjectName, string Title, DateOnly Date, string? Chapter, int MaterialCount);
 public record MobileLectureNoteDetail(Guid Id, string Title, DateOnly Date, string? Chapter, string Summary, IReadOnlyList<LectureNoteMaterialDto> Materials);
 public record DiaryLectureNoteState(IReadOnlyList<LectureNoteMaterialDto> Evidence, IReadOnlyList<Guid> SharedIds, DateTime? PublishedAt);
 
@@ -21,6 +22,7 @@ public sealed class ShareLectureNoteInput
 public interface IMobileLectureNoteAppService : IApplicationService
 {
     Task<MobilePage<MobileLectureNoteRow>> GetListAsync(Guid subjectId, MobileListInput input);
+    Task<MobilePage<MobileLectureNoteByDateRow>> GetListByDateAsync(MobileListInput input);
     Task<MobileLectureNoteDetail> GetAsync(Guid id, MobileAcademicInput input);
     Task<MobileFileDto> GetFileAsync(Guid id, Guid materialId, MobileAcademicInput input, bool thumbnail = false);
 }

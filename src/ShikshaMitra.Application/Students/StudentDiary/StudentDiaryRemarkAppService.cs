@@ -47,9 +47,13 @@ public class StudentDiaryRemarkAppService(
 		if (!string.IsNullOrWhiteSpace(input.Filter))
 		{
 			var filter = input.Filter.Trim();
-			query = query.Where(x => (x.FirstName ?? "").Contains(filter) || (x.LastName ?? "").Contains(filter) ||
-				(x.GrNumber ?? "").Contains(filter));
+			query = query.Where(x => (x.FirstName ?? "").Contains(filter) || (x.MiddleName ?? "").Contains(filter) ||
+				(x.LastName ?? "").Contains(filter));
 		}
+		if (input.StandardIds.Length > 0)
+			query = query.Where(x => x.StandardId.HasValue && Enumerable.Contains(input.StandardIds, x.StandardId.Value));
+		if (input.DivisionId.HasValue)
+			query = query.Where(x => x.DivisionId == input.DivisionId.Value);
 		var total = await AsyncExecuter.CountAsync(query);
 		var page = Math.Max(0, input.SkipCount);
 		var size = Math.Clamp(input.MaxResultCount, 1, 100);

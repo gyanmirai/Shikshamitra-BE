@@ -455,3 +455,7 @@ Both documents validate stored versions and shape; optimistic concurrency protec
 The configuration reader reuses Student scope/access owners, scoped Admission Offering queries, the Records policy resolver, and the Onboarding rule resolver.
 Queries run sequentially under existing tenant filters and exact View checks; hidden configuration is never queried.
 There is no migration or configuration mutation through this API.
+
+## Student Diary
+
+Persistence is the tenant-filtered `AppStudentDiaryRemarks` aggregate table. A remark snapshots student/year/standard/division/subject IDs, author/audit data, withdrawal/replacement linkage and the shared parent action fields. The EF configuration is `src/ShikshaMitra.EntityFrameworkCore/Students/StudentDiaryRemarkConfiguration.cs`; migration is `20261211100000_AddStudentDiaryRemarks`. Staff assignment and student-scope checks are request-time authority, not cached client state. Parent/student visibility is resolved from current portal links.

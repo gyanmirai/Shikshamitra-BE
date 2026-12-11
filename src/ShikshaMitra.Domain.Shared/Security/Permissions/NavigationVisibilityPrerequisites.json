@@ -6,6 +6,7 @@
   "Academics.Audits": [["ShikshaMitra.Module.Academics"]],
   "Academics.CurriculumManagement.ChapterManagement": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Curriculum"]],
   "Academics.CurriculumManagement.LessonPlan": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Curriculum"]],
+  "Academics.StudentDiary": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Curriculum"]],
   "Academics.CurriculumManagement.Reports": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Curriculum"]],
   "Academics.CurriculumManagement.Settings.ElectiveGroupCreation": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Curriculum","ShikshaMitra.Module.Academics.Curriculum.Settings"],["ShikshaMitra.Module.Academics"]],
   "Academics.CurriculumManagement.Settings.SubjectCreation": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Curriculum","ShikshaMitra.Module.Academics.Curriculum.Settings"],["ShikshaMitra.Module.Academics"]],

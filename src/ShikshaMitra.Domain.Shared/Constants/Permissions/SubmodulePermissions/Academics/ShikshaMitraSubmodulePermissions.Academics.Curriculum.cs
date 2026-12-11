@@ -9,6 +9,23 @@ public static partial class ShikshaMitraSubmodulePermissions
 {
 	public static partial class Academics
 	{
+		/// <summary>Student-specific diary remarks shared with linked families.</summary>
+		public static class StudentDiary
+		{
+			private const string SubmoduleName = $"{ModuleName}.StudentDiary";
+			private const string SubmoduleDisplayName = $"{DisplayName}.StudentDiary";
+			public const string View = $"{SubmoduleName}.View";
+			public const string Add = $"{SubmoduleName}.Add";
+			public const string Delete = $"{SubmoduleName}.Delete";
+			public static readonly string[] All = { View, Add, Delete };
+			public static readonly Dictionary<string, string> DisplayNames = new()
+			{
+				{ View, $"{SubmoduleDisplayName}.View" },
+				{ Add, $"{SubmoduleDisplayName}.Add" },
+				{ Delete, $"{SubmoduleDisplayName}.Delete" }
+			};
+		}
+
 		/// <summary>
 		/// Curriculum Management - Subject Assignment permissions
 		/// </summary>

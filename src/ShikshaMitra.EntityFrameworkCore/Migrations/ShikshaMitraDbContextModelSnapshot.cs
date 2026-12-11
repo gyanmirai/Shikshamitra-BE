@@ -25,6 +25,38 @@ namespace ShikshaMitra.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("ShikshaMitra.Students.StudentDiary.StudentDiaryRemark", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("uuid");
+                    b.Property<Guid?>("AcknowledgedByUserId").HasColumnType("uuid");
+                    b.Property<DateTime?>("AcknowledgedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("AcademicYearId").HasColumnType("uuid");
+                    b.Property<string>("ConcurrencyStamp").IsConcurrencyToken().IsRequired().HasMaxLength(40).HasColumnType("character varying(40)").HasColumnName("ConcurrencyStamp");
+                    b.Property<DateTime>("CreationTime").HasColumnType("timestamp with time zone").HasColumnName("CreationTime");
+                    b.Property<Guid?>("CreatorId").HasColumnType("uuid").HasColumnName("CreatorId");
+                    b.Property<Guid?>("DeleterId").HasColumnType("uuid").HasColumnName("DeleterId");
+                    b.Property<DateTime?>("DeletionTime").HasColumnType("timestamp with time zone").HasColumnName("DeletionTime");
+                    b.Property<Guid?>("DivisionId").HasColumnType("uuid");
+                    b.Property<string>("ExtraProperties").IsRequired().HasColumnType("text").HasColumnName("ExtraProperties");
+                    b.Property<bool>("IsDeleted").ValueGeneratedOnAdd().HasColumnType("boolean").HasDefaultValue(false).HasColumnName("IsDeleted");
+                    b.Property<bool>("IsWithdrawn").HasColumnType("boolean");
+                    b.Property<DateTime?>("LastModificationTime").HasColumnType("timestamp with time zone").HasColumnName("LastModificationTime");
+                    b.Property<Guid?>("LastModifierId").HasColumnType("uuid").HasColumnName("LastModifierId");
+                    b.Property<string>("ParentComment").HasMaxLength(1000).HasColumnType("character varying(1000)");
+                    b.Property<DateTime?>("ParentCommentAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid?>("ParentCommentByUserId").HasColumnType("uuid");
+                    b.Property<Guid?>("ReplacementRemarkId").HasColumnType("uuid");
+                    b.Property<Guid>("StandardId").HasColumnType("uuid");
+                    b.Property<Guid>("StudentId").HasColumnType("uuid");
+                    b.Property<Guid?>("SubjectId").HasColumnType("uuid");
+                    b.Property<Guid?>("TenantId").HasColumnType("uuid").HasColumnName("TenantId");
+                    b.Property<string>("Text").IsRequired().HasMaxLength(2000).HasColumnType("character varying(2000)");
+                    b.HasKey("Id");
+                    b.HasIndex("TenantId", "AcademicYearId", "StandardId", "DivisionId");
+                    b.HasIndex("TenantId", "StudentId", "CreationTime");
+                    b.ToTable("AppStudentDiaryRemarks", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Academic.Calendar.AcademicCalendar", b =>
                 {
                     b.Property<Guid>("Id")

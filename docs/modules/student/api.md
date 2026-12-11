@@ -1738,3 +1738,21 @@ All routes below use `/api/student/enrollment/admissions/reports`. They require 
 | `GET /exports/{id}/download` | Authenticated PDF or XLSX download for an unexpired completed job. Checks ownership, current source permissions and the captured academic scope. Detailed reports also recheck exported records against their live source scope. |
 
 Source View grants are Inquiry for `Inquiry`, Applications for `Applications`, Applications and Onboarding for `Decisions`, and Inquiry, Applications and Onboarding for `Overview`. `Documents` authorizes Admissions document verification or Onboarding separately according to the selected section. Generation and preview use the same report readers. Preview returns up to 100 rows per request and generation limits the full result to 100,000 rows. PDF uses the school’s configured report branding. Overview exports include separate activity and current-queue totals. Document Verification exports include document and case totals. Files are available for seven days. Admission and Student Records histories are separated in the shared job store.
+
+## Student Diary
+
+All routes use `/api/app/student-diary`.
+
+| Route | Permission / portal rule | Purpose |
+|---|---|---|
+| `GET /students` | `Academics.StudentDiary.View` | Paged student roster within staff assignment scope. |
+| `GET /students/{studentId}/subjects` | `Academics.StudentDiary.View` | Assigned subjects and whether a general remark is allowed. |
+| `GET /remarks` | `Academics.StudentDiary.View` | Paged staff history for students/classes/subjects the caller can access. |
+| `POST /students/{studentId}/remarks` | `Academics.StudentDiary.Add` | Create remark. |
+| `PUT /remarks/{id}` | `Academics.StudentDiary.Add` | Author edit before parent action. |
+| `POST /remarks/{id}/withdraw` | `Academics.StudentDiary.Delete` | Withdraw and post replacement. |
+| `GET /family/remarks?studentId=...` | Verified portal link | Family read list; withdrawn text/comment is suppressed. |
+| `POST /family/remarks/{id}/acknowledge` | Verified guardian link | Record shared acknowledgement actor/time once. |
+| `POST /family/remarks/{id}/comment` | Verified guardian link | Record one comment (max 1,000 chars). |
+
+Remark text is limited to 2,000 characters. Family requests resolve the student through `StudentPortalAccessService`; a submitted student ID alone grants no access. Student-self links can read but only guardian links can acknowledge/comment.

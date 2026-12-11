@@ -21,6 +21,9 @@ internal sealed class AttendanceImportPreviewRow
 	public EmployeeAttendanceStatusType StatusValue { get; set; }
 	public string? Remarks { get; set; }
 	public Guid EmployeeId { get; set; }
+	public Guid? ExistingAttendanceId { get; set; }
+	public DateTime? AttendanceLastModifiedAt { get; set; }
+	public AttendanceCaptureMode CaptureMode { get; set; }
 	public List<string> Errors { get; } = [];
 	public List<string> Warnings { get; } = [];
 }

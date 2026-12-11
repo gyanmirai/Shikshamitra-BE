@@ -102,11 +102,18 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 
 		preview.CanConfirm.ShouldBeTrue();
 		preview.PreviewToken.ShouldNotBeNullOrWhiteSpace();
+		preview.PayrollMonth.ShouldBe(attendanceDate.ToString("yyyy-MM"));
 		preview.Summary.TotalRows.ShouldBe(1);
 		preview.Summary.CreateCount.ShouldBe(1);
 		preview.Rows.Count.ShouldBe(1);
 		preview.Rows[0].Action.ShouldBe("create");
 		preview.Rows[0].Errors.ShouldBeEmpty();
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var query = await _employeeAttendanceRepository.GetQueryableAsync();
+			query.Any(x => x.EmployeeId == employee.Id && x.AttendanceDate == attendanceDate).ShouldBeFalse();
+		});
 
 		var confirm = await _attendanceImportAppService.ConfirmAsync(new AttendanceImportConfirmRequestDto
 		{
@@ -148,6 +155,16 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 		preview.Summary.ValidRows.ShouldBe(1);
 		preview.Rows.Single().Action.ShouldBe("create");
 		preview.Rows.Single().Status.ShouldBe("FullDayLeave");
+	}
+
+	[Fact]
+	public async Task Should_Reject_Legacy_Excel_Before_Parsing()
+	{
+		await CreateEmployeeAsync("xls");
+		var error = await Should.ThrowAsync<BusinessException>(() =>
+			_attendanceImportAppService.PreviewAsync("staff.xls", "application/vnd.ms-excel", [1]));
+
+		error.Code.ShouldBe(HRErrorCodes.AttendanceImportInvalidExtension);
 	}
 
 	[Fact]
@@ -222,7 +239,12 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 			"Attendance Date,Employee Code,Time In,Time Out,Status,Remarks,Employee Name,Contact No",
 			$"{attendanceDateText},{employee.EmployeeCode},09:00 AM,05:00 PM,,First upload,{employee.FullName},{employee.MobileNo}");
 
-		await _attendanceImportAppService.PreviewAsync(fileName, "text/csv", csv);
+		var abandoned = await _attendanceImportAppService.PreviewAsync(fileName, "text/csv", csv);
+		var confirmed = await _attendanceImportAppService.PreviewAsync(fileName, "text/csv", csv);
+		await _attendanceImportAppService.ConfirmAsync(new AttendanceImportConfirmRequestDto
+		{
+			PreviewToken = confirmed.PreviewToken!
+		});
 
 		var duplicate = await Should.ThrowAsync<BusinessException>(() =>
 			_attendanceImportAppService.PreviewAsync(
@@ -231,6 +253,13 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 				csv));
 
 		duplicate.Code.ShouldBe(HRErrorCodes.AttendanceImportDuplicateFileName);
+
+		var competingConfirmation = await Should.ThrowAsync<BusinessException>(() =>
+			_attendanceImportAppService.ConfirmAsync(new AttendanceImportConfirmRequestDto
+			{
+				PreviewToken = abandoned.PreviewToken!
+			}));
+		competingConfirmation.Code.ShouldBe(HRErrorCodes.AttendanceImportDuplicateFileName);
 	}
 
 	[Fact]
@@ -247,11 +276,74 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 			"Attendance Date,Employee Code,Time In,Time Out,Status,Remarks,Employee Name,Contact No",
 			$"{secondAttendanceDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:00 PM,,June upload,{employee.FullName},{employee.MobileNo}");
 
-		await _attendanceImportAppService.PreviewAsync(fileName, "text/csv", aprilCsv);
+		var aprilPreview = await _attendanceImportAppService.PreviewAsync(fileName, "text/csv", aprilCsv);
+		await _attendanceImportAppService.ConfirmAsync(new AttendanceImportConfirmRequestDto
+		{
+			PreviewToken = aprilPreview.PreviewToken!
+		});
 		var mayPreview = await _attendanceImportAppService.PreviewAsync(fileName, "text/csv", mayCsv);
 
 		mayPreview.CanConfirm.ShouldBeTrue();
 		mayPreview.Summary.ValidRows.ShouldBe(1);
+		mayPreview.PayrollMonth.ShouldBe(secondAttendanceDate.ToString("yyyy-MM"));
+	}
+
+	[Fact]
+	public async Task Should_Reject_Confirmation_If_An_Add_Would_Now_Replace_Attendance()
+	{
+		var employee = await CreateEmployeeAsync("staleimport");
+		var date = await GetCoveredAttendanceDateAsync();
+		var csv = BuildCsv(
+			"Attendance Date,Employee Code,Time In,Time Out,Status,Remarks,Employee Name,Contact No",
+			$"{date:dd-MM-yyyy},{employee.EmployeeCode},,,Absent,Imported,{employee.FullName},{employee.MobileNo}");
+		var preview = await _attendanceImportAppService.PreviewAsync("stale.csv", "text/csv", csv);
+		preview.Rows.Single().Action.ShouldBe("create");
+		await WithUnitOfWorkAsync(async () => await _employeeAttendanceRepository.InsertAsync(new EmployeeAttendance
+		{
+			TenantId = _currentTenant.Id,
+			EmployeeId = employee.Id,
+			AttendanceDate = date,
+			StatusType = EmployeeAttendanceStatusType.FullDayLeave,
+			Remarks = "Recorded after preview"
+		}, autoSave: true));
+
+		var error = await Should.ThrowAsync<BusinessException>(() =>
+			_attendanceImportAppService.ConfirmAsync(new AttendanceImportConfirmRequestDto
+			{
+				PreviewToken = preview.PreviewToken!
+			}));
+
+		error.Code.ShouldBe(HRErrorCodes.AttendanceImportPreviewStale);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var query = await _employeeAttendanceRepository.GetQueryableAsync();
+			query.Single(x => x.EmployeeId == employee.Id && x.AttendanceDate == date)
+				.Remarks.ShouldBe("Recorded after preview");
+		});
+	}
+
+	[Fact]
+	public async Task Should_Reject_Confirmation_If_Capture_Mode_Changes()
+	{
+		var employee = await CreateEmployeeAsync("modechanged");
+		var date = await GetCoveredAttendanceDateAsync();
+		var csv = BuildCsv(
+			"Attendance Date,Employee Code,Time In,Time Out,Status,Remarks,Employee Name,Contact No",
+			$"{date:dd-MM-yyyy},{employee.EmployeeCode},08:00 AM,05:30 PM,,,,");
+		await SetDefaultAttendancePolicyRulesAsync(
+			graceTime: 30, penaltyType: AttendancePenaltyType.None, captureMode: AttendanceCaptureMode.Integrated);
+		var preview = await _attendanceImportAppService.PreviewAsync("mode-change.csv", "text/csv", csv);
+		preview.CanConfirm.ShouldBeTrue();
+		preview.Rows.Single().TimeIn.ShouldNotBeNullOrWhiteSpace();
+
+		await SetDefaultAttendancePolicyRulesAsync(
+			graceTime: 30, penaltyType: AttendancePenaltyType.None, captureMode: AttendanceCaptureMode.ManualStatus);
+		var error = await Should.ThrowAsync<BusinessException>(() =>
+			_attendanceImportAppService.ConfirmAsync(new AttendanceImportConfirmRequestDto
+			{
+				PreviewToken = preview.PreviewToken!
+			}));
+		error.Code.ShouldBe(HRErrorCodes.AttendanceImportPreviewStale);
 	}
 
 	[Fact]

@@ -54,6 +54,8 @@ public sealed class GetStudentDiaryRemarksInput : PagedAndSortedResultRequestDto
 {
 	public Guid? StudentId { get; set; }
 	public string? Filter { get; set; }
+	public Guid[] StandardIds { get; set; } = [];
+	public Guid? DivisionId { get; set; }
 }
 
 public sealed class StudentDiaryStudentOptionDto : EntityDto<Guid>

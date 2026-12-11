@@ -79,6 +79,7 @@ public class PortalTimetableDayDto
 public class PortalTimetablePeriodDto
 {
     public Guid PeriodId { get; set; }
+    public Guid? TimetableSlotId { get; set; }
     public int? PeriodNumber { get; set; }
     public string PeriodType { get; set; } = "class";
     public string? Title { get; set; }

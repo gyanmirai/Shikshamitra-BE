@@ -1,14 +1,19 @@
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using System;
+using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
-
-using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
+using Volo.Abp;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.TenantSettings.EducationBoards;
 
@@ -17,7 +22,8 @@ public class EducationBoardAppService(
 	IEducationBoardRepository educationBoardRepository,
 	EducationBoardManager educationBoardManager,
 	AcademicHierarchyQueryScope queryScope,
-	AcademicHierarchyReader hierarchy) : CrudAppService<
+	AcademicHierarchyReader hierarchy,
+	IUserScopeAccessService scopeAccess) : CrudAppService<
 	EducationBoard,
 	EducationBoardDto,
 	Guid,
@@ -61,11 +67,40 @@ public class EducationBoardAppService(
 		return ObjectMapper.Map<EducationBoard, EducationBoardDto>(educationBoard);
 	}
 
+	[RemoteService(false)]
+	[Authorize(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit)]
+	public async Task<IReadOnlyList<EducationBoardUsage>> GetEditImpactAsync(Guid id)
+	{
+		var board = await GetEditableBoardAsync(id);
+		return await educationBoardRepository.GetUsagesAsync(board.Id, CurrentTenant.Id!.Value);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit)]
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.Serializable)]
 	public override async Task<EducationBoardDto> UpdateAsync(Guid id, CreateUpdateEducationBoardDto input)
 	{
-		EducationBoard educationBoard = await educationBoardRepository.GetAsync(id);
+		var educationBoard = await GetEditableBoardAsync(id);
+		var usages = await educationBoardRepository.GetUsagesAsync(id, CurrentTenant.Id!.Value);
+		if (usages.Count > 0) throw new BusinessException(TenantSettingsDomainErrorCodes.EducationBoardInUse);
+
 		await educationBoardManager.UpdateAsync(educationBoard, input.Type, input.StartDate, input.EndDate, input.CustomName);
 		return ObjectMapper.Map<EducationBoard, EducationBoardDto>(educationBoard);
+	}
+
+	private async Task<EducationBoard> GetEditableBoardAsync(Guid id)
+	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit);
+		var tenantId = CurrentTenant.Id ?? throw new AbpAuthorizationException();
+		var query = await educationBoardRepository.GetQueryableAsync();
+		var board = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == id &&
+			x.TenantId == tenantId && x.AcademicYear.TenantId == tenantId)) ?? throw new AbpAuthorizationException();
+		var scope = await scopeAccess.GetCurrentUserScopeAsync();
+		if (!scope.HasTenantWideScope() && !scope.WildcardBoardAcademicYearIds.Contains(board.AcademicYearId) &&
+			!scope.WildcardMediumBoardIds.Contains(board.Id))
+		{
+			throw new AbpAuthorizationException();
+		}
+		return board;
 	}
 
 	public async override Task<PagedResultDto<EducationBoardDto>>

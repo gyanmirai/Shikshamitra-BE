@@ -5,7 +5,6 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using ShikshaMitra.TenantSettings.InitialSetup;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -159,18 +158,10 @@ public partial class SchoolIdentityAppService(
 		await access.EnsureAsync(null, null);
 		var profile = await reader.ReadAsync(null, null, null, signature: false);
 		var tenant = await tenants.GetAsync(CurrentTenant.Id!.Value);
-		string Text(string key, string fallback = "") => InitialSetupStatusReader.ReadTenantText(tenant, key, fallback).Trim();
-		var locality = string.Join(", ", new[] { Text("City"), Text("State") }.Where(value => value.Length > 0));
-		var localityWithPostalCode = string.Join(" ", new[] { locality, Text("PostalCode") }.Where(value => value.Length > 0));
-		var schoolName = Text("InstituteName");
-		return new()
-		{
-			SchoolName = schoolName.Length > 0 ? schoolName : tenant.Name,
-			SchoolPhone = Text("ContactNumber"), SchoolEmail = Text("Email"), SchoolWebsite = Text("Website"),
-			AddressLines = new[] { Text("Address1"), Text("Address2"), Text("Address3"), localityWithPostalCode, Text("Country") }
-				.Where(value => value.Length > 0).ToArray(),
-			Logo = BrandingAsset(profile.Effective["logo"]), Banner = BrandingAsset(profile.Effective["banner"])
-		};
+		var branding = InstituteBranding.Read(tenant);
+		branding.Logo = BrandingAsset(profile.Effective["logo"]);
+		branding.Banner = BrandingAsset(profile.Effective["banner"]);
+		return branding;
 	}
 
 	private static SchoolBrandingAssetDto? BrandingAsset(SchoolIdentityEffectiveAssetDto effective)

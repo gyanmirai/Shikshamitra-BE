@@ -40,9 +40,15 @@ Unassign current and retained historical division references before deleting a r
 Removing the first saved floor returns `FirstFloorCannotBeRemoved` when the floor is empty. The first floor is determined by saved floor number, with floor ID as the tie-breaker.
 Every saved room on the floor counts. Moving or deleting the last room allows floor details to be edited again.
 
+## Education board edit impact
+
+`GET /api/app/education-board/{id}/edit-impact` returns a list of `{ label, count }` entries for the board's current uses. An empty list means the board can be edited. A medium of instruction represents the hierarchy attached through that medium.
+
+Preview and update require Academic Setup Edit and scope covering the whole board. The update rechecks usages in its transaction and returns HTTP 409 with `ShikshaMitra.TenantSettings:EducationBoardInUse` when any remain.
+
 ## Academic date updates
 
-`PUT /api/app/education-board/{id}` retains its existing `startDate` and `endDate` request fields and synchronizes the board's active calendars. `PUT /api/app/academic-year/{id}` retains `startYear` and `endYear`; boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
+`PUT /api/app/education-board/{id}` accepts `startDate` and `endDate` for unused boards. `PUT /api/app/academic-year/{id}` accepts `startYear` and `endYear`. Boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
 
 `Academic:Calendar:DatesExcludeMarkers` rejects a range that would exclude active calendar entries, with `Calendar` in the exception data. `Academic:Calendar:BoardOutsideAcademicYear` rejects a year range that excludes a custom board range, with `Board` in the exception data. These failures preserve the existing records through the application transaction.
 

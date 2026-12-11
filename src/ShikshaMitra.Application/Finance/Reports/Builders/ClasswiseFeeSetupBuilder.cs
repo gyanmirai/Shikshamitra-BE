@@ -71,7 +71,7 @@ public class ClasswiseFeeSetupBuilder(
         // 5. Fetch FeeHeads
         var feeHeadIds = details.Select(d => d.FeeHeadId).Distinct().ToList();
         var feeHeads = await asyncExecuter.ToListAsync((await feeHeadRepository.GetQueryableAsync()).Where(f => feeHeadIds.Contains(f.Id)));
-        var feeHeadMap = feeHeads.ToDictionary(f => f.Id, f => f.Name);
+        var feeHeadMap = feeHeads.ToDictionary(f => f.Id);
 
         // 6. Build Grid (Rows = FeeHeads, Columns = Standards)
         var usedStandards = standards.Where(s => structures.Select(x => x.StandardId).Contains(s.Id)).OrderBy(s => s.Name).ToList();
@@ -87,7 +87,7 @@ public class ClasswiseFeeSetupBuilder(
 
         // Sort Fee Heads alphabetically
         var sortedFeeHeads = groupedByFeeHead
-            .Select(g => new { FeeHeadId = g.Key, Name = feeHeadMap.TryGetValue(g.Key, out var n) ? n : "Unknown", Details = g.ToList() })
+            .Select(g => new { FeeHeadId = g.Key, Name = feeHeadMap.GetValueOrDefault(g.Key)?.Name ?? "Unknown", Details = g.ToList() })
             .OrderBy(x => x.Name)
             .ToList();
 
@@ -114,6 +114,8 @@ public class ClasswiseFeeSetupBuilder(
                 }
             }
 
+            if (request.Filters.GroupBy == "feeModule")
+                FinanceReportGrouping.Stamp(row, "FeeModule", feeHeadMap.GetValueOrDefault(feeHeadData.FeeHeadId)?.Module?.ToString() ?? "General fees");
             rows.Add(row);
         }
 

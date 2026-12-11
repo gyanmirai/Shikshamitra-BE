@@ -52,7 +52,26 @@ public class FinanceReportPreviewDto
     public List<FinanceReportColumnDto> Columns { get; set; } = new();
     public List<Dictionary<string, string?>> Rows { get; set; } = new();
     public FinanceReportFilterDto NormalizedFilters { get; set; } = new();
+    public FinanceOutstandingReportDto? Outstanding { get; set; }
+    public FinanceReportGroupingDto? Grouping { get; set; }
 }
+
+public sealed record FinanceReportGroupingDto(string Label, IReadOnlyList<FinanceReportGroupDto> Groups);
+
+public sealed record FinanceReportGroupDto(
+    string Label, int StartRow, int RowCount, IReadOnlyList<FinanceReportGroupDto> Children);
+
+public sealed record FinanceReportGroupingOptionDto(string Id, string Label);
+
+public sealed record FinanceOutstandingReportDto(
+    string AcademicYear, DateOnly BalanceDate, string Grouping, IReadOnlyList<string> AppliedFilters,
+    IReadOnlyList<FinanceOutstandingGroupDto> Groups, FinanceOutstandingTotalsDto Totals);
+
+public sealed record FinanceOutstandingGroupDto(
+    string Label, int StartRow, int RowCount, FinanceOutstandingTotalsDto Totals,
+    IReadOnlyList<FinanceOutstandingGroupDto> Children);
+
+public sealed record FinanceOutstandingTotalsDto(decimal Net, decimal Applied, decimal Outstanding);
 
 public class FinanceReportColumnDto
 {
@@ -104,6 +123,7 @@ public class FinanceReportOptionDto
     public string Label { get; set; } = string.Empty;
     public string? AcademicYearId { get; set; }
     public bool YearWideOnly { get; set; }
+    public IReadOnlyList<FinanceReportGroupingOptionDto>? GroupingOptions { get; set; }
 }
 
 public class FinanceReportDownloadDto

@@ -27,21 +27,29 @@ public class FinanceReportGenerator(
             NormalizedFilters = request.Filters
         };
 
+        var grouping = FinanceReportGrouping.Find(request.ReportType, request.Filters.GroupBy);
+        var groupRows = grouping is { Levels.Count: > 0 };
+        var readAllRows = exportAllRows || groupRows;
+
         if (request.ReportType is FinanceReportTypes.FeeDemandSummary or FinanceReportTypes.OutstandingFees
             or FinanceReportTypes.StudentStatement)
-            return await dueReports.BuildAsync(request, payload, executionScope, exportAllRows);
-
-        if (request.ReportType is FinanceReportTypes.DailyCollections or FinanceReportTypes.ReceiptRegister
+            payload = await dueReports.BuildAsync(request, payload, executionScope, readAllRows);
+        else if (request.ReportType is FinanceReportTypes.DailyCollections or FinanceReportTypes.ReceiptRegister
             or FinanceReportTypes.PaymentVerification)
-            return await paymentReports.BuildAsync(request, payload, executionScope, exportAllRows);
+            payload = await paymentReports.BuildAsync(request, payload, executionScope, readAllRows);
+        else
+        {
+            var builder = builders.FirstOrDefault(b => b.ReportType == request.ReportType)
+                ?? throw new BusinessException(FinanceReportRequestGuard.UnsupportedReportType)
+                    .WithData("ReportType", request.ReportType);
+            payload = await builder.BuildAsync(request, payload, executionScope, readAllRows);
+            foreach (var row in payload.Rows)
+                if (row.TryGetValue("ChequeRefNo", out var reference))
+                    row["ChequeRefNo"] = FinancePhaseOnePaymentReports.MaskReference(reference);
+        }
 
-        var builder = builders.FirstOrDefault(b => b.ReportType == request.ReportType)
-            ?? throw new BusinessException(FinanceReportRequestGuard.UnsupportedReportType)
-                .WithData("ReportType", request.ReportType);
-        var result = await builder.BuildAsync(request, payload, executionScope, exportAllRows);
-        foreach (var row in result.Rows)
-            if (row.TryGetValue("ChequeRefNo", out var reference))
-                row["ChequeRefNo"] = FinancePhaseOnePaymentReports.MaskReference(reference);
-        return result;
+        return groupRows
+            ? FinanceReportGrouping.Apply(payload, request, executionScope, grouping!, exportAllRows)
+            : payload;
     }
 }

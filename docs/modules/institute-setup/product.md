@@ -15,11 +15,11 @@ Rooms Management stores buildings, floors, room types, and rooms used by academi
 
 ## Academic dates and calendars
 
-Saving board dates synchronizes the start and end dates of its non-archived medium calendars in the same unit of work, including published calendars and legacy calendars without a year ID. Saving unchanged board dates also repairs stale calendar ranges. Other boards, years and tenants are excluded; archived calendars retain their historical dates.
+Board edits require removing or reassigning all usages, including mediums of instruction. See [board edit impact](./api.md#education-board-edit-impact).
 
 An extension generates configured weekend holidays only for newly included dates. Existing calendar entries and deliberately removed weekends within the old range are preserved.
 
-When an academic year's dates change, boards whose full range matched the previous year inherit the new range. Custom board ranges remain unchanged and must fit the new year. Active calendar entries must fit the resulting calendar range; shortening dates is rejected before any date changes when it would exclude an entry. Entries are never deleted or moved automatically. Calendar date changes produce a structured CalendarUpdated audit entry and preserve the calendar's status, identity and publication details.
+When an academic year's dates change, boards whose full range matched the previous year inherit the new range. Their non-archived medium calendars follow the resulting range, including published calendars and legacy calendars without a year ID. Custom board ranges remain unchanged and must fit the new year. A shorter range must still include all active calendar entries. Entries stay on their saved dates. Calendar date changes produce a structured CalendarUpdated audit entry and preserve the calendar's status, identity and publication details.
 
 ## Academic field formatting
 

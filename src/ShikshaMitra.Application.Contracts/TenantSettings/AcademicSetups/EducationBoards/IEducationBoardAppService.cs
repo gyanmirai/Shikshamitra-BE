@@ -1,5 +1,7 @@
 ﻿using System;
 using Volo.Abp.Application.Dtos;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
@@ -13,4 +15,5 @@ public interface IEducationBoardAppService :
 {
 	System.Threading.Tasks.Task<System.Collections.Generic.List<EducationBoardOptionDto>> GetOptionsAsync();
 	System.Threading.Tasks.Task<ListResultDto<EducationBoardDto>> GetHierarchyAsync(Guid academicYearId);
+	Task<IReadOnlyList<EducationBoardUsage>> GetEditImpactAsync(Guid id);
 }

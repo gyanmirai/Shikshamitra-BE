@@ -26,7 +26,7 @@ namespace ShikshaMitra.Students.StudentDiary;
 
 [Authorize]
 [RemoteService(false)]
-public sealed class StudentDiaryRemarkAppService(
+public class StudentDiaryRemarkAppService(
 	IRepository<StudentDiaryRemark, Guid> remarks,
 	IStudentRepository students,
 	IRepository<Employee, Guid> employees,

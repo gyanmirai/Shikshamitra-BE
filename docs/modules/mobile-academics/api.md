@@ -39,6 +39,10 @@ for the shared header/body state.
 
 ## Lecture Notes
 
+The student and guardian experience starts from the published timetable. The
+selected date shows its class periods in timetable order, using each timetable
+card's subject title and any matching approved daily lesson plan and teacher
+diary for the chapter and topic.
 The student and guardian experience starts with enrolled subjects from
 `GET /api/mobile/v1/academics/homework/subjects`, the shared published-subject
 read. Notes load for the selected school-calendar date across the student's assigned subjects.
@@ -46,7 +50,7 @@ read. Notes load for the selected school-calendar date across the student's assi
 | Route under `/api/mobile/v1/academics/lecture-notes` | Response |
 | --- | --- |
 | `GET /?subjectId={id}&pageNumber=1&pageSize=20` | Scoped page with the note ID, title, local lesson date, visible chapter name and material count |
-| `GET /by-date?date=YYYY-MM-DD&pageNumber=1&pageSize=20` | Scoped, paginated notes across all currently assigned subjects for one school calendar date; each row includes subject ID/name, topic, visible chapter name and material count |
+| `GET /by-date?date=YYYY-MM-DD&pageNumber=1&pageSize=20` | Scoped, paginated timetable periods for one school calendar date, in timetable order; each row includes timetable subject, period, optional diary status, topic and visible chapter name |
 | `GET /{diaryId}` | Saved actual content summary and evidence metadata, including category and optional caption |
 | `GET /{diaryId}/materials/{id}/content` | Authorized JPEG, PNG or PDF bytes |
 | `GET /{diaryId}/materials/{id}/thumbnail` | Authorized PNG thumbnail for images |
@@ -60,10 +64,12 @@ evidence. Its saved summary and all attached evidence are visible within the
 student's academic scope. Mobile reads use the diary's current saved content
 and do not require a separate share action.
 
-The `/by-date` route requires the ISO school-calendar `date` and uses the same
-lesson-date conversion, eligible-subject scope, visibility rules, and stable
-date/ID ordering as the subject-scoped list. Its topic is the actual topic
-covered, falling back to the approved lesson-plan topic.
+The `/by-date` route requires the ISO school-calendar `date`. It includes all
+class periods from the student's effective timetable, including periods with
+no diary yet. A matching approved daily lesson plan contributes its visible
+chapter; a pending (draft) or submitted teacher diary contributes its actual
+topic, falling back to the lesson-plan topic. Submitted diary content and
+evidence remain available through `GET /{diaryId}` and the material routes.
 
 Teacher Diary evidence endpoints remain under
 `/api/academic/curriculum/teacher-diaries/{diaryId}`.

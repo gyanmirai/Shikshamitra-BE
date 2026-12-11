@@ -152,7 +152,7 @@ public class PortalTimetableAppService(
                 foreach (var item in options)
                 {
                     if (!subjectMap.TryGetValue(item.SubjectId, out var subject)) throw Invalid("A scheduled subject is unavailable.");
-                    var period = new PortalTimetablePeriodDto { PeriodId = item.Id, PeriodNumber = slot.Sequence,
+                    var period = new PortalTimetablePeriodDto { PeriodId = item.Id, TimetableSlotId = slot.Id, PeriodNumber = slot.Sequence,
                         Subject = new() { Id = subject.Id, Name = subject.Name, Color = subject.Color },
                         StartDateTime = At(day.Date, slot.StartTime), EndDateTime = At(day.Date, slot.EndTime) };
                     if (item.TeacherId.HasValue && teacherMap.TryGetValue(item.TeacherId.Value, out var teacher))

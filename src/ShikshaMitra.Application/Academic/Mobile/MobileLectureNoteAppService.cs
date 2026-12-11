@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
+using ShikshaMitra.Academic.Timetable.Portal;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -20,7 +21,7 @@ public class MobileLectureNoteAppService(
     IReadOnlyRepository<LessonPlan, Guid> plans,
     IReadOnlyRepository<AssignedSubjectChapter, Guid> chapters,
     LectureNoteEvidenceStore evidence,
-    IReadOnlyRepository<Subject, Guid> subjects) : ApplicationService, IMobileLectureNoteAppService
+    IPortalTimetableAppService timetable) : ApplicationService, IMobileLectureNoteAppService
 {
     private sealed class DiaryNote
     {
@@ -39,7 +40,7 @@ public class MobileLectureNoteAppService(
         if (assignments.Count == 0) throw new EntityNotFoundException(typeof(AssignedSubject), subjectId);
         var query = await VisibleDiariesAsync(placement, [subjectId]);
         var count = await AsyncExecuter.CountAsync(query);
-        var skip = (int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue);
+        var skip = (int) Math.Min((long) (input.PageNumber - 1) * input.PageSize, int.MaxValue);
         var rows = await AsyncExecuter.ToListAsync(query
             .OrderByDescending(x => x.Diary.ActualDate).ThenByDescending(x => x.Diary.Id)
             .Skip(skip).Take(input.PageSize)
@@ -47,8 +48,11 @@ public class MobileLectureNoteAppService(
         var names = await ChapterNamesAsync(placement, assignments, rows.Select(x => x.ChapterId).Distinct().ToArray());
         return new()
         {
-            StudentId = placement.Student.Id, AcademicYearId = placement.Year.Id, TotalCount = count,
-            PageNumber = input.PageNumber, PageSize = input.PageSize,
+            StudentId = placement.Student.Id,
+            AcademicYearId = placement.Year.Id,
+            TotalCount = count,
+            PageNumber = input.PageNumber,
+            PageSize = input.PageSize,
             Items = rows.Select(x => new MobileLectureNoteRow(x.Id, Title(x.ActualTopicCovered, x.PlanTopic), Date(x.ActualDate),
                 names.GetValueOrDefault(x.ChapterId), LectureNoteEvidenceStore.Read(x.EvidenceFiles).Count)).ToList()
         };
@@ -65,18 +69,61 @@ public class MobileLectureNoteAppService(
         var assignments = await context.GetSubjectsAsync(placement);
         var subjectIds = assignments.Select(x => x.SubjectId).Distinct().ToArray();
         var (startUtc, endUtc) = LessonPlanCalendarDate.UtcRange(date);
-        var query = await VisibleDiariesAsync(placement, subjectIds);
-        query = query.Where(x => x.Diary.ActualDate >= startUtc && x.Diary.ActualDate < endUtc);
-
-        var count = await AsyncExecuter.CountAsync(query);
-        var skip = (int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue);
-        var rows = await AsyncExecuter.ToListAsync(query
-            .OrderByDescending(x => x.Diary.ActualDate).ThenByDescending(x => x.Diary.Id)
-            .Skip(skip).Take(input.PageSize)
-            .Select(x => new { x.Diary.Id, x.Diary.ActualTopicCovered, x.Diary.ActualDate, x.Diary.EvidenceFiles, x.ChapterId, x.SubjectId, x.PlanTopic }));
-        var chapterNames = await ChapterNamesAsync(placement, assignments, rows.Select(x => x.ChapterId).Distinct().ToArray());
-        var subjectNames = (await subjects.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(subjectIds, x.Id)))
-            .ToDictionary(x => x.Id, x => x.Name);
+        var schedule = await timetable.GetScheduleAsync(new PortalTimetableScheduleInput
+        {
+            StudentId = placement.Student.Id,
+            AcademicYearId = placement.Year.Id,
+            FromDate = date,
+            ToDate = date
+        });
+        var periods = schedule.Days.SelectMany(x => x.Periods)
+            .Where(x => x.PeriodType == "class" && x.Subject != null)
+            .OrderBy(x => x.StartDateTime).ThenBy(x => x.PeriodNumber).ToList();
+        var slotIds = periods.Where(x => x.TimetableSlotId.HasValue).Select(x => x.TimetableSlotId!.Value).Distinct().ToArray();
+        var planRows = slotIds.Length == 0
+            ? []
+            : await AsyncExecuter.ToListAsync((await plans.GetQueryableAsync()).Where(x =>
+                x.TenantId == CurrentTenant.Id && x.AcademicYearId == placement.Year.Id &&
+                x.StandardId == placement.StandardId && x.DivisionId == placement.DivisionId &&
+                x.Status == LessonPlanStatus.Approved && x.PlannedDate >= startUtc && x.PlannedDate < endUtc &&
+                x.TimetableSlotId.HasValue && Enumerable.Contains(slotIds, x.TimetableSlotId.Value) &&
+                Enumerable.Contains(subjectIds, x.SubjectId)));
+        var planIds = planRows.Select(x => x.Id).ToArray();
+        var diaryRows = planIds.Length == 0
+            ? []
+            : await diaries.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+                Enumerable.Contains(planIds, x.LessonPlanId) &&
+                (x.Status == TeacherDiaryStatus.Draft || x.Status == TeacherDiaryStatus.Submitted));
+        var plansBySlotSubject = planRows.GroupBy(x => (x.TimetableSlotId, x.SubjectId))
+            .ToDictionary(x => x.Key, x => x.OrderByDescending(plan => plan.CreationTime).First());
+        var diariesByPlan = diaryRows.ToDictionary(x => x.LessonPlanId);
+        var chapterNames = await ChapterNamesAsync(placement, assignments, planRows.Select(x => x.ChapterId).Distinct().ToArray());
+        var rows = periods.Select(period =>
+        {
+            var subject = period.Subject!;
+            var plan = period.TimetableSlotId.HasValue
+                ? plansBySlotSubject.GetValueOrDefault((period.TimetableSlotId, subject.Id))
+                : null;
+            var diary = plan == null ? null : diariesByPlan.GetValueOrDefault(plan.Id);
+            var isSubmitted = diary?.Status == TeacherDiaryStatus.Submitted;
+            var materials = isSubmitted ? LectureNoteEvidenceStore.Read(diary!.EvidenceFiles) : [];
+            var summary = isSubmitted ? diary!.ActualContentSummary : null;
+            return new MobileLectureNoteByDateRow(
+                period.PeriodId,
+                period.PeriodNumber,
+                period.StartDateTime,
+                subject.Id,
+                subject.Name,
+                diary?.Id,
+                diary?.Status.ToString(),
+                diary == null ? plan?.Topic : Title(diary.ActualTopicCovered, plan!.Topic),
+                date,
+                plan == null ? null : chapterNames.GetValueOrDefault(plan.ChapterId),
+                materials.Count,
+                !string.IsNullOrWhiteSpace(summary) || materials.Count > 0);
+        }).ToList();
+        var count = rows.Count;
+        var skip = (int) Math.Min((long) (input.PageNumber - 1) * input.PageSize, int.MaxValue);
 
         return new()
         {
@@ -85,14 +132,7 @@ public class MobileLectureNoteAppService(
             TotalCount = count,
             PageNumber = input.PageNumber,
             PageSize = input.PageSize,
-            Items = rows.Select(x => new MobileLectureNoteByDateRow(
-                x.Id,
-                x.SubjectId,
-                subjectNames.GetValueOrDefault(x.SubjectId, string.Empty),
-                Title(x.ActualTopicCovered, x.PlanTopic),
-                Date(x.ActualDate),
-                chapterNames.GetValueOrDefault(x.ChapterId),
-                LectureNoteEvidenceStore.Read(x.EvidenceFiles).Count)).ToList()
+            Items = rows.Skip(skip).Take(input.PageSize).ToList()
         };
     }
 
@@ -128,7 +168,7 @@ public class MobileLectureNoteAppService(
         return from diary in await diaries.GetQueryableAsync()
                join plan in await plans.GetQueryableAsync() on diary.LessonPlanId equals plan.Id
                where diary.TenantId == tenantId && plan.TenantId == tenantId &&
-                     diary.Status == TeacherDiaryStatus.Submitted && diary.ClassConducted &&
+                     diary.Status == TeacherDiaryStatus.Submitted &&
                      (!string.IsNullOrWhiteSpace(diary.ActualContentSummary) ||
                          diary.EvidenceFiles != null && diary.EvidenceFiles != "[]") &&
                      plan.Status == LessonPlanStatus.Approved &&

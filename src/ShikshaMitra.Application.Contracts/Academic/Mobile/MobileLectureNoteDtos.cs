@@ -9,7 +9,7 @@ namespace ShikshaMitra.Academic.Mobile;
 
 public record LectureNoteMaterialDto(Guid Id, string Name, string Type, string ContentType, long Size, string? Caption);
 public record MobileLectureNoteRow(Guid Id, string Title, DateOnly Date, string? Chapter, int MaterialCount);
-public record MobileLectureNoteByDateRow(Guid Id, Guid SubjectId, string SubjectName, string Title, DateOnly Date, string? Chapter, int MaterialCount);
+public record MobileLectureNoteByDateRow(Guid PeriodId, int? PeriodNumber, DateTimeOffset StartDateTime, Guid SubjectId, string SubjectName, Guid? DiaryId, string? DiaryStatus, string? Title, DateOnly Date, string? Chapter, int MaterialCount, bool HasContent);
 public record MobileLectureNoteDetail(Guid Id, string Title, DateOnly Date, string? Chapter, string Summary, IReadOnlyList<LectureNoteMaterialDto> Materials);
 public record DiaryLectureNoteState(IReadOnlyList<LectureNoteMaterialDto> Evidence, IReadOnlyList<Guid> SharedIds, DateTime? PublishedAt);
 

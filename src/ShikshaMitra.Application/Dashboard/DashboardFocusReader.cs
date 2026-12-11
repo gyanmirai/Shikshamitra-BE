@@ -44,7 +44,7 @@ public class DashboardFocusReader(IPermissionChecker permissions, DashboardColle
 			switch (focus.Kind)
 			{
 				case "collections": await collections.FillAsync(focus, context, year); break;
-				case "attendance": await operations.FillAttendanceAsync(focus, summary, year); break;
+				case "attendance": await operations.FillAttendanceAsync(focus, context, year); break;
 				case "pipeline": await operations.FillAdmissionsAsync(focus, year); break;
 				case "timetable": await operations.FillTimetableAsync(focus, year); break;
 				case "payroll":

@@ -1,5 +1,4 @@
 using System;
-using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.Records;
@@ -20,7 +19,6 @@ public class DashboardStudentAttendanceSliceProvider(
 	public async Task ApplyAsync(DashboardSummarySliceContext context)
 	{
 		var summary = context.Summary;
-		var range = context.DateRange;
 
 		if (summary.DashboardTemplate is not (Leadership or PrincipalAdmin))
 		{
@@ -35,13 +33,8 @@ public class DashboardStudentAttendanceSliceProvider(
 
 		try
 		{
-			var attendance = await studentListAppService.GetAttendanceDashboardSummaryAsync(
-				new GetStudentAttendanceDashboardSummaryInput
-				{
-					AcademicYearId = Guid.TryParse(summary.AcademicYearId, out var year) ? year : null,
-					StartDate = DateTime.ParseExact(range.From!, "yyyy-MM-dd", CultureInfo.InvariantCulture),
-					EndDate = DateTime.ParseExact(range.To!, "yyyy-MM-dd", CultureInfo.InvariantCulture)
-				});
+			var attendance = await context.ReadStudentAttendanceAsync(studentListAppService,
+				Guid.TryParse(summary.AcademicYearId, out var year) ? year : null);
 			var percentage = attendance.SchoolAttendancePercentage;
 			var status = !percentage.HasValue ? "info" : attendance.IsProvisional ? "warning" : percentage >= 90 ? "success" : percentage >= 75 ? "warning" : "error";
 			var classCount = attendance.Classes.Count;

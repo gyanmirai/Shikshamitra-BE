@@ -67,6 +67,14 @@ Attendance workflows create payroll-relevant facts:
 Manual attendance saves synchronize attendance-owned teacher unavailability inside the authorized, employee-scoped save workflow. The synchronization service uses a unit of work and preserves overlapping records from other sources. An authorized HR operator does not need the administrator role to persist this derived fact. Present cancels only attendance-owned unavailability; it does not cancel substitution duties.
 The HR quick-substitution workflow uses the existing Academic APIs: affected periods require Timetable Management View and are filtered by UserScope; creation requires Timetable Management Add at the application-service boundary and validates the target scope and current substitute/room conflicts. Attendance permission alone does not grant assignment authority. Teacher conflicts recognize both employee IDs and linked user IDs in published timetable slots.
 
+### Attendance file confirmation
+
+The file preview accepts CSV and XLSX and classifies rows as add, replace, or skip.
+Preview writes a read-only audit batch and leaves attendance facts unchanged.
+The server derives the payroll month from the file dates and checks the normalized filename against confirmed batches for that tenant and month.
+An abandoned preview leaves the filename available for a new upload.
+Confirmation rechecks uniqueness under the payroll write fence and rejects the entire import if an affected attendance record, capture mode, or staff eligibility changed after preview.
+
 ## Leave workflows
 
 Leave workflows use policy rules and affect payroll:

@@ -15,6 +15,10 @@ public class MobileLectureNotesController(IMobileLectureNoteAppService notes) : 
     public async Task<Result<MobilePage<MobileLectureNoteRow>>> List([FromQuery] Guid subjectId, [FromQuery] MobileListInput input) =>
         Result.Success(await notes.GetListAsync(subjectId, input));
 
+    [HttpGet("by-date")]
+    public async Task<Result<MobilePage<MobileLectureNoteByDateRow>>> ByDate([FromQuery] MobileListInput input) =>
+        Result.Success(await notes.GetListByDateAsync(input));
+
     [HttpGet("{id:guid}")]
     public async Task<Result<MobileLectureNoteDetail>> Get(Guid id, [FromQuery] MobileAcademicInput input) =>
         Result.Success(await notes.GetAsync(id, input));

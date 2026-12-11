@@ -41,11 +41,12 @@ for the shared header/body state.
 
 The student and guardian experience starts with enrolled subjects from
 `GET /api/mobile/v1/academics/homework/subjects`, the shared published-subject
-read. Notes load after a subject is selected.
+read. Notes load for the selected school-calendar date across the student's assigned subjects.
 
 | Route under `/api/mobile/v1/academics/lecture-notes` | Response |
 | --- | --- |
 | `GET /?subjectId={id}&pageNumber=1&pageSize=20` | Scoped page with the note ID, title, local lesson date, visible chapter name and material count |
+| `GET /by-date?date=YYYY-MM-DD&pageNumber=1&pageSize=20` | Scoped, paginated notes across all currently assigned subjects for one school calendar date; each row includes subject ID/name, topic, visible chapter name and material count |
 | `GET /{diaryId}` | Saved actual content summary and evidence metadata, including category and optional caption |
 | `GET /{diaryId}/materials/{id}/content` | Authorized JPEG, PNG or PDF bytes |
 | `GET /{diaryId}/materials/{id}/thumbnail` | Authorized PNG thumbnail for images |
@@ -58,6 +59,11 @@ approved plan is eligible when it has an actual content summary or saved
 evidence. Its saved summary and all attached evidence are visible within the
 student's academic scope. Mobile reads use the diary's current saved content
 and do not require a separate share action.
+
+The `/by-date` route requires the ISO school-calendar `date` and uses the same
+lesson-date conversion, eligible-subject scope, visibility rules, and stable
+date/ID ordering as the subject-scoped list. Its topic is the actual topic
+covered, falling back to the approved lesson-plan topic.
 
 Teacher Diary evidence endpoints remain under
 `/api/academic/curriculum/teacher-diaries/{diaryId}`.

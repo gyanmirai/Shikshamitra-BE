@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Academic.Curriculum.Settings;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -18,7 +19,8 @@ public class MobileLectureNoteAppService(
     IReadOnlyRepository<TeacherDiary, Guid> diaries,
     IReadOnlyRepository<LessonPlan, Guid> plans,
     IReadOnlyRepository<AssignedSubjectChapter, Guid> chapters,
-    LectureNoteEvidenceStore evidence) : ApplicationService, IMobileLectureNoteAppService
+    LectureNoteEvidenceStore evidence,
+    IReadOnlyRepository<Subject, Guid> subjects) : ApplicationService, IMobileLectureNoteAppService
 {
     private sealed class DiaryNote
     {
@@ -49,6 +51,48 @@ public class MobileLectureNoteAppService(
             PageNumber = input.PageNumber, PageSize = input.PageSize,
             Items = rows.Select(x => new MobileLectureNoteRow(x.Id, Title(x.ActualTopicCovered, x.PlanTopic), Date(x.ActualDate),
                 names.GetValueOrDefault(x.ChapterId), LectureNoteEvidenceStore.Read(x.EvidenceFiles).Count)).ToList()
+        };
+    }
+
+    public async Task<MobilePage<MobileLectureNoteByDateRow>> GetListByDateAsync(MobileListInput input)
+    {
+        if (input.Date is not { } date)
+            throw MobileAcademicContextAppService.Invalid("Supply a lecture-note date.");
+        if (input.PageNumber < 1 || input.PageSize is < 1 or > 100)
+            throw MobileAcademicContextAppService.Invalid("Supply a valid page and page size between 1 and 100.");
+
+        var placement = await context.ResolveAsync(input);
+        var assignments = await context.GetSubjectsAsync(placement);
+        var subjectIds = assignments.Select(x => x.SubjectId).Distinct().ToArray();
+        var (startUtc, endUtc) = LessonPlanCalendarDate.UtcRange(date);
+        var query = await VisibleDiariesAsync(placement, subjectIds);
+        query = query.Where(x => x.Diary.ActualDate >= startUtc && x.Diary.ActualDate < endUtc);
+
+        var count = await AsyncExecuter.CountAsync(query);
+        var skip = (int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue);
+        var rows = await AsyncExecuter.ToListAsync(query
+            .OrderByDescending(x => x.Diary.ActualDate).ThenByDescending(x => x.Diary.Id)
+            .Skip(skip).Take(input.PageSize)
+            .Select(x => new { x.Diary.Id, x.Diary.ActualTopicCovered, x.Diary.ActualDate, x.Diary.EvidenceFiles, x.ChapterId, x.SubjectId, x.PlanTopic }));
+        var chapterNames = await ChapterNamesAsync(placement, assignments, rows.Select(x => x.ChapterId).Distinct().ToArray());
+        var subjectNames = (await subjects.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(subjectIds, x.Id)))
+            .ToDictionary(x => x.Id, x => x.Name);
+
+        return new()
+        {
+            StudentId = placement.Student.Id,
+            AcademicYearId = placement.Year.Id,
+            TotalCount = count,
+            PageNumber = input.PageNumber,
+            PageSize = input.PageSize,
+            Items = rows.Select(x => new MobileLectureNoteByDateRow(
+                x.Id,
+                x.SubjectId,
+                subjectNames.GetValueOrDefault(x.SubjectId, string.Empty),
+                Title(x.ActualTopicCovered, x.PlanTopic),
+                Date(x.ActualDate),
+                chapterNames.GetValueOrDefault(x.ChapterId),
+                LectureNoteEvidenceStore.Read(x.EvidenceFiles).Count)).ToList()
         };
     }
 

@@ -22,6 +22,14 @@ internal static class LessonPlanCalendarDate
         return TimeZoneInfo.ConvertTimeFromUtc(utc, InstitutionTimeZone).Date;
     }
 
+    public static (DateTime StartUtc, DateTime EndUtc) UtcRange(DateOnly date)
+    {
+        var start = date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
+        return (
+            TimeZoneInfo.ConvertTimeToUtc(start, InstitutionTimeZone),
+            TimeZoneInfo.ConvertTimeToUtc(start.AddDays(1), InstitutionTimeZone));
+    }
+
     private static TimeZoneInfo GetInstitutionTimeZone()
     {
         try

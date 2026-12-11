@@ -4,6 +4,9 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Finance.Accounts.CashManagement;
+using ShikshaMitra.Finance.Accounts.Incomes;
+using ShikshaMitra.Finance.Accounts.Transactions;
+using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.FeeReceiptTests;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -18,6 +21,88 @@ namespace ShikshaMitra.Finance.Accounts;
 [Collection(FinanceReceiptApiTestCollection.Name)]
 public class CashActivitySummaryApi_Tests(FinanceReceiptApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
+	[Fact]
+	public async Task Expense_page_groups_allocations_by_transaction_before_counting_and_paging()
+	{
+		var year = Factory.SeededAcademicYearId;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var transactionId = Guid.NewGuid();
+		var standaloneId = Guid.NewGuid();
+		var paidAt = new DateTimeOffset(2090, 1, 2, 10, 30, 0, TimeSpan.Zero);
+		using (var serviceScope = Factory.Services.CreateScope())
+		{
+			var services = serviceScope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var repository = services.GetRequiredService<IRepository<CashCollection, Guid>>();
+			foreach (var (reference, amount) in new[] { ("BENCHES-A", 100m), ("BENCHES-B", 900m) })
+			{
+				var cash = new CashCollection(Guid.NewGuid(), tenantId, year, Guid.NewGuid(), reference,
+					null, reference, "Cash payer", amount + 25m, paidAt.AddDays(-1), Guid.NewGuid(), null, null);
+				var allocationId = Guid.NewGuid();
+				cash.SpendAvailable(allocationId, "New benches", amount, paidAt);
+				cash.ExtraProperties["ExpenseTransaction:" + allocationId.ToString("N")] = transactionId.ToString();
+				if (amount == 900m) cash.SpendAvailable(standaloneId, "New benches", 25m, paidAt.AddMinutes(-1));
+				await repository.InsertAsync(cash);
+			}
+			await uow.CompleteAsync();
+		}
+
+		var url = $"/api/finance/cash-management/expenses?academicYearId={year}&search=BENCHES&startDate=2090-01-02&endDate=2090-01-02&pageSize=1";
+		var first = await Client.GetFromJsonAsync<JsonElement>(url, JsonOptions);
+		first.GetProperty("totalCount").GetInt32().ShouldBe(2);
+		var expense = first.GetProperty("items")[0];
+		expense.GetProperty("id").GetGuid().ShouldBe(transactionId);
+		expense.GetProperty("amount").GetDecimal().ShouldBe(1000m);
+		expense.GetProperty("sourceReference").GetString().ShouldBe("BENCHES-A, BENCHES-B");
+
+		var second = await Client.GetFromJsonAsync<JsonElement>(url + "&page=2", JsonOptions);
+		second.GetProperty("items")[0].GetProperty("id").GetGuid().ShouldBe(standaloneId);
+		var onlyA = await Client.GetFromJsonAsync<JsonElement>(url.Replace("search=BENCHES", "search=BENCHES-A"), JsonOptions);
+		onlyA.GetProperty("items")[0].GetProperty("amount").GetDecimal().ShouldBe(100m);
+	}
+
+	[Fact]
+	public async Task Expense_page_includes_paid_cash_refunds_without_a_receipt_and_keeps_cash_balance_intact()
+	{
+		var year = Factory.SeededAcademicYearId;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var paidAt = new DateTime(2091, 1, 2, 10, 30, 0, DateTimeKind.Utc);
+		var query = $"academicYearId={year}&startDate=2091-01-02&endDate=2091-01-02";
+		var balanceUrl = $"/api/finance/cash-management?{query}";
+		var before = await Client.GetFromJsonAsync<JsonElement>(balanceUrl, JsonOptions);
+		using (var serviceScope = Factory.Services.CreateScope())
+		{
+			var services = serviceScope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var repository = services.GetRequiredService<IRepository<Transaction, Guid>>();
+			foreach (var (method, amount, date) in new[]
+			{
+				(PaymentMethodEnum.Cash, 4723m, paidAt), (PaymentMethodEnum.Cash, 2000m, paidAt.AddMinutes(-1)),
+				(PaymentMethodEnum.Cash, 4300m, paidAt.AddMinutes(-2)), (PaymentMethodEnum.UPI, 500m, paidAt),
+				(PaymentMethodEnum.Cash, 100m, paidAt.AddDays(-1))
+			})
+			{
+				await repository.InsertAsync(Transaction.Automatic(Guid.NewGuid(), tenantId, year, Guid.NewGuid(),
+					"Refunds", null, null, $"Refund {amount}", amount, (int)method, date, TransactionType.Expense,
+					$"refund:{Guid.NewGuid():N}", Guid.NewGuid(), studentId: null));
+			}
+			await uow.CompleteAsync();
+		}
+
+		var page = await Client.GetFromJsonAsync<JsonElement>($"/api/finance/cash-management/expenses?{query}", JsonOptions);
+		page.GetProperty("totalCount").GetInt32().ShouldBe(3);
+		var items = page.GetProperty("items");
+		items[0].GetProperty("amount").GetDecimal().ShouldBe(4723m);
+		items[1].GetProperty("amount").GetDecimal().ShouldBe(2000m);
+		items[2].GetProperty("amount").GetDecimal().ShouldBe(4300m);
+		items[0].GetProperty("sourceReference").GetString().ShouldBeNull();
+		var after = await Client.GetFromJsonAsync<JsonElement>(balanceUrl, JsonOptions);
+		AssertActivity(after, 0m, 11023m, 0m);
+		after.GetProperty("availableCash").GetDecimal().ShouldBe(before.GetProperty("availableCash").GetDecimal());
+	}
+
 	[Theory]
 	[InlineData(false, false)]
 	[InlineData(true, false)]

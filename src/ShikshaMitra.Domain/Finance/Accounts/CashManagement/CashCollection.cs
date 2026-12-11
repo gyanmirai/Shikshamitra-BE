@@ -213,6 +213,10 @@ public class CashCreditRecord : Entity<Guid>
 }
 public class CashExpenseRecord : Entity<Guid>
 {
+	public static Guid ResolveTransactionId(Guid allocationId, IReadOnlyDictionary<string, object?> sourceEvidence) =>
+		sourceEvidence.TryGetValue("ExpenseTransaction:" + allocationId.ToString("N"), out var value) &&
+		Guid.TryParse(value?.ToString(), out var transactionId) ? transactionId : allocationId;
+
 	public string Name { get; private set; } = "";
 	public decimal Amount { get; private set; }
 	public DateTimeOffset PaymentDate { get; private set; }

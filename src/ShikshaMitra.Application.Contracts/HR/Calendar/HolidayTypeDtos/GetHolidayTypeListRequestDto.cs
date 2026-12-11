@@ -9,6 +9,7 @@ public class GetHolidayTypeListRequestDto
     /// Search term for filtering by name
     /// </summary>
     public string? Keyword { get; set; }
+    public bool ActiveOnly { get; set; }
 
     /// <summary>
     /// Page number for pagination (1-based)

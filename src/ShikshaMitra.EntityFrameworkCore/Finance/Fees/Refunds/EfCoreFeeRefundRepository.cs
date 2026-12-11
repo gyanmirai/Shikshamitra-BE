@@ -135,6 +135,7 @@ public class EfCoreFeeRefundRepository(
             var matchingStudents = dbContext.Set<Student>()
                 .Where(s => (s.FirstName != null && s.FirstName.ToLower().Contains(term)) ||
                     (s.LastName != null && s.LastName.ToLower().Contains(term)) ||
+                    (s.GrNumber != null && s.GrNumber.ToLower().Contains(term)) ||
                     (s.GrNo.HasValue && s.GrNo.Value.ToString().Contains(term)))
                 .Select(s => s.Id);
             var matchingAccounts = dbContext.Set<FinanceFeeAccount>()

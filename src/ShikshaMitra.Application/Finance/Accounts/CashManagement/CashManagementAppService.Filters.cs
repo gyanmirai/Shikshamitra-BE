@@ -15,13 +15,19 @@ public partial class CashManagementAppService
 	{
 		if (input.BoardId.HasValue || input.MediumId.HasValue)
 		{
-			var accounts = (await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetQueryableAsync())
-				.Where(x => (!input.BoardId.HasValue || x.BoardId == input.BoardId) && (!input.MediumId.HasValue || x.EducationMediumId == input.MediumId)).Select(x => x.Id);
-			var students = (await LazyServiceProvider.LazyGetRequiredService<IRepository<Student, Guid>>().GetQueryableAsync())
-				.Where(x => (!input.BoardId.HasValue || x.AcademicBoardId == input.BoardId) && (!input.MediumId.HasValue || x.AcademicMediumId == input.MediumId)).Select(x => x.Id);
+			var (accounts, students) = await ReadDisplayPayersAsync(input);
 			query = query.Where(x => x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue && students.Contains(x.StudentId.Value));
 		}
 		return query;
+	}
+
+	private async Task<(IQueryable<Guid> Accounts, IQueryable<Guid> Students)> ReadDisplayPayersAsync(CashQuery input)
+	{
+		var accounts = (await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>().GetQueryableAsync())
+			.Where(x => (!input.BoardId.HasValue || x.BoardId == input.BoardId) && (!input.MediumId.HasValue || x.EducationMediumId == input.MediumId)).Select(x => x.Id);
+		var students = (await LazyServiceProvider.LazyGetRequiredService<IRepository<Student, Guid>>().GetQueryableAsync())
+			.Where(x => (!input.BoardId.HasValue || x.AcademicBoardId == input.BoardId) && (!input.MediumId.HasValue || x.AcademicMediumId == input.MediumId)).Select(x => x.Id);
+		return (accounts, students);
 	}
 	private static void ValidateReadInput(CashQuery input)
 	{

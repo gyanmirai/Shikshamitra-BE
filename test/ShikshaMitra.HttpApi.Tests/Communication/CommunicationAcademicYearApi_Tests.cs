@@ -1,0 +1,151 @@
+using System;
+using System.Linq;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Controllers.Communication;
+using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Onboarding.AcademicYears;
+using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using Shouldly;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
+using Xunit;
+
+namespace ShikshaMitra.Communication;
+
+[Collection(ApiTestCollection.Name)]
+public class CommunicationAcademicYearApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
+{
+	[Fact]
+	public async Task Announcement_list_and_audience_lookups_reject_an_unknown_academic_year()
+	{
+		var yearId = Guid.NewGuid();
+
+		using var announcements = await Client.GetAsync($"/api/announcements?academicYearId={yearId}");
+		using var students = await Client.GetAsync($"/api/communication/campaigns/audience/students?academicYearId={yearId}");
+
+		announcements.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		students.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var groups = await Client.GetAsync($"/api/communication/campaigns/audience/groups?academicYearId={yearId}");
+		groups.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	public async Task Omitting_the_year_does_not_expose_another_year_or_unresolved_legacy_campaigns()
+	{
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var userId = Guid.NewGuid();
+		var match = "Communication year " + userId.ToString("N")[..12];
+		Guid accessibleYearId;
+		Guid accessibleCampaignId;
+		Guid accessibleReplyId;
+		Guid hiddenReplyId;
+		Guid hiddenCampaignId;
+		Guid hiddenYearId;
+		Guid legacyCampaignId;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var years = services.GetRequiredService<IAcademicYearRepository>();
+			var manager = services.GetRequiredService<AcademicYearManager>();
+			var accessibleYear = await years.InsertAsync(await manager.CreateAsync("Allowed " + match,
+				new DateTime(2080, 1, 1), new DateTime(2080, 12, 31)), autoSave: true);
+			var hiddenYear = await years.InsertAsync(await manager.CreateAsync("Denied " + match,
+				new DateTime(2081, 1, 1), new DateTime(2081, 12, 31)), autoSave: true);
+			await services.GetRequiredService<IRepository<IdentityUser, Guid>>()
+				.InsertAsync(new IdentityUser(userId, userId.ToString("N"), userId.ToString("N") + "@example.test", tenantId), autoSave: true);
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>()
+				.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId, academicYearId: accessibleYear.Id), autoSave: true);
+
+			var campaigns = services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>();
+			async Task<Guid> SaveCampaignAsync(Guid? yearId)
+			{
+				var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId)
+				{
+					AcademicYearId = yearId,
+					CampaignType = "Announcement",
+					Title = match,
+					Body = "Test announcement"
+				};
+				return (await campaigns.InsertAsync(campaign, autoSave: true)).Id;
+			}
+			accessibleYearId = accessibleYear.Id;
+			accessibleCampaignId = await SaveCampaignAsync(accessibleYearId);
+			hiddenYearId = hiddenYear.Id;
+			hiddenCampaignId = await SaveCampaignAsync(hiddenYearId);
+			legacyCampaignId = await SaveCampaignAsync(null);
+
+			var replyRepository = services.GetRequiredService<IRepository<CommunicationReply, Guid>>();
+			async Task<Guid> SaveReplyAsync(Guid campaignId)
+			{
+				var reply = new CommunicationReply(Guid.NewGuid(), tenantId)
+				{ CampaignId = campaignId, FromAddress = "test@example.test", Body = match };
+				return (await replyRepository.InsertAsync(reply, autoSave: true)).Id;
+			}
+			accessibleReplyId = await SaveReplyAsync(accessibleCampaignId);
+			hiddenReplyId = await SaveReplyAsync(hiddenCampaignId);
+			await uow.CompleteAsync();
+		}
+
+		using var restricted = CreateClientAs(userId);
+		restricted.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+		using var list = await restricted.GetAsync($"/api/announcements?search={Uri.EscapeDataString(match)}");
+		list.StatusCode.ShouldBe(HttpStatusCode.OK, await list.Content.ReadAsStringAsync());
+		var page = await list.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		page.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("id").GetGuid())
+			.ShouldHaveSingleItem().ShouldBe(accessibleCampaignId);
+		using var hidden = await restricted.GetAsync($"/api/announcements/{hiddenCampaignId}");
+		using var unresolved = await restricted.GetAsync($"/api/announcements/{legacyCampaignId}");
+		using var inaccessiblePublish = await restricted.PutAsync($"/api/announcements/{hiddenCampaignId}/publish", null);
+		using var staleDetails = await restricted.GetAsync($"/api/announcements/{accessibleCampaignId}?academicYearId={hiddenYearId}");
+		using var stalePublish = await restricted.PutAsync($"/api/announcements/{accessibleCampaignId}/publish?academicYearId={hiddenYearId}", null);
+		using var staleDelete = await restricted.DeleteAsync($"/api/announcements/{accessibleCampaignId}?academicYearId={hiddenYearId}");
+		hidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		unresolved.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		inaccessiblePublish.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		staleDetails.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		stalePublish.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		staleDelete.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+		using var inbox = await restricted.GetAsync($"/api/communication/replies?academicYearId={accessibleYearId}");
+		inbox.StatusCode.ShouldBe(HttpStatusCode.OK, await inbox.Content.ReadAsStringAsync());
+		var replies = await inbox.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		replies.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("id").GetGuid())
+			.ShouldHaveSingleItem().ShouldBe(accessibleReplyId);
+		using var hiddenAssignment = await restricted.PutAsJsonAsync(
+			$"/api/communication/replies/{hiddenReplyId}/assign?academicYearId={accessibleYearId}",
+			new AssignCommunicationReplyDto { AssignedDepartment = "Test" });
+		hiddenAssignment.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+		using var noYearPreview = await restricted.PostAsJsonAsync("/api/communication/campaigns/audience/preview",
+			new CommunicationAudienceDefinitionDto());
+		using var scopedPreview = await restricted.PostAsJsonAsync(
+			$"/api/communication/campaigns/audience/preview?academicYearId={accessibleYearId}",
+			new CommunicationAudienceDefinitionDto());
+		noYearPreview.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		scopedPreview.StatusCode.ShouldBe(HttpStatusCode.OK);
+	}
+
+	[Fact]
+	public void Compatibility_requests_keep_the_requested_academic_year_and_student_ids()
+	{
+		var yearId = Guid.NewGuid();
+		var studentId = Guid.NewGuid();
+		var list = new LegacyCommunicationListRequest { AcademicYearId = yearId }.ToCampaignRequest("Announcement");
+		var draft = new LegacyCampaignDraftDto { StudentIds = [studentId] }.ToCampaignInput(null, "Announcement", yearId);
+
+		list.AcademicYearId.ShouldBe(yearId);
+		draft.AcademicYearId.ShouldBe(yearId);
+		draft.AudienceDefinition.StudentIds.ShouldHaveSingleItem().ShouldBe(studentId);
+		draft.AcademicMediumId.ShouldBeNull();
+	}
+}

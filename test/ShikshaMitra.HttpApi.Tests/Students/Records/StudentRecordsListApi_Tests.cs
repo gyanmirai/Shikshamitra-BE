@@ -445,51 +445,36 @@ public class StudentRecordsListApi_Tests : ShikshaMitraApiTestBase
     [TestTier(TestTraits.Tiers.Critical)]
     public async Task Should_Retrieve_Students_By_Academic_Scope()
     {
-        var studentDetails = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "ScopeTest");
-        await MoveRegistrationToEnrolledAsync(studentDetails.StudentId);
+        const string grNumber = "GR-00037";
+        var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+        var studentId = Guid.NewGuid();
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+            var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
+            var studentRepository = scope.ServiceProvider.GetRequiredService<IStudentRepository>();
+            using var tenantScope = currentTenant.Change(tenantId);
+            using var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
+            var student = Student.CreateDirectRegistration(studentId, tenantId,
+                TestDataHelper.UniqueName("ScopeTest"), null, "Student", Factory.SeededAcademicYearId,
+                Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId, Factory.SeededStandardId,
+                Factory.SeededDivisionId, DateTimeOffset.UtcNow.AddYears(-12), GenderEnum.Male, TestDataHelper.UniquePhone());
+            student.MoveToAdmission();
+            student.ApproveAdmission();
+            student.AssignGrNumber(grNumber);
+            await studentRepository.InsertAsync(student);
+            await uow.CompleteAsync();
+        }
 
-        Guid academicYearId;
-        Guid boardId;
-        Guid educationMediumId;
-        Guid standardId;
-        Guid divisionId;
-
-		using (var scope = Factory.Services.CreateScope())
-		{
-			var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-			var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-			var studentRepository = scope.ServiceProvider.GetRequiredService<IStudentRepository>();
-			using var tenantScope = currentTenant.Change(Guid.Parse(TestAuthHandler.TestTenantId));
-			using var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
-			var query = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
-			var student = query
-				.Where(s => s.Id == studentDetails.StudentId)
-				.Select(s => new
-				{
-					s.AcademicYearId,
-					s.AcademicBoardId,
-					s.AcademicMediumId,
-					s.StandardId,
-					s.DivisionId
-				})
-				.Single();
-			academicYearId = student.AcademicYearId!.Value;
-			boardId = student.AcademicBoardId!.Value;
-			educationMediumId = student.AcademicMediumId;
-			standardId = student.StandardId!.Value;
-			divisionId = student.DivisionId!.Value;
-			await uow.CompleteAsync();
-		}
-
-        var url = $"/api/students/records/list/by-scope?academicYearId={academicYearId}&boardId={boardId}&educationMediumId={educationMediumId}&classIds={standardId}&divisionIds={divisionId}";
+        var url = $"{BaseUrl}/by-scope?academicYearId={Factory.SeededAcademicYearId}&boardId={Factory.SeededBoardId}" +
+            $"&educationMediumId={Factory.SeededMediumId}&classIds={Factory.SeededStandardId}&divisionIds={Factory.SeededDivisionId}";
         var response = await Client.GetAsync(url);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         var students = await response.Content.ReadFromJsonAsync<System.Collections.Generic.List<StudentLookupDto>>(JsonOptions);
 
         students.ShouldNotBeNull();
-        students.Count.ShouldBeGreaterThanOrEqualTo(1);
-        students.Any(s => s.StudentId == studentDetails.StudentId).ShouldBeTrue();
+        students.Single(student => student.StudentId == studentId).GrNumber.ShouldBe(grNumber);
     }
 
     [Fact]

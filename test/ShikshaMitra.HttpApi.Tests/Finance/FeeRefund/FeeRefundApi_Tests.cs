@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.ConcessionRequests;
@@ -55,12 +56,17 @@ public partial class FeeRefundApi_Tests : ShikshaMitraApiTestBase
     [Fact]
     public async Task Refund_list_returns_scoped_tab_counts_with_the_page()
     {
-        var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 100d);
+        var grNumber = $"GR-00{Guid.NewGuid():N}";
+        var source = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 100d, grNumber: grNumber);
         var request = await FeeRefundTestHelper.CreateRefundRequestAsync(Client, source.StudentId, source.DueFeeId, 30d);
         var url = $"{BaseUrl}?studentId={source.StudentId}&academicYearId={FeeRefundTestHelper.DefaultAcademicYearId}";
         var all = (await Client.GetFromJsonAsync<FeeRefundListResultDto>(url, JsonOptions))!;
         all.TotalCount.ShouldBe(1);
         all.Items.Single().Id.ShouldBe(request.Id);
+        var worklist = await Client.GetFromJsonAsync<JsonElement>(url, JsonOptions);
+        worklist.GetProperty("items")[0].GetProperty("studentGrNumber").GetString().ShouldBe(grNumber);
+        var detail = await Client.GetFromJsonAsync<JsonElement>($"{BaseUrl}/{request.Id}", JsonOptions);
+        detail.GetProperty("studentGrNumber").GetString().ShouldBe(grNumber);
         all.StatusCounts.GetValueOrDefault((int)request.Status).ShouldBe(1);
         var otherTab = (await Client.GetFromJsonAsync<FeeRefundListResultDto>(url + $"&status={(int)FeeRefundStatus.Rejected}", JsonOptions))!;
         otherTab.TotalCount.ShouldBe(0);

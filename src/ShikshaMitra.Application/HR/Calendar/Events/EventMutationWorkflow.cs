@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Calendar.Events;
 using ShikshaMitra.HR.Calendar.EventTypes;
@@ -8,18 +9,22 @@ using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Application.HR.Calendar.Events;
 
 [RemoteService(false)]
 public class EventMutationWorkflow(
 	IEventRepository eventRepository,
-	IRepository<EventType, Guid> eventTypeRepository)
+	IRepository<EventType, Guid> eventTypeRepository,
+	ICommunicationSettingsLock settingsLock)
 	: ApplicationService, ITransientDependency
 {
-	public async Task<EventDto> CreateAsync(CreateUpdateEventDto input)
+	[UnitOfWork(true)]
+	public virtual async Task<EventDto> CreateAsync(CreateUpdateEventDto input)
 	{
-		var eventType = await GetEventTypeAsync(input.EventTypeId);
+		await AcquireTypeLockAsync();
+		var eventType = await SelectEventTypeAsync(input.EventTypeId);
 		var entity = CreateEvent(input, eventType);
 
 		await eventRepository.InsertAsync(entity);
@@ -30,10 +35,12 @@ public class EventMutationWorkflow(
 		return eventDto;
 	}
 
-	public async Task<EventDto> UpdateAsync(Guid id, CreateUpdateEventDto input)
+	[UnitOfWork(true)]
+	public virtual async Task<EventDto> UpdateAsync(Guid id, CreateUpdateEventDto input)
 	{
+		await AcquireTypeLockAsync();
 		var entity = await eventRepository.GetAsync(id);
-		var eventType = await GetEventTypeAsync(input.EventTypeId);
+		var eventType = await SelectEventTypeAsync(input.EventTypeId, entity.EventTypeId);
 
 		UpdateEvent(entity, input, eventType);
 		entity.EventTypeId = input.EventTypeId;
@@ -46,15 +53,27 @@ public class EventMutationWorkflow(
 		return eventDto;
 	}
 
-	private async Task<EventType> GetEventTypeAsync(Guid eventTypeId) =>
-		await eventTypeRepository.FindAsync(x => x.Id == eventTypeId)
+	private Task AcquireTypeLockAsync() =>
+		settingsLock.AcquireAsync(CurrentTenant.Id ?? Guid.Empty, "event-types");
+
+	private async Task<EventType> SelectEventTypeAsync(Guid eventTypeId, Guid? existingTypeId = null)
+	{
+		var eventType = await eventTypeRepository.FindAsync(eventTypeId)
 			?? throw new BusinessException(HRErrorCodes.EventTypeNotFound);
+		if (!eventType.IsActive && eventTypeId != existingTypeId)
+			throw new BusinessException(CommunicationSettingRules.Archived);
+		if (!eventType.HasBeenUsed)
+		{
+			eventType.HasBeenUsed = true;
+			await eventTypeRepository.UpdateAsync(eventType);
+		}
+
+		return eventType;
+	}
 
 	private Event CreateEvent(CreateUpdateEventDto input, EventType eventType)
 	{
-		var isMeetingEvent = eventType.Name.Equals(EventTypeNames.MeetingEvent, StringComparison.OrdinalIgnoreCase);
-
-		if (isMeetingEvent)
+		if (eventType.IsMeeting)
 		{
 			EnsureMeetingDateExists(input.MeetingDate);
 
@@ -98,9 +117,7 @@ public class EventMutationWorkflow(
 
 	private static void UpdateEvent(Event entity, CreateUpdateEventDto input, EventType eventType)
 	{
-		var isMeetingEvent = eventType.Name.Equals(EventTypeNames.MeetingEvent, StringComparison.OrdinalIgnoreCase);
-
-		if (isMeetingEvent)
+		if (eventType.IsMeeting)
 		{
 			EnsureMeetingDateExists(input.MeetingDate);
 

@@ -10,6 +10,8 @@ public class CommunicationCampaignConfiguration : IEntityTypeConfiguration<Commu
 	public void Configure(EntityTypeBuilder<CommunicationCampaign> builder)
 	{
 		builder.ToTable("CommunicationCampaigns");
+		builder.HasOne(x => x.Priority).WithMany().HasForeignKey(x => x.PriorityId)
+			.OnDelete(DeleteBehavior.Restrict);
 
 		builder.Property(x => x.CampaignType).IsRequired().HasMaxLength(64);
 		builder.Property(x => x.SourceEntityType).HasMaxLength(80);
@@ -210,6 +212,8 @@ public class CommunicationApprovalRuleConfiguration : IEntityTypeConfiguration<C
 	public void Configure(EntityTypeBuilder<CommunicationApprovalRule> builder)
 	{
 		builder.ToTable("CommunicationApprovalRules");
+		builder.HasOne(x => x.Priority).WithMany().HasForeignKey(x => x.PriorityId)
+			.OnDelete(DeleteBehavior.Restrict);
 
 		builder.Property(x => x.RuleName).IsRequired().HasMaxLength(160);
 		builder.Property(x => x.CampaignType).HasMaxLength(64);

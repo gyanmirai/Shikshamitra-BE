@@ -1,6 +1,7 @@
-﻿using ShikshaMitra.HR.Calendar.HolidayTypes;
+using ShikshaMitra.HR.Calendar.HolidayTypes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using ShikshaMitra.EntityFrameworkCore.Communication;
 using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace ShikshaMitra.EntityFrameworkCore;
@@ -12,6 +13,7 @@ public class HolidayTypeConfiguration : IEntityTypeConfiguration<HolidayType>
 {
     public void Configure(EntityTypeBuilder<HolidayType> builder)
     {
+        builder.ConfigureLifecycle("HolidayType");
         builder.ToTable("AppHolidayTypes");
 
         builder.ConfigureByConvention();

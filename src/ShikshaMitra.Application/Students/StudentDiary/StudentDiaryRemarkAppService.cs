@@ -15,7 +15,9 @@ using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
@@ -68,8 +70,10 @@ public sealed class StudentDiaryRemarkAppService(
 			(await divisions.GetListAsync(x => Enumerable.Contains(divisionIds, x.Id))).ToDictionary(x => x.Id, x => x.Name);
 		foreach (var row in rows)
 		{
-			if (row.StandardId.HasValue) standardNames.TryGetValue(row.StandardId.Value, out row.StandardName);
-			if (row.DivisionId.HasValue) divisionNames.TryGetValue(row.DivisionId.Value, out row.DivisionName);
+			if (row.StandardId.HasValue && standardNames.TryGetValue(row.StandardId.Value, out var standardName))
+				row.StandardName = standardName;
+			if (row.DivisionId.HasValue && divisionNames.TryGetValue(row.DivisionId.Value, out var divisionName))
+				row.DivisionName = divisionName;
 		}
 		return new StudentDiaryStudentListDto { TotalCount = total, Items = rows };
 	}

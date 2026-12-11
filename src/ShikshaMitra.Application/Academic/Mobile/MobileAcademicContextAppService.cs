@@ -91,7 +91,14 @@ public class MobileAcademicContextAppService(
 	{
 		if (input.PageNumber < 1 || input.PageSize is < 1 or > 100) throw Invalid("Supply a valid page and a page size between 1 and 100.");
 		var list = rows.ToList();
-		return new() { StudentId = p.Student.Id, AcademicYearId = p.Year.Id, Items = list.Skip((int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue)).Take(input.PageSize).ToList(),
-			TotalCount = list.Count, PageNumber = input.PageNumber, PageSize = input.PageSize };
+		return new()
+		{
+			StudentId = p.Student.Id,
+			AcademicYearId = p.Year.Id,
+			Items = list.Skip((int) Math.Min((long) (input.PageNumber - 1) * input.PageSize, int.MaxValue)).Take(input.PageSize).ToList(),
+			TotalCount = list.Count,
+			PageNumber = input.PageNumber,
+			PageSize = input.PageSize
+		};
 	}
 }

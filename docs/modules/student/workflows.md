@@ -474,3 +474,11 @@ No delete endpoint, grant reseeding, administrator impersonation, schema migrati
 
 Progress belongs to the academic year and is shared between authorized staff.
 Hidden deferrals survive partial-permission saves, and stale writes require a refresh.
+
+## Student Diary
+
+1. Staff opens Academic → Curriculum → Student Diary, searches within their allowed students, and selects a student.
+2. Class teachers and school admins may post general or subject remarks. Subject teachers select one of their assigned subjects.
+3. The author can edit until a linked parent acknowledges or comments. A parent may acknowledge and add one comment independently; either action blocks staff edits.
+4. Once a parent acts, the author can withdraw and post a replacement. Family accounts see a withdrawal notice and a link to the replacement; the original text remains in staff history.
+5. All linked parents see the same action state. Students see remarks and family follow-up read-only. Opening the module refreshes current state; there are no alerts in the first release.

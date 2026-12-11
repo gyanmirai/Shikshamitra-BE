@@ -29,6 +29,17 @@ Use [frontend Student documentation](../../../../Shikshamitra-FE/docs/student/RE
 | Dated enrollment membership | `src/ShikshaMitra.Domain/Students/StudentEnrollments/Aggregates/StudentEnrollment.Attendance.cs` |
 | Persistence and migration | `src/ShikshaMitra.EntityFrameworkCore/Students/Attendance/`, `src/ShikshaMitra.EntityFrameworkCore/Migrations/20261001043143_AddUniversalStudentAttendance.cs` |
 
+## Student Diary
+
+Student Diary records staff remarks for an enrolled student and shares them with linked parent/student portal accounts. Staff web placement is Academic → Curriculum → Student Diary; family access is in the mobile Student Diary module. Parents share one acknowledgement and one comment per remark. Students read the remark and family follow-up without actions. See [product rules](./product.md#student-diary), [API](./api.md#student-diary), [architecture](./architecture.md#student-diary), [workflows](./workflows.md#student-diary), and [validation limits](./testing.md#student-diary).
+
+| Source | Location |
+|---|---|
+| Contracts and HTTP | `src/ShikshaMitra.Application.Contracts/Students/StudentDiary/`, `src/ShikshaMitra.HttpApi/Controllers/Student/StudentDiaryRemarkController.cs` |
+| Assignment checks and family portal access | `src/ShikshaMitra.Application/Students/StudentDiary/StudentDiaryRemarkAppService.cs` |
+| Remark rules | `src/ShikshaMitra.Domain/Students/StudentDiary/Aggregates/StudentDiaryRemark.cs` |
+| Persistence and migration | `src/ShikshaMitra.EntityFrameworkCore/Students/StudentDiaryRemarkConfiguration.cs`, migration `20261211100000_AddStudentDiaryRemarks` |
+
 ## Student Records
 
 House Management provides medium-wise houses, cross-class enrolled membership, one optional leader per house, and one optional Division leader per division. See [product rules](./product.md#house-management), [API](./api.md#house-management) and [frontend integration](../../../../Shikshamitra-FE/docs/student/routes.md#house-management).

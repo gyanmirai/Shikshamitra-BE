@@ -1732,3 +1732,7 @@ dotnet test test/ShikshaMitra.Domain.Tests --filter "FullyQualifiedName~StudentM
 ```
 
 Verify school-local date boundaries, full export and preview parity, retained filters, document source scopes, unfinished registration responsibilities, finalization versus activation, and requester-only history across Admissions and Records. Revoke source View after generation and verify the completed file becomes unavailable.
+
+## Student Diary
+
+Static and regression validation should cover class/subject/admin assignment boundaries, tenant isolation, portal-link checks, shared guardian action state, author-only edit, edit lock after either parent action, withdrawal/replacement visibility, and student read-only behavior. Add authenticated HTTP/application and PostgreSQL migration coverage before release sign-off. Current local verification was limited: FE focused ESLint and `git diff --check` passed; the .NET SDK/restore and Dart analyzer were unavailable in this workspace, and the full FE TypeScript check exceeded the Node heap limit. No tests were run.

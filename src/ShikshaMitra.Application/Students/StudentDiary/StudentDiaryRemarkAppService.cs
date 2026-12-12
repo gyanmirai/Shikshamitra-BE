@@ -50,22 +50,33 @@ public class StudentDiaryRemarkAppService(
 			query = query.Where(x => (x.FirstName ?? "").Contains(filter) || (x.MiddleName ?? "").Contains(filter) ||
 				(x.LastName ?? "").Contains(filter));
 		}
-		if (input.StandardIds.Length > 0)
-			query = query.Where(x => x.StandardId.HasValue && Enumerable.Contains(input.StandardIds, x.StandardId.Value));
+		var requestedStandardIds = input.StandardIds ?? Array.Empty<Guid>();
+		if (requestedStandardIds.Length > 0)
+			query = query.Where(x => x.StandardId.HasValue && Enumerable.Contains(requestedStandardIds, x.StandardId.Value));
 		if (input.DivisionId.HasValue)
 			query = query.Where(x => x.DivisionId == input.DivisionId.Value);
 		var total = await AsyncExecuter.CountAsync(query);
 		var page = Math.Max(0, input.SkipCount);
 		var size = Math.Clamp(input.MaxResultCount, 1, 100);
-		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName)
-			.Skip(page).Take(size).Select(x => new StudentDiaryStudentOptionDto
+		var studentRows = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName)
+			.Skip(page).Take(size).Select(x => new
 			{
-				Id = x.Id,
-				Name = string.Join(" ", new[] { x.FirstName, x.MiddleName, x.LastName }.Where(n => !string.IsNullOrWhiteSpace(n))),
-				AdmissionNumber = x.GrNumber,
-				StandardId = x.StandardId,
-				DivisionId = x.DivisionId
+				x.Id,
+				x.FirstName,
+				x.MiddleName,
+				x.LastName,
+				x.GrNumber,
+				x.StandardId,
+				x.DivisionId
 			}));
+		var rows = studentRows.Select(x => new StudentDiaryStudentOptionDto
+		{
+			Id = x.Id,
+			Name = string.Join(" ", new[] { x.FirstName, x.MiddleName, x.LastName }.Where(n => !string.IsNullOrWhiteSpace(n))),
+			AdmissionNumber = x.GrNumber,
+			StandardId = x.StandardId,
+			DivisionId = x.DivisionId
+		}).ToList();
 		var standardIds = rows.Where(x => x.StandardId.HasValue).Select(x => x.StandardId!.Value).Distinct().ToArray();
 		var divisionIds = rows.Where(x => x.DivisionId.HasValue).Select(x => x.DivisionId!.Value).Distinct().ToArray();
 		var standardNames = standardIds.Length == 0 ? new Dictionary<Guid, string>() :

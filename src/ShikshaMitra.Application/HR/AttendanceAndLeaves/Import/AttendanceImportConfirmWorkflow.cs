@@ -32,7 +32,7 @@ public class AttendanceImportConfirmWorkflow(
 		var userId = CurrentUser.Id
 			?? throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 
-		var cacheKey = GetPreviewCacheKey(input.PreviewToken);
+		var cacheKey = AttendanceImportPreviewCacheItem.GetKey(CurrentTenant.Id, input.PreviewToken);
 		var cached = await previewCache.GetAsync(cacheKey);
 		if (cached == null)
 		{
@@ -78,30 +78,16 @@ public class AttendanceImportConfirmWorkflow(
 				throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
 		}
 
-		var employeeIds = cached.Rows.Select(x => x.EmployeeId).Distinct().ToList();
-		var minDate = cached.Rows.Min(x => x.AttendanceDate);
-		var maxDate = cached.Rows.Max(x => x.AttendanceDate);
-
-		var attendanceQuery = await employeeAttendanceRepository.GetQueryableAsync();
-
-		var existingRows = await AsyncExecuter.ToListAsync(
-			attendanceQuery.Where(x =>
-				employeeIds.Contains(x.EmployeeId) &&
-				x.AttendanceDate >= minDate &&
-				x.AttendanceDate <= maxDate));
-
-		var existingLookup = existingRows.ToDictionary(
-			x => AttendanceImportPreviewMapper.BuildRowKey(x.EmployeeId, x.AttendanceDate),
-			x => x);
+		var existingById = await LoadReplacementRowsAsync(cached.Rows);
 
 		var createdCount = 0;
 		var replacedCount = 0;
 		foreach (var row in cached.Rows)
 		{
-			var key = AttendanceImportPreviewMapper.BuildRowKey(row.EmployeeId, row.AttendanceDate);
 			var stageId = targets[(row.EmployeeId, row.AttendanceDate)].StageId;
-			if (existingLookup.TryGetValue(key, out var existing))
+			if (row.ExistingAttendanceId is Guid existingId)
 			{
+				var existing = existingById[existingId];
 				existing.TimeIn = row.TimeIn;
 				existing.TimeOut = row.TimeOut;
 				existing.StatusType = row.StatusType;
@@ -142,6 +128,23 @@ public class AttendanceImportConfirmWorkflow(
 		};
 	}
 
-	private string GetPreviewCacheKey(string token) =>
-		$"AttendanceImportPreview:Tenant:{CurrentTenant.Id ?? Guid.Empty}:Token:{token}";
+	private async Task<Dictionary<Guid, EmployeeAttendance>> LoadReplacementRowsAsync(
+		IEnumerable<AttendanceImportPreviewCacheRow> rows)
+	{
+		var ids = rows
+			.Where(row => row.ExistingAttendanceId.HasValue)
+			.Select(row => row.ExistingAttendanceId.GetValueOrDefault())
+			.Distinct()
+			.ToArray();
+		if (ids.Length == 0)
+			return [];
+
+		var query = await employeeAttendanceRepository.GetQueryableAsync();
+		var existing = await AsyncExecuter.ToListAsync(query.Where(row =>
+			row.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, row.Id)));
+		if (existing.Count != ids.Length)
+			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+
+		return existing.ToDictionary(row => row.Id);
+	}
 }

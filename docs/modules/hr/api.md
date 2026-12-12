@@ -369,6 +369,9 @@ Use the versions endpoint when the historical rules are needed.
 `POST /api/payroll/salary-templates/preview` accepts current rules, salary basis, monthly amount, effective month, PF selection, and optional template/version/concurrency context under Salary Templates View permission.
 It is employee-independent and does not persist templates, versions, employee structures, or payroll records.
 It returns `isSample`, `calculation`, `previewToken`, and `expiresAt`.
+Preview lines include `calculationDetail` where needed to explain their effective rule.
+Amounts are INR and `ratePercent` uses percentage points, so `12` means 12%.
+Details carry the actual basis, applied PF ceiling, matching Professional Tax slab, or ESIC exemption and rounding when relevant.
 An unreachable monthly target returns HTTP 400 with `HR:Payroll:CompensationTargetNotSolvable`, an actionable explanation, and `data.field=monthlyAmount` / `data.relatedField=rules`.
 An uncalculable configured ESIC sample returns HTTP 400 with `HR:Payroll:SalaryTemplateSampleBlocked`, `data.issues`, and `data.effectiveMonth` (`yyyy-MM`). Missing wage classification receives concise earning-treatment guidance. A treatment effective in November does not satisfy an October sample; the classification and statutory validation remain mandatory, and a successful preview still does not persist a template.
 `data.unclassifiedEarnings` identifies the unresolved earnings as `{ componentId, name }`, without salary amounts or raw diagnostics. The calculator supplies only classifications required by the selected eligibility/contribution bases. Classifying Basic does not classify HRA; every fresh preview rechecks the remaining earnings and effective month. The calculation DTO also exposes `employeeStateInsurance.unclassifiedEarnings`. These additive diagnostics do not change eligibility, contributions, preview proof, or CTC reconciliation.

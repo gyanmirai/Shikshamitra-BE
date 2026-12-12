@@ -45,7 +45,8 @@ internal static partial class SalaryTemplateCalculator
 		IReadOnlyDictionary<Guid, SalaryTemplateComponent> components,
 		ProvidentFund? pfRule,
 		IReadOnlyList<ProfessionalTax> professionalTaxSlabs,
-		SalaryTemplateEsiEvaluationContext? esiContext = null)
+		SalaryTemplateEsiEvaluationContext? esiContext = null,
+		bool includeBreakdown = false)
 	{
 		ValidateRules(rules);
 		monthlyAmount = Round(monthlyAmount);
@@ -53,7 +54,8 @@ internal static partial class SalaryTemplateCalculator
 		var gross = inputBasis == SalaryInputBasis.Gross
 			? Round(monthlyAmount)
 			: SolveGross(inputBasis, monthlyAmount, rules, components, pfRule, professionalTaxSlabs, esiContext);
-		return EvaluateGross(gross, rules, components, pfRule, professionalTaxSlabs, esiContext: esiContext);
+		return EvaluateGross(gross, rules, components, pfRule, professionalTaxSlabs,
+			esiContext: esiContext, includeBreakdown: includeBreakdown);
 	}
 
 	private static CalculatedSalaryLineDto ToLine(

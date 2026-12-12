@@ -68,7 +68,7 @@ public partial class SalaryTemplateAppService
 			MonthlyAmount = GrossEarningAllocation.Money(input.MonthlyAmount), EffectiveMonth = input.EffectiveMonth.Date,
 			PfApplicable = input.PfApplicable, PfRuleId = input.PfRuleId,
 			EsiManagementMode = input.EsiManagementMode, EsiPolicyId = input.EsiPolicyId, EsiExternalReason = input.EsiExternalReason
-		});
+		}, includeBreakdown: true);
 
 	private static void ValidatePreviewInput(PreviewSalaryTemplateRequestDto input)
 	{

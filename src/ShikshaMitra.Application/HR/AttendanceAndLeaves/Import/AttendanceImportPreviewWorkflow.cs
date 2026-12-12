@@ -66,7 +66,7 @@ public class AttendanceImportPreviewWorkflow(
 		{
 			if (!string.IsNullOrWhiteSpace(previewToken))
 			{
-				await previewCache.RemoveAsync(GetPreviewCacheKey(previewToken));
+				await previewCache.RemoveAsync(AttendanceImportPreviewCacheItem.GetKey(CurrentTenant.Id, previewToken));
 			}
 
 			throw;
@@ -99,7 +99,7 @@ public class AttendanceImportPreviewWorkflow(
 		var token = GuidGenerator.Create().ToString("N");
 
 		await previewCache.SetAsync(
-			GetPreviewCacheKey(token),
+			AttendanceImportPreviewCacheItem.GetKey(CurrentTenant.Id, token),
 			new AttendanceImportPreviewCacheItem
 			{
 				Token = token,
@@ -127,7 +127,4 @@ public class AttendanceImportPreviewWorkflow(
 
 		return token;
 	}
-
-	private string GetPreviewCacheKey(string token) =>
-		$"AttendanceImportPreview:Tenant:{CurrentTenant.Id ?? Guid.Empty}:Token:{token}";
 }

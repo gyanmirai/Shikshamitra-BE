@@ -39,8 +39,11 @@ public class AdmissionFeeStructureReader_Tests
 		FeeStructure Structure(Guid metadataId, Guid classId, bool published) {
 			var row = new FeeStructure(Guid.NewGuid(), null, metadataId, classId, "QA"); if (published) row.Lock(); return row; }
 		var matching = Structure(metadata.Id, standard, true);
+		var alternative = Structure(metadata.Id, standard, true);
+		alternative.CreationTime = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+		matching.CreationTime = alternative.CreationTime.AddDays(1);
 		var rows = new[] { matching, Structure(metadata.Id, standard, false), Structure(metadata.Id, Guid.NewGuid(), true),
-			Structure(wrongYear.Id, standard, true), Structure(wrongBoard.Id, standard, true),
+			alternative, Structure(wrongYear.Id, standard, true), Structure(wrongBoard.Id, standard, true),
 			Structure(wrongMedium.Id, standard, true), Structure(wrongTenant.Id, standard, true) };
 		var head = new FeeHead(Guid.NewGuid(), null, year, Guid.NewGuid(), "Form", null, false, null, Guid.NewGuid(), headActive);
 		var details = rows.Select(row => new FeeStructureDetail(Guid.NewGuid(), null, row.Id, head.Id, 200m, true, false, null, null));
@@ -51,12 +54,18 @@ public class AdmissionFeeStructureReader_Tests
 		var clockValue = clockKind == DateTimeKind.Utc ? instant : DateTime.SpecifyKind(instant.ToLocalTime(), clockKind);
 		var clock = Substitute.For<IClock>(); clock.Now.Returns(clockValue);
 		var services = Substitute.For<IAbpLazyServiceProvider>(); services.LazyGetRequiredService<IClock>().Returns(clock);
+		var configuredDefault = new FeeStructureClassDefault(standard, null);
+		configuredDefault.Select(matching);
+		var defaults = Repository([configuredDefault]);
+		services.LazyGetRequiredService<IRepository<FeeStructureClassDefault, Guid>>().Returns(defaults);
 		reader.LazyServiceProvider = services;
 		var result = await reader.GetCandidatesAsync(application);
-		result.Count.ShouldBe(count);
+		result.Count.ShouldBe(count * 2);
 		if (headActive) {
-			result.Single().StructureId.ShouldBe(matching.Id); result.Single().Heads.Single().ConfiguredAmount.ShouldBe(200m);
-			result.Single().Heads.Single().IsOptional.ShouldBeFalse();
+			var classDefault = result.Single(candidate => candidate.IsClassDefault);
+			classDefault.StructureId.ShouldBe(matching.Id);
+			classDefault.Heads.Single().ConfiguredAmount.ShouldBe(200m);
+			classDefault.Heads.Single().IsOptional.ShouldBeFalse();
 			var snapshot = await reader.CreateSnapshotAsync(application, Guid.NewGuid(), "INR", new() { StructureId = matching.Id }, Guid.NewGuid());
 			snapshot.SavedAt.UtcDateTime.ShouldBe(instant); snapshot.SavedAt.Offset.ShouldBe(TimeSpan.Zero);
 		}
@@ -95,6 +104,10 @@ public class AdmissionFeeStructureReader_Tests
 		clock.Now.Returns(DateTime.UtcNow);
 		var services = Substitute.For<IAbpLazyServiceProvider>();
 		services.LazyGetRequiredService<IClock>().Returns(clock);
+		var configuredDefault = new FeeStructureClassDefault(standard, null);
+		configuredDefault.Select(source);
+		var defaults = Repository([configuredDefault]);
+		services.LazyGetRequiredService<IRepository<FeeStructureClassDefault, Guid>>().Returns(defaults);
 		reader.LazyServiceProvider = services;
 
 		var saved = await reader.CreateSnapshotAsync(application, Guid.NewGuid(), "INR",
@@ -104,7 +117,9 @@ public class AdmissionFeeStructureReader_Tests
 		await Should.ThrowAsync<BusinessException>(() => reader.CreateSnapshotAsync(application, Guid.NewGuid(), "INR",
 			new() { StructureId = source.Id }, Guid.NewGuid()));
 		application.SaveFeeSelection(saved, hasPaymentEvidence: false);
-		(await reader.GetCandidatesAsync(application)).Select(row => row.StructureId).ShouldContain(source.Id);
+		var candidates = await reader.GetCandidatesAsync(application);
+		candidates.Select(row => row.StructureId).ShouldContain(source.Id);
+		candidates.Single(row => row.IsClassDefault).StructureId.ShouldBe(replacement.Id);
 		application.GetFeeSelection()!.RevisionNumber.ShouldBe(source.RevisionNumber);
 	}
 
@@ -113,6 +128,8 @@ public class AdmissionFeeStructureReader_Tests
 		var repository = Substitute.For<IRepository<T, Guid>>();
 		repository.GetListAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
 			.Returns(call => rows.Where(call.Arg<Expression<Func<T, bool>>>().Compile()).ToList());
+		repository.FindAsync(Arg.Any<Expression<Func<T, bool>>>(), Arg.Any<bool>(), Arg.Any<CancellationToken>())
+			.Returns(call => rows.FirstOrDefault(call.Arg<Expression<Func<T, bool>>>().Compile()));
 		return repository;
 	}
 }

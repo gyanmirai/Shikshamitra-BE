@@ -15,11 +15,13 @@ using ShikshaMitra.Finance.Fees.Receipts;
 using Volo.Abp;
 using Volo.Abp.Users;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Localization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.Concessions.Dtos;
+using ShikshaMitra.Localization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Data;
 using Volo.Abp.Uow;
@@ -115,9 +117,11 @@ public partial class ConcessionRequestAppService
 				preview.CanFundCashRefund = await LazyServiceProvider.LazyGetRequiredService<FeeRefundAppService>()
 					.CanFundConcessionCashAsync(preview.AcademicYearId, preview.RefundRequestAmount);
 		}
-		catch (BusinessException exception) when (exception.Code == FinanceConcessionErrorCodes.RefundSourceUnavailable)
+		catch (BusinessException exception) when (exception.Code is FinanceConcessionErrorCodes.RefundSourceUnavailable
+			or FinanceConcessionErrorCodes.RefundPaymentAwaitingVerification)
 		{
-			preview.RefundBlocker = L[FinanceConcessionErrorCodes.RefundSourceUnavailable].Value;
+			var messages = LazyServiceProvider.LazyGetRequiredService<IStringLocalizer<ShikshaMitraResource>>();
+			preview.RefundBlocker = messages[exception.Code!].Value;
 		}
 	}
 
@@ -207,7 +211,7 @@ public partial class ConcessionRequestAppService
 		var transactionIds = allocations.Select(x => x.FeeRecordMetadataId).Distinct().ToList();
 		var transactions = (await feeRecordMetadataRepository.GetListAsync(x => Enumerable.Contains(transactionIds, x.Id)))
 			.Where(x => x.StudentId == studentId && x.AcademicYearId == academicYearId &&
-				x.Status is not (FeeCollectionStatus.Reversed or FeeCollectionStatus.InReconciliation or FeeCollectionStatus.Cancelled))
+				x.Status is not (FeeCollectionStatus.Reversed or FeeCollectionStatus.Cancelled))
 			.ToDictionary(x => x.Id);
 		var receipts = (await paymentReceiptRepository.GetListAsync(x =>
 			Enumerable.Contains(transactionIds, x.FeeCollectionTransactionId) &&
@@ -217,6 +221,7 @@ public partial class ConcessionRequestAppService
 				(x.ReceiptKind == FeeReceiptKind.ProvisionalFee &&
 				 x.VerificationStatus == FeeReceiptVerificationStatus.Verified)) &&
 				transactions.TryGetValue(x.FeeCollectionTransactionId, out var transaction) &&
+				transaction.Status != FeeCollectionStatus.InReconciliation &&
 				x.FinanceFeeAccountId == transaction.FinanceFeeAccountId)
 			.GroupBy(x => x.FeeCollectionTransactionId)
 			.ToDictionary(x => x.Key, x => x.OrderByDescending(r => r.ReceiptKind == FeeReceiptKind.FinalFee).First());
@@ -234,16 +239,23 @@ public partial class ConcessionRequestAppService
 			if (remaining != target.Value)
 				throw new BusinessException(FinanceConcessionErrorCodes.RefundSourceUnavailable)
 					.WithData("DueFeeId", due.Id);
+			var awaitingVerification = 0m;
 			foreach (var allocation in allocations.Where(x => x.DueFeeId == due.Id)
 				.OrderBy(x => x.CreationTime).ThenBy(x => x.Id))
 			{
-				if (!receipts.TryGetValue(allocation.FeeRecordMetadataId, out var receipt) ||
-					(receipt.FinanceFeeAccountId.HasValue && receipt.FinanceFeeAccountId != due.FinanceFeeAccountId))
-					continue;
 				var available = Math.Max(0m, Convert.ToDecimal(allocation.Amount) -
 					committed.GetValueOrDefault(allocation.Id));
+				if (available == 0m) continue;
+				if (!receipts.TryGetValue(allocation.FeeRecordMetadataId, out var receipt) ||
+					(receipt.FinanceFeeAccountId.HasValue && receipt.FinanceFeeAccountId != due.FinanceFeeAccountId))
+				{
+					if (transactions.TryGetValue(allocation.FeeRecordMetadataId, out var payment) &&
+						payment.Status == FeeCollectionStatus.InReconciliation &&
+						(!payment.FinanceFeeAccountId.HasValue || payment.FinanceFeeAccountId == due.FinanceFeeAccountId))
+						awaitingVerification += available;
+					continue;
+				}
 				var amount = Math.Min(remaining, available);
-				if (amount <= 0m) continue;
 				if (!linesByReceipt.TryGetValue(receipt.Id, out var group))
 					group = new(receipt, []);
 				group.Lines.Add(new RefundLineSpec(due.Id, allocation.Id, receipt.Id,
@@ -254,7 +266,9 @@ public partial class ConcessionRequestAppService
 				if (remaining == 0m) break;
 			}
 			if (remaining > 0m)
-				throw new BusinessException(FinanceConcessionErrorCodes.RefundSourceUnavailable)
+				throw new BusinessException(awaitingVerification >= remaining
+					? FinanceConcessionErrorCodes.RefundPaymentAwaitingVerification
+					: FinanceConcessionErrorCodes.RefundSourceUnavailable)
 					.WithData("DueFeeId", due.Id)
 					.WithData("Amount", remaining);
 		}

@@ -237,6 +237,30 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 		}
 	}
 
+	[Fact]
+	public async Task Automatic_refund_preview_explains_when_payment_is_awaiting_verification()
+	{
+		using var administrator = await CreatePersistedCheckerClientAsync();
+		var administratorId = Guid.Parse(administrator.DefaultRequestHeaders.GetValues("X-Test-UserId").Single());
+		await FeeRefundTestHelper.SetAdministratorAsync(Factory.Services, administratorId, true);
+		var draft = await CreatePaidDraftAsync(true, administrator, pendingVerification: true);
+		var response = await administrator.PostAsJsonAsync(
+			$"{BaseUrl}/preview?academicYearId={Factory.SeededAcademicYearId}",
+			new ConcessionRequestPreviewInputDto
+			{
+				StudentId = draft.StudentId, StudentFeeStructureId = draft.StudentFeeStructureId,
+				ConcessionTypeId = draft.ConcessionTypeId, ConcessionPolicyId = draft.ConcessionPolicyId,
+				ConcessionPolicyVersionId = draft.ConcessionPolicyVersionId,
+				FeeHeadConcessions = draft.FeeHeadConcessions.Select(x => new FeeHeadConcessionDto { FeeHeadId = x.FeeHeadId }).ToList(),
+			}, JsonOptions);
+		await EnsureHttpSuccessAsync(response);
+		var preview = (await response.Content.ReadFromJsonAsync<ConcessionRequestPreviewDto>(JsonOptions))!;
+		preview.RefundRequestAmount.ShouldBe(1538m);
+		preview.RefundBlocker.ShouldBe("A payment for the selected installments is awaiting verification. Once it has cleared, verify it in Finance → Accounts → Reconciliation, then reopen the approval preview.");
+		preview.RefundSources.ShouldBeEmpty();
+		preview.RefundPreviewFingerprint.ShouldBeNull();
+	}
+
 	private static object WithUpiRefund(object command, string fingerprint)
 	{
 		var payload = JsonSerializer.SerializeToNode(command, JsonOptions)!.AsObject();
@@ -296,9 +320,12 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 			.ShouldBe(before!.AvailableCash - 1538m);
 		var expenses = await administrator.GetFromJsonAsync<CashExpensePage>(
 			$"/api/finance/cash-management/expenses?academicYearId={Factory.SeededAcademicYearId}", JsonOptions);
-		var allocations = expenses!.Items.Where(x => x.SourceReference == firstSource || x.SourceReference == secondSource).ToList();
-		allocations.Count.ShouldBe(2);
-		allocations.Sum(x => x.Amount).ShouldBe(1538m);
+		var expense = expenses!.Items.Where(row =>
+		{
+			var references = row.SourceReference?.Split(',', StringSplitOptions.TrimEntries);
+			return references is not null && references.Contains(firstSource) && references.Contains(secondSource);
+		}).ShouldHaveSingleItem();
+		expense.Amount.ShouldBe(1538m);
 	}
 
 	private async Task<string> SeedCashAsync(Guid studentId, Guid actorId, decimal amount)
@@ -369,9 +396,11 @@ public class ConcessionAutomaticRefundApprovalApi_Tests : ConcessionRequestApiTe
 			Environment.NewLine + string.Join(Environment.NewLine, ((ConcessionAutomaticRefundApiTestFactory)Factory).ServerErrors));
 	}
 
-	private async Task<ConcessionRequestDetailDto> CreatePaidDraftAsync(bool automatic, System.Net.Http.HttpClient? author = null)
+	private async Task<ConcessionRequestDetailDto> CreatePaidDraftAsync(bool automatic,
+		System.Net.Http.HttpClient? author = null, bool pendingVerification = false)
 	{
-		var (studentId, dueId) = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services, 10000d);
+		var (studentId, dueId) = await FeeRefundTestHelper.SeedStudentWithPaidDueFeeAsync(Client, Factory.Services,
+			10000d, pendingVerification: pendingVerification);
 		var typeId = await ConcessionRequestTestHelper.CreateConcessionTypeAsync(Client);
 		CreateConcessionDraftDto input;
 		using (var scope = Factory.Services.CreateScope())

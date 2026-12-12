@@ -34,6 +34,7 @@ public sealed record EsiStatutoryCalculationResult(
 	public PayrollSchemeApplication? Application { get; init; }
 	public decimal EligibilityWages { get; init; }
 	public decimal EmployeePercentage { get; init; }
+	public bool EmployeeShareExempt { get; init; }
 	public decimal EmployerPercentage { get; init; }
 	public EsiCalculationSettings CalculationSettings { get; init; } = new();
 	public IReadOnlyList<UnclassifiedEsiEarning> UnclassifiedEarnings { get; init; } = [];

@@ -24,7 +24,7 @@ public partial class SalaryTemplateCalculationService(
 {
 	internal async Task<SalaryTemplateCalculationDto> CalculateAsync(
 		IReadOnlyList<SalaryTemplateRule> rules, CalculateSalaryTemplateRequestDto input,
-		Guid templateId = default, Guid versionId = default, int versionNumber = 0)
+		Guid templateId = default, Guid versionId = default, int versionNumber = 0, bool includeBreakdown = false)
 	{
 		if (input.PfEnrollment == null || input.PfEnrollment.Membership is not ("UNKNOWN" or "EXISTING_MEMBER" or "NOT_MEMBER") || input.PfEnrollment.ConsentReference?.Length > 1000)
 			throw new BusinessException("HR:Payroll:PfDeclarationInvalid");
@@ -103,7 +103,8 @@ public partial class SalaryTemplateCalculationService(
 				applicationProfile == null || applicationProfile.ApplyPf ? pfRule : null,
 				applicableTaxSlabs,
 				applicationProfile == null || applicationProfile.ApplyEsic ? esiResolution.Context : null).Gross;
-		var evaluation = SalaryTemplateCalculator.Calculate(SalaryInputBasis.Gross, resolvedGross, rules, components, pfRule, applicableTaxSlabs, esiResolution.Context);
+		var evaluation = SalaryTemplateCalculator.Calculate(SalaryInputBasis.Gross, resolvedGross, rules, components, pfRule,
+			applicableTaxSlabs, esiResolution.Context, includeBreakdown);
 		if (applicationProfile != null)
 			evaluation = SalaryTemplateStatutoryApplication.Apply(evaluation, applicationProfile, pfRule != null, pfHandledExternally);
 		var pfWages = evaluation.Earnings.Where(x => x.SemanticType is "BASIC" or "DEARNESS_ALLOWANCE").Sum(x => x.Amount);

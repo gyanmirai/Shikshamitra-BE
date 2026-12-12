@@ -34,6 +34,7 @@ public static class FinanceConcessionErrorCodes
 	public const string RefundPaymentRequired = "Finance:Concession:010035";
 	public const string RefundPaymentInvalid = "Finance:Concession:010036";
 	public const string CashRefundConfirmationRequired = "Finance:Concession:010037";
+	public const string RefundPaymentAwaitingVerification = "Finance:Concession:010038";
 	public const string RequestNotEditable = "Finance:Concession:010033";
 
 	public const string StudentNotFound = "Finance:Concession:020002";

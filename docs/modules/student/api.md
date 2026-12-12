@@ -1292,7 +1292,7 @@ The service returns server-controlled ownership, requiredness, locking and confi
 | Method and relative route | Contract |
 |---|---|
 | GET base | Read the application's saved selection and current capabilities |
-| GET `/candidates` | Read eligible published Finance structures for the Offering class and admission-cycle academic year |
+| GET `/candidates` | Read eligible published Finance structures for the Offering class and admission-cycle academic year. `isClassDefault` identifies the effective Finance class default when it is eligible. |
 | PUT base | Save `structureId`, `optionalHeadIds` and application `concurrencyStamp`; mandatory heads are included by the server |
 | POST `/confirm-onboarding` | Explicitly confirm the saved choice with application `concurrencyStamp` |
 

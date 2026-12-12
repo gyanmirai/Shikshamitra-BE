@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Communication.AnnouncementTypes;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
@@ -19,6 +20,8 @@ public class CommunicationCampaign : FullAuditedAggregateRoot<Guid>, IMultiTenan
 	public string? Subject { get; set; }
 	public string Body { get; set; } = string.Empty;
 	public CommunicationImportanceLevel ImportanceLevel { get; set; }
+	public Guid? PriorityId { get; set; }
+	public CommunicationPriority? Priority { get; set; }
 	public CommunicationCampaignStatus Status { get; set; }
 	public bool ApprovalRequired { get; set; }
 	public Guid? ApprovedByUserId { get; set; }

@@ -54,7 +54,7 @@ public static class FeeRefundTestHelper
     public static Guid DefaultStandardId { get; set; }
     public static Guid DefaultDivisionId { get; set; }
 
-    public static async Task<Guid> SeedStudentOnlyAsync(IServiceProvider services)
+    public static async Task<Guid> SeedStudentOnlyAsync(IServiceProvider services, string? grNumber = null)
     {
         var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
         using var scope = services.CreateScope();
@@ -69,6 +69,7 @@ public static class FeeRefundTestHelper
             DefaultBoardId, DefaultMediumId, DefaultMediumStageId, DefaultStandardId,
             DefaultDivisionId, DateTimeOffset.UtcNow.AddYears(-12), GenderEnum.Male,
             TestDataHelper.UniquePhone());
+        if (grNumber != null) student.AssignGrNumber(grNumber);
         await students.InsertAsync(student, autoSave: false);
         await uow.CompleteAsync();
         return id;
@@ -271,9 +272,10 @@ public static class FeeRefundTestHelper
         double feeAmount = 1000d,
         IReadOnlyCollection<RefundPayoutMethod>? allowedPayoutMethods = null, bool includePaidCharges = false, bool allowPartialRefund = true, bool includePaidLateFee = false,
         double lateFeeAmount = 0, decimal? maximumPerRequest = null, Guid? expenseCategoryId = null, Guid? payingBankAccountId = null,
-        bool splitAcrossReceipts = false, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false)
+        bool splitAcrossReceipts = false, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false,
+        string? grNumber = null)
     {
-        var studentId = await SeedStudentOnlyAsync(services);
+        var studentId = await SeedStudentOnlyAsync(services, grNumber);
         var feeHeadId = await SeedFeeHeadAsync(services);
 
         // Seed DueFee record first

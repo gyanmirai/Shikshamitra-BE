@@ -1,3 +1,4 @@
+using ShikshaMitra.Constants.Permissions;
 using Shouldly;
 using Xunit;
 
@@ -25,6 +26,28 @@ public class NavigationVisibilityPrerequisiteContract_Tests
 		var paths = NavigationVisibilityPrerequisites.GetPaths($"Students.Records.HouseManagement.{action}");
 		paths.Length.ShouldBe(1);
 		paths[0].ShouldBe(new[] { "ShikshaMitra.Module.Students", "ShikshaMitra.Module.Students.Records" });
+	}
+
+	[Theory]
+	[InlineData("AnnouncementType")]
+	[InlineData("EventType")]
+	[InlineData("HolidayType")]
+	[InlineData("Priority")]
+	public void Communication_settings_register_independent_actions_with_existing_visibility(string feature)
+	{
+		var prefix = $"Communication.Settings.{feature}";
+		var actionNames = new[] { $"{prefix}.View", $"{prefix}.Add", $"{prefix}.Delete" };
+		ShikshaMitraSubmodulePermissions.Communication.Submodules.ShouldContainKey(prefix);
+		var submodule = ShikshaMitraSubmodulePermissions.Communication.Submodules[prefix];
+		submodule.Permissions.ShouldBe(actionNames);
+
+		foreach (var action in actionNames)
+		{
+			submodule.DisplayNames[action].ShouldBe($"Permission:{action}");
+			var paths = NavigationVisibilityPrerequisites.GetPaths(action);
+			paths.Length.ShouldBe(1);
+			paths[0].ShouldBe(new[] { "ShikshaMitra.Module.Communication", "ShikshaMitra.Module.Communication.Settings" });
+		}
 	}
 
 	[Fact]

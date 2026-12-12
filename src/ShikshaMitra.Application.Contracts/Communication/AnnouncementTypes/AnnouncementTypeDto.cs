@@ -22,4 +22,6 @@ public class AnnouncementTypeDto : EntityDto<Guid>
     /// Color code for visual representation
     /// </summary>
     public string? Color { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsDefault { get; set; }
 }

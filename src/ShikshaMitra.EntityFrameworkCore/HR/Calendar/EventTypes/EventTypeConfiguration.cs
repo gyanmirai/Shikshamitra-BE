@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using ShikshaMitra.EntityFrameworkCore.Communication;
 using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace ShikshaMitra.HR.Calendar.EventTypes;
@@ -8,6 +9,7 @@ public class EventTypeConfiguration : IEntityTypeConfiguration<EventType>
 {
     public void Configure(EntityTypeBuilder<EventType> builder)
     {
+        builder.ConfigureLifecycle("EventType");
         builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "EventTypes", ShikshaMitraConsts.DbSchema);
         builder.ConfigureByConvention();
 

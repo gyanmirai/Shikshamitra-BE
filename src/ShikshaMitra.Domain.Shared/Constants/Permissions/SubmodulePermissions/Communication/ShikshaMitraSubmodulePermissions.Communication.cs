@@ -54,6 +54,9 @@ public static partial class ShikshaMitraSubmodulePermissions
 
 			// Settings submodules
 			{ "Communication.Settings.AnnouncementType", new SubmoduleInfo(Settings_AnnouncementType.All, Settings_AnnouncementType.DisplayNames) },
+			{ "Communication.Settings.EventType", new SubmoduleInfo(Settings_EventType.All, Settings_EventType.DisplayNames) },
+			{ "Communication.Settings.HolidayType", new SubmoduleInfo(Settings_HolidayType.All, Settings_HolidayType.DisplayNames) },
+			{ "Communication.Settings.Priority", new SubmoduleInfo(Settings_Priority.All, Settings_Priority.DisplayNames) },
 			{ "Communication.Settings.ProviderSettings", new SubmoduleInfo(Settings_ProviderSettings.All, Settings_ProviderSettings.DisplayNames) },
 			{ "Communication.Settings.ApprovalRules", new SubmoduleInfo(Settings_ApprovalRules.All, Settings_ApprovalRules.DisplayNames) }
 		};

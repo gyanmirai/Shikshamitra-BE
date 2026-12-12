@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Communication.Settings;
 using Volo.Abp.Domain.Entities;
 
 namespace ShikshaMitra.EntityFrameworkCore;
@@ -9,6 +10,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 public partial class ShikshaMitraDbContext
 {
 	public DbSet<CommunicationCampaign> CommunicationCampaigns { get; set; }
+	public DbSet<CommunicationPriority> CommunicationPriorities { get; set; }
 	public DbSet<CommunicationTemplate> CommunicationTemplates { get; set; }
 	public DbSet<ChannelProviderSetting> CommunicationChannelProviderSettings { get; set; }
 	public DbSet<ConsentRecord> CommunicationConsentRecords { get; set; }

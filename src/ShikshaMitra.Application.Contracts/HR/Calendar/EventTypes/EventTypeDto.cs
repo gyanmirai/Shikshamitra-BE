@@ -27,4 +27,7 @@ public class EventTypeDto : AuditedEntityDto<Guid>
     /// Tenant ID (for multi-tenancy support)
     /// </summary>
     public Guid? TenantId { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsDefault { get; set; }
+    public bool IsMeeting { get; set; }
 }

@@ -3,7 +3,7 @@ module: finance
 domain: cash-management
 content_type: Reference
 status: active
-updated_on: 2026-11-26
+updated_on: 2026-12-11
 owner: product-and-engineering
 audience: humans-and-agents
 ---
@@ -22,7 +22,9 @@ The successful response is `{ amount, sourceCount }`. A year-level PostgreSQL tr
 
 List input accepts `boardId`, `mediumId`, and an optional India-calendar `startDate` / `endDate` pair in `YYYY-MM-DD` format. Both dates are inclusive. The existing `month` / `year` pair remains an alternative and must form a month in the selected academic year. Board and medium filter the source's fee-account context, falling back to its student context. A dimension filter excludes manual cash without those dimensions. Display filters affect rows, pagination, `summary` and `statusCounts`. Top-level `yearSummary` and `availableCash` remain scoped to the entire academic year, with `availableCash = yearSummary.remaining`.
 
-`activitySummary` supplies the Collected, Spent and Deposited cards. The selected period applies to each collection's `CollectedAt`, expense's `PaymentDate`, and confirmed deposit credit's `CreditDate`. Other source filters and caller scope apply before aggregation. An expense or credit can appear in its activity period even when its source was collected earlier. All dates includes all activity for the authorized academic-year sources, including deposits recorded after the year closed. `GET /api/finance/cash-management/expenses` lists the scoped cash expense allocations behind Spent, with stable pagination and the same date and source criteria.
+`activitySummary` supplies the Collected, Spent and Deposited cards. The selected period applies to each collection's `CollectedAt`, expense's `PaymentDate`, and confirmed deposit credit's `CreditDate`. Other source filters and caller scope apply before aggregation. An expense or credit can appear in its activity period even when its source was collected earlier. All dates includes all scoped activity, including deposits recorded after the year closed.
+
+`GET /api/finance/cash-management/expenses` lists the entries behind Spent. It groups matching receipt allocations by their recorded expense transaction before counting and paging, sums their amounts, and lists their receipt references. Older single-source records retain their original IDs. Confirmed cash refund postings without a receipt link are also included, with `sourceReference` set to `null`. They follow the payee's scope, academic dimensions and payment date. Receipt status, search and column filters exclude these unlinked postings. They contribute to Spent while receipt balances and academic-year available cash continue to follow the custody ledger.
 
 Optional deposit evidence uses the existing tenant database file storage in the same unit of work. Each source exposes `supportingDocumentName` in its detail. `GET /api/finance/cash-management/{id}/supporting-document?academicYearId=...` downloads the file only after Cash View and original source/year scope checks. Bank destination and per-source deposit amount are preserved in `ExtraProperties` keyed by batch command, including legacy-held sources whose previous bank history remains unchanged. No schema change or historical cash backfill is needed.
 
@@ -39,7 +41,7 @@ Cash Management owns the custody balance for newly accepted cash. It does not ch
 | Accept cash fee/charge payment | Issue the existing receipt; settle allocations immediately | Create unconfirmed category Income rows | Create one pending cash source per instrument |
 | Record manual cash Income | No student receipt/dues mutation | Keep the manual entry unconfirmed | Create a linked pending source |
 | Add paid cash expense | No student payment mutation | One paid Expense through the existing owning action | Automatically consume accessible sources in collection order |
-| Complete a new concession-linked cash refund | Keep the original receipt and record the linked fee refund | One paid Expense per refund payout, linked to the refund | Consume accessible sources in collection order and list their allocations under View expenses |
+| Complete a new concession-linked cash refund | Keep the original receipt and record the linked fee refund | One paid Expense per refund payout, linked to the refund | Consume accessible sources in collection order and show the expense and its matching receipts under View expenses |
 | Deposit cash | Keep original receipt and allocations | Recognize the deposited share at its receiving bank | Immediately credit the requested amount from accessible sources in the selected academic year |
 | Approve cash and confirm deposit | Keep original receipt and allocations | Confirm only the deposited remainder as Income with the selected receiving bank | Close held cash to zero; record an immediately credited deposit when positive |
 | Dispatch legacy deposit | No receipt mutation | Preserve prior Income/Expense | Move an existing approved-held legacy amount to transit |
@@ -56,7 +58,7 @@ All routes below are relative to `/api/finance/cash-management`.
 | Method/path | Exact authority | Input/result |
 | --- | --- | --- |
 | `GET /` and `GET /{id}` | `Finance.Accounts.CashManagement.View` | Academic year; list also accepts pagination, approval status, search, allowlisted column filters and single-column sorting; scoped balances, source and history |
-| `GET /expenses` | `Finance.Accounts.CashManagement.View` | Scoped cash expense allocations by payment date, with list filters and pagination |
+| `GET /expenses` | `Finance.Accounts.CashManagement.View` | Scoped cash expenses and paid cash refunds by payment date, with list filters and pagination |
 | `POST /bulk-deposit` | `Finance.Accounts.CashManagement.Deposit` | Multipart year, receiving bank, expected year-wide balance, optional deposit amount, notes/file and command key |
 | `GET /{id}/supporting-document` | `Finance.Accounts.CashManagement.View` | Scoped source/year evidence download |
 | `GET /options?operation=approve` | `Finance.Accounts.CashManagement.Approve` | Eligible school bank destinations |

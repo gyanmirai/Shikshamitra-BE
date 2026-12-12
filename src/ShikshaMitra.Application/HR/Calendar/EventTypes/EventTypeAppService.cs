@@ -1,12 +1,15 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Calendar.Events;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Calendar.EventTypes;
 
@@ -19,11 +22,16 @@ public class EventTypeAppService :
 	IEventTypeAppService
 {
 	private readonly IEventTypeRepository eventTypeRepository;
+	private readonly IEventRepository eventRepository;
+	private readonly ICommunicationSettingsLock settingsLock;
 
-	public EventTypeAppService(IEventTypeRepository eventTypeRepository)
+	public EventTypeAppService(IEventTypeRepository eventTypeRepository, IEventRepository eventRepository,
+		ICommunicationSettingsLock settingsLock)
 		: base(eventTypeRepository)
 	{
-		this.eventTypeRepository = eventTypeRepository ?? throw new ArgumentNullException(nameof(eventTypeRepository));
+		this.eventTypeRepository = eventTypeRepository;
+		this.eventRepository = eventRepository;
+		this.settingsLock = settingsLock;
 		GetPolicyName = ShikshaMitraSubmodulePermissions.HR.Calendar.View;
 		GetListPolicyName = ShikshaMitraSubmodulePermissions.HR.Calendar.View;
 		CreatePolicyName = ShikshaMitraSubmodulePermissions.HR.Calendar.Add;
@@ -31,83 +39,84 @@ public class EventTypeAppService :
 		DeletePolicyName = ShikshaMitraSubmodulePermissions.HR.Calendar.Delete;
 	}
 
-	/// <summary>
-	/// Get paginated list of event types with optional name search
-	/// </summary>
-	public async Task<PagedResultDto<EventTypeDto>> GetListByNameAsync(GetEventTypeListRequestDto input)
+	public Task<PagedResultDto<EventTypeDto>> GetListByNameAsync(GetEventTypeListRequestDto input) =>
+		GetListAsync(input);
+
+	protected override async Task<IQueryable<EventType>> CreateFilteredQueryAsync(PagedAndSortedResultRequestDto input)
 	{
-		// Build query with search filter
-		var query = (await eventTypeRepository.GetQueryableAsync()).AsQueryable();
-
-		// Apply search filter if provided
-		if (!string.IsNullOrWhiteSpace(input.Search))
+		var query = await base.CreateFilteredQueryAsync(input);
+		if (input is GetEventTypeListRequestDto filter)
 		{
-			var searchTerm = input.Search.Trim();
-			query = query.Where(e => e.Name.Contains(searchTerm));
+			if (filter.ActiveOnly)
+				query = query.Where(type => type.IsActive);
+			if (!string.IsNullOrWhiteSpace(filter.Search))
+			{
+				var nameKey = CommunicationSettingRules.Key(filter.Search);
+				query = query.Where(type => type.NormalizedName.Contains(nameKey));
+			}
 		}
 
-		// Apply sorting
-		if (!input.Sorting.IsNullOrWhiteSpace())
-		{
-			query = query.OrderBy(input.Sorting);
-		}
-		else
-		{
-			query = query.OrderByDescending(e => e.CreationTime); // Default: newest first
-		}
-
-		// Get total count before pagination
-		var totalCount = query.Count();
-
-		// Apply pagination
-		var items = query
-			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount)
-			.ToList();
-
-		// Map to DTOs
-		var dtos = ObjectMapper.Map<List<EventType>, List<EventTypeDto>>(items);
-
-		return new PagedResultDto<EventTypeDto>
-		{
-			TotalCount = totalCount,
-			Items = dtos
-		};
+		return query;
 	}
 
-	/// <summary>
-	/// Get all event types for the current tenant (non-paginated)
-	/// </summary>
+	protected override IQueryable<EventType> ApplyDefaultSorting(IQueryable<EventType> query) =>
+		query.OrderByDescending(type => type.IsDefault).ThenBy(type => type.Name).ThenBy(type => type.Id);
+
 	public async Task<List<EventTypeDto>> GetAllEventTypesAsync()
 	{
-		var eventTypes = await eventTypeRepository.GetListAsync(includeDetails: false);
+		await CheckGetListPolicyAsync();
+		var eventTypes = await eventTypeRepository.GetListAsync(type => type.IsActive, includeDetails: false);
 		return ObjectMapper.Map<List<EventType>, List<EventTypeDto>>(eventTypes);
 	}
 
-	/// <summary>
-	/// Override Create to use factory method
-	/// </summary>
+	[UnitOfWork(true)]
 	public override async Task<EventTypeDto> CreateAsync(CreateUpdateEventTypeDto input)
 	{
-		// Get current tenant ID (ABP handles this automatically via CurrentTenant)
+		await CheckCreatePolicyAsync();
 		var tenantId = CurrentTenant.Id;
-
-		// Create entity using factory method
-		var entity = EventType.Create(tenantId, input.Name, input.Color, input.Description);
-
-		// Insert and return
-		var result = await Repository.InsertAsync(entity, autoSave: true);
-		return ObjectMapper.Map<EventType, EventTypeDto>(result);
+		await settingsLock.AcquireAsync(tenantId ?? Guid.Empty, "event-types");
+		var name = CommunicationSettingRules.Name(input.Name);
+		await CheckUniqueNameAsync(name);
+		var entity = EventType.Create(tenantId, name, input.Color, CommunicationSettingRules.Description(input.Description));
+		entity.IsDefault = !await eventTypeRepository.AnyAsync(type => type.IsActive);
+		await eventTypeRepository.InsertAsync(entity, autoSave: true);
+		return ObjectMapper.Map<EventType, EventTypeDto>(entity);
 	}
 
-	/// <summary>
-	/// Override Update to use the entity's Update method
-	/// </summary>
+	[UnitOfWork(true)]
 	public override async Task<EventTypeDto> UpdateAsync(Guid id, CreateUpdateEventTypeDto input)
 	{
-		var entity = await Repository.GetAsync(id);
-		entity.Update(input.Name, input.Color, input.Description);
-		await Repository.UpdateAsync(entity, autoSave: true);
+		await CheckUpdatePolicyAsync();
+		var tenantId = CurrentTenant.Id;
+		await settingsLock.AcquireAsync(tenantId ?? Guid.Empty, "event-types");
+		var entity = await eventTypeRepository.GetAsync(id);
+		var name = entity.Name == input.Name ? entity.Name : CommunicationSettingRules.Name(input.Name);
+		await CheckUniqueNameAsync(name, id);
+		entity.Update(color: input.Color);
+		entity.UpdateSettingDetails(name, CommunicationSettingRules.Description(input.Description));
+		await eventTypeRepository.UpdateAsync(entity, autoSave: true);
 		return ObjectMapper.Map<EventType, EventTypeDto>(entity);
+	}
+
+	[UnitOfWork(true)]
+	public override async Task DeleteAsync(Guid id)
+	{
+		await CheckDeletePolicyAsync();
+		var tenantId = CurrentTenant.Id;
+		await settingsLock.AcquireAsync(tenantId ?? Guid.Empty, "event-types");
+		var entity = await eventTypeRepository.GetAsync(id);
+		if (entity.IsMeeting || entity.HasBeenUsed || await eventRepository.AnyAsync(item => item.EventTypeId == id))
+			throw new BusinessException(CommunicationSettingRules.InUse);
+		if (entity.IsDefault && await eventTypeRepository.AnyAsync(type => type.Id != id && type.IsActive))
+			throw new BusinessException(CommunicationSettingRules.ReplacementRequired);
+
+		await eventTypeRepository.DeleteAsync(entity, autoSave: true);
+	}
+
+	private async Task CheckUniqueNameAsync(string name, Guid? except = null)
+	{
+		var key = CommunicationSettingRules.Key(name);
+		if (await eventTypeRepository.AnyAsync(type => type.NormalizedName == key && type.Id != except))
+			throw new BusinessException("CommunicationSettings:DuplicateName");
 	}
 }

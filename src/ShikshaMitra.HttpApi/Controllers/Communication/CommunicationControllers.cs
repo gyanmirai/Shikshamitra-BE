@@ -24,9 +24,9 @@ public class CommunicationCampaignController(ICommunicationAppService appService
 	}
 
 	[HttpGet("{id}")]
-	public Task<CommunicationCampaignDto> GetAsync(Guid id)
+	public Task<CommunicationCampaignDto> GetAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.GetCampaignAsync(id);
+		return appService.GetCampaignAsync(id, academicYearId);
 	}
 
 	[HttpPost]
@@ -42,15 +42,23 @@ public class CommunicationCampaignController(ICommunicationAppService appService
 	}
 
 	[HttpDelete("{id}")]
-	public Task DeleteAsync(Guid id)
+	public Task DeleteAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.DeleteCampaignAsync(id);
+		return appService.DeleteCampaignAsync(id, academicYearId);
 	}
 
+	[HttpGet("audience/groups")]
+	public Task<PagedResultDto<CommunicationGroupAudienceDto>> GetGroupAudienceAsync(
+		[FromQuery] CommunicationAcademicAudienceRequestDto input) => appService.GetGroupAudienceAsync(input);
+
+	[HttpGet("audience/students")]
+	public Task<PagedResultDto<CommunicationStudentAudienceDto>> GetStudentAudienceAsync(
+		[FromQuery] CommunicationAcademicAudienceRequestDto input) => appService.GetStudentAudienceAsync(input);
+
 	[HttpPost("audience/preview")]
-	public Task<CommunicationAudiencePreviewDto> PreviewAudienceAsync([FromBody] CommunicationAudienceDefinitionDto input)
+	public Task<CommunicationAudiencePreviewDto> PreviewAudienceAsync([FromBody] CommunicationAudienceDefinitionDto input, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.PreviewAudienceAsync(input);
+		return appService.PreviewAudienceAsync(input, academicYearId);
 	}
 
 	[HttpPut("{id}/submit-for-approval")]
@@ -72,9 +80,9 @@ public class CommunicationCampaignController(ICommunicationAppService appService
 	}
 
 	[HttpPut("{id}/publish")]
-	public Task<CommunicationCampaignDto> PublishAsync(Guid id)
+	public Task<CommunicationCampaignDto> PublishAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.PublishCampaignAsync(id);
+		return appService.PublishCampaignAsync(id, academicYearId);
 	}
 
 	[HttpPut("{id}/cancel")]
@@ -84,9 +92,9 @@ public class CommunicationCampaignController(ICommunicationAppService appService
 	}
 
 	[HttpPost("{id}/clone")]
-	public Task<CommunicationCampaignDto> CloneAsync(Guid id)
+	public Task<CommunicationCampaignDto> CloneAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.CloneCampaignAsync(id);
+		return appService.CloneCampaignAsync(id, academicYearId);
 	}
 }
 
@@ -240,15 +248,15 @@ public class CommunicationRepliesController(ICommunicationAppService appService)
 	}
 
 	[HttpPost]
-	public Task<CommunicationReplyDto> CaptureAsync([FromBody] CaptureCommunicationReplyDto input)
+	public Task<CommunicationReplyDto> CaptureAsync([FromBody] CaptureCommunicationReplyDto input, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.CaptureReplyAsync(input);
+		return appService.CaptureReplyAsync(input, academicYearId);
 	}
 
 	[HttpPut("{id}/assign")]
-	public Task<CommunicationReplyDto> AssignAsync(Guid id, [FromBody] AssignCommunicationReplyDto input)
+	public Task<CommunicationReplyDto> AssignAsync(Guid id, [FromBody] AssignCommunicationReplyDto input, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.AssignReplyAsync(id, input);
+		return appService.AssignReplyAsync(id, input, academicYearId);
 	}
 }
 
@@ -270,9 +278,9 @@ public class CommunicationUsageController(ICommunicationAppService appService) :
 public class CommunicationDashboardController(ICommunicationAppService appService) : AbpControllerBase
 {
 	[HttpGet]
-	public Task<CommunicationDashboardDto> GetAsync()
+	public Task<CommunicationDashboardDto> GetAsync([FromQuery] Guid? academicYearId)
 	{
-		return appService.GetDashboardAsync();
+		return appService.GetDashboardAsync(academicYearId);
 	}
 }
 
@@ -288,21 +296,21 @@ public class NotificationsController(ICommunicationAppService appService) : AbpC
 	}
 
 	[HttpPost]
-	public Task<CommunicationCampaignDto> CreateAsync([FromQuery] Guid? academicMediumId, [FromBody] LegacyCampaignDraftDto input)
+	public Task<CommunicationCampaignDto> CreateAsync([FromQuery] Guid? academicMediumId, [FromQuery] Guid? academicYearId, [FromBody] LegacyCampaignDraftDto input)
 	{
-		return appService.CreateCampaignAsync(input.ToCampaignInput(academicMediumId, "Notification"));
+		return appService.CreateCampaignAsync(input.ToCampaignInput(academicMediumId, "Notification", academicYearId));
 	}
 
 	[HttpGet("{id}")]
-	public Task<CommunicationCampaignDto> GetAsync(Guid id)
+	public Task<CommunicationCampaignDto> GetAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.GetCampaignAsync(id);
+		return appService.GetCampaignAsync(id, academicYearId);
 	}
 
 	[HttpGet("{id}/step-one")]
-	public async Task<object> GetStepOneAsync(Guid id)
+	public async Task<object> GetStepOneAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		var campaign = await appService.GetCampaignAsync(id);
+		var campaign = await appService.GetCampaignAsync(id, academicYearId);
 		return new
 		{
 			campaign.AudienceDefinition,
@@ -314,9 +322,9 @@ public class NotificationsController(ICommunicationAppService appService) : AbpC
 	}
 
 	[HttpGet("{id}/step-two")]
-	public async Task<object> GetStepTwoAsync(Guid id)
+	public async Task<object> GetStepTwoAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		var campaign = await appService.GetCampaignAsync(id);
+		var campaign = await appService.GetCampaignAsync(id, academicYearId);
 		return new
 		{
 			channels = campaign.Channels.Select(LegacyCommunicationMapper.ToChannelLabel).ToList(),
@@ -325,15 +333,19 @@ public class NotificationsController(ICommunicationAppService appService) : AbpC
 	}
 
 	[HttpGet("{id}/step-three")]
-	public async Task<object> GetStepThreeAsync(Guid id)
+	public async Task<object> GetStepThreeAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		var campaign = await appService.GetCampaignAsync(id);
+		var campaign = await appService.GetCampaignAsync(id, academicYearId);
 		return new
 		{
 			messageDetails = new
 			{
 				subject = campaign.Subject,
 				message = campaign.Body,
+				priorityId = campaign.PriorityId,
+				priorityName = campaign.PriorityName,
+				priorityBadgeColor = campaign.PriorityBadgeColor,
+				importanceLevel = campaign.ImportanceLevel,
 				selectedTemplate = new
 				{
 					id = campaign.TemplateId,
@@ -344,10 +356,21 @@ public class NotificationsController(ICommunicationAppService appService) : AbpC
 		};
 	}
 
-	[HttpPut("{id}/channels")]
-	public async Task<CommunicationCampaignDto> UpdateChannelsAsync(Guid id, [FromBody] LegacyChannelUpdateDto input)
+	[HttpPut("{id}/audience")]
+	public async Task<CommunicationCampaignDto> UpdateAudienceAsync(Guid id, [FromQuery] Guid? academicYearId,
+		[FromBody] LegacyCampaignDraftDto input)
 	{
-		var campaign = await appService.GetCampaignAsync(id);
+		var campaign = await appService.GetCampaignAsync(id, academicYearId);
+		var update = LegacyCommunicationMapper.ToUpdateInput(campaign);
+		update.AcademicYearId = academicYearId ?? campaign.AcademicYearId;
+		update.AudienceDefinition = input.ToCampaignInput(campaign.AcademicMediumId, "Notification").AudienceDefinition;
+		return await appService.UpdateCampaignAsync(id, update);
+	}
+
+	[HttpPut("{id}/channels")]
+	public async Task<CommunicationCampaignDto> UpdateChannelsAsync(Guid id, [FromBody] LegacyChannelUpdateDto input, [FromQuery] Guid? academicYearId = null)
+	{
+		var campaign = await appService.GetCampaignAsync(id, academicYearId);
 		var update = LegacyCommunicationMapper.ToUpdateInput(campaign);
 		update.Channels = LegacyCommunicationMapper.ParseChannels(input.Channels);
 		update.FallbackOrder = update.Channels;
@@ -355,16 +378,17 @@ public class NotificationsController(ICommunicationAppService appService) : AbpC
 	}
 
 	[HttpPut("{id}/message")]
-	public async Task<CommunicationCampaignDto> ComposeMessageAndPublishAsync(Guid id, [FromBody] LegacyMessageUpdateDto input)
+	public async Task<CommunicationCampaignDto> ComposeMessageAndPublishAsync(Guid id, [FromBody] LegacyMessageUpdateDto input, [FromQuery] Guid? academicYearId = null)
 	{
-		var campaign = await appService.GetCampaignAsync(id);
+		var campaign = await appService.GetCampaignAsync(id, academicYearId);
 		var update = LegacyCommunicationMapper.ToUpdateInput(campaign);
+		update.PriorityId = input.PriorityId ?? campaign.PriorityId;
 		update.Subject = input.Subject ?? input.SelectedTemplate?.Subject ?? campaign.Subject;
 		update.Body = input.Message ?? input.SelectedTemplate?.Message ?? campaign.Body;
 		update.TemplateId = input.SelectedTemplate?.ParsedId ?? campaign.TemplateId;
 
 		await appService.UpdateCampaignAsync(id, update);
-		return await appService.PublishCampaignAsync(id);
+		return await appService.PublishCampaignAsync(id, academicYearId);
 	}
 }
 
@@ -422,38 +446,41 @@ public class AnnouncementsController(ICommunicationAppService appService) : AbpC
 	}
 
 	[HttpPost]
-	public Task<CommunicationCampaignDto> CreateAsync([FromQuery] Guid? academicMediumId, [FromBody] LegacyCampaignDraftDto input)
+	public Task<CommunicationCampaignDto> CreateAsync([FromQuery] Guid? academicMediumId, [FromQuery] Guid? academicYearId, [FromBody] LegacyCampaignDraftDto input)
 	{
-		return appService.CreateCampaignAsync(input.ToCampaignInput(academicMediumId, "Announcement"));
+		return appService.CreateCampaignAsync(input.ToCampaignInput(academicMediumId, "Announcement", academicYearId));
 	}
 
 	[HttpPut]
-	public async Task<CommunicationCampaignDto> UpdateAsync([FromQuery] Guid? academicMediumId, [FromBody] LegacyCampaignDraftDto input)
+	public async Task<CommunicationCampaignDto> UpdateAsync([FromQuery] Guid? academicMediumId, [FromQuery] Guid? academicYearId, [FromBody] LegacyCampaignDraftDto input)
 	{
 		if (!input.Id.HasValue)
 		{
 			throw new BusinessException("Communication:AnnouncementIdRequired");
 		}
 
-		return await appService.UpdateCampaignAsync(input.Id.Value, input.ToCampaignInput(academicMediumId, "Announcement"));
+		if (academicYearId.HasValue && !academicMediumId.HasValue)
+			academicMediumId = (await appService.GetCampaignAsync(input.Id.Value, academicYearId)).AcademicMediumId;
+
+		return await appService.UpdateCampaignAsync(input.Id.Value, input.ToCampaignInput(academicMediumId, "Announcement", academicYearId));
 	}
 
 	[HttpGet("{id}")]
-	public Task<CommunicationCampaignDto> GetAsync(Guid id)
+	public Task<CommunicationCampaignDto> GetAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.GetCampaignAsync(id);
+		return appService.GetCampaignAsync(id, academicYearId);
 	}
 
 	[HttpDelete("{id}")]
-	public Task DeleteAsync(Guid id)
+	public Task DeleteAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.DeleteCampaignAsync(id);
+		return appService.DeleteCampaignAsync(id, academicYearId);
 	}
 
 	[HttpPut("{id}/publish")]
-	public Task<CommunicationCampaignDto> PublishAsync(Guid id)
+	public Task<CommunicationCampaignDto> PublishAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
-		return appService.PublishCampaignAsync(id);
+		return appService.PublishCampaignAsync(id, academicYearId);
 	}
 }
 
@@ -483,21 +510,23 @@ public class CommunicationCompatibilityOptionsController(ICommunicationAppServic
 	}
 
 	[HttpGet("api/sentNotificationData")]
-	public Task<PagedResultDto<CommunicationCampaignDto>> GetSentNotificationDataAsync()
+	public Task<PagedResultDto<CommunicationCampaignDto>> GetSentNotificationDataAsync([FromQuery] Guid? academicYearId)
 	{
 		return appService.GetCampaignsAsync(new GetCommunicationCampaignListRequestDto
 		{
 			CampaignType = "Notification",
+			AcademicYearId = academicYearId,
 			MaxResultCount = LimitedResultRequestDto.MaxMaxResultCount
 		});
 	}
 
 	[HttpGet("api/classWiseAnnouncementData")]
-	public Task<PagedResultDto<CommunicationCampaignDto>> GetClassWiseAnnouncementDataAsync()
+	public Task<PagedResultDto<CommunicationCampaignDto>> GetClassWiseAnnouncementDataAsync([FromQuery] Guid? academicYearId)
 	{
 		return appService.GetCampaignsAsync(new GetCommunicationCampaignListRequestDto
 		{
 			CampaignType = "Announcement",
+			AcademicYearId = academicYearId,
 			MaxResultCount = LimitedResultRequestDto.MaxMaxResultCount
 		});
 	}
@@ -523,6 +552,7 @@ public class CommunicationCompatibilityOptionsController(ICommunicationAppServic
 
 public class LegacyCommunicationListRequest
 {
+	public Guid? AcademicYearId { get; set; }
 	public Guid? AcademicMediumId { get; set; }
 	public string? Search { get; set; }
 	public string? Status { get; set; }
@@ -537,6 +567,7 @@ public class LegacyCommunicationListRequest
 		var request = new GetCommunicationCampaignListRequestDto
 		{
 			AcademicMediumId = AcademicMediumId,
+			AcademicYearId = AcademicYearId,
 			CampaignType = campaignType,
 			Search = Search,
 			SkipCount = (page - 1) * pageSize,
@@ -565,6 +596,7 @@ public class LegacyCampaignDraftDto
 	public DateTimeOffset? EndDate { get; set; }
 	public List<string> Channels { get; set; } = [];
 	public List<Guid> GroupIds { get; set; } = [];
+	public List<Guid> StudentIds { get; set; } = [];
 	public List<Guid> UserIds { get; set; } = [];
 	public List<Guid> MemberIds { get; set; } = [];
 	public List<LegacyMemberDto> Members { get; set; } = [];
@@ -576,8 +608,9 @@ public class LegacyCampaignDraftDto
 
 	[JsonPropertyName("importance_level")]
 	public object? ImportanceLevel { get; set; }
+	public Guid? PriorityId { get; set; }
 
-	public CreateUpdateCommunicationCampaignDto ToCampaignInput(Guid? academicMediumId, string campaignType)
+	public CreateUpdateCommunicationCampaignDto ToCampaignInput(Guid? academicMediumId, string campaignType, Guid? academicYearId = null)
 	{
 		var body = Body ?? Message ?? Description ?? SelectedTemplate?.Message ?? string.Empty;
 		var channels = LegacyCommunicationMapper.ParseChannels(Channels.Count > 0 ? Channels : NotificationPreferences);
@@ -589,17 +622,21 @@ public class LegacyCampaignDraftDto
 		return new CreateUpdateCommunicationCampaignDto
 		{
 			AcademicMediumId = academicMediumId,
+			AcademicYearId = academicYearId,
 			SourceModule = CommunicationSourceModule.Manual,
 			CampaignType = campaignType,
 			Title = Title ?? Subject ?? SelectedTemplate?.TemplateName ?? $"{campaignType} draft",
 			Subject = Subject ?? Title ?? SelectedTemplate?.Subject,
 			Body = body,
-			ImportanceLevel = LegacyCommunicationMapper.ParseImportanceLevel(ImportanceLevel),
+			ImportanceLevel = ImportanceLevel is null or JsonElement { ValueKind: JsonValueKind.Null }
+				? null : LegacyCommunicationMapper.ParseImportanceLevel(ImportanceLevel),
+			PriorityId = PriorityId,
 			TemplateId = SelectedTemplate?.ParsedId,
 			AnnouncementTypeId = Type.FirstOrDefault(x => x.Id.HasValue)?.Id,
 			AudienceDefinition = new CommunicationAudienceDefinitionDto
 			{
 				GroupIds = GroupIds,
+				StudentIds = StudentIds,
 				UserIds = UserIds.Concat(MemberIds).Distinct().ToList(),
 				ExplicitRecipients = Members.Select(x => x.ToRecipient()).ToList(),
 				ParentsFirst = true
@@ -657,6 +694,7 @@ public class LegacyChannelUpdateDto
 
 public class LegacyMessageUpdateDto
 {
+	public Guid? PriorityId { get; set; }
 	public string? Subject { get; set; }
 	public string? Message { get; set; }
 	public LegacyTemplateDto? SelectedTemplate { get; set; }
@@ -679,6 +717,7 @@ public static class LegacyCommunicationMapper
 			Subject = campaign.Subject,
 			Body = campaign.Body,
 			ImportanceLevel = campaign.ImportanceLevel,
+			PriorityId = campaign.PriorityId,
 			ApprovalRequired = campaign.ApprovalRequired,
 			TemplateId = campaign.TemplateId,
 			AnnouncementTypeId = campaign.AnnouncementTypeId,

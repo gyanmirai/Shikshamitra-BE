@@ -28,22 +28,17 @@ public class EfCoreAnnouncementTypeRepository
         int maxResultCount = 10)
     {
         var dbSet = await GetDbSetAsync();
-        var query = dbSet.AsQueryable();
-
-        // Filter by academic medium ID
-        if (academicMediumId.HasValue)
-        {
-            query = query.Where(x => x.AcademicMediumId == academicMediumId.Value);
-        }
+        var query = dbSet.Where(x => x.IsActive
+            && (!x.AcademicMediumId.HasValue || x.AcademicMediumId == academicMediumId));
 
         // Apply search filter
         if (!string.IsNullOrWhiteSpace(search))
         {
-            query = query.Where(x => x.AnnouncementTypeName.Contains(search));
+            query = query.Where(x => x.NormalizedName.Contains(search.ToUpper()));
         }
 
         return await query
-            .OrderBy(x => x.AnnouncementTypeName)
+            .OrderByDescending(x => x.IsDefault).ThenBy(x => x.AnnouncementTypeName).ThenBy(x => x.Id)
             .Skip(skipCount)
             .Take(maxResultCount)
             .ToListAsync();
@@ -54,18 +49,13 @@ public class EfCoreAnnouncementTypeRepository
         string? search = null)
     {
         var dbSet = await GetDbSetAsync();
-        var query = dbSet.AsQueryable();
-
-        // Filter by academic medium ID
-        if (academicMediumId.HasValue)
-        {
-            query = query.Where(x => x.AcademicMediumId == academicMediumId.Value);
-        }
+        var query = dbSet.Where(x => x.IsActive
+            && (!x.AcademicMediumId.HasValue || x.AcademicMediumId == academicMediumId));
 
         // Apply search filter
         if (!string.IsNullOrWhiteSpace(search))
         {
-            query = query.Where(x => x.AnnouncementTypeName.Contains(search));
+            query = query.Where(x => x.NormalizedName.Contains(search.ToUpper()));
         }
 
         return await query.CountAsync();

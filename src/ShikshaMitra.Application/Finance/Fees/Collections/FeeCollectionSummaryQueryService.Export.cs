@@ -35,6 +35,7 @@ public partial class FeeCollectionSummaryQueryService
 		csv.WriteField("Paid Charges");
 		csv.WriteField("Pending Charges");
 		csv.WriteField("Status");
+		csv.WriteField("Refund Charge Amount");
 		csv.NextRecord();
 
 		foreach (var r in rows)
@@ -53,6 +54,7 @@ public partial class FeeCollectionSummaryQueryService
 			csv.WriteField(r.PaidCharges);
 			csv.WriteField(r.PendingCharges);
 			csv.WriteField(GetExportStatusLabel(r.Status));
+			csv.WriteField(r.RefundChargeAmount);
 			csv.NextRecord();
 		}
 
@@ -69,7 +71,7 @@ public partial class FeeCollectionSummaryQueryService
 		{
 			"Student Name", "GR Number", "Roll Number", "Class / Division",
 			"Total Fees", "Total Concession Amount", "Refund Amount", "Paid Fees", "Pending Fees", "Overdue Fees",
-			"TotalCharges", "Paid Charges", "Pending Charges", "Status",
+			"TotalCharges", "Paid Charges", "Pending Charges", "Status", "Refund Charge Amount",
 		};
 
 		for (var col = 0; col < headers.Length; col++)
@@ -98,6 +100,7 @@ public partial class FeeCollectionSummaryQueryService
 			sheet.Cell(row, 12).Value = r.PaidCharges;
 			sheet.Cell(row, 13).Value = r.PendingCharges;
 			sheet.Cell(row, 14).Value = GetExportStatusLabel(r.Status);
+			sheet.Cell(row, 15).Value = r.RefundChargeAmount;
 
 			if (r.Status == FeeCollectionStatus.Overdue)
 				sheet.Row(row).Style.Fill.BackgroundColor = XLColor.LightSalmon;

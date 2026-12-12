@@ -1,13 +1,14 @@
 using System;
-using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Holidays;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Calendar.Holidays;
 using ShikshaMitra.HR.Calendar.HolidayTypes;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Application.HR.Calendar.Holidays;
 
@@ -15,12 +16,15 @@ namespace ShikshaMitra.Application.HR.Calendar.Holidays;
 public class HolidayMutationWorkflow(
 	IHolidayRepository holidayRepository,
 	IHolidayTypeRepository holidayTypeRepository,
-	HolidayReadService holidayReadService)
+	HolidayReadService holidayReadService,
+	ICommunicationSettingsLock settingsLock)
 	: ApplicationService, ITransientDependency
 {
-	public async Task<HolidayDto> CreateAsync(CreateUpdateHolidayDto input)
+	[UnitOfWork(true)]
+	public virtual async Task<HolidayDto> CreateAsync(CreateUpdateHolidayDto input)
 	{
-		await EnsureHolidayTypeExistsAsync(input.HolidayTypeId);
+		await AcquireTypeLockAsync();
+		await SelectHolidayTypeAsync(input.HolidayTypeId);
 
 		var holiday = Holiday.Create(
 			CurrentTenant.Id,
@@ -41,10 +45,12 @@ public class HolidayMutationWorkflow(
 		return holidayDto;
 	}
 
-	public async Task<HolidayDto> UpdateAsync(Guid id, CreateUpdateHolidayDto input)
+	[UnitOfWork(true)]
+	public virtual async Task<HolidayDto> UpdateAsync(Guid id, CreateUpdateHolidayDto input)
 	{
+		await AcquireTypeLockAsync();
 		var holiday = await holidayRepository.GetAsync(id);
-		await EnsureHolidayTypeExistsAsync(input.HolidayTypeId);
+		await SelectHolidayTypeAsync(input.HolidayTypeId, holiday.HolidayTypeId);
 
 		holiday.Update(
 			input.HolidayName,
@@ -63,13 +69,19 @@ public class HolidayMutationWorkflow(
 		return holidayDto;
 	}
 
-	private async Task EnsureHolidayTypeExistsAsync(Guid holidayTypeId)
+	private Task AcquireTypeLockAsync() =>
+		settingsLock.AcquireAsync(CurrentTenant.Id ?? Guid.Empty, "holiday-types");
+
+	private async Task SelectHolidayTypeAsync(Guid holidayTypeId, Guid? existingTypeId = null)
 	{
-		var query = await holidayTypeRepository.GetQueryableAsync();
-		var holidayTypeExists = await AsyncExecuter.AnyAsync(query.Where(x => x.Id == holidayTypeId));
-		if (!holidayTypeExists)
+		var holidayType = await holidayTypeRepository.FindAsync(holidayTypeId)
+			?? throw new BusinessException(HRErrorCodes.HolidayTypeNotFound);
+		if (!holidayType.IsActive && holidayTypeId != existingTypeId)
+			throw new BusinessException(CommunicationSettingRules.Archived);
+		if (!holidayType.HasBeenUsed)
 		{
-			throw new BusinessException(HRErrorCodes.HolidayTypeNotFound);
+			holidayType.HasBeenUsed = true;
+			await holidayTypeRepository.UpdateAsync(holidayType);
 		}
 	}
 

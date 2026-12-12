@@ -1,4 +1,4 @@
-﻿using ShikshaMitra.Localization;
+using ShikshaMitra.Localization;
 using Volo.Abp.AuditLogging;
 using Volo.Abp.BackgroundJobs;
 using Volo.Abp.FeatureManagement;
@@ -55,6 +55,7 @@ public class ShikshaMitraDomainSharedModule : AbpModule
         Configure<AbpExceptionLocalizationOptions>(options =>
         {
             options.MapCodeNamespace("ShikshaMitra", typeof(ShikshaMitraResource));
+            options.MapCodeNamespace("CommunicationSettings", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("ShikshaMitra.TenantSettings", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("ST", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("HR", typeof(ShikshaMitraResource));

@@ -6,6 +6,7 @@ public class StudentLookupDto
 {
 	public Guid StudentId { get; set; }
 	public string StudentName { get; set; } = string.Empty;
+	public string? GrNumber { get; set; }
 	public int? GrNo { get; set; }
 	public int? RollNo { get; set; }
 	public Guid? StandardId { get; set; }

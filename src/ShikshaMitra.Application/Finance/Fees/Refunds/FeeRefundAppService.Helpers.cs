@@ -44,6 +44,7 @@ public partial class FeeRefundAppService
 		public string? FirstName { get; init; }
 		public string? MiddleName { get; init; }
 		public string? LastName { get; init; }
+		public string? GrNumber { get; init; }
 		public int? GrNo { get; init; }
 		public int? RollNo { get; init; }
 		public Guid? StandardId { get; init; }
@@ -66,7 +67,7 @@ public partial class FeeRefundAppService
 			.Select(s => new RefundStudentSummary
 			{
 				Id = s.Id, AcademicYearId = s.AcademicYearId, FirstName = s.FirstName, MiddleName = s.MiddleName,
-				LastName = s.LastName, GrNo = s.GrNo, RollNo = s.RollNo,
+				LastName = s.LastName, GrNumber = s.GrNumber, GrNo = s.GrNo, RollNo = s.RollNo,
 				StandardId = s.StandardId, DivisionId = s.DivisionId,
 				StandardName = s.Standard == null ? null : s.Standard.Name,
 				DivisionName = s.Division == null ? null : s.Division.Name,
@@ -224,6 +225,7 @@ public partial class FeeRefundAppService
 				EvidenceReference = x.EvidenceReference, VerifiedByUserId = x.VerifiedByUserId,
 				VerifiedAt = x.VerifiedAt }).ToList(),
 			StudentName = fullName, StudentGrNo = student?.GrNo, StudentRollNo = student?.RollNo,
+			StudentGrNumber = string.IsNullOrWhiteSpace(student?.GrNumber) ? student?.GrNo?.ToString() : student.GrNumber,
 			StandardId = student?.StandardId ?? account?.StandardId, DivisionId = student?.DivisionId ?? account?.DivisionId,
 			StandardName = student?.StandardName, DivisionName = student?.DivisionName,
 			StudentContactNo = student?.PrimaryContactNo,

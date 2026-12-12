@@ -21,25 +21,28 @@ public partial class CommunicationAppService
 				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.StudentNormalized &&
 				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.FinanceNormalized));
 
-	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync()
+	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync(Guid? academicYearId = null)
 	{
 		var campaigns = await ApplyFamilyCampaignScopeAsync(GenericCampaigns(await _campaignRepository.GetQueryableAsync()));
+		campaigns = await FilterCampaignAcademicYearAsync(campaigns, academicYearId);
 		var campaignIds = campaigns.Select(x => x.Id);
 		var recipientIds = (await _recipientSnapshotRepository.GetQueryableAsync()).Where(x => campaignIds.Contains(x.CampaignId)).Select(x => x.Id);
 		var attempts = (await _deliveryAttemptRepository.GetQueryableAsync()).Where(x => !x.IsDeleted && campaignIds.Contains(x.CampaignId) &&
 			(!x.RecipientSnapshotId.HasValue || recipientIds.Contains(x.RecipientSnapshotId.Value)));
 		var attemptIds = attempts.Select(x => x.Id);
+		var allowUnlinkedReplies = !academicYearId.HasValue && await CanReadUnassignedCampaignYearAsync();
 		var replies = (await _replyRepository.GetQueryableAsync()).Where(x => !x.IsDeleted &&
+			(allowUnlinkedReplies || x.CampaignId.HasValue || x.DeliveryAttemptId.HasValue || x.RecipientSnapshotId.HasValue) &&
 			(!x.CampaignId.HasValue || campaignIds.Contains(x.CampaignId.Value)) &&
 			(!x.DeliveryAttemptId.HasValue || attemptIds.Contains(x.DeliveryAttemptId.Value)) &&
 			(!x.RecipientSnapshotId.HasValue || recipientIds.Contains(x.RecipientSnapshotId.Value)));
 		return new(campaigns.Where(x => !x.IsDeleted), attempts, replies, campaignIds, recipientIds);
 	}
 
-	private async Task<GenericOperationalCounts> GetGenericOperationalCountsAsync()
+	private async Task<GenericOperationalCounts> GetGenericOperationalCountsAsync(Guid? academicYearId)
 	{
 		using var archivedParents = DataFilter.Disable<ISoftDelete>();
-		var queries = await GetGenericPayloadQueriesAsync(); var campaigns = queries.Campaigns;
+		var queries = await GetGenericPayloadQueriesAsync(academicYearId); var campaigns = queries.Campaigns;
 		return new(await AsyncExecuter.CountAsync(campaigns),
 			await AsyncExecuter.CountAsync(campaigns.Where(x => x.Status == CommunicationCampaignStatus.Draft)),
 			await AsyncExecuter.CountAsync(campaigns.Where(x => x.Status == CommunicationCampaignStatus.PendingApproval)),
@@ -52,10 +55,13 @@ public partial class CommunicationAppService
 			await AsyncExecuter.CountAsync(queries.Attempts.Where(x => x.Status == CommunicationDeliveryStatus.Failed || x.Status == CommunicationDeliveryStatus.Bounced || x.Status == CommunicationDeliveryStatus.Skipped)));
 	}
 
-	private async Task EnsureGenericReplyReferencesAsync(Guid? campaignId, Guid? attemptId, Guid? recipientId)
+	private async Task EnsureGenericReplyReferencesAsync(Guid? campaignId, Guid? attemptId, Guid? recipientId, Guid? academicYearId = null)
 	{
 		using var archivedParents = DataFilter.Disable<ISoftDelete>();
-		var queries = await GetGenericPayloadQueriesAsync();
+		var queries = await GetGenericPayloadQueriesAsync(academicYearId);
+		if (!campaignId.HasValue && !attemptId.HasValue && !recipientId.HasValue
+			&& (academicYearId.HasValue || !await CanReadUnassignedCampaignYearAsync()))
+			throw new BusinessException("Communication:ReplyCampaignRequired");
 		if (campaignId.HasValue && !await AsyncExecuter.AnyAsync(queries.CampaignIds.Where(x => x == campaignId.Value)) ||
 			attemptId.HasValue && !await AsyncExecuter.AnyAsync(queries.Attempts.Where(x => x.Id == attemptId.Value)) ||
 			recipientId.HasValue && !await AsyncExecuter.AnyAsync(queries.RecipientIds.Where(x => x == recipientId.Value)))

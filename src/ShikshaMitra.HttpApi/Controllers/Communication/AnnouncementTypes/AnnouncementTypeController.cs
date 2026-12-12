@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Contracts.Communication.AnnouncementTypes;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -11,6 +12,7 @@ namespace ShikshaMitra.Controllers.Communication.AnnouncementTypes;
 /// <summary>
 /// Controller for managing announcement types
 /// </summary>
+[Authorize]
 [Area("app")]
 [RemoteService(Name = "ShikshaMitra")]
 [Route("api/announcement-types")]

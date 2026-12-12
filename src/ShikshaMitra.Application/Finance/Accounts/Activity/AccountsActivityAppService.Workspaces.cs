@@ -41,7 +41,8 @@ public partial class AccountsActivityAppService
         var income = input.Direction == "income";
         if (!income && input.Direction != "expense") throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         await CheckWorkspacePermissionAsync(income);
-        if (input.PaymentMethod is { } method && (income || !Enum.IsDefined(method)))
+        var paymentMethod = input.PaymentMethod;
+        if (paymentMethod is { } method && !Enum.IsDefined(method))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         var source = input.Source?.Trim().ToLowerInvariant();
         if (source != null && (income ? source is not ("income" or "collection" or "cash deposit") : source is not ("expense" or "refund")))
@@ -77,22 +78,22 @@ public partial class AccountsActivityAppService
         transactions = transactions.Where(t => t.AcademicYearId == input.AcademicYearId && t.TransactionType == type && t.IsConfirmed &&
             (t.FinanceFeeAccountId.HasValue ? scopedAccounts.Contains(t.FinanceFeeAccountId.Value) :
                 !t.StudentId.HasValue || scopedStudents.Contains(t.StudentId.Value)));
-        if (input.PaymentMethod is { } selectedMethod)
-        {
-            var paymentMethodValue = (int)selectedMethod;
-            transactions = transactions.Where(transaction => transaction.PaymentMethod == paymentMethodValue);
-        }
         var parties = await evidenceQuery.PartiesAsync(CurrentTenant.Id, input.AcademicYearId);
         var queries = new List<IQueryable<WorkspaceRecord>>();
         var historicalRows = new List<WorkspaceRecord>();
         IQueryable<DepositIncomeLine>? depositLines = null;
-        if (income)
+        if (income && (paymentMethod is null or PaymentMethodEnum.Cash))
         {
             depositLines = await CashDepositIncomeAsync(input.AcademicYearId,
                 AccountsRecognitionQuery.ExcludeNone(allTransactions, categories), transactions);
             var batchTransactions = depositLines.Select(x => x.Transaction.Id);
             transactions = transactions.Where(t => !batchTransactions.Contains(t.Id));
             queries.Add(CashDepositRows(depositLines));
+        }
+        if (paymentMethod is { } selectedMethod)
+        {
+            var paymentMethodValue = (int)selectedMethod;
+            transactions = transactions.Where(transaction => transaction.PaymentMethod == paymentMethodValue);
         }
         queries.Add(from t in transactions
                     join party in parties on t.Id equals party.Id
@@ -118,6 +119,13 @@ public partial class AccountsActivityAppService
         {
             var receipts = await receiptRepository.GetQueryableAsync();
             var collections = await collectionRepository.GetQueryableAsync();
+            if (paymentMethod is { } receiptMethod)
+            {
+                var matchingPayments = (await paymentMethods.GetQueryableAsync())
+                    .Where(payment => payment.PaymentMethod == receiptMethod);
+                collections = collections.Where(collection =>
+                    matchingPayments.Any(payment => payment.FeeRecordMetadataId == collection.Id));
+            }
             queries.Add(from r in receipts
                         join c in collections on r.FeeCollectionTransactionId equals c.Id
                         join s in students on r.StudentId equals (Guid?)s.Id into studentGroup
@@ -143,7 +151,7 @@ public partial class AccountsActivityAppService
         {
             var refunds = AccountsRecognitionQuery.ExcludeNone(await refundRepository.GetQueryableAsync(), categories);
             var entries = await refundEntryRepository.GetQueryableAsync();
-            if (input.PaymentMethod is { } refundMethod)
+            if (paymentMethod is { } refundMethod)
             {
                 // Older entries record the refund method as a code or its display label.
                 var methods = refundMethod switch

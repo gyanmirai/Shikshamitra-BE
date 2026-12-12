@@ -8,20 +8,22 @@ namespace ShikshaMitra.Communication;
 
 public interface ICommunicationAppService : IApplicationService
 {
-	Task<CommunicationDashboardDto> GetDashboardAsync();
+	Task<CommunicationDashboardDto> GetDashboardAsync(Guid? academicYearId = null);
 
 	Task<PagedResultDto<CommunicationCampaignDto>> GetCampaignsAsync(GetCommunicationCampaignListRequestDto input);
-	Task<CommunicationCampaignDto> GetCampaignAsync(Guid id);
+	Task<CommunicationCampaignDto> GetCampaignAsync(Guid id, Guid? academicYearId = null);
 	Task<CommunicationCampaignDto> CreateCampaignAsync(CreateUpdateCommunicationCampaignDto input);
 	Task<CommunicationCampaignDto> UpdateCampaignAsync(Guid id, CreateUpdateCommunicationCampaignDto input);
-	Task DeleteCampaignAsync(Guid id);
-	Task<CommunicationAudiencePreviewDto> PreviewAudienceAsync(CommunicationAudienceDefinitionDto input);
+	Task DeleteCampaignAsync(Guid id, Guid? academicYearId = null);
+	Task<PagedResultDto<CommunicationGroupAudienceDto>> GetGroupAudienceAsync(CommunicationAcademicAudienceRequestDto input);
+	Task<PagedResultDto<CommunicationStudentAudienceDto>> GetStudentAudienceAsync(CommunicationAcademicAudienceRequestDto input);
+	Task<CommunicationAudiencePreviewDto> PreviewAudienceAsync(CommunicationAudienceDefinitionDto input, Guid? academicYearId = null);
 	Task<CommunicationCampaignDto> SubmitForApprovalAsync(Guid id);
 	Task<CommunicationCampaignDto> ApproveCampaignAsync(Guid id, CommunicationApprovalDto input);
 	Task<CommunicationCampaignDto> RejectCampaignAsync(Guid id, CommunicationApprovalDto input);
-	Task<CommunicationCampaignDto> PublishCampaignAsync(Guid id);
+	Task<CommunicationCampaignDto> PublishCampaignAsync(Guid id, Guid? academicYearId = null);
 	Task<CommunicationCampaignDto> CancelCampaignAsync(Guid id);
-	Task<CommunicationCampaignDto> CloneCampaignAsync(Guid id);
+	Task<CommunicationCampaignDto> CloneCampaignAsync(Guid id, Guid? academicYearId = null);
 
 	Task<PagedResultDto<CommunicationTemplateDto>> GetTemplatesAsync(GetCommunicationTemplateListRequestDto input);
 	Task<CommunicationTemplateDto> GetTemplateAsync(Guid id);
@@ -46,8 +48,8 @@ public interface ICommunicationAppService : IApplicationService
 
 	Task<PagedResultDto<DeliveryAttemptDto>> GetDeliveryAttemptsAsync(GetDeliveryAttemptListRequestDto input);
 	Task<PagedResultDto<CommunicationReplyDto>> GetRepliesAsync(GetCommunicationReplyListRequestDto input);
-	Task<CommunicationReplyDto> CaptureReplyAsync(CaptureCommunicationReplyDto input);
-	Task<CommunicationReplyDto> AssignReplyAsync(Guid id, AssignCommunicationReplyDto input);
+	Task<CommunicationReplyDto> CaptureReplyAsync(CaptureCommunicationReplyDto input, Guid? academicYearId = null);
+	Task<CommunicationReplyDto> AssignReplyAsync(Guid id, AssignCommunicationReplyDto input, Guid? academicYearId = null);
 
 	Task<PagedResultDto<UsageLedgerEntryDto>> GetUsageLedgerAsync(GetUsageLedgerListRequestDto input);
 	Task<List<CommunicationOptionDto>> GetChannelOptionsAsync();

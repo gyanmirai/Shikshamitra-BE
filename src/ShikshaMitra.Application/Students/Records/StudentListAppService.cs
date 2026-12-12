@@ -546,6 +546,7 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 						&& charge.AcademicYearId == input.AcademicYearId && familyVersionIds.Contains(charge.ChargeCategoryId)
 						&& (charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved)),
 					StudentName = (s.FirstName + " " + (s.MiddleName ?? string.Empty) + " " + s.LastName).Trim(),
+					GrNumber = s.GrNumber,
 					GrNo = s.GrNo,
 					RollNo = s.RollNo,
 					StandardId = s.StandardId,

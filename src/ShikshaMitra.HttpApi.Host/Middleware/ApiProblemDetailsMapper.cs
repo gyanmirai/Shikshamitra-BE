@@ -1,7 +1,8 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Security.Roles;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.Finance.Fees.Collections;
@@ -31,6 +32,9 @@ public static class ApiProblemDetailsMapper
 			NotificationErrorCodes.ReviewChanged or NotificationErrorCodes.ReviewExpired or NotificationErrorCodes.ReviewConsumed or
 			NotificationErrorCodes.ApprovalSetupRequired or NotificationErrorCodes.RetryRequiresReview => StatusCodes.Status409Conflict,
 			NotificationErrorCodes.TemplateTestRateLimited => StatusCodes.Status429TooManyRequests,
+			"CommunicationSettings:DuplicateName" or
+				CommunicationSettingRules.Archived or CommunicationSettingRules.InUse or
+				CommunicationSettingRules.ReplacementRequired => StatusCodes.Status409Conflict,
 			Library.LibraryErrorCodes.ReceivingCommandConflict or Library.LibraryErrorCodes.ReceivingPlanChanged or
 				Library.LibraryErrorCodes.CatalogueConfigurationChanged => StatusCodes.Status409Conflict,
 			Library.LibraryErrorCodes.StockImportPlanChanged or Library.LibraryErrorCodes.StockImportCommandConflict => StatusCodes.Status409Conflict,

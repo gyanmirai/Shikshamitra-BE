@@ -51,20 +51,23 @@ internal static class FeeRefundColumnFilterQuery
                              AcademicYearId = enrollment.AcademicYearId,
                              Name = standard.Name + " / " + (division.Name ?? "—")
                          };
+        var useCurrentPlacementOnly = historical is null;
         var rows = from request in requests
                    join student in students on request.StudentId equals student.Id into matches
                    from student in matches.DefaultIfEmpty()
+                   let grNumber = student == null ? null : student.GrNumber != null && student.GrNumber != ""
+                       ? student.GrNumber : student.GrNo.HasValue ? student.GrNo.Value.ToString() : null
                    select new Row
                    {
                        Request = request,
                        Name = student == null ? request.StudentId.ToString()! :
                            (student.FirstName + " " +
                            (student.MiddleName == null || student.MiddleName == "" ? "" : student.MiddleName + " ") +
-                           student.LastName).Trim() + (student.GrNo == null ? "" : " (" + student.GrNo.ToString() + ")"),
-                       ClassDivision = student != null && student.AcademicYearId == request.AcademicYearId || historical == null
+                           student.LastName).Trim() + (grNumber == null ? "" : " (" + grNumber + ")"),
+                       ClassDivision = useCurrentPlacementOnly || (student != null && student.AcademicYearId == request.AcademicYearId)
                            ? (student == null || student.Standard == null ? "—" : student.Standard.Name) +
                              " / " + (student == null || student.Division == null ? "—" : student.Division.Name)
-                           : historical.Where(p => p.StudentId == request.StudentId && p.AcademicYearId == request.AcademicYearId)
+                           : historical!.Where(p => p.StudentId == request.StudentId && p.AcademicYearId == request.AcademicYearId)
                                .Select(p => p.Name).FirstOrDefault() ?? "— / —",
                        Amount = !request.RefundPolicyVersionId.HasValue && !request.ConcessionRequestId.HasValue
                            ? request.TotalAmount : request.ApprovedAmount != 0 ? request.ApprovedAmount : request.CalculatedAmount,

@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -65,14 +66,20 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		_replyPages = replyPages;
 	}
 
-	public async Task<CommunicationDashboardDto> GetDashboardAsync()
+	public async Task<CommunicationDashboardDto> GetDashboardAsync(Guid? academicYearId = null)
 	{
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Dashboard.View);
 
-		var operational = await GetGenericOperationalCountsAsync();
+		var operational = await GetGenericOperationalCountsAsync(academicYearId);
 		var providerQuery = await _providerSettingRepository.GetQueryableAsync();
 		var consentQuery = await _consentRecordRepository.GetQueryableAsync();
 		var usageQuery = await _usageLedgerRepository.GetQueryableAsync();
+		if (academicYearId.HasValue)
+		{
+			var campaigns = await _campaignRepository.GetQueryableAsync();
+			usageQuery = usageQuery.Where(entry => campaigns.Any(campaign => campaign.Id == entry.CampaignId
+				&& campaign.AcademicYearId == academicYearId));
+		}
 
 		var recentUsageRows = await AsyncExecuter.ToListAsync(
 			usageQuery
@@ -108,6 +115,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.View);
 
 		var query = await ApplyFamilyCampaignScopeAsync(GenericCampaigns(await _campaignRepository.GetQueryableAsync()));
+		query = await FilterCampaignAcademicYearAsync(query, input.AcademicYearId);
 
 		if (!input.Search.IsNullOrWhiteSpace())
 		{
@@ -151,19 +159,22 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				.Skip(input.SkipCount)
 				.Take(input.MaxResultCount));
 
-		return new PagedResultDto<CommunicationCampaignDto>(totalCount, rows.Select(MapCampaign).ToList());
+		var mapped = rows.Select(MapCampaign).ToList();
+		await EnrichCampaignSettingsAsync(mapped);
+		return new PagedResultDto<CommunicationCampaignDto>(totalCount, mapped);
 	}
 
-	public async Task<CommunicationCampaignDto> GetCampaignAsync(Guid id)
+	public async Task<CommunicationCampaignDto> GetCampaignAsync(Guid id, Guid? academicYearId = null)
 	{
 		var campaign = await _campaignRepository.GetAsync(id);
 		await CheckCampaignPolicyAsync(
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.View,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.View);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
 		if (NotificationCampaignTypes.IsWorkflowOwned(campaign.CampaignType)) throw new BusinessException(NotificationErrorCodes.UseWorkflow);
 		await RequireFamilyApplicationAsync(campaign);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
 	public async Task<CommunicationCampaignDto> CreateCampaignAsync(CreateUpdateCommunicationCampaignDto input)
@@ -173,6 +184,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
 		RejectFamilyCampaignEditing(input.SourceEntityType);
+		await RequireStoredCampaignAcademicYearAsync(input.AcademicYearId);
 
 		return await CreateCampaignCoreAsync(input);
 	}
@@ -181,9 +193,10 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 	{
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(input.CampaignType, input.TemplateId);
 		var campaign = new CommunicationCampaign(GuidGenerator.Create(), CurrentTenant.Id);
+		await ApplySettingReferencesAsync(campaign, input);
 		ApplyCampaignInput(campaign, input);
 
-		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition);
+		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition, campaign.AcademicYearId);
 		campaign.RecipientCount = preview.TotalRecipientCount;
 		campaign.EligibleRecipientCount = preview.EligibleRecipientCount;
 		campaign.BlockedRecipientCount = preview.BlockedRecipientCount;
@@ -194,7 +207,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			: CommunicationCampaignStatus.Draft;
 
 		await _campaignRepository.InsertAsync(campaign, autoSave: true);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
 	public async Task<CommunicationCampaignDto> UpdateCampaignAsync(Guid id, CreateUpdateCommunicationCampaignDto input)
@@ -204,6 +217,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
+		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(input.CampaignType, input.TemplateId);
 		RejectFamilyCampaignEditing(campaign.SourceEntityType);
@@ -221,8 +235,10 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			throw new BusinessException("Communication:CampaignAlreadyPublished");
 		}
 
+		RequireCampaignUpdateYear(campaign.AcademicYearId, input);
+		await ApplySettingReferencesAsync(campaign, input);
 		ApplyCampaignInput(campaign, input);
-		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition);
+		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition, campaign.AcademicYearId);
 		campaign.RecipientCount = preview.TotalRecipientCount;
 		campaign.EligibleRecipientCount = preview.EligibleRecipientCount;
 		campaign.BlockedRecipientCount = preview.BlockedRecipientCount;
@@ -236,16 +252,17 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.RejectionReason = null;
 
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
-	public async Task DeleteCampaignAsync(Guid id)
+	public async Task DeleteCampaignAsync(Guid id, Guid? academicYearId = null)
 	{
 		var campaign = await _campaignRepository.GetAsync(id);
 		await CheckCampaignPolicyAsync(
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Delete,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Delete);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
 
@@ -263,10 +280,11 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await _campaignRepository.DeleteAsync(id);
 	}
 
-	public async Task<CommunicationAudiencePreviewDto> PreviewAudienceAsync(CommunicationAudienceDefinitionDto input)
+	public async Task<CommunicationAudiencePreviewDto> PreviewAudienceAsync(CommunicationAudienceDefinitionDto input, Guid? academicYearId = null)
 	{
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Campaigns.View);
-		return await BuildAudiencePreviewAsync(input);
+		await RequireStoredCampaignAcademicYearAsync(academicYearId);
+		return await BuildAudiencePreviewAsync(input, academicYearId);
 	}
 
 	public async Task<CommunicationCampaignDto> SubmitForApprovalAsync(Guid id)
@@ -276,6 +294,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
+		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType))
 			return await SubmitAdmissionFamilyCampaignForApprovalAsync(id);
@@ -283,7 +302,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.Status = CommunicationCampaignStatus.PendingApproval;
 		campaign.RejectionReason = null;
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
 	public async Task<CommunicationCampaignDto> ApproveCampaignAsync(Guid id, CommunicationApprovalDto input)
@@ -293,6 +312,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Approve,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Approve);
+		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
 		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType) && campaign.Status != CommunicationCampaignStatus.PendingApproval)
@@ -303,7 +323,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.ApprovedAt = DateTimeOffset.UtcNow;
 		campaign.RejectionReason = null;
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
 	public async Task<CommunicationCampaignDto> RejectCampaignAsync(Guid id, CommunicationApprovalDto input)
@@ -313,6 +333,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Approve,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Approve);
+		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
 
@@ -321,16 +342,17 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.ApprovedAt = null;
 		campaign.RejectionReason = input.Reason;
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
-	public async Task<CommunicationCampaignDto> PublishCampaignAsync(Guid id)
+	public async Task<CommunicationCampaignDto> PublishCampaignAsync(Guid id, Guid? academicYearId = null)
 	{
 		var campaign = await _campaignRepository.GetAsync(id);
 		await CheckCampaignPolicyAsync(
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Send,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Send);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
 
 		return IsAdmissionFamilyCampaign(campaign.SourceEntityType)
 			? await PublishAdmissionFamilyCampaignAsync(id) : await PublishCampaignCoreAsync(campaign);
@@ -353,7 +375,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		}
 
 		var audience = Deserialize(campaign.AudienceDefinitionJson, new CommunicationAudienceDefinitionDto());
-		var resolution = await _audienceResolver.ResolveAsync(campaign.Id, audience);
+		var resolution = await ResolveAcademicAudienceAsync(campaign.Id, audience, campaign.AcademicYearId);
 		if (resolution.BlockingIssues.Count > 0)
 		{
 			throw new BusinessException("Communication:AudienceResolverIncomplete")
@@ -485,7 +507,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.Status = CommunicationCampaignDeliveryStatusResolver.Resolve(attempts.Select(attempt => attempt.Status));
 
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
 	public async Task<CommunicationCampaignDto> CancelCampaignAsync(Guid id)
@@ -495,21 +517,23 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Send,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Send);
+		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
 
 		campaign.Status = CommunicationCampaignStatus.Cancelled;
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
-		return MapCampaign(campaign);
+		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
-	public async Task<CommunicationCampaignDto> CloneCampaignAsync(Guid id)
+	public async Task<CommunicationCampaignDto> CloneCampaignAsync(Guid id, Guid? academicYearId = null)
 	{
 		var campaign = await _campaignRepository.GetAsync(id);
 		await CheckCampaignPolicyAsync(
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		RejectFamilyCampaignEditing(campaign.SourceEntityType);
 
@@ -528,7 +552,6 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ImportanceLevel = campaign.ImportanceLevel,
 			ApprovalRequired = campaign.ApprovalRequired,
 			TemplateId = campaign.TemplateId,
-			AnnouncementTypeId = campaign.AnnouncementTypeId,
 			AudienceDefinitionJson = campaign.AudienceDefinitionJson,
 			ChannelsJson = campaign.ChannelsJson,
 			FallbackOrderJson = campaign.FallbackOrderJson,
@@ -539,8 +562,15 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			RequiresAcknowledgement = campaign.RequiresAcknowledgement
 		};
 
+		await ApplySettingReferencesAsync(clone, new CreateUpdateCommunicationCampaignDto
+		{
+			AcademicMediumId = clone.AcademicMediumId,
+			ImportanceLevel = campaign.ImportanceLevel,
+			PriorityId = campaign.PriorityId,
+			AnnouncementTypeId = campaign.AnnouncementTypeId
+		}, copying: true);
 		await _campaignRepository.InsertAsync(clone, autoSave: true);
-		return MapCampaign(clone);
+		return await MapCampaignWithSettingsAsync(clone);
 	}
 
 	public async Task<PagedResultDto<CommunicationTemplateDto>> GetTemplatesAsync(GetCommunicationTemplateListRequestDto input)
@@ -844,6 +874,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 
 		var rule = new CommunicationApprovalRule(GuidGenerator.Create(), CurrentTenant.Id);
 		ApplyApprovalRuleInput(rule, input);
+		await ApplyApprovalPriorityAsync(rule, input);
 		await _approvalRuleRepository.InsertAsync(rule, autoSave: true);
 		return MapApprovalRule(rule);
 	}
@@ -854,6 +885,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 
 		var rule = await _approvalRuleRepository.GetAsync(id);
 		ApplyApprovalRuleInput(rule, input);
+		await ApplyApprovalPriorityAsync(rule, input);
 		await _approvalRuleRepository.UpdateAsync(rule, autoSave: true);
 		return MapApprovalRule(rule);
 	}
@@ -869,7 +901,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.History.View);
 
 		using var archivedParents = DataFilter.Disable<ISoftDelete>();
-		var query = (await GetGenericPayloadQueriesAsync()).Attempts;
+		var query = (await GetGenericPayloadQueriesAsync(input.AcademicYearId)).Attempts;
 
 		if (input.CampaignId.HasValue)
 		{
@@ -901,7 +933,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Inbox.View);
 
 		using var archivedParents = DataFilter.Disable<ISoftDelete>();
-		var query = (await GetGenericPayloadQueriesAsync()).Replies;
+		var query = (await GetGenericPayloadQueriesAsync(input.AcademicYearId)).Replies;
 
 		if (input.CampaignId.HasValue)
 		{
@@ -924,10 +956,10 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		return new PagedResultDto<CommunicationReplyDto>(totalCount, rows.Select(MapReply).ToList());
 	}
 
-	public async Task<CommunicationReplyDto> CaptureReplyAsync(CaptureCommunicationReplyDto input)
+	public async Task<CommunicationReplyDto> CaptureReplyAsync(CaptureCommunicationReplyDto input, Guid? academicYearId = null)
 	{
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Inbox.View);
-		await EnsureGenericReplyReferencesAsync(input.CampaignId, input.DeliveryAttemptId, input.RecipientSnapshotId);
+		await EnsureGenericReplyReferencesAsync(input.CampaignId, input.DeliveryAttemptId, input.RecipientSnapshotId, academicYearId);
 
 		var reply = new CommunicationReply(GuidGenerator.Create(), CurrentTenant.Id)
 		{
@@ -944,12 +976,12 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		return MapReply(reply);
 	}
 
-	public async Task<CommunicationReplyDto> AssignReplyAsync(Guid id, AssignCommunicationReplyDto input)
+	public async Task<CommunicationReplyDto> AssignReplyAsync(Guid id, AssignCommunicationReplyDto input, Guid? academicYearId = null)
 	{
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Inbox.Assign);
 
 		var reply = await _replyRepository.GetAsync(id);
-		await EnsureGenericReplyReferencesAsync(reply.CampaignId, reply.DeliveryAttemptId, reply.RecipientSnapshotId);
+		await EnsureGenericReplyReferencesAsync(reply.CampaignId, reply.DeliveryAttemptId, reply.RecipientSnapshotId, academicYearId);
 		reply.AssignedToUserId = input.AssignedToUserId;
 		reply.AssignedDepartment = input.AssignedDepartment;
 		reply.Status = input.Status;
@@ -1031,10 +1063,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.Title = input.Title.Trim();
 		campaign.Subject = input.Subject;
 		campaign.Body = input.Body;
-		campaign.ImportanceLevel = input.ImportanceLevel;
 		campaign.ApprovalRequired = input.ApprovalRequired;
 		campaign.TemplateId = input.TemplateId;
-		campaign.AnnouncementTypeId = input.AnnouncementTypeId;
 		campaign.AudienceDefinitionJson = Serialize(input.AudienceDefinition);
 		campaign.ChannelsJson = Serialize(input.Channels.Distinct().ToList());
 		campaign.FallbackOrderJson = Serialize(input.FallbackOrder.Distinct().ToList());
@@ -1064,7 +1094,10 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 	private void ApplyProviderSettingInput(ChannelProviderSetting setting, CreateUpdateChannelProviderSettingDto input)
 	{
 		setting.Channel = input.Channel;
-		setting.ProviderName = input.ProviderName.Trim();
+		if (setting.ProviderName != input.ProviderName)
+		{
+			setting.ProviderName = CommunicationSettingRules.ProviderName(input.ProviderName);
+		}
 		setting.SenderId = input.SenderId;
 		setting.IsEnabled = input.IsEnabled;
 		setting.IsDefault = input.IsDefault;
@@ -1106,6 +1139,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			Subject = campaign.Subject,
 			Body = campaign.Body,
 			ImportanceLevel = campaign.ImportanceLevel,
+			PriorityId = campaign.PriorityId,
 			Status = campaign.Status,
 			ApprovalRequired = campaign.ApprovalRequired,
 			ApprovedByUserId = campaign.ApprovedByUserId,
@@ -1204,6 +1238,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			Channel = rule.Channel,
 			MinimumAudienceSize = rule.MinimumAudienceSize,
 			ImportanceLevel = rule.ImportanceLevel,
+			PriorityId = rule.PriorityId,
 			RequiresApproval = rule.RequiresApproval,
 			CreationTime = rule.CreationTime
 		};
@@ -1340,9 +1375,9 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		}
 	}
 
-	private async Task<CommunicationAudiencePreviewDto> BuildAudiencePreviewAsync(CommunicationAudienceDefinitionDto input)
+	private async Task<CommunicationAudiencePreviewDto> BuildAudiencePreviewAsync(CommunicationAudienceDefinitionDto input, Guid? academicYearId = null)
 	{
-		var resolution = await _audienceResolver.ResolveAsync(Guid.Empty, input);
+		var resolution = await ResolveAcademicAudienceAsync(Guid.Empty, input, academicYearId);
 		var total = resolution.Recipients.Count;
 		var blocked = resolution.Recipients.Count(x => !x.IsEligible);
 
@@ -1368,8 +1403,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		var query = await _approvalRuleRepository.GetQueryableAsync();
 		var rules = await AsyncExecuter.ToListAsync(query.Where(x => x.IsEnabled && x.RequiresApproval));
 
-		return rules.Any(rule => ApprovalRuleMatches(rule, campaign.CampaignType, campaign.SourceModule, campaign.ImportanceLevel,
-			channels, audienceSize));
+		return rules.Any(rule => ApprovalRuleMatches(rule, campaign.CampaignType, campaign.SourceModule,
+			campaign.ImportanceLevel, channels, audienceSize, campaign.PriorityId));
 	}
 
 	internal static bool ApprovalRuleMatches(
@@ -1378,13 +1413,15 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		CommunicationSourceModule sourceModule,
 		CommunicationImportanceLevel importance,
 		IReadOnlyCollection<CommunicationChannelType> channels,
-		int audienceSize)
+		int audienceSize, Guid? priorityId = null)
 	{
 		return (rule.CampaignType.IsNullOrWhiteSpace() || string.Equals(rule.CampaignType, campaignType, StringComparison.OrdinalIgnoreCase))
 			&& (!rule.SourceModule.HasValue || rule.SourceModule == sourceModule)
 			&& (!rule.Channel.HasValue || channels.Contains(rule.Channel.Value))
 			&& (!rule.MinimumAudienceSize.HasValue || audienceSize >= rule.MinimumAudienceSize.Value)
-			&& (!rule.ImportanceLevel.HasValue || importance >= rule.ImportanceLevel.Value);
+			&& (rule.ImportanceLevel is { } threshold
+				? importance >= threshold
+				: !rule.PriorityId.HasValue || rule.PriorityId == priorityId);
 	}
 
 	private async Task<bool> HasCampaignHistoryAsync(Guid campaignId)

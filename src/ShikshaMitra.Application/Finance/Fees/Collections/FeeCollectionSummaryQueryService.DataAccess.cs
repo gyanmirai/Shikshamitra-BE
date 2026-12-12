@@ -3,6 +3,7 @@ using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
@@ -286,6 +287,7 @@ public partial class FeeCollectionSummaryQueryService
 			row.PaidCharges += item.Value.PaidCharges;
 			row.PendingCharges += (double) item.Value.PendingCharges;
 		}
+		await PopulateChargeRefundsAsync(input.AcademicYearId, studentIds, accountIds, rowsByPayer, cancellationToken);
 		var concessions = await AsyncExecuter.ToListAsync((await concessionRequestRepository.GetQueryableAsync())
 			.Where(c => studentIds.Contains(c.StudentId) && c.AcademicYearId == input.AcademicYearId &&
 				(c.Status == ConcessionRequestStatus.Approved || c.Status == ConcessionRequestStatus.PartiallyReversed))
@@ -299,6 +301,34 @@ public partial class FeeCollectionSummaryQueryService
 			if (rowsByPayer.TryGetValue(FinanceReportPayerKey.From(concession.StudentId, null), out var row))
 				row.TotalConcessionAmount = concession.Amount;
 	}
+
+	private async Task PopulateChargeRefundsAsync(Guid academicYearId, List<Guid> studentIds, List<Guid> accountIds,
+		Dictionary<FinanceReportPayerKey, FeeCollectionRawRow> rowsByPayer, CancellationToken cancellationToken)
+	{
+		var tenantId = CurrentTenant.Id;
+		var refunds = await feeRefundRepository.GetQueryableAsync();
+		var chargeRefunds = await AsyncExecuter.ToListAsync(refunds
+			.Where(refund => refund.TenantId == tenantId && refund.AcademicYearId == academicYearId &&
+				(refund.Status == FeeRefundStatus.Processed || refund.Status == FeeRefundStatus.Reversed) &&
+				((!refund.FinanceFeeAccountId.HasValue && refund.StudentId.HasValue && studentIds.Contains(refund.StudentId.Value)) ||
+				 (refund.FinanceFeeAccountId.HasValue && accountIds.Contains(refund.FinanceFeeAccountId.Value))))
+			.SelectMany(refund => refund.Lines, (refund, line) => new { refund, line })
+			.Where(x => (x.line.ChargeId.HasValue || x.line.LateFeeDueFeeId.HasValue) &&
+				x.line.ProcessedAmount > x.line.ReversedAmount)
+			.Select(x => new { x.refund.StudentId, x.refund.FinanceFeeAccountId, x.line.InstallmentLabel,
+				x.line.FeeHeadName, x.line.ProcessedAmount, x.line.ReversedAmount }), cancellationToken);
+
+		foreach (var payer in chargeRefunds.GroupBy(refund => rowsByPayer[
+			FinanceReportPayerKey.From(refund.StudentId, refund.FinanceFeeAccountId)]))
+		{
+			payer.Key.RefundedCharges = payer
+				.GroupBy(line => string.IsNullOrWhiteSpace(line.InstallmentLabel) ? line.FeeHeadName : line.InstallmentLabel)
+				.OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+				.Select(group => new RefundedChargeSummaryDto(group.Key, group.Sum(line => line.ProcessedAmount - line.ReversedAmount)))
+				.ToList();
+		}
+	}
+
 	private async Task<Dictionary<Guid, StudentChargeAggregate>> BuildChargeAggregatesByStudentAsync(
 		List<Guid> studentIds,
 		Guid academicYearId,

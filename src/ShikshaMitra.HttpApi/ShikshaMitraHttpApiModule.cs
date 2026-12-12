@@ -27,6 +27,11 @@ public class ShikshaMitraHttpApiModule : AbpModule
 		ConfigureLocalization();
 		Configure<Volo.Abp.AspNetCore.ExceptionHandling.AbpExceptionHttpStatusCodeOptions>(options =>
 		{
+			foreach (var code in new[] { "InvalidName", "InvalidDescription", "InvalidRank", "InvalidBadgeColor", "InvalidList" })
+				options.Map($"CommunicationSettings:{code}", System.Net.HttpStatusCode.BadRequest);
+
+			foreach (var code in new[] { "DuplicateName", "DuplicateRank", "ReplacementRequired", "InUse", "Archived" })
+				options.Map($"CommunicationSettings:{code}", System.Net.HttpStatusCode.Conflict);
 			options.Map("Students:Records:CertificateDesignInvalid", System.Net.HttpStatusCode.BadRequest);
 			options.Map("Students:Records:CertificateDesignDoesNotFit", System.Net.HttpStatusCode.BadRequest);
 			options.Map("Students:Records:CertificateTemplateInvalid", System.Net.HttpStatusCode.BadRequest);

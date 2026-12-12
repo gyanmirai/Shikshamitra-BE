@@ -55,6 +55,8 @@ public partial class FeeCollectionSummaryQueryService
 				OverdueFees            = overdue ?? 0d,
 				TotalCharges           = r.TotalCharges ?? 0d,
 				PaidCharges            = r.PaidCharges,
+				RefundChargeAmount     = r.RefundChargeAmount,
+				RefundedCharges        = r.RefundedCharges,
 				PendingCharges         = r.PendingCharges ?? 0d,
 				TotalConcessionAmount  = r.TotalConcessionAmount ?? 0d,
 				IsFeeStructureAssigned = r.IsFeeStructureAssigned,
@@ -122,6 +124,8 @@ public partial class FeeCollectionSummaryQueryService
 			"totalcharges desc"                           => rows.OrderByDescending(x => x.TotalCharges),
 			"paidcharges asc"      or "paidcharges"       => rows.OrderBy(x => x.PaidCharges),
 			"paidcharges desc"                            => rows.OrderByDescending(x => x.PaidCharges),
+			"refundchargeamount asc" or "refundchargeamount" => rows.OrderBy(x => x.RefundChargeAmount),
+			"refundchargeamount desc"                    => rows.OrderByDescending(x => x.RefundChargeAmount),
 			"pendingcharges asc"   or "pendingcharges"    => rows.OrderBy(x => x.PendingCharges),
 			"pendingcharges desc"                         => rows.OrderByDescending(x => x.PendingCharges),
 			"standarddivision asc" or "standarddivision"  => rows.OrderBy(x => x.StandardName).ThenBy(x => x.DivisionName),
@@ -239,6 +243,8 @@ public partial class FeeCollectionSummaryQueryService
 		public double? OverdueFees     { get; set; }
 		public double? TotalCharges    { get; set; }
 		public decimal PaidCharges     { get; set; }
+		public IReadOnlyList<RefundedChargeSummaryDto> RefundedCharges { get; set; } = [];
+		public decimal RefundChargeAmount => RefundedCharges.Sum(charge => charge.Amount);
 		public double? PendingCharges  { get; set; }
 		public double? TotalConcessionAmount   { get; set; }
 		public bool    IsFeeStructureAssigned  { get; set; }

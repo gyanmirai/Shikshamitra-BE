@@ -1,15 +1,15 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Finance.Accounts.Incomes;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.EntityFrameworkCore;
 
 namespace ShikshaMitra.Finance.Accounts.CashManagement;
 
-public sealed class CashReadQueries(IDbContextProvider<ShikshaMitraDbContext> contexts)
+public sealed partial class CashReadQueries(IDbContextProvider<ShikshaMitraDbContext> contexts)
 	: ICashReadQueries, ITransientDependency
 {
 	public static IQueryable<CashBalanceFacts> SummaryQuery(IQueryable<CashCollection> query) =>
@@ -67,35 +67,23 @@ public sealed class CashReadQueries(IDbContextProvider<ShikshaMitraDbContext> co
 		return credits.Select(x => x.Amount).Concat(legacy.Select(x => x.CreditedAmount));
 	}
 
-	public async Task<CashActivityFacts> SummarizeActivityAsync(IQueryable<CashCollection> query, DateTimeOffset? start, DateTimeOffset? end)
+	public async Task<CashActivityFacts> SummarizeActivityAsync(IQueryable<CashCollection> query,
+		IQueryable<Transaction>? unlinkedCashRefunds, DateTimeOffset? start, DateTimeOffset? end)
 	{
-		if ((await contexts.GetDbContextAsync()).Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite") return await SummarizeSqliteActivityAsync(query, start, end);
+		if ((await contexts.GetDbContextAsync()).Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
+		{
+			var facts = await SummarizeSqliteActivityAsync(query, start, end);
+			var refunds = unlinkedCashRefunds == null ? 0m : (await unlinkedCashRefunds.Select(x => x.Amount).ToListAsync()).Sum();
+			return facts with { Spent = facts.Spent + refunds };
+		}
 		var collections = start.HasValue && end.HasValue ? CollectionPeriodQuery(query, start.Value, end.Value) : query;
 		var expenses = query.SelectMany(x => x.Expenses);
 		if (start.HasValue && end.HasValue)
 			expenses = expenses.Where(x => x.PaymentDate >= start.Value && x.PaymentDate < end.Value);
-		return new CashActivityFacts(await collections.SumAsync(x => x.Amount), await expenses.SumAsync(x => x.Amount),
+		var spent = expenses.Select(x => x.Amount);
+		if (unlinkedCashRefunds != null) spent = spent.Concat(unlinkedCashRefunds.Select(x => x.Amount));
+		return new CashActivityFacts(await collections.SumAsync(x => x.Amount), await spent.SumAsync(),
 			await CreditAmountsQuery(query, start, end).SumAsync());
-	}
-
-	public async Task<(IReadOnlyList<CashExpenseFact> Items, int TotalCount)> ReadExpensesAsync(
-		IQueryable<CashCollection> query, DateTimeOffset? start, DateTimeOffset? end, int skip, int take)
-	{
-		var expenses = query.SelectMany(cash => cash.Expenses, (cash, expense) =>
-			new { expense.Id, expense.Name, expense.Amount, expense.PaymentDate, cash.Reference });
-		if ((await contexts.GetDbContextAsync()).Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite")
-		{
-			var rows = (await expenses.ToListAsync()).Where(x =>
-				!start.HasValue || x.PaymentDate >= start.Value && x.PaymentDate < end!.Value).ToList();
-			return (rows.OrderByDescending(x => x.PaymentDate).ThenBy(x => x.Id).Skip(skip).Take(take)
-				.Select(x => new CashExpenseFact(x.Id, x.Name, x.Amount, x.PaymentDate, x.Reference)).ToList(), rows.Count);
-		}
-		if (start.HasValue && end.HasValue)
-			expenses = expenses.Where(x => x.PaymentDate >= start.Value && x.PaymentDate < end.Value);
-		var count = await expenses.CountAsync();
-		var page = await expenses.OrderByDescending(x => x.PaymentDate).ThenBy(x => x.Id).Skip(skip).Take(take)
-			.Select(x => new CashExpenseFact(x.Id, x.Name, x.Amount, x.PaymentDate, x.Reference)).ToListAsync();
-		return (page, count);
 	}
 
 	private static async Task<CashActivityFacts> SummarizeSqliteActivityAsync(IQueryable<CashCollection> query, DateTimeOffset? start, DateTimeOffset? end)

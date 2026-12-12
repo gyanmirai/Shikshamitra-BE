@@ -229,6 +229,8 @@ Summary rows add decimal `paidCharges` for active collected additional-charge pa
 
 Collection summary `paidFees` uses gross principal payments (`DueFee.PaidAmount`), excluding payment reversals without subtracting refunds or capping payments after concessions. Decimal `refundAmount` (INR) sums recorded principal refunds (`DueFee.RefundedAmount`), net of returns/reversals; approved refunds awaiting payout do not contribute. Pending fees and status continue to use the canonical outstanding balance. Numeric filters, sorting and CSV/XLSX exports use these same amounts. The fee columns in exports are Total Fees, Total Concession Amount, Refund Amount, Paid Fees and Pending Fees, followed by the existing overdue and charge fields.
 
+Collection summary `refundChargeAmount` is the decimal INR total of completed charge and late-fee refunds, net of reversals. `refundedCharges` groups those amounts by the charge names recorded on the refund lines. Numeric filters, sorting, and CSV/XLSX exports use `refundChargeAmount`.
+
 ### Installment refunds
 
 `GET /api/fee-refunds/eligibility` returns nullable `feeHeads[].months[].status` in the

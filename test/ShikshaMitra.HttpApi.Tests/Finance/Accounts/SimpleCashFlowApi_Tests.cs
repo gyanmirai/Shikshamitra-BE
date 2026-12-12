@@ -12,6 +12,7 @@ using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Finance.FeeCollectionTests;
 using ShikshaMitra.Finance.FeeReceiptTests;
+using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
@@ -110,11 +111,14 @@ public class SimpleCashFlowApi_Tests : ShikshaMitraApiTestBase
             form.Add(new StringContent(batch.ToString()), "idempotencyKey");
             (await Client.PostAsync("/api/finance/cash-management/bulk-deposit", form)).StatusCode.ShouldBe(HttpStatusCode.OK);
         }
-        var register = await ReadAsync(Client, $"/api/accounts/register?academicYearId={year}&direction=income&search=CD-{batch:N}&pageSize=1");
+        var registerUrl = $"/api/accounts/register?academicYearId={year}&direction=income&search=CD-{batch:N}&pageSize=1";
+        var register = await ReadAsync(Client, registerUrl + $"&paymentMethod={(int)PaymentMethodEnum.Cash}");
         register.GetProperty("totalCount").GetInt32().ShouldBe(1);
         var batchRow = register.GetProperty("items").EnumerateArray().Single();
         batchRow.GetProperty("amount").GetDecimal().ShouldBe(6900m);
         batchRow.GetProperty("source").GetString().ShouldBe("Cash deposit");
+        var bankTransfer = await ReadAsync(Client, registerUrl + $"&paymentMethod={(int)PaymentMethodEnum.BankTransfer}");
+        bankTransfer.GetProperty("totalCount").GetInt32().ShouldBe(0);
         var batchDetail = await ReadAsync(Client, $"/api/accounts/register/Cash%20deposit/{batch}?academicYearId={year}");
         batchDetail.GetProperty("depositReceipts").EnumerateArray()
             .Select(x => x.GetProperty("amount").GetDecimal()).Order().ShouldBe(new[] { 900m, 1000m, 5000m });

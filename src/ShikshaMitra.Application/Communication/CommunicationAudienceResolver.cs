@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.Groups;
+using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using Volo.Abp;
 using Volo.Abp.Data;
@@ -18,7 +20,8 @@ namespace ShikshaMitra.Communication;
 
 public interface ICommunicationAudienceResolver
 {
-	Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience);
+	Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience,
+		Guid? academicYearId = null, UserScopeContext? scope = null);
 }
 
 public class CommunicationAudienceResolutionResult
@@ -33,15 +36,18 @@ public class CommunicationAudienceResolutionResult
 
 public class CommunicationAudienceResolver(
 	IGroupAppService groupAppService,
+	IGroupRepository groupRepository,
 	IRepository<IdentityUser, Guid> userRepository,
 	IStudentRepository studentRepository,
 	IEmployeeRepository employeeRepository,
 	IGuidGenerator guidGenerator,
 	ICurrentTenant currentTenant,
+	IDataFilter dataFilter,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ICommunicationAudienceResolver, ITransientDependency
 {
-	public async Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience)
+	public async Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience,
+		Guid? academicYearId = null, UserScopeContext? scope = null)
 	{
 		var result = new CommunicationAudienceResolutionResult();
 		var recipients = new Dictionary<string, CommunicationRecipientSnapshot>(StringComparer.OrdinalIgnoreCase);
@@ -62,17 +68,29 @@ public class CommunicationAudienceResolver(
 
 		result.ExplicitRecipientCount = recipients.Count;
 
-		var userIds = audience.UserIds.Distinct().ToList();
-		foreach (var groupId in audience.GroupIds.Distinct())
+		var groupIds = audience.GroupIds.Distinct().ToList();
+		if (academicYearId.HasValue && groupIds.Count > 0)
 		{
-			var groupMembers = await groupAppService.GetGroupMembersAsync(groupId);
-			result.GroupRecipientCount += groupMembers.Count;
-			userIds.AddRange(groupMembers);
+			var requestedGroups = groupIds;
+			var groups = await groupRepository.GetQueryableAsync();
+			groupIds = await asyncExecuter.ToListAsync(groups.Where(group => group.AcademicYearId == academicYearId
+				&& Enumerable.Contains(requestedGroups, group.Id)).Select(group => group.Id));
+			if (groupIds.Count != requestedGroups.Count)
+				result.BlockingIssues.Add("Select audience groups from the campaign academic year.");
 		}
 
-		await AddIdentityUsersAsync(campaignId, recipients, userIds.Distinct().ToList(), result);
+		var groupUsers = new HashSet<Guid>();
+		foreach (var groupId in groupIds)
+			groupUsers.UnionWith(await groupAppService.GetGroupMembersAsync(groupId));
+
+		var userIds = audience.UserIds.Concat(groupUsers).Distinct().ToList();
+		if (academicYearId.HasValue && userIds.Count > 0)
+			userIds = await FilterStudentUsersAsync(userIds, academicYearId.Value, scope);
+
+		result.GroupRecipientCount = userIds.Count(groupUsers.Contains);
+		await AddIdentityUsersAsync(campaignId, recipients, userIds, result);
 		await AddEmployeesAsync(campaignId, recipients, audience.EmployeeIds.Distinct().ToList(), result);
-		await AddStudentAudienceAsync(campaignId, recipients, audience, result);
+		await AddStudentAudienceAsync(campaignId, recipients, audience, result, academicYearId, scope);
 
 		if (audience.ParentGuardianIds.Count > 0)
 		{
@@ -83,6 +101,23 @@ public class CommunicationAudienceResolver(
 
 		result.Recipients = recipients.Values.ToList();
 		return result;
+	}
+
+	private async Task<List<Guid>> FilterStudentUsersAsync(List<Guid> userIds, Guid yearId, UserScopeContext? scope)
+	{
+		if (scope == null) return [];
+
+		using var includeArchivedPlacements = dataFilter.Disable<ISoftDelete>();
+		var students = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+		var visibleStudentUsers = CommunicationAcademicAudience.InYear(students, yearId, scope)
+			.Where(student => !student.IsDeleted && student.UserId.HasValue).Select(student => student.UserId!.Value);
+		var excluded = await asyncExecuter.ToListAsync(students
+			.Where(student => student.UserId.HasValue && Enumerable.Contains(userIds, student.UserId.Value)
+				&& !visibleStudentUsers.Contains(student.UserId.Value))
+			.Select(student => student.UserId!.Value)
+			.Distinct());
+		var excludedIds = excluded.ToHashSet();
+		return userIds.Where(id => !excludedIds.Contains(id)).ToList();
 	}
 
 	private async Task AddIdentityUsersAsync(
@@ -159,12 +194,13 @@ public class CommunicationAudienceResolver(
 		Guid campaignId,
 		Dictionary<string, CommunicationRecipientSnapshot> recipients,
 		CommunicationAudienceDefinitionDto audience,
-		CommunicationAudienceResolutionResult result)
+		CommunicationAudienceResolutionResult result,
+		Guid? academicYearId, UserScopeContext? scope)
 	{
 		var studentIds = audience.StudentIds.Distinct().ToList();
 		if (audience.ClassIds.Count > 0 || audience.DivisionIds.Count > 0)
 		{
-			var studentQuery = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+			var studentQuery = await GetStudentAudienceQueryAsync(academicYearId, scope);
 
 			if (audience.ClassIds.Count > 0)
 			{
@@ -189,7 +225,7 @@ public class CommunicationAudienceResolver(
 		}
 
 		var distinctStudentIds = studentIds.Distinct().ToList();
-		var directStudentQuery = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+		var directStudentQuery = await GetStudentAudienceQueryAsync(academicYearId, scope);
 		var students = await asyncExecuter.ToListAsync(
 			directStudentQuery
 				.Where(x => distinctStudentIds.Contains(x.Id))
@@ -223,6 +259,16 @@ public class CommunicationAudienceResolver(
 		{
 			result.Issues.Add($"Student {missingStudentId} was not found and was excluded from the audience.");
 		}
+	}
+
+	private async Task<IQueryable<Student>> GetStudentAudienceQueryAsync(Guid? academicYearId, UserScopeContext? scope)
+	{
+		var query = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
+		if (!academicYearId.HasValue)
+			return query;
+		return scope == null
+			? query.Where(_ => false)
+			: CommunicationAcademicAudience.InYear(query, academicYearId.Value, scope);
 	}
 
 	private void AddStudentRecipients(

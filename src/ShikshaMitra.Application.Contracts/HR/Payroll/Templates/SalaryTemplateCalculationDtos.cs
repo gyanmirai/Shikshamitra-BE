@@ -75,6 +75,8 @@ public class SalaryTemplatePreviewDto
 
 public class CalculatedSalaryLineDto
 {
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public SalaryLineCalculationDetailDto? CalculationDetail { get; set; }
 	public decimal? FormulaValue { get; set; }
 	public Guid? BasisComponentId { get; set; }
 	public Guid ComponentId { get; set; }
@@ -87,6 +89,15 @@ public class CalculatedSalaryLineDto
 	public string LineSource { get; set; } = "TEMPLATE";
 	public bool Persistable { get; set; } = true;
 }
+
+public sealed record SalaryLineCalculationDetailDto(
+	decimal? BasisAmount = null,
+	string? BasisName = null,
+	decimal? RatePercent = null,
+	decimal? WageCeilingApplied = null,
+	decimal? SlabFrom = null,
+	decimal? SlabTo = null,
+	string? Treatment = null);
 
 public class SalaryTemplateTargetResultDto
 {

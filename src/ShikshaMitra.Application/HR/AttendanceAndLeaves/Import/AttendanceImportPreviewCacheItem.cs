@@ -5,6 +5,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class AttendanceImportPreviewCacheItem
 {
+	internal static string GetKey(Guid? tenantId, string token) =>
+		$"AttendanceImportPreview:Tenant:{tenantId ?? Guid.Empty}:Token:{token}";
+
 	public string Token { get; set; } = string.Empty;
 	public Guid? TenantId { get; set; }
 	public Guid UserId { get; set; }

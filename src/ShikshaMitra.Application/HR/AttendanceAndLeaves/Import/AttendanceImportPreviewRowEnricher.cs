@@ -42,11 +42,7 @@ public class AttendanceImportPreviewRowEnricher(
 				continue;
 			}
 
-			if (row.AttendanceDateValue.HasValue &&
-			    !EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(
-				    employee.EmployeeStatusType,
-				    employee.StatusEffectiveDate,
-				    row.AttendanceDateValue.Value))
+			if (!target.IsEligible)
 			{
 				row.Errors.Add("Staff is not active on the attendance date.");
 				continue;

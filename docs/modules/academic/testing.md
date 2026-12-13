@@ -26,7 +26,7 @@ dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.c
 dotnet build src/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.csproj --artifacts-path .artifacts/academic-insights
 ```
 
-Run from `Shikshamitra-BE` with the .NET 9 SDK selected by `global.json`:
+Run from `Shikshamitra-BE` with the SDK selected by `global.json`:
 
 ```powershell
 dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter FullyQualifiedName~AcademicSetupGuideApi_Tests --artifacts-path .artifacts/academic-setup-guide

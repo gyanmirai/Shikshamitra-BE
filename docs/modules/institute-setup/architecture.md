@@ -25,6 +25,9 @@ Row readers use tenant-constrained repositories and the shared `ApplyUserScope` 
 
 `InstituteDocumentReportData` reads tenant-filtered active document/file metadata and aggregates categories without blob access. `InstituteIdentityReportData` applies `SchoolIdentityScopeAccess.Allows`, the same read policy as the owning module, before listing/counting saved profiles. Signature metadata uses its own catalogue entry with AccessSignature. `InstituteReportDefinition.RequiredPermissions` travels with the permitted server catalogue for exact frontend gating. All data readers recheck source grants, and identity exports use scope-stamp revocation just like academic exports.
 
+After rendering, the export worker rechecks current grants and scope in a fresh unit of work before publishing the file.
+If the effective scope changed during generation, the job fails without publishing the file.
+
 ## School Documents ownership
 
 The feature mirrors `TenantSettings/SchoolDocuments` across Domain.Shared, Domain, Application.Contracts, Application and EntityFrameworkCore. `SchoolDocument` is a full-audited, multi-tenant aggregate; `SchoolDocumentFile` stores separately audited attachment metadata. `SchoolDocumentFileRules` validates count, safe names, sizes and signatures. Thin `SchoolDocumentsController` binds multipart requests and emits file responses; `SchoolDocumentAppService` performs authorization, transactional orchestration and bounded list projections.

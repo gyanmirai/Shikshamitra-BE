@@ -21,7 +21,7 @@ public partial class HrPolicyAssignmentResolver(
 	private Dictionary<(Guid Year, Guid Employee), List<PolicyTargetKey>>? batchTargets;
 	private (DateTime Start, DateTime End)? batchPeriod;
 
-	internal IDisposable BeginReadBatch((DateTime Start, DateTime End)? period = null)
+	internal IDisposable BeginReadBatch((DateTime Start, DateTime End)? period = null, bool preloadDatedAssignments = true)
 	{
 		var previousGroups = batchGroups;
 		var previousAssignments = batchAssignments;
@@ -29,7 +29,7 @@ public partial class HrPolicyAssignmentResolver(
 		var previousTargets = batchTargets;
 		var previousPeriod = batchPeriod;
 		batchGroups = new();
-		batchAssignments = period == null ? new() : null;
+		batchAssignments = period == null && preloadDatedAssignments ? new() : null;
 		batchAssignmentsByTarget = period != null ? new() : null;
 		batchTargets = period != null ? new() : null;
 		batchPeriod = period;

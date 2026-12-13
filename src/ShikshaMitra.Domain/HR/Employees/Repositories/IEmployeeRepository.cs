@@ -53,12 +53,11 @@ public interface IEmployeeRepository : IRepository<Employee, Guid>
 	Task<Employee?> GetWithFamilyAsync(Guid id, CancellationToken cancellationToken = default);
 
 	/// <summary>
-	/// Gets all employees reporting to a specific manager.
+	/// Gets direct employee reporting links for a level, ordered by employee code.
 	/// </summary>
-		/// <param name="managerId">The manager's employee ID</param>
-		/// <param name="cancellationToken">Cancellation token</param>
-		/// <returns>List of employees reporting to the manager</returns>
-		Task<List<Employee>> GetEmployeesByManagerAsync(Guid managerId, CancellationToken cancellationToken = default);
+	Task<List<EmployeeReportingLink>> GetDirectReportingLinksAsync(
+		IReadOnlyCollection<Guid> managerIds,
+		CancellationToken cancellationToken = default);
 
 		/// <summary>
 		/// Gets employees by their employee codes (bulk lookup for import operations).
@@ -71,3 +70,5 @@ public interface IEmployeeRepository : IRepository<Employee, Guid>
 			IEnumerable<string> employeeCodes,
 			CancellationToken cancellationToken = default);
 	}
+
+public sealed record EmployeeReportingLink(Guid EmployeeId, Guid ManagerId);

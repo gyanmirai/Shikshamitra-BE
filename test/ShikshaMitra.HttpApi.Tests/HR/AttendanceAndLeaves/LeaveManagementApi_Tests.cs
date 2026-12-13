@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.ReportingManagerInfo;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -617,6 +618,39 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Leave_List_Includes_Indirect_Reports_After_A_Wide_Direct_Level()
+	{
+		var manager = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"WideLeaveManager{Guid.NewGuid():N}");
+		var (directReportIds, indirectReportId, unrelatedEmployeeId) = await SeedWideReportingHierarchyAsync(manager.Id);
+		var policy = await CreateLeavePolicyFixtureAsync("WideReporting");
+		var rule = policy.Rules.Single(item => item.PaidType == "Paid");
+		var (yearStart, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var leaveDate = DateTime.SpecifyKind(FirstNonSunday(yearStart.AddDays(1)), DateTimeKind.Utc);
+		var visibleLeave = await SeedPendingLeaveRequestAsync(
+			indirectReportId, policy.Id, rule.Id, LeavePaidType.Paid, leaveDate, "Indirect report leave");
+		await SeedPendingLeaveRequestAsync(
+			unrelatedEmployeeId, policy.Id, rule.Id, LeavePaidType.Paid, leaveDate, "Unrelated employee leave");
+
+		using var managerClient = CreateClientAs(manager.UserId!.Value);
+		managerClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
+		using var response = await managerClient.GetAsync(
+			$"{BaseUrl}?academicYearId={AcademicYearId}&leavePolicyId={policy.Id}&status=Pending");
+		var body = await response.Content.ReadAsStringAsync();
+
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+		var result = JsonSerializer.Deserialize<LeaveManagementListResponse>(body, JsonOptions)!;
+		result.TotalCount.ShouldBe(1);
+		result.Items.ShouldHaveSingleItem().Id.ShouldBe(visibleLeave);
+
+		using var reportResponse = await managerClient.GetAsync("/api/employees/reporting-manager/my/employees");
+		reportResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var hierarchy = await reportResponse.Content.ReadFromJsonAsync<EmployeesUnderManagerResponse>(JsonOptions);
+		hierarchy.ShouldNotBeNull();
+		hierarchy.Employees.Select(employee => employee.Id).ShouldBe(directReportIds.Append(indirectReportId));
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Leave_Calendar_With_DateOnly_Range()
 	{
 		var start = Uri.EscapeDataString($"{DateTime.UtcNow.Year}-06-01");
@@ -783,6 +817,41 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 
 			await leaveRepository.InsertAsync(leave, autoSave: true);
 			return leave.Id;
+		}
+	}
+
+	private async Task<(Guid[] DirectReportIds, Guid IndirectReportId, Guid UnrelatedEmployeeId)>
+		SeedWideReportingHierarchyAsync(Guid managerId)
+	{
+		var directReportIds = new Guid[64];
+		for (var index = 0; index < directReportIds.Length; index++)
+		{
+			directReportIds[index] = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, $"WideLeaveReport{index:D2}");
+		}
+
+		var indirectReportId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WideLeaveIndirect");
+		var unrelatedEmployeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WideLeaveUnrelated");
+		using var scope = Factory.Services.CreateScope();
+		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+		var employees = scope.ServiceProvider.GetRequiredService<IEmployeeRepository>();
+		var unitOfWorkManager = scope.ServiceProvider.GetRequiredService<Volo.Abp.Uow.IUnitOfWorkManager>();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+
+		using (currentTenant.Change(tenantId))
+		using (var unit = unitOfWorkManager.Begin(new Volo.Abp.Uow.AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			var reports = (await employees.GetListAsync(employee => Enumerable.Contains(directReportIds, employee.Id)))
+				.OrderBy(employee => employee.EmployeeCode, StringComparer.Ordinal).ToList();
+			foreach (var report in reports)
+			{
+				report.AssignReportingManager(managerId);
+			}
+
+			var indirectReport = await employees.GetAsync(indirectReportId);
+			indirectReport.AssignReportingManager(reports[^1].Id);
+			await employees.UpdateManyAsync(reports.Append(indirectReport), autoSave: true);
+			await unit.CompleteAsync();
+			return (reports.Select(report => report.Id).ToArray(), indirectReportId, unrelatedEmployeeId);
 		}
 	}
 

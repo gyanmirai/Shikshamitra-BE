@@ -13,11 +13,11 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class LeaveActorAccessService(
 	IEmployeeRepository employeeRepository,
+	EmployeeReportingHierarchyReader reportingHierarchy,
 	LeaveValidationService leaveValidationService,
 	ICurrentUser currentUser)
 	: ITransientDependency
 {
-	private const int MaxHierarchyDepth = 64;
 	private static readonly IReadOnlyDictionary<string, string[]> SeededLoginEmployeeEmailAliases =
 		new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
 		{
@@ -103,26 +103,9 @@ public class LeaveActorAccessService(
 			return [];
 		}
 
-		var scoped = new HashSet<Guid> { actorContext.ActorEmployeeId.Value };
-		var queue = new Queue<Guid>();
-		queue.Enqueue(actorContext.ActorEmployeeId.Value);
-		var depth = 0;
-
-		while (queue.Count > 0 && depth < MaxHierarchyDepth)
-		{
-			depth++;
-			var currentManagerId = queue.Dequeue();
-			var children = await employeeRepository.GetEmployeesByManagerAsync(currentManagerId);
-
-			foreach (var child in children)
-			{
-				if (scoped.Add(child.Id))
-				{
-					queue.Enqueue(child.Id);
-				}
-			}
-		}
-
+		var actorEmployeeId = actorContext.ActorEmployeeId.Value;
+		var scoped = await reportingHierarchy.GetDescendantIdsAsync(actorEmployeeId);
+		scoped.Insert(0, actorEmployeeId);
 		return scoped;
 	}
 

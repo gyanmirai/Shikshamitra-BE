@@ -3,7 +3,7 @@ module: institute-setup
 domain: testing
 content_type: Troubleshooting
 status: canonical
-updated_on: 2026-11-03
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -79,6 +79,8 @@ The room migration script and EF model consistency were checked locally. Applyin
 
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~BuildingRoomCapacityApi_Tests|FullyQualifiedName~RoomTransportApi_Tests" --artifacts-path .artifacts/room-capacity-validation` for the HTTP capacity and room-command regressions.
 `BuildingRoomCapacityApi_Tests` uses disposable SQLite and the production HTTP pipeline with development exception details and stack traces disabled.
+It also verifies independent View, Add, and Delete grants, successful Add-only responses, and tenant isolation at the Building endpoints.
+`BuildingAuthorization_Tests` verifies the exact action check before any storage access from a direct application-service call.
 It covers occupied floor name, number, capacity and removal restrictions, HTTP 400 ProblemDetails with floor context, unchanged saved building and floor values after rejection, first-floor protection, and editing after deleting the last assigned room.
 These tests establish local API behavior; they do not validate deployed staging data or PostgreSQL row-lock concurrency.
 The [frontend testing guide](../../../../Shikshamitra-FE/docs/institute-setup/testing.md) owns inline validation and browser evidence.

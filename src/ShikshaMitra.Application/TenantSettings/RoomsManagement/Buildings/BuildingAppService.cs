@@ -2,11 +2,13 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.TenantSettings.Formatting;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
+using BuildingPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.InstituteSetup.BuildingManagement;
 
 namespace ShikshaMitra.TenantSettings.RoomsManagement.Buildings;
 
@@ -17,6 +19,7 @@ public class BuildingAppService(IRepository<Building, Guid> buildingRepository, 
 	private InstituteFieldFormattingStore Formatting => LazyServiceProvider.LazyGetRequiredService<InstituteFieldFormattingStore>();
 	public async Task<List<BuildingDto>> GetListAsync()
 	{
+		await AuthorizationService.CheckAsync(BuildingPermissions.View);
 		var buildings = await buildingRepository
 			.WithDetailsAsync(b => b.Floors);
 
@@ -28,6 +31,12 @@ public class BuildingAppService(IRepository<Building, Guid> buildingRepository, 
 	}
 
 	public async Task<BuildingDto> GetAsync(Guid id)
+	{
+		await AuthorizationService.CheckAsync(BuildingPermissions.View);
+		return await ReadBuildingAsync(id);
+	}
+
+	private async Task<BuildingDto> ReadBuildingAsync(Guid id)
 	{
 		var building = await buildingRepository
 			.WithDetailsAsync(b => b.Floors);
@@ -47,6 +56,7 @@ public class BuildingAppService(IRepository<Building, Guid> buildingRepository, 
 	[UnitOfWork(isTransactional: true)]
 	public async Task<BuildingDto> CreateAsync(CreateBuildingDto input)
 	{
+		await AuthorizationService.CheckAsync(BuildingPermissions.Add);
 		var rules = await Formatting.GetAsync("buildings");
 		var building = new Building
 		{
@@ -71,12 +81,13 @@ public class BuildingAppService(IRepository<Building, Guid> buildingRepository, 
 
 		await UnitOfWorkManager.Current!.SaveChangesAsync();
 
-		return await GetAsync(createdBuilding.Id);
+		return await ReadBuildingAsync(createdBuilding.Id);
 	}
 
 	[UnitOfWork(isTransactional: true)]
 	public async Task<BuildingDto> UpdateAsync(Guid id, UpdateBuildingDto input)
 	{
+		await AuthorizationService.CheckAsync(BuildingPermissions.Add);
 		var building = await capacity.LockBuildingAsync(id);
 
 		var existingFloors = await AsyncExecuter.ToListAsync(
@@ -163,7 +174,7 @@ public class BuildingAppService(IRepository<Building, Guid> buildingRepository, 
 
 		await UnitOfWorkManager.Current!.SaveChangesAsync();
 
-		return await GetAsync(id);
+		return await ReadBuildingAsync(id);
 	}
 
 	private async Task PopulateRoomCountsAsync(List<BuildingDto> buildings)
@@ -176,6 +187,7 @@ public class BuildingAppService(IRepository<Building, Guid> buildingRepository, 
 	[UnitOfWork(isTransactional: true)]
 	public async Task DeleteAsync(Guid id)
 	{
+		await AuthorizationService.CheckAsync(BuildingPermissions.Delete);
 		await capacity.LockBuildingAsync(id);
 		var floors = await AsyncExecuter.ToListAsync(
 			(await floorRepository.GetQueryableAsync()).Where(f => f.BuildingId == id)

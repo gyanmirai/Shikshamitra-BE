@@ -287,7 +287,9 @@ These validations require no schema migration.
 | `ShikshaMitra.TenantSettings:FloorRoomLimitBelowUsage` | The requested floor limit is below the number of saved rooms |
 
 Both business errors use HTTP 400 ProblemDetails with `errorCode`, a localized `detail`, and `BuildingId`, `FloorId`, `FloorName`, `RoomLimit` and `RoomCount` in its top-level `data` object.
-Room writes keep the existing Room Management Add policy; building reads require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View` and building updates require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`.
+Room writes use Room Management Add.
+Building list and detail require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View`, create and update require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`, and removal requires `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Delete`.
+The Building application service checks these actions directly, and callers with Add receive the saved building and its floor counts after a create or update.
 
 Room create/update DTOs accept optional `columnRows`, an ordered array of bench-row counts per column.
 When supplied, the domain allows 0 to 50 columns and 0 to 20 students per bench; each configured column still requires 1 to 100 rows.

@@ -68,10 +68,6 @@ public class PayrollLockBatchProcessor(
 		var persistenceStarted = false;
 		try
 		{
-			logger.LogDebug(
-				"Processing staff {EmployeeCode} ({EmployeeName})",
-				employee.EmployeeCode, employee.EmployeeName);
-
 			var earningLineItems = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.EarningComponentsJson);
 			var deductionLineItems = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.DeductionComponentsJson);
 			var employerContributionLineItems = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.EmployerContributionsJson);
@@ -89,9 +85,6 @@ public class PayrollLockBatchProcessor(
 			if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			{
 				if (requireAll) throw new BusinessException(HRErrorCodes.PayrollAlreadyLocked);
-				logger.LogDebug(
-					"Salary slip for staff {EmployeeCode} is already immutable, skipping",
-					employee.EmployeeCode);
 				result.RecordSkipped();
 				snapshot.MarkLocked();
 				await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
@@ -110,20 +103,16 @@ public class PayrollLockBatchProcessor(
 			// A caught exception must never commit a partially created document, slip or delivery intent.
 			// Known pre-write validation failures can still be reported per employee.
 			if (requireAll || persistenceStarted) throw;
-			logger.LogWarning(bex,
-				"Business rule violation generating salary slip for staff {EmployeeCode} ({EmployeeName}): {ErrorCode}",
-				employee.EmployeeCode, employee.EmployeeName, bex.Code);
+			logger.LogWarning(bex, "Pre-issuance validation failed: {ErrorCode}", bex.Code);
 
-			result.RecordFailure(employee.EmployeeCode, employee.EmployeeName, bex.Message ?? bex.Code ?? "Unknown error");
+			result.RecordFailure(employee.EmployeeCode, employee.EmployeeName, "Review the payroll row and refresh its preview.");
 		}
 		catch (Exception ex)
 		{
 			if (requireAll || persistenceStarted) throw;
-			logger.LogError(ex,
-				"Unexpected error generating salary slip for staff {EmployeeCode} ({EmployeeName})",
-				employee.EmployeeCode, employee.EmployeeName);
+			logger.LogError(ex, "Pre-issuance preparation failed");
 
-			result.RecordFailure(employee.EmployeeCode, employee.EmployeeName, ex.Message);
+			result.RecordFailure(employee.EmployeeCode, employee.EmployeeName, "Payroll preparation failed. Contact support if it persists.");
 		}
 	}
 

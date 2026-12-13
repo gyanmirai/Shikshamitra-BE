@@ -1875,17 +1875,29 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 		await AssertSnapshotAdjustmentsMatchAsync(employeeId, month);
 
-		var lockResponse = await Client.PostAsJsonAsync(
-			BaseUrl,
-			new RunPayrollRequest
-			{
-				Month = month,
-				PreviewRunId = LastPreviewId(month),
-				EmployeeIds = new List<Guid> { employeeId }
-			},
-			JsonOptions);
+		var request = new RunPayrollRequest
+		{
+			OperationId = Guid.NewGuid(),
+			Month = month,
+			PreviewRunId = LastPreviewId(month),
+			EmployeeIds = new List<Guid> { employeeId }
+		};
+		var receiptUrl = $"{BaseUrl}/locks/{request.OperationId}";
+		(await Client.GetAsync(receiptUrl)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		var lockResponse = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 		var lockBody = await lockResponse.Content.ReadAsStringAsync();
 		lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
+
+		var receipt = await Client.GetAsync(receiptUrl);
+		receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await receipt.Content.ReadAsStringAsync()).ShouldBe(lockBody);
+		var retry = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		retry.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await retry.Content.ReadAsStringAsync()).ShouldBe(lockBody);
+
+		request.SectionReviewOverrideReason = "Different operation";
+		var conflict = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		(await conflict.Content.ReadAsStringAsync()).ShouldContain("PAYROLL_COMMAND_KEY_CONFLICT");
 	}
 
 	private async Task AssertSnapshotAdjustmentsMatchAsync(Guid employeeId, string monthYear)

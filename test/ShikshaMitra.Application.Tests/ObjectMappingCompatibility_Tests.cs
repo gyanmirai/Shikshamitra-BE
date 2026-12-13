@@ -57,16 +57,23 @@ public class ObjectMappingCompatibility_Tests : ShikshaMitraApplicationTestBase<
 	}
 
 	[Fact]
-	public void Room_maps_missing_collections_to_empty_collections()
+	public void Room_preserves_the_difference_between_missing_and_empty_column_rows()
 	{
 		var mapper = GetRequiredService<IObjectMapper>();
 		var room = mapper.Map<CreateUpdateRoomDto, Room>(new() { ColumnRows = null, Features = null });
 		var item = mapper.Map<Room, RoomDto>(room);
 
-		item.ColumnRows.ShouldNotBeNull();
-		item.ColumnRows.ShouldBeEmpty();
+		room.ColumnRows.ShouldBeNull();
+		item.ColumnRows.ShouldBeNull();
 		item.Features.ShouldNotBeNull();
 		item.Features.ShouldBeEmpty();
+
+		mapper.Map(new CreateUpdateRoomDto { ColumnRows = [] }, room).ShouldBeSameAs(room);
+		room.ColumnRows.ShouldNotBeNull();
+		room.ColumnRows.ShouldBeEmpty();
+		var emptyLayout = mapper.Map<Room, RoomDto>(room);
+		emptyLayout.ColumnRows.ShouldNotBeNull();
+		emptyLayout.ColumnRows.ShouldBeEmpty();
 	}
 
 	[Fact]

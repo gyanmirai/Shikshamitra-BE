@@ -78,7 +78,9 @@ public partial class RoomToRoomDtoMapper : MapperBase<Room, RoomDto>
 
 	private static List<string> MapFeatures(Room source) => source.Features?.ToList() ?? [];
 
-	private static int[] MapColumnRows(Room source) => source.ColumnRows?.ToArray() ?? [];
+	// Legacy rectangular rooms can have an empty array and still have saved columns.
+	private static int[]? MapColumnRows(Room source) =>
+		source.ColumnRows is { Length: 0 } && source.BenchesPerColumn > 0 ? null : source.ColumnRows?.ToArray();
 }
 
 [Mapper(
@@ -107,7 +109,7 @@ public partial class CreateUpdateRoomDtoToRoomMapper : MapperBase<CreateUpdateRo
 
 	private static List<string> MapFeatures(CreateUpdateRoomDto source) => source.Features?.ToList() ?? [];
 
-	private static int[] MapColumnRows(CreateUpdateRoomDto source) => source.ColumnRows?.ToArray() ?? [];
+	private static int[]? MapColumnRows(CreateUpdateRoomDto source) => source.ColumnRows?.ToArray();
 }
 
 [Mapper(

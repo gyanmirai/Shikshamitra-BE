@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.Permissions;
 using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
@@ -35,12 +36,41 @@ public class SchoolIdentityRoleAppService : IdentityRoleAppService
 		this.dataFilter = dataFilter;
 	}
 
+	[Authorize(IdentityPermissions.Roles.Create)]
+	public override async Task<IdentityRoleDto> CreateAsync(IdentityRoleCreateDto input)
+	{
+		await CheckPolicyAsync(IdentityPermissions.Roles.Create);
+		if (IsAdministratorName(input.Name?.Trim()))
+			throw new BusinessException(RoleErrorCodes.ProtectedAdministratorRole);
+
+		return await base.CreateAsync(input);
+	}
+
+	[Authorize(IdentityPermissions.Roles.Update)]
+	public override async Task<IdentityRoleDto> UpdateAsync(Guid id, IdentityRoleUpdateDto input)
+	{
+		await CheckPolicyAsync(IdentityPermissions.Roles.Update);
+		var role = await roles.GetAsync(id);
+		var isAdministrator = IsAdministratorName(role.Name);
+		if (!string.Equals(role.Name, input.Name, StringComparison.Ordinal) &&
+			(isAdministrator || IsAdministratorName(input.Name?.Trim())))
+			throw new BusinessException(RoleErrorCodes.ProtectedAdministratorRole);
+
+		if (isAdministrator && input.IsDefault && !role.IsDefault)
+			throw new BusinessException(RoleErrorCodes.AdministratorRoleCannotBeDefault);
+
+		return await base.UpdateAsync(id, input);
+	}
+
 	[Authorize(IdentityPermissions.Roles.Delete)]
 	[UnitOfWork(isTransactional: true)]
 	public override async Task DeleteAsync(Guid id)
 	{
 		await CheckPolicyAsync(IdentityPermissions.Roles.Delete);
 		var role = await roles.GetAsync(id);
+		if (IsAdministratorName(role.Name))
+			throw new BusinessException(RoleErrorCodes.ProtectedAdministratorRole);
+
 		await deletionLock.AcquireAsync(role.Id);
 		using (dataFilter.Disable<ISoftDelete>())
 		{
@@ -67,4 +97,7 @@ public class SchoolIdentityRoleAppService : IdentityRoleAppService
 
 		await base.DeleteAsync(id);
 	}
+
+	private static bool IsAdministratorName(string? name) =>
+		string.Equals(name, AdminPermissionAccess.RoleName, StringComparison.OrdinalIgnoreCase);
 }

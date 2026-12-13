@@ -1,23 +1,29 @@
-﻿using ShikshaMitra.Security.OrganizationUnits.Dtos;
+﻿using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Security.OrganizationUnits.Dtos;
+using ShikshaMitra.Security.Permissions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
+using Volo.Abp.Authorization;
 using Volo.Abp.Identity;
 
 namespace ShikshaMitra.Security.OrganizationUnits;
 
 [RemoteService(false)]
+[Authorize]
 public class OrganizationUnitAppService(
 	OrganizationUnitManager organizationUnitManager,
 	IdentityUserManager identityUserManager,
-	IOrganizationUnitRepository organizationUnitRepository)
+	IOrganizationUnitRepository organizationUnitRepository,
+	AdminPermissionAccess adminAccess)
 	: ShikshaMitraAppService, IOrganizationUnitAppService
 {
 	public virtual async Task<List<TreeOutput>> GetTreeAsync()
 	{
+		await CheckTenantAdministratorAsync();
 		var organizationUnits = await organizationUnitRepository.GetListAsync();
 		var organizationUnitDtos =
 			ObjectMapper.Map<List<OrganizationUnit>, List<OrganizationUnitDto>>(organizationUnits);
@@ -26,6 +32,7 @@ public class OrganizationUnitAppService(
 
 	public virtual async Task CreateAsync(CreateOrganizationUnitInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		var entity = new OrganizationUnit
 		(
 			GuidGenerator.Create(),
@@ -36,13 +43,15 @@ public class OrganizationUnitAppService(
 		await organizationUnitManager.CreateAsync(entity);
 	}
 
-	public virtual Task DeleteAsync(Guid input)
+	public virtual async Task DeleteAsync(Guid input)
 	{
-		return organizationUnitManager.DeleteAsync(input);
+		await CheckTenantAdministratorAsync();
+		await organizationUnitManager.DeleteAsync(input);
 	}
 
 	public virtual async Task UpdateAsync(UpdateOrganizationUnitInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		var entity = await organizationUnitRepository.FindAsync(input.Id);
 		if (entity != null)
 		{
@@ -53,6 +62,7 @@ public class OrganizationUnitAppService(
 
 	public virtual async Task AddRoleToOrganizationUnitAsync(AddRoleToOrganizationUnitInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		foreach (var roleId in input.RoleId)
 		{
 			await organizationUnitManager.AddRoleToOrganizationUnitAsync(roleId, input.OrganizationUnitId);
@@ -61,11 +71,13 @@ public class OrganizationUnitAppService(
 
 	public virtual async Task RemoveRoleFromOrganizationUnitAsync(RemoveRoleToOrganizationUnitInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		await organizationUnitManager.RemoveRoleFromOrganizationUnitAsync(input.RoleId, input.OrganizationUnitId);
 	}
 
 	public virtual async Task AddUserToOrganizationUnitAsync(AddUserToOrganizationUnitInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		foreach (var userId in input.UserId)
 		{
 			await identityUserManager.AddToOrganizationUnitAsync(userId, input.OrganizationUnitId);
@@ -74,12 +86,14 @@ public class OrganizationUnitAppService(
 
 	public virtual async Task RemoveUserFromOrganizationUnitAsync(RemoveUserToOrganizationUnitInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		await identityUserManager.RemoveFromOrganizationUnitAsync(input.UserId, input.OrganizationUnitId);
 	}
 
 	public virtual async Task<PagedResultDto<GetOrganizationUnitUserOutput>> GetUsersAsync(
 		GetOrganizationUnitUserInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		var listResult = new List<GetOrganizationUnitUserOutput>();
 		var organizationUnit = await organizationUnitRepository.FindAsync(input.OrganizationUnitId);
 		if (organizationUnit == null)
@@ -103,6 +117,7 @@ public class OrganizationUnitAppService(
 
 	public virtual async Task<PagedResultDto<GetUnAddUserOutput>> GetUnAddUsersAsync(GetUnAddUserInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		var listResult = new List<GetUnAddUserOutput>();
 		var organizationUnit = await organizationUnitRepository.FindAsync(input.OrganizationUnitId);
 		if (organizationUnit == null)
@@ -126,6 +141,7 @@ public class OrganizationUnitAppService(
 	public virtual async Task<PagedResultDto<GetOrganizationUnitRoleOutput>> GetRolesAsync(
 		GetOrganizationUnitRoleInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		var listResult = new List<GetOrganizationUnitRoleOutput>();
 		var organizationUnit = await organizationUnitRepository.FindAsync(input.OrganizationUnitId);
 		if (organizationUnit == null)
@@ -144,6 +160,7 @@ public class OrganizationUnitAppService(
 
 	public virtual async Task<PagedResultDto<GetUnAddRoleOutput>> GetUnAddRolessAsync(GetUnAddRoleInput input)
 	{
+		await CheckTenantAdministratorAsync();
 		var listResult = new List<GetUnAddRoleOutput>();
 		var organizationUnit = await organizationUnitRepository.FindAsync(input.OrganizationUnitId);
 		if (organizationUnit == null)
@@ -164,6 +181,17 @@ public class OrganizationUnitAppService(
 		return new PagedResultDto<GetUnAddRoleOutput>(count, listResult);
 	}
 
+	private async Task CheckTenantAdministratorAsync()
+	{
+		if (!CurrentUser.IsAuthenticated ||
+		    CurrentUser.Id is not Guid actorId ||
+		    CurrentTenant.Id is not Guid tenantId ||
+		    CurrentUser.TenantId != tenantId ||
+		    !await adminAccess.IsAdminAsync(actorId))
+		{
+			throw new AbpAuthorizationException();
+		}
+	}
 
 	private List<TreeOutput> ConvertToTree(
 		List<OrganizationUnitDto> list,

@@ -148,7 +148,7 @@ public class AcademicPermissionUserScopeSyncer(
 			obsoleteScopes.Count);
 	}
 
-	internal static bool IsDerivedScope(UserScopeAssignment assignment) =>
+	public static bool IsDerivedScope(UserScopeAssignment assignment) =>
 		string.Equals(assignment.Description, DerivedScopeDescription, StringComparison.Ordinal) ||
 		string.Equals(assignment.Description, LegacyAcademicPermissionScopeDescription, StringComparison.Ordinal);
 

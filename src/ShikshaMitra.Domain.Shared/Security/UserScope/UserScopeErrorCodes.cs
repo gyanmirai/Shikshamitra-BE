@@ -16,6 +16,7 @@ public static class UserScopeErrorCodes
 	public const string GetScopeFailed = "UserScope:GetScopeFailed";
 	public const string AcademicYearNotFound = "UserScope:AcademicYearNotFound";
 	public const string GetHierarchyFailed = "UserScope:GetHierarchyFailed";
+	public const string ManualAcademicScopeChanged = "UserScope:ManualAcademicScopeChanged";
 	public const string UserNotFound = "UserScope:UserNotFound";
 	public const string RoleNotFound = "UserScope:RoleNotFound";
 	public const string InvalidHierarchy = "UserScope:InvalidHierarchy";

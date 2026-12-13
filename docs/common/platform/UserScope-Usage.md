@@ -177,6 +177,25 @@ Source files to inspect first:
 | API method | `src/ShikshaMitra.Application/Security/UserScope/UserScopeAppService.cs` |
 | Bulk assignment behavior | `test/ShikshaMitra.Application.Tests/Security/UserScope/UserScopeAppService_BulkAssign_Tests.cs` |
 
+### Security User Management editor
+
+Use the manual scope contract to edit direct academic access for one user in one academic year.
+The effective hierarchy contains role, reporting, and academic-source access and is suitable for displaying current access.
+
+| Request | Permissions | Contract |
+|---|---|---|
+| `GET /api/app/user-scope/manual-academic-scope` | `ShikshaMitra.UserScope.Manage` and `ShikshaMitra.UserScope.View` | Query `userId` and `academicYearId` to obtain active manual paths and an opaque `revision`. |
+| `PUT /api/app/user-scope/manual-academic-scope` | `ShikshaMitra.UserScope.Manage`, `ShikshaMitra.UserScope.View`, and `ShikshaMitra.UserScope.BulkAssign` | Send one `userIds` entry, `academicYearId`, `scopes`, `clearExisting`, and the last read `expectedRevision`. |
+
+An empty path object grants the selected year, and a null descendant ends a wildcard path.
+An empty path array with `clearExisting: true` removes active direct manual assignments for that user and year.
+The editor preserves unchanged rows, inactive rows, academic-source rows, all-year assignments, other academic years, and other users.
+An outdated revision returns HTTP 409 with `UserScope:ManualAcademicScopeChanged`.
+Reload the saved manual paths before resubmitting to avoid overwriting a separate edit.
+The shared PostgreSQL replacement transaction serializes Security editor saves, shared bulk replacement, and HR editor replacement by user.
+The revision check applies to Security editor saves.
+Individual assignment operations and employee onboarding use their own transactions.
+
 ---
 
 ## Common Patterns

@@ -36,6 +36,8 @@ public partial class SchoolDocumentAppService
 	{
 		await CheckWriteAsync(SchoolDocumentPermissions.Add);
 		var document = await FindDocumentAsync(id);
+		var expectedStamp = input.ConcurrencyStamp ?? "";
+		document.EnsureConcurrencyStamp(expectedStamp);
 		var existing = await FilesAsync(id);
 		var retained = input.RetainedFileIds.ToHashSet();
 		if (retained.Count != input.RetainedFileIds.Count || retained.Any(fileId => existing.All(x => x.Id != fileId)))
@@ -43,7 +45,7 @@ public partial class SchoolDocumentAppService
 		var removed = existing.Where(x => !retained.Contains(x.Id)).ToList();
 		if (removed.Count != 0) await AuthorizationService.CheckAsync(SchoolDocumentPermissions.Delete);
 		SchoolDocumentFileRules.ValidateCount(retained.Count + input.Files.Count);
-		document.UpdateDetails(input.Name, input.Category, input.Notes, input.ConcurrencyStamp ?? "");
+		document.UpdateDetails(input.Name, input.Category, input.Notes, expectedStamp);
 		// Force a parent write for attachment-only edits; ABP owns the concurrency stamp.
 		document.LastModificationTime = Clock.Now;
 		var prepared = PrepareFiles(id, input.Files);

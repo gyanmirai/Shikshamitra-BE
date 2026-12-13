@@ -1285,6 +1285,6 @@ Run `IdentityCardStudio_Tests` for actual raster decoding, dimensions, schema en
 
 ## Effective leave notice preview
 
-Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~EffectivePolicyPreview_Should_Project_Notice_Days"` with the pinned .NET 9 SDK.
+Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~EffectivePolicyPreview_Should_Project_Notice_Days"` with the SDK selected by `global.json`.
 The persisted synthetic fixture exercises the actual assignment preview and shared projection for default and employee-assigned policies, distinct Paid/Unpaid notice values of 0, 1 and 5, inactive historical rules, stable rule IDs and the camel-case JSON response contract.
 These application and serialization checks do not replace HTTP or browser acceptance.

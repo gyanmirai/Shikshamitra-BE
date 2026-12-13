@@ -4,7 +4,7 @@ using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.Roles;
 using Volo.Abp.Account;
 using Volo.Abp.Authorization.Permissions;
-using Volo.Abp.AutoMapper;
+using Volo.Abp.Mapperly;
 using Volo.Abp.FeatureManagement;
 using Volo.Abp.Identity;
 using Volo.Abp.Modularity;
@@ -16,6 +16,7 @@ namespace ShikshaMitra;
 
 [DependsOn(
 	typeof(ShikshaMitraDomainModule),
+	typeof(AbpMapperlyModule),
 	typeof(AbpAccountApplicationModule),
 	typeof(ShikshaMitraApplicationContractsModule),
 	typeof(AbpIdentityApplicationModule),
@@ -37,13 +38,10 @@ public class ShikshaMitraApplicationModule : AbpModule
 		});
 		context.Services.AddDataProtection();
 		context.Services.Replace(ServiceDescriptor.Transient<IPermissionAppService, ShikshaMitraPermissionAppService>());
-		context.Services.Replace(ServiceDescriptor.Transient<PermissionAppService, SecureAbpPermissionAppService>());
+		context.Services.Replace(ServiceDescriptor.Transient<PermissionAppService, ShikshaMitraPermissionAppService>());
 		context.Services.Replace(ServiceDescriptor.Transient<IIdentityRoleAppService, SchoolIdentityRoleAppService>());
 		context.Services.Replace(ServiceDescriptor.Transient<IdentityRoleAppService, SchoolIdentityRoleAppService>());
 
-		Configure<AbpAutoMapperOptions>(options =>
-		{
-			options.AddMaps<ShikshaMitraApplicationModule>();
-		});
+		context.Services.AddMapperlyObjectMapper();
 	}
 }

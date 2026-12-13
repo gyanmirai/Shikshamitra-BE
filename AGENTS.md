@@ -1,6 +1,6 @@
 ﻿# Agent / contributor guide
 
-**ShikshaMitra** is a multi-tenant **school management / CRM backend** built with **ABP Framework** and **.NET 9**.
+**ShikshaMitra** is a multi-tenant **school management / CRM backend** built with **ABP Framework** and **.NET 10**.
 
 ## Superpowers integration
 
@@ -38,7 +38,7 @@ Follow its mandatory checklist and run security checks locally before merge.
 The reusable Security Regression workflow stays restricted to `main`.
 Routine backend deployment requires the Release build and startup regression tests.
 Never restore revoked grants through reseeding or treat screenshots as security sign-off.
-Use the .NET 9 SDK selected by `global.json` for local, CI, and deployment builds.
+Use the .NET 10 SDK selected by `global.json` for local, CI, and deployment builds.
 Do not remove the SDK selection to make a missing installation pass; install the matching SDK instead.
 Keep `Enumerable.Contains` explicit for captured arrays inside EF expression trees so newer span overloads cannot change query behavior.
 
@@ -69,7 +69,7 @@ For new or materially changed interactive APIs, target **p95 below 1,000 ms** pe
 
 | Component | Technology |
 |-----------|-----------|
-| Runtime | .NET 9, C# 14, file-scoped namespaces, primary constructors |
+| Runtime | .NET 10, C# 14, file-scoped namespaces, primary constructors |
 | Framework | ABP Framework (DDD template), OpenIddict for auth |
 | ORM | Entity Framework Core (code-first migrations) |
 | Database | PostgreSQL/Npgsql (multi-tenant, per-tenant data isolation via ABP filters) |
@@ -90,7 +90,7 @@ src/
   ShikshaMitra.Domain.Shared     → Enums, consts, ETOs, error codes (no deps)
   ShikshaMitra.Domain            → Aggregates, entities, value objects, domain services, repo interfaces
   ShikshaMitra.Application.Contracts → DTOs, app service interfaces, permission definitions, validators
-  ShikshaMitra.Application       → App service implementations, AutoMapper profiles, event handlers
+  ShikshaMitra.Application       → App service implementations, Mapperly mappings, event handlers
   ShikshaMitra.EntityFrameworkCore → DbContext, entity configs, repo implementations, migrations
   ShikshaMitra.HttpApi           → REST controllers (thin delegation only), contract mappers
   ShikshaMitra.HttpApi.Host      → Hosting, middleware, OpenIddict config, startup

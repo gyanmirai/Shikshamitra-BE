@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-10-08
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -50,3 +50,6 @@ Supported sorting is name, instituteName or isActive with asc/desc; ordering has
 | Inactive refresh | OAuth invalid_grant |
 
 The legacy tenant API rejects the reserved IsActive extra property; suspension must pass through the audited status endpoint.
+Generic tenant responses omit historical logo, banner and signature fields.
+Generic tenant writes ignore those fields and preserve the stored originals for migration.
+Use the [School Identity API](../institute-setup/api.md#school-identity-api) for asset management and access.

@@ -29,6 +29,13 @@ public class PayrollRunSnapshotStore(
 		return await asyncExecuter.ToListAsync(query.Where(x => x.MonthYear == monthYear));
 	}
 
+	public async Task<List<PayrollRunItemSnapshot>> GetForEmployeesAsync(string monthYear, Guid[] employeeIds)
+	{
+		var query = await payrollRunItemSnapshotRepository.GetQueryableAsync();
+		return await asyncExecuter.ToListAsync(query.Where(x =>
+			x.MonthYear == monthYear && Enumerable.Contains(employeeIds, x.EmployeeId)));
+	}
+
 	public async Task UpsertAsync(
 		string monthYear,
 		IReadOnlyCollection<RunPayrollItem> items,

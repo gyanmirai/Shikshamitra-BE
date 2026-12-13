@@ -61,12 +61,7 @@ public partial class PayrollSnapshotRefresher
 			.SelectMany(x => x.Components)
 			.ToLookup(x => x.EmployeeId);
 		var adjustmentsByEmployee = await adjustmentReader.GetByEmployeeAsync(internalMonthYear, employeeIds);
-		var statutoryEffectiveDate = new DateTime(year, month, 1);
-		var professionalTaxSlabs = await professionalTaxRepository.GetListAsync(x =>
-			x.IsActive &&
-			x.JurisdictionCode == "IN-GJ" &&
-			x.EffectiveFrom <= statutoryEffectiveDate &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= statutoryEffectiveDate));
+		var professionalTaxSlabs = await professionalTaxRepository.GetForPayrollMonthAsync(payrollMonth, "IN-GJ");
 		var esiConfiguration = await esiConfigurationResolver.ResolveAsync(new DateTime(year, month, 1));
 		var esiContexts = await esiContextResolver.ResolveAsync(
 			year,

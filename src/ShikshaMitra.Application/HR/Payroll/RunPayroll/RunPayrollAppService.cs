@@ -29,6 +29,10 @@ public class RunPayrollAppService(
 	public Task<PayrollLockResponse> LockPayrollAsync(RunPayrollRequest request) =>
 		lockWorkflow.LockAsync(request);
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
+	public Task<PayrollLockResponse?> GetLockResultAsync(Guid operationId) =>
+		lockWorkflow.GetResultAsync(operationId);
+
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Add)]
 	public Task<PayrollLockResponse> MarkReviewedAsync(PayrollRunReviewRequest request) =>
 		reviewWorkflow.MarkReviewedAsync(request);

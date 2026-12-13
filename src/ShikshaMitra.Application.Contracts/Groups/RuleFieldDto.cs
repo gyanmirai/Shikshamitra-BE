@@ -22,6 +22,8 @@ public class RuleFieldDto
     /// </summary>
     public string Name { get; set; } = default!;
 
+    public string? Category { get; set; }
+
     /// <summary>
     /// Data type of the field (String, Enum)
     /// </summary>

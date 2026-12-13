@@ -46,7 +46,7 @@ Only referenced dues are read for their original totals/status; other installmen
 Rows use the stored calculated, approved or processed amount for the request stage, and allocations of the same installment are combined.
 `totalRefundedAmount` is this request's processed amount less its reversals; an Approved unpaid request has zero refunded.
 
-`PUT /api/fee-refunds/{id}` requires the existing Refund Edit permission and current student/account scope.
+`PUT /api/fee-refunds/{id}` requires the existing Refund Edit permission and current student/account scope. For Pending requests, the caller must also be the requester or an authorized reviewer for that request.
 Workflow version 1 requests can be edited only while Submitted (Pending), with no reservations or settlements; concession-generated refunds remain protected.
 Legacy Draft editing remains supported.
 Available actions include `edit` only for an eligible state and an authorized caller.
@@ -56,6 +56,7 @@ The serializable update rechecks receipt-linked eligibility and the pinned polic
 Stored student, account, academic year, original receipt and policy identity cannot be changed through the edit payload.
 Unchanged masked payment identifiers are restored from saved values only when the payout method remains the same; new identifiers undergo ordinary validation.
 
-Saving keeps the request Pending and records the editor as the submitting maker, so that editor cannot approve their own changes.
-Administrator editing does not invoke the administrator creation exception.
+Saving keeps the request Pending, preserves the original submission, and records the editor in the update audit event. An authorized reviewer can still approve or reject after editing. The original maker remains ineligible to decide the request.
+Ordinary version 1 requests are created and submitted by the same user. Review eligibility uses their recorded creator when available, including for existing requests whose submitter field was overwritten by an edit.
+The administrator creation exception applies only to creation and submission under its existing rules.
 Editing creates no reservations, settlement, expense or accounting entry, and Approved or Completed requests reject updates.

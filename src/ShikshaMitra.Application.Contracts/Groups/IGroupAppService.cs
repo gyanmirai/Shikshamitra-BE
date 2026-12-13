@@ -51,6 +51,9 @@ public interface IGroupAppService : IApplicationService
     /// </summary>
     Task<List<Guid>> GetGroupMembersAsync(Guid groupId);
 
+    /// <summary>Resolves students and employee accounts for communication delivery.</summary>
+    Task<GroupAudienceMembers> GetGroupAudienceAsync(Guid groupId);
+
     /// <summary>
     /// Checks if a user belongs to any of the specified groups
     /// </summary>
@@ -69,3 +72,5 @@ public interface IGroupAppService : IApplicationService
     /// <returns>List of group IDs the user is a member of</returns>
     Task<List<Guid>> GetUserGroupIdsAsync(Guid userId, Guid? academicYearId = null);
 }
+
+public sealed record GroupAudienceMembers(IReadOnlyList<Guid> StudentIds, IReadOnlyList<Guid> EmployeeUserIds);

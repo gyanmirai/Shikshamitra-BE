@@ -3,7 +3,7 @@ module: institute-setup
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-19
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -294,7 +294,9 @@ If the array is empty or `benchCapacity` is zero, both `totalBenches` and `capac
 With positive students per bench, `totalBenches` is the row-count sum and `capacity` is that sum times `benchCapacity`.
 Configured rows remain saved when students per bench is zero, so a later positive value restores their calculated totals.
 Null or omitted `columnRows` preserves the legacy rectangular-layout fallback.
-Responses return the saved array, and the zero-value behavior requires no additional migration.
+Responses return `null` for legacy rectangular layouts, including older records that stored an empty array with positive rectangular columns.
+Rooms saved with an explicitly empty layout return `[]` and zero seats.
+This behavior requires no schema migration.
 
 | Feature catalogue operation | Contract | Permission |
 | --- | --- | --- |

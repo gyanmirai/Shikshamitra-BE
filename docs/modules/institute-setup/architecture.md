@@ -3,7 +3,7 @@ module: institute-setup
 domain: architecture
 content_type: Conceptual
 status: canonical
-updated_on: 2026-11-02
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -34,6 +34,11 @@ The feature mirrors `TenantSettings/SchoolDocuments` across Domain.Shared, Domai
 Migration `20261021052944_AddSchoolDocuments` adds only these tables and indexes. Apply it before exposing the feature, deploy the backend, explicitly assign permissions, then expose the frontend. Downgrading the application can leave the additive schema in place; running the migration Down deletes this feature's records and must not be used as a routine rollback for a populated library.
 
 ## Layer map
+
+### Academic access
+
+Manage academic assignments through the [User Scope APIs](../../common/platform/BulkScopeAssignment-API-Guide.md).
+The legacy academic permission service is excluded from conventional HTTP registration.
 
 ### Initial setup
 

@@ -75,7 +75,8 @@ public class HrReportPolicyRowReader(
 			ApplyAuditDateFilters(await auditRepository.GetQueryableAsync(), input),
 			visibleAssignmentIds)
 			// Payroll review activity has its own permission and scope checks.
-			.Where(x => x.EntityType != "payroll_run" || x.Action == "locked");
+			.Where(x => x.EntityType != "payroll_run" || x.Action == HrAuditTrailQuery.PayrollLockedAction ||
+				x.Action == HrAuditTrailQuery.PayrollPartiallyLockedAction);
 
 		var policyRows = policyQuery.Select(x => new PolicyReportProjection
 		{

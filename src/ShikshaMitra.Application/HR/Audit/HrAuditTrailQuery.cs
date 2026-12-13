@@ -7,6 +7,8 @@ namespace ShikshaMitra.HR.Audit;
 public static class HrAuditTrailQuery
 {
 	internal const string PayrollReviewReceiptAction = "review_unchanged";
+	internal const string PayrollLockedAction = "locked";
+	internal const string PayrollPartiallyLockedAction = "partially_locked";
 
 	public static IQueryable<HrAuditEvent> ApplyFilters(IQueryable<HrAuditEvent> query, HrAuditEventListRequestDto input)
 	{
@@ -28,7 +30,7 @@ public static class HrAuditTrailQuery
 			var yearField = FormattableString.Invariant($"\"year\":{year},");
 			var monthField = FormattableString.Invariant($"\"monthNumber\":{month},");
 			query = query.Where(x => x.EntityType == "payroll_run" &&
-				(x.EntityName == canonicalMonth || (x.Action == "locked" && x.ContextJson != null &&
+				(x.EntityName == canonicalMonth || (x.Action == PayrollLockedAction && x.ContextJson != null &&
 					x.ContextJson.Contains(yearField) && x.ContextJson.Contains(monthField))));
 		}
 		if (input.EntityId.HasValue)

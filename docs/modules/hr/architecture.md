@@ -115,6 +115,9 @@ Use current source paths and the six canonical module pages instead.
 `PayrollSalaryDocumentRowReader` joins scoped issued facts and optional draft snapshots without loading PDF bytes or recalculating history.
 `PayslipLogoService` validates tenant blob references and decoded PNG/JPEG images.
 `PayslipIssuanceService` freezes presentation evidence and batches employee/bank reads during locking.
+Payroll lock reads slips and reviewed snapshots only for the authorized employee selection under the existing month fence.
+The payroll activity trail records partial issuance separately and includes the preview run ID with the generated, skipped, and failed counts.
+The preview run ID also appears in the payroll lock log scope for support correlation.
 The PayrollEnrollmentAndSalaryDocuments migration backfills only known identifiers and flags, preserves legacy payloads and adds leave/presentation evidence.
 Its operations exclude unrelated retired tables and the student custom-profile table already owned by its earlier migration.
 

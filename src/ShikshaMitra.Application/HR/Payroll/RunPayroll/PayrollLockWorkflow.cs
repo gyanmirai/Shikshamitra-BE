@@ -68,7 +68,8 @@ public class PayrollLockWorkflow(
 			["Month"] = request.Month,
 			["Year"] = year,
 			["MonthNum"] = month,
-			["OperationType"] = "PayrollLock"
+			["OperationType"] = "PayrollLock",
+			["PreviewRunId"] = request.PreviewRunId
 		});
 
 		logger.LogInformation("Starting payroll lock operation for {Month}", request.Month);
@@ -94,13 +95,14 @@ public class PayrollLockWorkflow(
 			request.Month);
 		var lockCalendar = await payrollCalendarResolver.ResolveAsync(year, month, academicYearId);
 
-		var existingSlips = await salarySlipRepository.GetByMonthAsync(internalMonthYear);
-		var targetEmployeeIds = targetEmployees.Select(e => e.Id).ToList();
+		var targetEmployeeIds = targetEmployees.Select(e => e.Id).ToArray();
+		var existingSlips = await salarySlipRepository.GetListAsync(x =>
+			x.MonthYear == internalMonthYear && Enumerable.Contains(targetEmployeeIds, x.EmployeeId));
 		PayrollLockPreconditionGuard.EnsureNoFinalizedSlips(targetEmployeeIds, existingSlips, request.Month);
 
 		var employees = targetEmployees;
 
-		var snapshotByEmployee = (await snapshotStore.GetByMonthAsync(internalMonthYear))
+		var snapshotByEmployee = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, targetEmployeeIds))
 			.ToDictionary(x => x.EmployeeId, x => x);
 		PayrollLockPreconditionGuard.EnsureReviewed(targetEmployeeIds, snapshotByEmployee, request.Month);
 		PayrollLockPreconditionGuard.EnsureNoBlockingSetupIssues(targetEmployeeIds, snapshotByEmployee, request.Month);
@@ -116,10 +118,11 @@ public class PayrollLockWorkflow(
 		var result = await batchProcessor.ProcessAsync(employees, snapshotByEmployee, request.Month, requireAll: sectionReview);
 		if (sectionReviewPlan != null)
 		{
-			var issued = (await salarySlipRepository.GetByMonthAsync(internalMonthYear))
-				.Where(x => targetEmployeeIds.Contains(x.EmployeeId) && x.Status == SalarySlipStatus.Finalized).ToList();
-			if (result.GeneratedCount != targetEmployeeIds.Count || issued.Count != targetEmployeeIds.Count ||
-				issued.Select(x => x.EmployeeId).Distinct().Count() != targetEmployeeIds.Count ||
+			var issued = await salarySlipRepository.GetListAsync(x =>
+				x.MonthYear == internalMonthYear && Enumerable.Contains(targetEmployeeIds, x.EmployeeId) &&
+				x.Status == SalarySlipStatus.Finalized);
+			if (result.GeneratedCount != targetEmployeeIds.Length || issued.Count != targetEmployeeIds.Length ||
+				issued.Select(x => x.EmployeeId).Distinct().Count() != targetEmployeeIds.Length ||
 				issued.Any(x => x.NetSalary != snapshotByEmployee[x.EmployeeId].NetPay))
 				throw new BusinessException("PAYROLL_SUBMISSION_ISSUANCE_MISMATCH");
 			await sectionReviewLock.RecordOverridesAsync(sectionReviewPlan);
@@ -153,14 +156,17 @@ public class PayrollLockWorkflow(
 			"payroll_run",
 			guidGenerator.Create(),
 			internalMonthYear,
-			"locked",
-			$"Locked payroll for {request.Month}.",
+			result.FailedCount > 0 ? HrAuditTrailQuery.PayrollPartiallyLockedAction : HrAuditTrailQuery.PayrollLockedAction,
+			result.FailedCount > 0
+				? $"Partially locked payroll for {request.Month}. {result.FailedCount} staff require retry."
+				: $"Locked payroll for {request.Month}.",
 			reason: sectionReviewPlan?.OverrideReason,
 			context: new
 			{
 				RequestedMonth = request.Month,
 				Year = year,
 				MonthNumber = month,
+				previewRunId = request.PreviewRunId,
 				employeeCount = employees.Count,
 				generatedCount = result.GeneratedCount,
 				skippedCount = result.SkippedCount,

@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
@@ -43,6 +44,8 @@ public class PayslipPartialBatchDelivery_Tests
 		var api = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Partial Payroll School",
+			"Synthetic Test Road, Ahmedabad");
 		var settingsUrl = "/api/payroll/payslip-settings";
 		var defaults = (await api.GetFromJsonAsync<PayslipSettingsDto>(settingsUrl, json))!;
 		defaults.AutomaticEmail.ShouldBeFalse();
@@ -124,6 +127,13 @@ public class PayslipPartialBatchDelivery_Tests
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
 		{
+			var audit = await scope.ServiceProvider.GetRequiredService<IRepository<HrAuditEvent, Guid>>()
+				.GetAsync(x => x.EntityType == "payroll_run" && x.EntityName == month.ToString("yyyy-MM") &&
+					x.Action == "partially_locked");
+			using var auditContext = JsonDocument.Parse(audit.ContextJson!);
+			auditContext.RootElement.GetProperty("previewRunId").GetGuid().ShouldBe(run.Id);
+			auditContext.RootElement.GetProperty("generatedCount").GetInt32().ShouldBe(2);
+			auditContext.RootElement.GetProperty("failedCount").GetInt32().ShouldBe(1);
 			(await scope.ServiceProvider.GetRequiredService<IRepository<PayslipDelivery, Guid>>()
 				.CountAsync(x => x.EmployeeId == failed.Id)).ShouldBe(0);
 			(await scope.ServiceProvider.GetRequiredService<ISalarySlipRepository>()

@@ -122,7 +122,10 @@ public class SchoolIdentityPostgresApi_Tests
 		metadataResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		metadataResponse.Headers.CacheControl!.NoStore.ShouldBeTrue();
 		var metadata = JsonDocument.Parse(await metadataResponse.Content.ReadAsStringAsync()).RootElement;
-		metadata.EnumerateObject().Select(x => x.Name).OrderBy(x => x).ShouldBe(new[] { "banner", "logo" });
+		metadata.EnumerateObject().Select(x => x.Name).OrderBy(x => x).ShouldBe(new[]
+		{
+			"addressLines", "banner", "logo", "schoolEmail", "schoolName", "schoolPhone", "schoolWebsite"
+		});
 		metadata.GetProperty("logo").EnumerateObject().Select(x => x.Name).OrderBy(x => x)
 			.ShouldBe(new[] { "contentType", "height", "id", "width" });
 		var image = await first.GetAsync(Url + "/branding/logo");

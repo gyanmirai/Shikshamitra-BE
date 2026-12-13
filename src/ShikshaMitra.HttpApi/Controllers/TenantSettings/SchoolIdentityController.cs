@@ -9,6 +9,7 @@ using Microsoft.Net.Http.Headers;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using Volo.Abp;
 using Volo.Abp.AspNetCore.Mvc;
+using Volo.Abp.Auditing;
 
 namespace ShikshaMitra.Controllers.TenantSettings;
 
@@ -83,6 +84,7 @@ public class SchoolIdentityController(ISchoolIdentityAppService service) : AbpCo
 public sealed class SchoolIdentityUploadRequest
 {
 	public Guid? OrganizationId { get; set; }
+	[DisableAuditing]
 	public IFormFile? File { get; set; }
 	public SchoolIdentityAssetKind Kind { get; set; }
 	public Guid? BoardId { get; set; }

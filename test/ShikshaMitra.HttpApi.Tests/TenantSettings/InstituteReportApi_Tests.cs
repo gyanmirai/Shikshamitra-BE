@@ -37,6 +37,7 @@ public class InstituteReportTestFactory : SchoolDocumentsTestFactory
 {
 	public System.Collections.Concurrent.ConcurrentQueue<string> Commands { get; } = new();
 	public Dictionary<Guid, UserScopeContext> Scopes { get; } = [];
+	public Dictionary<Guid, UserScopeContext> ScopesAfterNextResolution { get; } = [];
 	public InstituteAiPlanResult AiResult { get; set; } = new();
 	public string Provider { get; init; } = "OpenAI";
 	public string? RawAiResponse { get; set; }
@@ -48,9 +49,27 @@ public class InstituteReportTestFactory : SchoolDocumentsTestFactory
 		builder.ConfigureTestServices(services => {
 			services.Configure<Volo.Abp.EntityFrameworkCore.AbpDbContextOptions>(options => options.PreConfigure(context =>
 				context.DbContextOptions.AddInterceptors(new InstituteReportCommandRecorder(Commands))));
-			var scopes = Substitute.For<IUserScopeService>();
-			scopes.GetUserScopeAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call => Task.FromResult(Scopes.GetValueOrDefault(call.ArgAt<Guid>(0)) ?? new UserScopeContext()));
-			services.AddSingleton(scopes);
+			services.AddSingleton<IUserScopeService>(provider =>
+			{
+				var units = provider.GetRequiredService<IUnitOfWorkManager>();
+				var currentTenant = provider.GetRequiredService<ICurrentTenant>();
+				var scopes = Substitute.For<IUserScopeService>();
+				scopes.GetUserScopeAsync(Arg.Any<Guid>(), Arg.Any<CancellationToken>()).Returns(call =>
+				{
+					var user = call.ArgAt<Guid>(0);
+					var key = $"InstituteReportTestScope:{currentTenant.Id}:{user}";
+					var items = units.Current?.Items;
+					if (items?.TryGetValue(key, out var cached) == true)
+						return Task.FromResult((UserScopeContext)cached!);
+
+					var snapshot = Scopes.GetValueOrDefault(user) ?? new UserScopeContext();
+					if (items != null) items[key] = snapshot;
+					if (ScopesAfterNextResolution.Remove(user, out var updatedScope))
+						Scopes[user] = updatedScope;
+					return Task.FromResult(snapshot);
+				});
+				return scopes;
+			});
 			var clients = Substitute.For<IHttpClientFactory>();
 			clients.CreateClient(Arg.Any<string>()).Returns(_ => new HttpClient(new InstituteReportAiHandler(() => {
 				var text = JsonSerializer.Serialize(AiResult, new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -198,6 +217,29 @@ public partial class InstituteReportApi_Tests(InstituteReportTestFactory factory
 		(await exported.Content.ReadFromJsonAsync<InstituteReportJobDto>())!.IsDynamic.ShouldBeTrue();
 		factory.AiResult.Plan!.Columns = ["salary"];
 		(await client.PostAsJsonAsync(Url + "/ai/plan", new InstituteAiPlanInput { Prompt = "List the school shifts as CSV" })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+	[Fact]
+	public async Task Worker_does_not_publish_when_scope_changes_during_generation()
+	{
+		var (client, tenant, user) = await ClientAsync(); using var http = client;
+		var (year, own, other) = await SeedHierarchyAsync(tenant);
+		factory.Scopes[user] = new() { UserId = user, TenantId = tenant, AcademicYearIds = [year], DivisionIds = [own] };
+		var request = new InstituteReportRequest { ReportType = "academic-hierarchy", Format = "csv", Filters = new() { AcademicYearId = year } };
+		var queued = await client.PostAsJsonAsync(Url + "/exports", request);
+		queued.EnsureSuccessStatusCode();
+		var job = (await queued.Content.ReadFromJsonAsync<InstituteReportJobDto>())!;
+
+		// Change the backing scope after the worker captures its snapshot.
+		factory.ScopesAfterNextResolution[user] = new() { UserId = user, TenantId = tenant, AcademicYearIds = [year], DivisionIds = [other] };
+		using (var scope = factory.Services.CreateScope())
+			await scope.ServiceProvider.GetRequiredService<InstituteReportExportJob>().ExecuteAsync(new() { JobId = job.Id, TenantId = tenant });
+
+		using var verification = factory.Services.CreateScope();
+		using var school = verification.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant);
+		using var unit = verification.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var finished = await verification.ServiceProvider.GetRequiredService<IRepository<InstituteReportJob, Guid>>().GetAsync(job.Id);
+		finished.Status.ShouldBe("Failed");
+		finished.BlobName.ShouldBeNull();
 	}
 	[Fact]
 	public async Task Hierarchy_preview_is_filtered_before_pagination_and_revoked_scope_blocks_saved_files()

@@ -30,45 +30,17 @@ curl -sk 'https://localhost:44332/api/app/academic-year'
 
 ## Environment
 
-- **OS:** Pop!_OS / Ubuntu 24.04 (x64)
-- **Installed SDK:** .NET 10.0.103
-- **Installed Runtime:** Microsoft.NETCore.App 10.0.3
-- **Project Target:** `net9.0`
+Install the .NET 10 SDK selected by the repository’s global.json and run dotnet commands from the backend checkout.
+The API host and migrator target net10.0.
+Framework-dependent Azure deployments require the ASP.NET Core 10 hosting runtime on the destination App Service.
+Confirm that runtime is provisioned before merging a change that activates the existing main deployment.
 
-> Only .NET 10 runtime is installed, but the project targets `net9.0`. This causes runtime failures unless roll-forward is enabled.
+## 1. EF Core command-line tools
 
----
-
-## 1. `dotnet ef` Tool - Install & Run
-
-### Problem
-
-```
-dotnet-ef does not exist
-```
-
-The `dotnet-ef` global tool was not installed.
-
-### Fix
+Install or update dotnet-ef to the patch version used by the repository’s Microsoft.EntityFrameworkCore.Design package.
 
 ```bash
-dotnet tool install --global dotnet-ef
-```
-
-### Problem After Install
-
-```
-Framework: 'Microsoft.NETCore.App', version '9.0.0' (x64)
-```
-
-`dotnet-ef` internally targets `net8.0/net9.0` but only .NET 10 runtime is available.
-
-### Fix - Use `DOTNET_ROLL_FORWARD`
-
-Prefix **all** `dotnet ef` commands with:
-
-```bash
-DOTNET_ROLL_FORWARD=LatestMajor dotnet ef <command>
+dotnet tool install --global dotnet-ef --version 10.0.16
 ```
 
 ### Common Commands
@@ -76,7 +48,7 @@ DOTNET_ROLL_FORWARD=LatestMajor dotnet ef <command>
 **Add migration:**
 
 ```bash
-DOTNET_ROLL_FORWARD=LatestMajor dotnet ef migrations add v16 \
+dotnet ef migrations add v16 \
   --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
@@ -84,7 +56,7 @@ DOTNET_ROLL_FORWARD=LatestMajor dotnet ef migrations add v16 \
 **Apply migration to database:**
 
 ```bash
-DOTNET_ROLL_FORWARD=LatestMajor dotnet ef database update \
+dotnet ef database update \
   --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
@@ -92,7 +64,7 @@ DOTNET_ROLL_FORWARD=LatestMajor dotnet ef database update \
 **Remove last migration (if not applied):**
 
 ```bash
-DOTNET_ROLL_FORWARD=LatestMajor dotnet ef migrations remove \
+dotnet ef migrations remove \
   --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
@@ -131,7 +103,7 @@ The empty environment variable `ConnectionStrings__Default=""` takes **highest p
 ### Fix Option A - Bypass launchSettings (recommended)
 
 ```bash
-DOTNET_ROLL_FORWARD=LatestMajor dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile
+dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile
 ```
 
 ### Fix Option B - Set connection string in launchSettings
@@ -147,7 +119,7 @@ Edit `src/ShikshaMitra.DbMigrator/Properties/launchSettings.json`:
 Skip DbMigrator entirely and apply migrations directly:
 
 ```bash
-DOTNET_ROLL_FORWARD=LatestMajor dotnet ef database update \
+dotnet ef database update \
   --project src/ShikshaMitra.EntityFrameworkCore \
   --startup-project src/ShikshaMitra.HttpApi.Host
 ```
@@ -225,7 +197,7 @@ curl -sk https://localhost:44332/api/app/academic-year \
 ## 3. Running the HttpApi.Host
 
 ```bash
-DOTNET_ROLL_FORWARD=LatestMajor dotnet run --project src/ShikshaMitra.HttpApi.Host
+dotnet run --project src/ShikshaMitra.HttpApi.Host
 ```
 
 ---
@@ -236,7 +208,7 @@ DOTNET_ROLL_FORWARD=LatestMajor dotnet run --project src/ShikshaMitra.HttpApi.Ho
 dotnet build ShikshaMitra.sln
 ```
 
-> Build works fine with .NET 10 SDK targeting `net9.0` - no roll-forward needed for build.
+Use the SDK selected by global.json for builds.
 
 ---
 
@@ -282,11 +254,11 @@ The API always runs on `https://localhost:44332` locally. The only thing that ch
 | Task | Command |
 |------|---------|
 | Build | `dotnet build ShikshaMitra.sln` |
-| Add migration | `DOTNET_ROLL_FORWARD=LatestMajor dotnet ef migrations add vXX --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
-| Apply migration | `DOTNET_ROLL_FORWARD=LatestMajor dotnet ef database update --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
-| Run DbMigrator (local) | `DOTNET_ROLL_FORWARD=LatestMajor dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile` |
-| Run DbMigrator (staging) | `ASPNETCORE_ENVIRONMENT=Staging DOTNET_ROLL_FORWARD=LatestMajor dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile` |
-| Run API server | `ASPNETCORE_ENVIRONMENT=Development DOTNET_ROLL_FORWARD=LatestMajor dotnet run --project src/ShikshaMitra.HttpApi.Host` |
+| Add migration | `dotnet ef migrations add vXX --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
+| Apply migration | `dotnet ef database update --project src/ShikshaMitra.EntityFrameworkCore --startup-project src/ShikshaMitra.HttpApi.Host` |
+| Run DbMigrator (local) | `dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile` |
+| Run DbMigrator (staging) | `ASPNETCORE_ENVIRONMENT=Staging dotnet run --project src/ShikshaMitra.DbMigrator --no-launch-profile` |
+| Run API server | `ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/ShikshaMitra.HttpApi.Host` |
 
 ---
 
@@ -295,7 +267,6 @@ The API always runs on `https://localhost:44332` locally. The only thing that ch
 Add to your `~/.bashrc` or `~/.zshrc` to avoid typing it every time:
 
 ```bash
-export DOTNET_ROLL_FORWARD=LatestMajor
 ```
 
 Then just run commands normally:

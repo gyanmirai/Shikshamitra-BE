@@ -10,7 +10,7 @@ concurrency:
 
 env:
     AZURE_WEBAPP_NAME: shikshamitra-dev
-    DOTNET_VERSION: '9.0.x'
+    DOTNET_VERSION: '10.0.x'
     ASPNETCORE_ENVIRONMENT: Staging
     DOTNET_ENVIRONMENT: Staging
     DOTNET_USELAUNCHSETTINGS: '0'
@@ -33,14 +33,14 @@ jobs:
               run: |
                   sdk_version=$(dotnet --version)
                   echo "Selected .NET SDK: $sdk_version"
-                  [[ "$sdk_version" == 9.0.* ]]
+                  [[ "$sdk_version" == 10.0.* ]]
 
             - name: Restore
               run: dotnet restore
 
             - name: Install ABP CLI
-              # Match the ABP 9.0.0 packages and .NET 9 SDK used by this solution.
-              run: dotnet tool install -g Volo.Abp.Cli --version 9.0.0
+              # Match the ABP 10.7.1 packages and .NET 10 SDK used by this solution.
+              run: dotnet tool install -g Volo.Abp.Cli --version 10.7.1
 
             - name: Download ABP libraries
               run: abp install-libs

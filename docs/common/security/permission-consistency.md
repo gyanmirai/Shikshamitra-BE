@@ -68,6 +68,9 @@ A pre-save comparison reduces accidental concurrent overwrites but is not a comp
 
 ## Server enforcement
 
+The ABP permission group read uses the same provider, tenant, and scope checks as the full permission read.
+The upstream ABP resource-permission endpoints deny access because their resource model has no mapping to the school permission catalogue.
+
 The flat, nested, and user-override permission-service entry points share provider policy and catalogue validation.
 
 | API | Contract |

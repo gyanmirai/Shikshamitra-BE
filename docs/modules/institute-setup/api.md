@@ -23,6 +23,8 @@ Hierarchy projections omit stage banner bytes; School Identity owns the separate
 Room lists support server pagination/search/sorting and bounded `columnFilters` JSON.
 Up to ten filters combine OR within one column and AND across columns; string operators are `contains`, `equals`, `startsWith` and `endsWith`, and numeric operators are `equals`, `greaterThan`, `lessThan` and `between` with `min`/`max`.
 Supported text columns are room, building, floor, room-type names and the comma-joined features; numeric columns are capacity and total benches.
+Room list and detail responses resolve floor names through the room's tenant-visible building.
+An invalid legacy floor reference leaves the room visible with a null floor name, and its unrelated floor name cannot match a text search or column filter.
 Unsupported filters and sorting fields fail validation instead of filtering only a returned page.
 
 `POST /api/institute-setup/rooms` and `PUT /api/institute-setup/rooms/{id}` accept multipart form field `input` containing room-command JSON and optional binary `image`.

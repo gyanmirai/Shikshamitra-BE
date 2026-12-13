@@ -14,14 +14,12 @@ namespace ShikshaMitra.TenantSettings.SchoolIdentity;
 public class SchoolIdentityExistingFieldFormatter(
 	IRepository<SchoolIdentityProfile, Guid> profiles,
 	IRepository<SchoolIdentityRevision, Guid> revisions,
-	SchoolIdentityScopeAccess access,
 	IAuthorizationService authorization,
 	ICurrentTenant currentTenant,
 	IGuidGenerator guids) : ITransientDependency
 {
 	public async Task ApplyAsync(IReadOnlyDictionary<string, AcademicTextCase> rules)
 	{
-		await access.EnsureAsync(null, null, manage: true);
 		var tenantId = currentTenant.GetId();
 		foreach (var profile in await profiles.GetListAsync(x => x.TenantId == tenantId))
 		{

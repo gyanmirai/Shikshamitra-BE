@@ -6,18 +6,17 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Finance.Charges;
-using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Students;
-using ShikshaMitra.Students.Enrollment;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.Transport;
 using Shouldly;
@@ -31,7 +30,7 @@ namespace ShikshaMitra.Transport;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.Transport)]
-public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
+public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 {
 	private static readonly byte[] MinimalPdfBytes = Encoding.UTF8.GetBytes("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF");
 	private static readonly byte[] MinimalPngBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lN8mxQAAAABJRU5ErkJggg==");
@@ -160,9 +159,174 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Route_Planning_Should_Publish_A_Complete_Trip_Without_Changing_Fares()
+	{
+		var mediumId = Factory.SeededMediumId;
+		var stop = (await CreateStopAsync(mediumId, UniqueName("Planning Stop"), "East")).Data!;
+		var alternateStop = (await CreateStopAsync(mediumId, UniqueName("Alternate Planning Stop"), "East")).Data!;
+		using var clearAmount = await Client.PutAsJsonAsync(
+			$"/api/transport/stops/{stop.Id}?academicMediumId={mediumId}",
+			new { stopName = stop.StopName, landmark = stop.Landmark, amount = (decimal?)null },
+			JsonOptions);
+		clearAmount.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var draft = await Client.PostAsJsonAsync(
+			$"/api/transport/routes/drafts?academicMediumId={mediumId}",
+			new { routeName = UniqueName("Planning Route"), routeCode = $"TR{Guid.NewGuid():N}"[..10], startPoint = "School", endPoint = "Park" },
+			JsonOptions);
+		draft.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var route = (await draft.Content.ReadFromJsonAsync<Result<TransportRouteDto>>(JsonOptions))!.Data!;
+		var routeUrl = $"/api/transport/routes/{route.Id}";
+		var scopeQuery = $"?academicMediumId={mediumId}";
+		route.Status.ShouldBe(TransportRecordStatus.Inactive);
+
+		using var editor = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{ShikshaMitraSubModulePermissions.RouteManagement},{ShikshaMitraSubmodulePermissions.Transport.RouteManagement.Add}");
+		using var forbiddenPublish = await editor.PostAsync($"{routeUrl}/publish{scopeQuery}", null);
+		forbiddenPublish.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		using var bypass = await Client.PutAsJsonAsync(
+			$"{routeUrl}/status{scopeQuery}",
+			new ChangeTransportStatusDto { Status = TransportRecordStatus.Active }, JsonOptions);
+		bypass.IsSuccessStatusCode.ShouldBeFalse();
+
+		using var ordered = await Client.PostAsJsonAsync(
+			$"{routeUrl}/stops{scopeQuery}",
+			new { stops = new[] { new { stopId = stop.Id, order = 1 } } }, JsonOptions);
+		ordered.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		using var scheduled = await Client.PostAsJsonAsync(
+			$"{routeUrl}/scheduled-trips{scopeQuery}",
+			new
+			{
+				name = "Morning pickup",
+				direction = "Pickup",
+				startTime = "07:30",
+				endTime = "08:30",
+				operatingDays = new[] { 1, 3, 5 },
+				seatCapacity = 20,
+				stops = new[] { new { stopId = stop.Id, order = 1 } }
+			}, JsonOptions);
+		scheduled.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		var replacementStops = new { stops = new[] { new { stopId = alternateStop.Id, order = 1 } } };
+		using var replaced = await Client.PostAsJsonAsync($"{routeUrl}/stops{scopeQuery}", replacementStops, JsonOptions);
+		replaced.StatusCode.ShouldBe(HttpStatusCode.OK, await replaced.Content.ReadAsStringAsync());
+		using var publishWithMissingStop = await Client.PostAsync($"{routeUrl}/publish{scopeQuery}", null);
+		publishWithMissingStop.IsSuccessStatusCode.ShouldBeFalse();
+		(await publishWithMissingStop.Content.ReadAsStringAsync()).ShouldContain(TransportErrorCodes.RouteStopInvalid);
+		using var restored = await Client.PostAsJsonAsync(
+			$"{routeUrl}/stops{scopeQuery}",
+			new { stops = new[] { new { stopId = stop.Id, order = 1 } } }, JsonOptions);
+		restored.StatusCode.ShouldBe(HttpStatusCode.OK, await restored.Content.ReadAsStringAsync());
+
+		var beforeDueCount = await GetTransportFeeDueCountAsync(mediumId);
+		using var published = await Client.PostAsync($"{routeUrl}/publish{scopeQuery}", null);
+		published.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var publishedBody = await published.Content.ReadAsStringAsync();
+		publishedBody.ShouldContain("\"publicationStatus\":\"Published\"");
+		publishedBody.ShouldContain("\"farePending\":true");
+		var planning = await GetAndReadAsync<Result<TransportRoutePlanningDto>>($"{routeUrl}/planning{scopeQuery}");
+		var publishedTripStop = planning.Data!.ScheduledTrips.Single().Stops.Single();
+		publishedTripStop.ArrivalTime.ShouldBeNull();
+		publishedTripStop.DepartureTime.ShouldBeNull();
+		var afterwards = await GetAndReadAsync<Result<TransportRouteDto>>($"{routeUrl}{scopeQuery}");
+		afterwards.Data!.Status.ShouldBe(TransportRecordStatus.Active);
+		afterwards.Data.PickupSchedule!.StartTime.ShouldNotBeNull();
+		(await GetTransportFeeDueCountAsync(mediumId)).ShouldBe(beforeDueCount);
+		using var removePublishedStop = await Client.PostAsJsonAsync($"{routeUrl}/stops{scopeQuery}", replacementStops, JsonOptions);
+		removePublishedStop.IsSuccessStatusCode.ShouldBeFalse();
+		(await removePublishedStop.Content.ReadAsStringAsync()).ShouldContain(TransportErrorCodes.RouteStopInvalid);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Publishing_One_Planned_Direction_Should_Preserve_A_Legacy_Both_Route()
+	{
+		var mediumId = Factory.SeededMediumId;
+		var stop = (await CreateStopAsync(mediumId, UniqueName("Legacy Both Stop"), "East")).Data!;
+		var scopeQuery = $"?academicMediumId={mediumId}";
+		var pickupStart = new DateTimeOffset(2026, 6, 5, 1, 30, 0, TimeSpan.Zero);
+		var dropStart = new DateTimeOffset(2026, 6, 5, 8, 30, 0, TimeSpan.Zero);
+		using var created = await Client.PostAsJsonAsync($"/api/transport/routes{scopeQuery}", new CreateUpdateTransportRouteDto
+		{
+			RouteName = UniqueName("Legacy Both"),
+			RouteCode = $"TR{Guid.NewGuid():N}"[..10],
+			RouteType = "both",
+			StartPoint = "Old start",
+			EndPoint = "Old end",
+			PickupSchedule = new TransportScheduleDto { StartTime = pickupStart, EndTime = pickupStart.AddHours(1) },
+			DropoffSchedule = new TransportScheduleDto { StartTime = dropStart, EndTime = dropStart.AddHours(1) }
+		}, JsonOptions);
+		created.StatusCode.ShouldBe(HttpStatusCode.OK, await created.Content.ReadAsStringAsync());
+		var route = (await created.Content.ReadFromJsonAsync<Result<TransportRouteDto>>(JsonOptions))!.Data!;
+		var routeUrl = $"/api/transport/routes/{route.Id}";
+		using var assignedStops = await Client.PostAsJsonAsync($"{routeUrl}/stops{scopeQuery}",
+			new { stops = new[] { new { stopId = stop.Id, order = 1 } } }, JsonOptions);
+		assignedStops.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var createdTrip = await Client.PostAsJsonAsync($"{routeUrl}/scheduled-trips{scopeQuery}", new
+		{
+			name = "Updated pickup",
+			direction = "Pickup",
+			startTime = "07:15",
+			endTime = "08:15",
+			operatingDays = new[] { 1 },
+			seatCapacity = 20,
+			stops = new[] { new { stopId = stop.Id, order = 1, arrivalTime = "07:45" } }
+		}, JsonOptions);
+		createdTrip.StatusCode.ShouldBe(HttpStatusCode.OK, await createdTrip.Content.ReadAsStringAsync());
+		using var published = await Client.PostAsync($"{routeUrl}/publish{scopeQuery}", null);
+		published.StatusCode.ShouldBe(HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+		var result = await GetAndReadAsync<Result<TransportRouteDto>>($"{routeUrl}{scopeQuery}");
+		result.Data!.RouteType.ShouldBe("both");
+		result.Data.PickupSchedule!.StartTime.ShouldBe(pickupStart);
+		result.Data.DropoffSchedule!.StartTime.ShouldBe(dropStart);
+		result.Data.Status.ShouldBe(TransportRecordStatus.Active);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Manual_Stop_Location_Should_Survive_A_Legacy_Update()
+	{
+		var mediumId = Factory.SeededMediumId;
+		var name = UniqueName("Location Stop");
+		using var created = await Client.PostAsJsonAsync(
+			$"/api/transport/stops?academicMediumId={mediumId}",
+			new { stopName = name, landmark = "Main gate", amount = 450m, approxKmFromSchool = 5m, latitude = 21.17m, longitude = 72.83m },
+			JsonOptions);
+		created.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var original = (await created.Content.ReadFromJsonAsync<Result<TransportStopDto>>(JsonOptions))!.Data!;
+		using var updated = await Client.PutAsJsonAsync($"/api/transport/stops/{original.Id}?academicMediumId={mediumId}",
+			new { stopName = name, landmark = "North gate", amount = 450m, approxKmFromSchool = 5m }, JsonOptions);
+		updated.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var stop = (await updated.Content.ReadFromJsonAsync<Result<TransportStopDto>>(JsonOptions))!.Data!;
+		stop.Latitude.ShouldBe(21.17m);
+		stop.Longitude.ShouldBe(72.83m);
+		stop.Amount.ShouldBe(450m);
+		stop.ApproxKmFromSchool.ShouldBe(5m);
+	}
+
+	private async Task<long> GetTransportFeeDueCountAsync(Guid mediumId)
+	{
+		var rows = await GetAndReadAsync<Result<PagedResultDto<TransportFeeDueDto>>>(
+			$"/api/transport/fees/dues?academicMediumId={mediumId}&pageNumber=1&pageSize=1");
+		return rows.Data!.TotalCount;
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Vehicle_Settings_Should_Support_Crud_And_Duplicate_Validation()
 	{
 		var mediumId = Factory.SeededMediumId;
+		// Initialize the shared fixture as the settings screens do before creating a custom row.
+		await GetVehicleSetupAsync(mediumId);
+		await GetAndReadAsync<Result<List<TransportServiceTypeDto>>>(
+			$"/api/transport/servicing-types?academicMediumId={mediumId}");
+		var defaultDocuments = await GetAndReadAsync<Result<List<TransportRequiredVehicleDocumentDto>>>(
+			$"/api/transport/required-vehicle-documents?academicMediumId={mediumId}");
+		defaultDocuments.Data.ShouldNotBeNull();
+		defaultDocuments.Data.ShouldNotBeEmpty();
+		defaultDocuments.Data.All(row => !row.IsRequired && !row.Required).ShouldBeTrue();
 		var vehicleTypeName = UniqueName("Shuttle");
 		var documentName = UniqueName("Permit");
 		var serviceName = UniqueName("Alignment");
@@ -214,6 +378,21 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 				IsRequired = true
 			});
 		createdDocument.Data.ShouldNotBeNull();
+		createdDocument.Data!.IsRequired.ShouldBeFalse();
+		using var updateDocument = await Client.PutAsJsonAsync(
+			$"/api/transport/required-vehicle-documents/{createdDocument.Data.Id}?academicMediumId={mediumId}",
+			new CreateUpdateTransportRequiredVehicleDocumentDto
+			{
+				Name = documentName,
+				MaxSizeMb = 5,
+				AcceptedFormats = new List<int> { 0, 1 },
+				IsRequired = true
+			},
+			JsonOptions);
+		updateDocument.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var savedDocuments = await GetAndReadAsync<Result<List<TransportRequiredVehicleDocumentDto>>>(
+			$"/api/transport/required-vehicle-documents?academicMediumId={mediumId}");
+		savedDocuments.Data!.Single(row => row.Id == createdDocument.Data.Id).IsRequired.ShouldBeFalse();
 		var duplicateDocument = await Client.PostAsJsonAsync(
 			$"/api/transport/required-vehicle-documents?academicMediumId={mediumId}",
 			new CreateUpdateTransportRequiredVehicleDocumentDto { Name = documentName, AcceptedFormats = new List<int> { 0 } },
@@ -239,7 +418,232 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 			new CreateUpdateTransportFuelTypeDto { Name = fuelName },
 			JsonOptions);
 		duplicateFuel.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+		foreach (var unused in new[]
+		{
+			(Path: "fuel-types", Id: createdFuel.Data!.Id),
+			(Path: "servicing-types", Id: createdService.Data!.Id),
+			(Path: "required-vehicle-documents", Id: createdDocument.Data.Id)
+		})
+		{
+			using var delete = await Client.DeleteAsync($"/api/transport/{unused.Path}/{unused.Id}?academicMediumId={mediumId}");
+			delete.StatusCode.ShouldBe(HttpStatusCode.NoContent, await delete.Content.ReadAsStringAsync());
+		}
 	}
+
+	[Theory]
+	[InlineData("vehicle-types")]
+	[InlineData("fuel-types")]
+	[InlineData("servicing-types")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Vehicle_Settings_Should_Reject_Stale_Updates(string settingsPath)
+	{
+		var mediumId = Factory.SeededMediumId;
+		var listPath = $"/api/transport/{settingsPath}?academicMediumId={mediumId}";
+		var name = UniqueName("Stamped setting");
+		(await Client.GetAsync(listPath)).EnsureSuccessStatusCode();
+		var created = await PostAndReadAsync<Result<JsonElement>>(listPath, new { name });
+		var id = created.Data.GetProperty("id").GetGuid();
+		var stamp = created.Data.GetProperty("concurrencyStamp").GetString();
+		stamp.ShouldNotBeNullOrWhiteSpace();
+
+		var rowPath = $"/api/transport/{settingsPath}/{id}?academicMediumId={mediumId}";
+		var first = await Client.PutAsJsonAsync(rowPath,
+			new { name, description = "First change", concurrencyStamp = stamp }, JsonOptions);
+		first.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var saved = (await first.Content.ReadFromJsonAsync<Result<JsonElement>>(JsonOptions))!.Data;
+		saved.GetProperty("concurrencyStamp").GetString().ShouldNotBe(stamp);
+
+		var stale = await Client.PutAsJsonAsync(rowPath, new { name, isActive = false, concurrencyStamp = stamp }, JsonOptions);
+		stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+		var list = await GetAndReadAsync<Result<List<JsonElement>>>(listPath);
+		var row = list.Data!.Single(item => item.GetProperty("id").GetGuid() == id);
+		row.GetProperty("description").GetString().ShouldBe("First change");
+		row.GetProperty("isActive").GetBoolean().ShouldBeTrue();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Vehicle_Settings_Should_Preserve_Or_Clear_The_Service_Interval()
+	{
+		var mediumId = Factory.SeededMediumId;
+		var otherMediumId = await GetOtherMediumIdAsync(mediumId);
+		var name = UniqueName("Routine Service");
+		var listPath = $"/api/transport/servicing-types?academicMediumId={mediumId}";
+		(await Client.GetAsync(listPath)).EnsureSuccessStatusCode();
+		var created = await PostAndReadAsync<Result<JsonElement>>(listPath, new { name, defaultServiceIntervalDays = 30 });
+		var id = created.Data.GetProperty("id").GetGuid();
+		created.Data.GetProperty("defaultServiceIntervalDays").GetInt32().ShouldBe(30);
+
+		var rowPath = $"/api/transport/servicing-types/{id}?academicMediumId={mediumId}";
+		var optionsPath = $"/api/transport/servicing-types/options?academicMediumId={mediumId}";
+		(await Client.PutAsJsonAsync(rowPath, new { name, isActive = false }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		var inactive = await GetAndReadAsync<Result<List<JsonElement>>>(optionsPath);
+		inactive.Data!.ShouldNotContain(row => row.GetProperty("id").GetGuid() == id);
+		(await Client.PutAsJsonAsync(rowPath, new { name, isActive = true }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		var active = await GetAndReadAsync<Result<List<JsonElement>>>(optionsPath);
+		var option = active.Data!.Single(row => row.GetProperty("id").GetGuid() == id);
+		option.GetProperty("name").GetString().ShouldBe(name);
+		option.GetProperty("label").GetString().ShouldBe(name);
+		option.GetProperty("value").GetString().ShouldBe(id.ToString());
+		option.GetProperty("defaultServiceIntervalDays").GetInt32().ShouldBe(30);
+
+		var otherMediumOptions = await GetAndReadAsync<Result<List<JsonElement>>>(
+			$"/api/transport/servicing-types/options?academicMediumId={otherMediumId}");
+		otherMediumOptions.Data!.ShouldNotContain(row => row.GetProperty("id").GetGuid() == id);
+		var wrongMedium = await Client.PutAsJsonAsync($"/api/transport/servicing-types/{id}?academicMediumId={otherMediumId}",
+			new { name, defaultServiceIntervalDays = 60 }, JsonOptions);
+		wrongMedium.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+		var clear = await Client.PutAsJsonAsync(rowPath, new { name, defaultServiceIntervalDays = (int?)null }, JsonOptions);
+		clear.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var list = await GetAndReadAsync<Result<List<JsonElement>>>(listPath);
+		var row = list.Data!.Single(row => row.GetProperty("id").GetGuid() == id);
+		row.GetProperty("defaultServiceIntervalDays").ValueKind.ShouldBe(JsonValueKind.Null);
+	}
+
+	[Theory]
+	[InlineData("vehicle-types", "approxSittingRange", "101-120")]
+	[InlineData("vehicle-types", "approxSittingRange", "30-12")]
+	[InlineData("vehicle-types", "approxSittingRange", "12")]
+	[InlineData("servicing-types", "defaultServiceIntervalDays", 0)]
+	[InlineData("servicing-types", "defaultServiceIntervalDays", -1)]
+	[InlineData("servicing-types", "defaultServiceIntervalDays", 1.5)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Vehicle_Settings_Should_Reject_Invalid_Numeric_Fields(string settingsPath, string field, object value)
+	{
+		var response = await Client.PostAsJsonAsync($"/api/transport/{settingsPath}?academicMediumId={Factory.SeededMediumId}",
+			new Dictionary<string, object> { ["name"] = UniqueName("Invalid"), [field] = value }, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+	[Theory]
+	[InlineData("vehicle-types")]
+	[InlineData("fuel-types")]
+	[InlineData("servicing-types")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Vehicle_Settings_Should_Reject_Overlong_Names_And_Descriptions(string settingsPath)
+	{
+		var listPath = $"/api/transport/{settingsPath}?academicMediumId={Factory.SeededMediumId}";
+		var longName = await Client.PostAsJsonAsync(listPath, new { name = new string('n', 101) }, JsonOptions);
+		longName.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var longDescription = await Client.PostAsJsonAsync(listPath,
+			new { name = UniqueName("Overlong Description"), description = new string('d', 501) }, JsonOptions);
+		longDescription.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Vehicles_Should_Retain_Stored_Inactive_Types_But_Reject_New_Inactive_Selections(bool isVehicleType)
+	{
+		var mediumId = Factory.SeededMediumId;
+		var available = await GetVehicleSetupAsync(mediumId);
+		var settingsPath = isVehicleType ? "vehicle-types" : "fuel-types";
+		var name = UniqueName("Inactive type");
+		var created = await PostAndReadAsync<Result<JsonElement>>($"/api/transport/{settingsPath}?academicMediumId={mediumId}", new { name });
+		var id = created.Data.GetProperty("id").GetGuid();
+		var vehicleTypeId = isVehicleType ? id : available.VehicleTypeId;
+		var fuelTypeId = isVehicleType ? available.FuelTypeId : id;
+		var registrationNo = UniqueRegistrationNo();
+		var existing = (await CreateVehicleAsync(mediumId, vehicleTypeId, fuelTypeId, registrationNo)).Data!;
+		var otherRegistrationNo = UniqueRegistrationNo();
+		var other = (await CreateVehicleAsync(mediumId, available.VehicleTypeId, available.FuelTypeId, otherRegistrationNo)).Data!;
+		(await Client.PutAsJsonAsync($"/api/transport/{settingsPath}/{id}?academicMediumId={mediumId}",
+			new { name, isActive = false }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		var options = await GetAndReadAsync<Result<List<TransportOptionDto>>>($"/api/transport/{settingsPath}/options?academicMediumId={mediumId}");
+		options.Data!.ShouldNotContain(row => row.Id == id);
+
+		var keep = BuildVehicleInput(vehicleTypeId, fuelTypeId, registrationNo);
+		keep.Description = "Updated with the same saved choice";
+		var kept = await Client.PutAsJsonAsync($"/api/transport/vehicles/{existing.Id}?academicMediumId={mediumId}", keep, JsonOptions);
+		kept.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var saved = (await kept.Content.ReadFromJsonAsync<Result<TransportVehicleDto>>(JsonOptions))!.Data!;
+		saved.VehicleTypeId.ShouldBe(vehicleTypeId);
+		saved.FuelTypeId.ShouldBe(fuelTypeId);
+		saved.Description.ShouldBe(keep.Description);
+		(isVehicleType ? saved.VehicleType : saved.FuelType).ShouldBe(name);
+
+		var newSelection = await Client.PostAsJsonAsync($"/api/transport/vehicles?academicMediumId={mediumId}",
+			BuildVehicleInput(vehicleTypeId, fuelTypeId, UniqueRegistrationNo()), JsonOptions);
+		var changedSelection = await Client.PutAsJsonAsync($"/api/transport/vehicles/{other.Id}?academicMediumId={mediumId}",
+			BuildVehicleInput(vehicleTypeId, fuelTypeId, otherRegistrationNo), JsonOptions);
+		foreach (var response in new[] { newSelection, changedSelection })
+		{
+			response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			var error = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+			error.GetProperty("errorCode").GetString().ShouldBe(isVehicleType ? "TR:Vehicle:040005" : "TR:Vehicle:040006");
+		}
+	}
+
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Vehicle_Settings_Should_Preserve_An_Unchanged_Legacy_Seat_Range()
+	{
+		var mediumId = Factory.SeededMediumId;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var typeId = Guid.NewGuid();
+		var name = UniqueName("Legacy range");
+		(await Client.GetAsync($"/api/transport/vehicle-types?academicMediumId={mediumId}")).EnsureSuccessStatusCode();
+		const string legacyRange = "Up to 150";
+		using var scope = Factory.Services.CreateScope();
+		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
+		var repository = scope.ServiceProvider.GetRequiredService<IRepository<TransportVehicleType, Guid>>();
+		using (currentTenant.Change(tenantId))
+		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			await repository.InsertAsync(new TransportVehicleType(typeId, tenantId, mediumId, name, legacyRange, null));
+			await uow.CompleteAsync();
+		}
+
+		var rowPath = $"/api/transport/vehicle-types/{typeId}?academicMediumId={mediumId}";
+		var preserve = await Client.PutAsJsonAsync(rowPath, new { name, approxSittingRange = legacyRange, isActive = false }, JsonOptions);
+		preserve.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var preserved = (await preserve.Content.ReadFromJsonAsync<Result<TransportVehicleTypeDto>>(JsonOptions))!.Data!;
+		preserved.ApproxSittingRange.ShouldBe(legacyRange);
+		preserved.IsActive.ShouldBeFalse();
+
+		var invalidChange = await Client.PutAsJsonAsync(rowPath, new { name, approxSittingRange = "20-150" }, JsonOptions);
+		invalidChange.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var clear = await Client.PutAsJsonAsync(rowPath, new { name, approxSittingRange = (string?)null, isActive = false }, JsonOptions);
+		clear.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var cleared = (await clear.Content.ReadFromJsonAsync<Result<TransportVehicleTypeDto>>(JsonOptions))!.Data!;
+		cleared.ApproxSittingRange.ShouldBeNull();
+	}
+
+	[Theory]
+	[InlineData("vehicle-types", ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleType.View, "TR:Setting:030001")]
+	[InlineData("fuel-types", ShikshaMitraSubmodulePermissions.Transport.Settings_FuelType.View, "TR:Setting:030004")]
+	[InlineData("servicing-types", ShikshaMitraSubmodulePermissions.Transport.Settings_ServicingType.View, "TR:Setting:030003")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Vehicle_Settings_Should_Keep_Duplicate_Codes_And_Deny_Read_Only_Writes(
+		string settingsPath, string viewPermission, string duplicateCode)
+	{
+		var mediumId = Factory.SeededMediumId;
+		var listPath = $"/api/transport/{settingsPath}?academicMediumId={mediumId}";
+		var name = UniqueName("Reserved name");
+		(await Client.GetAsync(listPath)).EnsureSuccessStatusCode();
+		var created = await PostAndReadAsync<Result<JsonElement>>(listPath, new { name, isActive = false });
+		var id = created.Data.GetProperty("id").GetGuid();
+		var rowPath = $"/api/transport/{settingsPath}/{id}?academicMediumId={mediumId}";
+		var duplicate = await Client.PostAsJsonAsync(listPath, new { name = $"  {name.ToLowerInvariant()}  " }, JsonOptions);
+		duplicate.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var error = await duplicate.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		error.GetProperty("errorCode").GetString().ShouldBe(duplicateCode);
+
+		using var reader = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		reader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, viewPermission);
+		(await reader.GetAsync(listPath)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await reader.PostAsJsonAsync(listPath, new { name = UniqueName("Forbidden") }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.PutAsJsonAsync(rowPath, new { name, isActive = true }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.DeleteAsync(rowPath)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -316,6 +720,10 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var uploaded = await uploadResponse.Content.ReadFromJsonAsync<Result<TransportVehicleDocumentDto>>(JsonOptions);
 		uploaded!.Data.ShouldNotBeNull();
 		uploaded.Data!.Status.ShouldBe("Uploaded");
+		using var deleteDocumentSetting = await Client.DeleteAsync(
+			$"/api/transport/required-vehicle-documents/{requiredDocument.Id}?academicMediumId={mediumId}");
+		deleteDocumentSetting.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await deleteDocumentSetting.Content.ReadAsStringAsync()).ShouldContain(TransportErrorCodes.VehicleDocumentInUse);
 
 		var download = await Client.GetAsync(
 			$"/api/transport/vehicles/{vehicle.Id}/documents/{uploaded.Data.Id}?academicMediumId={mediumId}");
@@ -347,6 +755,16 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var mediumId = Factory.SeededMediumId;
 		var setup = await GetVehicleSetupAsync(mediumId);
 		var vehicle = (await CreateVehicleAsync(mediumId, setup.VehicleTypeId, setup.FuelTypeId, UniqueRegistrationNo())).Data!;
+		foreach (var linked in new[]
+		{
+			(Path: "vehicle-types", Id: setup.VehicleTypeId, Code: TransportErrorCodes.VehicleTypeInUse),
+			(Path: "fuel-types", Id: setup.FuelTypeId, Code: TransportErrorCodes.FuelTypeInUse)
+		})
+		{
+			using var delete = await Client.DeleteAsync($"/api/transport/{linked.Path}/{linked.Id}?academicMediumId={mediumId}");
+			delete.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+			(await delete.Content.ReadAsStringAsync()).ShouldContain(linked.Code);
+		}
 
 		var complianceResponse = await Client.PutAsJsonAsync(
 			$"/api/transport/vehicles/{vehicle.Id}/compliance?academicMediumId={mediumId}",
@@ -366,18 +784,28 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var compliance = await complianceResponse.Content.ReadFromJsonAsync<Result<TransportVehicleComplianceDto>>(JsonOptions);
 		compliance!.Data!.PolicyNo.ShouldNotBeNullOrWhiteSpace();
 
-		using var maintenance = BuildMaintenanceUpload("Regular", DateTime.UtcNow.Date, MinimalPngBytes);
+		var serviceName = UniqueName("Routine Maintenance");
+		var service = (await PostAndReadAsync<Result<TransportServiceTypeDto>>(
+			$"/api/transport/servicing-types?academicMediumId={mediumId}", new { name = serviceName })).Data!;
+		using var maintenance = BuildMaintenanceUpload(serviceName, DateTime.UtcNow.Date, MinimalPngBytes);
 		var maintenanceResponse = await Client.PostAsync(
 			$"/api/transport/vehicles/{vehicle.Id}/maintenance-records?academicMediumId={mediumId}",
 			maintenance);
 		maintenanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var createdMaintenance = await maintenanceResponse.Content.ReadFromJsonAsync<Result<TransportVehicleMaintenanceRecordDto>>(JsonOptions);
-		createdMaintenance!.Data!.ServiceType.ShouldContain("Regular");
+		createdMaintenance!.Data!.ServiceType.Single().ShouldBe(serviceName);
+
+		var deactivate = await Client.PutAsJsonAsync($"/api/transport/servicing-types/{service.Id}?academicMediumId={mediumId}",
+			new { name = $"{serviceName} Renamed", isActive = false }, JsonOptions);
+		deactivate.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var deleteService = await Client.DeleteAsync($"/api/transport/servicing-types/{service.Id}?academicMediumId={mediumId}");
+		deleteService.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await deleteService.Content.ReadAsStringAsync()).ShouldContain(TransportErrorCodes.ServiceTypeInUse);
 
 		var list = await GetAndReadAsync<Result<PagedResultDto<TransportVehicleMaintenanceRecordDto>>>(
 			$"/api/transport/vehicles/{vehicle.Id}/maintenance-records?academicMediumId={mediumId}&pageNumber=1&pageSize=10");
 		list.Data.ShouldNotBeNull();
-		list.Data!.Items.ShouldContain(row => row.Id == createdMaintenance.Data.Id);
+		list.Data!.Items.Single(row => row.Id == createdMaintenance.Data.Id).ServiceType.Single().ShouldBe(serviceName);
 	}
 
 	[Fact]
@@ -387,6 +815,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var mediumId = Factory.SeededMediumId;
 		var otherMediumId = await GetOtherMediumIdAsync(mediumId);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TransportDriver");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		var created = await CreateTransportStaffAsync(
 			mediumId,
@@ -467,13 +896,16 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var otherRoute = (await CreateRouteAsync(mediumId, UniqueName("Conflict Route"))).Data!;
 		var driverEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TransportDriverAssign");
 		var conductorEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TransportConductorAssign");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, driverEmployee.Id);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, conductorEmployee.Id);
 		var driver = (await CreateTransportStaffAsync(mediumId, driverEmployee.Id, TransportStaffRole.Driver, "DL-ASSIGN-01")).Data!;
 		var conductor = (await CreateTransportStaffAsync(mediumId, conductorEmployee.Id, TransportStaffRole.Conductor)).Data!;
 
-		var vehicleOptionsBefore = await GetAndReadAsync<Result<List<TransportOptionDto>>>(
+		var vehicleOptionsBefore = await GetAndReadAsync<Result<List<JsonElement>>>(
 			$"/api/transport/vehicles/options?academicMediumId={mediumId}&onlyAssignable=true");
 		vehicleOptionsBefore.Data.ShouldNotBeNull();
-		vehicleOptionsBefore.Data!.ShouldContain(row => row.Id == vehicle.Id);
+		vehicleOptionsBefore.Data!.Single(row => row.GetProperty("id").GetGuid() == vehicle.Id)
+			.GetProperty("seatingCapacity").GetInt32().ShouldBe(vehicle.SeatingCapacity);
 
 		var staffOptionsBefore = await GetAndReadAsync<Result<List<TransportOptionDto>>>(
 			$"/api/transport/staff/options?academicMediumId={mediumId}&role={(int)TransportStaffRole.Driver}&onlyAssignable=true");
@@ -582,7 +1014,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 	public async Task Transport_Applications_Should_Approve_Student_And_Create_Member_Assignment()
 	{
 		var mediumId = Factory.SeededMediumId;
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "TransportPassenger");
+		var student = await CreateTransportPassengerAsync();
 		var stop = (await CreateStopAsync(mediumId, UniqueName("Member Stop"), "Passenger")).Data!;
 		var route = (await CreateRouteAsync(mediumId, UniqueName("Member Route"))).Data!;
 		await AssignRouteStopsAsync(mediumId, route.Id, stop.Id);
@@ -590,7 +1022,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var candidates = await GetAndReadAsync<Result<PagedResultDto<TransportMemberCandidateDto>>>(
 			$"/api/transport/member-candidates?academicMediumId={mediumId}&memberType={(int)TransportMemberType.Student}&search={Uri.EscapeDataString(student.FirstName)}&pageNumber=1&pageSize=10");
 		candidates.Data.ShouldNotBeNull();
-		candidates.Data!.Items.ShouldContain(row => row.SourceId == student.StudentId && row.MemberType == TransportMemberType.Student);
+		candidates.Data!.Items.ShouldContain(row => row.SourceId == student.Id && row.MemberType == TransportMemberType.Student);
 
 		var application = await CreateTransportApplicationAsync(
 			mediumId,
@@ -598,7 +1030,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 			{
 				ApplicationType = TransportApplicationType.NewEnrollment,
 				MemberType = TransportMemberType.Student,
-				StudentId = student.StudentId,
+				StudentId = student.Id,
 				RequestedStopId = stop.Id,
 				PickupType = "Pickup",
 				Landmark = "Near library",
@@ -614,7 +1046,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var assigned = await AssignApplicationRouteStopAsync(mediumId, application.Id, route.Id, stop.Id);
 		assigned.AssignedRouteId.ShouldBe(route.Id);
 		assigned.AssignedStopId.ShouldBe(stop.Id);
-		assigned.EstimatedFeeAmount.ShouldBe(stop.Amount);
+		assigned.EstimatedFeeAmount.ShouldBeNull();
 
 		var approved = await ChangeApplicationStatusAsync(
 			mediumId,
@@ -628,12 +1060,12 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 			$"/api/transport/members?academicMediumId={mediumId}&memberType={(int)TransportMemberType.Student}&search={Uri.EscapeDataString(student.FirstName)}&pageNumber=1&pageSize=10");
 		members.Data.ShouldNotBeNull();
 		members.Data!.Items.ShouldContain(row =>
-			row.SourceId == student.StudentId &&
+			row.SourceId == student.Id &&
 			row.Status == TransportMemberStatus.Active &&
 			row.CurrentRouteId == route.Id &&
 			row.CurrentStopId == stop.Id);
 
-		var member = members.Data.Items.Single(row => row.SourceId == student.StudentId);
+		var member = members.Data.Items.Single(row => row.SourceId == student.Id);
 		var assignments = await GetAndReadAsync<Result<PagedResultDto<TransportMemberRouteAssignmentDto>>>(
 			$"/api/transport/members/{member.Id}/assignments?academicMediumId={mediumId}&pageNumber=1&pageSize=10");
 		assignments.Data.ShouldNotBeNull();
@@ -645,7 +1077,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 	public async Task Transport_Applications_Should_Block_Duplicate_Pending_Applications()
 	{
 		var mediumId = Factory.SeededMediumId;
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "TransportDuplicate");
+		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory, assignFeeStructure: false);
 		var stop = (await CreateStopAsync(mediumId, UniqueName("Duplicate Stop"), "Passenger")).Data!;
 
 		await CreateTransportApplicationAsync(
@@ -654,7 +1086,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 			{
 				ApplicationType = TransportApplicationType.NewEnrollment,
 				MemberType = TransportMemberType.Student,
-				StudentId = student.StudentId,
+				StudentId = studentId,
 				RequestedStopId = stop.Id,
 				PickupType = "Pickup"
 			});
@@ -665,7 +1097,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 			{
 				ApplicationType = TransportApplicationType.NewEnrollment,
 				MemberType = TransportMemberType.Student,
-				StudentId = student.StudentId,
+				StudentId = studentId,
 				RequestedStopId = stop.Id,
 				PickupType = "Pickup"
 			},
@@ -680,6 +1112,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 	{
 		var mediumId = Factory.SeededMediumId;
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TransportPassengerEmployee");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		var candidates = await GetAndReadAsync<Result<PagedResultDto<TransportMemberCandidateDto>>>(
 			$"/api/transport/member-candidates?academicMediumId={mediumId}&memberType={(int)TransportMemberType.Employee}&search={Uri.EscapeDataString(employee.FullName)}&pageNumber=1&pageSize=10");
@@ -696,7 +1129,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 	public async Task Stop_Change_Approval_Should_Close_Old_Assignment_And_Create_Current_Assignment()
 	{
 		var mediumId = Factory.SeededMediumId;
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "TransportStopChange");
+		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory, assignFeeStructure: false);
 		var firstStop = (await CreateStopAsync(mediumId, UniqueName("Old Stop"), "Passenger")).Data!;
 		var secondStop = (await CreateStopAsync(mediumId, UniqueName("New Stop"), "Passenger")).Data!;
 		var firstRoute = (await CreateRouteAsync(mediumId, UniqueName("Old Route"))).Data!;
@@ -710,7 +1143,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 			{
 				ApplicationType = TransportApplicationType.NewEnrollment,
 				MemberType = TransportMemberType.Student,
-				StudentId = student.StudentId,
+				StudentId = studentId,
 				RequestedStopId = firstStop.Id,
 				PickupType = "Pickup"
 			});
@@ -724,7 +1157,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 			{
 				ApplicationType = TransportApplicationType.StopChange,
 				MemberType = TransportMemberType.Student,
-				StudentId = student.StudentId,
+				StudentId = studentId,
 				MemberId = approvedEnrollment.MemberId,
 				RequestedStopId = secondStop.Id,
 				PickupType = "Pickup",
@@ -751,10 +1184,9 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Transport_Billing_Settings_Should_Support_Zone_Area_And_Fee_Configuration()
+	public async Task Transport_Settings_Should_Support_Zone_Area_Configuration()
 	{
 		var mediumId = Factory.SeededMediumId;
-		var chargeCategoryId = await CreateChargeCategoryAsync();
 		var zoneName = UniqueName("Transport Zone");
 
 		var createdZoneResponse = await Client.PostAsJsonAsync(
@@ -807,234 +1239,6 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var deleteZoneResponse = await Client.DeleteAsync(
 			$"/api/transport/zones-areas/{createdZone.Data.Id}?academicMediumId={mediumId}");
 		deleteZoneResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-
-		var frequencyOptions = await GetAndReadAsync<Result<List<TransportOptionDto>>>("/api/transport/fee-frequency-options");
-		frequencyOptions.Data.ShouldNotBeNull();
-		frequencyOptions.Data!.ShouldContain(option => option.Label == "Monthly");
-
-		var createConfigResponse = await Client.PostAsJsonAsync(
-			$"/api/transport/fee-configuration?academicMediumId={mediumId}",
-			new CreateUpdateTransportFeeConfigurationDto
-			{
-				ModelType = TransportFeeModelType.StopBased,
-				FeeFrequency = TransportFeeFrequency.Monthly,
-				ChargeCategoryId = chargeCategoryId,
-				EffectiveFrom = DateTime.UtcNow.Date,
-				IsActive = false,
-				Remarks = "Inactive test configuration"
-			},
-			JsonOptions);
-
-		createConfigResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var createdConfig = await createConfigResponse.Content.ReadFromJsonAsync<Result<TransportFeeConfigurationDto>>(JsonOptions);
-		createdConfig.ShouldNotBeNull();
-		createdConfig!.Data.ShouldNotBeNull();
-		createdConfig.Data!.ModelType.ShouldBe(TransportFeeModelType.StopBased);
-		createdConfig.Data.IsActive.ShouldBeFalse();
-
-		var updateConfigResponse = await Client.PutAsJsonAsync(
-			$"/api/transport/fee-configuration/{createdConfig.Data.Id}?academicMediumId={mediumId}",
-			new CreateUpdateTransportFeeConfigurationDto
-			{
-				ModelType = TransportFeeModelType.DistanceBased,
-				FeeFrequency = TransportFeeFrequency.Quarterly,
-				RatePerKm = 12.5m,
-				ChargeCategoryId = chargeCategoryId,
-				EffectiveFrom = DateTime.UtcNow.Date,
-				IsActive = false,
-				Remarks = "Updated inactive test configuration"
-			},
-			JsonOptions);
-
-		updateConfigResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var updatedConfig = await updateConfigResponse.Content.ReadFromJsonAsync<Result<TransportFeeConfigurationDto>>(JsonOptions);
-		updatedConfig.ShouldNotBeNull();
-		updatedConfig!.Data.ShouldNotBeNull();
-		updatedConfig.Data!.ModelType.ShouldBe(TransportFeeModelType.DistanceBased);
-		updatedConfig.Data.RatePerKm.ShouldBe(12.5m);
-	}
-
-	[Fact]
-	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Transport_Fee_Run_Should_Generate_Dues_And_Post_Student_Dues_To_Finance()
-	{
-		var mediumId = Factory.SeededMediumId;
-		var academicYearId = Factory.SeededAcademicYearId;
-		var chargeCategoryId = await CreateChargeCategoryAsync(isApprovalRequired: false);
-		var stop = (await CreateStopAsync(mediumId, UniqueName("Billing Stop"), "Billing")).Data!;
-		var route = (await CreateRouteAsync(mediumId, UniqueName("Billing Route"))).Data!;
-		await AssignRouteStopsAsync(mediumId, route.Id, stop.Id);
-
-		var periodYear = 1990 + (Guid.NewGuid().ToByteArray()[0] % 20);
-		var periodFrom = new DateTime(periodYear, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-		var periodTo = new DateTime(periodYear, 1, 31, 0, 0, 0, DateTimeKind.Utc);
-		var dueDate = DateTime.UtcNow.Date.AddDays(30);
-		var effectiveDate = periodFrom.AddDays(4);
-
-		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
-		var studentMember = await CreateApprovedTransportMemberAsync(
-			mediumId,
-			TransportMemberType.Student,
-			studentId,
-			route.Id,
-			stop.Id,
-			effectiveDate);
-
-		var employees = await GetAndReadAsync<Result<PagedResultDto<TransportMemberCandidateDto>>>(
-			$"/api/transport/member-candidates?academicMediumId={mediumId}&memberType=Employee&search=API%20Test%20Operator");
-		var employee = employees.Data!.Items.Single(candidate => candidate.Role == "API Test Operator");
-		var employeeMember = await CreateApprovedTransportMemberAsync(
-			mediumId,
-			TransportMemberType.Employee,
-			employee.SourceId,
-			route.Id,
-			stop.Id,
-			effectiveDate);
-
-		var configuration = await EnsureActiveFeeConfigurationAsync(mediumId, chargeCategoryId);
-		var runRequest = new TransportFeeRunRequestDto
-		{
-			AcademicYearId = academicYearId,
-			FeeConfigurationId = configuration.Id,
-			PeriodFrom = periodFrom,
-			PeriodTo = periodTo,
-			DueDate = dueDate,
-			Remarks = "Transport billing regression"
-		};
-
-		var previewResponse = await Client.PostAsJsonAsync(
-			$"/api/transport/fees/runs/preview?academicMediumId={mediumId}",
-			runRequest,
-			JsonOptions);
-
-		previewResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var preview = await previewResponse.Content.ReadFromJsonAsync<Result<TransportFeeRunPreviewDto>>(JsonOptions);
-		preview.ShouldNotBeNull();
-		preview!.Data.ShouldNotBeNull();
-		preview.Data!.GeneratedDueCount.ShouldBe(2);
-		preview.Data.StudentDueCount.ShouldBe(1);
-		preview.Data.EmployeeDueCount.ShouldBe(1);
-		preview.Data.TotalAmount.ShouldBe(500m);
-
-		var createRunResponse = await Client.PostAsJsonAsync(
-			$"/api/transport/fees/runs?academicMediumId={mediumId}",
-			runRequest,
-			JsonOptions);
-
-		createRunResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var createdRun = await createRunResponse.Content.ReadFromJsonAsync<Result<TransportFeeRunDto>>(JsonOptions);
-		createdRun.ShouldNotBeNull();
-		createdRun!.Data.ShouldNotBeNull();
-		createdRun.Data!.GeneratedDueCount.ShouldBe(2);
-
-		var duplicateRunResponse = await Client.PostAsJsonAsync(
-			$"/api/transport/fees/runs?academicMediumId={mediumId}",
-			runRequest,
-			JsonOptions);
-		duplicateRunResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-
-		var dues = await GetAndReadAsync<Result<PagedResultDto<TransportFeeDueDto>>>(
-			$"/api/transport/fees/dues?academicMediumId={mediumId}&academicYearId={academicYearId}&runId={createdRun.Data.Id}&pageNumber=1&pageSize=10");
-		dues.Data.ShouldNotBeNull();
-		dues.Data!.Items.Count.ShouldBe(2);
-		dues.Data.Items.ShouldContain(due => due.MemberId == studentMember.Id && due.Status == TransportFeeDueStatus.Pending);
-		dues.Data.Items.ShouldContain(due => due.MemberId == employeeMember.Id && due.Status == TransportFeeDueStatus.Pending);
-
-		var categoryPath = $"/api/charge-categories/{chargeCategoryId}";
-		var category = await GetAndReadAsync<ChargeCategoryResponse>(categoryPath);
-		var futureOnlyResponse = await Client.PutAsJsonAsync(categoryPath, new UpdateChargeCategoryRequest
-		{
-			Name = category.Name,
-			IncomeCategoryId = category.IncomeCategoryId!.Value,
-			IsApprovalRequired = false
-		}, JsonOptions);
-		futureOnlyResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await futureOnlyResponse.Content.ReadAsStringAsync());
-		var futureOnly = await futureOnlyResponse.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions);
-		futureOnly.ShouldNotBeNull();
-		var configurationPath = $"/api/transport/fee-configuration?academicMediumId={mediumId}";
-		var savedSetup = await GetAndReadAsync<Result<TransportFeeConfigurationDto>>(configurationPath);
-		savedSetup.Data!.ChargeCategoryId.ShouldBe(chargeCategoryId);
-
-		var futurePath = $"/api/charge-categories/{futureOnly.Id}";
-		var impact = await GetAndReadAsync<ChargeCategoryVersionImpactResponse>($"{futurePath}/version-impact");
-		impact.UpdatableTransportConfigurationCount.ShouldBe(1);
-		impact.UsageAreas.ShouldContain("1 published Transport fee configuration");
-		impact.ExistingUsesToken.ShouldNotBeNullOrEmpty();
-		var apply = new UpdateChargeCategoryRequest
-		{
-			Name = category.Name,
-			IncomeCategoryId = category.IncomeCategoryId.Value,
-			IsApprovalRequired = false,
-			UpdateExistingUses = true,
-			ExpectedExistingUseCount = impact.UpdatableTransportConfigurationCount,
-			ExistingUsesToken = impact.ExistingUsesToken
-		};
-		var missingReason = await Client.PutAsJsonAsync(futurePath, apply, JsonOptions);
-		missingReason.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await missingReason.Content.ReadAsStringAsync());
-		apply.ChangeReason = "Use the refreshed Transport billing category";
-		using var transportReader = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
-		transportReader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
-			$"{ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Edit}," +
-			ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View);
-		var readOnlyImpact = await transportReader.GetFromJsonAsync<ChargeCategoryVersionImpactResponse>(
-			$"{futurePath}/version-impact", JsonOptions);
-		readOnlyImpact.ShouldNotBeNull();
-		readOnlyImpact.UsageAreas.ShouldContain("1 published Transport fee configuration");
-		readOnlyImpact.UpdatableTransportConfigurationCount.ShouldBe(0);
-		var forbidden = await transportReader.PutAsJsonAsync(futurePath, apply, JsonOptions);
-		forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await forbidden.Content.ReadAsStringAsync());
-
-		apply.ExistingUsesToken = new string('0', 64);
-		var staleResponse = await Client.PutAsJsonAsync(futurePath, apply, JsonOptions);
-		staleResponse.StatusCode.ShouldBe(HttpStatusCode.Conflict, await staleResponse.Content.ReadAsStringAsync());
-		var unchangedSetup = await GetAndReadAsync<Result<TransportFeeConfigurationDto>>(configurationPath);
-		unchangedSetup.Data!.ChargeCategoryId.ShouldBe(chargeCategoryId);
-
-		apply.ExistingUsesToken = impact.ExistingUsesToken;
-		var appliedResponse = await Client.PutAsJsonAsync(futurePath, apply, JsonOptions);
-		appliedResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await appliedResponse.Content.ReadAsStringAsync());
-		var applied = await appliedResponse.Content.ReadFromJsonAsync<ChargeCategoryResponse>(JsonOptions);
-		applied.ShouldNotBeNull();
-		var revisedSetup = await GetAndReadAsync<Result<TransportFeeConfigurationDto>>(configurationPath);
-		revisedSetup.Data!.Id.ShouldBe(configuration.Id);
-		revisedSetup.Data.ChargeCategoryId.ShouldBe(applied.Id);
-		var historicalRun = await GetAndReadAsync<Result<TransportFeeRunDto>>(
-			$"/api/transport/fees/runs/{createdRun.Data.Id}?academicMediumId={mediumId}");
-		historicalRun.Data!.Configuration!.ChargeCategoryId.ShouldBe(chargeCategoryId);
-		historicalRun.Data.Dues.ShouldAllBe(due => due.ChargeCategoryId == chargeCategoryId);
-
-		var duplicateAfterRevision = await Client.PostAsJsonAsync(
-			$"/api/transport/fees/runs?academicMediumId={mediumId}", runRequest, JsonOptions);
-		duplicateAfterRevision.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-
-		var postFinanceResponse = await Client.PostAsync(
-			$"/api/transport/fees/runs/{createdRun.Data.Id}/post-finance?academicMediumId={mediumId}",
-			content: null);
-
-		postFinanceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var postFinance = await postFinanceResponse.Content.ReadFromJsonAsync<Result<TransportFeeFinancePostResultDto>>(JsonOptions);
-		postFinance.ShouldNotBeNull();
-		postFinance!.Data.ShouldNotBeNull();
-		postFinance.Data!.PostedStudentDueCount.ShouldBe(1);
-		postFinance.Data.SkippedEmployeeDueCount.ShouldBe(1);
-		postFinance.Data.ChargeRequestCount.ShouldBe(1);
-		postFinance.Data.Run.Status.ShouldBe(TransportFeeRunStatus.FinancePosted);
-
-		var studentDues = await GetAndReadAsync<Result<PagedResultDto<TransportFeeDueDto>>>(
-			$"/api/transport/members/{studentMember.Id}/dues?academicMediumId={mediumId}&pageNumber=1&pageSize=10");
-		studentDues.Data.ShouldNotBeNull();
-		var postedStudentDue = studentDues.Data!.Items.Single(due => due.FeeRunId == createdRun.Data.Id);
-		postedStudentDue.Status.ShouldBe(TransportFeeDueStatus.PostedToFinance);
-		postedStudentDue.ChargeCategoryId.ShouldBe(chargeCategoryId);
-		postedStudentDue.FinanceChargeRequestId.ShouldNotBeNull();
-		postedStudentDue.FinanceChargeLineId.ShouldNotBeNull();
-
-		var employeeDues = await GetAndReadAsync<Result<PagedResultDto<TransportFeeDueDto>>>(
-			$"/api/transport/members/{employeeMember.Id}/dues?academicMediumId={mediumId}&pageNumber=1&pageSize=10");
-		employeeDues.Data.ShouldNotBeNull();
-		var nativeEmployeeDue = employeeDues.Data!.Items.Single(due => due.FeeRunId == createdRun.Data.Id);
-		nativeEmployeeDue.Status.ShouldBe(TransportFeeDueStatus.Pending);
-		nativeEmployeeDue.FinanceChargeRequestId.ShouldBeNull();
 	}
 
 	[Fact]
@@ -1050,6 +1254,7 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		await AssignRouteStopsAsync(mediumId, assignedRoute.Id, stop.Id);
 		var vehicle = (await CreateVehicleAsync(mediumId, setup.VehicleTypeId, setup.FuelTypeId, UniqueRegistrationNo())).Data!;
 		var driverEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "DashboardDriver");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, driverEmployee.Id);
 		var driver = (await CreateTransportStaffAsync(mediumId, driverEmployee.Id, TransportStaffRole.Driver, "DL-DASH-001")).Data!;
 
 		var assignmentResponse = await Client.PostAsJsonAsync(
@@ -1135,6 +1340,23 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		invalidAiPlan.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}
 
+	private async Task<(Guid Id, string FirstName)> CreateTransportPassengerAsync()
+	{
+		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory, assignFeeStructure: false);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var students = await services.GetRequiredService<IRepository<Student, Guid>>().GetQueryableAsync();
+		var firstName = await students
+			.Where(student => student.Id == studentId)
+			.Select(student => student.FirstName)
+			.SingleAsync();
+		firstName.ShouldNotBeNullOrWhiteSpace();
+		await uow.CompleteAsync();
+		return (studentId, firstName!);
+	}
+
 	private async Task AssignRouteStopsAsync(Guid mediumId, Guid routeId, params Guid[] stopIds)
 	{
 		var response = await Client.PostAsJsonAsync(
@@ -1216,43 +1438,6 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	private Task<Guid> CreateChargeCategoryAsync(bool isApprovalRequired = true) =>
 		ChargeTestHelper.CreateChargeCategoryAsync(Client, isApprovalRequired, Factory.SeededAcademicYearId);
-
-	private async Task<TransportFeeConfigurationDto> EnsureActiveFeeConfigurationAsync(Guid mediumId, Guid chargeCategoryId)
-	{
-		var existing = await GetAndReadAsync<Result<TransportFeeConfigurationDto?>>(
-			$"/api/transport/fee-configuration?academicMediumId={mediumId}");
-		var input = new CreateUpdateTransportFeeConfigurationDto
-		{
-			ModelType = TransportFeeModelType.StopBased,
-			FeeFrequency = TransportFeeFrequency.Monthly,
-			ChargeCategoryId = chargeCategoryId,
-			EffectiveFrom = DateTime.UtcNow.Date,
-			IsActive = true,
-			Remarks = "Active transport billing regression configuration"
-		};
-
-		HttpResponseMessage response;
-		if (existing.Data == null)
-		{
-			response = await Client.PostAsJsonAsync(
-				$"/api/transport/fee-configuration?academicMediumId={mediumId}",
-				input,
-				JsonOptions);
-		}
-		else
-		{
-			response = await Client.PutAsJsonAsync(
-				$"/api/transport/fee-configuration/{existing.Data.Id}?academicMediumId={mediumId}",
-				input,
-				JsonOptions);
-		}
-
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var body = await response.Content.ReadFromJsonAsync<Result<TransportFeeConfigurationDto>>(JsonOptions);
-		body.ShouldNotBeNull();
-		body!.Data.ShouldNotBeNull();
-		return body.Data!;
-	}
 
 	private async Task<TransportMemberDto> CreateApprovedTransportMemberAsync(
 		Guid mediumId,
@@ -1362,10 +1547,10 @@ public class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	private async Task<(Guid VehicleTypeId, Guid FuelTypeId)> GetVehicleSetupAsync(Guid mediumId)
 	{
-		var vehicleTypes = await GetAndReadAsync<Result<List<TransportVehicleTypeDto>>>(
-			$"/api/transport/vehicle-types?academicMediumId={mediumId}");
-		var fuelTypes = await GetAndReadAsync<Result<List<TransportFuelTypeDto>>>(
-			$"/api/transport/fuel-types?academicMediumId={mediumId}");
+		var vehicleTypes = await GetAndReadAsync<Result<List<TransportOptionDto>>>(
+			$"/api/transport/vehicle-types/options?academicMediumId={mediumId}");
+		var fuelTypes = await GetAndReadAsync<Result<List<TransportOptionDto>>>(
+			$"/api/transport/fuel-types/options?academicMediumId={mediumId}");
 
 		vehicleTypes.Data.ShouldNotBeNull();
 		fuelTypes.Data.ShouldNotBeNull();

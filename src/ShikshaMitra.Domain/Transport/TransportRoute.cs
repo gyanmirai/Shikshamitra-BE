@@ -1,4 +1,6 @@
 using System;
+using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -6,6 +8,7 @@ namespace ShikshaMitra.Transport;
 
 public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string PlannerOriginKey = "CreatedInTransportPlanner";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public string RouteName { get; private set; } = string.Empty;
@@ -21,6 +24,11 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public DateTimeOffset? DropoffStartTime { get; private set; }
 	public DateTimeOffset? DropoffEndTime { get; private set; }
 	public TransportRecordStatus Status { get; private set; }
+	public bool IsPlanningDraft { get; private set; }
+	public DateTime? PublishedAt { get; private set; }
+
+	public string PublicationStatus => PublishedAt.HasValue ? "Published" : IsPlanningDraft ? "Draft" : "Legacy";
+	public bool IsManagedByPlanner => this.GetProperty<bool>(PlannerOriginKey);
 
 	private TransportRoute()
 	{
@@ -92,6 +100,58 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public void ChangeStatus(TransportRecordStatus status)
 	{
 		Status = status;
+	}
+
+	public static TransportRoute CreatePlanningDraft(Guid id, Guid? tenantId, Guid mediumId, string name, string code,
+		string? description, string? startPoint, string? endPoint)
+	{
+		EnsurePlanningEndpoints(startPoint, endPoint);
+		var route = new TransportRoute(id, tenantId, mediumId, name, code, string.Empty, 0, null, description,
+			startPoint!, endPoint!, null, null, null, null)
+		{
+			IsPlanningDraft = true,
+			Status = TransportRecordStatus.Inactive
+		};
+		route.SetProperty(PlannerOriginKey, true);
+		return route;
+	}
+
+	public void UpdatePlanningDetails(string name, string code, string? description, string? startPoint, string? endPoint)
+	{
+		EnsurePlanningEndpoints(startPoint, endPoint);
+		RouteName = name.Trim();
+		RouteCode = code.Trim().ToUpperInvariant();
+		Description = NormalizeNullable(description);
+		StartPoint = startPoint!.Trim();
+		EndPoint = endPoint!.Trim();
+	}
+
+	public void EnsurePlanningEndpoints() => EnsurePlanningEndpoints(StartPoint, EndPoint);
+
+	private static void EnsurePlanningEndpoints(string? startPoint, string? endPoint)
+	{
+		if (string.IsNullOrWhiteSpace(startPoint) || string.IsNullOrWhiteSpace(endPoint)
+			|| startPoint.Trim().Length > 100 || endPoint.Trim().Length > 100)
+		{
+			throw new BusinessException(TransportErrorCodes.RouteEndpointsRequired);
+		}
+	}
+
+	public void PublishPlanning(DateTime timestamp, string routeType, DateTimeOffset? pickupStart,
+		DateTimeOffset? pickupEnd, DateTimeOffset? dropStart, DateTimeOffset? dropEnd)
+	{
+		if (IsManagedByPlanner)
+		{
+			RouteType = routeType;
+			PickupStartTime = pickupStart;
+			PickupEndTime = pickupEnd;
+			DropoffStartTime = dropStart;
+			DropoffEndTime = dropEnd;
+			IsPlanningDraft = false;
+			Status = TransportRecordStatus.Active;
+		}
+
+		PublishedAt ??= timestamp;
 	}
 
 	private static string? NormalizeNullable(string? value)

@@ -72,6 +72,19 @@ public class TransportRoutesController(ITransportRouteAppService routeAppService
 		return Result.Success(stops);
 	}
 
+	[HttpGet("{routeId}/pricing-distance")]
+	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
+	public async Task<Result<TransportRouteStopDistanceDto?>> GetPricingDistance(Guid routeId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] Guid stopId) =>
+		Result.Success(await routeAppService.GetPricingDistanceAsync(routeId, academicYearId, academicMediumId, stopId));
+
+	[HttpPut("{routeId}/pricing-distance")]
+	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
+	public async Task<Result<TransportRouteStopDistanceDto>> SavePricingDistance(Guid routeId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] Guid stopId,
+		[FromBody] TransportRouteStopDistanceInputDto input) =>
+		Result.Success(await routeAppService.SavePricingDistanceAsync(routeId, academicYearId, academicMediumId, stopId, input));
+
 	[HttpPut("{routeId}/status")]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<TransportRouteDto>> ChangeRouteStatus(

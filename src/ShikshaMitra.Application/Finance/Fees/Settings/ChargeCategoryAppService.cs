@@ -173,9 +173,6 @@ public partial class ChargeCategoryAppService(
 		if (existingUses != null)
 		{
 			await UpdateStudentChargeLabelsAsync(chargeCategory, revision, existingUses.StudentCharges, updatedAt, reason!);
-			if (existingUses.EditableConfigurations.Count > 0)
-				await transportCategoryReferences.UpdateAsync(existingUses.EditableConfigurations, revision,
-					updatedAt.UtcDateTime, CurrentUser.Id, reason!);
 		}
 		await AuditSettingAsync(revision, "Charge category updated.");
 		return await ToResponseAsync(revision);
@@ -238,7 +235,6 @@ public partial class ChargeCategoryAppService(
 		var plan = await BuildExistingUsePlanAsync(category);
 		if (plan.HasVisibleStudentCharges)
 			impact.UsageAreas.Add("Student charges");
-		impact.UpdatableTransportConfigurationCount = plan.EditableConfigurations.Count;
 		impact.UpdatableStudentChargeCount = plan.StudentCharges.Count;
 		impact.ExistingUsesToken = plan.Count > 0 ? plan.Token : null;
 		var activeConfigurationCount = plan.VisibleConfigurations.Count(row => row.IsActive);

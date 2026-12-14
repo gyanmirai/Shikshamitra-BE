@@ -33,6 +33,12 @@ public interface IUserScopeAppService : IApplicationService
     /// <returns>Result containing deleted count, created count, and affected users</returns>
     Task<BulkScopeAssignmentResultDto> BulkAssignAsync(BulkScopeAssignmentDto input);
 
+    /// <summary>Reads active direct manual assignments within one academic year for editing.</summary>
+    Task<ManualAcademicScopeDto> GetManualAcademicScopeAsync(Guid userId, Guid academicYearId);
+
+    /// <summary>Replaces one user's active manual assignments against a current revision.</summary>
+    Task<BulkScopeAssignmentResultDto> UpdateManualAcademicScopeAsync(UpdateManualAcademicScopeDto input);
+
     /// <summary>
     /// Revokes a specific scope assignment.
     /// </summary>

@@ -23,7 +23,7 @@ public static class CalendarTestHelper
 	{
 		var input = new CreateUpdateEventTypeDto
 		{
-			Name = TestDataHelper.UniqueName(nameSuffix ?? "EvtType"),
+			Name = TestDataHelper.UniqueName(nameSuffix ?? "EvtType").Replace('_', ' '),
 			Color = "#FF5733",
 			Description = "Test event type",
 		};
@@ -64,7 +64,7 @@ public static class CalendarTestHelper
 	{
 		var input = new CreateUpdateHolidayTypeDto
 		{
-			Name = TestDataHelper.UniqueName(nameSuffix ?? "HolType"),
+			Name = TestDataHelper.UniqueName(nameSuffix ?? "HolType").Replace('_', ' '),
 			Color = "#00BFFF",
 			Description = "Test holiday type",
 		};

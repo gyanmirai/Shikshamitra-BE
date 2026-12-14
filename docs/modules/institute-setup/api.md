@@ -33,7 +33,8 @@ Existing JSON room commands remain compatible.
 `GET /api/institute-setup/rooms/{id}/image/file` returns authenticated binary bytes or 204 when absent, with private no-store and nosniff headers.
 Building floors expose grouped `roomCount`. Room placement conflicts use `RoomFloorLimitReached` under the Tenant Settings error prefix.
 Division room references are validated against the current tenant.
-Unassign current and retained historical division references before deleting a room; deletion does not silently clear academic records.
+Room deletion returns `ShikshaMitra.TenantSettings:RoomInUse` while a current division or lecture slot template uses the room.
+Archived divisions, lecture slot configurations and slot groups still block deletion when they retain a room reference.
 
 ### Building floor capacity errors
 
@@ -49,6 +50,11 @@ Every saved room on the floor counts. Moving or deleting the last room allows fl
 Preview and update require Academic Setup Edit and scope covering the whole board. The update rechecks usages in its transaction and returns HTTP 409 with `ShikshaMitra.TenantSettings:EducationBoardInUse` when any remain.
 
 ## Academic date updates
+
+`POST /api/app/academic-year` requires Academic Setup Add and tenant-wide scope to create a new year.
+`PUT /api/app/academic-year/{id}` requires Academic Setup Edit and scope covering the whole target year.
+`DELETE /api/app/academic-year/{id}` requires Academic Setup Delete and scope covering the whole target year.
+All three actions require a current school, and update and delete address only years owned by that school.
 
 `PUT /api/app/education-board/{id}` accepts `startDate` and `endDate` for unused boards. `PUT /api/app/academic-year/{id}` accepts `startYear` and `endYear`. Boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
 

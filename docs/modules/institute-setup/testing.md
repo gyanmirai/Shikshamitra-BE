@@ -51,6 +51,7 @@ Rules tests cover catalogue/field validation, academic prerequisites, numeric fi
 | File signatures, size/count limits, details and concurrency | `dotnet test test/ShikshaMitra.Domain.Tests --filter FullyQualifiedName~SchoolDocuments_Tests --artifacts-path .artifacts/school-documents-build` |
 | Direct application-call authorization | `dotnet test test/ShikshaMitra.Application.Tests --filter FullyQualifiedName~SchoolDocumentAuthorization_Tests --artifacts-path .artifacts/school-documents-build` |
 | Real HTTP CRUD/files, permissions, tenant isolation, retention and rollback | `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~SchoolDocumentsApi_Tests --artifacts-path .artifacts/school-documents-build` |
+| Persisted audit activity without attachment bytes and private file delivery | `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~SchoolDocumentUploadAuditApi_Tests --artifacts-path .artifacts/school-documents-build` |
 | PostgreSQL migration, real blob rollback, concurrent saves and retained bytes | `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~SchoolDocumentsPostgresApi_Tests --artifacts-path .artifacts/school-documents-build` |
 | Browser bridge | `dotnet run --project scripts/testing/school-documents-bridge/SchoolDocumentsBridge.csproj --artifacts-path .artifacts/school-documents-build --no-launch-profile` |
 
@@ -78,6 +79,7 @@ The room migration script and EF model consistency were checked locally. Applyin
 ### Building floor capacity
 
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~BuildingRoomCapacityApi_Tests|FullyQualifiedName~RoomTransportApi_Tests" --artifacts-path .artifacts/room-capacity-validation` for the HTTP capacity and room-command regressions.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter RoomTemplateHistoryApi_Tests --artifacts-path .artifacts/room-history` for room deletion with active or archived lecture slot references and the unreferenced room control.
 `BuildingRoomCapacityApi_Tests` uses disposable SQLite and the production HTTP pipeline with development exception details and stack traces disabled.
 It also verifies independent View, Add, and Delete grants, successful Add-only responses, and tenant isolation at the Building endpoints.
 `BuildingAuthorization_Tests` verifies the exact action check before any storage access from a direct application-service call.
@@ -179,6 +181,10 @@ Add or update tests when a change affects these areas.
 
 ## Academic Setup validation checks
 
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AcademicYearWriteApi_Tests` for exact year write grants, tenant-wide creation scope, whole-year edit and delete scope, and school ownership.
+The default fixture uses disposable SQLite.
+Set `ACADEMIC_YEAR_WRITE_TEST_POSTGRES` to a fresh, empty loopback `academic_tests_write_*` database to exercise the same HTTP scenarios on PostgreSQL.
+
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~DivisionCreationApi_Tests|FullyQualifiedName~AcademicSetupValidationApi_Tests" --artifacts-path .artifacts/division-regression` for division/standard duplicate responses, whitespace/case normalization, literal names, self edits, failed rename persistence, tenant filtering and optional-room persistence. These tests use disposable SQLite through the production HTTP pipeline; they do not establish PostgreSQL deployment acceptance or simultaneous-request uniqueness.
 
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter AcademicSetupValidationApi_Tests --artifacts-path .artifacts/academic-setup-validation`. The disposable SQLite HTTP tests cover exact/case/padded duplicates, rejected rename persistence, self-edits, different stages, literal SQL wildcard characters, and preserved room allocations after an update omits the field.
@@ -195,6 +201,7 @@ The browser bridge starts with `dotnet run --project test/browser/academic-setup
 | --- | --- |
 | Repository/service tenant boundary, assignment validation, times and deletion dependencies | `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~ShiftTenant\|FullyQualifiedName~ShiftManagementAppService_Tests\|FullyQualifiedName~StandardAppService_Tests" --artifacts-path .artifacts/shift-isolation` |
 | HTTP creation, forged tenant payload/header, foreign CRUD, standard assignment and anonymous denial | `dotnet test test/ShikshaMitra.HttpApi.Tests --filter ShiftTenantApi_Tests --artifacts-path .artifacts/shift-http` |
+| Active and archived class assignments prevent shift deletion with the same error | `dotnet test test/ShikshaMitra.HttpApi.Tests --filter SchoolShiftHistoryApi_Tests --artifacts-path .artifacts/shift-http` |
 | PostgreSQL migration preservation and rollback | Set `SHIFT_TEST_POSTGRES` to a new loopback `shift_isolation_tests_*` database connection, then run the HTTP test project with filter `ShiftTenantPostgresMigration_Tests` |
 | Disposable real-backend browser bridge | `dotnet run --project test/browser/shift-isolation/ShiftIsolation.csproj --artifacts-path .artifacts/shift-browser-build` |
 

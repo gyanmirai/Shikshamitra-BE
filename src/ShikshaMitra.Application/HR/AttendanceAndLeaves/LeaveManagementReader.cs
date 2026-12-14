@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
@@ -145,6 +146,8 @@ public partial class LeaveManagementReader(
 
 	private async Task<Dictionary<Guid, LeaveManagementUnits>> BuildUnitLookupAsync(IReadOnlyCollection<EmployeeLeave> leaves)
 	{
+		using var batch = readSafeLeaveUnitResolver.BeginReadBatch(
+			leaves.Select(leave => leave.Employee).OfType<Employee>().DistinctBy(employee => employee.Id));
 		var result = new Dictionary<Guid, LeaveManagementUnits>();
 		var unitCache = new Dictionary<ReadSafeLeaveUnitCacheKey, decimal>();
 		foreach (var leave in leaves)

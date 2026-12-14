@@ -29,6 +29,7 @@ namespace ShikshaMitra.TenantSettings;
 public class AcademicSetupValidationFactory : ShikshaMitraApiTestFactory
 {
 	protected override bool InitializeTestData => false;
+	protected virtual bool SeedHierarchyTransactionally => false;
 
 	public async Task<Guid> SeedStageAsync(Guid? tenantId = null) => (await SeedHierarchyAsync(tenantId, true)).StageId;
 
@@ -57,7 +58,7 @@ public class AcademicSetupValidationFactory : ShikshaMitraApiTestFactory
 		tenantId ??= Guid.Parse(TestAuthHandler.TestTenantId);
 		using var scope = Services.CreateScope();
 		var services = scope.ServiceProvider;
-		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: SeedHierarchyTransactionally);
 		var currentTenant = services.GetRequiredService<ICurrentTenant>();
 		using (currentTenant.Change(null))
 		{

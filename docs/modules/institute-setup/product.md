@@ -166,5 +166,6 @@ Setup does not restore grants, seed removed permissions or overwrite credentials
 
 School shifts continue to describe academic sessions and class scheduling.
 Editing or deleting a school shift cannot change employee work schedules.
-Only class dependencies prevent school-shift deletion.
+A school shift cannot be deleted while an active or archived class references it.
+Archiving a class retains its shift assignment.
 Employee assignment and attendance behavior belongs to [HR](../hr/product.md#employee-work-shifts).

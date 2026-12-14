@@ -178,19 +178,69 @@ public class LeaveWorkCalendarUnitService_Tests
 		ex.Code.ShouldBe(HRErrorCodes.DefaultPayrollPolicyRequired);
 	}
 
-	[Fact]
-	public async Task LeaveReadUnits_Should_Fallback_When_Default_Payroll_Policy_Is_Missing()
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task LeaveReadUnits_Should_Fallback_When_Default_Payroll_Policy_Is_Missing(bool useBatch)
 	{
 		var setup = await WithUnitOfWorkAsync(() => CreateSetupAsync(createPayrollPolicy: false));
 
-		var units = await WithUnitOfWorkAsync(() => _readSafeUnitResolver.CalculateUnitsForReadAsync(
-			setup.EmployeeId,
-			new DateTime(2026, 6, 19),
-			new DateTime(2026, 6, 30),
-			halfDay: false,
-			setup.AcademicYearId));
+		var units = await WithUnitOfWorkAsync(async () =>
+		{
+			var employee = await _employeeRepository.GetAsync(setup.EmployeeId);
+			using var batch = useBatch ? _readSafeUnitResolver.BeginReadBatch([employee]) : null;
+			return await _readSafeUnitResolver.CalculateUnitsForReadAsync(
+				setup.EmployeeId, new DateTime(2026, 6, 19), new DateTime(2026, 6, 30), halfDay: false,
+				setup.AcademicYearId);
+		});
 
 		units.ShouldBe(10m);
+	}
+
+	[Fact]
+	public async Task Batched_Leave_Units_Use_The_Employee_Assignment_For_Each_Month()
+	{
+		var setup = await WithUnitOfWorkAsync(() => CreateSetupAsync());
+		var julyStart = new DateTime(2026, 7, 1);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var attendance = (await _attendancePolicyRepository.GetListAsync(
+				policy => policy.AcademicYearId == setup.AcademicYearId)).ShouldHaveSingleItem();
+			var calendar = new WorkCalendarPolicy(
+				_guidGenerator.Create(), _currentTenant.Id, setup.AcademicYearId, "July staff assignment calendar",
+				HrPolicyStatus.Active, julyStart, new DateTime(2027, 3, 31),
+				Settings.AttendanceWeeklyOffPattern.Sunday, [], WorkCalendarHolidaySyncMode.Snapshot);
+			await _workCalendarPolicyRepository.InsertAsync(calendar, autoSave: true);
+			await _workCalendarHolidayRepository.InsertAsync(new WorkCalendarHoliday(
+				_guidGenerator.Create(), _currentTenant.Id, setup.AcademicYearId, calendar.Id,
+				new DateOnly(2026, 7, 6), new DateOnly(2026, 7, 6), "July assignment holiday",
+				WorkCalendarHolidaySource.Manual, calendarHolidayId: null, isIncluded: true, notes: null), autoSave: true);
+			var payroll = await _payrollPolicyRepository.InsertAsync(new PayrollPolicy(
+				_guidGenerator.Create(), _currentTenant.Id, setup.AcademicYearId, calendar.Id, "July staff payroll assignment",
+				HrPolicyStatus.Active, isDefault: false, DayCalculationType.WorkingDays, manualDays: null,
+				manualMonthDays: [], SaturdayWorkPolicy.Off, holidayOverrides: []), autoSave: true);
+			await GetRequiredService<IRepository<HrPolicyAssignment, Guid>>().InsertAsync(new HrPolicyAssignment(
+				_guidGenerator.Create(), _currentTenant.Id, setup.AcademicYearId, HrPolicyAssignmentTargetType.Employee,
+				setup.EmployeeId.ToString("D"), "July assignment", attendance.Id, payroll.Id, setup.LeavePolicyId,
+				julyStart, effectiveTo: null, isActive: true), autoSave: true);
+		});
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var employee = await _employeeRepository.GetAsync(setup.EmployeeId);
+			using var batch = _readSafeUnitResolver.BeginReadBatch([employee]);
+			var juneSaturday = new DateTime(2026, 6, 27);
+			var julySaturday = new DateTime(2026, 7, 4);
+			var julyHoliday = new DateTime(2026, 7, 6);
+			(await _readSafeUnitResolver.CalculateUnitsForReadAsync(
+				setup.EmployeeId, juneSaturday, juneSaturday, halfDay: true, setup.AcademicYearId)).ShouldBe(0.5m);
+			(await _readSafeUnitResolver.CalculateUnitsForReadAsync(
+				setup.EmployeeId, julySaturday, julySaturday, halfDay: false, setup.AcademicYearId)).ShouldBe(0m);
+			(await _readSafeUnitResolver.CalculateUnitsForReadAsync(
+				setup.EmployeeId, julyHoliday, julyHoliday, halfDay: false, setup.AcademicYearId)).ShouldBe(0m);
+			(await _readSafeUnitResolver.CalculateUnitsForReadAsync(
+				setup.EmployeeId, juneSaturday, juneSaturday, halfDay: false, setup.AcademicYearId)).ShouldBe(1m);
+		});
 	}
 
 	[Fact]

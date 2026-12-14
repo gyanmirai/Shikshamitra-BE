@@ -1,10 +1,13 @@
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.AcademicYears;
 using System;
 using System.Threading.Tasks;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.TenantSettings.AcademicYears;
@@ -12,7 +15,8 @@ namespace ShikshaMitra.TenantSettings.AcademicYears;
 [Authorize]
 public class AcademicYearAppService(
 	IAcademicYearRepository academicYearRepository,
-	AcademicYearManager academicYearManager)
+	AcademicYearManager academicYearManager,
+	IUserScopeAccessService scopeAccess)
 	:
 		CrudAppService<AcademicYear, AcademicYearDto, Guid, PagedAndSortedResultRequestDto,
 			CreateUpdateAcademicYearDto>(academicYearRepository),
@@ -20,6 +24,7 @@ public class AcademicYearAppService(
 {
 	public override async Task<AcademicYearDto> CreateAsync(CreateUpdateAcademicYearDto input)
 	{
+		await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Add);
 		AcademicYear academicYear = await academicYearManager.CreateAsync(
 			input.Name,
 			input.StartYear,
@@ -32,8 +37,27 @@ public class AcademicYearAppService(
 
 	public override async Task<AcademicYearDto> UpdateAsync(Guid id, CreateUpdateAcademicYearDto input)
 	{
-		AcademicYear academicYear = await academicYearRepository.GetAsync(id);
+		var tenantId = await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Edit, id);
+		var academicYear = await academicYearRepository.GetAsync(year => year.Id == id && year.TenantId == tenantId);
 		await academicYearManager.UpdateAsync(academicYear, input.Name, input.StartYear, input.EndYear);
 		return ObjectMapper.Map<AcademicYear, AcademicYearDto>(academicYear);
+	}
+
+	public override async Task DeleteAsync(Guid id)
+	{
+		var tenantId = await AuthorizeYearWriteAsync(ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Delete, id);
+		var academicYear = await academicYearRepository.GetAsync(year => year.Id == id && year.TenantId == tenantId);
+		await academicYearRepository.DeleteAsync(academicYear);
+	}
+
+	private async Task<Guid> AuthorizeYearWriteAsync(string permission, Guid? academicYearId = null)
+	{
+		await AuthorizationService.CheckAsync(permission);
+		var tenantId = CurrentTenant.Id ?? throw new AbpAuthorizationException();
+		var scope = await scopeAccess.GetCurrentUserScopeAsync();
+		if (scope.TenantId != tenantId || !scope.HasAcademicYearWideScope(academicYearId))
+			throw new AbpAuthorizationException();
+
+		return tenantId;
 	}
 }

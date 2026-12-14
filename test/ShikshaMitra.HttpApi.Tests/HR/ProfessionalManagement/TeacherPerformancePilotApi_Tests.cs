@@ -9,6 +9,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.Permissions;
@@ -16,6 +18,7 @@ using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Xunit;
 using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.TeacherPerformancePilot;
 
@@ -54,6 +57,34 @@ public partial class TeacherPerformancePilotApi_Tests(TeacherPerformancePilotApi
 		using var client = As(tenantId, Guid.NewGuid());
 		using var response = await client.GetAsync($"/api/hr/professional-management/{route}");
 		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Pilot_context_is_unavailable_when_the_current_staff_link_is_ambiguous()
+	{
+		var school = await factory.SeedAsync();
+		var config = Factory.Services.GetRequiredService<IConfiguration>();
+		config[$"TeacherPerformancePilot:Tenants:{school.Tenant:D}:Mode"] = "Synthetic";
+		config[$"TeacherPerformancePilot:Tenants:{school.Tenant:D}:Coaching"] = "true";
+		using var teacher = As(school.Tenant, school.Teacher.User);
+		using var mentor = As(school.Tenant, school.Mentor.User);
+		using var before = await teacher.GetAsync($"{Root}/context");
+		before.StatusCode.ShouldBe(HttpStatusCode.OK, await before.Content.ReadAsStringAsync());
+
+		await factory.InAsync(school.Tenant, async services =>
+		{
+			var duplicate = await services.GetRequiredService<IEmployeeRepository>().GetAsync(school.Successor.Staff);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			// A legacy employee can have a separate primary key and Identity link.
+			db.Entry(duplicate).Property(x => x.UserId).CurrentValue = school.Teacher.User;
+			await db.SaveChangesAsync();
+		});
+
+		using var ambiguous = await teacher.GetAsync($"{Root}/context");
+		ambiguous.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await ambiguous.Content.ReadAsStringAsync());
+		using var unaffected = await mentor.GetAsync($"{Root}/cohort/years");
+		unaffected.StatusCode.ShouldBe(HttpStatusCode.OK, await unaffected.Content.ReadAsStringAsync());
 	}
 
 	[Fact]

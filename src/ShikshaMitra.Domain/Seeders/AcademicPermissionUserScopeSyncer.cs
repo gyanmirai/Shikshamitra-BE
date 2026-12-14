@@ -148,9 +148,12 @@ public class AcademicPermissionUserScopeSyncer(
 			obsoleteScopes.Count);
 	}
 
-	internal static bool IsDerivedScope(UserScopeAssignment assignment) =>
-		string.Equals(assignment.Description, DerivedScopeDescription, StringComparison.Ordinal) ||
-		string.Equals(assignment.Description, LegacyAcademicPermissionScopeDescription, StringComparison.Ordinal);
+	public static bool IsDerivedScope(UserScopeAssignment assignment) =>
+		IsDerivedDescription(assignment.Description);
+
+	public static bool IsDerivedDescription(string? description) =>
+		string.Equals(description, DerivedScopeDescription, StringComparison.Ordinal) ||
+		string.Equals(description, LegacyAcademicPermissionScopeDescription, StringComparison.Ordinal);
 
 	private async Task<HashSet<ScopeKey>> BuildDesiredScopesAsync()
 	{

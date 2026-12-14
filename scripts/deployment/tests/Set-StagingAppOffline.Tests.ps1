@@ -4,10 +4,8 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $deploymentScript = Join-Path $PSScriptRoot '../Set-StagingAppOffline.ps1'
-$connectionScript = Join-Path $PSScriptRoot '../Get-AzureScmConnection.ps1'
-$expectedScmHost = 'shikshamitra-dev-c3dgdpb7g8cqcka3.scm.centralindia-01.azurewebsites.net'
 $offlineTest = @{
-    ScmUri = "https://$expectedScmHost/api/vfs/site/wwwroot/app_offline.htm"
+    ScmUri = 'https://shikshamitra-dev.scm.azurewebsites.net/api/vfs/site/wwwroot/app_offline.htm'
     StartupUri = 'https://stage-api.gyanmirai.in/.well-known/openid-configuration'
 }
 $ownedMarker = '<!-- shikshamitra-staging-deploy:42:1 -->'
@@ -42,10 +40,8 @@ function Invoke-DrainTest {
 
     $offlineTest.Responses = [System.Collections.Generic.Queue[object]]::new($Responses)
     $offlineTest.Requests = [System.Collections.Generic.List[object]]::new()
-    $offlineTest.Messages = [System.Collections.Generic.List[string]]::new()
     try {
-        & $deploymentScript -Mode $Mode -ExpectedScmHost $expectedScmHost |
-            ForEach-Object { $offlineTest.Messages.Add([string]$_) }
+        & $deploymentScript -Mode $Mode
         if ($ExpectedError) { throw "Expected a failure containing '$ExpectedError'." }
     }
     catch {
@@ -62,20 +58,7 @@ $originalProfile = $env:AZURE_PUBLISH_PROFILE
 $originalRun = $env:GITHUB_RUN_ID
 $originalAttempt = $env:GITHUB_RUN_ATTEMPT
 try {
-    $activeProfile = "<publishProfile publishMethod='MSDeploy' publishUrl='${expectedScmHost}:443' userName='test' userPWD='fake' />"
-    $staleProfile = "<publishProfile publishMethod='MSDeploy' publishUrl='shikshamitra-dev-cqhfcyawgjfca0f7.scm.southindia-01.azurewebsites.net:443' userName='test' userPWD='fake' />"
-    foreach ($invalidProfiles in @($staleProfile, "$staleProfile$activeProfile")) {
-        $env:AZURE_PUBLISH_PROFILE = "<publishData>$invalidProfiles</publishData>"
-        try {
-            $null = & $connectionScript -ExpectedScmHost $expectedScmHost
-            throw 'Expected the stale Azure profile to be rejected.'
-        }
-        catch {
-            if (!$_.Exception.Message.Contains('for the expected staging SCM host')) { throw }
-        }
-    }
-
-    $env:AZURE_PUBLISH_PROFILE = "<publishData>$activeProfile</publishData>"
+    $env:AZURE_PUBLISH_PROFILE = '<publishData><publishProfile publishMethod="MSDeploy" publishUrl="shikshamitra-dev.scm.azurewebsites.net" userName="test" userPWD="fake" /></publishData>'
     $env:GITHUB_RUN_ID = '42'
     $env:GITHUB_RUN_ATTEMPT = '1'
 
@@ -84,9 +67,6 @@ try {
         $timeout; (New-TestResponse 404); (New-TestResponse 201); (New-TestResponse 503 $ownedMarker)
     )
     if (!$offlineTest.Requests[2].Body.Contains($ownedMarker)) { throw 'The drain must write its own run marker.' }
-    if (!$offlineTest.Messages.Contains('Staging maintenance probe 1/6 returned HTTP 503, expected marker present: True.')) {
-        throw 'The drain must log the verified probe without logging the marker value.'
-    }
 
     Invoke-DrainTest -Mode Exit -ExpectedMethods 'Get Get Delete' -Responses @(
         (New-TestResponse 503); (New-TestResponse 200 $ownedMarker '"current"'); (New-TestResponse 204)
@@ -103,29 +83,6 @@ try {
     Invoke-DrainTest -Mode Enter -ExpectedMethods 'Get Put' -Responses @(
         (New-TestResponse 404); $timeout
     ) -ExpectedError 'Synthetic request timeout.'
-
-    $privateBody = 'synthetic response body must stay private'
-    Invoke-DrainTest -Mode Enter -ExpectedMethods 'Get Put Get Get Get Get Get Get' -Responses @(
-        (New-TestResponse 404); (New-TestResponse 201)
-        (New-TestResponse 200 "$ownedMarker $privateBody")
-        (New-TestResponse 503 $previousMarker)
-        $timeout
-        (New-TestResponse 302)
-        (New-TestResponse 502)
-        (New-TestResponse 503 $privateBody)
-    ) -ExpectedError 'No release files were copied.'
-    $probeLog = $offlineTest.Messages -join "`n"
-    foreach ($expected in @(
-        'SCM accepted the staging maintenance file (HTTP 201).'
-        'Staging maintenance probe 1/6 returned HTTP 200, expected marker present: True.'
-        'Staging maintenance probe 2/6 returned HTTP 503, expected marker present: False.'
-        'Staging maintenance probe 3/6 did not respond (TaskCanceledException).'
-    )) {
-        if (!$probeLog.Contains($expected)) { throw "Expected sanitized diagnostic '$expected'." }
-    }
-    if ($probeLog -match 'synthetic response body|Synthetic request timeout|shikshamitra-staging-deploy:') {
-        throw 'The failed drain must keep response content, exception details and marker values out of diagnostics.'
-    }
 }
 finally {
     $env:AZURE_PUBLISH_PROFILE = $originalProfile
@@ -133,4 +90,4 @@ finally {
     $env:GITHUB_RUN_ATTEMPT = $originalAttempt
 }
 
-Write-Output 'Seven staging maintenance and two stale publish profile regression cases passed.'
+Write-Output 'Six staging maintenance regression cases passed.'

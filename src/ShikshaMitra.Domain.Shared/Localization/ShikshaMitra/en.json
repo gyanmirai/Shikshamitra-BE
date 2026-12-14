@@ -517,7 +517,7 @@
         "ShikshaMitra.TenantSettings:FloorInUse": "Move or delete the rooms assigned to {FloorName} before editing or removing this floor.",
         "ShikshaMitra.TenantSettings:FirstFloorCannotBeRemoved": "Keep the first floor when editing this building.",
         "ShikshaMitra.TenantSettings:InvalidAcademicOrder": "The stage, class or division list changed. Refresh the list and submit every item once in the required order.",
-        "ShikshaMitra.TenantSettings:RoomInUse": "Unassign divisions before deleting this room. Rooms referenced by historical divisions must be retained.",
+        "ShikshaMitra.TenantSettings:RoomInUse": "This room is assigned to a division or a lecture slot template. Remove current assignments before deleting it. Archived records may still require the room.",
         "ShikshaMitra.TenantSettings:RoomFeatureInUse": "Remove this feature from all rooms before deleting it.",
         "ShikshaMitra.TenantSettings:DuplicateRoomFeature": "A feature with this name already exists.",
         "SM:EntranceExamSlot:001": "Start time must be before end time. Provided start date: {startDate}, end date: {endDate}.",

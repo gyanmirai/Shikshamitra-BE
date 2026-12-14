@@ -33,7 +33,8 @@ Existing JSON room commands remain compatible.
 `GET /api/institute-setup/rooms/{id}/image/file` returns authenticated binary bytes or 204 when absent, with private no-store and nosniff headers.
 Building floors expose grouped `roomCount`. Room placement conflicts use `RoomFloorLimitReached` under the Tenant Settings error prefix.
 Division room references are validated against the current tenant.
-Unassign current and retained historical division references before deleting a room; deletion does not silently clear academic records.
+Room deletion returns `ShikshaMitra.TenantSettings:RoomInUse` while a current division or lecture slot template uses the room.
+Archived divisions, lecture slot configurations and slot groups still block deletion when they retain a room reference.
 
 ### Building floor capacity errors
 

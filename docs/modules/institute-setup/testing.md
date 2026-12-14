@@ -79,6 +79,7 @@ The room migration script and EF model consistency were checked locally. Applyin
 ### Building floor capacity
 
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~BuildingRoomCapacityApi_Tests|FullyQualifiedName~RoomTransportApi_Tests" --artifacts-path .artifacts/room-capacity-validation` for the HTTP capacity and room-command regressions.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter RoomTemplateHistoryApi_Tests --artifacts-path .artifacts/room-history` for room deletion with active or archived lecture slot references and the unreferenced room control.
 `BuildingRoomCapacityApi_Tests` uses disposable SQLite and the production HTTP pipeline with development exception details and stack traces disabled.
 It also verifies independent View, Add, and Delete grants, successful Add-only responses, and tenant isolation at the Building endpoints.
 `BuildingAuthorization_Tests` verifies the exact action check before any storage access from a direct application-service call.

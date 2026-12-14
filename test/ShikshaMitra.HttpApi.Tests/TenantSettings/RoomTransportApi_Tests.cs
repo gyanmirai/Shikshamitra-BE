@@ -36,6 +36,59 @@ public class RoomTransportApi_Tests(RoomTransportTestFactory factory) : IClassFi
 	private static readonly byte[] Png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=");
 	private static readonly byte[] Jpg = [255, 216, 255, 224, 0, 0, 0, 0, 0, 0, 0, 0];
 
+	[Theory]
+	[InlineData("detail")]
+	[InlineData("list")]
+	[InlineData("search")]
+	[InlineData("column filter")]
+	public async Task Reads_keep_legacy_rooms_without_exposing_foreign_floor_names(string read)
+	{
+		var (client, input) = await ClientAsync();
+		using var owner = client;
+		var (other, foreignInput) = await ClientAsync();
+		using var foreign = other;
+		using var foreignSaved = await foreign.PostAsJsonAsync(Url, foreignInput, Json);
+		foreignSaved.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var foreignRoom = (await foreignSaved.Content.ReadFromJsonAsync<RoomDto>(Json))!;
+		using var ownSaved = await owner.PostAsJsonAsync(Url, input, Json);
+		ownSaved.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var ownRoom = (await ownSaved.Content.ReadFromJsonAsync<RoomDto>(Json))!;
+		var tenantId = Guid.Parse(owner.DefaultRequestHeaders.GetValues(TestAuthHandler.TestTenantIdHeader).Single());
+		using (var scope = factory.Services.CreateScope())
+		{
+			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var legacyRoom = await db.Set<Room>().SingleAsync(room => room.Id == ownRoom.Id);
+			legacyRoom.BuildingId = foreignInput.BuildingId;
+			legacyRoom.FloorId = foreignInput.FloorId;
+			await unit.CompleteAsync();
+		}
+		owner.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.InstituteSetup.RoomManagement.View);
+
+		(await foreign.GetFromJsonAsync<RoomDto>($"{Url}/{foreignRoom.Id}", Json))!.FloorName.ShouldBe("Ground");
+		(await owner.GetAsync($"{Url}/{foreignRoom.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		if (read == "detail")
+		{
+			var detail = (await owner.GetFromJsonAsync<RoomDto>($"{Url}/{ownRoom.Id}", Json))!;
+			detail.FloorName.ShouldBeNull();
+			detail.BuildingName.ShouldBeNull();
+			return;
+		}
+		var column = Uri.EscapeDataString("[{\"column\":\"floorName\",\"type\":\"equals\",\"value\":\"Ground\"}]");
+		var request = read switch { "search" => $"{Url}?filter=Ground", "column filter" => $"{Url}?columnFilters={column}", _ => Url };
+		var page = (await owner.GetFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<RoomDto>>(request, Json))!;
+		page.TotalCount.ShouldBe(read == "list" ? 1 : 0);
+		if (read == "list")
+		{
+			var row = page.Items.Single();
+			row.Id.ShouldBe(ownRoom.Id);
+			row.FloorName.ShouldBeNull();
+			row.BuildingName.ShouldBeNull();
+		}
+	}
+
 	[Fact]
 	public async Task Column_filters_combine_OR_within_a_column_AND_across_columns_before_count_and_paging()
 	{

@@ -23,6 +23,8 @@ Hierarchy projections omit stage banner bytes; School Identity owns the separate
 Room lists support server pagination/search/sorting and bounded `columnFilters` JSON.
 Up to ten filters combine OR within one column and AND across columns; string operators are `contains`, `equals`, `startsWith` and `endsWith`, and numeric operators are `equals`, `greaterThan`, `lessThan` and `between` with `min`/`max`.
 Supported text columns are room, building, floor, room-type names and the comma-joined features; numeric columns are capacity and total benches.
+Room list and detail responses resolve floor names through the room's tenant-visible building.
+An invalid legacy floor reference leaves the room visible with a null floor name, and its unrelated floor name cannot match a text search or column filter.
 Unsupported filters and sorting fields fail validation instead of filtering only a returned page.
 
 `POST /api/institute-setup/rooms` and `PUT /api/institute-setup/rooms/{id}` accept multipart form field `input` containing room-command JSON and optional binary `image`.
@@ -220,6 +222,8 @@ The base route is `api/institute-setup/school-identity`. Configuration operation
 | GET branding/logo | Authenticated school-default logo bytes, or 204 when absent/hidden |
 | GET branding/banner | Authenticated school-default banner bytes, or 204 when absent/hidden |
 
+School Identity upload audit records include the operation and asset context, and omit the original filename and image bytes.
+
 Branding metadata reads the current tenant's persisted Institute Setup name, postal address and public school contact text, omits empty address components, and normalizes legacy location objects to display text. `schoolPhone` and `schoolEmail` reuse `ContactNumber` and `Email`; `schoolWebsite` reads the optional existing `Website` key. A missing institute name falls back to the tenant name; missing address/contact/website data remains empty. The existing tenant load supplies these fields without another query. It requires no School Identity management grant and exposes no setup drafts, private account credentials or principal signature.
 
 Branding images use `Cache-Control: private, no-cache`, tenant-and-asset-specific ETags, and `Vary: Authorization, Cookie, __tenant`.
@@ -285,7 +289,9 @@ These validations require no schema migration.
 | `ShikshaMitra.TenantSettings:FloorRoomLimitBelowUsage` | The requested floor limit is below the number of saved rooms |
 
 Both business errors use HTTP 400 ProblemDetails with `errorCode`, a localized `detail`, and `BuildingId`, `FloorId`, `FloorName`, `RoomLimit` and `RoomCount` in its top-level `data` object.
-Room writes keep the existing Room Management Add policy; building reads require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View` and building updates require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`.
+Room writes use Room Management Add.
+Building list and detail require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View`, create and update require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`, and removal requires `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Delete`.
+The Building application service checks these actions directly, and callers with Add receive the saved building and its floor counts after a create or update.
 
 Room create/update DTOs accept optional `columnRows`, an ordered array of bench-row counts per column.
 When supplied, the domain allows 0 to 50 columns and 0 to 20 students per bench; each configured column still requires 1 to 100 rows.

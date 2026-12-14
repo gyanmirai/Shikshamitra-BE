@@ -24,6 +24,7 @@ public interface IRunPayrollAppService : IApplicationService
 	/// Generate and lock payroll for a month
 	/// </summary>
 	Task<PayrollLockResponse> LockPayrollAsync(RunPayrollRequest request);
+	Task<PayrollLockResponse?> GetLockResultAsync(Guid operationId);
 
 	/// <summary>
 	/// Marks selected employee payroll rows as reviewed for the month.

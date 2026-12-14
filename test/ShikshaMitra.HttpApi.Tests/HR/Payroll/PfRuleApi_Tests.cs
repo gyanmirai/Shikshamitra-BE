@@ -20,6 +20,30 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 
 	public PfRuleApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
+	[Fact]
+	public async Task Available_month_and_search_are_applied_before_paging()
+	{
+		var eligible = BuildCreateDto();
+		eligible.EffectiveFrom = new DateTime(2030, 5, 1);
+		eligible.EffectiveTo = new DateTime(2030, 5, 31);
+		var later = BuildCreateDto();
+		later.EffectiveFrom = new DateTime(2030, 5, 15);
+		later.EffectiveTo = new DateTime(2030, 6, 30);
+		(await Client.PostAsJsonAsync(BaseUrl, eligible, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Created);
+		(await Client.PostAsJsonAsync(BaseUrl, later, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Created);
+
+		var may = await Client.GetFromJsonAsync<PaginatedPfRuleResponseDto>(
+			$"{BaseUrl}?effectiveMonth=2030-05&search={Uri.EscapeDataString(eligible.Code)}", JsonOptions);
+		may!.TotalCount.ShouldBe(1);
+		may.Items.Single().Code.ShouldBe(eligible.Code);
+		var excluded = await Client.GetFromJsonAsync<PaginatedPfRuleResponseDto>(
+			$"{BaseUrl}?effectiveMonth=2030-05&search={Uri.EscapeDataString(later.Code)}", JsonOptions);
+		excluded!.TotalCount.ShouldBe(0);
+		var june = await Client.GetFromJsonAsync<PaginatedPfRuleResponseDto>(
+			$"{BaseUrl}?effectiveMonth=2030-06&search={Uri.EscapeDataString(later.Code)}", JsonOptions);
+		june!.Items.Single().Code.ShouldBe(later.Code);
+	}
+
 	#region Tier 0 — Critical
 
 	[Fact]

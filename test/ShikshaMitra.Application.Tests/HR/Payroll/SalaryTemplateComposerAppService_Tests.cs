@@ -29,6 +29,39 @@ public class SalaryTemplateComposerAppService_Tests
 	}
 
 	[Fact]
+	public async Task Preview_uses_the_professional_tax_rule_in_force_on_day_one()
+	{
+		using (_currentTenant.Change(Guid.NewGuid()))
+		{
+			var basic = await WithUnitOfWorkAsync(() => InsertEarningAsync("Basic"));
+			var deduction = await WithUnitOfWorkAsync(() => InsertDeductionAsync("Professional Tax"));
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var slabs = GetRequiredService<IProfessionalTaxRepository>();
+				await slabs.InsertAsync(new ProfessionalTax(Guid.NewGuid(), _currentTenant.Id, "IN-GJ",
+					new DateTime(2026, 9, 1), new DateTime(2026, 9, 14), 0m, null, 100m));
+				await slabs.InsertAsync(new ProfessionalTax(Guid.NewGuid(), _currentTenant.Id, "IN-GJ",
+					new DateTime(2026, 9, 15), null, 0m, null, 200m));
+			});
+			var request = new PreviewSalaryTemplateRequestDto
+			{
+				SalaryBasis = "GROSS", MonthlyAmount = 20_000m, EffectiveMonth = new(2026, 9, 1),
+				EsiManagementMode = "EXTERNAL", EsiExternalReason = "External for this fixture.",
+				Rules =
+				[
+					new() { ComponentId = basic.Id, LineKind = "EARNING", SemanticType = "BASIC",
+						FormulaType = "PERCENTAGE_OF_GROSS", Value = 100m },
+					new() { ComponentId = deduction.Id, LineKind = "DEDUCTION", SemanticType = "PROFESSIONAL_TAX",
+						FormulaType = "PROFESSIONAL_TAX", DisplayOrder = 1 }
+				]
+			};
+			(await _appService.PreviewAsync(request)).Calculation.Deductions.Single().Amount.ShouldBe(100m);
+			request.EffectiveMonth = new DateTime(2026, 10, 1);
+			(await _appService.PreviewAsync(request)).Calculation.Deductions.Single().Amount.ShouldBe(200m);
+		}
+	}
+
+	[Fact]
 	public async Task Bug6539_partial_classification_identifies_HRA_and_does_not_unlock_October_or_relax_CTC_reconciliation()
 	{
 		using (_currentTenant.Change(Guid.NewGuid()))

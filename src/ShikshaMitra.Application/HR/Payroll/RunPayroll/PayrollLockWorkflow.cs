@@ -7,9 +7,11 @@ using ShikshaMitra.HR.Payroll.Statutory;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
 using Volo.Abp.Uow;
 
@@ -31,10 +33,15 @@ public class PayrollLockWorkflow(
 	PayslipIssuanceService issuance,
 	EsiContinuityInvalidator continuityInvalidator,
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
+	IRepository<PayrollCommandReceipt, Guid> receipts,
+	IPayrollInputRevisionStore revisions,
+	PayrollPreviewRunAppService previews,
 	IGuidGenerator guidGenerator,
 	ILogger<PayrollLockWorkflow> logger)
 	: ITransientDependency
 {
+	private const string LockCommand = "DIRECT_LOCK";
+
 	public async Task<PayrollLockResponse> LockAsync(RunPayrollRequest request)
 	{
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
@@ -45,11 +52,48 @@ public class PayrollLockWorkflow(
 			async checkLease =>
 			{
 				using var transaction = uows.Begin(requiresNew: true, isTransactional: true);
+				string? fingerprint = null;
+				if (request.OperationId is { } operationId)
+				{
+					// The tenant fence also serializes reuse of the same key for different months.
+					await revisions.LockAsync();
+					fingerprint = PayrollSubmissionEvidence.Fingerprint(new
+					{
+						Month = internalMonthYear, AcademicYearId = academicYearId, request.PreviewRunId,
+						EmployeeIds = request.EmployeeIds?.Distinct().OrderBy(id => id).ToArray(),
+						Reason = request.SectionReviewOverrideReason?.Trim()
+					});
+					var receipt = await FindReceiptAsync(operationId);
+					if (receipt != null)
+					{
+						if (receipt.Fingerprint != fingerprint) throw new BusinessException("PAYROLL_COMMAND_KEY_CONFLICT");
+						var saved = await ReadReceiptAsync(receipt);
+						await transaction.CompleteAsync();
+						return saved;
+					}
+				}
+
 				var response = await LockCoreAsync(request, year, month, internalMonthYear, academicYearId);
+				if (request.OperationId is { } key)
+					await receipts.InsertAsync(new PayrollCommandReceipt(guidGenerator.Create(), approvalAccess.TenantId,
+						approvalAccess.ActorId, LockCommand, key, fingerprint!, request.PreviewRunId, JsonSerializer.Serialize(response)));
 				await checkLease();
 				await transaction.CompleteAsync();
 				return response;
 			});
+	}
+
+	internal async Task<PayrollLockResponse?> GetResultAsync(Guid operationId) =>
+		await FindReceiptAsync(operationId) is { } receipt ? await ReadReceiptAsync(receipt) : null;
+
+	private Task<PayrollCommandReceipt?> FindReceiptAsync(Guid operationId) =>
+		receipts.FindAsync(x => x.TenantId == approvalAccess.TenantId && x.ActorId == approvalAccess.ActorId
+			&& x.Command == LockCommand && x.Key == operationId);
+
+	private async Task<PayrollLockResponse> ReadReceiptAsync(PayrollCommandReceipt receipt)
+	{
+		await previews.GetAuthorizedRunAsync(receipt.ResultId);
+		return JsonSerializer.Deserialize<PayrollLockResponse>(receipt.ResultJson)!;
 	}
 
 	private async Task<PayrollLockResponse> LockCoreAsync(

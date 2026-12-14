@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -6,6 +7,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.TenantSettings.RoomsManagement.Buildings;
 using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
@@ -21,6 +23,56 @@ public class BuildingRoomCapacityApi_Tests(BuildingRoomCapacityTestFactory facto
 	private const string BuildingsUrl = "/api/institute-setup/buildings";
 	private const string RoomsUrl = "/api/institute-setup/rooms";
 	private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+	[Fact]
+	public async Task Building_actions_apply_independent_grants_and_preserve_add_only_responses()
+	{
+		var (client, _) = await ClientAsync();
+		using var school = client;
+		school.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "facility-staff");
+		void GrantOnly(string permission)
+		{
+			school.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+			school.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, permission);
+		}
+		var create = new CreateBuildingDto
+		{
+			BuildingName = "Practice block", TotalFloors = 1,
+			Floors = [new() { FloorName = "Ground", FloorNo = 0, TotalRoom = 5 }]
+		};
+		GrantOnly(ShikshaMitraSubmodulePermissions.InstituteSetup.BuildingManagement.Add);
+		using var created = await school.PostAsJsonAsync(BuildingsUrl, create, Json);
+		created.StatusCode.ShouldBe(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+		var building = (await created.Content.ReadFromJsonAsync<BuildingDto>(Json))!;
+		building.Floors[0].RoomCount.ShouldBe(0);
+		var url = $"{BuildingsUrl}/{building.Id}";
+		var update = new UpdateBuildingDto { BuildingName = "Renamed practice block", TotalFloors = 1 };
+		using var updated = await school.PutAsJsonAsync(url, update, Json);
+		updated.StatusCode.ShouldBe(HttpStatusCode.OK, await updated.Content.ReadAsStringAsync());
+		var saved = (await updated.Content.ReadFromJsonAsync<BuildingDto>(Json))!;
+		saved.BuildingName.ShouldBe(update.BuildingName);
+		saved.Floors[0].Id.ShouldBe(building.Floors[0].Id);
+		(await school.GetAsync(BuildingsUrl)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await school.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await school.DeleteAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		GrantOnly(ShikshaMitraSubmodulePermissions.InstituteSetup.BuildingManagement.View);
+		(await school.GetFromJsonAsync<BuildingDto>(url, Json))!.BuildingName.ShouldBe(update.BuildingName);
+		(await school.GetFromJsonAsync<List<BuildingDto>>(BuildingsUrl, Json))!.ShouldContain(row => row.Id == building.Id);
+		(await school.PostAsJsonAsync(BuildingsUrl, create, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await school.PutAsJsonAsync(url, update, Json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await school.DeleteAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		var (other, _) = await ClientAsync();
+		using var foreign = other;
+		(await foreign.GetFromJsonAsync<List<BuildingDto>>(BuildingsUrl, Json))!.ShouldNotContain(row => row.Id == building.Id);
+		(await foreign.DeleteAsync(url)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		GrantOnly(ShikshaMitraSubmodulePermissions.InstituteSetup.BuildingManagement.Delete);
+		(await school.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await school.DeleteAsync(url)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		GrantOnly(ShikshaMitraSubmodulePermissions.InstituteSetup.BuildingManagement.View);
+		(await school.GetFromJsonAsync<List<BuildingDto>>(BuildingsUrl, Json))!.ShouldNotContain(row => row.Id == building.Id);
+	}
 
 	[Fact]
 	public async Task Reducing_capacity_below_saved_rooms_returns_actionable_context_without_development_details_and_keeps_saved_values()

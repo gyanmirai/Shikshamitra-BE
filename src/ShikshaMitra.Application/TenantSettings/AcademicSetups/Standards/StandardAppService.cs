@@ -84,8 +84,12 @@ public class StandardAppService(
 			standard.Divisions = byStandard[standard.Id].Select(division => new StandardDivisionLookupDto { Id = division.Id, Name = division.Name }).ToList();
 		return new(result);
 	}
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public override async Task<StandardDto> CreateAsync(CreateUpdateStandardDto input)
 	{
+		if (input.ShiftId.HasValue)
+			await divisionBookingRepository.LockRoomBookingScheduleAsync();
+
 		await shiftReferenceValidator.EnsureExistsAsync(input.ShiftId);
 
 		Standard standard = await standardManager.CreateAsync(

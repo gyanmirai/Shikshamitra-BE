@@ -108,10 +108,12 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		var academicYearId = Factory.SeededAcademicYearId;
 		var marker = $"CalScope{Guid.NewGuid():N}";
 		var scopedUserId = Guid.NewGuid();
-		var audienceUserId = Guid.NewGuid();
 		await EnsureUserHasStageScopeAsync(scopedUserId, EmployeeTestHelper.DefaultMediumStageId);
-		await EnsureUserHasStageScopeAsync(audienceUserId, EmployeeTestHelper.DefaultMediumStageId);
-		var audienceId = await CreateAudienceGroupAsync(academicYearId, audienceUserId, marker);
+		var audienceEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarAudience");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, audienceEmployee.Id);
+		audienceEmployee.UserId.ShouldNotBeNull();
+		var audienceUserId = audienceEmployee.UserId.Value;
+		var audienceId = await CreateAudienceGroupAsync(academicYearId, audienceEmployee.Id, audienceUserId, marker);
 		var publicEvent = await CreateEventAsync($"{marker}Public");
 		var targetedEvent = await CreateEventAsync($"{marker}Targeted", audienceIds: [audienceId]);
 		var today = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -213,7 +215,7 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 			?? throw new InvalidOperationException("Failed to create holiday");
 	}
 
-	private async Task<Guid> CreateAudienceGroupAsync(Guid academicYearId, Guid userId, string name)
+	private async Task<Guid> CreateAudienceGroupAsync(Guid academicYearId, Guid employeeId, Guid userId, string name)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -225,7 +227,7 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		using (var unit = units.Begin(requiresNew: true, isTransactional: true))
 		{
 			var group = Group.Create(Guid.NewGuid(), tenantId, academicYearId, name, description: null);
-			group.AddMember(new GroupMember(Guid.NewGuid(), group.Id, GroupMemberType.Employee, Guid.NewGuid(), userId));
+			group.AddMember(new GroupMember(Guid.NewGuid(), group.Id, GroupMemberType.Employee, employeeId, userId));
 			await groups.InsertAsync(group);
 			await unit.CompleteAsync();
 			return group.Id;

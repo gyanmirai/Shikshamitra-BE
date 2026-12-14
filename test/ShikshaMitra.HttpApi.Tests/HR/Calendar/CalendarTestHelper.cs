@@ -18,12 +18,14 @@ public static class CalendarTestHelper
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+	public static string UniqueTypeName(string prefix) => TestDataHelper.UniqueName(prefix).Replace('_', ' ');
+
 	public static async Task<EventTypeDto> CreateEventTypeAsync(
 		HttpClient client, string? nameSuffix = null)
 	{
 		var input = new CreateUpdateEventTypeDto
 		{
-			Name = TestDataHelper.UniqueName(nameSuffix ?? "EvtType").Replace('_', ' '),
+			Name = UniqueTypeName(nameSuffix ?? "EvtType"),
 			Color = "#FF5733",
 			Description = "Test event type",
 		};
@@ -64,7 +66,7 @@ public static class CalendarTestHelper
 	{
 		var input = new CreateUpdateHolidayTypeDto
 		{
-			Name = TestDataHelper.UniqueName(nameSuffix ?? "HolType").Replace('_', ' '),
+			Name = UniqueTypeName(nameSuffix ?? "HolType"),
 			Color = "#00BFFF",
 			Description = "Test holiday type",
 		};

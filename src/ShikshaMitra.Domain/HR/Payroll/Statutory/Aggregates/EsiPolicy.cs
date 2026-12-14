@@ -1,6 +1,7 @@
 using System;
 using System.Text.RegularExpressions;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -24,6 +25,13 @@ public class EsiPolicy : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		if (!Regex.IsMatch(Code, "^[A-Z][A-Z0-9_]*$")) throw new BusinessException(HRErrorCodes.EsiPolicyInvalid);
 		IsDefault = isDefault;
 	}
+
+	public void RecordVersionAdded(int versionNumber)
+	{
+		// The version is stored separately. Mark the aggregate changed so ABP renews its concurrency stamp.
+		this.SetProperty("LastAppendedVersion", versionNumber);
+	}
+
 	public void Archive()
 	{
 		if (IsDefault) throw new BusinessException(HRErrorCodes.EsiDefaultPolicyRequired);

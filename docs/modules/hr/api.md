@@ -210,6 +210,9 @@ Preview reports out-of-scope codes as unknown, and confirmation rejects the enti
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
+Managers' leave reads cover their own requests and staff linked through up to 64 reporting levels in the current school.
+The staff reporting hierarchy uses the same descendant read and returns each level in parent and employee-code order.
+
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
 Calendar items return those stored dates at midnight in the existing date-time fields.
 

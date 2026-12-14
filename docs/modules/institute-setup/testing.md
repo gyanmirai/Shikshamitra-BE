@@ -179,6 +179,10 @@ Add or update tests when a change affects these areas.
 
 ## Academic Setup validation checks
 
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AcademicYearWriteApi_Tests` for exact year write grants, tenant-wide creation scope, whole-year edit and delete scope, and school ownership.
+The default fixture uses disposable SQLite.
+Set `ACADEMIC_YEAR_WRITE_TEST_POSTGRES` to a fresh, empty loopback `academic_tests_write_*` database to exercise the same HTTP scenarios on PostgreSQL.
+
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~DivisionCreationApi_Tests|FullyQualifiedName~AcademicSetupValidationApi_Tests" --artifacts-path .artifacts/division-regression` for division/standard duplicate responses, whitespace/case normalization, literal names, self edits, failed rename persistence, tenant filtering and optional-room persistence. These tests use disposable SQLite through the production HTTP pipeline; they do not establish PostgreSQL deployment acceptance or simultaneous-request uniqueness.
 
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests/ShikshaMitra.HttpApi.Tests.csproj --filter AcademicSetupValidationApi_Tests --artifacts-path .artifacts/academic-setup-validation`. The disposable SQLite HTTP tests cover exact/case/padded duplicates, rejected rename persistence, self-edits, different stages, literal SQL wildcard characters, and preserved room allocations after an update omits the field.

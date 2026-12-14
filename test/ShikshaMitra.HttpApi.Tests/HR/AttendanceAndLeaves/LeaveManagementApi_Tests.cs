@@ -111,6 +111,13 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			LeavePaidType.Paid,
 			leaveDate,
 			"My leave list regression request");
+		var secondLeaveId = await SeedPendingLeaveRequestAsync(
+			employee.Id,
+			policy.Id,
+			paidRule.Id,
+			LeavePaidType.Paid,
+			FirstNonSunday(leaveDate.AddDays(1)),
+			"Second request for the same employee on the page");
 		using var employeeClient = CreateClientAs(employee.UserId.Value);
 
 		var response = await employeeClient.GetAsync(
@@ -123,6 +130,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		payload.CurrentPage.ShouldBe(1);
 		payload.PageSize.ShouldBe(100);
 		payload.Items.ShouldContain(x => x.Id == leaveId);
+		payload.Items.ShouldContain(x => x.Id == secondLeaveId);
 		payload.Items.ShouldAllBe(x => x.EmployeeId == employee.Id);
 	}
 

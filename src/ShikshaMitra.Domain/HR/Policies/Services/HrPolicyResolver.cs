@@ -48,11 +48,11 @@ public partial class HrPolicyResolver(
 	: DomainService
 {
 	private Dictionary<string, object?>? readBatch;
-	public IDisposable BeginReadBatch(IEnumerable<Employee> employees)
+	public IDisposable BeginReadBatch(IEnumerable<Employee> employees, bool preloadDatedAssignments = true)
 	{
 		var previous = readBatch;
 		readBatch = employees.ToDictionary(x => $"employee:{x.Id}", x => (object?) x);
-		var assignments = assignmentResolver.BeginReadBatch();
+		var assignments = assignmentResolver.BeginReadBatch(preloadDatedAssignments: preloadDatedAssignments);
 		return new Volo.Abp.DisposeAction(() => { readBatch = previous; assignments.Dispose(); });
 	}
 	private async Task<T> ReadAsync<T>(string key, Func<Task<T>> load)

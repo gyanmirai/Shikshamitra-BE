@@ -21,10 +21,9 @@ public partial class ChargeCategoryAppService
 		bool HasVisibleStudentCharges,
 		IReadOnlyList<StudentChargeLabelTarget> StudentCharges,
 		IReadOnlyList<TransportFeeConfiguration> VisibleConfigurations,
-		IReadOnlyList<TransportFeeConfiguration> EditableConfigurations,
 		string Token)
 	{
-		public int Count => StudentCharges.Count + EditableConfigurations.Count;
+		public int Count => StudentCharges.Count;
 	}
 
 	private async Task<ExistingUsePlan> BuildExistingUsePlanAsync(ChargeCategory category)
@@ -33,11 +32,7 @@ public partial class ChargeCategoryAppService
 		var canViewCharges = await AuthorizationService.IsGrantedAsync(chargePermission);
 		var canUpdateCharges = canViewCharges &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Update);
-		var canUpdateTransport = await transportCategoryReferences.CanUpdateAsync();
 		var configurations = await transportCategoryReferences.GetVisibleAsync(category);
-		var activeConfigurations = category.IsActive && !category.SupersededAt.HasValue && canUpdateTransport
-			? configurations.Where(row => row.IsActive).ToArray()
-			: [];
 		StudentChargeLabelTarget[] eligible = [];
 		var hasVisibleStudentCharges = false;
 		if (canViewCharges)
@@ -65,13 +60,11 @@ public partial class ChargeCategoryAppService
 			}
 		}
 
-		var transportToken = TransportChargeCategoryReferences.GetToken(category.Id, activeConfigurations);
 		var chargeKeys = eligible.OrderBy(row => row.ChargeId)
 			.Select(row => $"{row.CategoryVersionId:N}/{row.ChargeId:N}");
 		var token = Convert.ToHexString(SHA256.HashData(
-			Encoding.UTF8.GetBytes($"{transportToken}:{string.Join("|", chargeKeys)}")));
-		return new ExistingUsePlan(canUpdateCharges || canUpdateTransport, hasVisibleStudentCharges,
-			eligible, configurations, activeConfigurations, token);
+			Encoding.UTF8.GetBytes($"{category.Id:N}:{string.Join("|", chargeKeys)}")));
+		return new ExistingUsePlan(canUpdateCharges, hasVisibleStudentCharges, eligible, configurations, token);
 	}
 
 	private async Task UpdateStudentChargeLabelsAsync(ChargeCategory predecessor, ChargeCategory revision,

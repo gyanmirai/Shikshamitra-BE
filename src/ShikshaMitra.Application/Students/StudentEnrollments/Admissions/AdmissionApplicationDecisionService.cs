@@ -11,6 +11,7 @@ using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.Students.ValueObjects;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
@@ -129,6 +130,7 @@ public class AdmissionApplicationDecisionService(
 	private async Task<AdmissionFinalizationResultDto> ApproveAndFinalizeCoreAsync(Guid id, ApproveAndFinalizeAdmissionApplicationDto input)
 	{
 		var context = await LoadFinalizationContextAsync(id);
+		await EnsureFinalizationAuthorityAsync(context.Application);
 		// Successful retries return the recorded result without replaying handoffs or audit writes.
 		if (context.Application.Status == AdmissionApplicationStatus.AdmissionFinalized &&
 			context.Application.StudentId is Guid studentId && context.Application.OnboardingCaseId is Guid caseId)
@@ -185,6 +187,7 @@ public class AdmissionApplicationDecisionService(
 		List<StudentMatchRow>? loadedMatches = null)
 	{
 		var context = loadedContext ?? await LoadFinalizationContextAsync(id);
+		if (loadedContext == null) await EnsureFinalizationAuthorityAsync(context.Application);
 		var returnService = LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>();
 		var reviewedReturn = context.Application.Status == AdmissionApplicationStatus.AdmissionFinalized ? null : await returnService.ValidateFinalizationAsync(context.Application, context.Applicant);
 
@@ -661,7 +664,30 @@ public class AdmissionApplicationDecisionService(
 	{
 		var application = await GetApplicationAsync(id);
 		EnsureConcurrency(application, input.ConcurrencyStamp);
-		if (decision is "approve" or "reject" or "waitlist") await EnsureDecisionStageAsync(application);
+		if (decision is "approve" or "reject" or "waitlist")
+		{
+			var stage = await EnsureDecisionStageAsync(application);
+			var policy = LazyServiceProvider.LazyGetRequiredService<AdmissionPrincipalDecisionPolicy>();
+			if (await policy.RequiresPrincipalAsync(application.WorkflowDefinitionId))
+			{
+				var definition = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionWorkflowStageDefinition, Guid>>()
+					.GetAsync(stage.DefinitionStageId);
+				if (!definition.IsTerminalStage)
+				{
+					if (decision != "approve")
+						throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState,
+							"Save an admissions recommendation here. The Principal records the final decision.");
+					application.RecordReviewRecommendation(stage.Id, input.Reason,
+						CurrentUser.Id ?? throw new AbpAuthorizationException(), new DateTimeOffset(Clock.Now.ToUniversalTime()));
+					await applicationRepository.UpdateAsync(application, false);
+					await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>()
+						.CreateActivity("AdmissionReviewRecommended", "Admissions recommendation saved", application.ApplicantId, application.Id), false);
+					await CurrentUnitOfWork!.SaveChangesAsync();
+					return AdmissionApplicationMapper.ToDto(application);
+				}
+				await policy.EnsurePrincipalAsync();
+			}
+		}
 		change(application);
 		if (decision == "reject")
 			await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnClosureService>()
@@ -690,7 +716,13 @@ public class AdmissionApplicationDecisionService(
 			throw new BusinessException(AdmissionOfferStageErrorCodes.InvalidState, "Offer actions are retired. Finalize the approved admission after completing its journey.");
 	}
 
-	private async Task EnsureDecisionStageAsync(AdmissionApplication application)
+	private async Task EnsureFinalizationAuthorityAsync(AdmissionApplication application)
+	{
+		var policy = LazyServiceProvider.LazyGetRequiredService<AdmissionPrincipalDecisionPolicy>();
+		if (await policy.RequiresPrincipalAsync(application.WorkflowDefinitionId)) await policy.EnsurePrincipalAsync();
+	}
+
+	private async Task<AdmissionApplicationStageInstance> EnsureDecisionStageAsync(AdmissionApplication application)
 	{
 		var workflow = await workflowRepository.FindAsync(item => item.ApplicationId == application.Id);
 		var stage = application.CurrentStageInstanceId.HasValue ? await stageRepository.FindAsync(application.CurrentStageInstanceId.Value) : null;
@@ -698,6 +730,7 @@ public class AdmissionApplicationDecisionService(
 			stage.Status != AdmissionRuntimeStageStatus.Active || stage.StageType != AdmissionWorkflowStageType.Approval)
 			throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState,
 				"Complete the preceding stages and open the active Admission decision stage before recording this decision.");
+		return stage;
 	}
 
 	private static void EnsureConcurrency(AdmissionApplication application, string? stamp)

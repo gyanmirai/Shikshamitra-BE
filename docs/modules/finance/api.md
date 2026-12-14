@@ -33,10 +33,8 @@ Charge Category version impact is available at `GET /api/charge-categories/{id}/
 with Charge Category Edit permission. To update existing uses, send `updateExistingUses`,
 `expectedExistingUseCount`, `existingUsesToken` from the preview, and `changeReason` on the PUT.
 Charges View and Update permissions allow a display name update for category versions whose
-student charges all fall within the caller's scope. Transport Fee Configuration Add permission
-allows eligible active configurations to adopt the version for future billing. The command
-rechecks both target sets. Existing charges, billing runs, and generated dues retain their recorded
-category version.
+student charges all fall within the caller's scope. Historical Transport configurations, billing
+runs, and generated dues retain their recorded category version.
 
 Concession Type details return the scoped draft and submitted or decided request counts eligible
 for updating the displayed name. The Concession Type PUT uses `updateExistingUses`,

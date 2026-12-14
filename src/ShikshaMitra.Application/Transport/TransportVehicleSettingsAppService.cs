@@ -1,14 +1,19 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Transport;
 
@@ -19,8 +24,14 @@ public class TransportVehicleSettingsAppService(
 	IRepository<TransportRequiredVehicleDocument, Guid> requiredDocumentRepository,
 	IRepository<TransportServiceType, Guid> serviceTypeRepository,
 	IRepository<TransportFuelType, Guid> fuelTypeRepository,
+	IReadOnlyRepository<TransportVehicle, Guid> vehicles,
+	IReadOnlyRepository<TransportVehicleDocument, Guid> vehicleDocuments,
+	IReadOnlyRepository<TransportVehicleMaintenanceRecord, Guid> maintenanceRecords,
+	IDataFilter<ISoftDelete> softDeleteFilter,
+	ITransportSettingsDependencyLock dependencyLock,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService
+	StudentScopeAccessService studentScopeAccessService,
+	TransportRequiredVehicleDocumentDefaults documentDefaults
 ) : ApplicationService, ITransportVehicleSettingsAppService
 {
 	public async Task<List<TransportVehicleTypeDto>> GetVehicleTypesAsync(Guid academicMediumId)
@@ -34,9 +45,9 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportVehicleTypeDto> CreateVehicleTypeAsync(Guid academicMediumId, CreateUpdateTransportVehicleTypeDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateVehicleTypeAsync));
-		ValidateName(input.Name, "Vehicle type name is required.");
+		var range = NormalizeSeatRange(input.ApproxSittingRange);
 		await EnsureVehicleTypeNameIsUniqueAsync(academicMediumId, input.Name);
-		var row = new TransportVehicleType(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, input.Name, input.ApproxSittingRange, input.Description, input.IsActive);
+		var row = new TransportVehicleType(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, input.Name, range, input.Description, input.IsActive);
 		await vehicleTypeRepository.InsertAsync(row, autoSave: true);
 		return MapVehicleType(row);
 	}
@@ -44,24 +55,31 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportVehicleTypeDto> UpdateVehicleTypeAsync(Guid vehicleTypeId, Guid academicMediumId, CreateUpdateTransportVehicleTypeDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateVehicleTypeAsync));
-		ValidateName(input.Name, "Vehicle type name is required.");
 		var row = await GetVehicleTypeForMediumAsync(vehicleTypeId, academicMediumId);
+		EnsureConcurrencyStamp(row.ConcurrencyStamp, input.ConcurrencyStamp);
+		var range = NormalizeSeatRange(input.ApproxSittingRange, row.ApproxSittingRange);
 		await EnsureVehicleTypeNameIsUniqueAsync(academicMediumId, input.Name, vehicleTypeId);
-		row.UpdateDetails(input.Name, input.ApproxSittingRange, input.Description, input.IsActive);
+		row.UpdateDetails(input.Name, range, input.Description, input.IsActive);
 		await vehicleTypeRepository.UpdateAsync(row, autoSave: true);
 		return MapVehicleType(row);
 	}
 
-	public async Task DeleteVehicleTypeAsync(Guid vehicleTypeId, Guid academicMediumId)
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleType.Delete)]
+	public virtual async Task DeleteVehicleTypeAsync(Guid vehicleTypeId, Guid academicMediumId)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(DeleteVehicleTypeAsync));
-		await vehicleTypeRepository.DeleteAsync(await GetVehicleTypeForMediumAsync(vehicleTypeId, academicMediumId), autoSave: true);
+		await dependencyLock.AcquireAsync();
+		var row = await GetVehicleTypeForMediumAsync(vehicleTypeId, academicMediumId);
+		using (softDeleteFilter.Disable())
+			if (await vehicles.AnyAsync(vehicle => vehicle.VehicleTypeId == vehicleTypeId))
+				throw new BusinessException(TransportErrorCodes.VehicleTypeInUse);
+		await vehicleTypeRepository.DeleteAsync(row, autoSave: true);
 	}
 
 	public async Task<List<TransportRequiredVehicleDocumentDto>> GetRequiredVehicleDocumentsAsync(Guid academicMediumId)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetRequiredVehicleDocumentsAsync));
-		await EnsureDefaultRequiredDocumentsAsync(academicMediumId);
+		await documentDefaults.EnsureAsync(academicMediumId);
 		var rows = await requiredDocumentRepository.GetListAsync(x => x.AcademicMediumId == academicMediumId);
 		return rows.OrderBy(x => x.Name).Select(MapRequiredDocument).ToList();
 	}
@@ -69,10 +87,10 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportRequiredVehicleDocumentDto> CreateRequiredVehicleDocumentAsync(Guid academicMediumId, CreateUpdateTransportRequiredVehicleDocumentDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateRequiredVehicleDocumentAsync));
-		ValidateName(input.Name, "Required document name is required.");
+		ValidateName(input.Name, "Document name is required.");
 		ValidateDocumentInput(input);
 		await EnsureRequiredDocumentNameIsUniqueAsync(academicMediumId, input.Name);
-		var row = new TransportRequiredVehicleDocument(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, input.Name, input.MaxSizeMb, ToCsv(input.AcceptedFormats), input.IsRequired, input.IsActive);
+		var row = new TransportRequiredVehicleDocument(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, input.Name, input.MaxSizeMb, ToCsv(input.AcceptedFormats), input.IsActive);
 		await requiredDocumentRepository.InsertAsync(row, autoSave: true);
 		return MapRequiredDocument(row);
 	}
@@ -80,19 +98,25 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportRequiredVehicleDocumentDto> UpdateRequiredVehicleDocumentAsync(Guid documentId, Guid academicMediumId, CreateUpdateTransportRequiredVehicleDocumentDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateRequiredVehicleDocumentAsync));
-		ValidateName(input.Name, "Required document name is required.");
+		ValidateName(input.Name, "Document name is required.");
 		ValidateDocumentInput(input);
 		var row = await GetRequiredDocumentForMediumAsync(documentId, academicMediumId);
 		await EnsureRequiredDocumentNameIsUniqueAsync(academicMediumId, input.Name, documentId);
-		row.UpdateDetails(input.Name, input.MaxSizeMb, ToCsv(input.AcceptedFormats), input.IsRequired, input.IsActive);
+		row.UpdateDetails(input.Name, input.MaxSizeMb, ToCsv(input.AcceptedFormats), input.IsActive);
 		await requiredDocumentRepository.UpdateAsync(row, autoSave: true);
 		return MapRequiredDocument(row);
 	}
 
-	public async Task DeleteRequiredVehicleDocumentAsync(Guid documentId, Guid academicMediumId)
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_VehicleDocument.Delete)]
+	public virtual async Task DeleteRequiredVehicleDocumentAsync(Guid documentId, Guid academicMediumId)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(DeleteRequiredVehicleDocumentAsync));
-		await requiredDocumentRepository.DeleteAsync(await GetRequiredDocumentForMediumAsync(documentId, academicMediumId), autoSave: true);
+		await dependencyLock.AcquireAsync();
+		var row = await GetRequiredDocumentForMediumAsync(documentId, academicMediumId);
+		using (softDeleteFilter.Disable())
+			if (await vehicleDocuments.AnyAsync(document => document.RequiredDocumentId == documentId))
+				throw new BusinessException(TransportErrorCodes.VehicleDocumentInUse);
+		await requiredDocumentRepository.DeleteAsync(row, autoSave: true);
 	}
 
 	public async Task<List<TransportServiceTypeDto>> GetServiceTypesAsync(Guid academicMediumId)
@@ -106,9 +130,9 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportServiceTypeDto> CreateServiceTypeAsync(Guid academicMediumId, CreateUpdateTransportServiceTypeDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateServiceTypeAsync));
-		ValidateName(input.Name, "Service type name is required.");
 		await EnsureServiceTypeNameIsUniqueAsync(academicMediumId, input.Name);
-		var row = new TransportServiceType(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, input.Name, input.Description, input.IsActive);
+		var row = new TransportServiceType(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId,
+			input.Name, input.Description, input.IsActive, input.DefaultServiceIntervalDays);
 		await serviceTypeRepository.InsertAsync(row, autoSave: true);
 		return MapServiceType(row);
 	}
@@ -116,18 +140,45 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportServiceTypeDto> UpdateServiceTypeAsync(Guid serviceTypeId, Guid academicMediumId, CreateUpdateTransportServiceTypeDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateServiceTypeAsync));
-		ValidateName(input.Name, "Service type name is required.");
+		await dependencyLock.AcquireAsync();
 		var row = await GetServiceTypeForMediumAsync(serviceTypeId, academicMediumId);
+		EnsureConcurrencyStamp(row.ConcurrencyStamp, input.ConcurrencyStamp);
 		await EnsureServiceTypeNameIsUniqueAsync(academicMediumId, input.Name, serviceTypeId);
-		row.UpdateDetails(input.Name, input.Description, input.IsActive);
+		var interval = input.HasDefaultServiceIntervalDays ? input.DefaultServiceIntervalDays : row.DefaultServiceIntervalDays;
+		row.UpdateDetails(input.Name, input.Description, input.IsActive, interval);
 		await serviceTypeRepository.UpdateAsync(row, autoSave: true);
 		return MapServiceType(row);
 	}
 
-	public async Task DeleteServiceTypeAsync(Guid serviceTypeId, Guid academicMediumId)
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ServicingType.Delete)]
+	public virtual async Task DeleteServiceTypeAsync(Guid serviceTypeId, Guid academicMediumId)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(DeleteServiceTypeAsync));
-		await serviceTypeRepository.DeleteAsync(await GetServiceTypeForMediumAsync(serviceTypeId, academicMediumId), autoSave: true);
+		await dependencyLock.AcquireAsync();
+		var row = await GetServiceTypeForMediumAsync(serviceTypeId, academicMediumId);
+		using (softDeleteFilter.Disable())
+		{
+			var history = (await maintenanceRecords.GetQueryableAsync())
+				.Where(record => record.AcademicMediumId == academicMediumId);
+			var names = row.MaintenanceNames().Select(NormalizeMaintenanceList).ToArray();
+			var recordedNames = await AsyncExecuter.ToListAsync(history.Select(record => record.ServiceType).Distinct());
+			if (recordedNames.Select(NormalizeMaintenanceList).Any(record => names.Any(name => record.Contains(name, StringComparison.Ordinal))))
+				throw new BusinessException(TransportErrorCodes.ServiceTypeInUse);
+
+			if (row.LastModificationTime is { } modified)
+			{
+				// Older maintenance records only stored display names, before renames started retaining aliases.
+				var catalog = await serviceTypeRepository.GetListAsync(type => type.AcademicMediumId == academicMediumId);
+				var known = catalog.SelectMany(type => type.MaintenanceNames()).SelectMany(SplitMaintenanceTypes)
+					.Select(NormalizeName).ToHashSet(StringComparer.Ordinal);
+				var legacyNames = await AsyncExecuter.ToListAsync(history
+					.Where(record => record.CreationTime >= row.CreationTime && record.CreationTime <= modified)
+					.Select(record => record.ServiceType).Distinct());
+				if (legacyNames.SelectMany(SplitMaintenanceTypes).Any(name => !known.Contains(NormalizeName(name))))
+					throw new BusinessException(TransportErrorCodes.ServiceTypeUsageUnknown);
+			}
+		}
+		await serviceTypeRepository.DeleteAsync(row, autoSave: true);
 	}
 
 	public async Task<List<TransportFuelTypeDto>> GetFuelTypesAsync(Guid academicMediumId)
@@ -141,7 +192,6 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportFuelTypeDto> CreateFuelTypeAsync(Guid academicMediumId, CreateUpdateTransportFuelTypeDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateFuelTypeAsync));
-		ValidateName(input.Name, "Fuel type name is required.");
 		await EnsureFuelTypeNameIsUniqueAsync(academicMediumId, input.Name);
 		var row = new TransportFuelType(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, input.Name, input.Description, input.IsActive);
 		await fuelTypeRepository.InsertAsync(row, autoSave: true);
@@ -151,18 +201,24 @@ public class TransportVehicleSettingsAppService(
 	public async Task<TransportFuelTypeDto> UpdateFuelTypeAsync(Guid fuelTypeId, Guid academicMediumId, CreateUpdateTransportFuelTypeDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateFuelTypeAsync));
-		ValidateName(input.Name, "Fuel type name is required.");
 		var row = await GetFuelTypeForMediumAsync(fuelTypeId, academicMediumId);
+		EnsureConcurrencyStamp(row.ConcurrencyStamp, input.ConcurrencyStamp);
 		await EnsureFuelTypeNameIsUniqueAsync(academicMediumId, input.Name, fuelTypeId);
 		row.UpdateDetails(input.Name, input.Description, input.IsActive);
 		await fuelTypeRepository.UpdateAsync(row, autoSave: true);
 		return MapFuelType(row);
 	}
 
-	public async Task DeleteFuelTypeAsync(Guid fuelTypeId, Guid academicMediumId)
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FuelType.Delete)]
+	public virtual async Task DeleteFuelTypeAsync(Guid fuelTypeId, Guid academicMediumId)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(DeleteFuelTypeAsync));
-		await fuelTypeRepository.DeleteAsync(await GetFuelTypeForMediumAsync(fuelTypeId, academicMediumId), autoSave: true);
+		await dependencyLock.AcquireAsync();
+		var row = await GetFuelTypeForMediumAsync(fuelTypeId, academicMediumId);
+		using (softDeleteFilter.Disable())
+			if (await vehicles.AnyAsync(vehicle => vehicle.FuelTypeId == fuelTypeId))
+				throw new BusinessException(TransportErrorCodes.FuelTypeInUse);
+		await fuelTypeRepository.DeleteAsync(row, autoSave: true);
 	}
 
 	public async Task<List<TransportOptionDto>> GetVehicleTypeOptionsAsync(Guid academicMediumId) =>
@@ -171,8 +227,18 @@ public class TransportVehicleSettingsAppService(
 	public async Task<List<TransportOptionDto>> GetFuelTypeOptionsAsync(Guid academicMediumId) =>
 		(await GetFuelTypesAsync(academicMediumId)).Where(x => x.IsActive).Select(x => ToOption(x.Id, x.Name)).ToList();
 
-	public async Task<List<TransportOptionDto>> GetServiceTypeOptionsAsync(Guid academicMediumId) =>
-		(await GetServiceTypesAsync(academicMediumId)).Where(x => x.IsActive).Select(x => ToOption(x.Id, x.Name)).ToList();
+	public async Task<List<TransportServiceTypeOptionDto>> GetServiceTypeOptionsAsync(Guid academicMediumId) =>
+		(await GetServiceTypesAsync(academicMediumId))
+			.Where(x => x.IsActive)
+			.Select(x => new TransportServiceTypeOptionDto
+			{
+				Id = x.Id,
+				Label = x.Name,
+				Value = x.Id.ToString(),
+				Name = x.Name,
+				DefaultServiceIntervalDays = x.DefaultServiceIntervalDays
+			})
+			.ToList();
 
 	private async Task EnsureCanUseMediumAsync(Guid academicMediumId, string operation)
 	{
@@ -182,10 +248,9 @@ public class TransportVehicleSettingsAppService(
 
 	private async Task EnsureDefaultVehicleTypesAsync(Guid academicMediumId)
 	{
-		if ((await vehicleTypeRepository.GetListAsync(x => x.AcademicMediumId == academicMediumId)).Any())
-		{
-			return;
-		}
+		using (softDeleteFilter.Disable())
+			if (await vehicleTypeRepository.AnyAsync(x => x.AcademicMediumId == academicMediumId))
+				return;
 
 		foreach (var item in new[] { ("Bus", "20-60"), ("Van", "8-20"), ("Mini Bus", "12-30") })
 		{
@@ -194,26 +259,11 @@ public class TransportVehicleSettingsAppService(
 		await CurrentUnitOfWork!.SaveChangesAsync();
 	}
 
-	private async Task EnsureDefaultRequiredDocumentsAsync(Guid academicMediumId)
-	{
-		if ((await requiredDocumentRepository.GetListAsync(x => x.AcademicMediumId == academicMediumId)).Any())
-		{
-			return;
-		}
-
-		foreach (var name in new[] { "RC Certificate", "Insurance Certificate", "Fitness Certificate", "PUC Certificate", "Road Tax Receipt" })
-		{
-			await requiredDocumentRepository.InsertAsync(new TransportRequiredVehicleDocument(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, name, 10, "0,1,2,4", true), autoSave: false);
-		}
-		await CurrentUnitOfWork!.SaveChangesAsync();
-	}
-
 	private async Task EnsureDefaultServiceTypesAsync(Guid academicMediumId)
 	{
-		if ((await serviceTypeRepository.GetListAsync(x => x.AcademicMediumId == academicMediumId)).Any())
-		{
-			return;
-		}
+		using (softDeleteFilter.Disable())
+			if (await serviceTypeRepository.AnyAsync(x => x.AcademicMediumId == academicMediumId))
+				return;
 
 		foreach (var name in new[] { "Regular", "Minor", "Major", "Emergency", "Body Work" })
 		{
@@ -224,10 +274,9 @@ public class TransportVehicleSettingsAppService(
 
 	private async Task EnsureDefaultFuelTypesAsync(Guid academicMediumId)
 	{
-		if ((await fuelTypeRepository.GetListAsync(x => x.AcademicMediumId == academicMediumId)).Any())
-		{
-			return;
-		}
+		using (softDeleteFilter.Disable())
+			if (await fuelTypeRepository.AnyAsync(x => x.AcademicMediumId == academicMediumId))
+				return;
 
 		foreach (var name in new[] { "Diesel", "Petrol", "CNG", "Electric" })
 		{
@@ -298,6 +347,42 @@ public class TransportVehicleSettingsAppService(
 		return Task.CompletedTask;
 	}
 
+	private static void EnsureConcurrencyStamp(string currentStamp, string? suppliedStamp)
+	{
+		if (suppliedStamp != null && !string.Equals(currentStamp, suppliedStamp, StringComparison.Ordinal))
+		{
+			throw new AbpDbConcurrencyException();
+		}
+	}
+
+	private static string? NormalizeSeatRange(string? input, string? current = null)
+	{
+		var range = input?.Trim();
+		if (string.IsNullOrEmpty(range))
+		{
+			return null;
+		}
+
+		if (string.Equals(range, current, StringComparison.Ordinal))
+		{
+			return current;
+		}
+
+		var limits = range.Split('-', 3, StringSplitOptions.TrimEntries);
+		if (limits.Length == 2 &&
+			int.TryParse(limits[0], NumberStyles.None, CultureInfo.InvariantCulture, out var minimum) &&
+			int.TryParse(limits[1], NumberStyles.None, CultureInfo.InvariantCulture, out var maximum) &&
+			minimum <= maximum && maximum <= 100)
+		{
+			return FormattableString.Invariant($"{minimum}-{maximum}");
+		}
+
+		throw new AbpValidationException([
+			new ValidationResult("Enter both seat limits as whole numbers between 0 and 100, with the minimum no greater than the maximum.",
+				[nameof(CreateUpdateTransportVehicleTypeDto.ApproxSittingRange)])
+		]);
+	}
+
 	private static void ValidateName(string name, string message)
 	{
 		if (string.IsNullOrWhiteSpace(name))
@@ -322,6 +407,7 @@ public class TransportVehicleSettingsAppService(
 	private static TransportVehicleTypeDto MapVehicleType(TransportVehicleType row) => new()
 	{
 		Id = row.Id,
+		ConcurrencyStamp = row.ConcurrencyStamp,
 		AcademicMediumId = row.AcademicMediumId,
 		Name = row.Name,
 		TypeName = row.Name,
@@ -360,6 +446,8 @@ public class TransportVehicleSettingsAppService(
 	private static TransportServiceTypeDto MapServiceType(TransportServiceType row) => new()
 	{
 		Id = row.Id,
+		ConcurrencyStamp = row.ConcurrencyStamp,
+		DefaultServiceIntervalDays = row.DefaultServiceIntervalDays,
 		AcademicMediumId = row.AcademicMediumId,
 		Name = row.Name,
 		TypeName = row.Name,
@@ -374,6 +462,7 @@ public class TransportVehicleSettingsAppService(
 	private static TransportFuelTypeDto MapFuelType(TransportFuelType row) => new()
 	{
 		Id = row.Id,
+		ConcurrencyStamp = row.ConcurrencyStamp,
 		AcademicMediumId = row.AcademicMediumId,
 		Name = row.Name,
 		TypeName = row.Name,
@@ -403,6 +492,12 @@ public class TransportVehicleSettingsAppService(
 			.Select(parsed => parsed!.Value)
 			.ToList();
 
-	private static string NormalizeName(string value) =>
+	internal static string[] SplitMaintenanceTypes(string value) =>
+		value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+	private static string NormalizeMaintenanceList(string value) =>
+		$",{string.Join(',', SplitMaintenanceTypes(value).Select(NormalizeName))},";
+
+	internal static string NormalizeName(string value) =>
 		string.Join(" ", value.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToUpperInvariant();
 }

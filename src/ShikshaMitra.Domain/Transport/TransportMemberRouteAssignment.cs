@@ -1,4 +1,5 @@
 using System;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -14,7 +15,8 @@ public class TransportMemberRouteAssignment : FullAuditedAggregateRoot<Guid>, IM
 	public Guid? ApplicationId { get; private set; }
 	public DateTime EffectiveFrom { get; private set; }
 	public DateTime? EffectiveTo { get; private set; }
-	public decimal FeeAmountSnapshot { get; private set; }
+	public decimal? FeeAmountSnapshot { get; private set; }
+	public DateTime? FareEffectiveFrom { get; private set; }
 	public string? Remarks { get; private set; }
 
 	private TransportMemberRouteAssignment()
@@ -30,7 +32,7 @@ public class TransportMemberRouteAssignment : FullAuditedAggregateRoot<Guid>, IM
 		Guid stopId,
 		Guid? applicationId,
 		DateTime effectiveFrom,
-		decimal feeAmountSnapshot,
+		decimal? feeAmountSnapshot,
 		string? remarks) : base(id)
 	{
 		TenantId = tenantId;
@@ -45,6 +47,26 @@ public class TransportMemberRouteAssignment : FullAuditedAggregateRoot<Guid>, IM
 	}
 
 	public bool IsCurrent => EffectiveTo == null;
+
+	public void ResolvePendingFare(decimal amount, DateTime effectiveFrom, Guid approvalApplicationId)
+	{
+		if (FeeAmountSnapshot.HasValue || !IsCurrent)
+		{
+			throw new InvalidOperationException("Only a current assignment with a pending fare can be resolved.");
+		}
+
+		FeeAmountSnapshot = amount;
+		FareEffectiveFrom = effectiveFrom;
+		this.SetProperty("FareResolutionApplicationId", approvalApplicationId);
+	}
+
+	public void RecordPricingVersion(Guid pricingVersionId, string feePeriod, Guid? stopPriceVersionId)
+	{
+		this.SetProperty("PricingModelVersionId", pricingVersionId);
+		this.SetProperty("PricingFeePeriod", feePeriod);
+		if (stopPriceVersionId.HasValue)
+			this.SetProperty("RouteStopPriceVersionId", stopPriceVersionId.Value);
+	}
 
 	public void Close(DateTime effectiveTo, string? remarks)
 	{

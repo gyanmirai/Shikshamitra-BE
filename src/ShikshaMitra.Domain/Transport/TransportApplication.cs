@@ -120,7 +120,7 @@ public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		ApplicantPhotoUrl = NormalizeNullable(applicantPhotoUrl);
 	}
 
-	public void AssignRouteStop(Guid routeId, Guid stopId, decimal feeAmount)
+	public void AssignRouteStop(Guid routeId, Guid stopId, decimal? feeAmount)
 	{
 		AssignedRouteId = routeId;
 		AssignedStopId = stopId;

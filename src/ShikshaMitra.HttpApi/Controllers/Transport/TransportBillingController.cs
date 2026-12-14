@@ -53,63 +53,6 @@ public class TransportBillingController(ITransportBillingAppService billingAppSe
 		return NoContent();
 	}
 
-	[HttpGet("fee-frequency-options")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View)]
-	public async Task<Result<List<TransportOptionDto>>> GetFeeFrequencyOptions()
-	{
-		var rows = await billingAppService.GetFeeFrequencyOptionsAsync();
-		return Result.Success(rows);
-	}
-
-	[HttpGet("fee-configuration")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View)]
-	public async Task<Result<TransportFeeConfigurationDto?>> GetFeeConfiguration([FromQuery] Guid academicMediumId)
-	{
-		var configuration = await billingAppService.GetFeeConfigurationAsync(academicMediumId);
-		return Result.Success(configuration);
-	}
-
-	[HttpPost("fee-configuration")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.Add)]
-	public async Task<Result<TransportFeeConfigurationDto>> CreateFeeConfiguration(
-		[FromQuery] Guid academicMediumId,
-		[FromBody] CreateUpdateTransportFeeConfigurationDto input)
-	{
-		var configuration = await billingAppService.CreateFeeConfigurationAsync(academicMediumId, input);
-		return Result.Success(configuration);
-	}
-
-	[HttpPut("fee-configuration/{configurationId}")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.Add)]
-	public async Task<Result<TransportFeeConfigurationDto>> UpdateFeeConfiguration(
-		Guid configurationId,
-		[FromQuery] Guid academicMediumId,
-		[FromBody] CreateUpdateTransportFeeConfigurationDto input)
-	{
-		var configuration = await billingAppService.UpdateFeeConfigurationAsync(configurationId, academicMediumId, input);
-		return Result.Success(configuration);
-	}
-
-	[HttpPost("fees/runs/preview")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View)]
-	public async Task<Result<TransportFeeRunPreviewDto>> PreviewFeeRun(
-		[FromQuery] Guid academicMediumId,
-		[FromBody] TransportFeeRunRequestDto input)
-	{
-		var preview = await billingAppService.PreviewRunAsync(academicMediumId, input);
-		return Result.Success(preview);
-	}
-
-	[HttpPost("fees/runs")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.Add)]
-	public async Task<Result<TransportFeeRunDto>> CreateFeeRun(
-		[FromQuery] Guid academicMediumId,
-		[FromBody] TransportFeeRunRequestDto input)
-	{
-		var run = await billingAppService.CreateRunAsync(academicMediumId, input);
-		return Result.Success(run);
-	}
-
 	[HttpGet("fees/runs")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View)]
 	public async Task<Result<PagedResultDto<TransportFeeRunDto>>> GetFeeRuns(
@@ -125,16 +68,6 @@ public class TransportBillingController(ITransportBillingAppService billingAppSe
 	{
 		var run = await billingAppService.GetRunAsync(runId, academicMediumId);
 		return Result.Success(run);
-	}
-
-	[HttpPost("fees/runs/{runId}/post-finance")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.Add)]
-	public async Task<Result<TransportFeeFinancePostResultDto>> PostFeeRunToFinance(
-		Guid runId,
-		[FromQuery] Guid academicMediumId)
-	{
-		var result = await billingAppService.PostRunToFinanceAsync(runId, academicMediumId);
-		return Result.Success(result);
 	}
 
 	[HttpGet("fees/dues")]

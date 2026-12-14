@@ -1,4 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -6,10 +10,12 @@ namespace ShikshaMitra.Transport;
 
 public class TransportServiceType : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string PreviousNamesProperty = "PreviousMaintenanceNames";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public string Name { get; private set; } = string.Empty;
 	public string? Description { get; private set; }
+	public int? DefaultServiceIntervalDays { get; private set; }
 	public bool IsActive { get; private set; }
 
 	private TransportServiceType()
@@ -22,17 +28,25 @@ public class TransportServiceType : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Guid academicMediumId,
 		string name,
 		string? description,
-		bool isActive = true) : base(id)
+		bool isActive = true,
+		int? defaultServiceIntervalDays = null) : base(id)
 	{
 		TenantId = tenantId;
 		AcademicMediumId = academicMediumId;
-		UpdateDetails(name, description, isActive);
+		UpdateDetails(name, description, isActive, defaultServiceIntervalDays);
 	}
 
-	public void UpdateDetails(string name, string? description, bool isActive)
+	public void UpdateDetails(string name, string? description, bool isActive, int? defaultServiceIntervalDays)
 	{
-		Name = name.Trim();
+		var next = name.Trim();
+		if (Name.Length > 0 && !string.Equals(Name, next, StringComparison.OrdinalIgnoreCase))
+			this.SetProperty(PreviousNamesProperty, JsonSerializer.Serialize(MaintenanceNames().Distinct(StringComparer.OrdinalIgnoreCase)));
+		Name = next;
 		Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+		DefaultServiceIntervalDays = defaultServiceIntervalDays;
 		IsActive = isActive;
 	}
+
+	public IEnumerable<string> MaintenanceNames() =>
+		(JsonSerializer.Deserialize<string[]>(this.GetProperty<string>(PreviousNamesProperty) ?? "[]") ?? []).Append(Name);
 }

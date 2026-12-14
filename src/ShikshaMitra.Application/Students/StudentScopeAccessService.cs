@@ -226,9 +226,14 @@ public class StudentScopeAccessService(
 
 	public async Task EnsureCanManageMediumAsync(Guid mediumId, string operation)
 	{
-		var medium = await BuildMediumScopeAsync(mediumId);
-		if (!StudentRecordScope.HasAccess(medium, await userScopeAccessService.GetCurrentUserScopeAsync()))
+		if (!await CanManageMediumAsync(mediumId))
 			throw new BusinessException(UserScopeErrorCodes.AccessDenied).WithData("Operation", operation);
+	}
+
+	public async Task<bool> CanManageMediumAsync(Guid mediumId)
+	{
+		var medium = await BuildMediumScopeAsync(mediumId);
+		return StudentRecordScope.HasAccess(medium, await userScopeAccessService.GetCurrentUserScopeAsync());
 	}
 
 	public async Task EnsureSettingsScopeAsync(Guid? academicYearId, bool writing, string operation)

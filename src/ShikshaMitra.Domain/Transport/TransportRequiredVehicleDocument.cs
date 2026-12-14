@@ -25,25 +25,23 @@ public class TransportRequiredVehicleDocument : FullAuditedAggregateRoot<Guid>, 
 		string name,
 		int maxSizeMb,
 		string acceptedFormatsCsv,
-		bool isRequired,
 		bool isActive = true) : base(id)
 	{
 		TenantId = tenantId;
 		AcademicMediumId = academicMediumId;
-		UpdateDetails(name, maxSizeMb, acceptedFormatsCsv, isRequired, isActive);
+		UpdateDetails(name, maxSizeMb, acceptedFormatsCsv, isActive);
 	}
 
 	public void UpdateDetails(
 		string name,
 		int maxSizeMb,
 		string acceptedFormatsCsv,
-		bool isRequired,
 		bool isActive)
 	{
 		Name = name.Trim();
 		MaxSizeMb = maxSizeMb;
 		AcceptedFormatsCsv = acceptedFormatsCsv.Trim();
-		IsRequired = isRequired;
+		IsRequired = false;
 		IsActive = isActive;
 	}
 }

@@ -135,7 +135,7 @@ public class TransportVehicleSettingsController(ITransportVehicleSettingsAppServ
 
 	[HttpGet("api/transport/servicing-types/options")]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
-	public async Task<Result<List<TransportOptionDto>>> GetServicingTypeOptions([FromQuery] Guid academicMediumId)
+	public async Task<Result<List<TransportServiceTypeOptionDto>>> GetServicingTypeOptions([FromQuery] Guid academicMediumId)
 	{
 		var rows = await settingsAppService.GetServiceTypeOptionsAsync(academicMediumId);
 		return Result.Success(rows);

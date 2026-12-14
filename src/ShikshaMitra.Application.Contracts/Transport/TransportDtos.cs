@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.Transport;
@@ -27,6 +28,7 @@ public class TransportStopListRequestDto : TransportPagedRequestDto
 
 public class TransportRouteListRequestDto : TransportPagedRequestDto
 {
+	public string? PublicationStatus { get; set; }
 }
 
 public class TransportStaffListRequestDto : TransportPagedRequestDto<TransportStaffStatus>
@@ -58,25 +60,93 @@ public class TransportStopDto : AuditedEntityDto<Guid>
 	public string? AddressLine1 { get; set; }
 	public string? AddressLine2 { get; set; }
 	public string? PinCode { get; set; }
-	public decimal Amount { get; set; }
+	public decimal? Amount { get; set; }
 	public decimal ApproxKmFromSchool { get; set; }
 	public string? Description { get; set; }
 	public TransportRecordStatus Status { get; set; }
 	public int AssignedStudents { get; set; }
+	public int RoutesUsingStop { get; set; }
+	public decimal? Latitude { get; set; }
+	public decimal? Longitude { get; set; }
+	public string? GooglePlaceId { get; set; }
 }
 
 public class CreateUpdateTransportStopDto
 {
+	private decimal? _amount;
+	private decimal _approxKmFromSchool;
+	private decimal? _latitude;
+	private decimal? _longitude;
+	private string? _googlePlaceId;
+
 	public string StopName { get; set; } = string.Empty;
 	public string Landmark { get; set; } = string.Empty;
 	public string? ZoneId { get; set; }
 	public string? Zone { get; set; }
-	public decimal Amount { get; set; }
-	public decimal ApproxKmFromSchool { get; set; }
+	public decimal? Amount
+	{
+		get => _amount;
+		set
+		{
+			_amount = value;
+			HasAmount = true;
+		}
+	}
+	public decimal ApproxKmFromSchool
+	{
+		get => _approxKmFromSchool;
+		set
+		{
+			_approxKmFromSchool = value;
+			HasApproxKmFromSchool = true;
+		}
+	}
 	public string? PinCode { get; set; }
 	public string? AddressLine1 { get; set; }
 	public string? AddressLine2 { get; set; }
 	public string? Description { get; set; }
+	public decimal? Latitude
+	{
+		get => _latitude;
+		set
+		{
+			_latitude = value;
+			HasLatitude = true;
+		}
+	}
+	public decimal? Longitude
+	{
+		get => _longitude;
+		set
+		{
+			_longitude = value;
+			HasLongitude = true;
+		}
+	}
+	public string? GooglePlaceId
+	{
+		get => _googlePlaceId;
+		set
+		{
+			_googlePlaceId = value;
+			HasGooglePlaceId = true;
+		}
+	}
+
+	[JsonIgnore]
+	public bool HasAmount { get; private set; }
+
+	[JsonIgnore]
+	public bool HasApproxKmFromSchool { get; private set; }
+
+	[JsonIgnore]
+	public bool HasLatitude { get; private set; }
+
+	[JsonIgnore]
+	public bool HasLongitude { get; private set; }
+
+	[JsonIgnore]
+	public bool HasGooglePlaceId { get; private set; }
 }
 
 public class TransportScheduleDto
@@ -100,6 +170,8 @@ public class TransportRouteDto : AuditedEntityDto<Guid>
 	public TransportScheduleDto? DropoffSchedule { get; set; }
 	public TransportRecordStatus Status { get; set; }
 	public int Stops { get; set; }
+	public string PublicationStatus { get; set; } = "Legacy";
+	public int ScheduledTripCount { get; set; }
 	public int Capacity { get; set; }
 	public int Students { get; set; }
 	public TransportRouteAssignmentDto? VehicleAssignment { get; set; }
@@ -132,16 +204,27 @@ public class TransportRouteStopInputDto
 	public DateTimeOffset? ExpectedDepartureTime { get; set; }
 	public decimal? DistanceFromPrevious { get; set; }
 	public int Order { get; set; }
+	public TransportRouteStopPriceInputDto? Pricing { get; set; }
 }
+
+public record TransportRouteStopPriceInputDto(decimal? Amount, DateOnly EffectiveFrom);
+
+public record TransportRouteStopDistanceInputDto(decimal DistanceKm, string Source);
+
+public record TransportRouteStopDistanceDto(decimal DistanceKm, string Source);
 
 public class TransportRouteStopDto : AuditedEntityDto<Guid>
 {
 	public Guid StopId { get; set; }
 	public string StopName { get; set; } = string.Empty;
+	public decimal? Latitude { get; set; }
+	public decimal? Longitude { get; set; }
 	public int Order { get; set; }
 	public DateTimeOffset? ExpectedArrivalTime { get; set; }
 	public DateTimeOffset? ExpectedDepartureTime { get; set; }
 	public decimal? DistanceFromPrevious { get; set; }
+	public decimal? StopFare { get; set; }
+	public DateOnly? StopFareEffectiveFrom { get; set; }
 }
 
 public class ChangeTransportStatusDto
@@ -252,6 +335,7 @@ public class TransportVehicleListRequestDto
 
 public class TransportVehicleTypeDto : AuditedEntityDto<Guid>
 {
+	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public Guid AcademicMediumId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string TypeName { get; set; } = string.Empty;
@@ -262,6 +346,7 @@ public class TransportVehicleTypeDto : AuditedEntityDto<Guid>
 
 public class CreateUpdateTransportVehicleTypeDto
 {
+	public string? ConcurrencyStamp { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string? ApproxSittingRange { get; set; }
 	public string? Description { get; set; }
@@ -287,12 +372,15 @@ public class CreateUpdateTransportRequiredVehicleDocumentDto
 	public string Name { get; set; } = string.Empty;
 	public int MaxSizeMb { get; set; } = 10;
 	public List<int> AcceptedFormats { get; set; } = new();
-	public bool IsRequired { get; set; } = true;
+	// Retained for older clients. Vehicle document types are always saved as optional.
+	public bool IsRequired { get; set; }
 	public bool IsActive { get; set; } = true;
 }
 
 public class TransportServiceTypeDto : AuditedEntityDto<Guid>
 {
+	public string ConcurrencyStamp { get; set; } = string.Empty;
+	public int? DefaultServiceIntervalDays { get; set; }
 	public Guid AcademicMediumId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string TypeName { get; set; } = string.Empty;
@@ -302,13 +390,31 @@ public class TransportServiceTypeDto : AuditedEntityDto<Guid>
 
 public class CreateUpdateTransportServiceTypeDto
 {
+	private int? _defaultServiceIntervalDays;
+
+	public string? ConcurrencyStamp { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string? Description { get; set; }
 	public bool IsActive { get; set; } = true;
+
+	public int? DefaultServiceIntervalDays
+	{
+		get => _defaultServiceIntervalDays;
+		set
+		{
+			_defaultServiceIntervalDays = value;
+			HasDefaultServiceIntervalDays = true;
+		}
+	}
+
+	// A legacy PUT may omit the field. An explicit null clears the saved interval.
+	[JsonIgnore]
+	public bool HasDefaultServiceIntervalDays { get; private set; }
 }
 
 public class TransportFuelTypeDto : AuditedEntityDto<Guid>
 {
+	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public Guid AcademicMediumId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string TypeName { get; set; } = string.Empty;
@@ -318,6 +424,7 @@ public class TransportFuelTypeDto : AuditedEntityDto<Guid>
 
 public class CreateUpdateTransportFuelTypeDto
 {
+	public string? ConcurrencyStamp { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string? Description { get; set; }
 	public bool IsActive { get; set; } = true;
@@ -331,6 +438,16 @@ public class TransportOptionDto
 	public string Name { get; set; } = string.Empty;
 	public string? Code { get; set; }
 	public string? Description { get; set; }
+}
+
+public class TransportServiceTypeOptionDto : TransportOptionDto
+{
+	public int? DefaultServiceIntervalDays { get; set; }
+}
+
+public class TransportVehicleOptionDto : TransportOptionDto
+{
+	public int SeatingCapacity { get; set; }
 }
 
 public class TransportVehicleDto : AuditedEntityDto<Guid>
@@ -570,7 +687,8 @@ public class TransportMemberRouteAssignmentDto : AuditedEntityDto<Guid>
 	public DateTime EffectiveFrom { get; set; }
 	public DateTime? EffectiveTo { get; set; }
 	public bool IsCurrent { get; set; }
-	public decimal FeeAmountSnapshot { get; set; }
+	public decimal? FeeAmountSnapshot { get; set; }
+	public DateTime? FareEffectiveFrom { get; set; }
 	public string? Remarks { get; set; }
 }
 
@@ -677,20 +795,6 @@ public class CreateUpdateTransportZoneAreaDto
 	public bool IsActive { get; set; } = true;
 }
 
-public class CreateUpdateTransportFeeConfigurationDto
-{
-	public TransportFeeModelType? ModelType { get; set; }
-	public string? FeeModelType { get; set; }
-	public string? Model { get; set; }
-	public TransportFeeFrequency? FeeFrequency { get; set; }
-	public string? Frequency { get; set; }
-	public decimal? RatePerKm { get; set; }
-	public Guid ChargeCategoryId { get; set; }
-	public DateTime? EffectiveFrom { get; set; }
-	public bool IsActive { get; set; } = true;
-	public string? Remarks { get; set; }
-}
-
 public class TransportFeeConfigurationDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
@@ -704,16 +808,6 @@ public class TransportFeeConfigurationDto : AuditedEntityDto<Guid>
 	public string? ChargeCategoryName { get; set; }
 	public DateTime EffectiveFrom { get; set; }
 	public bool IsActive { get; set; }
-	public string? Remarks { get; set; }
-}
-
-public class TransportFeeRunRequestDto
-{
-	public Guid AcademicYearId { get; set; }
-	public Guid? FeeConfigurationId { get; set; }
-	public DateTime PeriodFrom { get; set; }
-	public DateTime PeriodTo { get; set; }
-	public DateTime DueDate { get; set; }
 	public string? Remarks { get; set; }
 }
 
@@ -812,47 +906,6 @@ public class TransportFeeRunDto : AuditedEntityDto<Guid>
 	public List<TransportFeeDueDto> Dues { get; set; } = new();
 }
 
-public class TransportFeeRunPreviewDto
-{
-	public Guid AcademicMediumId { get; set; }
-	public Guid AcademicYearId { get; set; }
-	public Guid FeeConfigurationId { get; set; }
-	public DateTime PeriodFrom { get; set; }
-	public DateTime PeriodTo { get; set; }
-	public DateTime DueDate { get; set; }
-	public int GeneratedDueCount { get; set; }
-	public int StudentDueCount { get; set; }
-	public int EmployeeDueCount { get; set; }
-	public decimal TotalAmount { get; set; }
-	public List<TransportFeeDuePreviewRowDto> Items { get; set; } = new();
-}
-
-public class TransportFeeDuePreviewRowDto
-{
-	public Guid MemberId { get; set; }
-	public TransportMemberType MemberType { get; set; }
-	public Guid? StudentId { get; set; }
-	public Guid? EmployeeId { get; set; }
-	public Guid AssignmentId { get; set; }
-	public Guid RouteId { get; set; }
-	public Guid StopId { get; set; }
-	public string MemberName { get; set; } = string.Empty;
-	public string? MemberCode { get; set; }
-	public string RouteName { get; set; } = string.Empty;
-	public string RouteCode { get; set; } = string.Empty;
-	public string StopName { get; set; } = string.Empty;
-	public decimal Amount { get; set; }
-	public bool AlreadyGenerated { get; set; }
-}
-
-public class TransportFeeFinancePostResultDto
-{
-	public TransportFeeRunDto Run { get; set; } = new();
-	public int PostedStudentDueCount { get; set; }
-	public int SkippedEmployeeDueCount { get; set; }
-	public int ChargeRequestCount { get; set; }
-}
-
 public class TransportDashboardSummaryDto
 {
 	public Guid AcademicMediumId { get; set; }
@@ -888,7 +941,6 @@ public class TransportDashboardSummaryDto
 	public decimal RouteCapacityUsagePercent { get; set; }
 	public int MissingRequiredDocuments { get; set; }
 	public int ExpiringComplianceItems { get; set; }
-	public int FeeRunsPendingFinancePost { get; set; }
 	public List<TransportDashboardRouteUsageDto> RouteCapacityUsage { get; set; } = new();
 	public List<TransportDashboardOperationRowDto> ActiveRouteOperations { get; set; } = new();
 }

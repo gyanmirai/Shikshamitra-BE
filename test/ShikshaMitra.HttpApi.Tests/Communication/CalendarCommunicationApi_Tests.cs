@@ -212,6 +212,7 @@ public class CalendarCommunicationApi_Tests : ShikshaMitraApiTestBase
 	{
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, suffix);
 		employee.UserId.ShouldNotBeNull();
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		var input = new CreateUpdateGroupDto
 		{

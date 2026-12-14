@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
-using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
@@ -27,7 +26,7 @@ public class HolidayTypeApi_Tests : ShikshaMitraApiTestBase
 	{
 		var input = new CreateUpdateHolidayTypeDto
 		{
-			Name = TestDataHelper.UniqueName("NationalHol"),
+			Name = CalendarTestHelper.UniqueTypeName("NationalHol"),
 			Color = "#00BFFF",
 			Description = "National holiday type",
 		};
@@ -77,7 +76,7 @@ public class HolidayTypeApi_Tests : ShikshaMitraApiTestBase
 
 		var updateDto = new CreateUpdateHolidayTypeDto
 		{
-			Name = TestDataHelper.UniqueName("UpdatedHolType"),
+			Name = CalendarTestHelper.UniqueTypeName("UpdatedHolType"),
 			Color = "#DC3545",
 			Description = "Updated description",
 		};

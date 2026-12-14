@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-02
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -495,7 +495,11 @@ Calendar and reports APIs support HR operations and exports:
 | Holiday types | HR calendar holiday type routes | Used by calendar-backed holiday scenarios |
 | Events | HR calendar event routes | Verify active frontend navigation before treating HR menu access as shipped |
 | Holidays | HR calendar holiday routes | Verify active frontend navigation before treating HR menu access as shipped |
+| Calendar view | `GET /api/calendar/view`, `GET /api/calendar/items/{itemId}` | Requires `HR.Calendar.View` and applies the same school-wide and audience visibility rules to both reads. |
 | Reports | `/api/hr/reports/*` | Exports must match preview filters |
+
+Calendar detail resolves audience membership using the item's academic year.
+The endpoint returns 404 for a missing or audience-restricted item.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.
 See [HR reporting workspace](./references/reporting-workspace.md#interfaces) for the current endpoint contract and source authorization rules.

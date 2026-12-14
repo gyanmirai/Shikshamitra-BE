@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
-    [string]$ExpectedScmHost,
+    [string]$ExpectedSiteName,
 
     [Parameter(Mandatory)]
     [string]$PublishedDirectory
@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$scm = & (Join-Path $PSScriptRoot 'Get-AzureScmConnection.ps1') -ExpectedScmHost $ExpectedScmHost
+$scm = & (Join-Path $PSScriptRoot 'Get-AzureScmConnection.ps1') -ExpectedSiteName $ExpectedSiteName
 $files = @(
     'ShikshaMitra.HttpApi.Host.dll',
     'ShikshaMitra.HttpApi.dll',

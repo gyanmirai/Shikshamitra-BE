@@ -4,6 +4,7 @@ using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Security.Roles;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Domain.Finance.Policies;
@@ -58,6 +59,7 @@ public static class ApiProblemDetailsMapper
 			StudentRollNumberErrorCodes.StalePreview or StudentRollNumberErrorCodes.InvalidState => StatusCodes.Status409Conflict,
 			StudentRollNumberErrorCodes.AdminRequired or StudentRollNumberErrorCodes.ApproverRequired => StatusCodes.Status403Forbidden,
 			RoleErrorCodes.AssignedToUsers or RoleErrorCodes.ReferencedByEmployees => StatusCodes.Status409Conflict,
+			UserScopeErrorCodes.ManualAcademicScopeChanged => StatusCodes.Status409Conflict,
 			TenantSettingsDomainErrorCodes.DuplicateStandardName or
 			TenantSettingsDomainErrorCodes.EducationBoardInUse or
 			TenantSettingsDomainErrorCodes.DuplicateDivisionName or

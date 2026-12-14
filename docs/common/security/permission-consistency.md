@@ -68,6 +68,10 @@ A pre-save comparison reduces accidental concurrent overwrites but is not a comp
 
 ## Server enforcement
 
+The partial Department administration API at `/api/organization-units` is restricted to active current-tenant users with a persisted direct membership in the protected `admin` role.
+The HTTP surface requires authentication and the application service enforces the tenant administrator boundary for every read and write.
+The Department feature remains hidden from Security navigation.
+
 The ABP permission group read uses the same provider, tenant, and scope checks as the full permission read.
 The upstream ABP resource-permission endpoints deny access because their resource model has no mapping to the school permission catalogue.
 

@@ -31,7 +31,7 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("ASPNETCORE_ENVIRONMENT: Staging", workflow);
 		Assert.Contains("DOTNET_ENVIRONMENT: Staging", workflow);
 		Assert.Contains("DOTNET_USELAUNCHSETTINGS: '0'", workflow);
-		Assert.Contains("dotnet tool install -g Volo.Abp.Cli --version 9.0.0", workflow);
+		Assert.Contains("dotnet tool install -g Volo.Abp.Cli --version 10.7.1", workflow);
 		Assert.Contains("abp install-libs", workflow);
 		Assert.Contains("dotnet restore", workflow);
 		Assert.Single(Regex.Matches(build, @"(?m)^[ \t]+(?:run:[ \t]+)?dotnet build --configuration Release"));
@@ -49,6 +49,7 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("package: ./release/host", deployment);
 		Assert.Contains("- name: Run deployment startup regression gates", workflow);
 		Assert.Contains("- name: Validate Azure publish profile", workflow);
+		Assert.Contains("Get-AzureScmConnection.ps1 -ExpectedScmHost $env:AZURE_STAGING_SCM_HOST", deployment);
 		Assert.Contains("- name: Run DbMigrator", workflow);
 		Assert.Contains("- name: Deploy to Azure Web App", workflow);
 		Assert.Contains("uses: azure/webapps-deploy@v3", workflow);
@@ -66,6 +67,7 @@ public class SecurityReleaseWorkflow_Tests
 		var upload = workflow.IndexOf("- name: Upload backend release", StringComparison.Ordinal);
 		var extract = workflow.IndexOf("- name: Extract backend release", StringComparison.Ordinal);
 		var publishGate = workflow.IndexOf("- name: Validate Azure publish profile", StringComparison.Ordinal);
+		var diagnose = workflow.IndexOf("- name: Diagnose an existing production startup failure", StringComparison.Ordinal);
 		var migrate = workflow.IndexOf("- name: Run DbMigrator", StringComparison.Ordinal);
 		var drain = workflow.IndexOf("- name: Drain staging worker", StringComparison.Ordinal);
 		var deploy = workflow.IndexOf("- name: Deploy to Azure Web App", StringComparison.Ordinal);
@@ -73,8 +75,9 @@ public class SecurityReleaseWorkflow_Tests
 		var deployedFiles = workflow.IndexOf("- name: Verify deployed backend files", StringComparison.Ordinal);
 		var startup = workflow.IndexOf("- name: Verify deployed API startup", StringComparison.Ordinal);
 		var routes = workflow.IndexOf("- name: Verify deployed Academic notification routes", StringComparison.Ordinal);
-		Assert.True(startupGate < upload && upload < deployJob && extract < migrate && publishGate < migrate && migrate < deploy,
-			"Validate the build before uploading it, extract and validate the release before migration, and migrate before deployment.");
+		Assert.True(startupGate < upload && upload < deployJob && deployJob < publishGate && publishGate < diagnose
+			&& diagnose < extract && extract < migrate && migrate < deploy,
+			"Validate the build before uploading it and the Azure target before Azure diagnostics or database migration.");
 		Assert.True(migrate < drain && drain < deploy && deploy < resume && resume < deployedFiles && deployedFiles < startup && startup < routes,
 			"Pause staging around the copy, verify the deployed files before startup and verify the Academic notification routes afterward.");
 		Assert.Contains("if: always() && steps.drain.outcome != 'skipped'", workflow[resume..deployedFiles]);

@@ -10,6 +10,7 @@ concurrency:
 
 env:
     AZURE_WEBAPP_NAME: shikshamitra-dev
+    AZURE_STAGING_SCM_HOST: shikshamitra-dev-c3dgdpb7g8cqcka3.scm.centralindia-01.azurewebsites.net
     DOTNET_VERSION: '10.0.x'
     ASPNETCORE_ENVIRONMENT: Staging
     DOTNET_ENVIRONMENT: Staging
@@ -79,6 +80,14 @@ jobs:
         steps:
             - uses: actions/checkout@v4
 
+            - name: Validate Azure publish profile
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: |
+                  $null = ./scripts/deployment/Get-AzureScmConnection.ps1 -ExpectedScmHost $env:AZURE_STAGING_SCM_HOST
+                  Write-Output 'The Azure publish profile matches the staging SCM host.'
+
             - name: Diagnose an existing production startup failure
               shell: pwsh
               env:
@@ -104,29 +113,6 @@ jobs:
                   test -f ./release/host/ShikshaMitra.HttpApi.Host.dll
                   test -f ./release/migrator/ShikshaMitra.DbMigrator.dll
 
-            - name: Validate Azure publish profile
-              shell: pwsh
-              env:
-                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-              run: |
-                  if ([string]::IsNullOrWhiteSpace($env:AZURE_PUBLISH_PROFILE)) {
-                    throw 'AZURE_WEBAPP_PUBLISH_PROFILE is empty or unavailable to this workflow.'
-                  }
-
-                  try {
-                    [xml]$profile = $env:AZURE_PUBLISH_PROFILE
-                  }
-                  catch {
-                    throw 'AZURE_WEBAPP_PUBLISH_PROFILE is not valid publish-profile XML. Download a fresh profile from the target App Service.'
-                  }
-
-                  $publishUrl = [string]$profile.publishData.publishProfile.publishUrl
-                  if ([string]::IsNullOrWhiteSpace($publishUrl)) {
-                    throw 'AZURE_WEBAPP_PUBLISH_PROFILE does not contain a publish URL.'
-                  }
-
-                  Write-Output "Publish profile XML is valid; deployment endpoint: $publishUrl"
-
             # ⭐ Run ABP DbMigrator
             - name: Run DbMigrator
               env:
@@ -141,7 +127,7 @@ jobs:
               shell: pwsh
               env:
                   AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Enter
+              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Enter -ExpectedScmHost $env:AZURE_STAGING_SCM_HOST
 
             # ⭐ Deploy using Publish Profile
             - name: Deploy to Azure Web App
@@ -160,7 +146,7 @@ jobs:
               shell: pwsh
               env:
                   AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
-              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Exit
+              run: ./scripts/deployment/Set-StagingAppOffline.ps1 -Mode Exit -ExpectedScmHost $env:AZURE_STAGING_SCM_HOST
 
             - name: Verify deployed backend files
               shell: pwsh
@@ -168,7 +154,7 @@ jobs:
                   AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
               run: |
                   ./scripts/deployment/Test-DeployedBackendFiles.ps1 `
-                    -ExpectedSiteName '${{ env.AZURE_WEBAPP_NAME }}' `
+                    -ExpectedScmHost $env:AZURE_STAGING_SCM_HOST `
                     -PublishedDirectory './release/host'
 
             - name: Verify deployed API startup

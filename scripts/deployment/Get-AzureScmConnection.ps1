@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$ExpectedSiteName)
+param([Parameter(Mandatory)][string]$ExpectedScmHost)
 
 $ErrorActionPreference = 'Stop'
 
@@ -10,12 +10,11 @@ catch {
     throw 'The Azure publish profile could not be parsed.'
 }
 
-$profile = $document.publishData.publishProfile |
-    Where-Object { $_.publishMethod -eq 'MSDeploy' } | Select-Object -First 1
+# azure/webapps-deploy uses the first publish profile in the XML.
+$profile = $document.publishData.publishProfile | Select-Object -First 1
 $scmEndpoint = [string]$profile.publishUrl
-$site = [regex]::Escape($ExpectedSiteName)
-if ($scmEndpoint -notmatch "^$site(?:-[a-z0-9]+)?\.scm(?:\.[a-z0-9-]+)*\.azurewebsites\.net(?::443)?$") {
-    throw 'The Azure publish profile does not match the expected App Service SCM host.'
+if ($profile.publishMethod -ne 'MSDeploy' -or $scmEndpoint -notin @($ExpectedScmHost, "${ExpectedScmHost}:443")) {
+    throw 'The first Azure publish profile must be the MSDeploy profile for the expected staging SCM host.'
 }
 if (!$profile.userName -or !$profile.userPWD) {
     throw 'The Azure publish profile is missing its deployment credentials.'
@@ -23,6 +22,6 @@ if (!$profile.userName -or !$profile.userPWD) {
 
 $password = ConvertTo-SecureString -String $profile.userPWD -AsPlainText -Force
 [pscustomobject]@{
-    BaseUrl = "https://$scmEndpoint"
+    BaseUrl = "https://$ExpectedScmHost"
     Credential = [pscredential]::new($profile.userName, $password)
 }

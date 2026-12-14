@@ -554,6 +554,7 @@ Retained legacy database records have no public pilot read or write path.
 | `/cpd/worksheet` | GET | `CpdWorksheetView` for the school's named worksheet officer |
 
 The server checks current Identity membership, exact permission, tenant, academic year and scoped employee or mentor participation.
+An account linked to multiple active staff records in the current school receives HTTP 403 for pilot requests until the link is resolved.
 Each command includes a `requestId` UUID and `expectedRevision`.
 A replay with identical input returns the recorded applied revision after current authorization.
 PostgreSQL serializes writes for the single pilot cohort in a school, including first saves that have no cohort row yet.

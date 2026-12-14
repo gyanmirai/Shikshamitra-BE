@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
@@ -13,6 +14,8 @@ public sealed class ReadSafeLeaveUnitResolver(
 	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService,
 	ILogger<ReadSafeLeaveUnitResolver> logger) : ITransientDependency
 {
+	internal IDisposable BeginReadBatch(IEnumerable<Employee> employees) => leaveWorkCalendarUnitService.BeginReadBatch(employees);
+
 	public async Task<decimal> CalculateUnitsForReadAsync(
 		Guid employeeId,
 		DateTime startDate,

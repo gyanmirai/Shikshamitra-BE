@@ -1,11 +1,13 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Academic.Timetable.Settings.LectureSlots;
+using ShikshaMitra.TenantSettings.Divisions;
 using Volo.Abp;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
-using ShikshaMitra.TenantSettings.Divisions;
 
 namespace ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 
@@ -53,9 +55,13 @@ public partial class RoomAppService
 		await CheckDeletePolicyAsync();
 		var room = await Repository.GetAsync(id);
 		var divisions = LazyServiceProvider.LazyGetRequiredService<IRepository<Division, Guid>>();
+		var lectureSlots = LazyServiceProvider.LazyGetRequiredService<ILectureSlotConfigRepository>();
+		var tenantId = CurrentTenant.Id;
 		using (LazyServiceProvider.LazyGetRequiredService<IDataFilter>().Disable<ISoftDelete>())
 		{
-			if (await divisions.AnyAsync(division => division.TenantId == CurrentTenant.Id && division.RoomId == id))
+			if (await divisions.AnyAsync(division => division.TenantId == tenantId && division.RoomId == id)
+				|| await lectureSlots.AnyAsync(config => config.TenantId == tenantId && config.SlotGroups.Any(
+					group => group.TenantId == tenantId && group.TimeSlots.Any(slot => slot.RoomId == id))))
 				throw new BusinessException(RoomsManagementErrorCodes.RoomInUse).WithData("RoomId", id);
 		}
 		var blob = room.GetProperty<string?>("RoomImageBlob", null);

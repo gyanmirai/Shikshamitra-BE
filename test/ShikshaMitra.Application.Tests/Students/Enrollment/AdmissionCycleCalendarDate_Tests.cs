@@ -110,10 +110,12 @@ public class AdmissionCycleCalendarDate_Tests
 
 	private static JsonSerializerOptions CreateJsonOptions(DateTimeKind clockKind)
 	{
-		var clock = new Clock(Options.Create(new AbpClockOptions { Kind = clockKind }));
+		var currentTimezone = new CurrentTimezoneProvider();
+		var timezones = new TZConvertTimezoneProvider();
+		var clock = new Clock(Options.Create(new AbpClockOptions { Kind = clockKind }), currentTimezone, timezones);
 		var settings = Options.Create(new AbpJsonOptions());
-		var modifier = new AbpDateTimeConverterModifier(new AbpDateTimeConverter(clock, settings),
-			new AbpNullableDateTimeConverter(clock, settings));
+		var modifier = new AbpDateTimeConverterModifier(new AbpDateTimeConverter(clock, settings, currentTimezone, timezones),
+			new AbpNullableDateTimeConverter(clock, settings, currentTimezone, timezones));
 		var resolver = new DefaultJsonTypeInfoResolver();
 		resolver.Modifiers.Add(modifier.CreateModifyAction());
 		return new JsonSerializerOptions(JsonSerializerDefaults.Web) { TypeInfoResolver = resolver };

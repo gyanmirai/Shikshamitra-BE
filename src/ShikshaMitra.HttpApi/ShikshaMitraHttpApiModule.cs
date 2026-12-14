@@ -72,6 +72,7 @@ public class ShikshaMitraHttpApiModule : AbpModule
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.InvalidRequest, System.Net.HttpStatusCode.BadRequest);
 			options.Map("MobileAcademics:IdempotencyConflict", System.Net.HttpStatusCode.Conflict);
+			options.Map(Security.UserScope.UserScopeErrorCodes.ManualAcademicScopeChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentErrorCodes.InvalidIdAssignment, System.Net.HttpStatusCode.BadRequest);
 			options.Map(Students.StudentErrorCodes.IdAssignmentChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentErrorCodes.IdAssignmentRosterChanged, System.Net.HttpStatusCode.Conflict);

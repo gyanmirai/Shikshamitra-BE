@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 
 const sourceDirectory = 'src/ShikshaMitra.EntityFrameworkCore/Migrations';
-const generatedDirectory = process.argv[2] ?? 'src/ShikshaMitra.EntityFrameworkCore/obj/Release/net9.0/DeduplicatedMigrations';
+const generatedDirectory = process.argv[2] ?? 'src/ShikshaMitra.EntityFrameworkCore/obj/Release/net10.0/DeduplicatedMigrations';
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex').toUpperCase();
 const entityBlock = /^            modelBuilder\.Entity\([\s\S]*?^                \}\);[ \t]*\r?$/gm;
 const scopes = new Map();

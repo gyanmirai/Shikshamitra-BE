@@ -1,14 +1,13 @@
-﻿using AutoMapper;
 using System;
 
-namespace ShikshaMitra.Common;
-public class AgeConverter : ITypeConverter<DateTimeOffset?, string>
+namespace ShikshaMitra.Students;
+internal static class StudentAge
 {
-	public string Convert(DateTimeOffset? source, string destination, ResolutionContext context)
+	internal static string? Format(DateTimeOffset? source)
 	{
 		if (!source.HasValue)
 			// Preserve the legacy missing-DOB result under the existing converter contract.
-			return null!;
+			return null;
 
 		var today = DateTimeOffset.Now;
 		var age = today - source.Value;

@@ -54,7 +54,7 @@ public class PayrollSettingsActionAuthorization_Tests
 	[InlineData("delete", H.PayrollManagement_SettingsProfessionalTax.Delete)]
 	public async Task Pt_direct_calls_reject_exact_denied_action_before_repository_access(string operation, string permission)
 	{
-		var service = new ProfessionalTaxAppService(null!, null!) { LazyServiceProvider = Authorization(null) };
+		var service = new ProfessionalTaxAppService(null!, null!, null!) { LazyServiceProvider = Authorization(null) };
 		Func<Task> call = operation switch
 		{
 			"get" => () => service.GetAsync(Guid.NewGuid()),
@@ -84,7 +84,7 @@ public class PayrollSettingsActionAuthorization_Tests
 		}
 		else
 		{
-			var service = new ProfessionalTaxAppService(null!, null!) { LazyServiceProvider = provider };
+			var service = new ProfessionalTaxAppService(null!, null!, null!) { LazyServiceProvider = provider };
 			call = update ? () => service.UpdateAsync(Guid.NewGuid(), null!) : () => service.CreateAsync(null!);
 		}
 		await Should.ThrowAsync<ArgumentNullException>(call);

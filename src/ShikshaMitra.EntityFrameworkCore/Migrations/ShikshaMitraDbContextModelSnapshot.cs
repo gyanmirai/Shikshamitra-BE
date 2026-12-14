@@ -20,42 +20,10 @@ namespace ShikshaMitra.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasAnnotation("_Abp_DatabaseProvider", EfCoreDatabaseProvider.PostgreSql)
-                .HasAnnotation("ProductVersion", "9.0.0")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
-
-            modelBuilder.Entity("ShikshaMitra.Students.StudentDiary.StudentDiaryRemark", b =>
-                {
-                    b.Property<Guid>("Id").HasColumnType("uuid");
-                    b.Property<Guid?>("AcknowledgedByUserId").HasColumnType("uuid");
-                    b.Property<DateTime?>("AcknowledgedAt").HasColumnType("timestamp with time zone");
-                    b.Property<Guid>("AcademicYearId").HasColumnType("uuid");
-                    b.Property<string>("ConcurrencyStamp").IsConcurrencyToken().IsRequired().HasMaxLength(40).HasColumnType("character varying(40)").HasColumnName("ConcurrencyStamp");
-                    b.Property<DateTime>("CreationTime").HasColumnType("timestamp with time zone").HasColumnName("CreationTime");
-                    b.Property<Guid?>("CreatorId").HasColumnType("uuid").HasColumnName("CreatorId");
-                    b.Property<Guid?>("DeleterId").HasColumnType("uuid").HasColumnName("DeleterId");
-                    b.Property<DateTime?>("DeletionTime").HasColumnType("timestamp with time zone").HasColumnName("DeletionTime");
-                    b.Property<Guid?>("DivisionId").HasColumnType("uuid");
-                    b.Property<string>("ExtraProperties").IsRequired().HasColumnType("text").HasColumnName("ExtraProperties");
-                    b.Property<bool>("IsDeleted").ValueGeneratedOnAdd().HasColumnType("boolean").HasDefaultValue(false).HasColumnName("IsDeleted");
-                    b.Property<bool>("IsWithdrawn").HasColumnType("boolean");
-                    b.Property<DateTime?>("LastModificationTime").HasColumnType("timestamp with time zone").HasColumnName("LastModificationTime");
-                    b.Property<Guid?>("LastModifierId").HasColumnType("uuid").HasColumnName("LastModifierId");
-                    b.Property<string>("ParentComment").HasMaxLength(1000).HasColumnType("character varying(1000)");
-                    b.Property<DateTime?>("ParentCommentAt").HasColumnType("timestamp with time zone");
-                    b.Property<Guid?>("ParentCommentByUserId").HasColumnType("uuid");
-                    b.Property<Guid?>("ReplacementRemarkId").HasColumnType("uuid");
-                    b.Property<Guid>("StandardId").HasColumnType("uuid");
-                    b.Property<Guid>("StudentId").HasColumnType("uuid");
-                    b.Property<Guid?>("SubjectId").HasColumnType("uuid");
-                    b.Property<Guid?>("TenantId").HasColumnType("uuid").HasColumnName("TenantId");
-                    b.Property<string>("Text").IsRequired().HasMaxLength(2000).HasColumnType("character varying(2000)");
-                    b.HasKey("Id");
-                    b.HasIndex("TenantId", "AcademicYearId", "StandardId", "DivisionId");
-                    b.HasIndex("TenantId", "StudentId", "CreationTime");
-                    b.ToTable("AppStudentDiaryRemarks", (string)null);
-                });
 
             modelBuilder.Entity("ShikshaMitra.Academic.Calendar.AcademicCalendar", b =>
                 {
@@ -17748,7 +17716,7 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid?>("UserId")
                         .HasColumnType("uuid");
 
-                    b.ComplexProperty<Dictionary<string, object>>("BankDetails", "ShikshaMitra.HR.Employees.Employee.BankDetails#BankDetails", b1 =>
+                    b.ComplexProperty(typeof(Dictionary<string, object>), "BankDetails", "ShikshaMitra.HR.Employees.Employee.BankDetails#BankDetails", b1 =>
                         {
                             b1.IsRequired();
 
@@ -32761,6 +32729,108 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("AppStudentContactDetails", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Students.StudentDiary.StudentDiaryRemark", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("AcknowledgedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("AcknowledgedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<Guid?>("DeleterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("DeleterId");
+
+                    b.Property<DateTime?>("DeletionTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("DeletionTime");
+
+                    b.Property<Guid?>("DivisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("IsDeleted");
+
+                    b.Property<bool>("IsWithdrawn")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<string>("ParentComment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<DateTime?>("ParentCommentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ParentCommentByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ReplacementRemarkId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StandardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StudentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SubjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "StudentId", "CreationTime");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "StandardId", "DivisionId");
+
+                    b.ToTable("AppStudentDiaryRemarks", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Students.StudentDocument", b =>
                 {
                     b.Property<Guid>("Id")
@@ -44001,6 +44071,34 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("AbpAuditLogActions", (string)null);
                 });
 
+            modelBuilder.Entity("Volo.Abp.AuditLogging.AuditLogExcelFile", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("FileName")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("FileName");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AbpAuditLogExcelFiles", (string)null);
+                });
+
             modelBuilder.Entity("Volo.Abp.AuditLogging.EntityChange", b =>
                 {
                     b.Property<Guid>("Id")
@@ -44029,8 +44127,8 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("EntityTypeFullName")
                         .IsRequired()
-                        .HasMaxLength(128)
-                        .HasColumnType("character varying(128)")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
                         .HasColumnName("EntityTypeFullName");
 
                     b.Property<string>("ExtraProperties")
@@ -44077,8 +44175,8 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<string>("PropertyTypeFullName")
                         .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
+                        .HasMaxLength(512)
+                        .HasColumnType("character varying(512)")
                         .HasColumnName("PropertyTypeFullName");
 
                     b.Property<Guid?>("TenantId")
@@ -44097,6 +44195,13 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("ApplicationName")
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<DateTime?>("CompletionTime")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("ConcurrencyStamp")
                         .IsConcurrencyToken()
@@ -44147,7 +44252,7 @@ namespace ShikshaMitra.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("IsAbandoned", "NextTryTime");
+                    b.HasIndex("ApplicationName", "CompletionTime", "IsAbandoned", "NextTryTime");
 
                     b.ToTable("AbpBackgroundJobs", (string)null);
                 });
@@ -44362,6 +44467,10 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("character varying(40)")
                         .HasColumnName("ConcurrencyStamp");
 
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
                     b.Property<string>("Description")
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
@@ -44434,6 +44543,10 @@ namespace ShikshaMitra.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)")
                         .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
 
                     b.Property<int>("EntityVersion")
                         .HasColumnType("integer");
@@ -44600,8 +44713,8 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("character varying(64)");
 
                     b.Property<string>("DeviceInfo")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
 
                     b.Property<string>("ExtraProperties")
                         .HasColumnType("text")
@@ -44720,6 +44833,15 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<DateTimeOffset?>("LastPasswordChangeTime")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("LastSignInTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Leaved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("Leaved");
 
                     b.Property<bool>("LockoutEnabled")
                         .ValueGeneratedOnAdd()
@@ -44914,6 +45036,47 @@ namespace ShikshaMitra.Migrations
                     b.HasIndex("UserId", "OrganizationUnitId");
 
                     b.ToTable("AbpUserOrganizationUnits", (string)null);
+                });
+
+            modelBuilder.Entity("Volo.Abp.Identity.IdentityUserPasskey", b =>
+                {
+                    b.Property<byte[]>("CredentialId")
+                        .HasMaxLength(1024)
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("CredentialId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("AbpUserPasskeys", (string)null);
+                });
+
+            modelBuilder.Entity("Volo.Abp.Identity.IdentityUserPasswordHistory", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Password")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("UserId", "Password");
+
+                    b.ToTable("AbpUserPasswordHistories", (string)null);
                 });
 
             modelBuilder.Entity("Volo.Abp.Identity.IdentityUserRole", b =>
@@ -45126,6 +45289,9 @@ namespace ShikshaMitra.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("ExtraProperties");
+
+                    b.Property<string>("FrontChannelLogoutUri")
+                        .HasColumnType("text");
 
                     b.Property<bool>("IsDeleted")
                         .ValueGeneratedOnAdd()
@@ -45350,8 +45516,8 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("character varying(400)");
 
                     b.Property<string>("Type")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)");
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
 
                     b.HasKey("Id");
 
@@ -45380,12 +45546,15 @@ namespace ShikshaMitra.Migrations
                         .HasColumnName("ExtraProperties");
 
                     b.Property<string>("GroupName")
-                        .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("boolean");
+
+                    b.Property<string>("ManagementPermissionName")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
 
                     b.Property<byte>("MultiTenancySide")
                         .HasColumnType("smallint");
@@ -45403,6 +45572,10 @@ namespace ShikshaMitra.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
 
+                    b.Property<string>("ResourceName")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
                     b.Property<string>("StateCheckers")
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
@@ -45411,8 +45584,10 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("GroupName");
 
-                    b.HasIndex("Name")
+                    b.HasIndex("ResourceName", "Name")
                         .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("ResourceName", "Name"), false);
 
                     b.ToTable("AbpPermissions", (string)null);
                 });
@@ -45476,6 +45651,49 @@ namespace ShikshaMitra.Migrations
                         .IsUnique();
 
                     b.ToTable("AbpPermissionGroups", (string)null);
+                });
+
+            modelBuilder.Entity("Volo.Abp.PermissionManagement.ResourcePermissionGrant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("ProviderKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ProviderName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ResourceKey")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("ResourceName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "Name", "ResourceName", "ResourceKey", "ProviderName", "ProviderKey")
+                        .IsUnique();
+
+                    b.ToTable("AbpResourcePermissionGrants", (string)null);
                 });
 
             modelBuilder.Entity("Volo.Abp.SettingManagement.Setting", b =>
@@ -47578,42 +47796,34 @@ namespace ShikshaMitra.Migrations
 
                     b.OwnsMany("ShikshaMitra.HR.Employees.WorkExperience", "WorkExperiences", b1 =>
                         {
-                            b1.Property<Guid>("EmployeeId")
-                                .HasColumnType("uuid");
+                            b1.Property<Guid>("EmployeeId");
 
                             b1.Property<int>("__synthesizedOrdinal")
-                                .ValueGeneratedOnAdd()
-                                .HasColumnType("integer");
+                                .ValueGeneratedOnAdd();
 
-                            b1.Property<string>("Department")
-                                .HasColumnType("text");
+                            b1.Property<string>("Department");
 
-                            b1.Property<string>("Designation")
-                                .HasColumnType("text");
+                            b1.Property<string>("Designation");
 
-                            b1.Property<DateOnly?>("FromDate")
-                                .HasColumnType("date");
+                            b1.Property<DateOnly?>("FromDate");
 
-                            b1.Property<string>("OrganizationAddress")
-                                .HasColumnType("text");
+                            b1.Property<string>("OrganizationAddress");
 
-                            b1.Property<string>("OrganizationName")
-                                .HasColumnType("text");
+                            b1.Property<string>("OrganizationName");
 
-                            b1.Property<string>("References")
-                                .HasColumnType("text");
+                            b1.Property<string>("References");
 
-                            b1.Property<string>("Responsibilities")
-                                .HasColumnType("text");
+                            b1.Property<string>("Responsibilities");
 
-                            b1.Property<DateOnly?>("ToDate")
-                                .HasColumnType("date");
+                            b1.Property<DateOnly?>("ToDate");
 
                             b1.HasKey("EmployeeId", "__synthesizedOrdinal");
 
                             b1.ToTable("AppEmployees");
 
-                            b1.ToJson("WorkExperiences");
+                            b1
+                                .ToJson("WorkExperiences")
+                                .HasColumnType("jsonb");
 
                             b1.WithOwner()
                                 .HasForeignKey("EmployeeId");
@@ -47792,42 +48002,34 @@ namespace ShikshaMitra.Migrations
 
                     b.OwnsMany("ShikshaMitra.HR.Employees.WorkExperience", "WorkExperiences", b1 =>
                         {
-                            b1.Property<Guid>("EmployeeApplicationId")
-                                .HasColumnType("uuid");
+                            b1.Property<Guid>("EmployeeApplicationId");
 
                             b1.Property<int>("__synthesizedOrdinal")
-                                .ValueGeneratedOnAdd()
-                                .HasColumnType("integer");
+                                .ValueGeneratedOnAdd();
 
-                            b1.Property<string>("Department")
-                                .HasColumnType("text");
+                            b1.Property<string>("Department");
 
-                            b1.Property<string>("Designation")
-                                .HasColumnType("text");
+                            b1.Property<string>("Designation");
 
-                            b1.Property<DateOnly?>("FromDate")
-                                .HasColumnType("date");
+                            b1.Property<DateOnly?>("FromDate");
 
-                            b1.Property<string>("OrganizationAddress")
-                                .HasColumnType("text");
+                            b1.Property<string>("OrganizationAddress");
 
-                            b1.Property<string>("OrganizationName")
-                                .HasColumnType("text");
+                            b1.Property<string>("OrganizationName");
 
-                            b1.Property<string>("References")
-                                .HasColumnType("text");
+                            b1.Property<string>("References");
 
-                            b1.Property<string>("Responsibilities")
-                                .HasColumnType("text");
+                            b1.Property<string>("Responsibilities");
 
-                            b1.Property<DateOnly?>("ToDate")
-                                .HasColumnType("date");
+                            b1.Property<DateOnly?>("ToDate");
 
                             b1.HasKey("EmployeeApplicationId", "__synthesizedOrdinal");
 
                             b1.ToTable("AppEmployeeApplications");
 
-                            b1.ToJson("WorkExperiences");
+                            b1
+                                .ToJson("WorkExperiences")
+                                .HasColumnType("jsonb");
 
                             b1.WithOwner()
                                 .HasForeignKey("EmployeeApplicationId");
@@ -47835,26 +48037,23 @@ namespace ShikshaMitra.Migrations
 
                     b.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationAdditionalInfoSnapshot", "AdditionalInfo", b1 =>
                         {
-                            b1.Property<Guid>("EmployeeApplicationId")
-                                .HasColumnType("uuid");
+                            b1.Property<Guid>("EmployeeApplicationId");
 
-                            b1.Property<bool>("IsLibraryMember")
-                                .HasColumnType("boolean");
+                            b1.Property<bool>("IsLibraryMember");
 
-                            b1.Property<bool>("IsTransportMember")
-                                .HasColumnType("boolean");
+                            b1.Property<bool>("IsTransportMember");
 
-                            b1.Property<bool>("PersonWithDisability")
-                                .HasColumnType("boolean");
+                            b1.Property<bool>("PersonWithDisability");
 
-                            b1.Property<string>("SecondLanguage")
-                                .HasColumnType("text");
+                            b1.Property<string>("SecondLanguage");
 
                             b1.HasKey("EmployeeApplicationId");
 
                             b1.ToTable("AppEmployeeApplications");
 
-                            b1.ToJson("AdditionalInfo");
+                            b1
+                                .ToJson("AdditionalInfo")
+                                .HasColumnType("jsonb");
 
                             b1.WithOwner()
                                 .HasForeignKey("EmployeeApplicationId");
@@ -47862,46 +48061,38 @@ namespace ShikshaMitra.Migrations
 
                     b.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationFamilyInfoSnapshot", "FamilyInfo", b1 =>
                         {
-                            b1.Property<Guid>("EmployeeApplicationId")
-                                .HasColumnType("uuid");
+                            b1.Property<Guid>("EmployeeApplicationId");
 
                             b1.HasKey("EmployeeApplicationId");
 
                             b1.ToTable("AppEmployeeApplications");
 
-                            b1.ToJson("FamilyInfo");
+                            b1
+                                .ToJson("FamilyInfo")
+                                .HasColumnType("jsonb");
 
                             b1.WithOwner()
                                 .HasForeignKey("EmployeeApplicationId");
 
                             b1.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationFamilyMemberSnapshot", "FatherDetails", b2 =>
                                 {
-                                    b2.Property<Guid>("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                        .HasColumnType("uuid");
+                                    b2.Property<Guid>("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
-                                    b2.Property<string>("Address1")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address1");
 
-                                    b2.Property<string>("Address2")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address2");
 
-                                    b2.Property<string>("Address3")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address3");
 
-                                    b2.Property<string>("City")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("City");
 
-                                    b2.Property<string>("MobileNo")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("MobileNo");
 
-                                    b2.Property<string>("Name")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Name");
 
-                                    b2.Property<string>("Occupation")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Occupation");
 
-                                    b2.Property<string>("Pincode")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Pincode");
 
                                     b2.HasKey("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -47913,16 +48104,13 @@ namespace ShikshaMitra.Migrations
                                     b2.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "Country", b3 =>
                                         {
                                             b3.Property<Guid>("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                                .HasColumnType("uuid")
                                                 .HasColumnName("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFami~");
 
                                             b3.Property<string>("IsoCode")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.Property<string>("Name")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.HasKey("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -47935,16 +48123,13 @@ namespace ShikshaMitra.Migrations
                                     b2.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "State", b3 =>
                                         {
                                             b3.Property<Guid>("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                                .HasColumnType("uuid")
                                                 .HasColumnName("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFami~");
 
                                             b3.Property<string>("IsoCode")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.Property<string>("Name")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.HasKey("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -47961,32 +48146,23 @@ namespace ShikshaMitra.Migrations
 
                             b1.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationFamilyMemberSnapshot", "MotherDetails", b2 =>
                                 {
-                                    b2.Property<Guid>("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                        .HasColumnType("uuid");
+                                    b2.Property<Guid>("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
-                                    b2.Property<string>("Address1")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address1");
 
-                                    b2.Property<string>("Address2")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address2");
 
-                                    b2.Property<string>("Address3")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address3");
 
-                                    b2.Property<string>("City")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("City");
 
-                                    b2.Property<string>("MobileNo")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("MobileNo");
 
-                                    b2.Property<string>("Name")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Name");
 
-                                    b2.Property<string>("Occupation")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Occupation");
 
-                                    b2.Property<string>("Pincode")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Pincode");
 
                                     b2.HasKey("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -47998,16 +48174,13 @@ namespace ShikshaMitra.Migrations
                                     b2.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "Country", b3 =>
                                         {
                                             b3.Property<Guid>("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                                .HasColumnType("uuid")
                                                 .HasColumnName("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFami~");
 
                                             b3.Property<string>("IsoCode")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.Property<string>("Name")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.HasKey("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -48020,16 +48193,13 @@ namespace ShikshaMitra.Migrations
                                     b2.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "State", b3 =>
                                         {
                                             b3.Property<Guid>("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                                .HasColumnType("uuid")
                                                 .HasColumnName("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFami~");
 
                                             b3.Property<string>("IsoCode")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.Property<string>("Name")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.HasKey("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -48046,32 +48216,23 @@ namespace ShikshaMitra.Migrations
 
                             b1.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationFamilyMemberSnapshot", "SpouseDetails", b2 =>
                                 {
-                                    b2.Property<Guid>("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                        .HasColumnType("uuid");
+                                    b2.Property<Guid>("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
-                                    b2.Property<string>("Address1")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address1");
 
-                                    b2.Property<string>("Address2")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address2");
 
-                                    b2.Property<string>("Address3")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Address3");
 
-                                    b2.Property<string>("City")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("City");
 
-                                    b2.Property<string>("MobileNo")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("MobileNo");
 
-                                    b2.Property<string>("Name")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Name");
 
-                                    b2.Property<string>("Occupation")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Occupation");
 
-                                    b2.Property<string>("Pincode")
-                                        .HasColumnType("text");
+                                    b2.Property<string>("Pincode");
 
                                     b2.HasKey("EmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -48083,16 +48244,13 @@ namespace ShikshaMitra.Migrations
                                     b2.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "Country", b3 =>
                                         {
                                             b3.Property<Guid>("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                                .HasColumnType("uuid")
                                                 .HasColumnName("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFami~");
 
                                             b3.Property<string>("IsoCode")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.Property<string>("Name")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.HasKey("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -48105,16 +48263,13 @@ namespace ShikshaMitra.Migrations
                                     b2.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "State", b3 =>
                                         {
                                             b3.Property<Guid>("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId")
-                                                .HasColumnType("uuid")
                                                 .HasColumnName("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFami~");
 
                                             b3.Property<string>("IsoCode")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.Property<string>("Name")
-                                                .IsRequired()
-                                                .HasColumnType("text");
+                                                .IsRequired();
 
                                             b3.HasKey("EmployeeApplicationFamilyMemberSnapshotEmployeeApplicationFamilyInfoSnapshotEmployeeApplicationId");
 
@@ -48138,106 +48293,80 @@ namespace ShikshaMitra.Migrations
 
                     b.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationPersonalInfoSnapshot", "PersonalInfo", b1 =>
                         {
-                            b1.Property<Guid>("EmployeeApplicationId")
-                                .HasColumnType("uuid");
+                            b1.Property<Guid>("EmployeeApplicationId");
 
-                            b1.Property<string>("Address1")
-                                .HasColumnType("text");
+                            b1.Property<string>("Address1");
 
-                            b1.Property<string>("Address2")
-                                .HasColumnType("text");
+                            b1.Property<string>("Address2");
 
-                            b1.Property<string>("Address3")
-                                .HasColumnType("text");
+                            b1.Property<string>("Address3");
 
-                            b1.Property<int?>("BloodGroup")
-                                .HasColumnType("integer");
+                            b1.Property<int?>("BloodGroup");
 
-                            b1.Property<int?>("CasteType")
-                                .HasColumnType("integer");
+                            b1.Property<int?>("CasteType");
 
-                            b1.Property<string>("City")
-                                .HasColumnType("text");
+                            b1.Property<string>("City");
 
-                            b1.Property<DateOnly?>("DateOfBirth")
-                                .HasColumnType("date");
+                            b1.Property<DateOnly?>("DateOfBirth");
 
-                            b1.Property<string>("Department")
-                                .HasColumnType("text");
+                            b1.Property<string>("Department");
 
-                            b1.Property<string>("Designation")
-                                .HasColumnType("text");
+                            b1.Property<string>("Designation");
 
                             b1.Property<string>("Email")
-                                .IsRequired()
-                                .HasColumnType("text");
+                                .IsRequired();
 
-                            b1.Property<string>("FamilyCaste")
-                                .HasColumnType("text");
+                            b1.Property<string>("FamilyCaste");
 
                             b1.Property<string>("FirstName")
-                                .IsRequired()
-                                .HasColumnType("text");
+                                .IsRequired();
 
-                            b1.Property<int?>("Gender")
-                                .HasColumnType("integer");
+                            b1.Property<int?>("Gender");
 
-                            b1.Property<string>("IdentificationMark1")
-                                .HasColumnType("text");
+                            b1.Property<string>("IdentificationMark1");
 
-                            b1.Property<bool>("IsTeaching")
-                                .HasColumnType("boolean");
+                            b1.Property<bool>("IsTeaching");
 
                             b1.Property<string>("LastName")
-                                .IsRequired()
-                                .HasColumnType("text");
+                                .IsRequired();
 
-                            b1.Property<int?>("MaritalStatus")
-                                .HasColumnType("integer");
+                            b1.Property<int?>("MaritalStatus");
 
-                            b1.Property<string>("MiddleName")
-                                .HasColumnType("text");
+                            b1.Property<string>("MiddleName");
 
                             b1.Property<string>("MobileNo")
-                                .IsRequired()
-                                .HasColumnType("text");
+                                .IsRequired();
 
-                            b1.Property<string>("Pincode")
-                                .HasColumnType("text");
+                            b1.Property<string>("Pincode");
 
-                            b1.Property<string>("Qualification")
-                                .HasColumnType("text");
+                            b1.Property<string>("Qualification");
 
-                            b1.Property<string>("Religion")
-                                .HasColumnType("text");
+                            b1.Property<string>("Religion");
 
-                            b1.Property<string>("SecondaryMobileNo")
-                                .HasColumnType("text");
+                            b1.Property<string>("SecondaryMobileNo");
 
-                            b1.Property<string>("ShortName")
-                                .HasColumnType("text");
+                            b1.Property<string>("ShortName");
 
                             b1.HasKey("EmployeeApplicationId");
 
                             b1.ToTable("AppEmployeeApplications");
 
-                            b1.ToJson("PersonalInfo");
+                            b1
+                                .ToJson("PersonalInfo")
+                                .HasColumnType("jsonb");
 
                             b1.WithOwner()
                                 .HasForeignKey("EmployeeApplicationId");
 
                             b1.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "Country", b2 =>
                                 {
-                                    b2.Property<Guid>("EmployeeApplicationPersonalInfoSnapshotEmployeeApplicationId")
-                                        .HasColumnType("uuid");
+                                    b2.Property<Guid>("EmployeeApplicationPersonalInfoSnapshotEmployeeApplicationId");
 
                                     b2.Property<string>("IsoCode")
-                                        .IsRequired()
-                                        .HasColumnType("text");
+                                        .IsRequired();
 
                                     b2.Property<string>("Name")
-                                        .IsRequired()
-                                        .HasColumnType("text");
+                                        .IsRequired();
 
                                     b2.HasKey("EmployeeApplicationPersonalInfoSnapshotEmployeeApplicationId");
 
@@ -48249,16 +48378,13 @@ namespace ShikshaMitra.Migrations
 
                             b1.OwnsOne("ShikshaMitra.HR.Employees.Onboarding.EmployeeApplicationLocationSnapshot", "State", b2 =>
                                 {
-                                    b2.Property<Guid>("EmployeeApplicationPersonalInfoSnapshotEmployeeApplicationId")
-                                        .HasColumnType("uuid");
+                                    b2.Property<Guid>("EmployeeApplicationPersonalInfoSnapshotEmployeeApplicationId");
 
                                     b2.Property<string>("IsoCode")
-                                        .IsRequired()
-                                        .HasColumnType("text");
+                                        .IsRequired();
 
                                     b2.Property<string>("Name")
-                                        .IsRequired()
-                                        .HasColumnType("text");
+                                        .IsRequired();
 
                                     b2.HasKey("EmployeeApplicationPersonalInfoSnapshotEmployeeApplicationId");
 
@@ -51579,6 +51705,62 @@ namespace ShikshaMitra.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Volo.Abp.Identity.IdentityUserPasskey", b =>
+                {
+                    b.HasOne("Volo.Abp.Identity.IdentityUser", null)
+                        .WithMany("Passkeys")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.OwnsOne("Volo.Abp.Identity.IdentityPasskeyData", "Data", b1 =>
+                        {
+                            b1.Property<byte[]>("IdentityUserPasskeyCredentialId");
+
+                            b1.Property<byte[]>("AttestationObject");
+
+                            b1.Property<byte[]>("ClientDataJson");
+
+                            b1.Property<DateTimeOffset>("CreatedAt");
+
+                            b1.Property<bool>("IsBackedUp");
+
+                            b1.Property<bool>("IsBackupEligible");
+
+                            b1.Property<bool>("IsUserVerified");
+
+                            b1.Property<string>("Name");
+
+                            b1.Property<byte[]>("PublicKey");
+
+                            b1.Property<long>("SignCount");
+
+                            b1.PrimitiveCollection<string>("Transports");
+
+                            b1.HasKey("IdentityUserPasskeyCredentialId");
+
+                            b1.ToTable("AbpUserPasskeys");
+
+                            b1
+                                .ToJson("Data")
+                                .HasColumnType("jsonb");
+
+                            b1.WithOwner()
+                                .HasForeignKey("IdentityUserPasskeyCredentialId");
+                        });
+
+                    b.Navigation("Data");
+                });
+
+            modelBuilder.Entity("Volo.Abp.Identity.IdentityUserPasswordHistory", b =>
+                {
+                    b.HasOne("Volo.Abp.Identity.IdentityUser", null)
+                        .WithMany("PasswordHistories")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Volo.Abp.Identity.IdentityUserRole", b =>
                 {
                     b.HasOne("Volo.Abp.Identity.IdentityRole", null)
@@ -51951,6 +52133,10 @@ namespace ShikshaMitra.Migrations
                     b.Navigation("Logins");
 
                     b.Navigation("OrganizationUnits");
+
+                    b.Navigation("Passkeys");
+
+                    b.Navigation("PasswordHistories");
 
                     b.Navigation("Roles");
 

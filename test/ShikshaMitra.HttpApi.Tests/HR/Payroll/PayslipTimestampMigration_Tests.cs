@@ -214,6 +214,11 @@ public class PayslipTimestampMigration_Tests
 		public DateTime Now => at;
 		public DateTimeKind Kind => at.Kind;
 		public bool SupportsMultipleTimezone => Kind == DateTimeKind.Utc;
+		public DateTime ConvertToUserTime(DateTime value) => value;
+		public DateTimeOffset ConvertToUserTime(DateTimeOffset value) => value;
+		public DateTime ConvertToUtc(DateTime value) => value.Kind == DateTimeKind.Unspecified
+			? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+			: value.ToUniversalTime();
 		public DateTime Normalize(DateTime value) => Kind == DateTimeKind.Utc ? value.ToUniversalTime() : value.ToLocalTime();
 	}
 }

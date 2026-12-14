@@ -56,7 +56,7 @@ public class SalarySummaryAppService(
 		var pfRule = await providentFund.ResolveRuleAsync(pfRuleId, employeeId, date.Year, date.Month);
 		var components = PayrollProvidentFundComponentBuilder.AddProvidentFundDeduction(
 			employeeId, pfRule, salary.Components, date.Year, date.Month);
-		var slabs = await professionalTax.GetListAsync(x => x.IsActive && x.JurisdictionCode == salary.Revision.StatutoryProfile && x.EffectiveFrom <= date && (!x.EffectiveTo.HasValue || x.EffectiveTo >= date));
+		var slabs = await professionalTax.GetForPayrollMonthAsync(date, salary.Revision.StatutoryProfile);
 		var configuration = await esiConfiguration.ResolveAsync(date);
 		PayrollEsiStatutoryContext? esiContext = null;
 		try

@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-02
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -210,6 +210,9 @@ Preview reports out-of-scope codes as unknown, and confirmation rejects the enti
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
+Managers' leave reads cover their own requests and staff linked through up to 64 reporting levels in the current school.
+The staff reporting hierarchy uses the same descendant read and returns each level in parent and employee-code order.
+
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
 Calendar items return those stored dates at midnight in the existing date-time fields.
 
@@ -256,7 +259,7 @@ Payroll APIs manage setup, preview, review, lock, and salary slips:
 | Gujarat professional-tax rules | `/api/payroll/professional-taxes` | `HR.PayrollManagement.Settings.ProfessionalTax.*` | Implemented |
 | ESI statutory scheme | `/api/payroll/statutory-schemes/esi*` | `HR.PayrollManagement.Settings.StatutorySchemes.*` | Implemented |
 | Pay elements | `/api/payroll/pay-elements` | Class-level authorization | Implemented |
-| Payroll policies | `/api/hr/payroll/policies` | `HR.PayrollManagement.Settings.PayrollPolicies.*` | Implemented |
+| Payroll policies | `/api/hr/payroll/policies` | `HR.Policies.*` | Implemented |
 | One-time salary components | `/api/payroll/employees/{employeeId}/salary-structure` | GET: `HR.Employee.EmployeeList.View`; PUT: `HR.PayrollManagement.PayrollStructure.Add` plus existing employee-modification authority | Implemented |
 | Compensation revisions | `/api/payroll/employees/{employeeId}/compensation` | `HR.PayrollManagement.CompensationRevisions.View`, `Manage`, or `ViewAudit` | Implemented |
 | Reviewed CTC migration | `POST /api/payroll/employees/{employeeId}/compensation/protection-migration/preview` and `/apply` | `HR.PayrollManagement.CompensationRevisions.Manage` and employee scope | Implemented |
@@ -306,6 +309,10 @@ Input revisions currently use a conservative tenant-wide fence, so an input chan
 Attendance, HR policy/calendar, compensation, employment, enrollment, and manual adjustment writes advance that fence transactionally.
 Calculator-generated adjustments are outputs and do not invalidate their own calculation.
 Review markers identify the exact generation, and locking retains the revision fence and owner-checked month lease until commit.
+Direct lock accepts an optional client-generated UUID in operationId.
+After an interrupted response, repeat the same payload and operation ID to retrieve the committed result, or use the receipt read below.
+Reusing the same operation ID with a different selection, month, generation, academic year, or override reason is rejected.
+Issuance and its receipt commit in the same transaction.
 Finalized employees are excluded before recalculation.
 
 ### Payroll register and approval
@@ -325,6 +332,7 @@ Finalized employees are excluded before recalculation.
 | `POST /api/payroll/run/submissions/{id}/review` | Requires current membership in the configured role, View, Add, and scope for the exact section and staff. An eligible reviewer other than the submitter records review without issuing payroll. |
 | `POST /api/payroll/run/submissions/{id}/{finalize,return,withdraw,return-stale}` | Requires the expected batch version, command key and the relevant current permission and scope. All financial writes for one batch share a transaction. |
 | `POST /api/payroll/run` | In SectionReview mode, authorized HR still locks current, reviewed payroll. A nonblank `sectionReviewOverrideReason` is required for selected staff awaiting review or whose latest section review for the payroll month was returned. Recalculation does not clear a return. |
+| `GET /api/payroll/run/locks/{operationId}` | Requires RunPayroll.Lock and current access to the receipt’s payroll scope. Returns the committed result for the current tenant and actor, or HTTP 404 when no matching receipt exists. |
 | `POST /api/hr/table-exports` with `table=payroll-review-sheet` | Requires Run Payroll ExportReview and View. Exports an exact reviewed preview selection or the exact pending submission version in Excel or PDF. |
 
 Active and Paused schools use the approval boundary for payroll issuance.
@@ -372,6 +380,7 @@ It returns `isSample`, `calculation`, `previewToken`, and `expiresAt`.
 Preview lines include `calculationDetail` where needed to explain their effective rule.
 Amounts are INR and `ratePercent` uses percentage points, so `12` means 12%.
 Details carry the actual basis, applied PF ceiling, matching Professional Tax slab, or ESIC exemption and rounding when relevant.
+Professional Tax resolves the jurisdiction rule active on the first day of the selected payroll month across salary previews, monthly payroll, and correction recalculations.
 An unreachable monthly target returns HTTP 400 with `HR:Payroll:CompensationTargetNotSolvable`, an actionable explanation, and `data.field=monthlyAmount` / `data.relatedField=rules`.
 An uncalculable configured ESIC sample returns HTTP 400 with `HR:Payroll:SalaryTemplateSampleBlocked`, `data.issues`, and `data.effectiveMonth` (`yyyy-MM`). Missing wage classification receives concise earning-treatment guidance. A treatment effective in November does not satisfy an October sample; the classification and statutory validation remain mandatory, and a successful preview still does not persist a template.
 `data.unclassifiedEarnings` identifies the unresolved earnings as `{ componentId, name }`, without salary amounts or raw diagnostics. The calculator supplies only classifications required by the selected eligibility/contribution bases. Classifying Basic does not classify HRA; every fresh preview rechecks the remaining earnings and effective month. The calculation DTO also exposes `employeeStateInsurance.unclassifiedEarnings`. These additive diagnostics do not change eligibility, contributions, preview proof, or CTC reconciliation.
@@ -463,6 +472,9 @@ Policy APIs resolve work calendars, payroll policies, attendance policies, assig
 | Policy versions | `/api/hr/{policyType}/policies/{policyId}/versions*` |
 
 Work-calendar effective dates accept years from 1900 through 2100, and a custom weekly-off pattern must leave at least one working day.
+Attendance and payroll policy creation and updates require the respective `HR.Policies.Add` or `HR.Policies.Edit` action.
+Creating a default or changing a policy's default designation also requires `HR.Policies.SetDefault`.
+The dedicated `set-default` actions use `HR.Policies.SetDefault` and the existing impact review.
 Assignment resolution preview requires the existing `HR.Policies.PreviewImpact` grant at both controller and application-service boundaries. Supply `assignment`, `date`, optional `assignmentId` and optional `sampleEmployeeId`; the tenant is server-derived. It resolves current and detached proposed assignments through the same staff/group/default ordering without saving them. Staff samples require current staff scope. A group-only result is explicitly scoped to that group; a new-ID tie returns `isComplete: false` and no proposed winner rather than guessing its future ID.
 Effective-policy responses, including `GET /api/hr/policy-assignment-preview`, expose `leavePolicy.rules[].minNoticeDays` as the selected active Paid or Unpaid rule's integer notice requirement.
 Both effective-policy read routes require `HR.Policies.View` and enforce employee scope when the request names a staff member.
@@ -489,7 +501,11 @@ Calendar and reports APIs support HR operations and exports:
 | Holiday types | HR calendar holiday type routes | Used by calendar-backed holiday scenarios |
 | Events | HR calendar event routes | Verify active frontend navigation before treating HR menu access as shipped |
 | Holidays | HR calendar holiday routes | Verify active frontend navigation before treating HR menu access as shipped |
+| Calendar view | `GET /api/calendar/view`, `GET /api/calendar/items/{itemId}` | Requires `HR.Calendar.View` and applies the same school-wide and audience visibility rules to both reads. |
 | Reports | `/api/hr/reports/*` | Exports must match preview filters |
+
+Calendar detail resolves audience membership using the item's academic year.
+The endpoint returns 404 for a missing or audience-restricted item.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.
 See [HR reporting workspace](./references/reporting-workspace.md#interfaces) for the current endpoint contract and source authorization rules.
@@ -541,6 +557,7 @@ Retained legacy database records have no public pilot read or write path.
 | `/cpd/worksheet` | GET | `CpdWorksheetView` for the school's named worksheet officer |
 
 The server checks current Identity membership, exact permission, tenant, academic year and scoped employee or mentor participation.
+An account linked to multiple active staff records in the current school receives HTTP 403 for pilot requests until the link is resolved.
 Each command includes a `requestId` UUID and `expectedRevision`.
 A replay with identical input returns the recorded applied revision after current authorization.
 PostgreSQL serializes writes for the single pilot cohort in a school, including first saves that have no cohort row yet.
@@ -770,6 +787,10 @@ Salary calculation and payroll readiness use the same gross-based decision.
 Previously saved compensation decisions and locked payroll snapshots retain their original values; older decisions without `grossSalary` remain readable without backfilling history.
 An assigned PF rule requires a positive full-month PF wage base; there is no fallback to Gross.
 Employee and employer PF amounts round independently to the nearest whole rupee, with midpoint rounding away from zero.
+
+
+The PF rule list accepts effectiveMonth (yyyy-MM) for eligibility on the first day of the month.
+Eligibility and name or code search apply before pagination.
 
 `GET /api/payroll/pf-rules/coverage` requires `HR.PayrollManagement.Settings.PfRule.View` and returns immutable configuration history and `hasSchoolWideScope`.
 `PUT` requires `HR.PayrollManagement.Settings.PfRule.Add` and school-wide UserScope.

@@ -52,16 +52,12 @@ public class CalendarViewVisibilityService(
 			return items;
 		}
 
-		if (visibility.UserGroupIds.Count == 0)
-		{
-			return items.Where(x => audienceSelector(x).Count == 0).ToList();
-		}
-
-		return items
-			.Where(x => audienceSelector(x).Count == 0 ||
-						audienceSelector(x).Any(visibility.UserGroupIds.Contains))
-			.ToList();
+		return items.Where(x => CanView(visibility, audienceSelector(x))).ToList();
 	}
+
+	internal static bool CanView(CalendarVisibilityContext visibility, IReadOnlyCollection<Guid> audienceIds) =>
+		visibility.IsAdmin || audienceIds.Count == 0 ||
+		(visibility.UserGroupIds.Count > 0 && audienceIds.Any(visibility.UserGroupIds.Contains));
 }
 
 public sealed record CalendarVisibilityContext(bool IsAdmin, List<Guid> UserGroupIds)

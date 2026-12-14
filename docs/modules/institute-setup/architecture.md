@@ -3,7 +3,7 @@ module: institute-setup
 domain: architecture
 content_type: Conceptual
 status: canonical
-updated_on: 2026-11-02
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -25,6 +25,9 @@ Row readers use tenant-constrained repositories and the shared `ApplyUserScope` 
 
 `InstituteDocumentReportData` reads tenant-filtered active document/file metadata and aggregates categories without blob access. `InstituteIdentityReportData` applies `SchoolIdentityScopeAccess.Allows`, the same read policy as the owning module, before listing/counting saved profiles. Signature metadata uses its own catalogue entry with AccessSignature. `InstituteReportDefinition.RequiredPermissions` travels with the permitted server catalogue for exact frontend gating. All data readers recheck source grants, and identity exports use scope-stamp revocation just like academic exports.
 
+After rendering, the export worker rechecks current grants and scope in a fresh unit of work before publishing the file.
+If the effective scope changed during generation, the job fails without publishing the file.
+
 ## School Documents ownership
 
 The feature mirrors `TenantSettings/SchoolDocuments` across Domain.Shared, Domain, Application.Contracts, Application and EntityFrameworkCore. `SchoolDocument` is a full-audited, multi-tenant aggregate; `SchoolDocumentFile` stores separately audited attachment metadata. `SchoolDocumentFileRules` validates count, safe names, sizes and signatures. Thin `SchoolDocumentsController` binds multipart requests and emits file responses; `SchoolDocumentAppService` performs authorization, transactional orchestration and bounded list projections.
@@ -34,6 +37,11 @@ The feature mirrors `TenantSettings/SchoolDocuments` across Domain.Shared, Domai
 Migration `20261021052944_AddSchoolDocuments` adds only these tables and indexes. Apply it before exposing the feature, deploy the backend, explicitly assign permissions, then expose the frontend. Downgrading the application can leave the additive schema in place; running the migration Down deletes this feature's records and must not be used as a routine rollback for a populated library.
 
 ## Layer map
+
+### Academic access
+
+Manage academic assignments through the [User Scope APIs](../../common/platform/BulkScopeAssignment-API-Guide.md).
+The legacy academic permission service is excluded from conventional HTTP registration.
 
 ### Initial setup
 

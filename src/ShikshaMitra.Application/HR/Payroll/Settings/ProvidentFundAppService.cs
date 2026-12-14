@@ -97,10 +97,17 @@ public partial class ProvidentFundAppService(
 		await statutoryRuleInvalidator.InvalidateProvidentFundAsync(id);
 	}
 
-	public async Task<PagedResultDto<ProvidentFundDto>> GetFilteredListAsync(int skipCount, int maxResultCount, string? search)
+	public async Task<PagedResultDto<ProvidentFundDto>> GetFilteredListAsync(int skipCount, int maxResultCount, string? search, DateTime? payrollMonth = null)
 	{
 		await CheckGetListPolicyAsync();
 		var queryable = await Repository.GetQueryableAsync();
+		if (payrollMonth is { } month)
+		{
+			var firstDay = new DateTime(month.Year, month.Month, 1);
+			queryable = queryable.Where(rule => rule.IsActive &&
+				(rule.EmployeePercentage > 0m || rule.EmployerPercentage > 0m) &&
+				rule.EffectiveFrom <= firstDay && (!rule.EffectiveTo.HasValue || rule.EffectiveTo.Value >= firstDay));
+		}
 
 		if (!string.IsNullOrWhiteSpace(search))
 		{

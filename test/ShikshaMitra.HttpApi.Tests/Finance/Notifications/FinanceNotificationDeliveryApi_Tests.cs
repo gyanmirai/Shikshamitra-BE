@@ -647,6 +647,11 @@ public sealed class FinanceNotificationDeliveryApi_Tests
 		public DateTime Now { get; set; } = DateTime.UtcNow;
 		public DateTimeKind Kind => DateTimeKind.Utc;
 		public bool SupportsMultipleTimezone => true;
+		public DateTime ConvertToUserTime(DateTime value) => value;
+		public DateTimeOffset ConvertToUserTime(DateTimeOffset value) => value;
+		public DateTime ConvertToUtc(DateTime value) => value.Kind == DateTimeKind.Unspecified
+			? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+			: value.ToUniversalTime();
 		public DateTime Normalize(DateTime value) => value.Kind == DateTimeKind.Local
 			? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
 	}

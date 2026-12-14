@@ -61,8 +61,15 @@ public partial class RoomAppService
 			select new RoomListRow
 			{
 				Room = room, BuildingName = building == null ? null : building.BuildingName,
-				FloorName = floor == null ? null : floor.FloorName, RoomTypeName = type == null ? null : type.RoomTypeName
+				FloorName = building == null || floor == null ? null : floor.FloorName, RoomTypeName = type == null ? null : type.RoomTypeName
 			};
+		if (!string.IsNullOrWhiteSpace(input.Filter))
+		{
+			var search = input.Filter.Trim().ToLowerInvariant();
+			query = query.Where(row => row.Room.RoomName.ToLower().Contains(search)
+				|| (row.BuildingName != null && row.BuildingName.ToLower().Contains(search))
+				|| (row.FloorName != null && row.FloorName.ToLower().Contains(search)));
+		}
 		foreach (var group in filters.Where(filter => filter.Column != "features").GroupBy(filter => filter.Column))
 		{
 			var predicates = new List<string>();

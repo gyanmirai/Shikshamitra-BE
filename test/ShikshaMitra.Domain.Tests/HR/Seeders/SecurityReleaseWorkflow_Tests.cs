@@ -23,10 +23,10 @@ public class SecurityReleaseWorkflow_Tests
 		var deployment = workflow[deployJob..];
 		Assert.Contains("group: deploy-backend-${{ github.ref }}", workflow);
 		Assert.Contains("cancel-in-progress: false", workflow);
-		Assert.Contains("[[ \"$sdk_version\" == 9.0.* ]]", workflow);
+		Assert.Contains("[[ \"$sdk_version\" == 10.0.* ]]", workflow);
 		Assert.Contains("ShikshaMitra__Seeders__Enabled: 'false'", workflow);
 		Assert.Matches(@"(?m)^    build:\s*$", build);
-		Assert.Contains("DOTNET_VERSION: '9.0.x'", workflow);
+		Assert.Contains("DOTNET_VERSION: '10.0.x'", workflow);
 		Assert.Contains("dotnet-version: ${{ env.DOTNET_VERSION }}", workflow);
 		Assert.Contains("ASPNETCORE_ENVIRONMENT: Staging", workflow);
 		Assert.Contains("DOTNET_ENVIRONMENT: Staging", workflow);
@@ -90,11 +90,11 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Matches(@"(?m)^\s+security-backend:\s*$", security);
 		using var globalJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "global.json")));
 		var sdk = globalJson.RootElement.GetProperty("sdk");
-		Assert.Equal("9.0.100", sdk.GetProperty("version").GetString());
+		Assert.Equal("10.0.405", sdk.GetProperty("version").GetString());
 		Assert.Equal("latestFeature", sdk.GetProperty("rollForward").GetString());
 		Assert.False(sdk.GetProperty("allowPrerelease").GetBoolean());
-		Assert.Contains("dotnet-version: '9.0.x'", security);
-		Assert.Contains("[[ \"$sdk_version\" == 9.0.* ]]", security);
+		Assert.Contains("dotnet-version: '10.0.x'", security);
+		Assert.Contains("[[ \"$sdk_version\" == 10.0.* ]]", security);
 		Assert.Contains("DOTNET_GCHeapCount: '2'", security);
 		Assert.Contains("dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.EntityFrameworkCore.Tests", security);
 		Assert.Contains("dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.HttpApi.Tests", security);

@@ -51,15 +51,12 @@ public partial class SalaryTemplateCalculationService(
 			throw new BusinessException("HR:Payroll:PfRuleNotFound")
 				.WithData("pfRuleId", input.PfRuleId?.ToString() ?? "missing");
 		}
-		if (pfRule != null && (!pfRule.IsActive || pfRule.EffectiveFrom > effectiveMonthEnd || pfRule.EffectiveTo < effectiveMonth))
+		if (pfRule != null && !pfRule.IsAvailableOn(effectiveMonth))
 		{
 			throw new BusinessException("HR:Payroll:PfRuleNotEffective").WithData("pfRuleId", pfRule.Id);
 		}
 
-		var professionalTaxSlabs = await asyncExecuter.ToListAsync(
-			(await professionalTaxRepository.GetQueryableAsync()).Where(x =>
-				x.IsActive && x.JurisdictionCode == input.StatutoryProfile && x.EffectiveFrom <= effectiveMonthEnd &&
-				(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= effectiveMonth)));
+		var professionalTaxSlabs = await professionalTaxRepository.GetForPayrollMonthAsync(effectiveMonth, input.StatutoryProfile);
 		if (rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.ProfessionalTax) && professionalTaxSlabs.Count == 0)
 		{
 			throw new BusinessException("HR:Payroll:ProfessionalTaxRuleNotEffective")

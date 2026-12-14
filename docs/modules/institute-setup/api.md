@@ -50,6 +50,11 @@ Preview and update require Academic Setup Edit and scope covering the whole boar
 
 ## Academic date updates
 
+`POST /api/app/academic-year` requires Academic Setup Add and tenant-wide scope to create a new year.
+`PUT /api/app/academic-year/{id}` requires Academic Setup Edit and scope covering the whole target year.
+`DELETE /api/app/academic-year/{id}` requires Academic Setup Delete and scope covering the whole target year.
+All three actions require a current school, and update and delete address only years owned by that school.
+
 `PUT /api/app/education-board/{id}` accepts `startDate` and `endDate` for unused boards. `PUT /api/app/academic-year/{id}` accepts `startYear` and `endYear`. Boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
 
 `Academic:Calendar:DatesExcludeMarkers` rejects a range that would exclude active calendar entries, with `Calendar` in the exception data. `Academic:Calendar:BoardOutsideAcademicYear` rejects a year range that excludes a custom board range, with `Board` in the exception data. These failures preserve the existing records through the application transaction.

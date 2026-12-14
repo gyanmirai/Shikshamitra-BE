@@ -10,9 +10,11 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.TenantSettings.Reports;
+using ShikshaMitra.TenantSettings.SchoolDocuments;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -109,6 +111,59 @@ public partial class InstituteReportApi_Tests
 		rows.Select(row => row.GetProperty("creationTime").GetDateTime()).ShouldBeInOrder();
 		factory.Commands.ShouldContain(sql => sql.Contains("AppInstituteReportJobs", StringComparison.Ordinal) && sql.Contains("LIMIT", StringComparison.Ordinal));
 		(await client.GetAsync(Url + "/history?sorting=requestJson%20asc")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
+	[Fact]
+	public async Task History_export_batch_is_bounded_and_rechecks_owner_and_source_access()
+	{
+		var (client, tenant, user) = await ClientAsync();
+		using var http = client;
+		var (other, otherTenant, otherUser) = await ClientAsync();
+		using var otherHttp = other;
+		var allowed = await SeedJobsAsync(tenant, user, "school-document-counts", 520);
+		await SeedJobsAsync(tenant, user, "shift-register", 1);
+		await SeedJobsAsync(tenant, Guid.NewGuid(), "school-document-counts", 1);
+		var foreign = await SeedJobsAsync(otherTenant, otherUser, "school-document-counts", 1);
+		Grant(client, InstituteReportPermissions.View, SchoolDocumentPermissions.View);
+		Grant(other, InstituteReportPermissions.View, SchoolDocumentPermissions.View);
+
+		var path = Url + "/history?maxResultCount=600&sorting=creationTime%20asc";
+		var ordinary = await client.GetFromJsonAsync<PagedResultDto<InstituteReportHistoryRowDto>>(path);
+		ordinary!.TotalCount.ShouldBe(520);
+		ordinary.Items.Select(row => row.Id).ShouldBe(allowed.Take(100));
+
+		var batch = path + "&exportBatch=true";
+		var first = await client.GetFromJsonAsync<PagedResultDto<InstituteReportHistoryRowDto>>(batch);
+		var last = await client.GetFromJsonAsync<PagedResultDto<InstituteReportHistoryRowDto>>(batch + "&skipCount=500");
+		first!.TotalCount.ShouldBe(520);
+		last!.TotalCount.ShouldBe(520);
+		first.Items.Select(row => row.Id).ShouldBe(allowed.Take(500));
+		last.Items.Select(row => row.Id).ShouldBe(allowed.Skip(500));
+		var otherPage = await other.GetFromJsonAsync<PagedResultDto<InstituteReportHistoryRowDto>>(batch);
+		otherPage!.Items.Select(row => row.Id).ShouldBe(foreign);
+
+		Grant(client, InstituteReportPermissions.View);
+		var restricted = await client.GetFromJsonAsync<PagedResultDto<InstituteReportHistoryRowDto>>(batch);
+		restricted!.TotalCount.ShouldBe(0);
+		restricted.Items.ShouldBeEmpty();
+		Grant(client, SchoolDocumentPermissions.View);
+		using var denied = await client.GetAsync(batch);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		async Task<Guid[]> SeedJobsAsync(Guid schoolId, Guid requesterId, string reportType, int count)
+		{
+			using var scope = factory.Services.CreateScope();
+			using var school = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(schoolId);
+			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var jobs = scope.ServiceProvider.GetRequiredService<IRepository<InstituteReportJob, Guid>>();
+			var request = JsonSerializer.Serialize(new InstituteReportRequest { ReportType = reportType });
+			var start = new DateTime(2026, 12, 13, 0, 0, 0, DateTimeKind.Utc);
+			var rows = Enumerable.Range(0, count).Select(index => new InstituteReportJob(
+				Guid.NewGuid(), schoolId, requesterId, request, false) { CreationTime = start.AddMinutes(index) }).ToArray();
+			await jobs.InsertManyAsync(rows);
+			await unit.CompleteAsync();
+			return rows.Select(row => row.Id).ToArray();
+		}
 	}
 
 	[Fact]

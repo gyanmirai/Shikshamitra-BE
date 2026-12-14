@@ -63,7 +63,12 @@ All three actions require a current school, and update and delete address only y
 ## Paged report history
 
 `GET /api/app/institute-setup-report/history?skipCount={n}&maxResultCount={n}` returns compact rows and a scoped total.
-Optional `filter`, allowlisted `sorting` and `columnFilters` apply before counting and paging. History pages contain at most 100 rows; at most ten column filters are accepted. Date filters use UTC minute boundaries after the frontend normalizes local table input.
+Optional `filter`, allowlisted `sorting` and `columnFilters` apply before counting and paging.
+History pages contain at most 100 rows.
+Complete table exports can set `exportBatch=true` and request up to 500 rows per page using the same filters, sort and ownership checks.
+Each page checks the current permissions again.
+At most ten column filters are accepted.
+Date filters use UTC minute boundaries after the frontend normalizes local table input.
 Optional `timeZone` identifies the browser timezone for global searches of displayed dates; omitted values use UTC and invalid identifiers fail validation. Date-like global searches compare permitted job IDs and timestamp metadata in memory before SQL counting/paging. Ordinary history reads and text criteria keep the bounded SQL path; this compatibility path does not load job requests or file bytes.
 `POST /api/app/institute-setup-report/statuses` accepts a bounded list of pending job IDs; detail and regeneration use the existing single-export endpoint.
 These endpoints preserve requester ownership, tenant isolation and current source grants.

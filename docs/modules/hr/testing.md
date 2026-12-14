@@ -205,6 +205,8 @@ ESI regression tests must distinguish agreed monthly classified wages for covera
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
 Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for these contracts.
 Module API fixtures cover current module dates independent of historical attendance, restricted onboarding and the unavailability of retired appraisal data.
+`HRDashboardRefreshWorker_Tests` injects a queue failure for the first of two synthetic schools and verifies that the worker queues both dashboard previews for the healthy school while recording a failed daily run.
+It verifies that the hourly retry can complete the same daily run after recovery and that another tick leaves a completed run alone.
 
 ### Teacher performance pilot checks
 

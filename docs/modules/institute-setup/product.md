@@ -168,4 +168,5 @@ School shifts continue to describe academic sessions and class scheduling.
 Editing or deleting a school shift cannot change employee work schedules.
 A school shift cannot be deleted while an active or archived class references it.
 Archiving a class retains its shift assignment.
+Class creation with a selected shift and shift deletion serialize so the losing action receives its normal dependency or unavailable-shift error.
 Employee assignment and attendance behavior belongs to [HR](../hr/product.md#employee-work-shifts).

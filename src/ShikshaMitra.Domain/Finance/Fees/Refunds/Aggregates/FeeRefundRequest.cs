@@ -353,15 +353,6 @@ public partial class FeeRefundRequest : FullAuditedAggregateRoot<Guid>, IMultiTe
         TotalAmount = _lines.Sum(x => x.RequestedAmount);
         CalculatedAmount = _lines.Sum(x => x.CalculatedAmount);
     }
-    internal void RecordPendingEdit(Guid editorId)
-    {
-        EnsureEditable();
-        if (WorkflowVersion != 1 || Status != FeeRefundStatus.Submitted)
-            ThrowIllegalTransition(FeeRefundStatus.Submitted);
-        SubmittedByUserId = editorId;
-        SubmittedAt = DateTimeOffset.UtcNow;
-    }
-
     private void EnsureEditable()
     {
         if (!CanEdit) throw new BusinessException(FeeRefundErrorCodes.CannotModifyNonPendingRefund);

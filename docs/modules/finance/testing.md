@@ -409,8 +409,8 @@ Adjustment table lookup regression: the unchanged 103-student HTTP fact passed a
 
 `RefundRequestDetailProjection_Tests` verifies request-only fee heads, stage-specific saved amounts, exclusion of previous refunds, selected-allocation grouping, returns and separate paid-charge/late-fee groups without a database.
 
-`FeeRefundRequestLifecycle_Tests` covers Pending mutation, preserved identity/policy, recalculated amounts, editor attribution, unchanged status and protection after approval.
-`FeeRefundApi.EditTests.cs` extends `FeeRefundApi_Tests` with same-request editing, ignored identity reassignment, stale-stamp conflicts, editor/checker separation and rejection of updates after approval.
+`FeeRefundRequestLifecycle_Tests` covers Pending mutation, preserved identity, policy and submission metadata, recalculated amounts, unchanged status and protection after approval.
+`FeeRefundApi.EditTests.cs` covers same-request editing, stale-stamp conflicts, reviewer approval and rejection after editing, requester readback, owner-only editing for staff without decision rights, and compatibility with previously edited requests.
 HTTP workflow tests require `SHIKSHAMITRA_REFUND_TEST_DB` pointing to a migrated disposable loopback PostgreSQL database accepted by `FeeRefundApiTestFactory`.
 Do not treat an absent database or a host compilation failure as passing API coverage.
 

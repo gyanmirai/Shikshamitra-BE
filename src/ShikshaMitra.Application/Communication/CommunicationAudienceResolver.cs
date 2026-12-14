@@ -80,8 +80,18 @@ public class CommunicationAudienceResolver(
 		}
 
 		var groupUsers = new HashSet<Guid>();
+		var groupStudents = new HashSet<Guid>();
 		foreach (var groupId in groupIds)
-			groupUsers.UnionWith(await groupAppService.GetGroupMembersAsync(groupId));
+		{
+			if (!audience.ParentsFirst && !audience.IncludeStudentsWhenEligible)
+			{
+				groupUsers.UnionWith(await groupAppService.GetGroupMembersAsync(groupId));
+				continue;
+			}
+			var members = await groupAppService.GetGroupAudienceAsync(groupId);
+			groupUsers.UnionWith(members.EmployeeUserIds);
+			groupStudents.UnionWith(members.StudentIds);
+		}
 
 		var userIds = audience.UserIds.Concat(groupUsers).Distinct().ToList();
 		if (academicYearId.HasValue && userIds.Count > 0)
@@ -90,7 +100,7 @@ public class CommunicationAudienceResolver(
 		result.GroupRecipientCount = userIds.Count(groupUsers.Contains);
 		await AddIdentityUsersAsync(campaignId, recipients, userIds, result);
 		await AddEmployeesAsync(campaignId, recipients, audience.EmployeeIds.Distinct().ToList(), result);
-		await AddStudentAudienceAsync(campaignId, recipients, audience, result, academicYearId, scope);
+		await AddStudentAudienceAsync(campaignId, recipients, audience, result, groupStudents, academicYearId, scope);
 
 		if (audience.ParentGuardianIds.Count > 0)
 		{
@@ -195,9 +205,10 @@ public class CommunicationAudienceResolver(
 		Dictionary<string, CommunicationRecipientSnapshot> recipients,
 		CommunicationAudienceDefinitionDto audience,
 		CommunicationAudienceResolutionResult result,
+		HashSet<Guid> groupStudents,
 		Guid? academicYearId, UserScopeContext? scope)
 	{
-		var studentIds = audience.StudentIds.Distinct().ToList();
+		var studentIds = audience.StudentIds.Concat(groupStudents).ToList();
 		if (audience.ClassIds.Count > 0 || audience.DivisionIds.Count > 0)
 		{
 			var studentQuery = await GetStudentAudienceQueryAsync(academicYearId, scope);
@@ -252,7 +263,9 @@ public class CommunicationAudienceResolver(
 
 		foreach (var student in students)
 		{
+			var before = recipients.Count;
 			AddStudentRecipients(campaignId, recipients, student, audience);
+			if (groupStudents.Contains(student.Id)) result.GroupRecipientCount += recipients.Count - before;
 		}
 
 		foreach (var missingStudentId in distinctStudentIds.Where(x => !foundIds.Contains(x)))

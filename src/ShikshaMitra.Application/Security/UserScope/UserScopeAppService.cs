@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.Permissions;
+using ShikshaMitra.Seeders;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -79,6 +80,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     [Authorize(ShikshaMitraPermissions.UserScope.Assign)]
     public async Task<UserScopeAssignmentDto> AssignScopeAsync(CreateUserScopeAssignmentDto input)
     {
+        CheckManualScopeDescription(input.Description);
         try
         {
             _logger.LogInformation("Attempting to assign scope. UserId: {UserId}, RoleName: {RoleName}",
@@ -134,6 +136,7 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     [Authorize(ShikshaMitraPermissions.UserScope.BulkAssign)]
     public async Task<BulkScopeAssignmentResultDto> BulkAssignAsync(BulkScopeAssignmentDto input)
     {
+        CheckManualScopeDescription(input.Description);
         return await ReplaceEmployeeScopesAsync(input);
     }
 
@@ -862,8 +865,18 @@ public partial class UserScopeAppService : ApplicationService, IUserScopeAppServ
     public async Task UpdateDescriptionAsync(Guid id, string description)
     {
         var assignment = await _repository.GetAsync(id);
+        if (AcademicPermissionUserScopeSyncer.IsDerivedScope(assignment))
+            throw new BusinessException(UserScopeErrorCodes.AcademicSourceDescriptionManaged);
+
+        CheckManualScopeDescription(description);
         assignment.UpdateDescription(description);
         await _repository.UpdateAsync(assignment);
+    }
+
+    private static void CheckManualScopeDescription(string? description)
+    {
+        if (AcademicPermissionUserScopeSyncer.IsDerivedDescription(description))
+            throw new BusinessException(UserScopeErrorCodes.ReservedAcademicSourceDescription);
     }
 
     /// <summary>

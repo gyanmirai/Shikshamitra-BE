@@ -195,6 +195,9 @@ Reload the saved manual paths before resubmitting to avoid overwriting a separat
 The shared PostgreSQL replacement transaction serializes Security editor saves, shared bulk replacement, and HR editor replacement by user.
 The revision check applies to Security editor saves.
 Individual assignment operations and employee onboarding use their own transactions.
+HR staff editing checks employee authorization and draft ownership before acquiring the shared replacement lock.
+Academic Access synchronizes its derived rows during Class Teacher confirmation and demo seeding.
+The Security assignment APIs reserve Academic Access descriptions and preserve the description on derived assignments.
 
 ---
 

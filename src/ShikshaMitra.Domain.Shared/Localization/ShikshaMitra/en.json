@@ -632,6 +632,8 @@
         "UserScope:InvalidReferences": "A selected academic year, board, medium, stage, class, or division is no longer available. Reload the academic hierarchy and select permissions again.",
         "UserScope:AcademicYearNotFound": "The selected academic year is no longer available. Select an available academic year and try again.",
         "UserScope:ManualAcademicScopeChanged": "Academic permissions changed after you opened this editor. Reload the saved permissions before making another change.",
+        "UserScope:AcademicSourceDescriptionManaged": "Academic Access manages the description of this assignment.",
+        "UserScope:ReservedAcademicSourceDescription": "Enter a different description for this manual assignment. Academic Access uses this description to track its assignments.",
         "UserScope:BulkAssignFailed": "Academic permissions could not be saved. Try again. If the problem continues, contact your administrator with error reference {CorrelationId}.",
         "Permission:Group": "Group Management",
         "Permission:Group.List": "List Groups",

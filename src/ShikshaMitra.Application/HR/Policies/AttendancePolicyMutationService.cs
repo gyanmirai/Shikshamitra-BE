@@ -1,6 +1,8 @@
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using System;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -26,6 +28,7 @@ public class AttendancePolicyMutationService(
 		await nameUniquenessService.EnsureAttendanceAvailableAsync(input.AcademicYearId, input.Name);
 		if (entity.IsDefault)
 		{
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.Policies.SetDefault);
 			HrPolicyStatusGuard.EnsureDefaultIsActive(entity.Status);
 			await impactGuard.EnsureCreateDefaultConfirmedAsync(entity.AcademicYearId, input);
 			await defaultService.ClearDefaultsAsync(entity.AcademicYearId);
@@ -46,6 +49,11 @@ public class AttendancePolicyMutationService(
 		EnsureAcademicYearUnchanged(entity.AcademicYearId, input.AcademicYearId);
 		var status = HrPolicyMapping.ParsePolicyStatus(input.Status);
 		HrPolicyStatusGuard.EnsureArchiveUsesArchiveWorkflow(status);
+		var defaultDesignationChanged = entity.IsDefault != input.IsDefault || (entity.IsDefault && entity.Status != status);
+		if (defaultDesignationChanged)
+		{
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.Policies.SetDefault);
+		}
 		await workCalendarValidator.EnsureUsableAsync(input.WorkCalendarPolicyId, entity.AcademicYearId, status);
 		var captureMode = HrPolicyMapping.ParseCaptureMode(input.CaptureMode);
 		var missingPunchBehavior = HrPolicyMapping.ParseMissingPunchBehavior(input.MissingPunchBehavior);
@@ -102,7 +110,7 @@ public class AttendancePolicyMutationService(
 			input.PayrollPreviewEnabled,
 			input.PenaltyDeductionAmount);
 
-		if (entity.IsDefault)
+		if (defaultDesignationChanged && entity.IsDefault)
 		{
 			await defaultService.ClearDefaultsAsync(entity.AcademicYearId, entity.Id);
 		}

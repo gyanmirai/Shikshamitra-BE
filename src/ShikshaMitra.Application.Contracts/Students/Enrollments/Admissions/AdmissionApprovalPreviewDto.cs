@@ -1,8 +1,20 @@
+using System;
+
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionApplicationStageDto
 {
 	public bool IsTerminalStage { get; set; }
+	public bool IsAdmissionsReview { get; set; }
+	public AdmissionReviewRecommendationDto? ReviewRecommendation { get; set; }
+}
+
+public sealed class AdmissionReviewRecommendationDto
+{
+	public string? Note { get; set; }
+	public Guid RecordedBy { get; set; }
+	public string? RecordedByName { get; set; }
+	public DateTimeOffset RecordedAt { get; set; }
 }
 
 public partial class AdmissionFinalizationPreviewDto

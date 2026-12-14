@@ -2,7 +2,10 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet('Enter', 'Exit')]
-    [string]$Mode
+    [string]$Mode,
+
+    [Parameter(Mandatory)]
+    [string]$ExpectedScmHost
 )
 
 $ErrorActionPreference = 'Stop'
@@ -11,7 +14,7 @@ if ($env:GITHUB_RUN_ID -notmatch '^\d+$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '
     throw 'A GitHub deployment run ID and attempt are required.'
 }
 
-$scm = & (Join-Path $PSScriptRoot 'Get-AzureScmConnection.ps1') -ExpectedSiteName 'shikshamitra-dev'
+$scm = & (Join-Path $PSScriptRoot 'Get-AzureScmConnection.ps1') -ExpectedScmHost $ExpectedScmHost
 $offlineRequest = @{
     Uri = "$($scm.BaseUrl)/api/vfs/site/wwwroot/app_offline.htm"
     Authentication = 'Basic'

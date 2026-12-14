@@ -4,8 +4,10 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $deploymentScript = Join-Path $PSScriptRoot '../Set-StagingAppOffline.ps1'
+$connectionScript = Join-Path $PSScriptRoot '../Get-AzureScmConnection.ps1'
+$expectedScmHost = 'shikshamitra-dev-c3dgdpb7g8cqcka3.scm.centralindia-01.azurewebsites.net'
 $offlineTest = @{
-    ScmUri = 'https://shikshamitra-dev.scm.azurewebsites.net/api/vfs/site/wwwroot/app_offline.htm'
+    ScmUri = "https://$expectedScmHost/api/vfs/site/wwwroot/app_offline.htm"
     StartupUri = 'https://stage-api.gyanmirai.in/.well-known/openid-configuration'
 }
 $ownedMarker = '<!-- shikshamitra-staging-deploy:42:1 -->'
@@ -42,7 +44,8 @@ function Invoke-DrainTest {
     $offlineTest.Requests = [System.Collections.Generic.List[object]]::new()
     $offlineTest.Messages = [System.Collections.Generic.List[string]]::new()
     try {
-        & $deploymentScript -Mode $Mode | ForEach-Object { $offlineTest.Messages.Add([string]$_) }
+        & $deploymentScript -Mode $Mode -ExpectedScmHost $expectedScmHost |
+            ForEach-Object { $offlineTest.Messages.Add([string]$_) }
         if ($ExpectedError) { throw "Expected a failure containing '$ExpectedError'." }
     }
     catch {
@@ -59,7 +62,20 @@ $originalProfile = $env:AZURE_PUBLISH_PROFILE
 $originalRun = $env:GITHUB_RUN_ID
 $originalAttempt = $env:GITHUB_RUN_ATTEMPT
 try {
-    $env:AZURE_PUBLISH_PROFILE = '<publishData><publishProfile publishMethod="MSDeploy" publishUrl="shikshamitra-dev.scm.azurewebsites.net" userName="test" userPWD="fake" /></publishData>'
+    $activeProfile = "<publishProfile publishMethod='MSDeploy' publishUrl='${expectedScmHost}:443' userName='test' userPWD='fake' />"
+    $staleProfile = "<publishProfile publishMethod='MSDeploy' publishUrl='shikshamitra-dev-cqhfcyawgjfca0f7.scm.southindia-01.azurewebsites.net:443' userName='test' userPWD='fake' />"
+    foreach ($invalidProfiles in @($staleProfile, "$staleProfile$activeProfile")) {
+        $env:AZURE_PUBLISH_PROFILE = "<publishData>$invalidProfiles</publishData>"
+        try {
+            $null = & $connectionScript -ExpectedScmHost $expectedScmHost
+            throw 'Expected the stale Azure profile to be rejected.'
+        }
+        catch {
+            if (!$_.Exception.Message.Contains('for the expected staging SCM host')) { throw }
+        }
+    }
+
+    $env:AZURE_PUBLISH_PROFILE = "<publishData>$activeProfile</publishData>"
     $env:GITHUB_RUN_ID = '42'
     $env:GITHUB_RUN_ATTEMPT = '1'
 
@@ -117,4 +133,4 @@ finally {
     $env:GITHUB_RUN_ATTEMPT = $originalAttempt
 }
 
-Write-Output 'Seven staging maintenance regression cases passed.'
+Write-Output 'Seven staging maintenance and two stale publish profile regression cases passed.'

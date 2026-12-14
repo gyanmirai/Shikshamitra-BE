@@ -96,6 +96,28 @@ public class AdmissionApplicationWorkflowService(
 			throw new BusinessException(AdmissionApplicationErrorCodes.InvalidCurrentStage);
 		var definition = await stageDefinitionRepository.FindAsync(current.DefinitionStageId) ??
 			throw new EntityNotFoundException(typeof(AdmissionWorkflowStageDefinition), current.DefinitionStageId);
+		var isAdmissionsReview = false;
+		if (current.StageType == AdmissionWorkflowStageType.Approval)
+		{
+			var policy = LazyServiceProvider.LazyGetRequiredService<AdmissionPrincipalDecisionPolicy>();
+			if (await policy.RequiresPrincipalAsync(workflow.WorkflowDefinitionId))
+			{
+				if (input.SkipCurrentStage || input.AdminOverride)
+					throw new BusinessException(AdmissionApplicationErrorCodes.ManualSkipNotAllowed);
+				isAdmissionsReview = !definition.IsTerminalStage;
+				if (isAdmissionsReview && application.GetReviewRecommendation(current.Id) == null)
+					throw new BusinessException(AdmissionApplicationErrorCodes.StageCannotAdvance,
+						"Save the admissions recommendation before continuing.");
+				if (definition.IsTerminalStage)
+				{
+					await policy.EnsurePrincipalAsync();
+					if (stages.Any(stage => stage.StageType == AdmissionWorkflowStageType.Approval &&
+						stage.DisplayOrder < current.DisplayOrder && stage.Status != AdmissionRuntimeStageStatus.Completed))
+						throw new BusinessException(AdmissionApplicationErrorCodes.StageCannotAdvance,
+							"Complete the admissions review before finalizing admission.");
+				}
+			}
+		}
 		if (current.StageType is AdmissionWorkflowStageType.Eligibility or AdmissionWorkflowStageType.Review or AdmissionWorkflowStageType.Offer)
 			throw new BusinessException(AdmissionApplicationErrorCodes.StageCannotAdvance, "This stage type is retired. Configure a journey using the five supported stage types.");
 		if (input.DeferFeeCollection && (current.StageType != AdmissionWorkflowStageType.Payment || input.SkipCurrentStage || input.AdminOverride))
@@ -146,7 +168,7 @@ public class AdmissionApplicationWorkflowService(
 			throw new BusinessException(AdmissionApplicationErrorCodes.ManualSkipNotAllowed);
 		var context = new AdmissionWorkflowStageRuntimeContext(
 			application.Id, workflow.Id, current.Id, application.Status);
-		if (!input.SkipCurrentStage && !input.AdminOverride && !managedReview && !managedInquiry && !managedPayment && !managedOffer && !managedSeat)
+		if (!input.SkipCurrentStage && !input.AdminOverride && !isAdmissionsReview && !managedReview && !managedInquiry && !managedPayment && !managedOffer && !managedSeat)
 			await stageHandlerRegistry.EnsureCanCompleteAsync(current.StageType, context);
 		AdmissionAssessmentAttempt? assessment = null;
 		if (!input.SkipCurrentStage && !input.AdminOverride && managedAssessment)

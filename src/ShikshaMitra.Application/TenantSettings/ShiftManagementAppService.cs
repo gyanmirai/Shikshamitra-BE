@@ -9,6 +9,7 @@ using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Entities;
 using ShikshaMitra.TenantSettings.Formatting;
@@ -21,6 +22,7 @@ namespace ShikshaMitra.TenantSettings;
 public class ShiftManagementAppService(
 	IRepository<ShiftManagement, Guid> repository,
 	IRepository<Standard, Guid> standardRepository,
+	IDataFilter<ISoftDelete> softDeleteFilter,
 	IDivisionRepository divisionRepository,
 	DivisionRoomBookingManager roomBookings,
 	DivisionRoomConflictFeedback roomConflictFeedback)
@@ -73,13 +75,15 @@ public class ShiftManagementAppService(
 		await CheckDeletePolicyAsync();
 		await divisionRepository.LockRoomBookingScheduleAsync();
 		await GetEntityByIdAsync(id);
-		var isAssignedToStandard = await standardRepository.AnyAsync(x => x.ShiftId == id);
 
-		if (isAssignedToStandard)
+		using (softDeleteFilter.Disable())
 		{
-			throw new BusinessException(
-				HRErrorCodes.AttendancePolicyEvaluationInvalidShift,
-				"Shift cannot be deleted because it is assigned to classes.");
+			if (await standardRepository.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.ShiftId == id))
+			{
+				throw new BusinessException(
+					HRErrorCodes.AttendancePolicyEvaluationInvalidShift,
+					"Shift cannot be deleted because it is assigned to classes.");
+			}
 		}
 
 		await base.DeleteAsync(id);

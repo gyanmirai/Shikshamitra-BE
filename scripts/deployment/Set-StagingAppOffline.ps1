@@ -79,12 +79,15 @@ $result = Invoke-WebRequest @offlineRequest -Method Put -Headers $headers -Conte
 if ($result.StatusCode -notin 200, 201, 204) {
     throw "Azure SCM returned HTTP $($result.StatusCode) while pausing staging."
 }
+Write-Output "SCM accepted the staging maintenance file (HTTP $($result.StatusCode))."
 
 foreach ($attempt in 1..6) {
     try {
         $probe = Invoke-WebRequest -Uri 'https://stage-api.gyanmirai.in/.well-known/openid-configuration' `
             -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 10
-        if ($probe.StatusCode -eq 503 -and $probe.Content.Contains("<!-- $marker -->")) {
+        $hasExpectedMarker = ([string]$probe.Content).Contains("<!-- $marker -->")
+        Write-Output "Staging maintenance probe $attempt/6 returned HTTP $($probe.StatusCode), expected marker present: $hasExpectedMarker."
+        if ($probe.StatusCode -eq 503 -and $hasExpectedMarker) {
             # IIS can serve the maintenance page while the previous in-process app is still shutting down.
             Start-Sleep -Seconds 15
             Write-Output 'IIS is serving the staging maintenance page for this deployment.'
@@ -92,7 +95,7 @@ foreach ($attempt in 1..6) {
         }
     }
     catch {
-        Write-Output "The staging maintenance probe did not respond on attempt $attempt."
+        Write-Output "Staging maintenance probe $attempt/6 did not respond ($($_.Exception.GetType().Name))."
     }
     if ($attempt -lt 6) { Start-Sleep -Seconds 3 }
 }

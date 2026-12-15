@@ -106,9 +106,10 @@ public record CashDeposit(Guid Id, decimal Amount, decimal CreditedAmount, int S
 	DateTimeOffset DepositDate, DateTimeOffset? CreditDate, Guid CreatedBy, bool CanConfirm,
 	Guid? BankAccountId = null, string? BankLabel = null);
 public record CashExpense(Guid Id, string Name, decimal Amount, DateTimeOffset PaymentDate);
-public record CashExpenseRow(Guid Id, string Name, decimal Amount, DateTimeOffset PaymentDate, string? SourceReference);
+public record CashExpenseRow(Guid Id, string Name, decimal Amount, DateTimeOffset PaymentDate, string? SourceReference,
+	string? Payee = null, Guid? StudentId = null);
 public record CashExpensePage(IReadOnlyList<CashExpenseRow> Items, int TotalCount);
-public record CashBankOption(Guid Id, string Label);
+public record CashBankOption(Guid Id, string Label, bool IsDefault = false);
 public record CashSourceOption(Guid Id, string Label, decimal RemainingAmount, string ConcurrencyStamp);
 public record CashOptions(List<CashBankOption> BankAccounts, List<CashSourceOption> CashSources);
 public class CashCommandInput

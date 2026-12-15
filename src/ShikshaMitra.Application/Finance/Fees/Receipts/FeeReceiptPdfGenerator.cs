@@ -33,7 +33,8 @@ public class FeeReceiptPdfGenerator(
 	IReadOnlyRepository<Standard, Guid>? standards = null,
 	IReadOnlyRepository<Division, Guid>? divisions = null,
 	IReadOnlyRepository<StudentFamilyDetail, Guid>? families = null,
-	IAsyncQueryableExecuter? queryExecuter = null) : IFeeReceiptPdfGenerator, ITransientDependency
+	IAsyncQueryableExecuter? queryExecuter = null,
+	IStudentRepository? students = null) : IFeeReceiptPdfGenerator, ITransientDependency
 {
 	private const string CollectionDocumentProperty = "CollectionReceiptDocumentV1";
 
@@ -48,6 +49,9 @@ public class FeeReceiptPdfGenerator(
 
 		var account = receipt.FinanceFeeAccountId.HasValue && accounts != null
 			? await accounts.GetAsync(receipt.FinanceFeeAccountId.Value, cancellationToken: cancellationToken) : null;
+		if (student == null && account?.StudentId is Guid studentId && students != null && queryExecuter != null)
+			student = await queryExecuter.FirstOrDefaultAsync(
+				(await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == studentId), cancellationToken);
 		var metadata = transactions == null ? null
 			: await transactions.FindAsync(receipt.FeeCollectionTransactionId, cancellationToken: cancellationToken);
 		var payer = FinanceReceiptEvidence.ReadPayer(metadata);

@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.CashManagement;
+using ShikshaMitra.Finance.Accounts.Incomes;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Fees.FeeCollection;
@@ -106,6 +107,16 @@ public class CashExpenseRoutingApi_Tests(FinanceRoutingApiTestFactory factory) :
 			categoryTags = Array.Empty<string>(), cashCollectionId = id, cashConcurrencyStamp = stamp, paymentReference = "BILL-1" };
 		var paid = await writer.PostAsJsonAsync($"/api/expenses?academicYearId={year}", Expense(cashId, source.GetProperty("concurrencyStamp").GetString()!), JsonOptions);
 		paid.IsSuccessStatusCode.ShouldBeTrue(await paid.Content.ReadAsStringAsync());
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
+		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var expense = (await scope.ServiceProvider.GetRequiredService<IRepository<Transaction, Guid>>()
+				.GetListAsync(t => t.CashCollectionId == cashId && t.TransactionType == TransactionType.Expense)).Single();
+			expense.StudentId.ShouldBeNull();
+			expense.FinanceFeeAccountId.ShouldBeNull();
+			await uow.CompleteAsync();
+		}
 		(await writer.PostAsJsonAsync($"/api/expenses?academicYearId={year}", Expense(outsideCashId, "irrelevant"), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await writer.PostAsJsonAsync($"/api/expenses?academicYearId={year}", Expense(outsideStudentCashId, "irrelevant"), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await writer.GetAsync(routingUrl.Replace(year.ToString(), Guid.NewGuid().ToString()))).StatusCode.ShouldBe(HttpStatusCode.Forbidden);

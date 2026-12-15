@@ -7407,6 +7407,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<int>("DeliveredCount")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("DueAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("EligibleRecipientCount")
                         .HasColumnType("integer");
 
@@ -9372,6 +9375,23 @@ namespace ShikshaMitra.Migrations
                         .HasFilter("\"IsDeleted\" = FALSE");
 
                     b.ToTable("CommunicationPriorities", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Communication.SchoolSchedule", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("uuid");
+                    b.Property<Guid>("AcademicYearId").HasColumnType("uuid");
+                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+                    b.PrimitiveCollection<Guid[]>("CoOrganizerIds").IsRequired().HasColumnType("uuid[]");
+                    b.Property<string>("Details").IsRequired().HasColumnType("jsonb");
+                    b.PrimitiveCollection<Guid[]>("InviteeUserIds").IsRequired().HasColumnType("uuid[]");
+                    b.Property<Guid>("OrganizerId").HasColumnType("uuid");
+                    b.Property<bool>("Scheduled").HasColumnType("boolean");
+                    b.Property<Guid?>("TenantId").HasColumnType("uuid");
+                    b.Property<string>("Version").IsConcurrencyToken().IsRequired().HasMaxLength(32).HasColumnType("character varying(32)");
+                    b.HasKey("Id");
+                    b.HasIndex("TenantId", "AcademicYearId", "CreatedAt");
+                    b.ToTable("SchoolSchedules");
                 });
 
             modelBuilder.Entity("ShikshaMitra.Communication.UsageLedgerEntry", b =>

@@ -43,6 +43,7 @@ public class FeeReceiptListItemDto
     public Guid? FinanceFeeAccountId { get; set; }
     public string StudentName { get; set; } = string.Empty;
     public int? GrNo { get; set; }
+    public string? GrNumber { get; set; }
     public string? RollNo { get; set; }
 
     // ── Dates ─────────────────────────────────────────────────────────────────

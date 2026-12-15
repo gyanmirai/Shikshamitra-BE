@@ -231,13 +231,16 @@ public partial class TransactionCategoryAppService(
 		string name, Guid? excludingId = null)
 	{
 		var normalizedCode = AccountSettingConsts.NormalizeCode(code);
-		var normalizedName = AccountSettingConsts.NormalizeName(name);
-		if (await categoryRepository.AnyAsync(x => x.AcademicYearId == academicYearId && x.CategoryType == type &&
-			!x.SupersededAt.HasValue && x.NormalizedCode == normalizedCode && (!excludingId.HasValue || x.Id != excludingId.Value)))
+		var normalizedName = AccountSettingConsts.NormalizeCategoryName(name);
+		var tenantId = CurrentTenant.Id;
+		var current = await AsyncExecuter.ToListAsync((await categoryRepository.GetQueryableAsync())
+			.Where(x => x.TenantId == tenantId && x.AcademicYearId == academicYearId && x.CategoryType == type &&
+				!x.SupersededAt.HasValue && x.Id != excludingId)
+			.Select(x => new { x.NormalizedCode, x.Name }));
+		if (current.Any(x => x.NormalizedCode == normalizedCode))
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateCode).WithData("Code", code);
-		if (await categoryRepository.AnyAsync(x => x.AcademicYearId == academicYearId && x.CategoryType == type &&
-			!x.SupersededAt.HasValue && ((x.NormalizedName != null && x.NormalizedName == normalizedName) || x.Name.ToUpper() == normalizedName) &&
-			(!excludingId.HasValue || x.Id != excludingId.Value)))
+		// Recompute the key for records created before whitespace normalization.
+		if (current.Any(x => AccountSettingConsts.NormalizeCategoryName(x.Name) == normalizedName))
 			throw new BusinessException(AccountSettingErrorCodes.DuplicateName).WithData("Name", name);
 	}
 

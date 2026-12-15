@@ -66,8 +66,10 @@ public partial class FeeRefundAppService
             PayoutMethodValue(payout.Method), payout.SettlementDate.UtcDateTime, TransactionType.Expense,
             $"refund:{payout.Id:N}", request.Id, request.StudentId, financeFeeAccountId: request.FinanceFeeAccountId,
             employeeId: request.EmployeeId);
+        if (request.RefundPaymentDetails is CashRefundDetails cash && !string.IsNullOrWhiteSpace(cash.ReceivedBy))
+            expense.ExtraProperties["Counterparty"] = cash.ReceivedBy.Trim();
         await LazyServiceProvider.LazyGetRequiredService<CashExpenseAllocator>()
-            .AllocateAsync(expense, payout.SettlementDate, useFundingPayer: false);
+            .AllocateAsync(expense, payout.SettlementDate);
         await LazyServiceProvider.LazyGetRequiredService<IRepository<Transaction, Guid>>().InsertAsync(expense, autoSave: true);
     }
 }

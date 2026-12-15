@@ -7,8 +7,13 @@ namespace ShikshaMitra.Settings;
 
 public class ShikshaMitraSettingDefinitionProvider : SettingDefinitionProvider
 {
+	// Keep the existing storage key so schools retain their saved channel selections.
+	public const string NotificationChannels = "ShikshaMitra.Communication.AnnouncementChannels";
+
 	public override void Define(ISettingDefinitionContext context)
 	{
+		context.Add(new SettingDefinition(NotificationChannels, isVisibleToClients: false, isInherited: false)
+			.WithProviders(TenantSettingValueProvider.ProviderName));
 		context.Add(new SettingDefinition("ShikshaMitra.HR.Reporting.TimeZone", "Asia/Kolkata", isVisibleToClients: false));
 		context.Add(new SettingDefinition(NotificationSettingNames.SchoolTimeZone, "Asia/Kolkata", isVisibleToClients: false));
 		context.Add(new SettingDefinition(PayrollRegisterLayoutSetting.Name, isVisibleToClients: false, isInherited: false)

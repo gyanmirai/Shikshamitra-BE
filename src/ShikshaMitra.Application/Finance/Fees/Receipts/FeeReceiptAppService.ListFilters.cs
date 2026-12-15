@@ -29,7 +29,7 @@ public partial class FeeReceiptAppService
 		{
 			["receiptNumber"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => r.ReceiptNumber),
 			["studentName"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r =>
-				r.GrNo.HasValue && r.GrNo.Value != 0 ? r.StudentName + " (" + r.GrNo.Value + ")" : r.StudentName),
+				!string.IsNullOrEmpty(r.GrNumber) && r.GrNumber != "0" ? r.StudentName + " (" + r.GrNumber + ")" : r.StudentName),
 			["receiptKind"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r => ReceiptTypeDisplay(r)),
 			["paymentMethodLabel"] = (Expression<Func<FeeReceiptListItemDto, string>>)(r =>
 				string.IsNullOrEmpty(r.PaymentMethodLabel) ? "Not recorded" : r.PaymentMethodLabel),

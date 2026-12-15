@@ -20,6 +20,7 @@ public partial class StudentFeeStructureAppService
 	{
 		public Dictionary<Guid, EnrollmentFact> Enrollments { get; init; } = [];
 		public Dictionary<Guid, StudentFeeStructure> Assignments { get; init; } = [];
+		public HashSet<Guid> FinanceCreationEvidence { get; init; } = [];
 		public Dictionary<Guid, string?> Blockers { get; init; } = [];
 		public List<FinancePolicyVersion> Policies { get; init; } = [];
 		public Dictionary<Guid, AssignmentAdmissionResult> Admissions { get; init; } = [];
@@ -53,6 +54,7 @@ public partial class StudentFeeStructureAppService
 		var structures = structureIds.Length == 0 ? [] : await feeStructureRepository.GetListAsync(s => Enumerable.Contains(structureIds, s.Id));
 		return new() {
 			Enrollments = enrollments, Assignments = assignments.ToDictionary(a => a.StudentId), Blockers = blockers, Policies = policies,
+			FinanceCreationEvidence = await ReadFinanceAssignmentEvidenceAsync(input.AcademicYearId, assignments),
 			Admissions = admissions, Year = unassigned.Count == 0 ? null : await academicYearRepository.GetAsync(input.AcademicYearId),
 			PreparedDues = dues, Structures = structures.ToDictionary(s => s.Id)
 		};

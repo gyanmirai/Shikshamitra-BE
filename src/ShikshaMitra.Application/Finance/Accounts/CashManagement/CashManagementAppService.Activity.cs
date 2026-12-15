@@ -7,6 +7,9 @@ using ShikshaMitra.Finance.Accounts.Incomes;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Common;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.Finance.Fees.FeeRefund;
+using ShikshaMitra.Finance.Fees.FeeRefund.Repositories;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using P = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance.Accounts_CashManagement;
 
@@ -31,8 +34,26 @@ public partial class CashManagementAppService
 		var refunds = await ReadUnlinkedCashRefundsAsync(input, table, period);
 		var (items, count) = await reads.ReadExpensesAsync(sources, refunds, period?.Start, period?.End,
 			(input.Page - 1) * input.PageSize, input.PageSize);
+		if (items.Count == 0) return new CashExpensePage([], count);
+		var ids = items.Select(item => item.Id).ToArray();
+		var scopedTransactions = await scope.FilterPooledCashTransactionsAsync(
+			(await transactions.GetQueryableAsync()).Where(t => Enumerable.Contains(ids, t.Id)), input.AcademicYearId);
+		var expenses = (await AsyncExecuter.ToListAsync(scopedTransactions.Where(t =>
+			t.TenantId == CurrentTenant.Id && t.AcademicYearId == input.AcademicYearId &&
+			t.TransactionType == TransactionType.Expense)))
+			.ToDictionary(t => t.Id);
+		var refundIds = expenses.Values.Where(t => t.SourceKey?.StartsWith("refund:", StringComparison.Ordinal) == true)
+			.Select(t => t.SourceId).OfType<Guid>().Distinct().ToArray();
+		var payees = await CashRefundPayees.ReadAsync(LazyServiceProvider.LazyGetRequiredService<IFeeRefundRepository>(),
+			input.AcademicYearId, refundIds);
 		return new CashExpensePage(items.Select(item =>
-			new CashExpenseRow(item.Id, item.Name, item.Amount, item.PaymentDate, item.SourceReference)).ToList(), count);
+		{
+			expenses.TryGetValue(item.Id, out var expense);
+			var payee = expense != null && expense.SourceId is Guid refundId && payees.TryGetValue(refundId, out var recipient)
+				? recipient : expense?.GetProperty<string>("Counterparty");
+			return new CashExpenseRow(item.Id, item.Name, item.Amount, item.PaymentDate, item.SourceReference,
+				payee, expense?.IsAutomatic == true ? expense.StudentId : null);
+		}).ToList(), count);
 	}
 
 	private async Task<IQueryable<Transaction>?> ReadUnlinkedCashRefundsAsync(CashQuery input, FinanceTableQuery table,

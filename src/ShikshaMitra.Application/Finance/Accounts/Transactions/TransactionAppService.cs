@@ -157,7 +157,8 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
                     throw new BusinessException(AccountsRegisterErrorCodes.ManualEntryKeyConflict);
                 if (prior.FinanceFeeAccountId.HasValue || prior.StudentId.HasValue)
                     await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(prior.StudentId, prior.FinanceFeeAccountId);
-                await EnsurePooledReplayScopeAsync(prior);
+                if (prior.TransactionType == TransactionType.Expense && prior.CashCollectionId.HasValue)
+                    await financeScopeAccessService.EnsurePooledCashTransactionAccessibleAsync(prior);
                 return MapToCreateUpdateResponse(prior, await transactionCategoryRepository.GetAsync(prior.CategoryId));
             }
         }
@@ -243,6 +244,8 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 			await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(transaction.StudentId, transaction.FinanceFeeAccountId);
 		await EnsureTransactionYearAsync(transaction);
 		EnsureTransactionType(transaction, transactionType);
+		if (transaction.TransactionType == TransactionType.Expense && transaction.CashCollectionId.HasValue)
+			await financeScopeAccessService.EnsurePooledCashTransactionAccessibleAsync(transaction);
 		if (transaction.CashCollectionId.HasValue || transaction.PaymentMethod != 0 && input.PaymentMethod == 0)
 			throw new BusinessException(ShikshaMitra.Finance.Accounts.CashManagement.CashManagementErrorCodes.Immutable);
 
@@ -273,6 +276,8 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 			await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(transaction.StudentId, transaction.FinanceFeeAccountId);
 		await EnsureTransactionYearAsync(transaction);
 		EnsureTransactionType(transaction, transactionType);
+		if (transaction.TransactionType == TransactionType.Expense && transaction.CashCollectionId.HasValue)
+			await financeScopeAccessService.EnsurePooledCashTransactionAccessibleAsync(transaction);
 		if (transaction.IsAutomatic) throw new BusinessException("Finance:AutomaticEntryImmutable");
 		if (transaction.CashCollectionId.HasValue) throw new BusinessException(ShikshaMitra.Finance.Accounts.CashManagement.CashManagementErrorCodes.Immutable);
         await transactionRepository.DeleteAsync(transaction, autoSave: true);
@@ -303,7 +308,8 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		}
 	}
 
-	private Task EnsureTransactionYearAsync(Transaction transaction) => transaction.FinanceFeeAccountId.HasValue
+	private Task EnsureTransactionYearAsync(Transaction transaction) => transaction.FinanceFeeAccountId.HasValue ||
+		(transaction.TransactionType == TransactionType.Expense && transaction.CashCollectionId.HasValue)
 		? financeScopeAccessService.EnsureCollectionYearAccessibleAsync(transaction.AcademicYearId)
 		: financeScopeAccessService.EnsureAcademicContextAccessibleAsync(transaction.AcademicYearId, null, null, null, null);
 

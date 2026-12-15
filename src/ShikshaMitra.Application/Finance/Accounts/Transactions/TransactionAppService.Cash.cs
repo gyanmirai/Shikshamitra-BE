@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.Accounts.CashManagement;
 using ShikshaMitra.Finance.Accounts.Incomes;
@@ -33,7 +32,7 @@ public partial class TransactionAppService
 		{
 			if (string.IsNullOrWhiteSpace(input.Counterparty)) throw new BusinessException(CashManagementErrorCodes.InvalidEvidence);
 			await LazyServiceProvider.LazyGetRequiredService<CashExpenseAllocator>()
-				.AllocateAsync(transaction, input.PaymentDate, useFundingPayer: true);
+				.AllocateAsync(transaction, input.PaymentDate);
 			return;
 		}
 		if (!input.CashCollectionId.HasValue || input.CashCollectionId == Guid.Empty || string.IsNullOrWhiteSpace(input.CashConcurrencyStamp) ||
@@ -50,23 +49,9 @@ public partial class TransactionAppService
 		if (input.PaymentDate < source.CollectedAt || input.PaymentDate > new DateTimeOffset(Clock.Now.ToUniversalTime()))
 			throw new BusinessException(CashManagementErrorCodes.InvalidEvidence);
 		source.Spend(transaction.Id, transaction.Name, transaction.Amount, input.PaymentDate);
-		transaction.LinkCashCollection(source.Id, studentId: source.StudentId, financeFeeAccountId: source.FinanceFeeAccountId);
+		transaction.LinkCashCollection(source.Id);
 		transaction.ExtraProperties["CashConcurrencyStamp"] = input.CashConcurrencyStamp;
 		await sources.UpdateAsync(source, autoSave: true);
 	}
 
-	private async Task EnsurePooledReplayScopeAsync(Transaction transaction)
-	{
-		if (!transaction.ExtraProperties.TryGetValue("CashAllocations", out var evidence)) return;
-		var allocations = JsonSerializer.Deserialize<CashExpenseAllocation[]>(evidence!.ToString()!)!;
-		var sources = LazyServiceProvider.LazyGetRequiredService<IRepository<CashCollection, Guid>>();
-		foreach (var allocation in allocations)
-		{
-			var cash = await sources.GetAsync(allocation.SourceId);
-			if (cash.TenantId != CurrentTenant.Id || cash.AcademicYearId != transaction.AcademicYearId) throw new AbpAuthorizationException();
-			if (cash.StudentId.HasValue || cash.FinanceFeeAccountId.HasValue)
-				await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(cash.StudentId, cash.FinanceFeeAccountId);
-			else await financeScopeAccessService.EnsureAcademicContextAccessibleAsync(cash.AcademicYearId, null, null, null, null);
-		}
-	}
 }

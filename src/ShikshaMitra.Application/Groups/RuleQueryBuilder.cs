@@ -29,10 +29,8 @@ public static class RuleQueryBuilder
                 continue;
 
             var predicate = BuildPredicate<T>(propertyPath, rule.Operator, rule.Value);
-            if (predicate != null)
-            {
-                query = query.Where(predicate);
-            }
+            if (predicate == null) return query.Where(_ => false);
+            query = query.Where(predicate);
         }
 
         return query;
@@ -53,10 +51,8 @@ public static class RuleQueryBuilder
                 continue;
 
             var predicate = BuildPredicate<T>(propertyPath, rule.Operator, rule.Value);
-            if (predicate != null)
-            {
-                query = query.Where(predicate);
-            }
+            if (predicate == null) return query.Where(_ => false);
+            query = query.Where(predicate);
         }
 
         return query;
@@ -173,7 +169,7 @@ public static class RuleQueryBuilder
         }
         catch
         {
-            // If we can't build the expression, return null and skip this rule
+            // Callers can reject invalid rules or return no matches.
             return null;
         }
     }

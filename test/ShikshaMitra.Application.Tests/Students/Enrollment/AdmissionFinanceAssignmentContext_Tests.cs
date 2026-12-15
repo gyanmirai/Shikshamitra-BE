@@ -99,11 +99,17 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await service.PreviewAsync(input)).ProratedTotal.ShouldBe(1500m);
 		input.SelectedOptionalFeeHeadIds = [];
 		var preview = await service.PreviewAsync(input);
+		preview.AssignmentSource.ShouldBe("Finance");
 		preview.Heads.Single(h => h.FeeHeadId == optionalId).Included.ShouldBeFalse();
 		preview.ProratedTotal.ShouldBe(1000m);
 		input.PreviewToken = preview.PreviewToken;
 		var committed = await service.AssignAsync(input);
 		committed.Assignment.ProratedTotal.ShouldBe(1000m);
+		committed.Assignment.AssignmentSource.ShouldBe("Finance");
+		var history = await service.GetHistoryAsync(finalized.StudentId, new() { AcademicYearId = fixture.YearId });
+		history.Items.Single(item => item.Id == "initial").Changes
+			.Single(change => change.Field == "Assignment source").After.ShouldBe("Finance");
+		(await service.GetContextsAsync(new() { AcademicYearId = fixture.YearId, StudentIds = [finalized.StudentId] })).Single().Source.ShouldBe("Finance");
 		(await service.AssignAsync(input)).AssignmentId.ShouldBe(committed.AssignmentId);
 		var source = await GetRequiredService<IAdmissionFinanceContextReader>().GetAsync(fixture.Application.Id);
 		source.OptionalHeadIds.ShouldBeEmpty();

@@ -12,7 +12,7 @@ namespace ShikshaMitra.Application.Contracts.Groups;
 /// - NameBased: Uses filters for context, includes only manually selected users
 /// At least one selection mode must be provided.
 /// </summary>
-public class CreateUpdateGroupDto : IValidatableObject
+public class CreateUpdateGroupDto : GroupAudienceDto
 {
     /// <summary>
     /// Name of the group
@@ -26,7 +26,25 @@ public class CreateUpdateGroupDto : IValidatableObject
     /// </summary>
     [StringLength(500)]
     public string? Description { get; set; }
+}
 
+public class GroupDetailsDto
+{
+    [Required]
+    [StringLength(256, MinimumLength = 1)]
+    public string Name { get; set; } = string.Empty;
+
+    [StringLength(500)]
+    public string? Description { get; set; }
+}
+
+public sealed record GroupAudiencePreviewDto(int StudentCount, int EmployeeCount, int DirectMemberCount)
+{
+    public int MemberCount => StudentCount + EmployeeCount;
+}
+
+public class GroupAudienceDto : IValidatableObject
+{
     /// <summary>
     /// Rule-based selection configuration.
     /// All users matching the criteria are automatically included.

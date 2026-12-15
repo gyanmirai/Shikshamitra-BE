@@ -75,6 +75,28 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
     }
 
     [Fact]
+    public async Task Publishing_A_Same_Name_Revision_Replaces_Its_Parent_As_Class_Default()
+    {
+        using var reviewer = Reviewer();
+        using var tenant = _currentTenant.Change(TestTenantId);
+        var (metadata, standard, candidate) = await ReadyCandidateAsync();
+        var draft = await _feeStructures.CreateAsync(metadata, new() { StandardId = standard, StandardFeeStructures = candidate });
+        var original = await _feeStructures.PublishAsync(draft.Id, new() { ConcurrencyStamp = draft.ConcurrencyStamp });
+        var revision = await _feeStructures.CreateRevisionAsync(original.Id, new() { ConcurrencyStamp = original.ConcurrencyStamp });
+        var edit = AsRequest(revision);
+        edit.Name = original.Name;
+        edit.FeeHeads[0].Amount += 100;
+
+        var saved = await _feeStructures.UpdateAsync(revision.Id, edit);
+        (await _feeStructures.GetSummariesAsync(standard)).Single(row => row.IsClassDefault).Id.ShouldBe(original.Id);
+        var published = await _feeStructures.PublishAsync(saved.Id, new() { ConcurrencyStamp = saved.ConcurrencyStamp });
+
+        published.Name.ShouldBe(original.Name);
+        (await _feeStructures.GetSummariesAsync(standard)).Single(row => row.IsClassDefault).Id.ShouldBe(published.Id);
+        (await GetRequiredService<IRepository<FeeStructure, Guid>>().GetAsync(original.Id)).FeeStructureDetails.Single().Amount.ShouldBe(original.FeeHeads.Single().Amount);
+    }
+
+    [Fact]
     public async Task First_Publication_Becomes_The_Default_Even_When_An_Older_Draft_Is_Published_Later()
     {
         using var reviewer = Reviewer();

@@ -17,6 +17,11 @@ public interface ICommunicationAppService : IApplicationService
 	Task DeleteCampaignAsync(Guid id, Guid? academicYearId = null);
 	Task<PagedResultDto<CommunicationGroupAudienceDto>> GetGroupAudienceAsync(CommunicationAcademicAudienceRequestDto input);
 	Task<PagedResultDto<CommunicationStudentAudienceDto>> GetStudentAudienceAsync(CommunicationAcademicAudienceRequestDto input);
+	Task<List<CommunicationOptionDto>> GetNotificationChannelOptionsAsync(Guid academicYearId);
+	Task<int[]> GetNotificationChannelSettingsAsync();
+	Task<int[]> UpdateNotificationChannelSettingsAsync(CommunicationChannelType[] channels);
+	Task<AnnouncementComposePreviewDto> PreviewAnnouncementAsync(Guid academicYearId, AnnouncementComposePreviewInput input);
+	Task<List<AnnouncementFormatPreviewDto>> PreviewAnnouncementFormatsAsync(Guid academicYearId, AnnouncementFormatPreviewInput input);
 	Task<CommunicationAudiencePreviewDto> PreviewAudienceAsync(CommunicationAudienceDefinitionDto input, Guid? academicYearId = null);
 	Task<CommunicationCampaignDto> SubmitForApprovalAsync(Guid id);
 	Task<CommunicationCampaignDto> ApproveCampaignAsync(Guid id, CommunicationApprovalDto input);

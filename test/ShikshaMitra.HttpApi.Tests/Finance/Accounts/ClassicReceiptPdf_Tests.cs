@@ -39,10 +39,12 @@ public class ClassicReceiptPdf_Tests
 		if (scope == FeeReceiptScope.Combined) receipt.SetAmountBreakdown(15000, 0);
 		var student = new Student(receipt.StudentId.Value, null, "Aarav", null, "Sharma", Guid.NewGuid(), Guid.NewGuid(),
 			Guid.NewGuid(), Guid.NewGuid(), grNo: 148);
+		if (scope == FeeReceiptScope.Combined) student.AssignGrNumber("GR-2026-0148", legacyGrNo: 148, reason: "Formatted receipt fixture");
 		var bytes = await new FeeReceiptPdfGenerator(allocations: allocations).GenerateAsync(receipt, student, null);
 		var text = ReceiptPdfTextReader.Read(bytes);
 		text.ShouldContain(title);
-		foreach (var heading in new[] { "Fee head", "Installment", "Total fees", "Paid fees", "Pending fees", "GR NO.", "148", "Amount in words" })
+		foreach (var heading in new[] { "Fee head", "Installment", "Total fees", "Paid fees", "Pending fees", "GR NO.",
+			scope == FeeReceiptScope.Combined ? "GR-2026-0148" : "148", "Amount in words" })
 			text.ShouldContain(heading);
 		if (scope != FeeReceiptScope.Charge) text.ShouldContain("May 2026 - Sep 2026");
 		text.ShouldContain("Received:");

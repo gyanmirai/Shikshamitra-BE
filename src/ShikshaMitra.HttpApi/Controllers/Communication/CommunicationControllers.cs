@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -465,19 +466,31 @@ public class AnnouncementsController(ICommunicationAppService appService) : AbpC
 		return await appService.UpdateCampaignAsync(input.Id.Value, input.ToCampaignInput(academicMediumId, "Announcement", academicYearId));
 	}
 
-	[HttpGet("{id}")]
+	[HttpGet("channel-options")]
+	public Task<List<CommunicationOptionDto>> GetChannelsAsync([FromQuery] Guid academicYearId)
+		=> appService.GetNotificationChannelOptionsAsync(academicYearId);
+
+	[HttpPost("audience/preview")]
+	public Task<AnnouncementComposePreviewDto> PreviewAudienceAsync([FromQuery] Guid academicYearId, [FromBody] AnnouncementComposePreviewInput input)
+		=> appService.PreviewAnnouncementAsync(academicYearId, input);
+
+	[HttpPost("formats/preview")]
+	public Task<List<AnnouncementFormatPreviewDto>> PreviewFormatsAsync([FromQuery] Guid academicYearId, [FromBody] AnnouncementFormatPreviewInput input)
+		=> appService.PreviewAnnouncementFormatsAsync(academicYearId, input);
+
+	[HttpGet("{id:guid}")]
 	public Task<CommunicationCampaignDto> GetAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
 		return appService.GetCampaignAsync(id, academicYearId);
 	}
 
-	[HttpDelete("{id}")]
+	[HttpDelete("{id:guid}")]
 	public Task DeleteAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
 		return appService.DeleteCampaignAsync(id, academicYearId);
 	}
 
-	[HttpPut("{id}/publish")]
+	[HttpPut("{id:guid}/publish")]
 	public Task<CommunicationCampaignDto> PublishAsync(Guid id, [FromQuery] Guid? academicYearId = null)
 	{
 		return appService.PublishCampaignAsync(id, academicYearId);
@@ -594,7 +607,15 @@ public class LegacyCampaignDraftDto
 	public string? LanguageCode { get; set; }
 	public DateTimeOffset? StartDate { get; set; }
 	public DateTimeOffset? EndDate { get; set; }
-	public List<string> Channels { get; set; } = [];
+	public string? AudienceMode { get; set; }
+	public AnnouncementAutoAudienceDto? AutoGroup { get; set; }
+	[MaxLength(4)]
+	public List<AnnouncementChannelFormatDto>? ChannelFormats { get; set; }
+	public List<CommunicationAttachmentDto> Attachments { get; set; } = [];
+	public string? LinkUrl { get; set; }
+	public Guid? TemplateId { get; set; }
+	public bool RequiresAcknowledgement { get; set; }
+	public List<string>? Channels { get; set; }
 	public List<Guid> GroupIds { get; set; } = [];
 	public List<Guid> StudentIds { get; set; } = [];
 	public List<Guid> UserIds { get; set; } = [];
@@ -613,8 +634,12 @@ public class LegacyCampaignDraftDto
 	public CreateUpdateCommunicationCampaignDto ToCampaignInput(Guid? academicMediumId, string campaignType, Guid? academicYearId = null)
 	{
 		var body = Body ?? Message ?? Description ?? SelectedTemplate?.Message ?? string.Empty;
-		var channels = LegacyCommunicationMapper.ParseChannels(Channels.Count > 0 ? Channels : NotificationPreferences);
-		if (channels.Count == 0 && campaignType == "Announcement")
+		var isAnnouncement = campaignType == "Announcement";
+		var mode = isAnnouncement ? AudienceMode : null;
+		if (mode is not (null or "AutoGroup" or "CustomGroup"))
+			throw new BusinessException("Communication:AnnouncementAudienceModeRequired");
+		var channels = LegacyCommunicationMapper.ParseChannels(Channels is { Count: > 0 } ? Channels : NotificationPreferences);
+		if (channels.Count == 0 && Channels == null && campaignType == "Announcement")
 		{
 			channels.Add(CommunicationChannelType.InApp);
 		}
@@ -625,26 +650,34 @@ public class LegacyCampaignDraftDto
 			AcademicYearId = academicYearId,
 			SourceModule = CommunicationSourceModule.Manual,
 			CampaignType = campaignType,
-			Title = Title ?? Subject ?? SelectedTemplate?.TemplateName ?? $"{campaignType} draft",
+			Title = campaignType == "Announcement"
+				? Title ?? string.Empty : Title ?? Subject ?? SelectedTemplate?.TemplateName ?? $"{campaignType} draft",
 			Subject = Subject ?? Title ?? SelectedTemplate?.Subject,
 			Body = body,
 			ImportanceLevel = ImportanceLevel is null or JsonElement { ValueKind: JsonValueKind.Null }
 				? null : LegacyCommunicationMapper.ParseImportanceLevel(ImportanceLevel),
 			PriorityId = PriorityId,
-			TemplateId = SelectedTemplate?.ParsedId,
+			TemplateId = isAnnouncement ? TemplateId ?? SelectedTemplate?.ParsedId : SelectedTemplate?.ParsedId,
+			ChannelFormats = isAnnouncement ? ChannelFormats : null,
+			Attachments = isAnnouncement ? Attachments : [],
+			LinkUrl = isAnnouncement ? LinkUrl : null,
 			AnnouncementTypeId = Type.FirstOrDefault(x => x.Id.HasValue)?.Id,
 			AudienceDefinition = new CommunicationAudienceDefinitionDto
 			{
-				GroupIds = GroupIds,
-				StudentIds = StudentIds,
-				UserIds = UserIds.Concat(MemberIds).Distinct().ToList(),
-				ExplicitRecipients = Members.Select(x => x.ToRecipient()).ToList(),
+				AnnouncementAudienceMode = mode,
+				AutoGroup = mode == "AutoGroup" ? AutoGroup ?? new() : null,
+				GroupIds = mode == "AutoGroup" ? [] : GroupIds,
+				StudentIds = mode == null ? StudentIds : [],
+				UserIds = mode == null ? UserIds.Concat(MemberIds).Distinct().ToList() : [],
+				ExplicitRecipients = mode == null ? Members.Select(x => x.ToRecipient()).ToList() : [],
 				ParentsFirst = true
 			},
 			Channels = channels,
 			FallbackOrder = channels,
 			LanguageCode = LanguageCode ?? "en",
-			ScheduledAt = StartDate
+			ScheduledAt = StartDate,
+			DueAt = campaignType == "Announcement" ? EndDate : null,
+			RequiresAcknowledgement = campaignType == "Announcement" && RequiresAcknowledgement
 		};
 	}
 }
@@ -728,6 +761,7 @@ public static class LegacyCommunicationMapper
 			LinkUrl = campaign.LinkUrl,
 			LanguageCode = campaign.LanguageCode,
 			ScheduledAt = campaign.ScheduledAt,
+			DueAt = campaign.DueAt,
 			RequiresAcknowledgement = campaign.RequiresAcknowledgement
 		};
 	}

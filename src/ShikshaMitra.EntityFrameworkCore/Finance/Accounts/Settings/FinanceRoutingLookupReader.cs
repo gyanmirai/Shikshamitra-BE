@@ -30,7 +30,7 @@ public class FinanceRoutingLookupReader(
         var query = (await banks.GetQueryableAsync()).AsNoTracking().Where(x => x.TenantId == tenantId && x.AcademicYearId == academicYearId && x.IsActive);
         if (!sqlite) query = query.Where(x => (!x.EffectiveFrom.HasValue || x.EffectiveFrom <= instant) && (!x.EffectiveTo.HasValue || x.EffectiveTo >= instant));
         var rows = await query.OrderBy(x => x.BankName).ThenBy(x => x.Id).Select(x => new { x.Id, x.BankName,
-            LastFour = x.AccountNumber.Length <= 4 ? x.AccountNumber : x.AccountNumber.Substring(x.AccountNumber.Length - 4), x.EffectiveFrom, x.EffectiveTo }).ToListAsync();
-        return rows.Where(x => !sqlite || (!(x.EffectiveFrom > instant) && !(x.EffectiveTo < instant))).Select(x => new FinanceRoutingLookup(x.Id, $"{x.BankName} • {x.LastFour}")).ToList();
+            LastFour = x.AccountNumber.Length <= 4 ? x.AccountNumber : x.AccountNumber.Substring(x.AccountNumber.Length - 4), x.EffectiveFrom, x.EffectiveTo, x.IsDefault }).ToListAsync();
+        return rows.Where(x => !sqlite || (!(x.EffectiveFrom > instant) && !(x.EffectiveTo < instant))).Select(x => new FinanceRoutingLookup(x.Id, $"{x.BankName} • {x.LastFour}", x.IsDefault)).ToList();
     }
 }

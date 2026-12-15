@@ -7,6 +7,7 @@ using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Students;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -69,6 +70,8 @@ public partial class CollectFeeWorkflow
    FeeCollectionManager.CollectFeeTransactionResult transaction, RoutingPlan plan, bool confirmed,
    Student? student, FinanceFeeAccount? account)
  {
+   var receiptNumber = transaction.Receipts.OrderBy(r => r.ReceiptScope == FeeReceiptScope.Charge)
+     .Select(r => r.ReceiptNumber).FirstOrDefault() ?? transaction.ReceiptNumber;
    var allocations = ShikshaMitra.Finance.Accounts.FinanceIncomeAllocator.Allocate(
      plan.Lines.Select(x => x.Amount).ToArray(), input.Payments.Select(x => Money(x.Amount)).ToArray());
    for (var index = 0; index < input.Payments.Count; index++)
@@ -81,14 +84,14 @@ public partial class CollectFeeWorkflow
        await LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Finance.Accounts.CashManagement.CashCollection, Guid>>()
          .InsertAsync(new ShikshaMitra.Finance.Accounts.CashManagement.CashCollection(GuidGenerator.Create(), CurrentTenant.Id,
            input.AcademicYearId, transaction.Metadata.Id, $"collection:{transaction.Metadata.Id:N}:{index}:", null,
-           transaction.ReceiptNumber, payer, Money(payment.Amount), record.PaymentDate,
+           receiptNumber, payer, Money(payment.Amount), record.PaymentDate,
            CurrentUser.Id ?? throw new Volo.Abp.Authorization.AbpAuthorizationException(), input.StudentId, input.FinanceFeeAccountId, record.Id), autoSave: true);
      }
      foreach (var allocation in allocations.Where(x => x.InstrumentIndex == index))
      {
        var line = plan.Lines[allocation.CategoryIndex];
        await automaticTransactions.RecordAsync(input.AcademicYearId, line.CategoryId, line.CategoryName,
-         bank.Id, bank.Label, transaction.ReceiptNumber, allocation.Amount, (int)payment.PaymentMethod,
+         bank.Id, bank.Label, receiptNumber, allocation.Amount, (int)payment.PaymentMethod,
          TransactionType.Income, $"collection:{transaction.Metadata.Id:N}:{index}:{allocation.CategoryIndex}",
          transaction.Metadata.Id, input.StudentId, confirmed && payment.PaymentMethod != PaymentMethodEnum.Cash, record.PaymentDate.UtcDateTime, input.FinanceFeeAccountId);
      }

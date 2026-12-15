@@ -103,7 +103,8 @@ public partial class StudentFeeStructureAppService
 		var names = headRecords.ToDictionary(h => h.Key, h => h.Value.Name);
 		var preview = new StudentFeeAssignmentPreviewDto {
 			CalculationVersion = "assignment-v3",
-			AssignmentSource = admission == null ? "Finance" : "Admission", ApplicationId = admission?.ApplicationId,
+			AssignmentSource = previousAssignment?.AssignmentSource ??
+				(admission is { IsFinanceAssignment: false } ? "Admission" : "Finance"), ApplicationId = admission?.ApplicationId,
 			StudentId = studentId, AcademicYearId = year.Id, EnrollmentId = enrollment?.Id,
 			StructureId = structure.Id, StructureName = structure.Name, RevisionNumber = structure.RevisionNumber,
 			RegistrationJoiningDate = admission?.JoiningDate,

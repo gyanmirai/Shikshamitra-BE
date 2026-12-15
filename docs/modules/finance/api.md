@@ -249,6 +249,12 @@ retain tenant filters and restrict pending requests to the student and academic 
 The collect form also exposes decimal `summary.refundedAmount` for the selected payer and
 academic year. It totals completed payouts across fee and charge sources, net of reversals.
 
+## Receipt and routing identifiers
+
+Fee collection and payment history return the issued document number in `receiptNumber` and the internal transaction reference in `collectionReference`. Payment history includes the document scope and provisional receipt link when a final receipt replaces it. Receipt details and Reconciliation use the formatted `grNumber` and fall back to the legacy number for students without a formatted GR number. The receipt details response retains `grNo` for older clients.
+
+Collection, refund and cash-deposit bank options mark the eligible default with `isDefault`. Staff can select a different eligible account.
+
 ## Class default fee structure
 
 `PUT /api/fee-structures/class/{standardId}/default` requires Fee Structure Add and access to the class.
@@ -261,8 +267,9 @@ Class summaries and student assignment candidates return `isClassDefault`. The F
 stores one reference per academic-year class. The first publication becomes the default. A class
 with eligible publications and no saved default uses the earliest created eligible structure, with
 the structure ID breaking date ties. Setup-version replacements inherit the default from the
-publication they replace. Default changes use a separate audit record and affect selection for
-future assignments.
+publication they replace. Publishing a revision of the current default also selects that revision
+for future assignments. Existing assignments keep their saved structure version. A name can be
+reused within its revision history. Other fee structures in the same class still need distinct names.
 
 ## Fee structure copy policy preflight
 

@@ -49,8 +49,8 @@ public partial class AccountsActivityAppService
             await scopeAccessService.EnsurePooledCashTransactionAccessibleAsync(transaction);
             var category = await categoryRepository.FindAsync(transaction.CategoryId);
             detail.SourceId = transaction.SourceId ?? transaction.Id;
-            detail.StudentId = transaction.StudentId;
-            detail.FinanceFeeAccountId = transaction.FinanceFeeAccountId;
+            detail.StudentId = source == "expense" ? null : transaction.StudentId;
+            detail.FinanceFeeAccountId = source == "expense" ? null : transaction.FinanceFeeAccountId;
             detail.Reference = transaction.Name;
             detail.Source = source == "income" ? "Income" : source == "expense" ? "Expense" : income ? "Collection" : "Refund";
             detail.CategoryId = transaction.CategoryId;
@@ -167,6 +167,11 @@ public partial class AccountsActivityAppService
         if (collection.AcademicYearId != detail.AcademicYearId || collection.StudentId != detail.StudentId ||
             collection.FinanceFeeAccountId != detail.FinanceFeeAccountId ||
             collection.Status is not (FeeCollectionStatus.Paid or FeeCollectionStatus.Partial or FeeCollectionStatus.Reversed)) throw new AbpAuthorizationException();
+        var documents = await receiptRepository.GetQueryableAsync();
+        detail.Reference = await AsyncExecuter.FirstOrDefaultAsync(documents
+            .Where(r => r.FeeCollectionTransactionId == collection.Id && !r.LinkedFinalReceiptId.HasValue)
+            .OrderBy(r => r.ReceiptScope == FeeReceiptScope.Charge).ThenBy(r => r.ReceiptNumber)
+            .Select(r => r.ReceiptNumber)) ?? detail.Reference;
         detail.Notes = collection.Remarks;
         var lines = await allocations.GetListAsync(x => x.FeeRecordMetadataId == collection.Id);
         detail.Allocations = lines.Select(x => new AccountsAllocationDto(x.FeeHeadName ?? "Fee",
@@ -203,6 +208,7 @@ public partial class AccountsActivityAppService
         var refund = await refundRepository.FindWithLinesAsync(detail.SourceId) ?? throw new AbpAuthorizationException();
         if (refund.AcademicYearId != detail.AcademicYearId || refund.StudentId != detail.StudentId ||
             refund.FinanceFeeAccountId != detail.FinanceFeeAccountId) throw new AbpAuthorizationException();
+        detail.Counterparty = (refund.RefundPaymentDetails as CashRefundDetails)?.ReceivedBy;
         detail.OriginalReceiptNumber = refund.OriginalReceiptNumber;
         detail.RefundReason = refund.Reason;
         detail.ApprovalNotes = refund.ApproverNotes;

@@ -21,6 +21,10 @@ public interface IGroupAppService : IApplicationService
     /// </summary>
     Task<PagedResultDto<GroupDto>> GetListAsync(GetGroupListRequestDto input);
 
+    Task ValidateDetailsAsync(Guid academicYearId, Guid? groupId, GroupDetailsDto input);
+
+    Task<GroupAudiencePreviewDto> PreviewAudienceAsync(Guid academicYearId, GroupAudienceDto input);
+
     /// <summary>
     /// Creates a new group
     /// </summary>
@@ -53,6 +57,9 @@ public interface IGroupAppService : IApplicationService
 
     /// <summary>Resolves students and employee accounts for communication delivery.</summary>
     Task<GroupAudienceMembers> GetGroupAudienceAsync(Guid groupId);
+
+    Task<PagedResultDto<GroupAudienceRosterMemberDto>> GetAudienceRosterAsync(
+        Guid groupId, GetGroupAudienceRosterDto input);
 
     /// <summary>
     /// Checks if a user belongs to any of the specified groups

@@ -51,29 +51,16 @@ public partial class LeaveYearEndSettlementWorkflow
 		}
 	}
 
-	private async Task ReplaceDraftItemsAsync(Guid runId, IReadOnlyCollection<LeaveYearEndSettlementItem> nextItems)
+	private async Task ReplaceDraftItemsAsync(
+		IReadOnlyCollection<LeaveYearEndSettlementItem> existing,
+		IReadOnlyCollection<LeaveYearEndSettlementItem> nextItems)
 	{
-		var existing = await GetItemsAsync(runId);
+		var existingIds = existing.Select(x => x.Id).ToHashSet();
 		var nextIds = nextItems.Select(x => x.Id).ToHashSet();
-		foreach (var stale in existing.Where(x =>
-			         x.Status != LeaveYearEndSettlementItemStatus.Finalized &&
-			         !nextIds.Contains(x.Id)))
-		{
-			await itemRepository.DeleteAsync(stale, autoSave: false);
-		}
-
-		foreach (var item in nextItems)
-		{
-			if (existing.Any(x => x.Id == item.Id))
-			{
-				await itemRepository.UpdateAsync(item, autoSave: false);
-			}
-			else
-			{
-				await itemRepository.InsertAsync(item, autoSave: false);
-			}
-		}
-
+		await itemRepository.DeleteManyAsync(existing.Where(x =>
+			x.Status != LeaveYearEndSettlementItemStatus.Finalized && !nextIds.Contains(x.Id)));
+		await itemRepository.UpdateManyAsync(nextItems.Where(x => existingIds.Contains(x.Id)));
+		await itemRepository.InsertManyAsync(nextItems.Where(x => !existingIds.Contains(x.Id)));
 		await unitOfWorkManager.Current!.SaveChangesAsync();
 	}
 
@@ -96,7 +83,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		var query = await itemRepository.GetQueryableAsync();
 		return await asyncExecuter.ToListAsync(query
 			.Where(x => x.RunId == runId)
-			.OrderBy(x => x.CreationTime));
+			.OrderBy(x => x.CreationTime).ThenBy(x => x.Id));
 	}
 
 	private async Task<AcademicYear?> FindTargetAcademicYearAsync(AcademicYear sourceYear)

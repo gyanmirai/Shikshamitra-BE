@@ -3,6 +3,7 @@ namespace ShikshaMitra.Finance.Fees.Settings.ConcessionTypes;
 public static class ConcessionTypeErrorCodes
 {
 	public const string DuplicateName = "Finance:ConcessionType:010001";
+	public const string CannotArchiveInUse = "Finance:ConcessionType:CannotArchiveInUse";
 	public const string CannotDeleteInUse = "Finance:ConcessionType:010002";
 	public const string Inactive = "Finance:ConcessionType:010003";
 	public const string InvalidDocument = "Finance:ConcessionType:010004";

@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using ShikshaMitra.EntityFrameworkCore.Communication;
 using ShikshaMitra.Communication.AnnouncementTypes;
 
 namespace ShikshaMitra.EntityFrameworkCore.Communication.AnnouncementTypes;
@@ -11,6 +12,7 @@ public class AnnouncementTypeConfiguration : IEntityTypeConfiguration<Announceme
 {
     public void Configure(EntityTypeBuilder<AnnouncementType> builder)
     {
+        builder.ConfigureLifecycle("AnnouncementType", " AND \"AcademicMediumId\" IS NULL");
         builder.ToTable("AnnouncementTypes");
 
         builder.Property(x => x.AnnouncementTypeName)

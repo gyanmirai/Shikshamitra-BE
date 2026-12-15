@@ -64,9 +64,14 @@ public class ChargeCategoryController(
 	}
 
 	[HttpGet("{chargeCategoryId:guid}/usage")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Delete)]
+	[Authorize]
 	public Task<ChargeCategoryUsageResponse> GetUsageAsync(Guid chargeCategoryId)
 	{
 		return chargeCategoryAppService.GetUsageAsync(chargeCategoryId);
 	}
+
+	[HttpGet("{chargeCategoryId:guid}/version-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Edit)]
+	public Task<ChargeCategoryVersionImpactResponse> GetVersionImpactAsync(Guid chargeCategoryId) =>
+		chargeCategoryAppService.GetVersionImpactAsync(chargeCategoryId);
 }

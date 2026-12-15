@@ -52,6 +52,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		file.Content[0].ShouldBe((byte)'P'); file.Content[1].ShouldBe((byte)'K');
 		var xml = ReadReportProofXml(file.Content);
 		xml.ShouldContain("RecordChange Student"); xml.ShouldNotContain("PEN12345678"); xml.ShouldNotContain("123456789012");
+		if (type == "UdiseBaseline")
+		{
+			input.Format = "pdf";
+			input.ClientKey = Guid.NewGuid().ToString("N");
+			var pdf = await reports.CreateAsync(input);
+			await GetRequiredService<StudentRecordReportRunner>().RunAsync(pdf.Id);
+			AssertRecordReportPdf(await reports.DownloadAsync(pdf.Id));
+		}
 		await PublishDirectoryPolicyAsync(StudentRecordsPolicy.Starter());
 		(await Should.ThrowAsync<BusinessException>(() => reports.DownloadAsync(queued.Id))).Code.ShouldBe("Students:Records:ReportAuthorityChanged");
 	});

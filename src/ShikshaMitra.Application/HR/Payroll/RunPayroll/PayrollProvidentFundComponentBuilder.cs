@@ -80,7 +80,7 @@ public class PayrollProvidentFundComponentBuilder(
 		}
 
 		result.Add(new EmployeePayrollComponent(
-			Guid.NewGuid(),
+			rule.Id,
 			employeeId,
 			$"Provident Fund - {rule.Name}",
 			componentId: null,
@@ -130,10 +130,7 @@ public class PayrollProvidentFundComponentBuilder(
 			if (readBatch != null) readBatch[pfRuleId.Value] = rule;
 		}
 		var effectiveDate = new DateTime(year, month, 1);
-		if (rule is not { IsActive: true } ||
-		    (rule.EmployeePercentage <= 0m && rule.EmployerPercentage <= 0m) ||
-		    rule.EffectiveFrom > effectiveDate ||
-		    rule.EffectiveTo.HasValue && rule.EffectiveTo.Value < effectiveDate)
+		if (rule == null || !rule.IsAvailableOn(effectiveDate))
 		{
 			logger.LogWarning(
 				"Staff {EmployeeId} PF rule {PfRuleId} is unavailable or not effective for {EffectiveDate:yyyy-MM-dd}.",

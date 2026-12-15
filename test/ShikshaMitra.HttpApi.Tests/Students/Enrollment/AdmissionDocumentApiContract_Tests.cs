@@ -17,6 +17,7 @@ public class AdmissionDocumentApiContract_Tests
 	[InlineData(nameof(AdmissionDocumentVerificationAppService.GetAsync), Permissions.View)]
 	[InlineData(nameof(AdmissionDocumentVerificationAppService.UploadAsync), Permissions.Upload)]
 	[InlineData(nameof(AdmissionDocumentVerificationAppService.RecordOriginalAsync), Permissions.RecordOriginal)]
+	[InlineData(nameof(AdmissionDocumentVerificationAppService.RecordPhysicalReceiptAsync), Permissions.Add)]
 	[InlineData(nameof(AdmissionDocumentVerificationAppService.ReviewAsync), Permissions.Review)]
 	[InlineData(nameof(AdmissionDocumentVerificationAppService.WaiveAsync), Permissions.Waive)]
 	[InlineData(nameof(AdmissionDocumentVerificationAppService.DownloadAsync), Permissions.Download)]

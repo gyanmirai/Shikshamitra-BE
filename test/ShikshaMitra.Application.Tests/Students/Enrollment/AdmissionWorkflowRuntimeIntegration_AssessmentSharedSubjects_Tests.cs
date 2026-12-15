@@ -79,14 +79,15 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			ClassProfiles = nextPolicy.ClassProfiles.Select(profile => profile with { Name = profile.Name + " revised", PassingMarks = 1, PassRule = "overall" }).ToList()
 		} }, new JsonSerializerOptions(JsonSerializerDefaults.Web));
 		nextVersion = await _workflowAppService.UpdateAsync(nextVersion.Id, update);
-		nextVersion = await _workflowAppService.PublishAsync(nextVersion.Id, nextVersion.ConcurrencyStamp);
-		(await Should.ThrowAsync<BusinessException>(() => UpdateSharedSubjectOfferingAsync(firstOffering.Id, nextVersion.Id)))
+		var review = await _workflowAppService.GetPublicationImpactAsync(nextVersion.Id);
+		nextVersion = await _workflowAppService.ApplyVersionAsync(nextVersion.Id, new() { ReviewToken = review.ReviewToken, ConcurrencyStamp = review.ConcurrencyStamp });
+		(await Should.ThrowAsync<BusinessException>(() => UpdateSharedSubjectOfferingAsync(firstOffering.Id, workflow.Id)))
 			.Code.ShouldBe(AdmissionErrorCodes.OfferingConfigurationLocked);
-		(await Should.ThrowAsync<BusinessException>(() => UpdateSharedSubjectOfferingAsync(secondOffering.Id, nextVersion.Id)))
+		(await Should.ThrowAsync<BusinessException>(() => UpdateSharedSubjectOfferingAsync(secondOffering.Id, workflow.Id)))
 			.Code.ShouldBe(AdmissionErrorCodes.OfferingConfigurationLocked);
 		var offerings = GetRequiredService<IAdmissionOfferingAppService>();
-		(await offerings.GetAsync(firstOffering.Id)).WorkflowDefinitionId.ShouldBe(workflow.Id);
-		(await offerings.GetAsync(secondOffering.Id)).WorkflowDefinitionId.ShouldBe(workflow.Id);
+		(await offerings.GetAsync(firstOffering.Id)).WorkflowDefinitionId.ShouldBe(nextVersion.Id);
+		(await offerings.GetAsync(secondOffering.Id)).WorkflowDefinitionId.ShouldBe(nextVersion.Id);
 		(await _applicationAppService.GetWorkflowAsync(first.Id)).WorkflowDefinitionId.ShouldBe(workflow.Id);
 		(await _applicationAppService.GetWorkflowAsync(second.Id)).WorkflowDefinitionId.ShouldBe(workflow.Id);
 

@@ -288,6 +288,7 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
 		(await client.GetAsync($"{BaseUrl}/overview")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		(await client.GetAsync($"{BaseUrl}/staff")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await client.GetAsync($"{BaseUrl}/attendance")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	private async Task AssignStaffOrganizationAsync(Guid employeeId, Guid stageId)
@@ -328,9 +329,14 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 		}
 		var before = await StoredCountsAsync();
 		var overview = await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview", JsonOptions);
+		var attendance = await Client.GetFromJsonAsync<HRAttendanceDashboardDto>($"{BaseUrl}/attendance?date={overview!.Date}", JsonOptions);
 		var staff = await Client.GetFromJsonAsync<HRDashboardStaffPageDto>($"{BaseUrl}/staff?maxResultCount=100", JsonOptions);
 		overview!.AttendanceState.ShouldBe(HRDashboardSectionState.Available);
+		overview.Trend!.Count.ShouldBe(7);
+		overview.Trend[^1].ShouldBeEquivalentTo(overview.Summary);
 		overview.Summary!.StaffCount.ShouldBe(staff!.TotalCount);
+		attendance!.Summary.StaffCount.ShouldBe(overview.Summary.StaffCount);
+		attendance.Summary.Present.ShouldBe(overview.Summary.Present);
 		var allStaff = staff.Items.ToList();
 		for (var skip = 100; skip < staff.TotalCount; skip += 100)
 		{
@@ -339,6 +345,7 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 		}
 		allStaff.Count.ShouldBe(staff.TotalCount);
 		var summary = overview.Summary;
+		summary.NeedsReview.ShouldBe(allStaff.Count(row => row.ReviewFlags.Count > 0));
 		(summary.Present + summary.Absent + summary.OnLeave + summary.HalfDay + summary.NotMarked + summary.NotScheduled + summary.NeedsSetup).ShouldBe(summary.StaffCount);
 		foreach (var status in new[] { "Present", "Absent", "OnLeave", "HalfDay", "NotMarked", "NotScheduled", "NeedsSetup" })
 		{
@@ -370,6 +377,17 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 		}
 		var afterExit = await Client.GetFromJsonAsync<HRDashboardStaffPageDto>($"{BaseUrl}/staff?date=2026-05-24&search={employee.EmployeeCode}", JsonOptions);
 		afterExit!.Items.ShouldBeEmpty();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Operational_Overview_Should_Bound_Trend_At_The_Earliest_Supported_Date()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var overview = await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview?date=0001-01-02", JsonOptions);
+		overview!.AttendanceState.ShouldBe(HRDashboardSectionState.Available);
+		overview.Trend!.Select(day => day.Date).ShouldBe(["0001-01-01", "0001-01-02"]);
+		overview.Summary!.Date.ShouldBe("0001-01-02");
 	}
 
 	[Fact]
@@ -470,11 +488,16 @@ public partial class HRDashboardApi_Tests : ShikshaMitraApiTestBase
 			{
 				await users.InsertAsync(new IdentityUser(userId, $"dashboard-{userId:N}", $"dashboard-{userId:N}@test.local", currentTenant.Id), autoSave: true);
 			}
+			var hierarchy = await scope.ServiceProvider.GetRequiredService<HrMediumStageScopeReader>().GetByStageIdsAsync([stageId]);
+			var stage = hierarchy[stageId];
 			await scopeRepository.InsertAsync(
 				new UserScopeAssignment(
 					Guid.NewGuid(),
 					Guid.Parse(TestAuthHandler.TestTenantId),
 					userId: userId,
+					academicYearId: stage.AcademicYearId,
+					educationBoardId: stage.BoardId,
+					educationMediumId: stage.MediumId,
 					educationMediumStageId: stageId,
 					description: "API regression test HR dashboard stage scope"),
 				autoSave: false);

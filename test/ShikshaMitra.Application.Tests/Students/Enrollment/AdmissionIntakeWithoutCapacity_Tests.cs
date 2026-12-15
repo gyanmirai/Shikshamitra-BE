@@ -72,7 +72,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 					ApplicantFirstName = $"DirectIntake{index}", ApplicantLastName = "Patel",
 					ApplicantDateOfBirth = new DateTime(2018, 5, 15), ApplicantGender = "Female",
 					GuardianFirstName = "Ravi", GuardianLastName = "Patel",
-					GuardianMobile = $"987654320{index}", GuardianRelationship = AdmissionGuardianRelationship.Parent
+					GuardianMobile = $"987654320{index}", GuardianEmail = $"parent{index}@example.com",
+					GuardianRelationship = AdmissionGuardianRelationship.Parent
 				};
 				var registration = await _applicationAppService.StartDirectRegistrationAsync(input);
 				registration.Id.ShouldNotBe(Guid.Empty);

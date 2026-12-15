@@ -17,10 +17,14 @@ namespace ShikshaMitra.Academic.Notifications;
 
 [RemoteService(false), DisableAuditing]
 public class AcademicNotificationHistoryAppService(AcademicNotificationAccessService access,
-	AcademicNotificationOperationAccess operations, AcademicNotificationHistoryRows history,
-	AcademicNotificationManualOperations manual, AcademicNotificationReviewService reviews,
-	IDataProtectionProvider protection) : ApplicationService, IAcademicNotificationHistoryAppService
+	AcademicNotificationManualOperations manual, IDataProtectionProvider protection) : ApplicationService, IAcademicNotificationHistoryAppService
 {
+	private AcademicNotificationOperationAccess Operations =>
+		LazyServiceProvider.LazyGetRequiredService<AcademicNotificationOperationAccess>();
+
+	private AcademicNotificationHistoryRows HistoryRows =>
+		LazyServiceProvider.LazyGetRequiredService<AcademicNotificationHistoryRows>();
+
 	public virtual async Task<AcademicNotificationRecentDeliveriesDto> GetRecentAsync(string? eventKey, string? cursor,
 		CancellationToken cancellationToken = default)
 	{
@@ -30,7 +34,7 @@ public class AcademicNotificationHistoryAppService(AcademicNotificationAccessSer
 		var protector = protection.CreateProtector("Academic.Notification.HistoryCursor.v1", tenantId.ToString("N"),
 			actorId.ToString("N"), key ?? "(all)");
 		var before = ReadRecentCursor(protector, cursor);
-		var (items, next) = await operations.ReadRecentAsync(tenantId, callerScope, key, before, cancellationToken);
+		var (items, next) = await Operations.ReadRecentAsync(tenantId, callerScope, key, before, cancellationToken);
 		return new(items, next == null ? null : protector.Protect(JsonSerializer.Serialize(next)));
 	}
 
@@ -50,20 +54,21 @@ public class AcademicNotificationHistoryAppService(AcademicNotificationAccessSer
 		CancellationToken cancellationToken = default)
 	{
 		var (tenantId, actorId, callerScope) = await access.RequireHistoryViewerAsync(cancellationToken);
-		var authorized = await operations.RequireAsync(operationId, null, tenantId, callerScope, cancellationToken,
+		var authorized = await Operations.RequireAsync(operationId, null, tenantId, callerScope, cancellationToken,
 			templateTestViewerId: actorId);
 		var operation = authorized.Record;
 		var isSynthetic = operation.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource;
 		var testExpiresAt = isSynthetic ? authorized.Intents[0].ExpiresAt : null;
 		var testDeadlinePassed = testExpiresAt is { } expiry && expiry <= Clock.Now.ToUniversalTime();
-		var deliveries = await history.GetCountsAsync(tenantId, authorized.Intents.Select(x => x.Id).ToArray(), cancellationToken);
-		var excluded = await history.CountExcludedAsync(tenantId, [operationId], cancellationToken);
+		var deliveries = await HistoryRows.GetCountsAsync(tenantId, authorized.Intents.Select(x => x.Id).ToArray(), cancellationToken);
+		var excluded = await HistoryRows.CountExcludedAsync(tenantId, [operationId], cancellationToken);
 		var outcomes = authorized.Intents.GroupBy(x => (x.State, ReasonCode: AcademicNotificationHistoryRows.SafeReason(x.ReasonCode)))
 			.Select(x => new AcademicNotificationIntentCountDto(x.Key.State, x.Key.ReasonCode, x.Count()))
 			.OrderBy(x => x.Status).ThenBy(x => x.ReasonCode, StringComparer.Ordinal).ToArray();
 		var canReviewApproval = operation.Status == CommunicationCampaignStatus.PendingApproval && operation.ApprovalRequired &&
 			manual.IsConfiguredApprover(tenantId, actorId) && await access.CanUseStaffActionsAsync() &&
-			await reviews.IsAssignedAsync(tenantId, operationId, actorId, cancellationToken);
+			await LazyServiceProvider.LazyGetRequiredService<AcademicNotificationReviewService>()
+				.IsAssignedAsync(tenantId, operationId, actorId, cancellationToken);
 		var testExpiredBeforeDelivery = testDeadlinePassed &&
 			operation.Status == CommunicationCampaignStatus.Queued &&
 			deliveries is [{ Status: NotificationDispatchState.Pending, Count: 1 }];
@@ -84,7 +89,7 @@ public class AcademicNotificationHistoryAppService(AcademicNotificationAccessSer
 		var (tenantId, actorId, callerScope) = await access.RequireHistoryViewerAsync(cancellationToken);
 		if (!await access.CanUseStaffActionsAsync()) throw new AbpAuthorizationException();
 		return manual.IsConfiguredApprover(tenantId, actorId)
-			? await operations.ReadPendingApprovalsAsync(tenantId, actorId, callerScope, afterId, cancellationToken)
+			? await Operations.ReadPendingApprovalsAsync(tenantId, actorId, callerScope, afterId, cancellationToken)
 			: new([], null);
 	}
 
@@ -98,19 +103,19 @@ public class AcademicNotificationHistoryAppService(AcademicNotificationAccessSer
 		if (input.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource)
 		{
 			if (input.OperationId is not Guid id) throw new BusinessException(NotificationErrorCodes.HistoryInvalid);
-			var test = await operations.RequireAsync(id, null, tenantId, callerScope, cancellationToken, templateTestViewerId: actorId);
+			var test = await Operations.RequireAsync(id, null, tenantId, callerScope, cancellationToken, templateTestViewerId: actorId);
 			if (test.Record.SourceType != input.SourceType || test.Record.SourceId != input.SourceId ||
 				test.Definition.EventKey != input.EventKey) throw new AbpAuthorizationException();
-			return await history.GetPageAsync(tenantId, test.Intents.Select(x => x.Id).ToArray(), [id], test.Definition, input, cancellationToken);
+			return await HistoryRows.GetPageAsync(tenantId, test.Intents.Select(x => x.Id).ToArray(), [id], test.Definition, input, cancellationToken);
 		}
 		var definition = await access.RequireSourceViewAsync(input.EventKey, input.SourceType, input.SourceId, cancellationToken);
-		var owned = await operations.ReadIntentsAsync(tenantId, input.SourceType, input.SourceId, input.OperationId, input.EventKey,
+		var owned = await Operations.ReadIntentsAsync(tenantId, input.SourceType, input.SourceId, input.OperationId, input.EventKey,
 			intentId: null, includeRuntime: !callerScope.HasTenantWideScope(), cancellationToken);
-		var authorized = await operations.AuthorizeIntentsAsync(owned, definition, tenantId, callerScope, cancellationToken);
+		var authorized = await Operations.AuthorizeIntentsAsync(owned, definition, tenantId, callerScope, cancellationToken);
 		var completeOperations = owned.GroupBy(x => x.OperationId).Where(x => x.All(i => authorized.Contains(i.Id)))
 			.Select(x => x.Key).ToArray();
 		var includeRetryActions = await access.CanUseStaffActionsAsync();
-		return await history.GetPageAsync(tenantId, authorized.ToArray(), completeOperations, definition, input, cancellationToken,
+		return await HistoryRows.GetPageAsync(tenantId, authorized.ToArray(), completeOperations, definition, input, cancellationToken,
 			includeRetryActions);
 	}
 }

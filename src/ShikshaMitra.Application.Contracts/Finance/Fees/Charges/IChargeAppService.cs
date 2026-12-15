@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
 using Volo.Abp.Application.Services;
@@ -10,6 +11,7 @@ public interface IChargeAppService : IApplicationService
 	Task<ChargeResponse> CreateAsync(Guid academicYearId, CreateChargeRequest input);
 
 	Task<ChargeListResponse> GetAllAsync(GetChargesRequest input);
+	Task<List<ChargeCategoryOption>> GetCategoryOptionsAsync(Guid academicYearId);
 	Task<ChargeEligibleStudentsResponse> GetEligibleStudentsAsync(GetChargeEligibleStudentsRequest input);
 
 	Task<ChargeLineListResponse> GetLinesAsync(Guid academicYearId, GetChargeLinesRequest input);

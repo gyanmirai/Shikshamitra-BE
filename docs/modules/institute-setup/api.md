@@ -3,7 +3,7 @@ module: institute-setup
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-19
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -23,6 +23,8 @@ Hierarchy projections omit stage banner bytes; School Identity owns the separate
 Room lists support server pagination/search/sorting and bounded `columnFilters` JSON.
 Up to ten filters combine OR within one column and AND across columns; string operators are `contains`, `equals`, `startsWith` and `endsWith`, and numeric operators are `equals`, `greaterThan`, `lessThan` and `between` with `min`/`max`.
 Supported text columns are room, building, floor, room-type names and the comma-joined features; numeric columns are capacity and total benches.
+Room list and detail responses resolve floor names through the room's tenant-visible building.
+An invalid legacy floor reference leaves the room visible with a null floor name, and its unrelated floor name cannot match a text search or column filter.
 Unsupported filters and sorting fields fail validation instead of filtering only a returned page.
 
 `POST /api/institute-setup/rooms` and `PUT /api/institute-setup/rooms/{id}` accept multipart form field `input` containing room-command JSON and optional binary `image`.
@@ -31,7 +33,8 @@ Existing JSON room commands remain compatible.
 `GET /api/institute-setup/rooms/{id}/image/file` returns authenticated binary bytes or 204 when absent, with private no-store and nosniff headers.
 Building floors expose grouped `roomCount`. Room placement conflicts use `RoomFloorLimitReached` under the Tenant Settings error prefix.
 Division room references are validated against the current tenant.
-Unassign current and retained historical division references before deleting a room; deletion does not silently clear academic records.
+Room deletion returns `ShikshaMitra.TenantSettings:RoomInUse` while a current division or lecture slot template uses the room.
+Archived divisions, lecture slot configurations and slot groups still block deletion when they retain a room reference.
 
 ### Building floor capacity errors
 
@@ -40,16 +43,32 @@ Unassign current and retained historical division references before deleting a r
 Removing the first saved floor returns `FirstFloorCannotBeRemoved` when the floor is empty. The first floor is determined by saved floor number, with floor ID as the tie-breaker.
 Every saved room on the floor counts. Moving or deleting the last room allows floor details to be edited again.
 
+## Education board edit impact
+
+`GET /api/app/education-board/{id}/edit-impact` returns a list of `{ label, count }` entries for the board's current uses. An empty list means the board can be edited. A medium of instruction represents the hierarchy attached through that medium.
+
+Preview and update require Academic Setup Edit and scope covering the whole board. The update rechecks usages in its transaction and returns HTTP 409 with `ShikshaMitra.TenantSettings:EducationBoardInUse` when any remain.
+
 ## Academic date updates
 
-`PUT /api/app/education-board/{id}` retains its existing `startDate` and `endDate` request fields and synchronizes the board's active calendars. `PUT /api/app/academic-year/{id}` retains `startYear` and `endYear`; boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
+`POST /api/app/academic-year` requires Academic Setup Add and tenant-wide scope to create a new year.
+`PUT /api/app/academic-year/{id}` requires Academic Setup Edit and scope covering the whole target year.
+`DELETE /api/app/academic-year/{id}` requires Academic Setup Delete and scope covering the whole target year.
+All three actions require a current school, and update and delete address only years owned by that school.
+
+`PUT /api/app/education-board/{id}` accepts `startDate` and `endDate` for unused boards. `PUT /api/app/academic-year/{id}` accepts `startYear` and `endYear`. Boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
 
 `Academic:Calendar:DatesExcludeMarkers` rejects a range that would exclude active calendar entries, with `Calendar` in the exception data. `Academic:Calendar:BoardOutsideAcademicYear` rejects a year range that excludes a custom board range, with `Board` in the exception data. These failures preserve the existing records through the application transaction.
 
 ## Paged report history
 
 `GET /api/app/institute-setup-report/history?skipCount={n}&maxResultCount={n}` returns compact rows and a scoped total.
-Optional `filter`, allowlisted `sorting` and `columnFilters` apply before counting and paging. History pages contain at most 100 rows; at most ten column filters are accepted. Date filters use UTC minute boundaries after the frontend normalizes local table input.
+Optional `filter`, allowlisted `sorting` and `columnFilters` apply before counting and paging.
+History pages contain at most 100 rows.
+Complete table exports can set `exportBatch=true` and request up to 500 rows per page using the same filters, sort and ownership checks.
+Each page checks the current permissions again.
+At most ten column filters are accepted.
+Date filters use UTC minute boundaries after the frontend normalizes local table input.
 Optional `timeZone` identifies the browser timezone for global searches of displayed dates; omitted values use UTC and invalid identifiers fail validation. Date-like global searches compare permitted job IDs and timestamp metadata in memory before SQL counting/paging. Ordinary history reads and text criteria keep the bounded SQL path; this compatibility path does not load job requests or file bytes.
 `POST /api/app/institute-setup-report/statuses` accepts a bounded list of pending job IDs; detail and regeneration use the existing single-export endpoint.
 These endpoints preserve requester ownership, tenant isolation and current source grants.
@@ -114,7 +133,7 @@ Validation errors return 400, missing actions or host context 403, missing/cross
 | Method and route | Contract |
 | --- | --- |
 | `GET /api/app/institute-field-formatting/{scope}` | Returns `{ fields: { fieldKey: textCase } }`; absent tenant settings return Default for every field |
-| `PUT /api/app/institute-field-formatting/{scope}` | Accepts and returns the complete scope settings object; rejects missing/unknown fields and unsupported modes atomically |
+| `PUT /api/app/institute-field-formatting/{scope}` | Accepts and returns the complete scope settings object. Applies changed nondefault rules to saved tenant records together with the settings write. Invalid rules and conflicting names reject the save. |
 | `POST /api/app/institute-field-formatting/{scope}/preview` | Accepts `{ value, textCase }`, up to 2000 characters, and returns `{ value }` using the server formatter |
 
 | Scope | Field keys | Read/preview permission | Write permission |
@@ -126,12 +145,16 @@ Validation errors return 400, missing actions or host context 403, missing/cross
 | `schoolIdentity` | `principalName`, `designation` | School Identity View | School Identity ManageDefaults and AccessSignature |
 | `schoolDocuments` | `name`, `notes` | School Documents View | School Documents Add |
 
-Modes use the existing `AcademicTextCase` values: 0 Default, 1 Capitalize each word, 2 camelCase, 3 PascalCase and 4 Uppercase. Default preserves entered case. Settings use separate tenant-only ABP setting values per scope, without global fallback. Creates normalize text on the server and validate required values and maximum lengths after formatting. Updates preserve existing spelling; new floors, new feature catalogue entries and explicitly changed School Identity signature fields use the current settings. Signature fields are compared independently, so changing one does not reformat the other. Existing catalogue matches retain their stored names.
+Modes use the existing `AcademicTextCase` values. 0 is Default, 1 is Capitalize each word, 2 is camelCase, 3 is PascalCase, and 4 is Uppercase. Settings use separate tenant-only ABP setting values per scope. A rule change formats the current stored text. Unchanged rules are skipped, and Default preserves the stored text. The Rooms scope also updates feature labels held by rooms and text-based division references to renamed rooms.
+
+School Identity bulk updates require tenant-wide scope. When an affected signature is an override, the caller also needs ManageOverrides. Signature assets and historical revisions retain their original contents. The update records a new revision for each changed profile.
+
+Creates continue to normalize text on the server and validate required values and maximum lengths after formatting. New floors, new catalogue entries, and changed signature fields use the current settings through their ordinary edit flows.
 
 ## Academic field formatting
 
 `GET /api/app/academic-field-formatting` reads the current school's rules with Academic Setup View.
-`PUT /api/app/academic-field-formatting` writes all five rules atomically with Academic Setup Edit and returns the saved rules.
+`PUT /api/app/academic-field-formatting` writes all five rules atomically with Academic Setup Edit and tenant-wide scope. It returns the saved rules.
 Both the controller and application service enforce these actions, and host context is rejected with 403.
 The server chooses the tenant; requests cannot select another school.
 
@@ -139,7 +162,7 @@ The request/response has numeric properties `board`, `medium`, `stage`, `standar
 Modes are `0` Default, `1` Capitalize each word, `2` camelCase, `3` PascalCase, and `4` Uppercase.
 Missing saved rules default to `0`; the board value must remain `0` because CBSE/GSEB are canonical catalogue values.
 Unsupported modes and a nondefault board rule return 400 without saving any part of the request.
-Rules are stored as one tenant-provider ABP setting; no migration or historical data rewrite is required.
+Rules are stored as one tenant-provider ABP setting. Changed nondefault rules format existing tenant names within the same transaction. New collisions within a sibling group reject the update with HTTP 400.
 
 `POST /api/app/academic-field-formatting/preview` requires the same View action and tenant context, accepts `{ "value": "raw name", "textCase": 2 }`, and returns `{ "value": "rawName" }` without changing settings or school records.
 Values may be empty but cannot be null or exceed 512 UTF-16 characters; `textCase` must be 0-4.
@@ -148,16 +171,19 @@ Uppercase changes letter case only and preserves whitespace; Default returns the
 
 Create requests must send the raw name; the server performs one transformation before domain duplicate and entity-length validation.
 Clients may preview the result but must not pre-format their payload, because camelCase and PascalCase are not idempotent under repeated word normalization.
-Only new medium, stage, standard, and division names use the selected rule.
-Updates and read projections preserve the saved spelling regardless of later rule changes.
+Medium, stage, standard, and division names use the selected rule when created or when their rule is changed. Reads return the persisted name.
 
 ## Academic Setup validation
 
 Standards use the ABP routes `POST /api/app/standard` and `PUT /api/app/standard/{id}`. Duplicate names within the same medium stage return HTTP 409 with the existing ProblemDetails format: `errorCode: ShikshaMitra.TenantSettings:DuplicateStandardName`, `detail: A standard named 'Class 3' already exists in this academic stage.`, and `data.name`. Names are compared literally after trimming and case normalization; editing excludes the current standard. Repository tenant filters remain enabled. The same name is allowed in another stage.
 
-Division create/update routes remain `/api/app/division` and `/api/app/division/{id}`. Omitting or passing null for `roomNumber` leaves existing allocations unchanged on update and creates an unassigned division on create. An explicitly supplied empty string clears the room. Academic hierarchy forms no longer expose room allocation; no schema change is required.
+Division create and update use `/api/app/division` and `/api/app/division/{id}`. Omit `roomNumber` or send null to keep the existing assignment on update or create an unassigned division. Send an empty string to clear the room. When `roomNumber` resolves to a room, the API uses the room's positive capacity as the division strength. New room assignments require a valid class shift. The API returns HTTP 400 with `ShikshaMitra.TenantSettings:DivisionRoomShiftRequired` when a class needs a shift.
 
-Division creation needs only `name`, `strength` (a whole number from 1 to 500), and `standardId`. Neither a room nor a shift is required. Within the current tenant and standard, names are trimmed and compared case-insensitively as literal text. Duplicate creation or renaming returns HTTP 409 with `errorCode: ShikshaMitra.TenantSettings:DuplicateDivisionName` and `detail: A division named '{name}' already exists in this standard.` Editing excludes the current record, including case-only name changes. No database migration is needed for this validation change.
+Divisions can share a room in the same academic year when their class shifts have no overlap. A shift may start when another ends. An overlapping room assignment, class shift change, or edit to the shift hours returns HTTP 409 with `ShikshaMitra.TenantSettings:DivisionRoomAlreadyAssigned`. The detail is `Room already booked for [Division] in [Shift]` when the conflict is in the user's academic scope. Existing assignments without a valid class shift stay in place and block reuse until their shift is resolved.
+
+For the division room picker, `GET /api/app/room?divisionStandardId={standardId}` returns rooms with positive capacity and adds `divisionBookingConflict` to rooms booked during the class shift. Include `divisionId` on edit to exclude that division's own assignment. Search and pagination include booked rooms. The list is empty until the class has a valid shift. Conflict details outside the user's scope use a generic message.
+
+Division creation without a room requires `name`, `strength` (a whole number from 1 to 500), and `standardId`. Within the current tenant and standard, names are trimmed and compared case-insensitively as literal text. Duplicate creation or renaming returns HTTP 409 with `errorCode: ShikshaMitra.TenantSettings:DuplicateDivisionName` and `detail: A division named '{name}' already exists in this standard.` Editing excludes the current record, including case-only name changes.
 
 ## Academic hierarchy order
 
@@ -180,6 +206,7 @@ The ordering migration backfills the existing creation sequence once; subsequent
 Apply all pending migrations before starting the updated backend, then deploy the frontend.
 `20261026110754_RepairAcademicStageOrderColumn` repairs databases that applied the earlier class/division version of `20261026051530_AddAcademicSiblingOrder` before stage ordering was added.
 It adds and backfills the stage column only when missing, creates the stage order index when needed, and preserves existing saved positions.
+`20261201120000_RepairLegacyAcademicGradeOrder` corrects the saved positions of standard grade bands and Nursery, LKG, UKG, and classes 1–12 still in creation order. Custom entries retain their positions, and groups whose saved order differs from creation order retain that order.
 An already-recorded migration ID is skipped by EF; restarting the API alone cannot repair PostgreSQL error `42703` for a missing `academic_EducationMediumStages.SortOrder` column.
 The [frontend guide](../../../../Shikshamitra-FE/docs/institute-setup/workflows.md#academic-hierarchy-standard-and-division-dialogs) owns the dialog workflow.
 
@@ -205,6 +232,8 @@ The base route is `api/institute-setup/school-identity`. Configuration operation
 | GET branding | Authenticated current-school defaults; schoolName, addressLines, schoolPhone, schoolEmail, schoolWebsite and nullable logo/banner metadata containing id, contentType, width and height |
 | GET branding/logo | Authenticated school-default logo bytes, or 204 when absent/hidden |
 | GET branding/banner | Authenticated school-default banner bytes, or 204 when absent/hidden |
+
+School Identity upload audit records include the operation and asset context, and omit the original filename and image bytes.
 
 Branding metadata reads the current tenant's persisted Institute Setup name, postal address and public school contact text, omits empty address components, and normalizes legacy location objects to display text. `schoolPhone` and `schoolEmail` reuse `ContactNumber` and `Email`; `schoolWebsite` reads the optional existing `Website` key. A missing institute name falls back to the tenant name; missing address/contact/website data remains empty. The existing tenant load supplies these fields without another query. It requires no School Identity management grant and exposes no setup drafts, private account credentials or principal signature.
 
@@ -271,7 +300,9 @@ These validations require no schema migration.
 | `ShikshaMitra.TenantSettings:FloorRoomLimitBelowUsage` | The requested floor limit is below the number of saved rooms |
 
 Both business errors use HTTP 400 ProblemDetails with `errorCode`, a localized `detail`, and `BuildingId`, `FloorId`, `FloorName`, `RoomLimit` and `RoomCount` in its top-level `data` object.
-Room writes keep the existing Room Management Add policy; building reads require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View` and building updates require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`.
+Room writes use Room Management Add.
+Building list and detail require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View`, create and update require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`, and removal requires `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Delete`.
+The Building application service checks these actions directly, and callers with Add receive the saved building and its floor counts after a create or update.
 
 Room create/update DTOs accept optional `columnRows`, an ordered array of bench-row counts per column.
 When supplied, the domain allows 0 to 50 columns and 0 to 20 students per bench; each configured column still requires 1 to 100 rows.
@@ -280,16 +311,20 @@ If the array is empty or `benchCapacity` is zero, both `totalBenches` and `capac
 With positive students per bench, `totalBenches` is the row-count sum and `capacity` is that sum times `benchCapacity`.
 Configured rows remain saved when students per bench is zero, so a later positive value restores their calculated totals.
 Null or omitted `columnRows` preserves the legacy rectangular-layout fallback.
-Responses return the saved array, and the zero-value behavior requires no additional migration.
+Responses return `null` for legacy rectangular layouts, including older records that stored an empty array with positive rectangular columns.
+Rooms saved with an explicitly empty layout return `[]` and zero seats.
+This behavior requires no schema migration.
 
 | Feature catalogue operation | Contract | Permission |
 | --- | --- | --- |
 | `GET /api/institute-setup/rooms/features` | `{ items: [{ id, name }] }` for the current tenant | Room Management View |
 | `POST /api/institute-setup/rooms/features` | `{ name }`, trimmed, 1 to 100 characters; returns `{ id, name }` | Room Management Add |
+| `PUT /api/institute-setup/rooms/features/{id}` | `{ name }` with the same limits as create. Returns `{ id, name }` and renames the feature on every assigned room. | Room Management Add |
+| `DELETE /api/institute-setup/rooms/features/{id}` | Returns 204 for an unused feature. An assigned feature returns `ShikshaMitra.TenantSettings:RoomFeatureInUse`. | Room Management Delete |
 
-Feature names are unique per tenant after case normalization. Adding an existing name returns the existing entry. Room selections remain string arrays in `features`; saving resolves them to catalogue names and rejects unknown names with `Rooms:UnknownFeature`. Invalid column layouts raise `Rooms:InvalidColumnLayout`. Read and write policies also run on direct room app-service calls.
+Feature names are unique per tenant after case normalization. Adding an existing name returns the existing entry. Renaming to another active name raises `ShikshaMitra.TenantSettings:DuplicateRoomFeature`. Room selections remain string arrays in `features`; saving resolves them to catalogue names and rejects unknown names with `Rooms:UnknownFeature`. Invalid column layouts raise `Rooms:InvalidColumnLayout`. Read and write policies also run on direct room app-service calls.
 
-Apply migration `20261019063242_AddRoomColumnLayoutAndFeatures` before starting the updated API. It adds the layout array, a tenant-owned audited feature catalogue, the ten existing default feature names for existing tenants/host, and valid legacy room feature names. `RoomFeatureDataSeedContributor` seeds missing defaults for newly seeded tenants. Defaults are available choices; rooms do not automatically select every feature.
+Migration `20261019063242_AddRoomColumnLayoutAndFeatures` adds the layout array, the tenant-owned audited feature catalogue, the ten default feature names for existing tenants and the host, and valid legacy room feature names. `RoomFeatureDataSeedContributor` initializes new catalogues and preserves subsequent edits and deletions. Defaults are available choices; rooms do not automatically select every feature.
 
 This table maps the active routes to controllers and contracts.
 

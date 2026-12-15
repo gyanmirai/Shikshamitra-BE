@@ -77,7 +77,8 @@ public class NotificationDispatchPlanner_Tests
 		pin.Retire();
 		var sourceId = Guid.NewGuid();
 		var operation = new CommunicationCampaign(Guid.NewGuid(), _tenantId) {
-			CampaignType = NotificationCampaignTypes.Academic, SourceEntityId = sourceId, SourceEntityType = definition.SourceType
+			CampaignType = NotificationCampaignTypes.Academic, SourceModule = CommunicationSourceModule.Academic,
+			SourceEntityId = sourceId, SourceEntityType = definition.SourceType
 		};
 		_intent = new(Guid.NewGuid(), _tenantId, rule.Id, rule.Revision, EventKey, definition.SourceType, sourceId, "v1",
 			"test-deduplication-key", Now.AddHours(-1), Now.AddHours(-1),

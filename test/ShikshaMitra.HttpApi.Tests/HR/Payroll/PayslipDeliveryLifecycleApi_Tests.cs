@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -36,6 +37,8 @@ public class PayslipDeliveryLifecycleApi_Tests
 		var client = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Payslip Delivery School",
+			"Synthetic Delivery Road, Ahmedabad, Gujarat");
 		var settings = (await client.GetFromJsonAsync<PayslipSettingsDto>("/api/payroll/payslip-settings", json))!;
 		settings.AutomaticEmail = true;
 		settings.IdempotencyKey = Guid.NewGuid();
@@ -339,9 +342,17 @@ public class PayslipDeliveryLifecycleApi_Tests
 			await unit.CompleteAsync();
 		}
 		await ExecuteAsync(factory, revokedAttempt.Id);
-		var revokedResult = (await client.GetFromJsonAsync<List<PayslipDeliveryDto>>(historyUrl, json))!.Single(x => x.Id == revokedAttempt.Id);
-		revokedResult.Status.ShouldBe("FAILED");
-		revokedResult.ErrorCategory.ShouldBe("ACCESS_REVOKED");
+		using var deniedHistory = await client.GetAsync(historyUrl);
+		deniedHistory.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using (var scope = factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false))
+		{
+			var revokedResult = await scope.ServiceProvider.GetRequiredService<IRepository<PayslipDelivery, Guid>>().GetAsync(revokedAttempt.Id);
+			revokedResult.Status.ShouldBe("FAILED");
+			revokedResult.ErrorCategory.ShouldBe("ACCESS_REVOKED");
+			await unit.CompleteAsync();
+		}
 		factory.Messages.Count.ShouldBe(2);
 	}
 

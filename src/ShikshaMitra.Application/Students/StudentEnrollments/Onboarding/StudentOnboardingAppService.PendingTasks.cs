@@ -57,6 +57,7 @@ public partial class StudentOnboardingAppService
 		if (string.IsNullOrWhiteSpace(queue)) return query;
 		query = query.Where(c => c.Status != StudentOnboardingStatus.Completed && c.Status != StudentOnboardingStatus.Cancelled);
 		if (queue == "unfinished") return query;
+		if (queue == "overdue") { var now = asOf ?? Clock.Now; return query.Where(c => c.DueAt < now); }
 		if (queue == "attention") { var now = asOf ?? Clock.Now; return query.Where(c => c.Status == StudentOnboardingStatus.NeedsAttention || c.DueAt < now); }
 		if (queue == "ready") return query.Where(c => c.Status == StudentOnboardingStatus.ReadyForActivation && !c.StudentEnrollmentId.HasValue);
 		if (queue == "documents")

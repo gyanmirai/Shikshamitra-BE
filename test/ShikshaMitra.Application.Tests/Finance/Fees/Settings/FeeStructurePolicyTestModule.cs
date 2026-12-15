@@ -34,6 +34,11 @@ public class FeeStructurePolicyTestModule : AbpModule
 		}
 		public DateTimeKind Kind => DateTimeKind.Unspecified;
 		public bool SupportsMultipleTimezone => false;
+		public DateTime ConvertToUserTime(DateTime value) => value;
+		public DateTimeOffset ConvertToUserTime(DateTimeOffset value) => value;
+		public DateTime ConvertToUtc(DateTime value) => value.Kind == DateTimeKind.Unspecified
+			? DateTime.SpecifyKind(value, DateTimeKind.Utc)
+			: value.ToUniversalTime();
 		public DateTime Normalize(DateTime dateTime) => dateTime;
 	}
 }

@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -9,6 +10,7 @@ using ShikshaMitra.Domain.Finance.Fees.Settings.Managers;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Fees.Settings.Dtos;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Uow;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -19,6 +21,12 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 [RemoteService(false)]
 public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryAppService
 {
+	private Task<FinanceAuditWriteResult> AuditSettingAsync(FeeCategory feeCategory, string summary) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(feeCategory.AcademicYearId,
+			FinanceAuditEntityTypes.FeeCategory, feeCategory.Id, feeCategory.Name, FinanceAuditActions.Update, summary);
+
+	private const string ArchivePreservedFeeHeadStatusesProperty = "ArchivePreservedFeeHeadStatuses";
+
 	private readonly IRepository<FeeCategory, Guid> feeCategoryRepository;
 	private readonly IRepository<FeeHead, Guid> feeHeadRepository;
 	private readonly IRepository<TransactionCategory, Guid> incomeCategoryRepository;
@@ -99,6 +107,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 			await feeHeadRepository.InsertAsync(feeHead);
 		}
 
+		await AuditSettingAsync(feeCategory, "Fee category created.");
 		return await MapToResponseAsync(feeCategory, feeHeads);
 	}
 
@@ -336,6 +345,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 			}
 		}
 
+		await AuditSettingAsync(feeCategory, "Fee category updated.");
 		return await MapToResponseAsync(feeCategory, resultHeads);
 	}
 
@@ -358,6 +368,7 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 		}
 
 		await feeCategoryRepository.DeleteAsync(category);
+		await AuditSettingAsync(category, "Fee category deleted.");
 
 		return new MessageResponse
 		{
@@ -365,29 +376,33 @@ public partial class FeeCategoryAppService : ApplicationService, IFeeCategoryApp
 		};
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<FeeCategoryResponse> UpdateStatusAsync(Guid id, FeeCategoryStatusUpdateRequest input)
 	{
+		await referenceLock.AcquireAsync();
 		var feeCategory = await feeCategoryRepository.GetAsync(id);
 		var feeHeads = await feeHeadRepository.GetListAsync(x => x.FeeCategoryId == id);
 
-		if (!input.IsActive)
+		if (input.IsActive && !feeCategory.IsActive &&
+			!feeCategory.GetProperty<bool>(ArchivePreservedFeeHeadStatusesProperty))
 		{
-			var dependencies = await dependencyQuery.GetAsync(feeHeads.Select(x => x.Id));
-			foreach (var head in feeHeads.Where(x => dependencies[x.Id].IsBlocked))
-				throw FeeHeadDependencyQuery.Blocked(FinanceFeeHeadErrorCodes.CannotDeactivateInUse, head.Name, dependencies[head.Id]);
-		}
-
-		feeCategory.SetStatus(input.IsActive, input.DeactivationReason);
-		await feeCategoryRepository.UpdateAsync(feeCategory);
-
-		foreach (var feeHead in feeHeads)
-		{
-			if (input.IsActive)
+			// Earlier archives deactivated every head. Keep those categories restorable.
+			foreach (var feeHead in feeHeads.Where(x => !x.IsActive))
 			{
 				await accountingManager.GetValidMappingAsync(feeHead.AcademicYearId, feeHead.IncomeCategoryId);
+				feeHead.SetActiveStatus(true, null);
+				await feeHeadRepository.UpdateAsync(feeHead);
 			}
-			feeHead.SetActiveStatus(input.IsActive, input.DeactivationReason);
-			await feeHeadRepository.UpdateAsync(feeHead);
+		}
+
+		if (feeCategory.IsActive != input.IsActive)
+		{
+			// Category status controls new setup choices. Existing references retain their fee heads.
+			feeCategory.SetStatus(input.IsActive, input.DeactivationReason);
+			if (!input.IsActive)
+				feeCategory.SetProperty(ArchivePreservedFeeHeadStatusesProperty, true);
+			await feeCategoryRepository.UpdateAsync(feeCategory);
+			await AuditSettingAsync(feeCategory, "Fee category status changed.");
 		}
 
 		return await MapToResponseAsync(feeCategory, feeHeads);

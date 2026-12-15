@@ -1,9 +1,12 @@
 using System;
 using System.Linq;
+using System.Net.Mail;
 using System.Threading.Tasks;
 using AngleSharp.Html.Parser;
+using MailKit.Net.Smtp;
 using Microsoft.AspNetCore.Identity;
 using NSubstitute;
+using ShikshaMitra.Students.Notifications;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using Shouldly;
@@ -23,6 +26,24 @@ namespace ShikshaMitra.Students;
 
 public class StudentCredentialEmailDispatcher_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	[Theory]
+	[InlineData(450, false)]
+	[InlineData(550, true)]
+	public void Only_permanent_smtp_rejection_qualifies_for_the_staff_failure_alert(int statusCode, bool expected)
+	{
+		StudentCredentialEmailDispatcher.IsPermanentTransportFailure(new SmtpException((System.Net.Mail.SmtpStatusCode)statusCode)).ShouldBe(expected);
+		StudentCredentialEmailDispatcher.IsPermanentTransportFailure(new SmtpCommandException(SmtpErrorCode.RecipientNotAccepted,
+			(MailKit.Net.Smtp.SmtpStatusCode)statusCode, "SMTP rejected delivery.")).ShouldBe(expected);
+	}
+	[Fact]
+	public void Unknown_transport_outcomes_do_not_qualify_for_the_staff_failure_alert()
+	{
+		StudentCredentialEmailDispatcher.IsPermanentTransportFailure(new TimeoutException()).ShouldBeFalse();
+		StudentCredentialEmailDispatcher.IsPermanentTransportFailure(new SmtpException()).ShouldBeFalse();
+		StudentCredentialEmailDispatcher.IsPermanentTransportFailure(new SmtpCommandException(SmtpErrorCode.UnexpectedStatusCode,
+			(MailKit.Net.Smtp.SmtpStatusCode)550, "Unexpected SMTP status.")).ShouldBeFalse();
+	}
+
 	[Fact]
 	public async Task New_credentials_use_the_approved_email_card_without_replacing_the_temporary_password()
 	{
@@ -284,7 +305,7 @@ public class StudentCredentialEmailDispatcher_Tests : ShikshaMitraApplicationTes
 		var dispatcher = new StudentCredentialEmailDispatcher(GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>(), resolver, users, sender,
 			GetRequiredService<IStringEncryptionService>(), GetRequiredService<IUnitOfWorkManager>(), tenant,
 			GetRequiredService<IUserClaimsPrincipalFactory<IdentityUser>>(), GetRequiredService<ICurrentPrincipalAccessor>(), permissions,
-			onboarding, recipients);
+			onboarding, GetRequiredService<StudentLifecycleNotificationCapture>(), recipients);
 		return new(row, state, resolver, sender, permissions, dispatcher, onboarding);
 	}
 	private record Fixture(StudentCredentialEmailRequest Row, StudentCredentialEmailEligibility State,

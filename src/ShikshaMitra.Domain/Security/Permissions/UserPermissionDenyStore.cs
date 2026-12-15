@@ -14,6 +14,7 @@ namespace ShikshaMitra.Security.Permissions;
 public interface IUserPermissionDenyStore
 {
     Task<HashSet<string>> GetDeniedAsync(Guid userId);
+    Task LoadForCurrentUnitOfWorkAsync(IReadOnlyCollection<Guid> userIds);
     Task SetDeniedAsync(Guid userId, string permissionName, bool denied);
 }
 
@@ -27,7 +28,7 @@ public class UserPermissionDenyStore(
 
     public async Task<HashSet<string>> GetDeniedAsync(Guid userId)
     {
-        var key = $"{CachePrefix}{tenant.Id}:{userId}";
+        var key = CacheKey(tenant.Id, userId);
         var items = manager.Current?.Items;
         if (items != null && items.TryGetValue(key, out var cached))
             return (HashSet<string>)cached;
@@ -36,6 +37,24 @@ public class UserPermissionDenyStore(
         if (items != null) items[key] = denied;
         return denied;
     }
+
+
+    public async Task LoadForCurrentUnitOfWorkAsync(IReadOnlyCollection<Guid> userIds)
+    {
+        var items = manager.Current?.Items;
+        if (items == null) return;
+
+        var tenantId = tenant.Id;
+        var uncached = userIds.Distinct().Where(id => !items.ContainsKey(CacheKey(tenantId, id))).ToArray();
+        if (uncached.Length == 0) return;
+
+        var rows = await repository.GetListAsync(row => row.TenantId == tenantId && Enumerable.Contains(uncached, row.UserId));
+        var names = rows.ToLookup(row => row.UserId, row => row.PermissionName);
+        foreach (var id in uncached)
+            items[CacheKey(tenantId, id)] = StudentPermissionCompatibility.IncludeCanonicalDenials(names[id]);
+    }
+
+    private static string CacheKey(Guid? tenantId, Guid userId) => $"{CachePrefix}{tenantId}:{userId}";
 
     public async Task SetDeniedAsync(Guid userId, string permissionName, bool denied)
     {

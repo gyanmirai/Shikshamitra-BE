@@ -21,6 +21,8 @@ public class TransportStopConfiguration : IEntityTypeConfiguration<TransportStop
 		builder.Property(x => x.PinCode).HasMaxLength(20);
 		builder.Property(x => x.Amount).HasPrecision(18, 2);
 		builder.Property(x => x.ApproxKmFromSchool).HasPrecision(18, 2);
+		builder.Property(x => x.Latitude).HasPrecision(9, 6);
+		builder.Property(x => x.Longitude).HasPrecision(9, 6);
 		builder.Property(x => x.Description).HasMaxLength(500);
 		builder.Property(x => x.Status).IsRequired();
 

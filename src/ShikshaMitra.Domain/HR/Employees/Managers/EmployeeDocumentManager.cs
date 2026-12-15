@@ -7,6 +7,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR;
 using Volo.Abp;
 using Volo.Abp.BlobStoring;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Services;
 
 namespace ShikshaMitra.HR.Employees;
@@ -17,7 +18,10 @@ namespace ShikshaMitra.HR.Employees;
 /// </summary>
 public class EmployeeDocumentManager(
 	IEmployeeRepository employeeRepository,
-	IBlobContainer blobContainer
+	IBlobContainer blobContainer,
+	IRepository<StaffDocumentVersion, Guid> documentVersions,
+	IStaffServiceBookWriteLock staffBookLock,
+	StaffServiceBookEvidencePolicy evidencePolicy
 ) : DomainService
 {
 	public async Task AddDocumentsAsync(Guid employeeId, List<EmployeeDocumentData> documents)
@@ -87,13 +91,32 @@ public class EmployeeDocumentManager(
 	{
 		FileValidationService.ValidateDocumentUpload(fileName, content, size);
 
+		if (CurrentTenant.Id is Guid tenantId)
+			await staffBookLock.AcquireAsync(tenantId, employeeId);
 		var employee = await employeeRepository.GetAsync(employeeId);
 		var document = employee.Documents.FirstOrDefault(d => d.Id == documentId)
 			?? throw new BusinessException(HRErrorCodes.EmployeeDocumentNotFound);
 
-		await blobContainer.SaveAsync(document.BlobName, content, overrideExisting: true);
+		var oldEligible = CurrentTenant.Id is Guid schoolId && evidencePolicy.IsAllowed(schoolId, document.DocumentNameId);
+		var newEligible = CurrentTenant.Id is Guid ownerId &&
+			evidencePolicy.IsAllowed(ownerId, documentNameId ?? document.DocumentNameId);
+		if (oldEligible)
+			await PinCurrentVersionAsync(document);
 
-		document.UpdateDocumentMetadata(fileName, contentType, size, Clock.Now, documentNameId);
+		var previousBlobName = document.BlobName;
+		var preservePrevious = document.CurrentVersionId.HasValue;
+		var needsNewBlob = preservePrevious || newEligible;
+		var newBlobId = needsNewBlob ? GuidGenerator.Create() : (Guid?)null;
+		var blobName = newBlobId.HasValue
+			? $"employee-documents/{employee.Id}/{documentId}/{newBlobId}" : previousBlobName;
+		await blobContainer.SaveAsync(blobName, content, overrideExisting: !needsNewBlob);
+
+		document.UpdateDocumentMetadata(Path.GetFileName(fileName), contentType, size, Clock.Now,
+			documentNameId, blobName, newEligible ? newBlobId : null);
+		if (document.CurrentVersionId is Guid versionId)
+			await documentVersions.InsertAsync(new StaffDocumentVersion(versionId, document, Clock.Now));
+		if (needsNewBlob && !preservePrevious)
+			await blobContainer.DeleteAsync(previousBlobName);
 
 		await employeeRepository.UpdateAsync(employee);
 		return document;
@@ -101,15 +124,31 @@ public class EmployeeDocumentManager(
 
 	public async Task DeleteDocumentAsync(Guid employeeId, Guid documentId)
 	{
+		if (CurrentTenant.Id is Guid tenantId)
+			await staffBookLock.AcquireAsync(tenantId, employeeId);
 		var employee = await employeeRepository.GetAsync(employeeId);
 		var document = employee.Documents.FirstOrDefault(d => d.Id == documentId)
 			?? throw new BusinessException(HRErrorCodes.EmployeeDocumentNotFound);
 
-		await blobContainer.DeleteAsync(document.BlobName);
+		if (!document.CurrentVersionId.HasValue)
+			await blobContainer.DeleteAsync(document.BlobName);
 
 		employee.Documents.Remove(document);
 
 		await employeeRepository.UpdateAsync(employee);
+	}
+
+	public async Task<Guid> PinCurrentVersionAsync(EmployeeDocument document)
+	{
+		if (!await blobContainer.ExistsAsync(document.BlobName))
+			throw new BusinessException(HRErrorCodes.EmployeeDocumentNotFound);
+		if (document.CurrentVersionId is Guid currentVersionId)
+			return currentVersionId;
+
+		var versionId = GuidGenerator.Create();
+		await documentVersions.InsertAsync(new StaffDocumentVersion(versionId, document, Clock.Now));
+		document.SetInitialVersion(versionId);
+		return versionId;
 	}
 
 	public async Task<string> UploadProfilePictureAsync(Guid employeeId, string fileName, byte[] fileContent)

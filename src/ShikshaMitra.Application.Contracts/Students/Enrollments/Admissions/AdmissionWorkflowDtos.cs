@@ -213,53 +213,6 @@ public class AdmissionWorkflowNotificationDto
 	public DateTime CreationTime { get; set; }
 }
 
-public class AdmissionWorkflowUsageDto
-{
-	public Guid WorkflowDefinitionId { get; set; }
-	public int OfferingCount { get; set; }
-	public int CampusCount { get; set; }
-	public int ApplicationCount { get; set; }
-	public bool CanDelete { get; set; }
-	public List<AdmissionWorkflowOfferingUsageDto> Offerings { get; set; } = [];
-	public AdmissionWorkflowRuntimeAnalyticsDto RuntimeAnalytics { get; set; } = new();
-}
-
-public class AdmissionWorkflowOfferingUsageDto
-{
-	public Guid Id { get; set; }
-	public Guid AdmissionCycleId { get; set; }
-	public Guid? CampusId { get; set; }
-	public string AdmissionCycleName { get; set; } = string.Empty;
-	public string Code { get; set; } = string.Empty;
-	public bool IsActive { get; set; }
-}
-
-public class AdmissionWorkflowRuntimeAnalyticsDto
-{
-	public int StartedCount { get; set; }
-	public int ActiveCount { get; set; }
-	public int CompletedCount { get; set; }
-	public decimal CompletionRatePercent { get; set; }
-	public decimal? AverageCompletionHours { get; set; }
-	public List<AdmissionWorkflowStageAnalyticsDto> Stages { get; set; } = [];
-}
-
-public class AdmissionWorkflowStageAnalyticsDto
-{
-	public Guid DefinitionStageId { get; set; }
-	public string Code { get; set; } = string.Empty;
-	public string Name { get; set; } = string.Empty;
-	public AdmissionWorkflowStageType StageType { get; set; }
-	public int DisplayOrder { get; set; }
-	public int EnteredCount { get; set; }
-	public int ActiveCount { get; set; }
-	public int CompletedCount { get; set; }
-	public int SkippedCount { get; set; }
-	public decimal CompletionRatePercent { get; set; }
-	public decimal? AverageDurationHours { get; set; }
-	public DateTime? OldestActiveEnteredAt { get; set; }
-}
-
 public class AdmissionWorkflowStageTypeMetadataDto
 {
 	public AdmissionWorkflowStageType Type { get; set; }

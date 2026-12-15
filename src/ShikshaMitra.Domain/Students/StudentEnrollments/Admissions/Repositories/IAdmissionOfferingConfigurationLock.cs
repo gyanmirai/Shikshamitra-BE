@@ -4,5 +4,5 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public interface IAdmissionOfferingConfigurationLock
 {
-	Task AcquireAndRefreshAsync(AdmissionOffering offering);
+	Task AcquireAndRefreshAsync(AdmissionOffering offering, bool shared = false);
 }

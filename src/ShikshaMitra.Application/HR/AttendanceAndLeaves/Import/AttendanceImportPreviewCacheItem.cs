@@ -5,6 +5,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class AttendanceImportPreviewCacheItem
 {
+	internal static string GetKey(Guid? tenantId, string token) =>
+		$"AttendanceImportPreview:Tenant:{tenantId ?? Guid.Empty}:Token:{token}";
+
 	public string Token { get; set; } = string.Empty;
 	public Guid? TenantId { get; set; }
 	public Guid UserId { get; set; }
@@ -16,6 +19,10 @@ public class AttendanceImportPreviewCacheRow
 {
 	public Guid EmployeeId { get; set; }
 	public DateOnly AttendanceDate { get; set; }
+	public string? Action { get; set; }
+	public Guid? ExistingAttendanceId { get; set; }
+	public DateTime? AttendanceLastModifiedAt { get; set; }
+	public AttendanceCaptureMode CaptureMode { get; set; }
 	public DateTimeOffset? TimeIn { get; set; }
 	public DateTimeOffset? TimeOut { get; set; }
 	public EmployeeAttendanceStatusType StatusType { get; set; }

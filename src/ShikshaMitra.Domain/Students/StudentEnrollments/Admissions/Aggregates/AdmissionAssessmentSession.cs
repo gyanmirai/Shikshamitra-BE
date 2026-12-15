@@ -12,6 +12,7 @@ public class AdmissionAssessmentSession : FullAuditedAggregateRoot<Guid>, IMulti
 	public Guid? TenantId { get; private set; }
 	public Guid AdmissionOfferingId { get; private set; }
 	public Guid WorkflowStageDefinitionId { get; private set; }
+	public Guid? SlotTemplateId { get; private set; }
 	public string Name { get; private set; } = string.Empty;
 	public DateTime StartsAt { get; private set; }
 	public DateTime EndsAt { get; private set; }
@@ -79,6 +80,26 @@ public class AdmissionAssessmentSession : FullAuditedAggregateRoot<Guid>, IMulti
 	public bool Supports(Guid offeringId, Guid stageId) =>
 		Scopes.Count == 0 ? AdmissionOfferingId == offeringId && WorkflowStageDefinitionId == stageId :
 		Scopes.Any(scope => scope.AdmissionOfferingId == offeringId && scope.WorkflowStageDefinitionId == stageId);
+
+	public void BindSlotTemplate(Guid slotTemplateId)
+	{
+		if (slotTemplateId == Guid.Empty || SlotTemplateId.HasValue)
+			throw new BusinessException(AdmissionAssessmentErrorCodes.InvalidState, "Choose a valid slot template.");
+		SlotTemplateId = slotTemplateId;
+	}
+
+	public void AddSlotScopes(IEnumerable<AdmissionAssessmentSessionScope> scopes)
+	{
+		var additions = scopes.ToList();
+		if (!SlotTemplateId.HasValue || IsCancelled || Scopes.Count + additions.Count > 20 ||
+			additions.Any(link => link.SessionId != Id || link.TenantId != TenantId ||
+				link.AdmissionOfferingId == Guid.Empty || link.WorkflowStageDefinitionId == Guid.Empty) ||
+			Scopes.Concat(additions).Select(link => (link.AdmissionOfferingId, link.WorkflowStageDefinitionId)).Distinct().Count() !=
+				Scopes.Count + additions.Count)
+			throw new BusinessException(AdmissionAssessmentErrorCodes.InvalidState, "Choose distinct assessment scopes.");
+		foreach (var link in additions) Scopes.Add(link);
+	}
+
 	public IReadOnlyList<(DateTime StartsAt, DateTime EndsAt)> GetInterviewSlots()
 	{
 		if (SessionType != "individualInterview" || !SlotDurationMinutes.HasValue) return [];

@@ -24,10 +24,22 @@ public class AdmissionApplicationWorkflowReadService(
 		var stages = await stageRepository.GetListAsync(stage => stage.WorkflowInstanceId == workflow.Id);
 		var definitions = await stageDefinitionRepository.GetListAsync(stage => stage.WorkflowDefinitionId == workflow.WorkflowDefinitionId);
 		var current = stages.SingleOrDefault(stage => stage.Id == application.CurrentStageInstanceId);
+		var requiresPrincipal = AdmissionPrincipalDecisionPolicy.RequiresPrincipal(definitions);
+		var reviewDefinitions = definitions.Where(definition => requiresPrincipal &&
+			definition.StageType == AdmissionWorkflowStageType.Approval && !definition.IsTerminalStage)
+			.Select(definition => definition.Id).ToHashSet();
+		var recommendations = stages.Where(stage => reviewDefinitions.Contains(stage.DefinitionStageId))
+			.Select(stage => (stage.Id, Recommendation: application.GetReviewRecommendation(stage.Id)))
+			.Where(item => item.Recommendation != null).ToDictionary(item => item.Id, item => item.Recommendation!);
+		var canFinalizeAsPrincipal = requiresPrincipal && (workflow.Status == AdmissionWorkflowInstanceStatus.Completed ||
+			current?.StageType == AdmissionWorkflowStageType.Approval && !reviewDefinitions.Contains(current.DefinitionStageId)) &&
+			await LazyServiceProvider.LazyGetRequiredService<AdmissionPrincipalDecisionPolicy>().IsPrincipalAsync();
 		var allTransitions = await transitionRepository.GetListAsync(item => item.WorkflowDefinitionId == workflow.WorkflowDefinitionId);
 		var transitions = allTransitions.Where(transition => transition.FromStageId == current?.DefinitionStageId).ToList();
 		var history = await historyRepository.GetListAsync(item => item.WorkflowInstanceId == workflow.Id);
-		var actorNames = await LazyServiceProvider.LazyGetRequiredService<StudentJourneyActorReader>().ReadAsync(stages.Select(item => item.CompletedBy).Concat(history.Select(item => item.CreatorId)));
+		var actorNames = await LazyServiceProvider.LazyGetRequiredService<StudentJourneyActorReader>().ReadAsync(
+			stages.Select(item => item.CompletedBy).Concat(history.Select(item => item.CreatorId))
+				.Concat(recommendations.Values.Select(item => (Guid?)item.RecordedBy)));
 		return new AdmissionApplicationWorkflowDto
 		{
 			WorkflowDefinitionId = application.WorkflowDefinitionId,
@@ -35,6 +47,8 @@ public class AdmissionApplicationWorkflowReadService(
 			StartedAt = AdmissionOfferUtcTime.Normalize(workflow.StartedAt),
 			CompletedAt = NormalizeUtc(workflow.CompletedAt),
 			CurrentStageInstanceId = application.CurrentStageInstanceId,
+			PrincipalFinalizationRequired = requiresPrincipal,
+			CanFinalizeAsPrincipal = canFinalizeAsPrincipal,
 			NextRequiredAction = workflow.Status != AdmissionWorkflowInstanceStatus.Active || current == null
 				? null : AdmissionWorkflowStageTypeRegistry.Find(current.StageType)?.NextRequiredAction,
 			Stages = stages.OrderBy(stage => stage.DisplayOrder).Select(stage => new AdmissionApplicationStageDto
@@ -47,7 +61,16 @@ public class AdmissionApplicationWorkflowReadService(
 				DisplayOrder = stage.DisplayOrder,
 				Status = stage.Status,
 				IsTerminalStage = definitions.First(definition => definition.Id == stage.DefinitionStageId).IsTerminalStage,
-				AllowManualSkip = definitions.First(definition => definition.Id == stage.DefinitionStageId).AllowManualSkip,
+				IsAdmissionsReview = reviewDefinitions.Contains(stage.DefinitionStageId),
+				ReviewRecommendation = recommendations.TryGetValue(stage.Id, out var recommendation) ? new()
+				{
+					Note = recommendation.Note,
+					RecordedBy = recommendation.RecordedBy,
+					RecordedByName = StudentJourneyActorReader.Name(actorNames, recommendation.RecordedBy),
+					RecordedAt = recommendation.RecordedAt
+				} : null,
+				AllowManualSkip = !(requiresPrincipal && stage.StageType == AdmissionWorkflowStageType.Approval) &&
+					definitions.First(definition => definition.Id == stage.DefinitionStageId).AllowManualSkip,
 				FormStageEnabled = stage.StageType == AdmissionWorkflowStageType.Form &&
 					AdmissionFormStageAccessService.ReadPolicy(definitions.First(definition => definition.Id == stage.DefinitionStageId)) != null,
 				PaymentStageEnabled = stage.StageType == AdmissionWorkflowStageType.Payment,

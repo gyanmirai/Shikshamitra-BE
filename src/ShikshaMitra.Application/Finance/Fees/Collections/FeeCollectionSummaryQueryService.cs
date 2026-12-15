@@ -2,6 +2,7 @@ using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Fees.FeeRefund.Repositories;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.Divisions;
@@ -22,7 +23,6 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 [RemoteService(false)]
 public partial class FeeCollectionSummaryQueryService(
 	IReadOnlyRepository<Student, Guid> studentRepository,
-	IReadOnlyRepository<FinanceFeeAccount, Guid> accountRepository,
 	IReadOnlyRepository<Standard, Guid> standardRepository,
 	IReadOnlyRepository<Division, Guid> divisionRepository,
 	IReadOnlyRepository<FeeHead, Guid> feeHeadRepository,
@@ -32,6 +32,7 @@ public partial class FeeCollectionSummaryQueryService(
 	IRepository<ChargeWaiverApplication, Guid> chargeWaiverRepository,
 	IRepository<Charge, Guid> chargeRepository,
 	IRepository<ConcessionRequest, Guid> concessionRequestRepository,
+	IFeeRefundRepository feeRefundRepository,
 	FinanceScopeAccessService financeScopeAccessService,
 	LateFeeBalanceService lateFeeBalanceService,
 	IClock clock
@@ -48,9 +49,9 @@ public partial class FeeCollectionSummaryQueryService(
 		if (tableQuery.Filters.Count == 0 && !input.Status.HasValue && tableQuery.SortBy is null &&
 			string.IsNullOrWhiteSpace(input.Sorting))
 		{
-			var (pagePayers, singleAccountStudents, pageTotalCount) =
+			var (pagePayers, singleAccountStudents, rosterAccountStudents, pageTotalCount) =
 				await BuildPagedPayerRowsAsync(input, cancellationToken);
-			await PopulateBalancesAsync(input, pagePayers, singleAccountStudents, cancellationToken);
+			await PopulateBalancesAsync(input, pagePayers, singleAccountStudents, rosterAccountStudents, cancellationToken);
 			return new PagedResultDto<FeeCollectionSummaryItemDto>(pageTotalCount, MapToDto(pagePayers));
 		}
 		var allRows = await BuildRawRowsAsync(input, cancellationToken);
@@ -85,6 +86,7 @@ public partial class FeeCollectionSummaryQueryService(
 			DivisionId        = input.DivisionId,
 			Search            = input.Search,
 			Status            = input.Status,
+			StudentRecordsOnly = input.StudentRecordsOnly,
 		};
 
 		var allRows = await BuildRawRowsAsync(filterInput, cancellationToken);

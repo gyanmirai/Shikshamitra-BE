@@ -185,7 +185,7 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 		})).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 	[Fact]
-	public async Task Rate_overrides_are_scheduled_documented_and_idempotent()
+	public async Task Rate_overrides_are_rejected_and_basis_changes_remain_idempotent()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var settings = await GetAndReadAsync<EsiConfigurationSettingsDto>(EsiUrl);
@@ -202,16 +202,24 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 		};
 		(await Client.PutAsJsonAsync(EsiUrl, input)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		input.CalculationSettings = input.CalculationSettings with { OverrideReason = "Documented policy", EvidenceReference = "Policy reference" };
+		(await Client.PutAsJsonAsync(EsiUrl, input)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var afterRejection = await GetAndReadAsync<EsiConfigurationSettingsDto>(EsiUrl);
+		afterRejection.History.Select(x => x.Id).ShouldBe(settings.History.Select(x => x.Id));
+
+		input.CalculationSettings = new() { EligibilityBasis = "GROSS", CalculationBasis = "CLASSIFIED_EARNINGS" };
 		var response = await Client.PutAsJsonAsync(EsiUrl, input);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var saved = (await response.Content.ReadFromJsonAsync<EsiConfigurationSettingsDto>(JsonOptions))!;
 		var version = saved.History.Single(x => x.EffectiveMonth == month && !x.IsCancelled);
-		version.CalculationSettings.EmployeePercentage.ShouldBe(0.5m);
+		version.CalculationSettings.EmployeePercentage.ShouldBeNull();
+		version.CalculationSettings.EmployerPercentage.ShouldBeNull();
 		version.CalculationSettings.EligibilityBasis.ShouldBe("GROSS");
 		version.CalculationSettings.CalculationBasis.ShouldBe("CLASSIFIED_EARNINGS");
-		version.CalculationSettings.OverrideReason.ShouldBe("Documented policy");
-		(await Client.PutAsJsonAsync(EsiUrl, input)).StatusCode.ShouldBe(HttpStatusCode.OK);
-		input.CalculationSettings = input.CalculationSettings with { EmployeePercentage = 0.25m };
+		var replay = await Client.PutAsJsonAsync(EsiUrl, input);
+		replay.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var replayed = (await replay.Content.ReadFromJsonAsync<EsiConfigurationSettingsDto>(JsonOptions))!;
+		replayed.History.Single(x => x.EffectiveMonth == month && !x.IsCancelled).Id.ShouldBe(version.Id);
+		input.CalculationSettings = input.CalculationSettings with { CalculationBasis = "GROSS" };
 		(await Client.PutAsJsonAsync(EsiUrl, input)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 	}
 	[Fact]

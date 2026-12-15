@@ -30,7 +30,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 			UserId = TestUserId, TenantId = TestTenantId,
 			AcademicYearIds = [year], DivisionIds = [Guid.NewGuid()]
 		};
-		var access = Substitute.For<IUserScopeAccessService>();
+		var access = Substitute.For<IFinanceAcademicScopeAccessService>();
 		access.GetCurrentUserScopeAsync().Returns(Task.FromResult(scope));
 		var service = new FeeStructureMetadataAppService(
 			_metadataRepo, GetRequiredService<IRepository<FeeStructure, Guid>>(),
@@ -43,12 +43,13 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 			? """[{"column":"name","type":"equals","value":"Standard I fees"},{"column":"totalClassValue","type":"equals","value":"0/1"}]"""
 			: """[{"column":"name","type":"equals","value":"Standard I fees"}]""";
 		await WithUnitOfWorkAsync(async () => {
-			var denied = await service.GetListAsync(year, filters: filters);
+			const string search = "  sTaNdArD i fEeS  ";
+			var denied = await service.GetListAsync(year, search: search, filters: filters);
 			denied.TotalCount.ShouldBe(0);
 			denied.Items.ShouldBeEmpty();
 			// A class grant is the positive control; a division grant alone cannot reveal its parent.
 			scope.StandardIds.Add(standard);
-			var allowed = await service.GetListAsync(year, filters: filters);
+			var allowed = await service.GetListAsync(year, search: search, filters: filters);
 			allowed.TotalCount.ShouldBe(1);
 			allowed.Items.Single().Classes.Single().Id.ShouldBe(standard);
 		});

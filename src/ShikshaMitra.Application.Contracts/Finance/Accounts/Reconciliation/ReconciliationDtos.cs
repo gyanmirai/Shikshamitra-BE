@@ -22,13 +22,14 @@ public class ReconciliationListItemDto
 
 	/// <summary>Provisional receipt number (KFE-*).</summary>
 	public Guid? ProvisionalReceiptId { get; set; }
+	public string? ProvisionalReceiptNumber { get; set; }
 	public string ReceiptNumber { get; set; } = string.Empty;
 
     // ── Student ──────────────────────────────────────────────────────────
     public Guid? StudentId { get; set; }
     public Guid? FinanceFeeAccountId { get; set; }
     public string StudentName { get; set; } = string.Empty;
-    public int? GrNumber { get; set; }
+    public string? GrNumber { get; set; }
     public int? RollNumber { get; set; }
     public string Board { get; set; } = string.Empty;
     public string Medium { get; set; } = string.Empty;
@@ -149,6 +150,8 @@ public class ReconciliationActionData
 
     /// <summary>Final receipt number (FIN-*) — populated on approve.</summary>
     public string? FinalReceiptNumber { get; set; }
+    public string? ProvisionalReceiptNumber { get; set; }
+    public Guid? FinalReceiptId { get; set; }
     public Guid ActedBy { get; set; }
     public string ActedByName { get; set; } = string.Empty;
     public DateTimeOffset ActedOn { get; set; }

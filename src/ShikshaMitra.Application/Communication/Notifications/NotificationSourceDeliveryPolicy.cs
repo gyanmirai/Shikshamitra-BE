@@ -34,5 +34,7 @@ internal static class NotificationSourceDeliveryPolicy
 	internal static bool Includes(NotificationRecipientRefDto recipient, NotificationRuleRuntimeConfiguration configuration,
 		NotificationEventDefinition definition) => recipient.Kind == "Student"
 		? definition.RecipientSelectors.Contains("PrimaryGuardian") || configuration.IncludeStudentAccount
-		: configuration.StaffAudienceSelectors.Contains(recipient.Kind);
+		: configuration.StaffAudienceSelectors.Contains(recipient.Kind) &&
+			(recipient.Kind != FinanceAuditNotificationEvents.SelectedStaff ||
+			 recipient.UserId.HasValue && configuration.FinanceStaffUserIds?.Contains(recipient.UserId.Value) == true);
 }

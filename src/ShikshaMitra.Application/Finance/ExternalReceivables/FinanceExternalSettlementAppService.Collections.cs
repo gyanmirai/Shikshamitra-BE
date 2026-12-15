@@ -61,7 +61,7 @@ public partial class FinanceExternalSettlementAppService
 				var total = FinanceExternalSettlementAmounts.PaymentTotal(input.Payments.Select(row => row.Amount));
 				if (total > form.Receivable.OutstandingAmount) throw new BusinessException(LibraryFinanceErrorCodes.InvalidAmount);
 				var category = await routing.RequireCategoryAsync(context.Link.AcademicYearId,
-					context.Charge.IncomeCategoryId, TransactionType.Income);
+					context.Charge.IncomeCategoryId, TransactionType.Income, retainingReference: true);
 				var payments = new List<FeeCollectionManager.ExternalPayment>();
 				foreach (var payment in input.Payments)
 				{

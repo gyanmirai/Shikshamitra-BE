@@ -16,7 +16,7 @@ public interface IStudentOnboardingAppService : IApplicationService
 	Task<StudentOnboardingCaseDto> GetAsync(Guid id);
 	Task EnsureCaseAccessAsync(Guid id);
 	Task<IReadOnlyList<StudentOnboardingPlacementOptionDto>> GetPlacementOptionsAsync(Guid id);
-	Task<IReadOnlyList<StudentIdentifierSeriesDto>> GetAvailableIdentifierSeriesAsync(Guid id);
+	Task<IReadOnlyList<StudentIdentifierSeriesDto>> GetAvailableIdentifierSeriesAsync(Guid id, Guid? divisionId = null);
 	Task<StudentOnboardingCaseDto> RefreshReadinessAsync(Guid id, string? concurrencyStamp);
 	Task<StudentOnboardingCaseDto> ReviewRequirementsAsync(Guid id, string? concurrencyStamp);
 	Task<StudentOnboardingCaseDto> AssignOwnerAsync(Guid id, AssignStudentOnboardingOwnerDto input);
@@ -53,6 +53,8 @@ public interface IStudentOnboardingAppService : IApplicationService
 	Task<IReadOnlyList<StudentOnboardingSettingsDto>> GetSettingsAsync(Guid? academicYearId);
 	Task<StudentOnboardingSettingsDto> SaveSettingsAsync(SaveStudentOnboardingSettingsDto input);
 	Task DeleteSettingsAsync(Guid id, string? concurrencyStamp);
+	Task<StudentOnboardingSettingsDto> DeleteGrNumberRuleAsync(string ruleId, Guid? academicYearId, string? concurrencyStamp);
+	Task<StudentOnboardingSettingsDto> DeleteRollNumberRuleAsync(string ruleId, Guid? academicYearId, string? concurrencyStamp);
 	Task<IReadOnlyList<StudentIdentifierSeriesDto>> GetIdentifierSeriesAsync(Guid academicYearId);
 	Task<IReadOnlyList<StudentGrNumberPreviewDto>> GetGrNumberPreviewsAsync(Guid academicYearId);
 	Task<StudentIdentifierSeriesDto> CreateIdentifierSeriesAsync(CreateStudentIdentifierSeriesDto input);

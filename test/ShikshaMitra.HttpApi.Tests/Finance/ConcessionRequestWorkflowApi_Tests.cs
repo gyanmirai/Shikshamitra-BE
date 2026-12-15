@@ -13,11 +13,11 @@ using Xunit;
 
 namespace ShikshaMitra.Finance.ConcessionRequests;
 
-[Collection(ApiTestCollection.Name)]
+[Collection(ConcessionUpdateApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.Finance)]
 public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 {
-	public ConcessionRequestWorkflowApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory)
+	public ConcessionRequestWorkflowApi_Tests(ConcessionUpdateApiTestFactory factory) : base(factory)
 	{
 	}
 
@@ -35,11 +35,14 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 		detail.RequesterId.ShouldBe(Guid.Parse(TestAuthHandler.TestUserId));
 		detail.AvailableActions.ShouldNotContain(decision);
 
+		var approvalContext = await Client.GetFromJsonAsync<ConcessionApprovalContextDto>(
+			$"{BaseUrl}/{pendingId}/approval-context", JsonOptions);
+		approvalContext.ShouldNotBeNull();
 		object input = decision == "approve"
 			? new ApproveConcessionRequestDto
 			{
 				RequestConcurrencyStamp = detail.ConcurrencyStamp,
-				PreviewFingerprint = "irrelevant-for-creator-denial",
+				PreviewFingerprint = approvalContext.PreviewFingerprint,
 				IdempotencyKey = Guid.NewGuid().ToString("N"),
 			}
 			: new RejectConcessionRequestDto
@@ -72,7 +75,7 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 			RequestConcurrencyStamp = detail.ConcurrencyStamp,
 			IdempotencyKey = Guid.NewGuid().ToString("N"),
 		};
-		using var checker = await CreateScopedCheckerClientAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 		var accepted = await checker.PostAsJsonAsync(
 			$"{ConcessionRequestsBaseUrl}/{pendingId}/reject", input, JsonOptions);
 		accepted.StatusCode.ShouldBe(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
@@ -97,10 +100,7 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 
 		var group = context!.FeeHeadGroups.First();
 		var selectable = group.DueFeeLines.Where(l => l.IsSelectable).ToList();
-		if (selectable.Count == 0)
-		{
-			return;
-		}
+		selectable.ShouldNotBeEmpty();
 
 		var approval = new ApproveConcessionRequestDto
 		{
@@ -110,7 +110,7 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 			IdempotencyKey = Guid.NewGuid().ToString("N"),
 		};
 
-		using var checker = await CreateScopedCheckerClientAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 		var response = await checker.PostAsJsonAsync(
 			$"{ConcessionRequestsBaseUrl}/{pendingId}/approve", approval, JsonOptions);
 
@@ -131,7 +131,7 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 		var detail = await detailResponse.Content
 			.ReadFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(JsonOptions);
 
-		using var checker = await CreateScopedCheckerClientAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 		var response = await checker.PostAsJsonAsync(
 			$"{ConcessionRequestsBaseUrl}/{pendingId}/reject",
 			new RejectConcessionRequestDto
@@ -162,7 +162,7 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 		var selectable = group.DueFeeLines.Where(line => line.IsSelectable).ToList();
 		selectable.ShouldNotBeEmpty();
 
-		using var checker = await CreateScopedCheckerClientAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 		var approveResp = await checker.PostAsJsonAsync(
 			$"{ConcessionRequestsBaseUrl}/{pendingId}/approve",
 			new ApproveConcessionRequestDto
@@ -175,12 +175,14 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 			JsonOptions);
 		approveResp.StatusCode.ShouldBe(HttpStatusCode.OK, await approveResp.Content.ReadAsStringAsync());
 
+		var approved = await Client.GetFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(
+			$"{BaseUrl}/{pendingId}", JsonOptions);
 		var cancelResp = await Client.PostAsJsonAsync(
 			$"{ConcessionRequestsBaseUrl}/{pendingId}/cancel",
 			new CancelConcessionRequestDto
 			{
 				Reason = "Cannot cancel an approved request",
-				RequestConcurrencyStamp = context.RequestConcurrencyStamp,
+				RequestConcurrencyStamp = approved!.Data!.ConcurrencyStamp,
 				IdempotencyKey = Guid.NewGuid().ToString("N"),
 			}, JsonOptions);
 		cancelResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
@@ -231,7 +233,7 @@ public class ConcessionRequestWorkflowApi_Tests : ConcessionRequestApiTestsBase
 			IdempotencyKey = Guid.NewGuid().ToString("N"),
 		};
 
-		using var checker = await CreateScopedCheckerClientAsync();
+		using var checker = await CreateScopedCheckerClientAsync(managesRequester: true);
 		var response = await checker.PostAsJsonAsync(
 			$"{ConcessionRequestsBaseUrl}/{pendingId}/approve", approval, JsonOptions);
 

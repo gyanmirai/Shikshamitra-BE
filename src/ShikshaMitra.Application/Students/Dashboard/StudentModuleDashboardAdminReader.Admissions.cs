@@ -16,44 +16,100 @@ public partial class StudentModuleDashboardAdminReader
 {
 	private async Task FillAdmissionsAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardContextDto context, StudentModuleDashboardFilter filter)
 	{
+		var principal = context.Mode == "principal";
 		result.Description = "Admissions, decisions and recorded onboarding work in your selected academic scope.";
 		var yearCycles = (await cycles.GetQueryableAsync()).Where(c => c.TenantId == CurrentTenant.Id && c.AcademicYearId == filter.YearId);
 		var offeringQuery = (await offerings.GetQueryableAsync()).Where(o => o.TenantId == CurrentTenant.Id && yearCycles.Any(c => c.Id == o.AdmissionCycleId) &&
 			(!filter.BoardId.HasValue || o.BoardId == filter.BoardId) && (!filter.MediumId.HasValue || o.MediumId == filter.MediumId) && (!filter.StandardId.HasValue || o.StandardId == filter.StandardId));
 		if (context.Links.Any(l => l.Id == "inquiries"))
 		{
-			var query = (await inquiryScope.GetScopedQueryAsync()).Where(i => yearCycles.Any(c => c.Id == i.AdmissionCycleId));
-			if (filter.BoardId.HasValue || filter.MediumId.HasValue || filter.StandardId.HasValue) query = query.Where(i => offeringQuery.Any(o => o.Id == i.AdmissionOfferingId));
-			if (filter.DivisionId.HasValue)
+			var openInquiries = await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryAppService>()
+				.CountOpenForDashboardAsync(filter.YearId, filter.BoardId, filter.MediumId, filter.StandardId, filter.DivisionId);
+			result.Metrics.Add(Metric("openInquiries", "Open inquiries", openInquiries,
+				filter.Link("/student/admissions/inquiries", "open-inquiries"), P.AdmissionInquiries.View));
+			if (!principal)
 			{
-				var appQuery = await applications.GetQueryableAsync(); var caseQuery = await onboarding.GetScopedCasesAsync();
-				query = query.Where(i => appQuery.Any(a => a.InquiryId == i.Id && caseQuery.Any(c => c.ApplicationId == a.Id && c.DivisionId == filter.DivisionId)));
+				var query = (await inquiryScope.GetScopedQueryAsync()).Where(i => yearCycles.Any(c => c.Id == i.AdmissionCycleId));
+				if (filter.BoardId.HasValue || filter.MediumId.HasValue || filter.StandardId.HasValue) query = query.Where(i => offeringQuery.Any(o => o.Id == i.AdmissionOfferingId));
+				if (filter.DivisionId.HasValue)
+				{
+					var appQuery = await applications.GetQueryableAsync(); var caseQuery = await onboarding.GetScopedCasesAsync();
+					query = query.Where(i => appQuery.Any(a => a.InquiryId == i.Id && caseQuery.Any(c => c.ApplicationId == a.Id && c.DivisionId == filter.DivisionId)));
+				}
+				var reminders = await followUps.GetQueryableAsync(); var now = Clock.Now.ToUniversalTime();
+				result.WorkGroups.Add(Metric("inquiryFollowUps", "Inquiry follow-ups due", await AsyncExecuter.CountAsync(query.Where(i => reminders.Any(f =>
+					f.TenantId == CurrentTenant.Id && f.InquiryId == i.Id && f.Status == AdmissionInquiryFollowUpStatus.Scheduled && f.ScheduledAt <= now))),
+					filter.Link("/student/admissions/inquiries", "inquiry-followups"), P.AdmissionInquiries.View, "warning"));
 			}
-			var reminders = await followUps.GetQueryableAsync(); var now = Clock.Now.ToUniversalTime();
-			result.WorkGroups.Add(Metric("inquiryFollowUps", "Inquiry follow-ups due", await AsyncExecuter.CountAsync(query.Where(i => reminders.Any(f =>
-				f.TenantId == CurrentTenant.Id && f.InquiryId == i.Id && f.Status == AdmissionInquiryFollowUpStatus.Scheduled && f.ScheduledAt <= now))),
-				filter.Link("/student/admissions/inquiries", "inquiry-followups"), P.AdmissionInquiries.View, "warning"));
 		}
 		if (context.Links.Any(l => l.Id == "applications"))
 		{
-			var scopedOfferings = await applicationScope.GetScopedOfferingsAsync();
-			var query = (await applicationScope.GetScopedApplicationsAsync()).Where(a => yearCycles.Any(c => c.Id == a.AdmissionCycleId) &&
-				offeringQuery.Any(o => o.Id == a.AdmissionOfferingId) && scopedOfferings.Any(o => o.Id == a.AdmissionOfferingId));
-			var reader = LazyServiceProvider.LazyGetRequiredService<AdmissionDashboardQueryService>();
-			result.Metrics.Add(Metric("applications", "Active applications", await AsyncExecuter.CountAsync(await reader.ApplyAsync(query, true, false, filter.DivisionId)),
-				filter.Link("/student/admissions/applications", "active-applications"), P.AdmissionApplications.View));
-			if (await AuthorizationService.IsGrantedAsync(P.AdmissionApplications.Decide))
-				result.WorkGroups.Add(Metric("admissionDecisions", "Admission decisions pending", await AsyncExecuter.CountAsync(await reader.ApplyAsync(query, false, true, filter.DivisionId)),
-					filter.Link("/student/admissions/applications", "admission-decisions"), P.AdmissionApplications.View, "warning"));
+			var scope = new AdmissionPipelineListInput
+			{
+				AcademicYearId = filter.YearId, BoardId = filter.BoardId, MediumId = filter.MediumId,
+				StandardId = filter.StandardId, DivisionId = filter.DivisionId
+			};
+			var pipeline = LazyServiceProvider.LazyGetRequiredService<AdmissionPipelineReadService>();
+			if (principal)
+			{
+				result.Metrics.Add(Metric("pipeline", "Applications in pipeline", await pipeline.CountDashboardPopulationAsync(scope),
+					filter.Link("/student/admissions/pipeline", "pipeline"), P.AdmissionApplications.View));
+			}
+			var canDecide = await AuthorizationService.IsGrantedAsync(P.AdmissionApplications.Decide);
+			if (!principal || canDecide)
+				await FillApplicationMetricsAsync(result, filter, yearCycles, offeringQuery, scope, pipeline, principal, canDecide);
 		}
-		if (context.Links.Any(l => l.Id == "onboarding")) await FillOnboardingAsync(result, filter);
+		if (context.Links.Any(l => l.Id == "onboarding")) await FillOnboardingAsync(result, filter, principal);
 	}
 
-	private async Task FillOnboardingAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardFilter filter)
+	private async Task FillApplicationMetricsAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardFilter filter,
+		IQueryable<AdmissionCycle> yearCycles, IQueryable<AdmissionOffering> offeringQuery, AdmissionPipelineListInput scope,
+		AdmissionPipelineReadService pipeline, bool principal, bool canDecide)
+	{
+		var scopedOfferings = await applicationScope.GetScopedOfferingsAsync();
+		var query = (await applicationScope.GetScopedApplicationsAsync()).Where(a => yearCycles.Any(c => c.Id == a.AdmissionCycleId) &&
+			offeringQuery.Any(o => o.Id == a.AdmissionOfferingId) && scopedOfferings.Any(o => o.Id == a.AdmissionOfferingId));
+		var reader = LazyServiceProvider.LazyGetRequiredService<AdmissionDashboardQueryService>();
+		if (!principal)
+		{
+			var configuredOfferings = offeringQuery.Where(o => scopedOfferings.Any(scoped => scoped.Id == o.Id));
+			if (filter.DivisionId.HasValue)
+			{
+				var divisions = await LazyServiceProvider.LazyGetRequiredService<IRepository<Division, Guid>>().GetQueryableAsync();
+				configuredOfferings = configuredOfferings.Where(o => divisions.Any(d =>
+					d.Id == filter.DivisionId && d.TenantId == CurrentTenant.Id && d.StandardId == o.StandardId));
+			}
+			var activeApplications = await reader.ApplyAsync(query, true, false, filter.DivisionId);
+			var (stageCounts, workflows) = await pipeline.GetDashboardStageCountsAsync(scope, configuredOfferings, activeApplications);
+			result.PipelineStages = stageCounts.Select(stage => new StudentModuleDashboardPipelineStageDto
+			{
+				Id = stage.Id, Label = stage.Label, Value = stage.Value
+			}).ToList();
+			result.AdmissionWorkflows = workflows;
+			result.Metrics.Add(Metric("pipeline", "Applications in pipeline", stageCounts.Sum(stage => stage.Value),
+				filter.Link("/student/admissions/pipeline", "pipeline"), P.AdmissionApplications.View));
+			result.Metrics.Add(Metric("applications", "Active applications", await AsyncExecuter.CountAsync(activeApplications),
+				filter.Link("/student/admissions/applications", "active-applications"), P.AdmissionApplications.View));
+		}
+		if (canDecide)
+		{
+			var pending = await reader.ApplyAsync(query, false, true, filter.DivisionId);
+			result.WorkGroups.Add(Metric("admissionDecisions", "Admission decisions pending", await AsyncExecuter.CountAsync(pending),
+				filter.Link("/student/admissions/applications", "admission-decisions"),
+				principal ? P.AdmissionApplications.Decide : P.AdmissionApplications.View, "warning"));
+		}
+	}
+
+	private async Task FillOnboardingAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardFilter filter, bool principal)
 	{
 		var query = (await onboarding.GetScopedCasesAsync()).Where(c => c.AcademicYearId == filter.YearId &&
 			(!filter.BoardId.HasValue || c.IntendedBoardId == filter.BoardId) && (!filter.MediumId.HasValue || c.IntendedMediumId == filter.MediumId) &&
 			(!filter.StandardId.HasValue || c.IntendedStandardId == filter.StandardId) && (!filter.DivisionId.HasValue || c.DivisionId == filter.DivisionId));
+		if (principal)
+		{
+			await FillPrincipalOnboardingAsync(result, filter, query);
+			return;
+		}
 		var unfinished = await onboarding.FilterDashboardQueueAsync(query, "unfinished");
 		var now = Clock.Now;
 		var attention = await onboarding.FilterDashboardQueueAsync(query, "attention", now);
@@ -113,5 +169,16 @@ public partial class StudentModuleDashboardAdminReader
 			DivisionName = r.DivisionName, OwnerName = r.OwnerName, DueAt = r.DueAt,
 			Blocker = StudentOnboardingWorkSummary.PrimaryBlocker(steps.Where(s => s.OnboardingCaseId == r.Id), handoffs.Where(h => r.StudentEnrollmentId.HasValue && h.OnboardingCaseId == r.Id && (h.ServiceKey != "service-consent" || !r.ExtraProperties.ContainsKey("ReadinessRulesSnapshot")))) ?? r.LastError ?? "Setup overdue",
 			Href = filter.Link($"/student/onboarding/setup?case={r.Id:D}", "attention") }).ToList();
+	}
+
+	private async Task FillPrincipalOnboardingAsync(StudentModuleDashboardSectionDto result, StudentModuleDashboardFilter filter, IQueryable<StudentOnboardingCase> query)
+	{
+		const string setupPath = "/student/onboarding/setup";
+		var unfinished = await onboarding.FilterDashboardQueueAsync(query, "unfinished");
+		var ready = await onboarding.FilterDashboardQueueAsync(query, "ready");
+		var overdue = await onboarding.FilterDashboardQueueAsync(query, "overdue");
+		result.Metrics.Add(Metric("setup", "Setup pending", await AsyncExecuter.CountAsync(unfinished), filter.Link(setupPath, "unfinished"), P.StudentOnboarding.View));
+		result.Metrics.Add(Metric("ready", "Ready for activation", await AsyncExecuter.CountAsync(ready), filter.Link(setupPath, "ready"), P.StudentOnboarding.View, "success"));
+		result.WorkGroups.Add(Metric("overdueSetup", "Overdue student setup", await AsyncExecuter.CountAsync(overdue), filter.Link(setupPath, "overdue"), P.StudentOnboarding.View, "warning"));
 	}
 }

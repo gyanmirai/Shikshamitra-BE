@@ -5,6 +5,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public sealed class AdmissionFormPrintAdvancedSettingsDto
 {
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AdmissionPrintHeaderReferenceDto? HeaderReference { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AdmissionPrintPaperSettingsDto? Paper { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AdmissionPrintBorderSettingsDto? Border { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AdmissionPrintStyleSettingsDto? Style { get; set; }
@@ -17,6 +18,17 @@ public sealed class AdmissionFormPrintAdvancedSettingsDto
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, AdmissionPrintFieldSettingsDto?>? Fields { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AdmissionPrintContentSettingsDto? Content { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AdmissionPrintCopiesSettingsDto? Copies { get; set; }
+}
+
+public sealed class AdmissionPrintHeaderReferenceDto
+{
+	public string Template { get; set; } = string.Empty;
+	public string Layout { get; set; } = string.Empty;
+	public string PaperSize { get; set; } = string.Empty;
+	public string Orientation { get; set; } = string.Empty;
+	public AdmissionPrintMarginsDto Margins { get; set; } = new();
+	public string FontFamily { get; set; } = string.Empty;
+	public double BaseSize { get; set; }
 }
 
 public sealed class AdmissionPrintPaperSettingsDto
@@ -95,7 +107,25 @@ public sealed class AdmissionPrintHeaderSettingsDto
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Alignment { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? RegistrationNumber { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Date { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? BackgroundColor { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? BackgroundParts { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, AdmissionPrintHeaderWritingAreaDto?>? WritingAreas { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, AdmissionPrintAssetPlacementDto?>? Layout { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public AdmissionPrintHeaderLayoutFrameDto? LayoutFrame { get; set; }
+}
+
+public sealed class AdmissionPrintHeaderWritingAreaDto
+{
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? WidthPercent { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Style { get; set; }
+}
+
+public sealed class AdmissionPrintHeaderLayoutFrameDto
+{
+	public double Width { get; set; }
+	public double Height { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? Top { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public double? Left { get; set; }
 }
 
 public sealed class AdmissionPrintPhotoSettingsDto
@@ -122,6 +152,7 @@ public sealed class AdmissionPrintFlowSettingsDto
 {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? StepTitles { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? SectionNumbers { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? SmartPageFitting { get; set; }
 }
 
 public sealed class AdmissionPrintSectionSettingsDto
@@ -130,6 +161,7 @@ public sealed class AdmissionPrintSectionSettingsDto
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Spacing { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? FullWidth { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? StartNewPage { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? KeepTogether { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? KeepHeading { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? RepeatTableHeadings { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? BlankRows { get; set; }
@@ -151,6 +183,10 @@ public sealed class AdmissionPrintContentSettingsDto
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? ShowInstructions { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InstructionsPlacement { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InstructionSection { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InstructionHeadingSize { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InstructionTextSize { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InstructionTextWeight { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InstructionTextColor { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? ShowChecklist { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ChecklistPlacement { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? ShowDeclaration { get; set; }
@@ -172,10 +208,12 @@ public sealed class AdmissionPrintContentSettingsDto
 public sealed class AdmissionPrintContentTranslationDto
 {
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Instructions { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? InstructionsHtml { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string?>? Checklist { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Declaration { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ParentLabel { get; set; }
 	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? OfficeLabel { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string?>? CustomSignatureLabels { get; set; }
 }
 
 public sealed class AdmissionPrintCopiesSettingsDto

@@ -22,6 +22,8 @@ public interface IAdmissionFormAppService : IApplicationService
 	Task<AdmissionFormDto> RestoreAsync(Guid id, string? concurrencyStamp = null);
 	Task<AdmissionFormArchiveImpactDto> GetArchiveImpactAsync(Guid id);
 	Task<AdmissionFormValidationResultDto> ValidateAsync(Guid id);
+	Task<AdmissionPublicationImpactDto> GetPublicationImpactAsync(Guid id);
+	Task<AdmissionFormDto> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input);
 	Task<AdmissionFormDto> PublishAsync(Guid id, string? concurrencyStamp = null);
 	Task<IReadOnlyList<AdmissionFormAuditEntryDto>> GetAuditAsync(Guid id);
 	Task<IReadOnlyList<AdmissionFormVersionSummaryDto>> GetVersionsAsync(Guid id);

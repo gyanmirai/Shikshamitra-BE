@@ -220,11 +220,15 @@ public class SalaryTemplateCalculator_Tests
 			fixture.Components,
 			pfRule: null,
 			professionalTaxSlabs: [],
-			esiContext);
+			esiContext, includeBreakdown: true);
 
 		result.Gross.ShouldBe(expectedGross);
 		result.Deductions.Single(x => x.Code == "EMPLOYEE_ESI").Amount.ShouldBe(expectedEmployeeEsi);
 		result.EmployerContributions.Single(x => x.Code == "EMPLOYER_ESI").Amount.ShouldBe(expectedEmployerEsi);
+		var esiDetail = result.EmployerContributions.Single(x => x.Code == "EMPLOYER_ESI").CalculationDetail!;
+		esiDetail.BasisAmount.ShouldBe(expectedGross);
+		esiDetail.RatePercent.ShouldBe(3.25m);
+		esiDetail.Treatment.ShouldBe("ROUND_UP_TO_RUPEE");
 		result.Net.ShouldBe(expectedNet);
 		result.EmployerCost.ShouldBe(expectedEmployerCost);
 	}
@@ -333,7 +337,7 @@ public class SalaryTemplateCalculator_Tests
 	[Fact]
 	public void Should_apply_pf_wage_ceiling_to_employee_and_employer_contributions()
 	{
-		var fixture = BuildFixture(employeePfPercentage: 12m, employerPfPercentage: 12m, wageCeiling: 15_000m);
+		var fixture = BuildFixture(employeePfPercentage: 12m, employerPfPercentage: 10m, wageCeiling: 15_000m);
 
 		var result = SalaryTemplateCalculator.Calculate(
 			SalaryInputBasis.Gross,
@@ -341,10 +345,19 @@ public class SalaryTemplateCalculator_Tests
 			fixture.Rules,
 			fixture.Components,
 			fixture.PfRule,
-			fixture.ProfessionalTaxSlabs);
+			fixture.ProfessionalTaxSlabs, includeBreakdown: true);
 
-		result.Deductions.Single(x => x.Code == "EMPLOYEE_PF").Amount.ShouldBe(1_800m);
-		result.EmployerContributionTotal.ShouldBe(1_800m);
+		var employeePf = result.Deductions.Single(x => x.Code == "EMPLOYEE_PF");
+		employeePf.Amount.ShouldBe(1_800m);
+		employeePf.CalculationDetail.ShouldBe(
+			new SalaryLineCalculationDetailDto(15_000m, "basic salary", 12m, 15_000m, Treatment: "NEAREST_RUPEE"));
+		result.EmployerContributions.Single().CalculationDetail.ShouldBe(
+			employeePf.CalculationDetail! with { RatePercent = 10m });
+		result.EmployerContributionTotal.ShouldBe(1_500m);
+		result.Earnings.Single(x => x.Code == "BASIC").CalculationDetail.ShouldBe(
+			new SalaryLineCalculationDetailDto(30_000m, "gross salary", 60m));
+		result.Deductions.Single(x => x.Code == "PROFESSIONAL_TAX").CalculationDetail.ShouldBe(
+			new SalaryLineCalculationDetailDto(30_000m, SlabFrom: 12_000.01m));
 		result.Net.ShouldBe(28_000m);
 	}
 

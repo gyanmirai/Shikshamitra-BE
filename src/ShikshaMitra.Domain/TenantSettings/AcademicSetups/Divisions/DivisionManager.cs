@@ -17,7 +17,7 @@ namespace ShikshaMitra.TenantSettings.AcademicSetups;
 
 public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenerator guidGenerator,
 	AcademicFieldFormattingStore formatting, IRepository<Room, Guid> rooms,
-	IAsyncQueryableExecuter asyncExecuter) : DomainService
+	IAsyncQueryableExecuter asyncExecuter, DivisionRoomBookingManager bookings) : DomainService
 {
 	public async Task<Division> CreateAsync(
 		Guid standardId,
@@ -33,6 +33,7 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 		var nextOrder = await AsyncExecuter.MaxAsync((await divisionRepository.GetQueryableAsync())
 			.Where(x => x.StandardId == standardId).Select(x => (int?)x.SortOrder)) ?? -1;
 		var roomId = await ResolveRoomAsync(roomNumber);
+		strength = await GetAssignmentStrengthAsync(standardId, roomId, strength);
 		var division = new Division(
 			guidGenerator.Create(),
 			tenantId: CurrentTenant.Id,
@@ -64,6 +65,10 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 		newName = newName.Trim();
 
 		var roomId = roomNumber == null ? division.RoomId : await ResolveRoomAsync(roomNumber);
+		if (roomNumber != null)
+			newStrength = await GetAssignmentStrengthAsync(division.StandardId, roomId, newStrength, division);
+		else
+			ValidateManualStrength(newStrength, division);
 		if (division.Name == newName && division.Strength == newStrength
 			&& (roomNumber == null || (division.RoomNumber == roomNumber && division.RoomId == roomId)))
 		{
@@ -85,19 +90,55 @@ public class DivisionManager(IDivisionRepository divisionRepository, IGuidGenera
 		return division;
 	}
 
+	public async Task IncreaseStrengthForRoomAsync(Guid roomId, int capacity)
+	{
+		var tenantId = CurrentTenant.Id;
+		var divisions = await divisionRepository.GetListAsync(division =>
+			division.TenantId == tenantId && division.RoomId == roomId && division.Strength < capacity);
+		foreach (var division in divisions)
+			division.SetStrength(capacity);
+		if (divisions.Count > 0)
+			await divisionRepository.UpdateManyAsync(divisions);
+	}
+
 	private async Task<Guid?> ResolveRoomAsync(string roomNumber)
 	{
 		if (string.IsNullOrWhiteSpace(roomNumber)) return null;
 		if (Guid.TryParse(roomNumber, out var id))
-		{
-			if (!await rooms.AnyAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id))
-				throw new BusinessException(TenantSettingsDomainErrorCodes.InvalidDivisionRoom, "Select a room belonging to this school.");
 			return id;
-		}
 		var name = roomNumber.Trim().ToUpperInvariant();
 		var candidates = await asyncExecuter.ToListAsync((await rooms.GetQueryableAsync())
 			.Where(x => x.TenantId == CurrentTenant.Id && x.RoomName.Trim().ToUpper() == name).Select(x => x.Id).Take(2));
 		return candidates.Count == 1 ? candidates[0] : null;
+	}
+
+	private async Task<int> GetAssignmentStrengthAsync(Guid standardId, Guid? roomId, int strength, Division? division = null)
+	{
+		if (roomId is not { } id)
+		{
+			ValidateManualStrength(strength, division);
+			return strength;
+		}
+
+		if (division?.RoomId != id)
+			await divisionRepository.LockRoomBookingScheduleAsync();
+		await divisionRepository.LockRoomForAssignmentAsync(id);
+		var tenantId = CurrentTenant.Id;
+		var capacity = await asyncExecuter.FirstOrDefaultAsync((await rooms.GetQueryableAsync())
+			.Where(x => x.Id == id && x.TenantId == tenantId).Select(x => (int?)x.Capacity));
+		if (capacity is null)
+			throw new BusinessException(TenantSettingsDomainErrorCodes.InvalidDivisionRoom, "Select a room belonging to this school.");
+		if (capacity <= 0)
+			throw new BusinessException(TenantSettingsDomainErrorCodes.InvalidDivisionRoom, "Select a room with a positive capacity.");
+		if (division?.RoomId != id)
+			await bookings.EnsureRoomAvailableAsync(standardId, id, division?.Id);
+		return capacity.Value;
+	}
+
+	private static void ValidateManualStrength(int strength, Division? division)
+	{
+		if (strength > DivisionConsts.MaxStrengthCount && strength != division?.Strength)
+			throw new UserFriendlyException($"Strength must be at most {DivisionConsts.MaxStrengthCount} when entered manually.");
 	}
 
 	private async Task ValidateDivisionAsync(string name, Guid standardId, Guid? excludedId = null)

@@ -208,7 +208,9 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 				overview.LearningTasks.Tasks.Count.ShouldBe(10);
 				overview.Exams.Count.ShouldBe(5);
 				db.ChangeTracker.Entries<Exam>().Count().ShouldBe(5);
-				overview.Kpis.Single(kpi => kpi.Key == "examAverage").Trend.ShouldBe("14 exams");
+				var average = overview.Kpis.Single(kpi => kpi.Key == "examAverage");
+				average.DisplayValue.ShouldBe("No data");
+				average.Trend.ShouldBe("0 exams");
 
 				var first = await Academic360.GetTabAsync(student.Id, "learning", new() { TaskMaxResultCount = 20 });
 				var older = await Academic360.GetTabAsync(student.Id, "learning", new() { TaskSkipCount = 20, TaskMaxResultCount = 20 });
@@ -355,6 +357,62 @@ public class StudentAcademic360Read_Tests : SubjectTeacherReassignmentTestBase
 				frozen.ObtainedMarks.ShouldBe(96);
 				frozen.Percentage.ShouldBe(80);
 				frozen.Rank.ShouldBe(2);
+			}
+		});
+	}
+
+	[Fact]
+	public async Task Exams_Should_Require_A_Student_Result_And_Keep_Recorded_Zero_Scores()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (Tenant.Change(TenantId))
+			using (AsAdmin())
+			{
+				var student = await SeedStudentAsync();
+				var exams = new[] { await InsertExamAsync("Missing result", 0), await InsertExamAsync("Recorded zero", 1), await InsertExamAsync("Recorded pass", 2) };
+				var headers = GetRequiredService<IRepository<ExamResultHeader, Guid>>();
+				var details = GetRequiredService<IRepository<ExamResultDetail, Guid>>();
+				await GetRequiredService<IRepository<ExamMark, Guid>>().InsertAsync(new ExamMark(Guid.NewGuid(),
+					exams[1].Id, student.Id, SubjectId, DivisionId, 0, false, tenantId: TenantId), autoSave: true);
+				foreach (var (exam, index) in exams.Select((exam, index) => (exam, index)))
+				{
+					var header = new ExamResultHeader(Guid.NewGuid(), exam.Id, DivisionId, ActorId, TenantId);
+					header.Publish(ActorId);
+					header.Freeze(ActorId);
+					await headers.InsertAsync(header, autoSave: true);
+					if (index == 0) continue;
+					await details.InsertAsync(new ExamResultDetail(Guid.NewGuid(), header.Id, exam.Id, student.Id, DivisionId,
+						100, index == 1 ? 0 : 80, index == 1 ? 0 : 80, index == 1 ? "F" : "A", 1, null,
+						index == 1 ? ExamStudentResultStatus.Fail : ExamStudentResultStatus.Pass, TenantId), autoSave: true);
+				}
+
+				var all = await Academic360.GetTabAsync(student.Id, "exams", new());
+				var missing = all.Exams.Single(exam => exam.ExamId == exams[0].Id);
+				missing.ResultAvailable.ShouldBeFalse();
+				Assert.Null(missing.ObtainedMarks);
+				Assert.Null(missing.Percentage);
+				Assert.Null(missing.ResultPublishedDate);
+				var zero = all.Exams.Single(exam => exam.ExamId == exams[1].Id);
+				zero.ResultAvailable.ShouldBeTrue();
+				Assert.Equal(0d, zero.Percentage);
+				zero.ResultStatus.ShouldBe("Fail");
+				Assert.Equal(40d, all.ExamSummary.Average);
+				var completed = await Academic360.GetTabAsync(student.Id, "exams", new() { ExamStatusFilter = "completed" });
+				completed.Exams.Select(exam => exam.ExamId).ShouldBe(new[] { exams[1].Id, exams[2].Id });
+				var results = GetRequiredService<IExamResultAppService>();
+				(await results.GetStudentResultsAsync(exams[0].Id, DivisionId)).ShouldBeEmpty();
+				var savedZero = (await results.GetStudentResultsAsync(exams[1].Id, DivisionId)).Single();
+				savedZero.StudentId.ShouldBe(student.Id);
+				savedZero.ObtainedMarks.ShouldBe(0);
+				savedZero.Status.ShouldBe("Fail");
+				var zeroDetails = await results.GetStudentResultDetailsAsync(exams[1].Id, student.Id, DivisionId);
+				zeroDetails.Percentage.ShouldBe("0%");
+				zeroDetails.Subjects.Single().IsPassed.ShouldBe(false);
+				var passWithoutSubjectMarks = await results.GetStudentResultDetailsAsync(exams[2].Id, student.Id, DivisionId);
+				Assert.Null(passWithoutSubjectMarks.Subjects.Single().IsPassed);
+				passWithoutSubjectMarks.AttendancePercentage.ShouldBeEmpty();
+				await Should.ThrowAsync<EntityNotFoundException>(() => results.GetStudentResultDetailsAsync(exams[0].Id, student.Id));
 			}
 		});
 	}

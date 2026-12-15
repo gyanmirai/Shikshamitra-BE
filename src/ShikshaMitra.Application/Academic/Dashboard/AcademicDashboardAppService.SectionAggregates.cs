@@ -10,25 +10,29 @@ using ShikshaMitra.Academic.QuestionPapers;
 using ShikshaMitra.Academic.Examination.SeatAllocation;
 using ShikshaMitra.Academic.Timetable;
 using ShikshaMitra.Common;
+using ShikshaMitra.HR.Employees;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Dashboard;
 
 public partial class AcademicDashboardAppService
 {
-	private async Task<DashboardSectionSnapshot> ReadDashboardSectionAggregatesAsync(bool teacherScope)
+	private async Task<DashboardSectionSnapshot> ReadDashboardSectionAggregatesAsync(
+		bool teacherScope, bool combinedDashboard, CombinedTeacherAllocations? combinedTeacher = null)
 	{
-		Guid? teacherId = null;
-		if (teacherScope && CurrentUser.Id.HasValue)
+		var teacherId = combinedTeacher?.TeacherId;
+		if (teacherScope && combinedTeacher == null)
 		{
-			var employeeQuery = await _employeeRepository.GetQueryableAsync();
-			teacherId = await AsyncExecuter.FirstOrDefaultAsync(employeeQuery
-				.Where(employee => employee.UserId == CurrentUser.Id.Value)
-				.Select(employee => (Guid?)employee.Id));
+			teacherId = await GetCurrentTeacherIdAsync();
 		}
 
 		var allocations = await _assignedSubjectRepository.GetQueryableAsync();
-		if (teacherScope)
+		if (combinedTeacher != null)
+		{
+			var allocationIds = combinedTeacher.Assignments.Select(assignment => assignment.Id).ToList();
+			allocations = allocations.Where(assignment => allocationIds.Contains(assignment.Id));
+		}
+		else if (teacherScope)
 		{
 			allocations = teacherId.HasValue
 				? allocations.Where(assignment => assignment.Teachers.Any(teacher => teacher.TeacherId == teacherId.Value))
@@ -96,40 +100,67 @@ public partial class AcademicDashboardAppService
 			.Select(group => new
 			{
 				Count = group.Count(),
-				Ready = group.Count(assignment => assignment.Status != SubjectStatus.Archived &&
+				Ready = group.Count(assignment => !combinedDashboard && assignment.Status != SubjectStatus.Archived &&
 					assignment.Teachers.Any(teacher => teacher.TeacherType == SubjectTeacherType.Primary))
 			}));
 		var allocationCounts = allocationRows.SingleOrDefault();
+		var readyAllocations = combinedDashboard
+			? combinedTeacher?.ReadyCount ?? await CountCombinedReadyAllocationsAsync()
+			: allocationCounts?.Ready ?? 0;
 		var progress = await GetTenantDashboardProgressQueryAsync();
+		var employees = await _employeeRepository.GetQueryableAsync();
+		var rooms = await _roomRepository.GetQueryableAsync();
+		var calendarSettings = await _calendarSettingRepository.GetQueryableAsync();
+		var seatAllocations = await _seatAllocationRepository.GetQueryableAsync();
+		var teacherCount = employees.Where(employee => employee.EmployeeGroup == EmployeeGroupType.Teaching)
+			.GroupBy(_ => 1).Select(group => new { Kind = ReadinessCount.Teacher, Count = group.Count() });
+		var subjectCount = subjects.GroupBy(_ => 1)
+			.Select(group => new { Kind = ReadinessCount.Subject, Count = group.Count() });
+		var divisionCount = divisions.GroupBy(_ => 1)
+			.Select(group => new { Kind = ReadinessCount.Division, Count = group.Count() });
+		var progressCount = progress.Where(item => item.Progress > 0).GroupBy(_ => 1)
+			.Select(group => new { Kind = ReadinessCount.Progress, Count = group.Count() });
+		var calendarSettingCount = calendarSettings.GroupBy(_ => 1)
+			.Select(group => new { Kind = ReadinessCount.CalendarSetting, Count = group.Count() });
+		var resultCount = results.Select(result => result.ExamId).Distinct().GroupBy(_ => 1)
+			.Select(group => new { Kind = ReadinessCount.Result, Count = group.Count() });
+		var roomCount = rooms.GroupBy(_ => 1)
+			.Select(group => new { Kind = ReadinessCount.Room, Count = group.Count() });
+		var seatAllocationCount = seatAllocations.GroupBy(_ => 1)
+			.Select(group => new { Kind = ReadinessCount.SeatAllocation, Count = group.Count() });
+		var readinessCounts = (await AsyncExecuter.ToListAsync(teacherCount.Concat(subjectCount).Concat(divisionCount)
+			.Concat(progressCount).Concat(calendarSettingCount).Concat(resultCount).Concat(roomCount).Concat(seatAllocationCount)))
+			.ToDictionary(row => row.Kind, row => row.Count);
 		var metrics = new DashboardReadinessMetrics
 		{
 			StudentCount = studentCounts?.Total ?? 0,
 			MappedStudentCount = studentCounts?.Mapped ?? 0,
-			TeacherCount = await _employeeRepository.CountAsync(employee => employee.EmployeeGroup == EmployeeGroupType.Teaching),
-			SubjectCount = await AsyncExecuter.CountAsync(subjects),
+			TeacherCount = readinessCounts.GetValueOrDefault(ReadinessCount.Teacher),
+			SubjectCount = readinessCounts.GetValueOrDefault(ReadinessCount.Subject),
 			AssignedSubjectCount = allocationCounts?.Count ?? 0,
-			SubjectTeacherReadyCount = allocationCounts?.Ready ?? 0,
-			DivisionCount = await AsyncExecuter.CountAsync(divisions),
+			SubjectTeacherReadyCount = readyAllocations,
+			DivisionCount = readinessCounts.GetValueOrDefault(ReadinessCount.Division),
 			PublishedTimetableCount = timetableCounts.Where(item => item.Status == TimetableStatus.Published).Sum(item => item.Count),
 			ActiveExamCount = examCounts.Sum(item => item.Count),
-			ProgressTrackedCount = await AsyncExecuter.CountAsync(progress.Where(item => item.Progress > 0)),
+			ProgressTrackedCount = readinessCounts.GetValueOrDefault(ReadinessCount.Progress),
 			PublishedTaskCount = await AsyncExecuter.CountAsync(homeworks.Where(homework =>
 				homework.Status == HomeworkStatus.Published || homework.IsPublished ||
-				homework.DivisionSchedules.Any(schedule => schedule.IsPublished))) +
+				(!combinedDashboard && homework.DivisionSchedules.Any(schedule => schedule.IsPublished)))) +
 				await AsyncExecuter.CountAsync(assignments.Where(assignment =>
-					assignment.Status == AssignmentStatus.Published || assignment.DivisionSchedules.Any(schedule => schedule.IsPublished))),
-			CalendarSettingsCount = await _calendarSettingRepository.CountAsync(),
+					assignment.Status == AssignmentStatus.Published ||
+					(!combinedDashboard && assignment.DivisionSchedules.Any(schedule => schedule.IsPublished)))),
+			CalendarSettingsCount = readinessCounts.GetValueOrDefault(ReadinessCount.CalendarSetting),
 			ApprovedQuestionCount = questionCounts.Where(item => item.Status == QuestionStatus.Approved).Sum(item => item.Count),
 			PublishedOrLockedPaperCount = paperCounts.Where(item => item.Status == QuestionPaperStatus.Published ||
 				item.Status == QuestionPaperStatus.Locked || item.IsLocked).Sum(item => item.Count),
 			SubmittedDiaryCount = diaries.Where(item => item.Status == TeacherDiaryStatus.Submitted).Sum(item => item.Count),
 			ActiveLessonPlanCount = lessonPlans.Where(item => item.Status == LessonPlanStatus.Submitted ||
 				item.Status == LessonPlanStatus.Approved || item.Status == LessonPlanStatus.NeedsChanges).Sum(item => item.Count),
-			ResultReadyExamCount = await AsyncExecuter.CountAsync(results.Select(result => result.ExamId).Distinct()),
-			RoomCount = await _roomRepository.CountAsync(),
+			ResultReadyExamCount = readinessCounts.GetValueOrDefault(ReadinessCount.Result),
+			RoomCount = readinessCounts.GetValueOrDefault(ReadinessCount.Room),
 			CompleteSeatingPlanCount = seatingCounts.Where(item => item.Status == SeatingPlanStatus.Completed ||
 				item.Status == SeatingPlanStatus.Published || item.IsLocked).Sum(item => item.Count),
-			SeatAllocationCount = await _seatAllocationRepository.CountAsync()
+			SeatAllocationCount = readinessCounts.GetValueOrDefault(ReadinessCount.SeatAllocation)
 		};
 
 		return new DashboardSectionSnapshot
@@ -146,6 +177,17 @@ public partial class AcademicDashboardAppService
 			PendingSubmissions = submissionCounts.GetValueOrDefault(SubmissionStatus.NeedsReview) + submissionCounts.GetValueOrDefault(SubmissionStatus.Submitted),
 			TotalSubmissions = submissionCounts.Values.Sum()
 		};
+	}
+
+	private enum ReadinessCount { Teacher, Subject, Division, Progress, CalendarSetting, Result, Room, SeatAllocation }
+
+	private async Task<int> CountCombinedReadyAllocationsAsync()
+	{
+		// The combined dashboard counts teacher links already loaded in its unit of work.
+		var candidates = await _assignedSubjectRepository.GetListAsync(assignment =>
+			assignment.Status != SubjectStatus.Archived &&
+			assignment.Teachers.Any(teacher => teacher.TeacherType == SubjectTeacherType.Primary), includeDetails: false);
+		return candidates.Count(assignment => assignment.Teachers.Any(teacher => teacher.TeacherType == SubjectTeacherType.Primary));
 	}
 
 	private sealed class DashboardSectionSnapshot

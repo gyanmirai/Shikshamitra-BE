@@ -16,14 +16,39 @@ namespace ShikshaMitra.HR.Employees;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase
+public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
+	IClassFixture<EmployeeApplicationInvitationApiTestFactory>
 {
 	private const string BaseUrl = "/api/employee-applications";
 	private const string PublicBaseUrl = "/api/public/employee-applications";
 
-	public EmployeeApplicationPublicApi_Tests(ShikshaMitraApiTestFactory factory)
+	public EmployeeApplicationPublicApi_Tests(EmployeeApplicationInvitationApiTestFactory factory)
 		: base(factory)
 	{
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Status_Update_Rejects_A_Reason_Too_Long_To_Store()
+	{
+		var invite = await CreateInviteAsync("status-reason-length");
+		var path = $"{BaseUrl}/{invite.Application.Id}/status";
+		var input = new EmployeeApplicationStatusUpdateDto
+		{
+			Status = EmployeeApplicationStatus.Rejected,
+			Reason = new string('x', 1025)
+		};
+
+		using var tooLong = await Client.PutAsJsonAsync(path, input, JsonOptions);
+		tooLong.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+		input.Reason = new string('x', 1024);
+		using var valid = await Client.PutAsJsonAsync(path, input, JsonOptions);
+		valid.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var application = await valid.Content.ReadFromJsonAsync<EmployeeApplicationDto>(JsonOptions);
+		application.ShouldNotBeNull();
+		application.Status.ShouldBe(EmployeeApplicationStatus.Rejected);
+		application.StatusReason.ShouldBe(input.Reason);
 	}
 
 	[Fact]

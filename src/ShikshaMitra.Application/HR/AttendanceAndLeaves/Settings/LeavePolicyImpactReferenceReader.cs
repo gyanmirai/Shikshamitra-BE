@@ -23,21 +23,22 @@ public class LeavePolicyImpactReferenceReader(
 		DateTime from, DateTime to)
 	{
 		if (from.Date > to.Date) throw new BusinessException(HRErrorCodes.PolicyAssignmentRangeInvalid);
+		var tenantId = policyId.HasValue ? CurrentTenant.Id : null;
 		var assignmentRows = !policyId.HasValue ? [] : await AsyncExecuter.ToListAsync((await assignments.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == year && x.LeavePolicyId == policyId)
+			.Where(x => x.TenantId == tenantId && x.AcademicYearId == year && x.LeavePolicyId == policyId)
 			.OrderBy(x => x.Id));
 		var requestRows = policyId.HasValue ? await AsyncExecuter.ToListAsync((await requests.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && x.LeavePolicyId == policyId &&
+			.Where(x => x.TenantId == tenantId && x.LeavePolicyId == policyId &&
 				x.LeavePolicy != null && x.LeavePolicy.AcademicYearId == year).OrderBy(x => x.Id)) : [];
 		var ruleArray = ruleIds.ToArray();
 		var settlementRows = policyId.HasValue ? await AsyncExecuter.ToListAsync((await settlements.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && ((x.SourceAcademicYearId == year && x.SourceLeavePolicyId == policyId) ||
+			.Where(x => x.TenantId == tenantId && ((x.SourceAcademicYearId == year && x.SourceLeavePolicyId == policyId) ||
 				(x.TargetAcademicYearId == year && x.TargetLeavePolicyRuleId.HasValue && Enumerable.Contains(ruleArray, x.TargetLeavePolicyRuleId.Value))))
 			.OrderBy(x => x.Id)) : [];
 		// Snapshots have no leave-policy lineage. Exposure requires a real pinned request or settlement.
 		var employeeIds = requestRows.Select(x => x.EmployeeId).Concat(settlementRows.Select(x => x.EmployeeId)).Distinct().ToArray();
 		var payrollRows = employeeIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync((await snapshots.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(employeeIds, x.EmployeeId)).OrderBy(x => x.Id));
+			.Where(x => x.TenantId == tenantId && Enumerable.Contains(employeeIds, x.EmployeeId)).OrderBy(x => x.Id));
 		var exposed = new List<PayrollRunItemSnapshot>();
 		var unresolved = 0;
 		foreach (var row in payrollRows)

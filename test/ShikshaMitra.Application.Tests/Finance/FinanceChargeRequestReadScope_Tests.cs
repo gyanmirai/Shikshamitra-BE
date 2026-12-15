@@ -23,7 +23,7 @@ namespace ShikshaMitra.Finance;
 public class FinanceChargeRequestReadScope_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
 	[Fact]
-	public async Task Request_lists_and_counts_exclude_hidden_lines_and_unrelated_review_makers()
+	public async Task Request_lists_and_counts_require_complete_student_scope_regardless_of_maker()
 	{
 		var tenantId = Guid.NewGuid();
 		using (GetRequiredService<ICurrentTenant>().Change(tenantId))
@@ -66,20 +66,17 @@ public class FinanceChargeRequestReadScope_Tests : ShikshaMitraApplicationTestBa
 
 			await WithUnitOfWorkAsync(async () =>
 			{
-				var users = await GetRequiredService<IRepository<IdentityUser, Guid>>().GetQueryableAsync();
-				var familyIds = users.Where(user => user.Id == Guid.Empty).Select(user => user.Id);
-				var scope = new ChargeRequestReadScope([fixture.OwnStudentId],
-					[fixture.ReviewStudentId], [fixture.MakerId], familyIds);
 				var repository = GetRequiredService<IChargeRequestRepository>();
 				var visibleStudentIds = new[] { fixture.OwnStudentId, fixture.ReviewStudentId };
+				var scope = new ChargeRequestReadScope(visibleStudentIds);
 				var (items, total, pageCounts) = await repository.GetChargeRequestsPagedAsync(
 					fixture.YearId, status: 0, page: 1, pageSize: 20,
 					scopedStudentIds: visibleStudentIds, readScope: scope);
-				total.ShouldBe(1);
-				items.Single().Request.Id.ShouldBe(fixture.AllowedRequestId);
+				total.ShouldBe(2);
+				items.Select(item => item.Request.Id).ShouldContain(fixture.AllowedRequestId);
 				var counts = await repository.GetStatusCountsAsync(fixture.YearId,
 					scopedStudentIds: visibleStudentIds, readScope: scope);
-				counts.Pending.ShouldBe(1);
+				counts.Pending.ShouldBe(2);
 				pageCounts.Pending.ShouldBe(counts.Pending);
 			});
 		}

@@ -49,12 +49,14 @@ public class ProfessionalTaxAppService_Tests : ShikshaMitraApplicationTestBase<S
     [Fact]
 	public async Task Should_Create_Open_Ended_Tax_Slab()
     {
+		await CreateTestProfessionalTaxAsync(0m, 15000m, 0m);
+
         // Arrange
         var input = new CreateUpdateProfessionalTaxDto
         {
 			JurisdictionCode = "IN-GJ",
             FromSalary = 15001,
-            ToSalary = 25000,
+            ToSalary = null,
             TaxAmount = 150
         };
 
@@ -64,7 +66,7 @@ public class ProfessionalTaxAppService_Tests : ShikshaMitraApplicationTestBase<S
         // Assert
 		result.JurisdictionCode.ShouldBe("IN-GJ");
         result.FromSalary.ShouldBe(15001);
-        result.ToSalary.ShouldBe(25000);
+        result.ToSalary.ShouldBeNull();
         result.TaxAmount.ShouldBe(150);
     }
 

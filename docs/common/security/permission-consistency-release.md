@@ -13,7 +13,7 @@ audience: humans-and-agents
 ## Routine staging deployments
 
 The backend deployment runs only for a push or merge to `main`.
-The build job checks the .NET 9 SDK, compiles the solution once, runs the startup regression tests, and publishes the host and DbMigrator to a single workflow artifact.
+The build job checks the .NET 10 SDK selected by `global.json`, compiles the solution once, runs the startup regression tests, and publishes the host and DbMigrator to a single workflow artifact.
 The deploy job downloads that artifact and validates the publish profile before starting DbMigrator.
 The full Security Regression workflow remains reusable and independent of routine backend deployments.
 DbMigrator still applies schema migrations using the `DB_CONNECTION_STRING` secret, but `ShikshaMitra__Seeders__Enabled=false` disables demo/business/permission seeding.

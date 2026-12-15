@@ -19,6 +19,9 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public class AdmissionSiblingRegistrationPrefillService(
 	IRepository<AdmissionFamily, Guid> families,
 	IRepository<AdmissionFormChangeHistory, Guid> histories,
+	IRepository<AdmissionFormInstance, Guid> instances,
+	IRepository<AdmissionFormFieldValue, Guid> formValues,
+	IRepository<AdmissionFormFieldDefinition, Guid> formFields,
 	IStudentRepository students,
 	AdmissionApplicantScopeAccessService applicantScope,
 	AdmissionInquiryScopeAccessService inquiryScope,
@@ -34,19 +37,20 @@ public class AdmissionSiblingRegistrationPrefillService(
 		if (target.TenantId != CurrentTenant.Id || instance.TenantId != CurrentTenant.Id ||
 			instance.Status != AdmissionFormInstanceStatus.Draft || instance.SubmittedAt.HasValue) return result;
 		var confirmation = AdmissionSiblingParentSelection.ReadConfirmation(target);
-		if (confirmation == null || confirmation.SourceApplicantId == target.Id || confirmation.ConfirmedBy == Guid.Empty) return result;
+		var sourceId = confirmation?.SourceApplicantId ?? (initial ? null : AdmissionSiblingFamilyLink.ReadSourceApplicantId(target));
+		if (!sourceId.HasValue || sourceId == target.Id || confirmation?.ConfirmedBy == Guid.Empty) return result;
 		var family = await families.FindAsync(target.FamilyId);
 		if (family == null || family.TenantId != CurrentTenant.Id || family.Status != AdmissionFamilyStatus.Active) return result;
 		Guid? sourceApplicationId = null;
 		if (await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View))
-			sourceApplicationId = await AsyncExecuter.FirstOrDefaultAsync((await applicantScope.GetApplicationsAsync(confirmation.SourceApplicantId))
+			sourceApplicationId = await AsyncExecuter.FirstOrDefaultAsync((await applicantScope.GetApplicationsAsync(sourceId.Value))
 				.OrderByDescending(application => application.CreationTime).Select(application => (Guid?)application.Id));
 		var canReadSource = sourceApplicationId.HasValue;
 		if (!canReadSource && await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.AdmissionInquiries.View))
-			canReadSource = await AsyncExecuter.AnyAsync((await inquiryScope.GetScopedQueryAsync()).Where(inquiry => inquiry.ApplicantId == confirmation.SourceApplicantId));
+			canReadSource = await AsyncExecuter.AnyAsync((await inquiryScope.GetScopedQueryAsync()).Where(inquiry => inquiry.ApplicantId == sourceId.Value));
 		if (!canReadSource) return result;
 		AdmissionApplicant source;
-		try { source = await applicantScope.GetAsync(confirmation.SourceApplicantId); }
+		try { source = await applicantScope.GetAsync(sourceId.Value); }
 		catch (EntityNotFoundException) { return result; }
 		if (source.FamilyId != target.FamilyId || source.TenantId != CurrentTenant.Id) return result;
 		var sourceProfiles = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
@@ -76,12 +80,13 @@ public class AdmissionSiblingRegistrationPrefillService(
 			foreach (var key in AdmissionSiblingRegistrationPrefillPolicy.ParentBindings)
 				sourceProfiles[key] = AdmissionStudentProfileMapping.Read(source, key);
 		}
+		var relationship = confirmation?.Relationship ?? AdmissionSiblingRegistrationPrefillPolicy.MatchOwnParent(target, sourceProfiles);
 		result.FamilyPrefill = new AdmissionSiblingFamilyPrefillDto
 		{
 			SourceApplicantId = source.Id,
 			SourceApplicantName = string.Join(" ", new[] { source.FirstName, source.MiddleName, source.LastName }.Where(value => !string.IsNullOrWhiteSpace(value))),
 			SourceApplicationId = sourceApplicationId,
-			Relationship = confirmation.Relationship
+			Relationship = relationship ?? string.Empty
 		};
 		var history = initial ? [] : await histories.GetListAsync(item => item.FormInstanceId == instance.Id && item.TenantId == CurrentTenant.Id);
 		if (history.Any(item => item.ChangeType is "FormCorrected" or "Submitted" or "Reopened")) return result;
@@ -91,9 +96,38 @@ public class AdmissionSiblingRegistrationPrefillService(
 			try { authored.UnionWith(JsonSerializer.Deserialize<string[]>(save.ChangedFieldsJson ?? "[]") ?? []); }
 			catch (JsonException) { return result; } // Ambiguous old authored history must never resurrect a clear.
 		}
-		AdmissionSiblingRegistrationPrefillPolicy.Merge(target, definition, sourceProfiles, confirmation.Relationship, authored, result);
+		if (relationship != null)
+			AdmissionSiblingRegistrationPrefillPolicy.Merge(target, definition, sourceProfiles, relationship, authored, result, selectedParentOnly: confirmation == null);
+		if (!initial && sourceApplicationId.HasValue && definition.Sections.Any(section => !section.IsRepeatable &&
+			section.Fields.Any(AdmissionSiblingRegistrationPrefillPolicy.IsHomeAddressField)))
+			AdmissionSiblingRegistrationPrefillPolicy.MergeHomeAddress(target, definition,
+				await ReadHomeAddressAsync(sourceApplicationId.Value), authored, result);
 		AdmissionSiblingRegistrationPrefillPolicy.Constrain(definition, storedValues, result, formValidator);
 		return result;
+	}
+
+	private async Task<IReadOnlyDictionary<string, string?>> ReadHomeAddressAsync(Guid applicationId)
+	{
+		var address = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+		var instance = await instances.FindAsync(item => item.ApplicationId == applicationId && item.TenantId == CurrentTenant.Id);
+		if (instance == null) return address;
+		AdmissionEffectiveFormRuntimeSnapshot? snapshot;
+		try { snapshot = AdmissionEffectiveFormStore.Read(instance); }
+		catch (BusinessException exception) when (exception.Code == AdmissionFormInheritanceErrorCodes.InvalidSnapshot) { return address; }
+		var bindings = snapshot != null
+			? snapshot.Definition.Sections.Where(section => !section.IsRepeatable).SelectMany(section => section.Fields)
+				.Where(field => field.BindingType == AdmissionFormBindingType.System).Select(field => (field.Code, field.BindingKey))
+			: (await formFields.GetListAsync(field => field.FormDefinitionId == instance.FormDefinitionId && field.BindingType == AdmissionFormBindingType.System))
+				.Select(field => (field.Code, field.BindingKey));
+		var candidates = bindings.Where(field => AdmissionSiblingRegistrationPrefillPolicy.IsHomeAddressBinding(field.BindingKey))
+			.GroupBy(field => field.BindingKey!, StringComparer.OrdinalIgnoreCase).Where(group => group.Count() == 1)
+			.ToDictionary(group => group.Single().Code, group => group.Key);
+		if (candidates.Count == 0) return address;
+		var codes = candidates.Keys.ToArray();
+		foreach (var value in await formValues.GetListAsync(item => item.FormInstanceId == instance.Id && item.TenantId == CurrentTenant.Id &&
+			Enumerable.Contains(codes, item.FieldCode)))
+			address[candidates[value.FieldCode]] = value.ValueJson;
+		return address;
 	}
 
 	internal Task RecordAsync(AdmissionFormInstance instance, AdmissionSiblingFamilyPrefillDto source, IEnumerable<string> fieldCodes, bool clientReported = false) =>
@@ -108,18 +142,22 @@ internal static class AdmissionSiblingRegistrationPrefillPolicy
 		from field in new[] { "Name", "Mobile", "Email", "Occupation", "Qualification", "Designation", "Employer" }
 		select role + "." + field).ToArray();
 	private static readonly HashSet<string> Allowed = new(ParentBindings, StringComparer.OrdinalIgnoreCase);
+	private static readonly HashSet<string> HomeAddressBindings = new(["Address.AddressLine1", "Address.AddressLine2", "Address.Country",
+		"Address.State", "Address.City", "Address.PostalCode"], StringComparer.OrdinalIgnoreCase);
 	private static readonly HashSet<string> GuardianAliases = new(["Guardian.FirstName", "Guardian.LastName", "Guardian.Mobile", "Guardian.Email", "Guardian.Occupation"], StringComparer.OrdinalIgnoreCase);
+	internal static bool IsHomeAddressBinding(string? key) => key != null && HomeAddressBindings.Contains(key);
+	internal static bool IsHomeAddressField(AdmissionFormFieldDto field) => IsHomeAddressBinding(field.BindingKey) && CanAutomaticallyFill(field);
 	internal static bool CanAutomaticallyFill(AdmissionFormFieldDto field) => !field.ReadOnly && field.BindingType == AdmissionFormBindingType.System &&
-		field.BindingKey != null && (Allowed.Contains(field.BindingKey) || GuardianAliases.Contains(field.BindingKey)) &&
+		field.BindingKey != null && (Allowed.Contains(field.BindingKey) || GuardianAliases.Contains(field.BindingKey) || IsHomeAddressBinding(field.BindingKey)) &&
 		field.FieldType is AdmissionFormFieldType.Text or AdmissionFormFieldType.Textarea or AdmissionFormFieldType.Email or AdmissionFormFieldType.Phone or AdmissionFormFieldType.Select or AdmissionFormFieldType.Radio &&
 		!(field.FieldType is AdmissionFormFieldType.Select or AdmissionFormFieldType.Radio && AdmissionFormMasterDataValidator.TrySource(field.OptionsJson, out _, out _));
 
 	internal static void Merge(AdmissionApplicant target, AdmissionFormDto definition, IReadOnlyDictionary<string, string?> source,
-		string relationship, IReadOnlySet<string> authored, AdmissionApplicationFormDto result)
+		string relationship, IReadOnlySet<string> authored, AdmissionApplicationFormDto result, bool selectedParentOnly = false)
 	{
 		var fields = definition.Sections.Where(section => !section.IsRepeatable).SelectMany(section => section.Fields).ToList();
 		var selected = relationship == "father" ? "Father" : "Mother";
-		var genericParent = CanUseSelectedParentAliases(target, fields, result.Values, relationship, source);
+		var genericParent = !selectedParentOnly && CanUseSelectedParentAliases(target, fields, result.Values, relationship, source);
 		var conflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var role in new[] { "Father", "Mother" })
 		{
@@ -149,7 +187,7 @@ internal static class AdmissionSiblingRegistrationPrefillPolicy
 			if (!Allowed.Contains(key) && !generic || authored.Contains(field.Code) || !Empty(Read(result.Values, field.Code)) ||
 				!Empty(AdmissionStudentProfileMapping.Read(target, key))) continue;
 			var role = generic ? selected : key.Split('.')[0];
-			if (conflicts.Contains(role)) continue;
+			if (conflicts.Contains(role) || selectedParentOnly && !string.Equals(role, selected, StringComparison.OrdinalIgnoreCase)) continue;
 			var sourceKey = generic ? selected + "." + key.Split('.')[1] : key;
 			// These two editable bindings write the same selected parent's profession.
 			// An authored clear or saved value in either alias owns that answer.
@@ -175,6 +213,60 @@ internal static class AdmissionSiblingRegistrationPrefillPolicy
 			else existing.ValueJson = JsonSerializer.Serialize(value);
 			result.AutoFilledFieldCodes.Add(field.Code);
 		}
+	}
+
+	internal static string? MatchOwnParent(AdmissionApplicant target, IReadOnlyDictionary<string, string?> source)
+	{
+		var relationship = AdmissionPrimaryContactSelection.ReadRelationship(target);
+		if (!AdmissionSiblingParentSelection.IsRelationship(relationship) || !AdmissionSiblingFamilyLink.HasOwnContact(target)) return null;
+		var contact = AdmissionSiblingFamilyLink.OwnGuardian(target)!;
+		var role = relationship == "father" ? "Father" : "Mother";
+		var mobile = source.GetValueOrDefault(role + ".Mobile");
+		var email = source.GetValueOrDefault(role + ".Email");
+		if (Different("Mobile", contact.Mobile, mobile) || Different("Email", contact.Email, email)) return null;
+		return (!Empty(mobile) && !Empty(contact.Mobile) || !Empty(email) && !Empty(contact.Email)) ? relationship : null;
+	}
+
+	internal static void MergeHomeAddress(AdmissionApplicant target, AdmissionFormDto definition, IReadOnlyDictionary<string, string?> source,
+		IReadOnlySet<string> authored, AdmissionApplicationFormDto result)
+	{
+		var fields = definition.Sections.Where(section => !section.IsRepeatable).SelectMany(section => section.Fields)
+			.Where(IsHomeAddressField).ToList();
+		// Avoid constructing a mixed address when the target already has a different home address.
+		if (fields.Any(field => Different("Address", AdmissionStudentProfileMapping.LocationName(Current(field)),
+			AdmissionStudentProfileMapping.LocationName(AdmissionApplicationValueConverter.Unwrap(source.GetValueOrDefault(field.BindingKey!)))))) return;
+		foreach (var field in fields)
+		{
+			if (authored.Contains(field.Code) || !Empty(Current(field))) continue;
+			var valueJson = source.GetValueOrDefault(field.BindingKey!);
+			var value = AdmissionApplicationValueConverter.Unwrap(valueJson);
+			if (Empty(value)) continue;
+			if (field.BindingKey is "Address.Country" or "Address.State" or "Address.City" && !HasLocationFormat(field.ValidationJson))
+				valueJson = JsonSerializer.Serialize(AdmissionStudentProfileMapping.LocationName(value));
+			var stored = result.Values.FirstOrDefault(item => string.Equals(item.FieldCode, field.Code, StringComparison.OrdinalIgnoreCase));
+			if (stored == null) result.Values.Add(new() { FieldCode = field.Code, ValueJson = valueJson });
+			else stored.ValueJson = valueJson;
+			result.AutoFilledFieldCodes.Add(field.Code);
+		}
+
+		string? Current(AdmissionFormFieldDto field)
+		{
+			var stored = result.Values.FirstOrDefault(item => string.Equals(item.FieldCode, field.Code, StringComparison.OrdinalIgnoreCase));
+			return stored != null ? AdmissionApplicationValueConverter.Unwrap(stored.ValueJson) :
+				AdmissionFormBindingRegistry.GetValue(field.BindingKey!, target, null)?.ToString();
+		}
+	}
+
+	private static bool HasLocationFormat(string? validationJson)
+	{
+		if (string.IsNullOrWhiteSpace(validationJson)) return false;
+		try
+		{
+			using var json = JsonDocument.Parse(validationJson);
+			return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.TryGetProperty("format", out var format) &&
+				format.ValueKind == JsonValueKind.String && format.GetString() is "country" or "state" or "city";
+		}
+		catch (JsonException) { return false; }
 	}
 
 	// Generic answers can be aliases for the confirmed parent only while their saved/current

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -28,10 +29,8 @@ public static class RuleQueryBuilder
                 continue;
 
             var predicate = BuildPredicate<T>(propertyPath, rule.Operator, rule.Value);
-            if (predicate != null)
-            {
-                query = query.Where(predicate);
-            }
+            if (predicate == null) return query.Where(_ => false);
+            query = query.Where(predicate);
         }
 
         return query;
@@ -52,10 +51,8 @@ public static class RuleQueryBuilder
                 continue;
 
             var predicate = BuildPredicate<T>(propertyPath, rule.Operator, rule.Value);
-            if (predicate != null)
-            {
-                query = query.Where(predicate);
-            }
+            if (predicate == null) return query.Where(_ => false);
+            query = query.Where(predicate);
         }
 
         return query;
@@ -88,7 +85,7 @@ public static class RuleQueryBuilder
     /// <summary>
     /// Builds a predicate expression for a given property, operator, and value
     /// </summary>
-    private static Expression<Func<T, bool>>? BuildPredicate<T>(
+    internal static Expression<Func<T, bool>>? BuildPredicate<T>(
         string propertyPath,
         RuleOperator ruleOperator,
         string value)
@@ -96,7 +93,7 @@ public static class RuleQueryBuilder
         try
         {
             var parameter = Expression.Parameter(typeof(T), "x");
-            var propertyExpression = BuildPropertyExpression(parameter, propertyPath);
+            var propertyExpression = BuildPropertyExpression(parameter, propertyPath, out var parentCheck);
 
             if (propertyExpression == null)
                 return null;
@@ -165,11 +162,14 @@ public static class RuleQueryBuilder
                 comparison = Expression.AndAlso(nullCheck, comparison);
             }
 
+            if (parentCheck != null)
+                comparison = Expression.AndAlso(parentCheck, comparison);
+
             return Expression.Lambda<Func<T, bool>>(comparison, parameter);
         }
         catch
         {
-            // If we can't build the expression, return null and skip this rule
+            // Callers can reject invalid rules or return no matches.
             return null;
         }
     }
@@ -177,10 +177,12 @@ public static class RuleQueryBuilder
     /// <summary>
     /// Builds a property access expression that supports nested properties (e.g., "AdditionalDetail.Gender")
     /// </summary>
-    private static Expression? BuildPropertyExpression(Expression parameter, string propertyPath)
+    private static Expression? BuildPropertyExpression(Expression parameter, string propertyPath,
+        out Expression? parentCheck)
     {
         var parts = propertyPath.Split('.');
         Expression current = parameter;
+        parentCheck = null;
 
         foreach (var part in parts)
         {
@@ -188,6 +190,11 @@ public static class RuleQueryBuilder
             if (property == null)
                 return null;
 
+            if (current != parameter && !current.Type.IsValueType)
+            {
+                var check = Expression.NotEqual(current, Expression.Constant(null, current.Type));
+                parentCheck = parentCheck == null ? check : Expression.AndAlso(parentCheck, check);
+            }
             current = Expression.Property(current, property);
         }
 
@@ -200,7 +207,7 @@ public static class RuleQueryBuilder
     private static Expression BuildEqualsExpression(Expression property, string value, Type targetType)
     {
         var convertedValue = ConvertValue(value, targetType);
-        var constant = Expression.Constant(convertedValue, property.Type);
+        var constant = TypedConstant(convertedValue, property.Type, targetType);
         return Expression.Equal(property, constant);
     }
 
@@ -245,7 +252,7 @@ public static class RuleQueryBuilder
     private static Expression BuildComparisonExpression(Expression property, string value, Type targetType, ExpressionType comparisonType)
     {
         var convertedValue = ConvertValue(value, targetType);
-        var constant = Expression.Constant(convertedValue, property.Type);
+        var constant = TypedConstant(convertedValue, property.Type, targetType);
 
         return comparisonType switch
         {
@@ -255,6 +262,12 @@ public static class RuleQueryBuilder
             ExpressionType.LessThanOrEqual => Expression.LessThanOrEqual(property, constant),
             _ => Expression.Equal(property, constant)
         };
+    }
+
+    private static Expression TypedConstant(object? value, Type propertyType, Type valueType)
+    {
+        var constant = Expression.Constant(value, valueType);
+        return propertyType == valueType ? constant : Expression.Convert(constant, propertyType);
     }
 
     /// <summary>
@@ -304,10 +317,10 @@ public static class RuleQueryBuilder
             return long.Parse(value);
 
         if (targetType == typeof(decimal))
-            return decimal.Parse(value);
+            return decimal.Parse(value, CultureInfo.InvariantCulture);
 
         if (targetType == typeof(double))
-            return double.Parse(value);
+            return double.Parse(value, CultureInfo.InvariantCulture);
 
         if (targetType == typeof(float))
             return float.Parse(value);
@@ -316,13 +329,13 @@ public static class RuleQueryBuilder
             return bool.Parse(value);
 
         if (targetType == typeof(DateTime))
-            return DateTime.Parse(value);
+            return DateTime.Parse(value, CultureInfo.InvariantCulture);
 
         if (targetType == typeof(DateTimeOffset))
             return DateTimeOffset.Parse(value);
 
         if (targetType == typeof(DateOnly))
-            return DateOnly.Parse(value);
+            return DateOnly.Parse(value, CultureInfo.InvariantCulture);
 
         if (targetType == typeof(Guid))
             return Guid.Parse(value);

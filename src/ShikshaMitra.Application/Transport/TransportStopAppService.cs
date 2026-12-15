@@ -18,6 +18,10 @@ namespace ShikshaMitra.Transport;
 [RemoteService(false)]
 public class TransportStopAppService(
 	IRepository<TransportStop, Guid> stopRepository,
+	IRepository<TransportRouteStop, Guid> routeStopRepository,
+	IRepository<TransportScheduledTripStop, Guid> scheduledStopRepository,
+	IRepository<TransportScheduledTrip, Guid> scheduledTripRepository,
+	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
 	StudentScopeAccessService studentScopeAccessService
 ) : ApplicationService, ITransportStopAppService
@@ -55,16 +59,16 @@ public class TransportStopAppService(
 				.OrderBy(stop => stop.StopName)
 				.Skip(input.SkipCount)
 				.Take(input.NormalizedPageSize));
-
-		return new PagedResultDto<TransportStopDto>(
-			totalCount,
-			items.Select(MapStop).ToList());
+		var stopIds = items.Select(stop => stop.Id).ToArray();
+		var routeCounts = await GetRouteCountsAsync(stopIds);
+		return new PagedResultDto<TransportStopDto>(totalCount,
+			items.Select(stop => MapStop(stop, routeCounts.GetValueOrDefault(stop.Id))).ToList());
 	}
 
 	public async Task<TransportStopDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportStopDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
-		ValidateStopInput(input);
+		ValidateStopInput(input, input.GooglePlaceId);
 		await EnsureStopNameIsUniqueAsync(academicMediumId, input.StopName);
 
 		var stop = new TransportStop(
@@ -72,7 +76,7 @@ public class TransportStopAppService(
 			CurrentTenant.Id,
 			academicMediumId,
 			input.StopName,
-			input.Landmark,
+			input.Landmark ?? string.Empty,
 			NormalizeZone(input),
 			input.Amount,
 			input.ApproxKmFromSchool,
@@ -80,6 +84,7 @@ public class TransportStopAppService(
 			input.AddressLine1,
 			input.AddressLine2,
 			input.Description);
+		ApplyLocation(stop, input);
 
 		await stopRepository.InsertAsync(stop, autoSave: true);
 		return MapStop(stop);
@@ -88,33 +93,49 @@ public class TransportStopAppService(
 	public async Task<TransportStopDto> UpdateAsync(Guid stopId, Guid academicMediumId, CreateUpdateTransportStopDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
-		ValidateStopInput(input);
-
 		var stop = await GetStopForMediumAsync(stopId, academicMediumId);
+		ValidateStopInput(input, input.HasGooglePlaceId ? input.GooglePlaceId : stop.GetGooglePlaceId());
 		await EnsureStopNameIsUniqueAsync(academicMediumId, input.StopName, stopId);
 
 		stop.UpdateDetails(
 			input.StopName,
-			input.Landmark,
+			input.Landmark ?? string.Empty,
 			NormalizeZone(input),
-			input.Amount,
-			input.ApproxKmFromSchool,
+			input.HasAmount ? input.Amount : stop.Amount,
+			input.HasApproxKmFromSchool ? input.ApproxKmFromSchool : stop.ApproxKmFromSchool,
 			input.PinCode,
 			input.AddressLine1,
 			input.AddressLine2,
 			input.Description);
+		ApplyLocation(stop, input);
 
 		await stopRepository.UpdateAsync(stop, autoSave: true);
-		return MapStop(stop);
+		return MapStop(stop, (await GetRouteCountsAsync([stop.Id])).GetValueOrDefault(stop.Id));
 	}
 
 	public async Task<TransportStopDto> ChangeStatusAsync(Guid stopId, Guid academicMediumId, ChangeTransportStatusDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(ChangeStatusAsync));
 		var stop = await GetStopForMediumAsync(stopId, academicMediumId);
+		if (input.Status != TransportRecordStatus.Active)
+		{
+			var routeQuery = await routeRepository.GetQueryableAsync();
+			var tripQuery = await scheduledTripRepository.GetQueryableAsync();
+			var stopQuery = await scheduledStopRepository.GetQueryableAsync();
+			var publishedUse = from route in routeQuery
+				join trip in tripQuery on route.Id equals trip.RouteId
+				join scheduledStop in stopQuery on trip.Id equals scheduledStop.ScheduledTripId
+				where scheduledStop.StopId == stopId && route.Status == TransportRecordStatus.Active
+					&& route.AcademicMediumId == academicMediumId && trip.PublishedAt != null
+				select scheduledStop.Id;
+			if (await AsyncExecuter.AnyAsync(publishedUse))
+			{
+				throw new BusinessException(TransportErrorCodes.RouteStopInvalid).WithData("Reason", "StopInUse");
+			}
+		}
 		stop.ChangeStatus(input.Status);
 		await stopRepository.UpdateAsync(stop, autoSave: true);
-		return MapStop(stop);
+		return MapStop(stop, (await GetRouteCountsAsync([stop.Id])).GetValueOrDefault(stop.Id));
 	}
 
 	private async Task<TransportStop> GetStopForMediumAsync(Guid stopId, Guid academicMediumId)
@@ -149,14 +170,14 @@ public class TransportStopAppService(
 		}
 	}
 
-	private static void ValidateStopInput(CreateUpdateTransportStopDto input)
+	private static void ValidateStopInput(CreateUpdateTransportStopDto input, string? googlePlaceId)
 	{
 		if (string.IsNullOrWhiteSpace(input.StopName))
 		{
 			throw new UserFriendlyException("Stop name is required.");
 		}
 
-		if (string.IsNullOrWhiteSpace(input.Landmark))
+		if (googlePlaceId is null && string.IsNullOrWhiteSpace(input.Landmark))
 		{
 			throw new UserFriendlyException("Landmark is required.");
 		}
@@ -172,7 +193,40 @@ public class TransportStopAppService(
 		}
 	}
 
-	private static TransportStopDto MapStop(TransportStop stop)
+	private async Task<Dictionary<Guid, int>> GetRouteCountsAsync(Guid[] stopIds)
+	{
+		if (stopIds.Length == 0)
+		{
+			return [];
+		}
+
+		var query = await routeStopRepository.GetQueryableAsync();
+		var counts = await AsyncExecuter.ToListAsync(query
+			.Where(routeStop => Enumerable.Contains(stopIds, routeStop.StopId))
+			.GroupBy(routeStop => routeStop.StopId)
+			.Select(group => new { StopId = group.Key, Count = group.Count() }));
+		return counts.ToDictionary(item => item.StopId, item => item.Count);
+	}
+
+	private static void ApplyLocation(TransportStop stop, CreateUpdateTransportStopDto input)
+	{
+		if (input.HasLatitude != input.HasLongitude)
+		{
+			throw new BusinessException(TransportErrorCodes.StopCoordinatesInvalid);
+		}
+
+		if (input.HasLatitude)
+		{
+			stop.SetManualLocation(input.Latitude, input.Longitude);
+		}
+
+		if (input.HasGooglePlaceId)
+		{
+			stop.SetGooglePlaceId(input.GooglePlaceId);
+		}
+	}
+
+	private static TransportStopDto MapStop(TransportStop stop, int routesUsingStop = 0)
 	{
 		return new TransportStopDto
 		{
@@ -190,6 +244,10 @@ public class TransportStopAppService(
 			Description = stop.Description,
 			Status = stop.Status,
 			AssignedStudents = 0,
+			RoutesUsingStop = routesUsingStop,
+			Latitude = stop.Latitude,
+			Longitude = stop.Longitude,
+			GooglePlaceId = stop.GetGooglePlaceId(),
 			CreationTime = stop.CreationTime,
 			CreatorId = stop.CreatorId,
 			LastModificationTime = stop.LastModificationTime,

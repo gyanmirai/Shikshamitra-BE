@@ -25,6 +25,7 @@ public class AdmissionFormSchema
 
 public class AdmissionFormSchemaSection
 {
+	public string? SourceSectionCode { get; set; }
 	// Effective composition only; the source form owns inherited section columns.
 	public int? FieldsPerRow { get; set; }
 	public Guid Id { get; set; }
@@ -57,6 +58,8 @@ public class AdmissionFormSchemaField
 	public AdmissionFormBindingType BindingType { get; set; }
 	public string? BindingKey { get; set; }
 	public string? FieldIdentity { get; set; }
+	public bool? TemplateParentAttestation { get; set; }
+	public Dictionary<Guid, string>? InquirySectionPlacements { get; set; }
 	public AdmissionFormInheritedOrigin? InheritedFrom { get; set; }
 	public string? Placeholder { get; set; }
 	public string? HelpText { get; set; }

@@ -8,7 +8,7 @@ namespace ShikshaMitra.Students.Records;
 
 internal static class StudentBirthdayOccurrences
 {
-	private const int SchoolDateOffsetMinutes = 330;
+	internal const int SchoolDateOffsetMinutes = 330;
 
 	internal static (DateOnly Start, DateOnly End) ResolveRange(StudentBirthdayQueryDto input, DateOnly today)
 	{
@@ -55,6 +55,8 @@ internal static class StudentBirthdayOccurrences
 			{
 				StudentId = student.Id,
 				Name = name,
+				student.StandardId,
+				student.DivisionId,
 				StandardName = student.Standard != null ? student.Standard!.Name : null,
 				DivisionName = student.Division != null ? student.Division!.Name : null,
 				MonthDay = birth.Month * 100 + birth.Day,
@@ -72,6 +74,7 @@ internal static class StudentBirthdayOccurrences
 				select new Occurrence
 				{
 					StudentId = birth.StudentId, StudentName = birth.Name, DateKey = occurrence,
+					StandardId = birth.StandardId, DivisionId = birth.DivisionId,
 					StandardName = birth.StandardName, DivisionName = birth.DivisionName
 				};
 		}
@@ -81,10 +84,17 @@ internal static class StudentBirthdayOccurrences
 
 	private static int DateKey(DateOnly date) => date.Year * 10000 + date.Month * 100 + date.Day;
 
+	internal static DateOnly FromDateKey(int key) => new(key / 10000, key / 100 % 100, key % 100);
+
+	internal static IOrderedQueryable<Occurrence> InRosterOrder(IQueryable<Occurrence> occurrences) =>
+		occurrences.OrderBy(row => row.DateKey).ThenBy(row => row.StudentName).ThenBy(row => row.StudentId);
+
 	internal sealed class Occurrence
 	{
 		public Guid StudentId { get; init; }
 		public string StudentName { get; init; } = "";
+		public Guid? StandardId { get; init; }
+		public Guid? DivisionId { get; init; }
 		public string? StandardName { get; init; }
 		public string? DivisionName { get; init; }
 		public int DateKey { get; init; }

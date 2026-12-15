@@ -24,20 +24,44 @@ public class AdmissionWorkflowRuntimeValueService(
 		};
 		var form = await forms.FindAsync(item => item.ApplicationId == application.Id);
 		if (form != null)
-		foreach (var value in await values.GetListAsync(item => item.FormInstanceId == form.Id))
-		{
-			var unwrapped = AdmissionApplicationValueConverter.Unwrap(value.ValueJson);
-			result[value.FieldCode] = unwrapped;
-			result[$"application.{value.FieldCode}"] = unwrapped;
-		}
+			AddFormFacts(result, await values.GetListAsync(item => item.FormInstanceId == form.Id));
 		if (assessmentStageId.HasValue || protectManagedFacts) result["application.status"] = application.Status.ToString();
 		if (protectManagedFacts)
 		{
-			foreach (var key in result.Keys.Where(key => key.StartsWith("assessment.", StringComparison.OrdinalIgnoreCase) || key.StartsWith("documents.", StringComparison.OrdinalIgnoreCase) || key.StartsWith("inquiry.", StringComparison.OrdinalIgnoreCase)).ToList()) result.Remove(key);
-			await AddInquiryFactsAsync(application, result);
+			RemoveManagedFacts(result);
+			if (application.InquiryId is Guid inquiryId)
+				AddInquiryFacts(application, await inquiries.FindAsync(inquiryId), result);
 		}
 		await assessments.AddFactsAsync(application.Id, result, assessmentStageId);
 		return result;
+	}
+
+	internal async Task<Dictionary<Guid, Dictionary<string, string>>> ReadDocumentBatchAsync(
+		IReadOnlyCollection<AdmissionApplication> applications)
+	{
+		if (applications.Count == 0) return [];
+		var applicationIds = applications.Select(application => application.Id).ToArray();
+		var inquiryIds = applications.Where(application => application.InquiryId.HasValue)
+			.Select(application => application.InquiryId!.Value).Distinct().ToArray();
+		var formRows = await forms.GetListAsync(form => Enumerable.Contains(applicationIds, form.ApplicationId));
+		var formByApplication = formRows.ToDictionary(form => form.ApplicationId, form => form.Id);
+		var formIds = formRows.Select(form => form.Id).ToArray();
+		var valuesByForm = (formIds.Length == 0 ? [] :
+			await values.GetListAsync(value => Enumerable.Contains(formIds, value.FormInstanceId))).ToLookup(value => value.FormInstanceId);
+		var inquiryById = (inquiryIds.Length == 0 ? [] :
+			await inquiries.GetListAsync(inquiry => Enumerable.Contains(inquiryIds, inquiry.Id))).ToDictionary(inquiry => inquiry.Id);
+		var latestAttempts = await assessments.GetLatestByApplicationAsync(applicationIds);
+		return applications.ToDictionary(application => application.Id, application =>
+		{
+			var facts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+			if (formByApplication.TryGetValue(application.Id, out var formId)) AddFormFacts(facts, valuesByForm[formId]);
+			facts["application.status"] = application.Status.ToString();
+			RemoveManagedFacts(facts);
+			if (application.InquiryId is Guid inquiryId) AddInquiryFacts(application, inquiryById.GetValueOrDefault(inquiryId), facts);
+			foreach (var pair in AdmissionAssessmentEvidence.GetFacts(latestAttempts.GetValueOrDefault(application.Id)))
+				facts[pair.Key] = pair.Value;
+			return facts;
+		});
 	}
 
 	/// <summary>Reads the same form and managed assessment facts for scoped workbench contexts in two bounded queries.</summary>
@@ -78,10 +102,25 @@ public class AdmissionWorkflowRuntimeValueService(
 		}
 		return result;
 	}
-	private async Task AddInquiryFactsAsync(AdmissionApplication application, Dictionary<string, string> result)
+	private static void AddFormFacts(Dictionary<string, string> facts, IEnumerable<AdmissionFormFieldValue> fields)
 	{
-		if (!application.InquiryId.HasValue) return;
-		var inquiry = await inquiries.FindAsync(application.InquiryId.Value);
+		foreach (var field in fields)
+		{
+			var value = AdmissionApplicationValueConverter.Unwrap(field.ValueJson);
+			facts[field.FieldCode] = value;
+			facts[$"application.{field.FieldCode}"] = value;
+		}
+	}
+
+	private static void RemoveManagedFacts(Dictionary<string, string> facts)
+	{
+		foreach (var key in facts.Keys.Where(key => key.StartsWith("assessment.", StringComparison.OrdinalIgnoreCase) ||
+			key.StartsWith("documents.", StringComparison.OrdinalIgnoreCase) || key.StartsWith("inquiry.", StringComparison.OrdinalIgnoreCase)).ToArray())
+			facts.Remove(key);
+	}
+
+	private static void AddInquiryFacts(AdmissionApplication application, AdmissionInquiry? inquiry, Dictionary<string, string> result)
+	{
 		if (inquiry == null || inquiry.ApplicantId != application.ApplicantId) return;
 		if (!string.IsNullOrWhiteSpace(inquiry.FormResponseSnapshotJson))
 		{

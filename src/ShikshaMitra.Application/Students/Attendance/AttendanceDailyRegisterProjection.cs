@@ -13,7 +13,13 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.Attendance;
 
-public sealed record AttendanceDailyRegisterState(Guid StandardId, Guid DivisionId, int ExpectedStudents, string Status, bool Provisional);
+public sealed record AttendanceDailyRegisterState(Guid StandardId, Guid DivisionId, int ExpectedStudents, string Status, bool Provisional)
+{
+	internal IReadOnlyList<AttendanceDailyStudentMark> StudentMarks { get; init; } = [];
+	internal bool IsMarkable { get; init; }
+}
+
+internal sealed record AttendanceDailyStudentMark(Guid StudentId, AttendanceStatus Status, bool OnApprovedLeave);
 
 /// <summary>One dated snapshot for many registers. Uses the daily roster's calendar, credits and revision evaluators.</summary>
 [RemoteService(false)]
@@ -22,7 +28,8 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 	IRepository<Division, Guid> divisions, StudentScopeAccessService scope, StudentDirectoryQueryService directory,
 	AttendanceApplicabilityResolver applicability, AttendancePolicyResolver policies, IRepository<AcademicYear, Guid> years) : ApplicationService
 {
-	public async Task<List<AttendanceDailyRegisterState>> ReadAsync(Guid yearId, IReadOnlyCollection<(Guid StandardId, Guid DivisionId)> paths, DateTime date)
+	public async Task<List<AttendanceDailyRegisterState>> ReadAsync(Guid yearId, IReadOnlyCollection<(Guid StandardId, Guid DivisionId)> paths,
+		DateTime date, bool includeStudentMarks = false)
 	{
 		date = DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified);
 		await scope.EnsureCanAccessAcademicYearAsync(yearId, "read daily register summary");
@@ -84,6 +91,7 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 			var recorded = observations.Where(e => e.AttendanceDayId == day?.Id).ToList();
 			var options = policyByDivision[path.DivisionId]; var schoolToday = AttendanceSchoolDate.Today(options, Clock.Now);
 			var calendar = contexts[path.DivisionId]; var rows = new List<AttendanceRosterRevisionRow>(); var review = false; var visibleExpected = 0;
+			var studentMarks = includeStudentMarks && day?.IsSubmitted == true ? new List<AttendanceDailyStudentMark>() : null;
 			foreach (var enrollment in memberIds[path.DivisionId].Select(id => candidateById[id]))
 			{
 				var submittedMember = day?.IsSubmitted == true && recorded.Any(e => e.EnrollmentId == enrollment.Id && e.ExpectedAtSubmission == true);
@@ -95,17 +103,23 @@ public class AttendanceDailyRegisterProjection(IRepository<StudentEnrollment, Gu
 					(l.EndDate ?? l.LeaveDate) >= windows[path.DivisionId].Start).ToList();
 				if (matches.Count > 1) throw new BusinessException(AttendanceOperationErrorCodes.OverlappingApprovedLeave);
 				var entry = recorded.SingleOrDefault(e => e.StudentId == enrollment.StudentId);
+				var leave = matches.SingleOrDefault();
 				var expected = AttendanceRosterService.IsExpected(enrollment, path.StandardId, path.DivisionId, date, schoolToday,
 					submittedMember || !visible && savedMember,
 					observationsByEnrollment[enrollment.Id].Any(e => e.SchoolDate == date && e.AttendanceDayId != day?.Id), calendar.For(enrollment.Id, date, schoolToday).IsExpected);
-				rows.Add(new(enrollment, expected, calendar.For(enrollment.Id, date, schoolToday).ScheduleLabel, matches.SingleOrDefault()));
+				rows.Add(new(enrollment, expected, calendar.For(enrollment.Id, date, schoolToday).ScheduleLabel, leave));
 				if (visible && expected) visibleExpected++;
-				if (day?.IsSubmitted == true && entry != null) review |= AttendanceEntryRules.NeedsCreditCorrection(entry, matches.SingleOrDefault(), options);
+				if (day?.IsSubmitted == true && entry != null) review |= AttendanceEntryRules.NeedsCreditCorrection(entry, leave, options);
+				if (studentMarks != null && entry != null && entry.EnrollmentId == enrollment.Id && AttendanceRosterService.HasRecordedAttendance(entry))
+					studentMarks.Add(new(enrollment.StudentId, entry.Status, entry.Status == AttendanceStatus.Absent && leave != null));
 			}
 			var revision = AttendanceRosterService.RevisionFor(yearId, path.StandardId, path.DivisionId, date, options, rows);
 			if (day?.IsSubmitted == true) review |= day.SubmittedRosterRevision != revision;
+			var schoolDay = calendar.For(Guid.Empty, date, schoolToday);
 			result.Add(new(path.StandardId, path.DivisionId, visibleExpected, day?.IsSubmitted == true ? review ? "review" : "submitted" : day == null ? "missing" : "draft",
-				day?.IsSubmitted != true && calendar.For(Guid.Empty, date, schoolToday).IsProvisional));
+				day?.IsSubmitted != true && schoolDay.IsProvisional) {
+				StudentMarks = studentMarks ?? [], IsMarkable = date <= schoolToday && schoolDay.IsExpected && day?.IsLocked != true
+			});
 		}
 		return result;
 	}

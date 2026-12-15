@@ -46,7 +46,7 @@ public class AdmissionInquiryRuntimeService(
 	{
 		var state = await management.FindAsync(item => item.InquiryId == inquiry.Id);
 		if (state == null) { await EnsureManagementAsync(inquiry); return; }
-		var context = await policies.ResolveAsync(inquiry.AdmissionOfferingId);
+		var context = await policies.ResolveAsync(inquiry.AdmissionOfferingId, inquiry);
 		if (context == null) return;
 		state.UpdatePolicy(context.Definition?.Id, context.SnapshotJson, inquiry.CreationTime,
 			context.Policy.FirstContactDueInHours, context.Policy.QualificationDueInDays);
@@ -56,7 +56,7 @@ public class AdmissionInquiryRuntimeService(
 	{
 		var existing = await management.FindAsync(item => item.InquiryId == inquiry.Id);
 		if (existing != null) return existing;
-		var context = await policies.ResolveAsync(inquiry.AdmissionOfferingId);
+		var context = await policies.ResolveAsync(inquiry.AdmissionOfferingId, inquiry);
 		if (context == null)
 		{
 			// Notes and reminders are available even when optional intake settings are not configured.
@@ -74,7 +74,7 @@ public class AdmissionInquiryRuntimeService(
 		if (inquiry != null && inquiry.Status != AdmissionInquiryStatus.Interested)
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.QualificationRequired,
 				"Mark the inquiry Interested before moving to the next stage.");
-		var context = await policies.ResolveAsync(offeringId);
+		var context = await policies.ResolveAsync(offeringId, inquiry);
 		if (context == null) return;
 		if (inquiry == null)
 		{

@@ -5,7 +5,9 @@ using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NSubstitute;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Finance.Accounts.Activity;
 using ShikshaMitra.Finance.Accounts.BankActivity;
+using ShikshaMitra.Finance.Accounts.Incomes;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Xunit;
@@ -108,23 +110,39 @@ INSERT INTO "Finance_CashDeposits" ("Id","CashCollectionId","Amount","CreditedAm
 		var tenant = Guid.NewGuid(); var year = Guid.NewGuid(); var bank = Guid.NewGuid(); var student = Guid.NewGuid(); var hiddenStudent = Guid.NewGuid(); var hiddenAccount = Guid.NewGuid(); var batch = Guid.NewGuid();
 		async Task Add(Guid payer, Guid? account, decimal amount)
 		{
-			var cash = Guid.NewGuid(); var deposit = Guid.NewGuid();
+			var cash = Guid.NewGuid(); var deposit = Guid.NewGuid(); var posting = Guid.NewGuid();
+			var depositedAt = new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero);
+			var postingEvidence = amount == 900m ? "{}" : System.Text.Json.JsonSerializer.Serialize(new { CashDepositId = deposit });
 			var evidence = System.Text.Json.JsonSerializer.Serialize(new System.Collections.Generic.Dictionary<string, object> { ["BulkDeposit:" + batch.ToString("N")] = System.Text.Json.JsonSerializer.Serialize(new { depositId = deposit, bankAccountId = bank, amount }) });
 			await db.Database.ExecuteSqlInterpolatedAsync($$"""
-INSERT INTO "Finance_CashCollections" ("Id","TenantId","AcademicYearId","SourceId","StudentId","FinanceFeeAccountId","CollectedAt","PayerName","ExtraProperties") VALUES ({{cash}},{{tenant}},{{year}},{{Guid.NewGuid()}},{{payer}},{{account}},{{new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero)}},'Payer',{{evidence}});
-INSERT INTO "Finance_CashDeposits" ("Id","CashCollectionId","Amount","CreditedAmount","DepositDate","Reference") VALUES ({{deposit}},{{cash}},{{amount}},{{amount}},{{new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero)}},'Mixed batch');
-INSERT INTO "Finance_CashDepositCredits" ("Id","CashDepositId","Amount","CreditDate","Reference") VALUES ({{Guid.NewGuid()}},{{deposit}},{{amount}},{{new DateTimeOffset(2025, 1, 2, 0, 0, 0, TimeSpan.Zero)}},'Mixed batch')
+INSERT INTO "Finance_CashCollections" ("Id","TenantId","AcademicYearId","SourceId","StudentId","FinanceFeeAccountId","CollectedAt","PayerName","ExtraProperties","ApprovedAt","IncomeTransactionId","Reference") VALUES ({{cash}},{{tenant}},{{year}},{{Guid.NewGuid()}},{{payer}},{{account}},{{new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero)}},'Payer',{{evidence}},{{depositedAt}},{{posting}},'Receipt');
+INSERT INTO "Finance_CashDeposits" ("Id","CashCollectionId","Amount","CreditedAmount","DepositDate","Reference") VALUES ({{deposit}},{{cash}},{{amount}},{{amount}},{{depositedAt}},'Mixed batch');
+INSERT INTO "Finance_CashDepositCredits" ("Id","CashDepositId","Amount","CreditDate","Reference") VALUES ({{Guid.NewGuid()}},{{deposit}},{{amount}},{{depositedAt}},'Mixed batch');
+INSERT INTO "Finance_Transactions" ("Id","TenantId","AcademicYearId","BankAccountId","CashCollectionId","Amount","PaymentMethod","TransactionType","IsConfirmed","ExtraProperties") VALUES ({{posting}},{{tenant}},{{year}},{{bank}},{{cash}},{{amount}},0,0,true,{{postingEvidence}})
 """);
 		}
-		await Add(student, null, 100.01m); await Add(hiddenStudent, null, 900m); await Add(student, hiddenAccount, 500m);
+		await Add(student, null, 1000m); await Add(hiddenStudent, null, 900m); await Add(student, hiddenAccount, 5000m);
 		var provider = Substitute.For<IDbContextProvider<ShikshaMitraDbContext>>(); provider.GetDbContextAsync().Returns(db);
 		var facts = await new EfCoreBankActivityQuerySource(provider).QueryAsync(tenant, year, bank);
 		var students = db.Database.SqlQuery<Guid>($"SELECT {student}::uuid AS \"Value\"");
 		var noAccounts = db.Database.SqlQuery<Guid>($"SELECT {Guid.Empty}::uuid AS \"Value\" WHERE false");
 		var scoped = BankActivityQueryRules.Scope(facts, students, noAccounts, false);
 		(await scoped.CountAsync(x => x.Panel == "activity")).ShouldBe(1);
-		(await BankActivityQueryRules.Aggregates(scoped.Where(x => x.Panel == "activity")).SingleAsync()).Incoming.ShouldBe(100.01m);
-		(await scoped.SingleAsync(x => x.Panel == "deposits")).DepositAmount.ShouldBe(100.01m);
+		(await BankActivityQueryRules.Aggregates(scoped.Where(x => x.Panel == "activity")).SingleAsync()).Incoming.ShouldBe(1000m);
+		(await scoped.SingleAsync(x => x.Panel == "deposits")).DepositAmount.ShouldBe(1000m);
+		var allStudents = db.Database.SqlQuery<Guid>($"SELECT {student}::uuid AS \"Value\" UNION SELECT {hiddenStudent}::uuid");
+		var allAccounts = db.Database.SqlQuery<Guid>($"SELECT {hiddenAccount}::uuid AS \"Value\"");
+		var complete = BankActivityQueryRules.Scope(facts, allStudents, allAccounts, true);
+		var credit = await complete.SingleAsync(x => x.Panel == "activity");
+		credit.Incoming.ShouldBe(6900m);
+		credit.Key.ShouldBe($"cash-batch:{batch:N}:activity");
+		(await complete.SingleAsync(x => x.Panel == "deposits")).DepositAmount.ShouldBe(6900m);
+		var recognizedLinks = await new AccountsRegisterEvidenceQuery(provider).CashDepositIncomeAsync(tenant, year);
+		var incomeAmounts = from link in recognizedLinks
+		                    join posting in db.Set<Transaction>().IgnoreQueryFilters() on link.TransactionId equals posting.Id
+		                    where link.BatchId == batch && link.Reference == credit.Reference
+		                    select posting.Amount;
+		(await incomeAmounts.OrderBy(amount => amount).ToListAsync()).ShouldBe(new[] { 900m, 1000m, 5000m });
 	}
 	private static NpgsqlConnection Connection()
 	{
@@ -133,12 +151,12 @@ INSERT INTO "Finance_CashDepositCredits" ("Id","CashDepositId","Amount","CreditD
 		return new NpgsqlConnection(builder.ConnectionString);
 	}
 	private static Task Schema(ShikshaMitraDbContext db) => db.Database.ExecuteSqlRawAsync("""
-CREATE TEMP TABLE "Finance_Transactions" ("Id" uuid,"TenantId" uuid,"AcademicYearId" uuid,"BankAccountId" uuid,"CategoryId" uuid,"Name" text,"SourceKey" text,"SourceId" uuid,"StudentId" uuid,"FinanceFeeAccountId" uuid,"Amount" numeric,"PaymentMethod" int,"TransactionType" int,"IsConfirmed" bool,"PaymentDate" timestamptz,"ExtraProperties" text,"CategoryNameSnapshot" text DEFAULT 'Category',"Notes" text,"IsDeleted" bool DEFAULT false);
+CREATE TEMP TABLE "Finance_Transactions" ("Id" uuid,"TenantId" uuid,"AcademicYearId" uuid,"BankAccountId" uuid,"CashCollectionId" uuid,"BankLabelSnapshot" text,"CategoryId" uuid,"Name" text,"SourceKey" text,"SourceId" uuid,"StudentId" uuid,"FinanceFeeAccountId" uuid,"Amount" numeric,"PaymentMethod" int,"TransactionType" int,"IsConfirmed" bool,"PaymentDate" timestamptz,"ExtraProperties" text,"CategoryNameSnapshot" text DEFAULT 'Category',"Notes" text,"IsDeleted" bool DEFAULT false);
 CREATE TEMP TABLE "Finance_FeeRecordMetadatas" ("Id" uuid,"TenantId" uuid,"AcademicYearId" uuid,"Status" int,"ReceiptNumber" text,"IsDeleted" bool DEFAULT false);
 CREATE TEMP TABLE "Finance_PaymentMethodRecords" ("Id" uuid,"TenantId" uuid,"BankAccountId" uuid,"StudentId" uuid,"FinanceFeeAccountId" uuid,"FeeRecordMetadataId" uuid,"PaymentMethod" int,"PaymentDate" timestamptz,"Amount" numeric,"Notes" text,"IsDeleted" bool DEFAULT false);
 CREATE TEMP TABLE "Finance_FeeRefundAccountingEntries" ("Id" uuid,"TenantId" uuid,"RefundRequestId" uuid,"BankAccountId" uuid,"Method" text,"Amount" numeric,"IsCorrection" bool,"CorrectsEntryId" uuid,"PostedAt" timestamptz,"ExternalReference" text);
 CREATE TEMP TABLE "Finance_FeeRefundRequests" ("Id" uuid,"TenantId" uuid,"AcademicYearId" uuid,"StudentId" uuid,"FinanceFeeAccountId" uuid,"VoucherNumber" text,"IsDeleted" bool DEFAULT false);
-CREATE TEMP TABLE "Finance_CashCollections" ("Id" uuid,"TenantId" uuid,"AcademicYearId" uuid,"SourceId" uuid,"StudentId" uuid,"FinanceFeeAccountId" uuid,"CollectedAt" timestamptz,"PayerName" text,"BankAccountId" uuid,"ExtraProperties" text,"IsDeleted" bool DEFAULT false);
+CREATE TEMP TABLE "Finance_CashCollections" ("Id" uuid,"TenantId" uuid,"AcademicYearId" uuid,"SourceId" uuid,"StudentId" uuid,"FinanceFeeAccountId" uuid,"CollectedAt" timestamptz,"PayerName" text,"BankAccountId" uuid,"ExtraProperties" text,"ApprovedAt" timestamptz,"IncomeTransactionId" uuid,"IncomeSourceKeyPrefix" text,"Reference" text,"IsDeleted" bool DEFAULT false);
 CREATE TEMP TABLE "Finance_CashDeposits" ("Id" uuid,"CashCollectionId" uuid,"Amount" numeric,"CreditedAmount" numeric,"DepositDate" timestamptz,"CreditDate" timestamptz,"Reference" text,"Notes" text);
 CREATE TEMP TABLE "Finance_CashDepositCredits" ("Id" uuid,"CashDepositId" uuid,"Amount" numeric,"CreditDate" timestamptz,"Reference" text,"Notes" text)
 """);

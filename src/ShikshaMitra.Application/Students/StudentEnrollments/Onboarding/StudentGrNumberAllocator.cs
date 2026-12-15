@@ -18,8 +18,26 @@ namespace ShikshaMitra.Students.StudentEnrollments.Onboarding;
 [RemoteService(false)]
 public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid> seriesRepository,
 	IRepository<StudentIdentifierAllocation, Guid> allocations, IStudentRepository students,
-	IRepository<AcademicYear, Guid> years, IDataFilter<ISoftDelete> softDelete) : ApplicationService, ITransientDependency
+	IRepository<AcademicYear, Guid> years, IDataFilter<ISoftDelete> softDelete,
+	StudentGrUniquenessService uniqueness) : ApplicationService, ITransientDependency
 {
+	internal Task LockAsync() => uniqueness.LockAsync();
+
+	internal Task<GrCollisionReadContext> CreateReadAsync(Student student) =>
+		uniqueness.CreateReadAsync(student.AcademicBoardId, student.AcademicMediumStageId);
+
+	internal Task<GrCollisionReadContext> CreateReadAsync(Guid? boardId, Guid? sectionId) =>
+		uniqueness.CreateReadAsync(boardId, sectionId);
+
+	internal async Task<(long Sequence, string Value)> NextAvailableAsync(StudentIdentifierSeries series,
+		Guid studentId, Guid? allocationId, GrCollisionReadContext read, DateTime now)
+	{
+		(long Sequence, string Value) candidate;
+		do candidate = series.Allocate(now);
+		while (await IsInUseAsync(candidate.Value, studentId, allocationId, read));
+		return candidate;
+	}
+
 	internal async Task<StudentIdentifierSeries?> GetSeriesAsync(OnboardingRuleConfiguration configuration,
 		JsonElement? rule, Guid academicYearId, bool persist)
 	{
@@ -62,7 +80,11 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 	{
 		var scope = OnboardingRuleConfiguration.Text(value, "sequenceScope") == "academic-year" ||
 			OnboardingRuleConfiguration.Text(value, "resetPolicy") == "academic-year" ? academicYearId.ToString("N") : "school";
-		// A stable rule identity preserves the counter across revisions and covered academic years.
+		return GetSeriesId(GetRuleKey(configuration, value), scope);
+	}
+
+	internal static string GetRuleKey(OnboardingRuleConfiguration configuration, JsonElement value)
+	{
 		var ruleKey = OnboardingRuleConfiguration.Text(value, "id");
 		var predecessor = OnboardingRuleConfiguration.Text(value, "previousVersionId");
 		var visited = new HashSet<string> { ruleKey };
@@ -72,6 +94,11 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 			var previous = configuration.Rules("grNumber").FirstOrDefault(r => OnboardingRuleConfiguration.Text(r, "id") == predecessor);
 			predecessor = OnboardingRuleConfiguration.Text(previous, "previousVersionId");
 		}
+		return ruleKey;
+	}
+
+	internal Guid GetSeriesId(string ruleKey, string scope)
+	{
 		var key = $"{CurrentTenant.Id}:onboarding-gr:{ruleKey}:{scope}";
 		return new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
 	}
@@ -79,9 +106,7 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 	internal static (string Prefix, string Suffix) Format(JsonElement value, string yearName)
 	{
 		var yearShort = string.Join("-", Regex.Matches(yearName, @"\d{2,4}").Select(m => m.Value[^2..]));
-		var pattern = OnboardingRuleConfiguration.Text(value, "formatPattern", "{PREFIX}{SEQUENCE}{SUFFIX}")
-			.Replace("{PREFIX}", OnboardingRuleConfiguration.Text(value, "prefix"))
-			.Replace("{SUFFIX}", OnboardingRuleConfiguration.Text(value, "suffix"))
+		var pattern = OnboardingRuleConfiguration.GrNumberFormatPattern(value)
 			.Replace("{YEAR_SHORT}", yearShort).Replace("{YEAR}", yearName);
 		var parts = pattern.Split("{SEQUENCE}");
 		if (parts.Length != 2 || parts.Any(p => p.Contains('{') || p.Contains('}')))
@@ -91,13 +116,23 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 
 	internal async Task<bool> IsInUseAsync(string value, Guid studentId, Guid? allocationId, GrCollisionReadContext read)
 	{
-		// The unique indexes retain soft-deleted GR values as well as live rows.
+		// Keep historical assignments and reservations in their uniqueness scope.
 		using var includeHistorical = softDelete.Disable();
 		var numeric = int.TryParse(value, out var number) ? (int?)number : null;
+		var roster = (await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.TenantId == CurrentTenant.Id);
+		var inScope = roster;
+		if (read.BoardIds is { } boardIds)
+			inScope = inScope.Where(s => !s.AcademicBoardId.HasValue || Enumerable.Contains(boardIds, s.AcademicBoardId.Value));
+		if (read.SectionIds is { } sectionIds && read.KnownSectionIds is { } knownSectionIds)
+			inScope = inScope.Where(s => !s.AcademicBoardId.HasValue || !s.AcademicMediumStageId.HasValue ||
+				Enumerable.Contains(sectionIds, s.AcademicMediumStageId.Value) || !Enumerable.Contains(knownSectionIds, s.AcademicMediumStageId.Value));
 		var reserved = (await allocations.GetQueryableAsync()).Where(a => a.TenantId == CurrentTenant.Id &&
 			a.Id != allocationId && (a.IdentifierType == StudentIdentifierType.GrNumber ||
 				a.IdentifierType == StudentIdentifierType.AdmissionNumber && a.Status != StudentIdentifierAllocationStatus.Released));
-		var assigned = (await students.GetQueryableWithoutAutoIncludesAsync()).Where(s => s.TenantId == CurrentTenant.Id && s.Id != studentId);
+		if (read.BoardIds != null)
+			reserved = reserved.Where(a => a.IdentifierType == StudentIdentifierType.AdmissionNumber ||
+				inScope.Any(s => s.Id == a.StudentId) || !roster.Any(s => s.Id == a.StudentId));
+		var assigned = inScope.Where(s => s.Id != studentId);
 		if (await AsyncExecuter.AnyAsync(reserved.Where(a => a.Value == value)) ||
 			await AsyncExecuter.AnyAsync(assigned.Where(s => s.GrNumber == value || numeric.HasValue && s.GrNo == numeric))) return true;
 		if (!numeric.HasValue) return false;
@@ -117,8 +152,11 @@ public class StudentGrNumberAllocator(IRepository<StudentIdentifierSeries, Guid>
 	}
 }
 
-internal sealed class GrCollisionReadContext
+internal sealed class GrCollisionReadContext(Guid[]? boardIds = null, Guid[]? sectionIds = null, Guid[]? knownSectionIds = null)
 {
+	internal Guid[]? BoardIds { get; } = boardIds;
+	internal Guid[]? SectionIds { get; } = sectionIds;
+	internal Guid[]? KnownSectionIds { get; } = knownSectionIds;
 	internal HashSet<int>? ReservedNumbers { get; set; }
 	internal HashSet<int>? AssignedNumbers { get; set; }
 }

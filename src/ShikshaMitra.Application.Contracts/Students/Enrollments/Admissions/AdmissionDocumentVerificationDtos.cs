@@ -38,11 +38,20 @@ public class AdmissionDocumentRequirementDto
 	public List<string> Blockers { get; set; } = [];
 	public bool CanUpload { get; set; }
 	public bool CanRecordOriginal { get; set; }
+	public bool CanRecordPhysicalReceipt { get; set; }
+	public AdmissionDocumentPhysicalReceiptDto? PhysicalReceipt { get; set; }
+	public bool PhysicalOriginalRequired { get; set; }
+	public DateTime? PhysicalOriginalCheckedAt { get; set; }
+	public Guid? PhysicalOriginalCheckedBy { get; set; }
+	public string? PhysicalOriginalCheckedByName { get; set; }
+	public bool CanCheckPhysicalOriginal { get; set; }
 	public bool CanReview { get; set; }
 	public bool CanAccept { get; set; }
 	public bool CanWaive { get; set; }
 	public List<AdmissionDocumentEvidenceDto> Evidence { get; set; } = [];
 }
+public sealed record AdmissionDocumentPhysicalReceiptDto(Guid ReceivedBy, string? ReceivedByName, DateTime ReceivedAt);
+
 public class AdmissionDocumentEvidenceDto
 {
 	public Guid Id { get; set; }

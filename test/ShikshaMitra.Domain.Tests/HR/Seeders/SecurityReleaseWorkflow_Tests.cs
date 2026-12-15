@@ -23,15 +23,15 @@ public class SecurityReleaseWorkflow_Tests
 		var deployment = workflow[deployJob..];
 		Assert.Contains("group: deploy-backend-${{ github.ref }}", workflow);
 		Assert.Contains("cancel-in-progress: false", workflow);
-		Assert.Contains("[[ \"$sdk_version\" == 9.0.* ]]", workflow);
+		Assert.Contains("[[ \"$sdk_version\" == 10.0.* ]]", workflow);
 		Assert.Contains("ShikshaMitra__Seeders__Enabled: 'false'", workflow);
 		Assert.Matches(@"(?m)^    build:\s*$", build);
-		Assert.Contains("DOTNET_VERSION: '9.0.x'", workflow);
+		Assert.Contains("DOTNET_VERSION: '10.0.x'", workflow);
 		Assert.Contains("dotnet-version: ${{ env.DOTNET_VERSION }}", workflow);
 		Assert.Contains("ASPNETCORE_ENVIRONMENT: Staging", workflow);
 		Assert.Contains("DOTNET_ENVIRONMENT: Staging", workflow);
 		Assert.Contains("DOTNET_USELAUNCHSETTINGS: '0'", workflow);
-		Assert.Contains("dotnet tool install -g Volo.Abp.Cli --version 9.0.0", workflow);
+		Assert.Contains("dotnet tool install -g Volo.Abp.Cli --version 10.7.1", workflow);
 		Assert.Contains("abp install-libs", workflow);
 		Assert.Contains("dotnet restore", workflow);
 		Assert.Single(Regex.Matches(build, @"(?m)^[ \t]+(?:run:[ \t]+)?dotnet build --configuration Release"));
@@ -53,6 +53,8 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("- name: Deploy to Azure Web App", workflow);
 		Assert.Contains("uses: azure/webapps-deploy@v3", workflow);
 		Assert.Contains("publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}", workflow);
+		Assert.Contains("clean: false", deployment);
+		Assert.Contains("./scripts/deployment/Test-DeployedBackendFiles.ps1", deployment);
 		Assert.Contains("- name: Verify deployed API startup", workflow);
 		Assert.Contains("https://stage-api.gyanmirai.in/.well-known/openid-configuration", workflow);
 		Assert.Contains("- name: Verify deployed Academic notification routes", workflow);
@@ -65,13 +67,17 @@ public class SecurityReleaseWorkflow_Tests
 		var extract = workflow.IndexOf("- name: Extract backend release", StringComparison.Ordinal);
 		var publishGate = workflow.IndexOf("- name: Validate Azure publish profile", StringComparison.Ordinal);
 		var migrate = workflow.IndexOf("- name: Run DbMigrator", StringComparison.Ordinal);
+		var drain = workflow.IndexOf("- name: Drain staging worker", StringComparison.Ordinal);
 		var deploy = workflow.IndexOf("- name: Deploy to Azure Web App", StringComparison.Ordinal);
+		var resume = workflow.IndexOf("- name: Resume staging worker", StringComparison.Ordinal);
+		var deployedFiles = workflow.IndexOf("- name: Verify deployed backend files", StringComparison.Ordinal);
 		var startup = workflow.IndexOf("- name: Verify deployed API startup", StringComparison.Ordinal);
 		var routes = workflow.IndexOf("- name: Verify deployed Academic notification routes", StringComparison.Ordinal);
 		Assert.True(startupGate < upload && upload < deployJob && extract < migrate && publishGate < migrate && migrate < deploy,
 			"Validate the build before uploading it, extract and validate the release before migration, and migrate before deployment.");
-		Assert.True(deploy < startup && startup < routes,
-			"The Academic notification route check must run after deployment and startup.");
+		Assert.True(migrate < drain && drain < deploy && deploy < resume && resume < deployedFiles && deployedFiles < startup && startup < routes,
+			"Pause staging around the copy, verify the deployed files before startup and verify the Academic notification routes afterward.");
+		Assert.Contains("if: always() && steps.drain.outcome != 'skipped'", workflow[resume..deployedFiles]);
 	}
 
 	[Fact]
@@ -84,11 +90,11 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Matches(@"(?m)^\s+security-backend:\s*$", security);
 		using var globalJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "global.json")));
 		var sdk = globalJson.RootElement.GetProperty("sdk");
-		Assert.Equal("9.0.100", sdk.GetProperty("version").GetString());
+		Assert.Equal("10.0.405", sdk.GetProperty("version").GetString());
 		Assert.Equal("latestFeature", sdk.GetProperty("rollForward").GetString());
 		Assert.False(sdk.GetProperty("allowPrerelease").GetBoolean());
-		Assert.Contains("dotnet-version: '9.0.x'", security);
-		Assert.Contains("[[ \"$sdk_version\" == 9.0.* ]]", security);
+		Assert.Contains("dotnet-version: '10.0.x'", security);
+		Assert.Contains("[[ \"$sdk_version\" == 10.0.* ]]", security);
 		Assert.Contains("DOTNET_GCHeapCount: '2'", security);
 		Assert.Contains("dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.EntityFrameworkCore.Tests", security);
 		Assert.Contains("dotnet build --configuration Release --no-restore -m:1 -p:UseSharedCompilation=false test/ShikshaMitra.HttpApi.Tests", security);

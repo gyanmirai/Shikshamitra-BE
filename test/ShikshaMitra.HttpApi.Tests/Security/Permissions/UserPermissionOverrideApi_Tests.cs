@@ -117,6 +117,7 @@ public partial class PermissionConsistencyApi_Tests
     private sealed class AssignedTeacher : IClassTeacherAccessService
     {
         public Task<bool> HasAssignmentAsync(Guid userId) => Task.FromResult(true);
+        public Task<bool> HasAssignmentInYearAsync(Guid userId, Guid academicYearId) => Task.FromResult(true);
         public Task InvalidateAsync(IEnumerable<Guid> userIds) => Task.CompletedTask;
     }
 

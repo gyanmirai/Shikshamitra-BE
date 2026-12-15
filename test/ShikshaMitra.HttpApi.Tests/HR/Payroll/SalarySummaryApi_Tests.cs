@@ -20,8 +20,14 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll;
 
+// Salary summary uses effective school rules that other statutory suites also update.
+public sealed class SalarySummaryApiFactory : ShikshaMitraApiTestFactory
+{
+}
+
 [Collection(ApiTestCollection.Name)]
-public class SalarySummaryApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
+public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
+	: ShikshaMitraApiTestBase(factory), IClassFixture<SalarySummaryApiFactory>
 {
 	[Theory]
 	[InlineData("GROSS")]

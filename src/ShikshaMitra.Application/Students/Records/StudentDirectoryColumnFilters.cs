@@ -9,7 +9,12 @@ namespace ShikshaMitra.Students.Records;
 
 public static class StudentDirectoryColumnFilters
 {
-	public static void Validate(IReadOnlyList<StudentDirectoryColumnFilterDto>? filters)
+	private const string PendingDetailsStatus = "detailsPending";
+
+	internal static bool IsPendingDetails(StudentDirectoryColumnFilterDto filter) =>
+		filter.Column == "status" && filter.Operator == "equals" && filter.Value == PendingDetailsStatus;
+
+	public static void Validate(IReadOnlyList<StudentDirectoryColumnFilterDto>? filters, bool allowPendingDetails = true)
 	{
 		if (filters == null || filters.Count > 20) throw Invalid();
 		foreach (var filter in filters)
@@ -25,6 +30,7 @@ public static class StudentDirectoryColumnFilters
 			}
 			else if (filter.Column == "status")
 			{
+				if (allowPendingDetails && IsPendingDetails(filter)) continue;
 				if (filter.Operator != "equals" || filter.Value is not ("6" or "7" or "8")) throw Invalid();
 			}
 			else throw Invalid();
@@ -34,7 +40,7 @@ public static class StudentDirectoryColumnFilters
 	public static IQueryable<StudentDirectoryFilterRow> Apply(IQueryable<StudentDirectoryFilterRow> query,
 		IReadOnlyList<StudentDirectoryColumnFilterDto> filters)
 	{
-		Validate(filters);
+		Validate(filters, allowPendingDetails: false);
 		foreach (var filter in filters)
 		{
 			if (filter.Column == "status")

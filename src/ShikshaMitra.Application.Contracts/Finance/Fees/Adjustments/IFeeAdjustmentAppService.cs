@@ -6,7 +6,7 @@ namespace ShikshaMitra.Finance.Fees.FeeAdjustment;
 
 public interface IFeeAdjustmentAppService : IApplicationService
 {
-    Task<AdjustmentEligibilityDto> GetEligibilityAsync(Guid studentId, Guid academicYearId);
+    Task<AdjustmentEligibilityDto> GetEligibilityAsync(Guid studentId, Guid academicYearId, Guid? replacingAdjustmentId = null);
 
     Task<FeeAdjustmentDetailDto> CreateAsync(Guid academicYearId, CreateFeeAdjustmentDto input);
 

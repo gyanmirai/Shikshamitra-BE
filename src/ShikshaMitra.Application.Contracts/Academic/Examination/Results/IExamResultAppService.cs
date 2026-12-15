@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Examination.Results.Dtos;
 using Volo.Abp.Application.Services;
@@ -41,8 +42,10 @@ public interface IExamResultAppService : IApplicationService
     /// </summary>
     Task<ResultHeaderDto?> GetHeaderAsync(Guid examId, Guid divisionId);
 
+    Task<List<StudentResultListItemDto>> GetStudentResultsAsync(Guid examId, Guid divisionId);
+
     /// <summary>
     /// Fetches all values for viewing a student result.
     /// </summary>
-    Task<StudentResultViewDto> GetStudentResultDetailsAsync(Guid examId, Guid studentId);
+    Task<StudentResultViewDto> GetStudentResultDetailsAsync(Guid examId, Guid studentId, Guid? divisionId = null);
 }

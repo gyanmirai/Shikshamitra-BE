@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.FeeAdjustment.Aggregates;
@@ -17,40 +18,47 @@ public partial class FeeAdjustmentAppService
     private const string PaidCreditTransferUnavailableReason =
         "This older request has no paid-credit reservation and cannot be applied.";
 
-    private async Task EnsureOwnerOrAdministratorAsync(FeeAdjustmentRequest request)
-    {
-        if (currentUser.Id.HasValue &&
-            (request.CreatorId == currentUser.Id ||
-             await userScopeService.IsAdminUserAsync(currentUser.Id.Value)))
-            return;
-        throw new AbpAuthorizationException("Only the adjustment requester or a configured administrator may change a pending request.");
-    }
+    private static string? GetUnavailableReason(FeeAdjustmentRequest request) =>
+        request.Kind == FeeAdjustmentKind.UnpaidTransfer && request.Status == FeeAdjustmentStatus.PartiallyApplied
+            ? "This request already moved part of the balance. Review its application history before correcting it."
+            : request.Kind == FeeAdjustmentKind.PaidCredit && !request.HasPaidCreditReservation
+                ? PaidCreditTransferUnavailableReason
+                : null;
 
     private async Task<List<string>> GetAvailableActionsAsync(
-        FeeAdjustmentRequest request, bool mayApprove = true, bool mayReject = true,
-        bool? isAdministrator = null)
+        FeeAdjustmentRequest request, bool? mayApprove = null, bool? mayReject = null,
+        bool? mayEdit = null, bool? mayDelete = null, bool? mayReview = null)
     {
         var actions = new List<string>();
-        if (!request.CreatorId.HasValue || !currentUser.Id.HasValue ||
+        if (request.Status == FeeAdjustmentStatus.Pending)
+        {
+            if (mayEdit ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add))
+                actions.Add("Edit");
+            if (mayDelete ?? await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Delete))
+                actions.Add("Delete");
+        }
+        if (mayReview == false || !request.CreatorId.HasValue || !currentUser.Id.HasValue ||
             request.CreatorId == currentUser.Id ||
             request.Status is not FeeAdjustmentStatus.Pending and not FeeAdjustmentStatus.PartiallyApplied)
             return actions;
-        if (mayApprove && (request.HasPaidCreditReservation || request.Kind == FeeAdjustmentKind.UnpaidTransfer))
+        if (mayApprove != false && request.HasApplicationEvidence)
         {
             try
             {
-                await EnsureCurrentReviewerCanDecideAsync(request,
-                    ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve, isAdministrator);
+                if (mayReview != true)
+                    await EnsureCurrentReviewerCanDecideAsync(request,
+                        ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve);
                 actions.Add("Approve");
             }
             catch (AbpAuthorizationException) { }
         }
-        if (mayReject && request.Status == FeeAdjustmentStatus.Pending)
+        if (mayReject != false && request.Status == FeeAdjustmentStatus.Pending)
         {
             try
             {
-                await EnsureCurrentReviewerCanDecideAsync(request,
-                    ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Reject, isAdministrator);
+                if (mayReview != true)
+                    await EnsureCurrentReviewerCanDecideAsync(request,
+                        ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Reject);
                 actions.Add("Reject");
             }
             catch (AbpAuthorizationException) { }
@@ -59,23 +67,15 @@ public partial class FeeAdjustmentAppService
     }
 
     private async Task EnsureCurrentReviewerCanDecideAsync(
-        FeeAdjustmentRequest request, string decisionPermission, bool? administrator = null)
+        FeeAdjustmentRequest request, string decisionPermission)
     {
         if (!request.CreatorId.HasValue)
             throw new Volo.Abp.BusinessException(FeeAdjustmentErrorCodes.CannotApply);
 
-        // Administrators are authorized independently of the maker's reporting route.
-        // The eligibility check in EnsureReviewerCanDecideAsync still enforces both
-        // permissions and student scope for the current reviewer.
-        var isAdministrator = administrator ?? (currentUser.Id.HasValue &&
-            await userScopeService.IsAdminUserAsync(currentUser.Id.Value));
-        var routedReviewerId = isAdministrator ? null :
-            await financeReviewerAccessService.FindEligibleReviewerAsync(
-                request.CreatorId.Value, request.StudentId, request.AcademicYearId,
-                ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View, decisionPermission);
         await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
-            request.CreatorId.Value, routedReviewerId, request.StudentId, request.AcademicYearId,
-            ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View, decisionPermission);
+            request.CreatorId.Value, request.StudentId, request.AcademicYearId,
+            ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View, decisionPermission,
+            requestId: request.Id, familyAction: "adjustment_create");
     }
 
     private async Task<FeeAdjustmentDetailDto> MapDetailAsync(FeeAdjustmentRequest request)
@@ -110,9 +110,8 @@ public partial class FeeAdjustmentAppService
         return new FeeAdjustmentDetailDto
         {
             AvailableActions = await GetAvailableActionsAsync(request),
-            UnavailableReason = request.HasPaidCreditReservation || request.Kind == FeeAdjustmentKind.UnpaidTransfer
-                ? null : PaidCreditTransferUnavailableReason,
-            Kind = request.Kind,
+            UnavailableReason = GetUnavailableReason(request),
+            Kind = request.AppliesToSelectedInstallments ? FeeAdjustmentKind.OutstandingReduction : request.Kind,
             Id = request.Id, VoucherNumber = request.VoucherNumber, StudentId = request.StudentId,
             StudentName = FormatStudentName(student), StudentGrNo = student.GrNo,
             RollNo = student.RollNo?.ToString(), ClassName = className, DivisionName = divisionName,
@@ -135,7 +134,7 @@ public partial class FeeAdjustmentAppService
                     InstallmentLabel = df?.GetDisplayInstallmentLabel() ?? FormatMonthLabel(l.Month, l.Year),
                     Month = l.Month, Year = l.Year,
 					PaidAmount = (double)(df?.PaidAmount ?? 0m),
-                    AdjustableAmount = request.Kind == FeeAdjustmentKind.UnpaidTransfer
+                    AdjustableAmount = request.Kind != FeeAdjustmentKind.PaidCredit
                         ? (double)(df?.OutstandingAmount ?? 0m)
                         : (double)(df?.AdjustableBalance ?? 0m),
                     RequestedAmount = l.Amount,

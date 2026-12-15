@@ -68,11 +68,11 @@ public class PayslipBackgroundPolling_Tests
 		var documentsUrl = $"/api/payroll/payslip-documents?employeeId={employee.Id}&monthYear={month:yyyy-MM}";
 		using var scope = factory.Services.CreateScope();
 		var store = scope.ServiceProvider.GetRequiredService<IBackgroundJobStore>();
-		var precedingJobIds = (await store.GetWaitingJobsAsync(1000)).Select(job => job.Id).OrderBy(id => id).ToArray();
+		var precedingJobIds = (await store.GetWaitingJobsAsync(null, 1000)).Select(job => job.Id).OrderBy(id => id).ToArray();
 		factory.Barrier.FailNextCommand("INSERT INTO \"AbpBackgroundJobs\"");
 		(await workflow.LockAsync(first.Id, employee.Id, month)).IsSuccessStatusCode.ShouldBeFalse();
 		(await api.GetFromJsonAsync<List<PayslipDocumentDto>>(documentsUrl, Json))!.ShouldBeEmpty();
-		var afterRollback = await store.GetWaitingJobsAsync(1000);
+		var afterRollback = await store.GetWaitingJobsAsync(null, 1000);
 		afterRollback.Select(job => job.Id).OrderBy(id => id).ToArray().ShouldBe(precedingJobIds,
 			"Rolled-back locking must not add any background job to the existing preview queue.");
 		afterRollback.ShouldNotContain(job => job.JobName == typeof(PayslipDeliveryJobArgs).FullName,
@@ -87,7 +87,7 @@ public class PayslipBackgroundPolling_Tests
 		var attempt = (await api.GetFromJsonAsync<List<PayslipDeliveryDto>>(historyUrl, Json))!.Single();
 		attempt.Status.ShouldBe("QUEUED");
 		factory.Messages.ShouldBeEmpty("Queuing intent must not send synchronously inside the payroll transaction.");
-		var queuedJob = (await store.GetWaitingJobsAsync(1000)).Single(job =>
+		var queuedJob = (await store.GetWaitingJobsAsync(null, 1000)).Single(job =>
 			job.JobArgs.Contains(attempt.Id.ToString(), StringComparison.OrdinalIgnoreCase));
 		var persistedArgs = JsonSerializer.Deserialize<PayslipDeliveryJobArgs>(queuedJob.JobArgs, Json)!;
 		persistedArgs.DeliveryId.ShouldBe(attempt.Id);
@@ -111,9 +111,9 @@ public class PayslipBackgroundPolling_Tests
 			Convert.ToHexString(SHA256.HashData(await api.GetByteArrayAsync($"/api/payroll/payslip-documents/{document.Id}/pdf")))
 				.ShouldBe(document.Sha256);
 			deadline = DateTime.UtcNow.AddSeconds(10);
-			while ((await store.GetWaitingJobsAsync(1000)).Any(job => job.Id == queuedJob.Id) && DateTime.UtcNow < deadline)
+			while ((await store.GetWaitingJobsAsync(null, 1000)).Any(job => job.Id == queuedJob.Id) && DateTime.UtcNow < deadline)
 				await Task.Delay(100);
-			(await store.GetWaitingJobsAsync(1000)).ShouldNotContain(job => job.Id == queuedJob.Id);
+			(await store.GetWaitingJobsAsync(null, 1000)).ShouldNotContain(job => job.Id == queuedJob.Id);
 			factory.Messages.Count.ShouldBe(1);
 		}
 		finally

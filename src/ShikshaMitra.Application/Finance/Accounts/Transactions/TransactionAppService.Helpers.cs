@@ -22,10 +22,10 @@ public partial class TransactionAppService
 		new()
 		{
 			IsAutomatic = transaction.IsAutomatic, SourceId = transaction.SourceId,
-            BankAccountId = transaction.BankAccountId, BankLabel = transaction.BankLabelSnapshot,
+            BankAccountId = transaction.BankAccountId, BankLabel = transaction.BankDisplayLabel ?? transaction.BankLabelSnapshot,
             Id           = transaction.Id,
 			CategoryId   = transaction.CategoryId,
-			CategoryName = transaction.CategoryNameSnapshot ?? category.Name,
+			CategoryName = category.TransactionDisplayNameOverride ?? transaction.CategoryNameSnapshot ?? category.Name,
 			CategoryTags = ToTagValues(transaction.CategoryTags),
 			Name         = transaction.Name,
 			Amount       = transaction.Amount,
@@ -55,7 +55,8 @@ public partial class TransactionAppService
 			{
 				Id           = transaction.Id,
 				CategoryId   = transaction.CategoryId,
-				CategoryName = transaction.CategoryNameSnapshot ?? category.Name,
+				CategoryName = (transaction.IsConfirmed ? category.TransactionDisplayNameOverride : null) ??
+					transaction.CategoryNameSnapshot ?? category.Name,
 				CategoryTags = ToTagValues(transaction.CategoryTags),
 				Name         = transaction.Name,
 				Amount       = transaction.Amount,

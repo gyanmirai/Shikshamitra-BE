@@ -104,11 +104,11 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 		CancellationToken cancellationToken = default);
 
 	/// <summary>
-	/// Paged leave ids overlapping [rangeStart, rangeEnd] for calendar views.
+	/// Paged leave ids overlapping the inclusive business-date range for calendar views.
 	/// </summary>
 	Task<(int TotalCount, List<Guid> PageIds)> GetPagedIdsForCalendarAsync(
-		DateTimeOffset rangeStart,
-		DateTimeOffset rangeEnd,
+		DateOnly rangeStart,
+		DateOnly rangeEnd,
 		LeaveManagementListFilters filters,
 		string? search,
 		int skip,

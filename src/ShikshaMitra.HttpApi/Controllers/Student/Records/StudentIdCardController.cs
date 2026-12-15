@@ -23,6 +23,8 @@ public class StudentIdCardController(IStudentIdCardAppService service) : AbpCont
 	public async Task<Result<List<StudentIdCardTemplateDto>>> GetTemplatesAsync() => Result.Success(await service.GetTemplatesAsync());
 	[HttpGet("templates/{id:guid}")][Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.View)]
 	public async Task<Result<StudentIdCardTemplateDto>> GetTemplateByIdAsync(Guid id) => Result.Success(await service.GetTemplateByIdAsync(id));
+	[HttpPost("templates/text-fit")][Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add)]
+	public async Task<Result<List<StudentIdCardTextFitIssueDto>>> CheckTemplateTextFitAsync([FromBody] StudentIdCardTemplateDto input) => Result.Success(await service.CheckTemplateTextFitAsync(input));
 	[HttpPost("templates")][Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add)]
 	public async Task<Result<StudentIdCardTemplateDto>> CreateTemplateAsync([FromBody] StudentIdCardTemplateDto input) => Result.Success(await service.CreateTemplateAsync(input));
 	[HttpPut("templates/{id:guid}")][Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.Add)]

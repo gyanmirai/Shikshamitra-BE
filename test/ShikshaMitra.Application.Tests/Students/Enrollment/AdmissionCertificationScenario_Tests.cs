@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -15,7 +17,8 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
-	private static readonly DateTime CertificationBirthDate = new(2016, 4, 12);
+	// The shared Grade 5 offering requires age 10 at the academic-year start on 1 April 2026.
+	private static readonly DateTime CertificationBirthDate = new(2016, 3, 12);
 
 	[Fact]
 	public Task Certification_onboarding_settings_accept_a_GSEB_school_level_and_reject_invalid_coverage() =>
@@ -408,6 +411,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		RunCertificationScenarioAsync(async () =>
 		{
 			var fixture = await CreateCertificationFixtureAsync("Reyansh");
+			const string eventKey = StudentNotificationEventKeys.OnboardingCaseReady;
+			await EnableLifecycleNotificationAsync(eventKey, "OnboardingStaff", ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View);
 			var stale = await Should.ThrowAsync<BusinessException>(() =>
 				_applicationAppService.FinalizeAsync(fixture.Application.Id, new FinalizeAdmissionApplicationDto
 				{
@@ -418,20 +423,23 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				}));
 			stale.Code.ShouldBe(StudentOnboardingErrorCodes.ConcurrencyConflict);
 
-			var first = await FinalizeAsync(fixture.Application, true, "cert-idempotent-finalization");
-			var second = await _applicationAppService.FinalizeAsync(fixture.Application.Id,
+			var first = await WithLifecycleTransactionAsync(() => FinalizeAsync(fixture.Application, true, "cert-idempotent-finalization"));
+			var second = await WithLifecycleTransactionAsync(() => _applicationAppService.FinalizeAsync(fixture.Application.Id,
 				new FinalizeAdmissionApplicationDto
 				{
 					ConcurrencyStamp = fixture.Application.ConcurrencyStamp,
 					IdempotencyKey = "cert-idempotent-finalization",
 					ConfirmCreateNew = true,
 					ConfirmGuardianContactVerified = true
-				});
+				}));
 			second.StudentId.ShouldBe(first.StudentId);
 			second.StudentId.ShouldBe(fixture.Applicant.ReservedStudentId);
 			(await WithUnitOfWorkAsync(() => _applicantRepository.GetAsync(fixture.Applicant.Id)))
 				.ReservedStudentId.ShouldBe(fixture.Applicant.ReservedStudentId);
 			second.OnboardingCaseId.ShouldBe(first.OnboardingCaseId);
+			var notice = (await LifecycleNoticesAsync(eventKey, first.OnboardingCaseId)).ShouldHaveSingleItem();
+			notice.Status.ShouldBe(NotificationIntentState.Ready);
+			notice.AffectedRecipientsJson.ShouldContain(TestUserId.ToString());
 			(await WithUnitOfWorkAsync(() =>
 				_onboardingCaseRepository.CountAsync(row => row.ApplicationId == fixture.Application.Id))).ShouldBe(1);
 			(await WithUnitOfWorkAsync(() =>
@@ -563,7 +571,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		string firstName,
 		bool completeIdentity,
 		bool createGuardian,
-		Guid? existingStudentId)
+		Guid? existingStudentId,
+		DateTime? birthDate = null)
 	{
 		return await WithUnitOfWorkAsync(async () =>
 		{
@@ -583,7 +592,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var applicant = new AdmissionApplicant(
 				Guid.NewGuid(), TestTenantId, family.Id, firstName, null,
 				completeIdentity ? "Patel" : null,
-				completeIdentity ? CertificationBirthDate : null,
+				completeIdentity ? birthDate ?? CertificationBirthDate : null,
 				completeIdentity ? "Male" : null,
 				existingStudentId,
 				Guid.NewGuid(),

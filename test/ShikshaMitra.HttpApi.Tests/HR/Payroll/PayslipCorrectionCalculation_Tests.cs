@@ -41,6 +41,7 @@ public class PayslipCorrectionCalculation_Tests
 	[InlineData("net")]
 	[InlineData("employer_cost")]
 	[InlineData("component")]
+	[InlineData("component_source")]
 	[InlineData("insurance")]
 	[InlineData("coverage")]
 	[InlineData("configuration")]
@@ -52,7 +53,7 @@ public class PayslipCorrectionCalculation_Tests
 	{
 		var persisted = new RunPayrollItem
 		{
-			EarningComponents = [new() { Name = "Basic", Amount = 100 }, new() { Name = "Allowance", Amount = 20 }],
+			EarningComponents = [new() { Name = "Basic", Amount = 100, SourceLineId = Guid.NewGuid() }, new() { Name = "Allowance", Amount = 20 }],
 			EmployeeStateInsuranceNumber = "1234567890",
 			EmployeeStateInsuranceCoverageDecision = "WITHIN_WAGE_CEILING",
 			EsiConfigurationId = Guid.NewGuid(),
@@ -64,6 +65,7 @@ public class PayslipCorrectionCalculation_Tests
 			case "net": recalculated.NetPay = 0.000000001; break;
 			case "employer_cost": recalculated.EmployerCost = 0.01; break;
 			case "component": recalculated.EarningComponents[0].Amount += 0.000000001; break;
+			case "component_source": recalculated.EarningComponents[0].SourceLineId = Guid.NewGuid(); break;
 			case "insurance": recalculated.EmployeeStateInsuranceNumber = "0987654321"; break;
 			case "coverage": recalculated.EmployeeStateInsuranceCoverageDecision = "ABOVE_WAGE_CEILING"; break;
 			case "configuration": recalculated.EsiConfigurationId = Guid.NewGuid(); break;

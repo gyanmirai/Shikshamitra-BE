@@ -35,6 +35,7 @@ public class GetEventTypeListRequestDto : PagedAndSortedResultRequestDto
     /// Optional search term to filter by event type name
     /// </summary>
     public string? Search { get; set; }
+    public bool ActiveOnly { get; set; }
 
     public GetEventTypeListRequestDto()
     {

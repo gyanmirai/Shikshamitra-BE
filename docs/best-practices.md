@@ -14,7 +14,7 @@
 | Domain.Shared | `ShikshaMitra.Domain.Shared` | None (leaf) | Enums, consts, shared value types |
 | Domain | `ShikshaMitra.Domain` | Domain.Shared | Aggregates, entities, value objects, domain services, repository interfaces |
 | Application.Contracts | `ShikshaMitra.Application.Contracts` | Domain.Shared | DTOs, app service interfaces, permission definitions |
-| Application | `ShikshaMitra.Application` | Domain, Application.Contracts | App service implementations, AutoMapper profiles |
+| Application | `ShikshaMitra.Application` | Domain, Application.Contracts | App service implementations, Mapperly mappings |
 | EntityFrameworkCore | `ShikshaMitra.EntityFrameworkCore` | Domain | DbContext, entity configs, repository implementations |
 | HttpApi | `ShikshaMitra.HttpApi` | Application.Contracts | REST controllers (thin delegation only) |
 | HttpApi.Host | `ShikshaMitra.HttpApi.Host` | All | Hosting, middleware, startup |
@@ -178,9 +178,12 @@ Domain services (`DomainService` base class) exist when logic:
 - Inherit `ApplicationService` or `CrudAppService<>`.
 - Thin orchestration: validate input -> delegate to domain service -> persist via repository -> map to DTO.
 - Never contain business logic - that belongs in domain services or entities.
-- Use `ObjectMapper.Map<>()` (AutoMapper) for DTO <-> Entity mapping.
+- Use `ObjectMapper.Map<>()` with a module's registered Mapperly mapper for DTO and entity mapping.
 - **Single Responsibility**: One AppService per cohesive concern. Target ~200 lines max per class; if larger, split by concern.
-- **No manual `MapToDto` helpers** - register all mappings in the module's `AutoMapper Profile`. Exception: complex projections or DTO-to-DTO transforms may use extension methods in the Application layer.
+- Register shared mappings in the owning module's Mapperly classes.
+- Keep authorization, calculated business facts, and state transitions in the owning application or domain workflow.
+- Use aggregate constructors and domain commands for new writes.
+- Preserve older mapping contracts that assign nonpublic state only for the explicitly mapped members.
 
 ### 3.2 DTOs
 

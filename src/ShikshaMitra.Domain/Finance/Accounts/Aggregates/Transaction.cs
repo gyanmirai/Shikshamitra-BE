@@ -37,6 +37,7 @@ public class Transaction : FullAuditedAggregateRoot<Guid>, IMultiTenant
  public Guid? BankAccountId { get; private set; }
  public string? CategoryNameSnapshot { get; private set; }
  public string? BankLabelSnapshot { get; private set; }
+ public string? BankDisplayLabel { get; private set; }
  public bool IsConfirmed { get; private set; } = true;
  public bool IsAutomatic => SourceKey != null;
  public void Confirm() => IsConfirmed = true;
@@ -57,14 +58,51 @@ public class Transaction : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		// even though its zero Income rows must stay out of all confirmed register reads.
 		IsConfirmed = net > 0;
 	}
+
+	public Transaction CreateCashDepositShare(Guid id, Guid cashId, Guid bankId, string bankLabel, decimal amount,
+		string? sourceKey)
+	{
+		if (PaymentMethod != 0 || TransactionType != TransactionType.Income || IsConfirmed ||
+			bankId == Guid.Empty || string.IsNullOrWhiteSpace(bankLabel) || IsAutomatic != (sourceKey != null))
+			throw new BusinessException(ShikshaMitra.Finance.Accounts.CashManagement.CashManagementErrorCodes.InvalidState);
+		if (amount > Amount)
+			throw new BusinessException(ShikshaMitra.Finance.Accounts.CashManagement.CashManagementErrorCodes.InvalidAmount);
+		var share = new Transaction(id, TenantId, AcademicYearId, CategoryId, Name,
+			CategoryTags.Select(tag => tag.Value), amount, PaymentMethod, PaymentDate, Notes, TransactionType.Income)
+		{
+			CategoryNameSnapshot = CategoryNameSnapshot,
+			BankAccountId = bankId,
+			BankLabelSnapshot = bankLabel,
+			SourceKey = sourceKey,
+			SourceId = SourceId,
+		};
+		foreach (var key in new[] { "Counterparty", "PaymentReference" })
+			if (ExtraProperties.TryGetValue(key, out var value))
+				share.ExtraProperties[key] = value;
+		share.LinkCashCollection(cashId, studentId: StudentId, financeFeeAccountId: FinanceFeeAccountId, employeeId: EmployeeId);
+		return share;
+	}
  public void SetManualRouting(string categoryName, Guid? bankId, string? bankLabel, string? reference)
  {
    if (IsAutomatic) throw new BusinessException("Finance:AutomaticEntryImmutable");
    if (PaymentMethod != 0 && !bankId.HasValue) throw new BusinessException(AccountsRegisterErrorCodes.BankRequired);
    if (PaymentMethod == 0 && bankId.HasValue) throw new BusinessException(AccountsRegisterErrorCodes.InvalidCashBank);
-   CategoryNameSnapshot = categoryName; BankAccountId = bankId; BankLabelSnapshot = bankLabel;
+   CategoryNameSnapshot = categoryName; BankAccountId = bankId; BankLabelSnapshot = bankLabel; BankDisplayLabel = null;
    ExtraProperties["PaymentReference"] = reference?.Trim();
  }
+
+	public void RefreshBankDisplayLabel(Guid bankAccountId, string name, string accountSuffix)
+	{
+		var suffix = $" • {accountSuffix}";
+		if (BankAccountId != bankAccountId || IsAutomatic || SourceId.HasValue || !IsConfirmed ||
+			PaymentMethod == 0 || CashCollectionId.HasValue || StudentId.HasValue || EmployeeId.HasValue ||
+			FinanceFeeAccountId.HasValue || accountSuffix.Length != 4 || !accountSuffix.All(char.IsAsciiDigit) ||
+			BankLabelSnapshot == null || !BankLabelSnapshot.EndsWith(suffix, StringComparison.Ordinal))
+			throw new BusinessException("Finance:Accounts:Settings:InvalidBankRegisterLabel");
+
+		var label = Check.NotNullOrWhiteSpace(name?.Trim(), nameof(name), AccountSettingConsts.MaxBankNameLength) + suffix;
+		BankDisplayLabel = string.Equals(label, BankLabelSnapshot, StringComparison.Ordinal) ? null : label;
+	}
 
  public static Transaction Automatic(Guid id, Guid? tenantId, Guid yearId, Guid categoryId,
    string categoryName, Guid? bankId, string? bankLabel, string name, decimal amount,

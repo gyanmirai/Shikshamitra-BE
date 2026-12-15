@@ -72,7 +72,9 @@ documents resolve to their official replacements without duplicating documents.
 
 ## Archived Fee Categories
 
-Fee Heads under an archived Fee Category are read-only. Status changes require restoring the category first; active-head choices for new assignments exclude archived categories. Existing published Fee Structure references remain intact.
+Archiving a Fee Category preserves its Fee Heads and their individual statuses. Existing Fee Structure lines retain their Fee Head references, and active-head choices for new setup exclude archived categories. A Fee Head's status can be changed after restoring its category.
+
+Payment Terms, Concession Types, and Charge Categories can also be archived while referenced. Existing schedules, concession requests and charges retain their saved references. Only active items are eligible for new setup selections.
 
 ## Payment Term invoice scheduling
 
@@ -111,7 +113,7 @@ and historical assignment snapshots remain authoritative.
 
 The fee-head `Module` identifies the product module associated with that fee head. It is optional: `null` means the fee head is not associated with a specific product module. When present, it must be a valid `FeeHeadModule` enum value.
 
-Every Fee Head also owns one required same-academic-year Income Category mapping. Income Categories are independent masters; new financial routing does not require an Account Head. Create, edit, and reactivation reject inactive, cross-year, or wrong-type mappings. Once the Fee Head is used by a locked Fee Structure, its Income Category cannot change; this preserves the accounting classification of downstream dues and collections. An Income Category mapped by an active Fee Head cannot be deactivated or deleted.
+Every Fee Head also owns one required same-academic-year Income Category mapping. Income Categories are independent masters; new financial routing does not require an Account Head. Create, edit, and reactivation reject inactive, cross-year, or wrong-type mappings. Once the Fee Head is used by a locked Fee Structure, its Income Category cannot change; this preserves the accounting classification of downstream dues and collections. An Income Category mapped by a Fee Head can be archived. Existing collections retain its classification, and deletion remains blocked while a reference exists.
 
 Account Heads are retired from active settings. Income Categories, Expense Categories, and Bank Accounts are maintained independently. Historical head references remain preserved, and General Accounts journal posting remains unavailable. The [routing reference](./references/income-expense-routing.md) describes the implemented payment flow and rollout constraints.
 

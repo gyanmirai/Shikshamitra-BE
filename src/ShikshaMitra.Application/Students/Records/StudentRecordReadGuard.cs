@@ -10,11 +10,30 @@ namespace ShikshaMitra.Students.Records;
 /// <summary>Shared registration reads honor the record policy once a student is operational.</summary>
 public class StudentRecordReadGuard(StudentRecordsAccessService access, IPermissionChecker permissions) : ITransientDependency
 {
-	public async Task EnsureAsync(Guid studentId, string section)
+	public Task EnsureAsync(Guid studentId, string section) => EnsureAsync(studentId, section, null);
+
+	internal async Task EnsureAsync(Guid studentId, string section, StudentProfileReadContext? read)
 	{
-		if (!await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View))
+		await EnsureViewAsync(read);
+		await EnsureVisibilityAsync(await access.EnsureReadableAsync(studentId), section);
+	}
+
+	internal async Task EnsurePhotoAsync(Student student)
+	{
+		await EnsureViewAsync(null);
+		await EnsureVisibilityAsync(await access.EnsureReadablePhotoAsync(student), "photo");
+	}
+
+	private async Task EnsureViewAsync(StudentProfileReadContext? read)
+	{
+		const string view = ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View;
+		var granted = read == null ? await permissions.IsGrantedAsync(view) : await read.HasPermissionAsync(permissions, view);
+		if (!granted)
 			throw new Volo.Abp.Authorization.AbpAuthorizationException();
-		var record = await access.EnsureReadableAsync(studentId);
+	}
+
+	private async Task EnsureVisibilityAsync(StudentRecordsAccess record, string section)
+	{
 		if (record.Access != "Full") throw new BusinessException("Students:Records:SummaryOnly");
 		if (StudentRecordVisibility.IsMasked(record.Policy, section, await access.GetDatabaseRoleNamesAsync()))
 			throw new BusinessException("Students:Records:RestrictedFields");

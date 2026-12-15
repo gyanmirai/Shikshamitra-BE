@@ -44,8 +44,8 @@ internal static class EmployeeLeavePageQuery
 	public static async Task<(int TotalCount, List<Guid> PageIds)> GetCalendarPageAsync(
 		DbContext dbContext,
 		IQueryable<EmployeeLeave> dbSet,
-		DateTimeOffset rangeStart,
-		DateTimeOffset rangeEnd,
+		DateOnly rangeStart,
+		DateOnly rangeEnd,
 		LeaveManagementListFilters filters,
 		string? search,
 		int skip,
@@ -54,13 +54,7 @@ internal static class EmployeeLeavePageQuery
 		IReadOnlyCollection<Guid>? employeeIds,
 		CancellationToken cancellationToken)
 	{
-		if (IsSqlite(dbContext))
-		{
-			return await EmployeeLeaveSqlitePageQuery.GetCalendarPageAsync(
-				dbSet, rangeStart, rangeEnd, filters, search, skip, take, employeeId, employeeIds, cancellationToken);
-		}
-
-		var query = dbSet.Where(x => x.StartDate <= rangeEnd && x.EndDate >= rangeStart);
+		var query = dbSet.Where(x => x.StartDateOnly <= rangeEnd && x.EndDateOnly >= rangeStart);
 		query = ApplySharedFilters(dbContext, query, filters, search, employeeId, employeeIds);
 		return await PageAsync(query, skip, take, cancellationToken);
 	}

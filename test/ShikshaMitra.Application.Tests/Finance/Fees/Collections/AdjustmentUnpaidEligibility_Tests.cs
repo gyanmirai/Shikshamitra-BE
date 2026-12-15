@@ -21,7 +21,7 @@ public partial class LateFeeCollectionRuntime_Tests
             var line = eligibility.FeeHeads.SelectMany(head => head.Months)
                 .Single(month => month.DueFeeId == dueId);
 
-            line.Kind.ShouldBe(FeeAdjustmentKind.UnpaidTransfer);
+            line.Kind.ShouldBe(FeeAdjustmentKind.OutstandingReduction);
             line.Status.ShouldBe(FeeCollectionStatus.Overdue);
             line.Adjustable.ShouldBeGreaterThan(0d);
             line.Adjustable.ShouldBe(line.OutstandingAmount);

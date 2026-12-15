@@ -27,7 +27,7 @@ public class LibraryChargePositionReader(IPermissionChecker permissions, ILibrar
 {
 	public async Task<IQueryable<Guid>> GetReadableSourceIdsAsync(
 		LibraryChargePositionReadInput input, CancellationToken cancellationToken = default) =>
-		(await ReadSourcesAsync(input, cancellationToken)).Select(source => source.SourceId);
+		(await ReadAuthorizedSourceScopeAsync(input, cancellationToken)).Select(source => source.SourceId);
 
 	public async Task<IQueryable<FinanceExternalPositionQueryRow>> GetQueryAsync(
 		LibraryChargePositionReadInput input, CancellationToken cancellationToken = default) =>
@@ -46,6 +46,14 @@ public class LibraryChargePositionReader(IPermissionChecker permissions, ILibrar
 	private async Task<IQueryable<FinanceExternalPositionSource>> ReadSourcesAsync(LibraryChargePositionReadInput input,
 		CancellationToken cancellationToken)
 	{
+		var readable = await ReadAuthorizedSourceScopeAsync(input, cancellationToken);
+		var raw = (await sources.GetQueryAsync(cancellationToken)).Where(row => row.TenantId == tenant.Id);
+		return WithCanonicalPayers(raw, readable);
+	}
+
+	private async Task<IQueryable<FinanceExternalReadableSource>> ReadAuthorizedSourceScopeAsync(LibraryChargePositionReadInput input,
+		CancellationToken cancellationToken)
+	{
 		cancellationToken.ThrowIfCancellationRequested();
 		var action = input.Purpose switch
 		{
@@ -61,21 +69,18 @@ public class LibraryChargePositionReader(IPermissionChecker permissions, ILibrar
 		if (context.UserScope.UserId != user.Id || context.UserScope.TenantId != tenant.Id)
 			throw new BusinessException(UserScopeErrorCodes.AccessDenied);
 		var readable = await scopeQuery.GetQueryAsync(context.UserScope, cancellationToken);
-		var raw = await sources.GetQueryAsync(cancellationToken);
 		var allowedYears = context.AllowedAcademicYearIds.ToArray();
-		var wide = context.UserScope.HasTenantWideScope();
-		raw = raw.Where(row => row.TenantId == tenant.Id);
 		if (input.AcademicYearId.HasValue)
-			raw = raw.Where(row => row.AcademicYearId == input.AcademicYearId.Value);
-		else if (!wide)
-			raw = raw.Where(row => row.AcademicYearId.HasValue && Enumerable.Contains(allowedYears, row.AcademicYearId.Value));
+			readable = readable.Where(row => row.AcademicYearId == input.AcademicYearId.Value);
+		else if (!context.UserScope.HasTenantWideScope())
+			readable = readable.Where(row => row.AcademicYearId.HasValue && Enumerable.Contains(allowedYears, row.AcademicYearId.Value));
 		if (input.AssessmentIds != null)
 		{
 			var ids = input.AssessmentIds.ToArray();
-			raw = raw.Where(row => Enumerable.Contains(ids, row.SourceId));
+			readable = readable.Where(row => Enumerable.Contains(ids, row.SourceId));
 		}
 		cancellationToken.ThrowIfCancellationRequested();
-		return WithCanonicalPayers(raw, readable);
+		return readable;
 	}
 
 	internal static IQueryable<FinanceExternalPositionSource> WithCanonicalPayers(IQueryable<FinanceExternalPositionSource> sources,

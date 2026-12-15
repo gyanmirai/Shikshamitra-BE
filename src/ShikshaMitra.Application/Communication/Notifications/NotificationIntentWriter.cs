@@ -39,9 +39,13 @@ public sealed class NotificationIntentWriter(ICurrentTenant tenant, IUnitOfWorkM
 		var moduleName = definition.EventKey.Split('.')[0];
 		if (!Enum.GetNames<CommunicationSourceModule>().Contains(moduleName, StringComparer.Ordinal)) throw new BusinessException(NotificationErrorCodes.SourceUnavailable);
 		var module = Enum.Parse<CommunicationSourceModule>(moduleName);
+		var campaignType = NotificationCampaignTypes.ForModule(module)
+			?? throw new BusinessException(NotificationErrorCodes.SourceUnavailable);
 		// A cutoff edit in an already captured school week must not create a second digest operation.
 		var eventIdentity = input.EventKey == AcademicNotificationEventKeys.SummaryWeekly && input.DueOccurrence is { } weekly
 			? WeeklyIdentity(tenantId, input, weekly)
+			: FinanceNotificationEventKeys.IsFeeReminder(input.EventKey)
+			? JsonSerializer.Serialize(new { tenantId, input.EventKey, input.SourceType, input.SourceId, input.SourceRevision }, Json)
 			: input.DueOccurrence is { Phase: not null } phased
 			? JsonSerializer.Serialize(new { tenantId, input.EventKey, input.SourceType, input.SourceId, input.SourceRevision,
 				Occurrence = phased.OccurrenceAt.ToUniversalTime(), phased.Scope, phased.Phase }, Json)
@@ -58,7 +62,7 @@ public sealed class NotificationIntentWriter(ICurrentTenant tenant, IUnitOfWorkM
 		using (filters.Disable<ISoftDelete>())
 		{
 			previous = await executer.ToListAsync((await campaigns.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
-				x.CampaignType == NotificationCampaignTypes.Academic && x.SourceReference == reference).Select(x => x.Id).Take(2), cancellationToken);
+				x.CampaignType == campaignType && x.SourceModule == module && x.SourceReference == reference).Select(x => x.Id).Take(2), cancellationToken);
 		}
 		if (previous.Count > 1) throw new BusinessException(NotificationErrorCodes.StateConflict);
 		if (previous.Count == 1)
@@ -74,8 +78,8 @@ public sealed class NotificationIntentWriter(ICurrentTenant tenant, IUnitOfWorkM
 		if (plan.Count == 0) return new(null, false);
 		var sendable = plan.Where(x => !x.CaptureOutcome.HasValue).ToArray();
 		var operation = new CommunicationCampaign(guids.Create(), tenantId) {
-			CampaignType = NotificationCampaignTypes.Academic, SourceModule = module, SourceEntityType = input.SourceType, SourceEntityId = input.SourceId,
-			SourceReference = reference, Title = "Academic notification: " + definition.Category, Body = string.Empty,
+			CampaignType = campaignType, SourceModule = module, SourceEntityType = input.SourceType, SourceEntityId = input.SourceId,
+			SourceReference = reference, Title = $"{module} notification: {definition.Category}", Body = string.Empty,
 			PublishedAt = input.OccurredAt.ToUniversalTime(), ScheduledAt = sendable.Length == 0 ? null : sendable.Min(x => x.DueAt),
 			Status = sendable.Length == 0 ? (plan.Any(x => x.CaptureOutcome == NotificationIntentState.NeedsReview) ? CommunicationCampaignStatus.Failed : CommunicationCampaignStatus.Cancelled)
 				: sendable.Any(x => x.DueAt <= input.OccurredAt) ? CommunicationCampaignStatus.Queued : CommunicationCampaignStatus.Scheduled

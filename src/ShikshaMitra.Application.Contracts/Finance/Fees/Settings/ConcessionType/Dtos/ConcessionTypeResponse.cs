@@ -6,6 +6,9 @@ namespace ShikshaMitra.Finance.Fees.Settings.ConcessionType.Dtos;
 
 public class ConcessionTypeResponse : EntityDto<Guid>
 {
+	public int OpenRequestCount { get; set; }
+	public int EligibleDraftRequestCount { get; set; }
+	public int EligibleHistoricalRequestCount { get; set; }
 	public string Name { get; set; } = null!; // The response mapper populates these members after construction.
 	public bool IsDocumentRequired { get; set; }
 	public List<ConcessionTypeDocumentDto> Documents { get; set; } = new List<ConcessionTypeDocumentDto>();
@@ -21,6 +24,7 @@ public class ConcessionTypeVersionHistoryItemDto : EntityDto<Guid>
 {
 	public int VersionNumber { get; set; }
 	public string ChangeAction { get; set; } = string.Empty;
+	public string? ChangeReason { get; set; }
 	public DateTime ChangeTime { get; set; }
 	public Guid? ActorId { get; set; }
 	public string? ActorName { get; set; }

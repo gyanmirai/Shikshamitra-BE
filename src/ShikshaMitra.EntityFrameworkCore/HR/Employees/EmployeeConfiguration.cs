@@ -29,6 +29,7 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 			doc.Property<Guid>("Id").ValueGeneratedNever();
 			doc.HasKey("Id");
 			doc.Property(d => d.DocumentNameId);
+			doc.Property(d => d.CurrentVersionId).IsConcurrencyToken();
 			doc.HasIndex("EmployeeId", "DocumentNameId")
 				.HasDatabaseName("IX_EmployeeDocuments_EmployeeId_DocumentNameId");
 		});

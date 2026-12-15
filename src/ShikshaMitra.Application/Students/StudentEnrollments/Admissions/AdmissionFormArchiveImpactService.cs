@@ -61,7 +61,7 @@ public class AdmissionFormArchiveImpactService(
 		}
 		result.WorkflowCount = result.Dependencies.Where(item => item.Kind == "workflow").Select(item => item.Id).Distinct().Count();
 		var linkedOfferings = (await offerings.GetQueryableAsync()).Where(item => item.TenantId == CurrentTenant.Id &&
-			(item.InquiryFormDefinitionId == id || item.ApplicationFormDefinitionId == id ||
+			(item.InquiryFormDefinitionId == id || item.ApplicationFormDefinitionId == id || item.AdmittedStudentFormDefinitionId == id ||
 				item.WorkflowDefinitionId.HasValue && Enumerable.Contains(linkedStageWorkflowIds, item.WorkflowDefinitionId.Value)));
 		var scopedOfferings = await applicationScope.GetScopedOfferingsAsync();
 		var visibleOfferings = !offeringsVisible ? [] : await AsyncExecuter.ToListAsync(linkedOfferings.Where(item => scopedOfferings.Any(allowed => allowed.Id == item.Id)));

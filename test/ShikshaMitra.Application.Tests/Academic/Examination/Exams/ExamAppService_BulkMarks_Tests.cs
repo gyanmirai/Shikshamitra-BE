@@ -9,6 +9,7 @@ using ShikshaMitra.Academic.Examination.Exams.Dtos;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.StudentEnrollments;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
@@ -19,6 +20,131 @@ namespace ShikshaMitra.Academic.Examination.Exams;
 
 public partial class ExamAppService_ScheduleStatus_Tests
 {
+	[Fact]
+	public async Task GradeEntry_Should_List_Late_Admissions_Without_Requiring_Their_Marks()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				var (exam, students) = await CreateBulkMarksFixtureAsync(3, ExamStatus.Completed);
+				var divisionId = exam.ExamDivisions.Single().DivisionId;
+				var subjects = exam.ExamSubjects.OrderBy(subject => subject.ExamDate).ToList();
+				var first = subjects[0];
+				var examDate = first.ExamDate!.Value;
+				var enrollments = GetRequiredService<IRepository<StudentEnrollment, Guid>>();
+				foreach (var (student, startDate) in new[] { (students[1], examDate), (students[2], examDate.AddDays(1)) })
+				{
+					var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TestTenantId, student.Id,
+						student.AcademicYearId!.Value, exam.StandardId, divisionId, student.RollNo);
+					enrollment.ConfirmAttendanceStart(startDate);
+					await enrollments.InsertAsync(enrollment, autoSave: true);
+				}
+
+				var input = new GetExamMarksInput { ExamId = exam.Id, SubjectId = first.SubjectId, DivisionId = divisionId };
+				var roster = await _examAppService.GetMarksAsync(input);
+				roster.Items.Select(row => row.StudentId).ShouldBe(students.Select(student => student.Id));
+				roster.EligibleCount.ShouldBe(2);
+				roster.Items[1].LateEnrollmentDate.ShouldBeNull();
+				roster.Items[2].LateEnrollmentDate.ShouldBe(DateOnly.FromDateTime(examDate.AddDays(1)));
+				var summary = await _examAppService.GetMarksSummaryAsync(new()
+					{ ExamId = exam.Id, SubjectId = first.SubjectId, DivisionId = divisionId });
+				summary.TotalStudents.ShouldBe(2);
+
+				await _examAppService.BulkSaveMarksAsync(exam.Id, new()
+				{
+					SubjectId = first.SubjectId, DivisionId = divisionId,
+					Rows = [new() { StudentId = students[0].Id, ObtainedMarks = 65 }, new() { StudentId = students[1].Id, ObtainedMarks = 72 }]
+				});
+				(await _examAppService.ValidateMarksAsync(exam.Id, new()
+					{ SubjectId = first.SubjectId, DivisionId = divisionId })).IsValid.ShouldBeTrue();
+
+				var bulkError = await Should.ThrowAsync<UserFriendlyException>(() => _examAppService.BulkSaveMarksAsync(exam.Id, new()
+				{
+					SubjectId = first.SubjectId, DivisionId = divisionId,
+					Rows = [new() { StudentId = students[2].Id, ObtainedMarks = 80 }]
+				}));
+				var singleError = await Should.ThrowAsync<UserFriendlyException>(() => _examAppService.UpdateStudentMarksAsync(exam.Id, students[2].Id,
+					first.SubjectId, new() { Marks = 80, TotalMarks = 100 }));
+				bulkError.Message.ShouldBe("Marks and attendance are disabled because the student enrolled after the exam date.");
+				singleError.Message.ShouldBe(bulkError.Message);
+
+				var laterSubject = await _examAppService.GetMarksSummaryAsync(new()
+					{ ExamId = exam.Id, SubjectId = subjects[1].SubjectId, DivisionId = divisionId });
+				laterSubject.TotalStudents.ShouldBe(3);
+			}
+		});
+	}
+
+	[Fact]
+	public async Task GetMarksAsync_Should_Use_Active_Onboarding_Enrollment_And_Reload_Saved_Marks()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				var (exam, legacyStudents) = await CreateBulkMarksFixtureAsync(studentCount: 1, status: ExamStatus.Completed);
+				var placement = legacyStudents.Single();
+				var divisionId = exam.ExamDivisions.Single().DivisionId;
+				var yearId = placement.AcademicYearId!.Value;
+				var subjectId = exam.ExamSubjects.First().SubjectId;
+				var enrollments = GetRequiredService<IRepository<StudentEnrollment, Guid>>();
+
+				async Task<Student> AddOnboardedStudentAsync(string name, int roll, bool active)
+				{
+					var student = new Student(Guid.NewGuid(), TestTenantId, name, null, "Student",
+						yearId, placement.AcademicBoardId!.Value, placement.AcademicMediumId, placement.AcademicMediumStageId!.Value,
+						exam.StandardId, divisionId, roll + 20000, roll, StudentLifeCycleStatusEnum.Admission);
+					student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
+					await _studentRepository.InsertAsync(student, autoSave: true);
+					var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TestTenantId, student.Id,
+						yearId, exam.StandardId, divisionId, roll);
+					if (!active) enrollment.Deactivate();
+					await enrollments.InsertAsync(enrollment, autoSave: true);
+					return student;
+				}
+
+				var onboarded = await AddOnboardedStudentAsync("Onboarded", 2, true);
+				var inactive = await AddOnboardedStudentAsync("Inactive enrollment", 3, false);
+
+				var input = new GetExamMarksInput { ExamId = exam.Id, SubjectId = subjectId, DivisionId = divisionId };
+				var roster = await _examAppService.GetMarksAsync(input);
+				roster.Items.Select(row => row.StudentId).ShouldBe(new[] { placement.Id, onboarded.Id });
+				await _examAppService.BulkSaveMarksAsync(exam.Id, new BulkSaveMarksInputDto
+				{
+					SubjectId = subjectId, DivisionId = divisionId,
+					Rows = [new() { StudentId = onboarded.Id, AttendanceStatus = 0, ObtainedMarks = 72 }]
+				});
+				await _examAppService.SaveDraftAsync(exam.Id, new MarksWorkflowActionInput
+					{ SubjectId = subjectId, DivisionId = divisionId });
+				roster = await _examAppService.GetMarksAsync(input);
+				roster.Items.Single(row => row.StudentId == onboarded.Id).ObtainedMarks.ShouldBe(72);
+				roster.Items.Single(row => row.StudentId == placement.Id).ObtainedMarks.ShouldBeNull();
+				var summary = await _examAppService.GetMarksSummaryAsync(new GetExamMarksSummaryInput
+					{ ExamId = exam.Id, SubjectId = subjectId, DivisionId = divisionId });
+				summary.TotalStudents.ShouldBe(2);
+				summary.MarksEntered.ShouldBe(1);
+
+				await _examAppService.BulkSaveMarksAsync(exam.Id, new BulkSaveMarksInputDto
+				{
+					SubjectId = subjectId, DivisionId = divisionId,
+					Rows = [new() { StudentId = onboarded.Id, AttendanceStatus = 0, ObtainedMarks = null }]
+				});
+				var cleared = (await _examAppService.GetMarksAsync(input)).Items.Single(row => row.StudentId == onboarded.Id);
+				cleared.ObtainedMarks.ShouldBeNull();
+				cleared.Status.ShouldBe(0);
+
+				var rejected = await Should.ThrowAsync<UserFriendlyException>(() =>
+					_examAppService.BulkSaveMarksAsync(exam.Id, new BulkSaveMarksInputDto
+					{
+						SubjectId = subjectId, DivisionId = divisionId,
+						Rows = [new() { StudentId = inactive.Id, AttendanceStatus = 0, ObtainedMarks = 72 }]
+					}));
+				rejected.Message.ShouldBe("Student is not actively enrolled in the selected exam division.");
+			}
+		});
+	}
+
 	[Fact]
 	public async Task BulkSaveMarksAsync_Should_Update_Insert_And_Preserve_Attendance_On_Retry()
 	{
@@ -206,12 +332,12 @@ public partial class ExamAppService_ScheduleStatus_Tests
 		});
 	}
 
-	private async Task<(Exam Exam, Student[] Students)> CreateBulkMarksFixtureAsync(int studentCount = 2)
+	private async Task<(Exam Exam, Student[] Students)> CreateBulkMarksFixtureAsync(int studentCount = 2, ExamStatus status = ExamStatus.Published)
 	{
 		await _scopeRepository.InsertAsync(new UserScopeAssignment(Guid.NewGuid(), TestTenantId,
 			userId: FakeAdminUserId, description: "Tenant-wide bulk marks test scope"), autoSave: true);
 		await _userScopeService.InvalidateUserScopeCacheAsync(FakeAdminUserId);
-		var (exam, mediumId) = await CreateScheduledExamAsync(ExamStatus.Published);
+		var (exam, mediumId) = await CreateScheduledExamAsync(status);
 		var standard = await _standardRepository.GetAsync(exam.StandardId);
 		var medium = await _mediumRepository.GetAsync(mediumId);
 		var board = await _boardRepository.GetAsync(medium.EducationBoardId);

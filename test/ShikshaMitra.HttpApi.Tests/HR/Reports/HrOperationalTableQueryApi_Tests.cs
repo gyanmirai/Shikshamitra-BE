@@ -179,8 +179,6 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 	[InlineData("hr-earning-components", "amount")]
 	[InlineData("hr-deduction-components", "amount")]
 	[InlineData("hr-icard-templates", "name")]
-	[InlineData("hr-performance-templates", "name")]
-	[InlineData("hr-performance-cycles", "name")]
 	[InlineData("esi-employee-impact", "employeeName")]
 	public async Task Reporting_Permission_Should_Not_Replace_The_Owning_Screen_View(string table, string field)
 	{

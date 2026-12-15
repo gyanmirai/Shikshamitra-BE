@@ -1,8 +1,12 @@
 using System;
 using System.Linq;
+using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
+using MailKit.Net.Smtp;
 using Microsoft.AspNetCore.Identity;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Students.Notifications;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Constants.Permissions;
 using Volo.Abp.Authorization.Permissions;
@@ -27,6 +31,7 @@ public class StudentCredentialEmailDispatcher(IRepository<StudentCredentialEmail
 	IStringEncryptionService encryption, IUnitOfWorkManager units, ICurrentTenant tenant,
 	IUserClaimsPrincipalFactory<IdentityUser> principals, ICurrentPrincipalAccessor currentPrincipal,
 	IPermissionChecker permissions, IStudentOnboardingAppService onboarding,
+	StudentLifecycleNotificationCapture notifications,
 	IStudentCredentialRecipientVerifier? recipients = null, StudentSiblingParentService? siblingParents = null) : ITransientDependency
 {
 	public async Task DispatchAsync(Guid id)
@@ -94,8 +99,11 @@ public class StudentCredentialEmailDispatcher(IRepository<StudentCredentialEmail
 				var result = await users.AddPasswordAsync(user, password);
 				if (!result.Succeeded)
 				{
-					row.Failed(DateTime.UtcNow); await requests.UpdateAsync(row, false);
-					await prepare.CompleteAsync(); return;
+					row.Failed(DateTime.UtcNow);
+					await requests.UpdateAsync(row, false);
+					await CaptureFailureAsync(row, prepare);
+					await prepare.CompleteAsync();
+					return;
 				}
 				user.SetShouldChangePasswordOnNextLogin(true);
 				var updated = await users.UpdateAsync(user);
@@ -107,6 +115,7 @@ public class StudentCredentialEmailDispatcher(IRepository<StudentCredentialEmail
 		using var delivery = units.Begin(requiresNew: true, isTransactional: true);
 		var request = await requests.GetAsync(id);
 		if (request.Status != "Processing") return;
+		var permanentRejection = false;
 		try
 		{
 			// Re-read the relationship immediately before sending, including exits and guardian replacements.
@@ -141,15 +150,34 @@ public class StudentCredentialEmailDispatcher(IRepository<StudentCredentialEmail
 				}
 			}
 		}
-		catch (Exception)
+		catch (Exception error)
 		{
 			// Neither transport exceptions nor rendered messages are logged: they can contain credentials.
 			request.Failed(DateTime.UtcNow);
+			permanentRejection = IsPermanentTransportFailure(error);
 		}
-		await requests.UpdateAsync(request, false); await delivery.CompleteAsync();
+		await requests.UpdateAsync(request, false);
+		if (permanentRejection) await CaptureFailureAsync(request, delivery);
+		await delivery.CompleteAsync();
 		if (request.Status is "Sent" or "Failed" or "Cancelled")
 			await RefreshOnboardingAfterDeliveryAsync(request);
 	}
+
+	private async Task CaptureFailureAsync(StudentCredentialEmailRequest request, IUnitOfWork unit)
+	{
+		if (!request.RequestedByUserId.HasValue || !request.RequiresSavedOwnerValidation()) return;
+		await unit.SaveChangesAsync();
+		await notifications.CaptureAsync(StudentNotificationEventKeys.OnboardingLoginDeliveryFailed, request.Id);
+	}
+
+	internal static bool IsPermanentTransportFailure(Exception error) => error switch
+	{
+		SmtpException smtp => (int)smtp.StatusCode is >= 500 and < 600,
+		SmtpCommandException smtp => (int)smtp.StatusCode is >= 500 and < 600 &&
+			smtp.ErrorCode is SmtpErrorCode.SenderNotAccepted or SmtpErrorCode.RecipientNotAccepted or SmtpErrorCode.MessageNotAccepted,
+		_ => false
+	};
+
 	private async Task RefreshOnboardingAfterDeliveryAsync(StudentCredentialEmailRequest request)
 	{
 		if (!request.RequestedByUserId.HasValue || !tenant.Id.HasValue) return;

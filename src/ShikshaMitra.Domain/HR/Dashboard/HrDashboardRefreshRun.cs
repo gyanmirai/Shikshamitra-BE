@@ -31,9 +31,10 @@ public class HrDashboardRefreshRun : FullAuditedAggregateRoot<Guid>
 		LastError = null;
 	}
 
-	public void MarkFailed(string error, DateTime failedAt)
+	public void MarkFailed(string error, DateTime failedAt, int tenantCount = 0)
 	{
 		Status = HrDashboardRefreshRunStatus.Failed;
+		TenantCount = tenantCount;
 		CompletedAt = failedAt;
 		LastError = string.IsNullOrWhiteSpace(error) ? "Dashboard refresh run failed." : error;
 	}

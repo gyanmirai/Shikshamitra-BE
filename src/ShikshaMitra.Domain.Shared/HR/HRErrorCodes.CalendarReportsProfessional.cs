@@ -26,6 +26,8 @@ public static partial class HRErrorCodes
 	public const string PerformanceTemplateRubricInvalid = "HR:ProfessionalManagement:060009";
 	public const string PerformanceReviewCycleInvalidStatus = "HR:ProfessionalManagement:060010";
 	public const string PerformanceReviewCriterionInvalid = "HR:ProfessionalManagement:060011";
+	public const string ProfessionalReviewTableLimitExceeded = "HR:ProfessionalManagement:060012";
+	public const string ProfessionalAuditEvidenceTableLimitExceeded = "HR:ProfessionalManagement:060013";
 	public const string DashboardScopeChanged = "HR:Dashboard:ScopeChanged";
 	public const string DashboardInvalidKey = "HR:Dashboard:InvalidKey";
 }

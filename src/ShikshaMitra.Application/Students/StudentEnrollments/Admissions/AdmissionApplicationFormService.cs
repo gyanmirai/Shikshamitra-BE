@@ -14,6 +14,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionApplicationFormService(
 	IRepository<AdmissionApplication, Guid> applicationRepository,
 	IRepository<AdmissionCycle, Guid> cycleRepository,
+	AdmissionRegistrationAgeReader registrationAgeReader,
 	IRepository<AdmissionApplicant, Guid> applicantRepository,
 	IRepository<AdmissionFamily, Guid> familyRepository,
 	IRepository<AdmissionGuardian, Guid> guardianRepository,
@@ -40,9 +41,16 @@ public partial class AdmissionApplicationFormService(
 	{
 		var application = await applicationReadService.GetEntityAsync(applicationId);
 		var context = await GetFormContextAsync(application);
+		return await ReadFormAsync(application, context);
+	}
+
+	private async Task<AdmissionApplicationFormDto> ReadFormAsync(AdmissionApplication application, FormContext context)
+	{
 		var instance = context.Instance;
 		var cycle = await cycleRepository.FindAsync(application.AdmissionCycleId) ??
 			throw new EntityNotFoundException(typeof(AdmissionCycle), application.AdmissionCycleId);
+		var registrationAge = application.Status == AdmissionApplicationStatus.Draft
+			? await registrationAgeReader.ReadAsync(application) : default;
 		var frozen = AdmissionEffectiveFormStore.Read(instance);
 		AdmissionFormDto definitionDto;
 		if (frozen != null) definitionDto = frozen.Definition;
@@ -82,6 +90,8 @@ public partial class AdmissionApplicationFormService(
 			FormInstanceId = instance.Id,
 			FormDefinitionId = instance.FormDefinitionId,
 			AcademicYearId = cycle.AcademicYearId,
+			AcademicYearStartDate = registrationAge.AcademicYearStartDate,
+			MinimumAgeYears = registrationAge.MinimumAgeYears,
 			FormVersion = instance.FormVersion,
 			Status = instance.Status,
 			SubmittedAt = instance.SubmittedAt,
@@ -114,7 +124,7 @@ public partial class AdmissionApplicationFormService(
 			"DraftSaved", System.Text.Json.JsonSerializer.Serialize(acceptedInput.Values.Select(value => value.FieldCode).Distinct(StringComparer.OrdinalIgnoreCase)), CurrentUser.Id), false);
 		await applicationRepository.UpdateAsync(application, false);
 		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("ApplicationSaved", "Application draft saved", application.ApplicantId, application.Id), true);
-		var result = await GetAsync(applicationId);
+		var result = await ReadFormAsync(application, context);
 		await work.CompleteAsync();
 		return result;
 	}
@@ -154,7 +164,7 @@ public partial class AdmissionApplicationFormService(
 			var value = input.Values.FirstOrDefault(value => string.Equals(value.FieldCode, code, StringComparison.OrdinalIgnoreCase));
 			if (string.IsNullOrWhiteSpace(code) || !allowed.Contains(code) || !visibleCodes.Contains(code) ||
 				writableCodes != null && !writableCodes.Contains(code) || value == null || string.IsNullOrWhiteSpace(AdmissionApplicationValueConverter.Unwrap(value.ValueJson)))
-				throw new BusinessException(AdmissionApplicationErrorCodes.ValidationFailed, "Automatic field hints must refer to writable parent answers in this save.")
+				throw new BusinessException(AdmissionApplicationErrorCodes.ValidationFailed, "Automatic field hints must refer to writable registration answers in this save.")
 					.WithData("FieldCode", code);
 			hints.Add(code);
 		}
@@ -236,7 +246,8 @@ public partial class AdmissionApplicationFormService(
 				field.BindingKey?.StartsWith("Guardian.", StringComparison.OrdinalIgnoreCase) == true &&
 				!string.Equals(field.BindingKey, "Guardian.Relationship", StringComparison.OrdinalIgnoreCase)));
 			input = ProtectAutomaticOccupationAliases(definition, input, genericParent ? sibling?.Relationship : null, automaticCodes, writableCodes ?? visibleCodes);
-			if (automaticCodes.Count > 0 && sibling != null)
+			if (!parentAuthor && automaticCodes.Count > 0 && applicant != null &&
+				(sibling != null || AdmissionSiblingFamilyLink.ReadSourceApplicantId(applicant).HasValue))
 				prefill = await LazyServiceProvider.LazyGetRequiredService<AdmissionSiblingRegistrationPrefillService>().ProjectAsync(applicant!, instance,
 					definition, existingValues.Select(value => new AdmissionFormValueDto { FieldCode = value.FieldCode, ValueJson = value.ValueJson }).ToList());
 		}
@@ -390,9 +401,14 @@ public partial class AdmissionApplicationFormService(
 			StringComparer.OrdinalIgnoreCase);
 		var validation = formValidator.Validate(fields, sections, valueMap, experience);
 		await masterDataValidator.ValidateAsync(fields, sections, valueMap, cycle.AcademicYearId, validation, experience);
-		AdmissionSubmissionIdentityValidator.Validate(await applicantRepository.GetAsync(application.ApplicantId), fields,
-			frozen == null ? formValidator.GetVisibleFieldCodes(fields, sections, valueMap) :
-				AdmissionEffectiveFormResolver.VisibleFieldCodes(frozen.Definition, valueMap, formValidator), valueMap, validation);
+		var applicant = await applicantRepository.GetAsync(application.ApplicantId);
+		var visibleFieldCodes = frozen == null ? formValidator.GetVisibleFieldCodes(fields, sections, valueMap) :
+			AdmissionEffectiveFormResolver.VisibleFieldCodes(frozen.Definition, valueMap, formValidator);
+		AdmissionSubmissionIdentityValidator.Validate(applicant, fields, visibleFieldCodes, valueMap, validation);
+		var registrationAge = await registrationAgeReader.ReadAsync(application);
+		if (registrationAge is ({ } cutoff, { } minimumAgeYears))
+			AdmissionSubmissionIdentityValidator.ValidateMinimumAge(
+				fields, visibleFieldCodes, valueMap, cutoff, minimumAgeYears, validation);
 		if (validation.Errors.Count > 0)
 		{
 			return new AdmissionApplicationSubmitResultDto
@@ -487,6 +503,7 @@ public partial class AdmissionApplicationFormService(
 		IReadOnlyCollection<AdmissionFormFieldDefinition> fields)
 	{
 		var experience = AdmissionFormMetadataStore.ReadExperience(definition);
+		var identities = AdmissionFormInheritanceMetadataStore.ReadIdentities(definition);
 		return new AdmissionFormDto
 		{
 			Id = definition.Id, Name = definition.Name, Code = definition.Code, Description = definition.Description,
@@ -512,7 +529,13 @@ public partial class AdmissionApplicationFormService(
 					EntryLabel = sectionExperience?.EntryLabel,
 					Translations = sectionExperience?.Translations ?? new(StringComparer.OrdinalIgnoreCase),
 					Fields = fields.Where(field => field.SectionId == section.Id).OrderBy(field => field.DisplayOrder)
-						.Select(field => MapField(field, sectionExperience?.Fields.GetValueOrDefault(field.Code))).ToList()
+						.Select(field =>
+						{
+							var result = MapField(field, sectionExperience?.Fields.GetValueOrDefault(field.Code));
+							result.FieldIdentity = AdmissionFormInheritanceMetadataStore.Identity(definition, field, identities);
+							result.TemplateParentAttestation = experience.TemplateParentAttestations.GetValueOrDefault(result.FieldIdentity);
+							return result;
+						}).ToList()
 				};
 			}).ToList()
 		};

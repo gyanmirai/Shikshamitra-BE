@@ -14,11 +14,11 @@ public class AdmissionEligibilityOfferingValidator(IRepository<AdmissionWorkflow
 	: ApplicationService, ITransientDependency
 {
 	public async Task<List<AdmissionOfferingValidationError>> ValidateAsync(
-		Guid? workflowId, Guid? applicationFormId, Guid? inquiryFormId, AdmissionEntryMode entryMode)
+		Guid? workflowId, Guid? applicationFormId, Guid? inquiryFormId, AdmissionEntryMode entryMode, Guid? previewFormId = null)
 	{
 		if (!workflowId.HasValue) return [];
 		var definitions = await stages.GetListAsync(stage => stage.WorkflowDefinitionId == workflowId.Value && stage.StageType == AdmissionWorkflowStageType.Eligibility);
-		return Validate(definitions, applicationFormId, inquiryFormId, entryMode);
+		return await ValidateDefinitionsAsync(definitions, applicationFormId, inquiryFormId, entryMode, previewFormId);
 	}
 
 	public async Task<Dictionary<Guid, List<AdmissionOfferingValidationError>>> GetErrorsAsync(IQueryable<AdmissionOffering> offerings)
@@ -33,11 +33,12 @@ public class AdmissionEligibilityOfferingValidator(IRepository<AdmissionWorkflow
 			(stage.StageType == AdmissionWorkflowStageType.Eligibility || stage.StageType == AdmissionWorkflowStageType.Inquiry));
 		var grouped = definitions.ToLookup(stage => stage.WorkflowDefinitionId);
 		var errors = new Dictionary<Guid, List<AdmissionOfferingValidationError>>();
+		var compatible = new Dictionary<(AdmissionEligibilityCriterion, Guid), bool>();
 		foreach (var reference in references.Where(item => item.WorkflowDefinitionId.HasValue))
 		{
 			var workflowStages = grouped[reference.WorkflowDefinitionId!.Value].ToList();
-			var validation = Validate(workflowStages.Where(stage => stage.StageType == AdmissionWorkflowStageType.Eligibility),
-				reference.ApplicationFormDefinitionId, reference.InquiryFormDefinitionId, reference.EntryMode);
+			var validation = await ValidateDefinitionsAsync(workflowStages.Where(stage => stage.StageType == AdmissionWorkflowStageType.Eligibility),
+				reference.ApplicationFormDefinitionId, reference.InquiryFormDefinitionId, reference.EntryMode, cache: compatible);
 			if ((reference.EntryMode is AdmissionEntryMode.DirectRegistration or AdmissionEntryMode.Both) &&
 				workflowStages.Any(stage => stage.StageType == AdmissionWorkflowStageType.Inquiry))
 				validation.Add(new(AdmissionOfferingValidationCodes.DirectWorkflowContainsInquiry,
@@ -47,9 +48,10 @@ public class AdmissionEligibilityOfferingValidator(IRepository<AdmissionWorkflow
 		return errors;
 	}
 
-	private static List<AdmissionOfferingValidationError> Validate(
+	private async Task<List<AdmissionOfferingValidationError>> ValidateDefinitionsAsync(
 		IEnumerable<AdmissionWorkflowStageDefinition> definitions,
-		Guid? applicationFormId, Guid? inquiryFormId, AdmissionEntryMode entryMode)
+		Guid? applicationFormId, Guid? inquiryFormId, AdmissionEntryMode entryMode, Guid? previewFormId = null,
+		Dictionary<(AdmissionEligibilityCriterion, Guid), bool>? cache = null)
 	{
 		var errors = new List<AdmissionOfferingValidationError>();
 		foreach (var stage in definitions)
@@ -66,12 +68,21 @@ public class AdmissionEligibilityOfferingValidator(IRepository<AdmissionWorkflow
 							$"{stage.Name} / {criterion.Name}: a direct Registration Offering cannot depend on Inquiry answers."));
 						continue;
 					}
-					// Runtime captures these exact offering forms; stage form references are not fallbacks.
+					// A later version can supply the same criterion only when its referenced answers keep their meaning.
 					var selected = criterion.Kind == "application" ? applicationFormId : inquiryFormId;
 					// The existing missing-form checks allow unfinished inactive drafts and block activation.
 					if (!selected.HasValue || selected == criterion.FormDefinitionId) continue;
+					cache ??= [];
+					var key = (criterion, selected.Value);
+					if (!cache.TryGetValue(key, out var matches))
+					{
+						matches = await LazyServiceProvider.LazyGetRequiredService<AdmissionEligibilityFormCompatibility>()
+							.IsCompatibleAsync(criterion, selected.Value, previewFormId);
+						cache.Add(key, matches);
+					}
+					if (matches) continue;
 					errors.Add(new(AdmissionOfferingValidationCodes.EligibilityFormMismatch,
-						$"{stage.Name} / {criterion.Name}: select the same {criterion.Kind} form version in this Offering and the eligibility criterion."));
+						$"{stage.Name} / {criterion.Name}: the selected {criterion.Kind} form does not preserve the answers used by this eligibility rule."));
 				}
 			}
 			catch (BusinessException)

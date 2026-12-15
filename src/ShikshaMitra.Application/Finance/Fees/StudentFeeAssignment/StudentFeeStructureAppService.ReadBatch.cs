@@ -8,6 +8,7 @@ using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp.Domain.Entities;
+using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using Volo.Abp.Domain.Repositories;
 
@@ -24,6 +25,7 @@ public partial class StudentFeeStructureAppService
         public Dictionary<Guid, PaymentTerm> Terms { get; } = new();
         public AssignmentPolicyReadContext Policies { get; } = new();
         public Dictionary<Guid, FeeStructure> Structures { get; } = new();
+        public Dictionary<Guid, bool> ReplacedStructures { get; } = new();
         public Dictionary<Guid, FeeStructureMetadata> Metadata { get; } = new();
         public Dictionary<Guid, AcademicYear> Years { get; } = new();
         public Dictionary<Guid, EducationBoard?> Boards { get; } = new();
@@ -50,6 +52,16 @@ public partial class StudentFeeStructureAppService
         var entity = await repository.GetAsync(id);
         if (cache != null) cache[id] = entity;
         return entity;
+    }
+
+    private async Task<bool> IsReplacedStructureAsync(Guid structureId)
+    {
+        var cache = previewReadBatch.Value?.ReplacedStructures;
+        if (cache != null && cache.TryGetValue(structureId, out var saved)) return saved;
+        var replaced = (await PublishedFeeStructureSelection.GetReplacedIdsAsync(feeStructureRepository,
+            [structureId])).Contains(structureId);
+        if (cache != null) cache[structureId] = replaced;
+        return replaced;
     }
 
     private async Task<EducationBoard?> LoadAssignmentBoardAsync(Guid boardId)

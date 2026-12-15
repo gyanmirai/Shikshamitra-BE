@@ -52,7 +52,7 @@ public class FinanceReferenceCacheService(
 		if (cached is not null) return cached;
 
 		var all = await concessionTypeRepository.GetListAsync(cancellationToken: cancellationToken);
-		var map = all.ToDictionary(ct => ct.Id, ct => ct.Name);
+		var map = all.ToDictionary(ct => ct.Id, ct => ct.OriginalRequestName ?? ct.Name);
 		await concessionTypeCache.SetAsync(key, map, _ttl, token: cancellationToken);
 		return map;
 	}

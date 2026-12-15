@@ -53,6 +53,37 @@ public class PayslipPdfLayout_Tests
 		PayslipPdfTextAssertions.AssertReadable(bytes, "Rs. 272.73", "Rs. 181.82", model.NetPayInWords);
 	}
 
+	[Fact]
+	public void Net_pay_block_stays_together_when_settlement_lines_fill_the_first_page()
+	{
+		QuestPDF.Settings.License = LicenseType.Community;
+		var model = Model("carry-forward", 1, false) with
+		{
+			Earnings = [
+				new("Basic Salary", 3142.86m, 13200m), new("Housing Allowance", 1257.14m, 5280m),
+				new("Transport Allowance", 238.10m, 1000m), new("Special Allowance", 600m, 2520m),
+				new("Basic Salary (2026-10 correction)", 314.29m), new("Housing Allowance (2026-10 correction)", 125.71m),
+				new("Special Allowance (2026-10 correction)", 60m), new("Transport Allowance (2026-10 correction)", 23.81m)
+			],
+			Deductions = [
+				new("Staff Welfare", 28.57m), new("Provident Fund", 377m),
+				new("Provident Fund (2026-10 correction)", 38m), new("Staff Welfare (2026-10 correction)", 2.86m)
+			],
+			TotalEarnings = 5761.91m,
+			TotalDeductions = 446.43m,
+			NetPay = 5315.48m,
+			NetPayInWords = IndianCurrencyWords.Format(5315.48m)
+		};
+		var bytes = new PayslipPdfService().Generate(model);
+		PayslipPdfTextAssertions.AssertSharesPage(bytes, "Net Payable", "Rs. 5,315.48", model.NetPayInWords);
+		var output = Environment.GetEnvironmentVariable("PAYSLIP_VERIFY_ARTIFACTS");
+		if (!string.IsNullOrWhiteSpace(output))
+		{
+			Directory.CreateDirectory(output);
+			File.WriteAllBytes(Path.Combine(output, "net-pay-pagination.pdf"), bytes);
+		}
+	}
+
 	[Theory]
 	[InlineData("Employee State Insurance (ESI) - Auto", "Employee ESI")]
 	[InlineData("Employee State Insurance (ESI) - Auto (2026-10 correction)", "Employee ESI (2026-10 correction)")]

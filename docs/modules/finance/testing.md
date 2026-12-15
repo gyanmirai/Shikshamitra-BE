@@ -409,8 +409,8 @@ Adjustment table lookup regression: the unchanged 103-student HTTP fact passed a
 
 `RefundRequestDetailProjection_Tests` verifies request-only fee heads, stage-specific saved amounts, exclusion of previous refunds, selected-allocation grouping, returns and separate paid-charge/late-fee groups without a database.
 
-`FeeRefundRequestLifecycle_Tests` covers Pending mutation, preserved identity/policy, recalculated amounts, editor attribution, unchanged status and protection after approval.
-`FeeRefundApi.EditTests.cs` extends `FeeRefundApi_Tests` with same-request editing, ignored identity reassignment, stale-stamp conflicts, editor/checker separation and rejection of updates after approval.
+`FeeRefundRequestLifecycle_Tests` covers Pending mutation, preserved identity, policy and submission metadata, recalculated amounts, unchanged status and protection after approval.
+`FeeRefundApi.EditTests.cs` covers same-request editing, stale-stamp conflicts, reviewer approval and rejection after editing, requester readback, owner-only editing for staff without decision rights, and compatibility with previously edited requests.
 HTTP workflow tests require `SHIKSHAMITRA_REFUND_TEST_DB` pointing to a migrated disposable loopback PostgreSQL database accepted by `FeeRefundApiTestFactory`.
 Do not treat an absent database or a host compilation failure as passing API coverage.
 
@@ -437,3 +437,9 @@ Use `AccountsRegisterApi_Tests`, `AccountSettingsQaRegressionApi_Tests`, `CashAc
 `AccountsScalarPaging_Tests` and `CashReadQueries_Tests` in the EntityFrameworkCore test project cover PostgreSQL translation and bounded row projections without connecting to a database.
 `BankActivityQuery_Tests` covers combined method totals; the dedicated PostgreSQL bank-activity suite additionally checks native query composition when its disposable database is configured.
 These checks do not establish production latency or concurrent-load acceptance.
+
+## Finance notification delivery
+
+Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~FinanceNotification|FullyQualifiedName~FinanceFeeReminderSchedule|FullyQualifiedName~NotificationIntentTransaction"` for event ownership, receipt-state eligibility, notification capture behavior, and school-local reminder windows.
+
+Run the Finance notification API tests with `ACADEMIC_PERF_TEST_POSTGRES` set to a separate new, empty loopback `academic_tests_*` PostgreSQL database for each test. Filter by `FullyQualifiedName~Finance_rules_and_receipt_capture` for payment, reconciliation and receipt delivery. Filter by `FullyQualifiedName~Scheduled_fee_reminders_recheck` for scheduled capture, deduplication, unbilled dues, post-capture settlement, waivers posted at the point of delivery, live balances, delivery history and guardian access.

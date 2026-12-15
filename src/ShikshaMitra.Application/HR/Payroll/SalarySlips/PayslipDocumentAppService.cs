@@ -62,13 +62,14 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);
 		await access.EnsureEmployeeScopeAllowedAsync(employeeId);
+		var tenantId = CurrentTenant.Id;
 		var month = SalarySlipMonthYearNormalizer.Normalize(monthYear);
 		var slip = await slips.GetByEmployeeAndMonthAsync(employeeId, month);
-		if (slip == null || slip.TenantId != CurrentTenant.Id ||
+		if (slip == null || slip.TenantId != tenantId ||
 			slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid)) return [];
 		var query = await documents.GetQueryableAsync();
 		// Project metadata so history never loads all PDF artifacts.
-		var records = await AsyncExecuter.ToListAsync(query.Where(x => x.TenantId == CurrentTenant.Id &&
+		var records = await AsyncExecuter.ToListAsync(query.Where(x => x.TenantId == tenantId &&
 			x.SalarySlipId == slip.Id && x.EmployeeId == employeeId && x.MonthYear == month)
 			.OrderByDescending(x => x.Revision).Select(x => new PayslipDocumentDto(x.Id, x.SalarySlipId,
 				x.Revision, x.IssuedAt, x.IssuedBy, x.Sha256, false, x.ReplacesDocumentId, x.ReplacementReason)));

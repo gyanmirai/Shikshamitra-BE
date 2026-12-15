@@ -176,6 +176,20 @@ public class AdmissionSiblingRegistrationPrefillPolicy_Tests
 		result.AutoFilledFieldCodes.ShouldBeEmpty(); result.Values.ShouldBeEmpty();
 	}
 
+	[Theory]
+	[InlineData("Other home", false)]
+	[InlineData("", true)]
+	public void Home_address_preserves_target_answers_and_does_not_mix_households(string existingLine, bool fillsPostalCode)
+	{
+		var form = Definition([Field("LINE_1", "Address.AddressLine1"), Field("PIN", "Address.PostalCode"),
+			Field("READ_ONLY_LINE", "Address.AddressLine2", readOnly: true)]);
+		var result = new AdmissionApplicationFormDto { Values = [new() { FieldCode = "LINE_1", ValueJson = System.Text.Json.JsonSerializer.Serialize(existingLine) }] };
+		var source = new Dictionary<string, string?> { ["Address.AddressLine1"] = "\"Shared home\"", ["Address.AddressLine2"] = "\"Extra line\"", ["Address.PostalCode"] = "\"778787\"" };
+		AdmissionSiblingRegistrationPrefillPolicy.MergeHomeAddress(Target(), form, source, new HashSet<string> { "LINE_1" }, result);
+		Value(result, "LINE_1").ShouldBe(existingLine);
+		result.AutoFilledFieldCodes.ShouldBe(fillsPostalCode ? ["PIN"] : Array.Empty<string>());
+	}
+
 	private static AdmissionApplicant Target() => new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Child", null, null, null, null, null, Guid.NewGuid());
 	private static AdmissionFormFieldDto Field(string code, string key, bool readOnly = false, bool custom = false) => new()
 		{ Code = code, BindingKey = key, BindingType = custom ? AdmissionFormBindingType.Custom : AdmissionFormBindingType.System, ReadOnly = readOnly };

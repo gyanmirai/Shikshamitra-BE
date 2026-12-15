@@ -49,7 +49,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         await ConfigureOfferingReadinessAsync(offering, cycle.AcademicYearId, prepareAccess, automatic);
         var applicant = await CreateCertificationApplicantAsync(name, true, true, null);
         var application = await StartFixtureApplicationAsync(applicant.Id, offering.Id);
-        await _applicationAppService.SubmitAsync(application.Id);
+        var submitted = await _applicationAppService.SubmitAsync(application.Id);
+        submitted.ValidationErrors.ShouldBeEmpty();
         if (documents == null) application = await CompleteOnboardingDecisionAsync(application.Id);
         return new AdmissionCertificationFixture(applicant, offering, application, null);
     }

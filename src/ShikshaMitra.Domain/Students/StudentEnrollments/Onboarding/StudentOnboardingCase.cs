@@ -127,12 +127,14 @@ public partial class StudentOnboardingCase : FullAuditedAggregateRoot<Guid>, IMu
 		AssignedToUserId = userId;
 	}
 
-	public void RecordPlacement(Guid divisionId, Guid reservationId, DateTime at)
+	public void RecordPlacement(Guid divisionId, Guid? reservationId, DateTime at)
 	{
 		EnsureEditable();
 		Start(at);
 		DivisionId = Check.NotDefaultOrNull<Guid>(divisionId, nameof(divisionId));
-		SeatReservationId = Check.NotDefaultOrNull<Guid>(reservationId, nameof(reservationId));
+		SeatReservationId = reservationId.HasValue
+			? Check.NotDefaultOrNull<Guid>(reservationId.Value, nameof(reservationId))
+			: null;
 		Status = StudentOnboardingStatus.InProgress;
 		ReadyAt = null;
 	}
@@ -176,7 +178,7 @@ public partial class StudentOnboardingCase : FullAuditedAggregateRoot<Guid>, IMu
 	public void MarkReady(DateTime at)
 	{
 		EnsureEditable();
-		if (!DivisionId.HasValue || !SeatReservationId.HasValue || !RollNumber.HasValue)
+		if (!DivisionId.HasValue || !RollNumber.HasValue)
 			throw new BusinessException(StudentOnboardingErrorCodes.RequiredStepsIncomplete);
 		Status = StudentOnboardingStatus.ReadyForActivation;
 		ReadyAt = at.ToUniversalTime();
@@ -229,6 +231,7 @@ public partial class StudentOnboardingCase : FullAuditedAggregateRoot<Guid>, IMu
 		if (Status != StudentOnboardingStatus.ReadyForActivation)
 			throw new BusinessException(StudentOnboardingErrorCodes.RequiredStepsIncomplete);
 		StudentEnrollmentId = Check.NotDefaultOrNull<Guid>(studentEnrollmentId, nameof(studentEnrollmentId));
+		SeatReservationId = null;
 		Status = StudentOnboardingStatus.Provisioning;
 		CompletedAt = null;
 		LastError = null;

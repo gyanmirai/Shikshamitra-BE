@@ -8,7 +8,7 @@ using ShikshaMitra.HR.Employees;
 
 namespace ShikshaMitra.EntityFrameworkCore.Students.StudentEnrollments.Admissions;
 
-public class AdmissionAssessmentConfiguration : IEntityTypeConfiguration<AdmissionAssessmentSession>, IEntityTypeConfiguration<AdmissionAssessmentAttempt>, IEntityTypeConfiguration<AdmissionAssessmentSessionScope>, IEntityTypeConfiguration<AdmissionAssessmentBookingBatch>
+public class AdmissionAssessmentConfiguration : IEntityTypeConfiguration<AdmissionAssessmentSession>, IEntityTypeConfiguration<AdmissionAssessmentAttempt>, IEntityTypeConfiguration<AdmissionAssessmentSessionScope>, IEntityTypeConfiguration<AdmissionAssessmentBookingBatch>, IEntityTypeConfiguration<AdmissionAssessmentSlotTemplate>
 {
 	public void Configure(EntityTypeBuilder<AdmissionAssessmentSession> builder)
 	{
@@ -22,13 +22,26 @@ public class AdmissionAssessmentConfiguration : IEntityTypeConfiguration<Admissi
 		builder.Property(item => item.SessionType).HasMaxLength(24).HasDefaultValue("exam").IsRequired();
 		builder.HasIndex(item => new { item.TenantId, item.RoomId, item.StartsAt });
 		builder.HasIndex(item => new { item.TenantId, item.InterviewerId, item.StartsAt });
+		builder.HasIndex(item => new { item.TenantId, item.SlotTemplateId, item.RoomId, item.StartsAt })
+			.HasDatabaseName("IX_AssessmentSessions_Slot_Room_Start");
 		builder.HasMany(item => item.Scopes).WithOne().HasForeignKey(item => item.SessionId).OnDelete(DeleteBehavior.Cascade);
 		builder.HasOne<Room>().WithMany().HasForeignKey(item => item.RoomId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<RoomReservation>().WithMany().HasForeignKey(item => item.RoomReservationId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<Employee>().WithMany().HasForeignKey(item => item.InterviewerId).OnDelete(DeleteBehavior.Restrict);
+		builder.HasOne<AdmissionAssessmentSlotTemplate>().WithMany().HasForeignKey(item => item.SlotTemplateId)
+			.OnDelete(DeleteBehavior.Restrict).HasConstraintName("FK_AssessmentSessions_SlotTemplates_SlotTemplateId");
 		builder.HasIndex(item => new { item.TenantId, item.AdmissionOfferingId, item.WorkflowStageDefinitionId, item.StartsAt }).HasDatabaseName("IX_AssessmentSessions_Offering_Stage_Start");
 		builder.HasOne<AdmissionOffering>().WithMany().HasForeignKey(item => item.AdmissionOfferingId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<AdmissionWorkflowStageDefinition>().WithMany().HasForeignKey(item => item.WorkflowStageDefinitionId).OnDelete(DeleteBehavior.Restrict);
+	}
+	public void Configure(EntityTypeBuilder<AdmissionAssessmentSlotTemplate> builder)
+	{
+		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "AdmissionAssessmentSlotTemplates", ShikshaMitraConsts.DbSchema);
+		builder.ConfigureByConvention();
+		builder.Property(item => item.IsDeleted).ValueGeneratedNever().HasDefaultValue(false);
+		builder.Property(item => item.Name).HasMaxLength(128).IsRequired();
+		builder.Property(item => item.AssessmentType).HasMaxLength(24).IsRequired();
+		builder.HasIndex(item => new { item.TenantId, item.StartsAt, item.Name }).HasDatabaseName("IX_AssessmentSlotTemplates_Tenant_Start_Name");
 	}
 	public void Configure(EntityTypeBuilder<AdmissionAssessmentSessionScope> builder)
 	{

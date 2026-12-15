@@ -159,7 +159,7 @@ namespace ShikshaMitra.Migrations
                     "BoardId" = COALESCE(NULLIF(("ExtraProperties"::jsonb ->> 'BoardId'), '')::uuid, "BoardId"),
                     "EducationMediumId" = COALESCE(NULLIF(("ExtraProperties"::jsonb ->> 'EducationMediumId'), '')::uuid, "EducationMediumId"),
                     "StandardId" = COALESCE(NULLIF(("ExtraProperties"::jsonb ->> 'StandardId'), '')::uuid, "StandardId"),
-                    "DivisionId" = COALESCE(NULLIF(("ExtraProperties"::jsonb ->> 'DivisionId'), '')::uuid, "DivisionId")
+                    "DivisionId" = COALESCE(NULLIF(("ExtraProperties"::jsonb ->> 'DivisionId'), '')::uuid, "DivisionId");
                 """);
 
             // Existing assignments predate policy snapshots, but their academic year can be
@@ -171,7 +171,7 @@ namespace ShikshaMitra.Migrations
                 INNER JOIN "Finance_FeeStructureMetadatas" AS fsm
                     ON fsm."Id" = fs."FeeStructureMetadataId"
                 WHERE sfs."FeeStructureStandardId" = fs."Id"
-                  AND fsm."AcademicYearId" IS NOT NULL
+                  AND fsm."AcademicYearId" IS NOT NULL;
                 """);
 
             // NetAmount is the aggregate credit balance and already included historical
@@ -180,7 +180,7 @@ namespace ShikshaMitra.Migrations
                 UPDATE "Finance_DueFees"
                 SET "ConcessionAmount" = GREATEST(
                     0,
-                    "NetAmount" - "AdjustmentCreditAmount")
+                    "NetAmount" - "AdjustmentCreditAmount");
                 """);
 
             // Fee-head applicability now belongs to each fee-structure attachment. Existing

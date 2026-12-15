@@ -26,8 +26,13 @@ public class SchoolDocument : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void UpdateDetails(string name, SchoolDocumentCategory category, string? notes, string expectedStamp)
 	{
-		if (ConcurrencyStamp != expectedStamp) throw new AbpDbConcurrencyException();
+		EnsureConcurrencyStamp(expectedStamp);
 		SetDetails(name, category, notes);
+	}
+
+	public void EnsureConcurrencyStamp(string expectedStamp)
+	{
+		if (ConcurrencyStamp != expectedStamp) throw new AbpDbConcurrencyException();
 	}
 
 	private void SetDetails(string name, SchoolDocumentCategory category, string? notes)

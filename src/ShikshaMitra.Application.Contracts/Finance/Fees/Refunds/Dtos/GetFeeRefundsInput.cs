@@ -6,6 +6,7 @@ namespace ShikshaMitra.Finance.Fees.FeeRefund.Dtos;
 
 public class GetFeeRefundsInput : PagedAndSortedResultRequestDto, IFinanceClassDivisionFilter
 {
+    public bool AwaitingMyReview { get; set; }
     public Guid? AcademicYearId { get; set; }
     public Guid? StudentId { get; set; }
     public Guid? BoardId { get; set; }

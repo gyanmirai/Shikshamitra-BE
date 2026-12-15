@@ -22,11 +22,11 @@ public class DashboardCollectionsFocusReader(FinanceScopeAccessService scope, IR
 	StudentScopeAccessService studentScope, IRepository<FeePaymentReceipt, Guid> receipts,
 	IRepository<FeeRecordMetadata, Guid> transactions) : ApplicationService
 {
-	public async Task FillAsync(DashboardFocusDto focus, DashboardSummaryDto summary, Guid year)
+	public async Task FillAsync(DashboardFocusDto focus, DashboardSummarySliceContext context, Guid year)
 	{
-		var from = DateOnly.ParseExact(summary.DateRange.From!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-		var to = DateOnly.ParseExact(summary.DateRange.To!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
-		var evidence = await ReadConfirmedAsync(year, from, to);
+		var from = DateOnly.ParseExact(context.DateRange.From!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+		var to = DateOnly.ParseExact(context.DateRange.To!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+		var evidence = await ReadConfirmedAsync(context, year, from, to);
 		var rows = evidence.Receipts;
 		focus.PeriodLabel = $"{from:dd MMM yyyy} – {to:dd MMM yyyy}";
 		if (evidence.UnavailableReason != null) { focus.Message = evidence.UnavailableReason; return; }
@@ -35,6 +35,18 @@ public class DashboardCollectionsFocusReader(FinanceScopeAccessService scope, IR
 		focus.Series = [new("confirmed", "Confirmed fee collection", rows.GroupBy(x => x.ReceiptDate).OrderBy(x => x.Key)
 			.Select(g => new DashboardFocusPointDto(g.Key.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), g.Key.ToString("dd MMM", CultureInfo.InvariantCulture), g.Sum(x => x.FeePaidAmount))).ToList())];
 		focus.Metrics = [new("collected", "Confirmed fee amount", rows.Sum(x => x.FeePaidAmount), "INR"), new("receipts", "Final fee receipts", rows.Count, "count")];
+	}
+
+	internal async Task<DashboardCollectionReadResult> ReadConfirmedAsync(
+		DashboardSummarySliceContext context, Guid year, DateOnly from, DateOnly to)
+	{
+		var key = (CurrentTenant.Id, CurrentUser.Id, year, from, to);
+		if (context.ConfirmedCollections.TryGetValue(key, out var cached))
+			return cached;
+
+		var result = await ReadConfirmedAsync(year, from, to);
+		context.ConfirmedCollections[key] = result;
+		return result;
 	}
 
 	public async Task<DashboardCollectionReadResult> ReadConfirmedAsync(Guid year, DateOnly from, DateOnly to)

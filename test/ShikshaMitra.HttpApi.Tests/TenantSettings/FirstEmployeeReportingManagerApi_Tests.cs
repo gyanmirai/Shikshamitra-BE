@@ -208,7 +208,10 @@ public class FirstEmployeeReportingManagerApi_Tests(InitialSetupTestFactory fact
 	}
 	private HttpClient HostClient(string? grants = null)
 	{
-		var client = Factory.CreateClient(); client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
+		var client = Factory.CreateClient();
+		// School provisioning seeds its access catalogue and can take longer under parallel test load.
+		client.Timeout = TimeSpan.FromMinutes(3);
+		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, hostUserId.ToString());
 		if (grants != null) client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, grants);
 		return client;

@@ -21,13 +21,14 @@ public class LeavePolicyImpactPopulationReader(
 	public async Task<LeaveImpactPopulation> ReadAsync(LeavePolicyImpactRequest input,
 		IReadOnlyList<LeavePolicy> policies, DateTime from, DateTime to)
 	{
-		var employeeQuery = (await employees.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id &&
+		var tenantId = CurrentTenant.Id;
+		var employeeQuery = (await employees.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
 			(!x.EmployeeStatusType.HasValue || x.EmployeeStatusType == EmployeeStatusType.Active));
 		if (await AsyncExecuter.CountAsync(employeeQuery) > 10000)
 			throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 		var staff = await AsyncExecuter.ToListAsync(employeeQuery.OrderBy(x => x.Id));
 		var boundaryRows = await AsyncExecuter.ToListAsync((await assignments.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == input.AcademicYearId && x.IsActive &&
+			.Where(x => x.TenantId == tenantId && x.AcademicYearId == input.AcademicYearId && x.IsActive &&
 				x.EffectiveFrom <= to && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= from))
 			.OrderBy(x => x.Id)
 			.Select(x => new { x.Id, x.EffectiveFrom, x.EffectiveTo, x.ConcurrencyStamp }));

@@ -8,8 +8,6 @@ using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicYears;
-using ShikshaMitra.TenantSettings.Divisions;
-using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Data;
@@ -19,7 +17,7 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Mobile;
 
-public record MobilePlacement(Student Student, AcademicYear Year, Guid StandardId, Guid DivisionId, string StandardName, string DivisionName, int? RollNumber, Guid MediumId, bool IsGuardian);
+public record MobilePlacement(Student Student, AcademicYear Year, Guid StandardId, Guid DivisionId, string StandardName, string DivisionName, int? RollNumber, Guid MediumId, bool IsGuardian, DateTime? AdmissionEffectiveDate);
 
 [Authorize]
 [RemoteService(false)]
@@ -27,8 +25,7 @@ public class MobileAcademicContextAppService(
 	StudentPortalAccessService access,
 	IRepository<StudentEnrollment, Guid> enrollments,
 	IRepository<AcademicYear, Guid> years,
-	IRepository<Standard, Guid> standards,
-	IRepository<Division, Guid> divisions,
+	AcademicStudentPlacementReader placementReader,
 	IRepository<AssignedSubject, Guid> assignedSubjects,
 	IRepository<StudentElectiveSelection, Guid> electives,
 	IDataFilter filter) : ApplicationService, IMobileAcademicContextAppService, ITransientDependency
@@ -36,41 +33,29 @@ public class MobileAcademicContextAppService(
 	public static DateTime SchoolToday => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow,
 		TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")).Date;
 
-	public async Task<MobilePlacement> ResolveAsync(MobileAcademicInput input)
+	public async Task<MobilePlacement> ResolveAsync(MobileAcademicInput input, DateOnly? academicDate = null)
 	{
 		var student = await access.ResolveStudentAsync(input.StudentId);
 		var available = await GetYearsForStudentAsync(student);
-		var matchingYears = available.Where(x => input.AcademicYearId.HasValue ? x.Id == input.AcademicYearId : x.StartDate.Date <= SchoolToday && x.EndDate.Date >= SchoolToday).ToList();
-		if (matchingYears.Count > 1) throw Invalid("The current academic year is ambiguous.");
+		var today = SchoolToday;
+		var date = academicDate?.ToDateTime(TimeOnly.MinValue) ?? today;
+		var matchByDate = academicDate.HasValue || !input.AcademicYearId.HasValue;
+		var matchingYears = available.Where(year =>
+			(!input.AcademicYearId.HasValue || year.Id == input.AcademicYearId) &&
+			(!matchByDate || year.StartDate.Date <= date && year.EndDate.Date >= date)).ToList();
+		if (matchingYears.Count > 1)
+			throw Invalid(academicDate.HasValue ? "The academic year for the requested date is ambiguous." : "The current academic year is ambiguous.");
 		var year = matchingYears.SingleOrDefault();
 		if (year == null) throw Invalid("Select an enrolled academic year.");
-		List<StudentEnrollment> history;
-		using (filter.Disable<ISoftDelete>())
-			history = await enrollments.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == student.Id && x.AcademicYearId == year.Id);
-		var matches = history.Where(x => !x.IsDeleted && (x.IsActive || year.EndDate.Date < SchoolToday)).ToList();
-		if (matches.Count > 1) throw Invalid("The student enrollment is ambiguous.");
-		var enrollment = matches.SingleOrDefault();
-		var legacy = history.Count == 0 && student.AcademicYearId == year.Id &&
-			student.Status is StudentLifeCycleStatusEnum.Admission or StudentLifeCycleStatusEnum.Enrolled;
-		if (enrollment == null && !legacy) throw Invalid("No active enrollment is available.");
-		var standardId = enrollment?.StandardId ?? (legacy ? student.StandardId : null);
-		var divisionId = enrollment?.DivisionId ?? (legacy ? student.DivisionId : null);
-		if (!standardId.HasValue || !divisionId.HasValue) throw Invalid("No class assignment is available.");
-		var standard = await AsyncExecuter.FirstOrDefaultAsync((await standards.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && x.Id == standardId && x.EducationMediumStage.TenantId == CurrentTenant.Id &&
-				x.EducationMediumStage.EducationMedium.TenantId == CurrentTenant.Id && x.EducationMediumStage.EducationMedium.EducationBoard.TenantId == CurrentTenant.Id)
-			.Select(x => new { x.Name, MediumId = x.EducationMediumStage.EducationMediumId,
-				YearId = x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId }));
-		var division = await divisions.FindAsync(x => x.TenantId == CurrentTenant.Id && x.Id == divisionId && x.StandardId == standardId);
-		if (standard == null || division == null || standard.YearId != year.Id || legacy && standard.MediumId != student.AcademicMediumId)
-			throw Invalid("The class assignment does not match the academic year and medium.");
+		var placement = await placementReader.ReadAsync(student, year, today);
+		if (placement.Placement == null) throw Invalid(placement.Reason!);
 		var guardian = (await access.GetMyStudentsAsync()).Any(x => x.StudentId == student.Id && x.AccountType == "guardian");
-		return new(student, year, standardId.Value, divisionId.Value, standard.Name, division.Name, enrollment?.RollNumber ?? (legacy ? student.RollNo : null), standard.MediumId, guardian);
+		return placement.Placement with { IsGuardian = guardian };
 	}
 
-	public async Task<MobileContextDto> GetAsync(MobileAcademicInput input)
+	public async Task<MobileContextDto> GetAsync(MobileContextInput input)
 	{
-		var p = await ResolveAsync(input);
+		var p = await ResolveAsync(input, input.AcademicDate);
 		return new(new(p.Student.Id, Name(p.Student), p.StandardId, p.StandardName, p.DivisionId, p.DivisionName, p.RollNumber),
 			MapYear(p.Year), (await GetYearsForStudentAsync(p.Student)).Select(MapYear).ToList());
 	}
@@ -106,7 +91,14 @@ public class MobileAcademicContextAppService(
 	{
 		if (input.PageNumber < 1 || input.PageSize is < 1 or > 100) throw Invalid("Supply a valid page and a page size between 1 and 100.");
 		var list = rows.ToList();
-		return new() { StudentId = p.Student.Id, AcademicYearId = p.Year.Id, Items = list.Skip((int)Math.Min((long)(input.PageNumber - 1) * input.PageSize, int.MaxValue)).Take(input.PageSize).ToList(),
-			TotalCount = list.Count, PageNumber = input.PageNumber, PageSize = input.PageSize };
+		return new()
+		{
+			StudentId = p.Student.Id,
+			AcademicYearId = p.Year.Id,
+			Items = list.Skip((int) Math.Min((long) (input.PageNumber - 1) * input.PageSize, int.MaxValue)).Take(input.PageSize).ToList(),
+			TotalCount = list.Count,
+			PageNumber = input.PageNumber,
+			PageSize = input.PageSize
+		};
 	}
 }

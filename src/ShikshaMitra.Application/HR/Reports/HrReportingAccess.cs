@@ -23,9 +23,14 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 		if (user == null || !user.IsActive || user.TenantId != tenant.Id) throw new AbpAuthorizationException();
 		var roleIds = user.Roles.Select(x => x.RoleId).ToArray();
 		var currentRoles = await roles.GetListAsync(x => Enumerable.Contains(roleIds, x.Id));
-		var claims = new List<Claim> { new(AbpClaimTypes.UserId, userId.ToString()), new(AbpClaimTypes.UserName, user.UserName) };
-		if (tenant.Id.HasValue) claims.Add(new(AbpClaimTypes.TenantId, tenant.Id.Value.ToString()));
-		claims.AddRange(currentRoles.Select(x => new Claim(AbpClaimTypes.Role, x.Name)));
+		return CreatePrincipal(userId, user.UserName, tenant.Id, currentRoles.Select(role => role.Name));
+	}
+
+	internal static ClaimsPrincipal CreatePrincipal(Guid userId, string userName, Guid? tenantId, IEnumerable<string> roleNames)
+	{
+		var claims = new List<Claim> { new(AbpClaimTypes.UserId, userId.ToString()), new(AbpClaimTypes.UserName, userName) };
+		if (tenantId.HasValue) claims.Add(new(AbpClaimTypes.TenantId, tenantId.Value.ToString()));
+		claims.AddRange(roleNames.Select(name => new Claim(AbpClaimTypes.Role, name)));
 		return new ClaimsPrincipal(new ClaimsIdentity(claims, "Reporting", AbpClaimTypes.UserName, AbpClaimTypes.Role));
 	}
 	public async Task<bool> CanReadAsync(string dataset, Guid userId)
@@ -39,11 +44,9 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 			"leave" or "leave_balances" => ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View,
 			"payroll_statement" or "payroll_register" or "payroll" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View,
 			"policies" => ShikshaMitraSubmodulePermissions.HR.Policies.View,
-			"performance" => ShikshaMitraSubmodulePermissions.HR.ProfessionalManagement.View,
 			_ => ""
 		};
-		return !string.IsNullOrEmpty(permission) && (await permissions.IsGrantedAsync(principal, permission)
-			|| (dataset == "performance" && await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.View)));
+		return !string.IsNullOrEmpty(permission) && await permissions.IsGrantedAsync(principal, permission);
 	}
 	public async Task EnsureAsync(string dataset, Guid userId)
 	{
@@ -52,8 +55,7 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 	public async Task<bool> CanReadConfidentialAsync(Guid userId)
 	{
 		var principal = await PrincipalAsync(userId);
-		return await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.ProfessionalManagement.View)
-			|| await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.ViewConfidentialOutcome);
+		return await permissions.IsGrantedAsync(principal, ShikshaMitraSubmodulePermissions.HR.PerformanceManagement.ViewConfidentialOutcome);
 	}
 	public async Task EnsureDesignAsync(HrReportDesignDto definition, Guid userId)
 	{

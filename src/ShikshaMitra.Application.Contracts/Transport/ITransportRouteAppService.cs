@@ -13,6 +13,9 @@ public interface ITransportRouteAppService
 	Task<TransportRouteDto> UpdateAsync(Guid routeId, Guid academicMediumId, CreateUpdateTransportRouteDto input);
 	Task<List<TransportRouteStopDto>> GetStopsAsync(Guid routeId, Guid academicMediumId);
 	Task<List<TransportRouteStopDto>> AssignStopsAsync(Guid routeId, Guid academicMediumId, AssignTransportRouteStopsDto input);
+	Task<TransportRouteStopDistanceDto?> GetPricingDistanceAsync(Guid routeId, Guid academicYearId, Guid academicMediumId, Guid stopId);
+	Task<TransportRouteStopDistanceDto> SavePricingDistanceAsync(Guid routeId, Guid academicYearId, Guid academicMediumId,
+		Guid stopId, TransportRouteStopDistanceInputDto input);
 	Task<TransportRouteDto> ChangeStatusAsync(Guid routeId, Guid academicMediumId, ChangeTransportStatusDto input);
 	Task<TransportRouteAssignmentDto?> GetVehicleAssignmentAsync(Guid routeId, Guid academicMediumId);
 	Task<TransportRouteAssignmentDto> AssignVehicleAsync(Guid routeId, Guid academicMediumId, AssignTransportRouteVehicleDto input);

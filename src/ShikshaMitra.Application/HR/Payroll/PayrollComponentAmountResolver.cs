@@ -6,16 +6,6 @@ using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll;
 
-internal sealed record PayrollComponentAmountLine<TMaster>(
-	Guid? Id,
-	Guid? ComponentId,
-	string? Name,
-	decimal? Amount,
-	bool IsTemp,
-	bool? UsesMasterValue,
-	TMaster? Master)
-	where TMaster : class;
-
 internal static class PayrollComponentAmountResolver
 {
 	public static Dictionary<Guid, decimal> ResolveEarningAmounts(

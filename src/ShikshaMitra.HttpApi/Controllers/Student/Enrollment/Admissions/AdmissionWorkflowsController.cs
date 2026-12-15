@@ -50,6 +50,14 @@ public class AdmissionWorkflowsController(IAdmissionWorkflowAppService appServic
 	[HttpPost("{id:guid}/validate-preview")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Validate)]
 	public async Task<Result<AdmissionWorkflowValidationResultDto>> ValidatePreview(Guid id, AdmissionWorkflowValidationPreviewDto input) => Result.Success(await appService.ValidatePreviewAsync(id, input));
+	[HttpGet("{id:guid}/publication-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
+	public async Task<Result<AdmissionPublicationImpactDto>> GetPublicationImpactAsync(Guid id) =>
+		Result.Success(await appService.GetPublicationImpactAsync(id));
+	[HttpPost("{id:guid}/apply-version")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
+	public async Task<Result<AdmissionWorkflowDto>> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input) =>
+		Result.Success(await appService.ApplyVersionAsync(id, input));
 	[HttpPost("{id:guid}/publish")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
 	public async Task<Result<AdmissionWorkflowDto>> Publish(Guid id, [FromQuery] string? concurrencyStamp = null) => Result.Success(await appService.PublishAsync(id, concurrencyStamp));
@@ -77,9 +85,6 @@ public class AdmissionWorkflowsController(IAdmissionWorkflowAppService appServic
 	[HttpGet("{id:guid}/versions")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.View)]
 	public async Task<Result<System.Collections.Generic.List<AdmissionWorkflowDto>>> GetVersionHistory(Guid id) => Result.Success(await appService.GetVersionHistoryAsync(id));
-	[HttpGet("{id:guid}/usage")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.ViewUsage)]
-	public async Task<Result<AdmissionWorkflowUsageDto>> GetUsage(Guid id) => Result.Success(await appService.GetUsageAsync(id));
 	[HttpGet("stage-types")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.View)]
 	public async Task<Result<System.Collections.Generic.IReadOnlyList<AdmissionWorkflowStageTypeMetadataDto>>> GetStageTypes() => Result.Success(await appService.GetStageTypesAsync());

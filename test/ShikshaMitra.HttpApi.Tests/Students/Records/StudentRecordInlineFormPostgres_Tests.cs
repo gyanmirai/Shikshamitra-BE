@@ -72,7 +72,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		output.WriteLine("Real PostgreSQL HTTP snapshot -> single Mother.Mobile edit -> Applied/replay/readback; existing father preserved, immutable source unchanged, one Correction and guardian review persisted.");
 	}
 
-	private async Task<InlineFormPostgresFixture> SeedInlineFormPostgresAsync()
+	private async Task<InlineFormPostgresFixture> SeedInlineFormPostgresAsync(int rollNumber = 7)
 	{
 		var offering = await SeedAdmissionReturnConcurrencyOfferingAsync(
 			new Fixture(factory.SeededAcademicYearId, Guid.Empty, Guid.Empty, Guid.Empty, Guid.Empty, []), AdmissionEntryMode.DirectRegistration);
@@ -88,7 +88,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 			StudentFamilyContactSelection.Select(student, "father", family);
 			await services.GetRequiredService<IStudentRepository>().UpdateAsync(student, true);
 			await services.GetRequiredService<IRepository<StudentFamilyDetail, Guid>>().InsertAsync(family, true);
-			var admissionFamily = new AdmissionFamily(Guid.NewGuid(), TenantId, "INLINE-PG-FAMILY");
+			var admissionFamily = new AdmissionFamily(Guid.NewGuid(), TenantId, $"INLINE-PG-{Guid.NewGuid():N}");
 			await services.GetRequiredService<IRepository<AdmissionFamily, Guid>>().InsertAsync(admissionFamily, true);
 			var applicant = new AdmissionApplicant(Guid.NewGuid(), TenantId, admissionFamily.Id, "Inline", null, "Provider", null, null, null, student.Id);
 			await services.GetRequiredService<IRepository<AdmissionApplicant, Guid>>().InsertAsync(applicant, true);
@@ -150,9 +150,9 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 				"inline-pg-" + Guid.NewGuid().ToString("N"), null, DateTime.UtcNow.AddDays(3));
 			await services.GetRequiredService<IRepository<StudentOnboardingCase, Guid>>().InsertAsync(onboarding, true);
 			var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, student.Id, factory.SeededAcademicYearId,
-				student.StandardId, student.DivisionId, 7, onboarding.Id);
+				student.StandardId, student.DivisionId, rollNumber, onboarding.Id);
 			await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment, true);
-			onboarding.CompleteHistoricalImport(enrollment.Id, student.DivisionId, 7, DateTime.UtcNow);
+			onboarding.CompleteHistoricalImport(enrollment.Id, student.DivisionId, rollNumber, DateTime.UtcNow);
 			await services.GetRequiredService<IRepository<StudentOnboardingCase, Guid>>().UpdateAsync(onboarding, true);
 			application.FinalizeApprovedAdmission(student.Id, onboarding.Id, DateTime.UtcNow);
 			await services.GetRequiredService<IRepository<AdmissionApplication, Guid>>().UpdateAsync(application, true);

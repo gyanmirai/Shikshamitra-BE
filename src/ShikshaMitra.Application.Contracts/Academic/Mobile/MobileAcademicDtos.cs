@@ -13,6 +13,11 @@ public class MobileAcademicInput
 	public Guid? AcademicYearId { get; set; }
 }
 
+public sealed class MobileContextInput : MobileAcademicInput
+{
+	public DateOnly? AcademicDate { get; set; }
+}
+
 public class MobileListInput : MobileAcademicInput
 {
 	[Range(1, int.MaxValue)] public int PageNumber { get; set; } = 1;
@@ -115,6 +120,7 @@ public class MobileAbsenceInput : MobileAcademicInput
 
 public class MobileChapterDto
 {
+	public List<string> TeacherNames { get; set; } = [];
 	public Guid Id { get; set; }
 	public Guid StandardId { get; set; }
 	public Guid SubjectId { get; set; }
@@ -148,9 +154,13 @@ public class MobileChapterDto
 public record MobileChapterSummaryDto(int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, int CoveragePercentage);
 public class MobileChapterPageDto : MobilePage<MobileChapterDto>
 {
+	public List<string> TeacherNames { get; set; } = [];
 	public MobileChapterSummaryDto Summary { get; set; } = new(0, 0, 0, 0, 0);
 }
-public record MobileSubjectProgressDto(Guid Id, string Name, string Code, int CoveragePercentage, int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, string? Color = null);
+public record MobileSubjectProgressDto(Guid Id, string Name, string Code, int CoveragePercentage, int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, string? Color = null)
+{
+	public List<string> TeacherNames { get; init; } = [];
+}
 public record MobileSyllabusDto(Guid StudentId, Guid AcademicYearId, string StudentName, string Grade, int OverallCoveragePercentage, int ChaptersCovered, int TotalChapters, List<MobileSubjectProgressDto> Subjects);
 
 public class MobileExamSubjectDto
@@ -166,7 +176,14 @@ public class MobileExamSubjectDto
 	public string? Notes { get; set; }
 }
 public record MobileExamDto(Guid Id, string Title, string AcademicYear, string ClassName, string Status, string ResultStatus, int DaysUntilStart, List<MobileExamSubjectDto> Schedule);
-public record MobileSeatingDto(string Availability, string? RoomName, int? SeatNumber, string? Building, int? RollNumber);
+public record MobileSeatPositionDto(int SeatNumber, int Row, int Column, int Position);
+public record MobileSeatingDto(
+	string Availability,
+	string? RoomName,
+	int? SeatNumber,
+	string? Building,
+	int? RollNumber,
+	List<MobileSeatPositionDto>? Seats = null);
 public class MobileResultDto
 {
   public string StudentName { get; set; } = "";
@@ -193,7 +210,7 @@ public record MobileDashboardDto(Guid StudentId, Guid AcademicYearId, int Pendin
 
 public interface IMobileAcademicContextAppService : IApplicationService
 {
-	Task<MobileContextDto> GetAsync(MobileAcademicInput input);
+	Task<MobileContextDto> GetAsync(MobileContextInput input);
 }
 public interface IMobileHomeworkAppService : IApplicationService
 {

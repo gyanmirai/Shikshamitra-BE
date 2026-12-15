@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Communication.Settings;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -14,6 +15,8 @@ public class CommunicationApprovalRule : FullAuditedAggregateRoot<Guid>, IMultiT
 	public CommunicationChannelType? Channel { get; set; }
 	public int? MinimumAudienceSize { get; set; }
 	public CommunicationImportanceLevel? ImportanceLevel { get; set; }
+	public Guid? PriorityId { get; set; }
+	public CommunicationPriority? Priority { get; set; }
 	public bool RequiresApproval { get; set; } = true;
 
 	protected CommunicationApprovalRule()

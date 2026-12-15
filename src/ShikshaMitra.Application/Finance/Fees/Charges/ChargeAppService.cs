@@ -37,6 +37,7 @@ public partial class ChargeAppService(
 	FinanceReviewerAccessService financeReviewerAccessService,
 	ICurrentUser currentUser,
 	IUserScopeService userScopeService,
+	IClassTeacherAccessService classTeacherAccessService,
 	ChargeRequestManager chargeRequestManager,
 	ChargeAudienceResolver chargeAudienceResolver,
 	FinanceAuditWriter financeAuditWriter,

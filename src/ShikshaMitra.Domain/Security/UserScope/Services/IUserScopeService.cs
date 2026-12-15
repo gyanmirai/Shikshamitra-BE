@@ -23,6 +23,9 @@ public interface IUserScopeService
         CancellationToken cancellationToken = default
     );
 
+    /// <summary>Resolves explicit Security assignments without synchronization or reporting inheritance.</summary>
+    Task<UserScopeContext> GetAssignedAcademicScopeAsync(Guid userId, CancellationToken cancellationToken = default);
+
     /// <summary>Resolves multiple users with one reporting hierarchy and assignment read.</summary>
     Task<IReadOnlyDictionary<Guid, UserScopeContext>> GetUserScopesAsync(
         IReadOnlyCollection<Guid> userIds,

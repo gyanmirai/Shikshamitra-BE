@@ -49,8 +49,14 @@ public class InstituteReportExportJob(IInstituteReportJobRepository jobs, ICurre
 			var scopeHash = InstituteReportFiles.ScopeHash(await scopes.GetUserScopeAsync(user));
 			var report = await data.GenerateAsync(request, user, all: true);
 			var bytes = await files.CreateAsync(report, request);
-			await access.EnsureAsync(user, request.ReportType, generate: true, refresh: true);
-			if (scopeHash != InstituteReportFiles.ScopeHash(await scopes.GetUserScopeAsync(user))) throw new InvalidOperationException("Report scope changed during generation.");
+			// The rendering unit of work caches the scope used to read report rows.
+			using (var authorization = units.Begin(requiresNew: true, isTransactional: false))
+			{
+				await access.EnsureAsync(user, request.ReportType, generate: true, refresh: true);
+				if (scopeHash != InstituteReportFiles.ScopeHash(await scopes.GetUserScopeAsync(user)))
+					throw new InvalidOperationException("Report scope changed during generation.");
+				await authorization.CompleteAsync();
+			}
 			blob = $"institute-reports/{args.TenantId:N}/{args.JobId:N}/{scopeHash}/{Guid.NewGuid():N}";
 			await blobs.SaveAsync(blob, bytes, overrideExisting: false);
 			if (!await jobs.CompleteAsync(args.JobId, lease, blob, DateTime.UtcNow))

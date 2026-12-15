@@ -1,14 +1,10 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Shouldly;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
 using ShikshaMitra.Finance.Accounts;
@@ -21,6 +17,64 @@ namespace ShikshaMitra.Finance.Charges;
 [TestModule(TestTraits.Modules.Finance)]
 public class ChargeTableFilterApi_Tests(FinanceRoutingApiTestFactory factory) : ChargeApiTestsBase(factory)
 {
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Category_and_due_dates_filter_rows_and_every_tab_before_paging()
+	{
+		var (studentId, boardId) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
+		var categoryId = await ChargeTestHelper.CreateChargeCategoryAsync(Client, isApprovalRequired: true);
+		var otherCategoryId = await ChargeTestHelper.CreateChargeCategoryAsync(Client, isApprovalRequired: false);
+		var prefix = $"Charge-range-{Guid.NewGuid():N}";
+		var start = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(3), TimeSpan.Zero);
+		var end = start.AddDays(2);
+
+		async Task CreateAsync(Guid category, DateTimeOffset due, string suffix)
+		{
+			var input = ChargeTestHelper.BuildCreateDto(studentId, category);
+			input.ChargeName = $"{prefix}-{suffix}";
+			input.DueDate = due;
+			var created = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+			created.StatusCode.ShouldBe(HttpStatusCode.OK, await created.Content.ReadAsStringAsync());
+		}
+
+		await CreateAsync(categoryId, start.AddMinutes(-1), "before");
+		await CreateAsync(categoryId, start, "first");
+		await CreateAsync(categoryId, end.AddMinutes(-1), "last");
+		await CreateAsync(categoryId, end, "after");
+		await CreateAsync(otherCategoryId, start, "other");
+
+		var categories = await Client.GetFromJsonAsync<List<ChargeCategoryOption>>(
+			$"{BaseUrl}/category-options?academicYearId={Factory.SeededAcademicYearId}", JsonOptions);
+		categories.ShouldNotBeNull();
+		categories.Select(category => category.Id).ShouldContain(categoryId);
+		categories.Select(category => category.Id).ShouldContain(otherCategoryId);
+
+		var url = $"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}&search={prefix}" +
+			$"&boardId={boardId}&educationMediumId={Factory.SeededMediumId}" +
+			$"&standardId={Factory.SeededStandardId}&divisionId={Factory.SeededDivisionId}" +
+			$"&chargeCategoryId={categoryId}&dueDateFrom={Uri.EscapeDataString(start.ToString("O"))}" +
+			$"&dueDateBefore={Uri.EscapeDataString(end.ToString("O"))}";
+		var first = await Client.GetFromJsonAsync<ChargeListResponse>($"{url}&pageSize=1&sortBy=dueDate", JsonOptions);
+		first.ShouldNotBeNull();
+		first.TotalCount.ShouldBe(2);
+		first.PendingCount.ShouldBe(2);
+		first.InProcessCount.ShouldBe(0);
+		first.CompletedCount.ShouldBe(0);
+		first.RejectedCount.ShouldBe(0);
+		first.Items.Single().ChargeName.ShouldBe($"{prefix}-first");
+		var second = await Client.GetFromJsonAsync<ChargeListResponse>($"{url}&pageSize=1&page=2&sortBy=dueDate", JsonOptions);
+		second.ShouldNotBeNull();
+		second.Items.Single().ChargeName.ShouldBe($"{prefix}-last");
+		var inProcess = await Client.GetFromJsonAsync<ChargeListResponse>($"{url}&status=1", JsonOptions);
+		inProcess.ShouldNotBeNull();
+		inProcess.Items.ShouldBeEmpty();
+		inProcess.PendingCount.ShouldBe(2);
+
+		var invalid = await Client.GetAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}" +
+			$"&dueDateFrom={Uri.EscapeDataString(end.ToString("O"))}&dueDateBefore={Uri.EscapeDataString(start.ToString("O"))}");
+		invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task List_query_count_does_not_grow_per_displayed_charge()
@@ -37,55 +91,22 @@ public class ChargeTableFilterApi_Tests(FinanceRoutingApiTestFactory factory) : 
 		}
 
 		var url = $"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}&status=0&search={prefix}";
-		using var singleCapture = new ChargeListSqlCapture();
+		var routingFactory = (FinanceRoutingApiTestFactory)Factory;
+		var beforeSingle = routingFactory.ReadCommandCount;
 		var single = await Client.GetFromJsonAsync<ChargeListResponse>($"{url}-0", JsonOptions);
+		var singleCount = routingFactory.ReadCommandCount - beforeSingle;
 		single.ShouldNotBeNull();
 		single.TotalCount.ShouldBe(1);
-		var singleCount = singleCapture.Count;
 		singleCount.ShouldBeGreaterThan(0);
 
-		using var allCapture = new ChargeListSqlCapture();
+		var beforeAll = routingFactory.ReadCommandCount;
 		var all = await Client.GetFromJsonAsync<ChargeListResponse>(url, JsonOptions);
+		var allCount = routingFactory.ReadCommandCount - beforeAll;
 		all.ShouldNotBeNull();
 		all.TotalCount.ShouldBe(3);
 		all.Items.Count.ShouldBe(3);
-		(allCapture.Count - singleCount).ShouldBeLessThanOrEqualTo(4);
-	}
-
-	private sealed class ChargeListSqlCapture : IObserver<DiagnosticListener>,
-		IObserver<KeyValuePair<string, object?>>, IDisposable
-	{
-		private static readonly AsyncLocal<ChargeListSqlCapture?> Current = new();
-		private readonly IDisposable listener;
-		private readonly ChargeListSqlCapture? previous;
-		private readonly ConcurrentBag<IDisposable> subscriptions = [];
-		private int count;
-		public int Count => count;
-		public ChargeListSqlCapture()
-		{
-			previous = Current.Value;
-			Current.Value = this;
-			listener = DiagnosticListener.AllListeners.Subscribe(this);
-		}
-		public void OnNext(DiagnosticListener value)
-		{
-			if (value.Name == "Microsoft.EntityFrameworkCore")
-				subscriptions.Add(value.Subscribe(this, name => name == RelationalEventId.CommandExecuted.Name));
-		}
-		public void OnNext(KeyValuePair<string, object?> value)
-		{
-			if (Current.Value == this && value.Value is CommandExecutedEventData data &&
-				data.Command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
-				System.Threading.Interlocked.Increment(ref count);
-		}
-		public void OnCompleted() { }
-		public void OnError(Exception error) { }
-		public void Dispose()
-		{
-			Current.Value = previous;
-			listener.Dispose();
-			foreach (var subscription in subscriptions) subscription.Dispose();
-		}
+		allCount.ShouldBeGreaterThan(0);
+		(allCount - singleCount).ShouldBeLessThanOrEqualTo(4);
 	}
 
 	[Fact]

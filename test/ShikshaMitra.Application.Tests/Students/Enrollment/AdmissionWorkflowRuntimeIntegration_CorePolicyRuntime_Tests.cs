@@ -94,9 +94,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		}))).Code.ShouldBe(AdmissionApplicationErrorCodes.UnknownFormField);
 		var version = await _formAppService.CreateNewVersionAsync(fixture.Inquiry.Id);
 		var edit = JsonSerializer.Deserialize<CreateUpdateAdmissionFormDto>(JsonSerializer.Serialize(version))!;
-		edit.Sections.SelectMany(section => section.Fields).Single(field => field.BindingKey == "Inquiry.ParentRelationship").Label = "Updated relationship label";
+		edit.Description = "Revised inquiry instructions";
 		version = await _formAppService.UpdateAsync(version.Id, edit);
-		await _formAppService.PublishAsync(version.Id, version.ConcurrencyStamp);
+		await ApplyFormVersionAsync(version.Id);
 		var reopened = await _applicationAppService.GetFormAsync(application.Id);
 		JsonSerializer.Serialize(reopened.Definition).ShouldBe(frozen);
 		reopened.InquiryContextSections.SelectMany(section => section.Fields).Single(field => field.Code == relationship.Code).Label.ShouldBe("Relationship to student");

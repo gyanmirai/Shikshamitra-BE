@@ -39,7 +39,20 @@ public partial class StudentRecordChangeAppService(
 		var query = (await changes.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && studentQuery.Any(s => s.Id == x.StudentId));
 		if (input.StudentId.HasValue) query = query.Where(x => x.StudentId == input.StudentId);
 		if (input.AcademicYearId.HasValue) query = query.Where(x => x.AcademicYearId == input.AcademicYearId);
+		var section = input.Section?.Trim();
+		if (!string.IsNullOrEmpty(section)) query = query.Where(x => x.Section == section);
 		if (!string.IsNullOrEmpty(input.Status)) query = query.Where(x => x.Status == input.Status);
+		if (input.InProgressOnly) query = query.Where(x => x.Status == "Pending" || x.Status == "Approved" || x.Status == "Scheduled");
+		if (input.CreatedFrom is { } createdFrom)
+		{
+			var from = Clock.Kind == DateTimeKind.Utc ? createdFrom.UtcDateTime : createdFrom.LocalDateTime;
+			query = query.Where(x => x.CreationTime >= from);
+		}
+		if (input.CreatedBefore is { } createdBefore)
+		{
+			var before = Clock.Kind == DateTimeKind.Utc ? createdBefore.UtcDateTime : createdBefore.LocalDateTime;
+			query = query.Where(x => x.CreationTime < before);
+		}
 		if (input.ApprovableOnly) query = await FilterApprovableAsync(query);
 		var count = await AsyncExecuter.CountAsync(query);
 		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id)
@@ -58,17 +71,20 @@ public partial class StudentRecordChangeAppService(
 		var canApprove = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Approve);
 		var canCancel = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Cancel);
 		var actorNames = await GetActorNamesAsync(items.Select(x => x.RequestedBy).Concat(pageDecisions.Select(x => x.ActorId)).Distinct().ToArray());
+		var includeFamilyEmailRelationships = input.StudentId.HasValue && section == "family" && input.InProgressOnly;
 		foreach (var item in items) result.Add(await MapAsync(item, includePayload: false, pageStudents[item.StudentId],
 			yearPolicies[item.AcademicYearId], roles, pageDecisions.Where(x => x.ChangeId == item.Id).ToList(), canApprove, canCancel, actorNames,
-			pageStudents[item.StudentId].AcademicYearId is { } currentYear ? yearPolicies[currentYear] : defaultPolicy));
+			pageStudents[item.StudentId].AcademicYearId is { } currentYear ? yearPolicies[currentYear] : defaultPolicy,
+			includeFamilyEmailRelationships));
 		return new(count, result);
 	}
 	public async Task<StudentRecordChangeDto> GetAsync(Guid id) => await MapAsync(await GetScopedAsync(id), true);
 	public async Task<StudentRecordSectionSnapshotDto> GetSnapshotAsync(Guid studentId, string section)
 	{
+		if (section == PlacementSection) throw new BusinessException(StudentRecordsErrorCodes.PlacementChangeRetired);
 		if (section == StudentRecordGrNumberService.Section)
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create);
-		var allowed = await access.EnsureWritableAsync(studentId, section == "placement");
+		var allowed = await access.EnsureWritableAsync(studentId);
 		await EnsureVisibleAsync(allowed.Policy, section);
 		var json = await payloads.CaptureAsync(studentId, section);
 		if (section == StudentRecordGrNumberService.Section) await EnsureNoPendingGrAssignmentAsync(studentId);
@@ -90,18 +106,22 @@ public partial class StudentRecordChangeAppService(
 		return await CreateCoreAsync(input, true);
 	}
 
-	private async Task<StudentRecordChangeDto> CreateCoreAsync(CreateStudentRecordChangeDto input, bool joinAdmissionWork)
+	private async Task<StudentRecordChangeDto> CreateCoreAsync(CreateStudentRecordChangeDto input, bool joinAdmissionWork,
+		Guid? targetDivisionId = null, int? targetRollNumber = null)
 	{
-		try { return await CreateCoreInternalAsync(input, joinAdmissionWork); }
-		catch (Exception exception) when (input.Section == StudentRecordGrNumberService.Section &&
+		if (input.Section == PlacementSection && !targetDivisionId.HasValue && !targetRollNumber.HasValue)
+			throw new BusinessException(StudentRecordsErrorCodes.PlacementChangeRetired);
+		try { return await CreateCoreInternalAsync(input, joinAdmissionWork, targetDivisionId, targetRollNumber); }
+		catch (Exception exception) when ((input.Section is PlacementSection or StudentRecordGrNumberService.Section) &&
 			StudentRecordChangeApplication.IsUniqueConflict(exception))
-		{ return await CreateCoreInternalAsync(input, joinAdmissionWork); }
-		catch (Exception exception) when ((input.Section is "photo" or StudentRecordGrNumberService.Section) &&
+		{ return await CreateCoreInternalAsync(input, joinAdmissionWork, targetDivisionId, targetRollNumber); }
+		catch (Exception exception) when ((input.Section is PlacementSection or "photo" or StudentRecordGrNumberService.Section) &&
 			StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
 		{ throw new BusinessException("Students:Records:ConcurrencyConflict"); }
 	}
 
-	private async Task<StudentRecordChangeDto> CreateCoreInternalAsync(CreateStudentRecordChangeDto input, bool joinAdmissionWork)
+	private async Task<StudentRecordChangeDto> CreateCoreInternalAsync(CreateStudentRecordChangeDto input, bool joinAdmissionWork,
+		Guid? targetDivisionId, int? targetRollNumber)
 	{
 		Guid id;
 		using (var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true,
@@ -111,18 +131,39 @@ public partial class StudentRecordChangeAppService(
 			var grAssignment = input.Section == StudentRecordGrNumberService.Section;
 			if (grAssignment && (input.EffectiveAt.HasValue || input.CorrectsChangeId.HasValue))
 				throw new BusinessException("Students:Records:InvalidPayload");
-			var allowed = await access.EnsureWritableAsync(input.StudentId, input.Section == "placement");
+			var isDedicatedPlacement = targetDivisionId.HasValue || targetRollNumber.HasValue;
+			var allowed = await access.EnsureWritableAsync(input.StudentId, isDedicatedPlacement);
 			await EnsureVisibleAsync(allowed.Policy, input.Section);
 			var existing = await changes.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == input.StudentId && x.ClientKey == input.ClientKey);
 			var rawHash = input.Section == "custom-details" ? StudentRecordPayloadService.Hash(input.Payload.GetRawText()) : null;
 			if (input.Section == "custom-details" && await payloads.IsCustomMaskedAsync(input.StudentId))
 				throw new BusinessException("Students:Records:RestrictedFields");
-			var json = existing != null && input.Section == "custom-details" && existing.GetProperty<string>("CustomDetailsRequestHash") == rawHash
-				? StudentRecordPayloadService.Canonical(existing.PayloadJson)
-				: await payloads.ValidateAndNormalizeAsync(input.Section, input.Payload, input.StudentId);
+			string json;
+			string? placementBefore = null;
+			if (isDedicatedPlacement)
+			{
+				if (existing != null)
+					json = targetDivisionId is { } divisionId ? ValidateDivisionChangeRetry(existing, input, divisionId)
+						: ValidateRollNumberChangeRetry(existing, input, targetRollNumber!.Value);
+				else
+				{
+					var current = targetRollNumber.HasValue ? await PlacementService.GetRollNumberChangeSourceAsync(allowed.Student)
+						: await PlacementService.GetDivisionChangeSourceAsync(allowed.Student);
+					placementBefore = JsonSerializer.Serialize(current, StudentRecordPayloadService.JsonOptions);
+					if (StudentRecordPayloadService.Hash(placementBefore) != input.ExpectedSnapshot)
+						throw new BusinessException("Students:Records:StaleSnapshot");
+					var proposed = targetDivisionId is { } divisionTarget
+						? await PlacementService.PrepareDivisionChangeAsync(input.StudentId, current, divisionTarget)
+						: await PlacementService.PrepareRollNumberChangeAsync(allowed.Student, current, targetRollNumber!.Value, input.Reason);
+					json = StudentRecordPayloadService.Canonical(JsonSerializer.Serialize(proposed, StudentRecordPayloadService.JsonOptions));
+				}
+			}
+			else json = existing != null && input.Section == "custom-details" && existing.GetProperty<string>("CustomDetailsRequestHash") == rawHash
+					? StudentRecordPayloadService.Canonical(existing.PayloadJson)
+					: await payloads.ValidateAndNormalizeAsync(input.Section, input.Payload, input.StudentId);
 			if (existing != null)
 			{
-				if ((input.Section == "photo" || grAssignment) && existing.RequestedBy != CurrentUser.Id ||
+				if ((input.Section == "photo" || grAssignment || isDedicatedPlacement) && existing.RequestedBy != CurrentUser.Id ||
 					existing.Section != input.Section || StudentRecordPayloadService.Canonical(existing.PayloadJson) != json ||
 					existing.CorrectsChangeId != input.CorrectsChangeId || existing.Reason != input.Reason.Trim() ||
 					(input.EffectiveAt.HasValue && existing.EffectiveAt != input.EffectiveAt.Value.ToUniversalTime()))
@@ -133,11 +174,12 @@ public partial class StudentRecordChangeAppService(
 			else
 			{
 			if (grAssignment) await EnsureNoPendingGrAssignmentAsync(input.StudentId);
+			if (targetRollNumber.HasValue) await EnsureNoPendingRollNumberChangeAsync(input.StudentId);
 			if (input.Section == "photo" && await changes.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == input.StudentId && x.Section == "photo" &&
 				(x.Status == "Pending" || x.Status == "Approved" || x.Status == "Scheduled"))) throw new BusinessException("Students:Records:PhotoChangePending");
-			await payloads.ValidateImpactAsync(input.StudentId, input.Section, json);
+			if (!isDedicatedPlacement) await payloads.ValidateImpactAsync(input.StudentId, input.Section, json);
 			if (input.Section == "photo") await payloads.EnsurePhotoDraftAsync(input.StudentId, CurrentUser.GetId(), json);
-			var before = await payloads.CaptureAsync(input.StudentId, input.Section);
+			var before = placementBefore ?? await payloads.CaptureAsync(input.StudentId, input.Section);
 			EnsureSectionBoundaries(input.Section, before, json);
 			if (StudentRecordPayloadService.Hash(before) != input.ExpectedSnapshot)
 				throw new BusinessException("Students:Records:StaleSnapshot");
@@ -167,6 +209,8 @@ public partial class StudentRecordChangeAppService(
 				input.Section, action, input.ClientKey, input.Reason, before, json, snapshot.Policy.ToJson(), snapshot.VersionId,
 				JsonSerializer.Serialize(stages, StudentRecordPayloadService.JsonOptions), stages.Count, effective, input.CorrectsChangeId);
 			if (rawHash != null) item.SetProperty("CustomDetailsRequestHash", rawHash);
+			if (targetDivisionId.HasValue) item.SetProperty("Origin", DivisionChangeOrigin);
+			if (targetRollNumber.HasValue) item.SetProperty("Origin", RollNumberChangeOrigin);
 			await changes.InsertAsync(item);
 			id = item.Id;
 			await work.CompleteAsync();

@@ -14,7 +14,6 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Volo.Abp;
-using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
@@ -30,19 +29,14 @@ namespace ShikshaMitra.Security.Permissions;
 [RemoteService(false)]
 [Dependency(ReplaceServices = true)]
 [ExposeServices(typeof(IPermissionAppService), typeof(IShikshaMitraPermissionAppService), typeof(ShikshaMitraPermissionAppService))]
-public partial class ShikshaMitraPermissionAppService : ApplicationService, IPermissionAppService, IShikshaMitraPermissionAppService
+public partial class ShikshaMitraPermissionAppService : PermissionAppService, IShikshaMitraPermissionAppService
 {
 	private readonly IIdentityRoleRepository _roles;
 	private readonly IIdentityUserRepository _users;
 	private readonly IUnitOfWorkManager _unitOfWorkManager;
 	private readonly IServiceProvider _services;
 	private readonly IUserPermissionDenyStore _denies;
-	protected PermissionManagementOptions Options { get; }
-	protected IPermissionManager PermissionManager { get; }
-	protected IPermissionDefinitionManager PermissionDefinitionManager { get; }
-	protected IPermissionChecker PermissionChecker { get; }
 	protected ICurrentPrincipalAccessor CurrentPrincipalAccessor { get; }
-	protected ISimpleStateCheckerManager<PermissionDefinition> SimpleStateCheckerManager { get; }
 
 	public ShikshaMitraPermissionAppService(
 		IPermissionManager permissionManager,
@@ -55,22 +49,21 @@ public partial class ShikshaMitraPermissionAppService : ApplicationService, IPer
 		IIdentityUserRepository users,
 		IUnitOfWorkManager unitOfWorkManager,
 		IServiceProvider services,
-		IUserPermissionDenyStore denies)
+		IUserPermissionDenyStore denies,
+		IResourcePermissionManager resourcePermissionManager,
+		IResourcePermissionGrantRepository resourcePermissionGrantRepository)
+		: base(permissionManager, permissionChecker, permissionDefinitionManager, resourcePermissionManager,
+			resourcePermissionGrantRepository, options, simpleStateCheckerManager)
 	{
 		_roles = roles;
 		_users = users;
 		_unitOfWorkManager = unitOfWorkManager;
 		_services = services;
 		_denies = denies;
-		Options = options.Value;
-		PermissionManager = permissionManager;
-		PermissionDefinitionManager = permissionDefinitionManager;
-		PermissionChecker = permissionChecker;
 		CurrentPrincipalAccessor = currentPrincipalAccessor;
-		SimpleStateCheckerManager = simpleStateCheckerManager;
 	}
 
-	public virtual async Task<GetPermissionListResultDto> GetAsync(string providerName, string providerKey)
+	public override async Task<GetPermissionListResultDto> GetAsync(string providerName, string providerKey)
 	{
 		var timer = Stopwatch.StartNew();
 		var isCurrentUserRead = IsCurrentUserProvider(providerName, providerKey);
@@ -214,7 +207,7 @@ public partial class ShikshaMitraPermissionAppService : ApplicationService, IPer
 		};
 	}
 
-	public virtual Task UpdateAsync(string providerName, string providerKey, UpdatePermissionsDto input) =>
+	public override Task UpdateAsync(string providerName, string providerKey, UpdatePermissionsDto input) =>
 		UpdatePermissionsAsync(providerName, providerKey, input);
 
 	private async Task UpdatePermissionsAsync(string providerName, string providerKey, UpdatePermissionsDto input,

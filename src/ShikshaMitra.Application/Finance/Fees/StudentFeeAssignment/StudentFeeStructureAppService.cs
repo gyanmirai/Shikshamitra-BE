@@ -13,6 +13,7 @@ using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos;
 using ShikshaMitra.Students;
@@ -140,6 +141,7 @@ public partial class StudentFeeStructureAppService(
 		if (input.EditAssignmentId.HasValue)
 		{
 			var corrected = await CommitCorrectionAsync(input, prepared, existing!, assignment, commandFingerprint);
+			await AuditAssignmentAsync(existing!, FinanceAuditActions.Update, prepared.Preview.AssignmentSource);
 			await uow.CompleteAsync();
 			return corrected;
 		}
@@ -171,15 +173,44 @@ public partial class StudentFeeStructureAppService(
 		var student = await studentRepository.GetForFeeAssignmentAsync(input.StudentId)
 			?? throw new BusinessException(AssignmentErrorCodes.EnrollmentRequired);
 		if (student.AcademicYearId == input.AcademicYearId) student.AssignFeeStructure(structure.Id);
+		await AuditAssignmentAsync(assignment, FinanceAuditActions.Create, prepared.Preview.AssignmentSource);
 		await uow.CompleteAsync();
 		return new AssignmentCommitResultDto { AssignmentId = id, Assignment = prepared.Preview };
 	}
+
+	private const string FinanceAssignmentAuditSummary = "Student fee structure assignment changed.";
+
+	private static string AssignmentOrigin(StudentFeeStructure assignment, StudentFeeAssignmentPreviewDto? snapshot,
+		bool hasFinanceCreationEvidence = false) =>
+		hasFinanceCreationEvidence ? "Finance" :
+			snapshot?.AssignmentSource ?? (assignment.FinanceFeeAccountId.HasValue ? "Admission" : "Finance");
+
+	private async Task<HashSet<Guid>> ReadFinanceAssignmentEvidenceAsync(Guid yearId, IEnumerable<StudentFeeStructure> assignments)
+	{
+		// The old Finance command recorded this creation event even when its
+		// saved preview took the source label from the admission-linked account.
+		var ids = assignments.Where(a => a.FinanceFeeAccountId.HasValue && SavedAssignment(a)?.AssignmentSource != "Finance")
+			.Select(a => a.Id).ToArray();
+		if (ids.Length == 0) return [];
+		var events = await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceAuditEvent, Guid>>().GetQueryableAsync();
+		return (await AsyncExecuter.ToListAsync(events.Where(e => e.TenantId == CurrentTenant.Id &&
+			e.AcademicYearId == yearId && e.EntityType == FinanceAuditEntityTypes.FeeAssignment &&
+			e.Action == FinanceAuditActions.Create && e.Summary == FinanceAssignmentAuditSummary &&
+			Enumerable.Contains(ids, e.EntityId)).Select(e => e.EntityId))).ToHashSet();
+	}
+
+	private Task<FinanceAuditWriteResult> AuditAssignmentAsync(StudentFeeStructure assignment, string action, string source) =>
+		LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(assignment.AcademicYearId,
+			FinanceAuditEntityTypes.FeeAssignment, assignment.Id, "Fee structure assignment", action,
+			FinanceAssignmentAuditSummary, new FinanceAuditStudentContext { StudentId = assignment.StudentId },
+			context: new { AssignmentSource = source });
 
 	private async Task<AssignmentCommitResultDto> ExistingResultAsync(StudentFeeStructure existing, string fingerprint)
 	{
 		if (existing.AssignmentRequestFingerprint != fingerprint || existing.AssignmentSnapshotJson == null)
 			throw new BusinessException(AssignmentErrorCodes.AlreadyAssigned);
 		var snapshot = JsonSerializer.Deserialize<StudentFeeAssignmentPreviewDto>(existing.AssignmentSnapshotJson)!;
+		snapshot.AssignmentSource = "Finance";
 		var dues = await dueFeeRepository.GetListAsync(d => d.StudentFeeStructureId == existing.Id && d.StudentId == existing.StudentId);
 		foreach (var line in snapshot.Lines)
 		{

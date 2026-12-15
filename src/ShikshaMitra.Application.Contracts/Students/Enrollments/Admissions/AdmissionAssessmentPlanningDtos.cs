@@ -56,6 +56,8 @@ public class AdmissionAssessmentInterviewSlotDto
 
 public class AdmissionAssessmentSessionPreviewDto : PagedResultDto<AdmissionAssessmentBookingCandidateDto>
 {
+	public DateTimeOffset? ScheduledStartsAt { get; set; }
+	public DateTimeOffset? ScheduledEndsAt { get; set; }
 	public int EligibleCount { get; set; }
 	public int AvailableCount { get; set; }
 	public int RemainingCount { get; set; }

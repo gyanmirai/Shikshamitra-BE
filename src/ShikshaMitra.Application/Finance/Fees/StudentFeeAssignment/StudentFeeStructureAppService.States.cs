@@ -19,6 +19,7 @@ public partial class StudentFeeStructureAppService
 		var studentIds = page.Select(row => row.StudentId).ToArray();
 		var assignments = await studentFeeStructureRepository.GetListAsync(a => a.AcademicYearId == yearId && Enumerable.Contains(studentIds, a.StudentId));
 		var editBlockers = await StructureEditBlockersAsync(assignments);
+		var financeCreationEvidence = await ReadFinanceAssignmentEvidenceAsync(yearId, assignments);
 		var accounts = await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceFeeAccount, Guid>>()
 			.GetListAsync(a => a.AcademicYearId == yearId && a.StudentId.HasValue && Enumerable.Contains(studentIds, a.StudentId.Value));
 		var applications = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionApplication, Guid>>().GetQueryableAsync();
@@ -36,12 +37,16 @@ public partial class StudentFeeStructureAppService
 			var assignment = assignments.SingleOrDefault(a => a.StudentId == row.StudentId);
 			row.IsFeeStructureAssigned = assignment != null;
 			row.AssignmentState = assignment != null ? "Assigned" : "Unassigned";
-			row.AssignmentSource = assignment?.FinanceFeeAccountId.HasValue == true ? "Admission" : "Finance";
+			row.AssignmentSource = "Finance";
 			if (assignment != null)
 			{
 				row.AssignmentId = assignment.Id;
 				row.StructureId = assignment.FeeStructureStandardId;
-				row.StructureRevision = SavedAssignment(assignment)?.RevisionNumber;
+				var snapshot = SavedAssignment(assignment);
+				row.AssignmentSource = AssignmentOrigin(assignment, snapshot, financeCreationEvidence.Contains(assignment.Id));
+				row.StructureRevision = snapshot?.RevisionNumber;
+				row.CanChangeVariableFees = row.IsActive && snapshot != null &&
+					snapshot.Heads.Any(head => SupportsVariableFeeChange(assignment, head, snapshot));
 				row.AssignmentConcurrencyStamp = assignment.ConcurrencyStamp;
 				row.StructureEditBlocker = editBlockers[assignment.Id] ?? (!row.IsActive ? InactiveEditBlocker : null);
 				row.CanEditStructure = row.StructureEditBlocker == null;

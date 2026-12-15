@@ -10,4 +10,6 @@ public static class FeeStructureErrorCodes
 	public const string DuplicateName = "Finance:FeeStructure:DuplicateName";
 	public const string UnchangedRevisionFeeHeads = "Finance:FeeStructure:UnchangedRevisionFeeHeads";
 	public const string RevisionRequiresPublication = "Finance:FeeStructure:RevisionRequiresPublication";
+	public const string DefaultRequiresPublication = "Finance:FeeStructure:DefaultRequiresPublication";
+	public const string ClassDefaultRequired = "Finance:FeeStructure:ClassDefaultRequired";
 }

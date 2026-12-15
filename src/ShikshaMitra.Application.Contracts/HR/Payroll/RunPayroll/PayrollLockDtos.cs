@@ -11,6 +11,7 @@ public class RunPayrollRequest
 	public const int MaxSectionReviewOverrideReasonLength = 500;
 
 	public Guid PreviewRunId { get; set; }
+	public Guid? OperationId { get; set; }
 	/// <summary>
 	/// Payroll month in MMMM-YYYY format (e.g., JANUARY-2025)
 	/// </summary>

@@ -106,46 +106,47 @@ public class FeeReceiptManager(
 		decimal lateFeeLinesTotal = 0m)
 	{
 		var receipts = new List<FeePaymentReceipt>();
+		foreach (var plan in PlanReceipts(feeLinesTotal, chargeLinesTotal, paymentMethods, bankReceiptConfirmed, receiptGrouping, lateFeeLinesTotal))
+		{
+			var number = await GenerateReceiptNumberAsync(plan.Kind);
+			var receipt = CreateReceipt(feeCollectionTransactionId, studentId, academicYearId, boardId, educationMediumId,
+				plan.Scope, plan.Kind, plan.Amount, number, remarks, financeFeeAccountId: financeFeeAccountId);
+			if (plan.Scope == FeeReceiptScope.Combined)
+				receipt.SetAmountBreakdown(FinanceMoneyPrecision.FromLegacyDouble(feeLinesTotal),
+					FinanceMoneyPrecision.FromLegacyDouble(chargeLinesTotal) + lateFeeLinesTotal);
+			receipt.SetLateFeePaidAmount(plan.Scope == FeeReceiptScope.Fee ? 0m : lateFeeLinesTotal);
+			receipts.Add(receipt);
+		}
+		return receipts;
+	}
+
+	public static IReadOnlyList<(FeeReceiptScope Scope, FeeReceiptKind Kind, double Amount)> PlanReceipts(
+		double feeLinesTotal, double chargeLinesTotal, IEnumerable<PaymentMethodEnum> paymentMethods,
+		bool? bankReceiptConfirmed, CollectionReceiptGrouping receiptGrouping, decimal lateFeeLinesTotal)
+	{
 		if (!Enum.IsDefined(receiptGrouping))
 			throw new BusinessException(CollectionPolicyErrorCodes.InvalidReceiptGrouping);
 		if (lateFeeLinesTotal < 0m)
 			throw new BusinessException(FeeCollectionErrorCodes.PaymentDetailsMismatch);
 		var allChargesTotal = FinanceMoneyPrecision.FromLegacyDouble(chargeLinesTotal) + lateFeeLinesTotal;
-		var methods = paymentMethods.ToList();
-
-		var feeKind = FeeReceiptPaymentPolicy.DetermineFeeReceiptKind(methods, bankReceiptConfirmed);
+		var feeKind = FeeReceiptPaymentPolicy.DetermineFeeReceiptKind(paymentMethods, bankReceiptConfirmed);
 		if (receiptGrouping == CollectionReceiptGrouping.Combined && feeLinesTotal > 0 && allChargesTotal > 0m)
 		{
-			var number = await GenerateReceiptNumberAsync(feeKind);
-			var receipt = CreateReceipt(feeCollectionTransactionId, studentId, academicYearId, boardId, educationMediumId,
-				FeeReceiptScope.Combined, feeKind, FinanceMoneyPrecision.ToLegacyDouble(FinanceMoneyPrecision.FromLegacyDouble(feeLinesTotal) + allChargesTotal), number, remarks, financeFeeAccountId: financeFeeAccountId);
-			receipt.SetAmountBreakdown(FinanceMoneyPrecision.FromLegacyDouble(feeLinesTotal), allChargesTotal);
-			receipt.SetLateFeePaidAmount(lateFeeLinesTotal);
-			return [receipt];
+			return [(FeeReceiptScope.Combined, feeKind,
+				FinanceMoneyPrecision.ToLegacyDouble(FinanceMoneyPrecision.FromLegacyDouble(feeLinesTotal) + allChargesTotal))];
 		}
 
+		var plans = new List<(FeeReceiptScope, FeeReceiptKind, double)>();
 		if (feeLinesTotal > 0)
-		{
-			var kind = FeeReceiptPaymentPolicy.DetermineFeeReceiptKind(methods, bankReceiptConfirmed);
-			var number = await GenerateReceiptNumberAsync(kind);
-			receipts.Add(CreateReceipt(
-				feeCollectionTransactionId, studentId, academicYearId, boardId, educationMediumId,
-				FeeReceiptScope.Fee, kind, feeLinesTotal, number, remarks, financeFeeAccountId: financeFeeAccountId));
-		}
+			plans.Add((FeeReceiptScope.Fee, feeKind, feeLinesTotal));
 
 		if (allChargesTotal > 0m)
 		{
 			var chargeKind = feeKind == FeeReceiptKind.ProvisionalFee
 				? FeeReceiptKind.ProvisionalCharge
 				: FeeReceiptKind.FinalCharge;
-			var number = await GenerateReceiptNumberAsync(chargeKind);
-			receipts.Add(CreateReceipt(
-				feeCollectionTransactionId, studentId, academicYearId, boardId, educationMediumId,
-				FeeReceiptScope.Charge, chargeKind, FinanceMoneyPrecision.ToLegacyDouble(allChargesTotal), number, remarks, financeFeeAccountId: financeFeeAccountId));
+			plans.Add((FeeReceiptScope.Charge, chargeKind, FinanceMoneyPrecision.ToLegacyDouble(allChargesTotal)));
 		}
-
-		foreach (var receipt in receipts)
-			receipt.SetLateFeePaidAmount(receipt.ReceiptScope == FeeReceiptScope.Charge ? lateFeeLinesTotal : 0m);
-		return receipts;
+		return plans;
 	}
 }

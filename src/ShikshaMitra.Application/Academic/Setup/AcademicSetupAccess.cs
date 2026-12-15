@@ -36,6 +36,10 @@ public class AcademicSetupAccess(
 		["grading-scales"] = (ShikshaMitraSubmodulePermissions.Academics.Examination_SettingsGradeScaling.View, ShikshaMitraSubmodulePermissions.Academics.Examination_SettingsGradeScaling.Add),
 		["exam-types"] = (ShikshaMitraSubmodulePermissions.Academics.Examination_SettingsExamTypes.View, ShikshaMitraSubmodulePermissions.Academics.Examination_SettingsExamTypes.Add)
 	};
+	private static readonly string[] ViewPermissions = Policies.Values.Select(policy => policy.View).Distinct(StringComparer.Ordinal).ToArray();
+	private static readonly string[] SettingPermissions = Policies.Values.SelectMany(policy => new[] { policy.View, policy.Manage })
+		.Distinct(StringComparer.Ordinal).ToArray();
+
 	public sealed record Context(AcademicYear Year, Guid? MediumId, Guid? StandardId);
 
 	public async Task<Guid> RequireIdentityAsync()
@@ -49,20 +53,27 @@ public class AcademicSetupAccess(
 
 	public async Task<List<AcademicSetupSettingStateDto>> ReadPermissionsAsync()
 	{
+		var grants = (await permissions.IsGrantedAsync(SettingPermissions)).Result;
 		var result = new List<AcademicSetupSettingStateDto>();
 		foreach (var (key, policy) in Policies)
 		{
-			var view = await permissions.IsGrantedAsync(policy.View);
-			result.Add(new() { Key = key, CanView = view, CanManage = view && await permissions.IsGrantedAsync(policy.Manage) });
+			var view = grants[policy.View] == PermissionGrantResult.Granted;
+			result.Add(new() { Key = key, CanView = view, CanManage = view && grants[policy.Manage] == PermissionGrantResult.Granted });
 		}
 		return result;
+	}
+
+	public async Task<bool> CanAccessSetupAsync()
+	{
+		var grants = (await permissions.IsGrantedAsync(ViewPermissions)).Result;
+		return ViewPermissions.Any(name => grants[name] == PermissionGrantResult.Granted);
 	}
 
 	public async Task RequireVisitPermissionAsync(string? key)
 	{
 		if (key is null or "welcome")
 		{
-			if ((await ReadPermissionsAsync()).Any(x => x.CanView)) return;
+			if (await CanAccessSetupAsync()) return;
 		}
 		else
 		{

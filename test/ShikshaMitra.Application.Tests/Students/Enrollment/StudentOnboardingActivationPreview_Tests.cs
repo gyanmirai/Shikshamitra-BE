@@ -115,23 +115,101 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Fact]
-	public Task Activation_preview_preserves_the_live_seat_gate_and_returns_its_actual_reason() => RunCertificationScenarioAsync(async () =>
+	public Task Activation_uses_saved_placement_without_a_live_seat_hold() => RunCertificationScenarioAsync(async () =>
 	{
-		var fixture = await CreateAutomaticRegressionFixtureAsync("PreviewExpiredSeat");
-		var item = await PrepareAutomaticRegressionCaseAsync(fixture, true, "preview-expired-seat");
+		var (_, item) = await PrepareSeatCapacityCaseAsync();
+		item.SeatReservationId.ShouldBeNull();
 		await WithUnitOfWorkAsync(async () =>
 		{
 			var seats = GetRequiredService<IRepository<StudentSeatReservation, Guid>>();
-			var seat = await seats.GetAsync(item.SeatReservationId!.Value);
-			seat.Expire(seat.ExpiresAt);
-			await seats.UpdateAsync(seat, true);
+			var now = DateTime.UtcNow;
+			var seat = new StudentSeatReservation(Guid.NewGuid(), TestTenantId, item.Id, item.AcademicYearId,
+				item.IntendedStandardId, item.DivisionId!.Value, 1, now.AddDays(-3), now.AddDays(-2));
+			seat.Expire(now);
+			await seats.InsertAsync(seat, true);
+			var stored = await _onboardingCaseRepository.GetAsync(item.Id);
+			stored.RecordPlacement(item.DivisionId.Value, seat.Id, now);
+			await _onboardingCaseRepository.UpdateAsync(stored, true);
 		});
 		var service = GetRequiredService<IStudentOnboardingAppService>();
 		var preview = await service.PreviewActivationAsync(item.Id);
-		preview.Status.ShouldNotBe(StudentOnboardingStatus.ReadyForActivation);
-		preview.LastError.ShouldNotBeNull().ShouldContain("The seat reservation has expired.");
-		(await Should.ThrowAsync<BusinessException>(() => service.ActivateAsync(item.Id,
-			new() { ConcurrencyStamp = preview.ConcurrencyStamp, IdempotencyKey = "preview-expired-seat-activate" }))).Code.ShouldBe(StudentOnboardingErrorCodes.RequiredStepsIncomplete);
-		(await WithUnitOfWorkAsync(() => _studentEnrollmentRepository.CountAsync(e => e.OnboardingCaseId == item.Id))).ShouldBe(0);
+		preview.Status.ShouldBe(StudentOnboardingStatus.ReadyForActivation);
+		preview.LastError.ShouldBeNullOrEmpty();
+		var activated = await service.ActivateAsync(item.Id,
+			new() { ConcurrencyStamp = preview.ConcurrencyStamp, IdempotencyKey = "preview-expired-seat-activate" });
+		activated.StudentEnrollmentId.ShouldNotBeNull();
+		activated.SeatReservationId.ShouldBeNull();
+		activated.DivisionId.ShouldBe(item.DivisionId);
+		activated.GrNumber.ShouldBe(item.GrNumber);
+		activated.RollNumber.ShouldBe(item.RollNumber);
 	});
+
+	[Fact]
+	public Task Activation_rechecks_capacity_and_allows_staff_to_select_another_division() => RunCertificationScenarioAsync(async () =>
+	{
+		var (fixture, item) = await PrepareSeatCapacityCaseAsync();
+		var service = GetRequiredService<IStudentOnboardingAppService>();
+		var preview = await service.PreviewActivationAsync(item.Id);
+		preview.Status.ShouldBe(StudentOnboardingStatus.ReadyForActivation);
+		var occupied = fixture.Cases[0].StudentId;
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var divisions = GetRequiredService<IRepository<Division, Guid>>();
+			var division = await divisions.GetAsync(item.DivisionId!.Value);
+			await GetRequiredService<DivisionManager>().UpdateAsync(division, division.Name, 1);
+			await divisions.UpdateAsync(division, true);
+			await _studentEnrollmentRepository.InsertAsync(StudentEnrollment.Create(Guid.NewGuid(), TestTenantId,
+				occupied, item.AcademicYearId, item.IntendedStandardId, division.Id, 2), true);
+		});
+
+		var blocked = await service.PreviewActivationAsync(item.Id);
+		blocked.Status.ShouldNotBe(StudentOnboardingStatus.ReadyForActivation);
+		blocked.ActivationBlockerCode.ShouldBe(StudentOnboardingErrorCodes.DivisionFull);
+		blocked.LastError.ShouldBe($"Division {item.DivisionName} is full. Select another division and try again.");
+		var error = await Should.ThrowAsync<BusinessException>(() => service.ActivateAsync(item.Id,
+			new() { ConcurrencyStamp = preview.ConcurrencyStamp, IdempotencyKey = "capacity-activate" }));
+		error.Code.ShouldBe(StudentOnboardingErrorCodes.DivisionFull);
+		error.Data["DivisionName"].ShouldBe(item.DivisionName);
+		(await WithUnitOfWorkAsync(() => _studentEnrollmentRepository.CountAsync(e => e.OnboardingCaseId == item.Id))).ShouldBe(0);
+		(await service.GetAsync(item.Id)).DivisionId.ShouldBe(item.DivisionId);
+
+		var alternative = await CreateRollPreviewDivisionAsync(item.IntendedStandardId);
+		var updated = await service.SetPlacementAsync(item.Id, new()
+		{
+			DivisionId = alternative.Id,
+			ConcurrencyStamp = (await service.GetAsync(item.Id)).ConcurrencyStamp
+		});
+		updated = await service.AssignRollNumberAsync(item.Id,
+			new() { RollNumber = 11, RollAssignmentMode = "manual", ConcurrencyStamp = updated.ConcurrencyStamp });
+		preview = await service.PreviewActivationAsync(item.Id);
+		preview.Status.ShouldBe(StudentOnboardingStatus.ReadyForActivation);
+		var activated = await service.ActivateAsync(item.Id,
+			new() { ConcurrencyStamp = preview.ConcurrencyStamp, IdempotencyKey = "capacity-activate" });
+		activated.DivisionId.ShouldBe(alternative.Id);
+		activated.StudentEnrollmentId.ShouldNotBeNull();
+	});
+
+	private async Task<(OnboardingWorklistFixture Fixture, StudentOnboardingCaseDto Item)> PrepareSeatCapacityCaseAsync()
+	{
+		var fixture = await CreateOnboardingWorklistFixtureAsync();
+		var staged = fixture.Cases[3];
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var application = await _applicationRepository.GetAsync(staged.ApplicationId);
+			application.Submit();
+			application.Approve(TestUserId, "Approved in the capacity fixture.");
+			application.FinalizeApprovedAdmission(staged.StudentId, staged.Id, DateTime.UtcNow);
+			await _applicationRepository.UpdateAsync(application, true);
+			var student = await _studentRepository.GetAsync(staged.StudentId);
+			student.AssignGrNumber($"CAP-{Guid.NewGuid():N}");
+			await _studentRepository.UpdateAsync(student, true);
+		});
+		var service = GetRequiredService<IStudentOnboardingAppService>();
+		var item = await service.GetAsync(staged.Id);
+		item = await service.SetPlacementAsync(item.Id,
+			new() { DivisionId = fixture.DivisionA, ConcurrencyStamp = item.ConcurrencyStamp });
+		item = await service.AssignRollNumberAsync(item.Id,
+			new() { RollNumber = 11, RollAssignmentMode = "manual", ConcurrencyStamp = item.ConcurrencyStamp });
+		return (fixture, await service.RefreshReadinessAsync(item.Id, item.ConcurrencyStamp));
+	}
 }

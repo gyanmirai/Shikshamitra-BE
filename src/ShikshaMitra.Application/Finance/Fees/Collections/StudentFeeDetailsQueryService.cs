@@ -63,8 +63,15 @@ public partial class StudentFeeDetailsQueryService(
 			[new ValidationResult($"{fieldName} is required.", new[] { fieldName })]);
 	}
 
-	public async Task<FeeCollectFormDto> GetCollectFormAsync(
+	public Task<FeeCollectFormDto> GetCollectFormAsync(
 		Guid studentId, Guid academicYearId, CancellationToken cancellationToken = default)
+		=> BuildCollectFormAsync(studentId, academicYearId, includeDisplayHistory: true, cancellationToken);
+
+	internal Task<FeeCollectFormDto> GetAllocationFormAsync(Guid studentId, Guid academicYearId)
+		=> BuildCollectFormAsync(studentId, academicYearId, includeDisplayHistory: false, CancellationToken.None);
+
+	private async Task<FeeCollectFormDto> BuildCollectFormAsync(
+		Guid studentId, Guid academicYearId, bool includeDisplayHistory, CancellationToken cancellationToken)
 	{
 		EnsureNotEmpty(academicYearId, "academicYearId");
 		await financeScopeAccessService.EnsureFeeCollectionStudentAccessibleAsync(
@@ -82,7 +89,14 @@ public partial class StudentFeeDetailsQueryService(
 			{
 				if (account.StudentFeeStructureId.HasValue)
 					throw new BusinessException(AdmissionFeeCollectionErrorCodes.AssignmentConflict);
-				return await LazyServiceProvider.LazyGetRequiredService<AdmissionFeeCollectionAppService>().GetCollectFormAsync(account.ApplicationId);
+				var form = await LazyServiceProvider.LazyGetRequiredService<AdmissionFeeCollectionAppService>()
+					.GetCollectFormAsync(account.ApplicationId);
+				var studentInfo = BuildStudentInfo(student);
+				studentInfo.FinanceFeeAccountId = account.Id;
+				studentInfo.FeeStructureName = form.Student.FeeStructureName;
+				studentInfo.IsFeeStructureAssigned = true;
+				form.Student = studentInfo;
+				return form;
 			}
 		}
 
@@ -92,10 +106,10 @@ public partial class StudentFeeDetailsQueryService(
 		var allowOnlineCollection = true;
 		CollectionPolicy? allocationPolicy = null;
 		IReadOnlyList<Guid> feeHeadOrder = [];
-		var canReadWaivers = await AuthorizationService.IsGrantedAsync(
+		var canReadWaivers = includeDisplayHistory && (await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.ApplyWaiver)
 			|| await AuthorizationService.IsGrantedAsync(
-				ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.ViewWaivers);
+				ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.ViewWaivers));
 
 		if (feeStructureAssignment != null)
 		{
@@ -126,13 +140,14 @@ public partial class StudentFeeDetailsQueryService(
 			var grouped = dueFees.GroupBy(d => (d.Year, d.Month))
 				.OrderBy(g => g.Key.Year).ThenBy(g => g.Key.Month);
 
-			var concessions = await concessionRequestRepository.GetListAsync(c => c.StudentId == studentId
+			var concessions = includeDisplayHistory ? await concessionRequestRepository.GetListAsync(c => c.StudentId == studentId
 				&& c.AcademicYearId == academicYearId
 				&& (c.Status == ConcessionRequestStatus.Approved
-					|| c.Status == ConcessionRequestStatus.PartiallyReversed));
+					|| c.Status == ConcessionRequestStatus.PartiallyReversed)) : [];
 
-			var refundByDueFee = await GetRefundsByDueFeeAsync(studentId);
-			var pendingRefundByDueFee = await GetPendingRefundsByDueFeeAsync(studentId, academicYearId);
+			// These histories are display fields. Allocation reads the ledger's current balances.
+			var refundByDueFee = includeDisplayHistory ? await GetRefundsByDueFeeAsync(studentId) : [];
+			var pendingRefundByDueFee = includeDisplayHistory ? await GetPendingRefundsByDueFeeAsync(studentId, academicYearId) : [];
 
 			// ── Collection Policy resolution + late fee (Phase 3) ──────────────
 			// One resolution for the whole collect-form call, not per due line — the policy
@@ -338,6 +353,9 @@ public partial class StudentFeeDetailsQueryService(
 					SourceId = c.Id,
 					SourceType = "Charge",
 					IsSystemGenerated = false,
+					DueDate = c.SchoolDueDate ?? (c.DueDate is { } dueDate
+						? DateOnly.FromDateTime(dueDate.ToOffset(TimeSpan.FromMinutes(330)).DateTime)
+						: null),
 					Name = string.IsNullOrWhiteSpace(c.ChargeName) ? c.PurposeDescription : c.ChargeName,
 					Amount = ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.ToLegacyDouble(net),
 					PaidAmount = ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.ToLegacyDouble(paid),
@@ -357,6 +375,9 @@ public partial class StudentFeeDetailsQueryService(
 			}));
 		}
 
+		if (includeDisplayHistory)
+			feeSummary.RefundedAmount = await ReadCompletedRefundAmountAsync(academicYearId, studentId,
+				accountId: null, cancellationToken);
 		return CollectionAllocationContext.Apply(new FeeCollectFormDto
 		{
 			Student = BuildStudentInfo(student),
@@ -365,6 +386,22 @@ public partial class StudentFeeDetailsQueryService(
 			Charges = chargeDtos,
 			AllowOnlineCollection = allowOnlineCollection,
 		}, allocationPolicy, feeHeadOrder);
+	}
+
+	internal async Task<decimal> ReadCompletedRefundAmountAsync(Guid academicYearId, Guid? studentId, Guid? accountId,
+		CancellationToken cancellationToken = default)
+	{
+		var refunds = (await feeRefundRepository.GetQueryableAsync()).Where(refund =>
+			refund.TenantId == CurrentTenant.Id && refund.AcademicYearId == academicYearId &&
+			(refund.Status == FeeRefundStatus.Processed ||
+			 (refund.Status == FeeRefundStatus.Approved && refund.RefundPolicyVersionId == null &&
+			  refund.ConcessionRequestId == null && refund.WorkflowVersion == 0)));
+		refunds = accountId.HasValue
+			? refunds.Where(refund => refund.FinanceFeeAccountId == accountId)
+			: refunds.Where(refund => refund.StudentId == studentId);
+		return await AsyncExecuter.SumAsync(refunds.Select(refund =>
+			(refund.RefundPolicyVersionId == null && refund.ProcessedAmount == 0m
+				? refund.TotalAmount : refund.ProcessedAmount) - refund.ReversedAmount), cancellationToken);
 	}
 
 	private async Task<Dictionary<Guid, (double Amount, string Description)>> GetRefundsByDueFeeAsync(Guid studentId)

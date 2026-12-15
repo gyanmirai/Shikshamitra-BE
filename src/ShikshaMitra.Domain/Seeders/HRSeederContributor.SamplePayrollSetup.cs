@@ -172,40 +172,4 @@ public partial class HRSeederContributor
 			.Select(e => e.Id)
 			.ToList();
 	}
-
-	private async Task<string?> ResolveSeedProvidentFundRuleIdAsync()
-	{
-		var providentFundQuery = await _providentFundRepository.GetQueryableAsync();
-		var providentFundId = providentFundQuery
-			.Where(x => x.Code == "STD-PF")
-			.Select(x => x.Id)
-			.FirstOrDefault();
-
-		return providentFundId == Guid.Empty ? null : providentFundId.ToString();
-	}
-
-	private async Task ActivateEmployeesWithPayrollStructureAsync(List<Guid> employeeIds)
-	{
-		foreach (var employeeId in employeeIds)
-		{
-			var employee = await _employeeRepository.FindAsync(employeeId);
-			if (employee == null || employee.EmployeeStatusType == EmployeeStatusType.Active)
-			{
-				continue;
-			}
-
-			var payrollComponents = await _employeePayrollComponentRepository.GetByEmployeeIdAsync(employeeId);
-			if (payrollComponents.Count == 0)
-			{
-				continue;
-			}
-
-			var updated = await _employeeManager.UpdateEmployeeStatusAsync(
-				employeeId,
-				EmployeeStatusType.Active,
-				"Auto-activated by HR seeder after payroll structure seed");
-
-			await CurrentUnitOfWork.SaveChangesAsync();
-		}
-	}
 }

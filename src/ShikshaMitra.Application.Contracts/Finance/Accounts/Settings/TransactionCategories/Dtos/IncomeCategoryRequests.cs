@@ -16,7 +16,17 @@ public class CreateTransactionCategoryRequest
 	public string? ConcurrencyStamp { get; set; }
 }
 
-public class UpdateTransactionCategoryRequest : CreateTransactionCategoryRequest;
+public class UpdateTransactionCategoryRequest : CreateTransactionCategoryRequest
+{
+	public bool UpdateExistingUses { get; set; }
+	public int? ExpectedExistingUseCount { get; set; }
+
+	[MaxLength(64)]
+	public string? ExistingUsesToken { get; set; }
+
+	[MaxLength(500)]
+	public string? ChangeReason { get; set; }
+}
 
 // Preserve the JSON shape while allowing the Income route's stricter name limit.
 public class CreateIncomeCategoryRequest : CreateTransactionCategoryRequest;

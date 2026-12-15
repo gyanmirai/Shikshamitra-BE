@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.Permissions;
+using ShikshaMitra.Seeders;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -27,7 +28,7 @@ namespace ShikshaMitra.Security.UserScope;
 /// Application service implementation for user scope management.
 /// </summary>
 [Authorize]
-public class UserScopeAppService : ApplicationService, IUserScopeAppService
+public partial class UserScopeAppService : ApplicationService, IUserScopeAppService
 {
     private readonly IUserScopeAssignmentRepository _scopeRepository;
     private readonly IUserScopeService _userScopeService;
@@ -42,6 +43,7 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
     private readonly IRepository<Division, Guid> _divisionRepository;
     private readonly UserScopeAssignmentManager _assignmentManager;
     private readonly EmployeeOrganizationAssignmentSyncer _employeeOrganizationAssignmentSyncer;
+    private readonly IUserScopeWriteLock _scopeWriteLock;
 
     public UserScopeAppService(
         IUserScopeAssignmentRepository scopeRepository,
@@ -56,7 +58,8 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
         IRepository<Standard, Guid> standardRepository,
         IRepository<Division, Guid> divisionRepository,
         UserScopeAssignmentManager assignmentManager,
-        EmployeeOrganizationAssignmentSyncer employeeOrganizationAssignmentSyncer)
+        EmployeeOrganizationAssignmentSyncer employeeOrganizationAssignmentSyncer,
+        IUserScopeWriteLock scopeWriteLock)
     {
         _scopeRepository = scopeRepository;
         _userScopeService = userScopeService;
@@ -71,11 +74,13 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
         _divisionRepository = divisionRepository;
         _assignmentManager = assignmentManager;
         _employeeOrganizationAssignmentSyncer = employeeOrganizationAssignmentSyncer;
+        _scopeWriteLock = scopeWriteLock;
     }
 
     [Authorize(ShikshaMitraPermissions.UserScope.Assign)]
     public async Task<UserScopeAssignmentDto> AssignScopeAsync(CreateUserScopeAssignmentDto input)
     {
+        CheckManualScopeDescription(input.Description);
         try
         {
             _logger.LogInformation("Attempting to assign scope. UserId: {UserId}, RoleName: {RoleName}",
@@ -131,11 +136,13 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
     [Authorize(ShikshaMitraPermissions.UserScope.BulkAssign)]
     public async Task<BulkScopeAssignmentResultDto> BulkAssignAsync(BulkScopeAssignmentDto input)
     {
+        CheckManualScopeDescription(input.Description);
         return await ReplaceEmployeeScopesAsync(input);
     }
 
     // The HR entry point checks the employee, draft ownership and delegation bounds first.
-    internal async Task<BulkScopeAssignmentResultDto> ReplaceEmployeeScopesAsync(BulkScopeAssignmentDto input)
+    internal async Task<BulkScopeAssignmentResultDto> ReplaceEmployeeScopesAsync(
+        BulkScopeAssignmentDto input, string? expectedManualRevision = null)
     {
         var correlationId = Guid.NewGuid();
 
@@ -198,11 +205,38 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
 
             try
             {
-                var newAssignments = new List<UserScopeAssignment>(totalCombinations);
+                var cancellation = LazyServiceProvider.LazyGetRequiredService<ICancellationTokenProvider>().Token;
+                await _scopeWriteLock.AcquireAsync(distinctUserIds, cancellation);
+
+                var scopeRowsToInsert = scopeRows;
+                List<UserScopeAssignment> existingAssignments;
+                if (expectedManualRevision is null)
+                {
+                    var existingQuery = (await _scopeRepository.GetQueryableAsync())
+                        .Where(x => x.UserId.HasValue &&
+                            Enumerable.Contains(distinctUserIds, x.UserId.Value) &&
+                            x.AcademicYearId == targetAcademicYearId);
+                    existingAssignments = await AsyncExecuter.ToListAsync(existingQuery, cancellation);
+                }
+                else
+                {
+                    var userId = distinctUserIds.Single();
+                    var manualAssignments = await GetManualAssignmentsAsync(userId, targetAcademicYearId, cancellation);
+                    if (!string.Equals(expectedManualRevision, GetManualRevision(userId, targetAcademicYearId, manualAssignments),
+                        StringComparison.Ordinal))
+                        throw new BusinessException(UserScopeErrorCodes.ManualAcademicScopeChanged);
+
+                    var currentPaths = manualAssignments.Select(x => ScopePath.From(x)).ToHashSet();
+                    var requestedPaths = scopeRows.Select(x => ScopePath.From(x)).ToHashSet();
+                    existingAssignments = manualAssignments.Where(x => !requestedPaths.Contains(ScopePath.From(x))).ToList();
+                    scopeRowsToInsert = scopeRows.Where(x => !currentPaths.Contains(ScopePath.From(x))).ToList();
+                }
+
+                var newAssignments = new List<UserScopeAssignment>(distinctUserIds.Count * scopeRowsToInsert.Count);
 
                 foreach (var userId in distinctUserIds)
                 {
-                    foreach (var scope in scopeRows)
+                    foreach (var scope in scopeRowsToInsert)
                     {
                         var assignment = await _assignmentManager.CreateAsync(
                             userId,
@@ -228,14 +262,6 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
                     "Step 1/2: Deleting existing scope assignments for {UserCount} users in academic year {AcademicYearId}. CorrelationId: {CorrelationId}",
                     distinctUserIds.Count, targetAcademicYearId, correlationId);
 
-                var existingQuery = (await _scopeRepository.GetQueryableAsync())
-                    .Where(x =>
-                        x.UserId.HasValue &&
-                        distinctUserIds.Contains(x.UserId.Value) &&
-                        x.AcademicYearId.HasValue &&
-                        x.AcademicYearId.Value == targetAcademicYearId);
-
-                var existingAssignments = await AsyncExecuter.ToListAsync(existingQuery);
                 deletedCount = existingAssignments.Count;
 
                 if (deletedCount > 0)
@@ -259,23 +285,17 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
 
                 // Save all changes at once - this will fail if any constraint is violated
                 // Both deletions and insertions are in the same transaction
-                await CurrentUnitOfWork!.SaveChangesAsync();
+                if (expectedManualRevision is null || deletedCount > 0 || createdCount > 0)
+                {
+                    await CurrentUnitOfWork!.SaveChangesAsync(cancellation);
+                    await _employeeOrganizationAssignmentSyncer.SyncFromAcademicPermissionsAsync(
+                        distinctUserIds,
+                        [targetAcademicYearId]);
+                    await CurrentUnitOfWork!.SaveChangesAsync(cancellation);
 
-                await _employeeOrganizationAssignmentSyncer.SyncFromAcademicPermissionsAsync(
-                    distinctUserIds,
-                    [targetAcademicYearId]);
-                await CurrentUnitOfWork!.SaveChangesAsync();
-
-                // Invalidate cache for all affected users (only after successful save) - OPTIMIZED: Parallel
-                _logger.LogDebug(
-                    "Invalidating cache for {UserCount} users. CorrelationId: {CorrelationId}",
-                    affectedUserIds.Count, correlationId);
-
-                var cacheInvalidationTasks = affectedUserIds
-                    .Select(userId => _userScopeService.InvalidateUserScopeCacheAsync(userId))
-                    .ToList();
-
-                await Task.WhenAll(cacheInvalidationTasks);
+                    foreach (var userId in affectedUserIds)
+                        await _userScopeService.InvalidateUserScopeCacheAsync(userId);
+                }
 
                 _logger.LogInformation(
                     "Bulk scope assignment completed successfully. Deleted: {Deleted}, Created: {Created}, Users affected: {UserCount}, CorrelationId: {CorrelationId}",
@@ -308,6 +328,10 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
             }
         }
         catch (BusinessException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
         {
             throw;
         }
@@ -841,8 +865,18 @@ public class UserScopeAppService : ApplicationService, IUserScopeAppService
     public async Task UpdateDescriptionAsync(Guid id, string description)
     {
         var assignment = await _repository.GetAsync(id);
+        if (AcademicPermissionUserScopeSyncer.IsDerivedScope(assignment))
+            throw new BusinessException(UserScopeErrorCodes.AcademicSourceDescriptionManaged);
+
+        CheckManualScopeDescription(description);
         assignment.UpdateDescription(description);
         await _repository.UpdateAsync(assignment);
+    }
+
+    private static void CheckManualScopeDescription(string? description)
+    {
+        if (AcademicPermissionUserScopeSyncer.IsDerivedDescription(description))
+            throw new BusinessException(UserScopeErrorCodes.ReservedAcademicSourceDescription);
     }
 
     /// <summary>

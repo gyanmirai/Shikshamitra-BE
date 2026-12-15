@@ -38,7 +38,6 @@ public class StudentConfiguration : IEntityTypeConfiguration<Student>
 		builder.HasIndex(x => new { x.AdmissionApprovalStatus, x.DivisionId });
 		builder.HasIndex(x => new { x.AcademicYearId, x.Status });
 		builder.HasIndex(x => new { x.TenantId, x.GrNumber })
-			.IsUnique()
 			.HasFilter("\"GrNumber\" IS NOT NULL");
 
 		// Configure navigation properties to load aggregate parts together

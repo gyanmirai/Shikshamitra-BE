@@ -9,6 +9,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Divisions;
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
@@ -31,7 +32,10 @@ public class StandardAppService(
 	AcademicReorderAccessService reorderAccessService,
 	AcademicHierarchyQueryScope queryScope,
 	AcademicHierarchyReader hierarchy,
-	ShiftReferenceValidator shiftReferenceValidator) : CrudAppService<
+	ShiftReferenceValidator shiftReferenceValidator,
+	IDivisionRepository divisionBookingRepository,
+	DivisionRoomBookingManager roomBookings,
+	DivisionRoomConflictFeedback roomConflictFeedback) : CrudAppService<
 	Standard,
 	StandardDto,
 	Guid,
@@ -52,9 +56,7 @@ public class StandardAppService(
 
 	protected override IQueryable<Standard> ApplySorting(IQueryable<Standard> query, PagedAndSortedResultRequestDto input) =>
 		string.IsNullOrWhiteSpace(input.Sorting)
-			? query.OrderBy(x => x.EducationMediumStage.EducationMediumId).ThenBy(x => x.EducationMediumStage.SortOrder)
-				.ThenBy(x => x.EducationMediumStage.Name).ThenBy(x => x.EducationMediumStageId)
-				.ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id)
+			? query.OrderByAcademicHierarchy()
 			: base.ApplySorting(query, input);
 
 	public override async Task<PagedResultDto<StandardDto>> GetListAsync(PagedAndSortedResultRequestDto input)
@@ -82,8 +84,12 @@ public class StandardAppService(
 			standard.Divisions = byStandard[standard.Id].Select(division => new StandardDivisionLookupDto { Id = division.Id, Name = division.Name }).ToList();
 		return new(result);
 	}
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public override async Task<StandardDto> CreateAsync(CreateUpdateStandardDto input)
 	{
+		if (input.ShiftId.HasValue)
+			await divisionBookingRepository.LockRoomBookingScheduleAsync();
+
 		await shiftReferenceValidator.EnsureExistsAsync(input.ShiftId);
 
 		Standard standard = await standardManager.CreateAsync(
@@ -97,12 +103,19 @@ public class StandardAppService(
 		return ObjectMapper.Map<Standard, StandardDto>(standard);
 	}
 
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public override async Task<StandardDto> UpdateAsync(Guid id, CreateUpdateStandardDto input)
 	{
+		await divisionBookingRepository.LockRoomBookingScheduleAsync();
 		await shiftReferenceValidator.EnsureExistsAsync(input.ShiftId);
 
 		Standard standard = await standardRepository.GetAsync(id);
-		await standardManager.UpdateAsync(standard, input.Name, input.AgeLowerLimit, input.ShiftId);
+		await roomConflictFeedback.WithConflictDetailsAsync(async () =>
+		{
+			if (standard.ShiftId != input.ShiftId)
+				await roomBookings.ValidateClassShiftChangeAsync(id, input.ShiftId);
+			return await standardManager.UpdateAsync(standard, input.Name, input.AgeLowerLimit, input.ShiftId);
+		});
 		return ObjectMapper.Map<Standard, StandardDto>(standard);
 	}
 
@@ -135,9 +148,7 @@ public class StandardAppService(
 		var standards = await queryScope.StandardsAsync(await standardRepository.GetQueryableAsync());
 		var standardDtos = await AsyncExecuter.ToListAsync(standards
 			.Where(standard => Enumerable.Contains(stageIds, standard.EducationMediumStageId))
-			.OrderBy(standard => standard.EducationMediumStage.SortOrder)
-			.ThenBy(standard => standard.EducationMediumStage.Name).ThenBy(standard => standard.EducationMediumStageId)
-			.ThenBy(standard => standard.SortOrder).ThenBy(standard => standard.Name).ThenBy(standard => standard.Id)
+			.OrderByAcademicHierarchy()
 			.Select(standard => new StandardDto {
 				Id = standard.Id, Name = standard.Name, SortOrder = standard.SortOrder,
 				AgeLowerLimit = standard.AgeLowerLimit, EducationMediumStageId = standard.EducationMediumStageId,

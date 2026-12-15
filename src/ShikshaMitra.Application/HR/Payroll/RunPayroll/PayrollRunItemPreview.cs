@@ -135,7 +135,7 @@ internal sealed record PayrollRunItemPreview(
 		}
 
 		return new EmployeePayrollComponent(
-			Guid.NewGuid(),
+			attendancePolicy.Id,
 			components.FirstOrDefault()?.EmployeeId ?? Guid.Empty,
 			"Overtime Pay",
 			componentId: null,

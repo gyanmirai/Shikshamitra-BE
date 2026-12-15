@@ -132,8 +132,8 @@ public class StudentOnboardingController(IStudentOnboardingAppService service) :
 
 	[HttpGet("{id:guid}/identifier-series")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
-	public async Task<Result<IReadOnlyList<StudentIdentifierSeriesDto>>> GetAvailableIdentifierSeriesAsync(Guid id) =>
-		Result.Success(await service.GetAvailableIdentifierSeriesAsync(id));
+	public async Task<Result<IReadOnlyList<StudentIdentifierSeriesDto>>> GetAvailableIdentifierSeriesAsync(Guid id, [FromQuery] Guid? divisionId = null) =>
+		Result.Success(await service.GetAvailableIdentifierSeriesAsync(id, divisionId));
 
 	[HttpPost("{id:guid}/readiness/refresh")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
@@ -240,6 +240,18 @@ public class StudentOnboardingController(IStudentOnboardingAppService service) :
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]
 	public async Task<Result<IReadOnlyList<StudentIdentifierSeriesDto>>> GetIdentifierSeriesAsync(
 		[FromQuery] Guid academicYearId) => Result.Success(await service.GetIdentifierSeriesAsync(academicYearId));
+
+	[HttpDelete("settings/gr-number-rules/{ruleId}")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
+	public async Task<Result<StudentOnboardingSettingsDto>> DeleteGrNumberRuleAsync(string ruleId,
+		[FromQuery] Guid? academicYearId, [FromQuery] string? concurrencyStamp) =>
+		Result.Success(await service.DeleteGrNumberRuleAsync(ruleId, academicYearId, concurrencyStamp));
+
+	[HttpDelete("settings/roll-number-rules/{ruleId}")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Delete)]
+	public async Task<Result<StudentOnboardingSettingsDto>> DeleteRollNumberRuleAsync(string ruleId,
+		[FromQuery] Guid? academicYearId, [FromQuery] string? concurrencyStamp) =>
+		Result.Success(await service.DeleteRollNumberRuleAsync(ruleId, academicYearId, concurrencyStamp));
 
 	[HttpGet("settings/gr-number-previews")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View)]

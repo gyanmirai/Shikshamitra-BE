@@ -5,33 +5,49 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
-using ShikshaMitra.Students.Enrollment;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentRecords;
 using Shouldly;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.Students.Records;
 
+public sealed class StudentCertificateApiTestFactory : ShikshaMitraApiTestFactory
+{
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		base.ConfigureWebHost(builder);
+		// SQLite shares a single connection. Leave it available for the explicit issuance transaction.
+		builder.ConfigureTestServices(services => services.PostConfigure<AbpUnitOfWorkDefaultOptions>(
+			options => options.TransactionBehavior = UnitOfWorkTransactionBehavior.Disabled));
+	}
+}
+
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.Students)]
-public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
+public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase, IClassFixture<StudentCertificateApiTestFactory>
 {
 	private const string BaseUrl = "/api/students/records/certificates";
+	private static readonly Guid TenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 
-	public StudentCertificateApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
+	public StudentCertificateApi_Tests(StudentCertificateApiTestFactory factory) : base(factory) { }
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_Live_Preview_Data_Without_Persisting_Certificate()
 	{
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "CertPreview");
+		var student = await SeedCertificateStudentAsync("CertPreview");
 		var issueDate = new DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero);
 
 		var placeholdersResponse = await Client.GetAsync($"{BaseUrl}/placeholders");
@@ -61,6 +77,7 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 				StudentId = student.StudentId,
 				CertificateType = StudentCertificateType.Bonafide,
 				IssueDate = issueDate,
+				IncludeBranding = true,
 				CertificateFields = new Dictionary<string, string?>
 				{
 					["Reason"] = "Scholarship application"
@@ -73,7 +90,7 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 		preview.ShouldNotBeNull();
 		preview.Data.ShouldNotBeNull();
 		preview.Data.CertificateId.ShouldBeNull();
-		preview.Data.CertificateNo.ShouldStartWith("BON-2026-");
+		preview.Data.CertificateNo.ShouldStartWith("CERT-BON-2026-");
 		preview.Data.Status.ShouldBe("Draft");
 		preview.Data.Student.StudentId.ShouldBe(student.StudentId);
 		preview.Data.Student.StudentName.ShouldContain(student.FirstName);
@@ -98,50 +115,31 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Generate_History_Duplicate_And_Pdf_Separately()
 	{
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "CertGenerate");
+		var student = await SeedCertificateStudentAsync("CertGenerate");
 		var issueDate = new DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero);
-
-		var generateResponse = await Client.PostAsJsonAsync(
-			BaseUrl,
-			new CreateStudentCertificateDto
-			{
-				StudentId = student.StudentId,
-				CertificateType = StudentCertificateType.Character,
-				IssueDate = issueDate,
-				CertificateFields = new Dictionary<string, string?>
-				{
-					["Reason"] = "Conduct verification"
-				}
-			},
-			JsonOptions);
-
-		generateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await generateResponse.Content.ReadAsStringAsync());
-		var generated = await generateResponse.Content.ReadFromJsonAsync<Result<StudentCertificateResponseDto>>(JsonOptions);
-		generated.ShouldNotBeNull();
-		generated.Data.ShouldNotBeNull();
-		generated.Data.CertificateId.ShouldNotBeNull();
-		generated.Data.CertificateNo.ShouldStartWith("CHA-2026-");
-		generated.Data.Status.ShouldBe("Generated");
+		var generated = await GenerateCertificateAsync(student.StudentId, StudentCertificateType.Character, issueDate, "Conduct verification");
+		generated.CertificateNo.ShouldStartWith("CERT-CHA-2026-");
+		generated.Status.ShouldBe("Generated");
 
 		var historyResponse = await Client.GetAsync($"{BaseUrl}/students/{student.StudentId}/history");
 		historyResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await historyResponse.Content.ReadAsStringAsync());
 		var history = await historyResponse.Content.ReadFromJsonAsync<Result<List<StudentCertificateHistoryDto>>>(JsonOptions);
 		history.ShouldNotBeNull();
 		history.Data.ShouldHaveSingleItem();
-		history.Data[0].CertificateId.ShouldBe(generated.Data.CertificateId.Value);
+		history.Data[0].CertificateId.ShouldBe(generated.CertificateId!.Value);
 		history.Data[0].SupportedActions.ShouldContain("Duplicate");
 		history.Data[0].SupportedActions.ShouldContain("Download");
 
-		var duplicateResponse = await Client.PostAsync(
-			$"{BaseUrl}/{generated.Data.CertificateId}/duplicate",
-			content: null);
+		var duplicateResponse = await Client.PostAsJsonAsync(
+			$"{BaseUrl}/{generated.CertificateId}/duplicate",
+			new StudentDocumentActionDto { Reason = "Replacement certificate requested" }, JsonOptions);
 		duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await duplicateResponse.Content.ReadAsStringAsync());
 		var duplicate = await duplicateResponse.Content.ReadFromJsonAsync<Result<StudentCertificateResponseDto>>(JsonOptions);
 		duplicate.ShouldNotBeNull();
 		duplicate.Data.ShouldNotBeNull();
-		duplicate.Data.CertificateId.ShouldNotBe(generated.Data.CertificateId);
-		duplicate.Data.CertificateNo.ShouldStartWith($"CHA-{DateTimeOffset.UtcNow.Year}-");
-		duplicate.Data.CertificateNo.ShouldNotBe(generated.Data.CertificateNo);
+		duplicate.Data.CertificateId.ShouldNotBe(generated.CertificateId);
+		duplicate.Data.CertificateNo.ShouldStartWith($"CERT-CHA-{duplicate.Data.IssueDate.Year}-");
+		duplicate.Data.CertificateNo.ShouldNotBe(generated.CertificateNo);
 		duplicate.Data.CertificateData["Reason"].ShouldBe("Conduct verification");
 
 		var updatedHistoryResponse = await Client.GetAsync($"{BaseUrl}/students/{student.StudentId}/history");
@@ -150,7 +148,7 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 		updatedHistory.ShouldNotBeNull();
 		updatedHistory.Data.ShouldNotBeNull().Count.ShouldBe(2);
 
-		var pdfResponse = await Client.GetAsync($"{BaseUrl}/{generated.Data.CertificateId}/pdf");
+		var pdfResponse = await Client.GetAsync($"{BaseUrl}/{generated.CertificateId}/pdf");
 		pdfResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await pdfResponse.Content.ReadAsStringAsync());
 		pdfResponse.Content.Headers.ContentType?.MediaType.ShouldBe("application/pdf");
 		var pdfBytes = await pdfResponse.Content.ReadAsByteArrayAsync();
@@ -162,14 +160,14 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Enforce_Student_Scope_For_Certificate_Actions()
 	{
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "CertScope");
+		var student = await SeedCertificateStudentAsync("CertScope");
 		var generated = await GenerateCertificateAsync(
 			student.StudentId,
 			StudentCertificateType.Character,
 			new DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero),
 			"Scope seed");
 
-		using var scopedClient = CreateClientAs(Guid.NewGuid());
+		using var scopedClient = CreateClientAs(await SeedUnscopedActorAsync());
 
 		var previewResponse = await scopedClient.PostAsJsonAsync(
 			$"{BaseUrl}/preview",
@@ -193,6 +191,7 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 				StudentId = student.StudentId,
 				CertificateType = StudentCertificateType.Character,
 				IssueDate = new DateTimeOffset(2026, 6, 22, 0, 0, 0, TimeSpan.Zero),
+				IdempotencyKey = Guid.NewGuid().ToString("N"),
 				CertificateFields = new Dictionary<string, string?>
 				{
 					["Reason"] = "Scope generate"
@@ -207,7 +206,8 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 		var getResponse = await scopedClient.GetAsync($"{BaseUrl}/{generated.CertificateId}");
 		await ShouldBeScopeDeniedAsync(getResponse);
 
-		var duplicateResponse = await scopedClient.PostAsync($"{BaseUrl}/{generated.CertificateId}/duplicate", content: null);
+		var duplicateResponse = await scopedClient.PostAsJsonAsync($"{BaseUrl}/{generated.CertificateId}/duplicate",
+			new StudentDocumentActionDto { Reason = "Replacement certificate requested" }, JsonOptions);
 		await ShouldBeScopeDeniedAsync(duplicateResponse);
 
 		var pdfResponse = await scopedClient.GetAsync($"{BaseUrl}/{generated.CertificateId}/pdf");
@@ -218,7 +218,7 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_Stored_Certificate_Snapshot_After_Student_And_Template_Change()
 	{
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "CertSnapshot");
+		var student = await SeedCertificateStudentAsync("CertSnapshot");
 		var issueDate = new DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero);
 		await UpsertTemplateAsync(
 			StudentCertificateType.Bonafide,
@@ -256,7 +256,8 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 		var pdfResponse = await Client.GetAsync($"{BaseUrl}/{generated.CertificateId}/pdf");
 		pdfResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await pdfResponse.Content.ReadAsStringAsync());
 
-		var duplicateResponse = await Client.PostAsync($"{BaseUrl}/{generated.CertificateId}/duplicate", content: null);
+		var duplicateResponse = await Client.PostAsJsonAsync($"{BaseUrl}/{generated.CertificateId}/duplicate",
+			new StudentDocumentActionDto { Reason = "Replacement certificate requested" }, JsonOptions);
 		duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await duplicateResponse.Content.ReadAsStringAsync());
 		var duplicate = await duplicateResponse.Content.ReadFromJsonAsync<Result<StudentCertificateResponseDto>>(JsonOptions);
 		duplicate.ShouldNotBeNull();
@@ -280,66 +281,28 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Generate_Distinct_Certificate_Numbers_For_Repeated_Requests()
 	{
-		var student = await StudentEnrollmentTestHelper.CreateDirectRegistrationAsync(Client, "CertConcurrent");
+		var student = await SeedCertificateStudentAsync("CertRepeated");
 		var issueDate = new DateTimeOffset(2026, 6, 20, 0, 0, 0, TimeSpan.Zero);
-
-		var responses = new List<HttpResponseMessage>();
+		var exitId = await SeedApprovedExitAsync(student.StudentId, student.EnrollmentId, issueDate.UtcDateTime);
+		var certificateNumbers = new List<string>();
 		for (var index = 0; index < 3; index++)
 		{
-			responses.Add(await Client.PostAsJsonAsync(
-				BaseUrl,
-				new CreateStudentCertificateDto
-				{
-					StudentId = student.StudentId,
-					CertificateType = StudentCertificateType.Leaving,
-					IssueDate = issueDate,
-					CertificateFields = new Dictionary<string, string?>
-					{
-						["Reason"] = $"Concurrent {index}"
-					}
-				},
-				JsonOptions));
+			var issued = await GenerateCertificateAsync(student.StudentId, StudentCertificateType.Leaving, issueDate,
+				$"Leaving certificate request {index + 1}", exitId);
+			issued.TransitionId.ShouldBe(exitId);
+			certificateNumbers.Add(issued.CertificateNo);
 		}
 
-		foreach (var response in responses)
-		{
-			response.StatusCode.ShouldBeOneOf(new[] { HttpStatusCode.OK, HttpStatusCode.BadRequest }, await response.Content.ReadAsStringAsync());
-		}
-
-		var successfulResponses = responses
-			.Where(response => response.StatusCode == HttpStatusCode.OK)
-			.ToList();
-		var conflictResponses = responses
-			.Where(response => response.StatusCode == HttpStatusCode.BadRequest)
-			.ToList();
-
-		foreach (var conflictResponse in conflictResponses)
-		{
-			var content = await conflictResponse.Content.ReadAsStringAsync();
-			content.ShouldContain("ST:Records:050010");
-		}
-
-		var bodies = await Task.WhenAll(successfulResponses.Select(response =>
-			response.Content.ReadFromJsonAsync<Result<StudentCertificateResponseDto>>(JsonOptions)));
-		var certificateNumbers = bodies
-			.Select(body =>
-			{
-				body.ShouldNotBeNull();
-				body.Data.ShouldNotBeNull();
-				return body.Data.CertificateNo;
-			})
-			.ToList();
-
-		(certificateNumbers.Count + conflictResponses.Count).ShouldBe(responses.Count);
-		certificateNumbers.Distinct().Count().ShouldBe(certificateNumbers.Count);
-		certificateNumbers.ShouldAllBe(number => number.StartsWith("LC-2026-", StringComparison.Ordinal));
+		certificateNumbers.Distinct().Count().ShouldBe(3);
+		certificateNumbers.ShouldAllBe(number => number.StartsWith("CERT-LC-2026-", StringComparison.Ordinal));
 	}
 
 	private async Task<StudentCertificateResponseDto> GenerateCertificateAsync(
 		Guid studentId,
 		StudentCertificateType certificateType,
 		DateTimeOffset issueDate,
-		string reason)
+		string reason,
+		Guid? transitionId = null)
 	{
 		var response = await Client.PostAsJsonAsync(
 			BaseUrl,
@@ -348,6 +311,8 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 				StudentId = studentId,
 				CertificateType = certificateType,
 				IssueDate = issueDate,
+				IdempotencyKey = Guid.NewGuid().ToString("N"),
+				TransitionId = transitionId,
 				CertificateFields = new Dictionary<string, string?>
 				{
 					["Reason"] = reason
@@ -393,6 +358,52 @@ public class StudentCertificateApi_Tests : ShikshaMitraApiTestBase
 			JsonOptions);
 
 		templateResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await templateResponse.Content.ReadAsStringAsync());
+	}
+
+	private Task<(Guid StudentId, string FirstName, Guid EnrollmentId)> SeedCertificateStudentAsync(string firstName) =>
+		InTestTenantAsync(async services =>
+		{
+			var student = new Student(Guid.NewGuid(), TenantId, firstName, null, "Student", Factory.SeededAcademicYearId,
+				Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId, Factory.SeededStandardId,
+				Factory.SeededDivisionId, status: StudentLifeCycleStatusEnum.Enrolled);
+			await services.GetRequiredService<IStudentRepository>().InsertAsync(student, autoSave: true);
+			var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, student.Id, Factory.SeededAcademicYearId,
+				Factory.SeededStandardId, Factory.SeededDivisionId);
+			await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment, autoSave: true);
+			return (student.Id, firstName, enrollment.Id);
+		});
+
+	private Task<Guid> SeedUnscopedActorAsync() => InTestTenantAsync(async services =>
+	{
+		var id = Guid.NewGuid();
+		var name = $"certificate-unscoped-{id:N}";
+		await services.GetRequiredService<IRepository<IdentityUser, Guid>>()
+			.InsertAsync(new IdentityUser(id, name, $"{name}@example.test", TenantId), autoSave: true);
+		return id;
+	});
+
+	private Task<Guid> SeedApprovedExitAsync(Guid studentId, Guid enrollmentId, DateTime effectiveDate) =>
+		InTestTenantAsync(async services =>
+		{
+			var yearId = Factory.SeededAcademicYearId;
+			var batch = new StudentRecordTransitionBatch(Guid.NewGuid(), TenantId, yearId, Guid.NewGuid().ToString("N"), "{}", "[]");
+			await services.GetRequiredService<IRepository<StudentRecordTransitionBatch, Guid>>().InsertAsync(batch, autoSave: true);
+			var exit = new StudentRecordTransition(Guid.NewGuid(), TenantId, batch.Id, studentId, yearId, enrollmentId,
+				"Withdraw", "School transfer verified", effectiveDate, "{}", "{}", null, StudentRecordsPolicy.Starter().ToJson(),
+				"[]", Guid.Parse(TestAuthHandler.TestUserId), approvalStageCount: 0);
+			await services.GetRequiredService<IRepository<StudentRecordTransition, Guid>>().InsertAsync(exit, autoSave: true);
+			return exit.Id;
+		});
+
+	private async Task<T> InTestTenantAsync<T>(Func<IServiceProvider, Task<T>> action)
+	{
+		using var services = Factory.Services.CreateScope();
+		using var tenant = services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);
+		using var uow = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>()
+			.Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
+		var result = await action(services.ServiceProvider);
+		await uow.CompleteAsync();
+		return result;
 	}
 
 	private async Task RenameStudentAsync(Guid studentId, string firstName)

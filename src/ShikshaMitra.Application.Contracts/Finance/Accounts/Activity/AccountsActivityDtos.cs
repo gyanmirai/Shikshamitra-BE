@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using ShikshaMitra.Finance.Fees.Collections;
 
 namespace ShikshaMitra.Finance.Accounts.Activity;
 
@@ -10,6 +11,7 @@ public sealed class AccountsActivityInput
     public int? Month { get; set; }
     public int? Year { get; set; }
     public Guid? CategoryId { get; set; }
+    public PaymentMethodEnum? PaymentMethod { get; set; }
     public string? Source { get; set; }
     public string? Search { get; set; }
     public string? Filters { get; set; }
@@ -70,6 +72,7 @@ public sealed class AccountsActivityDetailDto : AccountsActivityRowDto
     public List<AccountsAllocationDto> Allocations { get; set; } = [];
     public List<AccountsPaymentDto> Payments { get; set; } = [];
     public List<AccountsCategoryAmountDto> CategoryAmounts { get; set; } = [];
+    public List<ShikshaMitra.Finance.Accounts.CashManagement.CashDepositReceiptDto> DepositReceipts { get; set; } = [];
 }
 public sealed record AccountsAllocationDto(string Name, string? Period, decimal Amount,
     DateTime? CoverageStartDate = null, DateTime? CoverageEndDate = null);

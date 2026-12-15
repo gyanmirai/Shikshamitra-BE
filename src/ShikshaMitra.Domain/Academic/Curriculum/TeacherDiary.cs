@@ -33,6 +33,38 @@ public class TeacherDiary : FullAuditedAggregateRoot<Guid>, IMultiTenant
     public string? TeacherRemarks { get; private set; }
     public TeacherDiaryStatus Status { get; private set; }
     public DateTime? SubmittedAt { get; private set; }
+    public string? EvidenceFiles { get; private set; }
+    public DateTime? LectureNotePublishedAt { get; private set; }
+    public Guid? LectureNotePublishedBy { get; private set; }
+    public DateTime? LectureNoteDate { get; private set; }
+    public string? LectureNoteTitle { get; private set; }
+    public string? LectureNoteSummary { get; private set; }
+    public string? LectureNoteFiles { get; private set; }
+    public int LectureNoteFileCount { get; private set; }
+
+    public void SaveEvidence(string evidenceFiles) => EvidenceFiles = evidenceFiles;
+
+    public void ShareLectureNote(string title, string summary, string files, int fileCount, Guid publisher, DateTime publishedAt)
+    {
+        LectureNoteTitle = title;
+        LectureNoteSummary = summary;
+        LectureNoteDate = ActualDate;
+        LectureNoteFiles = files;
+        LectureNoteFileCount = fileCount;
+        LectureNotePublishedAt = publishedAt;
+        LectureNotePublishedBy = publisher;
+    }
+
+    public void WithdrawLectureNote()
+    {
+        LectureNotePublishedAt = null;
+        LectureNotePublishedBy = null;
+        LectureNoteDate = null;
+        LectureNoteTitle = null;
+        LectureNoteSummary = null;
+        LectureNoteFiles = null;
+        LectureNoteFileCount = 0;
+    }
 
     protected TeacherDiary() { }
 

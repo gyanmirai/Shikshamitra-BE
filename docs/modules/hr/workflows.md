@@ -21,6 +21,27 @@ Deferred staff-creation effects restore the tenant captured when the callback wa
 TL;DR: use this page to understand how HR actions move through employees, attendance, leave, policies, payroll, and reports.
 Each workflow points to the API and testing pages that validate it.
 
+## School CPD rollout and inspection
+
+Apply the additive migrations and complete the backend rollout before enabling a school.
+The workspace uses the tenant as the school boundary and a board, academic year and verified staff date range for training eligibility.
+Setup operators can enrol staff singly or by school staff code, including eligible historical staff and staff without sign-ins.
+The migration retains pilot membership and adds the employee identity for duplicate checking.
+Attribute legacy records only after confirming the applicable period.
+The inspection workbook shows the count of unresolved legacy rows in the academic year and date range.
+Finalize that reconciliation before relying on the workbook for external reporting.
+Schools with CPD periods use the workspace for any new CPD writes, with prior data retained if the new workspace is disabled.
+
+For a school-run workshop, add confirmed attendees, identify those covered by the signed roster and record any individual duration that differs from the workshop duration.
+Possible duplicates and outside-population rows appear in the preview, with unmatched rows omitted from the save.
+An exact activity identity counts once per employee in the school.
+A reviewer can inspect a separately identified similar event before granting credit.
+Authorized attestation can credit other attendees when the school accepts signed evidence.
+External claims, disputed entries and the coordinator's own credit require an independent decision.
+A duty nomination is included as a school follow-up fact with source and interval.
+The school handles attendance, leave, and salary treatment through its existing process.
+The inspection workbook includes supporting rows and exceptions for school-controlled reconciliation.
+
 ## Employee workflows
 
 Employee workflows create and maintain staff records:
@@ -46,6 +67,14 @@ Attendance workflows create payroll-relevant facts:
 Manual attendance saves synchronize attendance-owned teacher unavailability inside the authorized, employee-scoped save workflow. The synchronization service uses a unit of work and preserves overlapping records from other sources. An authorized HR operator does not need the administrator role to persist this derived fact. Present cancels only attendance-owned unavailability; it does not cancel substitution duties.
 The HR quick-substitution workflow uses the existing Academic APIs: affected periods require Timetable Management View and are filtered by UserScope; creation requires Timetable Management Add at the application-service boundary and validates the target scope and current substitute/room conflicts. Attendance permission alone does not grant assignment authority. Teacher conflicts recognize both employee IDs and linked user IDs in published timetable slots.
 
+### Attendance file confirmation
+
+The file preview accepts CSV and XLSX and classifies rows as add, replace, or skip.
+Preview writes a read-only audit batch and leaves attendance facts unchanged.
+The server derives the payroll month from the file dates and checks the normalized filename against confirmed batches for that tenant and month.
+An abandoned preview leaves the filename available for a new upload.
+Confirmation rechecks uniqueness under the payroll write fence and rejects the entire import if an affected attendance record, capture mode, or staff eligibility changed after preview.
+
 ## Leave workflows
 
 Leave workflows use policy rules and affect payroll:
@@ -56,6 +85,16 @@ Leave workflows use policy rules and affect payroll:
 | Leave request | Submit date range, paid type, reason, and optional attachment | Balance validation, date validation, overlap checks, and employee eligibility |
 | Leave approval | Approver accepts or rejects request and updates balance or status | Authorization, approver chain, rejection reason, and payroll impact |
 | Leave center | Show balances, history, and request state for one employee | Accrued days, remaining days, unlimited unpaid display, and negative-balance rules |
+| Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
+
+Encashment requires a valid basis for the affected payroll month.
+A missing manual basis blocks the settlement with `payroll_basis_missing` and no adjustment is posted.
+The affected payroll policy must be corrected before refreshing and finalizing the settlement.
+Finalization compares the supplied review token against the saved preview and the recalculated staff outcomes under the tenant's payroll write lock.
+If either check fails, the operator must refresh and review the settlement before any posting takes place.
+Locked payroll months appear as blockers in the preview and are checked again before posting.
+Draft previews and refreshes preserve the active payroll input revision.
+Finalizing settlement items advances the revision so payroll recalculates with the posted outcomes.
 
 ## Payroll workflows
 
@@ -64,6 +103,7 @@ Leave workflows use policy rules and affect payroll:
 Review and unreview update the active payroll review marker and append an activity event for actual transitions in the same transaction.
 Events retain their preview reference and remain visible after a replacement preview supersedes the active review.
 The school-wide activity feed requires Run Payroll ViewAudit and school-wide HR scope.
+Section review resolves staff assignments using the stage, medium, board, and academic-year keys needed for scope checks.
 The monthly list filters by exact payroll month and academic year, and review events contain no staff identifiers or payroll amounts.
 New lock events use the canonical payroll month, and the activity feed uses the recorded year and month to recover lock events written with other date formats.
 The previous successful preview stays current during a same-input refresh until its replacement completes.
@@ -82,7 +122,9 @@ Eligible components with zero earned wages produce zero employee and employer PF
 Update the affected salary structure to match its assigned PF rule, then run a fresh preview and review before locking or finalizing.
 The same blocker applies to correction approval.
 
-New preview runs store calculation version `3` in `ExtraProperties`, and an absent version is `0`.
+New preview runs store calculation version `4` in `ExtraProperties`, and an absent version is `0`.
+Version `4` selects Professional Tax and usable PF rules on the first day of the payroll month across salary previews and payroll.
+A rule that starts after day one first applies in a later payroll month if it remains effective then.
 Version `3` counts approved unpaid leave as attendance evidence while preserving its zero payable units.
 Obsolete queued/running previews are superseded, and old completed previews cannot be reused, reviewed, or locked as current payroll.
 A replacement preview requires review of the new generation.
@@ -211,7 +253,10 @@ The payroll lock and payslip finalization workflows invoke EsiContinuityInvalida
 Only later months in the same contribution period are affected.
 The service removes affected unlocked snapshots and review markers and supersedes dependent preview runs.
 Immutable payslips protect their employee-month even when the snapshot remains unlocked.
+The preview worker initializes a missing ESIC baseline for an authorized, nonempty staff scope in the start transaction before it records the input revision.
+Calculation and independent progress writes then use the committed baseline.
 Payroll preview publication rechecks persisted run state under the tenant fence before writing snapshots.
+Published preview rows use the database's persisted money, attendance precision, and holiday evidence so approval can verify the reviewed snapshot.
 Regeneration is required before reviewing or locking superseded results.
 Registration pending permits salary preparation, payroll locking and payslip finalization.
 Eligible employee and employer contributions apply before identifiers are available; adding identifiers later does not change amounts.
@@ -264,6 +309,7 @@ HR can correct clock-in and clock-out alongside attendance status to recalculate
 The correction calculation rejects supplied punches from another attendance date and reversed or equal time ranges, while preserving status-only records, missing punches and the explicit absent-day midnight pair.
 The existing same-day attendance clock contract applies; multi-day and overnight punches are not inferred or silently normalized.
 Review and reissue recalculate under the tenant transaction fence and reject changed statutory or ordinary input evidence.
+Generated statutory and overtime lines retain stable component, rule, or attendance-policy references across calculation and review.
 Reissue applies the existing component, total and missing-insurance guards, replaces unpaid payroll and stores the next PDF revision atomically.
 The original PDF and correction evidence remain readable.
 Subsequent corrections start from the latest applied correction attendance, including after a non-monetary document replacement, so recalculation cannot silently restore older raw attendance.

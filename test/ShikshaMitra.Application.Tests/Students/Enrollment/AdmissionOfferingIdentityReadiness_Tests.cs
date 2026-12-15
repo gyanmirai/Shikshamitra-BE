@@ -17,6 +17,12 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var ids = new[] { offering.ApplicationFormDefinitionId!.Value, offering.InquiryFormDefinitionId!.Value };
 			foreach (var field in await _formFieldRepository.GetListAsync(field => Enumerable.Contains(ids, field.FormDefinitionId) && field.BindingKey == "Applicant.Gender"))
 				await _formFieldRepository.DeleteAsync(field, true);
+			// A legacy question with an incompatible type cannot safely supply a canonical value.
+			var registrationId = offering.ApplicationFormDefinitionId!.Value;
+			var section = (await _formSectionRepository.GetListAsync(row => row.FormDefinitionId == registrationId)).First();
+			await _formFieldRepository.InsertAsync(new AdmissionFormFieldDefinition(Guid.NewGuid(), registrationId, section.Id,
+				"GENDER_NOTES", "Gender notes", AdmissionFormFieldType.Textarea, AdmissionFormBindingType.System,
+				"Applicant.Gender", false, false, 99, null, null, null, null, null), true);
 			var stored = await _offeringRepository.GetAsync(offering.Id);
 			stored.Deactivate();
 			await _offeringRepository.UpdateAsync(stored, true);

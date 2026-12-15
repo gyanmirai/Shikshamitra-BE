@@ -30,6 +30,8 @@ public interface IConcessionRequestAppService : IApplicationService
 		Guid documentId,
 		UploadConcessionDocumentFileDto input);
 	Task<ConcessionApplicationsDto> GetApplicationsAsync(GetConcessionApplicationsInput input);
+	Task<PagedResultDto<ConcessionTypeUsageRequestDto>> GetTypeRequestsAsync(
+		Guid concessionTypeId, Guid academicYearId, PagedResultRequestDto input);
 	Task<StudentConcessionRequestsDto> GetStudentRequestsAsync(Guid studentId, Guid academicYearId, PagedResultRequestDto input);
 	Task<ConcessionApprovalContextDto> GetApprovalContextAsync(Guid id);
 	Task<ConcessionApprovalPreviewDto> PreviewApprovalAsync(Guid id, PreviewConcessionApprovalDto input);
@@ -42,6 +44,7 @@ public interface IConcessionRequestAppService : IApplicationService
 
 public class GetConcessionApplicationsInput : PagedResultRequestDto, IFinanceClassDivisionFilter
 {
+	public bool AwaitingMyReview { get; set; }
     public string? Tab { get; set; }
     public string? Search { get; set; }
     public string? Filters { get; set; }

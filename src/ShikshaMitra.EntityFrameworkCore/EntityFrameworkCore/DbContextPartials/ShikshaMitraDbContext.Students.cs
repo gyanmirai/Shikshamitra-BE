@@ -15,6 +15,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 public partial class ShikshaMitraDbContext
 {
 	public DbSet<AdmissionAssessmentSession> AdmissionAssessmentSessions { get; set; }
+	public DbSet<AdmissionAssessmentSlotTemplate> AdmissionAssessmentSlotTemplates { get; set; }
 	public DbSet<AdmissionApplicationNumberingRule> AdmissionApplicationNumberingRules { get; set; }
 	public DbSet<AdmissionApplicationNumberCounter> AdmissionApplicationNumberCounters { get; set; }
 	public DbSet<AdmissionAssessmentSessionScope> AdmissionAssessmentSessionScopes { get; set; }
@@ -35,6 +36,8 @@ public partial class ShikshaMitraDbContext
     public DbSet<StudentIdentityCompliance> StudentIdentityCompliances { get; set; }
     public DbSet<StudentDocumentAccessAudit> StudentDocumentAccessAudits { get; set; }
     public DbSet<StudentNote> StudentNotes { get; set; }
+    public DbSet<StudentMyDayNote> StudentMyDayNotes { get; set; }
+    public DbSet<StudentMyDayAcknowledgement> StudentMyDayAcknowledgements { get; set; }
     public DbSet<StudentEnrollment> StudentEnrollments { get; set; }
 
     // ───────────────────────────────────────────────
@@ -101,6 +104,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<StudentSeatReservation> StudentSeatReservations { get; set; }
 	public DbSet<StudentIdentifierSeries> StudentIdentifierSeries { get; set; }
 	public DbSet<StudentIdentifierAllocation> StudentIdentifierAllocations { get; set; }
+	public DbSet<StudentGrUniquenessPolicy> StudentGrUniquenessPolicies { get; set; }
 	public DbSet<StudentOnboardingServiceHandoff> StudentOnboardingServiceHandoffs { get; set; }
 
     // ───────────────────────────────────────────────
@@ -111,6 +115,8 @@ public partial class ShikshaMitraDbContext
     public DbSet<StudentDashboardPreview> StudentDashboardPreviews { get; set; }
     public DbSet<StudentCertificate> StudentCertificates { get; set; }
     public DbSet<StudentCertificateTemplate> StudentCertificateTemplates { get; set; }
+	public DbSet<StudentCertificateDesignTemplate> StudentCertificateDesignTemplates { get; set; }
+	public DbSet<StudentCertificateDesignRevision> StudentCertificateDesignRevisions { get; set; }
 	public DbSet<StudentRecordChange> StudentRecordChanges { get; set; }
 	public DbSet<StudentRecordCustomProfile> StudentRecordCustomProfiles { get; set; }
 	public DbSet<StudentRecordChangeDecision> StudentRecordChangeDecisions { get; set; }

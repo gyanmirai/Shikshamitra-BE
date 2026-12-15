@@ -18,6 +18,8 @@ public interface IAdmissionWorkflowAppService : IApplicationService
 	Task<AdmissionWorkflowDto> CreateNewVersionAsync(Guid id);
 	Task<AdmissionWorkflowValidationResultDto> ValidateAsync(Guid id);
 	Task<AdmissionWorkflowValidationResultDto> ValidatePreviewAsync(Guid id, AdmissionWorkflowValidationPreviewDto input);
+	Task<AdmissionPublicationImpactDto> GetPublicationImpactAsync(Guid id);
+	Task<AdmissionWorkflowDto> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input);
 	Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp = null);
 	Task<AdmissionWorkflowDto> PublishWithGovernanceAsync(Guid id, PublishAdmissionWorkflowDto input);
 	Task<AdmissionWorkflowDto> SubmitForApprovalAsync(Guid id, SubmitAdmissionWorkflowDto input);
@@ -27,7 +29,6 @@ public interface IAdmissionWorkflowAppService : IApplicationService
 	Task<AdmissionWorkflowDto> ArchiveAsync(Guid id, string? concurrencyStamp = null);
 	Task<AdmissionWorkflowDto> ReopenAsync(Guid id, string? concurrencyStamp = null);
 	Task<List<AdmissionWorkflowDto>> GetVersionHistoryAsync(Guid id);
-	Task<AdmissionWorkflowUsageDto> GetUsageAsync(Guid id);
 	Task<IReadOnlyList<AdmissionWorkflowStageTypeMetadataDto>> GetStageTypesAsync();
 	Task<AdmissionWorkflowGovernanceSettingDto> GetGovernanceSettingsAsync();
 	Task<AdmissionWorkflowGovernanceSettingDto> UpdateGovernanceSettingsAsync(UpdateAdmissionWorkflowGovernanceSettingDto input);

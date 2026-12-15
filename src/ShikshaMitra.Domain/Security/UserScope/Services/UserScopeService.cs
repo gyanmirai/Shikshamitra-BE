@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using ShikshaMitra.Seeders;
 using Volo.Abp.Domain.Services;
 using Volo.Abp.Uow;
 
@@ -19,6 +20,35 @@ public class UserScopeService(
     IOptions<UserScopeOptions> options) : DomainService, IUserScopeService
 {
     internal const string LocalCacheKey = "ShikshaMitra.Security.Scope.UnitOfWork";
+    private const string AssignedScopeCacheKey = "ShikshaMitra.Security.AssignedScope.UnitOfWork";
+
+    public async Task<UserScopeContext> GetAssignedAcademicScopeAsync(
+        Guid userId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var tenantId = CurrentTenant.Id;
+        var key = (tenantId, userId);
+        var local = GetLocalCache(AssignedScopeCacheKey);
+        if (local?.TryGetValue(key, out var cached) == true) return cached;
+        var scope = new UserScopeContext { UserId = userId, TenantId = tenantId };
+        if (tenantId.HasValue)
+        {
+            var roles = await repository.GetRoleNamesAsync(userId, cancellationToken);
+            if (roles != null)
+            {
+                scope.IsAdmin = IsAdministrator(roles);
+                if (!scope.IsAdmin)
+                {
+                    var assignments = await repository.GetAssignmentsAsync([userId], cancellationToken);
+                    scope = UserScopeContext.CreateEffective(userId, tenantId,
+                        assignments.Where(assignment => !AcademicPermissionUserScopeSyncer.IsDerivedScope(assignment)));
+                }
+            }
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        if (local != null) local[key] = scope;
+        return scope;
+    }
 
     public async Task<UserScopeContext> GetUserScopeAsync(Guid userId, CancellationToken cancellationToken = default)
     {
@@ -84,7 +114,11 @@ public class UserScopeService(
 
         // Resolve the reporting tree and roles once for the entire candidate page.
         var hierarchy = await repository.GetReportingHierarchyAsync(cancellationToken);
-        var populations = unresolved.ToDictionary(id => id, id => ResolveReportingUsers(id, hierarchy));
+        var managersByUser = hierarchy.Where(employee => employee.UserId.HasValue).ToLookup(employee => employee.UserId!.Value);
+        var reportees = hierarchy.Where(employee => employee.ReportingManagerId.HasValue)
+            .ToLookup(employee => employee.ReportingManagerId!.Value);
+        var populations = unresolved.ToDictionary(id => id,
+            id => ResolveReportingUsers(id, managersByUser[id].FirstOrDefault(), reportees));
         var populationIds = populations.Values.SelectMany(population => population).Distinct().ToArray();
         var rolesByUser = await repository.GetRoleNamesByUserIdsAsync(populationIds, cancellationToken);
         var nonAdminIds = unresolved.Where(id =>
@@ -130,13 +164,19 @@ public class UserScopeService(
     private bool IsAdministrator(List<string> roles) =>
         options.Value.AdminRoles.Any(role => roles.Contains(role, StringComparer.OrdinalIgnoreCase));
 
-    internal static HashSet<Guid> ResolveReportingUsers(Guid userId, List<ScopeReportingEmployee> employees)
+    public static HashSet<Guid> ResolveReportingUsers(Guid userId, List<ScopeReportingEmployee> employees)
     {
-        var result = new HashSet<Guid> { userId };
         var manager = employees.FirstOrDefault(employee => employee.UserId == userId);
-        if (manager == null) return result;
         var reportees = employees.Where(employee => employee.ReportingManagerId.HasValue)
             .ToLookup(employee => employee.ReportingManagerId!.Value);
+        return ResolveReportingUsers(userId, manager, reportees);
+    }
+
+    private static HashSet<Guid> ResolveReportingUsers(Guid userId, ScopeReportingEmployee? manager,
+        ILookup<Guid, ScopeReportingEmployee> reportees)
+    {
+        var result = new HashSet<Guid> { userId };
+        if (manager == null) return result;
         var visited = new HashSet<Guid> { manager.Id };
         var pending = new Queue<Guid>();
         pending.Enqueue(manager.Id);
@@ -152,14 +192,14 @@ public class UserScopeService(
         return result;
     }
 
-    private Dictionary<(Guid? TenantId, Guid UserId), UserScopeContext>? GetLocalCache()
+    private Dictionary<(Guid? TenantId, Guid UserId), UserScopeContext>? GetLocalCache(string cacheKey = LocalCacheKey)
     {
         var uow = unitOfWorkManager.Current;
         if (uow == null) return null;
-        if (!uow.Items.TryGetValue(LocalCacheKey, out var value))
+        if (!uow.Items.TryGetValue(cacheKey, out var value))
         {
             value = new Dictionary<(Guid?, Guid), UserScopeContext>();
-            uow.Items[LocalCacheKey] = value;
+            uow.Items[cacheKey] = value;
         }
         return (Dictionary<(Guid?, Guid), UserScopeContext>)value;
     }
@@ -180,7 +220,10 @@ public class UserScopeService(
     internal static void ClearLocalReuse(IUnitOfWorkManager manager)
     {
         for (var uow = manager.Current; uow != null; uow = uow.Outer)
+        {
             uow.Items.Remove(LocalCacheKey);
+            uow.Items.Remove(AssignedScopeCacheKey);
+        }
     }
 }
 

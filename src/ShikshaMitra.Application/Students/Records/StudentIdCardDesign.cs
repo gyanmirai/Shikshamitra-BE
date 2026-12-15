@@ -26,7 +26,7 @@ internal static class StudentIdCardDesign
 	{
 		try
 		{
-			var layout = IdentityCardSchema.ParseLayout(template.LayoutJson ?? "", Bindings, template.SchemaVersion, template.BackSideEnabled, allowSignature: true);
+			var layout = ParseLayout(template);
 			var settings = IdentityCardSchema.ParsePrint(template.PrintSettingsJson, schemaVersion: template.SchemaVersion);
 			if (cardOutput)
 			{
@@ -43,22 +43,77 @@ internal static class StudentIdCardDesign
 		}
 	}
 
-	public static void FitAssignmentStudentName(StudentIdCardTemplateDto snapshot, string? studentName)
+	public static IdentityCardLayout ParseLayout(StudentIdCardTemplateDto template) =>
+		IdentityCardSchema.ParseLayout(template.LayoutJson ?? "", Bindings, template.SchemaVersion, template.BackSideEnabled, allowSignature: true);
+
+	public static IEnumerable<StudentIdCardTextFitIssueDto> CheckTemplateTextFit(IdentityCardLayout layout, StudentIdCardTemplateDto template)
 	{
-		if (snapshot.SchemaVersion != 2 || !snapshot.Fields.Contains("StudentName")) return;
+		foreach (var (side, element) in ActiveText(layout, template))
+		{
+			var (fits, smallerFontSize) = IdentityCardSvgRenderer.MeasureTextFit(element, TextValue(template, element));
+			if (fits) continue;
+			var label = ElementName(element);
+			yield return new(side, element.Id, label, smallerFontSize,
+				$"Text in '{label}' does not fit on the {side}. Enlarge the element or reduce its font size.");
+		}
+	}
+
+	public static void PrepareAssignmentText(StudentIdCardTemplateDto snapshot, Dictionary<string, string?> studentFields, string? cardNumber)
+	{
+		if (snapshot.SchemaVersion != 2) return;
 
 		var (layout, _) = Resolve(snapshot);
-		var elements = layout.Front.Elements.AsEnumerable();
-		if (snapshot.BackSideEnabled && layout.Back != null) elements = elements.Concat(layout.Back.Elements);
+		var studentName = studentFields.GetValueOrDefault("StudentName");
 		var changed = false;
-		foreach (var element in elements.Where(e => e.Visible && e.Type == "text" && e.FieldKey == "StudentName"))
+		foreach (var (side, element) in ActiveText(layout, snapshot))
 		{
-			if (IdentityCardSvgRenderer.FitTextFontSize(element, studentName) is not { } size) continue;
-			element.Style.FontSize = size;
-			changed = true;
+			var value = TextValue(snapshot, element, studentFields, cardNumber);
+			if (string.IsNullOrWhiteSpace(value)) continue;
+			if (element.FieldKey == "StudentName")
+			{
+				var (fits, smallerFontSize) = IdentityCardSvgRenderer.MeasureTextFit(element, value);
+				if (fits) continue;
+				if (smallerFontSize is { } size)
+				{
+					element.Style.FontSize = size;
+					changed = true;
+					continue;
+				}
+			}
+			else if (IdentityCardSvgRenderer.TextFits(element, value)) continue;
+
+			var student = element.FieldKey is { } field && (field == "CardNumber" || StudentFields.Contains(field))
+				? $" for student '{studentName ?? "Unknown student"}'" : "";
+			throw IdentityCardGeometry.Invalid($"Text in '{ElementName(element)}' on the {side}{student} does not fit. Open I-Card Templates to enlarge the element or reduce its font size.");
 		}
 		if (changed) snapshot.LayoutJson = JsonSerializer.Serialize(layout, LayoutJsonOptions);
 	}
+
+	private static IEnumerable<(string Side, IdentityCardLayoutElement Element)> ActiveText(IdentityCardLayout layout, StudentIdCardTemplateDto template)
+	{
+		foreach (var (side, design) in new[] { ("front", layout.Front), ("back", template.BackSideEnabled ? layout.Back : null) })
+			foreach (var element in design?.Elements ?? [])
+				if (element.Type == "text" && element.Visible && element.Opacity != 0 && IsEnabledBinding(template, element))
+					yield return (side, element);
+	}
+
+	private static string ElementName(IdentityCardLayoutElement element) =>
+		string.IsNullOrWhiteSpace(element.Label) ? element.Id : element.Label;
+
+	private static bool IsEnabledBinding(StudentIdCardTemplateDto template, IdentityCardLayoutElement element) =>
+		element.FieldKey is null or "" or "schoolName" or "schoolAddress" or "headerText" or "footerText" or "static" or "CardNumber" || template.Fields.Contains(element.FieldKey);
+
+	private static string? TextValue(StudentIdCardTemplateDto template, IdentityCardLayoutElement element,
+		Dictionary<string, string?>? studentFields = null, string? cardNumber = null) => element.FieldKey switch
+	{
+		"schoolName" => template.SchoolName,
+		"schoolAddress" => template.SchoolAddress,
+		"headerText" => template.HeaderText,
+		"footerText" => template.FooterText,
+		"CardNumber" => cardNumber,
+		"static" or null or "" => element.Value,
+		_ => studentFields?.GetValueOrDefault(element.FieldKey)
+	};
 
 	public static IdentityCardArtwork Artwork(StudentIdCardDto card, byte[]? photo, byte[]? logo,
 		byte[]? signature = null, bool forAssignmentPrint = false)
@@ -68,16 +123,7 @@ internal static class StudentIdCardDesign
 		var hasCardNumber = !string.IsNullOrWhiteSpace(card.CardNumber) && card.CardNumber != "Preview";
 		if (forAssignmentPrint && layout.PresetKey == "classic-identity")
 			HideRepeatedClassicYear(layout, template);
-		string? Value(IdentityCardLayoutElement element) => element.FieldKey switch
-		{
-			"schoolName" => template.SchoolName,
-			"schoolAddress" => template.SchoolAddress,
-			"headerText" => template.HeaderText,
-			"footerText" => template.FooterText,
-			"CardNumber" => card.CardNumber,
-			"static" or null or "" => element.Value,
-			_ => card.StudentSnapshot.GetValueOrDefault(element.FieldKey)
-		};
+		string? Value(IdentityCardLayoutElement element) => TextValue(template, element, card.StudentSnapshot, card.CardNumber);
 		bool Enabled(IdentityCardLayoutElement element) => element.Type switch
 		{
 			"logo" => template.Logo.Mode != SchoolIdentityAssetMode.Hidden && (!forAssignmentPrint || logo is { Length: > 0 }),
@@ -88,7 +134,7 @@ internal static class StudentIdCardDesign
 			"image" => !forAssignmentPrint || !string.IsNullOrWhiteSpace(element.ImageData),
 			"text" when forAssignmentPrint && (string.IsNullOrWhiteSpace(Value(element)) ||
 				(element.FieldKey == "CardNumber" && !hasCardNumber)) => false,
-			_ => string.IsNullOrEmpty(element.FieldKey) || element.FieldKey is "schoolName" or "schoolAddress" or "headerText" or "footerText" or "static" or "CardNumber" || template.Fields.Contains(element.FieldKey)
+			_ => IsEnabledBinding(template, element)
 		};
 		string Render(bool back) => IdentityCardSvgRenderer.Render(layout, back, Value, Enabled, logo, photo, card.StudentId.ToString("N"), card.CardNumber, signature: signature);
 		return new(Render(false), template.BackSideEnabled ? Render(true) : null);

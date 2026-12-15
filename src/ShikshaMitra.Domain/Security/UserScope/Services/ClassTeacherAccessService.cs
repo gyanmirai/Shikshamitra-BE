@@ -52,6 +52,18 @@ public class ClassTeacherAccessService(
 		}
 	}
 
+	public async Task<bool> HasAssignmentInYearAsync(Guid userId, Guid academicYearId)
+	{
+		var tenantId = CurrentTenant.Id;
+		if (!tenantId.HasValue) return false;
+		var employeeIds = (await employeeRepository.GetQueryableAsync())
+			.Where(employee => employee.TenantId == tenantId && employee.UserId == userId)
+			.Select(employee => employee.Id);
+		return await classTeacherRepository.AnyAsync(assignment =>
+			assignment.TenantId == tenantId && assignment.AcademicYearId == academicYearId &&
+			assignment.Status == ClassTeacherAssignmentStatus.Active && employeeIds.Contains(assignment.TeacherId));
+	}
+
 	private string GetCacheKey(Guid userId) => $"ClassTeacherAccess:v1:{CurrentTenant.Id}:{userId}";
 }
 

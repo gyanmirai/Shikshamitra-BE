@@ -27,6 +27,26 @@ public class ShikshaMitraHttpApiModule : AbpModule
 		ConfigureLocalization();
 		Configure<Volo.Abp.AspNetCore.ExceptionHandling.AbpExceptionHttpStatusCodeOptions>(options =>
 		{
+			foreach (var code in new[] { "InvalidName", "InvalidDescription", "InvalidRank", "InvalidBadgeColor", "InvalidList" })
+				options.Map($"CommunicationSettings:{code}", System.Net.HttpStatusCode.BadRequest);
+
+			foreach (var code in new[] { "DuplicateName", "DuplicateRank", "ReplacementRequired", "InUse", "Archived" })
+				options.Map($"CommunicationSettings:{code}", System.Net.HttpStatusCode.Conflict);
+			options.Map(Transport.TransportErrorCodes.RouteEndpointsRequired, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Transport.TransportErrorCodes.ApplicationFareDateInvalid, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Transport.TransportPricingModelErrorCodes.AlreadyLocked, System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateDesignInvalid", System.Net.HttpStatusCode.BadRequest);
+			options.Map("Students:Records:CertificateDesignDoesNotFit", System.Net.HttpStatusCode.BadRequest);
+			options.Map("Students:Records:CertificateTemplateInvalid", System.Net.HttpStatusCode.BadRequest);
+			options.Map("Students:Records:CertificateTemplateUnavailable", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplateNameExists", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplateArchived", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplateDraftRequired", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificateTemplatePublishedRequired", System.Net.HttpStatusCode.Conflict);
+			options.Map("Students:Records:CertificatePreviewStale", System.Net.HttpStatusCode.Conflict);
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.InvalidInput, System.Net.HttpStatusCode.BadRequest);
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Conflict, System.Net.HttpStatusCode.Conflict);
+			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Paused, System.Net.HttpStatusCode.Conflict);
 			options.Map(Library.LibraryErrorCodes.ReceivingCommandConflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Library.LibraryErrorCodes.ReceivingPlanChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Library.LibraryErrorCodes.StockImportPlanChanged, System.Net.HttpStatusCode.Conflict);
@@ -42,13 +62,17 @@ public class ShikshaMitraHttpApiModule : AbpModule
 			options.Map(Library.LibraryErrorCodes.CatalogueRevisionChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionErrorCodes.PublicInquiryLinkNameExists, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionAssessmentErrorCodes.SlotInUse, System.Net.HttpStatusCode.Conflict);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionAssessmentErrorCodes.SlotNameInUse, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Unavailable, System.Net.HttpStatusCode.NotFound);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Invalid, System.Net.HttpStatusCode.BadRequest);
 			options.Map(Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Incomplete, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Students.StudentEnrollments.Admissions.AdmissionWorkflowErrorCodes.VersionUnchanged, System.Net.HttpStatusCode.BadRequest);
 			options.Map("MobileAcademics:SubmissionConflict", System.Net.HttpStatusCode.Conflict);
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.InvalidRequest, System.Net.HttpStatusCode.BadRequest);
 			options.Map("MobileAcademics:IdempotencyConflict", System.Net.HttpStatusCode.Conflict);
+			options.Map(Security.UserScope.UserScopeErrorCodes.ManualAcademicScopeChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentErrorCodes.InvalidIdAssignment, System.Net.HttpStatusCode.BadRequest);
 			options.Map(Students.StudentErrorCodes.IdAssignmentChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentErrorCodes.IdAssignmentRosterChanged, System.Net.HttpStatusCode.Conflict);

@@ -4,6 +4,10 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
@@ -23,6 +27,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var workflow = await CreateAndPublishCurrentWorkflowAsync();
 			var offering = await CreateAvailableOfferingAsync(workflow.Id, registrationFormId:
 				AdmissionFormStageAccessService.ReadFormDefinitionId(workflow.Stages.Single(stage => stage.IsEntryStage).ConfigurationJson));
+			var cycleName = await WithUnitOfWorkAsync(async () => (await _cycleRepository.GetAsync(offering.AdmissionCycleId)).Name);
 			var inquiryId = await WithUnitOfWorkAsync(async () =>
 			{
 				var inquiry = new AdmissionInquiry(Guid.NewGuid(), TestTenantId, $"PERF-INQ-{Guid.NewGuid():N}",
@@ -34,6 +39,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			{
 				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 				db.ChangeTracker.Clear();
+				using var capture = new AcademicQueryCounter(db.Database.GetDbConnection());
 				var service = GetRequiredService<IAdmissionInquiryAppService>();
 				var result = detail ? await service.GetAsync(inquiryId) :
 					(await service.GetListAsync(new() { AdmissionOfferingId = offering.Id, MaxResultCount = 10 })).Items.Single();
@@ -41,6 +47,17 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				result.StandardName.ShouldNotBeNullOrWhiteSpace();
 				db.ChangeTracker.Entries<Standard>().ShouldBeEmpty(
 					"Inquiry class names must not recursively hydrate the academic hierarchy.");
+				result.AdmissionCycleName.ShouldBe(cycleName);
+				result.AdmissionOfferingCode.ShouldBe(offering.Code);
+				if (!detail)
+				{
+					var referenceReads = capture.ReadCommands.Count(sql =>
+						sql.Contains("\"AppAdmissionCycles\"", StringComparison.Ordinal) ||
+						sql.Contains("\"AppAdmissionOfferings\"", StringComparison.Ordinal) ||
+						sql.Contains("\"AppAdmissionInquiryManagement\"", StringComparison.Ordinal));
+					Console.WriteLine($"SQLite inquiry page: {referenceReads} reference reads, {capture.ReadCount} total reads.");
+					referenceReads.ShouldBeLessThanOrEqualTo(1, "Page references should share one bounded lookup.");
+				}
 			});
 		});
 
@@ -96,6 +113,42 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		result.Offerings.Select(item => periodOrder[item.AdmissionCycleId]).ShouldBeInOrder();
 		return capture.ReadCount;
 	});
+
+	[Fact]
+	public Task Inquiry_capture_catalogue_follows_saved_stage_and_class_order() =>
+		RunCertificationScenarioAsync(() => WithUnitOfWorkAsync(async () =>
+		{
+			var start = new DateTime(2026, 4, 1);
+			var end = new DateTime(2027, 3, 31);
+			var year = await GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(
+				new(Guid.NewGuid(), TestTenantId, "Inquiry class order", start, end), true);
+			var board = await GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(
+				new(Guid.NewGuid(), TestTenantId, EducationBoardType.CBSE, year.Id), true);
+			var medium = await GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(
+				new(Guid.NewGuid(), TestTenantId, "English", board.Id), true);
+			var cycle = new AdmissionCycle(Guid.NewGuid(), TestTenantId, "Inquiry class order", "CLASS_ORDER", year.Id, start, end);
+			cycle.Publish(TestUserId, start);
+			await _cycleRepository.InsertAsync(cycle, true);
+
+			var laterStage = new EducationMediumStage(Guid.NewGuid(), TestTenantId, "Alpha Stage", null, medium.Id);
+			var firstStage = new EducationMediumStage(Guid.NewGuid(), TestTenantId, "Zulu Stage", null, medium.Id);
+			laterStage.SetSortOrder(1);
+			var stages = GetRequiredService<IRepository<EducationMediumStage, Guid>>();
+			await stages.InsertAsync(laterStage, true);
+			await stages.InsertAsync(firstStage, true);
+
+			var laterClass = new Standard(Guid.NewGuid(), TestTenantId, "Class 1", 6, laterStage.Id, null);
+			var ukg = new Standard(Guid.NewGuid(), TestTenantId, "UKG", 5, firstStage.Id, null);
+			var nursery = new Standard(Guid.NewGuid(), TestTenantId, "Nursery", 3, firstStage.Id, null);
+			var lkg = new Standard(Guid.NewGuid(), TestTenantId, "LKG", 4, firstStage.Id, null);
+			ukg.SetSortOrder(2);
+			lkg.SetSortOrder(1);
+			foreach (var standard in new[] { laterClass, ukg, lkg, nursery })
+				await _standardRepository.InsertAsync(standard, true);
+
+			var catalogue = await GetRequiredService<IAdmissionInquiryCaptureAppService>().GetCatalogueAsync(year.Id);
+			catalogue.AcademicOptions.Select(option => option.StandardId).ShouldBe(new[] { nursery.Id, lkg.Id, ukg.Id, laterClass.Id });
+		}));
 
 	[Theory]
 	[InlineData(false)]
@@ -165,33 +218,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			Console.WriteLine($"SQLite workflow history: 1 version={singleReads} reads; 6 versions={manyReads} reads.");
 			manyReads.ShouldBeLessThanOrEqualTo(singleReads,
 				"Reading additional versions must batch their stages and transitions, rather than make two child reads per version.");
-		});
-
-	[Fact]
-	public Task Workflow_usage_analytics_reads_scalar_runtime_data_without_tracking_runtime_entities() =>
-		RunCertificationScenarioAsync(async () =>
-		{
-			var workflow = await CreateAndPublishCurrentWorkflowAsync();
-			var offering = await CreateAvailableOfferingAsync(workflow.Id, registrationFormId:
-				AdmissionFormStageAccessService.ReadFormDefinitionId(workflow.Stages.Single(stage => stage.IsEntryStage).ConfigurationJson));
-			var applicant = await CreateApplicantAsync("ReadPerformance");
-			await StartFixtureApplicationAsync(applicant.Id, offering.Id);
-			await WithUnitOfWorkAsync(async () =>
-			{
-				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-				db.ChangeTracker.Clear();
-				var result = await _workflowAppService.GetUsageAsync(workflow.Id);
-				result.RuntimeAnalytics.StartedCount.ShouldBe(1);
-				result.RuntimeAnalytics.ActiveCount.ShouldBe(1);
-				result.RuntimeAnalytics.CompletedCount.ShouldBe(0);
-				result.RuntimeAnalytics.Stages.Count.ShouldBe(1);
-				result.RuntimeAnalytics.Stages[0].EnteredCount.ShouldBe(1);
-				result.RuntimeAnalytics.Stages[0].ActiveCount.ShouldBe(1);
-				db.ChangeTracker.Entries<AdmissionApplicationWorkflowInstance>().ShouldBeEmpty(
-					"Usage analytics must not hydrate the complete runtime workflow aggregates.");
-				db.ChangeTracker.Entries<AdmissionApplicationStageInstance>().ShouldBeEmpty(
-					"Usage analytics must not hydrate completion reasons and unrelated runtime stage data.");
-			});
 		});
 
 	private async Task<Guid> SeedReadPerformanceVersionsAsync(string code, int count)

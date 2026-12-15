@@ -27,7 +27,7 @@ public partial class FinanceAuditTrailAppService(
 	IRepository<Division, Guid> divisionRepository,
 	FinanceScopeAccessService financeScopeAccessService,
 	IRepository<PaymentTerm, Guid> paymentTermRepository,
-	IUserScopeAccessService scopeAccess)
+	IFinanceAcademicScopeAccessService scopeAccess)
 	: ApplicationService, IFinanceAuditTrailAppService
 {
 	public async Task<PagedResultDto<FinanceAuditEventDto>> GetListAsync(FinanceAuditEventListRequestDto input)

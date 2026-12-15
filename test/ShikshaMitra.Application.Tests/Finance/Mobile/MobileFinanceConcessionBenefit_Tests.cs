@@ -67,6 +67,35 @@ public partial class MobileAcademicAppService_Tests
 		draft.AvailableActions.ShouldContain("edit");
 		draft.AvailableActions.ShouldContain("submit");
 
+		if (blockingStatus == ConcessionRequestStatus.Pending)
+		{
+			var types = GetRequiredService<IRepository<ConcessionType, Guid>>();
+			await FinanceRequestAsync(async () =>
+			{
+				var saved = await types.GetAsync(type.Id);
+				saved.Deactivate("Retired from new requests");
+				return await types.UpdateAsync(saved, autoSave: true);
+			});
+
+			input.IdempotencyKey = Guid.NewGuid().ToString("N");
+			var newDraftError = await Should.ThrowAsync<BusinessException>(() =>
+				service.FamilySaveAsync(f.Student.Id, f.Year.Id, null, input));
+			newDraftError.Code.ShouldBe(ConcessionTypeErrorCodes.Inactive);
+
+			input.ConcurrencyStamp = draft.ConcurrencyStamp;
+			var archivedPreview = await FinanceRequestAsync(() =>
+				service.FamilyPreviewAsync(f.Student.Id, f.Year.Id, input));
+			archivedPreview.PreviewFingerprint.ShouldNotBeNullOrWhiteSpace();
+
+			await FinanceRequestAsync(async () =>
+			{
+				var saved = await types.GetAsync(type.Id);
+				saved.Activate();
+				return await types.UpdateAsync(saved, autoSave: true);
+			});
+			input.ConcurrencyStamp = null;
+		}
+
 		var blocking = new ConcessionRequest(Guid.NewGuid(), tenantId, f.Student.Id, assignment.Id, policyId, version.Id,
 			type.Id, f.Year.Id, f.Student.AcademicBoardId ?? Guid.Empty, f.Student.AcademicMediumId,
 			f.Student.StandardId!.Value, f.Student.DivisionId!.Value, "Existing annual benefit");

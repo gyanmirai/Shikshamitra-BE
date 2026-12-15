@@ -74,12 +74,14 @@ public class AdmissionApplicationLifecycleService(
 				"This Admission Offering starts directly with Registration.");
 		await inquiryRuntime.EnsureCanStartApplicationAsync(offering.Id, inquiry);
 		if (inquiry != null) await inquiryAvailability.EnsureAvailableAsync(offering);
-		var workflow = await workflowRepository.FindAsync(offering.WorkflowDefinitionId!.Value);
-		var form = await formRepository.FindAsync(offering.ApplicationFormDefinitionId!.Value);
-		if (workflow == null || !workflow.Status.IsRuntimeVersion() || form?.Status != AdmissionFormStatus.Published)
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingConfigurationUsageService>().RecordAsync(offering);
+		var versions = AdmissionIntakeVersions.For(offering, inquiry);
+		var workflow = versions.WorkflowId is Guid workflowId ? await workflowRepository.FindAsync(workflowId) : null;
+		var form = versions.RegistrationFormId is Guid formId ? await formRepository.FindAsync(formId) : null;
+		if (workflow == null || !workflow.Status.IsRuntimeVersion() || form == null ||
+			(form.Status != AdmissionFormStatus.Published && !(inquiry != null && form.Status == AdmissionFormStatus.Archived)))
 			throw new BusinessException(AdmissionApplicationErrorCodes.ConfigurationNotPublished);
 
-		await LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingConfigurationUsageService>().RecordAsync(offering);
 		var applicationNumber = await applicationNumbering.AllocateAsync(offering.AdmissionCycleId);
 		var application = new AdmissionApplication(
 			GuidGenerator.Create(), CurrentTenant.Id, applicationNumber, applicantId, inquiryId,
@@ -102,7 +104,7 @@ public class AdmissionApplicationLifecycleService(
 
 		var formInstance = new AdmissionFormInstance(
 			GuidGenerator.Create(), CurrentTenant.Id, application.Id, form.Id, form.Version);
-		await LazyServiceProvider.LazyGetRequiredService<AdmissionEffectiveFormResolver>().FreezeAsync(application, formInstance, inquiry, form);
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionEffectiveFormResolver>().FreezeAsync(application, formInstance, inquiry, form, applicant);
 		await PersistAsync(application, workflowInstance, stages, formInstance,
 			await CreateInitialValuesAsync(applicant, formInstance, inquiry), inquiryId, workflow, entryInstance);
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().GetForApplicationAsync(application);
@@ -157,7 +159,7 @@ public class AdmissionApplicationLifecycleService(
 		var frozen = AdmissionEffectiveFormStore.Read(instance);
 		AdmissionFormFieldValue[] initialValues;
 		AdmissionFormDto definition;
-		if (frozen != null)
+		if (frozen?.Definition.Inheritance?.Enabled == true)
 		{
 			definition = frozen.Definition;
 			initialValues = frozen.Definition.Sections.SelectMany(section => section.Fields)
@@ -167,7 +169,8 @@ public class AdmissionApplicationLifecycleService(
 		}
 		else
 		{
-			var fields = await fieldRepository.GetListAsync(field => field.FormDefinitionId == instance.FormDefinitionId);
+			var fields = frozen != null ? AdmissionEffectiveFormResolver.MaterializeFields(frozen.Definition) :
+				await fieldRepository.GetListAsync(field => field.FormDefinitionId == instance.FormDefinitionId);
 			var inquiryFields = inquiry?.FormResponseDefinitionId is Guid inquiryFormId
 				? await fieldRepository.GetListAsync(field => field.FormDefinitionId == inquiryFormId)
 				: [];
@@ -176,9 +179,10 @@ public class AdmissionApplicationLifecycleService(
 					ResolveInitialValue(field, applicant, guardian, inquiryFields, inquiryValues)))
 				.Where(value => value.ValueJson != "null" && !string.IsNullOrWhiteSpace(value.ValueJson)).ToArray();
 			if (AdmissionSiblingParentSelection.ReadConfirmation(applicant) == null) return initialValues;
-			var sections = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormSectionDefinition, Guid>>()
-				.GetListAsync(section => section.FormDefinitionId == instance.FormDefinitionId);
-			definition = AdmissionApplicationFormService.MapDefinition(await formRepository.GetAsync(instance.FormDefinitionId), sections, fields);
+			definition = frozen?.Definition ?? AdmissionApplicationFormService.MapDefinition(
+				await formRepository.GetAsync(instance.FormDefinitionId),
+				await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormSectionDefinition, Guid>>()
+					.GetListAsync(section => section.FormDefinitionId == instance.FormDefinitionId), fields);
 		}
 		if (AdmissionSiblingParentSelection.ReadConfirmation(applicant) == null) return initialValues;
 		var prefillService = LazyServiceProvider.LazyGetRequiredService<AdmissionSiblingRegistrationPrefillService>();

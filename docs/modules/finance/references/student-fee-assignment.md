@@ -47,13 +47,15 @@ All routes below are under `/api/student-fee-structure`; the client base URL alr
 | GET `student/{studentId}/history` | `.View` | Newest-first assignment history for the scoped student and academic year |
 | POST `student/{studentId}/optional-service-restart/preview` | `.View` + `.Add` + `.StopOptionalService` | Server-calculated monthly installment breakdown and a protected confirmation token |
 | POST `student/{studentId}/optional-service-restart` | `.View` + `.Add` + `.StopOptionalService` | Add a new service period and its canonical dues in one audited transaction |
+| POST `student/{studentId}/variable-fee-change/preview` | `.View` + `.Add` + `Finance.Policies.ProrationPolicy.OverrideChargePeriod` | Preview the affected installments, retained total and replacement amounts for a monthly variable fee |
+| POST `student/{studentId}/variable-fee-change` | Same as preview | Confirm the dated change and replace eligible dues atomically |
 
 The abbreviated permission suffixes refer to `Finance.Fees.StructureAssign`.
 Fixed amounts are read-only. A correction preserves an existing fixed amount on the same structure, including a previously saved override. A correction preserves the saved service dates for required heads on the same structure. Required heads on a replacement structure use verified defaults. Optional service date changes require the existing authorization. Variable heads accept a term amount or a monthly rate where supported.
 Manual dates require the existing `Finance.Policies.ProrationPolicy.OverrideChargePeriod` permission.
 An authorized manual range does not require a date-change reason. Start/end dates and academic-year boundaries remain mandatory; supplied historical reasons remain readable. Policy overrides, unpaid corrections and optional-service cancellations retain their separate reason requirements.
 
-Before the first Finance assignment of an unprepared admission selection, optional heads can be selected or removed. The server validates the selected structure and heads and synchronizes the initial admission selection with the new canonical obligations in the same transaction. `FinanceInitialFeeSelectionHistory` retains the previous selection, new selection, actor/time and account identity in ExtraProperties. Prepared accounts still require an exact match; payments and existing obligations continue through the protected correction/cancellation workflows.
+Before the first Finance assignment of an unprepared admission selection, optional heads can be selected or removed. The server validates the selected structure and heads and synchronizes the initial admission selection with the new canonical obligations in the same transaction. `FinanceInitialFeeSelectionHistory` retains the previous selection, new selection, actor/time and account identity in ExtraProperties. Prepared accounts still require an exact match. Payments and existing obligations continue through the protected correction and cancellation workflows. The assigned record reports the entry point that created it. A Finance assignment can use an admission-linked account and verified admission facts while retaining Finance as its assignment source.
 Neither operation checks concession permissions.
 
 ## Correct an unused student assignment
@@ -79,7 +81,13 @@ Eligibility checks historical principal/late-fee allocations, year/student/accou
 Historical evidence checks disable only the soft-delete filter; tenant scope remains enabled.
 Concession, adjustment, refund, waiver, withdrawal and persisted late-fee use also block replacement with an actionable explanation.
 Legacy or inconsistent assignment/due evidence requires reconciliation.
-After payment, policy changes and optional-service changes use their own commands. They preserve the original schedule and its financial evidence.
+After payment, policy changes, optional-service changes and prospective variable fee changes use their own commands. These paths retain the recorded obligations and financial evidence outside their permitted scope.
+
+### Change a variable fee from a future month
+
+The scoped assignment detail exposes which required or selected optional heads have an active monthly variable schedule eligible for a dated change. The first day of a future month is the effective date. Earlier installments keep their original amounts, dates and IDs. The new amount and service end date must fit the board dates and the pinned payment term. Installments with payments, allocations or other dependent financial activity are protected.
+
+The preview uses the existing payment term and proration calculator and binds the assignment and affected due evidence to the request. Confirmation checks this evidence again and supersedes only eligible affected dues in a serializable transaction. Collections reads the replacement dues from its existing ledger. History records the effective date, previous and new values, reason and actor. Retrying the successful request returns the original result. The evidence uses existing JSON and ExtraProperties storage.
 
 ### Re-enable a stopped optional service
 
@@ -124,7 +132,7 @@ Confirmation revalidates a short-lived, user- and tenant-bound preview of the ex
 | Fields | `policies: [{ family, versionId }]` (unique, at most three selectable families: concession, refund, collection); `policyOverrideReason` (1-500 characters when changed). Edit requires those three families, `academicYearId`, nonempty `concurrencyStamp`, and `reason`. A proration selection is rejected |
 | Preconditions | Current active/effective same-year version for newly selected policies; already-pinned historical versions may remain unchanged. Family/year mismatches, empty identifiers and unavailable versions fail closed |
 | State/correction | Assignment remains assigned; later changes supersede its current selections and append before/after version IDs, actor, timestamp and reason to persisted aggregate ExtraProperties |
-| Monetary equation | Policy selection alone applies no concession, penalty or refund. The Finance default proration rule calculates the included head entitlement from its selected service dates before installment allocation. Missing defaults and unmatched rules retain existing full-charge treatment. Later policy edits leave stored original, paid and outstanding amounts unchanged |
+| Monetary equation | Policy selection alone applies no concession, penalty or refund. The applicable proration rule calculates the included head entitlement before installment allocation. For a fixed annual fee with an authorized shorter service period, a shortened boundary without a prorating rule is priced by covered months. Later policy edits leave stored original, paid and outstanding amounts unchanged |
 | Side effects/history | No due, receipt, posting or payment mutation. `AssignmentSnapshotJson` remains immutable; read responses show original policies separately from current selections. Collection and refund evaluate assignment's current pinned versions on subsequent operations; existing transaction evidence stays pinned |
 | Failure/retry | Initial policy selections and reason are covered by command fingerprint and protected preview. Edit validates every selection before mutation, uses a transactional unit of work and checks the supplied aggregate concurrency stamp; identical selections are a no-op |
 | Evidence | `StudentFeeAssignmentPolicies_Tests`, assignment HTTP tests, frontend workflow and permission-group tests cover defaults, reasons, token invalidation, policy persistence, denied grants, stale edit and obligation preservation |
@@ -178,12 +186,12 @@ Multiple instances must share the application's protected key ring for previews 
 
 ## Amounts, terms and policy evidence
 
-- A recurring structure's default amount is a **service total**. A one-time amount is charged once. For a term with one installment per covered calendar month, a fixed structure or a student-specific variable fee can explicitly use a **monthly rate**.
-- Monthly pricing generates the rounded monthly amount for each installment whose coverage intersects the verified service dates. The pinned proration rule is evaluated for that installment's coverage. Equal monthly charges take precedence over the term's percentage split when a monthly rate is selected. The same calculation is used for withdrawal against the saved rate and installment dates.
-- Service totals are allocated using the exact published term percentages and dates, including structure-local schedule overrides. Every included head requires a published term version.
-- Daily proration uses the academic-year service denominator. Monthly cutoff divides the annual total into service months independently of billing frequency. New policy versions configure admission and early withdrawal independently; legacy snapshots retain their existing withdrawal-month behavior. See [the event calculation contract](./proration-policy-end-to-end.md#independent-admission-and-early-withdrawal-contract).
+- A recurring structure's default amount is the **full-year fee**. A one-time amount is charged once. A student-specific variable fee can use a **monthly rate** when each covered calendar month belongs to one installment. A fixed monthly rate still requires one installment per covered month.
+- Monthly pricing applies the pinned rule to each covered service month and groups the charges into the published installments. With a monthly rate, the covered months determine the charge for each installment. Withdrawal uses the same calculation with the saved rate and installment dates.
+- Annual fees follow the published payment schedule, including structure-local overrides. For equal monthly schedules, rounding the displayed allocation percentages does not change the equal shares. Custom splits use their published percentages. Every included head requires a published term version.
+- Daily proration uses the verified full-year service period, using board dates when the assignment resolves them. Monthly cutoff divides the annual total into service months independently of billing frequency. New policy versions configure admission and early withdrawal independently. Legacy snapshots retain their existing withdrawal-month behavior. See [the event calculation contract](./proration-policy-end-to-end.md#independent-admission-and-early-withdrawal-contract).
 - Currency rounding is deterministic. The final installment absorbs the residual; very small totals redistribute excess rounding in reverse installment order to prevent negative dues. Installments always sum to the head total.
-- One-time heads and heads with no matching proration rule receive full charge. The review says so explicitly.
+- One-time heads receive full charge. A fixed recurring annual fee charges for the service period set by the verified joining date or authorized manual dates. An active prorating rule still applies at its boundary. A shortened boundary without a prorating rule counts the months touched at that boundary. Full-charge annual heads configured with a single service month still collect once.
 - Collection, Refund and optional Concession use the resolved exact immutable policy versions. Missing inherited versions fail closed. Authorized student selections override concession, refund or collection attachments without substituting current defaults. Proration uses the active same-tenant, same-year Finance default independently of legacy structure storage and does not require a student Admission link.
 - Snapshot evidence contains structure revision/name, all head selections, original/effective amounts, term name/version, policy versions/treatment, service periods, calculation version, schedule and due IDs. Current paid/outstanding amounts are read from `DueFee` on retrieval.
 
@@ -191,7 +199,7 @@ New `assignment-v3` recurring obligations include only published installments wh
 New Finance assignments automatically pin the same default Proration Policy used by Admission preparation; the context and preview label its source `FinanceDefault`.
 Finance manual/transport dates remain verified by their existing permissions and source adapters; selecting the whole academic year without a saved joining date does not imply a late admission.
 Changing the default policy or version invalidates an uncommitted preview, while saved assignment/account snapshots and idempotent retries retain their original version and obligations.
-The head entitlement still uses the academic-year denominator and pinned proration rules; full-charge and one-time pricing retain their existing meanings.
+The head entitlement uses the saved full-year coverage and pinned proration rules. The snapshot records when an annual fee is priced for a manually selected service period so later withdrawal calculations use the same basis.
 The included installments retain their published IDs, sequence, coverage, demand and due dates.
 Their relative allocation percentages are normalized to 100 at six-decimal precision, with the final installment absorbing the percentage and monetary residuals.
 Saved scheduled amounts sum to the annual base, and saved obligations sum to the calculated head entitlement; withdrawal, collection and other consumers use those stored amounts and effective percentages.
@@ -204,7 +212,7 @@ Previously recorded assessments, payments and waivers remain financial evidence 
 Historical payment recovery preserves the transaction timestamp's recorded calendar date; server-local offset conversion must not create an extra late day.
 This change requires no schema migration and does not rewrite existing assignment snapshots or dues during reads or retries.
 Already saved incorrect schedules or assessments require a reviewed financial correction; paid history must use the existing adjustment, reversal or refund workflows.
-Withdrawal recalculates each eligible head against its saved service start and the earlier of its saved service end and leaving date, preserving the academic-year denominator.
+Withdrawal recalculates each eligible head against its saved service start and the earlier of its saved service end and leaving date, preserving the recorded full-year coverage denominator.
 Leaving before a head's service starts gives zero revised entitlement; leaving after its saved service end cannot extend the charged period.
 Older snapshots without head-level dates retain the recorded joining/assignment-period fallback.
 Proration result `joiningDate` stays null when no actual joining date is recorded; calculation/service-period fallbacks are never displayed as an actual joining date.

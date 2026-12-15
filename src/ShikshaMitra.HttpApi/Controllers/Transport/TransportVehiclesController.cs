@@ -31,7 +31,7 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 
 	[HttpGet("options")]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
-	public async Task<Result<List<TransportOptionDto>>> GetVehicleOptions([FromQuery] TransportVehicleOptionsRequestDto input)
+	public async Task<Result<List<TransportVehicleOptionDto>>> GetVehicleOptions([FromQuery] TransportVehicleOptionsRequestDto input)
 	{
 		var options = await vehicleAppService.GetOptionsAsync(input);
 		return Result.Success(options);

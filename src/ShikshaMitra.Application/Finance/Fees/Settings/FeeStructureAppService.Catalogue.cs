@@ -21,11 +21,20 @@ public partial class FeeStructureAppService
  public async Task<List<FeeStructureSummaryDto>> GetSummariesAsync(Guid standardId)
  {
   await EnsureStandardScopeAsync(standardId);
-  return await AsyncExecuter.ToListAsync((await feeStructureRepository.GetQueryableAsync())
+  var summaries = await AsyncExecuter.ToListAsync((await feeStructureRepository.GetQueryableAsync())
    .Where(x => x.StandardId == standardId).OrderBy(x => x.CreationTime).ThenBy(x => x.Id)
    .Select(x => new FeeStructureSummaryDto { Id = x.Id, Name = x.Name,
     Status = x.IsLocked ? FeeStructureStatus.Locked : FeeStructureStatus.Unlocked,
     ConcurrencyStamp = x.ConcurrencyStamp, RevisionNumber = x.RevisionNumber }));
+  var publishedIds = summaries.Where(row => row.Status == FeeStructureStatus.Locked).Select(row => row.Id).ToArray();
+  if (publishedIds.Length > 0)
+  {
+   var selectedId = (await ClassDefaults.FindAsync(standardId))?.FeeStructureId;
+   var defaultId = await ResolveClassDefaultIdAsync(selectedId, publishedIds);
+   var defaultRow = summaries.Find(row => row.Id == defaultId);
+   if (defaultRow != null) defaultRow.IsClassDefault = true;
+  }
+  return summaries;
  }
 
  [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_FeeStructure.View)]
@@ -130,13 +139,13 @@ public partial class FeeStructureAppService
   var context = await GetContextAsync(feeStructureMetadataId, standardId);
   var row = await AsyncExecuter.FirstOrDefaultAsync((await paymentTermRepository.GetQueryableAsync())
    .Where(t => t.Id == paymentTermId && t.AcademicYearId == context.AcademicYearId && t.BoardId == context.BoardId)
-   .SelectMany(t => t.Versions.Where(v => v.Id == versionId).Select(v => new FeeStructureTermOptionDto {
+   .SelectMany(t => t.Versions.Where(v => v.Id == versionId), (t, v) => new FeeStructureTermOptionDto {
     Id = t.Id, Name = t.Name, VersionId = v.Id, VersionNumber = v.VersionNumber, IsCurrent = v.Status == PaymentTermVersionStatus.Published,
     IsDefault = t.IsDefault && v.Status == PaymentTermVersionStatus.Published,
     DemandGenerationRule = v.DemandGenerationRule.ToString(), DemandOffsetDays = v.DemandOffsetDays,
     Installments = v.Installments.OrderBy(i => i.Sequence).Select(i => new ScheduleOverrideDto { SourcePaymentTermInstallmentId = i.Id, Sequence = i.Sequence, Name = i.Name,
      CoverageStartDate = i.CoverageStartDate, CoverageEndDate = i.CoverageEndDate, DemandDate = i.DemandDate, DueDate = i.DueDate, AllocationPercentage = i.AllocationPercentage }).ToList()
-   })));
+   }));
   return row ?? throw new BusinessException(FeeStructureErrorCodes.InvalidConfiguration);
  }
 }

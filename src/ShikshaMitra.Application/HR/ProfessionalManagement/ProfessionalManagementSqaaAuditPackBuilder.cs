@@ -71,7 +71,7 @@ public class ProfessionalManagementSqaaAuditPackBuilder(
 			templatesById,
 			sqaaDomain);
 
-		if (missingEvidenceItems.Count > 50000) throw new Volo.Abp.UserFriendlyException("More than 50,000 missing evidence items match. Choose a review cycle or domain before loading this table.");
+		if (missingEvidenceItems.Count > 50000) throw new Volo.Abp.BusinessException(HRErrorCodes.ProfessionalAuditEvidenceTableLimitExceeded);
 		var totalRequiredEvidence = domains.Sum(x => x.EvidenceRequiredCriteria);
 		var totalEvidenceSubmitted = domains.Sum(x => x.EvidenceSubmitted);
 		return new PerformanceSqaaAuditPackDto

@@ -12,6 +12,7 @@ public interface IAdmissionDocumentVerificationAppService : IApplicationService
 	Task<AdmissionDocumentVerificationDto> GetAsync(Guid applicationId, Guid stageInstanceId);
 	Task<AdmissionDocumentVerificationDto> UploadAsync(Guid applicationId, Guid stageInstanceId, string requirementCode, AdmissionDocumentUploadInput input);
 	Task<AdmissionDocumentVerificationDto> RecordOriginalAsync(Guid applicationId, Guid stageInstanceId, string requirementCode, AdmissionDocumentActionInput input);
+	Task<AdmissionDocumentVerificationDto> RecordPhysicalReceiptAsync(Guid applicationId, Guid stageInstanceId, string requirementCode, AdmissionDocumentActionInput input);
 	Task<AdmissionDocumentVerificationDto> WaiveAsync(Guid applicationId, Guid stageInstanceId, string requirementCode, AdmissionDocumentWaiverInput input);
 	Task<AdmissionDocumentVerificationDto> ReviewAsync(Guid evidenceId, AdmissionDocumentReviewInput input);
 	Task<AdmissionDocumentDownloadDto> DownloadAsync(Guid evidenceId);

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
@@ -18,6 +19,8 @@ public interface IFeeCollectionAppService : IApplicationService
 		CancellationToken cancellationToken = default);
 
 	Task<CollectFeeOutput> CollectFeeAsync(CollectFeeInput input);
+
+	Task<List<FeeReceiptPreviewDto>> PreviewReceiptAsync(FeeReceiptPreviewInput input, CancellationToken cancellationToken = default);
 
 	Task<FeeCollectFormDto> GetCollectFormAsync(Guid studentId, Guid academicYearId, CancellationToken cancellationToken = default);
 

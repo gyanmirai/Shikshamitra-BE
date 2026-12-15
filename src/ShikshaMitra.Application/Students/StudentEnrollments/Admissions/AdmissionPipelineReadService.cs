@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.Dashboard;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -12,6 +14,7 @@ using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using AssessmentPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Students.AdmissionAssessments;
+using ApplicationPermissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Students.AdmissionApplications;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
@@ -216,15 +219,101 @@ public class AdmissionPipelineReadService : ApplicationService, ITransientDepend
 		};
 	}
 
+	[Authorize(ApplicationPermissions.View)]
+	public async Task<IReadOnlyList<AdmissionPipelineStageCount>> GetStageCountsAsync(AdmissionPipelineListInput scope)
+	{
+		var buckets = await ReadStageBucketsAsync(scope);
+		return buckets.GroupBy(bucket => string.IsNullOrWhiteSpace(bucket.Code)
+			? (StageType: (AdmissionWorkflowStageType?)null, Code: (string?)null)
+			: (StageType: bucket.Type, Code: bucket.Code)).Select(group =>
+		{
+			var code = group.Key.Code;
+			if (code == null)
+				return new AdmissionPipelineStageCount("unassigned", "No current stage", group.Sum(bucket => bucket.Value));
+			var names = group.Select(bucket => bucket.Name).Distinct(StringComparer.Ordinal).ToArray();
+			var label = names.Length == 1 && !string.IsNullOrWhiteSpace(names[0]) ? names[0]! : code;
+			return new AdmissionPipelineStageCount($"{group.Key.StageType}:{code}", label, group.Sum(bucket => bucket.Value));
+		}).OrderByDescending(stage => stage.Value).ThenBy(stage => stage.Label, StringComparer.Ordinal)
+			.ThenBy(stage => stage.Id, StringComparer.Ordinal).ToList();
+	}
+
+	public async Task<(List<AdmissionPipelineStageCount> PipelineStages, List<StudentModuleDashboardAdmissionWorkflowDto> Workflows)> GetDashboardStageCountsAsync(
+		AdmissionPipelineListInput scope, IQueryable<AdmissionOffering> scopedOfferings, IQueryable<AdmissionApplication> activeApplications)
+	{
+		var stageInstances = await stages.GetQueryableAsync();
+		var activeStages = await AsyncExecuter.ToListAsync(
+			from application in activeApplications
+			join stage in stageInstances on application.CurrentStageInstanceId equals (Guid?)stage.Id
+			where stage.TenantId == CurrentTenant.Id && stage.Status == AdmissionRuntimeStageStatus.Active
+			group application by new { application.WorkflowDefinitionId, stage.DefinitionStageId } into stage
+			select new { stage.Key.WorkflowDefinitionId, stage.Key.DefinitionStageId, Value = stage.Select(application => application.ApplicantId).Distinct().Count() });
+		var activeWorkflowIds = activeStages.Select(stage => stage.WorkflowDefinitionId).Distinct().ToArray();
+		var versions = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionWorkflowDefinition, Guid>>().GetQueryableAsync();
+		var configuredStages = await AsyncExecuter.ToListAsync(
+			from stage in await definitions.GetQueryableAsync()
+			join version in versions on stage.WorkflowDefinitionId equals version.Id
+			where version.TenantId == CurrentTenant.Id &&
+				(version.Status == AdmissionWorkflowStatus.Published || version.Status == AdmissionWorkflowStatus.Superseded) &&
+				(scopedOfferings.Any(offering => offering.WorkflowDefinitionId == version.Id) ||
+				 Enumerable.Contains(activeWorkflowIds, version.Id))
+			orderby stage.DisplayOrder, stage.Name, stage.Id
+			select new { stage.Id, stage.StageType, stage.Code, stage.Name, WorkflowId = version.Id, WorkflowName = version.Name, version.Version });
+		var pipelineBuckets = await ReadStageBucketsAsync(scope);
+		var pipelineStages = configuredStages.Select(stage => StageCount(stage.StageType, stage.Code, stage.Name, 0))
+			.Concat(pipelineBuckets.Select(stage => StageCount(stage.Type, stage.Code, stage.Name, stage.Value)))
+			.GroupBy(stage => stage.Id, StringComparer.Ordinal)
+			.Select(group => group.First() with { Value = group.Sum(stage => stage.Value) }).ToList();
+		var countsByStage = activeStages.ToDictionary(stage => (stage.WorkflowDefinitionId, stage.DefinitionStageId), stage => stage.Value);
+		var workflowStages = configuredStages.GroupBy(stage => new { stage.WorkflowId, stage.WorkflowName, stage.Version })
+			.OrderBy(workflow => workflow.Key.WorkflowName, StringComparer.OrdinalIgnoreCase)
+			.ThenByDescending(workflow => workflow.Key.Version)
+			.ThenBy(workflow => workflow.Key.WorkflowId)
+			.Select(workflow => new StudentModuleDashboardAdmissionWorkflowDto
+			{
+				Id = workflow.Key.WorkflowId,
+				Name = workflow.Key.WorkflowName,
+				Version = workflow.Key.Version,
+				Stages = workflow.Select(stage => new StudentModuleDashboardPipelineStageDto
+				{
+					Id = stage.Id.ToString(), Label = stage.Name,
+					Value = countsByStage.GetValueOrDefault((stage.WorkflowId, stage.Id))
+				}).ToList()
+			}).ToList();
+		return (pipelineStages, workflowStages);
+	}
+
+	private sealed record StageBucket(AdmissionWorkflowStageType? Type, string? Code, string? Name, int Value);
+
+	private async Task<List<StageBucket>> ReadStageBucketsAsync(AdmissionPipelineListInput scope)
+	{
+		var query = await GetQueryAsync(scope);
+		return await AsyncExecuter.ToListAsync(query
+			.GroupBy(row => new { row.StageType, row.CurrentStageCode, row.CurrentStageName })
+			.Select(group => new StageBucket(group.Key.StageType, group.Key.CurrentStageCode, group.Key.CurrentStageName, group.Count())));
+	}
+
+	private static AdmissionPipelineStageCount StageCount(AdmissionWorkflowStageType? type, string? code, string? name, int value)
+	{
+		if (string.IsNullOrWhiteSpace(code)) return new("unassigned", "No current stage", value);
+		var label = string.IsNullOrWhiteSpace(name) ? code : name;
+		return new($"{type}:{code}:{label}", label, value);
+	}
+
 	private Task<bool> DefaultMyCasesAsync()
 	{
 		return Task.FromResult(false);
 	}
 
+	internal async Task<int> CountDashboardPopulationAsync(AdmissionPipelineListInput scope) =>
+		await AsyncExecuter.CountAsync(await GetQueryAsync(scope));
+
 	private async Task<IQueryable<AdmissionPipelineItemDto>> GetQueryAsync(AdmissionPipelineListInput input)
 	{
 		var applicationQuery = await access.GetScopedApplicationsAsync();
 		applicationQuery = (await workspace.ProjectAsync(applicationQuery)).Where(row => !row.HasReachedDecision).Select(row => row.Application);
+		if (input.DivisionId.HasValue)
+			applicationQuery = await LazyServiceProvider.LazyGetRequiredService<AdmissionDashboardQueryService>()
+				.ApplyAsync(applicationQuery, activeOnly: false, pendingDecisionOnly: false, divisionId: input.DivisionId);
 		var scopedOfferings = await access.GetScopedOfferingsAsync();
 		var applicantQuery = await applicants.GetQueryableAsync();
 		var inquiryQuery = await inquiries.GetQueryableAsync();
@@ -297,3 +386,5 @@ public class AdmissionPipelineReadService : ApplicationService, ITransientDepend
 		return sorted.ThenBy(row => row.Id);
 	}
 }
+
+public sealed record AdmissionPipelineStageCount(string Id, string Label, int Value);

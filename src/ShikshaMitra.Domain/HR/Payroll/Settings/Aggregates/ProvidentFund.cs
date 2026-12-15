@@ -18,6 +18,10 @@ public class ProvidentFund : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public bool IsActive { get; private set; }
 	public int Version { get; private set; }
 
+	public bool IsAvailableOn(DateTime date) =>
+		IsActive && (EmployeePercentage > 0m || EmployerPercentage > 0m) &&
+		EffectiveFrom <= date && (!EffectiveTo.HasValue || EffectiveTo.Value >= date);
+
 	protected ProvidentFund() { } // For ORM
 
 	public ProvidentFund(

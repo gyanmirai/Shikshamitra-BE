@@ -22,4 +22,8 @@ public sealed record NotificationRuleTimingConfiguration(int DelayMinutes, int R
 public sealed record NotificationRuleRuntimeConfiguration(int SchemaVersion, NotificationGuardianMode GuardianMode,
 	IReadOnlyList<string> AdditionalGuardianRelationships, bool IncludeStudentAccount,
 	IReadOnlyList<string> StaffAudienceSelectors, IReadOnlyList<CommunicationChannelType> Channels,
-	IReadOnlyList<Guid> TemplateIds, NotificationRuleTimingConfiguration Timing, string FallbackLanguage);
+	IReadOnlyList<Guid> TemplateIds, NotificationRuleTimingConfiguration Timing, string FallbackLanguage)
+{
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public IReadOnlyList<Guid>? FinanceStaffUserIds { get; init; }
+}

@@ -21,6 +21,86 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public Task Sibling_registration_prefills_saved_home_address_and_matching_parent(bool familyOnly) => RunCertificationScenarioAsync(async () =>
+	{
+		var workflow = await CreateAndPublishCurrentWorkflowAsync();
+		var formId = AdmissionFormStageAccessService.ReadFormDefinitionId(workflow.Stages.Single(stage => stage.IsEntryStage).ConfigurationJson)!.Value;
+		var home = new[] { ("Address.AddressLine1", "Home 1", (string?)null), ("Address.AddressLine2", "Home 2", null),
+			("Address.Country", "{\"name\":\"India\",\"isoCode\":\"IN\"}", "country"),
+			("Address.State", "{\"name\":\"Arunachal Pradesh\",\"isoCode\":\"AR\",\"countryCode\":\"IN\"}", "state"),
+			("Address.City", "{\"name\":\"Anjaw\",\"stateCode\":\"AR\",\"countryCode\":\"IN\"}", "city"),
+			("Address.PostalCode", "778787", null) };
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var section = new AdmissionFormSectionDefinition(Guid.NewGuid(), formId, "FAMILY_ADDRESS", "Family and address", 0, null);
+			await _formSectionRepository.InsertAsync(section, true);
+			foreach (var (binding, _, format) in home.Concat(new[] { ("Father.Mobile", "9876543210", (string?)null), ("Father.Occupation", "Engineer", null), ("Mother.Occupation", "Teacher", null) }))
+				await _formFieldRepository.InsertAsync(new AdmissionFormFieldDefinition(Guid.NewGuid(), formId, section.Id,
+					binding.Replace('.', '_'), binding, AdmissionFormFieldType.Text, AdmissionFormBindingType.System, binding,
+					false, false, 0, null, null, null, format == null ? null : JsonSerializer.Serialize(new { format }), null), true);
+		});
+		var offering = await CreateAvailableOfferingAsync(workflow.Id, registrationFormId: formId);
+		var source = await CreateApplicantAsync("Older address sibling");
+		await SetSiblingFixtureEligibleAgeAsync(source.Id);
+		var sourceApplication = await StartFixtureApplicationAsync(source.Id, offering.Id);
+		var target = await WithUnitOfWorkAsync(async () =>
+		{
+			var applicant = new AdmissionApplicant(Guid.NewGuid(), TestTenantId, source.FamilyId, "Younger", null, "Patel",
+				new DateTime(2018, 1, 1), "Male", null, Guid.NewGuid());
+			if (familyOnly)
+			{
+				AdmissionPrimaryContactSelection.Capture(applicant, "father", "Shared Father", "9876543210", null,
+					false, TestUserId, DateTime.UtcNow, false);
+				AdmissionSiblingFamilyLink.CaptureContact(applicant, "Shared Father", null, "9876543210", null);
+				AdmissionSiblingFamilyLink.Capture(applicant, source.Id, TestUserId, DateTime.UtcNow);
+			}
+			else AdmissionSiblingParentSelection.Confirm(applicant, new() { SourceApplicantId = source.Id, Relationship = "father",
+				Mobile = "9876543210" }, TestUserId, DateTime.UtcNow, "9876543210", null);
+			return await _applicantRepository.InsertAsync(applicant, true);
+		});
+		var targetApplication = await StartFixtureApplicationAsync(target.Id, offering.Id);
+		var targetBefore = await _applicationAppService.GetFormAsync(targetApplication.Id);
+		await _applicationAppService.UpdateFormValuesAsync(sourceApplication.Id, new()
+		{
+			ConcurrencyStamp = (await _applicationAppService.GetAsync(sourceApplication.Id)).ConcurrencyStamp,
+			Values = home.Select(item => new AdmissionFormValueDto { FieldCode = item.Item1.Replace('.', '_').ToUpperInvariant(), ValueJson = JsonSerializer.Serialize(item.Item2) })
+				.Concat([new() { FieldCode = "FATHER_MOBILE", ValueJson = "\"9876543210\"" },
+					new() { FieldCode = "FATHER_OCCUPATION", ValueJson = "\"Engineer\"" }, new() { FieldCode = "MOTHER_OCCUPATION", ValueJson = "\"Teacher\"" }]).ToList()
+		});
+		if (familyOnly) (await _applicationAppService.SubmitAsync(sourceApplication.Id)).ValidationErrors.ShouldBeEmpty();
+		var form = await _applicationAppService.GetFormAsync(targetApplication.Id);
+		foreach (var (binding, value, _) in home)
+		{
+			var code = binding.Replace('.', '_').ToUpperInvariant();
+			form.AutoFilledFieldCodes.ShouldContain(code);
+			AdmissionApplicationValueConverter.Unwrap(form.Values.Single(item => item.FieldCode == code).ValueJson).ShouldBe(value);
+		}
+		form.AutoFilledFieldCodes.ShouldContain("FATHER_OCCUPATION");
+		form.AutoFilledFieldCodes.ShouldNotContain("MOTHER_OCCUPATION");
+		form.PersistedValues.Select(item => (item.FieldCode, item.ValueJson)).ShouldBe(targetBefore.PersistedValues.Select(item => (item.FieldCode, item.ValueJson)), ignoreOrder: true);
+		var addressCodes = form.AutoFilledFieldCodes.Where(code => code.StartsWith("ADDRESS_", StringComparison.Ordinal)).ToArray();
+		var values = form.Values.Where(item => addressCodes.Contains(item.FieldCode)).ToList();
+		values.Single(item => item.FieldCode == "ADDRESS_ADDRESSLINE2").ValueJson = "\"\"";
+		var reloaded = await _applicationAppService.UpdateFormValuesAsync(targetApplication.Id, new()
+		{
+			ConcurrencyStamp = form.ConcurrencyStamp,
+			Values = values,
+			AutoFilledFieldCodes = addressCodes.Where(code => code != "ADDRESS_ADDRESSLINE2").ToList()
+		});
+		reloaded.AutoFilledFieldCodes.ShouldNotContain(code => code.StartsWith("ADDRESS_", StringComparison.Ordinal));
+		AdmissionApplicationValueConverter.Unwrap(reloaded.PersistedValues.Single(item => item.FieldCode == "ADDRESS_ADDRESSLINE2").ValueJson).ShouldBeEmpty();
+	});
+
+	private Task SetSiblingFixtureEligibleAgeAsync(Guid applicantId) => WithUnitOfWorkAsync(async () =>
+	{
+		var applicant = await _applicantRepository.GetAsync(applicantId);
+		applicant.UpdateProfile(applicant.FirstName, applicant.MiddleName, applicant.LastName, new DateTime(2015, 1, 1), applicant.Gender);
+		await _applicantRepository.UpdateAsync(applicant, true);
+	});
+
+	[Theory]
 	[InlineData("captured")]
 	[InlineData("alternate")]
 	[InlineData("posted-alternate")]
@@ -105,6 +185,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var formId = AdmissionFormStageAccessService.ReadFormDefinitionId(workflow.Stages.Single(stage => stage.IsEntryStage).ConfigurationJson)!.Value;
 		var offering = await CreateAvailableOfferingAsync(workflow.Id, registrationFormId: formId);
 		var applicant = await CreateApplicantAsync("Ordinary no sibling");
+		await SetSiblingFixtureEligibleAgeAsync(applicant.Id);
 		var application = await StartFixtureApplicationAsync(applicant.Id, offering.Id);
 		async Task<(int Reads, int ApplicantReads, string[] Queries)> Capture(Func<Task> action) => await WithUnitOfWorkAsync(async () =>
 		{
@@ -223,7 +304,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var target = await WithUnitOfWorkAsync(async () =>
 		{
 			var applicant = new AdmissionApplicant(Guid.NewGuid(), TestTenantId, source.FamilyId, "Younger", null, "Patel",
-				new DateTime(2018, 1, 1), "Male", null, Guid.NewGuid());
+				new DateTime(2015, 1, 1), "Male", null, Guid.NewGuid());
 			AdmissionSiblingParentSelection.Confirm(applicant, new() { SourceApplicantId = source.Id, Relationship = "father",
 				Name = "Shared Father", Mobile = "9876543210" }, TestUserId, DateTime.UtcNow, "9876543210", null);
 			return await _applicantRepository.InsertAsync(applicant, true);

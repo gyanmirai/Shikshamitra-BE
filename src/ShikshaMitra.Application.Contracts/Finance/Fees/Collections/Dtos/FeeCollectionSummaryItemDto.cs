@@ -1,5 +1,7 @@
 ﻿using System;
 
+using System.Collections.Generic;
+
 namespace ShikshaMitra.Finance.Fees.Collections.Dtos;
 
 /// <summary>
@@ -67,6 +69,12 @@ public class FeeCollectionSummaryItemDto
 	/// <summary>Collected manual and system charge allocations in INR, including pending verification; excludes waivers and reversed payments.</summary>
 	public decimal PaidCharges { get; set; }
 
+	/// <summary>Completed charge and late-fee refunds in INR, net of reversals.</summary>
+	public decimal RefundChargeAmount { get; set; }
+
+	/// <summary>Charge names and their net refunded amounts.</summary>
+	public IReadOnlyList<RefundedChargeSummaryDto> RefundedCharges { get; set; } = [];
+
 	/// <summary>
 	/// Current manual and system charge balances after applied waivers and active payments, clamped to zero.
 	/// </summary>
@@ -92,3 +100,5 @@ public class FeeCollectionSummaryItemDto
 	/// </summary>
 	public FeeCollectionStatus Status { get; set; }
 }
+
+public sealed record RefundedChargeSummaryDto(string Name, decimal Amount);

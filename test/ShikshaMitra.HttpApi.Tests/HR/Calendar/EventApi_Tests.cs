@@ -6,7 +6,9 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.HR.Calendar.Events;
+using ShikshaMitra.HR.Calendar.EventTypes;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -56,6 +58,51 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 		body.Id.ShouldNotBe(Guid.Empty);
 		body.StartDate.ShouldNotBeNull();
 		body.EndDate.ShouldNotBeNull();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Archived_type_is_excluded_from_new_events_and_stays_in_use_after_event_deletion()
+	{
+		await CalendarTestHelper.CreateEventTypeAsync(Client, "ExistingType");
+		var type = await CalendarTestHelper.CreateEventTypeAsync(Client, "ArchivedAfterUse");
+		var academicYearId = Factory.SeededAcademicYearId;
+		var input = new CreateUpdateEventDto
+		{
+			AcademicYearId = academicYearId,
+			Title = TestDataHelper.UniqueName("ArchivedTypeEvent"),
+			EventTypeId = type.Id,
+			Mode = EventMode.Offline,
+			Venue = "School Auditorium",
+			StartDate = DateTimeOffset.UtcNow,
+			EndDate = DateTimeOffset.UtcNow,
+			StartTime = "09:00",
+			EndTime = "17:00",
+			AudienceIds = new List<Guid>(),
+		};
+		using var created = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={academicYearId}", input, JsonOptions);
+		created.EnsureSuccessStatusCode();
+		var row = await created.Content.ReadFromJsonAsync<EventDto>(JsonOptions);
+		row.ShouldNotBeNull();
+
+		using var archived = await Client.PostAsJsonAsync($"/api/communication/settings/event-types/{type.Id}/archive", new { });
+		archived.EnsureSuccessStatusCode();
+		using var options = await Client.GetAsync($"/api/calendar/event-types?activeOnly=true&search={Uri.EscapeDataString(type.Name)}");
+		options.EnsureSuccessStatusCode();
+		var types = await options.Content.ReadFromJsonAsync<PagedResultDto<EventTypeDto>>(JsonOptions);
+		types.ShouldNotBeNull();
+		types.Items.ShouldBeEmpty();
+
+		using var rejected = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={academicYearId}", input, JsonOptions);
+		rejected.IsSuccessStatusCode.ShouldBeFalse();
+		(await rejected.Content.ReadAsStringAsync()).ShouldContain(CommunicationSettingRules.Archived);
+		using var updated = await Client.PutAsJsonAsync($"{BaseUrl}/{row.Id}", input, JsonOptions);
+		updated.EnsureSuccessStatusCode();
+		using var eventDeleted = await Client.DeleteAsync($"{BaseUrl}/{row.Id}");
+		eventDeleted.EnsureSuccessStatusCode();
+		using var typeDeleted = await Client.DeleteAsync($"/api/calendar/event-types/{type.Id}");
+		typeDeleted.IsSuccessStatusCode.ShouldBeFalse();
+		(await typeDeleted.Content.ReadAsStringAsync()).ShouldContain(CommunicationSettingRules.InUse);
 	}
 
 	[Fact]

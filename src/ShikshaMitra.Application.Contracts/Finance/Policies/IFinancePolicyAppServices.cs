@@ -12,6 +12,7 @@ public interface ICollectionPolicyAppService : IApplicationService
 	Task<CollectionPolicyDto> GetAsync(Guid id);
 	Task<CollectionPolicyDto> CreateAsync(CreateUpdateCollectionPolicyDto input);
 	Task<CollectionPolicyDto> UpdateAsync(Guid id, CreateUpdateCollectionPolicyDto input);
+	Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id);
 	Task<CollectionPolicyDto> CloneAsync(Guid id, CollectionPolicyCloneRequestDto input);
 	Task ArchiveAsync(Guid id);
 	Task<CollectionPolicyDto> UnarchiveAsync(Guid id);
@@ -26,6 +27,7 @@ public interface IConcessionPolicyAppService : IApplicationService
 	Task<ConcessionPolicyImpactDto> GetImpactAsync(Guid id);
 	Task<ConcessionPolicyDto> CreateAsync(CreateUpdateConcessionPolicyDto input);
 	Task<ConcessionPolicyDto> UpdateAsync(Guid id, CreateUpdateConcessionPolicyDto input);
+	Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id);
 	Task<ConcessionPolicyDto> CloneAsync(Guid id, ConcessionPolicyCloneRequestDto input);
 	Task ArchiveAsync(Guid id);
 	Task<ConcessionPolicyDto> UnarchiveAsync(Guid id);
@@ -40,6 +42,7 @@ public interface IRefundPolicyAppService : IApplicationService
 	Task<RefundPolicyImpactDto> GetImpactAsync(Guid id);
 	Task<RefundPolicyDto> CreateAsync(CreateUpdateRefundPolicyDto input);
 	Task<RefundPolicyDto> UpdateAsync(Guid id, CreateUpdateRefundPolicyDto input);
+	Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id);
 	Task<RefundPolicyDto> CloneAsync(Guid id, RefundPolicyCloneRequestDto input);
 	Task ArchiveAsync(Guid id);
 	Task<RefundPolicyDto> UnarchiveAsync(Guid id);
@@ -54,6 +57,7 @@ public interface IProrationPolicyAppService : IApplicationService
 	Task<ProrationPolicyImpactDto> GetImpactAsync(Guid id);
 	Task<ProrationPolicyDto> CreateAsync(CreateUpdateProrationPolicyDto input);
 	Task<ProrationPolicyDto> UpdateAsync(Guid id, CreateUpdateProrationPolicyDto input);
+	Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id);
 	Task<ProrationPolicyDto> ActivateAsync(Guid id, string? changeReason = null);
 	Task<ProrationPolicyDto> CloneAsync(Guid id, ProrationPolicyCloneRequestDto input);
 	Task ArchiveAsync(Guid id);

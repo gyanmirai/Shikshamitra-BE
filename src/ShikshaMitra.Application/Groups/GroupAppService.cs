@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Contracts.Groups;
 using ShikshaMitra.Common;
 using ShikshaMitra.Groups;
@@ -15,8 +16,10 @@ using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
+using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Application.Groups;
 
@@ -25,7 +28,7 @@ namespace ShikshaMitra.Application.Groups;
 /// </summary>
 [RemoteService(false)]
 
-public class GroupAppService : ApplicationService, IGroupAppService
+public partial class GroupAppService : ApplicationService, IGroupAppService
 {
     private readonly IRepository<Group, Guid> _repository;
     private readonly IGroupRepository _groupRepository;
@@ -37,6 +40,8 @@ public class GroupAppService : ApplicationService, IGroupAppService
     private readonly IRepository<EducationMediumStage, Guid> _stageRepository;
     private readonly IRepository<EducationMedium, Guid> _mediumRepository;
     private readonly IRepository<EducationBoard, Guid> _boardRepository;
+    private readonly StudentAudienceRules _studentAudienceRules;
+    private readonly EmployeeAudienceRules _employeeAudienceRules;
 
     public GroupAppService(
         IRepository<Group, Guid> repository,
@@ -48,7 +53,9 @@ public class GroupAppService : ApplicationService, IGroupAppService
         IRepository<Division, Guid> divisionRepository,
         IRepository<EducationMediumStage, Guid> stageRepository,
         IRepository<EducationMedium, Guid> mediumRepository,
-        IRepository<EducationBoard, Guid> boardRepository)
+        IRepository<EducationBoard, Guid> boardRepository,
+        StudentAudienceRules studentAudienceRules,
+        EmployeeAudienceRules employeeAudienceRules)
     {
         _repository = repository;
         _groupRepository = groupRepository;
@@ -60,6 +67,8 @@ public class GroupAppService : ApplicationService, IGroupAppService
         _stageRepository = stageRepository;
         _mediumRepository = mediumRepository;
         _boardRepository = boardRepository;
+        _studentAudienceRules = studentAudienceRules;
+        _employeeAudienceRules = employeeAudienceRules;
     }
 
     #region CRUD Operations
@@ -70,9 +79,7 @@ public class GroupAppService : ApplicationService, IGroupAppService
         if (group == null)
             throw new UserFriendlyException($"Group with ID {id} not found.");
 
-        var dto = await MapToDtoAsync(group);
-        dto.MemberCount = await GetGroupMemberCountAsync(id);
-        return dto;
+        return await MapToDtoAsync(group);
     }
 
     public async Task<PagedResultDto<GroupDto>> GetListAsync(GetGroupListRequestDto input)
@@ -130,216 +137,125 @@ public class GroupAppService : ApplicationService, IGroupAppService
         return new PagedResultDto<GroupDto>(totalCount, dtos);
     }
 
+    public async Task ValidateDetailsAsync(Guid academicYearId, Guid? groupId, GroupDetailsDto input)
+    {
+        CheckAcademicYear(academicYearId);
+        if (groupId.HasValue)
+        {
+            var group = await _repository.FindAsync(groupId.Value);
+            if (group == null || group.AcademicYearId != academicYearId)
+                throw new EntityNotFoundException(typeof(Group), groupId.Value);
+        }
+
+        await CheckNameAvailabilityAsync(academicYearId, input.Name, groupId);
+    }
+
+    public async Task<GroupAudiencePreviewDto> PreviewAudienceAsync(Guid academicYearId, GroupAudienceDto input)
+    {
+        CheckAcademicYear(academicYearId);
+        await ValidateConfiguredRulesAsync(input);
+
+        var group = Group.Create(GuidGenerator.Create(), CurrentTenant.Id, academicYearId, "Audience preview", null);
+        await ApplyAudienceAsync(group, input);
+        var studentIds = await ResolveStudentMemberIdsAsync(group);
+        var employeeIds = await ResolveEmployeeMemberIdsAsync(group);
+        return new GroupAudiencePreviewDto(studentIds.Count, employeeIds.Count, group.Members.Count);
+    }
+
     public async Task<GroupDto> CreateAsync(Guid academicYearId, CreateUpdateGroupDto input)
     {
-        // Check for duplicate name
-        if (await _groupRepository.ExistsByNameAsync(academicYearId, input.Name))
-            throw new UserFriendlyException($"A group with name '{input.Name}' already exists.");
+        CheckAcademicYear(academicYearId);
+        await ValidateConfiguredRulesAsync(input);
+        await CheckNameAvailabilityAsync(academicYearId, input.Name);
 
-        // Extract division and role IDs for each selection type
-        var ruleBasedDivisionIds = input.RuleBased?.DivisionIds ?? new List<Guid>();
-        var ruleBasedRoleIds = input.RuleBased?.RoleIds ?? new List<Guid>();
-        var nameBasedDivisionIds = input.NameBased?.DivisionIds ?? new List<Guid>();
-        var nameBasedRoleIds = input.NameBased?.RoleIds ?? new List<Guid>();
-
-        var group = Group.Create(
-            GuidGenerator.Create(),
-            CurrentTenant.Id,
-            academicYearId,
-            input.Name,
-            input.Description,
-            ruleBasedDivisionIds,
-            ruleBasedRoleIds,
-            nameBasedDivisionIds,
-            nameBasedRoleIds);
-
-        // Add rule-based student rules
-        if (input.RuleBased?.StudentFilters != null)
-        {
-            foreach (var rule in input.RuleBased.StudentFilters)
-            {
-                group.AddStudentRule(new GroupStudentRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.RuleBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Add rule-based employee rules
-        if (input.RuleBased?.EmployeeFilters != null)
-        {
-            foreach (var rule in input.RuleBased.EmployeeFilters)
-            {
-                group.AddEmployeeRule(new GroupEmployeeRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.RuleBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Add name-based student rules (for filtering context)
-        if (input.NameBased?.StudentFilters != null)
-        {
-            foreach (var rule in input.NameBased.StudentFilters)
-            {
-                group.AddStudentRule(new GroupStudentRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.NameBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Add name-based employee rules (for filtering context)
-        if (input.NameBased?.EmployeeFilters != null)
-        {
-            foreach (var rule in input.NameBased.EmployeeFilters)
-            {
-                group.AddEmployeeRule(new GroupEmployeeRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.NameBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Add manually selected members (from name-based selection)
-        if (input.NameBased?.SelectedMembers != null)
-        {
-            foreach (var member in GetDistinctMembers(input.NameBased.SelectedMembers))
-            {
-                await EnsureSelectableMemberAsync(member);
-                var userId = member.UserId ?? await ResolveUserIdAsync(member.MemberType, member.MemberId);
-                group.AddMember(new GroupMember(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    member.MemberType,
-                    member.MemberId,
-                    userId));
-            }
-        }
-
+        var group = Group.Create(GuidGenerator.Create(), CurrentTenant.Id, academicYearId, input.Name, input.Description);
+        await ApplyAudienceAsync(group, input);
         await _repository.InsertAsync(group, autoSave: true);
-
         return await GetAsync(group.Id);
     }
 
     public async Task<GroupDto> UpdateAsync(Guid id, Guid academicYearId, CreateUpdateGroupDto input)
     {
         var group = await _groupRepository.GetWithDetailsAsync(id);
-        if (group == null)
-            throw new UserFriendlyException($"Group with ID {id} not found.");
+        if (group == null || (academicYearId != Guid.Empty && group.AcademicYearId != academicYearId))
+            throw new EntityNotFoundException(typeof(Group), id);
 
-        // Check for duplicate name (excluding current group)
-        if (await _groupRepository.ExistsByNameAsync(academicYearId, input.Name, id))
-            throw new UserFriendlyException($"A group with name '{input.Name}' already exists.");
+        await ValidateConfiguredRulesAsync(input);
+        await CheckNameAvailabilityAsync(group.AcademicYearId, input.Name, id);
 
-        // Update basic info
         group.Update(input.Name, input.Description);
-
-        // Update division and role IDs
-        var ruleBasedDivisionIds = input.RuleBased?.DivisionIds ?? new List<Guid>();
-        var ruleBasedRoleIds = input.RuleBased?.RoleIds ?? new List<Guid>();
-        var nameBasedDivisionIds = input.NameBased?.DivisionIds ?? new List<Guid>();
-        var nameBasedRoleIds = input.NameBased?.RoleIds ?? new List<Guid>();
-
-        group.UpdateRuleBasedSelection(ruleBasedDivisionIds, ruleBasedRoleIds);
-        group.UpdateNameBasedSelection(nameBasedDivisionIds, nameBasedRoleIds);
-
-        // Update rule-based student rules
-        group.ClearStudentRules(GroupSelectionType.RuleBased);
-        if (input.RuleBased?.StudentFilters != null)
-        {
-            foreach (var rule in input.RuleBased.StudentFilters)
-            {
-                group.AddStudentRule(new GroupStudentRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.RuleBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Update rule-based employee rules
-        group.ClearEmployeeRules(GroupSelectionType.RuleBased);
-        if (input.RuleBased?.EmployeeFilters != null)
-        {
-            foreach (var rule in input.RuleBased.EmployeeFilters)
-            {
-                group.AddEmployeeRule(new GroupEmployeeRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.RuleBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Update name-based student rules
-        group.ClearStudentRules(GroupSelectionType.NameBased);
-        if (input.NameBased?.StudentFilters != null)
-        {
-            foreach (var rule in input.NameBased.StudentFilters)
-            {
-                group.AddStudentRule(new GroupStudentRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.NameBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Update name-based employee rules
-        group.ClearEmployeeRules(GroupSelectionType.NameBased);
-        if (input.NameBased?.EmployeeFilters != null)
-        {
-            foreach (var rule in input.NameBased.EmployeeFilters)
-            {
-                group.AddEmployeeRule(new GroupEmployeeRule(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    GroupSelectionType.NameBased,
-                    rule.Field,
-                    rule.Operator,
-                    rule.Value));
-            }
-        }
-
-        // Update members (only from name-based selection)
-        group.ClearMembers();
-        if (input.NameBased?.SelectedMembers != null)
-        {
-            foreach (var member in GetDistinctMembers(input.NameBased.SelectedMembers))
-            {
-                await EnsureSelectableMemberAsync(member);
-                var userId = member.UserId ?? await ResolveUserIdAsync(member.MemberType, member.MemberId);
-                group.AddMember(new GroupMember(
-                    GuidGenerator.Create(),
-                    group.Id,
-                    member.MemberType,
-                    member.MemberId,
-                    userId));
-            }
-        }
-
+        await ApplyAudienceAsync(group, input);
         await _repository.UpdateAsync(group, autoSave: true);
-
         return await GetAsync(id);
+    }
+
+    private static void CheckAcademicYear(Guid academicYearId)
+    {
+        if (academicYearId == Guid.Empty)
+            throw new AbpValidationException("An academic year is required.");
+    }
+
+    private async Task CheckNameAvailabilityAsync(Guid academicYearId, string name, Guid? groupId = null)
+    {
+        if (await _groupRepository.ExistsByNameAsync(academicYearId, name, groupId))
+            throw new UserFriendlyException($"A group with name '{name}' already exists.");
+    }
+
+    private async Task ApplyAudienceAsync(Group group, GroupAudienceDto input)
+    {
+        group.UpdateRuleBasedSelection(input.RuleBased?.DivisionIds ?? [], input.RuleBased?.RoleIds ?? []);
+        group.UpdateNameBasedSelection(input.NameBased?.DivisionIds ?? [], input.NameBased?.RoleIds ?? []);
+        ApplyRules(group, GroupSelectionType.RuleBased, input.RuleBased);
+        ApplyRules(group, GroupSelectionType.NameBased, input.NameBased);
+
+        group.ClearMembers();
+        var members = GetDistinctMembers(input.NameBased?.SelectedMembers ?? []).ToList();
+        var studentIds = members.Where(member => member.MemberType == GroupMemberType.Student)
+            .Select(member => member.MemberId).ToArray();
+        var employeeIds = members.Where(member => member.MemberType == GroupMemberType.Employee)
+            .Select(member => member.MemberId).ToArray();
+
+        if (studentIds.Length > 0)
+        {
+            var students = (await _studentRepository.GetQueryableAsync()).Where(student =>
+                student.AcademicYearId == group.AcademicYearId && Enumerable.Contains(studentIds, student.Id));
+            if (await AsyncExecuter.CountAsync(students) != studentIds.Length)
+                throw new AbpValidationException("Selected students must belong to the group's academic year.");
+        }
+
+        var employees = new Dictionary<Guid, Guid?>();
+        if (employeeIds.Length > 0)
+        {
+            var activeEmployees = (await _employeeRepository.GetQueryableAsync()).Where(IsActiveEmployeeExpression());
+            employees = (await AsyncExecuter.ToListAsync(activeEmployees
+                .Where(employee => Enumerable.Contains(employeeIds, employee.Id))
+                .Select(employee => new { employee.Id, employee.UserId })))
+                .ToDictionary(employee => employee.Id, employee => employee.UserId);
+            if (employees.Count != employeeIds.Length)
+                throw new UserFriendlyException("Only active employees can be added to calendar groups.");
+        }
+
+        foreach (var member in members)
+        {
+            var userId = member.MemberType == GroupMemberType.Employee
+                ? employees[member.MemberId]
+                : member.UserId;
+            group.AddMember(new GroupMember(GuidGenerator.Create(), group.Id, member.MemberType, member.MemberId, userId));
+        }
+    }
+
+    private void ApplyRules(Group group, GroupSelectionType type, RuleBasedSelectionDto? selection)
+    {
+        group.ClearStudentRules(type);
+        group.ClearEmployeeRules(type);
+        if (selection == null)
+            return;
+
+        foreach (var rule in selection.StudentFilters)
+            group.AddStudentRule(new GroupStudentRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator, rule.Value));
+
+        foreach (var rule in selection.EmployeeFilters)
+            group.AddEmployeeRule(new GroupEmployeeRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator, rule.Value));
     }
 
     public async Task DeleteAsync(Guid id)
@@ -353,6 +269,8 @@ public class GroupAppService : ApplicationService, IGroupAppService
 
     public async Task<PagedResultDto<UserSelectionDto>> GetUsersForSelectionAsync(GetUsersForSelectionDto input)
     {
+        await CheckRuleAccessAsync(input.StudentFilters.Select(rule => (StudentRuleField)rule.Field),
+            input.EmployeeFilters.Select(rule => (EmployeeRuleField)rule.Field));
         var studentResults = await GetStudentsForSelectionAsync(input);
         var employeeResults = await GetEmployeesForSelectionAsync(input);
 
@@ -407,7 +325,9 @@ public class GroupAppService : ApplicationService, IGroupAppService
                 Value = f.Value
             }).ToList();
 
-            query = RuleQueryBuilder.ApplyStudentRules(query, studentRules, MapStudentRuleField);
+            foreach (var rule in studentRules)
+                ValidateStudentRule(rule.Field, rule.Operator, rule.Value);
+            query = await _studentAudienceRules.ApplyAsync(query, input.AcademicYearId, studentRules);
         }
 
         var totalCount = await AsyncExecuter.CountAsync(query);
@@ -479,7 +399,10 @@ public class GroupAppService : ApplicationService, IGroupAppService
                 Value = f.Value
             }).ToList();
 
+            foreach (var rule in employeeRules)
+                ValidateEmployeeRule(rule.Field, rule.Operator, rule.Value);
             query = RuleQueryBuilder.ApplyEmployeeRules(query, employeeRules, MapEmployeeRuleField);
+            query = await _employeeAudienceRules.ApplyScopeAndAttendanceAsync(query, employeeRules);
         }
 
         var totalCount = await AsyncExecuter.CountAsync(query);
@@ -526,6 +449,16 @@ public class GroupAppService : ApplicationService, IGroupAppService
             throw new UserFriendlyException($"Group with ID {groupId} not found.");
 
         return await ResolveGroupMembersAsync(group);
+    }
+
+    public async Task<GroupAudienceMembers> GetGroupAudienceAsync(Guid groupId)
+    {
+        var group = await _groupRepository.GetWithDetailsAsync(groupId)
+            ?? throw new UserFriendlyException($"Group with ID {groupId} not found.");
+        await CheckRuleAccessAsync(group.GetRuleBasedStudentRules().Select(rule => rule.Field),
+            group.GetRuleBasedEmployeeRules().Select(rule => rule.Field));
+
+        return new GroupAudienceMembers(await ResolveStudentMemberIdsAsync(group), await ResolveEmployeeMembersAsync(group));
     }
 
     public async Task<bool> IsUserInGroupsAsync(Guid userId, List<Guid> groupIds)
@@ -597,10 +530,6 @@ public class GroupAppService : ApplicationService, IGroupAppService
         foreach (var id in employeeUserIds)
             userIds.Add(id);
 
-        // Add manually selected members
-        foreach (var member in group.Members.Where(m => m.UserId.HasValue))
-            userIds.Add(member.UserId!.Value);
-
         return userIds.ToList();
     }
 
@@ -614,8 +543,6 @@ public class GroupAppService : ApplicationService, IGroupAppService
             .Where(member => member.MemberType == GroupMemberType.Student && member.UserId.HasValue)
             .Select(member => member.UserId!.Value);
 
-        // Student records in this domain do not currently expose a UserId. Preserve direct
-        // selected-member UserIds when available so linked student users remain visible.
         return memberUserIds.Distinct().ToList();
     }
 
@@ -652,14 +579,10 @@ public class GroupAppService : ApplicationService, IGroupAppService
                 Value = r.Value
             }).ToList();
 
-            query = RuleQueryBuilder.ApplyStudentRules(query, rules, MapStudentRuleField);
+            query = await _studentAudienceRules.ApplyAsync(query, group.AcademicYearId, rules);
         }
 
-        var students = await AsyncExecuter.ToListAsync(query);
-        foreach (var student in students)
-        {
-            studentIds.Add(student.Id);
-        }
+        studentIds.UnionWith(await AsyncExecuter.ToListAsync(query.Select(student => student.Id)));
 
         return studentIds.ToList();
     }
@@ -727,13 +650,10 @@ public class GroupAppService : ApplicationService, IGroupAppService
             }).ToList();
 
             ruleQuery = RuleQueryBuilder.ApplyEmployeeRules(ruleQuery, rules, MapEmployeeRuleField);
+            ruleQuery = await _employeeAudienceRules.ApplyScopeAndAttendanceAsync(ruleQuery, rules);
         }
 
-        var employees = await AsyncExecuter.ToListAsync(ruleQuery);
-        foreach (var employee in employees)
-        {
-            employeeIds.Add(employee.Id);
-        }
+        employeeIds.UnionWith(await AsyncExecuter.ToListAsync(ruleQuery.Select(employee => employee.Id)));
 
         return employeeIds.ToList();
     }
@@ -1058,41 +978,12 @@ public class GroupAppService : ApplicationService, IGroupAppService
         };
     }
 
-    private async Task<Guid?> ResolveUserIdAsync(GroupMemberType memberType, Guid memberId)
-    {
-        if (memberType == GroupMemberType.Employee)
-        {
-            var employee = await _employeeRepository.FindAsync(memberId);
-            return employee?.UserId;
-        }
-
-        // Students typically don't have UserId, return null
-        return null;
-    }
-
     private static IEnumerable<CreateGroupMemberDto> GetDistinctMembers(IEnumerable<CreateGroupMemberDto> members)
     {
         return members
             .Where(member => member.MemberId != Guid.Empty)
             .GroupBy(member => new { member.MemberType, member.MemberId })
             .Select(group => group.First());
-    }
-
-    private async Task EnsureSelectableMemberAsync(CreateGroupMemberDto member)
-    {
-        if (member.MemberType != GroupMemberType.Employee)
-            return;
-
-        var employee = await _employeeRepository.FindAsync(member.MemberId);
-        if (employee == null)
-        {
-            throw new UserFriendlyException($"Employee with ID {member.MemberId} not found.");
-        }
-
-        if (!IsActiveEmployee(employee))
-        {
-            throw new UserFriendlyException("Only active employees can be added to calendar groups.");
-        }
     }
 
     private static Expression<Func<Employee, bool>> IsActiveEmployeeExpression()
@@ -1102,12 +993,6 @@ public class GroupAppService : ApplicationService, IGroupAppService
             employee.EmployeeStatusType == EmployeeStatusType.Active;
     }
 
-    private static bool IsActiveEmployee(Employee employee)
-    {
-        return !employee.EmployeeStatusType.HasValue ||
-               employee.EmployeeStatusType == EmployeeStatusType.Active;
-    }
-
     private static int GetSelectionCandidateLimit(PagedAndSortedResultRequestDto input)
     {
         var skipCount = Math.Max(input.SkipCount, 0);
@@ -1115,18 +1000,48 @@ public class GroupAppService : ApplicationService, IGroupAppService
         return skipCount + maxResultCount;
     }
 
-    private static string MapStudentRuleField(StudentRuleField field)
+    private async Task ValidateConfiguredRulesAsync(GroupAudienceDto input)
     {
-        return field switch
+        var students = (input.RuleBased?.StudentFilters ?? []).Concat(input.NameBased?.StudentFilters ?? []);
+        var employees = (input.RuleBased?.EmployeeFilters ?? []).Concat(input.NameBased?.EmployeeFilters ?? []);
+        await CheckRuleAccessAsync(students.Select(rule => rule.Field), employees.Select(rule => rule.Field));
+
+        foreach (var rule in students)
         {
-            StudentRuleField.Class => "StandardId",
-            StudentRuleField.Section => "DivisionId",
-            StudentRuleField.Gender => "AdditionalDetail.Gender",
-            StudentRuleField.AdmissionStatus => "Status",
-            StudentRuleField.Name => "FirstName", // Will also need to handle LastName
-            _ => string.Empty
-        };
+            ValidateStudentRule(rule.Field, rule.Operator, rule.Value);
+            rule.Value = rule.Value.Trim();
+        }
+        foreach (var rule in employees)
+        {
+            ValidateEmployeeRule(rule.Field, rule.Operator, rule.Value);
+            rule.Value = rule.Value.Trim();
+        }
     }
+
+    private async Task CheckRuleAccessAsync(IEnumerable<StudentRuleField> studentFields,
+        IEnumerable<EmployeeRuleField> employeeFields)
+    {
+        var selected = studentFields.Select(field => (int)field).ToHashSet();
+        foreach (var source in RuleFieldsAppService.RestrictedStudentFields)
+        {
+            if (source.Fields.Any(field => selected.Contains(field.FieldValue)))
+                await AuthorizationService.CheckAsync(source.Permission);
+        }
+        if (employeeFields.Any(EmployeeAudienceRules.IsAttendanceField))
+            await AuthorizationService.CheckAsync(RuleFieldsAppService.EmployeeAttendanceView);
+        if (employeeFields.Any(EmployeeAudienceRules.IsProfileField))
+            await AuthorizationService.CheckAsync(RuleFieldsAppService.StaffRecordsView);
+    }
+
+    private static void ValidateStudentRule(StudentRuleField field, RuleOperator operation, string value) =>
+        StudentAudienceRules.Validate(RuleFieldsAppService.BaseStudentFields
+            .Concat(RuleFieldsAppService.RestrictedStudentFields.SelectMany(source => source.Fields))
+            .FirstOrDefault(item => item.FieldValue == (int)field), operation, value);
+
+    private static void ValidateEmployeeRule(EmployeeRuleField field, RuleOperator operation, string value) =>
+        StudentAudienceRules.Validate(RuleFieldsAppService.BaseEmployeeFields
+            .Concat(RuleFieldsAppService.EmployeeProfileFields).Concat(RuleFieldsAppService.EmployeeAttendanceFields)
+            .FirstOrDefault(item => item.FieldValue == (int)field), operation, value);
 
     private static string MapEmployeeRuleField(EmployeeRuleField field)
     {
@@ -1135,8 +1050,14 @@ public class GroupAppService : ApplicationService, IGroupAppService
             EmployeeRuleField.Department => "Department",
             EmployeeRuleField.Role => "RoleId",
             EmployeeRuleField.EmploymentType => "EmployeeGroup",
-            EmployeeRuleField.Name => "FirstName", // Will also need to handle LastName
+            EmployeeRuleField.Name => nameof(Employee.FirstName),
             EmployeeRuleField.Gender => "GenderType",
+            EmployeeRuleField.LastName => nameof(Employee.LastName),
+            EmployeeRuleField.Designation => nameof(Employee.Designation),
+            EmployeeRuleField.JoiningDate => nameof(Employee.DateOfJoining),
+            EmployeeRuleField.Shift => "Shift.ShiftName",
+            EmployeeRuleField.ReportingManagerCode => "ReportingManager.EmployeeCode",
+            EmployeeRuleField.EmployeeAccountLinked => "UserId.HasValue",
             _ => string.Empty
         };
     }

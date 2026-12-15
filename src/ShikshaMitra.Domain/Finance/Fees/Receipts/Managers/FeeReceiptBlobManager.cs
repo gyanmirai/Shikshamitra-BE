@@ -11,7 +11,7 @@ namespace ShikshaMitra.Finance.Fees.Receipts;
 /// <summary>
 /// Domain service that owns all ABP Blob Storing interactions for fee/charge receipt PDFs.
 /// <para>
-/// Blob path pattern: <c>fee-receipts/{tenantId}/{receiptKind}/{receiptId}.pdf</c>
+/// Blob path pattern: <c>fee-receipts/{tenantId}/{templateVersion}/{receiptKind}/{receiptId}.pdf</c>
 /// </para>
 /// </summary>
 public class FeeReceiptBlobManager(
@@ -19,6 +19,8 @@ public class FeeReceiptBlobManager(
     ICurrentTenant currentTenant
 ) : DomainService
 {
+    private const string TemplateVersion = "v6";
+
     /// <summary>
     /// Saves a PDF byte array to ABP Blob Storing and returns the blob name to be
     /// persisted on <see cref="FeePaymentReceipt.PdfBlobName"/>.
@@ -68,6 +70,6 @@ public class FeeReceiptBlobManager(
     public string BuildBlobName(Guid receiptId, FeeReceiptKind kind)
     {
         var tenantSegment = currentTenant.Id?.ToString() ?? "host";
-        return $"fee-receipts/{tenantSegment}/v5/{kind}/{receiptId}.pdf";
+        return $"fee-receipts/{tenantSegment}/{TemplateVersion}/{kind}/{receiptId}.pdf";
     }
 }

@@ -11,7 +11,7 @@ namespace ShikshaMitra.Academic.Notifications;
 [ExposeServices(typeof(AcademicNotificationCatalogue), typeof(INotificationEventDefinitionProvider))]
 public sealed class AcademicNotificationCatalogue : INotificationEventDefinitionProvider, IScopedDependency
 {
-	private static readonly IReadOnlyList<NotificationEventDefinition> Definitions = AcademicNotificationDefinitions.Create();
+	internal static readonly IReadOnlyList<NotificationEventDefinition> Definitions = AcademicNotificationDefinitions.Create();
 	private static readonly IReadOnlyDictionary<string, NotificationEventDefinition> ByKey =
 		Definitions.ToDictionary(x => x.EventKey, StringComparer.Ordinal);
 	private readonly HashSet<string> _supportedEvents;

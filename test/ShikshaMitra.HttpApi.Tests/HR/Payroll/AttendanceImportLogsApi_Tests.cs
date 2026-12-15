@@ -16,6 +16,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.Import;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
@@ -36,6 +37,7 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	private const string AttendanceImportUrl = "/api/attendance-import";
 	private const string PayrollImportLogsUrl = "/api/payroll/attendance-imports";
 	private const string HrAutomatedRunsUrl = "/api/hr/attendance/automated-runs";
+	private static readonly DateOnly ImportDate = new(2026, 4, 11);
 
 	public AttendanceImportLogsApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
@@ -90,9 +92,9 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Get_Attendance_Import_Logs_List()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportLogList");
+		var employee = await CreateImportEmployeeAsync("ImportLogList");
 		using var upload = BuildCsvUpload(
-			$"11-04-2026,{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
 
 		var previewResponse = await Client.PostAsync($"{AttendanceImportUrl}/preview", upload);
 		previewResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -152,34 +154,12 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Attendance_Import_Log_Detail_And_Rows()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportLogDetail");
-		using var upload = BuildCsvUpload(
-			$"11-04-2026,{employee.EmployeeCode},,,FullDayLeave,Approved leave,{employee.FullName},{employee.MobileNo}");
-
-		var previewResponse = await Client.PostAsync($"{AttendanceImportUrl}/preview", upload);
-		previewResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var preview = await previewResponse.Content.ReadFromJsonAsync<AttendanceImportPreviewResponseDto>(JsonOptions);
-		preview.ShouldNotBeNull();
-		preview.PreviewToken.ShouldNotBeNullOrWhiteSpace();
-
-		var confirmResponse = await Client.PostAsJsonAsync($"{AttendanceImportUrl}/confirm", new AttendanceImportConfirmRequestDto
-		{
-			PreviewToken = preview.PreviewToken!
-		}, JsonOptions);
-		confirmResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-		var listResponse = await Client.GetAsync($"{PayrollImportLogsUrl}?skipCount=0&maxResultCount=5");
-		listResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden);
-		if (listResponse.StatusCode != HttpStatusCode.OK)
-		{
-			return;
-		}
-
-		var listBody = await listResponse.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
-		listBody.ShouldNotBeNull();
-		listBody.Items.Count.ShouldBeGreaterThan(0);
-
-		var importId = listBody.Items[0].Id;
+		var employee = await CreateImportEmployeeAsync("ImportLogDetail");
+		var fileName = $"import-detail-{Guid.NewGuid():N}.csv";
+		using var upload = BuildCsvUploadWithFileName(
+			fileName,
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},,,FullDayLeave,Approved leave,{employee.FullName},{employee.MobileNo}");
+		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
 		var detailResponse = await Client.GetAsync($"{PayrollImportLogsUrl}/{importId}");
 		detailResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var detailJson = await detailResponse.Content.ReadAsStringAsync();
@@ -215,11 +195,11 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Download_Original_Attendance_Import_File()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportDownload");
+		var employee = await CreateImportEmployeeAsync("ImportDownload");
 		var fileName = $"download-original-{Guid.NewGuid():N}.csv";
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
-			$"11-04-2026,{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
 
 		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
 
@@ -254,11 +234,11 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_Clear_Response_When_Error_Report_Has_No_Error_Rows()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportNoErrors");
+		var employee = await CreateImportEmployeeAsync("ImportNoErrors");
 		var fileName = $"download-no-errors-{Guid.NewGuid():N}.csv";
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
-			$"11-04-2026,{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
 
 		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
 
@@ -271,9 +251,9 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Save_Import_Row_Status_Edit_And_Reflect_On_Refetch()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportRowEdit");
+		var employee = await CreateImportEmployeeAsync("ImportRowEdit");
 		var fileName = $"row-edit-{Guid.NewGuid():N}.csv";
-		var attendanceDate = DateTime.UtcNow.AddDays(-1).ToString("dd-MM-yyyy");
+		var attendanceDate = ImportDate.ToString("dd-MM-yyyy");
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
 			$"{attendanceDate},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
@@ -324,9 +304,9 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reject_Import_Row_Save_When_Batch_Is_Locked()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportRowLock");
+		var employee = await CreateImportEmployeeAsync("ImportRowLock");
 		var fileName = $"row-lock-{Guid.NewGuid():N}.csv";
-		var attendanceDate = DateTime.UtcNow.AddDays(-1).ToString("dd-MM-yyyy");
+		var attendanceDate = ImportDate.ToString("dd-MM-yyyy");
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
 			$"{attendanceDate},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
@@ -360,9 +340,9 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Preserve_Import_Row_Time_Values_When_Saving_Unchanged_Present_Row()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportRowTime");
+		var employee = await CreateImportEmployeeAsync("ImportRowTime");
 		var fileName = $"row-time-{Guid.NewGuid():N}.csv";
-		var attendanceDate = DateTime.UtcNow.AddDays(-1).ToString("dd-MM-yyyy");
+		var attendanceDate = ImportDate.ToString("dd-MM-yyyy");
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
 			$"{attendanceDate},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
@@ -401,12 +381,11 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Normalize_Import_Row_Save_DateTime_Punches_To_Row_Attendance_Date()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportRowNormalize");
+		var employee = await CreateImportEmployeeAsync("ImportRowNormalize");
 		var fileName = $"row-normalize-{Guid.NewGuid():N}.csv";
-		var attendanceDate = new DateOnly(2026, 4, 11);
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
-			$"{attendanceDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
 
 		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
 		var row = (await GetRowsAsync(importId)).Items[0];
@@ -429,9 +408,9 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 		}, JsonOptions);
 
 		saveResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await saveResponse.Content.ReadAsStringAsync());
-		var attendance = await GetAttendanceAsync(employee.Id, attendanceDate);
-		DateOnly.FromDateTime(attendance.TimeIn!.Value.DateTime).ShouldBe(attendanceDate);
-		DateOnly.FromDateTime(attendance.TimeOut!.Value.DateTime).ShouldBe(attendanceDate);
+		var attendance = await GetAttendanceAsync(employee.Id, ImportDate);
+		DateOnly.FromDateTime(attendance.TimeIn!.Value.DateTime).ShouldBe(ImportDate);
+		DateOnly.FromDateTime(attendance.TimeOut!.Value.DateTime).ShouldBe(ImportDate);
 		attendance.TimeIn.Value.TimeOfDay.ShouldBe(new TimeSpan(9, 15, 0));
 		attendance.TimeOut.Value.TimeOfDay.ShouldBe(new TimeSpan(17, 45, 0));
 	}
@@ -441,10 +420,10 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reject_Import_Row_Save_When_Request_Does_Not_Match_Row()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportRowMismatch");
-		var otherEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportRowMismatchOther");
+		var employee = await CreateImportEmployeeAsync("ImportRowMismatch");
+		var otherEmployee = await CreateImportEmployeeAsync("ImportRowMismatchOther");
 		var fileName = $"row-mismatch-{Guid.NewGuid():N}.csv";
-		var attendanceDate = DateTime.UtcNow.AddDays(-1).ToString("dd-MM-yyyy");
+		var attendanceDate = ImportDate.ToString("dd-MM-yyyy");
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
 			$"{attendanceDate},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
@@ -475,7 +454,7 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 				{
 					RowId = row.Id,
 					EmployeeId = row.EmployeeId!.Value,
-					AttendanceDate = DateTime.UtcNow.AddDays(-2).ToString("dd-MM-yyyy"),
+					AttendanceDate = ImportDate.AddDays(-1).ToString("dd-MM-yyyy"),
 					StatusWire = "Absent"
 				}
 			]
@@ -528,17 +507,9 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 		SalarySlipStatus status)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportRowPayrollLocked");
+		var employee = await CreateImportEmployeeAsync("ImportRowPayrollLocked");
 		var fileName = $"row-payroll-locked-{Guid.NewGuid():N}.csv";
-		var attendanceDateValue = new DateTime(
-			DateTime.UtcNow.Year,
-			DateTime.UtcNow.Month,
-			1,
-			0,
-			0,
-			0,
-			DateTimeKind.Utc).AddDays(-1);
-		var attendanceDate = attendanceDateValue.ToString("dd-MM-yyyy");
+		var attendanceDate = ImportDate.ToString("dd-MM-yyyy");
 		using var upload = BuildCsvUploadWithFileName(
 			fileName,
 			$"{attendanceDate},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
@@ -547,7 +518,7 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 		var row = (await GetRowsAsync(importId)).Items[0];
 		var salarySlipId = await SeedImmutableSalarySlipAsync(
 			employee.Id,
-			attendanceDateValue.ToString("yyyy-MM"),
+			ImportDate.ToString("yyyy-MM"),
 			status);
 
 		try
@@ -606,12 +577,22 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 			HttpStatusCode.InternalServerError);
 	}
 
+	private async Task<PersonalInfoResponse> CreateImportEmployeeAsync(string name)
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
+			Client, name, dateOfJoining: ImportDate.ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId, ImportDate);
+		return employee;
+	}
+
 	private async Task<Guid> UploadConfirmAndFindImportAsync(string fileName, MultipartFormDataContent upload)
 	{
 		var previewResponse = await Client.PostAsync($"{AttendanceImportUrl}/preview", upload);
 		previewResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var preview = await previewResponse.Content.ReadFromJsonAsync<AttendanceImportPreviewResponseDto>(JsonOptions);
 		preview.ShouldNotBeNull();
+		preview.CanConfirm.ShouldBeTrue(string.Join(", ", preview.Rows.SelectMany(row => row.Errors)));
 		preview.PreviewToken.ShouldNotBeNullOrWhiteSpace();
 
 		var confirmResponse = await Client.PostAsJsonAsync($"{AttendanceImportUrl}/confirm", new AttendanceImportConfirmRequestDto

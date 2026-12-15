@@ -10,4 +10,5 @@ public static class FinanceFeeCategoryErrorCodes
 	public const string DuplicateFeeHeadName = $"{Prefix}:010004";
 	public const string AtLeastOneFeeHeadRequired = $"{Prefix}:010005";
 	public const string InvalidFeeHeadReference = $"{Prefix}:010006";
+	public const string CannotArchiveInUse = $"{Prefix}:010007";
 }

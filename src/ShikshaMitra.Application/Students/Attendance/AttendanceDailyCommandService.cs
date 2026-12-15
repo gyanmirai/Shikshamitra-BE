@@ -13,6 +13,7 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 using Volo.Abp.Users;
 using ShikshaMitra.Students.StudentEnrollments;
+using ShikshaMitra.Students.Notifications;
 
 namespace ShikshaMitra.Students.Attendance;
 
@@ -20,7 +21,7 @@ namespace ShikshaMitra.Students.Attendance;
 public class AttendanceDailyCommandService(AttendanceRosterService rosters, AttendanceManager manager,
 	IAttendanceDayRepository days, IRepository<StudentAttendanceOperation, Guid> operations,
 	IRepository<StudentAttendanceCorrection, Guid> corrections, IPermissionChecker permissions, IRepository<StudentEnrollment, Guid> enrollmentRecords,
-	AttendanceWorkspaceAccessService workspaceAccess)
+	AttendanceWorkspaceAccessService workspaceAccess, StudentNotificationCapture notifications)
 	: ApplicationService, ITransientDependency
 {
 	[UnitOfWork(isTransactional: true)]
@@ -79,6 +80,8 @@ public class AttendanceDailyCommandService(AttendanceRosterService rosters, Atte
 		}
 		if (roster.Day?.IsSubmitted == true && input.Entries.Any(e => e.Status == AttendanceStatus.Pending))
 			throw new BusinessException(AttendanceOperationErrorCodes.CannotUnmarkSubmittedAttendance);
+		if (input.Submit && roster.Day?.IsSubmitted != true && input.Date.Date == AttendanceSchoolDate.Today(roster.Options, Clock.Now))
+			await notifications.LockRegisterAsync(input.DivisionId, input.Date);
 		var day = roster.Day ?? await manager.GetOrCreateAttendanceDayAsync(input.AcademicYearId, input.StandardId, input.DivisionId, input.Date);
 		// Hidden submitted observations remain stored as-is; submitting visible students
 		// must not rewrite their historical marks, roll numbers or credit snapshots.
@@ -86,6 +89,10 @@ public class AttendanceDailyCommandService(AttendanceRosterService rosters, Atte
 			input.Entries.SingleOrDefault(e => e.StudentId == r.Student.Id) ?? new AttendanceEntryDto {
 				StudentId = r.Student.Id, EnrollmentId = r.Enrollment.Id, Status = r.Entry!.Status,
 				Late = r.Entry.Late, HalfDay = r.Entry.HalfDay, Remarks = r.Entry.Remarks }).ToList() : input.Entries;
+		var wasSubmitted = day.IsSubmitted;
+		var notices = notifications.AttendanceChanges(day.Date, roster, entriesToSave, wasSubmitted);
+		if (wasSubmitted && notices.Absences.Count + notices.Corrections.Count > 0)
+			await notifications.LockChangesAsync(notices.Absences.Concat(notices.Corrections).Select(x => x.StudentId!.Value));
 		// Compare the dated roster's enrollment revisions in the same transaction as attendance.
 		// Placement, start-date and individual schedule writers update these same aggregate stamps.
 		var affectedIds = input.Entries.Select(e => e.StudentId).ToHashSet();
@@ -96,12 +103,13 @@ public class AttendanceDailyCommandService(AttendanceRosterService rosters, Atte
 			var audit = new StudentAttendanceCorrection(GuidGenerator.Create(), CurrentTenant.Id, day.Id, item.StudentId, actor,
 				GuidGenerator.Create(), AttendanceEntryRules.CorrectionSnapshot(before),
 				JsonSerializer.Serialize(item), policyJson, input.CorrectionReason ?? "Submitted attendance correction");
-			audit.Apply(actor, audit.Reason, reviewed: false); await corrections.InsertAsync(audit);
+			audit.Apply(actor, audit.Reason, reviewed: false, attendanceRevision: day.Revision + 1); await corrections.InsertAsync(audit);
 		}
 		await manager.MarkAttendanceAsync(day.Id, entriesToSave.Select(e => AttendanceEntryRules.ToDomain(e,
 			roster.Members.Single(r => r.Student.Id == e.StudentId), input.Date, roster.Options)).ToList());
 		day.SaveRevision(input.OperationId, hash, input.Submit, roster.Revision, policyJson);
 		await days.UpdateAsync(day, autoSave: true);
+		await notifications.AttendanceAsync(day, notices, actor);
 		var output = new MarkAttendanceOutput { AttendanceDayId = day.Id, IsLocked = day.IsLocked, IsSubmitted = day.IsSubmitted,
 			Revision = day.Revision.ToString(), TotalMarked = input.Entries.Count,
 			PresentCount = input.Entries.Count(e => e.Status == AttendanceStatus.Present), AbsentCount = input.Entries.Count(e => e.Status == AttendanceStatus.Absent),

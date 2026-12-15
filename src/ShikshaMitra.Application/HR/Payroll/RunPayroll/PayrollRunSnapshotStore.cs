@@ -21,11 +21,19 @@ public class PayrollRunSnapshotStore(
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
-	public async Task<List<PayrollRunItemSnapshot>> GetByMonthAsync(string monthYear)
+	public async Task<List<PayrollRunItemSnapshot>> GetByMonthAsync(string monthYear, bool trackChanges = true)
 	{
+		using var tracking = trackChanges ? null : payrollRunItemSnapshotRepository.DisableTracking();
 		var query = await payrollRunItemSnapshotRepository.GetQueryableAsync();
 
 		return await asyncExecuter.ToListAsync(query.Where(x => x.MonthYear == monthYear));
+	}
+
+	public async Task<List<PayrollRunItemSnapshot>> GetForEmployeesAsync(string monthYear, Guid[] employeeIds)
+	{
+		var query = await payrollRunItemSnapshotRepository.GetQueryableAsync();
+		return await asyncExecuter.ToListAsync(query.Where(x =>
+			x.MonthYear == monthYear && Enumerable.Contains(employeeIds, x.EmployeeId)));
 	}
 
 	public async Task UpsertAsync(

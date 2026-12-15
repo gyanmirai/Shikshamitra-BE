@@ -3,7 +3,7 @@ module: mobile-academics
 domain: contracts
 content_type: Reference
 status: canonical
-updated_on: 2026-10-31
+updated_on: 2026-12-04
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -36,6 +36,60 @@ This is an additive response change with no new endpoint, staff permission or
 migration. Deploy it before the mobile header update. See the
 [mobile binding guide](../../../../Gyanmirai-Mobile/docs/mobile-academics.md#dashboard-class-teacher)
 for the shared header/body state.
+
+## Lecture Notes
+
+The student and guardian experience starts from the published timetable. The
+selected date shows its class periods in timetable order, using each timetable
+card's subject title and any matching approved daily lesson plan and teacher
+diary for the chapter and topic.
+The student and guardian experience starts with enrolled subjects from
+`GET /api/mobile/v1/academics/homework/subjects`, the shared published-subject
+read. Notes load for the selected school-calendar date across the student's assigned subjects.
+
+| Route under `/api/mobile/v1/academics/lecture-notes` | Response |
+| --- | --- |
+| `GET /?subjectId={id}&pageNumber=1&pageSize=20` | Scoped page with the note ID, title, local lesson date, visible chapter name and material count |
+| `GET /by-date?date=YYYY-MM-DD&pageNumber=1&pageSize=20` | Scoped, paginated timetable periods for one school calendar date, in timetable order; each row includes timetable subject, period, optional diary status, topic and visible chapter name |
+| `GET /{diaryId}` | Saved actual content summary and evidence metadata, including category and optional caption |
+| `GET /{diaryId}/materials/{id}/content` | Authorized JPEG, PNG or PDF bytes |
+| `GET /{diaryId}/materials/{id}/thumbnail` | Authorized PNG thumbnail for images |
+
+These routes use the authenticated student and academic-year query scope
+described above. Each request checks the current division and eligible subjects.
+A linked guardian sees the selected child's notes. Chapter visibility controls
+the optional chapter name. A submitted diary for a conducted lesson with an
+approved plan is eligible when it has an actual content summary or saved
+evidence. Its saved summary and all attached evidence are visible within the
+student's academic scope. Mobile reads use the diary's current saved content
+and do not require a separate share action.
+
+The `/by-date` route requires the ISO school-calendar `date`. It includes all
+class periods from the student's effective timetable, including periods with
+no diary yet. A matching approved daily lesson plan contributes its visible
+chapter; a pending (draft) or submitted teacher diary contributes its actual
+topic, falling back to the lesson-plan topic. Submitted diary content and
+evidence remain available through `GET /{diaryId}` and the material routes.
+
+Teacher Diary evidence endpoints remain under
+`/api/academic/curriculum/teacher-diaries/{diaryId}`.
+
+| Route | Contract |
+| --- | --- |
+| `GET /evidence` | Evidence metadata, selected `sharedIds`, nullable `publishedAt` |
+| `POST /evidence` | Multipart `file`, `type` and optional `caption`. Returns the stored material ID. |
+| `GET /evidence/{id}/content` | Evidence preview for authorized diary viewers |
+| `DELETE /evidence/{id}` | Removes an unshared file. Withdraw or replace the share before deleting a selected file. |
+| `PUT /lecture-note/share` | Updates the legacy sharing record. |
+| `DELETE /lecture-note/share` | Clears the legacy sharing record. |
+
+Evidence uses the existing Lesson Plan View and Add policies and diary scope
+checks. The legacy sharing record has no effect on mobile visibility. Images are bounded,
+re-encoded without camera metadata and stored with thumbnails. Accepted files
+are JPEG, PNG and PDF up to 10 MiB, with at most 20 per diary. Types are
+`ClassPhoto`, `BoardWorkPhoto`, `Worksheet`, `StudentActivityImage`,
+`PdfNotes`, `BookPage` and `Classwork`. Apply
+`20261208150000_AddTeacherDiaryLectureNotes` before deployment.
 
 ## Module reads
 
@@ -75,11 +129,26 @@ The syllabus dashboard includes overall counts in `data.totalChapters` and `data
 
 The subject chapters endpoint additionally returns `data.summary` with `totalChapters`, `completedChapters`, `inProgressChapters`, `upcomingChapters`, and `coveragePercentage`. This summary covers all published chapters visible to the current student/guardian for the subject, before search, status filtering, or pagination. `totalCount` remains the count after filtering, before pagination. Completion means division progress is 100; in progress means 1-99; upcoming means 0. Coverage is the rounded mean chapter progress, or 0 for no visible chapters. Draft, in-review, archived, and audience-inaccessible chapters do not contribute to these counts.
 
+## Syllabus subject teachers
+
+Syllabus responses expose the additive teacherNames string array: each
+data.subjects[] entry on /syllabus/dashboard, the top-level chapter page on
+/syllabus/subjects/{subjectId}/chapters, and each chapter item/detail on
+/syllabus/chapters/{id}. The chapter-page array is returned even when no chapters
+have been published. An empty array means no eligible named teacher was found.
+
+Names come from the portal-authorized published AssignedSubject.Teachers
+mapping, joined to active teaching employees in the current tenant. Only display
+names (first/last name) are projected; no HR profile or contact information is
+exposed. Distinct employee identities are ordered by teacher type (primary first),
+then name and ID. The lookup is batched and does not infer assignments from a
+timetable occurrence, chapter author, or homework creator.
+
 ## Academics prefix: `/api/mobile/v1/academics`
 
 | Method | Suffix |
 |---|---|
-| GET | `/context` |
+| GET | `/context` with optional `academicDate` (YYYY-MM-DD) to resolve the linked student's enrolled placement on the date of a notification. When supplied together, `academicYearId` and `academicDate` must identify the same enrolled year. |
 | GET | `/dashboard` |
 | GET | `/holidays-events` |
 | GET | `/holidays-events/{id}` |
@@ -124,8 +193,18 @@ the final paper's end (inclusive) maps to `ongoing`; a later time maps to
 `resultStatus` independently describes result publication. Missing start/end
 clocks retain the web defaults of start/end of the school day. Exams without a
 dated assigned paper are not listed. Status uses the complete exam window;
-returned papers remain restricted to the student's assigned subjects. Routes and
-response fields are unchanged; no migration or stored-time conversion is needed.
+returned papers remain restricted to the student's assigned subjects and to
+paper dates on or after the enrollment's verified `AdmissionEffectiveDate`.
+For older onboarding enrollments, the API can use a saved actual joining date on
+the linked admission application. For legacy formal enrollments with neither,
+the audited enrollment creation date is used as a conservative cutoff. Records
+without a formal enrollment or a usable date remain hidden; account creation
+date is never used.
+Within a multi-day exam, only eligible paper dates are returned. The exam's
+`resultStatus` is `published` only when this student has a non-withheld result
+detail under a published/frozen result header and has a published mark or
+explicit attendance outcome for each eligible paper; incomplete marks remain
+`pending`. Withheld details return `unavailable`.
 
 | Method | Suffix |
 |---|---|
@@ -215,3 +294,34 @@ Malformed metadata, ambiguous answers, invalid attachment lists, oversized conte
 
 Apply migration `20261021110849_MobileHomeworkSubmissionReliability` before deploying this backend or the updated mobile client. It adds HTML/timestamps/concurrency stamps, backfills existing stamps, and creates receipt and final-snapshot tables. No seeding or permission changes are required.
 Apply `20261022072327_MobileHomeworkCompletionAcknowledgment` next; it adds a non-null `Acknowledged` flag with default `false` to submissions and final snapshots, preserving existing responses.
+
+## My Day note acknowledgement
+
+The student/linked-guardian My Day routes use persisted portal access and tenant
+checks. `GET /api/mobile/v1/students/{studentId}/my-day?preparationDate=YYYY-MM-DD`
+returns notes with `isAcknowledged` in addition to their text, author and dates.
+The existing note create/update responses include the same boolean.
+
+`PUT /api/mobile/v1/students/{studentId}/my-day/acknowledgements` accepts:
+
+```json
+{
+  "preparationDate": "2026-12-04",
+  "taskType": "note",
+  "taskId": "<note UUID>",
+  "isAcknowledged": true
+}
+```
+
+The preparation date must be the current school date (Asia/Kolkata). The note
+must belong to that tenant, student and preparation date. The UUID is normalized
+before saving; another student's, another date's, or a deleted note is rejected.
+The response confirms `taskType`, `taskId`, and `isAcknowledged`. A false value
+unchecks the note. Delete-note also removes its acknowledgement. Notes reuse the
+existing daily acknowledgement table and do not contribute to school-task
+progress. No schema migration or new permission is introduced.
+
+Source: `Students/Portal/MobileStudentMyDayAppService.cs` and
+`MobileStudentMyDayDtos.cs`. Deploy this extension before enabling note checks
+in the mobile client. Existing exam/event/timetable acknowledgement behavior is
+preserved.

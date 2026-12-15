@@ -26,6 +26,10 @@ public class BankAccountConfiguration : IEntityTypeConfiguration<BankAccount>
 		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AccountNumber })
 			.IsUnique().HasFilter("\"IsDeleted\" = false");
 		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AccountHeadId }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId }, "IX_Finance_BankAccounts_TenantDefault")
+			.IsUnique().HasFilter("\"TenantId\" IS NOT NULL AND \"IsDeleted\" = false AND \"IsDefault\" = true");
+		builder.HasIndex(x => x.AcademicYearId, "IX_Finance_BankAccounts_HostDefault")
+			.IsUnique().HasFilter("\"TenantId\" IS NULL AND \"IsDeleted\" = false AND \"IsDefault\" = true");
 		builder.HasOne<AccountHead>()
 			.WithMany()
 			.HasForeignKey(x => x.AccountHeadId)

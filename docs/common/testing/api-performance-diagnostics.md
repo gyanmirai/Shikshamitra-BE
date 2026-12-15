@@ -33,11 +33,22 @@ A short circuit omits phases without both timestamps. The durations end at
 response start, not the end of body transfer. Do not add `db` to the request phases:
 it measures work that overlaps them. Azure queueing before middleware is not included.
 
+Run Payroll register and current-preview reads also report `payroll-*` intervals between completed steps.
+These cover routing, authentication and claim resolution, authorization, MVC entry, service entry, academic year, staff scope, and saved preview selection.
+The authorization intervals distinguish policy resolution, the identity and denial check, and the existing permission providers.
+After authorization, the intervals distinguish Swagger middleware, auditing and logging middleware, MVC invoker setup, controller activation, model binding, and the action filters before the body runs.
+The host prepares the Run Payroll service’s dependency graph in a short-lived scope at worker startup.
+The warmup runs no payroll operations and logs its elapsed time.
+Full register reads identify count, page selection, details, and status separately.
+Opening rows omit the full-register phases they skip.
+Action exit and response-header timings show the remaining time after the last recorded read.
+
 ## Slow-request log
 
 Requests taking at least 2,000 ms produce one `SlowApiRequest` warning with:
 `TraceId`, method, parameterized route, status, elapsed time, command count,
 total command time, maximum command time and connection-open time.
+When available, the warning includes the same Run Payroll phase timings as the response.
 
 `PerformanceDiagnostics__SlowRequestMilliseconds` overrides the threshold.
 Zero logs every API request for a short diagnostic run; the default avoids that

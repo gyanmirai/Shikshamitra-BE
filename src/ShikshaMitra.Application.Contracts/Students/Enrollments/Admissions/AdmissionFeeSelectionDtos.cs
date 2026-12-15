@@ -25,6 +25,7 @@ public class AdmissionFeeStructureCandidateDto
 	public int RevisionNumber { get; set; }
 	public Guid AcademicYearId { get; set; }
 	public Guid StandardId { get; set; }
+	public bool IsClassDefault { get; set; }
 	public List<AdmissionFeeSelectionHeadDto> Heads { get; set; } = [];
 }
 

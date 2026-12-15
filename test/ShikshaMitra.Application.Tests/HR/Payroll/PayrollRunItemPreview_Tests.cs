@@ -114,6 +114,7 @@ public class PayrollRunItemPreview_Tests
 			policy);
 
 		var overtime = preview.Computation.Earnings.Single(x => x.Source.Name == "Overtime Pay");
+		overtime.Source.Id.ShouldBe(policy.Id);
 		overtime.Source.Description.ShouldBe("90 overtime minutes");
 		overtime.Amount.ShouldBeGreaterThan(0m);
 	}

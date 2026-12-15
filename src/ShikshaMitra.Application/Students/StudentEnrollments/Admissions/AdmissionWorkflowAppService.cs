@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
@@ -55,6 +56,14 @@ public class AdmissionWorkflowAppService(
 		validationService.ValidatePreviewAsync(id, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
+	public Task<AdmissionPublicationImpactDto> GetPublicationImpactAsync(Guid id) => commandService.GetPublicationImpactAsync(id);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
+	[UnitOfWork(isTransactional: true)]
+	public Task<AdmissionWorkflowDto> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input) =>
+		commandService.ApplyVersionAsync(id, input);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.Publish)]
 	public Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp = null) =>
 		commandService.PublishAsync(id, concurrencyStamp);
 
@@ -88,8 +97,6 @@ public class AdmissionWorkflowAppService(
 	public Task<List<AdmissionWorkflowDto>> GetVersionHistoryAsync(Guid id) =>
 		readService.GetVersionHistoryAsync(id);
 
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.ViewUsage)]
-	public Task<AdmissionWorkflowUsageDto> GetUsageAsync(Guid id) => readService.GetUsageAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionWorkflows.View)]
 	public Task<IReadOnlyList<AdmissionWorkflowStageTypeMetadataDto>> GetStageTypesAsync() =>

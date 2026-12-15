@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
+using FluentValidation;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
@@ -9,9 +11,24 @@ public class LeaveYearEndSettlementPreviewRequest
 	public Guid AcademicYearId { get; set; }
 }
 
+public class LeaveYearEndSettlementPreviewRequestValidator : AbstractValidator<LeaveYearEndSettlementPreviewRequest>
+{
+	public LeaveYearEndSettlementPreviewRequestValidator()
+	{
+		RuleFor(x => x.AcademicYearId).NotEmpty();
+	}
+}
+
 public class LeaveYearEndSettlementListRequest
 {
 	public Guid AcademicYearId { get; set; }
+}
+
+public class LeaveYearEndSettlementFinalizeRequest
+{
+	[Required]
+	[RegularExpression("^[0-9A-F]{64}$")]
+	public string ReviewToken { get; set; } = string.Empty;
 }
 
 public class LeaveYearEndSettlementRunDto
@@ -29,6 +46,7 @@ public class LeaveYearEndSettlementRunDto
 	public decimal TotalEncashedDays { get; set; }
 	public decimal TotalForfeitedDays { get; set; }
 	public decimal TotalEncashmentAmount { get; set; }
+	public string? ReviewToken { get; set; }
 	public List<LeaveYearEndSettlementItemDto> Items { get; set; } = new();
 }
 
@@ -64,5 +82,5 @@ public interface ILeaveYearEndSettlementAppService
 	Task<List<LeaveYearEndSettlementRunDto>> GetListAsync(LeaveYearEndSettlementListRequest input);
 	Task<LeaveYearEndSettlementRunDto> GetAsync(Guid runId);
 	Task<LeaveYearEndSettlementRunDto> PreviewAsync(LeaveYearEndSettlementPreviewRequest input);
-	Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId);
+	Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, LeaveYearEndSettlementFinalizeRequest input);
 }

@@ -10,7 +10,7 @@ namespace ShikshaMitra.Students.Records;
 
 public partial class StudentRecordTransitionAppService
 {
-	public Task<StudentRecordRenewalPortalOptionsDto> GetRenewalPortalOptionsAsync(Guid id) => renewalPortals.GetOptionsAsync(id);
+	public Task<StudentRecordRenewalPortalOptionsDto> GetRenewalPortalOptionsAsync(Guid id) => renewalPortals.Value.GetOptionsAsync(id);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.Create)]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
@@ -18,7 +18,7 @@ public partial class StudentRecordTransitionAppService
 	public async Task<StudentPortalAccountDto> ProvisionRenewalPortalAsync(Guid id, ProvisionStudentPortalAccountDto input)
 	{
 		using var work = UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
-		var result = await renewalPortals.ProvisionAsync(id, input);
+		var result = await renewalPortals.Value.ProvisionAsync(id, input);
 		await work.CompleteAsync(); return result;
 	}
 }

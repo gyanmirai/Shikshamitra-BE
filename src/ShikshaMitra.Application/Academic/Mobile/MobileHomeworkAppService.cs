@@ -152,7 +152,10 @@ public class MobileHomeworkAppService(
 				x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id && x.StudentSubmissionId == s.Id && x.RubricId == rubric.Id && x.Status == RubricEvaluationStatus.Approved));
 			dto.Rubric = rubric.Criteria.OrderBy(x => x.DisplayOrder).Select(x => new MobileRubricScoreDto(x.Title, rubric.GetCriterionMaximum(x),
 				evaluation?.Scores.SingleOrDefault(score => score.CriterionId == x.Id)?.Marks)).ToList();
-			if (evaluation != null) dto.Feedback = evaluation.Remarks;
+			// Teacher remarks from the submission are displayed separately on web.
+			// Use rubric remarks only when no submission feedback was provided.
+			if (evaluation != null && string.IsNullOrWhiteSpace(dto.Feedback))
+				dto.Feedback = evaluation.Remarks;
 		}
 		var attachments = AssignmentAttachmentSerializer.ReadLegacyList(w.Attachments) ?? [];
 		dto.Attachments = attachments.Select((a, i) => new MobileAttachmentDto(AttachmentId(id, i), a.Name, DownloadRoute(id, AttachmentId(id, i), p), Mime(a.Name), a.Size)).ToList();

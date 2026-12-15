@@ -98,7 +98,8 @@ public class EmployeeICardPdfWorkflow(
 		string? validityYear = null;
 		if (template.SchemaVersion >= 2)
 		{
-			var year = await academicYears.FindAsync(x => x.Id == template.AcademicYearId && x.TenantId == CurrentTenant.Id);
+			var tenantId = CurrentTenant.Id;
+			var year = await academicYears.FindAsync(x => x.Id == template.AcademicYearId && x.TenantId == tenantId);
 			validityYear = year?.Name ?? throw new BusinessException(HRErrorCodes.EmployeeICardTemplateInvalidFieldsJson).WithData("detail", "The template academic year is unavailable in this school.");
 		}
 		var cardsPerPage = input.CardsPerPage ?? printSettings.CardsPerPage;

@@ -1,5 +1,6 @@
 using ShikshaMitra.Finance;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -10,6 +11,7 @@ using ShikshaMitra.Finance.Fees.Settings.FeeStructures;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
+using Volo.Abp.Uow;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -167,9 +169,23 @@ public class ProrationPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add)]
+	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
+	{
+		var entity = await GetRequiredAsync(id);
+		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+			.PreviewAsync("proration", id, entity.AcademicYearId, entity.Version);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_ProrationPolicy.Add)]
+	[UnitOfWork(isTransactional: true)]
 	public async Task<ProrationPolicyDto> UpdateAsync(Guid id, CreateUpdateProrationPolicyDto input)
 	{
 		var entity = await GetRequiredAsync(id);
+		if (input.ExpectedPolicyVersion.HasValue)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>().EnsureAcademicYearAccessAsync(entity.AcademicYearId);
+		var adoptVersion = input.UpdateDraftUses || input.UpdateExistingUses;
+		FinancePolicyVersionUses.CheckExpectedVersion(input.ExpectedPolicyVersion, entity.Version, adoptVersion,
+			ProrationPolicyErrorCodes.ConcurrencyConflict);
 		EnsureConcurrency(entity, input.ConcurrencyStamp);
 		if (entity.AcademicYearId != input.AcademicYearId)
 			throw new BusinessException(ProrationPolicyErrorCodes.AcademicYearCannotChange);
@@ -197,6 +213,11 @@ public class ProrationPolicyAppService(
 		entity.Update(model);
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		if (adoptVersion)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+				.ApplyAsync("proration", id, entity.AcademicYearId, entity.Version,
+					input.ExpectedDraftUseCount, input.UpdateExistingUses, input.ExpectedPublishedUseCount,
+					input.ExistingUsesChangeReason ?? input.ChangeReason);
 		return await ToDtoAsync(entity);
 	}
 
@@ -255,8 +276,6 @@ public class ProrationPolicyAppService(
 		if (entity.Status == ProrationPolicyStatus.Archived) return;
 		if (entity.IsDefault)
 			throw new BusinessException(ProrationPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
-		if ((await GetUsedIdsAsync([id])).Contains(id))
-			throw new BusinessException(ProrationPolicyErrorCodes.PolicyInUse);
 		entity.Archive();
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "archived");
@@ -401,6 +420,8 @@ public class ProrationPolicyAppService(
 
 	private async Task WriteVersionAsync(ProrationPolicy entity, string action, string? reason = null)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
+			FinanceAuditEntityTypes.ProrationPolicy, entity.Id, "Proration policy", FinanceAuditActions.Update, $"Policy {action}.");
 		await versionRepository.InsertAsync(new FinancePolicyVersion(
 			GuidGenerator.Create(), CurrentTenant.Id, "proration", entity.Id,
 			entity.AcademicYearId, entity.Version, entity.PolicyName, entity.Status.ToString(),

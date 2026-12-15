@@ -8,8 +8,7 @@ using Microsoft.EntityFrameworkCore.Sqlite.Query.Internal;
 
 namespace ShikshaMitra;
 
-// PostgreSQL supports DateTimeOffset.Date; SQLite's test provider does not.
-// Keep the provider's standard translations and supply only this missing member.
+// Supply the DateTimeOffset calendar members used by PostgreSQL-backed read models.
 #pragma warning disable EF1001 // Test-only extension of the pinned EF Core SQLite provider.
 internal sealed class SqliteApplicationTestMemberTranslatorProvider : SqliteMemberTranslatorProvider
 {
@@ -21,8 +20,11 @@ internal sealed class SqliteApplicationTestMemberTranslatorProvider : SqliteMemb
 		public SqlExpression? Translate(SqlExpression? instance, MemberInfo member, Type returnType,
 			IDiagnosticsLogger<DbLoggerCategory.Query> logger)
 		{
-			if (instance == null || member.DeclaringType != typeof(DateTimeOffset) || member.Name != nameof(DateTimeOffset.Date))
+			if (instance == null || member.DeclaringType != typeof(DateTimeOffset))
 				return null;
+			if (member.Name == nameof(DateTimeOffset.UtcDateTime))
+				return sql.Function("datetime", [instance], nullable: true, argumentsPropagateNullability: [true], returnType);
+			if (member.Name != nameof(DateTimeOffset.Date)) return null;
 
 			// SQLite stores DateTimeOffset as ISO text. Taking its calendar prefix first
 			// preserves .Date semantics instead of converting the offset to a UTC date.

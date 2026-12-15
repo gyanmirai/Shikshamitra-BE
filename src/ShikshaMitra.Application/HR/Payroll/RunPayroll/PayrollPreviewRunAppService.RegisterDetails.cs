@@ -1,0 +1,46 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using ShikshaMitra.HR.Payroll.SalarySlips;
+using Volo.Abp.Domain.Repositories;
+
+namespace ShikshaMitra.HR.Payroll.RunPayroll;
+
+public partial class PayrollPreviewRunAppService
+{
+	private async Task<Dictionary<Guid, SalarySlipDto?>> ReadCurrentRegisterFactsAsync(List<Guid> slipIds)
+	{
+		var documents = LazyServiceProvider.LazyGetRequiredService<IRepository<PayslipDocument, Guid>>();
+		var documentQuery = await documents.GetQueryableAsync();
+		var currentDocuments = await AsyncExecuter.ToListAsync(documentQuery.Where(x => slipIds.Contains(x.SalarySlipId) &&
+			!documentQuery.Any(other => other.SalarySlipId == x.SalarySlipId && other.Revision > x.Revision))
+			.Select(x => new { x.SalarySlipId, x.FactsJson }));
+		return currentDocuments.ToDictionary(x => x.SalarySlipId, x => JsonSerializer.Deserialize<SalarySlipDto>(x.FactsJson));
+	}
+
+	private static void AppendWorkingRegisterRows(
+		Dictionary<Guid, RunPayrollItem> items, IReadOnlyList<PayrollPreviewEmployee> workingRows,
+		IReadOnlyDictionary<Guid, PayrollRunReview> pageReviews, IReadOnlyDictionary<Guid, bool> pageClaims)
+	{
+		foreach (var row in workingRows)
+		{
+			var item = JsonSerializer.Deserialize<RunPayrollItem>(row.ItemJson)!;
+			item.IsLocked = false;
+			var hasClaim = pageClaims.TryGetValue(row.EmployeeId, out var awaitingSectionReview);
+			item.IsSubmitted = hasClaim && !awaitingSectionReview;
+			item.HasPendingSectionReview = hasClaim && awaitingSectionReview;
+			item.ReviewStatus = ReviewStatuses.Pending;
+			item.ReviewedAt = null;
+			item.ReviewedByUserId = null;
+			if (pageReviews.TryGetValue(row.EmployeeId, out var review))
+			{
+				item.ReviewStatus = ReviewStatuses.Reviewed;
+				item.ReviewedAt = review.ReviewedAt;
+				item.ReviewedByUserId = review.ReviewedByUserId;
+			}
+			items.Add(row.EmployeeId, item);
+		}
+	}
+}

@@ -45,6 +45,26 @@ internal static class AdmissionSubmissionIdentityValidator
 		}
 	}
 
+	internal static void ValidateMinimumAge(IReadOnlyCollection<AdmissionFormFieldDefinition> fields,
+		IReadOnlySet<string> visibleCodes, IReadOnlyDictionary<string, string> values, DateOnly cutoff, int minimumAgeYears,
+		AdmissionFormValidationResult result)
+	{
+		var birthDateFields = fields.Where(field => field.BindingType == AdmissionFormBindingType.System &&
+			field.FieldType == AdmissionFormFieldType.Date &&
+			string.Equals(field.BindingKey, "Applicant.DateOfBirth", StringComparison.OrdinalIgnoreCase) &&
+			!field.ReadOnly && visibleCodes.Contains(field.Code));
+		var minimumAge = minimumAgeYears == 1 ? "1 year" : $"{minimumAgeYears} years";
+		var message = $"The student must be at least {minimumAge} old on {cutoff.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}.";
+
+		foreach (var field in birthDateFields)
+			if (DateTimeOffset.TryParse(values.GetValueOrDefault(field.Code), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var birth) &&
+				IsBelowMinimum(DateOnly.FromDateTime(birth.Date)) && result.FieldErrors.TryAdd(field.Code, message))
+				result.Errors.Add(message);
+
+		bool IsBelowMinimum(DateOnly birthDate) =>
+			!(AdmissionEligibilityRules.CompletedAgeMonths(birthDate, cutoff) >= (long)minimumAgeYears * 12);
+	}
+
 	private static (string[] Bindings, string Label, bool Present)[] Requirements(AdmissionApplicant applicant) =>
 	[
 		(["Applicant.Name", "Applicant.FirstName"], "Student name", !string.IsNullOrWhiteSpace(applicant.FirstName)),

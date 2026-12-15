@@ -109,7 +109,7 @@ public class AdmissionOfferingConfigurationValidator
 		ValidateCoreAsync(admissionCycleId, input, null, enforceUserScope: true);
 
 	private async Task<AdmissionOfferingValidationResult> ValidateCoreAsync(Guid admissionCycleId,
-		AdmissionOfferingWriteDto input, Guid? excludingOfferingId, bool enforceUserScope, bool validateJourneyIdentity = true)
+		AdmissionOfferingWriteDto input, Guid? excludingOfferingId, bool enforceUserScope, bool validateJourneyIdentity = true, Guid? previewId = null)
 	{
 		var errors = new List<AdmissionOfferingValidationError>();
 		var cycle = await cycleRepository.FindAsync(admissionCycleId);
@@ -130,8 +130,8 @@ public class AdmissionOfferingConfigurationValidator
 		if (input.Track == AdmissionTrack.Rte && input.EntryMode != AdmissionEntryMode.DirectRegistration)
 			errors.Add(Error(AdmissionOfferingValidationCodes.RteRequiresDirectRegistration,
 				"RTE offerings must start with Registration, without an Inquiry."));
-		await ValidatePublishedConfigurationAsync(input, errors);
-		if (validateJourneyIdentity) await ValidateJourneyIdentityAsync(input, errors);
+		await ValidatePublishedConfigurationAsync(input, errors, previewId);
+		if (validateJourneyIdentity) await ValidateJourneyIdentityAsync(input, errors, previewId);
 		await ValidateAssessmentProfilesAsync(input, errors);
 		await ValidateIntakeProfilesAsync(cycle, input, errors);
 		errors.AddRange(await inquiryValidator.ValidateAsync(cycle, input));
@@ -151,7 +151,9 @@ public class AdmissionOfferingConfigurationValidator
 		ValidateStoredCoreAsync(offering, enforceUserScope: false);
 
 	private Task<AdmissionOfferingValidationResult> ValidateStoredCoreAsync(AdmissionOffering offering, bool enforceUserScope, bool validateJourneyIdentity = false) =>
-		ValidateCoreAsync(offering.AdmissionCycleId, new CreateAdmissionOfferingDto
+		ValidateCoreAsync(offering.AdmissionCycleId, ToWriteDto(offering), offering.Id, enforceUserScope, validateJourneyIdentity);
+
+	internal static CreateAdmissionOfferingDto ToWriteDto(AdmissionOffering offering) => new CreateAdmissionOfferingDto
 		{
 			Name = offering.Name,
 			Track = offering.Track,
@@ -171,7 +173,10 @@ public class AdmissionOfferingConfigurationValidator
 			InquiryIntakeProfileId = offering.InquiryIntakeProfileId,
 			CounsellorAssignmentProfileId = offering.CounsellorAssignmentProfileId,
 			IsActive = offering.IsActive
-		}, offering.Id, enforceUserScope, validateJourneyIdentity);
+		};
+
+	internal Task<AdmissionOfferingValidationResult> ValidateDeploymentAsync(AdmissionOffering offering, AdmissionOfferingWriteDto candidate, Guid previewId) =>
+		ValidateCoreAsync(offering.AdmissionCycleId, candidate, offering.Id, enforceUserScope: true, validateJourneyIdentity: true, previewId: previewId);
 
 	public static void EnsureCanSave(AdmissionOfferingValidationResult validation, bool isActive)
 	{
@@ -264,7 +269,7 @@ public class AdmissionOfferingConfigurationValidator
 
 	private async Task ValidatePublishedConfigurationAsync(
 		AdmissionOfferingWriteDto input,
-		ICollection<AdmissionOfferingValidationError> errors)
+		ICollection<AdmissionOfferingValidationError> errors, Guid? previewId)
 	{
 		if (!input.WorkflowDefinitionId.HasValue)
 		{
@@ -273,7 +278,7 @@ public class AdmissionOfferingConfigurationValidator
 		else
 		{
 			var workflow = await workflowRepository.FindAsync(input.WorkflowDefinitionId.Value);
-			if (workflow == null || !workflow.Status.CanConfigureOffering())
+			if (workflow == null || workflow.Id != previewId && !workflow.Status.CanConfigureOffering())
 			{
 				errors.Add(Error(AdmissionOfferingValidationCodes.WorkflowNotPublished,
 					workflow == null
@@ -289,28 +294,31 @@ public class AdmissionOfferingConfigurationValidator
 			AdmissionOfferingValidationCodes.InquiryFormPurposeMismatch,
 			AdmissionFormPurpose.Inquiry, "Inquiry Form", errors,
 			required: input.EntryMode is AdmissionEntryMode.Inquiry or AdmissionEntryMode.Both,
-			workflowId: input.WorkflowDefinitionId);
+			workflowId: input.WorkflowDefinitionId, previewId: previewId);
 		await ValidateFormAsync(input.ApplicationFormDefinitionId,
 			AdmissionOfferingValidationCodes.ApplicationFormMissing,
 			AdmissionOfferingValidationCodes.ApplicationFormNotPublished,
 			AdmissionOfferingValidationCodes.ApplicationFormPurposeMismatch,
-			AdmissionFormPurpose.Registration, "Registration Form", errors, workflowId: input.WorkflowDefinitionId);
-		await ValidateWorkflowFormCompatibilityAsync(input.WorkflowDefinitionId, input.ApplicationFormDefinitionId, errors);
+			AdmissionFormPurpose.Registration, "Registration Form", errors, workflowId: input.WorkflowDefinitionId, previewId: previewId);
+		await ValidateWorkflowFormCompatibilityAsync(input.WorkflowDefinitionId, input.ApplicationFormDefinitionId, errors, previewId);
 		await ValidateEntryModeWorkflowCompatibilityAsync(input.WorkflowDefinitionId, input.Track, input.EntryMode, errors);
-		await ValidateInheritanceCompatibilityAsync(input, errors);
+		await ValidateInheritanceCompatibilityAsync(input, errors, previewId);
 		foreach (var error in await eligibilityValidator.ValidateAsync(
-			input.WorkflowDefinitionId, input.ApplicationFormDefinitionId, input.InquiryFormDefinitionId, input.EntryMode))
+			input.WorkflowDefinitionId, input.ApplicationFormDefinitionId, input.InquiryFormDefinitionId, input.EntryMode, previewId))
 			errors.Add(error);
 	}
 
-	private async Task ValidateInheritanceCompatibilityAsync(AdmissionOfferingWriteDto input, ICollection<AdmissionOfferingValidationError> errors)
+	private async Task ValidateInheritanceCompatibilityAsync(AdmissionOfferingWriteDto input, ICollection<AdmissionOfferingValidationError> errors, Guid? previewId)
 	{
 		if (!input.ApplicationFormDefinitionId.HasValue) return;
 		var registration = await formRepository.FindAsync(input.ApplicationFormDefinitionId.Value);
 		if (registration == null) return;
 		var policy = AdmissionFormInheritanceMetadataStore.ReadPolicy(registration);
 		if (policy?.Enabled != true) return;
-		if (input.InquiryFormDefinitionId.HasValue && policy.Sources.All(source => source.InquiryFormDefinitionId != input.InquiryFormDefinitionId.Value))
+		if (input.InquiryFormDefinitionId is Guid inquiryId && policy.Sources.All(source => source.InquiryFormDefinitionId != inquiryId) &&
+			(await formRepository.FindAsync(inquiryId) is not { } selected ||
+			(selected.Status == AdmissionFormStatus.Draft && selected.Id != previewId) ||
+			!AdmissionInquiryVersionApproval.ApprovedSource(policy, inquiryId, AdmissionInquiryVersionApproval.Read(selected)).HasValue))
 			errors.Add(Error(AdmissionFormInheritanceErrorCodes.SourceNotApproved,
 				$"The published Registration form '{registration.Name}' has not approved the selected Inquiry form. Open this Registration form, review and approve the Inquiry version, then publish a new Registration version and attach its workflow before activating the offering.", activationOnly: true) with
 			{ FormDefinitionId = registration.Id, FormName = registration.Name, FormPurpose = registration.Purpose, WorkflowDefinitionId = input.WorkflowDefinitionId });
@@ -323,18 +331,18 @@ public class AdmissionOfferingConfigurationValidator
 		}
 	}
 
-	private async Task ValidateJourneyIdentityAsync(AdmissionOfferingWriteDto input, ICollection<AdmissionOfferingValidationError> errors)
+	private async Task ValidateJourneyIdentityAsync(AdmissionOfferingWriteDto input, ICollection<AdmissionOfferingValidationError> errors, Guid? previewId)
 	{
 		if (!input.ApplicationFormDefinitionId.HasValue) return;
 		var registrationEntity = await formRepository.FindAsync(input.ApplicationFormDefinitionId.Value);
-		if (registrationEntity is not { Status: AdmissionFormStatus.Published, Purpose: AdmissionFormPurpose.Registration }) return;
+		if (registrationEntity == null || registrationEntity.Purpose != AdmissionFormPurpose.Registration || (registrationEntity.Status != AdmissionFormStatus.Published && registrationEntity.Id != previewId)) return;
 		var inheritance = LazyServiceProvider.LazyGetRequiredService<AdmissionFormInheritanceService>();
 		var registration = await inheritance.ReadDefinitionAsync(registrationEntity.Id);
 		AdmissionFormDto? inquiry = null;
 		if (input.EntryMode is AdmissionEntryMode.Inquiry or AdmissionEntryMode.Both && input.InquiryFormDefinitionId.HasValue)
 		{
 			var inquiryEntity = await formRepository.FindAsync(input.InquiryFormDefinitionId.Value);
-			if (inquiryEntity is { Status: AdmissionFormStatus.Published, Purpose: AdmissionFormPurpose.Inquiry })
+			if (inquiryEntity is { Purpose: AdmissionFormPurpose.Inquiry } && (inquiryEntity.Status == AdmissionFormStatus.Published || inquiryEntity.Id == previewId))
 				inquiry = await inheritance.ReadDefinitionAsync(inquiryEntity.Id);
 		}
 		foreach (var error in EvaluateJourneyIdentity(registration, inquiry, input.EntryMode, input.WorkflowDefinitionId)) errors.Add(error);
@@ -361,7 +369,8 @@ public class AdmissionOfferingConfigurationValidator
 				}
 				effective = preview.Definition;
 			}
-			missing.UnionWith(AdmissionJourneyIdentityConfiguration.MissingBindings(ToSchema(effective), InquiryIdentitySchema(inquiry)));
+			missing.UnionWith(AdmissionJourneyIdentityConfiguration.MissingBindings(ToSchema(effective), InquiryIdentitySchema(inquiry))
+				.Where(key => !AdmissionLegacyIdentityCapture.CanCollect(effective, key)));
 		}
 		if (entryMode is AdmissionEntryMode.DirectRegistration or AdmissionEntryMode.Both)
 			missing.UnionWith(AdmissionJourneyIdentityConfiguration.MissingBindings(ToSchema(registration), null,
@@ -459,18 +468,24 @@ public class AdmissionOfferingConfigurationValidator
 	private async Task ValidateWorkflowFormCompatibilityAsync(
 		Guid? workflowId,
 		Guid? formId,
-		ICollection<AdmissionOfferingValidationError> errors)
+		ICollection<AdmissionOfferingValidationError> errors, Guid? previewId)
 	{
 		if (!workflowId.HasValue) return;
 		var stages = await workflowStageRepository.GetListAsync(stage =>
 			stage.WorkflowDefinitionId == workflowId.Value && stage.StageType == AdmissionWorkflowStageType.Form);
 		var configuredForms = stages.Select(stage => AdmissionFormStageAccessService.ReadFormDefinitionId(stage.ConfigurationJson))
 			.Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+		var compatible = configuredForms.Length <= 1;
 		foreach (var configuredFormId in configuredForms.Where(id => id != formId))
+		{
+			if (formId.HasValue && await LazyServiceProvider.LazyGetRequiredService<AdmissionFormVersionFamilyService>()
+				.AreVersionsAsync(configuredFormId, formId.Value, previewId)) continue;
 			await ValidateFormAsync(configuredFormId, AdmissionOfferingValidationCodes.ApplicationFormMissing,
 				AdmissionOfferingValidationCodes.ApplicationFormNotPublished, AdmissionOfferingValidationCodes.ApplicationFormPurposeMismatch,
 				AdmissionFormPurpose.Registration, "Registration Form", errors, workflowId: workflowId);
-		if (configuredForms.Length > 1 || formId.HasValue && configuredForms.Any(id => id != formId.Value))
+			if (formId.HasValue) compatible = false;
+		}
+		if (!compatible)
 			errors.Add(Error(AdmissionOfferingValidationCodes.WorkflowFormMismatch,
 				"Open the workflow and set every Registration Form stage to the same published form version, then select that workflow in this offering.") with
 			{ FormDefinitionId = formId, FormPurpose = AdmissionFormPurpose.Registration, WorkflowDefinitionId = workflowId });
@@ -495,7 +510,7 @@ public class AdmissionOfferingConfigurationValidator
 		string label,
 		ICollection<AdmissionOfferingValidationError> errors,
 		bool required = true,
-		Guid? workflowId = null)
+		Guid? workflowId = null, Guid? previewId = null)
 	{
 		if (!formId.HasValue)
 		{
@@ -507,7 +522,7 @@ public class AdmissionOfferingConfigurationValidator
 		}
 
 		var form = await formRepository.FindAsync(formId.Value);
-		if (form == null || form.Status != AdmissionFormStatus.Published)
+		if (form == null || form.Status != AdmissionFormStatus.Published && form.Id != previewId)
 		{
 			var message = GetUnpublishedFormMessage(form, formId.Value, purpose);
 			var stage = purpose == AdmissionFormPurpose.Registration && workflowId.HasValue

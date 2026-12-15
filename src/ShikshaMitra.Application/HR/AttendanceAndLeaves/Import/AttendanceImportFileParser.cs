@@ -33,7 +33,7 @@ internal static class AttendanceImportFileParser
 			throw new BusinessException(HRErrorCodes.AttendanceImportFileTooLarge);
 
 		var extension = Path.GetExtension(fileName.Trim()).ToLowerInvariant();
-		if (extension is not ".xlsx" and not ".xls" and not ".csv")
+		if (extension is not ".xlsx" and not ".csv")
 			throw new BusinessException(HRErrorCodes.AttendanceImportInvalidExtension);
 	}
 
@@ -44,7 +44,6 @@ internal static class AttendanceImportFileParser
 			return Path.GetExtension(fileName.Trim()).ToLowerInvariant() switch
 			{
 				".xlsx" => ParseExcel(fileContent),
-				".xls" => ParseExcel(fileContent),
 				".csv" => ParseCsv(fileContent),
 				_ => throw new BusinessException(HRErrorCodes.AttendanceImportInvalidExtension)
 			};

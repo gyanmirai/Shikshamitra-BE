@@ -1,9 +1,12 @@
 using System;
 using System.Data;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Students.Notifications;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -17,7 +20,7 @@ namespace ShikshaMitra.Students.Attendance;
 
 [RemoteService(false)]
 public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection, Guid> corrections, AttendanceRosterService rosters,
-	IAttendanceDayRepository days, AttendanceManager manager, IStudentRepository students, StudentScopeAccessService scope, IPermissionChecker permissions) : ApplicationService, ITransientDependency
+	IAttendanceDayRepository days, AttendanceManager manager, IStudentRepository students, StudentScopeAccessService scope, IPermissionChecker permissions, StudentNotificationCapture notifications) : ApplicationService, ITransientDependency
 {
 	public async Task<PagedResultDto<AttendanceCorrectionDto>> ListAsync(AttendanceCorrectionListInput input)
 	{
@@ -72,12 +75,15 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 			AttendanceEntryRules.CorrectionSnapshot(member), requestJson, JsonSerializer.Serialize(roster.Options), input.Reason);
 		var requiresApproval = day.IsLocked && roster.Options.LockedCorrectionRequiresApproval ||
 			input.Date.Date < AttendanceSchoolDate.Today(roster.Options, Clock.Now) && roster.Options.PriorDayCorrectionRequiresApproval;
+		(IReadOnlyList<NotificationRecipientRefDto> Absences, IReadOnlyList<NotificationRecipientRefDto> Corrections) notices = ([], []);
 		if (!requiresApproval)
 		{
 			if (day.IsLocked) await AttendanceActionAuthorization.EnsureAsync(permissions, ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.Add);
-			await ApplyAsync(item, input, roster, member); item.Apply(actor, input.Reason, reviewed: false);
+			notices = await PrepareNotificationsAsync(roster, input);
+			await ApplyAsync(item, input, roster, member); item.Apply(actor, input.Reason, reviewed: false, attendanceRevision: day.Revision);
 		}
 		await corrections.InsertAsync(item, autoSave: true);
+		await notifications.AttendanceAsync(day, notices, actor);
 		var result = await MapAsync(item); await work.CompleteAsync(); return result;
 	}
 
@@ -91,6 +97,7 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 		var day = await days.GetAsync(item.AttendanceDayId);
 		await scope.EnsureCanAccessAttendanceScopeAsync(day.AcademicYearId, day.StandardId, day.DivisionId, "review attendance correction");
 		if (item.ConcurrencyStamp != input.Revision) throw new BusinessException(AttendanceOperationErrorCodes.ConcurrencyConflict);
+		(IReadOnlyList<NotificationRecipientRefDto> Absences, IReadOnlyList<NotificationRecipientRefDto> Corrections) notices = ([], []);
 		if (approve)
 		{
 			var request = JsonSerializer.Deserialize<AttendanceCorrectionInput>(item.RequestJson)!;
@@ -99,12 +106,24 @@ public class AttendanceCorrectionService(IRepository<StudentAttendanceCorrection
 				?? throw new BusinessException(AttendanceOperationErrorCodes.StaleRoster);
 			if (AttendanceEntryRules.CorrectionSnapshot(member) != item.BeforeJson) throw new BusinessException(AttendanceOperationErrorCodes.StaleCorrection);
 			if (day.IsLocked) await AttendanceActionAuthorization.EnsureAsync(permissions, ShikshaMitraSubmodulePermissions.Students.Attendance_MarkAttendance.Add);
-			item.Apply(CurrentUser.GetId(), input.Reason, reviewed: true); await ApplyAsync(item, request, roster, member);
+			notices = await PrepareNotificationsAsync(roster, request);
+			item.Apply(CurrentUser.GetId(), input.Reason, reviewed: true, attendanceRevision: day.Revision + 1); await ApplyAsync(item, request, roster, member);
 		}
 		else item.Reject(CurrentUser.GetId(), input.Reason);
 		await corrections.UpdateAsync(item, autoSave: true);
+		await notifications.AttendanceAsync(day, notices, CurrentUser.GetId());
 		var result = await MapAsync(item); await work.CompleteAsync(); return result;
 	}
+
+	private async Task<(IReadOnlyList<NotificationRecipientRefDto> Absences, IReadOnlyList<NotificationRecipientRefDto> Corrections)>
+		PrepareNotificationsAsync(AttendanceRoster roster, AttendanceCorrectionInput input)
+	{
+		var notices = notifications.AttendanceChanges(input.Date, roster, [Entry(input)], wasSubmitted: true);
+		if (notices.Absences.Count + notices.Corrections.Count > 0)
+			await notifications.LockChangesAsync([input.StudentId]);
+		return notices;
+	}
+
 	private async Task ApplyAsync(StudentAttendanceCorrection item, AttendanceCorrectionInput input, AttendanceRoster roster, AttendanceRosterMember member)
 	{
 		var options = JsonSerializer.Deserialize<AttendancePolicyOptions>(item.PolicyJson)!;

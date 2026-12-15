@@ -135,6 +135,16 @@ public class ConcessionRequestController(IConcessionRequestAppService concession
 			});
 	}
 
+	[HttpGet("types/{concessionTypeId:guid}/requests")]
+	[ProducesResponseType(typeof(PagedResultDto<ConcessionTypeUsageRequestDto>), StatusCodes.Status200OK)]
+	public Task<PagedResultDto<ConcessionTypeUsageRequestDto>> GetTypeRequestsAsync(
+		Guid concessionTypeId,
+		[FromQuery] Guid academicYearId,
+		[FromQuery, Range(1, int.MaxValue / 100)] int page = 1,
+		[FromQuery, Range(1, 100)] int pageSize = 5) =>
+		concessionRequestAppService.GetTypeRequestsAsync(concessionTypeId, academicYearId,
+			new PagedResultRequestDto { SkipCount = (page - 1) * pageSize, MaxResultCount = pageSize });
+
 	[HttpGet("concession-applications")]
 	[ProducesResponseType(typeof(ConcessionApplicationsDto), StatusCodes.Status200OK)]
 	public Task<ConcessionApplicationsDto> GetApplicationsAsync(
@@ -150,7 +160,8 @@ public class ConcessionRequestController(IConcessionRequestAppService concession
         [FromQuery] string? search = null,
         [FromQuery] string? filters = null,
         [FromQuery] string? sortBy = null,
-        [FromQuery] string? sortOrder = null) =>
+        [FromQuery] string? sortOrder = null,
+        [FromQuery] bool awaitingMyReview = false) =>
 		concessionRequestAppService.GetApplicationsAsync(new GetConcessionApplicationsInput
 		{
 			AcademicYearId = academicYearId,
@@ -161,6 +172,7 @@ public class ConcessionRequestController(IConcessionRequestAppService concession
 			SkipCount = (page - 1) * pageSize,
 			MaxResultCount = pageSize,
 			Status = status,
+			AwaitingMyReview = awaitingMyReview,
             Tab = tab, Search = search, Filters = filters, SortBy = sortBy, SortOrder = sortOrder,
 		});
 

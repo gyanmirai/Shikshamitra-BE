@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Setup;
 using ShikshaMitra.Library.Shared;
@@ -30,14 +31,14 @@ public partial class ShikshaMitraDbContext
 		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();
-		if (changes.Length == 0) return base.SaveChanges(acceptAllChangesOnSuccess);
+		if (changes.Length == 0) return SaveGrNumberChanges(acceptAllChangesOnSuccess);
 		using var transaction = Database.CurrentTransaction == null ? Database.BeginTransaction() : null;
 		foreach (var change in changes)
 		{
 			if (change.Payroll) Database.ExecuteSqlInterpolated(InvalidatePayrollInputs(change.Tenant));
 			if (change.HrSetup) Database.ExecuteSqlInterpolated(InvalidateHrSetup(change.Tenant!.Value));
 		}
-		var result = base.SaveChanges(acceptAllChangesOnSuccess);
+		var result = SaveGrNumberChanges(acceptAllChangesOnSuccess);
 		transaction?.Commit();
 		return result;
 	}
@@ -51,7 +52,7 @@ public partial class ShikshaMitraDbContext
 		ShikshaMitra.Library.InventoryVerification.LibraryStockVerificationEvidenceGuard.Validate(this);
 		using var authorizationScopeChange = InvalidateChangedAuthorizationScope();
 		var changes = ReadInputChanges();
-		if (changes.Length == 0) return await SaveSubmissionChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		if (changes.Length == 0) return await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 		// The fence and the input write must commit together, including callers without an ABP transaction.
 		await using var transaction = Database.CurrentTransaction == null ? await Database.BeginTransactionAsync(cancellationToken) : null;
 		foreach (var change in changes)
@@ -59,7 +60,7 @@ public partial class ShikshaMitraDbContext
 			if (change.Payroll) await Database.ExecuteSqlInterpolatedAsync(InvalidatePayrollInputs(change.Tenant), cancellationToken);
 			if (change.HrSetup) await Database.ExecuteSqlInterpolatedAsync(InvalidateHrSetup(change.Tenant!.Value), cancellationToken);
 		}
-		var result = await SaveSubmissionChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+		var result = await SaveGrNumberChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
 		if (transaction != null) await transaction.CommitAsync(cancellationToken);
 		return result;
 	}
@@ -86,6 +87,9 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
+		if (entity is LeaveYearEndSettlementRun) return false;
+		if (entity is LeaveYearEndSettlementItem settlement)
+			return settlement.Status == LeaveYearEndSettlementItemStatus.Finalized;
 		if (entity is HrSetupConfigurationRevision or HrSetupReadinessSnapshot) return false;
 		var ns = (entityType ?? entity.GetType()).Namespace ?? "";
 		return (ns.StartsWith("ShikshaMitra.HR.", StringComparison.Ordinal)

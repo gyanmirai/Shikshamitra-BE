@@ -19,6 +19,7 @@ public class AttendanceImportPreviewResponseDto
 {
 	public string? PreviewToken { get; set; }
 	public bool CanConfirm { get; set; }
+	public string? PayrollMonth { get; set; }
 	public AttendanceImportSummaryDto Summary { get; set; } = new();
 	public List<AttendanceImportRowResultDto> Rows { get; set; } = [];
 }

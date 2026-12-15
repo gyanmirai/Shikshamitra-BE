@@ -59,6 +59,7 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
             reason ?? $"Approved concession {concessionRequestId}", financeFeeAccountId: financeFeeAccountId);
         request.PinConcession(assignmentId, concessionRequestId, receiptId, receiptNumber,
             calculationSnapshot, calculationHash);
+        request.ExtraProperties[FeeRefundRequest.PooledConcessionCashKey] = true;
         foreach (var line in lines)
             request.AddLine(ToEntity(request.Id, line));
         request.UseSimpleWorkflow(submittedBy, idempotencyKey, replacesRequestId);
@@ -67,7 +68,7 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
 
     public async Task UpdateEditableRequestAsync(FeeRefundRequest request, IReadOnlyCollection<RefundLineSpec> lines,
         string? method, RefundPaymentDetails? details, string? reason,
-        string calculationSnapshot, string calculationHash, Guid editorId)
+        string calculationSnapshot, string calculationHash)
     {
         if (!request.CanEdit)
             throw new BusinessException(FeeRefundErrorCodes.CannotModifyNonPendingRefund);
@@ -79,8 +80,6 @@ public partial class FeeRefundManager(IFeeRefundRepository repository, IDueFeeRe
         request.UpdatePaymentDetails(method, details);
         request.UpdateReason(reason);
         request.UpdateEvidence(calculationSnapshot, calculationHash);
-        if (request.WorkflowVersion == 1 && request.Status == FeeRefundStatus.Submitted)
-            request.RecordPendingEdit(editorId);
     }
 
     public async Task ApproveAsync(FeeRefundRequest request, Guid userId, string? notes)

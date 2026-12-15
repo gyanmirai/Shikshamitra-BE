@@ -9,8 +9,6 @@ using ShikshaMitra.Library.Setting.GeneralSetting.BookCategory;
 using ShikshaMitra.Library.Setting.ChargeCategory;
 using ShikshaMitra.Library.Shared;
 using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.Divisions;
-using ShikshaMitra.TenantSettings.Standards;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -28,8 +26,6 @@ namespace ShikshaMitra.Library.Members;
 public partial class LibraryMemberAppService(
 IRepository<LibraryMember, Guid> libraryMemberRepository,
 IStudentRepository studentRepository,
-IRepository<Standard, Guid> standardRepository,
-IRepository<Division, Guid> divisionRepository,
 IRepository<BookCopy, Guid> bookCopyRepository,
 IRepository<Book, Guid> bookRepository,
 IRepository<BookCategory, Guid> bookCategoryRepository,
@@ -138,115 +134,35 @@ ILibraryChargePositionReader chargePositionReader
     }
 
     // Calculate total count
-    var studentCount = await AsyncExecuter.CountAsync(studentQueryable);
-    var employeeCount = await AsyncExecuter.CountAsync(employeeQueryable);
+    var studentCount = includeStudents ? await AsyncExecuter.CountAsync(studentQueryable) : 0;
+    var employeeCount = includeTeachers || includeStaff ? await AsyncExecuter.CountAsync(employeeQueryable) : 0;
     var totalCount = studentCount + employeeCount;
-
-    // Since EF Core Concat with completely different entities requires anonymous projection or similar,
-    // and we need specific order (like by creation time/name), we use a rough heuristic: 
-    // If Skip < studentCount, we fetch from students, and potentially the remainder from employees.
-
-    var items = new List<LibraryMemberDto>();
-
-    var skip = input.SkipCount;
-    var take = input.MaxResultCount;
-
-    List<Student> students = new List<Student>();
-    List<Employee> employees = new List<Employee>();
-
-    if (skip < studentCount)
-    {
-      var studentTake = Math.Min(take, studentCount - skip);
-      students = await AsyncExecuter.ToListAsync(
-      studentQueryable.OrderByDescending(x => x.CreationTime)
-      .Skip(skip)
-      .Take(studentTake)
-      );
-
-      if (studentTake < take)
-      {
-        employees = await AsyncExecuter.ToListAsync(
-        employeeQueryable.OrderByDescending(x => x.CreationTime)
-         .Take(take - studentTake)
-        );
-      }
-    }
-    else
-    {
-      var employeeSkip = skip - studentCount;
-      employees = await AsyncExecuter.ToListAsync(
-      employeeQueryable.OrderByDescending(x => x.CreationTime)
-       .Skip(employeeSkip)
-       .Take(take)
-      );
-    }
+    var studentTake = Math.Min(input.MaxResultCount, Math.Max(0, studentCount - input.SkipCount));
+    var employeeSkip = Math.Max(0, input.SkipCount - studentCount);
+    var employeeTake = input.MaxResultCount - studentTake;
+    List<LibraryMemberProfiles.StudentProfile> students = studentTake <= 0 ? [] : await AsyncExecuter.ToListAsync(
+      LibraryMemberProfiles.SelectStudents(studentQueryable.OrderByDescending(x => x.CreationTime)
+        .Skip(input.SkipCount).Take(studentTake)));
+    List<LibraryMemberProfiles.EmployeeProfile> employees = employeeTake <= 0 || employeeSkip >= employeeCount
+      ? []
+      : await AsyncExecuter.ToListAsync(LibraryMemberProfiles.SelectEmployees(employeeQueryable
+        .OrderByDescending(x => x.CreationTime).Skip(employeeSkip).Take(employeeTake)));
 
     var statistics = await GetStatisticsMapAsync(students.Select(x => x.Id).Concat(employees.Select(x => x.Id)));
-
-    // Resolve names/statistics for current page items dynamically
-    if (students.Any())
+    var items = new List<LibraryMemberDto>(students.Count + employees.Count);
+    if (students.Count > 0)
     {
-      var standardIds = students.Where(s => s.StandardId.HasValue).Select(s => s.StandardId!.Value).Distinct().ToList();
-      var divisionIds = students.Where(s => s.DivisionId.HasValue).Select(s => s.DivisionId!.Value).Distinct().ToList();
-
-      var stdQuery = await standardRepository.GetQueryableAsync();
-      var standardsLookup = (await AsyncExecuter.ToListAsync(stdQuery.Where(s => standardIds.Contains(s.Id))))
-        .ToDictionary(s => s.Id, s => s.Name);
-
-      var divQuery = await divisionRepository.GetQueryableAsync();
-      var divisionsLookup = (await AsyncExecuter.ToListAsync(divQuery.Where(d => divisionIds.Contains(d.Id))))
-        .ToDictionary(d => d.Id, d => d.Name);
-
-      var studentIds = students.Select(s => s.Id).ToList();
+      var studentIds = students.Select(s => s.Id).ToArray();
       var libMembers = await AsyncExecuter.ToListAsync(
-          (await libraryMemberRepository.GetQueryableAsync()).Where(lm => studentIds.Contains(lm.StudentId))
+          (await libraryMemberRepository.GetQueryableAsync()).Where(lm => Enumerable.Contains(studentIds, lm.StudentId))
+            .Select(lm => new { lm.StudentId, lm.MemberIdentifier })
       );
       var libMemberLookup = libMembers.ToDictionary(lm => lm.StudentId, lm => lm.MemberIdentifier);
-
-      foreach (var student in students)
-      {
-        string? standardName = student.StandardId.HasValue ? standardsLookup.GetValueOrDefault(student.StandardId.Value) : null;
-        string? divisionName = student.DivisionId.HasValue ? divisionsLookup.GetValueOrDefault(student.DivisionId.Value) : null;
-        var classDiv = standardName != null && divisionName != null ? $"{standardName}-{divisionName}" : standardName ?? divisionName;
-
-        items.Add(new LibraryMemberDto
-        {
-          Id = student.Id,
-          MemberName = $"{student.FirstName} {student.MiddleName} {student.LastName}".Trim(),
-          MemberIdentifier = libMemberLookup.GetValueOrDefault(student.Id),
-          Avatar = student.AdditionalDetail?.ProfilePictureUrl,
-          Email = student.ContactDetail?.Email,
-          Role = "Student",
-          ClassDivision = classDiv,
-          RollNo = student.RollNo?.ToString(),
-          GrNo = student.GrNo?.ToString(),
-          ContactNo = student.ContactDetail?.PrimaryContactNo,
-          Phone = student.ContactDetail?.SecondaryContactNo ?? student.ContactDetail?.PrimaryContactNo,
-          JoinDate = student.CreationTime,
-          Statistics = statistics[student.Id]
-        });
-      }
+      items.AddRange(students.Select(student =>
+        student.ToDto(libMemberLookup.GetValueOrDefault(student.Id), statistics[student.Id], preferSecondaryPhone: true)));
     }
 
-    if (employees.Any())
-    {
-      foreach (var emp in employees)
-      {
-        items.Add(new LibraryMemberDto
-        {
-          Id = emp.Id,
-          MemberName = $"{emp.FirstName} {emp.MiddleName} {emp.LastName}".Trim(),
-          MemberIdentifier = emp.EmployeeCode,
-          Avatar = emp.ProfilePictureBlobName,
-          Email = emp.Email,
-          Role = emp.EmployeeGroup == EmployeeGroupType.Teaching ? "Teacher" : "Staff",
-          ContactNo = emp.MobileNo,
-          Phone = emp.SecondaryMobileNo ?? emp.MobileNo,
-          JoinDate = emp.CreationTime,
-          Statistics = statistics[emp.Id]
-        });
-      }
-    }
+    items.AddRange(employees.Select(employee => employee.ToDto(statistics[employee.Id], directory: true)));
 
     var pageSize = input.MaxResultCount <= 0 ? 10 : input.MaxResultCount;
     var currentPage = (input.SkipCount / pageSize) + 1;
@@ -270,9 +186,10 @@ ILibraryChargePositionReader chargePositionReader
     var totalCount = await AsyncExecuter.CountAsync(filteredQuery);
     var totalPages = (int) Math.Ceiling(totalCount / (double) pageSize);
 
-    var issues = await AsyncExecuter.ToListAsync(
+    var offset = ((long)page - 1) * pageSize;
+    List<BookIssue> issues = offset >= totalCount ? [] : await AsyncExecuter.ToListAsync(
       filteredQuery.OrderByDescending(i => i.SchoolIssueDate).ThenByDescending(i => i.CreationTime).ThenBy(i => i.Id)
-        .Skip((page - 1) * pageSize).Take(pageSize));
+        .Skip((int)offset).Take(pageSize));
 
     var books = await GetMemberIssueBooksAsync(issues);
 
@@ -315,23 +232,33 @@ ILibraryChargePositionReader chargePositionReader
     var filteredQuery = await GetMemberRequestQueryAsync(memberId);
 
     var totalCount = await AsyncExecuter.CountAsync(filteredQuery);
-    var totalPages = (int) Math.Ceiling(totalCount / (double) pageSize);
+    var result = new PaginatedResponse<MemberReservedBookDto>
+    {
+      TotalCount = totalCount,
+      CurrentPage = page,
+      PageSize = pageSize,
+      TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize)
+    };
+    var offset = ((long)page - 1) * pageSize;
+    if (offset >= totalCount) return result;
 
     var reservations = await AsyncExecuter.ToListAsync(
       filteredQuery.OrderByDescending(r => r.SchoolRequestedDate).ThenByDescending(r => r.CreationTime).ThenBy(r => r.Id)
-        .Skip((page - 1) * pageSize).Take(pageSize));
+        .Skip((int)offset).Take(pageSize));
+    if (reservations.Count == 0) return result;
 
-    var bookIds = reservations.Select(r => r.BookId).Distinct().ToList();
-    var bookQuery = await bookRepository.GetQueryableAsync();
-    var books = await AsyncExecuter.ToListAsync(bookQuery.Where(b => bookIds.Contains(b.Id)));
-    var bookLookup = books.ToDictionary(b => b.Id);
+    var bookIds = reservations.Select(r => r.BookId).Distinct().ToArray();
+    var books = await bookRepository.GetQueryableAsync();
+    var categories = await bookCategoryRepository.GetQueryableAsync();
+    var bookLookup = (await AsyncExecuter.ToListAsync(
+      from book in books
+      where book.TenantId == CurrentTenant.Id && Enumerable.Contains(bookIds, book.Id)
+      join category in categories on book.CategoryId equals category.Id into categoryMatches
+      from category in categoryMatches.DefaultIfEmpty()
+      select new { book.Id, book.Title, book.Author, Category = category == null ? null : category.Name }))
+      .ToDictionary(book => book.Id);
 
-    var catIds = books.Select(b => b.CategoryId).Distinct().ToList();
-    var catQuery = await bookCategoryRepository.GetQueryableAsync();
-    var categories = await AsyncExecuter.ToListAsync(catQuery.Where(c => catIds.Contains(c.Id)));
-    var catLookup = categories.ToDictionary(c => c.Id, c => c.Name);
-
-    var items = reservations.Select(reservation =>
+    result.Items = reservations.Select(reservation =>
     {
       var dto = new MemberReservedBookDto
       {
@@ -349,20 +276,13 @@ ILibraryChargePositionReader chargePositionReader
       {
         dto.BookTitle = book.Title;
         dto.Author = book.Author;
-        dto.BookCategory = catLookup.GetValueOrDefault(book.CategoryId);
+        dto.BookCategory = book.Category;
       }
 
       return dto;
     }).ToList();
 
-    return new PaginatedResponse<MemberReservedBookDto>
-    {
-      TotalCount = totalCount,
-      CurrentPage = page,
-      PageSize = pageSize,
-      TotalPages = totalPages,
-      Items = items
-    };
+    return result;
   }
 
   public async Task<PaginatedResponse<MemberBorrowHistoryDto>> GetBorrowHistoryAsync(Guid memberId, int page = 1, int pageSize = 10)
@@ -374,9 +294,10 @@ ILibraryChargePositionReader chargePositionReader
     var totalCount = await AsyncExecuter.CountAsync(filteredQuery);
     var totalPages = (int) Math.Ceiling(totalCount / (double) pageSize);
 
-    var issues = await AsyncExecuter.ToListAsync(
+    var offset = ((long)page - 1) * pageSize;
+    List<BookIssue> issues = offset >= totalCount ? [] : await AsyncExecuter.ToListAsync(
       filteredQuery.OrderByDescending(i => i.SchoolIssueDate).ThenByDescending(i => i.CreationTime).ThenBy(i => i.Id)
-        .Skip((page - 1) * pageSize).Take(pageSize));
+        .Skip((int)offset).Take(pageSize));
 
     var books = await GetMemberIssueBooksAsync(issues);
 

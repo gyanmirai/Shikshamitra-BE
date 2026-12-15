@@ -90,9 +90,13 @@ public class AdmissionDirectRegistrationService
 		if (offering.EntryMode is not (AdmissionEntryMode.DirectRegistration or AdmissionEntryMode.Both))
 			throw new BusinessException(AdmissionErrorCodes.DirectRegistrationEntryNotAllowed,
 				"Choose a direct Registration Offering. This Offering starts with Inquiry.");
-		var registrationForm = offering.ApplicationFormDefinitionId.HasValue
-			? await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormDefinition, Guid>>().FindAsync(offering.ApplicationFormDefinitionId.Value) : null;
-		AdmissionCoreFieldPolicy.EnsureParentEmail(registrationForm == null ? null : AdmissionFormMetadataStore.ReadExperience(registrationForm).CoreFieldPolicyVersion, input.GuardianEmail);
+		if (returningStudent == null)
+			AdmissionCoreFieldPolicy.EnsureParentEmail(input.GuardianEmail);
+		else if (offering.ApplicationFormDefinitionId is Guid formId)
+		{
+			var registrationForm = await LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionFormDefinition, Guid>>().FindAsync(formId);
+			AdmissionCoreFieldPolicy.EnsureParentEmail(registrationForm == null ? null : AdmissionFormMetadataStore.ReadExperience(registrationForm).CoreFieldPolicyVersion, input.GuardianEmail);
+		}
 		Guid? selectedCounsellorId = null;
 		if (string.IsNullOrWhiteSpace(input.ApplicantFirstName) || !input.ApplicantDateOfBirth.HasValue ||
 			input.ApplicantDateOfBirth.Value.Date > Clock.Now.Date ||
@@ -123,7 +127,8 @@ public class AdmissionDirectRegistrationService
 		{
 			if (!CurrentUser.Id.HasValue) throw new BusinessException(AdmissionErrorCodes.DirectRegistrationFamilyMismatch);
 			selectedParent = await familyMatchService.ResolveParentAsync(family.Id, input.ExistingParentApplicantId.Value,
-				input.ParentRelationship, phone, input.GuardianEmail, AdmissionErrorCodes.DirectRegistrationFamilyMismatch);
+				input.ParentRelationship, phone, input.GuardianEmail, AdmissionErrorCodes.DirectRegistrationFamilyMismatch,
+				rejectOtherFamilyEmailForMissingParent: returningStudent == null);
 		}
 		if (family != null && selectedParent == null && (guardian == null || guardian.FamilyId != family.Id || guardian.Mobile != phone))
 			throw new BusinessException(AdmissionErrorCodes.DirectRegistrationFamilyMismatch,
@@ -157,7 +162,8 @@ public class AdmissionDirectRegistrationService
 			input.ApplicantDateOfBirth, gender.ToString(), existingStudentId: returningStudent?.Id,
 			reservedStudentId: GuidGenerator.Create());
 		if (selectedParent != null)
-			AdmissionSiblingParentSelection.Confirm(applicant, selectedParent, CurrentUser.Id!.Value, Clock.Now.ToUniversalTime(), phone, input.GuardianEmail);
+			AdmissionSiblingParentSelection.Confirm(applicant, selectedParent, CurrentUser.Id!.Value, Clock.Now.ToUniversalTime(), phone, input.GuardianEmail,
+				keepSubmittedEmailForApplication: returningStudent == null);
 		else if (input.ParentRelationship != null)
 			AdmissionSiblingParentSelection.CaptureParent(applicant, input.ParentRelationship,
 				string.Join(" ", new[] { input.GuardianFirstName, input.GuardianLastName }.Where(value => !string.IsNullOrWhiteSpace(value))), phone, input.GuardianEmail);

@@ -16,7 +16,7 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class AttendanceRegisterLookupReader(
+public partial class AttendanceRegisterLookupReader(
 	IRepository<EducationMediumStage, Guid> mediumStageRepository,
 	IStaffAttendanceDayLockRepository staffAttendanceDayLockRepository,
 	IRepository<SalarySlip, Guid> salarySlipRepository,
@@ -37,111 +37,6 @@ public class AttendanceRegisterLookupReader(
 		}]);
 
 		return lookup.GetValueOrDefault((employeeId, monthYear), new PayrollLockInfo(false, null));
-	}
-
-	internal async Task<Dictionary<DateOnly, HolidayInfo>> BuildHolidayLookupAsync(IEnumerable<DateOnly> dates)
-	{
-		var dateList = dates.Distinct().OrderBy(x => x).ToList();
-		if (dateList.Count == 0)
-		{
-			return new Dictionary<DateOnly, HolidayInfo>();
-		}
-
-		var start = dateList.First();
-		var end = dateList.Last();
-		var query = await holidayRepository.GetQueryableAsync();
-		var holidays = await asyncExecuter.ToListAsync(query
-			.Where(x => x.StartDate <= end && x.EndDate >= start));
-		var lookup = new Dictionary<DateOnly, HolidayInfo>();
-		var requestedDates = dateList.ToHashSet();
-
-		foreach (var holiday in holidays.OrderBy(x => x.StartDate))
-		{
-			var holidayStart = holiday.StartDate;
-			var holidayEnd = holiday.EndDate;
-			for (var date = holidayStart; date <= holidayEnd; date = date.AddDays(1))
-			{
-				if (requestedDates.Contains(date) && !lookup.ContainsKey(date))
-				{
-					lookup[date] = new HolidayInfo(holiday.HolidayName);
-				}
-			}
-		}
-
-		return lookup;
-	}
-
-	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), HolidayInfo>> BuildEmployeeHolidayLookupAsync(
-		IEnumerable<Guid> employeeIds,
-		IEnumerable<DateOnly> dates,
-		bool includeWeeklyOffs = false)
-	{
-		var distinctEmployeeIds = employeeIds.Distinct().ToList();
-		var dateList = dates.Distinct().OrderBy(x => x).ToList();
-		if (distinctEmployeeIds.Count == 0 || dateList.Count == 0)
-		{
-			return new Dictionary<(Guid EmployeeId, DateOnly Date), HolidayInfo>();
-		}
-
-		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), HolidayInfo>();
-		var start = dateList.First();
-		var end = dateList.Last();
-		var requestedDates = dateList.ToHashSet();
-		var centralHolidayLookup = await BuildHolidayLookupAsync(dateList);
-		var query = await workCalendarHolidayRepository.GetQueryableAsync();
-		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)));
-		using var batch = attendanceWorkCalendarResolver.BeginReadBatch(staff);
-		var holidaysByCalendar = new Dictionary<Guid, List<WorkCalendarHoliday>>();
-
-		foreach (var employeeId in distinctEmployeeIds)
-		{
-			foreach (var date in dateList)
-			{
-				WorkCalendarPolicy workCalendar;
-				try
-				{
-					workCalendar = await attendanceWorkCalendarResolver.ResolveAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
-				}
-				catch (Exception exception) when (exception is BusinessException or Volo.Abp.Domain.Entities.EntityNotFoundException)
-				{
-					if (includeWeeklyOffs) throw;
-					if (centralHolidayLookup.TryGetValue(date, out var fallbackHoliday))
-					{
-						result.TryAdd((employeeId, date), fallbackHoliday);
-					}
-					continue;
-				}
-
-				var calendarId = workCalendar.Id;
-				if (includeWeeklyOffs && ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, workCalendar.WeeklyOffPattern, workCalendar.GetCustomWeeklyOffs()))
-				{
-					result.TryAdd((employeeId, date), new HolidayInfo("Weekly off"));
-				}
-				if (!holidaysByCalendar.TryGetValue(calendarId, out var holidays))
-				{
-					holidays = await asyncExecuter.ToListAsync(query.Where(x =>
-						x.WorkCalendarPolicyId == calendarId &&
-						x.IsIncluded &&
-						x.ToDate >= start &&
-						x.FromDate <= end));
-					holidaysByCalendar[calendarId] = holidays;
-				}
-
-				foreach (var holiday in holidays.OrderBy(x => x.FromDate).ThenBy(x => x.HolidayName))
-				{
-					for (var holidayDate = holiday.FromDate; holidayDate <= holiday.ToDate; holidayDate = holidayDate.AddDays(1))
-					{
-						if (requestedDates.Contains(holidayDate) && holidayDate == date)
-						{
-							result.TryAdd((employeeId, date), new HolidayInfo(holiday.HolidayName));
-							break;
-						}
-					}
-				}
-			}
-		}
-
-		return result;
 	}
 
 	internal Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(

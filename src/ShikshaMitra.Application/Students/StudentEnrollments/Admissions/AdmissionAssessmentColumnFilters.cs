@@ -47,13 +47,8 @@ public static class AdmissionAssessmentColumnFilters
 				else
 				{
 					if (valueType != "string" || string.IsNullOrWhiteSpace(value) || value.Length > 128 || operation is not ("contains" or "equals" or "startsWith" or "endsWith")) throw Invalid();
-					rows = rows.Where(row => operation switch
-					{
-						"equals" => string.Equals(field(row), value, StringComparison.OrdinalIgnoreCase),
-						"contains" => field(row).Contains(value, StringComparison.OrdinalIgnoreCase),
-						"startsWith" => field(row).StartsWith(value, StringComparison.OrdinalIgnoreCase),
-						_ => field(row).EndsWith(value, StringComparison.OrdinalIgnoreCase)
-					});
+					rows = rows.Where(row => Matches(field(row), value, operation) ||
+						(column == "sessionName" && row.SlotName is { } slotName && Matches(slotName, value, operation)));
 				}
 			}
 			return rows;
@@ -62,6 +57,13 @@ public static class AdmissionAssessmentColumnFilters
 	}
 
 	private static string Text(JsonElement filter, string name) => filter.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()! : throw Invalid();
+	private static bool Matches(string field, string value, string operation) => operation switch
+	{
+		"equals" => string.Equals(field, value, StringComparison.OrdinalIgnoreCase),
+		"contains" => field.Contains(value, StringComparison.OrdinalIgnoreCase),
+		"startsWith" => field.StartsWith(value, StringComparison.OrdinalIgnoreCase),
+		_ => field.EndsWith(value, StringComparison.OrdinalIgnoreCase)
+	};
 	private static BusinessException Invalid() => new(AdmissionAssessmentErrorCodes.InvalidState, "Choose valid assessment column filters.");
 }
 
@@ -71,6 +73,7 @@ public class AdmissionAssessmentColumnFilterRow
 	public string ApplicationNumber { get; set; } = string.Empty;
 	public string ClassName { get; set; } = string.Empty;
 	public string SessionName { get; set; } = string.Empty;
+	public string? SlotName { get; set; }
 	public string Attendance { get; set; } = "pending";
 	public string Outcome { get; set; } = string.Empty;
 	public string Status { get; set; } = string.Empty;

@@ -17,6 +17,16 @@ namespace ShikshaMitra.Students.Enrollment;
 public class AdmissionWorkflowColumnFilters_Tests
 {
     [Fact]
+    public async Task Workflow_in_use_check_preserves_offering_delete_protection()
+    {
+        var used = new AdmissionWorkflowDefinition(Guid.NewGuid(), null, "Used", "USED");
+        var unused = new AdmissionWorkflowDefinition(Guid.NewGuid(), null, "Unused", "UNUSED");
+        var service = Service([used, unused], [Offering(used)]);
+        (await service.IsInUseAsync(used.Id)).ShouldBeTrue();
+        (await service.IsInUseAsync(unused.Id)).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Filters_displayed_usage_counts_before_total_sort_and_paging()
     {
         var a = new AdmissionWorkflowDefinition(Guid.NewGuid(), null, "A", "A");
@@ -152,10 +162,7 @@ public class AdmissionWorkflowColumnFilters_Tests
         var applicationRepository = Substitute.For<IRepository<AdmissionApplication, Guid>>();
         applicationRepository.GetQueryableAsync().Returns(Array.Empty<AdmissionApplication>().AsQueryable());
         var provider = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(new AsyncQueryableExecuter([])).BuildServiceProvider();
-        return new AdmissionWorkflowReadService(workflowRepository, offeringRepository,
-            Substitute.For<IRepository<AdmissionCycle, Guid>>(), applicationRepository,
-            Substitute.For<IRepository<AdmissionApplicationWorkflowInstance, Guid>>(),
-            Substitute.For<IRepository<AdmissionApplicationStageInstance, Guid>>(), null!)
+        return new AdmissionWorkflowReadService(workflowRepository, offeringRepository, applicationRepository, null!)
         { LazyServiceProvider = new AbpLazyServiceProvider(provider) };
     }
 }

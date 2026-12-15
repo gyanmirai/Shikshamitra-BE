@@ -17,6 +17,28 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
+	public Task Configurable_card_cannot_save_overflowing_school_text() => RunCertificationScenarioAsync(async () =>
+	{
+		var fixture = await IcardLibraryFixtureAsync(1);
+		var design = IcardDesign("School text fit");
+		design.SchemaVersion = 2;
+		design.SchoolName = "A school name that requires more room";
+		design.LayoutJson = """{"width":428,"height":270,"widthMm":85.6,"heightMm":53.98,"front":{"elements":[{"id":"school","type":"text","fieldKey":"schoolName","label":"School name","x":20,"y":20,"w":20,"h":20,"style":{"fontSize":24}}]}}""";
+		var issue = (await fixture.Service.CheckTemplateTextFitAsync(design)).ShouldHaveSingleItem();
+		issue.ElementId.ShouldBe("school");
+		issue.Side.ShouldBe("front");
+		var error = await Should.ThrowAsync<BusinessException>(() => fixture.Service.CreateTemplateAsync(design));
+		error.Data["detail"].ShouldBe(issue.Message);
+
+		design.LayoutJson = design.LayoutJson.Replace("\"w\":20,\"h\":20", "\"w\":388,\"h\":60");
+		var saved = await fixture.Service.CreateTemplateAsync(design);
+		saved.Id.ShouldNotBeNull();
+		saved.LayoutJson = saved.LayoutJson!.Replace("\"w\":388,\"h\":60", "\"w\":20,\"h\":20");
+		(await Should.ThrowAsync<BusinessException>(() => fixture.Service.UpdateTemplateAsync(saved.Id!.Value, saved)))
+			.Data["detail"].ShouldBe(issue.Message);
+	});
+
+	[Fact]
 	public Task Configurable_card_roll_number_and_prefix_round_trip_to_issued_artwork() => RunCertificationScenarioAsync(async () =>
 	{
 		var fixture = await IcardLibraryFixtureAsync(1);

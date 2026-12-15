@@ -11,7 +11,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using OpenIddict.Validation.AspNetCore;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Communication.Notifications;
@@ -43,6 +43,7 @@ using Volo.Abp.AspNetCore.Mvc.UI.Theme.LeptonXLite;
 using Volo.Abp.AspNetCore.Mvc.UI.Theme.LeptonXLite.Bundling;
 using Volo.Abp.AspNetCore.Mvc.UI.Theme.Shared;
 using Volo.Abp.AspNetCore.Serilog;
+using Volo.Abp.Auditing;
 using Volo.Abp.Autofac;
 using Volo.Abp.Emailing;
 using Volo.Abp.Modularity;
@@ -111,13 +112,15 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var services = context.Services;
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));
         Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobOptions>(options => options.IsJobExecutionEnabled = configuration.GetValue<bool>("BackgroundJobs:IsJobExecutionEnabled", true));
+		Configure<AbpAuditingOptions>(options => options.Contributors.Add(new Diagnostics.PublicEmployeeApplicationLogProtection()));
 		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
 			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());
 		services.AddHttpClient();
 		services.AddHttpClient(WhatsAppProviderClient.HttpClientName)
 			.ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
 			.RemoveAllLoggers();
-		services.AddHostedService<ShikshaMitra.Diagnostics.ApiDatabaseTimingObserver>();
+		services.AddHostedService<ShikshaMitra.Diagnostics.ApiRequestTimingObserver>();
+		services.AddHostedService<ShikshaMitra.Diagnostics.PayrollReadActivationWarmup>();
 		services.AddRateLimiter(options =>
 		{
 			options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -542,6 +545,12 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		app.UseRouting();
 		app.UseRateLimiter();
 		app.UseCors();
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.RoutingCompleted);
+			return next(httpContext);
+		});
 
 		if (env.IsDevelopment() && configuration.GetValue<bool>("DevAutoAuth:Enabled"))
 		{
@@ -561,8 +570,20 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		app.UseUnitOfWork();
 		app.UseDynamicClaims();
 		app.UseMiddleware<ShikshaMitra.Middleware.StudentPortalSessionMiddleware>();
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.AuthenticationCompleted);
+			return next(httpContext);
+		});
 		app.UseAuthorization();
 		if (timeRequestPhases) ApiRequestTimingCheckpoints.AfterAuth(app);
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.AuthorizationCompleted);
+			return next(httpContext);
+		});
 		app.UseSwagger();
 		app.UseAbpSwaggerUI(c =>
 		{
@@ -578,9 +599,21 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			c.OAuthScopes("ShikshaMitra");
 		});
 
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.SwaggerMiddlewareCompleted);
+			return next(httpContext);
+		});
 		app.UseAuditing();
 		app.UseAbpSerilogEnrichers();
 		if (timeRequestPhases) ApiRequestTimingCheckpoints.BeforeEndpoint(app);
+		app.Use(next => httpContext =>
+		{
+			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
+				HR.Payroll.RunPayroll.PayrollReadCheckpoint.EndpointDispatchStarted);
+			return next(httpContext);
+		});
 		app.UseEndpoints(endpoints =>
 		{
 			endpoints.MapHealthChecks("/health/payroll-snapshot", new HealthCheckOptions

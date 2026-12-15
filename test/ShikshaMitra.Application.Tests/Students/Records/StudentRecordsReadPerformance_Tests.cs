@@ -39,6 +39,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		page.Result.Items.Select(row => row.RollNo).ShouldBe(new int?[] { 1, 2, 3, 4 });
 		page.Result.Items.ShouldAllBe(row => row.EntrySource == "CompletedOnboarding" && row.AcademicYearId == yearId);
 		page.Enrollments.ShouldBe(0, "Directory selected-year placement is a scalar read, not an enrollment aggregate read.");
+		page.StudentSql.ShouldNotContain(sql => sql.StartsWith("SELECT DISTINCT", StringComparison.Ordinal) && sql.Contains("AcademicYearId", StringComparison.Ordinal));
 		page.Reads.ShouldBeLessThanOrEqualTo(single.Reads);
 	});
 

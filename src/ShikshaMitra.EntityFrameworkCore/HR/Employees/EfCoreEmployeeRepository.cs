@@ -126,14 +126,17 @@ public class EfCoreEmployeeRepository(
 			.FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
 	}
 
-	public async Task<List<Employee>> GetEmployeesByManagerAsync(
-		Guid managerId,
+	public async Task<List<EmployeeReportingLink>> GetDirectReportingLinksAsync(
+		IReadOnlyCollection<Guid> managerIds,
 		CancellationToken cancellationToken = default)
 	{
+		var tenantId = CurrentTenant.Id;
 		var dbSet = await GetDbSetAsync();
 		return await dbSet
-			.Where(e => e.ReportingManagerId == managerId)
-			.OrderBy(e => e.EmployeeCode)
+			.Where(employee => employee.TenantId == tenantId && employee.ReportingManagerId.HasValue &&
+				Enumerable.Contains(managerIds, employee.ReportingManagerId.Value))
+			.OrderBy(employee => employee.EmployeeCode)
+			.Select(employee => new EmployeeReportingLink(employee.Id, employee.ReportingManagerId!.Value))
 			.ToListAsync(cancellationToken);
 	}
 

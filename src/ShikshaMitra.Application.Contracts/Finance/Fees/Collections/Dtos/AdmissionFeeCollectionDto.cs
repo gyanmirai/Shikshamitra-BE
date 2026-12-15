@@ -18,6 +18,15 @@ public class AdmissionFeeCollectionDto
 	public string StructureName { get; set; } = string.Empty;
 	public int StructureRevision { get; set; }
 	public decimal? TotalAmount { get; set; }
+	public decimal? FullYearTotal { get; set; }
+	public decimal? ScheduledFeeAmount { get; set; }
+	public decimal ConcessionAmount { get; set; }
+	public decimal AdjustmentCreditAmount { get; set; }
+	/// <summary>Confirmed principal payments before refunds, excluding amounts awaiting verification.</summary>
+	public decimal ConfirmedReceivedAmount { get; set; }
+	/// <summary>Recorded principal refunds net of any reversals or returns.</summary>
+	public decimal RefundedAmount { get; set; }
+	/// <summary>Principal payments retained after confirmed refunds.</summary>
 	public decimal ConfirmedPaidAmount { get; set; }
 	public decimal PendingVerificationAmount { get; set; }
 	public decimal? OutstandingAmount { get; set; }
@@ -30,7 +39,18 @@ public class AdmissionFeeCollectionDto
 	public AdmissionProrationPolicyDto? ProrationPolicy { get; set; }
 	public List<AdmissionCollectionFeeHeadDto> FeeHeads { get; set; } = [];
 	public List<AdmissionCollectionReceiptDto> Receipts { get; set; } = [];
+	public bool HasMoreReceipts { get; set; }
 	public List<AssignmentHeadDto> VariableFeeHeads { get; set; } = [];
+	public AdmissionFeeAssignmentEditorDto? AssignmentEditor { get; set; }
+}
+
+public class AdmissionFeeAssignmentEditorDto
+{
+	public AssignmentCandidateDto Structure { get; set; } = new();
+	public List<AssignmentPolicyDto> PolicyOptions { get; set; } = [];
+	public bool CanOverrideDates { get; set; }
+	public bool CanOverridePolicies { get; set; }
+	public bool IsPrepared { get; set; }
 }
 
 /// <summary>The immutable proration policy version used for this admission calculation.</summary>
@@ -58,6 +78,7 @@ public class AdmissionCollectionFeeHeadDto
 	public string FeeHeadName { get; set; } = string.Empty;
 	public decimal TotalAmount { get; set; }
 	public decimal PaidAmount { get; set; }
+	public decimal RefundedAmount { get; set; }
 	public decimal OutstandingAmount { get; set; }
 	public string Status { get; set; } = "pending";
 }
@@ -73,11 +94,21 @@ public class AdmissionCollectionReceiptDto
 	public List<string> PaymentMethods { get; set; } = [];
 }
 
-public class PrepareAdmissionFeeCollectionDto
+public class AdmissionFeeAssignmentInput
 {
 	/// <summary>Only Finance-configured variable heads may receive initial amounts.</summary>
 	public List<VariableFeeHeadAmountDto> VariableFeeHeads { get; set; } = [];
 	public Guid? ProrationPolicyVersionId { get; set; }
+	public Guid? ExpectedStructureId { get; set; }
+	public List<Guid>? ExpectedOptionalHeadIds { get; set; }
+	public List<AssignmentServicePeriodDto> ServicePeriods { get; set; } = [];
+	public List<AssignmentPolicySelectionDto> Policies { get; set; } = [];
+	[MaxLength(500)]
+	public string? AssignmentPolicyOverrideReason { get; set; }
+}
+
+public class PrepareAdmissionFeeCollectionDto : AdmissionFeeAssignmentInput
+{
 	[MaxLength(500)]
 	public string? PolicyOverrideReason { get; set; }
 }

@@ -32,6 +32,25 @@ public class AdmissionAssessmentColumnFilters_Tests
 	}
 
 	[Fact]
+	public void Matches_displayed_slot_name_and_legacy_saved_filter()
+	{
+		var rows = new[]
+		{
+			new AdmissionAssessmentColumnFilterRow
+			{
+				SessionName = "School exam · Entrance Exam · 02 Nov 2026",
+				SlotName = "Entrance Exam"
+			},
+			new AdmissionAssessmentColumnFilterRow { SessionName = "Another assessment" }
+		};
+		foreach (var name in new[] { "Entrance Exam", "School exam · Entrance Exam · 02 Nov 2026" })
+		{
+			var criteria = JsonSerializer.Serialize(new[] { new { column = "sessionName", type = "equals", value = name, valueType = "string" } });
+			AdmissionAssessmentColumnFilters.Apply(rows, criteria).Single().ShouldBeSameAs(rows[0]);
+		}
+	}
+
+	[Fact]
 	public void Combines_before_count_and_page()
 	{
 		var filtered = AdmissionAssessmentColumnFilters.Apply(Rows, """[{"column":"className","type":"equals","value":"Grade 1","valueType":"string"},{"column":"attendance","type":"equals","value":"notRequired","valueType":"enum"}]""").ToList();

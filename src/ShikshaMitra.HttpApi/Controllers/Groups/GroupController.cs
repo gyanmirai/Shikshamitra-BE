@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Application.Contracts.Groups;
 using ShikshaMitra.Groups;
+using ShikshaMitra.Security.Permissions;
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
@@ -43,6 +44,20 @@ public class GroupController(IGroupAppService groupAppService, IRuleFieldsAppSer
     #endregion
 
     #region CRUD Operations
+
+    [HttpPost("validate-details")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> ValidateDetailsAsync([FromQuery] Guid academicYearId,
+        [FromQuery] Guid? groupId, [FromBody] GroupDetailsDto input)
+    {
+        await groupAppService.ValidateDetailsAsync(academicYearId, groupId, input);
+        return NoContent();
+    }
+
+    [HttpPost("preview-audience")]
+    [ProducesResponseType(typeof(GroupAudiencePreviewDto), StatusCodes.Status200OK)]
+    public Task<GroupAudiencePreviewDto> PreviewAudienceAsync([FromQuery] Guid academicYearId,
+        [FromBody] GroupAudienceDto input) => groupAppService.PreviewAudienceAsync(academicYearId, input);
 
     /// <summary>
     /// Get paginated list of groups with optional filters
@@ -119,6 +134,12 @@ public class GroupController(IGroupAppService groupAppService, IRuleFieldsAppSer
     #endregion
 
     #region Member Resolution
+
+    [HttpGet("{id}/audience")]
+    [Authorize(ShikshaMitraPermissions.Group.View)]
+    public Task<PagedResultDto<GroupAudienceRosterMemberDto>> GetAudienceRosterAsync(
+        Guid id, [FromQuery] GetGroupAudienceRosterDto input) =>
+        groupAppService.GetAudienceRosterAsync(id, input);
 
     /// <summary>
     /// Get all resolved member user IDs for a group (evaluates rules for Rule-Based groups)

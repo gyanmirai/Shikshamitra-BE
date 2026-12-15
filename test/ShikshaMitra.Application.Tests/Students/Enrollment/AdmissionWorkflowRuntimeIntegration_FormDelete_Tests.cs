@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Domain.Entities;
 using Xunit;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -25,7 +26,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	}
 
 	[Fact]
-	public async Task Form_Delete_Rejects_A_Published_Form_Even_Without_Dependencies()
+	public async Task Form_Delete_Allows_A_Published_Form_Without_Dependencies()
 	{
 		using var tenant = _currentTenant.Change(TestTenantId);
 		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
@@ -35,9 +36,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		await WithUnitOfWorkAsync(() => _formRepository.InsertAsync(form, autoSave: true));
 		var current = await _formAppService.GetAsync(form.Id);
 
-		var error = await Should.ThrowAsync<BusinessException>(() => _formAppService.DeleteAsync(form.Id, current.ConcurrencyStamp));
-		error.Code.ShouldBe(AdmissionFormErrorCodes.DraftRequired);
-		(await _formAppService.GetAsync(form.Id)).Status.ShouldBe(AdmissionFormStatus.Published);
+		await _formAppService.DeleteAsync(form.Id, current.ConcurrencyStamp);
+		await Should.ThrowAsync<EntityNotFoundException>(() => _formAppService.GetAsync(form.Id));
 	}
 
 	[Fact]

@@ -6,10 +6,18 @@ using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Application.Contracts.Groups;
+using ShikshaMitra.Domain.Finance.Accounts.Settings;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Finance.Accounts.Transactions;
+using ShikshaMitra.Finance.ConcessionRequests;
+using ShikshaMitra.Finance.FeeCollectionTests;
+using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.Infrastructure.Data;
@@ -34,11 +42,231 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	public GroupManagementApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
 	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Audience_Builder_Exposes_Student_Finance_And_Employee_Profile_Fields()
+	{
+		var employeeFields = await Client.GetFromJsonAsync<List<RuleFieldDto>>($"{BaseUrl}/rules/employee-fields", JsonOptions);
+		var studentFields = await Client.GetFromJsonAsync<List<RuleFieldDto>>($"{BaseUrl}/rules/student-fields", JsonOptions);
+
+		employeeFields.ShouldNotBeNull();
+		employeeFields.ShouldContain(field => field.Name == "Designation");
+		studentFields.ShouldNotBeNull();
+		studentFields.ShouldContain(field => field.Name == "Pending Fees" && field.Type == "Number");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Saved_Employee_Rules_Pick_Up_New_Matches_And_Remove_Inactive_Matches()
+	{
+		var marker = $"LiveRule{Guid.NewGuid():N}"[..20];
+		var first = await CreateActiveEmployeeAsync(marker);
+		var input = new CreateUpdateGroupDto
+		{
+			Name = TestDataHelper.UniqueName("LiveRuleGroup"),
+			RuleBased = new RuleBasedSelectionDto
+			{
+				RoleIds = [first.RoleId],
+				EmployeeFilters =
+				[
+					new() { Field = EmployeeRuleField.Name, Operator = RuleOperator.Contains, Value = marker },
+					new() { Field = EmployeeRuleField.EmploymentType, Operator = RuleOperator.Equals, Value = "Teaching" },
+				]
+			}
+		};
+		(await PreviewAsync(input)).EmployeeCount.ShouldBe(1);
+		using var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var group = await response.Content.ReadFromJsonAsync<GroupDto>(JsonOptions);
+		group.ShouldNotBeNull();
+		group.EmployeeCount.ShouldBe(1);
+
+		var second = await CreateActiveEmployeeAsync(marker);
+		(await PreviewAsync(input)).EmployeeCount.ShouldBe(2);
+		(await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!.EmployeeCount.ShouldBe(2);
+		await SetEmployeeInactiveAsync(second.Id);
+		(await PreviewAsync(input)).EmployeeCount.ShouldBe(1);
+		(await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!.EmployeeCount.ShouldBe(1);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Saved_Pending_Fee_Rule_Uses_Current_Collection_Balances()
+	{
+		ConcessionRequestTestHelper.DefaultAcademicYearId = Factory.SeededAcademicYearId;
+		ConcessionRequestTestHelper.DefaultMediumId = Factory.SeededMediumId;
+		ConcessionRequestTestHelper.DefaultStandardId = Factory.SeededStandardId;
+		ConcessionRequestTestHelper.DefaultDivisionId = Factory.SeededDivisionId;
+		var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var units = services.GetRequiredService<IUnitOfWorkManager>();
+		string firstName;
+		var feeHeadId = Guid.NewGuid();
+		using (var unit = units.Begin(requiresNew: true))
+		{
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			var yearId = Factory.SeededAcademicYearId;
+			var fixtureName = TestDataHelper.UniqueName("GroupFees");
+			var incomeCategory = new TransactionCategory(Guid.NewGuid(), tenantId, yearId,
+				TransactionType.Income, fixtureName, null);
+			var feeCategory = new FeeCategory(Guid.NewGuid(), tenantId, yearId, fixtureName, null);
+			await services.GetRequiredService<IRepository<TransactionCategory, Guid>>().InsertAsync(incomeCategory);
+			await services.GetRequiredService<IRepository<FeeCategory, Guid>>().InsertAsync(feeCategory);
+			await services.GetRequiredService<IRepository<FeeHead, Guid>>().InsertAsync(
+				new FeeHead(feeHeadId, tenantId, yearId, feeCategory.Id, fixtureName, null, false, null, incomeCategory.Id));
+			var students = services.GetRequiredService<IStudentRepository>();
+			var student = await students.GetForFeeAssignmentAsync(studentId);
+			student.ShouldNotBeNull();
+			student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
+			firstName = student.FirstName!;
+			await students.UpdateAsync(student);
+			await unit.CompleteAsync();
+		}
+		var dueId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, 350d);
+
+		var input = new CreateUpdateGroupDto
+		{
+			Name = TestDataHelper.UniqueName("GroupFeeBalance"),
+			RuleBased = new RuleBasedSelectionDto
+			{
+				DivisionIds = [Factory.SeededDivisionId],
+				StudentFilters =
+				[
+					new() { Field = StudentRuleField.Name, Operator = RuleOperator.Equals, Value = firstName },
+					new() { Field = StudentRuleField.PendingFees, Operator = RuleOperator.GreaterThan, Value = "0" },
+				]
+			}
+		};
+		var preview = await PreviewAsync(input);
+		preview.MemberCount.ShouldBe(1);
+		preview.StudentCount.ShouldBe(1);
+		preview.DirectMemberCount.ShouldBe(0);
+		var employee = await CreateActiveEmployeeAsync("GroupFeeDirect");
+		var mixed = await PreviewAsync(new GroupAudienceDto
+		{
+			RuleBased = input.RuleBased,
+			NameBased = new NameBasedSelectionDto
+			{
+				SelectedMembers =
+				[
+					new() { MemberType = GroupMemberType.Student, MemberId = studentId },
+					new() { MemberType = GroupMemberType.Employee, MemberId = employee.Id },
+					new() { MemberType = GroupMemberType.Employee, MemberId = employee.Id },
+				],
+			},
+		});
+		mixed.MemberCount.ShouldBe(2);
+		mixed.StudentCount.ShouldBe(1);
+		mixed.EmployeeCount.ShouldBe(1);
+		mixed.DirectMemberCount.ShouldBe(2);
+		input.NameBased = new NameBasedSelectionDto
+		{
+			SelectedMembers = [new() { MemberType = GroupMemberType.Employee, MemberId = employee.Id }],
+		};
+		using var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var group = await response.Content.ReadFromJsonAsync<GroupDto>(JsonOptions);
+		group.ShouldNotBeNull();
+		group.StudentCount.ShouldBe(1);
+
+		var rosterUrl = $"{BaseUrl}/{group.Id}/audience";
+		var firstPage = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?maxResultCount=1", JsonOptions);
+		firstPage!.TotalCount.ShouldBe(2);
+		var matchedStudent = firstPage.Items.Single();
+		matchedStudent.Id.ShouldBe(studentId);
+		matchedStudent.IsDirect.ShouldBeFalse();
+		matchedStudent.DisplayName.ShouldStartWith(firstName);
+
+		var secondPage = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?skipCount=1&maxResultCount=1", JsonOptions);
+		secondPage!.Items.Single().Id.ShouldBe(employee.Id);
+
+		var filtered = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?memberType=Employee&search={Uri.EscapeDataString(employee.EmployeeCode)}", JsonOptions);
+		filtered!.TotalCount.ShouldBe(1);
+		filtered.Items.Single().IsDirect.ShouldBeTrue();
+
+		using (var unit = units.Begin(requiresNew: true))
+		{
+			var dues = services.GetRequiredService<IDueFeeRepository>();
+			var due = await dues.GetAsync(dueId);
+			due.ApplyPayment(350m);
+			await dues.UpdateAsync(due);
+			await unit.CompleteAsync();
+		}
+		(await PreviewAsync(input)).StudentCount.ShouldBe(0);
+		(await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!.StudentCount.ShouldBe(0);
+		(await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			rosterUrl, JsonOptions))!.Items.Single().Id.ShouldBe(employee.Id);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Wizard_Details_And_Preview_Do_Not_Save_A_Group()
+	{
+		var name = TestDataHelper.UniqueName("GroupSteps");
+		var year = Factory.SeededAcademicYearId;
+		var details = new GroupDetailsDto { Name = name };
+		var detailsUrl = $"{BaseUrl}/validate-details?academicYearId={year}";
+		using var validation = await Client.PostAsJsonAsync(detailsUrl, details, JsonOptions);
+		validation.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		var employee = await CreateActiveEmployeeAsync("GroupWizardDirect");
+		var selection = new NameBasedSelectionDto
+		{
+			SelectedMembers = [new() { MemberType = GroupMemberType.Employee, MemberId = employee.Id }],
+		};
+		var preview = await PreviewAsync(new GroupAudienceDto { NameBased = selection });
+		preview.MemberCount.ShouldBe(1);
+		preview.DirectMemberCount.ShouldBe(1);
+		var list = await Client.GetFromJsonAsync<PagedResultDto<GroupDto>>($"{BaseUrl}?academicYearId={year}&filter={name}", JsonOptions);
+		list!.Items.ShouldBeEmpty();
+
+		using var submit = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={year}",
+			new CreateUpdateGroupDto { Name = name, NameBased = selection }, JsonOptions);
+		submit.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var group = (await submit.Content.ReadFromJsonAsync<GroupDto>(JsonOptions))!;
+		group.MemberCount.ShouldBe(preview.MemberCount);
+		using var duplicate = await Client.PostAsJsonAsync(detailsUrl, details, JsonOptions);
+		duplicate.IsSuccessStatusCode.ShouldBeFalse();
+		(await duplicate.Content.ReadAsStringAsync()).ShouldContain("already exists");
+		using var edit = await Client.PostAsJsonAsync($"{detailsUrl}&groupId={group.Id}", details, JsonOptions);
+		edit.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Preview_Rejects_Empty_Audience_And_Incompatible_Operators()
+	{
+		var url = $"{BaseUrl}/preview-audience?academicYearId={Factory.SeededAcademicYearId}";
+		using var empty = await Client.PostAsJsonAsync(url, new GroupAudienceDto(), JsonOptions);
+		empty.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		using var invalid = await Client.PostAsJsonAsync(url, new GroupAudienceDto
+		{
+			RuleBased = new RuleBasedSelectionDto
+			{
+				StudentFilters = [new() { Field = StudentRuleField.Name, Operator = RuleOperator.GreaterThan, Value = "0" }],
+			},
+		}, JsonOptions);
+		invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await invalid.Content.ReadAsStringAsync()).ShouldContain("valid operator and value for Name");
+	}
+
+	private async Task<GroupAudiencePreviewDto> PreviewAsync(GroupAudienceDto input)
+	{
+		using var response = await Client.PostAsJsonAsync(
+			$"{BaseUrl}/preview-audience?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+		response.IsSuccessStatusCode.ShouldBeTrue(await response.Content.ReadAsStringAsync());
+		return (await response.Content.ReadFromJsonAsync<GroupAudiencePreviewDto>(JsonOptions))!;
+	}
+
+	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Create_Group_With_Multiple_Active_Employees()
 	{
-		var employeeA = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarGroupA");
-		var employeeB = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarGroupB");
+		var employeeA = await CreateActiveEmployeeAsync("CalendarGroupA");
+		var employeeB = await CreateActiveEmployeeAsync("CalendarGroupB");
 
 		var created = await CreateEmployeeGroupAsync("CalendarMulti", new[]
 		{
@@ -58,7 +286,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Deduplicate_Duplicate_Employee_Members()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarDedupe");
+		var employee = await CreateActiveEmployeeAsync("CalendarDedupe");
 
 		var created = await CreateEmployeeGroupAsync("CalendarDedupe", new[]
 		{
@@ -76,15 +304,15 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Lightweight_List_Should_Return_Member_Counts()
 	{
-		var employeeA = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarLightListA");
-		var employeeB = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarLightListB");
+		var employeeA = await CreateActiveEmployeeAsync("CalendarLightListA");
+		var employeeB = await CreateActiveEmployeeAsync("CalendarLightListB");
 		var manualGroup = await CreateEmployeeGroupAsync("CalendarLightList", new[]
 		{
 			employeeA.Id,
 			employeeB.Id
 		});
 		var ruleMarker = $"RuleLight{Guid.NewGuid():N}"[..20];
-		var ruleEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, ruleMarker);
+		var ruleEmployee = await CreateActiveEmployeeAsync(ruleMarker);
 		var ruleGroupInput = new CreateUpdateGroupDto
 		{
 			Name = TestDataHelper.UniqueName("CalendarLightRule"),
@@ -132,7 +360,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Allow_Same_Group_Name_In_Different_Academic_Years()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarSameName");
+		var employee = await CreateActiveEmployeeAsync("CalendarSameName");
 		var otherAcademicYearId = await CreateAcademicYearAsync();
 		var groupName = TestDataHelper.UniqueName("CalendarSameName");
 
@@ -183,7 +411,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Resolve_Rule_Based_Employees_As_Active_Only()
 	{
 		var marker = $"RuleCalendar{Guid.NewGuid():N}"[..20];
-		var activeEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker);
+		var activeEmployee = await CreateActiveEmployeeAsync(marker);
 		var inactiveEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker);
 		await SetEmployeeInactiveAsync(inactiveEmployee.Id);
 
@@ -215,6 +443,13 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		created.ShouldNotBeNull();
 		created.EmployeeCount.ShouldBe(1);
 		created.MemberCount.ShouldBe(1);
+	}
+
+	private async Task<PersonalInfoResponse> CreateActiveEmployeeAsync(string fixtureName)
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, fixtureName);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		return employee;
 	}
 
 	private async Task<GroupDto> CreateEmployeeGroupAsync(

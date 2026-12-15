@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 
@@ -10,7 +11,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 [RemoteService(false)]
 public class AdmissionOfferingWorkflowConfigurationResolver(
 	IRepository<AdmissionWorkflowDefinition, Guid> workflows,
-	IRepository<AdmissionWorkflowStageDefinition, Guid> stages) : ITransientDependency
+	IRepository<AdmissionWorkflowStageDefinition, Guid> stages, AdmissionFormVersionFamilyService formFamilies) : ITransientDependency
 {
 	public async Task ResolveAsync(AdmissionOfferingWriteDto input, AdmissionOffering? existing = null, bool preserveRouting = true,
 		bool preserveReferences = false)
@@ -33,6 +34,16 @@ public class AdmissionOfferingWorkflowConfigurationResolver(
 		}
 		var workflow = input.WorkflowDefinitionId.HasValue
 			? await workflows.FindAsync(input.WorkflowDefinitionId.Value) : null;
+		if (workflow != null && workflow.Status == AdmissionWorkflowStatus.Superseded)
+		{
+			var current = await workflows.FindAsync(candidate => candidate.Code == workflow.Code &&
+				candidate.TenantId == workflow.TenantId && candidate.Status == AdmissionWorkflowStatus.Published);
+			if (current != null && !string.IsNullOrEmpty(current.GetProperty<string>(AdmissionFormVersionFamilyService.AppliedReview)))
+			{
+				workflow = current;
+				input.WorkflowDefinitionId = current.Id;
+			}
+		}
 		var configuredForms = workflow == null ? [] : (await stages.GetListAsync(stage =>
 			stage.WorkflowDefinitionId == workflow.Id && stage.StageType == AdmissionWorkflowStageType.Form))
 			.Select(stage => AdmissionFormStageAccessService.ReadFormDefinitionId(stage.ConfigurationJson))
@@ -47,5 +58,7 @@ public class AdmissionOfferingWorkflowConfigurationResolver(
 			input.InquiryIntakeProfileId = null;
 		input.ApplicationFormDefinitionId = configuredForms.Length == 1 ? configuredForms[0] :
 			configuredForms.Length == 0 && retainLegacy ? existing?.ApplicationFormDefinitionId : null;
+		input.ApplicationFormDefinitionId = await formFamilies.ResolveAppliedAsync(input.ApplicationFormDefinitionId);
+		input.InquiryFormDefinitionId = await formFamilies.ResolveAppliedAsync(input.InquiryFormDefinitionId);
 	}
 }

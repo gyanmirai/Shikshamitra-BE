@@ -1,0 +1,68 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.Services;
+
+namespace ShikshaMitra.HR.Payroll.RunPayroll;
+
+public partial class PayrollSnapshotRefresher
+{
+	private async Task<Dictionary<Guid, IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>>> ResolveApprovedLeaveAsync(
+		List<Employee> scopedEmployees, int year, int month,
+		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee)
+	{
+		var payrollReadyEmployeeIds = payrollContextByEmployee.Keys.ToList();
+		var leaveUnitsByEmployee = await payrollApprovedLeaveResolver.ResolveLeaveUnitsByEmployeeAsync(
+			payrollReadyEmployeeIds,
+			year,
+			month,
+			payrollContextByEmployee.ToDictionary(
+				x => x.Key,
+				x => (IReadOnlyDictionary<DateOnly, decimal>) x.Value.WorkingUnitsByDate));
+		foreach (var employee in scopedEmployees)
+		{
+			if (leaveUnitsByEmployee.TryGetValue(employee.Id, out var leaveUnits))
+				leaveUnitsByEmployee[employee.Id] = leaveUnits.Where(day => EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(
+					employee.EmployeeStatusType, employee.StatusEffectiveDate, employee.StatusLastChangedAt, day.Key))
+					.ToDictionary(day => day.Key, day => day.Value);
+		}
+		return leaveUnitsByEmployee;
+	}
+
+	private async Task<Dictionary<Guid, List<PayrollAdjustment>>> ResolveLateArrivalAdjustmentsAsync(
+		string internalMonthYear, int year, int month, List<Employee> scopedEmployees, PayrollComputationInputs inputs,
+		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, Guid? correctionEmployeeId)
+	{
+		if (!correctionEmployeeId.HasValue)
+		{
+			await lateArrivalDeductionAdjustmentService.SyncAsync(
+				internalMonthYear,
+				year,
+				month,
+				scopedEmployees,
+				inputs.AttendanceByEmployee,
+				inputs.ShiftsById,
+				payrollContextByEmployee.ToDictionary(x => x.Key, x => x.Value.ResolvedPolicies));
+			return await adjustmentReader.GetByEmployeeAsync(internalMonthYear, scopedEmployees.Select(x => x.Id).ToList());
+		}
+
+		// Recalculate this derived adjustment in memory. A correction draft must not write attendance penalties.
+		var employee = scopedEmployees.Single();
+		var adjustments = inputs.AdjustmentsByEmployee.GetValueOrDefault(employee.Id)?.ToList() ?? [];
+		var previous = adjustments.FirstOrDefault(x => x.SourceType == PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction);
+		adjustments.RemoveAll(x => x.SourceType == PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction);
+		if (payrollContextByEmployee.TryGetValue(employee.Id, out var context))
+		{
+			var desired = PayrollLateArrivalDeductionCalculator.Calculate(internalMonthYear, year, month, employee,
+				inputs.AttendanceByEmployee[employee.Id], ResolveShift(employee, inputs.ShiftsById), context.ResolvedPolicies.AttendancePolicy);
+			if (desired != null) adjustments.Add(new PayrollAdjustment(previous?.Id ?? desired.SourceId, employee.TenantId,
+				internalMonthYear, employee.Id, PayrollLateArrivalDeductionCalculator.AdjustmentName, desired.Amount, false,
+				PayrollLateArrivalDeductionCalculator.AdjustmentReason, desired.Description,
+				PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction, desired.SourceId, true));
+		}
+		inputs.AdjustmentsByEmployee[employee.Id] = adjustments;
+		return inputs.AdjustmentsByEmployee;
+	}
+}

@@ -81,8 +81,6 @@ internal static class AttendanceImportPreviewMapper
 		};
 	}
 
-	public static string BuildRowKey(Guid employeeId, DateOnly attendanceDate) =>
-		$"{employeeId:N}|{attendanceDate:yyyy-MM-dd}";
 
 	public static string NormalizeComparableValue(string? value) =>
 		string.Join(" ", (value ?? string.Empty).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries));
@@ -96,5 +94,4 @@ internal static class AttendanceImportPreviewMapper
 
 		return value[..maxLength];
 	}
-
 }

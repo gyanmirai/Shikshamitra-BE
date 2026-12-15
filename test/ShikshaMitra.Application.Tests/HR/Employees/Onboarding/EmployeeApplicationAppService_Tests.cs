@@ -32,7 +32,7 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
-public partial class EmployeeApplicationAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
+public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTestBase
 {
 	private readonly IEmployeeApplicationAppService _applications;
 	private readonly IEmployeePersonalInfoAppService _personalInfoAppService;
@@ -50,7 +50,7 @@ public partial class EmployeeApplicationAppService_Tests : ShikshaMitraApplicati
 	private readonly IAcademicYearRepository _academicYearRepository;
 	private readonly AcademicYearManager _academicYearManager;
 	private readonly IIdentityRoleRepository _roleRepository;
-	private readonly IRepository<ShiftManagement, Guid> _shiftRepository;
+
 	private readonly IEmployeeRepository _employeeRepository;
 	private readonly IRepository<UserScopeAssignment, Guid> _scopeRepository;
 	private readonly ICurrentTenant _currentTenant;
@@ -75,7 +75,7 @@ public partial class EmployeeApplicationAppService_Tests : ShikshaMitraApplicati
 		_academicYearRepository = GetRequiredService<IAcademicYearRepository>();
 		_academicYearManager = GetRequiredService<AcademicYearManager>();
 		_roleRepository = GetRequiredService<IIdentityRoleRepository>();
-		_shiftRepository = GetRequiredService<IRepository<ShiftManagement, Guid>>();
+
 		_employeeRepository = GetRequiredService<IEmployeeRepository>();
 		_scopeRepository = GetRequiredService<IRepository<UserScopeAssignment, Guid>>();
 		_currentTenant = GetRequiredService<ICurrentTenant>();
@@ -111,6 +111,58 @@ public partial class EmployeeApplicationAppService_Tests : ShikshaMitraApplicati
 		var publicApplication = await _applications.GetPublicAsync(invite.Token);
 		publicApplication.Id.ShouldBe(invite.Application.Id);
 		publicApplication.CanSubmit.ShouldBeTrue();
+		publicApplication.FullName.ShouldBe(invite.Application.FullName);
+		publicApplication.FirstName.ShouldBe(invite.Application.FirstName);
+		publicApplication.LastName.ShouldBe(invite.Application.LastName);
+		publicApplication.Email.ShouldBe(invite.Application.Email);
+		publicApplication.MobileNo.ShouldBe(invite.Application.MobileNo);
+	}
+
+	[Theory]
+	[InlineData(EmployeeApplicationStatus.InvitationSent, true)]
+	[InlineData(EmployeeApplicationStatus.Rejected, false)]
+	[InlineData(EmployeeApplicationStatus.Withdrawn, false)]
+	public async Task Public_read_retains_unavailable_state_and_assignment_without_candidate_prefill(
+		EmployeeApplicationStatus status,
+		bool expired)
+	{
+		var token = Guid.NewGuid().ToString("N");
+		var now = DateTime.UtcNow;
+		var application = new EmployeeApplication(
+			_guidGenerator.Create(),
+			_currentTenant.Id,
+			($"EA-INACTIVE-{Guid.NewGuid():N}")[..40],
+			HashTokenForTest(token),
+			null,
+			now.AddDays(expired ? -1 : 1),
+			now.AddDays(-2),
+			"Closed",
+			"Public",
+			"Candidate",
+			$"onboarding.closed.{Guid.NewGuid():N}@test.com",
+			"9876500001",
+			"Teacher",
+			"Primary");
+		application.SetWorkAssignment(EmployeeWorkAssignmentModes.SchoolWide, null, null, [], []);
+		if (status != EmployeeApplicationStatus.InvitationSent)
+		{
+			application.ChangeStatus(status, "Synthetic closed invitation");
+		}
+		await _applicationRepository.InsertAsync(application, autoSave: true);
+
+		var result = await _applications.GetPublicAsync(token);
+
+		result.Id.ShouldBe(application.Id);
+		result.Status.ShouldBe(status);
+		result.IsExpired.ShouldBe(expired);
+		result.CanSubmit.ShouldBeFalse();
+		result.WorkAssignment!.Mode.ShouldBe(EmployeeWorkAssignmentModes.SchoolWide);
+		result.FullName.ShouldBeEmpty();
+		result.FirstName.ShouldBeNull();
+		result.MiddleName.ShouldBeNull();
+		result.LastName.ShouldBeNull();
+		result.Email.ShouldBeNull();
+		result.MobileNo.ShouldBeNull();
 	}
 
 	[Fact]
@@ -653,7 +705,7 @@ public partial class EmployeeApplicationAppService_Tests : ShikshaMitraApplicati
 			EmployeeStatusType = EmployeeStatusType.Active,
 			EmployeeGroup = EmployeeGroupType.NonTeaching,
 			RoleId = await EnsureRoleExistsAsync(),
-			ShiftId = await EnsureShiftExistsAsync()
+			InitialWorkShiftAssignment = await InitialWorkShiftAsync(await EnsureShiftExistsAsync(), new DateOnly(2026, 4, 1))
 		};
 	}
 
@@ -940,21 +992,8 @@ public partial class EmployeeApplicationAppService_Tests : ShikshaMitraApplicati
 		return id;
 	}
 
-	private async Task<Guid> EnsureShiftExistsAsync()
-	{
-		var shifts = await _shiftRepository.GetListAsync();
-		var existing = shifts.FirstOrDefault();
-		if (existing != null) return existing.Id;
-
-		var shift = new ShiftManagement
-		{
-			ShiftName = "Test Shift",
-			StartTime = new TimeOnly(8, 0),
-			EndTime = new TimeOnly(16, 0)
-		};
-		await _shiftRepository.InsertAsync(shift, autoSave: true);
-		return shift.Id;
-	}
+	private Task<Guid> EnsureShiftExistsAsync() =>
+		EnsureWorkShiftAsync("EmployeeApplicationAppService shift", new TimeOnly(8, 0), new TimeOnly(16, 0));
 
 	private async Task SetLegacyResumeAsync(
 		Guid applicationId,

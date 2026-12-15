@@ -78,7 +78,7 @@ public partial class FeeRefundAppService
                 currentUser.GetId(), input.RefundMethod,
                 FeeRefundManager.MapRefundPaymentDetails(input.RefundMethod, input.PaymentDetails),
                 input.Reason, input.IdempotencyKey, replaced.Id, replaced.FinanceFeeAccountId);
-            await WriteAuditAsync(concessionReplacement, FinanceAuditActions.Create,
+            await WriteAuditAsync(concessionReplacement, FinanceAuditActions.Submit,
                 $"Linked refund replacement {concessionReplacement.VoucherNumber} submitted.", input.Reason);
             if (autoApprove)
                 await ApproveOnAdministratorSubmissionAsync(concessionReplacement, new FeeRefundActionDto
@@ -98,7 +98,7 @@ public partial class FeeRefundAppService
             FeeRefundManager.MapRefundPaymentDetails(input.RefundMethod, input.PaymentDetails), input.Reason,
             prepared.PolicyJson, prepared.CalculationJson, prepared.Hash,
             currentUser.GetId(), input.IdempotencyKey, input.ReplacesRefundRequestId, prepared.FinanceFeeAccountId);
-        await WriteAuditAsync(request, FinanceAuditActions.Create,
+        await WriteAuditAsync(request, FinanceAuditActions.Submit,
             $"Refund request {request.VoucherNumber} submitted for review.", input.Reason);
         if (autoApprove)
             await ApproveOnAdministratorSubmissionAsync(request, new FeeRefundActionDto
@@ -117,6 +117,9 @@ public partial class FeeRefundAppService
         await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
         if (!request.CanEdit)
             throw new BusinessException(FeeRefundErrorCodes.CannotModifyNonPendingRefund);
+        if (request.WorkflowVersion == 1 && !IsRefundRequester(request) && !await IsRefundReviewableAsync(request))
+            throw new Volo.Abp.Authorization.AbpAuthorizationException(
+                "Only the requester or an authorized reviewer can edit this pending refund.");
         if ((request.WorkflowVersion == 1 && string.IsNullOrWhiteSpace(input.ConcurrencyStamp)) ||
             !string.IsNullOrWhiteSpace(input.ConcurrencyStamp) && input.ConcurrencyStamp != request.ConcurrencyStamp)
             throw new AbpDbConcurrencyException("This refund request was changed by another user. Close and reopen it before editing.");
@@ -133,7 +136,7 @@ public partial class FeeRefundAppService
             throw new BusinessException(FeeRefundErrorCodes.PolicyVersionInvalid);
         await feeRefundManager.UpdateEditableRequestAsync(request, prepared.Lines, input.RefundMethod,
             FeeRefundManager.MapRefundPaymentDetails(input.RefundMethod, paymentDetails), input.Reason,
-            prepared.CalculationJson, prepared.Hash, currentUser.GetId());
+            prepared.CalculationJson, prepared.Hash);
         await feeRefundRepository.UpdateAsync(request, autoSave: false);
         await WriteAuditAsync(request, FinanceAuditActions.Update,
             $"Refund request {request.VoucherNumber} updated while {request.Status}.", input.Reason);
@@ -167,7 +170,7 @@ public partial class FeeRefundAppService
             await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Approve);
         request.Submit(currentUser.GetId());
         await feeRefundRepository.UpdateAsync(request, autoSave: true);
-        await WriteAuditAsync(request, FinanceAuditActions.Update,
+        await WriteAuditAsync(request, FinanceAuditActions.Submit,
             $"Refund request {request.VoucherNumber} submitted for review.");
         if (autoApprove)
             await ApproveOnAdministratorSubmissionAsync(request);
@@ -201,6 +204,8 @@ public partial class FeeRefundAppService
         if (request.WorkflowVersion == 1)
             throw new BusinessException(FeeRefundErrorCodes.IllegalStatusTransition);
         await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
+        await EnsureRefundVisibleAsync(request);
+        await EnsureMakerCheckerAsync(request, ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.StartReview);
         request.MarkUnderReview(currentUser.GetId());
         await feeRefundRepository.UpdateAsync(request, autoSave: true);
         await WriteAuditAsync(request, FinanceAuditActions.Update,
@@ -275,7 +280,7 @@ public partial class FeeRefundAppService
         await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(request.StudentId, request.FinanceFeeAccountId);
         request.Cancel(currentUser.GetId(), input.Notes);
         await feeRefundRepository.UpdateAsync(request, autoSave: true);
-        await WriteAuditAsync(request, FinanceAuditActions.Update,
+        await WriteAuditAsync(request, FinanceAuditActions.Cancel,
             $"Refund request {request.VoucherNumber} cancelled and active reservations released.", input.Notes);
         return await MapAsync(request);
     }
@@ -405,10 +410,11 @@ public partial class FeeRefundAppService
 
     private async Task EnsureMakerCheckerAsync(FeeRefundRequest request, string decisionPermission)
     {
-        if (request.WorkflowVersion == 1 &&
-            (request.CreatorId == CurrentUser.Id || request.SubmittedByUserId == CurrentUser.Id))
-            throw new BusinessException(FeeRefundErrorCodes.MakerCheckerViolation);
-        if (request.CreatorId == CurrentUser.Id)
+        // Ordinary version 1 refunds are submitted at creation. Earlier edits could overwrite the submitter.
+        var makerId = request.CreatorId ?? request.SubmittedByUserId;
+        var checkSeparateSubmitter = request.WorkflowVersion != 1 || request.ConcessionRequestId.HasValue ||
+            request.FinanceExternalSourceLinkId.HasValue;
+        if (makerId == CurrentUser.Id || (checkSeparateSubmitter && request.SubmittedByUserId == CurrentUser.Id))
             throw new BusinessException(FeeRefundErrorCodes.MakerCheckerViolation);
         // Admission accounts have no class placement; only a school admin can check them.
         if (!request.StudentId.HasValue)
@@ -419,15 +425,10 @@ public partial class FeeRefundAppService
                     "Admission-account refund approval requires a school admin.");
             return;
         }
-        var makerId = request.SubmittedByUserId ?? request.CreatorId ?? Guid.Empty;
-        var reviewerId = makerId != Guid.Empty
-            ? await financeReviewerAccessService.FindEligibleReviewerAsync(
-                makerId, request.StudentId.Value, request.AcademicYearId,
-                ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, decisionPermission)
-            : null;
         await financeReviewerAccessService.EnsureReviewerCanDecideAsync(
-            makerId, reviewerId, request.StudentId.Value, request.AcademicYearId,
-            ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, decisionPermission);
+            makerId ?? Guid.Empty, request.StudentId.Value, request.AcademicYearId,
+            ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.View, decisionPermission,
+            useRefundHistory: true, requestId: request.Id, familyAction: "refund_create");
     }
 
     private static void EnsureSettlementMethodAllowed(FeeRefundRequest request, string method)

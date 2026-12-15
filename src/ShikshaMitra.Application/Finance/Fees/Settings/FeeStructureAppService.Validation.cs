@@ -20,6 +20,19 @@ namespace ShikshaMitra.Finance.Fees.Settings;
 public partial class FeeStructureAppService
 {
 	private static readonly JsonSerializerOptions SnapshotOptions = new() { PropertyNameCaseInsensitive = true, Converters = { new JsonStringEnumConverter() } };
+	private const int MaxNewStructureNameLength = 60;
+
+	private static List<string> GetCandidateShapeErrors(StandardFeeStructureRequest candidate, FeeStructure? current)
+	{
+		var errors = new StandardFeeStructureRequestValidator().Validate(candidate).Errors
+			.Select(error => error.ErrorMessage).ToList();
+		var name = candidate.Name?.Trim();
+		// Existing longer names remain valid when the name itself has not changed.
+		if (name is { Length: > MaxNewStructureNameLength } &&
+			!string.Equals(name, current?.Name, StringComparison.Ordinal))
+			errors.Add($"Use at most {MaxNewStructureNameLength} characters for the fee structure name.");
+		return errors;
+	}
 
 	private async Task<FeeStructurePreviewDto> ValidateCandidateAsync(Guid metadataId, Guid standardId,
 		StandardFeeStructureRequest candidate, FeeStructure? current, bool publishing)
@@ -30,18 +43,21 @@ public partial class FeeStructureAppService
 			throw new BusinessException(FeeStructureErrorCodes.ScopeMismatch);
 		candidate.ReceiptBookId = null; // Retired input; historical aggregate storage is left intact.
 		var result = new FeeStructurePreviewDto { Candidate = candidate };
-		var shape = new StandardFeeStructureRequestValidator().Validate(candidate);
-		result.Errors.AddRange(shape.Errors.Select(x => x.ErrorMessage));
-		if (!shape.IsValid) return result;
+		result.Errors.AddRange(GetCandidateShapeErrors(candidate, current));
+		if (result.Errors.Count > 0) return result;
 		if (publishing && candidate.FeeHeads.Count == 0) result.Errors.Add("Add at least one Fee Head before publishing.");
 		if (candidate.FeeHeads.Select(x => x.FeeHeadId).Distinct().Count() != candidate.FeeHeads.Count)
 			result.Errors.Add("A Fee Head can appear only once in a structure.");
 		var ids = candidate.FeeHeads.Select(x => x.FeeHeadId).Distinct().ToList();
 		var heads = await feeHeadRepository.GetListAsync(x => ids.Contains(x.Id));
-		if (heads.Count != ids.Count || heads.Any(x => x.AcademicYearId != metadata.AcademicYearId || !x.IsActive))
+		var previousLines = current?.FeeStructureDetails.ToDictionary(x => x.Id);
+		var headsById = heads.ToDictionary(x => x.Id);
+		if (heads.Count != ids.Count || heads.Any(x => x.AcademicYearId != metadata.AcademicYearId || !x.IsActive) ||
+			candidate.FeeHeads.Any(line => headsById.GetValueOrDefault(line.FeeHeadId)?.FeeCategory is { IsActive: false } &&
+				(!line.Id.HasValue || previousLines?.GetValueOrDefault(line.Id.Value)?.FeeHeadId != line.FeeHeadId)))
 			result.Errors.Add("Select active Fee Heads from this academic year.");
 		foreach (var line in candidate.FeeHeads.Where(x => x.Id.HasValue))
-			if (current == null || !current.FeeStructureDetails.Any(x => x.Id == line.Id && x.FeeHeadId == line.FeeHeadId))
+			if (previousLines?.GetValueOrDefault(line.Id!.Value)?.FeeHeadId != line.FeeHeadId)
 				result.Errors.Add("A Fee Head line no longer belongs to this draft. Refresh the structure.");
 		var board = await GetBoardCalendarAsync(metadata.AcademicBoardId!.Value);
 		var year = await academicYearRepository.GetAsync(metadata.AcademicYearId!.Value);
@@ -49,7 +65,6 @@ public partial class FeeStructureAppService
 		var terms = termIds.Length == 0 ? new Dictionary<Guid, PaymentTerm>() :
 			(await paymentTermRepository.GetListAsync(x => Enumerable.Contains(termIds, x.Id))).ToDictionary(x => x.Id);
 		var accountingValidity = new Dictionary<Guid, bool>();
-		var headsById = heads.ToDictionary(x => x.Id);
 		foreach (var line in candidate.FeeHeads)
 		{
 			var head = headsById.GetValueOrDefault(line.FeeHeadId);
@@ -75,12 +90,13 @@ public partial class FeeStructureAppService
 			{
 				var term = terms.GetValueOrDefault(line.PaymentTermId.Value);
 				var version = term?.Versions.SingleOrDefault(x => x.Id == line.PaymentTermVersionId);
-				if (term == null || term.Status != PaymentTermStatus.Active || term.AcademicYearId != year.Id || term.BoardId != board.Id ||
-					version == null || version.Status is not (PaymentTermVersionStatus.Published or PaymentTermVersionStatus.Superseded))
-					throw new BusinessException(FeeStructureErrorCodes.VersionMismatch);
-				var previousLine = current?.FeeStructureDetails.SingleOrDefault(x => x.Id == line.Id);
-				if (version.Status != PaymentTermVersionStatus.Published &&
-					(previousLine?.PaymentTermId != line.PaymentTermId || previousLine?.PaymentTermVersionId != line.PaymentTermVersionId))
+				var previousLine = line.Id.HasValue ? previousLines?.GetValueOrDefault(line.Id.Value) : null;
+				var retainedSchedule = previousLine != null && previousLine.FeeHeadId == line.FeeHeadId &&
+					previousLine.PaymentTermId == line.PaymentTermId &&
+					previousLine.PaymentTermVersionId == line.PaymentTermVersionId;
+				if (term == null || term.AcademicYearId != year.Id || term.BoardId != board.Id ||
+					version == null || version.Status is not (PaymentTermVersionStatus.Published or PaymentTermVersionStatus.Superseded) ||
+					(!retainedSchedule && (term.Status != PaymentTermStatus.Active || version.Status != PaymentTermVersionStatus.Published)))
 					throw new BusinessException(FeeStructureErrorCodes.VersionMismatch);
 				if (line.ScheduleMode == ScheduleMode.Inherited && line.InstallmentOverrides.Count > 0 ||
 					line.ScheduleMode == ScheduleMode.Customized && line.InstallmentOverrides.Count == 0 ||
@@ -167,6 +183,8 @@ public partial class FeeStructureAppService
 			{
 				var historical = (await financePolicyVersionRepository.GetListAsync(x => x.PolicyType == family && x.PolicyId == id && x.AcademicYearId == year.Id))
 					.SingleOrDefault(x => x.Id == effective);
+				if (id == previousId && effective == previousVersion && historical is { Status: "Active" })
+					return historical;
 				var label = historical == null ? familyLabel : $"{familyLabel} \"{historical.PolicyName}\" (selected snapshot v{historical.VersionNumber})";
 				result.Errors.Add($"{label}: selected policy/version is unavailable, inactive or belongs to another academic year. Refresh and select an active current version.");
 			}

@@ -10,6 +10,35 @@ audience: humans-and-agents
 
 # Validate Student Enrollment Admissions changes
 
+## Student Profile Academic validation
+
+- `StudentProfileTimetable_Tests` distinguishes two students assigned to different choices in one elective period and blocks unapproved or inconsistent choices.
+- `Academic_profile_HTTP` cases cover the Student and Academic grants, placement scope, and the saved timetable from a prior enrollment year. The Records foreign-tenant case covers the new read boundary.
+- Profile learning-task and exam Application tests cover student-specific submissions, assigned electives, exam date eligibility, released results and withholding. Run the existing mobile cases when shared Academic readers change.
+
+## Student attendance notifications
+
+Run the focused rules, template, access and delivery tests. Set `ACADEMIC_PERF_TEST_POSTGRES` to a fresh empty loopback `academic_tests_*` database for the hosted delivery test. The fixture creates its own schema and synthetic tenant records.
+
+```powershell
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~StudentNotificationStaff|FullyQualifiedName~Reminder_history_without_a_saved_register|FullyQualifiedName~Digest_history_requires_reports_view'
+dotnet test test/ShikshaMitra.Application.Tests --filter 'FullyQualifiedName~StudentNotificationRuntime_Tests|FullyQualifiedName~InAppNotificationChannelSender_Tests'
+# Set ACADEMIC_PERF_TEST_POSTGRES to a fresh database before each hosted case.
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Student_attendance_and_leave_reach_only'
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Register_reminders_reach_only'
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Weekly_low_attendance_digest'
+```
+
+Verify that drafting and replay produce no extra notice, correction before dispatch suppresses a stale absence, correction after delivery reaches the original linked guardian, and a leave decision excludes private material. Check the same operation in staff Delivery History and open the notice in the authorized parent inbox. For register reminders, check the pre-cutoff scan, a missing register with expected students, suppression after submission, deduplication, and an assigned teacher’s link to the dated roster. Verify that the guardian action opens the exact current record and an unrelated or revoked guardian gets 404. For the digest, check Monday scheduling, the prior week's report range, the 75% boundary, incomplete rows, assigned recipients and repeat scans. Compare the digest count against the filtered report total across pages. Use a separate school pilot to verify live configuration and account coverage.
+
+## Admissions and Onboarding staff notifications
+
+`StudentNotificationStaffApi_Tests` checks the three lifecycle event definitions, published starters, and staff-only In-App rules. The Admissions runtime tests check parent hand-in, correction proposals, admission finalization and replay. `StudentLifecycleCredentialWorker_Tests` exercises a permanent rejection using a substitute mail transport. It checks that uncertain or interrupted sends do not produce alerts and that the audience excludes staff without the owning permission or school-year scope. Use the [frontend workflow](../../../../Shikshamitra-FE/docs/student/workflows.md) to check the exact application, case and App Login links in the staff inbox.
+
+## Admissions family emails
+
+Run the application tests matching `AdmissionFamilyDecisionNotice`, `DocumentReminder`, `AdmissionFamilyPrepare` and `AdmissionFamilyPublish`. They cover eligible saved outcomes, writable parent requests, stale inputs, draft reuse, approval, and the private-link delivery path through a substitute mail transport. Verify both review dialogs with sample applications in Codex Browser. Mailbox arrival requires a separate environment check with a consented test account.
+
 ## Combined Approval and Finalization
 
 `AdmissionWorkflowRuntimeIntegration_ApproveAndFinalize_Tests.cs` covers read-only readiness, terminal-stage projection, one-click approval/stage completion/Student and case linkage, no fabricated contact verification, successful retry, missing identity or guardian, structured-parent-only contact, stale stamps, duplicate resolution, unfinished preceding stages, retained nonterminal conditional Approval, and explicit database transaction rollback. Its Finance scenario records a real test payment through the Finance owner, proves Student linkage rolls back with approval, then retries with the same due identity and confirmed amount.
@@ -91,6 +120,10 @@ dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~Off
 ```
 
 The production first-use lock requires an existing PostgreSQL transaction and refreshes only an unchanged tracked Offering. SQLite integration disables transactions and cannot prove PostgreSQL advisory scheduling or rollback. Actual PostgreSQL concurrency acceptance requires a dedicated disposable loopback test database; never repurpose the application database. Legacy pre-marker links without a surviving reference are not backfilled, as described in [product rules](./product.md#runtime-integrity).
+
+## Admission version rollout
+
+The publication integration tests exercise reviewed apply, retries, current offering references, and application pins. Use `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~Publishing_a_reviewed_registration_version|FullyQualifiedName~Published_Version_Should_Remain_Frozen|FullyQualifiedName~Published_Form_Version_Should_Remain_Frozen"`.
 
 ## Form version history integrity
 
@@ -342,7 +375,8 @@ The serialized local Host build passes with zero errors and three existing Finan
 
 - The focused Application gate passes 79 cases covering Student/Father/Mother profile email capture, stale/invalid/tenant/action rejection, current family-match reads, protected owner verification, shared-parent confirmation, pending-change cancellation, password/link preservation, current-recipient manual resend, and existing credential eligibility/dispatcher/sibling flows. Verification tests extract the real protected token from a fake email sender; duplicate dispatch does not send twice. The overnight run includes a machine-suspension interval and is not performance evidence.
 - Three additional Records access-review/renewal regressions, eight credential-request Domain cases and 30 Onboarding HTTP contracts pass. The latest serialized Host build passes with zero errors. Earlier fixture/DI failures and tracked-profile self-invalidation were fixed before the final passing gate; topology/stamp checks were retained.
-- Evidence: `.artifacts/onboarding-email-complete.log`, `onboarding-email-records-regression.log`, `onboarding-email-domain-final.log`, `onboarding-email-contract-final.log` and `onboarding-email-build-final.log`; the Application TRX is `test/ShikshaMitra.Application.Tests/TestResults/onboarding-email-complete.trx`.
+- Local evidence includes `.artifacts/onboarding-email-complete.log`, `onboarding-email-records-regression.log`, `onboarding-email-domain-final.log`, `onboarding-email-contract-final.log` and `onboarding-email-build-final.log`.
+  The local Application report is `onboarding-email-complete.trx`.
 - The reviewed localhost Host was restarted with seeders, migrations and delivery workers disabled. A synthetic Student email add/update was saved through the UI; a read-only database check found zero Student links, zero credential requests for that case and both existing parent-child links retained. Its pinned legacy Student access remains Not needed, and Send stays blocked rather than silently enabling access.
 - No migration or Finance change is required. Actual owner-mailbox verification, real SMTP delivery, production-provider concurrency and deployed acceptance are not established by these isolated tests. Production must execute the existing durable ABP background jobs with the correct frontend client URL; local delivery remains intentionally disabled.
 
@@ -416,6 +450,9 @@ Real credential delivery remains unverified: the current case has no saved recip
 Run `StudentModuleVisibilityPermissionContract_Tests` for the complete canonical catalogue and `PermissionConsistencyApi_Tests` (including its `StudentPermissionConsistencyApi_Tests.cs` partial) for role/user grants, revocation, Development behavior and legacy denial compatibility.
 Run `StudentActionPermission_Tests` for direct-call denial before protected reads/writes, and the Records authorization suites for canonical action mappings.
 Attendance API tests must cover missing Add with a valid assignment, Add with an invalid assignment, assigned-teacher marking and lock/unlock, and assignment revocation.
+
+Run `AttendanceReportTrend_Tests` and `Teacher_trend_and_report_link_count_only_assigned_divisions` for weighted daily credits, unavailable days, range validation, and exact assignment filtering. The HTTP fixture compares the below-target trend count with the same period's assigned-classes report and verifies denial for an unassigned division.
+
 Roll batch tests must permit an authorized scoped operator without an administrator role while preserving approval and concurrency rules.
 Run application/API suites serially on memory-constrained workstations; local fixtures do not certify staging or production grants.
 
@@ -643,16 +680,26 @@ The first-family fixture additionally records the source Father's saved admissio
 
 `AdmissionSiblingParentFlow_Tests.cs` covers same-email/different-mobile suggestions, explicit source selection, both captured Father/Mother options, current Student parent projections, wrong-source rejection, unchanged shared parent contact, idempotent replay, authored Inquiry parent contacts, public trusted-selection rejection, non-parent role validation and selective matching among more than 2,000 pending applicants.
 Compatibility cases retain canonical duplicate/replay behavior without a new first-name/last-name/date-of-birth hard block, and preserve legacy Guardian/Relative primary display names without offering those contacts as Father/Mother candidates.
-The combined Application gate passed **53/53**, zero failures/skips (`test/ShikshaMitra.Application.Tests/TestResults/sibling-parent-final-verified.trx`). It includes 25 `StudentSiblingParentOnboarding_Tests` scenarios covering manual-first preparation, both-parent selection, tenant/scope/permission denials, historical exact-source reuse, contact/identity drift, required/optional late linking, original failed-setup recovery and production-DI dispatch cancellation. The real application-service journey preserves the parent password and returns both eligible children through the portal API without a sibling email intent. Controlled transport substitutes establish dispatch behavior, not real mailbox delivery.
+The combined Application gate passed **53/53** with zero failures or skips (local report `sibling-parent-final-verified.trx`).
+It includes 25 `StudentSiblingParentOnboarding_Tests` scenarios covering manual-first preparation, both-parent selection, tenant/scope/permission denials, historical exact-source reuse, contact/identity drift, required/optional late linking, original failed-setup recovery and production-DI dispatch cancellation.
+The real application-service journey preserves the parent password and returns both eligible children through the portal API without a sibling email intent.
+Controlled transport substitutes verify dispatch behavior.
+Real mailbox delivery requires a separate check.
 The focused Admissions compatibility gate also passed **8/8** (`sibling-admissions-compatibility-final.trx`), including the four new name/DOB and legacy-header regressions. These cases overlap the combined gate and must not be summed as independent coverage.
 After retaining the canonical Records return-authorization check in late linking, a freshly compiled focused gate passed **6/6** (`sibling-parent-late-link-return-guard.trx`). It verifies required/optional late linking, direct exact-grant denials, stale/tenant/scope/identity rejection and the additional invalid-return-transition regression before link, email, enrollment or password mutation. Five cases overlap the combined gate; the owned Onboarding test file now contains 26 executable cases.
 Run `dotnet test test/ShikshaMitra.Application.Tests/ShikshaMitra.Application.Tests.csproj --filter 'FullyQualifiedName~Sibling_parent_|FullyQualifiedName~Special_registration_requires_explicit_matching_family_choice|FullyQualifiedName~Basic_inquiry_workflow_should_require_interest_and_preserve_duplicate_handling'` using isolated artifacts.
-The HTTP contract/security gate passed **42/42** (`test/ShikshaMitra.HttpApi.Tests/TestResults/sibling-parent-http-final.trx`): route/exact-permission contracts, anonymous and insufficient-grant denials, stamp/scope boundaries for original-setup retry and late parent linking, plus existing email-permission regressions. Provider-backed parameterized/composable query translation passed **2/2** (`test/ShikshaMitra.EntityFrameworkCore.Tests/TestResults/sibling-parent-sql-translation.trx`). The exact repository PostgreSQL query also executed successfully with bound parameters in a read-only local transaction; its zero-match result is a syntax/runtime smoke check, not a positive PostgreSQL family journey.
+The HTTP contract/security gate passed **42/42** (local report `sibling-parent-http-final.trx`), covering route and exact-permission contracts, anonymous and insufficient-grant denials, stamp and scope boundaries for original-setup retry and late parent linking, plus existing email-permission regressions.
+Provider-backed parameterized and composable query translation passed **2/2** (local report `sibling-parent-sql-translation.trx`).
+The exact repository PostgreSQL query also ran successfully with bound parameters in a read-only local transaction.
+The zero-match result verifies query syntax and execution only.
 The local Host was rebuilt and restarted with migrations, seeding, automatic authentication, background jobs and workers disabled. No live admission, credential account or email was created by these automated gates. Authenticated browser save/reload, the controlled-mailbox persisted journey, true concurrent PostgreSQL race stress and Flutter refresh remain separate acceptance checks. Frontend checks are recorded in [Student testing](../../../../Shikshamitra-FE/docs/student/testing.md). Finance code is unchanged; no schema migration is required.
 
 The subsequent user-authorized local browser journey created synthetic `Aarav SiblingQA`, Inquiry `INQ-2026-000012`, application `GR-2026-0009` (`3a247b73-c75e-7056-c934-0a8d3904e838`). The saved Inquiry form has no email field; Registration collected the controlled parent mailbox. Read-only PostgreSQL inspection found that the generic Registration contact email saved but the selected Father snapshot remained empty. Two conspicuously marked QA-only PDF fixtures passed the existing upload/review controls with synthetic-test audit notes. The existing published fee structure was confirmed and its permitted Collect Later action recorded; no payment or Finance configuration change has been made.
 
-The contact-handoff correction passes **61/61**, zero failures/skips (`test/ShikshaMitra.Application.Tests/TestResults/sibling-first-parent-mapping-final.trx`): 19 helper/persisted mapping cases and 42 overlapping sibling/legacy cases. It includes Inquiry without email followed by generic Registration email and approved finalization, pre-fix submitted-record catch-up, Father/Mother-only canonical projection, explicit structured answers/clears before generic edits, pre-fix unmarked Inquiry answers, untouched Registration prefill exclusion, generic corrections/clears, and confirmed-sibling/legacy/return exclusions. Independent source security review is clear. A normal serialized Host build passed with zero errors and 191 existing warnings; no analyzer suppression was used for that build.
+The contact-handoff correction passed **61/61** with zero failures or skips (local report `sibling-first-parent-mapping-final.trx`), including 19 helper/persisted mapping cases and 42 overlapping sibling/legacy cases.
+It includes Inquiry without email followed by generic Registration email and approved finalization, pre-fix submitted-record catch-up, Father/Mother-only canonical projection, explicit structured answers/clears before generic edits, pre-fix unmarked Inquiry answers, untouched Registration prefill exclusion, generic corrections/clears, and confirmed-sibling/legacy/return exclusions.
+Independent source security review is clear.
+A normal serialized Host build with analyzers enabled passed with zero errors and 191 existing warnings.
 
 The guarded restart loaded the exact current Application assembly (`FA7197C897DA3ACE3B0EECA510E7B3CD5DB4166BBC6B33C2A192900D7E58DFAE`) into task-owned Host PID 47744. The same approved browser application then finalized successfully without reopening its submitted form. Read-only PostgreSQL evidence verifies its selected Father email now matches the controlled mailbox, Student `3a247b71-a134-0c78-7acb-74643b2b9662` and Onboarding case `3a247bc2-e667-2c79-3cb1-e3c7769aa420` exist, and mailbox identity, credential-request and Student portal-link counts remain zero. This proves the live pre-fix-record handoff repair and no automatic first credential intent; activation, manual delivery and actual sibling linking remain separate pending steps.
 
@@ -684,6 +731,7 @@ EmailConfirmed remains false and ShouldChangePasswordOnNextLogin remains true, m
 
 `AdmissionSpecialRegistration_Tests.cs` covers General/RTE same-cycle/class coexistence, same-track duplicate rejection, selected-type bulk preview/commit, unused RTE updates, frozen used routing, and invalid enum rejection.
 The focused special Registration scenarios exercise RTE/Management/Staff and retained Management Both entry, same-request retry, explicit sibling linking/mobile mismatch, inaccessible families, General/Inquiry-first rejection, inactive/closed/unconfigured offerings, tenant denial and scoped replay denial.
+`Special_registration_requires_parent_email_for_legacy_offerings` checks required email on new starts with old form definitions. `Special_registration_preserves_entered_email_for_a_confirmed_parent_without_saved_email` checks the mobile match, application-only email default and recipient, saved parent and shared guardian details, and replay behavior.
 `AdmissionSpecialRegistrationLookup_Tests.cs` checks server filtering before count/paging with 25 earlier Inquiry rows, retained Both and Direct options, unchanged default list results, search/scope/tenant denial, and opening/closing at IST midnight while UTC is still on the previous date.
 The 2026-10-12 focused gate passed 49/49 tests (`D:\CodexArtifacts\2026\special-registration\results\special-registration-final.trx`). The larger lookup fixture exposed recursive academic AutoIncludes in entity-valued read projections; the read now projects only academic scalar columns, and the same fixture passes without the large SQLite temporary data expansion. Contracts/Application/Application.Tests were freshly compiled; the unchanged EF assembly was reused after checking every EF source timestamp and copied SHA-256 (`ef-reuse-evidence.json`). This is not a full-solution/EF build or deployment claim. Student docs pass; global docs remain blocked by existing Finance document mojibake. Updated-source authenticated browser acceptance remains separate.
 
@@ -1361,8 +1409,11 @@ git diff --check
 Tests use real application services, scope resolution, active database identities and SQLite persistence; the permission test header only controls exact grants. Coverage includes anonymous/denied callers, action-without-visibility, unknown identity/tenant/year/section, translated aggregates, direct service authorization, forged administrator claims, no academic scope, sibling-division exclusion and verified Parent-only associations despite staff grants. The workload scenario grows owned inquiries from 10 to 510, retains 10 other-owner inquiries and one owned/one other-owner setup case, checks constant query count and payload under 16 KiB, and records cold latency plus 20 samples after three warmups. Fixture latency is local SQLite API evidence, not a production PostgreSQL SLA or query-plan benchmark.
 
 Admin regression cases add scoped filter authority without Directory permission, a bounded four-case setup preview, recorded task counts, primary-blocker precedence, and Records dashboard/list reconciliation excluding the requester, wrong stage roles and a prior approver.
+
+Teacher API cases exercise active class assignments, persisted role checks, selected-division results, wrong-division rejection, omitted permission-dependent data, and the Attendance Trend and owning report drill-down scope. Run them with `--filter FullyQualifiedName~StudentModuleDashboardApi_Tests.Teacher`.
 Attendance parity compares the batched owning projection with individual rosters for missing calendar, working/holiday dates, draft, clean submission and approved-leave/revision changes.
 The scale fixture seeds 50 divisions and checks a constant SQL read count for 1, 10 and 50 requested registers.
+Option A fixtures compare open Inquiry and Pipeline totals with paginated owning reads, reconcile pipeline stages, and distinguish the not-started subset from the complete pending-register queue. Class tests cover paged totals, active-enrollment Directory parity, duplicate class names, missing and Other gender values, masking and scope.
 Run the owning Attendance API regressions alongside dashboard tests after changing these shared evaluators:
 
 ```powershell
@@ -1669,3 +1720,19 @@ The branding scenario also exercises `omitSchoolBranding: true` for preview and 
 Run `Certificate_branding_is_opt_in_and_issued_and_duplicate_reads_keep_the_saved_images` and `Record_action_certificate_direct_service_rejects_denied_exact_permission` in `ShikshaMitra.Application.Tests`. The isolated scenario uploads valid logo/banner/signature fixtures, checks opt-in image payloads and signature exclusion, hides current defaults, then verifies saved and duplicate reads retain the captured assets. It also checks cross-tenant rejection. Exact View permission rejection covers both branded preview and saved reads. Keep the existing snapshot/idempotency/Leaving and active-student certificate scenarios in the focused regression run. No live Institute Setup change or certificate issuance is required for this test.
 
 The focused branding and governance run passed all 12 cases with no skips on 16 November 2026 (`.artifacts/certificate-branding-be-green.log`). After correcting the signature fixture's required principal details, the red run reproduced absent preview branding before hydration was implemented. This is isolated local integration evidence, not deployed acceptance.
+
+## Admission Reports verification
+
+Run the focused report readers, release and permission checks on the current source.
+
+```powershell
+dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~AdmissionReport|FullyQualifiedName~Admission_report_export_matches_preview|FullyQualifiedName~Inquiry_report|FullyQualifiedName~Document_report|FullyQualifiedName~Setup_document_report|FullyQualifiedName~Reports_distinguish|FullyQualifiedName~Reports_use_school|FullyQualifiedName~Record_report_release"
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~AdmissionReportsApi|FullyQualifiedName~Students_catalogue_contains_only_canonical_actions"
+dotnet test test/ShikshaMitra.Domain.Tests --filter "FullyQualifiedName~StudentModuleVisibilityPermissionContract_Tests|FullyQualifiedName~StudentRecordsPermissionMenu_Tests"
+```
+
+Verify school-local date boundaries, full export and preview parity, retained filters, document source scopes, unfinished registration responsibilities, finalization versus activation, and requester-only history across Admissions and Records. Revoke source View after generation and verify the completed file becomes unavailable.
+
+## Student Diary
+
+Static and regression validation should cover class/subject/admin assignment boundaries, tenant isolation, portal-link checks, shared guardian action state, author-only edit, edit lock after either parent action, withdrawal/replacement visibility, and student read-only behavior. Add authenticated HTTP/application and PostgreSQL migration coverage before release sign-off. Current local verification was limited: FE focused ESLint and `git diff --check` passed; the .NET SDK/restore and Dart analyzer were unavailable in this workspace, and the full FE TypeScript check exceeded the Node heap limit. No tests were run.

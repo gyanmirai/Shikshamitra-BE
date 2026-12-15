@@ -94,6 +94,21 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 
 Employee create and update flows must protect email, mobile, date of birth, date of joining, role, and academic scope consistency.
 
+Transport Staff reuses the HR employee document record. Its scoped
+`/api/transport/staff/employee-documents` checklist reads only document types allowed for the transport role.
+Schools can map HR document setting IDs using the role arrays
+`Transport:StaffDocuments:{tenantId}:Driver` and `Transport:StaffDocuments:{tenantId}:Conductor`.
+The default Driver checklist reuses an existing driving licence type. A school with no matching type
+gets one optional HR document type during its first authorized Driver licence upload. Conductor
+uses the school mapping. Missing requirements remain advisory during route assignment.
+Transport upload requires the existing Transport Staff permission plus
+`ShikshaMitra.Module.Transport.TransportStaffManagement.UploadDocuments` or authorized HR document editing.
+File preview continues to require HR employee document read access and employee scope.
+The checklist returns `schoolDate` for the licence expiry picker. Driver saves reject a licence
+number used by another employee in the school (`TR:Staff:050009`), ignoring case, spaces and
+hyphens. A new or changed expiry must be on or after the school date (`TR:Staff:050010`). Updates
+to other fields may keep the same driver, licence number and historical expiry date.
+
 The deactivation check returns reporting-manager eligibility and advisory `libraryClearanceStatus` and `libraryOutstandingLoanCount`. Library totals require exact `Library.LibraryMembers.View` and school-wide scope. Narrow assignments receive Limited with their permitted count. Restricted returns a null count. HR's existing `canDeactivate` decision continues to enforce the direct-report rule. Library staff process physical returns through the original loan.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.

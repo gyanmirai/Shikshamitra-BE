@@ -1,6 +1,7 @@
 using System;
 using System.Data;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -186,6 +187,7 @@ public class StudentLeaveAppService(
 			input.AttachmentFileName,
 			input.AttachmentContentType);
 
+		await EnsureNoApprovedOverlapAsync(student, leave);
 		leave.RecordRequestOrigin(null);
 		await studentLeaveRepository.InsertAsync(leave, autoSave: true);
 
@@ -206,6 +208,8 @@ public class StudentLeaveAppService(
 				.WithData("Id", id);
 		}
 		await studentScopeAccessService.EnsureCanAccessLeaveAsync(leave, nameof(UpdateAsync));
+		var student = await studentScopeAccessService.GetStudentAsync(leave.StudentId, nameof(UpdateAsync));
+		var retainAttachment = input.Attachment == null && !input.RemoveAttachment;
 
 		await studentLeaveManager.UpdateAsync(
 			leave,
@@ -214,10 +218,11 @@ public class StudentLeaveAppService(
 			input.LeaveDate,
 			input.EndDate,
 			input.Description,
-			input.Attachment ?? leave.Attachment,
-			input.Attachment == null ? leave.AttachmentFileName : input.AttachmentFileName,
-			input.Attachment == null ? leave.AttachmentContentType : input.AttachmentContentType);
+			retainAttachment ? leave.Attachment : input.Attachment,
+			retainAttachment ? leave.AttachmentFileName : input.Attachment == null ? null : input.AttachmentFileName,
+			retainAttachment ? leave.AttachmentContentType : input.Attachment == null ? null : input.AttachmentContentType);
 
+		await EnsureNoApprovedOverlapAsync(student, leave);
 		await studentLeaveRepository.UpdateAsync(leave, autoSave: true);
 
 		// Reload with details for complete DTO
@@ -269,13 +274,7 @@ public class StudentLeaveAppService(
 		}
 		await studentScopeAccessService.EnsureCanAccessLeaveAsync(leave, nameof(ApproveAsync));
 		var student = await studentScopeAccessService.GetStudentAsync(leave.StudentId, nameof(ApproveAsync));
-		var policy = await attendancePolicies.ResolveAsync(student.AcademicYearId, leave.LeaveDate.UtcDateTime.Date);
-		var zone = TimeZoneInfo.FindSystemTimeZoneById(policy.Options.SchoolTimeZone);
-		var schoolStart = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(TimeZoneInfo.ConvertTime(leave.LeaveDate, zone).Date, zone));
-		var schoolEnd = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(TimeZoneInfo.ConvertTime(leave.EndDate ?? leave.LeaveDate, zone).Date.AddDays(1), zone));
-		var overlapping = await studentLeaveRepository.GetApprovedForAttendanceAsync([leave.StudentId], schoolStart, schoolEnd, CurrentTenant.Id);
-		if (overlapping.Any(l => l.Id != leave.Id))
-			throw new BusinessException(AttendanceOperationErrorCodes.OverlappingApprovedLeave);
+		await EnsureNoApprovedOverlapAsync(student, leave);
 
 		await notifications.LockChangesAsync([leave.StudentId]);
 		await studentLeaveManager.ApproveAsync(leave, input.Remarks);
@@ -286,6 +285,29 @@ public class StudentLeaveAppService(
 		var leaveWithDetails = await studentLeaveRepository.GetWithDetailsAsync(leave.Id);
 
 		var result = MapToDto(leaveWithDetails!); await work.CompleteAsync(); return result;
+	}
+
+	private async Task EnsureNoApprovedOverlapAsync(Student student, StudentLeave leave)
+	{
+		var policy = await attendancePolicies.ResolveAsync(student.AcademicYearId, leave.LeaveDate.UtcDateTime.Date);
+		var zone = TimeZoneInfo.FindSystemTimeZoneById(policy.Options.SchoolTimeZone);
+		var localStart = TimeZoneInfo.ConvertTime(leave.LeaveDate, zone).Date;
+		var localEnd = TimeZoneInfo.ConvertTime(leave.EndDate ?? leave.LeaveDate, zone).Date;
+		var start = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localStart, zone));
+		var endExclusive = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEnd.AddDays(1), zone));
+		var approved = await studentLeaveRepository.GetApprovedForAttendanceAsync(
+			[student.Id], start, endExclusive, CurrentTenant.Id);
+		var conflict = approved.Where(candidate => candidate.Id != leave.Id)
+			.OrderBy(candidate => candidate.LeaveDate).ThenBy(candidate => candidate.Id).FirstOrDefault();
+		if (conflict is null) return;
+
+		var name = $"{student.FirstName} {student.LastName}".Trim();
+		var from = TimeZoneInfo.ConvertTime(conflict.LeaveDate, zone).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+		var to = TimeZoneInfo.ConvertTime(conflict.EndDate ?? conflict.LeaveDate, zone).ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+		throw new BusinessException(AttendanceOperationErrorCodes.OverlappingApprovedLeave)
+			.WithData("StudentName", name)
+			.WithData("StartDate", from)
+			.WithData("EndDate", to);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add)]
@@ -355,7 +377,8 @@ public class StudentLeaveAppService(
 		StudentLeaveTypeId = leave.StudentLeaveTypeId, LeaveTypeName = leave.LeaveTypeName ?? string.Empty, LeaveTypeColor = leave.LeaveTypeColor ?? "#000000",
 		IsHalfDay = leave.IsHalfDay, LeaveDate = leave.LeaveDate, EndDate = leave.EndDate, TotalDays = leave.TotalDays,
 		Description = leave.Description, Remarks = leave.Remarks, Status = leave.Status, RejectionReason = leave.RejectionReason,
-		HasAttachment = leave.HasAttachment, AttachmentFileName = leave.AttachmentFileName, CreationTime = leave.CreationTime,
+		HasAttachment = leave.HasAttachment, AttachmentFileName = leave.AttachmentFileName,
+		AttachmentSize = leave.AttachmentSize, CreationTime = leave.CreationTime,
 		CreatorId = leave.CreatorId, LastModificationTime = leave.LastModificationTime, LastModifierId = leave.LastModifierId };
 
 	/// <summary>Maps a detail or mutation result, whose aggregate/attachment read is required by that operation.</summary>
@@ -382,6 +405,7 @@ public class StudentLeaveAppService(
 		RejectionReason = leave.RejectionReason,
 		HasAttachment = leave.Attachment != null && leave.Attachment.Length > 0,
 		AttachmentFileName = leave.AttachmentFileName,
+		AttachmentSize = leave.Attachment?.Length,
 		CreationTime = leave.CreationTime,
 		CreatorId = leave.CreatorId,
 		LastModificationTime = leave.LastModificationTime,

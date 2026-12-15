@@ -25,6 +25,7 @@ public sealed record StudentLeaveListItem
 	public string? RejectionReason { get; init; }
 	public bool HasAttachment { get; init; }
 	public string? AttachmentFileName { get; init; }
+	public int? AttachmentSize { get; init; }
 	public DateTime CreationTime { get; init; }
 	public Guid? CreatorId { get; init; }
 	public DateTime? LastModificationTime { get; init; }

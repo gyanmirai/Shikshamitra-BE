@@ -73,6 +73,11 @@ public class ShikshaMitraPermissionDefinitionProvider : PermissionDefinitionProv
 				submodule.AddChild(ShikshaMitraSubmodulePermissions.Transport.RouteManagement.Publish, L("Permission:Transport.RouteManagement.Publish"));
 				submodule.AddChild(ShikshaMitraSubmodulePermissions.Transport.RouteManagement.MigrationReview, L("Permission:Transport.RouteManagement.MigrationReview"));
 			}
+			if (submodulePermission == ShikshaMitraSubModulePermissions.TransportStaffManagement)
+			{
+				submodule.AddChild(ShikshaMitraSubmodulePermissions.Transport.TransportStaffManagement.UploadDocuments,
+					L("Permission:Transport.TransportStaffManagement.UploadDocuments"), multiTenancySide: MultiTenancySides.Tenant);
+			}
 		}
 	}
 

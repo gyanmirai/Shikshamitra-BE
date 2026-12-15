@@ -9,6 +9,7 @@ namespace ShikshaMitra.Transport;
 public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	private const string PlannerOriginKey = "CreatedInTransportPlanner";
+	private const string ServiceDirectionKey = "PlanningServiceDirection";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public string RouteName { get; private set; } = string.Empty;
@@ -29,6 +30,7 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public string PublicationStatus => PublishedAt.HasValue ? "Published" : IsPlanningDraft ? "Draft" : "Legacy";
 	public bool IsManagedByPlanner => this.GetProperty<bool>(PlannerOriginKey);
+	public string? PlanningServiceDirection => this.GetProperty<string>(ServiceDirectionKey);
 
 	private TransportRoute()
 	{
@@ -127,6 +129,16 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	}
 
 	public void EnsurePlanningEndpoints() => EnsurePlanningEndpoints(StartPoint, EndPoint);
+
+	public void SetPlanningServiceDirection(string direction)
+	{
+		if (!IsPlanningDraft || direction is not ("Pickup" or "Drop" or "Both"))
+		{
+			throw new BusinessException(TransportErrorCodes.RouteScheduleInvalid).WithData("Reason", "InvalidServiceDirection");
+		}
+
+		this.SetProperty(ServiceDirectionKey, direction);
+	}
 
 	private static void EnsurePlanningEndpoints(string? startPoint, string? endPoint)
 	{

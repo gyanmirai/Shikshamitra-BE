@@ -17,6 +17,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<TransportServiceType> TransportServiceTypes { get; set; }
 	public DbSet<TransportFuelType> TransportFuelTypes { get; set; }
 	public DbSet<TransportVehicle> TransportVehicles { get; set; }
+	public DbSet<TransportProvider> TransportProviders { get; set; }
 	public DbSet<TransportVehicleDocument> TransportVehicleDocuments { get; set; }
 	public DbSet<TransportVehicleCompliance> TransportVehicleCompliances { get; set; }
 	public DbSet<TransportVehicleMaintenanceRecord> TransportVehicleMaintenanceRecords { get; set; }

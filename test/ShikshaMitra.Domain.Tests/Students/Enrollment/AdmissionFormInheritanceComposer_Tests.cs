@@ -343,6 +343,81 @@ public class AdmissionFormInheritanceComposer_Tests
 	}
 
 	[Fact]
+	public void Registration_layout_orders_sections_and_moves_questions_without_changing_source_answers()
+	{
+		var registration = Form(Custom("LOCAL", "Registration question", "local"));
+		var context = Field("SOURCE_CONTEXT", "Inquiry source", "Inquiry.Source");
+		var inquiry = Form(Custom("FIRST", "First", "first"), Custom("SECOND", "Second", "second"),
+			Custom("THIRD", "Third", "third"), context);
+		var before = JsonSerializer.Serialize(inquiry);
+		var policy = Policy(inquiry.Id);
+		var layout = policy.Sources.Single();
+		layout.SectionOrder = ["REGISTRATION:DETAILS", "INQUIRY:DETAILS"];
+		layout.FieldOrder = new()
+		{
+			["INQUIRY:DETAILS"] = ["INQUIRY:THIRD", "INQUIRY:FIRST"],
+			["REGISTRATION:DETAILS"] = ["INQUIRY:SECOND", "INQUIRY:SOURCE_CONTEXT", "REGISTRATION:LOCAL"]
+		};
+
+		var result = AdmissionFormInheritanceComposer.Compose(registration, inquiry, policy);
+
+		result.Issues.ShouldBeEmpty();
+		var destination = result.Definition.Sections.First();
+		destination.Id.ShouldBe(registration.Sections.Single().Id);
+		destination.Fields.Select(field => field.Code).ShouldBe(new[] { "SECOND", "LOCAL" });
+		destination.Fields.First().InheritedFrom!.SourceFieldCode.ShouldBe("SECOND");
+		destination.Fields.First().SectionId.ShouldBe(destination.Id);
+		result.Definition.Sections.Last().Fields.Select(field => field.Code).ShouldBe(new[] { "THIRD", "FIRST" });
+		var movedContext = result.InquiryContextSections.Single();
+		movedContext.Id.ShouldBe(destination.Id);
+		movedContext.Fields.Single().ReadOnly.ShouldBeTrue();
+		movedContext.Fields.Single().DisplayOrder.ShouldBe(1);
+		JsonSerializer.Serialize(inquiry).ShouldBe(before);
+		registration.Sections.Single().Fields.Single().Code.ShouldBe("LOCAL");
+	}
+
+	[Fact]
+	public void Removing_empty_registration_card_preserves_placed_fields_and_other_versions()
+	{
+		var question = Custom("LOCAL", "Registration question", "local");
+		var registration = Form(question);
+		var inquiry = Form(Custom("FIRST", "Inquiry question", "first"));
+		var otherVersion = Form(Custom("FIRST", "Inquiry question", "first"));
+		question.InquirySectionPlacements = new() { [inquiry.Id] = "DETAILS" };
+		var policy = Policy(inquiry.Id);
+		policy.Sources.Single().RemovedEmptyRegistrationSectionCodes = ["DETAILS"];
+		policy.Sources.Add(new() { InquiryFormDefinitionId = otherVersion.Id });
+
+		var linked = AdmissionFormInheritanceComposer.Compose(registration, inquiry, policy);
+		linked.Issues.ShouldBeEmpty();
+		var remaining = linked.Definition.Sections.ShouldHaveSingleItem();
+		remaining.SourceSectionCode.ShouldBe("DETAILS");
+		remaining.Fields.Select(field => field.Code).ShouldBe(new[] { "FIRST", "LOCAL" });
+		var other = AdmissionFormInheritanceComposer.Compose(registration, otherVersion, policy);
+		other.Definition.Sections.Single(section => section.SourceSectionCode == null).Fields.Single().Code.ShouldBe("LOCAL");
+		var direct = AdmissionFormInheritanceComposer.Compose(registration, null, policy);
+		direct.Definition.Sections.Single().Fields.Single().Id.ShouldBe(question.Id);
+		question.InquirySectionPlacements = null;
+		AdmissionFormInheritanceComposer.Compose(registration, inquiry, policy).Definition.Sections
+			.Single(section => section.SourceSectionCode == null).Fields.Single().Code.ShouldBe("LOCAL");
+	}
+
+	[Fact]
+	public void Inherited_question_cannot_leave_its_repeatable_section_through_layout_metadata()
+	{
+		var registration = Form(Custom("LOCAL", "Registration question", "local"));
+		var inquiry = Form(Custom("REPEATED", "Sibling question", "sibling"));
+		inquiry.Sections.Single().IsRepeatable = true;
+		var policy = Policy(inquiry.Id);
+		policy.Sources.Single().FieldOrder = new() { ["registration:DETAILS"] = ["inquiry:REPEATED"] };
+
+		var result = AdmissionFormInheritanceComposer.Compose(registration, inquiry, policy);
+
+		result.Issues.ShouldContain(issue => issue.Code == "InvalidInquiryQuestionPlacement");
+		result.Definition.Sections.Single(section => section.IsRepeatable).Fields.Single().Code.ShouldBe("REPEATED");
+	}
+
+	[Fact]
 	public void Source_only_questions_stay_separate_while_registration_questions_are_shared()
 	{
 		var registration = Form(Custom("PREVIOUS_SCHOOL", "Previous school", "school-question"));

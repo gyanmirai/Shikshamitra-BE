@@ -24,6 +24,7 @@ public class TransportVehicleConfiguration : IEntityTypeConfiguration<TransportV
 		builder.Property(x => x.VehicleColor).IsRequired().HasMaxLength(50);
 		builder.Property(x => x.SchoolAssignedNo).HasMaxLength(50);
 		builder.Property(x => x.Owner).IsRequired().HasMaxLength(100);
+		builder.Property(x => x.RegisteredOwnerName).HasMaxLength(100);
 		builder.Property(x => x.FuelTypeId).IsRequired();
 		builder.Property(x => x.Description).HasMaxLength(500);
 		builder.Property(x => x.Status).IsRequired();
@@ -32,5 +33,6 @@ public class TransportVehicleConfiguration : IEntityTypeConfiguration<TransportV
 		builder.HasIndex(x => new { x.AcademicMediumId, x.RegistrationNo }).IsUnique();
 		builder.HasIndex(x => x.VehicleTypeId);
 		builder.HasIndex(x => x.FuelTypeId);
+		builder.HasOne<TransportProvider>().WithMany().HasForeignKey(x => x.TransportProviderId).OnDelete(DeleteBehavior.Restrict);
 	}
 }

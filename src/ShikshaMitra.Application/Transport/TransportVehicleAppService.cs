@@ -17,13 +17,15 @@ using Volo.Abp.BlobStoring;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.TenantManagement;
 
 namespace ShikshaMitra.Transport;
 
 [Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
 [RemoteService(false)]
-public class TransportVehicleAppService(
+public partial class TransportVehicleAppService(
 	IRepository<TransportVehicle, Guid> vehicleRepository,
+	IRepository<TransportProvider, Guid> providerRepository,
 	IRepository<TransportVehicleType, Guid> vehicleTypeRepository,
 	IRepository<TransportFuelType, Guid> fuelTypeRepository,
 	IRepository<TransportRequiredVehicleDocument, Guid> requiredDocumentRepository,
@@ -35,6 +37,7 @@ public class TransportVehicleAppService(
 	IRepository<TransportStaff, Guid> staffRepository,
 	IRepository<Employee, Guid> employeeRepository,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
+	ITenantRepository tenantRepository,
 	StudentScopeAccessService studentScopeAccessService,
 	TransportRequiredVehicleDocumentDefaults documentDefaults,
 	IReadOnlyRepository<TransportServiceType, Guid> serviceTypes,
@@ -95,38 +98,6 @@ public class TransportVehicleAppService(
 		return (await MapVehiclesAsync([vehicle])).Single();
 	}
 
-	public async Task<TransportVehicleDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportVehicleDto input)
-	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
-		ValidateVehicleInput(input);
-		await dependencyLock.AcquireAsync();
-		await EnsureVehicleTypeCanBeSelectedAsync(academicMediumId, input.VehicleTypeId);
-		await EnsureFuelTypeCanBeSelectedAsync(academicMediumId, input.FuelTypeId);
-		await EnsureRegistrationIsUniqueAsync(academicMediumId, input.RegistrationNo);
-
-		var vehicle = new TransportVehicle(
-			GuidGenerator.Create(),
-			CurrentTenant.Id,
-			academicMediumId,
-			input.RegistrationNo,
-			input.VehicleNo,
-			input.VehicleName,
-			input.VehicleTypeId,
-			input.VehicleCompany,
-			input.Model,
-			input.YearOfManufacture,
-			input.SeatingCapacity,
-			input.VehicleColor,
-			input.SchoolAssignedNo,
-			input.Owner,
-			input.FuelTypeId,
-			input.IsAc,
-			input.Description);
-
-		await vehicleRepository.InsertAsync(vehicle, autoSave: true);
-		return await GetAsync(vehicle.Id, academicMediumId);
-	}
-
 	public async Task<TransportVehicleDto> UpdateAsync(Guid vehicleId, Guid academicMediumId, CreateUpdateTransportVehicleDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
@@ -148,7 +119,7 @@ public class TransportVehicleAppService(
 			input.SeatingCapacity,
 			input.VehicleColor,
 			input.SchoolAssignedNo,
-			input.Owner,
+			input.Owner ?? (vehicle.OwnershipType.HasValue ? vehicle.Owner : string.Empty),
 			input.FuelTypeId,
 			input.IsAc,
 			input.Description);
@@ -443,11 +414,12 @@ public class TransportVehicleAppService(
 	private async Task EnsureRegistrationIsUniqueAsync(Guid academicMediumId, string registrationNo, Guid? excludingVehicleId = null)
 	{
 		var normalized = NormalizeCode(registrationNo);
-		var rows = await vehicleRepository.GetListAsync(x =>
-			x.AcademicMediumId == academicMediumId &&
-			(!excludingVehicleId.HasValue || x.Id != excludingVehicleId.Value));
+		var query = await vehicleRepository.GetQueryableAsync();
+		var registrationNumbers = await AsyncExecuter.ToListAsync(query
+			.Where(x => x.AcademicMediumId == academicMediumId && (!excludingVehicleId.HasValue || x.Id != excludingVehicleId.Value))
+			.Select(x => x.RegistrationNo));
 
-		if (rows.Any(x => NormalizeCode(x.RegistrationNo) == normalized))
+		if (registrationNumbers.Any(x => NormalizeCode(x) == normalized))
 		{
 			throw new BusinessException(TransportErrorCodes.VehicleAlreadyExists)
 				.WithData("RegistrationNo", normalized)
@@ -498,6 +470,7 @@ public class TransportVehicleAppService(
 		var vehicleTypeIds = vehicles.Select(x => x.VehicleTypeId).Distinct().ToList();
 		var fuelTypeIds = vehicles.Select(x => x.FuelTypeId).Distinct().ToList();
 		var complianceVehicleIds = vehicles.Select(x => x.Id).ToList();
+		var providerIds = vehicles.Where(x => x.TransportProviderId.HasValue).Select(x => x.TransportProviderId!.Value).Distinct().ToArray();
 
 		var vehicleTypes = (await vehicleTypeRepository.GetListAsync(x => vehicleTypeIds.Contains(x.Id)))
 			.ToDictionary(x => x.Id, x => x.Name);
@@ -506,6 +479,12 @@ public class TransportVehicleAppService(
 		var compliance = (await complianceRepository.GetListAsync(x => complianceVehicleIds.Contains(x.VehicleId)))
 			.ToDictionary(x => x.VehicleId, x => x);
 		var assignments = await GetCurrentAssignmentsForVehiclesAsync(complianceVehicleIds);
+		var providers = new Dictionary<Guid, TransportProvider>();
+		if (providerIds.Length > 0)
+		{
+			var rows = await providerRepository.GetListAsync(x => Enumerable.Contains(providerIds, x.Id));
+			providers = rows.ToDictionary(x => x.Id);
+		}
 
 		return vehicles.Select(vehicle =>
 		{
@@ -514,6 +493,7 @@ public class TransportVehicleAppService(
 			compliance.TryGetValue(vehicle.Id, out var complianceRow);
 			assignments.TryGetValue(vehicle.Id, out var assignment);
 			var complianceDto = complianceRow == null ? null : MapCompliance(complianceRow);
+			providers.TryGetValue(vehicle.TransportProviderId.GetValueOrDefault(), out var provider);
 
 			return new TransportVehicleDto
 			{
@@ -534,6 +514,10 @@ public class TransportVehicleAppService(
 				SchoolAssignedNo = vehicle.SchoolAssignedNo,
 				SchoolAssignedNumber = vehicle.SchoolAssignedNo,
 				Owner = vehicle.Owner,
+				OwnershipType = vehicle.OwnershipType?.ToString(),
+				TransportProviderId = vehicle.TransportProviderId,
+				TransportProviderName = provider?.AcademicMediumId == vehicle.AcademicMediumId ? provider.Name : null,
+				RegisteredOwnerName = vehicle.RegisteredOwnerName,
 				FuelTypeId = vehicle.FuelTypeId,
 				FuelType = fuelType ?? string.Empty,
 				IsAc = vehicle.IsAc,

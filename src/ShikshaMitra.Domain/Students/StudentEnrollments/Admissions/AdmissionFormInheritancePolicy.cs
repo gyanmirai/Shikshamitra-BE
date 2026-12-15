@@ -18,6 +18,10 @@ public class AdmissionFormInheritanceSource
 	public List<AdmissionFormInheritedSectionPlacement> SectionPlacements { get; set; } = [];
 	public List<AdmissionFormInheritanceMapping> FieldMappings { get; set; } = [];
 	public List<AdmissionFormInheritanceLayout> Layouts { get; set; } = [];
+	public List<string>? SectionOrder { get; set; }
+	public Dictionary<string, List<string>>? FieldOrder { get; set; }
+	public List<string>? RemovedEmptySectionCodes { get; set; }
+	public List<string>? RemovedEmptyRegistrationSectionCodes { get; set; }
 }
 
 public class AdmissionFormInheritedSectionPlacement

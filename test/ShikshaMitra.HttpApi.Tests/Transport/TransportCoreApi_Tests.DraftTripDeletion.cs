@@ -18,6 +18,48 @@ namespace ShikshaMitra.Transport;
 public partial class TransportCoreApi_Tests
 {
 	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Pickup_And_Drop_Route_Should_Publish_Exactly_One_Schedule_Per_Direction_With_Optional_Arrival()
+	{
+		var (route, scope, _, stopId) = await CreateDraftTripForDeletionAsync();
+		using var details = await Client.PutAsJsonAsync($"{route}/draft-details{scope}", new
+		{
+			routeName = "Pickup and drop",
+			routeCode = $"TR{Guid.NewGuid():N}"[..10],
+			serviceDirection = "Both"
+		}, JsonOptions);
+		details.StatusCode.ShouldBe(HttpStatusCode.OK, await details.Content.ReadAsStringAsync());
+		var saved = await GetAndReadAsync<Result<TransportRouteDto>>($"{route}{scope}");
+		saved.Data!.ServiceDirection.ShouldBe("Both");
+
+		using var missingDrop = await Client.PostAsync($"{route}/publish{scope}", null);
+		missingDrop.IsSuccessStatusCode.ShouldBeFalse();
+
+		var schedule = new SaveTransportScheduledTripDto
+		{
+			Name = "Afternoon schedule",
+			Direction = "Pickup",
+			StartTime = "14:30",
+			EndTime = "15:10",
+			OperatingDays = [1, 2, 3, 4, 5, 6],
+			SeatCapacity = 20,
+			Stops = [new TransportScheduledTripStopDto(stopId, 1, null, null)]
+		};
+		using var duplicatePickup = await Client.PostAsJsonAsync($"{route}/scheduled-trips{scope}", schedule, JsonOptions);
+		duplicatePickup.IsSuccessStatusCode.ShouldBeFalse();
+
+		schedule.Direction = "Drop";
+		using var drop = await Client.PostAsJsonAsync($"{route}/scheduled-trips{scope}", schedule, JsonOptions);
+		drop.StatusCode.ShouldBe(HttpStatusCode.OK, await drop.Content.ReadAsStringAsync());
+		using var publish = await Client.PostAsync($"{route}/publish{scope}", null);
+		publish.StatusCode.ShouldBe(HttpStatusCode.OK, await publish.Content.ReadAsStringAsync());
+		var plan = await GetAndReadAsync<Result<TransportRoutePlanningDto>>($"{route}/planning{scope}");
+		plan.Data!.ScheduledTrips.Count.ShouldBe(2);
+		plan.Data.ScheduledTrips.ShouldContain(trip => trip.Direction == "Drop" && trip.PublishedAt.HasValue
+			&& trip.Stops[0].ArrivalTime == null);
+	}
+
+	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Delete_Draft_Trip_Should_Require_Edit_Permission_And_Same_Route_And_Handle_Retry()
 	{

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Localization;
 using ShikshaMitra.HR;
 using ShikshaMitra.Localization;
+using ShikshaMitra.Students.Attendance;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Common.Middleware;
@@ -32,6 +33,17 @@ public class ApiProblemDetailsErrorDetailResolver : IApiProblemDetailsErrorDetai
 		string defaultDetail,
 		IReadOnlyDictionary<string, object?>? errorData = null)
 	{
+		if (errorCode == AttendanceOperationErrorCodes.OverlappingApprovedLeave &&
+		    TryReadValue(errorData, "StudentName") is { Length: > 0 } studentName &&
+		    TryReadValue(errorData, "StartDate") is { Length: > 0 } startDate &&
+		    TryReadValue(errorData, "EndDate") is { Length: > 0 } endDate)
+		{
+			var message = _localizer["StudentAttendance:ApprovedLeaveConflictWithDates", studentName, startDate, endDate];
+			return message.ResourceNotFound
+				? $"{studentName} already has an approved leave from {startDate} to {endDate}. Please choose different dates."
+				: message.Value;
+		}
+
 		var trimmedDetail = detail?.Trim();
 		var isStatusDefaultDetail = !string.IsNullOrWhiteSpace(trimmedDetail) &&
 		                            (string.Equals(trimmedDetail, defaultDetail.Trim(), StringComparison.OrdinalIgnoreCase) ||

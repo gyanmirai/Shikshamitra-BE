@@ -35,7 +35,7 @@ jobs:
               run: dotnet restore
 
             - name: Install ABP CLI
-              run: dotnet tool install -g Volo.Abp.Cli
+              run: dotnet tool install -g Volo.Abp.Cli --version 10.7.1
 
             - name: Download ABP libraries
               run: abp install-libs

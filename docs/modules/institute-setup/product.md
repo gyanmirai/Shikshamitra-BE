@@ -15,24 +15,22 @@ Rooms Management stores buildings, floors, room types, and rooms used by academi
 
 ## Academic dates and calendars
 
-Saving board dates synchronizes the start and end dates of its non-archived medium calendars in the same unit of work, including published calendars and legacy calendars without a year ID. Saving unchanged board dates also repairs stale calendar ranges. Other boards, years and tenants are excluded; archived calendars retain their historical dates.
+Board edits require removing or reassigning all usages, including mediums of instruction. See [board edit impact](./api.md#education-board-edit-impact).
 
 An extension generates configured weekend holidays only for newly included dates. Existing calendar entries and deliberately removed weekends within the old range are preserved.
 
-When an academic year's dates change, boards whose full range matched the previous year inherit the new range. Custom board ranges remain unchanged and must fit the new year. Active calendar entries must fit the resulting calendar range; shortening dates is rejected before any date changes when it would exclude an entry. Entries are never deleted or moved automatically. Calendar date changes produce a structured CalendarUpdated audit entry and preserve the calendar's status, identity and publication details.
+When an academic year's dates change, boards whose full range matched the previous year inherit the new range. Their non-archived medium calendars follow the resulting range, including published calendars and legacy calendars without a year ID. Custom board ranges remain unchanged and must fit the new year. A shorter range must still include all active calendar entries. Entries stay on their saved dates. Calendar date changes produce a structured CalendarUpdated audit entry and preserve the calendar's status, identity and publication details.
 
 ## Academic field formatting
 
-Each school can choose Default, Capitalize each word, camelCase, PascalCase, or Uppercase independently for new medium, stage, standard, and division names.
-Default preserves the current name-entry behavior; existing trimming and validation still apply.
-Uppercase converts letters with .NET invariant casing without changing internal whitespace; existing entity trimming and validation still apply.
+Each school can choose Default, Capitalize each word, camelCase, PascalCase, or Uppercase independently for medium, stage, standard, and division names.
+Default preserves current text. Uppercase converts letters with .NET invariant casing and preserves internal whitespace.
 The server formats the raw name once during creation, before duplicate and entity-length checks.
-Changing a rule never rewrites saved records, and update/read paths do not apply the current rule to historical names.
+Changing a nondefault rule applies it to saved names and new entries. Each change starts from the currently saved text, so choosing Default preserves the latest spelling.
 CBSE and GSEB keep their canonical spelling; the board rule is fixed to Default.
 Rules belong to the current tenant, are independent of academic year, and persist through ABP setting management without a schema migration.
 The [API guide](api.md#academic-field-formatting) owns payloads, permissions, and validation.
-Initial setup retries reuse an exact raw-name match first, then the current formatted name, then the remaining supported case representations within the same parent.
-This deterministic lookup preserves legacy names and retries after rule changes without renaming reused records.
+Initial setup retries prefer the exact raw name, then the current format and other case representations within the same parent. The lookup includes names that were formatted again after a rule change.
 
 ## Academic hierarchy order
 
@@ -168,5 +166,7 @@ Setup does not restore grants, seed removed permissions or overwrite credentials
 
 School shifts continue to describe academic sessions and class scheduling.
 Editing or deleting a school shift cannot change employee work schedules.
-Only class dependencies prevent school-shift deletion.
+A school shift cannot be deleted while an active or archived class references it.
+Archiving a class retains its shift assignment.
+Class creation with a selected shift and shift deletion serialize so the losing action receives its normal dependency or unavailable-shift error.
 Employee assignment and attendance behavior belongs to [HR](../hr/product.md#employee-work-shifts).

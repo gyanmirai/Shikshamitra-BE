@@ -50,10 +50,15 @@ public class StudentDirectoryColumnFilters_Tests
 	[InlineData("rollNo", "equals", "NaN")]
 	[InlineData("rollNo", "equals", "2147483648")]
 	[InlineData("status", "contains", "6")]
+	[InlineData("status", "contains", "detailsPending")]
 	[InlineData("status", "equals", "99")]
 	public void Rejects_unsupported_columns_operators_and_values(string column, string operation, string value) =>
 		Should.Throw<BusinessException>(() => StudentDirectoryColumnFilters.Apply(Rows, [new() { Column = column, Operator = operation, Value = value }]))
 			.Code.ShouldBe("Students:Records:InvalidDirectoryFilter");
+
+	[Fact]
+	public void Validates_the_details_pending_status_sentinel() =>
+		Should.NotThrow(() => StudentDirectoryColumnFilters.Validate([new() { Column = "status", Operator = "equals", Value = "detailsPending" }]));
 
 	[Fact]
 	public void Rejects_invalid_ranges_and_unbounded_filter_lists()

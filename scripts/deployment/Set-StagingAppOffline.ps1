@@ -79,22 +79,31 @@ $result = Invoke-WebRequest @offlineRequest -Method Put -Headers $headers -Conte
 if ($result.StatusCode -notin 200, 201, 204) {
     throw "Azure SCM returned HTTP $($result.StatusCode) while pausing staging."
 }
+Write-Output "Azure SCM accepted the staging maintenance file (HTTP $($result.StatusCode))."
 
-foreach ($attempt in 1..6) {
+$probeUri = 'https://stage-api.gyanmirai.in/.well-known/openid-configuration'
+$probeAttempts = 6
+foreach ($attempt in 1..$probeAttempts) {
+    $probe = $null
     try {
-        $probe = Invoke-WebRequest -Uri 'https://stage-api.gyanmirai.in/.well-known/openid-configuration' `
-            -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 10
-        if ($probe.StatusCode -eq 503 -and $probe.Content.Contains("<!-- $marker -->")) {
+        # App Service can take longer to return the maintenance response while IIS drains.
+        $probe = Invoke-WebRequest -Uri $probeUri -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 45
+    }
+    catch {
+        Write-Output "Staging maintenance probe $attempt/$probeAttempts failed ($($_.Exception.GetType().Name))."
+    }
+
+    if ($null -ne $probe) {
+        $hasCurrentMarker = ([string]$probe.Content).Contains("<!-- $marker -->")
+        Write-Output "Staging maintenance probe $attempt/$probeAttempts returned HTTP $($probe.StatusCode) (current marker: $hasCurrentMarker)."
+        if ($probe.StatusCode -eq 503 -and $hasCurrentMarker) {
             # IIS can serve the maintenance page while the previous in-process app is still shutting down.
             Start-Sleep -Seconds 15
             Write-Output 'IIS is serving the staging maintenance page for this deployment.'
             return
         }
     }
-    catch {
-        Write-Output "The staging maintenance probe did not respond on attempt $attempt."
-    }
-    if ($attempt -lt 6) { Start-Sleep -Seconds 3 }
+    if ($attempt -lt $probeAttempts) { Start-Sleep -Seconds 3 }
 }
 
 throw 'Staging did not enter maintenance mode. No release files were copied.'

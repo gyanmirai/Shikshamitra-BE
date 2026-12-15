@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
-using NSubstitute;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Authorization.Permissions;
@@ -105,26 +104,22 @@ public class AcademicInsightsContract_Tests
 	[Fact]
 	public async Task Denied_Feature_Must_Not_Invoke_Its_Query_Or_Return_Data()
 	{
-		var type = typeof(AcademicInsightsAppService).Assembly.GetType("ShikshaMitra.Academic.Dashboard.AcademicInsightsSectionAccess");
-		type.ShouldNotBeNull();
-		var checker = Substitute.For<IPermissionChecker>();
-		checker.IsGrantedAsync("feature.View").Returns(false);
+		var grants = new Dictionary<string, PermissionGrantResult> { ["feature.View"] = PermissionGrantResult.Prohibited };
 		var invoked = false;
-		Func<Task<AcademicInsightSectionDto>> read = () => { invoked = true; return Task.FromResult(new AcademicInsightSectionDto { Metrics = [new("secret", "Secret", 42)] }); };
-		var task = (Task<AcademicInsightSectionDto?>)type!.GetMethod("ReadAsync")!.Invoke(null, [checker, "feature.View", read])!;
-		(await task).ShouldBeNull();
+		Task<AcademicInsightSectionDto?> Read() { invoked = true; return Task.FromResult<AcademicInsightSectionDto?>(new() { Metrics = [new("secret", "Secret", 42)] }); }
+		(await AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [], Read)).ShouldBeNull();
 		invoked.ShouldBeFalse();
 	}
 
 	[Fact]
 	public async Task Feature_Revocation_Must_Be_Observed_On_The_Next_Read()
 	{
-		var checker = Substitute.For<IPermissionChecker>();
-		checker.IsGrantedAsync("feature.View").Returns(true, false);
+		var grants = new Dictionary<string, PermissionGrantResult> { ["feature.View"] = PermissionGrantResult.Granted };
 		var count = 0;
-		Task<AcademicInsightSectionDto> Read() { count++; return Task.FromResult(new AcademicInsightSectionDto { Key = "lesson" }); }
-		(await AcademicInsightsSectionAccess.ReadAsync(checker, "feature.View", Read)).ShouldNotBeNull();
-		(await AcademicInsightsSectionAccess.ReadAsync(checker, "feature.View", Read)).ShouldBeNull();
+		Task<AcademicInsightSectionDto?> Read() { count++; return Task.FromResult<AcademicInsightSectionDto?>(new() { Key = "lesson" }); }
+		(await AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [], Read)).ShouldNotBeNull();
+		grants["feature.View"] = PermissionGrantResult.Prohibited;
+		(await AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [], Read)).ShouldBeNull();
 		count.ShouldBe(1);
 	}
 
@@ -157,34 +152,33 @@ public class AcademicInsightsContract_Tests
 	[Fact]
 	public async Task One_Technical_Reader_Error_Must_Not_Prevent_Another_Section()
 	{
-		var checker = Substitute.For<IPermissionChecker>(); checker.IsGrantedAsync("feature.View").Returns(true);
-		var failed = await AcademicInsightsSectionAccess.ReadAsync(checker, "feature.View", () => throw new InvalidOperationException("SQL source unavailable"));
-		failed.ShouldNotBeNull(); failed.Status.ShouldBe("error"); failed.Metrics.ShouldBeEmpty(); failed.Items.ShouldBeEmpty();
-		var other = await AcademicInsightsSectionAccess.ReadAsync(checker, "feature.View", () => Task.FromResult(new AcademicInsightSectionDto { Key = "lesson", Status = "ready" }));
+		var grants = new Dictionary<string, PermissionGrantResult> { ["feature.View"] = PermissionGrantResult.Granted };
+		var failed = await AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [], () => throw new InvalidOperationException("SQL source unavailable"));
+		failed.ShouldNotBeNull(); failed.Key.ShouldBe("lesson"); failed.Status.ShouldBe("error"); failed.Metrics.ShouldBeEmpty(); failed.Items.ShouldBeEmpty();
+		var other = await AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [],
+			() => Task.FromResult<AcademicInsightSectionDto?>(new() { Key = "lesson", Status = "ready" }));
 		other!.Status.ShouldBe("ready");
 	}
 
 	[Fact]
 	public async Task Business_Authorization_And_Cancellation_Errors_Must_Propagate()
 	{
-		var checker = Substitute.For<IPermissionChecker>(); checker.IsGrantedAsync("feature.View").Returns(true);
-		await Should.ThrowAsync<BusinessException>(() => AcademicInsightsSectionAccess.ReadAsync(checker, "feature.View", () => throw new BusinessException("Academic:Insights:InvalidContext")));
-		await Should.ThrowAsync<AbpAuthorizationException>(() => AcademicInsightsSectionAccess.ReadAsync(checker, "feature.View", () => throw new AbpAuthorizationException()));
-		await Should.ThrowAsync<OperationCanceledException>(() => AcademicInsightsSectionAccess.ReadAsync(checker, "feature.View", () => throw new OperationCanceledException()));
+		var grants = new Dictionary<string, PermissionGrantResult> { ["feature.View"] = PermissionGrantResult.Granted };
+		await Should.ThrowAsync<BusinessException>(() => AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [], () => throw new BusinessException("Academic:Insights:InvalidContext")));
+		await Should.ThrowAsync<AbpAuthorizationException>(() => AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [], () => throw new AbpAuthorizationException()));
+		await Should.ThrowAsync<OperationCanceledException>(() => AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "lesson", "feature.View", [], () => throw new OperationCanceledException()));
 	}
 
 	[Fact]
 	public async Task Sibling_Only_View_Must_Return_Navigation_Without_Reading_Primary_Data_And_Observe_Revocation()
 	{
-		var method = typeof(AcademicInsightsSectionAccess).GetMethod("ReadFeatureAsync"); method.ShouldNotBeNull();
-		var checker = Substitute.For<IPermissionChecker>();
-		checker.IsGrantedAsync("sibling.View").Returns(true, false);
+		var grants = new Dictionary<string, PermissionGrantResult> { ["sibling.View"] = PermissionGrantResult.Granted };
 		var primaryCalled = false;
-		Func<Task<AcademicInsightSectionDto>> primary = () => { primaryCalled = true; return Task.FromResult(new AcademicInsightSectionDto()); };
-		Task<AcademicInsightSectionDto?> Read() => (Task<AcademicInsightSectionDto?>)method!.Invoke(null,
-			[checker, "classrooms", "primary.View", new[] { "sibling.View" }, primary, null])!;
+		Task<AcademicInsightSectionDto?> Primary() { primaryCalled = true; return Task.FromResult<AcademicInsightSectionDto?>(new()); }
+		Task<AcademicInsightSectionDto?> Read() => AcademicInsightsSectionAccess.ReadFeatureAsync(grants, "classrooms", "primary.View", ["sibling.View"], Primary);
 		var navigation = await Read(); navigation.ShouldNotBeNull(); navigation.Key.ShouldBe("classrooms"); navigation.Status.ShouldBe("unavailable");
 		navigation.Metrics.ShouldBeEmpty(); navigation.Series.ShouldBeEmpty(); navigation.Items.ShouldBeEmpty();
+		grants["sibling.View"] = PermissionGrantResult.Prohibited;
 		(await Read()).ShouldBeNull(); primaryCalled.ShouldBeFalse();
 	}
 }

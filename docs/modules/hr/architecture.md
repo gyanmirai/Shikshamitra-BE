@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-11-05
+updated_on: 2026-12-04
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -22,6 +22,9 @@ Onboarding list reads count and page the existing tenant-filtered application qu
 The staff profile ID reader keeps the existing employee-access check, then projects only the existing details contract and enriches organization labels. It avoids a second detailed employee read and discarded family rows; the authorization check retains its own required data access. Document reads likewise keep existing authorization, use targeted scalar metadata for the selected document or checklist definition page, and leave mutation-oriented managers unchanged.
 
 Attendance register lock lookup projects requested distinct lock dates in one query and reuses that result for page rows and summaries. Central holiday overlap is filtered before materialization. Report history authorizes its already-loaded run entities through the same tenant/owner, captured-access and interrupted-work recovery checks used by direct ID reads; it does not introduce an authorization cache.
+
+Attendance import preview and confirmation share the tenant-qualified cache key and staff eligibility projection.
+Confirmation rechecks scope and staleness under the payroll write fence, then loads full attendance entities only for the validated replacement IDs.
 
 Payroll previews calculate asynchronously and keep versioned results.
 The monthly register and preview status resolve current eligibility from a narrow lifecycle projection.
@@ -60,6 +63,11 @@ HR source paths are organized by subsystem:
 | Policies | `HR/Policies` | Work calendar, attendance policy, payroll policy, assignments, impact, versions, and audit |
 | Teacher performance pilot | `HR/ProfessionalManagement/TeacherPerformancePilot*` | Cohort, coaching and CPD with exact grants, canonical employee scope, tenant-qualified records and current participant checks |
 | Reports | `HR/Reports` | Report catalog, options, preview, export, and history |
+
+The HR source files group related workflows such as payroll review and issuance, captured report results, and onboarding finalization.
+Related partial files keep the same service registration and authorization boundary.
+Dashboard requests take one timestamp from the application clock for the selected school date and generated timestamp.
+Queries that explicitly require a tenant predicate use the tenant ID captured for that operation.
 
 ## Implementation rules
 
@@ -107,6 +115,9 @@ Use current source paths and the six canonical module pages instead.
 `PayrollSalaryDocumentRowReader` joins scoped issued facts and optional draft snapshots without loading PDF bytes or recalculating history.
 `PayslipLogoService` validates tenant blob references and decoded PNG/JPEG images.
 `PayslipIssuanceService` freezes presentation evidence and batches employee/bank reads during locking.
+Payroll lock reads slips and reviewed snapshots only for the authorized employee selection under the existing month fence.
+The payroll activity trail records partial issuance separately and includes the preview run ID with the generated, skipped, and failed counts.
+The preview run ID also appears in the payroll lock log scope for support correlation.
 The PayrollEnrollmentAndSalaryDocuments migration backfills only known identifiers and flags, preserves legacy payloads and adds leave/presentation evidence.
 Its operations exclude unrelated retired tables and the student custom-profile table already owned by its earlier migration.
 

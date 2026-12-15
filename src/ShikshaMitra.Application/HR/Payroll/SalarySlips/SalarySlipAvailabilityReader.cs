@@ -20,14 +20,15 @@ public class SalarySlipAvailabilityReader(SalarySlipIssuedReader issuedReader,
 	public async Task<SalarySlipAvailabilityDto> GetAsync(Guid employeeId, string monthYear, Guid? academicYearId)
 	{
 		await issuedReader.EnsureEmployeeAsync(employeeId);
+		var tenantId = CurrentTenant.Id;
 		var month = SalarySlipMonthYearNormalizer.Normalize(monthYear);
 		var (year, monthNumber, _) = PayrollRunRules.ParseMonth(month);
 		var slip = await AsyncExecuter.FirstOrDefaultAsync((await slips.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && x.EmployeeId == employeeId && x.MonthYear == month)
+			.Where(x => x.TenantId == tenantId && x.EmployeeId == employeeId && x.MonthYear == month)
 			.Select(x => new { x.Id, x.Status }));
 		if (slip?.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 		{
-			var issued = await documents.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.SalarySlipId == slip.Id &&
+			var issued = await documents.AnyAsync(x => x.TenantId == tenantId && x.SalarySlipId == slip.Id &&
 				x.EmployeeId == employeeId && x.MonthYear == month);
 			return Describe(employeeId, month, issued ? "AVAILABLE" : "ISSUANCE_REQUIRED");
 		}
@@ -38,19 +39,19 @@ public class SalarySlipAvailabilityReader(SalarySlipIssuedReader issuedReader,
 		if (!scoped.Any(x => x.Id == employeeId)) return Describe(employeeId, month, "UNAVAILABLE");
 		var fingerprint = PayrollPreviewRunAppService.ScopeFingerprint(scoped.Select(employee => employee.Id));
 		var latest = await AsyncExecuter.FirstOrDefaultAsync((await runs.GetQueryableAsync())
-				.Where(x => x.TenantId == CurrentTenant.Id && x.Month == month && x.AcademicYearId == academicYear &&
+				.Where(x => x.TenantId == tenantId && x.Month == month && x.AcademicYearId == academicYear &&
 					x.ScopeFingerprint == fingerprint)
 				.OrderByDescending(x => x.CreatedAtUtc)
 				.Select(x => new { x.Id, x.Status, x.InputRevision }));
 		if (latest?.Status is "QUEUED" or "RUNNING") return Describe(employeeId, month, "PREPARING");
 		if (latest?.Status == "FAILED") return Describe(employeeId, month, "FAILED");
 		var snapshot = await AsyncExecuter.FirstOrDefaultAsync((await snapshots.GetQueryableAsync())
-			.Where(x => x.TenantId == CurrentTenant.Id && x.EmployeeId == employeeId && x.MonthYear == month)
+			.Where(x => x.TenantId == tenantId && x.EmployeeId == employeeId && x.MonthYear == month)
 			.Select(x => new { x.ReviewStatus }));
 		if (snapshot == null) return Describe(employeeId, month, "NOT_PREPARED");
 		var current = latest?.Status == "SUCCEEDED" && latest.InputRevision == await revisions.ReadAsync();
 		if (current && snapshot.ReviewStatus == ReviewStatuses.Reviewed &&
-			await reviews.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.EmployeeId == employeeId &&
+			await reviews.AnyAsync(x => x.TenantId == tenantId && x.EmployeeId == employeeId &&
 				x.MonthYear == month && x.PreviewRunId == latest!.Id))
 			return Describe(employeeId, month, "REVIEWED");
 		return Describe(employeeId, month, "PENDING");

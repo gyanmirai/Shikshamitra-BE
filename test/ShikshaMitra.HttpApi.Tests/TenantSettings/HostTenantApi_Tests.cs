@@ -16,6 +16,7 @@ using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -30,8 +31,87 @@ namespace ShikshaMitra.TenantSettings;
 public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string Url = "/api/host/tenants";
+	private const string LegacyUrl = "/api/multi-tenancy/tenants";
 	private readonly Guid hostUserId = Guid.NewGuid();
 	private const string Password = "New-School-Secret-29!";
+	private static readonly string[] LegacyIdentityAssets = ["Logo", "Banner", "PrincipleSign"];
+	private static readonly byte[] HistoricalAsset = [1, 2, 3];
+
+	[Fact]
+	public async Task Generic_tenant_reads_omit_legacy_identity_assets()
+	{
+		using var host = await HostAsync();
+		var own = await CreateAsync(host);
+		var other = await CreateAsync(host);
+		await SaveLegacyIdentityAssetsAsync(own.Id);
+		await SaveLegacyIdentityAssetsAsync(other.Id);
+		using var school = Factory.CreateClient();
+		school.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, own.Id.ToString());
+		school.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
+
+		var detail = (await school.GetFromJsonAsync<TenantDto>($"{LegacyUrl}/{own.Id}"))!;
+		AssertGenericTenant(detail, own);
+		var schoolPage = (await school.GetFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<TenantDto>>(LegacyUrl))!;
+		AssertGenericTenant(schoolPage.Items.Single(), own);
+		(await school.GetAsync($"{LegacyUrl}/{other.Id}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		using var hostReader = HostClient(TenantManagementPermissions.Tenants.Default);
+		var hostDetail = (await hostReader.GetFromJsonAsync<TenantDto>($"{LegacyUrl}/{other.Id}"))!;
+		AssertGenericTenant(hostDetail, other);
+		var hostPage = (await hostReader.GetFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<TenantDto>>(
+			$"{LegacyUrl}?filter={own.Name}"))!;
+		AssertGenericTenant(hostPage.Items.Single(), own);
+	}
+
+	[Fact]
+	public async Task Generic_tenant_updates_preserve_stored_identity_assets()
+	{
+		using var host = await HostAsync();
+		var school = await CreateAsync(host);
+		await SaveLegacyIdentityAssetsAsync(school.Id);
+		var current = (await host.GetFromJsonAsync<HostTenantDto>($"{Url}/{school.Id}"))!;
+		var update = new TenantUpdateDto { Name = school.Name, ConcurrencyStamp = current.ConcurrencyStamp };
+		update.ExtraProperties["InstituteName"] = "Updated synthetic school";
+		update.ExtraProperties["Email"] = current.Email;
+		update.ExtraProperties["ContactNumber"] = current.ContactNumber;
+		update.ExtraProperties["Address1"] = current.Address1;
+		update.ExtraProperties["City"] = current.City;
+		update.ExtraProperties["State"] = current.State;
+		update.ExtraProperties["Country"] = current.Country;
+		update.ExtraProperties["PostalCode"] = current.PostalCode;
+		foreach (var property in LegacyIdentityAssets)
+			update.ExtraProperties[property] = new byte[] { 4, 5, 6 };
+
+		var response = await host.PutAsJsonAsync($"{LegacyUrl}/{school.Id}", update);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		await InTenantAsync(null, async services =>
+		{
+			var stored = await services.GetRequiredService<ITenantRepository>().GetAsync(school.Id);
+			stored.Name.ShouldBe(school.Name);
+			stored.GetProperty<string>("InstituteName").ShouldBe("Updated synthetic school");
+			foreach (var property in LegacyIdentityAssets)
+				JsonSerializer.Serialize(stored.GetProperty(property)).ShouldBe(JsonSerializer.Serialize(HistoricalAsset));
+		});
+		AssertGenericTenant((await response.Content.ReadFromJsonAsync<TenantDto>())!, school, "Updated synthetic school");
+	}
+
+	private Task SaveLegacyIdentityAssetsAsync(Guid id) => InTenantAsync(null, async services =>
+	{
+		var repository = services.GetRequiredService<ITenantRepository>();
+		var tenant = await repository.GetAsync(id);
+		foreach (var property in LegacyIdentityAssets)
+			tenant.SetProperty(property, HistoricalAsset);
+		await repository.UpdateAsync(tenant);
+	});
+
+	private static void AssertGenericTenant(TenantDto tenant, HostTenantDto expected, string? instituteName = null)
+	{
+		tenant.Id.ShouldBe(expected.Id);
+		tenant.Name.ShouldBe(expected.Name);
+		tenant.ExtraProperties["InstituteName"]?.ToString().ShouldBe(instituteName ?? expected.InstituteName);
+		foreach (var property in LegacyIdentityAssets)
+			tenant.ExtraProperties.ContainsKey(property).ShouldBeFalse($"{property} must stay within School Identity");
+	}
 
 	[Fact]
 	public async Task View_and_update_permissions_do_not_grant_status_and_legacy_updates_cannot_bypass_audit()

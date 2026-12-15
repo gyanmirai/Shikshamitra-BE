@@ -29,15 +29,26 @@ public sealed class NotificationTemplatePreviewService(INotificationTemplateRead
 		return RenderExample(revision);
 	}
 
-	internal NotificationTemplatePreviewDto RenderExample(CommunicationTemplateRevision revision) =>
-		new(true, RenderSynthetic(revision, validator.GetDefinition(revision.EventKey)));
+	internal NotificationTemplatePreviewDto RenderExample(CommunicationTemplateRevision revision)
+	{
+		var definition = validator.GetDefinition(revision.EventKey);
+		return new(true, FinanceNotificationEventKeys.Contains(revision.EventKey)
+			? RenderSynthetic(revision, definition, useFinancePreviewLink: true)
+			: RenderSynthetic(revision, definition));
+	}
 
 	internal NotificationRenderResult RenderSynthetic(CommunicationTemplateRevision revision, NotificationEventDefinition definition)
+		=> RenderSynthetic(revision, definition, useFinancePreviewLink: false);
+
+	private NotificationRenderResult RenderSynthetic(CommunicationTemplateRevision revision, NotificationEventDefinition definition,
+		bool useFinancePreviewLink)
 	{
-		var variables = CreateExampleVariables(definition, configuration["App:ClientUrl"]);
+		var variables = CreateExampleVariables(definition, useFinancePreviewLink
+			? NotificationTemplateVariableValidator.FinancePreviewLink
+			: configuration["App:ClientUrl"]);
 		var input = new NotificationRenderInput(revision.Id, revision.EventKey, revision.SchemaVersion, revision.RecipientKind,
 			revision.Channel, revision.LanguageCode, variables);
-		return renderer.RenderPreview(revision, input);
+		return renderer.RenderPreview(revision, input, useFinancePreviewLink);
 	}
 
 	internal static IReadOnlyDictionary<string, NotificationVariableValueDto> CreateExampleVariables(NotificationEventDefinition definition,

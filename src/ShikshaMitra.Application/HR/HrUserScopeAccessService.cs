@@ -11,9 +11,11 @@ using Volo.Abp.DependencyInjection;
 namespace ShikshaMitra.HR;
 
 [RemoteService(false)]
-public class HrUserScopeAccessService(HrMediumStageScopeReader stageScopeReader)
+public class HrUserScopeAccessService(HrMediumStageScopeReader stageScopeReader, IUserScopeService scopes)
 	: ApplicationService, ITransientDependency
 {
+	public Task<UserScopeContext> GetUserScopeAsync(Guid userId) => scopes.GetUserScopeAsync(userId);
+
 	public async Task<bool> CanAccessEmployeeStageAsync(UserScopeContext scope, Guid? employeeStageId)
 	{
 		if (HrUserScopeAccess.HasHrWideAccess(scope))

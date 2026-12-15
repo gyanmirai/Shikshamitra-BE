@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -35,8 +35,9 @@ public class HrSetupReviewSampleReader(
 			result.Notices.Add("The recorded sample date is outside the updated academic year. Run a new sample check.");
 			return result;
 		}
+		var tenantId = CurrentTenant.Id;
 		// An empty school is different from an empty authorized staff scope.
-		if (!await employees.AnyAsync(x => x.TenantId == CurrentTenant.Id))
+		if (!await employees.AnyAsync(x => x.TenantId == tenantId))
 		{
 			if (input.EmployeeId.HasValue && !recordedSample) throw new AbpAuthorizationException();
 			result.ConfigurationState = "no_staff";
@@ -52,7 +53,7 @@ public class HrSetupReviewSampleReader(
 		}
 		var query = await employeeScopes.BuildScopedEmployeeQueryAsync(scope, new HrEmployeeScopeOptions {
 			AcademicYearId = year.Id, IncludeUnassignedEmployeesWhenAcademicYearScoped = true });
-		query = query.Where(x => x.TenantId == CurrentTenant.Id);
+		query = query.Where(x => x.TenantId == tenantId);
 		var employee = input.EmployeeId.HasValue
 			? await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == input.EmployeeId))
 			: await AsyncExecuter.FirstOrDefaultAsync(query.OrderBy(x => x.Id));

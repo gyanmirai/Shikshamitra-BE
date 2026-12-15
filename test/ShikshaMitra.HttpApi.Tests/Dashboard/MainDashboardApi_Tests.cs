@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Data.Common;
 using System.Globalization;
 using System.Linq;
 using System.Net;
@@ -9,6 +10,7 @@ using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShikshaMitra.Academic.ClassTeacher;
@@ -21,6 +23,7 @@ using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Academic.Syllabus;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Finance.Fees.FeeCollection;
@@ -41,6 +44,7 @@ using ShikshaMitra.TenantSettings.EducationMediums;
 using Shouldly;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -1447,10 +1451,13 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var student = await SeedEnrolledStudentWithContactEmailAsync($"collections-{Guid.NewGuid():N}@example.test");
 		DateOnly date;
+		DbConnection connection;
 		using (var services = Factory.Services.CreateScope())
 		{
 			using var tenant = services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 			using var uow = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var dbContext = await services.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			connection = dbContext.Database.GetDbConnection();
 			var year = await services.ServiceProvider.GetRequiredService<IRepository<ShikshaMitra.TenantSettings.AcademicYears.AcademicYear, Guid>>().GetAsync(Factory.SeededAcademicYearId);
 			date = DateOnly.FromDateTime(year.StartDate).AddDays(3);
 		}
@@ -1483,9 +1490,12 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 		}
 		var finance = await Client.GetFromJsonAsync<DashboardSummaryDto>($"{BaseUrl}?dashboardTemplate=financeHr&presentationRole=finance&{query}", JsonOptions);
 		finance!.Focus!.Metrics.Single(x => x.Key == "collected").Value.ShouldBe(initial + 100m);
+		using var receiptCommands = new SelectCommandCapture("Finance_FeePaymentReceipts", connection: connection);
 		var leadership = await Client.GetFromJsonAsync<DashboardSummaryDto>($"{BaseUrl}?dashboardTemplate=leadership&{query}", JsonOptions);
 		leadership!.KpiCards.Single(x => x.Id == "leadership-fee-collection").Value!.ToString()
 			.ShouldBe(finance.KpiCards.Single(x => x.Id == "finance-collection").Value!.ToString());
+		leadership.Focus!.Metrics.Single(x => x.Key == "collected").Value.ShouldBe(initial + 100m);
+		receiptCommands.Commands.Count.ShouldBe(1);
 	}
 
 	[Theory]

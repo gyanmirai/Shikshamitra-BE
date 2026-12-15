@@ -60,10 +60,10 @@ public partial class EfCoreFeePaymentReceiptRepository
     {
         if (!table.Filters.Any(f => ReconciliationHeaderColumns.IsContext(f.Column))) return receipts;
         var rows = from receipt in receipts
-                   join student in db.Set<Student>() on receipt.StudentId equals (Guid?)student.Id into sj
-                   from student in sj.DefaultIfEmpty()
                    join account in db.Set<FinanceFeeAccount>() on receipt.FinanceFeeAccountId equals (Guid?)account.Id into aj
                    from account in aj.DefaultIfEmpty()
+                   join student in db.Set<Student>() on (receipt.StudentId ?? account.StudentId) equals (Guid?)student.Id into sj
+                   from student in sj.DefaultIfEmpty()
                    join board in db.Set<EducationBoard>() on (account != null ? (Guid?)account.BoardId : student.AcademicBoardId) equals (Guid?)board.Id into bj
                    from board in bj.DefaultIfEmpty()
                    join medium in db.Set<EducationMedium>() on (account != null ? account.EducationMediumId : student.AcademicMediumId) equals medium.Id into mj
@@ -77,10 +77,11 @@ public partial class EfCoreFeePaymentReceiptRepository
                    // Preserve the existing enum labels as SQL constants rather than asking
                    // EF to translate Enum.ToString inside a filtering predicate.
                    let boardName = board == null ? "" : board.Type == EducationBoardType.CBSE ? "CBSE" : board.Type == EducationBoardType.GSEB ? "GSEB" : ((int)board.Type).ToString()
+                   let gr = student.GrNumber ?? (student.GrNo.HasValue && student.GrNo != 0 ? student.GrNo.Value.ToString() : "")
                    select new ContextHeaderRow
                    {
                        Receipt = receipt,
-                       StudentIdentity = (name == "" ? "-" : name) + (student.GrNo.HasValue && student.GrNo != 0 ? " (" + student.GrNo.Value.ToString() + ")" : ""),
+                       StudentIdentity = (name == "" ? "-" : name) + (gr == "" ? "" : " (" + gr + ")"),
                        BoardMedium = (boardName == "" ? "-" : boardName) + (medium.Name == null || medium.Name == "" ? "" : " - (" + medium.Name + ")"),
                        ClassDivision = (standard.Name == null || standard.Name == "" ? "-" : standard.Name) +
                            (division.Name == null || division.Name == "" ? "" : " - (" + division.Name + ")")

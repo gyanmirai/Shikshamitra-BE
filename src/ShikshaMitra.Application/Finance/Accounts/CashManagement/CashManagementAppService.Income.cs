@@ -30,7 +30,11 @@ public partial class CashManagementAppService
 		{
 			var amounts = CashIncomeAllocator.Allocate(ordered.Select(x => x.Amount).ToArray(), deposited);
 			for (var index = 0; index < ordered.Length; index++)
+			{
+				if (deposit != null && amounts[index] > 0m)
+					ordered[index].ExtraProperties["CashDepositId"] = deposit.Id.ToString("D");
 				await FinalizeCashIncomeEntryAsync(ordered[index], cash, bank, amounts[index]);
+			}
 			return;
 		}
 
@@ -68,6 +72,7 @@ public partial class CashManagementAppService
 				var original = payable[index].Entry;
 				var share = original.CreateCashDepositShare(GuidGenerator.Create(), cash.Id, bank.Id, bankLabel,
 					amounts[index], original.IsAutomatic ? $"{sharePrefix}{deposit.Id:N}:{original.Id:N}" : null);
+				share.ExtraProperties["CashDepositId"] = deposit.Id.ToString("D");
 				await transactions.InsertAsync(share);
 			}
 		}

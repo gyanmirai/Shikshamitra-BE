@@ -33,25 +33,14 @@ public class StudentRecordTransitionOptionsService(IUserScopeAccessService scope
 		var policyYear = studentId.HasValue ? (await access.GetScopedStudentAsync(studentId.Value)).AcademicYearId : yearId;
 		var policy = (await policies.ResolveAsync(policyYear)).Policy.Transitions;
 		result.ReturnPolicy = new() { AllowedRoutes = policy.AllowedReturnRoutes, DefaultRoute = policy.DefaultReturnRoute };
-		var yearQuery = (await years.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
-		if (!fullScope) yearQuery = yearQuery.Where(x => scope.AcademicYearIds.Contains(x.Id));
+		var yearQuery = await GetAcademicYearsQueryAsync(scope, fullScope);
 		result.AcademicYears = await AsyncExecuter.ToListAsync(yearQuery.OrderByDescending(x => x.StartDate).Select(x => new StudentRecordTransitionOptionDto { Id = x.Id, Name = x.Name }));
 		if (!yearId.HasValue) return result;
 		result.RollAssignmentMode = await rollRules.GetAssignmentModeAsync(yearId.Value);
-		var standardQuery = (await standards.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId == yearId);
-		var divisionQuery = (await divisions.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
-		var allDivisions = divisionQuery;
-		if (!fullScope)
-		{
-			standardQuery = standardQuery.Where(x => scope.AcademicYearIds.Contains(yearId.Value) && (scope.WildcardBoardAcademicYearIds.Contains(yearId.Value) ||
-				scope.WildcardMediumBoardIds.Contains(x.EducationMediumStage.EducationMedium.EducationBoardId) || scope.WildcardMediumStageMediumIds.Contains(x.EducationMediumStage.EducationMediumId) ||
-				scope.WildcardStandardMediumStageIds.Contains(x.EducationMediumStageId) || scope.WildcardDivisionStandardIds.Contains(x.Id) || allDivisions.Any(d => d.StandardId == x.Id && scope.DivisionIds.Contains(d.Id))));
-			divisionQuery = divisionQuery.Where(x => scope.WildcardBoardAcademicYearIds.Contains(yearId.Value) || scope.WildcardDivisionStandardIds.Contains(x.StandardId) || scope.DivisionIds.Contains(x.Id) ||
-				standardQuery.Any(s => s.Id == x.StandardId && (scope.WildcardMediumBoardIds.Contains(s.EducationMediumStage.EducationMedium.EducationBoardId) || scope.WildcardMediumStageMediumIds.Contains(s.EducationMediumStage.EducationMediumId) || scope.WildcardStandardMediumStageIds.Contains(s.EducationMediumStageId))));
-		}
+		var (standardQuery, divisionQuery) = await GetPlacementQueriesAsync(scope, fullScope, [yearId.Value]);
 		result.Standards = await AsyncExecuter.ToListAsync(standardQuery.OrderBy(x => x.EducationMediumStage.EducationMediumId).ThenBy(x => x.EducationMediumStage.SortOrder).ThenBy(x => x.EducationMediumStage.Name).ThenBy(x => x.EducationMediumStageId).ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id).Select(x => new StudentRecordTransitionOptionDto { Id = x.Id, Name = x.Name, ParentId = x.EducationMediumStageId }));
 		var standardIds = result.Standards.Select(x => x.Id).ToArray();
-		result.Divisions = await AsyncExecuter.ToListAsync(divisionQuery.Where(x => Enumerable.Contains(standardIds, x.StandardId)).OrderBy(x => x.StandardId).ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id).Select(x => new StudentRecordTransitionOptionDto { Id = x.Id, Name = x.Name, ParentId = x.StandardId }));
+		result.Divisions = await AsyncExecuter.ToListAsync(divisionQuery.OrderBy(x => x.StandardId).ThenBy(x => x.SortOrder).ThenBy(x => x.Name).ThenBy(x => x.Id).Select(x => new StudentRecordTransitionOptionDto { Id = x.Id, Name = x.Name, ParentId = x.StandardId }));
 		var cycleQuery = await cycles.GetQueryableAsync();
 		result.Offerings = await AsyncExecuter.ToListAsync((await offerings.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.IsActive && Enumerable.Contains(standardIds, x.StandardId) &&
 			cycleQuery.Any(c => c.Id == x.AdmissionCycleId && c.TenantId == CurrentTenant.Id && c.AcademicYearId == yearId)).Select(x => new StudentRecordTransitionOptionDto { Id = x.Id, Name = x.Name, ParentId = x.StandardId, EntryMode = x.EntryMode }));
@@ -80,5 +69,52 @@ public class StudentRecordTransitionOptionsService(IUserScopeAccessService scope
 				selected.InquiryIntake = await LazyServiceProvider.LazyGetRequiredService<StudentRecordAdmissionReturnService>().GetIntakeAsync(selected.Id, studentId);
 		}
 		return result;
+	}
+
+	internal async Task<(Guid[] Standards, Guid[] Divisions)> GetVisiblePlacementIdsAsync()
+	{
+		var scope = await scopes.GetCurrentUserScopeAsync();
+		var fullScope = scope.IsAdmin || scope.HasTenantWideScope();
+		if (!CurrentTenant.Id.HasValue || (!fullScope && !scope.HasAnyAccess)) return ([], []);
+
+		var yearQuery = await GetAcademicYearsQueryAsync(scope, fullScope);
+		var academicYearIds = await AsyncExecuter.ToListAsync(yearQuery.Select(x => x.Id));
+		if (academicYearIds.Count == 0) return ([], []);
+
+		var (standardQuery, divisionQuery) = await GetPlacementQueriesAsync(scope, fullScope, academicYearIds.ToArray());
+		var standardIds = await AsyncExecuter.ToListAsync(standardQuery.Select(x => x.Id));
+		var divisionIds = await AsyncExecuter.ToListAsync(divisionQuery.Select(x => x.Id));
+		return (standardIds.ToArray(), divisionIds.ToArray());
+	}
+
+	private async Task<IQueryable<AcademicYear>> GetAcademicYearsQueryAsync(UserScopeContext scope, bool fullScope)
+	{
+		var query = (await years.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+		return fullScope ? query : query.Where(x => scope.AcademicYearIds.Contains(x.Id));
+	}
+
+	private async Task<(IQueryable<Standard> Standards, IQueryable<Division> Divisions)> GetPlacementQueriesAsync(
+		UserScopeContext scope, bool fullScope, Guid[] academicYearIds)
+	{
+		var standardQuery = (await standards.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id &&
+			Enumerable.Contains(academicYearIds, x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId));
+		var divisionQuery = (await divisions.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id);
+		if (fullScope)
+			return (standardQuery, divisionQuery.Where(x => standardQuery.Any(s => s.Id == x.StandardId)));
+
+		var allDivisions = divisionQuery;
+		standardQuery = standardQuery.Where(x => scope.AcademicYearIds.Contains(x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId) &&
+			(scope.WildcardBoardAcademicYearIds.Contains(x.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId) ||
+				scope.WildcardMediumBoardIds.Contains(x.EducationMediumStage.EducationMedium.EducationBoardId) ||
+				scope.WildcardMediumStageMediumIds.Contains(x.EducationMediumStage.EducationMediumId) ||
+				scope.WildcardStandardMediumStageIds.Contains(x.EducationMediumStageId) ||
+				scope.WildcardDivisionStandardIds.Contains(x.Id) ||
+				allDivisions.Any(d => d.StandardId == x.Id && scope.DivisionIds.Contains(d.Id))));
+		return (standardQuery, divisionQuery.Where(x => standardQuery.Any(s => s.Id == x.StandardId &&
+			(scope.WildcardBoardAcademicYearIds.Contains(s.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId) ||
+				scope.WildcardMediumBoardIds.Contains(s.EducationMediumStage.EducationMedium.EducationBoardId) ||
+				scope.WildcardMediumStageMediumIds.Contains(s.EducationMediumStage.EducationMediumId) ||
+				scope.WildcardStandardMediumStageIds.Contains(s.EducationMediumStageId) ||
+				scope.WildcardDivisionStandardIds.Contains(x.StandardId) || scope.DivisionIds.Contains(x.Id)))));
 	}
 }

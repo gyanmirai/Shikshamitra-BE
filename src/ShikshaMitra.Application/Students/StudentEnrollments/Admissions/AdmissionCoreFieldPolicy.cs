@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net.Mail;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Volo.Abp;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
@@ -11,6 +12,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 internal static class AdmissionCoreFieldPolicy
 {
 	public const int CurrentVersion = 1;
+	internal const string GenderOptions = "[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]";
 
 	public static void UpgradeDraft(CreateUpdateAdmissionFormDto input)
 	{
@@ -32,9 +34,7 @@ internal static class AdmissionCoreFieldPolicy
 						: AdmissionJourneyIdentityConfiguration.CompatibleType(new() { FieldType = field.FieldType, OptionsJson = field.OptionsJson }, spec.Key);
 					if (spec.Options != null && !keepChoices)
 						field.OptionsJson = spec.Options;
-					var stepIsHidden = section.StepId.HasValue && input.Sections.Any(other =>
-						other.StepId == section.StepId && !Blank(other.StepVisibilityRuleJson));
-					if (!section.IsRepeatable && Blank(section.VisibilityRuleJson) && Blank(section.StepVisibilityRuleJson) && !stepIsHidden) continue;
+					if (HasAccessiblePlacement(section, input.Sections)) continue;
 					safeSection ??= CreateCoreSection(input);
 					section.Fields.Remove(field);
 					safeSection.Fields.Add(field);
@@ -46,7 +46,11 @@ internal static class AdmissionCoreFieldPolicy
 
 	public static void EnsureParentEmail(int? version, string? email)
 	{
-		if (!version.HasValue) return;
+		if (version.HasValue) EnsureParentEmail(email);
+	}
+
+	public static void EnsureParentEmail(string? email)
+	{
 		if (string.IsNullOrWhiteSpace(email) || !MailAddress.TryCreate(email.Trim(), out var parsed) || !string.Equals(parsed.Address, email.Trim(), StringComparison.OrdinalIgnoreCase))
 			throw new BusinessException(AdmissionApplicationErrorCodes.ValidationFailed, "Enter a valid parent email address.").WithData("Fields", "Guardian.Email");
 	}
@@ -66,10 +70,10 @@ internal static class AdmissionCoreFieldPolicy
 	[
 		new("Applicant.DateOfBirth", "DATE_OF_BIRTH", "Date of birth", AdmissionFormFieldType.Date),
 		new("Applicant.Gender", "APPLICANT_GENDER", "Gender", AdmissionFormFieldType.Select, true,
-			"[{\"value\":\"Male\",\"label\":\"Male\"},{\"value\":\"Female\",\"label\":\"Female\"},{\"value\":\"Other\",\"label\":\"Other\"}]")
+			GenderOptions)
 	];
 
-	public static void PrepareNew(CreateUpdateAdmissionFormDto input)
+	public static void PrepareNew(CreateUpdateAdmissionFormDto input, IReadOnlySet<string>? guaranteedInheritedKeys = null)
 	{
 		input.CoreFieldPolicyVersion = CurrentVersion;
 		// Only reserved historical starter codes carry known identity semantics. Arbitrary labels never do.
@@ -85,18 +89,25 @@ internal static class AdmissionCoreFieldPolicy
 		if (input.Purpose == AdmissionFormPurpose.Inquiry || input.Inheritance?.Enabled != true)
 			foreach (var section in input.Sections)
 				section.Fields.RemoveAll(field => field.BindingType == AdmissionFormBindingType.System && string.Equals(field.BindingKey, "Applicant.Name", StringComparison.OrdinalIgnoreCase));
-		var missing = specs.Where(spec => !input.Sections.SelectMany(section => section.Fields).Any(field => IsBinding(field, spec.Key))).ToList();
+		foreach (var field in input.Sections.SelectMany(section => section.Fields).Where(field => specs.Any(spec => IsBinding(field, spec.Key))))
+			AdmissionCoreFieldTranslations.FillMissing(field);
+		var missing = specs.Where(spec => guaranteedInheritedKeys?.Contains(spec.Key) != true &&
+			!input.Sections.SelectMany(section => section.Fields).Any(field => IsBinding(field, spec.Key))).ToList();
 		if (missing.Count == 0) return;
 		var core = CreateCoreSection(input);
 		var usedCodes = input.Sections.SelectMany(section => section.Fields).Select(field => field.Code).ToHashSet(StringComparer.OrdinalIgnoreCase);
 		foreach (var spec in missing)
-			core.Fields.Add(new()
+		{
+			var field = new CreateUpdateAdmissionFormFieldDto
 			{
 				Code = UniqueCode(spec.Code, usedCodes), Label = spec.Label,
 				BindingType = AdmissionFormBindingType.System, BindingKey = spec.Key,
 				FieldType = spec.Type, Required = spec.Required,
 				OptionsJson = spec.Options, DisplayOrder = core.Fields.Count
-			});
+			};
+			AdmissionCoreFieldTranslations.FillMissing(field);
+			core.Fields.Add(field);
+		}
 		input.Sections.Insert(0, core);
 	}
 
@@ -116,12 +127,9 @@ internal static class AdmissionCoreFieldPolicy
 				continue;
 			}
 			var (section, field) = matches[0];
-			var stepIsHidden = section.StepId.HasValue && input.Sections.Any(other =>
-				other.StepId == section.StepId && !Blank(other.StepVisibilityRuleJson));
 			if (!string.Equals(field.BindingKey, spec.Key, StringComparison.Ordinal) ||
-				field.FieldType != spec.Type || field.Required != spec.Required || field.ReadOnly || section.IsRepeatable ||
-				!Blank(field.VisibilityRuleJson) || !Blank(field.RequiredRuleJson) || !Blank(section.VisibilityRuleJson) || !Blank(section.StepVisibilityRuleJson) ||
-				stepIsHidden ||
+				field.FieldType != spec.Type || field.Required != spec.Required || field.ReadOnly ||
+				!Blank(field.VisibilityRuleJson) || !Blank(field.RequiredRuleJson) || !HasAccessiblePlacement(section, input.Sections) ||
 				(spec.Key == Relationship.Key && !HasExactChoices(field.OptionsJson, ["father", "mother", "guardian"])))
 				errors.Add("Admissions.FormCoreFieldProtected:" + spec.Key);
 		}
@@ -133,6 +141,37 @@ internal static class AdmissionCoreFieldPolicy
 		var errors = Validate(input, inherited);
 		if (errors.Count > 0) throw new BusinessException(AdmissionFormErrorCodes.InvalidDefinition).WithData("Errors", string.Join(";", errors));
 	}
+
+	public static void EnsureUnchanged(CreateUpdateAdmissionFormDto saved, CreateUpdateAdmissionFormDto proposed)
+	{
+		if (!saved.CoreFieldPolicyVersion.HasValue) return;
+		var protectedKeys = Identity.Concat(saved.Purpose == AdmissionFormPurpose.Inquiry ? [Relationship] : RegistrationIdentity)
+			.Select(spec => spec.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var positions = proposed.Sections.SelectMany(section => section.Fields
+			.Where(field => field.BindingType == AdmissionFormBindingType.System && field.BindingKey != null)
+			.Select(field => (Section: section, Field: field))).ToLookup(item => item.Field.BindingKey!, StringComparer.OrdinalIgnoreCase);
+		foreach (var section in saved.Sections)
+		foreach (var field in section.Fields.Where(item => item.BindingType == AdmissionFormBindingType.System &&
+			item.BindingKey != null && protectedKeys.Contains(item.BindingKey)))
+		{
+			var matches = positions[field.BindingKey!].ToList();
+			if (matches.Count == 1 && HasAccessiblePlacement(matches[0].Section, proposed.Sections) &&
+				JsonNode.DeepEquals(LockedSettings(field), LockedSettings(matches[0].Field))) continue;
+			throw new BusinessException(AdmissionFormErrorCodes.InvalidDefinition)
+				.WithData("Errors", "Admissions.FormCoreFieldProtected:" + field.BindingKey);
+		}
+	}
+
+	private static bool HasAccessiblePlacement(CreateUpdateAdmissionFormSectionDto section, IEnumerable<CreateUpdateAdmissionFormSectionDto> sections) =>
+		!section.IsRepeatable && Blank(section.VisibilityRuleJson) && Blank(section.StepVisibilityRuleJson) &&
+		(!section.StepId.HasValue || !sections.Any(other => other.StepId == section.StepId && !Blank(other.StepVisibilityRuleJson)));
+
+	private static JsonNode? LockedSettings(CreateUpdateAdmissionFormFieldDto field) => JsonSerializer.SerializeToNode(new
+	{
+		field.Code, field.FieldType, field.BindingType, field.BindingKey,
+		field.DefaultValue, field.OptionsJson, field.Required, field.ReadOnly, field.ValidationJson,
+		field.VisibilityRuleJson, field.RequiredRuleJson
+	});
 
 	public static bool IsGuaranteed(AdmissionFormDto form, string bindingKey) => form.Sections.Any(section =>
 		!section.IsRepeatable && Blank(section.VisibilityRuleJson) && Blank(section.StepVisibilityRuleJson) &&
@@ -147,12 +186,20 @@ internal static class AdmissionCoreFieldPolicy
 	private static bool IsBinding(CreateUpdateAdmissionFormFieldDto field, string key) => field.BindingType == AdmissionFormBindingType.System && string.Equals(field.BindingKey, key, StringComparison.OrdinalIgnoreCase);
 	private static bool Blank(string? value) => string.IsNullOrWhiteSpace(value);
 
-	private static CreateUpdateAdmissionFormSectionDto CreateCoreSection(CreateUpdateAdmissionFormDto input) => new()
+	private static CreateUpdateAdmissionFormSectionDto CreateCoreSection(CreateUpdateAdmissionFormDto input)
 	{
-		Code = UniqueCode("CORE_DETAILS", input.Sections.Select(section => section.Code).ToHashSet(StringComparer.OrdinalIgnoreCase)),
-		Name = "Student and parent details",
-		DisplayOrder = input.Sections.Count == 0 ? 0 : input.Sections.Min(section => section.DisplayOrder) - 1
-	};
+		// System materialization may add the leading section only when creating a new draft.
+		// The editor requires a nonnegative order and the source's relative order must survive.
+		var order = 1;
+		foreach (var section in input.Sections.OrderBy(section => section.DisplayOrder).ToList())
+			section.DisplayOrder = order++;
+		return new()
+		{
+			Code = UniqueCode("CORE_DETAILS", input.Sections.Select(section => section.Code).ToHashSet(StringComparer.OrdinalIgnoreCase)),
+			Name = "Student and parent details",
+			DisplayOrder = 0
+		};
+	}
 
 	private static string UniqueCode(string proposed, ISet<string> used)
 	{

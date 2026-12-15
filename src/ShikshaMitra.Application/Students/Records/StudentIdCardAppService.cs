@@ -88,9 +88,10 @@ public partial class StudentIdCardAppService(IRepository<StudentIdCard, Guid> ca
 				sequence = numbers.Select(n => int.TryParse(n[prefix.Length..], out var parsed) ? parsed : 0).DefaultIfEmpty().Max();
 			}
 			sequences[prefix] = ++sequence;
-			var frozen = await CaptureIdentityTemplateAsync(template, snapshot, identitySnapshots, fitStudentName: assignmentFingerprint != null);
+			var cardNumber = $"{prefix}{sequence:000000}";
+			var frozen = await CaptureIdentityTemplateAsync(template, snapshot, identitySnapshots, forAssignment: assignmentFingerprint != null, cardNumber: cardNumber);
 			if (assignmentFingerprint != null) snapshot.Fields[AssignmentFingerprintField] = assignmentFingerprint;
-			var card = new StudentIdCard(GuidGenerator.Create(), CurrentTenant.Id!.Value, studentId, $"{prefix}{sequence:000000}", key,
+			var card = new StudentIdCard(GuidGenerator.Create(), CurrentTenant.Id!.Value, studentId, cardNumber, key,
 				JsonSerializer.Serialize(snapshot.Fields, JsonOptions), JsonSerializer.Serialize(frozen, JsonOptions), Clock.Now, CurrentUser.Id!.Value, snapshot.AcademicYearId);
 			await cards.InsertAsync(card); await AddEventAsync(card, "Issued", null); result.Add(Map(card));
 		}

@@ -46,39 +46,38 @@ public class FinanceSetupAccess(
 		FinancePermissions.Accounts_Reconciliation.View,
 		FinancePermissions.Auditing.View
 	];
+	private static readonly string[] GuidePermissions = Policies.Values
+		.SelectMany(policy => new[] { policy.View, policy.Add, policy.Edit }).OfType<string>()
+		.Concat(OperationalViews).Distinct(StringComparer.Ordinal).ToArray();
 
 	public async Task<Guid> RequireIdentityAsync()
 	{
 		if (!CurrentUser.IsAuthenticated || CurrentTenant.Id is not Guid tenantId || CurrentUser.TenantId != tenantId || CurrentUser.Id is not Guid actorId)
 			throw new AbpAuthorizationException();
-		var actor = await users.FindAsync(actorId);
+		var actor = await users.FindAsync(actorId, includeDetails: false);
 		if (actor?.TenantId != tenantId || !actor.IsActive) throw new AbpAuthorizationException();
 		return tenantId;
 	}
 
-	public async Task<List<FinanceSetupSettingStateDto>> ReadPermissionsAsync()
+	public async Task<List<FinanceSetupSettingStateDto>> RequireGuidePermissionsAsync()
 	{
+		var grants = (await permissions.IsGrantedAsync(GuidePermissions)).Result;
+		bool IsGranted(string permission) => grants.GetValueOrDefault(permission) == PermissionGrantResult.Granted;
+
 		var result = new List<FinanceSetupSettingStateDto>();
 		foreach (var (key, policy) in Policies)
 		{
-			var view = await permissions.IsGrantedAsync(policy.View);
+			var view = IsGranted(policy.View);
 			result.Add(new() { Key = key, CanView = view,
-				CanManage = view && (await permissions.IsGrantedAsync(policy.Add) || policy.Edit != null && await permissions.IsGrantedAsync(policy.Edit)) });
+				CanManage = view && (IsGranted(policy.Add) || policy.Edit != null && IsGranted(policy.Edit)) });
 		}
+		if (!result.Any(setting => setting.CanView) && !OperationalViews.Any(IsGranted))
+			throw new AbpAuthorizationException();
 		return result;
 	}
 
-	public async Task RequireGuidePermissionAsync()
+	internal async Task<AcademicYear> LoadContextAsync(Guid yearId, Guid tenantId)
 	{
-		if ((await ReadPermissionsAsync()).Any(x => x.CanView)) return;
-		foreach (var permission in OperationalViews)
-			if (await permissions.IsGrantedAsync(permission)) return;
-		throw new AbpAuthorizationException();
-	}
-
-	public async Task<AcademicYear> LoadContextAsync(Guid yearId)
-	{
-		var tenantId = await RequireIdentityAsync();
 		var year = await years.FindAsync(x => x.Id == yearId && x.TenantId == tenantId) ?? throw new EntityNotFoundException(typeof(AcademicYear), yearId);
 		await scopeAccess.EnsureCollectionYearAccessibleAsync(yearId);
 		return year;

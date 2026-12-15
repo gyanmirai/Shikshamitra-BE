@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
@@ -23,24 +24,50 @@ public class FinanceExcelService : ITransientDependency
         }
         sheet.Row(1).Style.Font.Bold = true;
         sheet.SheetView.FreezeRows(1);
+        var headings = new Dictionary<int, List<(string Label, int Depth)>>();
+        if (data.Grouping is { } grouping)
+            AddHeadings(grouping.Groups, 0);
+
+        var worksheetRow = 2;
         for (var rowIndex = 0; rowIndex < data.Rows.Count; rowIndex++)
         {
+            if (headings.TryGetValue(rowIndex, out var section))
+                foreach (var (label, depth) in section)
+                {
+                    var heading = sheet.Cell(worksheetRow++, 1);
+                    heading.Value = label;
+                    heading.Style.Font.Bold = true;
+                    heading.Style.Alignment.Indent = depth;
+                }
+
             var row = data.Rows[rowIndex];
             for (var index = 0; index < data.Columns.Count; index++)
             {
                 var column = data.Columns[index];
                 if (!row.TryGetValue(column.Id, out var value) || value == null)
                     continue;
-                var cell = sheet.Cell(rowIndex + 2, index + 1);
+                var cell = sheet.Cell(worksheetRow, index + 1);
                 if (column.Kind is "money" or "number" &&
                     decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var amount))
                     cell.Value = (double)amount;
                 else
                     cell.Value = value;
             }
+            worksheetRow++;
         }
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         return Task.FromResult(stream.ToArray());
+
+        void AddHeadings(IReadOnlyList<FinanceReportGroupDto> groups, int depth)
+        {
+            foreach (var group in groups)
+            {
+                if (!headings.TryGetValue(group.StartRow, out var section))
+                    headings[group.StartRow] = section = [];
+                section.Add((group.Label, depth));
+                AddHeadings(group.Children, depth + 1);
+            }
+        }
     }
 }

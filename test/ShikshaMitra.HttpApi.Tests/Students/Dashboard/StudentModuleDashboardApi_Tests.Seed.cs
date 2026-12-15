@@ -8,6 +8,7 @@ using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
@@ -18,7 +19,7 @@ namespace ShikshaMitra.Students.Dashboard;
 public partial class StudentModuleDashboardApi_Tests
 {
 	private async Task<StudentOnboardingCase> SeedCaseAsync(IServiceProvider services, Guid? owner, Guid? completedDivision = null,
-		DashboardAcademicPath? academicPath = null)
+		DashboardAcademicPath? academicPath = null, DateTime? dueAt = null)
 	{
 		var tenant = Guid.Parse(TestAuthHandler.TestTenantId);
 		var path = academicPath ?? new(Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId, Factory.SeededStandardId);
@@ -38,7 +39,7 @@ public partial class StudentModuleDashboardApi_Tests
 		await services.GetRequiredService<IRepository<AdmissionFormDefinition, Guid>>().InsertAsync(form, true);
 		var application = new AdmissionApplication(Guid.NewGuid(), tenant, Guid.NewGuid().ToString("N"), applicant.Id, null, cycle.Id, offering.Id, workflow.Id, form.Id);
 		await services.GetRequiredService<IRepository<AdmissionApplication, Guid>>().InsertAsync(application, true);
-		var item = new StudentOnboardingCase(Guid.NewGuid(), tenant, application.Id, applicant.Id, student.Id, offering.Id, path.YearId, path.BoardId, path.MediumId, path.StageId, path.StandardId, Guid.NewGuid().ToString(), null, DateTime.UtcNow.AddDays(5));
+		var item = new StudentOnboardingCase(Guid.NewGuid(), tenant, application.Id, applicant.Id, student.Id, offering.Id, path.YearId, path.BoardId, path.MediumId, path.StageId, path.StandardId, Guid.NewGuid().ToString(), null, dueAt ?? DateTime.UtcNow.AddDays(5));
 		if (owner.HasValue) item.AssignOwner(owner.Value);
 		await services.GetRequiredService<IRepository<StudentOnboardingCase, Guid>>().InsertAsync(item, true);
 		if (completedDivision.HasValue)
@@ -51,11 +52,12 @@ public partial class StudentModuleDashboardApi_Tests
 		return item;
 	}
 
-	private static async Task<DashboardAcademicPath> CreateDashboardAcademicPathAsync(IServiceProvider services)
+	private static async Task<DashboardAcademicPath> CreateDashboardAcademicPathAsync(IServiceProvider services, DateTime? around = null)
 	{
 		var suffix = Guid.NewGuid().ToString("N")[..8];
 		var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(
-			await services.GetRequiredService<AcademicYearManager>().CreateAsync("Dashboard " + suffix, new DateTime(2026, 4, 1), new DateTime(2027, 3, 31)), true);
+			await services.GetRequiredService<AcademicYearManager>().CreateAsync("Dashboard " + suffix,
+				around?.Date.AddDays(-30) ?? new DateTime(2026, 4, 1), around?.Date.AddDays(30) ?? new DateTime(2027, 3, 31)), true);
 		var board = await services.GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(
 			await services.GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE), true);
 		var medium = await services.GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(
@@ -65,6 +67,12 @@ public partial class StudentModuleDashboardApi_Tests
 		var standard = await services.GetRequiredService<IRepository<Standard, Guid>>().InsertAsync(
 			await services.GetRequiredService<StandardManager>().CreateAsync(stage.Id, "Dashboard class", 5, null), true);
 		return new(year.Id, board.Id, medium.Id, stage.Id, standard.Id);
+	}
+
+	private static async Task<Division> CreateDashboardDivisionAsync(IServiceProvider services, Guid standardId, string name)
+	{
+		var division = await services.GetRequiredService<DivisionManager>().CreateAsync(standardId, name, 100, "DASH");
+		return await services.GetRequiredService<IRepository<Division, Guid>>().InsertAsync(division, true);
 	}
 
 	private sealed record DashboardAcademicPath(Guid YearId, Guid BoardId, Guid MediumId, Guid StageId, Guid StandardId);

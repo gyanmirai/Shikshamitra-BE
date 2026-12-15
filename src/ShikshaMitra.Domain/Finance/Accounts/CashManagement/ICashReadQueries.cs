@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Finance.Accounts.Incomes;
 
 namespace ShikshaMitra.Finance.Accounts.CashManagement;
 
@@ -9,10 +10,11 @@ namespace ShikshaMitra.Finance.Accounts.CashManagement;
 public interface ICashReadQueries
 {
 	Task<CashBalanceFacts> SummarizeAsync(IQueryable<CashCollection> query);
-	Task<CashActivityFacts> SummarizeActivityAsync(IQueryable<CashCollection> query, DateTimeOffset? start, DateTimeOffset? end);
+	Task<CashActivityFacts> SummarizeActivityAsync(IQueryable<CashCollection> query, IQueryable<Transaction>? unlinkedCashRefunds,
+		DateTimeOffset? start, DateTimeOffset? end);
 	Task<IQueryable<CashCollection>> FilterCollectionPeriodAsync(IQueryable<CashCollection> query, DateTimeOffset start, DateTimeOffset end);
 	Task<(IReadOnlyList<CashExpenseFact> Items, int TotalCount)> ReadExpensesAsync(IQueryable<CashCollection> query,
-		DateTimeOffset? start, DateTimeOffset? end, int skip, int take);
+		IQueryable<Transaction>? unlinkedCashRefunds, DateTimeOffset? start, DateTimeOffset? end, int skip, int take);
 }
 
 public sealed class CashBalanceFacts
@@ -27,4 +29,4 @@ public sealed class CashBalanceFacts
 }
 
 public sealed record CashActivityFacts(decimal Collected, decimal Spent, decimal Deposited);
-public sealed record CashExpenseFact(Guid Id, string Name, decimal Amount, DateTimeOffset PaymentDate, string SourceReference);
+public sealed record CashExpenseFact(Guid Id, string Name, decimal Amount, DateTimeOffset PaymentDate, string? SourceReference);

@@ -25,6 +25,7 @@ public class RunPayrollRequestValidator : AbstractValidator<RunPayrollRequest>
 	public RunPayrollRequestValidator()
 	{
 		RuleFor(x => x.PreviewRunId).NotEmpty();
+		RuleFor(x => x.OperationId).NotEmpty().When(x => x.OperationId.HasValue);
 		RuleFor(x => x.EmployeeIds).NotEmpty();
 		RuleFor(x => x.Month)
 			.NotEmpty()

@@ -32,27 +32,6 @@ internal static class EmployeeLeaveSqlitePageQuery
 		return PageRows(ApplyFilters(filtered, filters, search, employeeId, employeeIds), skip, take);
 	}
 
-	public static async Task<(int TotalCount, List<Guid> PageIds)> GetCalendarPageAsync(
-		IQueryable<EmployeeLeave> dbSet,
-		DateTimeOffset rs,
-		DateTimeOffset re,
-		LeaveManagementListFilters filters,
-		string? search,
-		int skip,
-		int take,
-		Guid? employeeId,
-		IReadOnlyCollection<Guid>? employeeIds,
-		CancellationToken cancellationToken)
-	{
-		var rows = await ReadRowsAsync(dbSet, cancellationToken);
-		var filtered = rows.Where(r =>
-			r.AcademicYearId == filters.AcademicYearId &&
-			r.StartDate <= re &&
-			r.EndDate >= rs);
-
-		return PageRows(ApplyFilters(filtered, filters, search, employeeId, employeeIds), skip, take);
-	}
-
 	private static async Task<List<EmployeeLeavePageRow>> ReadRowsAsync(
 		IQueryable<EmployeeLeave> dbSet,
 		CancellationToken cancellationToken)
@@ -62,7 +41,6 @@ internal static class EmployeeLeaveSqlitePageQuery
 				x.Id,
 				x.EmployeeId,
 				x.StartDate,
-				x.EndDate,
 				x.CreationTime,
 				x.Description,
 				x.Status,
@@ -142,7 +120,6 @@ internal sealed record EmployeeLeavePageRow(
 	Guid Id,
 	Guid EmployeeId,
 	DateTimeOffset StartDate,
-	DateTimeOffset EndDate,
 	DateTime CreationTime,
 	string? Description,
 	EmployeeLeaveStatusType Status,

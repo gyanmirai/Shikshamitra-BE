@@ -130,7 +130,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         }))!;
 
     [Fact]
-    public async Task Revision_Request_Replay_Returns_Its_Canonical_Draft_And_New_Keys_Create_Separate_Drafts()
+    public async Task Revision_Request_Replay_Returns_Its_Canonical_Record_And_New_Keys_Can_Reuse_The_Original_Publication()
     {
         using var reviewer = Reviewer(); using var tenant = _currentTenant.Change(TestTenantId);
         var (metadata, standard, candidate) = await ReadyCandidateAsync();
@@ -153,8 +153,21 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         replay = await _feeStructures.CreateRevisionAsync(published.Id, RevisionCommand(key, published.ConcurrencyStamp));
         replay.Status.ShouldBe(FeeStructureStatus.Locked);
         replay.ConcurrencyStamp.ShouldBe(publishedRevision.ConcurrencyStamp);
-        (await Should.ThrowAsync<BusinessException>(() => _feeStructures.CreateRevisionAsync(published.Id,
-            RevisionCommand(Guid.NewGuid(), published.ConcurrencyStamp)))).Code.ShouldBe(FeeStructureErrorCodes.ConcurrencyConflict);
+        var nextKey = Guid.NewGuid();
+        var nextCommand = RevisionCommand(nextKey, published.ConcurrencyStamp);
+        var next = await _feeStructures.CreateRevisionAsync(published.Id, nextCommand);
+        next.Id.ShouldBe(nextKey);
+        next.PreviousRevisionId.ShouldBe(published.Id);
+        next.RevisionRootId.ShouldBe(published.RevisionRootId);
+        next.RevisionNumber.ShouldBe(4);
+        next.Status.ShouldBe(FeeStructureStatus.Unlocked);
+        next.FeeHeads.Single().Amount.ShouldBe(published.FeeHeads.Single().Amount);
+        next.FeeHeads.Single().Amount.ShouldNotBe(publishedRevision.FeeHeads.Single().Amount);
+        (await _feeStructures.CreateRevisionAsync(published.Id, nextCommand)).Id.ShouldBe(next.Id);
+        var rows = (await _feeStructures.GetByStandardAsync(standard)).StandardFeeStructures;
+        rows.Count.ShouldBe(4);
+        rows.Single(x => x.Id == published.Id).ConcurrencyStamp.ShouldBe(published.ConcurrencyStamp);
+        rows.Single(x => x.Id == publishedRevision.Id).ConcurrencyStamp.ShouldBe(publishedRevision.ConcurrencyStamp);
     }
 
     [Theory]

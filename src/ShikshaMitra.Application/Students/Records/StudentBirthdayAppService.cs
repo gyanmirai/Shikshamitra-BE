@@ -23,6 +23,35 @@ public class StudentBirthdayAppService(
 {
 	public async Task<StudentBirthdayPageDto> GetListAsync(StudentBirthdayQueryDto input)
 	{
+		var (result, roster) = await GetRosterAsync(input);
+		if (roster == null) return result;
+
+		result.TotalCount = await AsyncExecuter.LongCountAsync(roster.Occurrences);
+		if (input.SkipCount >= result.TotalCount) return result;
+
+		var page = await AsyncExecuter.ToListAsync(StudentBirthdayOccurrences.InRosterOrder(roster.Occurrences)
+			.Skip(input.SkipCount).Take(input.MaxResultCount));
+		var readableIds = await ReadableProfileIdsAsync(roster.Population, page.Select(row => row.StudentId).Distinct().ToArray(), roster.Policy);
+		result.Items = page.Select(row => new StudentBirthdayOccurrenceDto
+		{
+			StudentId = row.StudentId,
+			StudentName = row.StudentName,
+			StandardName = row.StandardName,
+			DivisionName = row.DivisionName,
+			OccurrenceDate = StudentBirthdayOccurrences.FromDateKey(row.DateKey),
+			CanOpenProfile = readableIds.Contains(row.StudentId)
+		}).ToList();
+		return result;
+	}
+
+	internal async Task<IQueryable<StudentBirthdayOccurrences.Occurrence>?> GetReportOccurrencesAsync(StudentBirthdayQueryDto input, Guid[]? studentIds)
+	{
+		var (_, roster) = await GetRosterAsync(input, studentIds);
+		return roster?.Occurrences;
+	}
+
+	private async Task<(StudentBirthdayPageDto Result, BirthdayRoster? Roster)> GetRosterAsync(StudentBirthdayQueryDto input, Guid[]? studentIds = null)
+	{
 		await AuthorizationService.CheckAsync(BirthdayPermissions.View);
 		var schoolDate = DateOnly.FromDateTime(AdmissionCycleWindowEvaluator.GetInstitutionDate(AdmissionEventUtcTime.Normalize(Clock.Now)));
 		var (start, end) = StudentBirthdayOccurrences.ResolveRange(input, schoolDate);
@@ -31,10 +60,10 @@ public class StudentBirthdayAppService(
 			throw new BusinessException(StudentRecordsErrorCodes.InvalidBirthdayQuery);
 
 		var result = new StudentBirthdayPageDto { SchoolDate = schoolDate, StartDate = start, EndDate = end };
-		var context = await GetContextAsync(input.AcademicYearId);
-		if (context == null) return result;
+		var context = await GetContextAsync(input.AcademicYearId, input.AssignedOnly);
+		if (context == null) return (result, null);
 		ValidateHierarchy(input, context.Options);
-		if (!context.OfficeScope && context.Options.Divisions.Count == 0) return result;
+		if (!context.OfficeScope && context.Options.Divisions.Count == 0) return (result, null);
 
 		var population = await directory.GetPopulationAsync(new StudentDirectoryRequest
 		{
@@ -52,35 +81,20 @@ public class StudentBirthdayAppService(
 			population = population.Where(student => student.DivisionId.HasValue && Enumerable.Contains(divisionIds, student.DivisionId.Value)
 				&& student.Division != null && student.Division.StandardId == student.StandardId);
 		}
+		if (studentIds != null) population = population.Where(student => Enumerable.Contains(studentIds, student.Id));
 
 		var occurrences = StudentBirthdayOccurrences.Query(population, schoolDate, start, end, search);
-		result.TotalCount = await AsyncExecuter.LongCountAsync(occurrences);
-		if (input.SkipCount >= result.TotalCount) return result;
-
-		var page = await AsyncExecuter.ToListAsync(occurrences
-			.OrderBy(row => row.DateKey).ThenBy(row => row.StudentName).ThenBy(row => row.StudentId)
-			.Skip(input.SkipCount).Take(input.MaxResultCount));
-		var readableIds = await ReadableProfileIdsAsync(population, page.Select(row => row.StudentId).Distinct().ToArray(), context.Policy);
-		result.Items = page.Select(row => new StudentBirthdayOccurrenceDto
-		{
-			StudentId = row.StudentId,
-			StudentName = row.StudentName,
-			StandardName = row.StandardName,
-			DivisionName = row.DivisionName,
-			OccurrenceDate = new DateOnly(row.DateKey / 10000, row.DateKey / 100 % 100, row.DateKey % 100),
-			CanOpenProfile = readableIds.Contains(row.StudentId)
-		}).ToList();
-		return result;
+		return (result, new BirthdayRoster(population, occurrences, context.Policy));
 	}
 
-	public async Task<StudentDirectoryOptionsDto> GetOptionsAsync(Guid academicYearId)
+	public async Task<StudentDirectoryOptionsDto> GetOptionsAsync(Guid academicYearId, bool assignedOnly = false)
 	{
 		await AuthorizationService.CheckAsync(BirthdayPermissions.View);
-		var context = await GetContextAsync(academicYearId);
+		var context = await GetContextAsync(academicYearId, assignedOnly);
 		return context?.Options ?? new StudentDirectoryOptionsDto();
 	}
 
-	private async Task<BirthdayContext?> GetContextAsync(Guid yearId)
+	private async Task<BirthdayContext?> GetContextAsync(Guid yearId, bool assignedOnly)
 	{
 		await access.EnsureActiveActorAsync();
 		if (yearId == Guid.Empty) throw new BusinessException(StudentRecordsErrorCodes.InvalidBirthdayQuery);
@@ -90,7 +104,7 @@ public class StudentBirthdayAppService(
 		if (options.AcademicYears.Count == 0) return null;
 		var policy = (await policies.ResolveAsync(yearId)).Policy;
 		if (policy.IsMasked("Identity", await access.GetDatabaseRoleNamesAsync())) throw new AbpAuthorizationException();
-		var officeScope = await AuthorizationService.IsGrantedAsync(BirthdayPermissions.OfficeScopeView);
+		var officeScope = !assignedOnly && await AuthorizationService.IsGrantedAsync(BirthdayPermissions.OfficeScopeView);
 
 		if (!officeScope)
 		{
@@ -134,4 +148,5 @@ public class StudentBirthdayAppService(
 	}
 
 	private sealed record BirthdayContext(StudentDirectoryOptionsDto Options, StudentRecordsPolicy Policy, bool OfficeScope);
+	private sealed record BirthdayRoster(IQueryable<Student> Population, IQueryable<StudentBirthdayOccurrences.Occurrence> Occurrences, StudentRecordsPolicy Policy);
 }

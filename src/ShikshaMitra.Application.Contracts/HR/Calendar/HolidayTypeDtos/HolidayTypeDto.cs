@@ -11,4 +11,6 @@ public class HolidayTypeDto
     public string Name { get; set; } = string.Empty;
     public string Color { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public bool IsActive { get; set; }
+    public bool IsDefault { get; set; }
 }

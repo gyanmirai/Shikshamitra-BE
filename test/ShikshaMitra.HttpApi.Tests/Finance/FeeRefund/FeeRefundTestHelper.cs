@@ -54,7 +54,7 @@ public static class FeeRefundTestHelper
     public static Guid DefaultStandardId { get; set; }
     public static Guid DefaultDivisionId { get; set; }
 
-    public static async Task<Guid> SeedStudentOnlyAsync(IServiceProvider services)
+    public static async Task<Guid> SeedStudentOnlyAsync(IServiceProvider services, string? grNumber = null)
     {
         var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
         using var scope = services.CreateScope();
@@ -69,6 +69,7 @@ public static class FeeRefundTestHelper
             DefaultBoardId, DefaultMediumId, DefaultMediumStageId, DefaultStandardId,
             DefaultDivisionId, DateTimeOffset.UtcNow.AddYears(-12), GenderEnum.Male,
             TestDataHelper.UniquePhone());
+        if (grNumber != null) student.AssignGrNumber(grNumber);
         await students.InsertAsync(student, autoSave: false);
         await uow.CompleteAsync();
         return id;
@@ -271,17 +272,19 @@ public static class FeeRefundTestHelper
         double feeAmount = 1000d,
         IReadOnlyCollection<RefundPayoutMethod>? allowedPayoutMethods = null, bool includePaidCharges = false, bool allowPartialRefund = true, bool includePaidLateFee = false,
         double lateFeeAmount = 0, decimal? maximumPerRequest = null, Guid? expenseCategoryId = null, Guid? payingBankAccountId = null,
-        bool splitAcrossReceipts = false, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false)
+        bool splitAcrossReceipts = false, decimal? maximumPerStudentYear = null, bool attachCollectionPolicy = false,
+        string? grNumber = null, bool pendingVerification = false)
     {
-        var studentId = await SeedStudentOnlyAsync(services);
+        var studentId = await SeedStudentOnlyAsync(services, grNumber);
         var feeHeadId = await SeedFeeHeadAsync(services);
 
         // Seed DueFee record first
         var dueFeeId = await FeeCollectionTestHelper.SeedDueFeeAsync(services, studentId, feeHeadId, feeAmount);
         await AttachRefundPolicyAsync(services, studentId, dueFeeId, allowedPayoutMethods, includePaidCharges, allowPartialRefund, includePaidLateFee, maximumPerRequest, expenseCategoryId, payingBankAccountId, maximumPerStudentYear, attachCollectionPolicy);
 
-        await SeedSettledCollectionAsync(services, studentId, dueFeeId, splitAcrossReceipts ? feeAmount / 2 : feeAmount, lateFeeAmount);
-        if (splitAcrossReceipts) await SeedSettledCollectionAsync(services, studentId, dueFeeId, feeAmount / 2);
+        await SeedPrincipalCollectionAsync(services, studentId, dueFeeId,
+            splitAcrossReceipts ? feeAmount / 2 : feeAmount, lateFeeAmount, pendingVerification);
+        if (splitAcrossReceipts) await SeedPrincipalCollectionAsync(services, studentId, dueFeeId, feeAmount / 2, pendingVerification: pendingVerification);
 
         return (studentId, dueFeeId);
     }
@@ -347,8 +350,8 @@ public static class FeeRefundTestHelper
         return (account.Id, due.Id, receipt.Id, allocation.Id);
     }
 
-    private static async Task SeedSettledCollectionAsync(IServiceProvider services, Guid studentId,
-        Guid dueFeeId, double feeAmount, double lateFeeAmount = 0)
+    private static async Task SeedPrincipalCollectionAsync(IServiceProvider services, Guid studentId,
+        Guid dueFeeId, double feeAmount, double lateFeeAmount = 0, bool pendingVerification = false)
     {
         var tenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
         using var scope = services.CreateScope();
@@ -367,7 +370,8 @@ public static class FeeRefundTestHelper
         var settledTotal = ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.FromLegacyDouble(feeAmount)
             + ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.FromLegacyDouble(lateFeeAmount);
         var collection = new FeeRecordMetadata(collectionId, tenantId, studentId,
-            DefaultAcademicYearId, ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.ToLegacyDouble(settledTotal), receiptNumber, FeeCollectionStatus.Paid);
+            DefaultAcademicYearId, ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.ToLegacyDouble(settledTotal),
+            receiptNumber, pendingVerification ? FeeCollectionStatus.InReconciliation : FeeCollectionStatus.Paid);
         var allocation = new FeeCollectionDueFeeAllocation(Guid.NewGuid(), tenantId,
             collectionId, dueFeeId, feeAmount);
         var receipt = new FeePaymentReceipt(Guid.NewGuid())
@@ -375,9 +379,9 @@ public static class FeeRefundTestHelper
             TenantId = tenantId,
             FeeCollectionTransactionId = collectionId,
             ReceiptNumber = receiptNumber,
-            ReceiptKind = FeeReceiptKind.FinalFee,
+            ReceiptKind = pendingVerification ? FeeReceiptKind.ProvisionalFee : FeeReceiptKind.FinalFee,
             ReceiptScope = FeeReceiptScope.Fee,
-            VerificationStatus = FeeReceiptVerificationStatus.Verified,
+            VerificationStatus = pendingVerification ? FeeReceiptVerificationStatus.PendingVerification : FeeReceiptVerificationStatus.Verified,
             TotalPaidAmount = settledTotal,
             StudentId = studentId,
             AcademicYearId = DefaultAcademicYearId,

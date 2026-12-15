@@ -12,11 +12,11 @@ public partial class CommunicationAppService
 	private const string InquiryQualificationSource = "AdmissionInquiryQualification";
 
 	private async Task<bool> HasWithdrawnInquiryConsentAsync(CommunicationRecipientSnapshot recipient,
-		CommunicationChannelType channel, string destination)
+		CommunicationChannelType channel, string destination, Guid? relatedInquiryId = null)
 	{
 		var query = await _consentRecordRepository.GetQueryableAsync();
 		return await AsyncExecuter.AnyAsync(query.Where(item => item.Channel == channel &&
-			item.Destination == destination && item.RecipientId == recipient.RecipientId &&
+			item.Destination == destination && (item.RecipientId == recipient.RecipientId || relatedInquiryId.HasValue && item.RecipientId == relatedInquiryId) &&
 			(item.Status == CommunicationConsentStatus.OptedOut || item.Status == CommunicationConsentStatus.Revoked)));
 	}
 

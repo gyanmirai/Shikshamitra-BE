@@ -221,12 +221,14 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 	private async Task<AdmissionOffering> SeedAdmissionReturnConcurrencyOfferingAsync(Fixture fixture, AdmissionEntryMode mode) => await InTenantAsync(async services =>
 	{
 		var today = AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow);
-		var cycle = new AdmissionCycle(Guid.NewGuid(), TenantId, "Provider return " + mode, "PG_RETURN_" + mode, fixture.SourceYear, today.AddDays(-5), today.AddDays(30));
+		var fixtureKey = Guid.NewGuid().ToString("N")[..12];
+		var returnCode = "PG_RETURN_" + fixtureKey;
+		var cycle = new AdmissionCycle(Guid.NewGuid(), TenantId, "Provider return " + mode, returnCode, fixture.SourceYear, today.AddDays(-5), today.AddDays(30));
 		cycle.Publish(Guid.Parse(ShikshaMitra.Infrastructure.Auth.TestAuthHandler.TestUserId), DateTime.UtcNow);
 		await services.GetRequiredService<IRepository<AdmissionCycle, Guid>>().InsertAsync(cycle, true);
 		var forms = services.GetRequiredService<IRepository<AdmissionFormDefinition, Guid>>();
-		var inquiryForm = new AdmissionFormDefinition(Guid.NewGuid(), TenantId, "Return inquiry " + mode, "RETURN_INQUIRY_" + mode, AdmissionFormLayoutType.SinglePage, purpose: AdmissionFormPurpose.Inquiry);
-		var registrationForm = new AdmissionFormDefinition(Guid.NewGuid(), TenantId, "Return registration " + mode, "RETURN_REG_" + mode, AdmissionFormLayoutType.SinglePage);
+		var inquiryForm = new AdmissionFormDefinition(Guid.NewGuid(), TenantId, "Return inquiry " + mode, "RETURN_INQUIRY_" + fixtureKey, AdmissionFormLayoutType.SinglePage, purpose: AdmissionFormPurpose.Inquiry);
+		var registrationForm = new AdmissionFormDefinition(Guid.NewGuid(), TenantId, "Return registration " + mode, "RETURN_REG_" + fixtureKey, AdmissionFormLayoutType.SinglePage);
 		foreach (var form in new[] { inquiryForm, registrationForm })
 		{
 			form.Publish(null);
@@ -236,7 +238,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 			await services.GetRequiredService<IRepository<AdmissionFormFieldDefinition, Guid>>().InsertAsync(new(Guid.NewGuid(), form.Id, section.Id,
 				"NOTES", "Additional notes", AdmissionFormFieldType.Text, AdmissionFormBindingType.Custom, null, false, false, 0, null, null, null, null, null), true);
 		}
-		var workflow = new AdmissionWorkflowDefinition(Guid.NewGuid(), TenantId, "Provider return " + mode, "PG_RETURN_" + mode);
+		var workflow = new AdmissionWorkflowDefinition(Guid.NewGuid(), TenantId, "Provider return " + mode, returnCode);
 		workflow.Publish(null);
 		await services.GetRequiredService<IRepository<AdmissionWorkflowDefinition, Guid>>().InsertAsync(workflow, true);
 		var formStage = new AdmissionWorkflowStageDefinition(Guid.NewGuid(), workflow.Id, "FORM", "Registration", AdmissionWorkflowStageType.Form, 0, true, false, null,
@@ -246,7 +248,7 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		await stages.InsertAsync(formStage, true); await stages.InsertAsync(done, true);
 		await services.GetRequiredService<IRepository<AdmissionWorkflowTransitionDefinition, Guid>>().InsertAsync(new(Guid.NewGuid(), workflow.Id, formStage.Id, done.Id, 1, isDefault: true), true);
 		var offering = new AdmissionOffering(Guid.NewGuid(), TenantId, cycle.Id, null, factory.SeededBoardId, factory.SeededMediumId,
-			factory.SeededMediumStageId, factory.SeededStandardId, "PG_RETURN_" + mode, true, null, null, entryMode: mode);
+			factory.SeededMediumStageId, factory.SeededStandardId, returnCode, true, null, null, entryMode: mode);
 		offering.ConfigureReferences(workflow.Id, mode == AdmissionEntryMode.Inquiry ? inquiryForm.Id : null, registrationForm.Id);
 		await services.GetRequiredService<IRepository<AdmissionOffering, Guid>>().InsertAsync(offering, true);
 		return offering;

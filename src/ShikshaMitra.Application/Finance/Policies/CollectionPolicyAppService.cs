@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using System;
+using ShikshaMitra.Finance.Audit;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -182,10 +183,21 @@ public class CollectionPolicyAppService(
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]
+	public async Task<FinancePolicyVersionImpactDto> GetVersionImpactAsync(Guid id)
+	{
+		var entity = await GetEntityOrThrowAsync(id);
+		return await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+			.PreviewAsync("collection", id, entity.AcademicYearId, entity.Version);
+	}
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Policies_CollectionPolicy.Add)]
 	[UnitOfWork(isTransactional: true)]
 	public async Task<CollectionPolicyDto> UpdateAsync(Guid id, CreateUpdateCollectionPolicyDto input)
 	{
 		var entity = await GetEntityOrThrowAsync(id);
+		var adoptVersion = input.UpdateDraftUses || input.UpdateExistingUses;
+		FinancePolicyVersionUses.CheckExpectedVersion(input.ExpectedPolicyVersion, entity.Version, adoptVersion,
+			ShikshaMitra.Finance.Fees.Settings.FeeStructures.FeeStructureErrorCodes.ConcurrencyConflict);
 
 		if (entity.AcademicYearId != input.AcademicYearId)
 		{
@@ -222,6 +234,11 @@ public class CollectionPolicyAppService(
 
 		var dto = CollectionPolicyMapping.ToDto(entity);
 		await WriteVersionAsync(entity, "edited", input.ChangeReason);
+		if (adoptVersion)
+			await LazyServiceProvider.LazyGetRequiredService<FinancePolicyVersionUses>()
+				.ApplyAsync("collection", id, entity.AcademicYearId, entity.Version,
+					input.ExpectedDraftUseCount, input.UpdateExistingUses, input.ExpectedPublishedUseCount,
+					input.ExistingUsesChangeReason ?? input.ChangeReason);
 		return dto;
 	}
 
@@ -294,10 +311,6 @@ public class CollectionPolicyAppService(
 		if (entity.IsDefault)
 			throw new BusinessException(CollectionPolicyErrorCodes.DefaultPolicyCannotBeRemoved);
 
-		if ((await GetUsageCountsAsync(new[] { id })).Contains(id))
-		{
-			throw new BusinessException(CollectionPolicyErrorCodes.PolicyInUse);
-		}
 		entity.Archive();
 		await repository.UpdateAsync(entity, autoSave: true);
 		await WriteVersionAsync(entity, "archived");
@@ -564,5 +577,7 @@ public class CollectionPolicyAppService(
 			changeReason);
 
 		await versionRepository.InsertAsync(version, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(entity.AcademicYearId,
+			FinanceAuditEntityTypes.CollectionPolicy, entity.Id, "Collection policy", FinanceAuditActions.Update, $"Policy {changeAction}.");
 	}
 }

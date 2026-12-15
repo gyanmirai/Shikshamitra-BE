@@ -47,6 +47,23 @@ public class AdmissionDocumentCommandService(IRepository<AdmissionDocumentEviden
 		return await SaveAsync(context, row, "AdmissionDocumentWaived");
 	}
 
+	public async Task<AdmissionDocumentVerificationDto> RecordPhysicalReceiptAsync(Guid applicationId, Guid stageId, string code, AdmissionDocumentActionInput input)
+	{
+		var (context, item) = await PrepareAsync(applicationId, stageId, code, input);
+		var name = string.Join(" ", new[] { CurrentUser.Name, CurrentUser.SurName }.Where(value => !string.IsNullOrWhiteSpace(value)));
+		var receipt = new AdmissionDocumentPhysicalReceipt(Actor(), string.IsNullOrEmpty(name) ? CurrentUser.UserName : name, DateTime.UtcNow);
+		if (context.Application.RecordPhysicalDocumentReceipt(stageId, item.Requirement.Code, receipt))
+		{
+			await applications.UpdateAsync(context.Application, false);
+			await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity(
+				"AdmissionDocumentPhysicalCopyReceived", $"{item.Requirement.Name}: physical copy received.",
+				context.Application.ApplicantId, applicationId,
+				metadataJson: JsonSerializer.Serialize(new { StageInstanceId = stageId, RequirementCode = item.Requirement.Code, Receipt = receipt })), false);
+			await CurrentUnitOfWork!.SaveChangesAsync();
+		}
+		return await reader.GetAsync(applicationId, stageId);
+	}
+
 	public async Task<AdmissionDocumentVerificationDto> ReviewAsync(Guid id, AdmissionDocumentReviewInput input, bool onboarding = false)
 	{
 		var row = await evidence.FindAsync(id) ?? throw new EntityNotFoundException(typeof(AdmissionDocumentEvidence), id);

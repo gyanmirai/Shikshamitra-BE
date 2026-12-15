@@ -420,153 +420,33 @@ public partial class AcademicDashboardAppService : ApplicationService, IAcademic
 
     public Task<PrincipalAcademicDashboardDto> GetPrincipalOverviewAsync() => BuildPrincipalDashboardAsync(includeAnalytics: false);
 
-    private async Task<PrincipalAcademicDashboardDto> BuildPrincipalDashboardAsync(
-        bool includeAnalytics, bool includePerformance = true)
+    private async Task<PrincipalAcademicDashboardDto> BuildPrincipalDashboardAsync(bool includeAnalytics)
     {
-        var studentsCount = (int)await _studentRepository.GetCountAsync();
-        var totalStudents = studentsCount;
-
-        var employees = await _employeeRepository.GetListAsync(employee => employee.EmployeeGroup == EmployeeGroupType.Teaching);
-        var totalTeachers = employees.Count(e => e.EmployeeGroup == EmployeeGroupType.Teaching);
-
-        var subjects = await _subjectRepository.GetListAsync();
-
-        var progressList = await GetDashboardChapterProgressAsync();
-        var curriculumCompletion = progressList.Count > 0
-            ? (int)Math.Round(progressList.Average(c => c.Progress))
-            : 0;
-
-        var exams = await _examRepository.GetListAsync();
-
-        var results = includePerformance ? await GetDashboardResultDetailsAsync() : [];
-        var schoolPerformanceIndex = results.Count > 0
-            ? (int)Math.Round(results.Average(r => r.Percentage))
-            : 0;
-
-        var schoolAverageGrade = "N/A";
-        if (results.Count > 0)
-        {
-            if (schoolPerformanceIndex >= 90) schoolAverageGrade = "A+";
-            else if (schoolPerformanceIndex >= 80) schoolAverageGrade = "A";
-            else if (schoolPerformanceIndex >= 70) schoolAverageGrade = "B+";
-            else if (schoolPerformanceIndex >= 60) schoolAverageGrade = "B";
-            else if (schoolPerformanceIndex >= 50) schoolAverageGrade = "C";
-            else schoolAverageGrade = "F";
-        }
-
-        var mathProgress = 0;
-        var mathTarget = 0;
-
-        var scienceProgress = 0;
-        var scienceTarget = 0;
-
-        var englishProgress = 0;
-        var englishTarget = 0;
-
-        var upcomingExamsCount = exams.Count(e => e.Status == ExamStatus.Pending);
-
-        var insights = new List<AcademicDashboardInsightDto>();
-        var pendingEvaluations = await _submissionRepository.CountAsync(s =>
-            s.Status == SubmissionStatus.NeedsReview || s.Status == SubmissionStatus.Submitted || s.Status == SubmissionStatus.Late);
-        if (pendingEvaluations > 10)
-        {
-            insights.Add(new()
-            {
-                Title = $"{pendingEvaluations} homework evaluations pending review",
-                Summary = "Some teachers have pending assessments older than expected.",
-                Severity = "warning",
-                Source = "evaluations",
-                ActionLabel = "Assessment portal",
-                ActionHref = "/academic/gradingAndFeedback"
-            });
-        }
-        var divisions = await _divisionRepository.GetListAsync();
-        var students = await _studentRepository.GetListAsync();
-        var principalAssignedSubjects = await _assignedSubjectRepository.GetListAsync();
-        var principalDivisions = divisions;
-        var principalTimetables = await _timetableRepository.GetListAsync();
-        var principalCalendarSettingsCount = await _calendarSettingRepository.CountAsync();
-        var principalCalendarImpacts = await _calendarImpactRepository.CountAsync(impact => !impact.IsResolved);
-        var principalLessonPlans = await GetDashboardLessonPlanCountsAsync();
-        var principalTeacherDiaries = await GetDashboardDiaryCountsAsync();
-        var principalQuestions = await GetDashboardQuestionCountsAsync();
-        var principalQuestionPapers = await GetDashboardPaperCountsAsync();
-        var principalSeatingPlans = await GetDashboardSeatingCountsAsync();
-        var principalSeatAllocationCount = await _seatAllocationRepository.CountAsync();
-        var principalHomeworkAssignments = await _homeworkRepository.GetListAsync();
-        var principalLearningAssignments = await _assignmentRepository.GetListAsync();
-        var principalRoomCount = await _roomRepository.CountAsync();
-        var principalPendingEvaluations = pendingEvaluations;
-        var principalPendingTimetables = principalTimetables.Count(t => t.Status == TimetableStatus.Draft);
-        var principalPendingGradeEntries = exams.Count(e => e.Status == ExamStatus.Published);
-
-        var resultReadyExamCount = includePerformance
-            ? results.Select(result => result.ExamId).Distinct().Count()
-            : (await GetDashboardResultCountsAsync()).Select(result => result.ExamId).Distinct().Count();
-        var principalReadinessItems = BuildReadinessItems(
-            students,
-            employees.Where(e => e.EmployeeGroup == EmployeeGroupType.Teaching).ToList(),
-            subjects,
-            principalAssignedSubjects,
-            principalDivisions,
-            principalTimetables,
-            exams,
-            progressList,
-            principalHomeworkAssignments,
-            principalLearningAssignments,
-            principalLessonPlans,
-            principalTeacherDiaries,
-            principalCalendarSettingsCount,
-            principalQuestions,
-            principalQuestionPapers,
-            principalSeatingPlans,
-            principalSeatAllocationCount,
-            resultReadyExamCount,
-            principalRoomCount);
-        var principalReadinessRate = principalReadinessItems.Count > 0
-            ? (int)Math.Round(principalReadinessItems.Average(i => i.TotalCount == 0 ? 0 : (double)i.CompletedCount / i.TotalCount * 100))
-            : 0;
-
+        var performance = await GetPrincipalPerformanceAsync();
+        var curriculum = await GetPrincipalCurriculumAsync();
+        var operations = await ReadPrincipalOperationsAsync(combinedDashboard: true);
         var result = new PrincipalAcademicDashboardDto
         {
-            SchoolPerformanceIndex = schoolPerformanceIndex,
-            SchoolAverageGrade = schoolAverageGrade,
-            AverageAttendance = "N/A",
-            TotalTeachers = totalTeachers,
-            TotalStudents = totalStudents,
-            PerformanceIndexHelper = results.Count > 0 ? "Based on recorded result details" : "No published result data yet",
-            SyllabusProgress = curriculumCompletion,
-            MathProgress = mathProgress,
-            MathTarget = mathTarget,
-            ScienceProgress = scienceProgress,
-            ScienceTarget = scienceTarget,
-            EnglishProgress = englishProgress,
-            EnglishTarget = englishTarget,
-            ReadinessRate = principalReadinessRate,
-            EvaluationLag = pendingEvaluations > 0 ? $"{pendingEvaluations} pending" : "No pending evaluations",
-            UpcomingExams = upcomingExamsCount,
-            Insights = insights,
-            ReadinessItems = principalReadinessItems,
-            ActionCenterItems = BuildActionCenterItems(
-                principalPendingTimetables,
-                principalPendingGradeEntries,
-                principalPendingEvaluations,
-                principalLessonPlans,
-                principalTeacherDiaries,
-                principalQuestionPapers,
-                principalSeatingPlans,
-                principalCalendarImpacts),
-            DataHealthItems = BuildDataHealthItems(
-                subjects,
-                principalAssignedSubjects,
-                principalDivisions,
-                principalTimetables,
-                principalLessonPlans,
-                principalTeacherDiaries,
-                principalQuestions,
-                principalQuestionPapers,
-                principalSeatingPlans,
-                principalCalendarImpacts),
+            SchoolPerformanceIndex = performance.SchoolPerformanceIndex,
+            SchoolAverageGrade = performance.SchoolAverageGrade,
+            AverageAttendance = performance.AverageAttendance,
+            TotalTeachers = performance.TotalTeachers,
+            TotalStudents = performance.TotalStudents,
+            PerformanceIndexHelper = performance.PerformanceIndexHelper,
+            SyllabusProgress = curriculum.SyllabusProgress,
+            MathProgress = curriculum.MathProgress,
+            MathTarget = curriculum.MathTarget,
+            ScienceProgress = curriculum.ScienceProgress,
+            ScienceTarget = curriculum.ScienceTarget,
+            EnglishProgress = curriculum.EnglishProgress,
+            EnglishTarget = curriculum.EnglishTarget,
+            ReadinessRate = operations.ReadinessRate,
+            EvaluationLag = operations.EvaluationLag,
+            UpcomingExams = operations.UpcomingExams,
+            Insights = operations.Insights,
+            ReadinessItems = operations.ReadinessItems,
+            ActionCenterItems = operations.ActionCenterItems,
+            DataHealthItems = operations.DataHealthItems
         };
 
         if (includeAnalytics)
@@ -587,227 +467,37 @@ public partial class AcademicDashboardAppService : ApplicationService, IAcademic
 
     public Task<TeacherAcademicDashboardDto> GetTeacherOverviewAsync() => BuildTeacherDashboardAsync(includeAnalytics: false);
 
-    private async Task<TeacherAcademicDashboardDto> BuildTeacherDashboardAsync(
-        bool includeAnalytics, bool includeAttention = true)
+    private async Task<TeacherAcademicDashboardDto> BuildTeacherDashboardAsync(bool includeAnalytics)
     {
-        var currentUserId = CurrentUser.Id;
-        var employeesList = await _employeeRepository.GetListAsync(employee =>
-            employee.EmployeeGroup == EmployeeGroupType.Teaching ||
-            (currentUserId.HasValue && employee.UserId == currentUserId.Value));
-        var teacherUser = CurrentUser.Id.HasValue
-            ? employeesList.FirstOrDefault(e => e.UserId == CurrentUser.Id.Value)
-            : null;
-
-        var assignedSubjects = await _assignedSubjectRepository.GetListAsync();
-        var teacherAssigned = teacherUser != null
-            ? assignedSubjects.Where(asub => asub.Teachers != null && asub.Teachers.Any(t => t.TeacherId == teacherUser.Id)).ToList()
-            : new List<AssignedSubject>();
-
-        var assignedClassesCount = teacherAssigned.Select(ta => ta.StandardId).Distinct().Count();
-
-        var assignedSubjectsCount = teacherAssigned.Select(ta => ta.SubjectId).Distinct().Count();
-        var teacherStandardIds = teacherAssigned.Select(ta => ta.StandardId).Distinct().ToList();
-        var teacherSubjectIds = teacherAssigned.Select(ta => ta.SubjectId).Distinct().ToList();
-        var hasTeacherScope = teacherAssigned.Count > 0;
-
-        var homeworks = hasTeacherScope
-            ? await _homeworkRepository.GetListAsync(h => teacherStandardIds.Contains(h.StandardId) && teacherSubjectIds.Contains(h.SubjectId))
-            : [];
-
-        var teacherLearningAssignments = hasTeacherScope
-            ? await _assignmentRepository.GetListAsync(a => teacherStandardIds.Contains(a.StandardId) && teacherSubjectIds.Contains(a.SubjectId))
-            : [];
-
-        var pendingHomework = homeworks.Count(h => h.Status == HomeworkStatus.Draft || h.Status == HomeworkStatus.Published);
-
-        var exams = hasTeacherScope
-            ? await _examRepository.GetListAsync(e => teacherStandardIds.Contains(e.StandardId))
-            : [];
-
-        var students = await _studentRepository.GetListAsync();
-        var divisions = await _divisionRepository.GetListAsync();
-        var teacherDivisions = hasTeacherScope
-            ? divisions.Where(d => teacherStandardIds.Contains(d.StandardId)).ToList()
-            : [];
-        var teacherDivisionIds = teacherDivisions.Select(d => d.Id).Distinct().ToList();
-        var results = includeAttention && hasTeacherScope && teacherDivisionIds.Count > 0
-            ? await GetDashboardResultDetailsAsync(divisionIds: teacherDivisionIds)
-            : [];
-
-        var homeworkIds = homeworks.Select(homework => homework.Id).ToList();
-        var submissionCounts = new Dictionary<SubmissionStatus, int>();
-        if (hasTeacherScope)
-        {
-            var submissionQuery = await _submissionRepository.GetQueryableAsync();
-            var counts = await AsyncExecuter.ToListAsync(submissionQuery.Where(s =>
-                    teacherDivisionIds.Contains(s.DivisionId) &&
-                    (!s.HomeworkAssignmentId.HasValue || homeworkIds.Contains(s.HomeworkAssignmentId.Value)))
-                .GroupBy(submission => submission.Status)
-                .Select(group => new { Status = group.Key, Count = group.Count() }));
-            submissionCounts = counts.ToDictionary(group => group.Status, group => group.Count);
-        }
-        var totalSubmissions = submissionCounts.Values.Sum();
-        var pendingEvaluations = submissionCounts.GetValueOrDefault(SubmissionStatus.NeedsReview) +
-            submissionCounts.GetValueOrDefault(SubmissionStatus.Submitted) + submissionCounts.GetValueOrDefault(SubmissionStatus.Late);
-        var upcomingExamsCount = exams.Count(e => e.Status == ExamStatus.Pending);
-
-        var attentionStudents = new List<AcademicDashboardAttentionStudentDto>();
-        if (results.Count > 0 && students.Count > 0)
-        {
-            var weakRes = results.Where(r => r.Percentage < 50).Take(5).ToList();
-            foreach (var r in weakRes)
-            {
-                var s = students.FirstOrDefault(st => st.Id == r.StudentId);
-                var div = divisions.FirstOrDefault(d => d.Id == r.DivisionId);
-                attentionStudents.Add(new()
-                {
-                    Id = r.StudentId.ToString(),
-                    Name = $"{s?.FirstName} {s?.LastName}".Trim(),
-                    ClassDivision = div?.Name ?? "Various",
-                    Attendance = null,
-                    Performance = (int)r.Percentage,
-                    Warning = "Weak performance in recent exams",
-                    AvatarUrl = string.Empty
-                });
-            }
-        }
-
-        var insights = new List<AcademicDashboardInsightDto>();
-        if (attentionStudents.Count > 0)
-        {
-            var firstStudent = attentionStudents.First();
-            insights.Add(new()
-            {
-                Title = $"{firstStudent.Name} attention needed",
-                Summary = $"Low performance ({firstStudent.Performance}%) detected in recent records.",
-                Severity = "critical",
-                Source = "student-att",
-                ActionLabel = "View Profile"
-            });
-        }
-
-        var completedHW = submissionCounts.GetValueOrDefault(SubmissionStatus.Reviewed);
-        var pendingHW = submissionCounts.GetValueOrDefault(SubmissionStatus.NeedsReview) + submissionCounts.GetValueOrDefault(SubmissionStatus.Submitted);
-        var homeworkStatus = new AcademicDashboardHomeworkStatusDto
-        {
-            Completed = completedHW,
-            Pending = pendingHW,
-            Graded = completedHW
-        };
-
-        var resultReadyExamCount = includeAttention
-            ? results.Select(result => result.ExamId).Distinct().Count()
-            : teacherDivisionIds.Count == 0 ? 0
-                : (await GetDashboardResultCountsAsync(teacherDivisionIds))
-                    .Select(result => result.ExamId).Distinct().Count();
-
-        var progressList = await GetDashboardChapterProgressAsync();
-
-        var upcomingExamsList = new List<AcademicDashboardExamDto>();
-        var teacherSubjects = hasTeacherScope
-            ? await _subjectRepository.GetListAsync(subject => teacherSubjectIds.Contains(subject.Id))
-            : [];
-
-        var teacherTimetables = hasTeacherScope
-            ? await _timetableRepository.GetListAsync(timetable => teacherDivisionIds.Contains(timetable.DivisionId))
-            : [];
-
-        var teacherCalendarSettingsCount = await _calendarSettingRepository.CountAsync();
-        var teacherCalendarImpacts = await _calendarImpactRepository.CountAsync(impact => !impact.IsResolved);
-        var teacherLessonPlans = teacherUser == null && hasTeacherScope
-            ? [] : await GetDashboardLessonPlanCountsAsync(teacherUser?.Id);
-        var teacherDiaries = teacherUser == null && hasTeacherScope
-            ? [] : await GetDashboardDiaryCountsAsync(teacherUser?.Id);
-
-        var teacherQuestions = hasTeacherScope
-            ? await GetDashboardQuestionCountsAsync(teacherStandardIds, teacherSubjectIds)
-            : [];
-
-        var teacherQuestionPapers = hasTeacherScope
-            ? await GetDashboardPaperCountsAsync(teacherStandardIds, teacherSubjectIds)
-            : [];
-
-        var teacherSeatingPlans = await GetDashboardSeatingCountsAsync();
-        var teacherSeatAllocationCount = await _seatAllocationRepository.CountAsync();
-        var teacherRoomCount = await _roomRepository.CountAsync();
-        var teacherPendingTimetables = teacherTimetables.Count(t => t.Status == TimetableStatus.Draft);
-        var teacherPendingGradeEntries = exams.Count(e => e.Status == ExamStatus.Published);
-        var teacherReadinessItems = BuildReadinessItems(
-            students,
-            employeesList.Where(e => e.EmployeeGroup == EmployeeGroupType.Teaching).ToList(),
-            teacherSubjects,
-            teacherAssigned,
-            teacherDivisions,
-            teacherTimetables,
-            exams,
-            progressList,
-            homeworks,
-            teacherLearningAssignments,
-            teacherLessonPlans,
-            teacherDiaries,
-            teacherCalendarSettingsCount,
-            teacherQuestions,
-            teacherQuestionPapers,
-            teacherSeatingPlans,
-            teacherSeatAllocationCount,
-            resultReadyExamCount,
-            teacherRoomCount);
-        var teacherActionCenterItems = BuildActionCenterItems(
-            teacherPendingTimetables,
-            teacherPendingGradeEntries,
-            pendingEvaluations,
-            teacherLessonPlans,
-            teacherDiaries,
-            teacherQuestionPapers,
-            teacherSeatingPlans,
-            teacherCalendarImpacts);
-        var teacherPendingTasks = new List<AcademicDashboardPendingTaskDto>();
-        if (pendingEvaluations > 0)
-        {
-            teacherPendingTasks.Add(new() { Id = "p2", Title = "Homework Reviews Pending", Count = pendingEvaluations, Priority = "high", Action = "Review", Icon = "solar:notebook-bold", Path = "/academic/gradingAndFeedback" });
-        }
-        if (teacherPendingGradeEntries > 0)
-        {
-            teacherPendingTasks.Add(new() { Id = "p3", Title = "Grade Entries Pending", Count = teacherPendingGradeEntries, Priority = "medium", Action = "Enter", Icon = "solar:document-text-bold", Path = "/academic/gradeEntry" });
-        }
-
+        var allocations = await GetCombinedTeacherAllocationsAsync();
+        var assignments = await ReadTeacherAssignmentsAsync(allocations.Assignments);
+        var assessment = await ReadTeacherAssessmentAsync(allocations);
+        var attention = await ReadTeacherAttentionAsync(allocations.Assignments, requireVisibleStudent: true);
         var result = new TeacherAcademicDashboardDto
         {
-            AttendanceRate = 0,
-            TodaysLecturesCount = 0,
-            LecturesDone = 0,
-            LecturesOngoing = 0,
-            PendingAttendanceClasses = 0,
-            AssignedClassesCount = assignedClassesCount,
-            AssignedSubjectsCount = assignedSubjectsCount,
-            SystemAlertsCount = teacherActionCenterItems.Count,
-            EvaluationsRate = totalSubmissions > 0
-                ? (int)Math.Round((double)completedHW / totalSubmissions * 100)
-                : 0,
-            PendingHomework = pendingHomework,
-            PendingEvaluations = pendingEvaluations,
-            UpcomingExams = upcomingExamsCount,
-            StudentsAttentionCount = attentionStudents.Count,
-            Insights = insights,
-            ReadinessItems = teacherReadinessItems,
-            ActionCenterItems = teacherActionCenterItems,
-            DataHealthItems = BuildDataHealthItems(
-            teacherSubjects,
-                teacherAssigned,
-                teacherDivisions,
-                teacherTimetables,
-                teacherLessonPlans,
-                teacherDiaries,
-                teacherQuestions,
-                teacherQuestionPapers,
-                teacherSeatingPlans,
-                teacherCalendarImpacts),
-            TodaySchedule = [],
-            PendingTasks = teacherPendingTasks,
-            StudentsAttention = attentionStudents,
-            RecentActivities = [],
-            HomeworkStatus = homeworkStatus,
-            UpcomingExamsList = upcomingExamsList
+            AttendanceRate = assignments.AttendanceRate,
+            TodaysLecturesCount = assignments.TodaysLecturesCount,
+            LecturesDone = assignments.LecturesDone,
+            LecturesOngoing = assignments.LecturesOngoing,
+            PendingAttendanceClasses = assignments.PendingAttendanceClasses,
+            AssignedClassesCount = assignments.AssignedClassesCount,
+            AssignedSubjectsCount = assignments.AssignedSubjectsCount,
+            SystemAlertsCount = assessment.SystemAlertsCount,
+            EvaluationsRate = assessment.EvaluationsRate,
+            PendingHomework = assignments.PendingHomework,
+            PendingEvaluations = assessment.PendingEvaluations,
+            UpcomingExams = assessment.UpcomingExams,
+            StudentsAttentionCount = attention.StudentsAttentionCount,
+            Insights = attention.Insights,
+            ReadinessItems = assessment.ReadinessItems,
+            ActionCenterItems = assessment.ActionCenterItems,
+            DataHealthItems = assessment.DataHealthItems,
+            TodaySchedule = assignments.TodaySchedule,
+            PendingTasks = assessment.PendingTasks,
+            StudentsAttention = attention.StudentsAttention,
+            RecentActivities = assessment.RecentActivities,
+            HomeworkStatus = assessment.HomeworkStatus,
+            UpcomingExamsList = assessment.UpcomingExamsList
         };
 
         if (includeAnalytics)
@@ -823,68 +513,6 @@ public partial class AcademicDashboardAppService : ApplicationService, IAcademic
     public Task RefreshDashboardAsync()
     {
         return Task.CompletedTask;
-    }
-
-    private static List<AcademicDashboardReadinessItemDto> BuildReadinessItems(
-        IReadOnlyCollection<Student> students,
-        IReadOnlyCollection<Employee> teachers,
-        IReadOnlyCollection<Subject> subjects,
-        IReadOnlyCollection<AssignedSubject> assignedSubjects,
-        IReadOnlyCollection<Division> divisions,
-        IReadOnlyCollection<ShikshaMitra.Academic.Timetable.Timetables.Timetable> timetables,
-        IReadOnlyCollection<Exam> exams,
-        IReadOnlyCollection<DashboardChapterProgress> progressList,
-        IReadOnlyCollection<HomeworkAssignmentEntity> homeworks,
-        IReadOnlyCollection<AssignmentEntity> assignments,
-        IReadOnlyCollection<DashboardLessonPlanCount> lessonPlans,
-        IReadOnlyCollection<DashboardDiaryCount> teacherDiaries,
-        int calendarSettingsCount,
-        IReadOnlyCollection<DashboardQuestionCount> questions,
-        IReadOnlyCollection<DashboardPaperCount> questionPapers,
-        IReadOnlyCollection<DashboardSeatingCount> seatingPlans,
-        int seatAllocationCount,
-        int resultReadyExams,
-        int roomCount)
-    {
-        return BuildReadinessItems(new DashboardReadinessMetrics
-        {
-            StudentCount = students.Count,
-            MappedStudentCount = students.Count(student => student.StandardId.HasValue && student.DivisionId.HasValue),
-            TeacherCount = teachers.Count,
-            SubjectCount = subjects.Count,
-            AssignedSubjectCount = assignedSubjects.Count,
-            SubjectTeacherReadyCount = assignedSubjects.Count(assignedSubject =>
-                assignedSubject.Status != SubjectStatus.Archived &&
-                assignedSubject.Teachers.Any(teacher => teacher.TeacherType == SubjectTeacherType.Primary)),
-            DivisionCount = divisions.Count,
-            PublishedTimetableCount = timetables.Count(timetable => timetable.Status == TimetableStatus.Published),
-            ActiveExamCount = exams.Count,
-            ProgressTrackedCount = progressList.Count(progress => progress.Progress > 0),
-            PublishedTaskCount = homeworks.Count(homework =>
-                homework.Status == HomeworkStatus.Published ||
-                homework.IsPublished ||
-                homework.DivisionSchedules.Any(schedule => schedule.IsPublished)) + assignments.Count(assignment =>
-                assignment.Status == AssignmentStatus.Published ||
-                assignment.DivisionSchedules.Any(schedule => schedule.IsPublished)),
-            CalendarSettingsCount = calendarSettingsCount,
-            ApprovedQuestionCount = questions.Where(question => question.Status == QuestionStatus.Approved).Sum(question => question.Count),
-            PublishedOrLockedPaperCount = questionPapers.Where(paper =>
-                paper.Status == QuestionPaperStatus.Published ||
-                paper.Status == QuestionPaperStatus.Locked ||
-                paper.IsLocked).Sum(paper => paper.Count),
-            SubmittedDiaryCount = teacherDiaries.Where(diary => diary.Status == TeacherDiaryStatus.Submitted).Sum(diary => diary.Count),
-            ActiveLessonPlanCount = lessonPlans.Where(plan =>
-                plan.Status == LessonPlanStatus.Submitted ||
-                plan.Status == LessonPlanStatus.Approved ||
-                plan.Status == LessonPlanStatus.NeedsChanges).Sum(plan => plan.Count),
-            ResultReadyExamCount = resultReadyExams,
-            RoomCount = roomCount,
-            CompleteSeatingPlanCount = seatingPlans.Where(plan =>
-                plan.Status == SeatingPlanStatus.Completed ||
-                plan.Status == SeatingPlanStatus.Published ||
-                plan.IsLocked).Sum(plan => plan.Count),
-            SeatAllocationCount = seatAllocationCount
-        });
     }
 
     private static List<AcademicDashboardReadinessItemDto> BuildReadinessItems(

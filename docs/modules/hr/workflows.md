@@ -21,6 +21,27 @@ Deferred staff-creation effects restore the tenant captured when the callback wa
 TL;DR: use this page to understand how HR actions move through employees, attendance, leave, policies, payroll, and reports.
 Each workflow points to the API and testing pages that validate it.
 
+## School CPD rollout and inspection
+
+Apply the additive migrations and complete the backend rollout before enabling a school.
+The workspace uses the tenant as the school boundary and a board, academic year and verified staff date range for training eligibility.
+Setup operators can enrol staff singly or by school staff code, including eligible historical staff and staff without sign-ins.
+The migration retains pilot membership and adds the employee identity for duplicate checking.
+Attribute legacy records only after confirming the applicable period.
+The inspection workbook shows the count of unresolved legacy rows in the academic year and date range.
+Finalize that reconciliation before relying on the workbook for external reporting.
+Schools with CPD periods use the workspace for any new CPD writes, with prior data retained if the new workspace is disabled.
+
+For a school-run workshop, add confirmed attendees, identify those covered by the signed roster and record any individual duration that differs from the workshop duration.
+Possible duplicates and outside-population rows appear in the preview, with unmatched rows omitted from the save.
+An exact activity identity counts once per employee in the school.
+A reviewer can inspect a separately identified similar event before granting credit.
+Authorized attestation can credit other attendees when the school accepts signed evidence.
+External claims, disputed entries and the coordinator's own credit require an independent decision.
+A duty nomination is included as a school follow-up fact with source and interval.
+The school handles attendance, leave, and salary treatment through its existing process.
+The inspection workbook includes supporting rows and exceptions for school-controlled reconciliation.
+
 ## Employee workflows
 
 Employee workflows create and maintain staff records:
@@ -45,6 +66,14 @@ Attendance workflows create payroll-relevant facts:
 
 Manual attendance saves synchronize attendance-owned teacher unavailability inside the authorized, employee-scoped save workflow. The synchronization service uses a unit of work and preserves overlapping records from other sources. An authorized HR operator does not need the administrator role to persist this derived fact. Present cancels only attendance-owned unavailability; it does not cancel substitution duties.
 The HR quick-substitution workflow uses the existing Academic APIs: affected periods require Timetable Management View and are filtered by UserScope; creation requires Timetable Management Add at the application-service boundary and validates the target scope and current substitute/room conflicts. Attendance permission alone does not grant assignment authority. Teacher conflicts recognize both employee IDs and linked user IDs in published timetable slots.
+
+### Attendance file confirmation
+
+The file preview accepts CSV and XLSX and classifies rows as add, replace, or skip.
+Preview writes a read-only audit batch and leaves attendance facts unchanged.
+The server derives the payroll month from the file dates and checks the normalized filename against confirmed batches for that tenant and month.
+An abandoned preview leaves the filename available for a new upload.
+Confirmation rechecks uniqueness under the payroll write fence and rejects the entire import if an affected attendance record, capture mode, or staff eligibility changed after preview.
 
 ## Leave workflows
 
@@ -93,7 +122,9 @@ Eligible components with zero earned wages produce zero employee and employer PF
 Update the affected salary structure to match its assigned PF rule, then run a fresh preview and review before locking or finalizing.
 The same blocker applies to correction approval.
 
-New preview runs store calculation version `3` in `ExtraProperties`, and an absent version is `0`.
+New preview runs store calculation version `4` in `ExtraProperties`, and an absent version is `0`.
+Version `4` selects Professional Tax and usable PF rules on the first day of the payroll month across salary previews and payroll.
+A rule that starts after day one first applies in a later payroll month if it remains effective then.
 Version `3` counts approved unpaid leave as attendance evidence while preserving its zero payable units.
 Obsolete queued/running previews are superseded, and old completed previews cannot be reused, reviewed, or locked as current payroll.
 A replacement preview requires review of the new generation.

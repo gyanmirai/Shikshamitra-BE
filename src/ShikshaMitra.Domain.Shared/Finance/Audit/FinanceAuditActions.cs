@@ -5,6 +5,10 @@ public static class FinanceAuditActions
 	public const string Payment = "payment";
 	public const string Create = "create";
 	public const string Update = "update";
+	public const string Submit = "submit";
+	public const string Cancel = "cancel";
+	public const string Fail = "fail";
+	public const string Deposit = "deposit";
 	public const string Delete = "delete";
 	public const string Approve = "approve";
 	public const string Reject = "reject";

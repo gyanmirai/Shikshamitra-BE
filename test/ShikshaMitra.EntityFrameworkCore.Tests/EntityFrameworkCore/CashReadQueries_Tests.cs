@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Finance.Accounts.CashManagement;
+using ShikshaMitra.Finance.Accounts.Incomes;
 using Shouldly;
 using Xunit;
 
@@ -45,6 +46,26 @@ public class CashReadQueries_Tests
 		creditSql.ShouldContain("<");
 		creditSql.ShouldNotContain("ResultJson");
 		creditSql.ShouldNotContain("Finance_CashExpenses");
+	}
+
+	[Fact]
+	public void PostgreSql_expenses_group_matching_allocations_and_union_refunds_before_paging()
+	{
+		using var db = Database();
+		var tenant = Guid.NewGuid();
+		var year = Guid.NewGuid();
+		var sources = db.Set<CashCollection>().IgnoreQueryFilters().Where(x => x.TenantId == tenant && x.AcademicYearId == year);
+		var refunds = db.Set<Transaction>().IgnoreQueryFilters().Where(x => x.TenantId == tenant && x.AcademicYearId == year);
+		var start = new DateTimeOffset(2026, 11, 30, 18, 30, 0, TimeSpan.Zero);
+		var sql = CashReadQueries.ExpenseRowsQuery(db, sources, refunds, start, start.AddMonths(1))
+			.OrderByDescending(x => x.PaymentDate).ThenBy(x => x.Id).Skip(20).Take(10).ToQueryString();
+		sql.ShouldContain("GROUP BY");
+		sql.ShouldContain("array_agg");
+		sql.ShouldContain("UNION ALL");
+		sql.ShouldContain("LIMIT");
+		sql.ShouldContain("OFFSET");
+		sql.ShouldContain("TenantId");
+		sql.ShouldContain("AcademicYearId");
 	}
 
 	[Fact]

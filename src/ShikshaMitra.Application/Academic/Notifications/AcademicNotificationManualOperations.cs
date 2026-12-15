@@ -22,7 +22,7 @@ namespace ShikshaMitra.Academic.Notifications;
 [RemoteService(false), DisableAuditing]
 public sealed class AcademicNotificationManualOperations(IRepository<CommunicationCampaign, Guid> campaigns,
 	IRepository<NotificationIntent, Guid> intents, IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter queries,
-	IConfiguration configuration, IGuidGenerator guids, AcademicNotificationCatalogue catalogue, NotificationIntentSnapshotCodec snapshots)
+	IConfiguration configuration, IGuidGenerator guids, NotificationIntentSnapshotCodec snapshots)
 	: ITransientDependency
 {
 	internal const string ApprovalRejectionReason = "Rejected by the assigned approver.";
@@ -42,7 +42,7 @@ public sealed class AcademicNotificationManualOperations(IRepository<Communicati
 		{
 			CampaignType = NotificationCampaignTypes.Academic, SourceModule = CommunicationSourceModule.Academic,
 			SourceEntityId = request.SourceId, SourceEntityType = request.SourceType, SourceReference = $"notification-review:{review.Id:N}",
-			Title = "Academic notification: " + catalogue.Get(request.EventKey).Category,
+			Title = "Academic notification: " + AcademicNotificationCatalogue.GetDefinition(request.EventKey).Category,
 			Body = string.Empty, ChannelsJson = JsonSerializer.Serialize(request.Channels.Order()),
 			ApprovalRequired = plan.RequiresApproval, Status = CommunicationCampaignStatus.PendingApproval,
 			EligibleRecipientCount = plan.Summary.EligibleRecipientCount, CreationTime = now.UtcDateTime
@@ -59,7 +59,7 @@ public sealed class AcademicNotificationManualOperations(IRepository<Communicati
 		PreviewAcademicNotificationManualDto request, AcademicNotificationManualPlan plan, DateTimeOffset now,
 		CancellationToken cancellationToken)
 	{
-		var definition = catalogue.Get(request.EventKey);
+		var definition = AcademicNotificationCatalogue.GetDefinition(request.EventKey);
 		var created = 0;
 		foreach (var item in plan.Partitions)
 		{

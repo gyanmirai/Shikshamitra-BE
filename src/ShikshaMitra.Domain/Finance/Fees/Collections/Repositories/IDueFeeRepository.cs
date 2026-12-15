@@ -14,4 +14,5 @@ public interface IDueFeeRepository : IRepository<DueFee, Guid>
 	Task<bool> ExistsForStudentAsync(Guid studentId, CancellationToken ct = default);
 	Task<bool> ExistsForStudentInPeriodAsync(
 		Guid studentId, DateTime periodStart, DateTime periodEnd, CancellationToken ct = default);
+	Task LockForReminderDeliveryAsync(Guid tenantId, Guid dueFeeId, CancellationToken ct = default);
 }

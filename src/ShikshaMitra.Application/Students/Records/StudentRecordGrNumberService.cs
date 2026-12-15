@@ -58,7 +58,7 @@ public class StudentRecordGrNumberService(IStudentRepository students,
 		try
 		{
 			var series = await GetAutoSeriesAsync(student.Id, enrollment, persist: false);
-			data["autoGrNumber"] = await NextAvailableAsync(series, student.Id);
+			data["autoGrNumber"] = await NextAvailableAsync(series, student);
 		}
 		catch (BusinessException error) when (error.Code is StudentOnboardingErrorCodes.IdentifierSeriesUnavailable
 			or StudentOnboardingErrorCodes.PolicyScopeInvalid)
@@ -79,25 +79,26 @@ public class StudentRecordGrNumberService(IStudentRepository students,
 	internal async Task ValidateAsync(Guid studentId, StudentRecordGrNumberPayload input)
 	{
 		var (student, enrollment) = await GetEligibleAsync(studentId);
-		await EnsureNumberAvailableAsync(student.Id, input.GrNumber);
-		if (input.Mode == "auto") await VerifyAutoAsync(student.Id, enrollment, input.GrNumber, persist: false);
+		await EnsureNumberAvailableAsync(student, input.GrNumber);
+		if (input.Mode == "auto") await VerifyAutoAsync(student, enrollment, input.GrNumber, persist: false);
 	}
 
 	internal async Task AssignAsync(Guid studentId, StudentRecordGrNumberPayload input)
 	{
+		await allocator.LockAsync();
 		var (student, enrollment) = await GetEligibleAsync(studentId);
-		await EnsureNumberAvailableAsync(student.Id, input.GrNumber);
-		if (input.Mode == "auto") await VerifyAutoAsync(student.Id, enrollment, input.GrNumber, persist: true);
+		await EnsureNumberAvailableAsync(student, input.GrNumber);
+		if (input.Mode == "auto") await VerifyAutoAsync(student, enrollment, input.GrNumber, persist: true);
 		student.AssignGrNumber(input.GrNumber, int.TryParse(input.GrNumber, out var numeric) ? numeric : null);
 		await students.UpdateAsync(student, false);
 	}
 
-	private async Task VerifyAutoAsync(Guid studentId, StudentEnrollment enrollment, string expected, bool persist)
+	private async Task VerifyAutoAsync(Student student, StudentEnrollment enrollment, string expected, bool persist)
 	{
 		try
 		{
-			var series = await GetAutoSeriesAsync(studentId, enrollment, persist);
-			if (!string.Equals(await NextAvailableAsync(series, studentId), expected, StringComparison.Ordinal))
+			var series = await GetAutoSeriesAsync(student.Id, enrollment, persist);
+			if (!string.Equals(await NextAvailableAsync(series, student), expected, StringComparison.Ordinal))
 				throw new BusinessException(PreviewChanged);
 		}
 		catch (BusinessException error) when (error.Code is StudentOnboardingErrorCodes.IdentifierSeriesUnavailable
@@ -107,19 +108,17 @@ public class StudentRecordGrNumberService(IStudentRepository students,
 		}
 	}
 
-	private async Task<string> NextAvailableAsync(StudentIdentifierSeries series, Guid studentId)
+	private async Task<string> NextAvailableAsync(StudentIdentifierSeries series, Student student)
 	{
-		var read = new GrCollisionReadContext();
-		string number;
-		do { (_, number) = series.Allocate(Clock.Now); }
-		while (await allocator.IsInUseAsync(number, studentId, null, read));
+		var read = await allocator.CreateReadAsync(student);
+		var (_, number) = await allocator.NextAvailableAsync(series, student.Id, null, read, Clock.Now);
 		if (number.Length > 100) throw new BusinessException(StudentOnboardingErrorCodes.PolicyScopeInvalid);
 		return number;
 	}
 
-	private async Task EnsureNumberAvailableAsync(Guid studentId, string number)
+	private async Task EnsureNumberAvailableAsync(Student student, string number)
 	{
-		if (await allocator.IsInUseAsync(number, studentId, null, new GrCollisionReadContext()))
+		if (await allocator.IsInUseAsync(number, student.Id, null, await allocator.CreateReadAsync(student)))
 			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierAlreadyAllocated);
 	}
 

@@ -73,4 +73,9 @@ public class ExpenseCategoryController(ITransactionCategoryAppService expenseCat
 	public Task<PagedResultDto<AccountSettingVersionHistoryItemDto>> GetVersionHistoryAsync(Guid expenseCategoryId,
 		[FromQuery] int skipCount = 0, [FromQuery] int maxResultCount = 50) =>
 		expenseCategoryAppService.GetVersionHistoryAsync(expenseCategoryId, TransactionType.Expense, skipCount, maxResultCount);
+
+	[HttpGet("{expenseCategoryId:guid}/version-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_ExpenseCategory.Edit)]
+	public Task<TransactionCategoryVersionImpactResponse> GetVersionImpactAsync(Guid expenseCategoryId) =>
+		expenseCategoryAppService.GetVersionImpactAsync(expenseCategoryId, TransactionType.Expense);
 }

@@ -179,10 +179,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var lazy = new AbpLazyServiceProvider(ServiceProvider);
 		var authority = new StudentRecordReportAuthority(GetRequiredService<IUserScopeAccessService>(), GetRequiredService<StudentRecordsAccessService>(), checker,
 			GetRequiredService<IRepository<StudentRecordsConfiguration, Guid>>()) { LazyServiceProvider = lazy };
-		var generator = new StudentRecordReportGenerator(GetRequiredService<IStudentDirectoryAppService>(), GetRequiredService<IStudentRecordChangeAppService>(),
-			GetRequiredService<IStudentRecordTransitionAppService>(), GetRequiredService<IRepository<StudentRecordDocumentEvent, Guid>>(), _studentRepository,
+		var generator = new StudentRecordReportGenerator(new(GetRequiredService<IStudentDirectoryAppService>), new(GetRequiredService<IStudentRecordChangeAppService>),
+			new(GetRequiredService<IStudentRecordTransitionAppService>), GetRequiredService<IRepository<StudentRecordDocumentEvent, Guid>>(), _studentRepository,
 			GetRequiredService<StudentRecordsEnrollmentScopeService>(), GetRequiredService<StudentRecordsAccessService>(), GetRequiredService<StudentRecordsPolicyResolver>(), authority) { LazyServiceProvider = lazy };
-		var reports = new StudentRecordReportAppService(GetRequiredService<IRepository<StudentRecordReportJob, Guid>>(), generator, authority, GetRequiredService<IBlobContainer>()) { LazyServiceProvider = lazy };
+		var reports = new StudentRecordReportAppService(GetRequiredService<IRepository<StudentRecordReportJob, Guid>>(), new(() => generator), authority, GetRequiredService<IBlobContainer>()) { LazyServiceProvider = lazy };
 		using (_principalAccessor.Change(ProfilePrincipal(actor)))
 			foreach (var permission in new[] { ReportProofView, ReportProofAdd, ReportProofSource }) (await checker.IsGrantedAsync(permission)).ShouldBeTrue(permission);
 		return new(fixture.Student.Id, actor, checker, authority, generator, reports, CreateReportProofRunner(generator, authority, checker, GetRequiredService<IExcelService>()));

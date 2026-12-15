@@ -64,7 +64,10 @@ WITH tx AS (
 ), cash_evidence AS (
  SELECT c."Id" AS cash_id, c."SourceId", c."StudentId", c."FinanceFeeAccountId", c."CollectedAt", c."PayerName",
   d."Id" AS deposit_id, d."Amount", d."CreditedAmount", d."DepositDate", d."CreditDate", d."Reference", d."Notes",
-  COALESCE(pin.bank_json, bulk.bank_json) AS bank_json
+  COALESCE(pin.bank_json, bulk.bank_json) AS bank_json,
+  CASE WHEN d."Amount"=d."CreditedAmount" AND d."Amount">0
+       AND bulk.bank_json ->> 'bankAccountId'=COALESCE(pin.bank_json ->> 'Id',pin.bank_json ->> 'id',pin.bank_json ->> 'bankAccountId',bulk.bank_json ->> 'bankAccountId')
+       THEN bulk.batch_id END AS batch_id
  FROM "Finance_CashCollections" c JOIN "Finance_CashDeposits" d ON d."CashCollectionId"=c."Id"
  LEFT JOIN LATERAL (
   SELECT CASE WHEN jsonb_typeof(c."ExtraProperties"::jsonb -> ('DepositBank:' || replace(d."Id"::text, '-', '')))='string'
@@ -72,11 +75,11 @@ WITH tx AS (
     ELSE c."ExtraProperties"::jsonb -> ('DepositBank:' || replace(d."Id"::text, '-', '')) END AS bank_json
  ) pin ON true
  LEFT JOIN LATERAL (
-  SELECT evidence AS bank_json FROM (
-   SELECT CASE WHEN jsonb_typeof(e.value)='string' THEN (e.value #>> '{}')::jsonb ELSE e.value END AS evidence
-   FROM jsonb_each(c."ExtraProperties"::jsonb) e WHERE e.key LIKE 'BulkDeposit:%'
+  SELECT evidence AS bank_json, substring(key from 13)::uuid AS batch_id FROM (
+   SELECT e.key, CASE WHEN jsonb_typeof(e.value)='string' THEN (e.value #>> '{}')::jsonb ELSE e.value END AS evidence
+   FROM jsonb_each(c."ExtraProperties"::jsonb) e WHERE e.key ~ '^BulkDeposit:[0-9a-f]{32}$'
   ) saved WHERE evidence ->> 'depositId'=d."Id"::text LIMIT 1
- ) bulk ON pin.bank_json IS NULL
+ ) bulk ON true
  WHERE c."TenantId" IS NOT DISTINCT FROM {{tenantId}} AND c."AcademicYearId"={{academicYearId}} AND NOT c."IsDeleted"
 ), bank_cash AS (
  SELECT * FROM cash_evidence WHERE COALESCE(bank_json ->> 'Id',bank_json ->> 'id',bank_json ->> 'bankAccountId')={{bankId.ToString()}}
@@ -122,8 +125,21 @@ WITH tx AS (
   CASE WHEN b."Amount"=b."CreditedAmount" THEN 1 ELSE 2 END, NULL, NULL,
   b.deposit_id, b."Amount", b."CreditedAmount", b."Amount"-b."CreditedAmount", b."DepositDate", b."Notes", 'deposits'
  FROM bank_cash b
+), shares AS (
+ SELECT f.*, NULL::text AS "RecordedBy", b.batch_id AS "BatchId", b."Reference" AS "ReceiptReference"
+ FROM facts f LEFT JOIN bank_cash b ON b.deposit_id=f."DepositId"
 )
-SELECT facts.*, NULL::text AS "RecordedBy" FROM facts
+SELECT * FROM shares
+UNION ALL
+SELECT 'cash-batch:' || replace("BatchId"::text,'-','') || ':' || "Panel", 'cash-deposit', "BatchId",
+ NULL::uuid, NULL::uuid, NULL::uuid,
+ 'CD-' || upper(replace("BatchId"::text,'-','')), 'Cash Management batch', 'Cash deposit',
+ '', '[]', 0, min("OccurredAt"), NULL::timestamptz, max("BankCreditAt"),
+ sum("Incoming"), 0, 0, 0, 1, NULL, NULL, "BatchId",
+ sum("DepositAmount"), sum("CreditedAmount"), 0, min("DepositDate"), min("Notes"),
+ "Panel", NULL::text, "BatchId", NULL::text
+FROM shares WHERE "BatchId" IS NOT NULL AND "BankConfirmationStatus"=1
+GROUP BY "BatchId", "Panel"
 ) bank_activity
 """);
 	}

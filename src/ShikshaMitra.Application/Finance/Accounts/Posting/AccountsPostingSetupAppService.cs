@@ -54,11 +54,18 @@ public class AccountsPostingSetupAppService(
             else if (await bankRepository.AnyAsync(x => x.AccountHeadId == cashId))
                 issues.Add("Choose a dedicated cash drawer Asset account, not a school bank head.");
         }
+        var destinationBankIds = destinations.Select(x => x.BankAccountId).OfType<Guid>().ToHashSet();
+        var activeBankIds = destinationBankIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await bankRepository.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+                x.AcademicYearId == academicYearId && x.IsActive && destinationBankIds.Contains(x.Id)))
+                .Select(x => x.Id).ToHashSet();
         foreach (var method in Enum.GetValues<PaymentMethodEnum>())
         {
             if (method == PaymentMethodEnum.Cash) continue;
             if (configuration?.FirstPostingDate is { } from && !destinations.Any(x =>
-                x.Method == method && x.Direction == PaymentDirection.Incoming && x.AppliesOn(from)))
+                x.Method == method && x.Direction == PaymentDirection.Incoming && x.AppliesOn(from) &&
+                (!x.BankAccountId.HasValue || activeBankIds.Contains(x.BankAccountId.Value))))
                 issues.Add($"Set an incoming {method} destination for the first posting date.");
         }
         // This gate is intentional: a configured account alone cannot create a safe journal.

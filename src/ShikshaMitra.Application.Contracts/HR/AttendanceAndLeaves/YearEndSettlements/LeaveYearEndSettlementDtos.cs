@@ -2,12 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
+using FluentValidation;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
 public class LeaveYearEndSettlementPreviewRequest
 {
 	public Guid AcademicYearId { get; set; }
+}
+
+public class LeaveYearEndSettlementPreviewRequestValidator : AbstractValidator<LeaveYearEndSettlementPreviewRequest>
+{
+	public LeaveYearEndSettlementPreviewRequestValidator()
+	{
+		RuleFor(x => x.AcademicYearId).NotEmpty();
+	}
 }
 
 public class LeaveYearEndSettlementListRequest

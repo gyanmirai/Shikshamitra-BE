@@ -57,7 +57,7 @@ public sealed class AcademicReportRecovery_Tests : ShikshaMitraApplicationTestBa
 		(await state.TryStartAsync(jobId)).ShouldBeNull();
 		(await state.TryStartAsync(jobId, Guid.NewGuid())).ShouldBeNull();
 		var jobs = GetRequiredService<IBackgroundJobStore>();
-		var work = await WithUnitOfWorkAsync(async () => (await jobs.GetWaitingJobsAsync(100))
+		var work = await WithUnitOfWorkAsync(async () => (await jobs.GetWaitingJobsAsync(null, 100))
 			.Where(x => x.JobArgs.Contains(jobId.ToString("D"), StringComparison.OrdinalIgnoreCase)).ShouldHaveSingleItem());
 		var args = JsonSerializer.Deserialize<AcademicReportExportJobArgs>(work.JobArgs, new JsonSerializerOptions(JsonSerializerDefaults.Web))
 			.ShouldNotBeNull();

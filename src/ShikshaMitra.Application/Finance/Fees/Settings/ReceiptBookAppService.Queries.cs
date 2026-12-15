@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using ShikshaMitra.Finance.Common;
+using ShikshaMitra.Finance.Accounts.Settings;
+using Volo.Abp;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
@@ -38,6 +40,23 @@ public partial class ReceiptBookAppService
 
 		var dtos = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id)
 			.Skip((page - 1) * pageSize).Take(pageSize).Select(ResponseProjection));
+		var ids = dtos.Select(x => x.Id).ToArray();
+		if (ids.Length > 0)
+		{
+			var metadataIds = await SettingsUsageBatch.ReadAsync((await feeStructureMetadataRepository.GetQueryableAsync())
+				.Select(x => x.ReceiptBookId), ids, AsyncExecuter);
+			var structureIds = await SettingsUsageBatch.ReadAsync((await feeStructureRepository.GetQueryableAsync())
+				.Select(x => x.ReceiptBookId), ids, AsyncExecuter);
+			using var historicalReceipts = dataFilter.Disable<ISoftDelete>();
+			var receiptIds = await SettingsUsageBatch.ReadAsync((await paymentReceiptRepository.GetQueryableAsync())
+				.Select(x => (Guid?)x.ReceiptBookId), ids, AsyncExecuter);
+			foreach (var dto in dtos)
+			{
+				dto.UsedInFeeStructureSetup = metadataIds.Contains(dto.Id);
+				dto.UsedInFeeStructures = structureIds.Contains(dto.Id);
+				dto.HasIssuedReceipts = receiptIds.Contains(dto.Id);
+			}
+		}
 		return new ReceiptBookListResponse
 		{
 			TotalCount  = totalCount,

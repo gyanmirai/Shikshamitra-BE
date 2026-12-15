@@ -9,6 +9,9 @@ public class StudentFeeAssignmentPreviewDto
 	public string AssignmentSource { get; set; } = "Finance";
 	public Guid? ApplicationId { get; set; }
 	public string? PolicyOverrideReason { get; set; }
+	public string? AdmissionProrationOverrideReason { get; set; }
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+	public bool HasAdmissionAssignmentOverrides { get; set; }
 	public List<AssignmentPolicyDto> OriginalPolicies { get; set; } = [];
 	public string? OverrideReason { get; set; }
     public Guid? StudentId { get; set; }
@@ -32,6 +35,12 @@ public class StudentFeeAssignmentPreviewDto
 	public DateTime? RegistrationJoiningDate { get; set; }
 	public DateTime ChargeStartDate { get; set; }
 	public DateTime ChargeEndDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateTime? AnnualCoverageStartDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public DateTime? AnnualCoverageEndDate { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public decimal? FullYearTotal { get; set; }
 	public decimal ScheduledTotal { get; set; }
 	public decimal ProratedTotal { get; set; }
 	public decimal ReductionTotal { get; set; }

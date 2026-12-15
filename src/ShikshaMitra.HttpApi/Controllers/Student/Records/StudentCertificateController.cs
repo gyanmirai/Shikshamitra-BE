@@ -39,7 +39,8 @@ public class StudentCertificateController(
 	}
 
 	[HttpPut("templates/{certificateType}")]
-	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.Add)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.Add)]
 	public async Task<Result<StudentCertificateTemplateDto>> UpsertTemplate(
 		StudentCertificateType certificateType,
 		[FromBody] StudentCertificateTemplateDto input)
@@ -63,9 +64,9 @@ public class StudentCertificateController(
 
 	[HttpGet("{certificateId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View)]
-	public async Task<Result<StudentCertificateResponseDto>> Get(Guid certificateId, [FromQuery] bool includeBranding = false)
+	public async Task<Result<StudentCertificateResponseDto>> Get(Guid certificateId, [FromQuery] bool includeBranding = false, [FromQuery] bool includePdfPreview = false)
 	{
-		return Result.Success(await certificateAppService.GetAsync(certificateId, includeBranding));
+		return Result.Success(await certificateAppService.GetAsync(certificateId, includeBranding, includePdfPreview));
 	}
 
 	[HttpGet("students/{studentId}/history")]

@@ -37,6 +37,7 @@ public class Transaction : FullAuditedAggregateRoot<Guid>, IMultiTenant
  public Guid? BankAccountId { get; private set; }
  public string? CategoryNameSnapshot { get; private set; }
  public string? BankLabelSnapshot { get; private set; }
+ public string? BankDisplayLabel { get; private set; }
  public bool IsConfirmed { get; private set; } = true;
  public bool IsAutomatic => SourceKey != null;
  public void Confirm() => IsConfirmed = true;
@@ -86,9 +87,22 @@ public class Transaction : FullAuditedAggregateRoot<Guid>, IMultiTenant
    if (IsAutomatic) throw new BusinessException("Finance:AutomaticEntryImmutable");
    if (PaymentMethod != 0 && !bankId.HasValue) throw new BusinessException(AccountsRegisterErrorCodes.BankRequired);
    if (PaymentMethod == 0 && bankId.HasValue) throw new BusinessException(AccountsRegisterErrorCodes.InvalidCashBank);
-   CategoryNameSnapshot = categoryName; BankAccountId = bankId; BankLabelSnapshot = bankLabel;
+   CategoryNameSnapshot = categoryName; BankAccountId = bankId; BankLabelSnapshot = bankLabel; BankDisplayLabel = null;
    ExtraProperties["PaymentReference"] = reference?.Trim();
  }
+
+	public void RefreshBankDisplayLabel(Guid bankAccountId, string name, string accountSuffix)
+	{
+		var suffix = $" • {accountSuffix}";
+		if (BankAccountId != bankAccountId || IsAutomatic || SourceId.HasValue || !IsConfirmed ||
+			PaymentMethod == 0 || CashCollectionId.HasValue || StudentId.HasValue || EmployeeId.HasValue ||
+			FinanceFeeAccountId.HasValue || accountSuffix.Length != 4 || !accountSuffix.All(char.IsAsciiDigit) ||
+			BankLabelSnapshot == null || !BankLabelSnapshot.EndsWith(suffix, StringComparison.Ordinal))
+			throw new BusinessException("Finance:Accounts:Settings:InvalidBankRegisterLabel");
+
+		var label = Check.NotNullOrWhiteSpace(name?.Trim(), nameof(name), AccountSettingConsts.MaxBankNameLength) + suffix;
+		BankDisplayLabel = string.Equals(label, BankLabelSnapshot, StringComparison.Ordinal) ? null : label;
+	}
 
  public static Transaction Automatic(Guid id, Guid? tenantId, Guid yearId, Guid categoryId,
    string categoryName, Guid? bankId, string? bankLabel, string name, decimal amount,

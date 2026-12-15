@@ -21,7 +21,7 @@ public partial class TeacherPerformancePilotAppService
 		var query = from member in await ScopedMembersAsync(actor, cohort)
 					join teacher in staff on member.TeacherEmployeeId equals teacher.Id
 					where verify ? !member.Closed && teacher.UserId != actor.UserId : teacher.Id == actor.EmployeeId
-					join claim in await CpdClaimsAsync(actor) on member.Id equals claim.MemberId
+					join claim in await CpdClaimsAsync(actor) on (Guid?)member.Id equals claim.MemberId
 					where !verify || claim.Status != TeacherCpdStatus.Draft
 					join decision in (await decisions.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
 						on claim.CurrentDecisionId equals (Guid?)decision.Id into history
@@ -95,12 +95,13 @@ public partial class TeacherPerformancePilotAppService
 			if (claim.CompletedOn < cohort.CpdStartsOn || claim.CompletedOn > cohort.CpdEndsOn ||
 				string.IsNullOrWhiteSpace(cohort.WorksheetReference))
 				throw new BusinessException(TeacherPilotErrors.InvalidInput);
-			if (await claims.AnyAsync(x => x.TenantId == actor.TenantId && x.MemberId == claim.MemberId && x.Id != id &&
+			if (await claims.AnyAsync(x => x.TenantId == actor.TenantId &&
+				(x.MemberId == claim.MemberId || x.EmployeeId == member.TeacherEmployeeId) && x.Id != id &&
 				x.Status == TeacherCpdStatus.Verified && x.SessionKey == claim.SessionKey))
 				throw new BusinessException(TeacherPilotErrors.Conflict);
 		}
 
-		var decision = claim.Decide(GuidGenerator.Create(), actor.UserId, DateTimeOffset.UtcNow, input.Decision,
+		var decision = claim.Decide(GuidGenerator.Create(), actor.UserId, new DateTimeOffset(Clock.Now.ToUniversalTime()), input.Decision,
 			input.VerifiedAttendanceMinutes, input.CreditedMinutes, input.Channel, input.Domain,
 			cohort.WorksheetReference, input.Note, input.EvidenceReference);
 		await LockMembershipAsync(member);
@@ -116,17 +117,18 @@ public partial class TeacherPerformancePilotAppService
 		if (cohort.WorksheetOfficerUserId != actor.UserId) throw new AbpAuthorizationException();
 		var population = await ScopedMembersAsync(actor, cohort);
 		var current = from member in population
-					  join claim in await CpdClaimsAsync(actor) on member.Id equals claim.MemberId
+					  join claim in await CpdClaimsAsync(actor) on (Guid?)member.Id equals claim.MemberId
 					  where claim.Status == TeacherCpdStatus.Verified &&
 						  claim.CompletedOn >= cohort.CpdStartsOn && claim.CompletedOn <= cohort.CpdEndsOn
 					  join decision in (await decisions.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
 						  on claim.CurrentDecisionId equals (Guid?)decision.Id
-					  where decision.ClaimId == claim.Id && decision.Decision == TeacherCpdStatus.Verified
+					  where decision.ClaimId == claim.Id && decision.Decision == TeacherCpdStatus.Verified &&
+						  decision.Channel != null && decision.Domain != null
 					  select new { decision.Channel, decision.Domain, claim.Mode, decision.CreditedMinutes };
 		var totals = await AsyncExecuter.ToListAsync(current.GroupBy(x => new { x.Channel, x.Domain, x.Mode })
 			.OrderBy(x => x.Key.Channel).ThenBy(x => x.Key.Domain).ThenBy(x => x.Key.Mode)
 			.Select(x => new TeacherCpdCreditDto(x.Key.Channel!.Value, x.Key.Domain!.Value, x.Key.Mode, x.Sum(y => y.CreditedMinutes))));
-		return new(cohort.WorksheetReference, cohort.CpdStartsOn, cohort.CpdEndsOn, DateTimeOffset.UtcNow,
+		return new(cohort.WorksheetReference, cohort.CpdStartsOn, cohort.CpdEndsOn, new DateTimeOffset(Clock.Now.ToUniversalTime()),
 			await AsyncExecuter.CountAsync(population), await AsyncExecuter.CountAsync(current), totals);
 	}
 
@@ -143,7 +145,7 @@ public partial class TeacherPerformancePilotAppService
 	{
 		var query = from member in await ScopedMembersAsync(actor, cohort)
 					where !member.Closed && (verify ? member.TeacherEmployeeId != actor.EmployeeId : member.TeacherEmployeeId == actor.EmployeeId)
-					join claim in await CpdClaimsAsync(actor) on member.Id equals claim.MemberId
+					join claim in await CpdClaimsAsync(actor) on (Guid?)member.Id equals claim.MemberId
 					where claim.Id == id && (!verify || claim.Status != TeacherCpdStatus.Draft)
 					select new { Member = member, Claim = claim };
 		var result = await AsyncExecuter.SingleOrDefaultAsync(query) ?? throw new EntityNotFoundException(typeof(TeacherCpdClaim));
@@ -155,14 +157,17 @@ public partial class TeacherPerformancePilotAppService
 		var actor = await access.GetActorAsync(writing);
 		actor.Require(permission);
 		actor.RequireLane(coaching: false, writing);
+		if (writing && (access.UsesSchoolCpdWorkspace(actor.TenantId) || await access.HasSchoolCpdPeriodsAsync(actor.TenantId)))
+			throw new BusinessException(TeacherPilotErrors.Paused);
 		if (permission == Permissions.CpdSelf && !actor.EmployeeId.HasValue) throw new AbpAuthorizationException();
 		return actor;
 	}
 
 	private async Task<IQueryable<TeacherCpdClaim>> CpdClaimsAsync(TeacherPilotActor actor) =>
-		(await claims.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId);
+		(await claims.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.MemberId.HasValue &&
+			(!x.PeriodId.HasValue || !access.UsesSchoolCpdWorkspace(actor.TenantId)));
 
-	private static void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input)
+	private void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input)
 	{
 		if (input.CompletedOn > Today()) throw new BusinessException(TeacherPilotErrors.InvalidInput);
 		claim.Edit(input.Activity, input.Provider, input.SessionReference, input.CompletedOn, input.Kind, input.Mode, input.ClaimedAttendanceMinutes);

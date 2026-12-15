@@ -47,6 +47,7 @@ public class FeeReceiptDetailDto
     public Guid? FinanceFeeAccountId { get; set; }
     public string StudentName { get; set; } = string.Empty;
     public int? GrNo { get; set; }
+    public string? GrNumber { get; set; }
     public string? RollNo { get; set; }
     public string? ClassName { get; set; }
     public string? Division { get; set; }

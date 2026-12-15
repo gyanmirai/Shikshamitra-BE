@@ -26,13 +26,17 @@ public partial class AdmissionAssessmentSchedulingService(
 {
 	public static (DateTime Date, TimeSpan Start, TimeSpan End) SchoolWindow(DateTime starts, DateTime ends)
 	{
-		TimeZoneInfo zone;
-		try { zone = TimeZoneInfo.FindSystemTimeZoneById(AdmissionCycleWindowEvaluator.InstitutionTimeZoneId); }
-		catch (TimeZoneNotFoundException) { zone = TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
+		var zone = SchoolTimeZone();
 		var start = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(starts, DateTimeKind.Utc), zone);
 		var end = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(ends, DateTimeKind.Utc), zone);
 		if (start.Date != end.Date || end <= start) throw Invalid("An assessment session must start and end on the same school day.");
 		return (DateTime.SpecifyKind(start.Date, DateTimeKind.Utc), start.TimeOfDay, end.TimeOfDay);
+	}
+
+	internal static TimeZoneInfo SchoolTimeZone()
+	{
+		try { return TimeZoneInfo.FindSystemTimeZoneById(AdmissionCycleWindowEvaluator.InstitutionTimeZoneId); }
+		catch (TimeZoneNotFoundException) { return TimeZoneInfo.FindSystemTimeZoneById("India Standard Time"); }
 	}
 
 	public async Task<Room> ValidateAsync(AdmissionAssessmentSessionInput input, IReadOnlyCollection<AdmissionOffering> offerings, Guid? ignoreSessionId = null, Guid? ignoreReservationId = null)

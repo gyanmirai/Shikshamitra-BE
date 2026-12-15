@@ -58,6 +58,13 @@ public class FeeCollectionController(
             value: result);
     }
 
+    [HttpPost("receipt-preview")]
+    [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.Add)]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public Task<List<FeeReceiptPreviewDto>> PreviewReceiptAsync(
+        [FromBody] FeeReceiptPreviewInput input, CancellationToken cancellationToken)
+        => feeCollectionAppService.PreviewReceiptAsync(input, cancellationToken);
+
     [HttpGet("{studentId:guid}/collect-form")]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View)]
     [ProducesResponseType(typeof(FeeCollectFormDto), StatusCodes.Status200OK)]

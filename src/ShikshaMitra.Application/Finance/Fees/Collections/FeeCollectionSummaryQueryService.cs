@@ -2,6 +2,7 @@ using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Fees.FeeRefund.Repositories;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.Divisions;
@@ -22,7 +23,6 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 [RemoteService(false)]
 public partial class FeeCollectionSummaryQueryService(
 	IReadOnlyRepository<Student, Guid> studentRepository,
-	IReadOnlyRepository<FinanceFeeAccount, Guid> accountRepository,
 	IReadOnlyRepository<Standard, Guid> standardRepository,
 	IReadOnlyRepository<Division, Guid> divisionRepository,
 	IReadOnlyRepository<FeeHead, Guid> feeHeadRepository,
@@ -32,6 +32,7 @@ public partial class FeeCollectionSummaryQueryService(
 	IRepository<ChargeWaiverApplication, Guid> chargeWaiverRepository,
 	IRepository<Charge, Guid> chargeRepository,
 	IRepository<ConcessionRequest, Guid> concessionRequestRepository,
+	IFeeRefundRepository feeRefundRepository,
 	FinanceScopeAccessService financeScopeAccessService,
 	LateFeeBalanceService lateFeeBalanceService,
 	IClock clock

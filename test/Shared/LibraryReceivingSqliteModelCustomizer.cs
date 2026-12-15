@@ -1,9 +1,13 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Library.Books;
 using ShikshaMitra.Library.Receiving;
+using ShikshaMitra.Students.Records;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 namespace ShikshaMitra.Testing;
 
@@ -19,11 +23,35 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 		modelBuilder.Entity<LibraryStockReceipt>().Property(receipt => receipt.RecordedAt)
 			.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 			.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(ChargeRequest)) != null)
+			modelBuilder.Entity<ChargeRequest>().Property(request => request.DueDate)
+				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(StudentRecordReportJob)) != null)
+			modelBuilder.Entity<StudentRecordReportJob>().Property(job => job.ExpiresAt)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		// SQLite needs sortable UTC ticks for the due-reminder timestamp comparison.
+		if (modelBuilder.Model.FindEntityType(typeof(AdmissionInquiryFollowUp)) != null)
+			modelBuilder.Entity<AdmissionInquiryFollowUp>().Property(followUp => followUp.ScheduledAt)
+				.HasConversion(value => (value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : value).Ticks,
+					ticks => new DateTime(ticks, DateTimeKind.Utc))
+				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(Charge)) != null)
+			modelBuilder.Entity<Charge>().Property(charge => charge.AppliedOn)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
 		// SQLite NUMERIC affinity otherwise coerces the decimal(18,2) boundary
 		// to 10000000000000000. Native PostgreSQL tests verify actual precision.
 		if (modelBuilder.Model.FindEntityType(typeof(Book)) != null)
 			modelBuilder.Entity<Book>().Property(book => book.Price)
 				.HasConversion<string>().HasColumnType("TEXT");
+		// The professional-tax reader orders by a decimal(18,2) salary floor.
+		// Store its exact minor units so the SQLite provider can execute the same ordered query.
+		if (modelBuilder.Model.FindEntityType(typeof(ProfessionalTax)) != null)
+			modelBuilder.Entity<ProfessionalTax>().Property(range => range.FromSalary)
+				.HasConversion(value => decimal.ToInt64(value * 100m), cents => cents / 100m)
+				.HasColumnType("INTEGER");
 		// PostgreSQL's array default is only needed for its additive register migration.
 		if (modelBuilder.Model.FindEntityType(typeof(PayrollPreviewEmployee)) != null)
 			modelBuilder.Entity<PayrollPreviewEmployee>().Property(row => row.RegisterIssueCodes).HasDefaultValueSql(null);

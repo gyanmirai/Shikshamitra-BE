@@ -39,9 +39,10 @@ public partial class ChargeRequestManager(
 		string audienceSnapshot,
 		Guid requestorId,
 		string? additionalNotes = null,
-		IReadOnlyCollection<Guid>? permittedStudentIds = null)
+		IReadOnlyCollection<Guid>? permittedStudentIds = null,
+		bool usePinnedCategoryVersion = false)
 	{
-		var category = await GetCategoryAsync(chargeCategoryId, academicYearId);
+		var category = await GetCategoryAsync(chargeCategoryId, academicYearId, usePinnedVersion: usePinnedCategoryVersion);
 		var studentIds = await audienceResolver.ResolveAsync(audience, academicYearId, permittedStudentIds);
 		var initialStatus = ChargeStatus.Pending;
 
@@ -158,7 +159,8 @@ public partial class ChargeRequestManager(
 		Guid approverId,
 		string? approvalNotes)
 	{
-		await routingManager.RequireCategoryAsync(request.AcademicYearId, request.IncomeCategoryId, TransactionType.Income);
+		await routingManager.RequireCategoryAsync(request.AcademicYearId, request.IncomeCategoryId, TransactionType.Income,
+			retainingReference: true);
 		var lines = await GetActionableLinesAsync(request.Id, studentIds, ChargeStatus.Pending);
 
 		foreach (var line in lines)
@@ -265,11 +267,12 @@ public partial class ChargeRequestManager(
 			return;
 
 		var income = await routingManager.RequireCategoryAsync(request.AcademicYearId,
-			category.IncomeCategoryId, TransactionType.Income);
+			category.IncomeCategoryId, TransactionType.Income, retainingReference: true);
 		request.SetIncomeCategory(income.Id, income.Name);
 	}
 
-	private async Task<ChargeCategory> GetCategoryAsync(Guid chargeCategoryId, Guid academicYearId, bool retainingCategory = false)
+	private async Task<ChargeCategory> GetCategoryAsync(Guid chargeCategoryId, Guid academicYearId,
+		bool retainingCategory = false, bool usePinnedVersion = false)
 	{
 		// Mapping reads and the resulting request/line writes share the deletion lock.
 		await referenceLock.AcquireAsync();
@@ -289,6 +292,9 @@ public partial class ChargeRequestManager(
 				.WithData("ChargeCategoryId", chargeCategoryId)
 				.WithData("AcademicYearId", academicYearId);
 		}
+
+		if (!retainingCategory && !usePinnedVersion)
+			category.EnsureCurrentVersion();
 
 		return category;
 	}

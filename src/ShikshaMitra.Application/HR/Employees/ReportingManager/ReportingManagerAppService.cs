@@ -14,6 +14,7 @@ namespace ShikshaMitra.HR.Employees.ReportingManager;
 [RemoteService(false)]
 public class ReportingManagerAppService(
 	IEmployeeRepository employeeRepository,
+	EmployeeReportingHierarchyReader reportingHierarchy,
 	EmployeeReportingManager reportingManager,
 	ICurrentUser currentUser,
 	IEmployeeAuthorizationService employeeAuthorizationService,
@@ -23,8 +24,6 @@ public class ReportingManagerAppService(
 	Search.EmployeeSearchReader searchReader)
 	: ApplicationService, IReportingManagerAppService
 {
-	private const int MaxHierarchyDepth = 64;
-
 	[Microsoft.AspNetCore.Authorization.Authorize(Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<List<EmployeeBasicDto>> GetManagerOptionsAsync(string? search = null)
 	{
@@ -94,8 +93,17 @@ public class ReportingManagerAppService(
 		var manager = await employeeRepository.GetAsync(managerId)
 			?? throw new EntityNotFoundException(typeof(Employee), managerId);
 
-		var employees = await GetEmployeesByManagerHierarchyAsync(managerId);
+		var reportIds = await reportingHierarchy.GetDescendantIdsAsync(managerId);
+		if (reportIds.Count == 0)
+		{
+			return ReportingManagerProjection.ToEmployeesByManagerResponse(manager, []);
+		}
 
+		var tenantId = CurrentTenant.Id;
+		var employeesById = (await employeeRepository.GetListAsync(
+			employee => employee.TenantId == tenantId && Enumerable.Contains(reportIds, employee.Id),
+			includeDetails: false)).ToDictionary(employee => employee.Id);
+		var employees = reportIds.Where(employeesById.ContainsKey).Select(id => employeesById[id]);
 		return ReportingManagerProjection.ToEmployeesByManagerResponse(manager, employees);
 	}
 
@@ -105,35 +113,6 @@ public class ReportingManagerAppService(
 			?? throw new AbpAuthorizationException("Access denied: Staff profile not found.");
 
 		return await GetEmployeesByManagerAsync(actorEmployee.Id);
-	}
-
-	private async Task<List<Employee>> GetEmployeesByManagerHierarchyAsync(Guid managerId)
-	{
-		var result = new List<Employee>();
-		var visited = new HashSet<Guid> { managerId };
-		var queue = new Queue<Guid>();
-		queue.Enqueue(managerId);
-		var depth = 0;
-
-		while (queue.Count > 0 && depth < MaxHierarchyDepth)
-		{
-			depth++;
-			var currentManager = queue.Dequeue();
-			var directReports = await employeeRepository.GetEmployeesByManagerAsync(currentManager);
-
-			foreach (var employee in directReports)
-			{
-				if (!visited.Add(employee.Id))
-				{
-					continue;
-				}
-
-				result.Add(employee);
-				queue.Enqueue(employee.Id);
-			}
-		}
-
-		return result;
 	}
 
 	private async Task<Employee?> ResolveCurrentEmployeeAsync()

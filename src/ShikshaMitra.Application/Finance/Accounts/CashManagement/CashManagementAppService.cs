@@ -11,6 +11,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Incomes;
 using ShikshaMitra.Finance.Accounts.Transactions;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Common;
 using ShikshaMitra.Finance.ExternalReceivables;
 using ShikshaMitra.Security.UserScope;
@@ -43,7 +44,8 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 		// Activity follows each event's date, including expenses/credits against older sources.
 		// Register rows still follow the source collection date and keep their lifetime balances.
 		var activitySummary = await SummarizeActivityAsync(
-			input.Status.HasValue ? query.Where(x => x.Status == input.Status) : query, period);
+			input.Status.HasValue ? query.Where(x => x.Status == input.Status) : query,
+			await ReadUnlinkedCashRefundsAsync(input, table, period), period);
 		if (period is { } interval)
 			query = await reads.FilterCollectionPeriodAsync(query, interval.Start, interval.End);
 		var statusCounts = await AsyncExecuter.ToListAsync(query.GroupBy(x => x.Status)
@@ -83,10 +85,10 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 				.OrderBy(x => x.CreationTime).ThenBy(x => x.Id)));
 		var bankRows = operation == "expense" ? [] : await AsyncExecuter.ToListAsync((await banks.GetQueryableAsync())
 			.Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == academicYearId && x.IsActive)
-			.Select(x => new { x.Id, x.BankName, x.AccountNumber, x.EffectiveFrom, x.EffectiveTo }));
+			.Select(x => new { x.Id, x.BankName, x.AccountNumber, x.EffectiveFrom, x.EffectiveTo, x.IsDefault }));
 		var now = Now;
 		return new CashOptions(bankRows.Where(x => !(x.EffectiveFrom > now || x.EffectiveTo < now))
-			.OrderBy(x => x.BankName).Select(x => new CashBankOption(x.Id, $"{x.BankName} • {x.AccountNumber[^Math.Min(4, x.AccountNumber.Length)..]}")).ToList(),
+			.OrderBy(x => x.BankName).Select(x => new CashBankOption(x.Id, $"{x.BankName} • {x.AccountNumber[^Math.Min(4, x.AccountNumber.Length)..]}", x.IsDefault)).ToList(),
 			available);
 	}
 	public Task<CashDetail> ApproveAsync(Guid id, CashApproval input) => ExecuteAsync(id, input, P.Approve, "approve", async cash =>
@@ -137,6 +139,15 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 		await sources.UpdateAsync(cash, autoSave: true);
 		var result = Map(cash, await FlagsAsync());
 		await commands.AppendAsync(cash.Id, input.IdempotencyKey, fingerprint, JsonSerializer.Serialize(result));
+		var auditAction = action switch
+		{
+			"approve" => FinanceAuditActions.Approve,
+			"deposit" => FinanceAuditActions.Deposit,
+			_ => FinanceAuditActions.Verify
+		};
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(input.AcademicYearId,
+			FinanceAuditEntityTypes.CashMovement, cash.Id, "Cash collection", auditAction, "Cash movement recorded.",
+			student: cash.StudentId.HasValue ? new FinanceAuditStudentContext { StudentId = cash.StudentId } : null);
 		await uow.CompleteAsync();
 		return result;
 	}
@@ -200,11 +211,8 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 			x.Amount == x.CreditedAmount ? 1 : 0, x.Reference, x.DepositDate, x.CreditDate, x.CreatedBy,
 			flags.Credit && x.CreditedAmount < x.Amount && x.CreatedBy != Actor,
 			DepositBank(cash, x.Id)?.Id ?? cash.BankAccountId, DepositBank(cash, x.Id)?.Label ?? cash.BankLabel)).ToList(),
-		Expenses = cash.Expenses.OrderBy(x => x.PaymentDate).Select(x => new CashExpense(ExpenseTransactionId(cash, x.Id), x.Name, x.Amount, x.PaymentDate)).ToList()
+		Expenses = cash.Expenses.OrderBy(x => x.PaymentDate).Select(x => new CashExpense(CashExpenseRecord.ResolveTransactionId(x.Id, cash.ExtraProperties), x.Name, x.Amount, x.PaymentDate)).ToList()
 	};
-	private static Guid ExpenseTransactionId(CashCollection cash, Guid allocationId) =>
-		cash.ExtraProperties.TryGetValue("ExpenseTransaction:" + allocationId.ToString("N"), out var value) &&
-		Guid.TryParse(value?.ToString(), out var transactionId) ? transactionId : allocationId;
 	private static CashBankOption? DepositBank(CashCollection cash, Guid depositId) =>
 		cash.ExtraProperties.TryGetValue("DepositBank:" + depositId.ToString("N"), out var bank) && bank != null
 			? JsonSerializer.Deserialize<CashBankOption>(bank.ToString()!) : null;

@@ -53,7 +53,7 @@ public class StudentRecordPayloadService(
 		{
 			var student = await students.GetAsync(studentId);
 			return Canonical(JsonSerializer.Serialize(new { photoDraftId = (Guid?)null, currentBlobName = student.PhotoBlobName,
-				photoUrl = student.PhotoBlobName == null ? null : $"/api/students/records/{studentId}/photo" }, ValueJsonOptions));
+				photoUrl = string.IsNullOrWhiteSpace(student.PhotoBlobName) ? null : $"/api/students/records/{studentId}/photo" }, ValueJsonOptions));
 		}
 		var supplied = scope == null ? null : await sectionReader.ReadAsync(studentId, section, scope);
 		object value;
@@ -133,7 +133,7 @@ public class StudentRecordPayloadService(
 					"Confirm that neither parent is handling school-contact responsibility before choosing Guardian.");
 		}
 	}
-	public async Task ApplyAsync(Guid studentId, string section, string json, Guid? changeRequestId = null)
+	public async Task ApplyAsync(Guid studentId, string section, string json, Guid? changeRequestId = null, bool divisionOnly = false)
 	{
 		using var applying = context.Begin(studentId, section);
 		switch (section)
@@ -146,7 +146,7 @@ public class StudentRecordPayloadService(
 			case "medical": await medical.UpdateMedicalRecordsAsync(studentId, Deserialize<UpdateMedicalRecordsDto>(json)); break;
 			case "bank": await bank.UpdateBankDetailsAsync(studentId, Deserialize<UpdateBankDetailsDto>(json)); break;
 			case "previous-school": await previous.UpdatePreviousSchoolDetailsAsync(studentId, Deserialize<UpdatePreviousSchoolDetailsDto>(json)); break;
-			case "placement": await placement.ApplyAsync(studentId, Deserialize<StudentRecordPlacementPayload>(json)); break;
+			case "placement": await placement.ApplyAsync(studentId, Deserialize<StudentRecordPlacementPayload>(json), divisionOnly); break;
 			case StudentRecordGrNumberService.Section: await grNumbers.AssignAsync(studentId, Deserialize<StudentRecordGrNumberPayload>(json)); break;
 			case "status": await placement.ApplyStatusAsync(studentId, Deserialize<StudentRecordStatusPayload>(json)); break;
 			case "photo":

@@ -7,6 +7,7 @@ public enum TeacherCpdKind { Attendance, PrescribedContribution }
 public enum TeacherCpdMode { InPerson, Online, Blended, Contribution }
 public enum TeacherCpdChannel { BoardGovernment, SchoolComplex, LocalOnly }
 public enum TeacherCpdDomain { Ethics, KnowledgeAndPractice, ProfessionalGrowth }
+public enum SchoolCpdEntryOrigin { LegacyPilot, SchoolRoster, CoordinatorExternal, StaffExternal }
 
 public static class TeacherPilotErrors
 {

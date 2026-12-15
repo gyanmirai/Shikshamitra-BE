@@ -12,7 +12,7 @@ internal static class IdentityCardSvgRenderer
 		Func<IdentityCardLayoutElement, bool> enabled, byte[]? logo, byte[]? photo, string qrPayload, string barcodePayload, bool strictText = true, byte[]? signature = null)
 	{
 		var builder = new StringBuilder(FormattableString.Invariant($"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{layout.Width}\" height=\"{layout.Height}\" viewBox=\"0 0 {layout.Width} {layout.Height}\"><rect width=\"{layout.Width}\" height=\"{layout.Height}\" fill=\"{IdentityCardSvgFormatting.Escape(layout.BackgroundColor)}\"/>"));
-		foreach (var element in ((back ? layout.Back?.Elements : layout.Front.Elements) ?? []).Where(e => e.Visible && enabled(e)).OrderBy(e => e.Z))
+		foreach (var element in ((back ? layout.Back?.Elements : layout.Front.Elements) ?? []).Where(e => e.Visible && e.Opacity != 0 && enabled(e)).OrderBy(e => e.Z))
 		{
 			var style = element.Style;
 			var fill = IdentityCardSvgFormatting.Escape(style.BackgroundColor ?? layout.ThemeColor);
@@ -92,7 +92,14 @@ internal static class IdentityCardSvgRenderer
 		return builder.ToString();
 	}
 
-	internal static float? FitTextFontSize(IdentityCardLayoutElement element, string? value)
+	internal static bool TextFits(IdentityCardLayoutElement element, string? value)
+	{
+		using var typeface = GetTypeface(element.Style);
+		using var font = new SKFont(typeface, element.Style.FontSize ?? 9);
+		return TryWrapText(element, DisplayText(element, value), font, strict: true, []);
+	}
+
+	internal static (bool Fits, float? SmallerFontSize) MeasureTextFit(IdentityCardLayoutElement element, string? value)
 	{
 		using var typeface = GetTypeface(element.Style);
 		using var font = new SKFont(typeface, element.Style.FontSize ?? 9);
@@ -106,17 +113,17 @@ internal static class IdentityCardSvgRenderer
 		}
 
 		var upper = font.Size;
-		if (Fits(upper)) return null;
+		if (Fits(upper)) return (true, null);
 
 		var lower = IdentityCardSchema.MinimumFontSize;
-		if (!Fits(lower)) throw Overflow(element);
+		if (!Fits(lower)) return (false, null);
 		while (upper - lower > 0.1f)
 		{
 			var candidate = (lower + upper) / 2;
 			if (Fits(candidate)) lower = candidate;
 			else upper = candidate;
 		}
-		return lower;
+		return (false, lower);
 	}
 
 	private static bool IsBold(IdentityCardElementStyle style) =>

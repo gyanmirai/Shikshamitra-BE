@@ -71,7 +71,8 @@ public class NotificationDispatcher_Tests
 		_rule.Configure(true, codec.Serialize(config, definition), _rule.ConcurrencyStamp);
 		var sourceId = Guid.NewGuid();
 		var campaign = new CommunicationCampaign(Guid.NewGuid(), _tenantId) {
-			CampaignType = NotificationCampaignTypes.Academic, SourceEntityId = sourceId, SourceEntityType = definition.SourceType
+			CampaignType = NotificationCampaignTypes.Academic, SourceModule = CommunicationSourceModule.Academic,
+			SourceEntityId = sourceId, SourceEntityType = definition.SourceType
 		};
 		var intent = _intent = new NotificationIntent(Guid.NewGuid(), _tenantId, _rule.Id, _rule.Revision, EventKey, definition.SourceType,
 			sourceId, "v1", "test", Now.AddHours(-1), Now.AddHours(-1),

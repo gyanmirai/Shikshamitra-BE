@@ -57,18 +57,26 @@ public class InitialSetupStatusReader(
 			InstituteName = ReadTenantText(tenant, "InstituteName", tenant.Name),
 			Email = ReadTenantText(tenant, "Email", ""),
 			ContactNumber = ReadTenantText(tenant, "ContactNumber", ""),
-			Address1 = ReadTenantText(tenant, "Address1", ""), Address2 = ReadTenantText(tenant, "Address2", ""),
-			Address3 = ReadTenantText(tenant, "Address3", ""), City = ReadTenantText(tenant, "City", ""),
-			State = ReadTenantText(tenant, "State", ""), Country = ReadTenantText(tenant, "Country", "India"),
+			Address1 = ReadTenantText(tenant, "Address1", ""),
+			Address2 = ReadTenantText(tenant, "Address2", ""),
+			Address3 = ReadTenantText(tenant, "Address3", ""),
+			City = ReadTenantText(tenant, "City", ""),
+			State = ReadTenantText(tenant, "State", ""),
+			Country = ReadTenantText(tenant, "Country", "India"),
 			PostalCode = ReadTenantText(tenant, "PostalCode", "")
 		};
 		return new InitialSetupDto
 		{
-			IsCompleted = progress.CompletedAt.HasValue, CanManageSetup = canManage,
-			CurrentStep = progress.CurrentStep, FurthestStep = progress.FurthestStep,
-			ConcurrencyStamp = progress.ConcurrencyStamp, SchoolCode = tenant.Name,
-			AcademicYearId = progress.AcademicYearId, DivisionId = progress.DivisionId,
-			CompletedAt = progress.CompletedAt, Draft = canManage ? draft : new(),
+			IsCompleted = progress.CompletedAt.HasValue,
+			CanManageSetup = canManage,
+			CurrentStep = progress.CurrentStep,
+			FurthestStep = progress.FurthestStep,
+			ConcurrencyStamp = progress.ConcurrencyStamp,
+			SchoolCode = tenant.Name,
+			AcademicYearId = progress.AcademicYearId,
+			DivisionId = progress.DivisionId,
+			CompletedAt = progress.CompletedAt,
+			Draft = canManage ? draft : new(),
 			CreatedUsers = canManage ? JsonSerializer.Deserialize<List<SetupUserSummary>>(progress.GetProperty<string>("CreatedUsers") ?? "[]")! : new(),
 			PendingSteps = canManage ? InitialSetupDraftState.PendingSteps(progress) : []
 		};

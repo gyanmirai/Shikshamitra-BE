@@ -14,6 +14,51 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
 	[Fact]
+	public async Task Physical_receipt_is_audited_once_without_changing_copy_review()
+	{
+		using var tenant = _currentTenant.Change(TestTenantId);
+		using var principal = _principalAccessor.Change(BuildAdminPrincipal());
+		var fixture = await CreateDocumentHandoffFixtureAsync(HandoffPolicy(
+			new AdmissionDocumentRequirement { Code = "BIRTH", Name = "Birth certificate" },
+			new AdmissionDocumentRequirement { Code = "PHOTO", Name = "Student photograph", Requirement = "optional" }),
+			documentsBeforeForm: true);
+		var service = GetRequiredService<IAdmissionDocumentVerificationAppService>();
+		var state = await service.GetAsync(fixture.Application.Id, fixture.StageId);
+		state = await UploadDocumentAsync(service, fixture.Application.Id, fixture.StageId, state);
+		var birth = state.Requirements.Single(item => item.Code == "BIRTH");
+		birth.CanRecordOriginal.ShouldBeFalse();
+		birth.CanRecordPhysicalReceipt.ShouldBeTrue();
+		var evidenceId = birth.Evidence.Single().Id;
+		var before = state.ConcurrencyStamp;
+		state = await service.RecordPhysicalReceiptAsync(fixture.Application.Id, fixture.StageId, "BIRTH", new() { ConcurrencyStamp = before });
+		birth = state.Requirements.Single(item => item.Code == "BIRTH");
+		birth.PhysicalReceipt.ShouldNotBeNull();
+		birth.PhysicalReceipt!.ReceivedAt.Kind.ShouldBe(DateTimeKind.Utc);
+		birth.PhysicalReceipt.ReceivedBy.ShouldNotBe(Guid.Empty);
+		birth.CanRecordPhysicalReceipt.ShouldBeFalse();
+		birth.Status.ShouldBe("pendingReview");
+		state.CanComplete.ShouldBeFalse();
+		birth.Evidence.Single().Id.ShouldBe(evidenceId);
+		state.Requirements.Single(item => item.Code == "PHOTO").PhysicalReceipt.ShouldBeNull();
+		var stamped = state.ConcurrencyStamp;
+		var replay = await service.RecordPhysicalReceiptAsync(fixture.Application.Id, fixture.StageId, "BIRTH", new() { ConcurrencyStamp = stamped });
+		replay.ConcurrencyStamp.ShouldBe(stamped);
+		replay.Requirements.Single(item => item.Code == "BIRTH").PhysicalReceipt.ShouldBe(birth.PhysicalReceipt);
+		(await Should.ThrowAsync<BusinessException>(() => service.RecordPhysicalReceiptAsync(fixture.Application.Id,
+			fixture.StageId, "PHOTO", new() { ConcurrencyStamp = before }))).Code.ShouldBe(AdmissionDocumentErrorCodes.ConcurrencyConflict);
+		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionActivity, Guid>>().CountAsync(
+			item => item.ApplicationId == fixture.Application.Id && item.ActivityType == "AdmissionDocumentPhysicalCopyReceived"))).ShouldBe(1);
+		state = await service.ReviewAsync(evidenceId, new() { ConcurrencyStamp = state.ConcurrencyStamp, Decision = "accepted" });
+		state.CanComplete.ShouldBeTrue();
+		await AdvanceAssessmentAsync(fixture.Application.Id, fixture.StageId);
+		var history = await service.GetAsync(fixture.Application.Id, fixture.StageId);
+		history.Requirements.Single(item => item.Code == "BIRTH").PhysicalReceipt.ShouldBe(birth.PhysicalReceipt);
+		history.Requirements.Single(item => item.Code == "PHOTO").CanRecordPhysicalReceipt.ShouldBeFalse();
+		await Should.ThrowAsync<BusinessException>(() => service.RecordPhysicalReceiptAsync(fixture.Application.Id,
+			fixture.StageId, "PHOTO", new() { ConcurrencyStamp = history.ConcurrencyStamp }));
+	}
+
+	[Fact]
 	public async Task Document_class_scope_uses_the_offering_and_not_an_applicant_answer()
 	{
 		using var tenant = _currentTenant.Change(TestTenantId);

@@ -27,6 +27,8 @@ public class AttendanceImportPreviewWorkflow(
 		var rawRows = AttendanceImportFileParser.ParseFile(fileName, fileContent);
 		var previewRows = rawRows.Select(AttendanceImportPreviewMapper.MapRawToPreviewRow).ToList();
 		AttendanceImportPreviewMapper.EnsureSinglePayrollMonth(previewRows);
+		var monthYear = AttendanceImportPreviewMapper.ResolveInternalPayrollMonthYear(previewRows);
+		await batchRecorder.EnsureFileNameIsUniqueForPayrollMonthAsync(fileName, monthYear);
 
 		AttendanceImportPreviewMapper.MarkDuplicateRows(previewRows);
 		await rowEnricher.EnrichAsync(previewRows, scope);
@@ -48,8 +50,6 @@ public class AttendanceImportPreviewWorkflow(
 			previewTokenExpiresAt = Clock.Now.AddMinutes(30);
 		}
 
-		var monthYear = AttendanceImportPreviewMapper.ResolveInternalPayrollMonthYear(previewRows);
-		await batchRecorder.EnsureFileNameIsUniqueForPayrollMonthAsync(fileName, monthYear);
 		try
 		{
 			await batchRecorder.CreateAsync(
@@ -66,7 +66,7 @@ public class AttendanceImportPreviewWorkflow(
 		{
 			if (!string.IsNullOrWhiteSpace(previewToken))
 			{
-				await previewCache.RemoveAsync(GetPreviewCacheKey(previewToken));
+				await previewCache.RemoveAsync(AttendanceImportPreviewCacheItem.GetKey(CurrentTenant.Id, previewToken));
 			}
 
 			throw;
@@ -76,6 +76,7 @@ public class AttendanceImportPreviewWorkflow(
 		{
 			PreviewToken = previewToken,
 			CanConfirm = validRows.Count > 0,
+			PayrollMonth = monthYear,
 			Summary = new AttendanceImportSummaryDto
 			{
 				TotalRows = previewRows.Count,
@@ -98,7 +99,7 @@ public class AttendanceImportPreviewWorkflow(
 		var token = GuidGenerator.Create().ToString("N");
 
 		await previewCache.SetAsync(
-			GetPreviewCacheKey(token),
+			AttendanceImportPreviewCacheItem.GetKey(CurrentTenant.Id, token),
 			new AttendanceImportPreviewCacheItem
 			{
 				Token = token,
@@ -109,6 +110,10 @@ public class AttendanceImportPreviewWorkflow(
 				{
 					EmployeeId = x.EmployeeId,
 					AttendanceDate = x.AttendanceDateValue!.Value,
+					Action = x.Action,
+					ExistingAttendanceId = x.ExistingAttendanceId,
+					AttendanceLastModifiedAt = x.AttendanceLastModifiedAt,
+					CaptureMode = x.CaptureMode,
 					TimeIn = x.TimeInValue,
 					TimeOut = x.TimeOutValue,
 					StatusType = x.StatusValue,
@@ -122,7 +127,4 @@ public class AttendanceImportPreviewWorkflow(
 
 		return token;
 	}
-
-	private string GetPreviewCacheKey(string token) =>
-		$"AttendanceImportPreview:Tenant:{CurrentTenant.Id ?? Guid.Empty}:Token:{token}";
 }

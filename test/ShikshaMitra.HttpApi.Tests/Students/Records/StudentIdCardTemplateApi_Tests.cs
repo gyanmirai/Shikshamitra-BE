@@ -165,16 +165,18 @@ public class StudentIdCardTemplateApi_Tests(StudentIdCardTemplateTestFactory fac
 		var filtered = await ReadAsync(await viewer.GetAsync($"{classes}&standardId={placement.Empty}&maxResultCount=1"));
 		filtered["totalCount"]!.GetValue<int>().ShouldBe(1);
 		filtered["items"]!.AsArray().Single()!["standardId"]!.GetValue<Guid>().ShouldBe(placement.Empty);
-		var template = await ReadAsync(await client.PostAsJsonAsync(Route, new
+		var design = new
 		{
 			name = "Class design", schoolName = "Contract test school", fields = new[] { "StudentName", "Class" }, schemaVersion = 2,
 			layoutJson = """
 				{"orientation":"Horizontal","width":428,"height":270,"widthMm":85.6,"heightMm":53.98,
 				 "front":{"elements":[{"id":"name","type":"text","fieldKey":"StudentName","label":"Name",
-				 "prefix":"Alexandra Elizabeth Christopher ","x":20,"y":20,"w":289,"h":25,
+				 "prefix":"Alexandra Elizabeth ","x":20,"y":20,"w":289,"h":25,
 				 "style":{"fontFamily":"Arial","fontSize":20,"fontWeight":700}}]}}
 				"""
-		}, JsonOptions));
+		};
+		(await ReadAsync(await client.PostAsJsonAsync(Route + "/text-fit", design, JsonOptions))).AsArray().ShouldBeEmpty();
+		var template = await ReadAsync(await client.PostAsJsonAsync(Route, design, JsonOptions));
 		var templateId = template["id"]!.GetValue<Guid>();
 		(await viewer.PutAsJsonAsync(rule, new { templateId }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var saved = await ReadAsync(await client.PutAsJsonAsync(rule, new { templateId }, JsonOptions));
@@ -363,6 +365,7 @@ public class StudentIdCardTemplateApi_Tests(StudentIdCardTemplateTestFactory fac
 	[Theory, TestTier(TestTraits.Tiers.Critical)]
 	[InlineData("GET", "/list", Add)]
 	[InlineData("POST", "", View)]
+	[InlineData("POST", "/text-fit", View)]
 	[InlineData("PUT", "/00000000-0000-0000-0000-000000000001", View)]
 	[InlineData("DELETE", "/00000000-0000-0000-0000-000000000001", Add)]
 	public async Task Icard_templates_HTTP_enforces_each_existing_action_permission(string method, string suffix, string grant)

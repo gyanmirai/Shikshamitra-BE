@@ -24,11 +24,12 @@ public class EmployeeShiftAssignmentManager(
 		var today = await resolver.TodayAsync();
 		if (from < today || (employee.DateOfJoining.HasValue && from < employee.DateOfJoining))
 			throw new BusinessException(HRErrorCodes.ShiftAssignmentInvalidDate, "Choose today or a future date, no earlier than joining.");
-		var shift = await shifts.GetAsync(x => x.Id == shiftId && x.TenantId == CurrentTenant.Id);
+		var tenantId = CurrentTenant.Id;
+		var shift = await shifts.GetAsync(x => x.Id == shiftId && x.TenantId == tenantId);
 		if (!shift.IsActive) throw new BusinessException(HRErrorCodes.WorkShiftInvalid, "Select an active work shift.");
 		// Serialize catalogue changes with assignment creation.
 		await shifts.UpdateAsync(shift, autoSave: true);
-		var rows = await assignments.GetListAsync(x => x.EmployeeId == employee.Id && x.TenantId == CurrentTenant.Id);
+		var rows = await assignments.GetListAsync(x => x.EmployeeId == employee.Id && x.TenantId == tenantId);
 		var next = rows.Where(x => x.EffectiveFrom > from).OrderBy(x => x.EffectiveFrom).FirstOrDefault();
 		await EnsureUnrecordedAsync(employee.Id, from, next?.EffectiveFrom);
 		var same = rows.SingleOrDefault(x => x.EffectiveFrom == from);
@@ -42,7 +43,8 @@ public class EmployeeShiftAssignmentManager(
 	{
 		await LockEmployeeAsync(employee, stamp);
 		var today = await resolver.TodayAsync();
-		var rows = await assignments.GetListAsync(x => x.EmployeeId == employee.Id && x.TenantId == CurrentTenant.Id);
+		var tenantId = CurrentTenant.Id;
+		var rows = await assignments.GetListAsync(x => x.EmployeeId == employee.Id && x.TenantId == tenantId);
 		var row = rows.SingleOrDefault(x => x.Id == assignmentId) ?? throw new BusinessException(HRErrorCodes.ShiftAssignmentMissing);
 		if (row.EffectiveFrom <= today) throw new BusinessException(HRErrorCodes.ShiftAssignmentInvalidDate, "Only future assignments can be cancelled.");
 		await EnsureUnrecordedAsync(employee.Id, row.EffectiveFrom, row.EffectiveTo);
@@ -65,9 +67,10 @@ public class EmployeeShiftAssignmentManager(
 	}
 	private async Task EnsureUnrecordedAsync(Guid employeeId, DateOnly from, DateOnly? to)
 	{
-		if (await attendance.AnyAsync(x => x.EmployeeId == employeeId && x.TenantId == CurrentTenant.Id && x.AttendanceDate >= from && (!to.HasValue || x.AttendanceDate < to.Value)))
+		var tenantId = CurrentTenant.Id;
+		if (await attendance.AnyAsync(x => x.EmployeeId == employeeId && x.TenantId == tenantId && x.AttendanceDate >= from && (!to.HasValue || x.AttendanceDate < to.Value)))
 			throw new BusinessException(HRErrorCodes.ShiftAssignmentProtected, "Saved attendance exists in the affected date range.");
-		var locked = await payroll.GetListAsync(x => x.EmployeeId == employeeId && x.TenantId == CurrentTenant.Id && x.IsLocked);
+		var locked = await payroll.GetListAsync(x => x.EmployeeId == employeeId && x.TenantId == tenantId && x.IsLocked);
 		foreach (var row in locked)
 		{
 			if (!DateTime.TryParseExact(row.MonthYear, new[] { "yyyy-MM", "MM-yyyy", "yyyyMM", "MMM-yyyy" }, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var month))

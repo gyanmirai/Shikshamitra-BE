@@ -17,7 +17,7 @@ public class EfCoreAdmissionOfferingConfigurationLock(
 	IDbContextProvider<ShikshaMitraDbContext> provider,
 	ICurrentTenant currentTenant) : IAdmissionOfferingConfigurationLock, ITransientDependency
 {
-	public async Task AcquireAndRefreshAsync(AdmissionOffering offering)
+	public async Task AcquireAndRefreshAsync(AdmissionOffering offering, bool shared = false)
 	{
 		var db = await provider.GetDbContextAsync();
 		if (db.Database.ProviderName == "Npgsql.EntityFrameworkCore.PostgreSQL")
@@ -26,7 +26,10 @@ public class EfCoreAdmissionOfferingConfigurationLock(
 				throw new InvalidOperationException("Admission intake requires a transactional unit of work.");
 			var digest = SHA256.HashData(Encoding.UTF8.GetBytes($"offering-configuration:{currentTenant.Id:N}:{offering.Id:N}"));
 			var key = BinaryPrimitives.ReadInt64BigEndian(digest);
-			await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})");
+			if (shared)
+				await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock_shared({key})");
+			else
+				await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({key})");
 		}
 		var entry = db.Entry(offering);
 		// Never discard pending work or attach a second copy. Current capture paths provide an unchanged tracked aggregate.

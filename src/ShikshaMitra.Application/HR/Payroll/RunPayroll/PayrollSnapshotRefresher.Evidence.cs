@@ -1,0 +1,53 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Statutory;
+
+namespace ShikshaMitra.HR.Payroll.RunPayroll;
+
+public partial class PayrollSnapshotRefresher
+{
+	private async Task AddStatutoryAndSettlementEvidenceAsync(
+		List<RunPayrollItem> computedItems, PayrollComputationInputs inputs, string internalMonthYear, int year, int month)
+	{
+		var pfMonth = new DateTime(year, month, DateTime.DaysInMonth(year, month));
+		var pfMemberHistory = inputs.PfHandledExternally ? new Dictionary<Guid, bool>() :
+			await pfEligibilityResolver.GetMemberHistoryAsync(computedItems.Select(x => x.EmployeeId).ToList(), pfMonth);
+		foreach (var item in computedItems.Where(x => !x.IsLocked))
+		{
+			var resolution = inputs.CompensationByEmployee.GetValueOrDefault(item.EmployeeId);
+			var wages = resolution?.Components.Where(x => x.IsEarning && !x.IsTemp &&
+				x.SemanticType is Templates.PayrollComponentSemanticType.Basic or Templates.PayrollComponentSemanticType.DearnessAllowance).Sum(x => x.Amount) ?? 0m;
+			var declaration = PfEligibilityResolver.Declaration(resolution?.Revision);
+			var decision = PfEligibilityCalculator.Calculate(resolution?.Revision.GrossSalary ?? (decimal) item.FullGrossSalary, wages,
+				inputs.PfCoverage?.IsCovered, declaration, pfMemberHistory.GetValueOrDefault(item.EmployeeId), item.ProvidentFundRuleId.HasValue, inputs.PfHandledExternally);
+			item.PfEligibilityDetailsJson = System.Text.Json.JsonSerializer.Serialize(decision);
+			if (item.StatutoryApplicationJson != null)
+			{
+				var application = System.Text.Json.JsonSerializer.Deserialize<PayrollStatutoryApplication>(item.StatutoryApplicationJson)!;
+				application = application with
+				{
+					ProvidentFund = application.ProvidentFund with
+					{ Eligible = decision.Status is "MANDATORY" or "CONTINUING_MEMBER" || application.ProvidentFund.Eligible }
+				};
+				item.StatutoryApplicationJson = System.Text.Json.JsonSerializer.Serialize(application);
+			}
+			if (decision.IssueCode != null)
+			{
+				var profile = inputs.ApplicationProfiles.GetValueOrDefault(item.EmployeeId);
+				var suppressed = profile != null && !profile.ApplyPf;
+				var issue = suppressed && decision.IssueCode is "PF_ENROLLMENT_REQUIRED" or "PF_MEMBERSHIP_REVIEW_REQUIRED"
+					? "PF_APPLY_DISABLED" : decision.IssueCode;
+				if (!item.IssueCodes.Contains(issue)) item.IssueCodes.Add(issue);
+			}
+		}
+		var settlementEmployees = computedItems.Select(x => x.EmployeeId).ToList();
+		var settlements = await payslipCorrections.GetListAsync(x => x.Status == "APPLIED" &&
+			x.SettlementMonth == internalMonthYear && settlementEmployees.Contains(x.EmployeeId));
+		foreach (var item in computedItems)
+			foreach (var settlement in settlements.Where(x => x.EmployeeId == item.EmployeeId).OrderBy(x => x.CompletedAt).ThenBy(x => x.Id))
+				PayslipSettlementProjection.Apply(item, settlement);
+	}
+}

@@ -23,7 +23,19 @@ public class StudentRecordReportAuthority(IUserScopeAccessService scopes, Studen
 		if (!await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Reports.View)) throw new AbpAuthorizationException();
 		var required = type switch
 		{
-			"Directory" => new[] { ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View },
+			"Directory" or StudentDivisionStrengthReportQueryService.ReportType or "GenderStrength" or "GenderSummary" or "MotherTongueSummary" or "AgeSummary" or
+				StudentDemographicReportQueryService.ReligionReport or StudentDemographicReportQueryService.CasteCategoryReport or StudentDemographicReportQueryService.BloodGroupReport or
+				StudentActiveListReportQueryService.DivisionReport or StudentActiveListReportQueryService.GrNumberReport or StudentActiveListReportQueryService.AgeReport or
+				StudentActiveListReportQueryService.ContactReport =>
+				new[] { ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View },
+			var report when StudentOperationalReportTypes.IsRecordsReport(report) =>
+				[ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View],
+			StudentOperationalReportTypes.NewAdmissions => [ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View,
+				ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View, ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.View],
+			StudentOperationalReportTypes.AdmissionCategory => [ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View,
+				ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View],
+			StudentBirthdayReportQueryService.ReportType => [ShikshaMitraSubmodulePermissions.Students.Records_Birthdays.View],
+			"LeftStudentList" => [ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View, ShikshaMitraSubmodulePermissions.Students.Records_Transitions.View],
 			"Changes" => [ShikshaMitraSubmodulePermissions.Students.Records_Changes.View],
 			"Documents" => [ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View, ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.View],
 			"Transitions" => [ShikshaMitraSubmodulePermissions.Students.Records_Transitions.View],
@@ -42,6 +54,8 @@ public class StudentRecordReportAuthority(IUserScopeAccessService scopes, Studen
 		node.Remove("CalculatedAt"); node.Remove("FromCache");
 		foreach (var property in node.ToArray())
 			if (property.Value is JsonArray array) node[property.Key] = new JsonArray(array.OrderBy(x => x!.ToJsonString(), StringComparer.Ordinal).Select(x => x?.DeepClone()).ToArray());
+		if (type is StudentOperationalReportTypes.Register or StudentOperationalReportTypes.RegisterWithAddress)
+			node["CanViewRegisterTransitions"] = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Transitions.View);
 		var policyVersions = (await configurations.GetListAsync(x => x.TenantId == CurrentTenant.Id))
 			.Where(x => x.PublishedVersionId.HasValue).OrderBy(x => x.Id).Select(x => x.PublishedVersionId).ToList();
 		return StudentRecordPayloadService.Hash(JsonSerializer.Serialize(new { scope = node, roles = (await access.GetDatabaseRoleNamesAsync()).OrderBy(x => x, StringComparer.Ordinal), policyVersions }));

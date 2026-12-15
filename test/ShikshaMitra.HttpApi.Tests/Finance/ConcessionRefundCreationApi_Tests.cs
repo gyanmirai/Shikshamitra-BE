@@ -53,18 +53,19 @@ public class ConcessionRefundCreationApi_Tests : ShikshaMitraApiTestBase
 			RequestConcurrencyStamp = request.ConcurrencyStamp, IdempotencyKey = Guid.NewGuid().ToString("N") };
 		var url = $"/api/concession-request/{request.Id}/refund-requests";
 		var response = await Client.PostAsJsonAsync(url, command, JsonOptions);
-		response.EnsureSuccessStatusCode();
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var detail = (await response.Content.ReadFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(JsonOptions))!.Data!;
 		detail.RefundRequests.Count.ShouldBe(1);
 		detail.RefundRequests.Sum(x => x.Amount).ShouldBe(200m);
 		detail.CanCreateRefundRequests.ShouldBeFalse();
 		var replay = await Client.PostAsJsonAsync(url, command, JsonOptions);
-		replay.EnsureSuccessStatusCode();
+		replay.StatusCode.ShouldBe(HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
 		var replayDetail = (await replay.Content.ReadFromJsonAsync<ApiDataResponseDto<ConcessionRequestDetailDto>>(JsonOptions))!.Data!;
 		replayDetail.RefundRequests.Select(x => x.RefundRequestId).ShouldBe(detail.RefundRequests.Select(x => x.RefundRequestId));
 		command.IdempotencyKey = Guid.NewGuid().ToString("N");
 		command.RequestConcurrencyStamp = detail.ConcurrencyStamp;
-		(await Client.PostAsJsonAsync(url, command, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var duplicate = await Client.PostAsJsonAsync(url, command, JsonOptions);
+		await AssertInvalidTransitionAsync(duplicate);
 	}
 
 	[Fact]
@@ -74,7 +75,14 @@ public class ConcessionRefundCreationApi_Tests : ShikshaMitraApiTestBase
 		var response = await Client.PostAsJsonAsync($"/api/concession-request/{request.Id}/refund-requests",
 			new CreateConcessionRefundRequestsDto { RequestConcurrencyStamp = request.ConcurrencyStamp,
 				IdempotencyKey = Guid.NewGuid().ToString("N") }, JsonOptions);
-		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		await AssertInvalidTransitionAsync(response);
+	}
+
+	private static async Task AssertInvalidTransitionAsync(System.Net.Http.HttpResponseMessage response)
+	{
+		var body = await response.Content.ReadAsStringAsync();
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
+		body.ShouldContain(FinanceConcessionErrorCodes.InvalidTransition);
 	}
 
 	private async Task<ConcessionRequest> SeedApprovedAsync(bool automatic)
@@ -100,7 +108,10 @@ public class ConcessionRefundCreationApi_Tests : ShikshaMitraApiTestBase
 		var request = new ConcessionRequest(Guid.NewGuid(), tenantId, studentId,
 			due.StudentFeeStructureId ?? throw new InvalidOperationException("Paid fixture requires a fee assignment."),
 			policy.Id, version.Id, typeId, policy.AcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId,
-			Factory.SeededStandardId, Factory.SeededDivisionId, "Paid concession refund test");
+			Factory.SeededStandardId, Factory.SeededDivisionId, "Paid concession refund test",
+			initialStatus: ConcessionRequestStatus.Draft);
+		request.PrepareSubmissionEvidence([dueId], "[]", "[]");
+		request.Submit(DateTime.UtcNow);
 		request.Approve(Guid.NewGuid(), null, [new ConcessionDueFeeAllocation(Guid.NewGuid(), tenantId,
 			request.Id, dueId, due.FeeHeadId, 200m)], DateTime.UtcNow);
 		request.RecordPaidConcessionAmounts(new Dictionary<Guid, decimal> { [dueId] = 200m }, automatic);

@@ -10,6 +10,7 @@ using ShikshaMitra.HR;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Security.Roles;
 using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.Transport;
 using Shouldly;
 using Volo.Abp.Authorization;
 using Xunit;
@@ -46,6 +47,7 @@ public class ApiProblemDetailsMapper_Tests
 	[InlineData(PaymentTermErrorCodes.DeleteWithReferences)]
 	[InlineData(PaymentTermErrorCodes.DeleteRequiresDraft)]
 	[InlineData(PaymentTermErrorCodes.DeleteBoardDefault)]
+	[InlineData(PaymentTermErrorCodes.DefaultTermRequired)]
 	[InlineData(PaymentTermErrorCodes.DuplicateCode)]
 	[InlineData(PaymentTermErrorCodes.DuplicateName)]
 	[InlineData(ConcessionTypeErrorCodes.CannotDeleteInUse)]
@@ -63,6 +65,7 @@ public class ApiProblemDetailsMapper_Tests
 	[InlineData(RefundPolicyErrorCodes.PolicyInUse)]
 	[InlineData("HR:Payroll:SalaryTemplateSaveConflict")]
 	[InlineData(HRErrorCodes.CompensationPreviewStale)]
+	[InlineData(TransportFareRuleErrorCodes.PeriodChanged)]
 	public void Conflict_errors_should_resolve_and_normalize_to_409(string errorCode)
 	{
 		ApiProblemDetailsMapper.ResolveBusinessStatusCode(errorCode)

@@ -5,28 +5,6 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.ProfessionalManagement;
 
-public abstract class TeacherPilotRecord : BasicAggregateRoot<Guid>, IMultiTenant
-{
-	public Guid? TenantId { get; private set; }
-	public int Revision { get; protected set; }
-
-	protected TeacherPilotRecord() { }
-	protected TeacherPilotRecord(Guid id, Guid tenantId) : base(id) => TenantId = tenantId;
-
-	public void Expect(int revision)
-	{
-		if (revision != Revision) throw new BusinessException(TeacherPilotErrors.Conflict);
-	}
-
-	protected static string Text(string? value, int max, bool required = true)
-	{
-		var trimmed = value?.Trim() ?? "";
-		if (trimmed.Length > max || (required && trimmed.Length == 0))
-			throw new BusinessException(TeacherPilotErrors.InvalidInput);
-		return trimmed;
-	}
-}
-
 public class TeacherPilotCohort : TeacherPilotRecord
 {
 	public Guid AcademicYearId { get; private set; }
@@ -67,51 +45,4 @@ public class TeacherPilotCohort : TeacherPilotRecord
 	}
 
 	public void RegisterEnrollment() => Revision++;
-}
-
-public class TeacherPilotMember : TeacherPilotRecord
-{
-	public Guid CohortId { get; private set; }
-	public Guid TeacherEmployeeId { get; private set; }
-	public Guid MentorEmployeeId { get; private set; }
-	public int MentorRevision { get; private set; }
-	public int CohortRevision { get; private set; }
-	public string GoalPrompt { get; private set; } = "";
-	public string GujaratiPrompt { get; private set; } = "";
-	public bool Closed { get; private set; }
-	public string AssignmentReason { get; private set; } = "";
-
-	protected TeacherPilotMember() { }
-	public TeacherPilotMember(Guid id, Guid tenantId, TeacherPilotCohort cohort, Guid teacher, Guid mentor) : base(id, tenantId)
-	{
-		if (teacher == mentor || teacher == Guid.Empty || mentor == Guid.Empty)
-			throw new BusinessException(TeacherPilotErrors.InvalidInput);
-		CohortId = cohort.Id;
-		TeacherEmployeeId = teacher;
-		MentorEmployeeId = mentor;
-		CohortRevision = cohort.Revision;
-		GoalPrompt = cohort.GoalPrompt;
-		GujaratiPrompt = cohort.GujaratiPrompt;
-		MentorRevision = 1;
-		Revision = 1;
-	}
-
-	public void Reassign(Guid mentor, string? reason)
-	{
-		if (Closed || mentor == TeacherEmployeeId || mentor == MentorEmployeeId || mentor == Guid.Empty)
-			throw new BusinessException(TeacherPilotErrors.InvalidInput);
-		MentorEmployeeId = mentor;
-		AssignmentReason = Text(reason, 500);
-		MentorRevision++;
-		Revision++;
-	}
-
-	public void Close()
-	{
-		if (Closed) throw new BusinessException(TeacherPilotErrors.Conflict);
-		Closed = true;
-		Revision++;
-	}
-
-	public void RecordActivity() => Revision++;
 }

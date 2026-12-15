@@ -16,7 +16,7 @@ public partial class ReconciliationAppService
 		new Dictionary<string, LambdaExpression>
 		{
 			["studentName"] = (Expression<Func<ReconciliationListItemDto, string>>)(r =>
-				DisplayOrDash(r.StudentName) + (r.GrNumber.HasValue && r.GrNumber.Value != 0 ? " (" + r.GrNumber.Value + ")" : "")),
+				DisplayOrDash(r.StudentName) + (!string.IsNullOrEmpty(r.GrNumber) && r.GrNumber != "0" ? " (" + r.GrNumber + ")" : "")),
 			["board"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => CombinedDisplay(r.Board, r.Medium)),
 			["standardName"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => CombinedDisplay(r.Class, r.Division)),
 			["class"] = (Expression<Func<ReconciliationListItemDto, string>>)(r => CombinedDisplay(r.Class, r.Division)),

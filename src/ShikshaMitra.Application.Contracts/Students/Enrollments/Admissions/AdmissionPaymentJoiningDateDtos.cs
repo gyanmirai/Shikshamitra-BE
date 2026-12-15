@@ -10,7 +10,7 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public interface IAdmissionPaymentJoiningDateAppService : IApplicationService
 {
-	Task<AdmissionPaymentJoiningDateDto> GetAsync(Guid applicationId);
+	Task<AdmissionPaymentJoiningDateDto> GetAsync(Guid applicationId, Guid? draftStructureId = null);
 	Task<AdmissionPaymentJoiningDatePreviewDto> PreviewAsync(Guid applicationId, PreviewAdmissionPaymentJoiningDateDto input);
 	Task<AdmissionPaymentJoiningDateDto> SaveAsync(Guid applicationId, SaveAdmissionPaymentJoiningDateDto input);
 }
@@ -28,6 +28,7 @@ public class AdmissionPaymentJoiningDateDto
 	public bool CanSelectProrationPolicy { get; set; }
 	public Guid? DefaultProrationPolicyVersionId { get; set; }
 	public List<AdmissionProrationPolicyOptionDto> ProrationPolicies { get; set; } = [];
+	public AdmissionFeeAssignmentEditorDto? AssignmentEditor { get; set; }
 }
 
 public class AdmissionProrationPolicyOptionDto
@@ -39,12 +40,11 @@ public class AdmissionProrationPolicyOptionDto
 	public bool IsDefault { get; set; }
 }
 
-public class PreviewAdmissionPaymentJoiningDateDto
+public class PreviewAdmissionPaymentJoiningDateDto : AdmissionFeeAssignmentInput
 {
+	public Guid? DraftStructureId { get; set; }
 	[Required, RegularExpression(@"^\d{4}-\d{2}-\d{2}$")]
 	public string JoiningDate { get; set; } = string.Empty;
-	public List<VariableFeeHeadAmountDto> VariableFeeHeads { get; set; } = [];
-	public Guid? ProrationPolicyVersionId { get; set; }
 }
 
 public class SaveAdmissionPaymentJoiningDateDto
@@ -58,9 +58,14 @@ public class SaveAdmissionPaymentJoiningDateDto
 public class AdmissionPaymentJoiningDatePreviewDto
 {
 	public DateTime JoiningDate { get; set; }
+	public bool IsPartial { get; set; }
 	public decimal TotalAmount { get; set; }
 	public decimal ScheduledAmount { get; set; }
 	public decimal ReductionAmount { get; set; }
+	public decimal? FullYearTotal { get; set; }
+	public string Currency { get; set; } = "INR";
+	public List<AssignmentHeadDto> Heads { get; set; } = [];
+	public List<StudentFeeAssignmentPreviewLineDto> Lines { get; set; } = [];
 	public FeeProrationResultDto? Proration { get; set; }
 	public AdmissionProrationPolicyDto? ProrationPolicy { get; set; }
 	public List<string> Warnings { get; set; } = [];

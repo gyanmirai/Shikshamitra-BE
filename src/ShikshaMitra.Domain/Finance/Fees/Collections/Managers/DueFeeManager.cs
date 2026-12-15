@@ -39,7 +39,8 @@ public class DueFeeManager(
 		DateTime? chargeStartDate = null,
 		DateTime? chargeEndDate = null,
 		Guid? financeFeeAccountId = null,
-		IReadOnlyDictionary<Guid, PaymentTerm>? paymentTerms = null)
+		IReadOnlyDictionary<Guid, PaymentTerm>? paymentTerms = null,
+		(DateTime Start, DateTime End)? annualCoverage = null)
 	{
 		FinanceFeePayerIdentity.Validate(studentId, financeFeeAccountId);
 		var alreadyExists = financeFeeAccountId.HasValue
@@ -50,7 +51,8 @@ public class DueFeeManager(
 			throw new BusinessException(DueFeeErrorCodes.DueFeesAlreadyGenerated)
 				.WithData("StudentId", studentId!);
 		return await CalculateForStudentAsync(studentId, feeStructure, academicYear, selectedOptionalFeeHeadIds,
-			optionalFeeHeadDetails, prorationPolicy, prorationPolicyVersionId, chargeStartDate, chargeEndDate, financeFeeAccountId, paymentTerms);
+			optionalFeeHeadDetails, prorationPolicy, prorationPolicyVersionId, chargeStartDate, chargeEndDate,
+			financeFeeAccountId, paymentTerms, annualCoverage);
 	}
 
 	/// <summary>Constructs a transient schedule without checking or changing persisted obligations.
@@ -66,7 +68,9 @@ public class DueFeeManager(
 		DateTime? chargeStartDate = null,
 		DateTime? chargeEndDate = null,
 		Guid? financeFeeAccountId = null,
-		IReadOnlyDictionary<Guid, PaymentTerm>? paymentTerms = null)
+		IReadOnlyDictionary<Guid, PaymentTerm>? paymentTerms = null,
+		(DateTime Start, DateTime End)? annualCoverage = null,
+		IReadOnlySet<Guid>? unpricedFeeHeads = null)
 	{
 		FinanceFeePayerIdentity.Validate(studentId, financeFeeAccountId);
 		var assignmentChargeStart = (chargeStartDate ?? academicYear.StartDate).Date;
@@ -82,7 +86,7 @@ public class DueFeeManager(
 		paymentTerms ??= await scheduleResolver.LoadTermsAsync(includedDetails);
 		foreach (var detail in includedDetails)
 		{
-			if (detail.IsOptional && !selectedOptionalFeeHeadIds.Contains(detail.FeeHeadId))
+			if (unpricedFeeHeads?.Contains(detail.FeeHeadId) == true)
 				continue;
 
 			var customDetail = optionalFeeHeadDetails?.FirstOrDefault(x => x.FeeHeadId == detail.FeeHeadId);
@@ -96,7 +100,7 @@ public class DueFeeManager(
 			{
 				dueFees.AddRange(GenerateFromPaymentTerm(
 					studentId, detail, customDetail, prorationPolicy, prorationPolicyVersionId,
-					detailChargeStart, detailChargeEnd, academicYear, financeFeeAccountId, paymentTerms));
+					detailChargeStart, detailChargeEnd, academicYear, financeFeeAccountId, paymentTerms, annualCoverage));
 				continue;
 			}
 
@@ -116,7 +120,8 @@ public class DueFeeManager(
 		Guid? prorationPolicyVersionId,
 		DateTime chargeStartDate,
 		DateTime chargeEndDate, AcademicYear academicYear, Guid? financeFeeAccountId,
-		IReadOnlyDictionary<Guid, PaymentTerm> paymentTerms)
+		IReadOnlyDictionary<Guid, PaymentTerm> paymentTerms,
+		(DateTime Start, DateTime End)? annualCoverage)
 	{
 		var schedule = scheduleResolver.ResolveFromTerms(detail, paymentTerms);
 		if (!schedule.IsValid || schedule.Installments.Count == 0)
@@ -127,7 +132,8 @@ public class DueFeeManager(
 		var annualAmount = customDetail?.Amount ?? detail.Amount ?? throw new BusinessException(FeeStructureErrorCodes.InvalidConfiguration);
 		var monthlyRate = customDetail?.IsMonthlyRate == true ? customDetail.Amount : detail.MonthlyRate;
 		return GenerateFromSchedule(studentId, detail, schedule, annualAmount, monthlyRate,
-			prorationPolicy, prorationPolicyVersionId, chargeStartDate, chargeEndDate, academicYear, financeFeeAccountId);
+			prorationPolicy, prorationPolicyVersionId, chargeStartDate, chargeEndDate, academicYear, financeFeeAccountId,
+			annualCoverage: annualCoverage, priceSelectedServicePeriod: customDetail?.UsesSelectedServicePeriodPricing == true);
 	}
 
 	public List<DueFee> GenerateRestartedOptionalServiceDues(StudentFeeStructure assignment,
@@ -160,12 +166,14 @@ public class DueFeeManager(
 	private List<DueFee> GenerateFromSchedule(Guid? studentId, FeeStructureDetail detail, ResolvedFeeHeadSchedule schedule,
 		decimal annualAmount, decimal? monthlyRate, ProrationPolicySnapshot? prorationPolicy, Guid? prorationPolicyVersionId,
 		DateTime chargeStartDate, DateTime chargeEndDate, AcademicYear academicYear, Guid? financeFeeAccountId,
-		IReadOnlySet<Guid>? billedInstallmentIds = null)
+		IReadOnlySet<Guid>? billedInstallmentIds = null,
+		(DateTime Start, DateTime End)? annualCoverage = null, bool priceSelectedServicePeriod = false)
 	{
-		if (monthlyRate.HasValue && (detail.IsOneTime || !MonthlyFeePricing.IsMonthlySchedule(schedule.Installments)))
+		if (monthlyRate.HasValue && (detail.IsOneTime || !MonthlyFeePricing.SupportsMonthlyPricing(schedule.Installments)))
 			throw new BusinessException(AssignmentErrorCodes.InvalidInput).WithData("FeeHeadId", detail.FeeHeadId)
-				.WithData("Reason", "Monthly pricing requires one installment per covered calendar month.");
+				.WithData("Reason", "Each service month must belong to one payment installment for monthly pricing.");
 		var rows = new List<DueFee>();
+		var (coverageStart, coverageEnd) = annualCoverage ?? (academicYear.StartDate.Date, academicYear.EndDate.Date);
 		// Validate the published allocation before selecting this student's service terms.
 		_ = AssignmentAmountCalculator.Allocate(annualAmount, schedule.Installments.Select(x => x.AllocationPercentage).ToArray());
 		var installments = schedule.Installments.Where(x => detail.IsOneTime ||
@@ -180,29 +188,44 @@ public class DueFeeManager(
 			installments.RemoveAll(installment => billedInstallmentIds.Contains(installment.PaymentTermInstallmentId));
 			if (installments.Count == 0) return rows;
 		}
-		var monthlyAmount = monthlyRate.HasValue ? MonthlyFeePricing.AmountPerInstallment(monthlyRate.Value) : (decimal?)null;
-		if (monthlyAmount * installments.Count > 9999999999.99m)
+		var rule = prorationPolicy?.Rules.FirstOrDefault(x => x.FeeHeadId == detail.FeeHeadId)
+			?? new ProrationPolicyRuleSnapshot(detail.FeeHeadId, ProrationRuleType.FullCharge, ProrationRoundingMode.Currency, null, null);
+		if (detail.IsOneTime) rule = rule with { RuleType = ProrationRuleType.FullCharge, ApplyOnAdmission = false, ApplyOnEarlyWithdrawal = false, EarlyWithdrawalRuleType = ProrationRuleType.FullCharge };
+		if (priceSelectedServicePeriod)
+			rule = AssignmentAmountCalculator.ApplySelectedServicePeriod(rule, coverageStart, coverageEnd, chargeStartDate, chargeEndDate);
+		var monthlyTerms = monthlyRate is decimal rate
+			? installments.Select(row => MonthlyFeePricing.CalculateTerm(prorationCalculator, rule, rate,
+				row.CoverageStartDate, row.CoverageEndDate, coverageStart, coverageEnd, chargeStartDate, chargeEndDate)).ToArray()
+			: null;
+		if (monthlyTerms?.Sum(term => term.ScheduledAmount) > 9999999999.99m)
 			throw new BusinessException(AssignmentErrorCodes.InvalidInput).WithData("FeeHeadId", detail.FeeHeadId)
 				.WithData("Reason", "The monthly amount produces a fee total above the allowed limit.");
+		var equalMonthlyShares = !detail.IsOneTime && MonthlyFeePricing.HasEqualMonthlyShares(schedule.Installments);
+		var basis = monthlyTerms?.Select(term => term.ScheduledAmount).ToArray()
+			?? installments.Select(row => equalMonthlyShares ? 1m : row.AllocationPercentage).ToArray();
+		if (basis.Sum() == 0m) Array.Fill(basis, 1m);
 		// Persist effective weights at the database's six-decimal percentage precision.
 		// The final term absorbs the residual; both saved weights and money sum exactly.
-		var weights = installments.Select(x => decimal.Floor(monthlyRate.HasValue
-			? 100_000_000m / installments.Count
-			: x.AllocationPercentage * 100_000_000m / weightTotal) / 1_000_000m).ToArray();
+		var basisTotal = basis.Sum();
+		var weights = basis.Select(share => decimal.Floor(share * 100_000_000m / basisTotal) / 1_000_000m).ToArray();
 		weights[^1] = 100m - weights.Take(weights.Length - 1).Sum();
-        var scheduled = monthlyAmount.HasValue ? null : AssignmentAmountCalculator.Allocate(annualAmount, weights);
-        var rule = prorationPolicy?.Rules.FirstOrDefault(x => x.FeeHeadId == detail.FeeHeadId)
-            ?? new ProrationPolicyRuleSnapshot(detail.FeeHeadId, ProrationRuleType.FullCharge, ProrationRoundingMode.Currency, null, null);
-        if (detail.IsOneTime) rule = rule with { RuleType = ProrationRuleType.FullCharge, ApplyOnAdmission = false, ApplyOnEarlyWithdrawal = false, EarlyWithdrawalRuleType = ProrationRuleType.FullCharge };
-        var headCalculation = monthlyRate.HasValue ? null : AssignmentAmountCalculator.Calculate(prorationCalculator, rule, annualAmount,
-            academicYear.StartDate.Date, academicYear.EndDate.Date, chargeStartDate, chargeEndDate);
-        var obligations = headCalculation == null ? null : AssignmentAmountCalculator.Allocate(headCalculation.ProratedAmount, weights);
+		var headCalculation = monthlyTerms == null ? AssignmentAmountCalculator.Calculate(prorationCalculator, rule,
+			annualAmount, coverageStart, coverageEnd, chargeStartDate, chargeEndDate) : null;
+		var scheduled = monthlyTerms != null ? null : equalMonthlyShares
+			? MonthlyFeePricing.AllocateEqual(WholeRupeeAmounts.RoundUp(annualAmount), installments.Count)
+			: AssignmentAmountCalculator.Allocate(annualAmount, weights);
+		decimal[]? obligations = null;
+		if (headCalculation != null)
+		{
+			obligations = equalMonthlyShares
+				? AllocateAnnualMonthlyObligations(headCalculation, rule, installments, chargeStartDate, chargeEndDate)
+				: AssignmentAmountCalculator.Allocate(headCalculation.ProratedAmount, weights);
+		}
 		for (var i = 0; i < installments.Count; i++)
 		{
 			var installment = installments[i];
-			var scheduledAmount = monthlyAmount ?? scheduled![i];
-			var calculation = headCalculation ?? MonthlyFeePricing.Calculate(prorationCalculator, rule, monthlyRate!.Value,
-				installment.CoverageStartDate, installment.CoverageEndDate, chargeStartDate, chargeEndDate);
+			var calculation = headCalculation ?? monthlyTerms![i];
+			var scheduledAmount = scheduled?[i] ?? calculation.ScheduledAmount;
 			var dueDate = installment.DueDate;
 			rows.Add(new DueFee(
 				id: GuidGenerator.Create(), tenantId: CurrentTenant.Id, studentId: studentId,
@@ -215,8 +238,8 @@ public class DueFeeManager(
 				demandDate: installment.DemandDate, scheduleDueDate: installment.DueDate,
 				scheduleSource: ScheduleSource.PaymentTerm, scheduledAmount: scheduledAmount,
 				prorationPolicyId: prorationPolicy?.PolicyId, prorationPolicyVersionId: prorationPolicyVersionId,
-				prorationChargeStartDate: prorationPolicy == null ? null : chargeStartDate,
-				prorationChargeEndDate: prorationPolicy == null ? null : chargeEndDate,
+				prorationChargeStartDate: prorationPolicy != null || priceSelectedServicePeriod ? chargeStartDate : null,
+				prorationChargeEndDate: prorationPolicy != null || priceSelectedServicePeriod ? chargeEndDate : null,
 				prorationEligibleStartDate: calculation.EligibleStartDate,
 				prorationEligibleEndDate: calculation.EligibleEndDate,
 				prorationCoverageDays: calculation.CoverageDays,
@@ -225,11 +248,28 @@ public class DueFeeManager(
 				prorationFactor: calculation.Factor,
 				prorationRuleType: calculation.RuleType,
 				prorationRoundingMode: calculation.RoundingMode,
-				prorationExplanation: calculation.Explanation, financeFeeAccountId: financeFeeAccountId));
+				prorationExplanation: priceSelectedServicePeriod
+					? $"Annual fee priced for the selected service period. {calculation.Explanation}"
+					: calculation.Explanation, financeFeeAccountId: financeFeeAccountId));
 			rows[^1].PreserveAllocation(weights[i]);
 		}
 
 		return rows;
+	}
+
+	private decimal[] AllocateAnnualMonthlyObligations(ProrationCalculationResult annual, ProrationPolicyRuleSnapshot rule,
+		IReadOnlyList<ResolvedInstallment> installments, DateTime start, DateTime end)
+	{
+		if (annual.ProratedAmount == 0m || annual.Factor == 1m)
+			return MonthlyFeePricing.AllocateEqual(annual.ProratedAmount, installments.Count);
+		var factors = installments.Select(row => MonthlyFeePricing.Calculate(prorationCalculator, rule, 1m,
+			row.CoverageStartDate, row.CoverageEndDate, start, end).Factor).ToArray();
+		var factorTotal = factors.Sum();
+		if (factorTotal == 0m)
+			return MonthlyFeePricing.AllocateEqual(annual.ProratedAmount, installments.Count);
+		var amounts = factors.Select(factor => decimal.Floor(annual.ProratedAmount * factor / factorTotal)).ToArray();
+		amounts[Array.FindLastIndex(factors, factor => factor > 0m)] += annual.ProratedAmount - amounts.Sum();
+		return amounts;
 	}
 
 	private List<DueFee> GenerateLegacy(

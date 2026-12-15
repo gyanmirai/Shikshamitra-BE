@@ -122,6 +122,7 @@ public sealed class FeeReceiptListFilterRow
     public DateOnly ReceiptDate { get; init; }
     public string StudentName { get; init; } = string.Empty;
     public int? GrNo { get; init; }
+    public string? GrNumber { get; init; }
     public string? RollNo { get; init; }
     public string PaymentMethodLabel { get; set; } = "Not recorded";
 }
@@ -194,7 +195,7 @@ public sealed class ReconciliationRow
     public Guid? StudentId { get; init; }
     public Guid? FinanceFeeAccountId { get; init; }
     public string StudentName { get; init; } = string.Empty;
-    public int? GrNumber { get; init; }
+    public string? GrNumber { get; init; }
     public int? RollNumber { get; init; }
 
     // Denormalized lookups

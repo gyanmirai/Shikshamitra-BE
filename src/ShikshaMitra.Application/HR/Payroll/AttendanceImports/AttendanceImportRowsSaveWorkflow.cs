@@ -36,6 +36,9 @@ public class AttendanceImportRowsSaveWorkflow(
 		}
 
 		var batch = await accessService.GetOwnedBatchAsync(importId);
+		if (batch.RunSource == AttendanceImportRunSource.FileUpload && batch.Status != AttendanceImportBatchStatus.Confirmed)
+			throw new BusinessException(HRErrorCodes.AttendanceImportConfirmationRequired);
+
 		if (batch.IsBatchLocked)
 		{
 			throw new BusinessException(HRErrorCodes.AttendanceImportBatchLocked);

@@ -12,6 +12,7 @@ public class CollectFeeOutput
 
     /// <summary>Unique receipt number formatted as REC-{YYYY}-{NNNNNN}.</summary>
     public string ReceiptNumber { get; set; } = string.Empty;
+    public string? CollectionReference { get; set; }
 	public string ReceiptGrouping { get; set; } = "Separate";
 
     public Guid? StudentId { get; set; }

@@ -34,7 +34,15 @@ public class FeeAdjustmentRequest : FullAuditedAggregateRoot<Guid>, IMultiTenant
     public bool HasPaidCreditReservation => this.GetProperty<bool>("HasPaidCreditReservation", false);
     public FeeAdjustmentKind Kind => (FeeAdjustmentKind)this.GetProperty<int>("AdjustmentKind", 0);
 
-    internal void MarkUnpaidTransfer() => this.SetProperty("AdjustmentKind", (int)FeeAdjustmentKind.UnpaidTransfer);
+    public bool AppliesToSelectedInstallments => Kind == FeeAdjustmentKind.OutstandingReduction ||
+        (Kind == FeeAdjustmentKind.UnpaidTransfer && Status == FeeAdjustmentStatus.Pending &&
+         ApplyVersion == 0 && AppliedAmount == 0);
+
+    public bool HasApplicationEvidence => AppliesToSelectedInstallments ||
+        (Kind == FeeAdjustmentKind.PaidCredit && HasPaidCreditReservation);
+
+    internal void MarkOutstandingReduction() =>
+        this.SetProperty("AdjustmentKind", (int)FeeAdjustmentKind.OutstandingReduction);
     internal void MarkPaidCreditReserved() => this.SetProperty("HasPaidCreditReservation", true);
 
     public virtual ICollection<FeeAdjustmentSourceLine> SourceLines { get; private set; } = [];

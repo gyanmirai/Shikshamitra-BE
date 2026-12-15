@@ -1,14 +1,19 @@
 using System;
 using Volo.Abp.Domain.Entities.Auditing;
-using Volo.Abp.MultiTenancy;
+using ShikshaMitra.Communication.Settings;
 
 namespace ShikshaMitra.Communication.AnnouncementTypes;
 
 /// <summary>
 /// Represents an announcement type/category for communication module
 /// </summary>
-public class AnnouncementType : FullAuditedAggregateRoot<Guid>, IMultiTenant
+public class AnnouncementType : FullAuditedAggregateRoot<Guid>, ICommunicationSetting
 {
+    public string NormalizedName { get; set; } = string.Empty;
+    public bool IsActive { get; set; } = true;
+    public bool IsDefault { get; set; }
+    public bool HasBeenUsed { get; set; }
+
     public Guid? TenantId { get; set; }
 
     /// <summary>
@@ -47,6 +52,7 @@ public class AnnouncementType : FullAuditedAggregateRoot<Guid>, IMultiTenant
         TenantId = tenantId;
         AcademicMediumId = academicMediumId;
         AnnouncementTypeName = announcementTypeName;
+        NormalizedName = CommunicationSettingRules.Key(announcementTypeName);
         Description = description;
         Color = color;
     }
@@ -57,6 +63,7 @@ public class AnnouncementType : FullAuditedAggregateRoot<Guid>, IMultiTenant
         string? color = null)
     {
         AnnouncementTypeName = announcementTypeName;
+        NormalizedName = CommunicationSettingRules.Key(announcementTypeName);
         Description = description;
         Color = color;
     }

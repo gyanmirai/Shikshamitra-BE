@@ -47,12 +47,14 @@ public class DashboardFinanceHrSnapshotSliceProvider(
 {
 	public async Task ApplyAsync(DashboardSummarySliceContext context)
 	{
-		await AddFinanceSnapshotAsync(context.Summary, context.DateRange);
+		await AddFinanceSnapshotAsync(context);
 		await AddHrSnapshotAsync(context.Summary, context.DateRange);
 	}
 
-	private async Task AddFinanceSnapshotAsync(DashboardSummaryDto summary, DashboardDateRangeDto range)
+	private async Task AddFinanceSnapshotAsync(DashboardSummarySliceContext context)
 	{
+		var summary = context.Summary;
+		var range = context.DateRange;
 		if (summary.DashboardTemplate is not (Leadership or FinanceHr))
 		{
 			return;
@@ -76,8 +78,6 @@ public class DashboardFinanceHrSnapshotSliceProvider(
 
 		try
 		{
-			var scopedStudentIdsQuery = await GetScopedStudentIdsQueryAsync();
-			var scopedAccountIdsQuery = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
 			var fromDate = DateOnly.FromDateTime(ParseNormalizedDate(range.From));
 			var toDate = DateOnly.FromDateTime(ParseNormalizedDate(range.To));
 			Guid? academicYearId = selectedYear;
@@ -86,9 +86,9 @@ public class DashboardFinanceHrSnapshotSliceProvider(
 			IReadOnlyList<FinanceAmountRow>? dueRows = null;
 			int? pendingConcessions = null;
 
-			if (needsCollection && summary.DashboardTemplate == Leadership && academicYearId.HasValue)
+			if (summary.DashboardTemplate == Leadership)
 			{
-				var evidence = await collectionReader.ReadConfirmedAsync(academicYearId.Value, fromDate, toDate);
+				var evidence = await collectionReader.ReadConfirmedAsync(context, selectedYear, fromDate, toDate);
 				if (evidence.UnavailableReason != null) throw new InvalidOperationException(evidence.UnavailableReason);
 				var periodRows = evidence.Receipts.Select(r => new FinanceAmountRow(r.FeePaidAmount, r.StudentId, r.FinanceFeeAccountId)).ToList();
 				var periodTotal = periodRows.Sum(x => x.Amount);
@@ -102,11 +102,14 @@ public class DashboardFinanceHrSnapshotSliceProvider(
 					FormatIndianAmount((double)periodTotal),
 					subtitle,
 					periodRows.Count == 0 ? "info" : "success");
+				return;
 			}
 
+			var scopedStudentIdsQuery = await GetScopedStudentIdsQueryAsync();
+			var scopedAccountIdsQuery = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
 			if (summary.DashboardTemplate == FinanceHr && (needsCollection || needsFinanceModule) && academicYearId.HasValue)
 			{
-				var evidence = await collectionReader.ReadConfirmedAsync(academicYearId.Value, toDate, toDate);
+				var evidence = await collectionReader.ReadConfirmedAsync(context, academicYearId.Value, toDate, toDate);
 				if (evidence.UnavailableReason != null) throw new InvalidOperationException(evidence.UnavailableReason);
 				todayRows = evidence.Receipts.Select(r => new FinanceAmountRow(r.FeePaidAmount, r.StudentId, r.FinanceFeeAccountId)).ToList();
 

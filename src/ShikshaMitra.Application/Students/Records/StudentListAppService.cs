@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Security.UserScope;
@@ -212,10 +213,11 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 
 	public async Task<StudentPhotoDownloadDto?> GetPhotoAsync(Guid studentId)
 	{
+		using var profileRead = StudentProfileReadContext.Begin(CurrentUnitOfWork, studentId, CurrentTenant.Id, CurrentUser.Id);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		var student = await studentScopeAccessService.GetStudentAsync(studentId, nameof(GetPhotoAsync));
 		if (student.Status is StudentLifeCycleStatusEnum.Enrolled or StudentLifeCycleStatusEnum.InActive or StudentLifeCycleStatusEnum.Left)
-			await LazyServiceProvider.LazyGetRequiredService<StudentRecordReadGuard>().EnsureAsync(studentId, "photo");
+			await LazyServiceProvider.LazyGetRequiredService<StudentRecordReadGuard>().EnsurePhotoAsync(student);
 
 		if (string.IsNullOrWhiteSpace(student.PhotoBlobName))
 		{
@@ -333,17 +335,20 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 			foreach (var member in members)
 			{
 				Add(member.StandardId, member.DivisionId, member.Id);
-				for (var date = start; date <= end; date = date.AddDays(1))
+				var changeDates = member.AttendancePlacementsBetween(start, end).Select(placement => placement.Date <= start ? start :
+					placement.Date == placement.Date.Date ? placement.Date : placement.Date.Date.AddDays(1)).Distinct();
+				foreach (var date in changeDates)
 				{
 					var placement = member.AttendancePlacementOn(date);
 					Add(placement?.StandardId, placement?.DivisionId, member.Id);
 				}
 			}
 			// Submitted day scopes retain the original class even after a later move or exit.
-			var historic = await AsyncExecuter.ToListAsync(from entry in await attendanceEntryRepository.GetQueryableAsync()
-				join day in scopedDays on entry.AttendanceDayId equals day.Id
-				where day.TenantId == CurrentTenant.Id && day.AcademicYearId == year.Id && day.Date >= start && day.Date <= end
-				select new { entry.EnrollmentId, entry.StudentId, day.StandardId, day.DivisionId });
+			var historicQuery = from entry in await attendanceEntryRepository.GetQueryableAsync()
+														   join day in scopedDays on entry.AttendanceDayId equals day.Id
+														   where day.TenantId == CurrentTenant.Id && day.AcademicYearId == year.Id && day.Date >= start && day.Date <= end
+														   select new { entry.EnrollmentId, entry.StudentId, day.StandardId, day.DivisionId };
+			var historic = await AsyncExecuter.ToListAsync(historicQuery.Distinct());
 			var membersById = members.ToDictionary(member => member.Id);
 			var membersByStudent = members.ToLookup(member => member.StudentId);
 			foreach (var item in historic)
@@ -509,6 +514,9 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 
 		var assignments = await studentFeeStructureRepository.GetQueryableAsync();
 		var charges = await chargeRepository.GetQueryableAsync();
+		var chargeCategories = LazyServiceProvider.LazyGetRequiredService<IRepository<ChargeCategory, Guid>>();
+		var familyVersionIds = (await chargeCategories.GetQueryableAsync())
+			.FindFamilyVersionIds(input.ChargeCategoryId.GetValueOrDefault());
 		if (input.OnlyWithFeeStructureAssignment || input.HasFeeStructureAssignment == true)
 		{
 			query = query.Where(student => assignments.Any(assignment =>
@@ -519,7 +527,7 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 			query = query.Where(student => !assignments.Any(assignment => assignment.StudentId == student.Id && assignment.AcademicYearId == input.AcademicYearId));
 		if (input.AlreadyCharged.HasValue)
 			query = query.Where(student => charges.Any(charge => charge.StudentId == student.Id
-				&& charge.AcademicYearId == input.AcademicYearId && charge.ChargeCategoryId == input.ChargeCategoryId
+				&& charge.AcademicYearId == input.AcademicYearId && familyVersionIds.Contains(charge.ChargeCategoryId)
 				&& (charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved)) == input.AlreadyCharged.Value);
 
 		// 4. Enforce row-level query filtering based on user scope
@@ -535,9 +543,10 @@ public class StudentListAppService : ApplicationService, IStudentListAppService
 					Gender = s.AdditionalDetail != null ? s.AdditionalDetail.Gender : null,
 					HasFeeStructureAssignment = assignments.Any(assignment => assignment.StudentId == s.Id && assignment.AcademicYearId == input.AcademicYearId),
 					HasChargeInCategory = input.ChargeCategoryId.HasValue && charges.Any(charge => charge.StudentId == s.Id
-						&& charge.AcademicYearId == input.AcademicYearId && charge.ChargeCategoryId == input.ChargeCategoryId
+						&& charge.AcademicYearId == input.AcademicYearId && familyVersionIds.Contains(charge.ChargeCategoryId)
 						&& (charge.Status == ChargeStatus.Pending || charge.Status == ChargeStatus.Approved)),
 					StudentName = (s.FirstName + " " + (s.MiddleName ?? string.Empty) + " " + s.LastName).Trim(),
+					GrNumber = s.GrNumber,
 					GrNo = s.GrNo,
 					RollNo = s.RollNo,
 					StandardId = s.StandardId,

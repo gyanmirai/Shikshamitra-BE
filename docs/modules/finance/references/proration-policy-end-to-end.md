@@ -79,8 +79,8 @@ It does not own:
 
 Create and activate a policy without student dates. Fee Structure accepts an optional explicit override. The ordinary assigned-policy update does not replace the proration version captured with existing dues.
 Admission preparation and Finance structure assignment use an explicit Fee Structure policy version when available. Otherwise they resolve the active academic-year default. New obligations pin the resolved version, including Finance assignments without an Admission link.
-Admission uses its confirmed joining date; Finance uses its existing verified or authorized manual service period. A selected full-year period remains full-year service when no actual joining date is available.
-No default policy retains the existing no-proration behavior; an ambiguous default or missing active version fails closed. Existing prepared/assigned financial evidence is reused before consulting today's default.
+Admission preparation and Finance assignment use the verified joining date for default service periods, within the board's dates when configured for the academic year. Authorized per-head service periods take precedence. A selected full-year period remains full-year service when no actual joining date is available. A monthly rate applies to the published monthly installments in the service period. The selected proration rule determines the charge for a partial month. The preview's full-year total includes all published months for rate-based heads, while the assigned total sums the obligations for the selected service period.
+Without a default policy, fixed recurring fees can use the verified service months. An ambiguous default or missing active version fails closed. Existing prepared and assigned financial evidence is reused before consulting the current default.
 Supplying a proration selection is rejected as invalid input, including for callers with policy override permission.
 Editing other assigned policies preserves the previously pinned proration version.
 Actual admission or service-start and exit or service-end dates are supplied when calculating the student assignment.
@@ -195,7 +195,7 @@ Do not add editable policy effective dates in v1. Academic-year scope and immuta
 | `EarlyWithdrawalRuleType` | Independently selected model with its own minimum-day or monthly-cutoff settings |
 | `EarlyWithdrawalCutoffDay` / `EarlyWithdrawalBeforeCutoffAction` | On/before cutoff waive or halve the exit month; after cutoff charge full exit month |
 
-A fee head absent from the rule list receives its full scheduled charge. A configured head has independent event rules and one shared rounding mode. FullMonthCharge is distinct from FullCharge: it bills touched months fully, while FullCharge leaves that event boundary unchanged. Existing snapshots retain their old behavior; the additive migration does not rewrite financial evidence.
+A fixed recurring annual fee with a shorter period from the verified joining date or authorized manual dates uses the covered months at boundaries without a prorating rule. A configured head has independent event rules and one shared rounding mode. FullMonthCharge bills touched months fully. FullCharge applies the full entitlement for the assigned service period at that event. Existing snapshots retain their recorded amounts.
 
 `IsOneTime` must not be copied from Fee Head as policy truth. It is a Fee Structure detail property. Attachment preview and runtime reject or ignore a non-full rule when the matching structure detail is one-time.
 

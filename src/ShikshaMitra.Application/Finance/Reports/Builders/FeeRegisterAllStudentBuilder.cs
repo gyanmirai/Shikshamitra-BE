@@ -162,6 +162,7 @@ public class FeeRegisterAllStudentBuilder
             }
 
             row["Total"] = Math.Ceiling(rowTotal).ToString("N0");
+            FinanceReportGrouping.StampPlacement(row, request.Filters, payer);
             rows.Add(row);
         }
 

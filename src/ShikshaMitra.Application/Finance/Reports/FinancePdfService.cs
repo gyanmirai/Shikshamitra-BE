@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Volo.Abp.DependencyInjection;
 using QuestPDF.Fluent;
@@ -10,10 +11,12 @@ namespace ShikshaMitra.Finance.Reports;
 
 public class FinancePdfService : ITransientDependency
 {
-	public Task<byte[]> GenerateReportPdfAsync(FinanceReportPreviewDto data)
+	public Task<byte[]> GenerateReportPdfAsync(FinanceReportPreviewDto data, FinanceReportBranding? branding = null,
+		FinanceReportPdfScope? scope = null)
 	{
 		QuestPDF.Settings.License = LicenseType.Community;
 		PortablePdfFonts.EnsureRegistered();
+		var generatedAt = DateTimeOffset.UtcNow.ToOffset(FinancePhaseOneReportRows.SchoolOffset);
 
 		var document = Document.Create(container =>
 		{
@@ -25,59 +28,14 @@ public class FinancePdfService : ITransientDependency
 				page.DefaultTextStyle(x => x.FontSize(data.Columns.Count > 11 ? 8 : 10)
 					.FontFamily(PortablePdfFonts.DefaultFamily, PortablePdfFonts.GujaratiFamily));
 
-				page.Header().Element(header =>
+				page.Header().Element(header => FinanceReportPdfHeader.Compose(header, branding, data.ReportType,
+					generatedAt, FinanceReportPdfMetadata.HeaderLine(data, scope), FinanceReportPdfMetadata.Filters(data, scope)));
+				page.Content().PaddingTop(8).PaddingBottom(6).Element(content =>
 				{
-					header.Column(col =>
-					{
-						col.Item().Text(data.ReportType).FontSize(20).SemiBold().FontColor(Colors.Blue.Darken2);
-
-						var istTime = DateTime.UtcNow.AddMinutes(330);
-						col.Item().Text($"Generated on {istTime:dd MMM yyyy HH:mm} IST").FontSize(10).FontColor(Colors.Grey.Medium);
-
-						col.Spacing(5);
-					});
-				});
-
-				page.Content().PaddingVertical(1, Unit.Centimetre).Element(content =>
-				{
-					if (data.Rows.Count == 0 || data.Columns.Count == 0)
-					{
-						content.Text("No data found for the selected filters.");
-						return;
-					}
-					content.Table(table =>
-					{
-						// Define columns
-						table.ColumnsDefinition(columns =>
-						{
-							foreach (var col in data.Columns)
-							{
-								columns.RelativeColumn();
-							}
-						});
-
-						// Header row
-						table.Header(header =>
-						{
-							foreach (var col in data.Columns)
-							{
-								header.Cell().BorderBottom(1).BorderColor(Colors.Black).PaddingBottom(5).Text(col.Label).SemiBold();
-							}
-						});
-
-						// Data rows
-						foreach (var row in data.Rows)
-						{
-							foreach (var col in data.Columns)
-							{
-								var value = row.TryGetValue(col.Id, out var val) ? val : "";
-								var cell = table.Cell().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).PaddingVertical(5);
-								if (col.Kind is "money" or "number")
-									cell = cell.AlignRight();
-								cell.Text(value ?? "");
-							}
-						}
-					});
+					if (data.Outstanding is { } outstanding)
+						FinanceOutstandingPdfTable.Compose(content, data, outstanding);
+					else
+						ComposeStandardReport(content, data);
 				});
 
 				page.Footer().AlignCenter().Text(x =>
@@ -91,5 +49,43 @@ public class FinancePdfService : ITransientDependency
 		});
 
 		return Task.FromResult(document.GeneratePdf());
+	}
+
+	private static void ComposeStandardReport(IContainer content, FinanceReportPreviewDto data)
+	{
+		if (data.Rows.Count == 0 || data.Columns.Count == 0)
+		{
+			content.PaddingTop(14).Text("No data found for the selected filters.");
+			return;
+		}
+		if (data.Grouping is { Groups.Count: > 0 } grouped)
+			content.Column(column => ComposeGroupSections(column, data, grouped.Groups, 0));
+		else
+			ComposeTable(content, data, 0, data.Rows.Count);
+	}
+
+	private static void ComposeGroupSections(ColumnDescriptor column, FinanceReportPreviewDto data,
+		IReadOnlyList<FinanceReportGroupDto> groups, int depth)
+	{
+		foreach (var group in groups)
+			column.Item().PaddingTop(3).Decoration(decoration =>
+			{
+				FinanceReportPdfTableStyle.GroupHeading(decoration.Before(), group.Label, depth);
+				if (group.Children.Count == 0)
+					ComposeTable(decoration.Content(), data, group.StartRow, group.RowCount);
+				else
+					decoration.Content().Column(children => ComposeGroupSections(children, data, group.Children, depth + 1));
+			});
+	}
+
+	private static void ComposeTable(IContainer content, FinanceReportPreviewDto data, int start, int count)
+	{
+		content.Table(table =>
+		{
+			FinanceReportPdfTableStyle.DefineColumns(table, data.Columns);
+			FinanceReportPdfTableStyle.ColumnHeadings(table, data.Columns);
+			for (var index = start; index < start + count; index++)
+				FinanceReportPdfTableStyle.DetailRow(table, data.Columns, data.Rows[index]);
+		});
 	}
 }

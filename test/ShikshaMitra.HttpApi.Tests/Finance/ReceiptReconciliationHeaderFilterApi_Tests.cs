@@ -43,7 +43,8 @@ public class ReceiptReconciliationHeaderFilterApi_Tests(FinanceRoutingApiTestFac
 			Filter("receiptNumber", "equals", row.GetProperty("receiptNumber").GetString()!),
 			Filter("receiptDate", "equals", "2026-06-12"),
 			Filter("studentName", "contains", "Header Student"),
-			Filter("receiptKind", "equals", "Provisional Receipt (Fee)"),
+			Filter("receiptKind", "equals", "Provisional Fee Receipt"),
+			Filter("receiptKind", "endsWith", "Receipt"),
 			Filter("paymentMethodLabel", "equals", "Cheque"),
 			Filter("verificationStatus", "equals", "Pending"),
 			Filter("rollNo", "equals", "—")

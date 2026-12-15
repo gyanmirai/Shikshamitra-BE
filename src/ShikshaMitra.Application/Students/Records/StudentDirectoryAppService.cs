@@ -32,12 +32,14 @@ public partial class StudentDirectoryAppService(
 	}
 	public async Task<PagedResultDto<StudentDirectoryItemDto>> GetListAsync(StudentDirectoryRequest input)
 	{
+		var canViewList = !input.IncludeActiveStudentList &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		if (input.IncludeActiveStudentList)
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View);
-		else if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View) &&
+		else if (!canViewList &&
 			!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentICard.View))
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View);
-		return await GetDirectoryAsync(input, false);
+		return await directory.GetStudentListAsync(input, canViewList);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.Records_Overrides.Request)]
@@ -45,11 +47,8 @@ public partial class StudentDirectoryAppService(
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Overrides.Request);
-		return await GetDirectoryAsync(input, true);
+		return await directory.GetAsync(input, legacyCandidates: true);
 	}
-
-	private Task<PagedResultDto<StudentDirectoryItemDto>> GetDirectoryAsync(StudentDirectoryRequest input, bool legacyCandidates) =>
-		directory.GetAsync(input, legacyCandidates);
 
 	private void EnsureTenant()
 	{

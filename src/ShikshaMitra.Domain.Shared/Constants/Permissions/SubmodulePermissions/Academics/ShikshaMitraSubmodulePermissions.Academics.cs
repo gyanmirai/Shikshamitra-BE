@@ -121,6 +121,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 		{
 			// Dashboard
 			{ "Academics.Dashboard", new SubmoduleInfo(Dashboard.All, Dashboard.DisplayNames) },
+			{ "Academics.StudentDiary", new SubmoduleInfo(StudentDiary.All, StudentDiary.DisplayNames) },
 
 			// Curriculum Management submodules (defined in Academics.Curriculum.cs)
 			{ "Academics.CurriculumManagement.SubjectAssignment", new SubmoduleInfo(CurriculumManagement_SubjectAssignment.All, CurriculumManagement_SubjectAssignment.DisplayNames) },

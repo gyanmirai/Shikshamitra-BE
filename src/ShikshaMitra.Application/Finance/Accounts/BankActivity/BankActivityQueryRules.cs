@@ -55,7 +55,18 @@ public static class BankActivityQueryRules
 	 => facts.Where(x => ((income && (x.Source == "income" || x.Source == "collection")) || (expense && (x.Source == "expense" || x.Source == "refund")) || (cash && x.Source == "cash-deposit")) &&
 	  (provisional || x.Source != "collection" || x.RecognitionStatus != (int) BankActivityRecognitionStatus.Pending));
 	public static IQueryable<BankActivityFact> Scope(IQueryable<BankActivityFact> facts, IQueryable<Guid> students, IQueryable<Guid> accounts, bool manual)
-	 => facts.Where(x => x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue ? students.Contains(x.StudentId.Value) : manual);
+	{
+		var hiddenShares = facts.Where(x => x.BatchId.HasValue && x.CashSourceId.HasValue && x.Panel == "deposits" &&
+			!(x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue ? students.Contains(x.StudentId.Value) : manual));
+		var incompleteBatches = hiddenShares.Select(x => x.BatchId);
+		return facts.Where(x => x.BatchId.HasValue && !x.CashSourceId.HasValue
+			? !incompleteBatches.Contains(x.BatchId)
+			: (x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue ? students.Contains(x.StudentId.Value) : manual) &&
+			  (!x.BatchId.HasValue || incompleteBatches.Contains(x.BatchId)));
+	}
+	public static IQueryable<BankActivityFact> ScopeShares(IQueryable<BankActivityFact> facts, IQueryable<Guid> students, IQueryable<Guid> accounts, bool manual)
+	 => facts.Where(x => (!x.BatchId.HasValue || x.CashSourceId.HasValue) &&
+		(x.FinanceFeeAccountId.HasValue ? accounts.Contains(x.FinanceFeeAccountId.Value) : x.StudentId.HasValue ? students.Contains(x.StudentId.Value) : manual));
 	// One bounded row per method supplies the summary, method breakdown and matching count.
 	public static IQueryable<BankActivityMethodTotals> MethodTotals(IQueryable<BankActivityFact> query) => query.GroupBy(x => x.PaymentMethod).Select(g => new BankActivityMethodTotals
 	{ PaymentMethod = g.Key, Count = g.Count(), Incoming = g.Sum(x => x.Incoming), Outgoing = g.Sum(x => x.Outgoing), Net = g.Sum(x => x.Incoming - x.Outgoing), PendingIncoming = g.Sum(x => x.PendingAmount), InTransit = g.Sum(x => x.InTransitAmount) });

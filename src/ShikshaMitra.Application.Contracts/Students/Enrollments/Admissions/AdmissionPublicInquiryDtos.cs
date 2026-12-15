@@ -147,6 +147,7 @@ public class PublicAdmissionInquiryFieldDto
 
 public class SubmitPublicAdmissionInquiryDto
 {
+	public Guid? ExpectedInquiryFormId { get; set; }
 	public Guid? RequestId { get; set; }
 	private string? _guardianEmail;
 	[Required]

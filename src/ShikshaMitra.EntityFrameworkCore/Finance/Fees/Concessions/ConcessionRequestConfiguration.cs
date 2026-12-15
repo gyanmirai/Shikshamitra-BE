@@ -14,6 +14,8 @@ public class ConcessionRequestConfiguration : IEntityTypeConfiguration<Concessio
 		builder.ConfigureByConvention();
 
 		builder.Property(x => x.Remarks).HasMaxLength(2000);
+		builder.Property(x => x.ConcessionTypeNameSnapshot).HasMaxLength(ConcessionTypeConsts.MaxNameLength);
+		builder.Property(x => x.ConcessionTypeDisplayName).HasMaxLength(ConcessionTypeConsts.MaxNameLength);
 		builder.Property(x => x.RejectionReason).HasMaxLength(2000);
 		builder.Property(x => x.ApproverMessage).HasMaxLength(1000);
 		builder.Property(x => x.CancellationReason).HasMaxLength(2000);

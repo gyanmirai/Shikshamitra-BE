@@ -33,6 +33,8 @@ public class AdmissionDocumentVerificationController(IAdmissionDocumentVerificat
 	}
 	[HttpPost("applications/{applicationId:guid}/stages/{stageInstanceId:guid}/requirements/{code}/original"), Authorize(Permissions.RecordOriginal)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> RecordOriginalAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordOriginalAsync(applicationId, stageInstanceId, code, input));
+	[HttpPost("applications/{applicationId:guid}/stages/{stageInstanceId:guid}/requirements/{code}/physical-receipt"), Authorize(Permissions.Add)]
+	public async Task<Result<AdmissionDocumentVerificationDto>> RecordPhysicalReceiptAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentActionInput input) => Result.Success(await service.RecordPhysicalReceiptAsync(applicationId, stageInstanceId, code, input));
 	[HttpPost("applications/{applicationId:guid}/stages/{stageInstanceId:guid}/requirements/{code}/waive"), Authorize(Permissions.Waive)]
 	public async Task<Result<AdmissionDocumentVerificationDto>> WaiveAsync(Guid applicationId, Guid stageInstanceId, string code, AdmissionDocumentWaiverInput input) => Result.Success(await service.WaiveAsync(applicationId, stageInstanceId, code, input));
 	[HttpPost("evidence/{evidenceId:guid}/review"), Authorize(Permissions.Review)]

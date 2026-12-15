@@ -6,6 +6,15 @@ namespace ShikshaMitra.TenantSettings.Standards;
 
 internal static class StandardAcademicOrder
 {
+	internal static IOrderedQueryable<Standard> OrderByAcademicHierarchy(this IQueryable<Standard> query) =>
+		query.OrderBy(standard => standard.EducationMediumStage.EducationMediumId)
+			.ThenBy(standard => standard.EducationMediumStage.SortOrder)
+			.ThenBy(standard => standard.EducationMediumStage.Name)
+			.ThenBy(standard => standard.EducationMediumStageId)
+			.ThenBy(standard => standard.SortOrder)
+			.ThenBy(standard => standard.Name)
+			.ThenBy(standard => standard.Id);
+
 	internal static List<T> Sort<T>(IEnumerable<T> items, Func<T, string> name, Func<T, int> ageLowerLimit, Func<T, Guid> id) => items
 		.OrderBy(item => GetRank(name(item)))
 		.ThenBy(ageLowerLimit)

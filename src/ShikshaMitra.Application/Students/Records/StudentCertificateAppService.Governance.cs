@@ -87,6 +87,8 @@ public partial class StudentCertificateAppService
 			certificate.Cancel(); await certificateRepository.UpdateAsync(certificate, autoSave: true);
 			await AddDocumentEventAsync(certificate, "Void", input.Reason);
 		}
-		return BuildStoredCertificateResponse(certificate);
+		var response = BuildStoredCertificateResponse(certificate);
+		await RedactCertificateSignatureAsync(response);
+		return response;
 	}
 }

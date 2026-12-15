@@ -26,8 +26,14 @@ public partial class StudentEnrollment
 
 	public AttendanceEnrollmentPlacement? AttendancePlacementOn(DateTime date)
 	{
-		var history = ReadAttendancePlacements();
-		return history.Where(x => x.Date <= date.Date).OrderByDescending(x => x.Date).FirstOrDefault();
+		AttendanceEnrollmentPlacement? placement = null;
+		var day = date.Date;
+		foreach (var candidate in ReadAttendancePlacements())
+		{
+			if (candidate.Date <= day && (placement == null || candidate.Date > placement.Date))
+				placement = candidate;
+		}
+		return placement;
 	}
 
 	public IReadOnlyList<AttendanceEnrollmentPlacement> AttendancePlacementsBetween(DateTime start, DateTime end)
@@ -51,7 +57,7 @@ public partial class StudentEnrollment
 
 	private void RecordAttendancePlacement(DateTime? effectiveDate)
 	{
-		var history = ReadAttendancePlacements();
+		var history = ReadAttendancePlacements().ToList();
 		if (history.Count == 0) return;
 		var date = (effectiveDate ?? AdmissionCycleWindowEvaluator.GetInstitutionDate(DateTime.UtcNow)).Date;
 		// Same-date placement changes replace the date's roster, never create two daily memberships.
@@ -59,7 +65,7 @@ public partial class StudentEnrollment
 		history.Add(new(date, StandardId, DivisionId, RollNumber, IsActive));
 		AttendancePlacementHistoryJson = JsonSerializer.Serialize(history.OrderBy(x => x.Date));
 	}
-	private List<AttendanceEnrollmentPlacement> ReadAttendancePlacements()
+	private IReadOnlyCollection<AttendanceEnrollmentPlacement> ReadAttendancePlacements()
 	{
 		var json = AttendancePlacementHistoryJson;
 		var cached = attendancePlacementReadCache;
@@ -68,9 +74,7 @@ public partial class StudentEnrollment
 			cached = new(json, JsonSerializer.Deserialize<List<AttendanceEnrollmentPlacement>>(json) ?? []);
 			attendancePlacementReadCache = cached;
 		}
-		// Placement writers edit their local list before serializing the next snapshot.
-		// Never let one of those edits mutate an unchanged parsed snapshot in place.
-		return new(cached.Rows);
+		return cached.Rows;
 	}
 }
 

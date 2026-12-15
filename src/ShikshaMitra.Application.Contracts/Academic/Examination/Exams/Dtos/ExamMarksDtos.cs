@@ -51,6 +51,7 @@ public class GetExamMarksResponseDto
     public int CurrentPage { get; set; }
     public int PageSize { get; set; }
     public int TotalCount { get; set; }
+    public int EligibleCount { get; set; }
     public int TotalPages { get; set; }
     public List<StudentExamMarksItemDto> Items { get; set; } = new();
 }
@@ -58,6 +59,7 @@ public class GetExamMarksResponseDto
 public class StudentExamMarksItemDto
 {
     public Guid StudentId { get; set; }
+    public DateOnly? LateEnrollmentDate { get; set; }
     public string StudentName { get; set; } = string.Empty;
     public string? GrNo { get; set; }
     public string? RollNo { get; set; }

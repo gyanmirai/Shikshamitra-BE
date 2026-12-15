@@ -20,8 +20,8 @@ public class FeeAdjustmentController(IFeeAdjustmentAppService feeAdjustmentAppSe
     [ProducesResponseType(typeof(AdjustmentEligibilityDto), StatusCodes.Status200OK)]
     public Task<AdjustmentEligibilityDto> GetEligibilityAsync(
         [FromQuery] Guid studentId,
-        [FromQuery] Guid academicYearId) =>
-        feeAdjustmentAppService.GetEligibilityAsync(studentId, academicYearId);
+        [FromQuery] Guid academicYearId, [FromQuery] Guid? replacingAdjustmentId = null) =>
+        feeAdjustmentAppService.GetEligibilityAsync(studentId, academicYearId, replacingAdjustmentId);
 
     [HttpPost]
     [Authorize(ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add)]

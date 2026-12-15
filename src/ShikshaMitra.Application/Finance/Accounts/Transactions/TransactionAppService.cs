@@ -8,6 +8,7 @@ using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Incomes;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions.Dtos;
+using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using Volo.Abp;
 using Volo.Abp.Uow;
@@ -156,7 +157,8 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
                     throw new BusinessException(AccountsRegisterErrorCodes.ManualEntryKeyConflict);
                 if (prior.FinanceFeeAccountId.HasValue || prior.StudentId.HasValue)
                     await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(prior.StudentId, prior.FinanceFeeAccountId);
-                await EnsurePooledReplayScopeAsync(prior);
+                if (prior.TransactionType == TransactionType.Expense && prior.CashCollectionId.HasValue)
+                    await financeScopeAccessService.EnsurePooledCashTransactionAccessibleAsync(prior);
                 return MapToCreateUpdateResponse(prior, await transactionCategoryRepository.GetAsync(prior.CategoryId));
             }
         }
@@ -187,6 +189,7 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
         transaction.ExtraProperties["Counterparty"] = input.Counterparty?.Trim();
 		await RouteCashAsync(transaction, input);
         await transactionRepository.InsertAsync(transaction, autoSave: true);
+		await AuditManualTransactionAsync(transaction, FinanceAuditActions.Create);
 		return MapToCreateUpdateResponse(transaction, category);
 	}
 
@@ -209,11 +212,12 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		var scopedAccountIds = await financeScopeAccessService.GetScopedFeeAccountIdsQueryAsync();
 		var transactionQuery = await financeScopeAccessService.FilterPooledCashTransactionsAsync(
 			await transactionRepository.GetQueryableAsync(), transaction.AcademicYearId);
-		transactionQuery = AccountsRecognitionQuery.ExcludeNone(transactionQuery,
-			await transactionCategoryRepository.GetQueryableAsync());
+		var categories = await transactionCategoryRepository.GetQueryableAsync();
+		transactionQuery = AccountsRecognitionQuery.ExcludeNone(transactionQuery, categories);
+		var familyIds = categories.FindFamilyVersionIds(category.Id);
 		var relatedTransactions = await AsyncExecuter.ToListAsync(
 			transactionQuery.Where(x =>
-				x.IsConfirmed && (x.FinanceFeeAccountId.HasValue ? scopedAccountIds.Contains(x.FinanceFeeAccountId.Value) : x.StudentId == null || scopedStudentIds.Contains(x.StudentId.Value)) && x.CategoryId == transaction.CategoryId &&
+				x.IsConfirmed && (x.FinanceFeeAccountId.HasValue ? scopedAccountIds.Contains(x.FinanceFeeAccountId.Value) : x.StudentId == null || scopedStudentIds.Contains(x.StudentId.Value)) && familyIds.Contains(x.CategoryId) &&
 				x.AcademicYearId == transaction.AcademicYearId &&
 				x.TransactionType == transactionType));
 
@@ -222,7 +226,7 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 			TransactionInformation = new TransactionInformation
 			{
 				TransactionCategoryId   = category.Id,
-				TransactionCategoryName = category.Name,
+				TransactionCategoryName = category.TransactionDisplayNameOverride ?? transaction.CategoryNameSnapshot ?? category.Name,
 				CategoryTags            = ToTagValues(category.Tags),
 				TotalAmountReceived     = relatedTransactions.Sum(x => x.Amount),
 			},
@@ -240,6 +244,8 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 			await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(transaction.StudentId, transaction.FinanceFeeAccountId);
 		await EnsureTransactionYearAsync(transaction);
 		EnsureTransactionType(transaction, transactionType);
+		if (transaction.TransactionType == TransactionType.Expense && transaction.CashCollectionId.HasValue)
+			await financeScopeAccessService.EnsurePooledCashTransactionAccessibleAsync(transaction);
 		if (transaction.CashCollectionId.HasValue || transaction.PaymentMethod != 0 && input.PaymentMethod == 0)
 			throw new BusinessException(ShikshaMitra.Finance.Accounts.CashManagement.CashManagementErrorCodes.Immutable);
 
@@ -250,14 +256,18 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		if (category.CategoryType.HasValue && category.CategoryType.Value != transactionType)
 			throw new BusinessException("ShikshaMitra:TransactionCategoryTypeMismatch")
 				.WithData("CategoryId", category.Id).WithData("Expected", transactionType).WithData("Actual", category.CategoryType!);
-		EnsureCategoryAvailable(category, transaction.AcademicYearId, input.PaymentDate, transactionType);
+		var retainingVersion = transaction.CategoryId == category.Id;
+		EnsureCategoryAvailable(category, transaction.AcademicYearId, input.PaymentDate, transactionType, retainingVersion);
 
 		transaction.Update(input.CategoryId, input.Name, input.CategoryTags,
-			input.Amount, input.PaymentMethod, input.PaymentDate, input.Notes, category.Name);
+			input.Amount, input.PaymentMethod, input.PaymentDate, input.Notes,
+			retainingVersion ? transaction.CategoryNameSnapshot ?? category.Name : category.Name);
 		await transactionRepository.UpdateAsync(transaction, autoSave: true);
+		await AuditManualTransactionAsync(transaction, FinanceAuditActions.Update);
 		return MapToCreateUpdateResponse(transaction, category);
 	}
 
+	[UnitOfWork(isTransactional: true)]
 	public async Task<TransactionDeleteResponse> DeleteAsync(Guid transactionId, TransactionType transactionType)
 	{
 		await CheckPermissionAsync(transactionType, "Delete");
@@ -266,17 +276,30 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 			await financeScopeAccessService.EnsureCollectionPayerAccessibleAsync(transaction.StudentId, transaction.FinanceFeeAccountId);
 		await EnsureTransactionYearAsync(transaction);
 		EnsureTransactionType(transaction, transactionType);
+		if (transaction.TransactionType == TransactionType.Expense && transaction.CashCollectionId.HasValue)
+			await financeScopeAccessService.EnsurePooledCashTransactionAccessibleAsync(transaction);
 		if (transaction.IsAutomatic) throw new BusinessException("Finance:AutomaticEntryImmutable");
 		if (transaction.CashCollectionId.HasValue) throw new BusinessException(ShikshaMitra.Finance.Accounts.CashManagement.CashManagementErrorCodes.Immutable);
         await transactionRepository.DeleteAsync(transaction, autoSave: true);
+		await AuditManualTransactionAsync(transaction, FinanceAuditActions.Delete);
 		return new TransactionDeleteResponse { Success = true, Message = "Transaction deleted successfully" };
 	}
 
+	private Task<FinanceAuditWriteResult> AuditManualTransactionAsync(Transaction transaction, string action)
+	{
+		var entityType = transaction.TransactionType == TransactionType.Income
+			? FinanceAuditEntityTypes.IncomeEntry : FinanceAuditEntityTypes.ExpenseEntry;
+		return LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(transaction.AcademicYearId,
+			entityType, transaction.Id, transaction.Name, action, "Manual account entry changed.",
+			student: transaction.StudentId.HasValue ? new FinanceAuditStudentContext { StudentId = transaction.StudentId } : null);
+	}
+
 	private void EnsureCategoryAvailable(TransactionCategory category, Guid academicYearId,
-		DateTime paymentDate, TransactionType transactionType)
+		DateTime paymentDate, TransactionType transactionType, bool retainingVersion = false)
 	{
 		var postingTime = new DateTimeOffset(DateTime.SpecifyKind(paymentDate, DateTimeKind.Utc));
 		if (!category.IsActive || category.AcademicYearId != academicYearId ||
+			(category.SupersededAt.HasValue && !retainingVersion) ||
 			(category.EffectiveFrom.HasValue && postingTime < category.EffectiveFrom.Value) ||
 			(category.EffectiveTo.HasValue && postingTime > category.EffectiveTo.Value))
 		{
@@ -285,7 +308,8 @@ public partial class TransactionAppService : ApplicationService, ITransactionApp
 		}
 	}
 
-	private Task EnsureTransactionYearAsync(Transaction transaction) => transaction.FinanceFeeAccountId.HasValue
+	private Task EnsureTransactionYearAsync(Transaction transaction) => transaction.FinanceFeeAccountId.HasValue ||
+		(transaction.TransactionType == TransactionType.Expense && transaction.CashCollectionId.HasValue)
 		? financeScopeAccessService.EnsureCollectionYearAccessibleAsync(transaction.AcademicYearId)
 		: financeScopeAccessService.EnsureAcademicContextAccessibleAsync(transaction.AcademicYearId, null, null, null, null);
 

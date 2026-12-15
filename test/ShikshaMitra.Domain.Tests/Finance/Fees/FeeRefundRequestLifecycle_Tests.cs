@@ -13,6 +13,8 @@ public class FeeRefundRequestLifecycle_Tests
     {
         var request = CreateSubmittedRequest();
         request.UseSimpleWorkflow(Guid.NewGuid(), "pending-edit");
+        var submitterId = request.SubmittedByUserId;
+        var submittedAt = request.SubmittedAt;
         var studentId = request.StudentId;
         var yearId = request.AcademicYearId;
         var receiptId = request.OriginalReceiptId;
@@ -26,10 +28,8 @@ public class FeeRefundRequestLifecycle_Tests
         request.UpdatePaymentDetails("Cash", new CashRefundDetails(DateOnly.FromDateTime(DateTime.UtcNow), "Updated Parent"));
         request.UpdateReason("Corrected requested amount");
         request.UpdateEvidence("{\"amount\":250}", new string('b', 64));
-        var editorId = Guid.NewGuid();
-        request.RecordPendingEdit(editorId);
-        Assert.Equal(editorId, request.SubmittedByUserId);
-
+        Assert.Equal(submitterId, request.SubmittedByUserId);
+        Assert.Equal(submittedAt, request.SubmittedAt);
         Assert.Equal(studentId, request.StudentId);
         Assert.Equal(yearId, request.AcademicYearId);
         Assert.Equal(receiptId, request.OriginalReceiptId);

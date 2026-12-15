@@ -74,6 +74,9 @@ public class RefundEligibilityMonthDto
 
     public int Year { get; set; }
 
+    /// <summary>Current collection status of the source installment, independent of this receipt allocation.</summary>
+    public FeeCollectionStatus? Status { get; set; }
+
     public decimal Total { get; set; }
 
     public decimal Paid { get; set; }

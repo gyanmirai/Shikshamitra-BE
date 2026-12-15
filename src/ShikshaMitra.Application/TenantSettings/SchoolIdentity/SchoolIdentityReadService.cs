@@ -19,7 +19,8 @@ public class SchoolIdentityReadService(IRepository<SchoolIdentityProfile, Guid> 
 		return await profiles.FindAsync(x => x.TenantId == CurrentTenant.Id && x.ScopeKey == key);
 	}
 
-	public async Task<SchoolIdentityProfileDto> ReadAsync(Guid? boardId, Guid? mediumId, Guid? yearId, bool signature, SchoolIdentityChoices? draft = null, Guid? organizationId = null)
+	public async Task<SchoolIdentityProfileDto> ReadAsync(Guid? boardId, Guid? mediumId, Guid? yearId, bool signature,
+		SchoolIdentityChoices? draft = null, Guid? organizationId = null, bool includeBanner = true)
 	{
 		if (!CurrentTenant.Id.HasValue) throw new BusinessException(SchoolIdentityErrorCodes.InvalidContext);
 		var keys = new[] { "school", SchoolIdentityProfile.Key(boardId, null), SchoolIdentityProfile.Key(boardId, mediumId), SchoolIdentityProfile.Key(boardId, mediumId, organizationId) };
@@ -49,6 +50,7 @@ public class SchoolIdentityReadService(IRepository<SchoolIdentityProfile, Guid> 
 		foreach (var kind in Enum.GetValues<SchoolIdentityAssetKind>())
 		{
 			if (kind == SchoolIdentityAssetKind.Signature && !signature) continue;
+			if (kind == SchoolIdentityAssetKind.Banner && !includeBanner) continue;
 			var resolved = SchoolIdentityResolver.Resolve(kind, defaultChoices, boardChoices, mediumChoices, organizationChoices);
 			result.Effective[kind.ToString().ToLowerInvariant()] = new() { Selection = SchoolIdentityMapping.Dto(resolved.Selection), Source = resolved.Source };
 		}

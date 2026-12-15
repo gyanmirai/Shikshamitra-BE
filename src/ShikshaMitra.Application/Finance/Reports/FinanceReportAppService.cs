@@ -12,6 +12,7 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.BackgroundJobs;
 using Volo.Abp.BlobStoring;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 using Volo.Abp.ObjectMapping;
 using Volo.Abp;
 
@@ -27,41 +28,49 @@ public class FinanceReportAppService(
     IHrReportExportJobRepository jobRepository,
     IRepository<FeeHead, Guid> feeHeads,
     IRepository<ReceiptBook, Guid> receiptBooks,
-    IBlobContainer blobContainer)
+    IBlobContainer blobContainer,
+    IAsyncQueryableExecuter queries)
     : ApplicationService, IFinanceReportAppService
 {
     internal const string UsesApplicationClock = "FinanceUsesApplicationClock";
     public async Task<FinanceReportOptionsDto> GetOptionsAsync()
     {
-        var allowedAcademicYearIds = await reportScopeService.GetAccessibleAcademicYearIdsAsync();
-        var options = await reportGenerator.GetOptionsAsync(allowedAcademicYearIds);
-        var allowedReports = await reportScopeService.GetAllowedReportTypesAsync();
-        options.ReportTypes = options.ReportTypes.Where(report => allowedReports.Contains(report.Id)).ToList();
-        if (options.ReportTypes.Count == 0)
+        var scope = await reportScopeService.GetOptionsScopeAsync();
+        var reportTypes = reportGenerator.GetReportTypes().Where(scope.ReportTypes.Contains).ToList();
+        if (reportTypes.Count == 0)
             return new FinanceReportOptionsDto();
-        var aggregateYears = await reportScopeService.GetAggregateAcademicYearIdsAsync();
-        foreach (var year in options.AcademicYears)
-            year.YearWideOnly = aggregateYears.Contains(Guid.Parse(year.Id));
-        var summaryYearWide = await reportScopeService.SummaryRequiresYearWideScopeAsync();
-        foreach (var report in options.ReportTypes)
-            report.YearWideOnly = FinanceReportRequestGuard.RequiresAcademicYearWideScope(report.Id) ||
-                (report.Id == FinanceReportTypes.FeeDemandSummary && summaryYearWide);
 
-        var hierarchy = await reportScopeService.GetAccessibleHierarchyAsync();
-        options.Scope = hierarchy.Select(row => new FinanceReportScopeOptionDto
+        var options = new FinanceReportOptionsDto
         {
-            AcademicYearId = row.AcademicYearId.ToString(),
-            Board = Option(row.BoardId, row.BoardName), Medium = Option(row.MediumId, row.MediumName),
-            Stage = Option(row.StageId, row.StageName), Class = Option(row.StandardId, row.StandardName),
-            Divisions = row.Divisions.Select(division => Option(division.Id, division.Name)).ToList()
-        }).ToList();
+            ReportTypes = reportTypes.Select(type => new FinanceReportOptionDto
+            {
+                Id = type,
+                Label = type,
+                GroupingOptions = FinanceReportGrouping.Options(type),
+                YearWideOnly = FinanceReportRequestGuard.RequiresAcademicYearWideScope(type) ||
+                    (type == FinanceReportTypes.FeeDemandSummary && scope.SummaryYearWide)
+            }).ToList(),
+            AcademicYears = scope.AcademicYears,
+            Scope = scope.Hierarchy.Select(row => new FinanceReportScopeOptionDto
+            {
+                AcademicYearId = row.AcademicYearId.ToString(),
+                Board = Option(row.BoardId, row.BoardName), Medium = Option(row.MediumId, row.MediumName),
+                Stage = Option(row.StageId, row.StageName), Class = Option(row.StandardId, row.StandardName),
+                Divisions = row.Divisions.Select(division => Option(division.Id, division.Name)).ToList()
+            }).ToList()
+        };
         var years = options.AcademicYears.Select(year => Guid.Parse(year.Id)).ToArray();
-        var stages = hierarchy.Select(row => row.StageId).Distinct().ToArray();
-        options.FeeHeads = (await feeHeads.GetListAsync(head => Enumerable.Contains(years, head.AcademicYearId)))
-            .Select(head => Option(head.Id, head.Name, head.AcademicYearId)).OrderBy(head => head.Label).ToList();
-        options.ReceiptBooks = (await receiptBooks.GetListAsync(book => Enumerable.Contains(years, book.AcademicYearId) &&
-                Enumerable.Contains(stages, book.MediumStageId)))
-            .Select(book => Option(book.Id, book.Name, book.AcademicYearId)).OrderBy(book => book.Label).ToList();
+        var stages = scope.Hierarchy.Select(row => row.StageId).Distinct().ToArray();
+        var headOptions = await queries.ToListAsync((await feeHeads.GetQueryableAsync())
+            .Where(head => Enumerable.Contains(years, head.AcademicYearId))
+            .Select(head => new { head.Id, head.Name, head.AcademicYearId }));
+        var bookOptions = await queries.ToListAsync((await receiptBooks.GetQueryableAsync())
+            .Where(book => Enumerable.Contains(years, book.AcademicYearId) && Enumerable.Contains(stages, book.MediumStageId))
+            .Select(book => new { book.Id, book.Name, book.AcademicYearId }));
+        options.FeeHeads = headOptions.Select(entry => Option(entry.Id, entry.Name, entry.AcademicYearId))
+            .OrderBy(option => option.Label).ToList();
+        options.ReceiptBooks = bookOptions.Select(entry => Option(entry.Id, entry.Name, entry.AcademicYearId))
+            .OrderBy(option => option.Label).ToList();
         options.PaymentMethods = Enum.GetNames<PaymentMethodEnum>().Select(method => new FinanceReportOptionDto
             { Id = method, Label = method switch { "DemandDraft" => "Demand draft", "BankTransfer" => "Bank transfer",
                 "CreditCard" => "Credit card", "DebitCard" => "Debit card", _ => method } }).ToList();
@@ -86,6 +95,8 @@ public class FinanceReportAppService(
     public async Task<FinanceReportExportCreateResponseDto> CreateExportAsync(FinanceReportRequestDto input)
     {
         var executionScope = await reportScopeService.AuthorizeAndNormalizeAsync(input);
+        if (executionScope.Pdf is { } pdf && executionScope.OutstandingReport == null)
+            await AddPdfMasterFiltersAsync(pdf, input.Filters);
         var tenantId = CurrentTenant.Id;
         var userId = CurrentUser.Id ?? throw new UnauthorizedAccessException();
         var jobId = GuidGenerator.Create();
@@ -122,6 +133,30 @@ public class FinanceReportAppService(
             JobId = job.Id,
             Status = job.Status
         };
+    }
+
+    private async Task AddPdfMasterFiltersAsync(FinanceReportPdfScope pdf, FinanceReportFilterDto filters)
+    {
+        var years = pdf.FilterAcademicYearIds;
+        if (filters.FeeHeadIds is { Count: > 0 } heads)
+        {
+            var ids = heads.ToArray();
+            var names = await queries.ToListAsync((await feeHeads.GetQueryableAsync())
+                .Where(head => Enumerable.Contains(ids, head.Id) && Enumerable.Contains(years, head.AcademicYearId))
+                .Select(head => head.Name));
+            FinanceReportPdfMetadata.Add(pdf.AppliedFilters, "Fee head", names.Count == 0 ? ["Unavailable fee head"] : names);
+        }
+
+        if (filters.ReceiptBookIds is { Count: > 0 } books)
+        {
+            var ids = books.ToArray();
+            var organizations = pdf.FilterOrganizationIds;
+            var names = await queries.ToListAsync((await receiptBooks.GetQueryableAsync())
+                .Where(book => Enumerable.Contains(ids, book.Id) && Enumerable.Contains(years, book.AcademicYearId)
+                    && Enumerable.Contains(organizations, book.MediumStageId))
+                .Select(book => book.Name));
+            FinanceReportPdfMetadata.Add(pdf.AppliedFilters, "Receipt book", names.Count == 0 ? ["Unavailable receipt book"] : names);
+        }
     }
 
     public async Task<List<FinanceReportExportDto>> GetExportsAsync()

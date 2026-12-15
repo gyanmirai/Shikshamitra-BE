@@ -19,25 +19,34 @@ namespace ShikshaMitra.Students.Records;
 [Authorize(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View)]
 public class StudentRecordDetailsAppService(StudentRecordsAccessService access, StudentRecordCustomDetailsService customDetails,
 	StudentRecordPayloadService payloads, IStudentRepository students, IPermissionChecker permissions,
-	StudentRecordsPolicyResolver policies, StudentRecordFieldOptionsService fieldOptions, StudentRecordFormProjection formProjection) : ApplicationService, IStudentRecordDetailsAppService
+	StudentRecordFieldOptionsService fieldOptions, StudentRecordFormProjection formProjection) : ApplicationService, IStudentRecordDetailsAppService
 {
 	private static readonly string[] Sections = ["general", "family", "communication", "additional", "medical", "bank", "previous-school"];
 	public async Task<StudentRecordDetailsDto> GetAsync(Guid studentId, Guid? academicYearId = null)
 	{
+		using var profileRead = access.BeginProfileRead(studentId);
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		var record = await access.EnsureReadableAsync(studentId);
 		var roles = await access.GetDatabaseRoleNamesAsync();
-		var canCreate = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create) &&
-			await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.Records_Changes.View);
-		var canReadCompliance = await permissions.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View);
+		var changePermissions = await permissions.IsGrantedAsync([
+			ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create,
+			ShikshaMitraSubmodulePermissions.Students.Records_Changes.View]);
+		var canReadChanges = changePermissions.Result[ShikshaMitraSubmodulePermissions.Students.Records_Changes.View] == PermissionGrantResult.Granted;
+		var canCreate = canReadChanges && changePermissions.Result[ShikshaMitraSubmodulePermissions.Students.Records_Changes.Create] == PermissionGrantResult.Granted;
+		var canReadCompliance = await access.HasReadPermissionAsync(studentId, ShikshaMitraSubmodulePermissions.Students.IdentityCompliance.View, permissions);
 		var result = new StudentRecordDetailsDto { StudentId = studentId, RecordsAccess = record.Access };
 		if (record.Access != "Full") return result;
 		var readScope = CurrentUnitOfWork == null ? null : new StudentRecordSectionReadScope(studentId, CurrentTenant.Id, CurrentUser.Id, CurrentUnitOfWork);
-		var sources = readScope == null ? await customDetails.ReadAsync(studentId) : await customDetails.ReadAsync(studentId, readScope);
+		var sources = await customDetails.ReadForFormAsync(studentId, sections: readScope);
 		var formSources = JsonSerializer.Deserialize<List<StudentRecordRegistrationSourceDto>>(JsonSerializer.Serialize(sources, StudentRecordPayloadService.JsonOptions), StudentRecordPayloadService.JsonOptions)!;
+		foreach (var (source, copy) in sources.Zip(formSources)) copy.OfferingLayout = source.OfferingLayout;
 		if (readScope == null) await formProjection.PopulateAsync(studentId, formSources, canCreate);
 		else await formProjection.PopulateAsync(studentId, formSources, canCreate, readScope);
-		foreach (var source in formSources) await fieldOptions.PopulateAsync(source, canCreate, fullForm: true);
+		foreach (var source in formSources)
+		{
+			if (!canReadChanges) source.SubmittedDetails.Clear();
+			await fieldOptions.PopulateAsync(source, canCreate, fullForm: true);
+		}
 		// The retained profile schema survives promotion; year context only filters the legacy journey evidence below.
 		result.FormSources = formSources;
 		var knownFlags = await AsyncExecuter.FirstAsync((await students.GetQueryableWithoutAutoIncludesAsync())
@@ -80,7 +89,7 @@ public class StudentRecordDetailsAppService(StudentRecordsAccessService access, 
 		foreach (var source in sources)
 		{
 			if (!yearPolicies.TryGetValue(source.AcademicYearId, out var sourcePolicy))
-				yearPolicies[source.AcademicYearId] = sourcePolicy = (await policies.ResolveAsync(source.AcademicYearId)).Policy;
+				yearPolicies[source.AcademicYearId] = sourcePolicy = (await access.ReadPolicyAsync(studentId, source.AcademicYearId)).Policy;
 			var masked = result.CustomDetailsMasked || StudentRecordVisibility.IsMasked(sourcePolicy, "custom-details", roles);
 			if (masked)
 			{
@@ -103,10 +112,12 @@ public class StudentRecordDetailsAppService(StudentRecordsAccessService access, 
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_StudentList.View);
 		await access.EnsureReadableAsync(studentId);
-		var sources = await customDetails.ReadAsync(studentId);
+		var sources = input.ProfileDefinitionId.HasValue ? await customDetails.ReadForFormAsync(studentId) : await customDetails.ReadAsync(studentId);
 		await formProjection.PopulateAsync(studentId, sources, true);
 		var source = sources.SingleOrDefault(x => x.SubmissionId == input.SubmissionId)
 			?? throw new BusinessException("Students:Records:InvalidCustomSource");
+		if (input.ProfileDefinitionId.HasValue && source.Definition?.Id != input.ProfileDefinitionId)
+			throw new BusinessException("Students:Records:StaleSnapshot");
 		var field = source.Definition!.Sections.SelectMany(x => x.Fields).SingleOrDefault(x => x.Code == input.FieldCode)
 			?? throw new BusinessException("Students:Records:InvalidCustomField");
 		if (source.FormMaskedFieldCodes.Contains(field.Code)) throw new BusinessException("Students:Records:RestrictedFields");

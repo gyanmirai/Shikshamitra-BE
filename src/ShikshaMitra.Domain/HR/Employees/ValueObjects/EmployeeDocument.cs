@@ -15,6 +15,7 @@ public class EmployeeDocument : IMultiTenant, IHasCreationTime
 	public long Size { get; private set; }
 	public DateTime CreationTime { get; private set; }
 	public DateTime? LastModificationTime { get; private set; }
+	public Guid? CurrentVersionId { get; private set; }
 
 	// Stores the Blob name if using Blob Storage
 	public string BlobName { get; private set; } = string.Empty;
@@ -48,13 +49,19 @@ public class EmployeeDocument : IMultiTenant, IHasCreationTime
 		string contentType,
 		long size,
 		DateTime modificationTime,
-		Guid? documentNameId = null)
+		Guid? documentNameId,
+		string blobName,
+		Guid? versionId)
 	{
 		DocumentName = documentName;
 		ContentType = contentType;
 		Size = size;
+		BlobName = blobName;
+		CurrentVersionId = versionId;
 		DocumentNameId = documentNameId ?? DocumentNameId;
 		LastModificationTime = modificationTime;
 		return this;
 	}
+
+	internal void SetInitialVersion(Guid versionId) => CurrentVersionId = versionId;
 }

@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common.Files;
+using ShikshaMitra.Finance.Audit;
 using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.Uow;
@@ -96,6 +97,9 @@ public partial class CashManagementAppService
 		// One anchor owns batch replay, atomically with every allocation and document.
 		await commands.AppendAsync(cashRows[0].Id, input.IdempotencyKey, fingerprint,
 			JsonSerializer.Serialize(new CashBulkDepositReplay(amount, cashRows.Count, cashRows.Select(x => x.Id).ToArray())));
+		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(input.AcademicYearId,
+			FinanceAuditEntityTypes.CashMovement, cashRows[0].Id, "Cash deposit", FinanceAuditActions.Deposit,
+			"Bulk cash deposit recorded.");
 		await uow.CompleteAsync();
 		return response;
 	}

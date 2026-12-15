@@ -32,8 +32,7 @@ public partial class StudentOnboardingAppService
 		public ExtraPropertyDictionary ExtraProperties { get; set; } = new();
 
 		public bool IsIdentifierLocked(Guid yearId, string type) =>
-			ExtraProperties.TryGetValue(IdentifierGroupLockKey(yearId, type), out var value) &&
-			bool.TryParse(value?.ToString(), out var locked) && locked;
+			IsIdentifierGroupLocked(ExtraProperties, yearId, type);
 	}
 
 	private sealed class OnboardingListReadContext
@@ -54,6 +53,7 @@ public partial class StudentOnboardingAppService
 		public Dictionary<Guid, StudentIdentifierAllocation> ReservedIdentifiers { get; set; } = [];
 		public Dictionary<Guid, string> ActorNames { get; set; } = [];
 		public Dictionary<Guid, string> RollAssignmentModes { get; set; } = [];
+		public Dictionary<Guid, StudentOnboardingCurrentEnrollmentDto> CurrentEnrollments { get; set; } = [];
 	}
 
 	private sealed record OnboardingListCredentialReadContext(
@@ -84,6 +84,7 @@ public partial class StudentOnboardingAppService
 				? null : new(() => LoadListCredentialReadContextAsync(cases))
 		};
 		if (cases.Count == 0) return context;
+		context.CurrentEnrollments = await LoadCurrentEnrollmentReadAsync(cases);
 		var caseIds = cases.Select(item => item.Id).Distinct().ToArray();
 		var studentIds = cases.Select(item => item.StudentId).Distinct().ToArray();
 		var applicationIds = cases.Select(item => item.ApplicationId).Distinct().ToArray();

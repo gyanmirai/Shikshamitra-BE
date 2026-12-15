@@ -159,6 +159,13 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		await PrepareIdentityAsync();
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
 		var workflow = new EsiPayrollWorkflowScenario(Factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(Factory, "Synthetic Reporting School", "Synthetic Test Road, Ahmedabad");
+		const string settingsUrl = "/api/payroll/payslip-settings";
+		var settings = await workflow.Api.GetFromJsonAsync<PayslipSettingsDto>(settingsUrl, JsonOptions);
+		settings.ShouldNotBeNull();
+		settings.IdempotencyKey = Guid.NewGuid();
+		using var savedSettings = await workflow.Api.PutAsJsonAsync(settingsUrl, settings, JsonOptions);
+		await EsiPayrollWorkflowScenario.RequireSuccess(savedSettings);
 		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		await workflow.ConfigureAsync(true);
 		var issued = await EmployeeTestHelper.CreateEmployeeAsync(workflow.Api, "ReportingIssued", dateOfJoining: month);

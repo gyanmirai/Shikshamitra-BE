@@ -105,7 +105,7 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
                 Id = row.Id,
                 ReceiptNumber = row.ReceiptNumber,
                 ReceiptKind = row.ReceiptKind,
-                ReceiptKindLabel = FeeReceiptPresentation.GetLabel(row.ReceiptKind, row.ReceiptScope),
+                ReceiptScope = row.ReceiptScope,
                 PaymentMethodLabel = row.PaymentMethodLabel,
                 VerificationStatus = row.VerificationStatus,
                 LinkedFinalReceiptNumber = row.LinkedFinalReceiptNumber,
@@ -113,6 +113,7 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
                 ReceiptDate = row.ReceiptDate,
                 StudentName = row.StudentName,
                 GrNo = row.GrNo,
+                GrNumber = row.GrNumber,
                 RollNo = row.RollNo,
             }).ToList();
             var matching = tableQuery.Apply(filterItems.AsQueryable(), ListFilterFields).ToList();
@@ -143,12 +144,14 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
 		List<FeePaymentReceipt> receipts, CancellationToken cancellationToken)
 	{
 
-        var studentIds = receipts.Where(r => r.StudentId.HasValue).Select(r => r.StudentId!.Value).Distinct().ToList();
-        var students   = await AsyncExecuter.ToListAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync()).Where(s => Enumerable.Contains(studentIds, s.Id)), cancellationToken);
-        var studentMap = students.ToDictionary(s => s.Id);
         var accountIds = receipts.Where(r => r.FinanceFeeAccountId.HasValue).Select(r => r.FinanceFeeAccountId!.Value).Distinct().ToList();
         var accountRepository = LazyServiceProvider.LazyGetRequiredService<IReadOnlyRepository<FinanceFeeAccount, Guid>>();
         var accountMap = (await accountRepository.GetListAsync(a => accountIds.Contains(a.Id), cancellationToken: cancellationToken)).ToDictionary(a => a.Id);
+        var studentIds = receipts.Select(r => r.StudentId ?? (r.FinanceFeeAccountId is Guid accountId
+            ? accountMap.GetValueOrDefault(accountId)?.StudentId : null)).OfType<Guid>().Distinct().ToArray();
+        var students = await AsyncExecuter.ToListAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>()
+            .GetQueryableWithoutAutoIncludesAsync()).Where(s => Enumerable.Contains(studentIds, s.Id)), cancellationToken);
+        var studentMap = students.ToDictionary(s => s.Id);
 
         var linkedFinalIds = receipts
             .Where(r => r.LinkedFinalReceiptId.HasValue)
@@ -166,8 +169,8 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
 
         var items = receipts.Select(r =>
         {
-            var student = r.StudentId.HasValue ? studentMap.GetValueOrDefault(r.StudentId.Value) : null;
             var account = r.FinanceFeeAccountId.HasValue ? accountMap.GetValueOrDefault(r.FinanceFeeAccountId.Value) : null;
+            var student = (r.StudentId ?? account?.StudentId) is Guid studentId ? studentMap.GetValueOrDefault(studentId) : null;
             return new FeeReceiptListItemDto
             {
                 Id                         = r.Id,
@@ -188,6 +191,7 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
                     ? $"{student.FirstName} {student.MiddleName} {student.LastName}".Trim().Replace("  ", " ")
                     : account?.ApplicantName ?? string.Empty,
                 GrNo                       = student?.GrNo,
+                GrNumber = student?.GrNumber ?? student?.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 RollNo                     = student?.RollNo?.ToString(),
                 ReceiptDate                = r.ReceiptDate,
                 CreationTime               = r.CreationTime,
@@ -206,10 +210,12 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
             ?? throw new UserFriendlyException(FeeReceiptErrorCodes.ReceiptNotFound, "Receipt not found.");
         await financeScopeAccessService.EnsureReceiptAccessibleAsync(receipt, cancellationToken);
 
-        var student      = receipt.StudentId.HasValue ? await AsyncExecuter.FirstOrDefaultAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == receipt.StudentId.Value), cancellationToken) : null;
         var account = receipt.FinanceFeeAccountId.HasValue
             ? await LazyServiceProvider.LazyGetRequiredService<IReadOnlyRepository<FinanceFeeAccount, Guid>>().GetAsync(receipt.FinanceFeeAccountId.Value, cancellationToken: cancellationToken)
             : null;
+        var studentId = receipt.StudentId ?? account?.StudentId;
+        var student = studentId.HasValue ? await AsyncExecuter.FirstOrDefaultAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>()
+            .GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == studentId.Value), cancellationToken) : null;
         var academicYear = await academicYearRepository.FindAsync(receipt.AcademicYearId, includeDetails: false, cancellationToken: cancellationToken);
         var board        = await AsyncExecuter.FirstOrDefaultAsync((await boardRepository.GetQueryableAsync()).Where(b => b.Id == receipt.BoardId).Select(b => new { b.Type }), cancellationToken);
         var medium       = await AsyncExecuter.FirstOrDefaultAsync((await mediumRepository.GetQueryableAsync()).Where(m => m.Id == receipt.EducationMediumId).Select(m => new { m.Name }), cancellationToken);
@@ -333,6 +339,7 @@ public partial class FeeReceiptAppService : ApplicationService, IFeeReceiptAppSe
                 ? $"{student.FirstName} {student.MiddleName} {student.LastName}".Trim().Replace("  ", " ")
                 : account?.ApplicantName ?? string.Empty,
             GrNo                           = student?.GrNo,
+            GrNumber = student?.GrNumber ?? student?.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             RollNo                         = student?.RollNo?.ToString(),
             ClassName                      = className,
             Division                       = division,

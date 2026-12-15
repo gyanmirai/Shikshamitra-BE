@@ -24,6 +24,7 @@ public class AdmissionOffering : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid? WorkflowDefinitionId { get; private set; }
 	public Guid? InquiryFormDefinitionId { get; private set; }
 	public Guid? ApplicationFormDefinitionId { get; private set; }
+	public Guid? AdmittedStudentFormDefinitionId { get; private set; }
 	public Guid? InquiryIntakeProfileId { get; private set; }
 	public Guid? CounsellorAssignmentProfileId { get; private set; }
 	public bool IntakeConfigurationRequired { get; private set; }
@@ -115,9 +116,20 @@ public class AdmissionOffering : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void ConfigureReferences(Guid? workflowDefinitionId, Guid? inquiryFormDefinitionId, Guid? applicationFormDefinitionId)
 	{
+		if (ApplicationFormDefinitionId != applicationFormDefinitionId)
+			AdmittedStudentFormDefinitionId = null;
 		WorkflowDefinitionId = workflowDefinitionId;
 		InquiryFormDefinitionId = inquiryFormDefinitionId;
 		ApplicationFormDefinitionId = applicationFormDefinitionId;
+	}
+
+	public void ApplyRegistrationFormVersion(Guid formDefinitionId, bool updateAdmittedStudentDetails)
+	{
+		// A null override follows the intake form, including on offerings saved before audience selection.
+		AdmittedStudentFormDefinitionId = updateAdmittedStudentDetails
+			? null
+			: AdmittedStudentFormDefinitionId ?? ApplicationFormDefinitionId;
+		ApplicationFormDefinitionId = formDefinitionId;
 	}
 
 	public void EnsureConfigurationReferencesUnchanged(Guid? workflowDefinitionId, Guid? inquiryFormDefinitionId,

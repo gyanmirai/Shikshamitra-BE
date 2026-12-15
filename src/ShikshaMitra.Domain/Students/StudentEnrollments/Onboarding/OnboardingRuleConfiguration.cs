@@ -50,6 +50,7 @@ public sealed class OnboardingRuleConfiguration
 					if (section == "grNumber")
 					{
 						ValidateGrFormat(rule);
+						ValidateGrUniquenessScope(rule);
 						ValidateChoice(rule, "sequenceScope", "school", "academic-year");
 						ValidateChoice(rule, "resetPolicy", "continuous", "academic-year");
 						ValidateBoolean(rule, "manualEntryAllowed");
@@ -145,6 +146,33 @@ public sealed class OnboardingRuleConfiguration
 			throw Invalid("GR format contains unsupported tokens or braces in its prefix/suffix.");
 	}
 
+	private static void ValidateGrUniquenessScope(JsonElement rule)
+	{
+		if (!rule.TryGetProperty("grUniquenessScope", out _)) return;
+		ValidateChoice(rule, "grUniquenessScope", "section", "board");
+		if (Text(rule, "boardMode") != "selected" || Ids(rule, "boardIds").Length != 1)
+			throw Invalid("Choose one board for the GR series.");
+
+		var boardWide = Text(rule, "grUniquenessScope") == "board";
+		if (Text(rule, "mediumMode") != "all" ||
+			boardWide && Text(rule, "stageMode") != "all" ||
+			!boardWide && (Text(rule, "stageMode") != "selected" || Ids(rule, "academicMediumStageIds").Length == 0))
+			throw Invalid(boardWide ? "Include all sections and mediums in this board." : "Choose one school section for the GR series.");
+		if (Text(rule, "classMode") != "all" || Text(rule, "divisionMode") != "all" || Text(rule, "campusMode", "all") != "all")
+			throw Invalid("Include every class, division, and campus in the selected GR scope.");
+		const long maximumSafeSequence = 9_007_199_254_740_991;
+		if (Number(rule, "startingNumber") is < 1 or > maximumSafeSequence)
+			throw Invalid("Enter a positive whole starting number within the supported range.");
+		if (rule.TryGetProperty("maximumNumber", out var maximum) && maximum.ValueKind == JsonValueKind.Number &&
+			(maximum.GetInt64() < Number(rule, "startingNumber") || maximum.GetInt64() > maximumSafeSequence))
+			throw Invalid("Enter a maximum number at or above the starting number and within the supported range.");
+	}
+
+	public static string GrNumberFormatPattern(JsonElement rule) =>
+		Text(rule, "formatPattern", "{PREFIX}{SEQUENCE}{SUFFIX}")
+			.Replace("{PREFIX}", Text(rule, "prefix"))
+			.Replace("{SUFFIX}", Text(rule, "suffix"));
+
 	public IEnumerable<JsonElement> Profiles => Root.GetProperty("onboardingProfiles").EnumerateArray();
 	public static string? FindBuiltInAdmissionRoute(string? requested) =>
 		new[] { "Fresh admission", "Transfer student", "Mid-year admission", "Returning student" }
@@ -201,6 +229,10 @@ public sealed class OnboardingRuleConfiguration
 		return StudentPortalAccountRules.ForStaffSelection(Root.GetProperty("readinessAccess"));
 	}
 	public static bool IsPublished(JsonElement rule) => Text(rule, "status", Boolean(rule, "isActive", true) ? "published" : "superseded") == "published";
+	public bool AllowsManualGrAssignment(StudentOnboardingCase item, DateTime at) =>
+		Text(Root.GetProperty("grNumber"), "assignmentMode") != "automatic" &&
+		ResolveRule("grNumber", item, at).HasValue;
+
 	public JsonElement? ResolveRule(string section, StudentOnboardingCase item, DateTime at, Guid? divisionId = null) =>
 		Resolve(Rules(section).Where(r => IsPublished(r) &&
 			(!DateTime.TryParse(Text(r, section == "divisionChange" ? "effectiveDate" : "effectiveFrom"), out var from) || from.Date <= at.Date)), item, false, divisionId);
@@ -262,4 +294,9 @@ public sealed class OnboardingRuleConfiguration
 		.Select(id => Guid.TryParse(id, out var parsed) && parsed != Guid.Empty ? parsed : throw Invalid($"Invalid {key}." )).ToArray();
 	public static BusinessException Invalid(string reason) =>
 		new BusinessException(StudentOnboardingErrorCodes.PolicyScopeInvalid).WithData("Reason", reason);
+
+	internal static BusinessException NumberingPublicationConflict(string section, JsonElement publishedRule, string reasonCode, string reason) =>
+		Invalid(reason).WithData("ReasonCode", reasonCode)
+			.WithData("ConflictingRuleId", Text(publishedRule, "id"))
+			.WithData("ConflictingRuleName", Text(publishedRule, section == "grNumber" ? "name" : "className").Trim());
 }

@@ -43,7 +43,8 @@ internal static class AdmissionFamilyContactCapture
 			RelationshipLabel = role == "guardian" ? applicant.GetProperty<string>(StudentFamilyContactSelection.GuardianRelationshipKey) : null,
 			FullName = AdmissionStudentProfileMapping.Read(applicant, prefix + ".Name") ?? string.Empty,
 			Mobile = AdmissionStudentProfileMapping.Read(applicant, prefix + ".Mobile"),
-			Email = AdmissionStudentProfileMapping.Read(applicant, prefix + ".Email")
+			Email = AdmissionStudentProfileMapping.Read(applicant, prefix + ".Email") ??
+				AdmissionSiblingParentSelection.ReadApplicationEmail(applicant, role)
 		};
 	}
 

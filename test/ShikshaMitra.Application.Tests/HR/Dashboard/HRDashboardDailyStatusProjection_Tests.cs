@@ -40,11 +40,8 @@ public class HRDashboardDailyStatusProjection_Tests
 	[Fact]
 	public void Summary_Should_Reconcile_And_Count_Review_Separately()
 	{
-		var rows = HRDashboardDailyStatusProjection.Statuses.Select(status => new HRDashboardStaffDto
-		{
-			Status = Enum.Parse<HRDashboardDailyStatus>(status),
-			ReviewFlags = status == "Present" ? [new(HRDashboardReviewFlagCode.FullDayLeaveConflict, "Conflict")] : []
-		}).ToList();
+		var rows = Enum.GetValues<HRDashboardDailyStatus>()
+			.Select(status => (status, status == HRDashboardDailyStatus.Present));
 		var counts = HRDashboardDailyStatusProjection.Count("2026-10-01", rows);
 		(counts.Present + counts.Absent + counts.OnLeave + counts.HalfDay + counts.NotMarked + counts.NotScheduled + counts.NeedsSetup)
 			.ShouldBe(counts.StaffCount);

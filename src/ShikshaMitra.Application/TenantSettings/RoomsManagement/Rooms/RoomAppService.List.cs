@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Dynamic.Core;
 using System.Threading.Tasks;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
+using ShikshaMitra.TenantSettings.AcademicSetups.Standards;
 using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
@@ -21,6 +24,18 @@ public partial class RoomAppService
 	{
 		var filters = RoomColumnFilters.Parse(input.ColumnFilters);
 		var rooms = await CreateFilteredQueryAsync(input);
+		IQueryable<DivisionRoomBooking>? roomConflicts = null;
+		if (input.DivisionStandardId is { } standardId)
+		{
+			var standards = LazyServiceProvider.LazyGetRequiredService<IStandardRepository>();
+			var scope = LazyServiceProvider.LazyGetRequiredService<AcademicHierarchyQueryScope>();
+			var visibleStandards = await scope.StandardsAsync(await standards.GetQueryableAsync());
+			var bookings = LazyServiceProvider.LazyGetRequiredService<DivisionRoomBookingManager>();
+			roomConflicts = await bookings.FindRoomConflictsAsync(standardId, input.DivisionId, visibleStandards);
+			if (roomConflicts == null) return new(0, []);
+			var tenantId = CurrentTenant.Id;
+			rooms = rooms.Where(room => room.TenantId == tenantId && room.Capacity > 0);
+		}
 		var featureFilters = filters.Where(filter => filter.Column == "features").ToList();
 		if (featureFilters.Count > 0)
 		{
@@ -46,8 +61,15 @@ public partial class RoomAppService
 			select new RoomListRow
 			{
 				Room = room, BuildingName = building == null ? null : building.BuildingName,
-				FloorName = floor == null ? null : floor.FloorName, RoomTypeName = type == null ? null : type.RoomTypeName
+				FloorName = building == null || floor == null ? null : floor.FloorName, RoomTypeName = type == null ? null : type.RoomTypeName
 			};
+		if (!string.IsNullOrWhiteSpace(input.Filter))
+		{
+			var search = input.Filter.Trim().ToLowerInvariant();
+			query = query.Where(row => row.Room.RoomName.ToLower().Contains(search)
+				|| (row.BuildingName != null && row.BuildingName.ToLower().Contains(search))
+				|| (row.FloorName != null && row.FloorName.ToLower().Contains(search)));
+		}
 		foreach (var group in filters.Where(filter => filter.Column != "features").GroupBy(filter => filter.Column))
 		{
 			var predicates = new List<string>();
@@ -82,12 +104,22 @@ public partial class RoomAppService
 		var total = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(Sorting(input.Sorting)).ThenBy(row => row.Room.Id)
 			.Skip(input.SkipCount).Take(input.MaxResultCount));
+		var conflictMessages = new Dictionary<Guid, string>();
+		if (roomConflicts != null && rows.Count > 0)
+		{
+			var roomIds = rows.Select(row => row.Room.Id).ToArray();
+			var conflicts = await AsyncExecuter.ToListAsync(roomConflicts.Where(booking => roomIds.Contains(booking.RoomId))
+				.OrderBy(booking => booking.DivisionName).ThenBy(booking => booking.DivisionId));
+			var feedback = LazyServiceProvider.LazyGetRequiredService<DivisionRoomConflictFeedback>();
+			conflictMessages = await feedback.GetMessagesAsync(conflicts.DistinctBy(booking => booking.RoomId).ToArray());
+		}
 		return new(total, rows.Select(row =>
 		{
 			var dto = ObjectMapper.Map<Room, RoomDto>(row.Room);
 			dto.BuildingName = row.BuildingName!;
 			dto.FloorName = row.FloorName!;
 			dto.RoomTypeName = row.RoomTypeName!;
+			dto.DivisionBookingConflict = conflictMessages.GetValueOrDefault(row.Room.Id);
 			return dto;
 		}).ToList());
 	}

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Xunit;
 
@@ -10,6 +11,69 @@ namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Onboarding_physical_original_check_preserves_online_evidence_and_clears_the_filtered_worklist() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var requirement = new AdmissionDocumentRequirement
+			{
+				Code = "CERTIFICATE", Name = "Certificate", RequirePhysicalOriginal = true
+			};
+			var fixture = await CreateOnboardingDocumentFixtureAsync(HandoffPolicy(requirement));
+			// This document-first fixture has no Form stage. Seed a submitted applicant for the
+			// decision and then exercise finalization, activation and original checking through the services.
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var submitted = await _applicationRepository.GetAsync(fixture.Application.Id);
+				if (submitted.Status == AdmissionApplicationStatus.Draft) submitted.Submit();
+				await _applicationRepository.UpdateAsync(submitted, autoSave: true);
+			});
+			var evidence = await AddHandoffEvidenceAsync(fixture, requirement);
+			var application = await CompleteOnboardingDecisionAsync(fixture.Application.Id);
+			var finalized = await FinalizeAsync(application, true, "physical-original-check");
+			var documents = GetRequiredService<IOnboardingWorkflowDocumentsAppService>();
+			var onboarding = GetRequiredService<IStudentOnboardingAppService>();
+			var input = new StudentOnboardingListInput
+			{
+				StandardId = fixture.Offering.StandardId,
+				EnteredToday = true,
+				PhysicalOriginalsPending = true,
+				MaxResultCount = 1
+			};
+
+			var pending = (await documents.GetAsync(finalized.OnboardingCaseId)).Single().Requirements.Single();
+			pending.PhysicalOriginalRequired.ShouldBeTrue();
+			pending.PhysicalOriginalCheckedAt.ShouldBeNull();
+			pending.Status.ShouldBe("accepted");
+			var queue = await onboarding.GetListAsync(input);
+			queue.Items.Single().PhysicalOriginalsPendingCount.ShouldBe(1);
+			queue.TotalCount.ShouldBe(1);
+
+			(await Should.ThrowAsync<BusinessException>(() =>
+				documents.CheckPhysicalOriginalAsync(finalized.OnboardingCaseId, fixture.StageId, "WRONG_CODE")))
+				.Code.ShouldBe(AdmissionDocumentErrorCodes.InvalidState);
+			var applicant = await WithUnitOfWorkAsync(() => _applicantRepository.GetAsync(application.ApplicantId));
+			var setup = await PrepareAutomaticRegressionCaseAsync(
+				new(applicant, fixture.Offering, application, null), true, "physical-original-check",
+				existingCaseId: finalized.OnboardingCaseId);
+			var active = await onboarding.ActivateAsync(setup.Id,
+				new() { ConcurrencyStamp = setup.ConcurrencyStamp, IdempotencyKey = "physical-original-activate" });
+			active.StudentEnrollmentId.ShouldNotBeNull();
+			(await onboarding.GetListAsync(input)).TotalCount.ShouldBe(1);
+			(await documents.GetAsync(active.Id)).Single().Requirements.Single().CanCheckPhysicalOriginal.ShouldBeTrue();
+
+			await documents.CheckPhysicalOriginalAsync(finalized.OnboardingCaseId, fixture.StageId, requirement.Code);
+			var checkedOnce = (await documents.GetAsync(finalized.OnboardingCaseId)).Single().Requirements.Single();
+			await documents.CheckPhysicalOriginalAsync(finalized.OnboardingCaseId, fixture.StageId, requirement.Code);
+			var checkedAgain = (await documents.GetAsync(finalized.OnboardingCaseId)).Single().Requirements.Single();
+			checkedOnce.PhysicalOriginalCheckedAt.ShouldNotBeNull();
+			checkedAgain.PhysicalOriginalCheckedAt.ShouldBe(checkedOnce.PhysicalOriginalCheckedAt);
+			checkedAgain.PhysicalOriginalCheckedBy.ShouldBe(TestUserId);
+			checkedAgain.Evidence.Single().Id.ShouldBe(evidence.Id);
+			checkedAgain.Status.ShouldBe("accepted");
+			(await onboarding.GetListAsync(input)).TotalCount.ShouldBe(0);
+		});
+
 	[Theory]
 	[InlineData("upload", true)]
 	[InlineData("both", true)]

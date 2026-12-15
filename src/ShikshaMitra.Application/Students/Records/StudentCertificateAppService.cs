@@ -69,8 +69,7 @@ public partial class StudentCertificateAppService(
 		var dto = template == null
 			? BuildDefaultTemplateDto(certificateType)
 			: MapTemplate(template);
-		if (dto.IdentityChoices != null && !await AuthorizationService.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature))
-			dto.IdentityChoices = dto.IdentityChoices with { Signature = null };
+		await RedactLegacyTemplateSignatureAsync(dto);
 		return dto;
 	}
 
@@ -78,10 +77,18 @@ public partial class StudentCertificateAppService(
 		StudentCertificateType certificateType,
 		StudentCertificateTemplateDto input)
 	{
-		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.Add);
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.View);
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_CertificateTemplates.Add);
 		await recordsAccess.EnsureActiveActorAsync();
 		ValidateCertificateType(certificateType);
 		var template = await GetActiveTemplateEntityAsync(certificateType);
+		var signatureUrl = input.PrincipalSignatureUrl;
+		if (!await AuthorizationService.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature))
+		{
+			if (!string.IsNullOrWhiteSpace(signatureUrl))
+				await AuthorizationService.CheckAsync(SchoolIdentityPermissions.AccessSignature);
+			signatureUrl = template?.PrincipalSignatureUrl;
+		}
 		if (template == null)
 		{
 			template = new StudentCertificateTemplate(
@@ -92,13 +99,15 @@ public partial class StudentCertificateAppService(
 				input.FooterContent,
 				input.LogoUrl,
 				input.SchoolAddress,
-				input.PrincipalSignatureUrl,
+				signatureUrl,
 				input.SchoolStampUrl,
 				input.IsActive);
 
 			await ConfigureIdentityAsync(template, input.IdentityChoices);
 			await templateRepository.InsertAsync(template, autoSave: true);
-			return MapTemplate(template);
+			var created = MapTemplate(template);
+			await RedactLegacyTemplateSignatureAsync(created);
+			return created;
 		}
 
 		template.Update(
@@ -106,13 +115,15 @@ public partial class StudentCertificateAppService(
 			input.FooterContent,
 			input.LogoUrl,
 			input.SchoolAddress,
-			input.PrincipalSignatureUrl,
+			signatureUrl,
 			input.SchoolStampUrl,
 			input.IsActive);
 
 		await ConfigureIdentityAsync(template, input.IdentityChoices);
 		await templateRepository.UpdateAsync(template, autoSave: true);
-		return MapTemplate(template);
+		var updated = MapTemplate(template);
+		await RedactLegacyTemplateSignatureAsync(updated);
+		return updated;
 	}
 
 	public async Task<StudentCertificateResponseDto> PreviewAsync(StudentCertificatePreviewRequestDto input)
@@ -131,12 +142,19 @@ public partial class StudentCertificateAppService(
 			certificateNo,
 			input.CertificateFields,
 			certificateId: null,
-			templateSnapshot: null,
+			templateRevisionId: input.TemplateRevisionId,
 			omitSchoolBranding: input.OmitSchoolBranding);
 		response.TransitionId = input.TransitionId;
 		if (exitSnapshot != null) response.CertificateData["_ExitTransition"] = exitSnapshot;
 		response.Template.Document = StudentCertificateDocumentFactory.Create(response);
-		if (input.IncludeBranding) await PopulateBrandingAsync(response);
+		if (response.Template.Design != null)
+		{
+			response.PreviewFingerprint = PreviewFingerprint(response);
+			var pdf = await RenderPdfBytesAsync(response, useProvisionalNumber: !input.IncludePdfPreview);
+			if (input.IncludePdfPreview) response.PreviewPdfBase64 = Convert.ToBase64String(pdf);
+		}
+		else if (input.IncludeBranding) await PopulateBrandingAsync(response);
+		await RedactCertificateSignatureAsync(response);
 		return response;
 	}
 
@@ -147,7 +165,7 @@ public partial class StudentCertificateAppService(
 		await ValidateIssuanceAsync(student, input);
 		if (string.IsNullOrWhiteSpace(input.IdempotencyKey) || input.IdempotencyKey.Length > 100) throw new BusinessException("Students:Records:DocumentIdempotencyRequired");
 		var issueDate = input.IssueDate ?? Clock.Now;
-		return await PersistGeneratedCertificateWithRetryAsync(
+		var response = await PersistGeneratedCertificateWithRetryAsync(
 			student.Id,
 			input.CertificateType,
 			issueDate,
@@ -159,18 +177,27 @@ public partial class StudentCertificateAppService(
 				certificateNo,
 				input.CertificateFields,
 				certificateId,
-				templateSnapshot: null,
+				templateRevisionId: input.TemplateRevisionId,
 				omitSchoolBranding: input.OmitSchoolBranding),
 			input.IdempotencyKey.Trim(), input.TransitionId, expectedAcademicYearId: input.ExpectedAcademicYearId,
-			omitSchoolBranding: input.OmitSchoolBranding);
+			omitSchoolBranding: input.OmitSchoolBranding, templateRevisionId: input.TemplateRevisionId,
+			expectedPreviewFingerprint: input.ExpectedPreviewFingerprint);
+		await RedactCertificateSignatureAsync(response);
+		return response;
 	}
 
-	public async Task<StudentCertificateResponseDto> GetAsync(Guid certificateId, bool includeBranding = false)
+	public async Task<StudentCertificateResponseDto> GetAsync(Guid certificateId, bool includeBranding = false, bool includePdfPreview = false)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View);
 		var certificate = await LoadScopedCertificateAsync(certificateId, nameof(GetAsync));
 		var response = BuildStoredCertificateResponse(certificate);
-		if (includeBranding) await PopulateBrandingAsync(response);
+		if (response.Template.Design != null)
+		{
+			if (includePdfPreview && certificate.Status != StudentCertificateStatus.Cancelled)
+				response.PreviewPdfBase64 = Convert.ToBase64String(await RenderPdfBytesAsync(response));
+		}
+		else if (includeBranding) await PopulateBrandingAsync(response);
+		await RedactCertificateSignatureAsync(response);
 		return response;
 	}
 
@@ -213,21 +240,23 @@ public partial class StudentCertificateAppService(
 		if (source.Status == StudentCertificateStatus.Cancelled) throw new BusinessException("Students:Records:DocumentVoided");
 		await ValidateIssuanceAsync(await LoadScopedStudentAsync(source.StudentId, "duplicate certificate"), new() { StudentId = source.StudentId, CertificateType = source.CertificateType, TransitionId = source.TransitionId });
 		var issueDate = Clock.Now;
-		return await PersistGeneratedCertificateWithRetryAsync(
+		var response = await PersistGeneratedCertificateWithRetryAsync(
 			source.StudentId,
 			source.CertificateType,
 			issueDate,
 			(certificateNo, certificateId) => Task.FromResult(
 				BuildDuplicateCertificateResponse(source, certificateNo, issueDate, certificateId)), input.IdempotencyKey?.Trim() ?? GuidGenerator.Create().ToString("N"), source.TransitionId, source.Id, input.Reason);
+		await RedactCertificateSignatureAsync(response);
+		return response;
 	}
 
 	public async Task<StudentCertificatePdfDto> GeneratePdfAsync(Guid certificateId)
 	{
-		var certificate = await GetAsync(certificateId);
-		if (certificate.Status == StudentCertificateStatus.Cancelled.ToString()) throw new BusinessException("Students:Records:DocumentVoided");
-
-		var identityAssets = await schoolIdentity.LoadAsync(certificate.Template.SchoolIdentity);
-		var bytes = StudentCertificatePdfRenderer.Render(certificate, identityAssets);
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.Records_Certificates.View);
+		var storedCertificate = await LoadScopedCertificateAsync(certificateId, nameof(GeneratePdfAsync));
+		if (storedCertificate.Status == StudentCertificateStatus.Cancelled) throw new BusinessException("Students:Records:DocumentVoided");
+		var certificate = BuildStoredCertificateResponse(storedCertificate);
+		var bytes = await RenderPdfBytesAsync(certificate);
 
 		return new StudentCertificatePdfDto
 		{
@@ -267,16 +296,16 @@ public partial class StudentCertificateAppService(
 		string certificateNo,
 		Dictionary<string, string?> inputFields,
 		Guid? certificateId,
-		StudentCertificateTemplateRenderDto? templateSnapshot,
+		Guid? templateRevisionId,
 		bool omitSchoolBranding)
 	{
 		var studentDto = await BuildStudentDtoAsync(student);
-		var template = templateSnapshot ?? await BuildTemplateRenderDtoAsync(certificateType);
-		if (templateSnapshot == null)
+		var template = await ResolveTemplateAsync(certificateType, templateRevisionId);
+		template.SchoolIdentity = await schoolIdentity.CaptureAsync(student.AcademicBoardId,
+			student.AcademicMediumId == Guid.Empty ? null : student.AcademicMediumId, student.AcademicYearId, signature: true,
+			organizationId: student.AcademicMediumStageId);
+		if (template.Design == null)
 		{
-			template.SchoolIdentity = await schoolIdentity.CaptureAsync(student.AcademicBoardId,
-				student.AcademicMediumId == Guid.Empty ? null : student.AcademicMediumId, student.AcademicYearId, signature: true,
-				organizationId: student.AcademicMediumStageId);
 			// Existing custom template assets retain precedence over the shared defaults.
 			if (template.IdentityChoices != null)
 			{
@@ -292,15 +321,21 @@ public partial class StudentCertificateAppService(
 				template.SchoolIdentity.PrincipalName = null;
 				template.SchoolIdentity.Designation = null;
 			}
-			if (omitSchoolBranding)
-			{
-				template.OmitSchoolBranding = true;
-				template.SchoolIdentity.LogoAssetId = null;
-				template.SchoolIdentity.BannerAssetId = null;
-				template.LogoUrl = null;
-			}
+		}
+		if (template.Design is { } design)
+		{
+			if (!StudentCertificateDesign.ShowsLogo(design)) template.SchoolIdentity.LogoAssetId = null;
+			if (!StudentCertificateDesign.ShowsBanner(design)) template.SchoolIdentity.BannerAssetId = null;
+		}
+		if (omitSchoolBranding)
+		{
+			template.OmitSchoolBranding = true;
+			template.SchoolIdentity.LogoAssetId = null;
+			template.SchoolIdentity.BannerAssetId = null;
+			template.LogoUrl = null;
 		}
 		var organization = BuildOrganizationDto(template);
+		if (template.Design != null) await PopulateDesignSchoolDetailsAsync(template, organization);
 		var certificateData = BuildCertificateData(inputFields, studentDto, organization, certificateNo, issueDate);
 
 		template.RenderedHeaderContent = RenderTemplate(template.HeaderContent, certificateData);
@@ -390,7 +425,8 @@ public partial class StudentCertificateAppService(
 		DateTimeOffset issueDate,
 		Func<string, Guid, Task<StudentCertificateResponseDto>> responseFactory,
 		string idempotencyKey, Guid? transitionId = null, Guid? sourceCertificateId = null, string? duplicateReason = null,
-		Guid? expectedAcademicYearId = null, bool? omitSchoolBranding = null)
+		Guid? expectedAcademicYearId = null, bool? omitSchoolBranding = null, Guid? templateRevisionId = null,
+		string? expectedPreviewFingerprint = null)
 	{
 		for (var attempt = 1; attempt <= MaxCertificateNumberGenerationAttempts; attempt++)
 		{
@@ -412,6 +448,8 @@ public partial class StudentCertificateAppService(
 					var replay = BuildStoredCertificateResponse(await LoadScopedCertificateAsync(existing.Id, "recover certificate issuance"));
 					if (omitSchoolBranding.HasValue && replay.Template.OmitSchoolBranding != omitSchoolBranding.Value)
 						throw new BusinessException("Students:Records:DocumentIdempotencyConflict");
+					if (!sourceCertificateId.HasValue && replay.Template.TemplateRevisionId != templateRevisionId)
+						throw new BusinessException("Students:Records:DocumentIdempotencyConflict");
 					return replay;
 				}
 				var exit = await ValidateIssuanceAsync(student, new() { StudentId = studentId, CertificateType = certificateType, TransitionId = transitionId, ExpectedAcademicYearId = expectedAcademicYearId });
@@ -420,9 +458,13 @@ public partial class StudentCertificateAppService(
 				var response = await responseFactory(certificateNo, certificateId);
 				var academicYearId = sourceCertificateId.HasValue ? (await certificateRepository.GetAsync(sourceCertificateId.Value)).AcademicYearId : student.AcademicYearId;
 				response.TransitionId = transitionId;
-				if (exit != null) response.CertificateData["_ExitTransition"] = exit;
+				if (exit != null && (!sourceCertificateId.HasValue || response.Template.Design == null)) response.CertificateData["_ExitTransition"] = exit;
 				if (sourceCertificateId.HasValue) response.CertificateData["_DuplicateReason"] = duplicateReason?.Trim();
 				response.Template.Document ??= StudentCertificateDocumentFactory.Create(response);
+				if (expectedPreviewFingerprint != null && (response.Template.Design == null ||
+					!string.Equals(expectedPreviewFingerprint, PreviewFingerprint(response), StringComparison.Ordinal)))
+					throw new BusinessException("Students:Records:CertificatePreviewStale");
+				if (response.Template.Design != null) await RenderPdfBytesAsync(response);
 				var certificate = new StudentCertificate(
 					certificateId,
 					CurrentTenant.Id,

@@ -42,7 +42,8 @@ public class EfCoreFeeRefundRepository(
         IQueryable<Guid>? visibleRequestIdsQuery = null,
         IQueryable<Guid>? authorizedExternalRequestIdsQuery = null,
         Guid? financeExternalSourceLinkId = null,
-        Guid? boardId = null)
+        Guid? boardId = null,
+        IQueryable<Guid>? reviewRequestIdsQuery = null)
     {
         var dbContext = await GetDbContextAsync();
         var dbSet = dbContext.Set<FeeRefundRequest>();
@@ -61,6 +62,8 @@ public class EfCoreFeeRefundRepository(
         var query = dbSet.AsNoTracking()
             .Where(r => !r.FinanceExternalSourceLinkId.HasValue && legacyIds.Contains(r.Id) ||
                 r.FinanceExternalSourceLinkId.HasValue && externalIds.Contains(r.Id));
+        if (reviewRequestIdsQuery != null)
+            query = query.Where(request => reviewRequestIdsQuery.Contains(request.Id));
 
         if (financeExternalSourceLinkId.HasValue)
             query = query.Where(r => r.FinanceExternalSourceLinkId == financeExternalSourceLinkId.Value);
@@ -132,6 +135,7 @@ public class EfCoreFeeRefundRepository(
             var matchingStudents = dbContext.Set<Student>()
                 .Where(s => (s.FirstName != null && s.FirstName.ToLower().Contains(term)) ||
                     (s.LastName != null && s.LastName.ToLower().Contains(term)) ||
+                    (s.GrNumber != null && s.GrNumber.ToLower().Contains(term)) ||
                     (s.GrNo.HasValue && s.GrNo.Value.ToString().Contains(term)))
                 .Select(s => s.Id);
             var matchingAccounts = dbContext.Set<FinanceFeeAccount>()

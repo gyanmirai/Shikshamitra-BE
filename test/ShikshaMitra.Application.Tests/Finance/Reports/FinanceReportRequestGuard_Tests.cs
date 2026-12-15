@@ -12,6 +12,78 @@ public class FinanceReportRequestGuard_Tests
     private readonly FinanceReportRequestGuard _guard = new();
 
     [Theory]
+    [InlineData(FinanceReportTypes.StudentStatement, "installment")]
+    [InlineData(FinanceReportTypes.DailyCollections, "paymentMethod")]
+    [InlineData(FinanceReportTypes.ReceiptRegister, "receiptBook")]
+    [InlineData(FinanceReportTypes.PaymentVerification, "ageingBucket")]
+    [InlineData(FinanceReportTypes.FeeCollectionBatchAndMonthwise, "calendarQuarter")]
+    [InlineData(FinanceReportTypes.FeeCollectionBatchwise, "organization")]
+    [InlineData(FinanceReportTypes.FeeCollectionMonthAndFeeHeadwise, "calendarQuarter")]
+    [InlineData(FinanceReportTypes.FeeCollectionStudentWithFeewise, "classDivision")]
+    [InlineData(FinanceReportTypes.FeeListChequeClearDateWise, "clearanceMonth")]
+    [InlineData(FinanceReportTypes.FeeMonthlyRegister, "organizationClassDivision")]
+    [InlineData(FinanceReportTypes.BankDepositReport, "recordedAccount")]
+    [InlineData(FinanceReportTypes.ClasswiseFeeSetup, "feeModule")]
+    [InlineData(FinanceReportTypes.CustomGroupReceiptList, "paymentMethod")]
+    [InlineData(FinanceReportTypes.FeeRegisterAllStudent, "classDivision")]
+    public void Accepts_groupings_supported_by_each_reports_rows(string reportType, string groupBy)
+    {
+        var request = ValidRequest();
+        request.ReportType = reportType;
+        request.Filters.AcademicYearIds = [Guid.NewGuid()];
+        request.Filters.StudentId = Guid.NewGuid();
+        request.Filters.GroupBy = groupBy;
+
+        _guard.ValidateAndNormalize(request);
+
+        request.Filters.GroupBy.ShouldBe(groupBy);
+    }
+
+    [Fact]
+    public void Rejects_grouping_when_legacy_report_has_no_matching_row_dimension()
+    {
+        var request = ValidRequest();
+        request.ReportType = FinanceReportTypes.FeeCollectionMonthAndFeeHeadwise;
+        request.Filters.GroupBy = "feeHead";
+
+        Should.Throw<BusinessException>(() => _guard.ValidateAndNormalize(request))
+            .Data["Field"].ShouldBe("GroupBy");
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("none", null)]
+    [InlineData("classDivision", "classDivision")]
+    [InlineData("organizationClassDivision", "organizationClassDivision")]
+    [InlineData("feeHead", "feeHead")]
+    public void Should_Normalize_Supported_Outstanding_Groupings(string? selection, string? expected)
+    {
+        var request = ValidRequest();
+        request.ReportType = FinanceReportTypes.OutstandingFees;
+        request.Filters.AcademicYearIds = [Guid.NewGuid()];
+        request.Filters.GroupBy = selection;
+
+        _guard.ValidateAndNormalize(request);
+
+        request.Filters.GroupBy.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(FinanceReportTypes.OutstandingFees, "collectionGroup")]
+    [InlineData(FinanceReportTypes.OutstandingFees, "receiptBook")]
+    [InlineData(FinanceReportTypes.FeeDemandSummary, "organizationClassDivision")]
+    public void Should_Reject_Unsupported_Report_Groupings(string report, string grouping)
+    {
+        var request = ValidRequest();
+        request.ReportType = report;
+        request.Filters.AcademicYearIds = [Guid.NewGuid()];
+        request.Filters.GroupBy = grouping;
+
+        Should.Throw<BusinessException>(() => _guard.ValidateAndNormalize(request))
+            .Data["Field"].ShouldBe("GroupBy");
+    }
+
+    [Theory]
     [InlineData("Fee demand and collection summary")]
     [InlineData("Outstanding fees and ageing")]
     [InlineData("Student fee statement")]

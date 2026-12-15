@@ -42,6 +42,7 @@ public class AdmissionAssessmentSessionInput
 
 public class AdmissionAssessmentSessionDto : AdmissionAssessmentSessionInput
 {
+	public Guid? SlotTemplateId { get; set; }
 	public bool CanManage { get; set; } = true;
 	public List<AdmissionAssessmentScopeDto> ScopeDetails { get; set; } = [];
 	public Guid? RoomReservationId { get; set; }
@@ -62,6 +63,7 @@ public class AdmissionAssessmentAttemptDto
 	public int AttemptNumber { get; set; }
 	public Guid? SessionId { get; set; }
 	public string? SessionName { get; set; }
+	public string? SlotName { get; set; }
 	public DateTimeOffset? SessionStartsAt { get; set; }
 	public DateTimeOffset? SessionEndsAt { get; set; }
 	public string? SessionLocation { get; set; }

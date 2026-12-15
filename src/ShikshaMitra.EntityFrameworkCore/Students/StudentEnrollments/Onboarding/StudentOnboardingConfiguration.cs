@@ -151,7 +151,9 @@ public class StudentOnboardingConfiguration :
 		builder.Property(x => x.Value).IsRequired().HasMaxLength(100);
 		builder.Property(x => x.Reason).HasMaxLength(1000);
 		builder.HasIndex(x => new { x.TenantId, x.OnboardingCaseId, x.IdentifierType }).IsUnique();
-		builder.HasIndex(x => new { x.TenantId, x.IdentifierType, x.Value }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.IdentifierType, x.Value }).IsUnique()
+			.HasFilter("\"IdentifierType\" <> 0");
+		builder.HasIndex(x => new { x.TenantId, x.Value }).HasFilter("\"IdentifierType\" = 0");
 		builder.HasOne<StudentOnboardingCase>().WithMany().HasForeignKey(x => x.OnboardingCaseId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<StudentIdentifierSeries>().WithMany().HasForeignKey(x => x.NumberSeriesId).OnDelete(DeleteBehavior.Restrict);
 		builder.HasOne<Student>().WithMany().HasForeignKey(x => x.StudentId).OnDelete(DeleteBehavior.Restrict);

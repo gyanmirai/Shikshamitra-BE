@@ -11,8 +11,8 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Students.Records;
 
-public class StudentRecordReportGenerator(IStudentDirectoryAppService directory, IStudentRecordChangeAppService changes,
-	IStudentRecordTransitionAppService transitions, IRepository<StudentRecordDocumentEvent, Guid> documents,
+public class StudentRecordReportGenerator(Lazy<IStudentDirectoryAppService> directory, Lazy<IStudentRecordChangeAppService> changes,
+	Lazy<IStudentRecordTransitionAppService> transitions, IRepository<StudentRecordDocumentEvent, Guid> documents,
 	IStudentRepository students, StudentRecordsEnrollmentScopeService scope, StudentRecordsAccessService access,
 	StudentRecordsPolicyResolver policies, StudentRecordReportAuthority authority) : ApplicationService, ITransientDependency
 {
@@ -20,11 +20,17 @@ public class StudentRecordReportGenerator(IStudentDirectoryAppService directory,
 	{
 		await authority.EnsureAsync(input.ReportType);
 		if (input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100) throw new BusinessException("Students:Records:InvalidReport");
+		var isBirthdayReport = input.ReportType == StudentBirthdayReportQueryService.ReportType;
+		if (input.AgeAsOf.HasValue != (input.ReportType is "AgeSummary" or StudentActiveListReportQueryService.AgeReport) ||
+			(input.ReportType != "LeftStudentList" && (input.ExitFrom.HasValue || input.ExitTo.HasValue)) || input.ExitFrom > input.ExitTo ||
+			(!isBirthdayReport && (input.BirthdayFrom.HasValue || input.BirthdayTo.HasValue)))
+			throw new BusinessException("Students:Records:InvalidReport");
+		StudentOperationalReportTypes.Validate(input);
 		var result = new StudentRecordReportPreviewDto { AsOf = new DateTimeOffset(Clock.Now.ToUniversalTime()) };
 		switch (input.ReportType)
 		{
 			case "Directory":
-				var list = await directory.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
+				var list = await directory.Value.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
 					AcademicYearId = input.AcademicYearId, StudentId = input.StudentId, Population = input.Status ?? "All" });
 				result.Columns = ["Student", "GR number", "Class", "Division", "Roll number", "Status", "Entry source"];
 				result.TotalCount = list.TotalCount;
@@ -32,7 +38,7 @@ public class StudentRecordReportGenerator(IStudentDirectoryAppService directory,
 					x.GrNumber ?? x.GrNo?.ToString(), x.StandardName, x.DivisionName, x.RollNo?.ToString(), x.Status.ToString(), x.EntrySource)).ToList();
 				break;
 			case "Changes":
-				var requests = await changes.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
+				var requests = await changes.Value.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
 					AcademicYearId = input.AcademicYearId, StudentId = input.StudentId, Status = input.Status });
 				result.Columns = ["Student", "Change", "Status", "Requested", "Effective", "Approvals", "Reason"];
 				result.TotalCount = requests.TotalCount;
@@ -40,7 +46,7 @@ public class StudentRecordReportGenerator(IStudentDirectoryAppService directory,
 					x.CreationTime.ToString("O"), x.EffectiveAt.ToString("O"), $"{x.ApprovalCount}/{x.RequiredApprovals}", x.Reason)).ToList();
 				break;
 			case "Transitions":
-				var moves = await transitions.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
+				var moves = await transitions.Value.GetListAsync(new() { SkipCount = input.SkipCount, MaxResultCount = input.MaxResultCount,
 					AcademicYearId = input.AcademicYearId, StudentId = input.StudentId, Status = input.Status });
 				result.Columns = ["Student", "Outcome", "Status", "Effective", "Approvals", "Reason"];
 				result.TotalCount = moves.TotalCount;
@@ -48,6 +54,26 @@ public class StudentRecordReportGenerator(IStudentDirectoryAppService directory,
 					x.EffectiveDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), $"{x.CurrentApprovalStage}/{x.ApprovalStageCount}", x.Reason)).ToList();
 				break;
 			case "Documents": await AddDocumentsAsync(result, input); break;
+			case StudentDivisionStrengthReportQueryService.ReportType:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentDivisionStrengthReportQueryService>().GenerateAsync(input);
+			case "GenderStrength": case "GenderSummary": case "MotherTongueSummary": case "AgeSummary":
+			case StudentDemographicReportQueryService.ReligionReport:
+			case StudentDemographicReportQueryService.CasteCategoryReport:
+			case StudentDemographicReportQueryService.BloodGroupReport:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentDemographicReportQueryService>().GenerateAsync(input);
+			case StudentActiveListReportQueryService.DivisionReport:
+			case StudentActiveListReportQueryService.GrNumberReport:
+			case StudentActiveListReportQueryService.AgeReport:
+			case StudentActiveListReportQueryService.ContactReport:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentActiveListReportQueryService>().GenerateAsync(input);
+			case StudentBirthdayReportQueryService.ReportType:
+				return await LazyServiceProvider.LazyGetRequiredService<StudentBirthdayReportQueryService>().GenerateAsync(input);
+			case var reportType when StudentOperationalReportTypes.IsRecordsReport(reportType):
+				return await LazyServiceProvider.LazyGetRequiredService<StudentOperationalReportQueryService>().GenerateAsync(input);
+			case var reportType when StudentOperationalReportTypes.IsAdmissionReport(reportType):
+				return await LazyServiceProvider.LazyGetRequiredService<StudentRecordsAdmissionReportQueryService>().GenerateAsync(input);
+			case "LeftStudentList":
+				return await LazyServiceProvider.LazyGetRequiredService<StudentLeftReportQueryService>().GenerateAsync(input);
 			case "UdiseBaseline": case "GujaratCompliance": case "IdentityExceptions": case "EligibilityTracking":
 				return await LazyServiceProvider.LazyGetRequiredService<StudentComplianceReportQueryService>().GenerateAsync(input);
 			default: throw new BusinessException("Students:Records:InvalidReport");

@@ -34,6 +34,7 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 	public async Task ApplyOrScheduleAsync(Guid id)
 	{
 		var grAssignment = false;
+		var dedicatedPlacement = false;
 		try
 		{
 			Guid? photoStudentId;
@@ -48,6 +49,10 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 			if (photoStudentId.HasValue) await LazyServiceProvider.LazyGetRequiredService<IStudentPhotoChangeLock>().AcquireAsync(CurrentTenant.Id, photoStudentId.Value);
 			var item = await changes.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id);
 			grAssignment = item.Section == StudentRecordGrNumberService.Section;
+			var origin = item.GetProperty<string>("Origin");
+			var divisionChange = origin == StudentRecordChangeAppService.DivisionChangeOrigin;
+			var rollNumberChange = origin == StudentRecordChangeAppService.RollNumberChangeOrigin;
+			dedicatedPlacement = divisionChange || rollNumberChange;
 			if (item.Status is not ("Approved" or "Scheduled")) return;
 			var now = new DateTimeOffset(Clock.Now.ToUniversalTime());
 			await EnsureApplicationActorAsync(item);
@@ -73,7 +78,10 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 			var before = await payloads.CaptureAsync(item.StudentId, item.Section, item.Section == "custom-details" ? item.BeforeJson : null);
 			if (StudentRecordPayloadService.Hash(before) != StudentRecordPayloadService.Hash(item.BeforeJson))
 				throw new BusinessException("Students:Records:StaleSnapshot");
-			await payloads.ApplyAsync(item.StudentId, item.Section, item.PayloadJson, item.Id);
+			if (rollNumberChange)
+				await LazyServiceProvider.LazyGetRequiredService<StudentRecordPlacementService>().ApplyRollNumberChangeAsync(item.StudentId,
+					JsonSerializer.Deserialize<StudentRecordPlacementPayload>(item.PayloadJson, StudentRecordPayloadService.JsonOptions)!, item.Reason);
+			else await payloads.ApplyAsync(item.StudentId, item.Section, item.PayloadJson, item.Id, divisionChange);
 			if (item.Section == "family")
 			{
 				var existingAccess = await guardianReviews.GetLinksAsync(item.StudentId);
@@ -89,7 +97,7 @@ public class StudentRecordChangeApplication(IRepository<StudentRecordChange, Gui
 		catch (AbpDbConcurrencyException) { await MarkConflictAsync(id, "Students:Records:ConcurrencyConflict"); }
 		catch (Exception exception) when (StudentOnboardingRollConflictMapper.IsSerializationConflict(exception))
 		{ await MarkConflictAsync(id, "Students:Records:ConcurrencyConflict"); }
-		catch (Exception exception) when (grAssignment && IsUniqueConflict(exception))
+		catch (Exception exception) when ((grAssignment || dedicatedPlacement) && IsUniqueConflict(exception))
 		{ await MarkConflictAsync(id, "Students:Records:ConcurrencyConflict"); }
 	}
 	public async Task ApplyScheduledAsync(Guid id)

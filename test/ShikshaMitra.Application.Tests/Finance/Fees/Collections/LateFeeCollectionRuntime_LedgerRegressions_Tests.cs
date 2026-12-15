@@ -152,6 +152,17 @@ public partial class LateFeeCollectionRuntime_Tests
 			eligibility.TotalAlreadyAdjusted.ShouldBe(50d);
 			eligibility.FeeHeads.Single().FeeHeadId.ShouldBe(head);
 			eligibility.FeeHeads.Single().Months.Single().DueFeeId.ShouldBe(due.Id);
+			var payer = await GetRequiredService<IRepository<Students.Student, Guid>>().GetAsync(student);
+			var adjustment = new FeeAdjustmentRequest(Guid.NewGuid(), TestTenantId, student, year,
+				payer.AcademicBoardId!.Value, payer.AcademicMediumId, payer.StandardId.GetValueOrDefault(),
+				payer.DivisionId.GetValueOrDefault(), "Reserved credit", $"EDIT-{Guid.NewGuid():N}", 150d);
+			adjustment.MarkPaidCreditReserved();
+			adjustment.SetSourceLines([new FeeAdjustmentSourceLine(Guid.NewGuid(),
+				adjustment.Id, due.Id, head, due.Month, due.Year, 150d)]);
+			await GetRequiredService<IFeeAdjustmentRepository>().InsertAsync(adjustment, autoSave: true);
+			var editEligibility = await service.GetEligibilityAsync(student, year, adjustment.Id);
+			editEligibility.TotalAdjustable.ShouldBe(200d);
+			(await _dueFeeRepo.GetAsync(due.Id)).ReservedPaidCreditAmount.ShouldBe(150m);
 			await Should.ThrowAsync<Volo.Abp.Authorization.AbpAuthorizationException>(
 				() => service.GetEligibilityAsync(student, Guid.NewGuid()));
 		}

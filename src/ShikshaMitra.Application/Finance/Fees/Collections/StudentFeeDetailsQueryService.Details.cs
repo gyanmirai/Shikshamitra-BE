@@ -5,6 +5,7 @@ using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.ConcessionRequests;
 using ShikshaMitra.Finance.Fees.Concessions;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using System;
 using System.Collections.Generic;
@@ -176,15 +177,20 @@ public partial class StudentFeeDetailsQueryService
 		var receipts = await paymentReceiptRepository.GetListAsync(r =>
 			r.StudentId == studentId && r.AcademicYearId == academicYearId
 			&& metadataIds.Contains(r.FeeCollectionTransactionId));
+		var receiptNumbers = receipts.ToDictionary(r => r.Id, r => r.ReceiptNumber);
 		var receiptsByMetadata = receipts.GroupBy(r => r.FeeCollectionTransactionId)
 			.ToDictionary(g => g.Key, g => g
 				// A verified provisional document is replaced by its linked receipt.
 				.Where(r => !r.LinkedFinalReceiptId.HasValue)
-				.OrderBy(r => r.ReceiptNumber)
+				.OrderBy(r => r.ReceiptScope == FeeReceiptScope.Charge).ThenBy(r => r.ReceiptNumber)
 				.Select(r => new FeePaymentHistoryReceiptDto
 				{
 					ReceiptId = r.Id, ReceiptNumber = r.ReceiptNumber,
 					Scope = r.ReceiptScope.ToString(), HasPdf = r.PdfBlobName != null,
+					IsProvisional = r.ReceiptKind is FeeReceiptKind.ProvisionalFee or FeeReceiptKind.ProvisionalCharge,
+					LinkedProvisionalReceiptId = r.LinkedProvisionalReceiptId,
+					LinkedProvisionalReceiptNumber = r.LinkedProvisionalReceiptId is Guid provisionalId
+						? receiptNumbers.GetValueOrDefault(provisionalId) : null,
 				}).ToList());
 		// Keep the database projection flat. A nested collection inside GroupBy cannot be
 		// translated reliably by the production EF provider when a student has payments.
@@ -196,7 +202,8 @@ public partial class StudentFeeDetailsQueryService
 
 		return metadataForStudent.Select(m => new FeePaymentHistoryDto
 		{
-			PaymentId = m.Id, ReceiptNumber = m.ReceiptNumber,
+			PaymentId = m.Id, CollectionReference = m.ReceiptNumber,
+			ReceiptNumber = receiptsByMetadata.GetValueOrDefault(m.Id)?.FirstOrDefault()?.ReceiptNumber ?? string.Empty,
 			Date = DateOnly.FromDateTime(m.CreationTime.Date),
 			Amount = ShikshaMitra.Finance.ExternalReceivables.FinanceMoneyPrecision.ToLegacyDouble(m.TotalPaidFee),
 			PaymentMethods = methodsByMetadata.TryGetValue(m.Id, out var methods) ? methods : [],
@@ -221,7 +228,7 @@ public partial class StudentFeeDetailsQueryService
 		return approvedConcessions.Select(r => new ConcessionDetailDto
 		{
 			ConcessionRequestConcessionTypeId = r.Id,
-			ConcessionTypeName = typeMap.GetValueOrDefault(r.ConcessionTypeId, string.Empty),
+			ConcessionTypeName = r.ConcessionTypeNameSnapshot ?? typeMap.GetValueOrDefault(r.ConcessionTypeId, string.Empty),
 			Amount = (double)r.GetNetApprovedConcession() is > 0d and var total ? total : null,
 		}).ToList();
 	}

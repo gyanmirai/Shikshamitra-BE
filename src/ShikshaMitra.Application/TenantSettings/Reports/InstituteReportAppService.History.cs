@@ -9,6 +9,9 @@ namespace ShikshaMitra.TenantSettings.Reports;
 
 public partial class InstituteReportAppService
 {
+	private const int HistoryPageLimit = 100;
+	private const int HistoryExportBatchLimit = 500;
+
 	public async Task<PagedResultDto<InstituteReportHistoryRowDto>> GetHistoryAsync(InstituteReportHistoryInput input)
 	{
 		var types = await access.ReadableTypesAsync(User);
@@ -17,8 +20,9 @@ public partial class InstituteReportAppService
 		var filtered = InstituteReportHistoryQuery.Apply(InstituteReportHistoryQuery.Project(query, DateTime.UtcNow), input, dateMatches);
 		var count = await AsyncExecuter.LongCountAsync(filtered);
 		var sorted = InstituteReportHistoryQuery.Sort(filtered, input.Sorting);
+		var pageLimit = input.ExportBatch ? HistoryExportBatchLimit : HistoryPageLimit;
 		var rows = await AsyncExecuter.ToListAsync(sorted.Select(x => x.Job)
-			.Skip(Math.Max(0, input.SkipCount)).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
+			.Skip(Math.Max(0, input.SkipCount)).Take(Math.Clamp(input.MaxResultCount, 1, pageLimit)));
 		return new(count, rows.Select(Summary).ToList());
 	}
 	public async Task<List<InstituteReportHistoryRowDto>> GetStatusesAsync(List<Guid> ids)

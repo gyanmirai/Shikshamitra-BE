@@ -27,11 +27,12 @@ public class HrEmployeeScopeQueryService(
 
 	public async Task<bool> HasOrganizationAssignmentHistoryAsync(Guid employeeId)
 	{
+		var tenantId = CurrentTenant.Id;
 		// Removing an assignment must not reopen completed onboarding as a creator-owned draft.
 		using (DataFilter.Disable<ISoftDelete>())
 		{
 			return await employeeOrganizationAssignmentRepository.AnyAsync(x =>
-				x.TenantId == CurrentTenant.Id && x.EmployeeId == employeeId);
+				x.TenantId == tenantId && x.EmployeeId == employeeId);
 		}
 	}
 

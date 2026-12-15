@@ -13,5 +13,7 @@ public interface IClassTeacherAccessService
 {
 	Task<bool> HasAssignmentAsync(Guid userId);
 
+	Task<bool> HasAssignmentInYearAsync(Guid userId, Guid academicYearId);
+
 	Task InvalidateAsync(IEnumerable<Guid> userIds);
 }

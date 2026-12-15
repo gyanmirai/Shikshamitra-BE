@@ -1,107 +1,123 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Contracts.Communication.AnnouncementTypes;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Communication.AnnouncementTypes;
+using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
+using Permissions = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Communication;
 
 namespace ShikshaMitra.Application.Communication.AnnouncementTypes;
 
-/// <summary>
-/// Application service for managing announcement types
-/// </summary>
-public class AnnouncementTypeAppService : ApplicationService, IAnnouncementTypeAppService
+[Authorize]
+public class AnnouncementTypeAppService(
+    IAnnouncementTypeRepository announcementTypes,
+    ICommunicationSettingsLock settingsLock) : ApplicationService, IAnnouncementTypeAppService
 {
-    private readonly IAnnouncementTypeRepository _announcementTypeRepository;
-    private readonly IRepository<AnnouncementType, Guid> _repository;
-
-    public AnnouncementTypeAppService(
-        IAnnouncementTypeRepository announcementTypeRepository,
-        IRepository<AnnouncementType, Guid> repository)
-    {
-        _announcementTypeRepository = announcementTypeRepository;
-        _repository = repository;
-    }
-
     public async Task<PagedResultDto<AnnouncementTypeDto>> GetListAsync(GetAnnouncementTypeListRequestDto input)
     {
-        var items = await _announcementTypeRepository.GetByAcademicMediumAsync(
-            input.AcademicMediumId,
-            input.Search,
-            input.SkipCount,
-            input.MaxResultCount);
-
-        var totalCount = await _announcementTypeRepository.GetCountByAcademicMediumAsync(
-            input.AcademicMediumId,
-            input.Search);
-
-        return new PagedResultDto<AnnouncementTypeDto>(
-            totalCount,
-            ObjectMapper.Map<System.Collections.Generic.List<AnnouncementType>, System.Collections.Generic.List<AnnouncementTypeDto>>(items)
-        );
+        await CheckReaderAsync();
+        var items = await announcementTypes.GetByAcademicMediumAsync(
+            input.AcademicMediumId, input.Search, input.SkipCount, input.MaxResultCount);
+        var total = await announcementTypes.GetCountByAcademicMediumAsync(input.AcademicMediumId, input.Search);
+        return new(total, items.Select(ToDto).ToList());
     }
 
     public async Task<AnnouncementTypeDto> GetAsync(Guid id)
     {
-        var announcementType = await _repository.GetAsync(id);
-        return ObjectMapper.Map<AnnouncementType, AnnouncementTypeDto>(announcementType);
+        await CheckReaderAsync();
+        return ToDto(await announcementTypes.GetAsync(id));
     }
 
+    [UnitOfWork(true)]
     public async Task<AnnouncementTypeDto> CreateAsync(Guid? academicMediumId, CreateUpdateAnnouncementTypeDto input)
     {
-        // Check if announcement type name already exists
-        var exists = await _announcementTypeRepository.ExistsByNameAsync(
-            input.AnnouncementType,
-            academicMediumId);
+        await AuthorizationService.CheckAsync(Permissions.Settings_AnnouncementType.Add);
+        var tenant = await AcquireWriteAsync();
+        var name = CommunicationSettingRules.Name(input.AnnouncementType);
+        // The compatibility route still accepts the old medium query; new categories belong to the school.
+        await EnsureUniqueAsync(name, null, null);
+        var entry = new AnnouncementType(GuidGenerator.Create(), tenant, null, name,
+            CommunicationSettingRules.Description(input.Description), input.Color);
+        entry.IsDefault = !await announcementTypes.AnyAsync(
+            x => x.TenantId == tenant && x.AcademicMediumId == null && x.IsActive);
 
-        if (exists)
-        {
-            throw new Volo.Abp.BusinessException("AnnouncementType:DuplicateName")
-                .WithData("Name", input.AnnouncementType);
-        }
-
-        var announcementType = new AnnouncementType(
-            GuidGenerator.Create(),
-            CurrentTenant.Id,
-            academicMediumId,
-            input.AnnouncementType,
-            input.Description,
-            input.Color);
-
-        await _repository.InsertAsync(announcementType, autoSave: true);
-
-        return ObjectMapper.Map<AnnouncementType, AnnouncementTypeDto>(announcementType);
+        await announcementTypes.InsertAsync(entry, autoSave: true);
+        return ToDto(entry);
     }
 
+    [UnitOfWork(true)]
     public async Task<AnnouncementTypeDto> UpdateAsync(Guid id, CreateUpdateAnnouncementTypeDto input)
     {
-        var announcementType = await _repository.GetAsync(id);
-
-        // Check if new name conflicts with existing announcement type
-        var exists = await _announcementTypeRepository.ExistsByNameAsync(
-            input.AnnouncementType,
-            announcementType.AcademicMediumId,
-            id);
-
-        if (exists)
-        {
-            throw new Volo.Abp.BusinessException("AnnouncementType:DuplicateName")
-                .WithData("Name", input.AnnouncementType);
-        }
-
-        announcementType.Update(
-            input.AnnouncementType,
-            input.Description,
-            input.Color);
-
-        await _repository.UpdateAsync(announcementType, autoSave: true);
-
-        return ObjectMapper.Map<AnnouncementType, AnnouncementTypeDto>(announcementType);
+        await AuthorizationService.CheckAsync(Permissions.Settings_AnnouncementType.Add);
+        await AcquireWriteAsync();
+        var entry = await announcementTypes.GetAsync(id);
+        var name = entry.AnnouncementTypeName == input.AnnouncementType
+            ? entry.AnnouncementTypeName
+            : CommunicationSettingRules.Name(input.AnnouncementType);
+        await EnsureUniqueAsync(name, entry.AcademicMediumId, id);
+        entry.Update(name, CommunicationSettingRules.Description(input.Description), input.Color ?? entry.Color);
+        await announcementTypes.UpdateAsync(entry, autoSave: true);
+        return ToDto(entry);
     }
 
+    [UnitOfWork(true)]
     public async Task DeleteAsync(Guid id)
     {
-        await _repository.DeleteAsync(id);
+        await AuthorizationService.CheckAsync(Permissions.Settings_AnnouncementType.Delete);
+        var tenant = await AcquireWriteAsync();
+        var entry = await announcementTypes.GetAsync(id);
+        if (entry.HasBeenUsed) throw new BusinessException(CommunicationSettingRules.InUse);
+        if (entry.IsDefault && await announcementTypes.AnyAsync(
+            x => x.TenantId == tenant && x.AcademicMediumId == null && x.Id != id && x.IsActive))
+        {
+            throw new BusinessException(CommunicationSettingRules.ReplacementRequired);
+        }
+        await announcementTypes.DeleteAsync(entry, autoSave: true);
     }
+
+    private async Task CheckReaderAsync()
+    {
+        if (CurrentTenant.Id == null) throw new AbpAuthorizationException();
+        if (await AuthorizationService.IsGrantedAsync(Permissions.Settings_AnnouncementType.View)
+            || await AuthorizationService.IsGrantedAsync(Permissions.Announcements.View)
+            || await AuthorizationService.IsGrantedAsync(Permissions.Announcements.Add))
+        {
+            return;
+        }
+        throw new AbpAuthorizationException();
+    }
+
+    private async Task<Guid> AcquireWriteAsync()
+    {
+        var tenant = CurrentTenant.Id ?? throw new AbpAuthorizationException();
+        await settingsLock.AcquireAsync(tenant, "announcement-types");
+        return tenant;
+    }
+
+    private async Task EnsureUniqueAsync(string name, Guid? mediumId, Guid? excludingId)
+    {
+        var key = CommunicationSettingRules.Key(name);
+        if (await announcementTypes.AnyAsync(x => x.AcademicMediumId == mediumId
+            && x.Id != excludingId && x.NormalizedName == key))
+        {
+            throw new BusinessException("CommunicationSettings:DuplicateName");
+        }
+    }
+
+    private static AnnouncementTypeDto ToDto(AnnouncementType entry) => new()
+    {
+        Id = entry.Id,
+        AnnouncementType = entry.AnnouncementTypeName,
+        Description = entry.Description,
+        Color = entry.Color,
+        IsActive = entry.IsActive,
+        IsDefault = entry.IsDefault
+    };
 }

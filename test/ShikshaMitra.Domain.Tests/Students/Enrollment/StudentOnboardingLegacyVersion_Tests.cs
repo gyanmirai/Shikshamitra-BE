@@ -20,7 +20,7 @@ public class StudentOnboardingLegacyVersion_Tests
         Should.Throw<BusinessException>(() => settings.Update(1, "{}"));
         Should.Throw<BusinessException>(() => settings.Update(1, Config(original.Replace("startingNumber\":1", "startingNumber\":20"))));
         Should.Throw<BusinessException>(() => settings.Update(1, Config(original.Replace("isActive\":true", "isActive\":false"))));
-        var child = "{\"id\":\"next\",\"status\":\"draft\",\"isActive\":false,\"previousVersionId\":\"legacy\",\"version\":2,\"startingNumber\":10}";
+        var child = "{\"id\":\"next\",\"status\":\"draft\",\"isActive\":false,\"previousVersionId\":\"legacy\",\"version\":2,\"startingNumber\":10,\"grouping\":\"girls-first\"}";
         settings.Update(1, Config(original + "," + child));
         var superseded = original.Replace("isActive\":true", "isActive\":false,\"status\":\"superseded\"");
         settings.Update(1, Config(superseded + "," + child.Replace("status\":\"draft\",\"isActive\":false", "status\":\"published\",\"isActive\":true")));

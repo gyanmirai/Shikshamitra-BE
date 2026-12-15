@@ -30,6 +30,12 @@ public class AdmissionWorkflowValidationService(
 
 		var published = await definitionStore.GetCurrentPublishedAsync(workflow);
 		if (published == null) return result;
+		if (published.Version > workflow.Version)
+		{
+			result.Issues.Add(new AdmissionWorkflowValidationIssueDto { Code = AdmissionWorkflowErrorCodes.InvalidGovernanceTransition,
+				Message = AdmissionVersionDeploymentService.NewerWorkflowPublished, Severity = AdmissionWorkflowValidationSeverity.Error });
+			return result;
+		}
 
 		var current = AdmissionWorkflowVersionComparer.ToDefinition(published,
 			await definitionStore.GetStagesAsync(published.Id), await definitionStore.GetTransitionsAsync(published.Id));

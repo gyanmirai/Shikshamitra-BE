@@ -22,7 +22,79 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 	IRepository<StudentRecordTransition, Guid> transitions,
 	IRepository<Division, Guid> divisions, IRepository<StudentRecordChange, Guid> recordChanges) : ApplicationService, ITransientDependency
 {
-	private static string SequenceKey(Guid yearId) => $"RollHighWater:{yearId:N}";
+	private const string SequenceKeyPrefix = "RollHighWater:";
+	private static string SequenceKey(Guid yearId) => $"{SequenceKeyPrefix}{yearId:N}";
+
+	internal async Task<HashSet<Guid?>> GetHistoricalUsageAsync(Guid tenantId, Guid? yearId,
+		Func<HashSet<Guid?>, bool> allCandidatesBlocked)
+	{
+		var caseUsage = (await cases.GetQueryableAsync())
+			.Where(item => item.TenantId == tenantId && (!yearId.HasValue || item.AcademicYearId == yearId) && item.RollNumber.HasValue)
+			.Select(item => (Guid?)item.IntendedStandardId);
+		var yearEnrollments = (await enrollments.GetQueryableAsync())
+			.Where(item => item.TenantId == tenantId && (!yearId.HasValue || item.AcademicYearId == yearId));
+		var renewalUsage = (await renewals.GetQueryableAsync())
+			.Where(item => item.TenantId == tenantId && (!yearId.HasValue || item.AcademicYearId == yearId) && item.RollNumber.HasValue)
+			.Select(item => (Guid?)item.StandardId);
+		var batchRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<StudentRollNumberBatch, Guid>>();
+		var batchUsage = (await batchRepository.GetQueryableAsync())
+			.Where(item => item.TenantId == tenantId && (!yearId.HasValue || item.AcademicYearId == yearId))
+			.Select(item => (Guid?)item.StandardId);
+		var usage = (await AsyncExecuter.ToListAsync(caseUsage
+			.Union(yearEnrollments.Where(item => item.RollNumber.HasValue).Select(item => item.StandardId))
+			.Union(renewalUsage).Union(batchUsage))).ToHashSet();
+		if (allCandidatesBlocked(usage)) return usage;
+
+		foreach (var division in await divisions.GetListAsync(item => item.TenantId == tenantId))
+			if (division.ExtraProperties.Keys.Any(key => yearId.HasValue
+				? key == SequenceKey(yearId.Value)
+				: key.StartsWith(SequenceKeyPrefix, StringComparison.Ordinal) &&
+					Guid.TryParseExact(key[SequenceKeyPrefix.Length..], "N", out _)))
+				usage.Add(division.StandardId);
+		if (allCandidatesBlocked(usage)) return usage;
+
+		var placementHistory = await AsyncExecuter.ToListAsync(yearEnrollments.Select(item => item.AttendancePlacementHistoryJson));
+		foreach (var json in placementHistory)
+			foreach (var placement in JsonSerializer.Deserialize<AttendanceEnrollmentPlacement[]>(json) ?? [])
+				if (placement.RollNumber.HasValue) usage.Add(placement.StandardId);
+		if (allCandidatesBlocked(usage)) return usage;
+
+		var changes = await AsyncExecuter.ToListAsync((await recordChanges.GetQueryableAsync())
+			.Where(item => item.TenantId == tenantId && (!yearId.HasValue || item.AcademicYearId == yearId) &&
+				item.Section == "placement" && item.Status == "Applied")
+			.Select(item => new { item.BeforeJson, item.PayloadJson }));
+		foreach (var change in changes)
+		{
+			AddPlacement(change.BeforeJson);
+			AddPlacement(change.PayloadJson);
+		}
+		if (allCandidatesBlocked(usage)) return usage;
+
+		var moved = await transitions.GetListAsync(item => item.TenantId == tenantId &&
+			(!yearId.HasValue || item.AcademicYearId == yearId || item.TargetAcademicYearId == yearId));
+		foreach (var transition in moved)
+		{
+			if (!yearId.HasValue || transition.AcademicYearId == yearId) AddPlacement(transition.BeforeJson);
+			if (yearId.HasValue && transition.TargetAcademicYearId != yearId) continue;
+			AddPlacement(transition.InputJson, transition.TargetStandardId);
+			if (transition.GetOnboardingRollRule() is not (null or "" or "null"))
+				usage.Add(transition.TargetStandardId);
+		}
+		return usage;
+
+		void AddPlacement(string json, Guid? standardId = null)
+		{
+			using var document = JsonDocument.Parse(json);
+			var row = document.RootElement;
+			if (row.ValueKind != JsonValueKind.Object ||
+				!(row.TryGetProperty("rollNumber", out var roll) || row.TryGetProperty("RollNumber", out roll)) ||
+				roll.ValueKind != JsonValueKind.Number) return;
+			if ((row.TryGetProperty("standardId", out var id) || row.TryGetProperty("StandardId", out id)) &&
+				id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var parsed))
+				standardId = parsed;
+			usage.Add(standardId);
+		}
+	}
 	/// <summary>The cursor survives exits, cancelled reservations and manual corrections.</summary>
 	public async Task<int> LastIssuedAsync(Guid yearId, Guid standardId, Guid divisionId)
 	{
@@ -94,7 +166,7 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 	public async Task<string> CaptureForCaseAsync(StudentOnboardingCase item, Guid? divisionId = null)
 	{
 		var settings = await configuration.GetAsync(item.AcademicYearId); if (settings == null) return "null";
-		var rule = settings.ResolveRule("rollNumber", item, ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(Clock.Now), divisionId);
+		var rule = ResolveCaseRule(settings, item, Clock.Now, divisionId);
 		var frozen = rule.HasValue ? JsonNode.Parse(rule.Value.GetRawText())!.AsObject() : new JsonObject();
 		frozen["numberingScope"] = "class-division";
 		frozen["startingNumber"] = 1;
@@ -104,11 +176,25 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 		if (item.IsIdentifierLocked("roll") && !item.RollNumber.HasValue) frozen["assignmentMode"] = "automatic";
 		return frozen.ToJsonString();
 	}
+
+	internal static JsonElement? ResolveCaseRule(OnboardingRuleConfiguration? settings, StudentOnboardingCase item, DateTime now, Guid? divisionId = null) =>
+		settings?.ResolveRule("rollNumber", item, Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(now), divisionId);
+
+	internal static string? RuleName(JsonElement? rule)
+	{
+		if (!rule.HasValue) return null;
+		var configuredName = OnboardingRuleConfiguration.Text(rule.Value, "name").Trim();
+		if (configuredName.Length > 0) return configuredName;
+		var className = OnboardingRuleConfiguration.Text(rule.Value, "className").Trim();
+		return className.Length == 0 ? null : className;
+	}
+
 	public static JsonElement? Parse(string json)
 	{
 		using var document = JsonDocument.Parse(json); return document.RootElement.ValueKind == JsonValueKind.Null ? null : document.RootElement.Clone();
 	}
-	public async Task ValidateAsync(Guid studentId, Guid yearId, Guid standardId, Guid divisionId, int? roll, string reason, string ruleJson)
+	public async Task ValidateAsync(Guid studentId, Guid yearId, Guid standardId, Guid divisionId, int? roll, string reason, string ruleJson,
+		bool includeExistingRecordsPlacement = false)
 	{
 		if (!roll.HasValue || roll <= 0) throw new BusinessException(StudentOnboardingErrorCodes.RollNumberInvalid);
 		var rule = Parse(ruleJson);
@@ -120,10 +206,11 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 			await cases.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.RollNumber == roll && x.Status != StudentOnboardingStatus.Completed && x.Status != StudentOnboardingStatus.Cancelled && (classScope ? x.IntendedStandardId == standardId : x.DivisionId == divisionId)) ||
 			await renewals.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.RollNumber == roll && (x.Status == "PendingChecklist" || x.Status == "Provisioning") && (classScope ? x.StandardId == standardId : x.DivisionId == divisionId)))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
-		if ((await GetReservedNumbersAsync(studentId, yearId, standardId, divisionId, ruleJson)).Contains(roll.Value))
+		if ((await GetReservedNumbersAsync(studentId, yearId, standardId, divisionId, ruleJson, includeExistingRecordsPlacement)).Contains(roll.Value))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
 	}
-	public async Task<List<int>> GetReservedNumbersAsync(Guid studentId, Guid yearId, Guid standardId, Guid divisionId, string ruleJson)
+	public async Task<List<int>> GetReservedNumbersAsync(Guid studentId, Guid yearId, Guid standardId, Guid divisionId, string ruleJson,
+		bool includeExistingRecordsPlacement = false)
 	{
 		var rule = Parse(ruleJson); var classScope = rule.HasValue && OnboardingRuleConfiguration.Text(rule.Value, "numberingScope") == "class";
 		var numbers = (await enrollments.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId && x.IsActive && (classScope ? x.StandardId == standardId : x.DivisionId == divisionId))).Select(x => x.RollNumber).ToList();
@@ -134,6 +221,18 @@ public class StudentOnboardingRollRuleReader(OnboardingConfigurationManager conf
 		{
 			using var document = JsonDocument.Parse(pending.InputJson);
 			if (document.RootElement.TryGetProperty("RollNumber", out var number) && number.ValueKind == JsonValueKind.Number && number.TryGetInt32(out var value)) numbers.Add(value);
+		}
+		var recordReservations = await AsyncExecuter.ToListAsync((await recordChanges.GetQueryableAsync())
+			.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId != studentId && x.AcademicYearId == yearId &&
+				x.Section == "placement" && (x.Status == "Pending" || x.Status == "Approved" || x.Status == "Scheduled"))
+			.Select(x => new { x.ExtraProperties, x.PayloadJson }));
+		foreach (var pending in recordReservations)
+		{
+			if (!includeExistingRecordsPlacement && (!pending.ExtraProperties.TryGetValue("Origin", out var origin) ||
+				origin?.ToString() != StudentRecordChangeAppService.RollNumberChangeOrigin)) continue;
+			var placement = JsonSerializer.Deserialize<StudentRecordPlacementPayload>(pending.PayloadJson, StudentRecordPayloadService.JsonOptions);
+			if (placement?.AcademicYearId == yearId && placement.StandardId == standardId && (classScope || placement.DivisionId == divisionId))
+				numbers.Add(placement.RollNumber);
 		}
 		return numbers.Where(x => x.HasValue && x.Value > 0).Select(x => x!.Value).Distinct().ToList();
 	}

@@ -20,8 +20,7 @@ namespace ShikshaMitra.Academic.Notifications;
 [RemoteService(false)]
 public sealed class AcademicNotificationAccessService(ICurrentTenant tenant, ICurrentUser current,
 	IRepository<IdentityUser, Guid> users, IUserScopeAccessService scopes, IPermissionChecker permissions,
-	IEnumerable<INotificationSourceAdapter> adapters, IEnumerable<IAcademicNotificationSourceAuthorizer> authorizers,
-	AcademicNotificationCatalogue catalogue) : IAcademicNotificationAccessService, ITransientDependency
+	IAbpLazyServiceProvider services) : IAcademicNotificationAccessService, ITransientDependency
 {
 	public Task<AcademicNotificationAccessContext> RequireSendAsync(AcademicNotificationAudienceInput input,
 		CancellationToken cancellationToken) => RequireSourceAsync(input.EventKey, input.SourceType, input.SourceId,
@@ -62,9 +61,9 @@ public sealed class AcademicNotificationAccessService(ICurrentTenant tenant, ICu
 	internal async Task<NotificationEventDefinition> RequireSourceViewAsync(string eventKey, string? sourceType, Guid sourceId,
 		CancellationToken cancellationToken)
 	{
-		var definition = catalogue.Get(eventKey);
+		var definition = AcademicNotificationCatalogue.GetDefinition(eventKey);
 		if (sourceType != definition.SourceType || sourceId == Guid.Empty) throw new AbpAuthorizationException();
-		var guards = authorizers.Where(x => x.EventKeys.Contains(eventKey)).Take(2).ToArray();
+		var guards = ResolveAuthorizers(eventKey);
 		if (guards.Length != 1) throw new AbpAuthorizationException();
 		await guards[0].EnsureCanViewAsync(eventKey, sourceId, cancellationToken);
 		return definition;
@@ -82,12 +81,13 @@ public sealed class AcademicNotificationAccessService(ICurrentTenant tenant, ICu
 		(Guid TenantId, Guid ActorId, UserScopeContext Scope) identity, CancellationToken cancellationToken)
 	{
 		var (tenantId, actorId, scope) = identity;
-		var definition = catalogue.Get(eventKey);
+		var definition = AcademicNotificationCatalogue.GetDefinition(eventKey);
 		if (sourceType != definition.SourceType || sourceId == Guid.Empty)
 			throw new BusinessException(NotificationErrorCodes.RecipientIneligible);
-		catalogue.EnsureSourceAvailable(eventKey);
+		services.LazyGetRequiredService<AcademicNotificationCatalogue>().EnsureSourceAvailable(eventKey);
+		var adapters = services.LazyGetRequiredService<IEnumerable<INotificationSourceAdapter>>();
 		var sources = adapters.Where(x => x.EventKeys.Contains(eventKey)).Take(2).ToArray();
-		var guards = authorizers.Where(x => x.EventKeys.Contains(eventKey)).Take(2).ToArray();
+		var guards = ResolveAuthorizers(eventKey);
 		if (sources.Length != 1 || guards.Length != 1) throw new BusinessException(NotificationErrorCodes.SourceUnavailable);
 		await guards[0].EnsureCanSendAsync(eventKey, sourceId, cancellationToken);
 		var now = DateTimeOffset.UtcNow;
@@ -98,4 +98,8 @@ public sealed class AcademicNotificationAccessService(ICurrentTenant tenant, ICu
 			snapshot = snapshot with { IsEligible = false, ExclusionCode = "SourceExpired", EligibleRecipients = [] };
 		return new(tenantId, actorId, scope, snapshot);
 	}
+
+	private IAcademicNotificationSourceAuthorizer[] ResolveAuthorizers(string eventKey) =>
+		services.LazyGetRequiredService<IEnumerable<IAcademicNotificationSourceAuthorizer>>()
+			.Where(x => x.EventKeys.Contains(eventKey)).Take(2).ToArray();
 }

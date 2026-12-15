@@ -11,6 +11,31 @@ public partial class StudentCertificateAppService
 {
 	private const string IdentityChoicesProperty = "SchoolIdentityChoices";
 
+	private async Task RedactLegacyTemplateSignatureAsync(StudentCertificateTemplateDto response)
+	{
+		if ((response.PrincipalSignatureUrl == null && response.IdentityChoices?.Signature == null) ||
+			await AuthorizationService.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature)) return;
+		response.PrincipalSignatureUrl = null;
+		if (response.IdentityChoices != null) response.IdentityChoices = response.IdentityChoices with { Signature = null };
+	}
+
+	private async Task RedactCertificateSignatureAsync(StudentCertificateResponseDto response)
+	{
+		var template = response.Template;
+		var identity = template.SchoolIdentity;
+		if ((template.PrincipalSignatureUrl == null && template.IdentityChoices?.Signature == null &&
+			identity?.SignatureAssetId == null && identity?.PrincipalName == null && identity?.Designation == null) ||
+			await AuthorizationService.IsGrantedAsync(SchoolIdentityPermissions.AccessSignature)) return;
+		template.PrincipalSignatureUrl = null;
+		if (template.IdentityChoices != null) template.IdentityChoices = template.IdentityChoices with { Signature = null };
+		if (identity != null)
+		{
+			identity.SignatureAssetId = null;
+			identity.PrincipalName = null;
+			identity.Designation = null;
+		}
+	}
+
 	private async Task PopulateBrandingAsync(StudentCertificateResponseDto response)
 	{
 		var snapshot = response.Template.SchoolIdentity;

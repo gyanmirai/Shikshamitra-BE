@@ -13,6 +13,7 @@ using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Data;
 using Volo.Abp.Uow;
+using Volo.Abp.Users;
 using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Finance.Fees.Collections;
 
@@ -27,9 +28,11 @@ public partial class ChargeAppService
 		using var uow = unitOfWorkManager.Begin(isTransactional: true);
 		await EnsureAcademicYearExistsAsync(academicYearId);
 		var category = await chargeCategoryRepository.GetAsync(input.ChargeCategoryId);
-		var isClassTeacher = await financeScopeAccessService.IsClassTeacherRequestUserAsync();
-		var approvalNotRequired = !category.IsApprovalRequired && !isClassTeacher;
-		var autoApprove = approvalNotRequired || await userScopeService.IsAdminUserAsync(currentUser.Id!.Value);
+		var actorId = currentUser.GetId();
+		var isAdmin = await userScopeService.IsAdminUserAsync(actorId);
+		var approvalNotRequired = !category.IsApprovalRequired &&
+			(isAdmin || !await classTeacherAccessService.HasAssignmentInYearAsync(actorId, academicYearId));
+		var autoApprove = approvalNotRequired || isAdmin;
 		if (autoApprove && !approvalNotRequired)
 			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve);
 		var audienceDto = await ResolveAudienceDtoAsync(input);
@@ -45,9 +48,8 @@ public partial class ChargeAppService
 			CurrentTenant.Id, academicYearId,
 			input.ChargeName, input.ChargeCategoryId, input.PurposeDescription,
 			input.Amount, input.DueDate, (ChargePriority)input.Priority,
-			audience, snapshot, currentUser.Id!.Value, input.AdditionalNotes, permittedStudents);
-		if (isClassTeacher)
-			request.SetProperty("IsApprovalRequiredAtCreation", true);
+			audience, snapshot, actorId, input.AdditionalNotes, permittedStudents);
+		request.SetProperty("IsApprovalRequiredAtCreation", !approvalNotRequired);
 
 		await CurrentUnitOfWork!.SaveChangesAsync();
 
@@ -141,13 +143,12 @@ public partial class ChargeAppService
 			throw new BusinessException(FinanceChargeErrorCodes.ChargeApproverCannotBeRequestor)
 				.WithData("Message", "The approver must differ from the charge requestor");
 
+		await EnsureChargeReportingReviewerAsync(request);
 		var pendingLines = await chargeRepository.GetListAsync(
 			c => c.ChargeRequestId == request.Id && c.Status == ChargeStatus.Pending);
 		var approvedLines = input.StudentIds is { Count: > 0 }
 			? pendingLines.Where(line => line.StudentId.HasValue && input.StudentIds.Contains(line.StudentId.Value)).ToList()
 			: pendingLines;
-		await EnsureChargeReviewerAsync(request, approvedLines.Where(line => line.StudentId.HasValue).Select(line => line.StudentId!.Value),
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve);
 		var (processed, remaining) = await chargeRequestManager.ApproveLinesAsync(
 			request, input.StudentIds, currentUser.Id!.Value, input.ApprovalNotes);
 		await chargeRequestRepository.UpdateAsync(request, autoSave: false);
@@ -191,14 +192,7 @@ public partial class ChargeAppService
 		if (CurrentUser.Id == request.RequestorId)
 			throw new BusinessException(FinanceChargeErrorCodes.ChargeApproverCannotBeRequestor)
 				.WithData("Message", "The approver must differ from the charge requestor");
-		var pendingLines = await chargeRepository.GetListAsync(
-			c => c.ChargeRequestId == request.Id && c.Status == ChargeStatus.Pending);
-		var selectedLines = input.StudentIds is { Count: > 0 }
-			? pendingLines.Where(line => line.StudentId.HasValue && input.StudentIds.Contains(line.StudentId.Value)).ToList()
-			: pendingLines;
-		await EnsureChargeReviewerAsync(request, selectedLines.Where(line => line.StudentId.HasValue).Select(line => line.StudentId!.Value),
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Reject);
-
+		await EnsureChargeReportingReviewerAsync(request);
 		var (processed, remaining) = await chargeRequestManager.RejectLinesAsync(
 			request, input.StudentIds, currentUser.Id!.Value, input.RejectionReason);
 		await chargeRequestRepository.UpdateAsync(request, autoSave: false);
@@ -307,6 +301,13 @@ public partial class ChargeAppService
 		await financeAuditWriter.WriteAsync(
 			request.AcademicYearId, FinanceAuditEntityTypes.FeeCharge, request.Id, request.ChargeName,
 			FinanceAuditActions.Delete, "Charge request deleted.");
+	}
+
+	private async Task EnsureChargeReportingReviewerAsync(ChargeRequest request)
+	{
+		if (!await financeReviewerAccessService.IsReportingReviewerAsync(request.RequestorId))
+			throw new Volo.Abp.Authorization.AbpAuthorizationException(
+				"Finance review is limited to your reporting hierarchy.");
 	}
 
 	private async Task PublishApprovedEventsAsync(ChargeRequest request, IEnumerable<Charge> lines)

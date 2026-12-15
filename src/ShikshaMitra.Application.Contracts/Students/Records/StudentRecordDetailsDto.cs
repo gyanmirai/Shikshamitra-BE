@@ -68,7 +68,16 @@ public class StudentRecordRegistrationSourceDto
 	public Dictionary<string, List<AdmissionFormOptionDto>> OptionsByField { get; set; } = [];
 	public Dictionary<string, List<AdmissionFormOptionDto>> OptionsByFieldPath { get; set; } = [];
 	public List<StudentRecordRegistrationDifferenceDto> Differences { get; set; } = [];
+	public List<StudentRecordPreviousDetailDto> PreviousDetails { get; set; } = [];
+	public List<StudentRecordPreviousDetailDto> SubmittedDetails { get; set; } = [];
+	public List<string> NotCollectedFieldCodes { get; set; } = [];
+	[System.Text.Json.Serialization.JsonIgnore]
+	public AdmissionFormDto? OfferingLayout { get; set; }
+	[System.Text.Json.Serialization.JsonIgnore]
+	public Dictionary<string, string> ProfileStorageKeys { get; set; } = [];
 }
+
+public record StudentRecordPreviousDetailDto(string Label, JsonElement Value, string? OptionsJson = null);
 
 public class StudentRecordRegistrationDifferenceDto
 {
@@ -86,6 +95,8 @@ public class StudentRecordCustomDetailsPayload
 
 public class StudentRecordCustomSourcePayload
 {
+	[System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+	public Guid? ProfileDefinitionId { get; set; }
 	public Guid ApplicationId { get; set; }
 	public Guid FormInstanceId { get; set; }
 	public Guid SubmissionId { get; set; }
@@ -115,6 +126,7 @@ public interface IStudentRecordFormAppService : IApplicationService
 public class StudentRecordFieldOptionsInput
 {
 	public Guid SubmissionId { get; set; }
+	public Guid? ProfileDefinitionId { get; set; }
 	public string FieldCode { get; set; } = string.Empty;
 	public Guid? ParentId { get; set; }
 	public string? SearchTerm { get; set; }

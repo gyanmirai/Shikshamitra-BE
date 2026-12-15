@@ -26,7 +26,7 @@ internal static class AdmissionFormInheritanceMetadataStore
 		catch (JsonException) { throw InvalidPolicy(); }
 	}
 
-	public static void Write(AdmissionFormDefinition form, CreateUpdateAdmissionFormDto input)
+	public static Dictionary<string, string> Write(AdmissionFormDefinition form, CreateUpdateAdmissionFormDto input)
 	{
 		if (input.Inheritance?.Enabled == true && input.Purpose != AdmissionFormPurpose.Registration) throw InvalidPolicy();
 		var policy = input.Inheritance;
@@ -50,6 +50,7 @@ internal static class AdmissionFormInheritanceMetadataStore
 			identities[code] = known ?? proposed ?? "custom:" + stableFieldId.ToString("D");
 		}
 		form.SetProperty(IdentitiesKey, JsonSerializer.Serialize(identities, JsonOptions));
+		return identities;
 	}
 
 	internal static AdmissionFormInheritancePolicyDto ForRegistrationDraft(AdmissionFormInheritancePolicyDto policy) => new()
@@ -66,6 +67,8 @@ internal static class AdmissionFormInheritanceMetadataStore
 		foreach (var source in policy.Sources)
 		{
 			if (source.FieldMappings == null || source.Layouts == null || source.RequiredFieldIdentities == null ||
+				source.SectionPlacements == null || source.SectionPlacements.Count > 500 ||
+				source.SectionPlacements.Any(placement => placement == null || !ValidSectionPlacementCode(placement.SourceSectionCode) || !ValidSectionPlacementCode(placement.TargetStepCode)) ||
 				source.StepNames == null || source.StepNames.Count > 500 ||
 				source.StepNames.Any(step => string.IsNullOrWhiteSpace(step.Key) || string.IsNullOrWhiteSpace(step.Value) || step.Value.Length > 128) ||
 				source.FieldMappings.Count > 500 || source.Layouts.Count > 500 || source.RequiredFieldIdentities.Count > 500 ||
@@ -73,14 +76,17 @@ internal static class AdmissionFormInheritanceMetadataStore
 				source.FieldMappings.Any(mapping => mapping == null || string.IsNullOrWhiteSpace(mapping.SourceFieldCode) || string.IsNullOrWhiteSpace(mapping.RegistrationFieldCode)) ||
 				source.Layouts.Any(layout => layout == null || string.IsNullOrWhiteSpace(layout.FieldIdentity) || layout.DisplayOrder < 0)) throw InvalidPolicy();
 			if (source.FieldMappings.Select(mapping => mapping.SourceFieldCode.Trim().ToUpperInvariant()).Distinct().Count() != source.FieldMappings.Count ||
+				source.SectionPlacements.Select(placement => placement.SourceSectionCode.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != source.SectionPlacements.Count ||
 				source.Layouts.Select(layout => layout.FieldIdentity.Trim().ToUpperInvariant()).Distinct().Count() != source.Layouts.Count) throw InvalidPolicy();
 		}
 	}
 
-	public static string Identity(AdmissionFormDefinition form, AdmissionFormFieldDefinition field)
+	private static bool ValidSectionPlacementCode(string? code) => !string.IsNullOrWhiteSpace(code) && code.Length <= 128;
+
+	public static string Identity(AdmissionFormDefinition form, AdmissionFormFieldDefinition field, Dictionary<string, string>? identities = null)
 	{
 		if (field.BindingType == AdmissionFormBindingType.System) return "system:" + field.BindingKey?.ToUpperInvariant();
-		return ReadIdentities(form).GetValueOrDefault(field.Code) ?? "custom:" + form.Code.ToUpperInvariant() + ":" + field.Code.ToUpperInvariant();
+		return (identities ?? ReadIdentities(form)).GetValueOrDefault(field.Code) ?? "custom:" + form.Code.ToUpperInvariant() + ":" + field.Code.ToUpperInvariant();
 	}
 
 	public static void Copy(AdmissionFormDefinition source, AdmissionFormDefinition target)
@@ -99,7 +105,7 @@ internal static class AdmissionFormInheritanceMetadataStore
 		}
 	}
 
-	private static Dictionary<string, string> ReadIdentities(AdmissionFormDefinition form)
+	internal static Dictionary<string, string> ReadIdentities(AdmissionFormDefinition form)
 	{
 		var json = form.GetProperty<string>(IdentitiesKey);
 		if (string.IsNullOrWhiteSpace(json)) return new(StringComparer.OrdinalIgnoreCase);

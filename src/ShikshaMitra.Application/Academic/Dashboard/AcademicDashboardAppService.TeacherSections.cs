@@ -3,29 +3,66 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.HomeworkAssignment;
+using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Dashboard;
 
 public partial class AcademicDashboardAppService
 {
-    private async Task<List<AssignedSubject>> GetCurrentTeacherAssignmentsAsync()
+    private async Task<Guid?> GetCurrentTeacherIdAsync()
     {
         if (!CurrentUser.Id.HasValue)
+        {
+            return null;
+        }
+
+        var employees = await _employeeRepository.GetQueryableAsync();
+        return await AsyncExecuter.FirstOrDefaultAsync(employees.Where(employee =>
+            employee.UserId == CurrentUser.Id.Value).Select(employee => (Guid?)employee.Id));
+    }
+
+    private async Task<List<DashboardTeacherAssignment>> GetCurrentTeacherAssignmentsAsync()
+    {
+        var teacherId = await GetCurrentTeacherIdAsync();
+        if (!teacherId.HasValue)
         {
             return [];
         }
 
-        var employees = await _employeeRepository.GetListAsync(employee =>
-            employee.UserId == CurrentUser.Id.Value);
-        var teacher = employees.FirstOrDefault();
-        return teacher == null ? [] : await _assignedSubjectRepository.GetListAsync(assignment =>
-            assignment.Teachers.Any(item => item.TeacherId == teacher.Id));
+        var assignments = await _assignedSubjectRepository.GetQueryableAsync();
+        return await AsyncExecuter.ToListAsync(assignments.Where(assignment =>
+                assignment.Teachers.Any(item => item.TeacherId == teacherId.Value))
+            .Select(assignment => new DashboardTeacherAssignment(assignment.Id, assignment.StandardId, assignment.SubjectId)));
     }
 
-    public async Task<TeacherAcademicDashboardAssignmentsDto> GetTeacherAssignmentsAsync()
+    private sealed record DashboardTeacherAssignment(Guid Id, Guid StandardId, Guid SubjectId);
+
+    private async Task<CombinedTeacherAllocations> GetCombinedTeacherAllocationsAsync()
     {
-        var assignments = await GetCurrentTeacherAssignmentsAsync();
+        var teacherId = await GetCurrentTeacherIdAsync();
+        if (!teacherId.HasValue)
+        {
+            return new(null, [], 0);
+        }
+
+        var candidates = await _assignedSubjectRepository.GetListAsync(assignment =>
+            assignment.Teachers.Any(teacher => teacher.TeacherId == teacherId.Value), includeDetails: false);
+        var assignments = candidates.Where(assignment =>
+            assignment.Teachers.Any(teacher => teacher.TeacherId == teacherId.Value)).ToList();
+        return new(teacherId, assignments.Select(item => new DashboardTeacherAssignment(item.Id, item.StandardId, item.SubjectId)).ToList(),
+            assignments.Count(item => item.Status != SubjectStatus.Archived &&
+                item.Teachers.Any(teacher => teacher.TeacherType == SubjectTeacherType.Primary)));
+    }
+
+    private sealed record CombinedTeacherAllocations(Guid? TeacherId, List<DashboardTeacherAssignment> Assignments, int ReadyCount);
+
+    public async Task<TeacherAcademicDashboardAssignmentsDto> GetTeacherAssignmentsAsync() =>
+        await ReadTeacherAssignmentsAsync(await GetCurrentTeacherAssignmentsAsync());
+
+    private async Task<TeacherAcademicDashboardAssignmentsDto> ReadTeacherAssignmentsAsync(List<DashboardTeacherAssignment> assignments)
+    {
         var result = new TeacherAcademicDashboardAssignmentsDto
         {
             AssignedClassesCount = assignments.Select(item => item.StandardId).Distinct().Count(),
@@ -38,16 +75,19 @@ public partial class AcademicDashboardAppService
 
         var standardIds = assignments.Select(item => item.StandardId).Distinct().ToList();
         var subjectIds = assignments.Select(item => item.SubjectId).Distinct().ToList();
-        var homeworks = await _homeworkRepository.GetListAsync(homework =>
-            standardIds.Contains(homework.StandardId) && subjectIds.Contains(homework.SubjectId));
-        result.PendingHomework = homeworks.Count(homework =>
-            homework.Status == HomeworkStatus.Draft || homework.Status == HomeworkStatus.Published);
+        var homeworks = await _homeworkRepository.GetQueryableAsync();
+        result.PendingHomework = await AsyncExecuter.CountAsync(homeworks.Where(homework =>
+            standardIds.Contains(homework.StandardId) && subjectIds.Contains(homework.SubjectId) &&
+            (homework.Status == HomeworkStatus.Draft || homework.Status == HomeworkStatus.Published)));
         return result;
     }
 
-    public async Task<TeacherAcademicDashboardAssessmentDto> GetTeacherAssessmentAsync()
+    public Task<TeacherAcademicDashboardAssessmentDto> GetTeacherAssessmentAsync() => ReadTeacherAssessmentAsync();
+
+    private async Task<TeacherAcademicDashboardAssessmentDto> ReadTeacherAssessmentAsync(CombinedTeacherAllocations? combinedTeacher = null)
     {
-        var overview = await ReadDashboardSectionAggregatesAsync(teacherScope: true);
+        var overview = await ReadDashboardSectionAggregatesAsync(teacherScope: true,
+            combinedDashboard: combinedTeacher != null, combinedTeacher: combinedTeacher);
         var pendingTasks = new List<AcademicDashboardPendingTaskDto>();
         if (overview.PendingEvaluations > 0)
         {
@@ -77,18 +117,22 @@ public partial class AcademicDashboardAppService
         };
     }
 
-    public async Task<TeacherAcademicDashboardAttentionDto> GetTeacherAttentionAsync()
+    public async Task<TeacherAcademicDashboardAttentionDto> GetTeacherAttentionAsync() =>
+        await ReadTeacherAttentionAsync(await GetCurrentTeacherAssignmentsAsync());
+
+    private async Task<TeacherAcademicDashboardAttentionDto> ReadTeacherAttentionAsync(
+        List<DashboardTeacherAssignment> assignments, bool requireVisibleStudent = false)
     {
         var result = new TeacherAcademicDashboardAttentionDto();
-        var assignments = await GetCurrentTeacherAssignmentsAsync();
         if (assignments.Count == 0)
         {
             return result;
         }
 
         var standardIds = assignments.Select(item => item.StandardId).Distinct().ToList();
-        var divisions = await _divisionRepository.GetListAsync(division =>
-            standardIds.Contains(division.StandardId));
+        var divisionQuery = await _divisionRepository.GetQueryableAsync();
+        var divisions = await AsyncExecuter.ToListAsync(divisionQuery.Where(division => standardIds.Contains(division.StandardId))
+            .Select(division => new { division.Id, division.Name }));
         var divisionIds = divisions.Select(item => item.Id).ToList();
         if (divisionIds.Count == 0)
         {
@@ -101,10 +145,18 @@ public partial class AcademicDashboardAppService
             .Take(5)
             .Select(item => new { item.StudentId, item.DivisionId, item.Percentage }));
         var studentIds = weakResults.Select(item => item.StudentId).Distinct().ToList();
-        var students = studentIds.Count == 0 ? [] : await _studentRepository.GetListAsync(student =>
-            studentIds.Contains(student.Id));
-        var names = students.ToDictionary(student => student.Id,
-            student => $"{student.FirstName} {student.LastName}".Trim());
+        var names = new Dictionary<Guid, string>();
+        if (studentIds.Count > 0)
+        {
+            var students = await _studentRepository.GetQueryableAsync();
+            var labels = await AsyncExecuter.ToListAsync(students.Where(student => studentIds.Contains(student.Id))
+                .Select(student => new { student.Id, student.FirstName, student.LastName }));
+            if (requireVisibleStudent && labels.Count == 0 && !await AsyncExecuter.AnyAsync(students))
+            {
+                return result;
+            }
+            names = labels.ToDictionary(student => student.Id, student => $"{student.FirstName} {student.LastName}".Trim());
+        }
         var divisionNames = divisions.ToDictionary(division => division.Id, division => division.Name);
 
         result.StudentsAttention = weakResults.Select(item => new AcademicDashboardAttentionStudentDto

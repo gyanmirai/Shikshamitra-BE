@@ -57,7 +57,8 @@ internal static class ConcessionApplicationsTableQuery
                 (student != null && student.GrNo.HasValue ? " (" + student.GrNo!.Value.ToString() + ")" : ""),
             RollNo = student != null && student.RollNo.HasValue ? student.RollNo!.Value.ToString() : "",
             ClassDivision = (standard == null ? "-" : standard.Name) + " (" + (division == null ? "-" : division.Name) + ")",
-            TypeName = type == null ? "" : type.Name,
+            TypeName = request.ConcessionTypeDisplayName ?? request.ConcessionTypeNameSnapshot ??
+                (type == null ? "" : type.OriginalRequestName ?? type.Name),
             Amount = request.ConcessionFeeHeadMappings.Sum(m => m.FeeHeadConcessionAmount)
         };
 

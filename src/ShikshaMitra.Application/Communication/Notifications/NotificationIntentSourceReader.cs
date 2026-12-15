@@ -11,7 +11,10 @@ namespace ShikshaMitra.Communication.Notifications;
 
 public sealed record NotificationCurrentSource(Guid TenantId, NotificationEventDefinition Definition, NotificationIntentRuntimeSnapshot Runtime,
 	IReadOnlyList<NotificationRecipientRefDto> CapturedRecipients, IReadOnlyList<NotificationRecipientRefDto> CurrentRecipients,
-	NotificationSourceSnapshot? Snapshot, DateTimeOffset? ExpiresAt, string? ExclusionCode);
+	NotificationSourceSnapshot? Snapshot, DateTimeOffset? ExpiresAt, string? ExclusionCode)
+{
+	public Guid? SourceId { get; init; }
+}
 
 [RemoteService(false)]
 public sealed class NotificationIntentSourceReader(ICurrentTenant tenant, IEnumerable<INotificationEventDefinitionProvider> definitions,
@@ -42,7 +45,8 @@ public sealed class NotificationIntentSourceReader(ICurrentTenant tenant, IEnume
 		var matchingAdapters = adapters.Where(x => x.EventKeys.Contains(intent.EventKey)).Take(2).ToArray();
 		if (matchingAdapters.Length != 1) return Exclude(NotificationErrorCodes.SourceUnavailable);
 		var context = new NotificationIntentContext(intent.Id, tenantId, intent.EventKey, intent.SourceType, intent.SourceId,
-			intent.SourceRevision, intent.OccurredAt, captured, runtime.SourceScope, runtime.DueOccurrenceAt) { DuePhase = runtime.DuePhase, DeliveryRecipient = deliveryRecipient };
+			intent.SourceRevision, intent.OccurredAt, captured, runtime.SourceScope, runtime.DueOccurrenceAt)
+			{ DuePhase = runtime.DuePhase, DeliveryRecipient = deliveryRecipient, CheckedAt = now };
 		var source = await matchingAdapters[0].LoadAsync(context, cancellationToken);
 		if (!source.IsEligible) return Exclude(NotificationErrorCodes.SourceUnavailable);
 		if (source.SourceRevision != intent.SourceRevision) return Exclude("SourceRevisionChanged");
@@ -58,7 +62,7 @@ public sealed class NotificationIntentSourceReader(ICurrentTenant tenant, IEnume
 		var configuration = NotificationSourceDeliveryPolicy.Restrict(runtime.Configuration, effectiveDefinition, source);
 		return new(tenantId, effectiveDefinition, runtime with { Configuration = configuration }, captured,
 			captured.Where(x => current.Contains(x) && (source.DeliveryLimits == null ||
-				NotificationSourceDeliveryPolicy.Includes(x, configuration, effectiveDefinition))).ToArray(), source, expiry, null);
+				NotificationSourceDeliveryPolicy.Includes(x, configuration, effectiveDefinition))).ToArray(), source, expiry, null) { SourceId = intent.SourceId };
 
 		NotificationCurrentSource Exclude(string code) => new(tenantId, definition, runtime, captured, [], null, expiry, code);
 	}

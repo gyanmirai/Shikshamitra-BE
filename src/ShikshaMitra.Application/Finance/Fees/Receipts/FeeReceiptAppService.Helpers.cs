@@ -34,14 +34,16 @@ public partial class FeeReceiptAppService
             ?? throw new UserFriendlyException(FeeReceiptErrorCodes.ReceiptNotFound, "Receipt not found.");
         await financeScopeAccessService.EnsureReceiptAccessibleAsync(receipt, cancellationToken);
 
-        if (receipt.PdfBlobName != null && receipt.PdfBlobName.Contains("/v5/", StringComparison.Ordinal))
+        if (receipt.PdfBlobName is { } storedBlob &&
+            string.Equals(storedBlob, blobManager.BuildBlobName(receipt.Id, receipt.ReceiptKind), StringComparison.Ordinal))
         {
-            var cached = await blobManager.GetPdfOrNullAsync(receipt.PdfBlobName, cancellationToken);
+            var cached = await blobManager.GetPdfOrNullAsync(storedBlob, cancellationToken);
             if (cached != null) return cached;
         }
 
-        var student      = receipt.StudentId.HasValue ? await AsyncExecuter.FirstOrDefaultAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == receipt.StudentId.Value), cancellationToken) : null;
-        var academicYear = await academicYearRepository.FindAsync(receipt.AcademicYearId, includeDetails: false, cancellationToken: cancellationToken);
+        var hasSnapshot = ShikshaMitra.Application.Finance.Fees.Receipts.FeeReceiptPdfGenerator.HasCollectionDocument(receipt);
+        var student = !hasSnapshot && receipt.StudentId.HasValue ? await AsyncExecuter.FirstOrDefaultAsync((await LazyServiceProvider.LazyGetRequiredService<IStudentRepository>().GetQueryableWithoutAutoIncludesAsync()).Where(s => s.Id == receipt.StudentId.Value), cancellationToken) : null;
+        var academicYear = hasSnapshot ? null : await academicYearRepository.FindAsync(receipt.AcademicYearId, includeDetails: false, cancellationToken: cancellationToken);
 
         var pdfBytes = await pdfGenerator.GenerateAsync(receipt, student, academicYear, cancellationToken);
         var blobName = await blobManager.SavePdfAsync(receipt.Id, receipt.ReceiptKind, pdfBytes, cancellationToken);

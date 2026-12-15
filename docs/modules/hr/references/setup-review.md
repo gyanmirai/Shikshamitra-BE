@@ -80,7 +80,7 @@ Database concurrency/serialization failures retain the existing error pipeline a
 - Application: `HrSetupReviewAppService`, configuration/validity/sample readers in `src/ShikshaMitra.Application/HR/Policies/`.
 - Storage: `src/ShikshaMitra.Domain/TenantSettings/AcademicSetups/AcademicYears/AcademicYearHrSetupReview.cs`.
 - Controller: `src/ShikshaMitra.HttpApi/Controllers/HR/Policies/HrSetupReviewController.cs`.
-- Tests: `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~HrSetupReviewApi_Tests` with the repository-selected .NET 9 SDK.
+- Tests: `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~HrSetupReviewApi_Tests` with the SDK selected by `global.json`.
 
 Synthetic in-memory tests do not establish deployed PostgreSQL race behavior or real-school acceptance.
 Roll out this additive API before mounting the [frontend checklist](../../../../../Shikshamitra-FE/docs/hr/references/setup-review.md).

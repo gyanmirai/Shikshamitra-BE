@@ -13,13 +13,18 @@ namespace ShikshaMitra.Finance.Fees.Concessions;
 
 public partial class ConcessionRequestAppService
 {
-	private async Task ValidateContextRequestAsync(Guid? requestId, Guid studentId, Guid yearId, Guid? typeId = null)
+	private sealed record ContextRequest(Guid ConcessionTypeId, Guid PolicyId, Guid PolicyVersionId,
+		ConcessionRequestStatus Status);
+
+	private async Task<ContextRequest?> ValidateContextRequestAsync(Guid? requestId, Guid studentId, Guid yearId, Guid? typeId = null)
 	{
-		if (!requestId.HasValue) return;
+		if (!requestId.HasValue) return null;
 		var query = await concessionRequestRepository.GetQueryableAsync();
-		if (!await AsyncExecuter.AnyAsync(query.Where(x => x.Id == requestId && x.StudentId == studentId &&
-			x.AcademicYearId == yearId && (!typeId.HasValue || x.ConcessionTypeId == typeId))))
-			throw new BusinessException(FinanceConcessionErrorCodes.ScopeMismatch);
+		var request = await AsyncExecuter.FirstOrDefaultAsync(query
+			.Where(x => x.Id == requestId && x.StudentId == studentId &&
+				x.AcademicYearId == yearId && (!typeId.HasValue || x.ConcessionTypeId == typeId))
+			.Select(x => new ContextRequest(x.ConcessionTypeId, x.ConcessionPolicyId, x.ConcessionPolicyVersionId, x.Status)));
+		return request ?? throw new BusinessException(FinanceConcessionErrorCodes.ScopeMismatch);
 	}
 
 	private async Task AcquireBenefitForRequestAsync(Guid id)

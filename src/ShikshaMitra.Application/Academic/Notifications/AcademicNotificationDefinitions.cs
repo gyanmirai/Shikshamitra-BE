@@ -10,7 +10,7 @@ internal static partial class AcademicNotificationDefinitions
 {
 	internal static IReadOnlyList<NotificationEventDefinition> Create() => Array.AsReadOnly(
 		Curriculum().Concat(Timetable()).Concat(Calendar()).Concat(LearningTasks())
-			.Concat(Examination()).Concat(Operations()).ToArray());
+			.Concat(Examination()).Concat(Operations()).Append(SchoolScheduleNotificationSource.Definition).ToArray());
 
 	private static NotificationEventDefinition Event(string key, string selectors,
 		NotificationDeliveryProfile profile = NotificationDeliveryProfile.Routine,

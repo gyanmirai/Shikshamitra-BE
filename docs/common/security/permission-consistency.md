@@ -23,7 +23,7 @@ The existing configured administrator data-scope exception remains server-contro
 Student uses the user-approved three-action contract: View, Add (displayed as Add/Update), and supported Delete.
 Staff Student sensitive commands use the owning Add permission; action permission is always independent of teacher-assignment scope.
 Student has no Development authorization bypass or Academic assignment-to-action fallback.
-The canonical Student registry has 34 feature groups and 115 distinct action leaves. Overrides, Guardian Access, App Access and Portal Profile Photo have no Delete leaf. Birthday has two read-only leaves. Birthday View limits access to active assigned class divisions, and the additional Birthday office scope View allows the caller's wider assigned academic scope.
+The canonical Student registry has 36 feature groups and 119 distinct action leaves. Overrides, Guardian Access, App Access, Certificate Templates and Portal Profile Photo have no Delete leaf. Certificate Templates follows Student Records visibility and has its own View and Add grants. Birthday has two read-only leaves. Birthday View limits access to active assigned class divisions, and the additional Birthday office scope View allows the caller's wider assigned academic scope.
 The legacy `Students.Portal.ProfilePhoto.View` and `.Add` definitions remain for catalogue compatibility; their grants and explicit denials no longer govern mobile profile-photo access. Valid authenticated student-self and guardian associations grant the built-in capability to view/add/replace that child's photo, without staff permissions, Records onboarding/editability/masking gates, or school photo approval. Every operation revalidates the tenant, active portal account and persisted association; a role name alone grants nothing.
 The mobile photo entry retains an empty staff navigation mapping and grants no staff route access. Staff Records photo commands retain their existing permission, masking and approval rules. No grants are seeded or restored for this change. See [mobile photo contracts](../../modules/student/api.md#mobile-student-profile-photo).
 Student List groups its profile workflows (Changes, Transitions, Overrides, Guardian Access, App Access and Identity Compliance) in the same editor row. App Access reads require its own View action, and updates require both App Access View and Add because the response includes current access and history. Staff must have an active database identity and full, Identity-unmasked Records access to an actively enrolled Student. Guardian masks also protect parent access details and history.
@@ -67,6 +67,13 @@ Refetch and verify persisted direct grants or explicit override states after sav
 A pre-save comparison reduces accidental concurrent overwrites but is not a compare-and-swap guarantee under the unchanged API contract.
 
 ## Server enforcement
+
+The partial Department administration API at `/api/organization-units` is restricted to active current-tenant users with a persisted direct membership in the protected `admin` role.
+The HTTP surface requires authentication and the application service enforces the tenant administrator boundary for every read and write.
+The Department feature remains hidden from Security navigation.
+
+The ABP permission group read uses the same provider, tenant, and scope checks as the full permission read.
+The upstream ABP resource-permission endpoints deny access because their resource model has no mapping to the school permission catalogue.
 
 The flat, nested, and user-override permission-service entry points share provider policy and catalogue validation.
 
@@ -179,8 +186,9 @@ Never use a database reset or blanket reseed as an access repair.
 
 Run the backend and frontend Security Regression checks locally before merging feature work.
 GitHub Actions restricts the reusable security workflows to `main`.
-Routine backend deployment does not call the full Security Regression workflow.
-The backend deploy job consumes the API host and DbMigrator published by the build job after the startup regression tests pass.
+Routine backend deployment requires the reusable Security Regression workflow.
+The combined backend release job validates the publish profile, verifies the selected SDK, builds, runs startup regressions, and publishes the API host before running DbMigrator.
+Backend runs are serialized without cancelling an in-progress deployment.
 Do not add pull-request triggers or require PR workflow runs; every job must guard `github.ref == 'refs/heads/main'`.
 Cross-repository changes still require both repositories' local checks and coordinated contract review.
 Branch-protection configuration needs separate authorization.

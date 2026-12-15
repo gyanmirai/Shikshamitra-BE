@@ -15,8 +15,10 @@ public static partial class ShikshaMitraSubmodulePermissions
 			public const string CpdSelf = Prefix + nameof(CpdSelf);
 			public const string CpdVerify = Prefix + nameof(CpdVerify);
 			public const string CpdWorksheetView = Prefix + nameof(CpdWorksheetView);
+			public const string CpdSetup = Prefix + nameof(CpdSetup);
+			public const string CpdRecord = Prefix + nameof(CpdRecord);
 
-			public static readonly string[] All = [ManageCohort, GrowthSelf, GrowthMentor, CpdSelf, CpdVerify, CpdWorksheetView];
+			public static readonly string[] All = [ManageCohort, GrowthSelf, GrowthMentor, CpdSelf, CpdVerify, CpdWorksheetView, CpdSetup, CpdRecord];
 			public static readonly Dictionary<string, string> DisplayNames = new()
 			{
 				[ManageCohort] = "Permission:TeacherPilotManageCohort",
@@ -24,7 +26,9 @@ public static partial class ShikshaMitraSubmodulePermissions
 				[GrowthMentor] = "Permission:TeacherPilotGrowthMentor",
 				[CpdSelf] = "Permission:TeacherPilotCpdSelf",
 				[CpdVerify] = "Permission:TeacherPilotCpdVerify",
-				[CpdWorksheetView] = "Permission:TeacherPilotCpdWorksheetView"
+				[CpdWorksheetView] = "Permission:TeacherPilotCpdWorksheetView",
+				[CpdSetup] = "Permission:SchoolCpdSetup",
+				[CpdRecord] = "Permission:SchoolCpdRecord"
 			};
 		}
 	}

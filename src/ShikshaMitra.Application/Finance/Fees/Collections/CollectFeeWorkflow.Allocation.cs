@@ -11,7 +11,7 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 
 public partial class CollectFeeWorkflow
 {
-	private async Task<FeeCollectFormDto?> ValidateAutomaticAllocationAsync(CollectFeeInput input, FinanceFeeAccount? account, CollectionPolicy? policy)
+	private async Task<FeeCollectFormDto?> ValidateAutomaticAllocationAsync(FeeReceiptPreviewInput input, FinanceFeeAccount? account, CollectionPolicy? policy)
 	{
 		if (policy == null || policy.AllocationBasis == CollectionAllocationBasis.Legacy)
 		{
@@ -22,7 +22,7 @@ public partial class CollectFeeWorkflow
 		var form = account != null && !account.StudentFeeStructureId.HasValue
 			? await LazyServiceProvider.LazyGetRequiredService<AdmissionFeeCollectionAppService>().GetCollectFormAsync(account.ApplicationId)
 			: await LazyServiceProvider.LazyGetRequiredService<StudentFeeDetailsQueryService>()
-				.GetCollectFormAsync(input.StudentId!.Value, input.AcademicYearId);
+				.GetAllocationFormAsync(input.StudentId!.Value, input.AcademicYearId);
 		if (form.AllocationBasis == "Legacy")
 		{
 			if (input.AutomaticAllocation != null) throw AllocationChanged();
@@ -65,7 +65,7 @@ public partial class CollectFeeWorkflow
 			.Concat(input.LateFeePayments.Select(line => new CollectionAllocatedAmount(line.DueFeeId, CollectionAllocationComponent.LateFee, (decimal)line.Amount)))
 			.Concat(input.ChargePayments.Select(line => new CollectionAllocatedAmount(line.ChargeId, CollectionAllocationComponent.Charge, (decimal)line.Amount))).ToList();
 		if (expected.Count != actual.Count || actual.DistinctBy(line => (line.Id, line.Component)).Count() != actual.Count ||
-			expected.Any(line => !actual.Contains(line)) || input.DueFeePayments.Any(line => !lines.TryGetValue(line.DueFeeId, out var due) || due.FeeHeadId != line.FeeHeadId))
+			!actual.ToHashSet().SetEquals(expected) || input.DueFeePayments.Any(line => !lines.TryGetValue(line.DueFeeId, out var due) || due.FeeHeadId != line.FeeHeadId))
 			throw AllocationChanged();
 		return form;
 	}

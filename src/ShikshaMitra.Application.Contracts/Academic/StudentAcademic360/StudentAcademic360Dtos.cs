@@ -145,8 +145,8 @@ public class StudentAcademic360ExamResultDto
     public string ResultStatus { get; set; } = string.Empty;
     public int? Rank { get; set; }
     public double TotalMarks { get; set; }
-    public double ObtainedMarks { get; set; }
-    public double Percentage { get; set; }
+    public double? ObtainedMarks { get; set; }
+    public double? Percentage { get; set; }
     public string Grade { get; set; } = string.Empty;
     public List<StudentSubjectMarkDto> Subjects { get; set; } = [];
 }

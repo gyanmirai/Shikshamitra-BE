@@ -124,7 +124,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 		second = await service.GetAsync(second.Id);
 		second.FamilyId.ShouldBe(first.FamilyId);
-		second.GuardianFirstName.ShouldBe("Amit Shah");
+		second.GuardianFirstName.ShouldBe("Amit");
+		second.GuardianLastName.ShouldBe("Shah");
+		second.MainSchoolContact!.FullName.ShouldBe("Amit Shah");
 		second.NormalizedPhone.ShouldBe("9876543210");
 	});
 
@@ -298,17 +300,20 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 	});
 
 	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public Task Configured_inquiry_sibling_preserves_verified_parent_email_only_when_email_question_is_absent(bool includeEmail) => RunCertificationScenarioAsync(async () =>
+	[InlineData(false, false, "", "saved@example.com")]
+	[InlineData(true, false, "", null)]
+	[InlineData(true, false, "inquiry@example.com", "inquiry@example.com")]
+	[InlineData(true, true, "", null)]
+	[InlineData(true, true, "inquiry@example.com", "inquiry@example.com")]
+	public Task Configured_inquiry_sibling_preserves_verified_parent_email_only_when_email_question_is_absent(bool includeEmail, bool genericContact, string submittedEmail, string? expectedEmail) => RunCertificationScenarioAsync(async () =>
 	{
-		var offering = await CreateConfiguredInquiryOfferingAsync(includeEmail);
+		var offering = await CreateConfiguredInquiryOfferingAsync(includeEmail, genericContact);
 		var service = GetRequiredService<IAdmissionInquiryAppService>();
-		List<AdmissionFormValueDto> Answers() => ConfiguredInquiryAnswers(email: "").Where(answer => includeEmail || answer.FieldCode != "EMAIL").ToList();
+		List<AdmissionFormValueDto> Answers(string email) => ConfiguredInquiryAnswers(email: email).Where(answer => includeEmail || answer.FieldCode != "EMAIL").ToList();
 		var first = await service.CreateAsync(new CreateAdmissionInquiryDto
 		{
 			AdmissionCycleId = offering.AdmissionCycleId, AdmissionOfferingId = offering.Id,
-			BoardId = offering.BoardId, MediumId = offering.MediumId, StandardId = offering.StandardId, FormValues = Answers()
+			BoardId = offering.BoardId, MediumId = offering.MediumId, StandardId = offering.StandardId, FormValues = Answers("")
 		});
 		await WithUnitOfWorkAsync(async () =>
 		{
@@ -316,8 +321,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var parent = await applicants.GetAsync(first.ApplicantId!.Value);
 			AdmissionSiblingParentSelection.CaptureParent(parent, "father", "Amit Shah", "9876543210", "saved@example.com");
 			await applicants.UpdateAsync(parent, true);
+			var section = (await _formSectionRepository.GetListAsync(item => item.FormDefinitionId == offering.InquiryFormDefinitionId)).Single();
+			await _formFieldRepository.InsertAsync(new(Guid.NewGuid(), section.FormDefinitionId, section.Id, "OTHER_EMAIL", "Mother's email", AdmissionFormFieldType.Email, AdmissionFormBindingType.System, "Mother.Email", false, false, 5, null, null, null, null, null), true);
 		});
-		var answers = Answers();
+		var answers = Answers(submittedEmail);
+		answers.Add(new() { FieldCode = "OTHER_EMAIL", ValueJson = "\"other@example.com\"" });
 		answers.Single(answer => answer.FieldCode == "CHILD").ValueJson = "\"Meera Shah\"";
 		var second = await service.CreateAsync(new CreateAdmissionInquiryDto
 		{
@@ -325,8 +333,33 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			BoardId = offering.BoardId, MediumId = offering.MediumId, StandardId = offering.StandardId, FormValues = answers,
 			ExistingFamilyId = first.FamilyId, ExistingParentApplicantId = first.ApplicantId, ParentRelationship = "father"
 		});
+		second.Email.ShouldBe(expectedEmail);
 		second = await service.GetAsync(second.Id);
-		second.Email.ShouldBe(includeEmail ? null : "saved@example.com");
+		second.Email.ShouldBe(expectedEmail);
+		second.MainSchoolContact!.Email.ShouldBe("saved@example.com");
+		AdmissionApplicationValueConverter.Unwrap(second.FormValues.Single(answer => answer.FieldCode == "OTHER_EMAIL").ValueJson).ShouldBe("other@example.com");
+		if (includeEmail)
+		{
+			AdmissionApplicationValueConverter.Unwrap(second.FormValues.Single(answer => answer.FieldCode == "EMAIL").ValueJson).ShouldBe(submittedEmail);
+			var captured = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionInquiry, Guid>>().GetAsync(second.Id));
+			var snapshot = JsonSerializer.Deserialize<Dictionary<string, string>>(captured.FormResponseSnapshotJson!)!;
+			var emailKey = genericContact ? "Guardian.Email" : "Father.Email";
+			AdmissionApplicationValueConverter.Unwrap(snapshot[emailKey]).ShouldBe(submittedEmail);
+			if (!genericContact)
+			{
+				// Older sibling intakes copied the verified profile into the structured answer.
+				snapshot[emailKey] = "\"saved@example.com\"";
+				await WithUnitOfWorkAsync(async () =>
+				{
+					var inquiries = GetRequiredService<IRepository<AdmissionInquiry, Guid>>();
+					var stored = await inquiries.GetAsync(second.Id);
+					stored.RecordFormResponseSnapshot(JsonSerializer.Serialize(snapshot), offering.InquiryFormDefinitionId);
+					await inquiries.UpdateAsync(stored, true);
+				});
+				var historical = await service.GetAsync(second.Id);
+				AdmissionApplicationValueConverter.Unwrap(historical.FormValues.Single(answer => answer.FieldCode == "EMAIL").ValueJson).ShouldBe(submittedEmail);
+			}
+		}
 	});
 
 	[Fact]

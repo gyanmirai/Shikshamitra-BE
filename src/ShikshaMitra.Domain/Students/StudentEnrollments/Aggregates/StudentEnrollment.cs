@@ -41,6 +41,9 @@ public partial class StudentEnrollment : FullAuditedAggregateRoot<Guid>, IMultiT
     /// <summary>Indicates whether this enrollment is currently active.</summary>
     public bool IsActive { get; private set; }
 
+    /// <summary>First school date on which this enrollment is officially effective.</summary>
+    public DateTime? AdmissionEffectiveDate { get; private set; }
+
     private StudentEnrollment() { /* For ORM */ }
 
     private StudentEnrollment(
@@ -51,7 +54,8 @@ public partial class StudentEnrollment : FullAuditedAggregateRoot<Guid>, IMultiT
         Guid? standardId,
         Guid? divisionId,
 		int? rollNumber = null,
-		Guid? onboardingCaseId = null)
+		Guid? onboardingCaseId = null,
+		DateTime? admissionEffectiveDate = null)
         : base(id)
     {
         TenantId      = tenantId;
@@ -61,6 +65,7 @@ public partial class StudentEnrollment : FullAuditedAggregateRoot<Guid>, IMultiT
         DivisionId    = divisionId;
 		RollNumber = rollNumber;
 		OnboardingCaseId = onboardingCaseId;
+		AdmissionEffectiveDate = admissionEffectiveDate?.Date;
         IsActive      = true;
     }
 
@@ -72,7 +77,16 @@ public partial class StudentEnrollment : FullAuditedAggregateRoot<Guid>, IMultiT
         Guid? standardId,
         Guid? divisionId,
 		int? rollNumber = null,
-		Guid? onboardingCaseId = null) => new(id, tenantId, studentId, academicYearId, standardId, divisionId, rollNumber, onboardingCaseId);
+		Guid? onboardingCaseId = null,
+		DateTime? admissionEffectiveDate = null) => new(id, tenantId, studentId, academicYearId, standardId, divisionId, rollNumber, onboardingCaseId, admissionEffectiveDate);
+
+	/// <summary>Records a verified effective admission date; an inactive enrollment may be reopened with a new effective date.</summary>
+	public void ConfirmAdmissionEffectiveDate(DateTime date)
+	{
+		if (IsActive && AdmissionEffectiveDate.HasValue && AdmissionEffectiveDate.Value.Date != date.Date)
+			throw new BusinessException("Students:AdmissionEffectiveDateAlreadyConfirmed");
+		AdmissionEffectiveDate = date.Date;
+	}
 
     /// <summary>Marks this enrollment as inactive (e.g. student transferred out).</summary>
     public void Deactivate(DateTime? effectiveDate = null) { CaptureAttendancePlacement(effectiveDate); IsActive = false; RecordAttendancePlacement(effectiveDate); }

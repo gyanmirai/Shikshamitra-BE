@@ -19,7 +19,7 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 	IRepository<AssignedSubject, Guid> subjects, IRepository<ChapterProgress, Guid> progress,
 	IRepository<AssignedSubjectChapter, Guid> chapters, IRepository<LessonPlan, Guid> lessons,
 	IRepository<Timetable.Timetables.Timetable, Guid> timetables, IRepository<Exam, Guid> exams,
-	IRepository<Employee, Guid> employees, LessonPlanAppService lessonAccess) : ApplicationService
+	IRepository<Employee, Guid> employees) : ApplicationService
 {
 	public static int ToDayOfWeek(int sourceDay) => (sourceDay + 1) % 7;
 	public async Task<AcademicInsightSectionDto> ClassroomsAsync(AcademicInsightsContext c)
@@ -52,11 +52,15 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 	public async Task<AcademicInsightSectionDto> LessonsAsync(AcademicInsightsContext c)
 	{
 		var ids = c.DivisionIds;
-		var ownEmployees = (await employees.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId && x.UserId == CurrentUser.Id).Select(x => x.Id);
-		var classDivisions = await AsyncExecuter.ToListAsync(AcademicInsightsClassTeacherQuery.ForContext(await classTeachers.GetQueryableAsync(), c)
-			.Where(x => ownEmployees.Contains(x.TeacherId)).Select(x => x.DivisionId).Distinct());
 		var query = (await lessons.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId && x.AcademicYearId == c.Input.AcademicYearId && Enumerable.Contains(ids, x.DivisionId));
-		query = await lessonAccess.ApplyInsightsOwnerScopeAsync(query, c.Scope.IsAdmin, classDivisions.ToArray());
+		if (!c.Scope.IsAdmin)
+		{
+			var ownEmployees = (await employees.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId && x.UserId == CurrentUser.Id).Select(x => x.Id);
+			var classDivisions = await AsyncExecuter.ToArrayAsync(AcademicInsightsClassTeacherQuery.ForContext(await classTeachers.GetQueryableAsync(), c)
+				.Where(x => ownEmployees.Contains(x.TeacherId)).Select(x => x.DivisionId).Distinct());
+			query = await LazyServiceProvider.LazyGetRequiredService<LessonPlanAppService>()
+				.ApplyInsightsOwnerScopeAsync(query, c.Scope.IsAdmin, classDivisions);
+		}
 		var rows = await AsyncExecuter.ToListAsync(query.GroupBy(x => x.Status).Select(g => new { Status = g.Key, Count = g.Count() }));
 		return new() { Key = "lesson", Status = rows.Count == 0 ? "empty" : "ready", Summary = "Lesson plan review states for your own/reporting teachers and exact active class teacher assignments within the selected scope.",
 			Series = [new("status", rows.Select(x => new AcademicInsightPointDto(x.Status.ToString(), x.Status.ToString(), x.Count)).ToList())],

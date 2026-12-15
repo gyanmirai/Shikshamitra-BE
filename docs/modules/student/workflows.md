@@ -51,10 +51,12 @@ The applicant retains original captured evidence. Finalization retries preserve 
 
 ## Edit the retained form on an active student profile
 
-1. Read the originally attached Registration version and safe current answers through Records Details. New published questions do not retrofit earlier form versions. Inquiry answers stay owned by Admissions.
+1. Open Records Details to read the current layout for each originating offering, with safe current values. History retains the original Registration version and captured answers. Inquiry answers stay owned by Admissions.
 2. Obtain the full form snapshot with existing Records read/change-create authority. Protected or masked fields remain read-only; eligible mapped and school-specific questions share the same retained form rules and dynamic option scope.
 3. Submit changed answers, reason, client key and expected snapshot through the inline form command. Validation, canonical patches, custom value storage and one actor/time/before/after audit commit atomically and apply immediately, without changing generic approval policy.
 4. Read the resulting Applied audit from the existing Changes history API. The original submitted form remains immutable; conditional hidden custom answers remain stored, and guardian changes retain their configured access-review handoff.
+
+The Profile Details screen uses the retained form for eligible family fields. Student Setup continues to use the scoped Records division-change commands for enrolled students. Those commands and generic Records changes retain their existing authorization and approval policies.
 
 ## Deliver student and parent credentials
 
@@ -111,6 +113,8 @@ The down migration permits an untouched-feature rollback but rejects removal onc
 4. Approved guardian changes create the required access review and apply the school's captured SuspendUntilReview/KeepUntilReview choice. Guardian resolution verifies identity and the selected relationship.
 5. Documents/IDs issue immutable student/template snapshots. Reprints reuse the issued number; duplicates and void actions preserve their own history and reasons. Leaving issuance references the matching approved/effective exit.
 
+A Student Profile division request moves a current active enrollment within its existing class and academic year, preserving the roll number. The school Placement policy still selects direct application or independent approval. An occupied or reserved roll number or a full target division blocks the move. Previously saved placement requests and roll-number batch history retain their existing review and audit paths.
+
 ## Complete year-end and returns
 
 | Step | Behavior |
@@ -141,11 +145,17 @@ Admission finalization links a Student and an onboarding case without creating o
 
 Applicable required documents and fee-structure selection may be deferred from Admissions into Onboarding. Activation requires confirmed admission, verified required workflow documents, Class/Division placement, assigned GR and Roll numbers, and configured approval. Fee assignment and payment are optional for activation and completion. A fee choice saved in Admissions with payment evidence and no collection deferral satisfies fee confirmation automatically when Finance verifies the matching obligations are fully settled; Onboarding Fees is then read-only and complete without another confirmation. Unconfirmed fees remain separately pending in the Fees queue, outside mandatory readiness. Staff can still explicitly confirm a published structure before activation; later fee assignment belongs to Finance. Waivers and manual document-complete overrides cannot satisfy required evidence. Existing Admissions validation owns required profile data; legacy blanket family, medical, contact and service-consent settings do not add requirements to an Offering snapshot.
 
-Fee selection and confirmation save admission intent only. Onboarding does not assign Finance obligations, create dues, collect payments or wait for first payment before activation, completion or credentials. Finance source and APIs remain unchanged.
+Fee selection and confirmation save admission intent. At activation, Finance binds existing prepared fees and can [prepare and assign a saved Admissions selection with deferred collection](../finance/references/admission-fee-collection.md#one-ledger-and-lifecycle-handoff). Onboarding does not wait for payment before activation, completion or credentials.
 
-GR and Roll assignment are separate commands. GR assignment does not require Roll; Roll assignment does not require a GR series. GR duplicates are rejected across boards. Roll uniqueness is academic year, Class and Division, starting at 1, so the same Roll is allowed in different divisions. First manual GR assignment needs no correction reason; later GR corrections require one. Exact GSEB school-level uniqueness and promotion policy remain backlog.
+GR and Roll assignment are separate commands. GR assignment does not require Roll, and Roll assignment does not require a GR series. A published GR scope makes numbers unique within a school section or across all sections of the selected board. School sections with the same name share the board's GR scope across mediums and academic years. A board keeps school-wide duplicate checks until a scoped series is published for that board. Publishing a scope that would contain duplicate numbers fails with the conflicting number and sections. Existing numbers remain assigned. Roll uniqueness is academic year, Class and Division, starting at 1, so the same Roll is allowed in different divisions. Manual GR numbers in Onboarding must match the configured prefix, digit padding, suffix, starting number and maximum when configured. First manual GR assignment needs no correction reason. Later GR corrections require one.
 
-GR and Roll settings are saved as Draft and then Published. Published edits create a new Draft version; published and superseded history remains immutable. Unassigned numbers use the currently published applicable numbering rule; requirements snapshots do not freeze an unselected number format. Existing assigned numbers are not renumbered by publication.
+With an applicable published GR series, staff can enter a GR number when the school-wide assignment mode permits manual assignment. The stored per-series `manualEntryAllowed` field is retained for configuration compatibility and has no effect on assignment.
+
+Once enrolled, an assigned GR number is permanent. To correct an assigned roll in Student Setup, authorized staff enter an unused number with a reason when manual numbering is enabled and the roll is unlocked. The school Placement policy applies it directly or sends it for Records approval. The completed onboarding case retains the original roll, and Student Setup displays the accessible active enrollment's current roll. Pre-enrollment assignment and the approved division numbering batch keep their own workflows.
+
+GR and Roll settings are saved as Draft and then Published. Published edits create a new Draft version, and published and superseded rule contents stay immutable. A replacement must change academic coverage or numbering settings. A same-priority overlap with another published rule also blocks publication and leaves the draft editable. Unassigned numbers use the currently published applicable numbering rule. Requirements snapshots do not freeze an unselected number format, and publication does not renumber existing assignments.
+
+Staff with delete access can remove an unused GR series or draft from the settings scope where it was saved. Historical allocations, counters from prior assignment, and newer versions that depend on the rule block deletion. Deleting an unused published rule does not republish a previous version. Roll Number settings do not expose this action.
 
 GR and Roll locks are independent policies for a selected division group. They lock identifiers rather than Division placement. Operators with Onboarding Add/Update and access to the selected division may lock; Unlock additionally requires database-resolved configured administrator membership, the existing Repair action and an audited reason. A new entrant into a locked group receives the next automatic GR and division Roll even if the school's ordinary mode is manual. Placement remains editable; a preserved locked Roll cannot move into a conflicting occupied number.
 
@@ -216,7 +226,7 @@ Existing applications retain their frozen runtime; the internal Student Records 
 ### Start a special-track Registration
 
 1. Staff with Applications Start authority choose an active/open/published-ready special Registration offering within their tenant and academic scope.
-2. Capture applicant and Father/Mother identity; resolve scoped saved-parent email/mobile matches and explicitly confirm the family and source parent for a sibling, or record a separate-family reason when applicable.
+2. Capture applicant identity and the Father/Mother contact, including a valid mobile and required email. The drawer checks for scoped parent matches when both contact fields are valid. Staff confirms the family and source parent for a sibling or records a separate-family reason. If the confirmed parent matches by mobile and has no saved email, the entered email becomes the contact for this application's Registration.
 3. Retain the same request ID across retries; the transaction creates/links the family, creates one applicant and reserved Student identity, and starts at the workflow's Registration Form stage without an Inquiry.
 4. Start without a counsellor assignment; handling staff are recorded by each action.
 5. Continue through the offering's frozen common Form/evidence/decision/finalization and Onboarding stages; special entry is not automatic approval.
@@ -280,7 +290,7 @@ Older unfinalized parent-only records recover ownership from the saved Inquiry d
 This recovery never rewrites confirmed sibling sources, returning/existing Student profiles or legacy guardian records.
 For a new reserved Student, a legacy Father/Mother default with no parent-flow provenance or explicit family-contact request may resolve to the already saved primary Guardian when neither parent profile exists. This only sets the new Student's main contact; it does not relabel the adult, rewrite the applicant/inquiry, or grant portal access. Explicit choices, sibling proofs, other-guardian labels and existing Student mappings retain strict validation.
 Finalization preview projects supported profile fields in memory for unambiguous new legacy identities. An unresolvable selection adds the `family_contact` blocker before saving; reading preview does not change applicant data or concurrency. Typed-parent records keep their existing accepted-answer recovery during finalization.
-Public inquiry cannot submit trusted sibling confirmation.
+Anonymous public inquiry cannot submit trusted sibling confirmation. On the copied link, a parent with active access to an existing child can sign in, review the eligible children on that account, and submit the new inquiry as a sibling. Confirmed membership preserves the new child's submitted parent details and the existing family's records and access.
 Legacy mobile-only family linking remains compatible and does not acquire the new trusted confirmation automatically.
 
 ## Inquiry and application runtime
@@ -305,6 +315,14 @@ Reminder inputs retain an absolute offset-bearing instant, and new scheduled tas
 For previously shifted tasks, the current-reminder projection can recover an original offset only through exact task-ID history; existing database rows are not migrated or repaired by this read.
 Once the inquiry is handed off, its details and qualification remain locked and the linked active application owns subsequent follow-up commands.
 
+## Apply a new admission form version
+
+1. Edit the published form to create or resume its draft. Staff can add, update and remove school-defined questions. The server protects saved system questions, including their wording, translations, choices and position.
+2. Review changes and each affected class. Save and apply switches linked offerings together after the server rechecks access, versions and dependent rules.
+3. A saved Inquiry keeps its Inquiry form, Registration form and workflow. Direct Registration selects its versions when the application starts. Existing public links open the reviewed Inquiry version for the selected offering.
+4. A legacy Registration can collect missing date of birth or gender when its binding is absent or safely editable. Conditional, read-only or incompatible questions still require a configuration fix. Staff can correct missing applicant identity before an earlier age check. Submission and finalization validate actual identity values.
+5. Finalized students can complete newly required profile details under the existing Records access and audit rules. Each original admission submission remains available in History.
+
 ## Configure and publish a workflow
 
 1. Create a draft identity and, optionally, its stages and routes in the same request. Blank workflow setup creates an empty draft identity before the journey is configured. A selected template's published Registration form is attached to its Form stage. The workflow may also store a published Inquiry form as a default for future Offerings; it does not replace the Offering's own Inquiry form reference. Clone, new-version, and rollback operations preserve this default.
@@ -327,8 +345,7 @@ Every new form version carries an Inquiry or Registration purpose. Clone and new
    `DraftId`; workflow-list clients should offer a direct link to that draft. Version creation uses
    the workflow-family publication lock so concurrent requests cannot create duplicate drafts.
    Independent clones use a distinct workflow code and default to `[Workflow Name] Copy`, then
-   `[Workflow Name] Copy 2`, and so on when that name is already reserved. Existing Offerings and
-   Applications continue to use their pinned Published, Superseded, or Archived version.
+   `[Workflow Name] Copy 2`, and so on when that name is already reserved. Staff review the changes and affected offerings before applying a version. Each offering keeps its activation state. Saved inquiries and applications continue on their assigned versions.
 8. Historical scheduled records do not auto-publish. An explicit publish request revalidates and
    publishes an eligible historical schedule immediately, preserving its existing audit history.
 9. Archive a Published or Superseded version only when the existing usage rule permits it.
@@ -364,7 +381,10 @@ An **Admission decision** stage retains enum value Approval (7). Approve, Waitli
 
 The user workbench exposes All, Pending, Complete and Ongoing progress filters. Progress follows appointment timing and saved result evidence, independently of internal action queues and stage completion; see the [assessment API contract](./api.md#assessment-endpoints). Complete does not automatically advance the workflow. Completed-stage attempts remain readable within tenant and academic scope.
 
-The combined workbench no longer requires selecting an Offering/stage before reading applicants. Create one shared exam, individual interview or group interview with explicit Offering/stage links and an Institute room. Preview eligibility and shared seats/slots, adjust the selected candidates and confirm once; new arrivals remain unbooked. Individual appointments retain per-applicant times and workflow rules. Existing sessions support the same preview/confirmation for additional bookings. Room approvals remain owned by Room Management and held bookings cannot be conducted before approval. Rescheduling replaces the reservation under its normal approval rules; bulk cancellation explicitly releases unstarted attempts and the resource atomically. Online assessment remains backlog scope. See [the shared-session API contract](./api.md#shared-school-sessions-and-confirmed-booking).
+Reusable assessment slots save a name, assessment type, and a school-local time window. An assignment supplies a date and Institute room, derives Offering/stage links from the authorized selected applicants, and checks the room before confirmation. Further applicants for the same slot, date and room join the existing assignment subject to capacity. Other overlapping reservations are blocked. Group capacity uses the room's usable seats. Individual interviews require an interviewer and use successive 15-minute appointments. Editing the reusable slot applies to future assignments and preserves existing dated schedules.
+Deleting an unused slot removes it from future assignments. A slot linked to any dated session remains available in Settings, including when the session is canceled.
+
+The workbench remains scoped to the authorized applicants. Confirm only explicitly selected candidates with current versions. Room approvals remain owned by Room Management and held bookings wait for approval. Rescheduling replaces a changed reservation under its normal approval rules. Bulk cancellation releases unstarted attempts and the reservation atomically. Existing dated bookings remain supported. Online assessment remains backlog scope. See [the assessment API contract](./api.md#assessment-endpoints).
 
 Metadata-only name/capacity edits preserve an existing room reservation and its approval. Changing room, time or interviewer creates a replacement under normal approval rules. A legacy session can adopt an Institute room while retaining its original Offering/stage, booked attempts and history. Individual interview capacity counts sequential appointments; it is not limited by the room's simultaneous seat count.
 
@@ -379,7 +399,7 @@ Resource coordination has a precise boundary: Assessment writes check the curren
    When Documents comes before Registration, accepted evidence can advance a Draft application to the next configured stage without filling/submitting the form. Draft readiness and the advance command both enforce evidence and routing; they do not use Onboarding deferral for missing, pending, rejected or replaced required evidence.
 5. Finalize an Approved completed journey; link accepted evidence to the Student in the finalization unit of work and continue operational Onboarding. Mapped uploads can satisfy corresponding onboarding documents; unmet onboarding requirements retain their scoped upload flow.
 
-`standardIds: null` or omitted means All classes. Selected IDs must be nonempty, unique and tenant-local. Conditional requirement configuration and physical-original/evidence-mode setup are not offered in the supported editor.
+`standardIds: null` or omitted means All classes. Selected IDs must be nonempty, unique and tenant-local. Document verification collects uploads. Its optional `requirePhysicalOriginal` flag adds a separate onboarding check to the frozen, applicable requirement.
 
 ## Check eligibility
 
@@ -423,7 +443,7 @@ Seat is not selectable in new workflow drafts. Published workflow versions and a
 
 For those historical journeys, capacity, expiry, and waitlist facts remain server-computed. Confirm, renew, release, promote, or adjust capacity only when the returned server capability permits it; every action records immutable history. Staff should refresh and retry after a concurrency conflict instead of overwriting a newer allocation decision.
 
-Admission Offering details no longer configure rooms or show admission capacity. Staff/public Inquiry and Registration intake are independent of room and historical Seat-pool occupancy. Historical Seat-stage actions still govern their own later workflow step; actual Student Setup division placement still enforces division strength and live reservations. Shared division-derived class capacity remains future backlog only.
+Admission Offering details no longer configure rooms or show admission capacity. Staff/public Inquiry and Registration intake are independent of room and historical Seat-pool occupancy. Historical Seat-stage actions still govern their own later workflow step. Student Setup saves the selected division without holding a seat. Activation checks current capacity against active enrollments, and staff select another available division if it is full. Shared division-derived class capacity remains future backlog only.
 ## Student dashboard reads
 
 1. Authenticate with Dashboard.View; resolve an active user and role membership from the tenant database.
@@ -454,3 +474,11 @@ No delete endpoint, grant reseeding, administrator impersonation, schema migrati
 
 Progress belongs to the academic year and is shared between authorized staff.
 Hidden deferrals survive partial-permission saves, and stale writes require a refresh.
+
+## Student Diary
+
+1. Staff opens Academic → Curriculum → Student Diary, searches within their allowed students, and selects a student.
+2. Class teachers and school admins may post general or subject remarks. Subject teachers select one of their assigned subjects.
+3. The author can edit until a linked parent acknowledges or comments. A parent may acknowledge and add one comment independently; either action blocks staff edits.
+4. Once a parent acts, the author can withdraw and post a replacement. Family accounts see a withdrawal notice and a link to the replacement; the original text remains in staff history.
+5. All linked parents see the same action state. Students see remarks and family follow-up read-only. Opening the module refreshes current state; there are no alerts in the first release.

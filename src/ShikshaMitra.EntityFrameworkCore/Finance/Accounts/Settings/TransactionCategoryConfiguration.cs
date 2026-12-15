@@ -12,17 +12,25 @@ public class TransactionCategoryConfiguration : IEntityTypeConfiguration<Transac
 		builder.ToTable("Finance_TransactionCategories", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 		builder.Ignore(x => x.IsSystemCategory);
+		builder.Ignore(x => x.RevisionReason);
 
 		builder.Property(x => x.Code).HasMaxLength(AccountSettingConsts.MaxCodeLength);
 		builder.Property(x => x.NormalizedCode).HasMaxLength(AccountSettingConsts.MaxCodeLength);
 		builder.Property(x => x.Name).IsRequired().HasMaxLength(AccountSettingConsts.MaxNameLength);
 		builder.Property(x => x.NormalizedName).HasMaxLength(AccountSettingConsts.MaxNameLength);
+		builder.Property(x => x.TransactionDisplayNameOverride).HasMaxLength(AccountSettingConsts.MaxNameLength);
 		builder.Property(x => x.Description).HasMaxLength(AccountSettingConsts.MaxDescriptionLength);
 		builder.Property(x => x.DeactivationReason).HasMaxLength(AccountSettingConsts.MaxDeactivationReasonLength);
 
-		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.CategoryType, x.NormalizedCode }).IsUnique();
+		const string currentFilter = "\"IsDeleted\" = false AND \"SupersededAt\" IS NULL";
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.CategoryType, x.NormalizedCode })
+			.IsUnique().HasFilter("\"SupersededAt\" IS NULL");
 		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.CategoryType, x.NormalizedName })
-			.IsUnique().HasFilter("\"IsDeleted\" = false");
+			.IsUnique().HasFilter(currentFilter);
+		builder.HasIndex(x => new { x.RevisionFamilyId, x.Version }).IsUnique()
+			.HasDatabaseName("IX_Finance_TransactionCategories_FamilyVersion");
+		builder.HasIndex(x => x.RevisionFamilyId).IsUnique().HasFilter(currentFilter)
+			.HasDatabaseName("IX_Finance_TransactionCategories_CurrentFamily");
 		builder.HasOne<AccountHead>()
 			.WithMany()
 			.HasForeignKey(x => x.DefaultAccountHeadId)

@@ -23,7 +23,7 @@ public static class HrOperationalTableQuery
 		throw HrReportingEngine.Invalid("This table source did not return a complete page contract.");
 	}
 	public static JsonElement Envelope(string table, JsonElement original, List<HrOperationalTableRow> selected,
-		List<HrOperationalTableRow> matching, int offset, int size, List<HrReportFieldDto> columns)
+		List<HrOperationalTableRow> matching, int offset, int size, List<HrReportFieldDto> columns, bool includeSalaryTotals = true)
 	{
 		var envelope = JsonNode.Parse(original.GetRawText())!.AsObject();
 		var key = envelope.ContainsKey("items") ? "items" : envelope.ContainsKey("employees") ? "employees" : "rows";
@@ -34,13 +34,16 @@ public static class HrOperationalTableQuery
 		if (envelope.ContainsKey("totalPages")) envelope["totalPages"] = Math.Max(1, (int)Math.Ceiling((double)matching.Count / size));
 		if (envelope.ContainsKey("pageSize")) envelope["pageSize"] = size;
 		if (envelope.ContainsKey("hasMore")) envelope["hasMore"] = offset + size < matching.Count;
-		if (table == "hr-salary-documents")
+		if (table == "hr-salary-documents" && includeSalaryTotals)
 		{
-			// Salary previews label these as displayed-row totals. Unavailable values stay absent.
+			// The register describes the complete selection, while statements retain page totals.
+			var isRegister = envelope["dataSource"]?.GetValue<string>() == HrReportDataSources.PayrollRegister;
+			var totalsPopulation = isRegister ? matching : selected;
+			if (isRegister) envelope["totalsLabel"] = "Included finalized payroll totals";
 			var totals = new Dictionary<string, decimal>();
 			foreach (var id in columns.Where(column => column.Type is "number" or "money").Select(column => column.Id))
 			{
-				var values = selected.Select(row => row.Values.GetValueOrDefault(id)).Select(value =>
+				var values = totalsPopulation.Select(row => row.Values.GetValueOrDefault(id)).Select(value =>
 					decimal.TryParse(Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Number,
 						System.Globalization.CultureInfo.InvariantCulture, out var number) ? (decimal?)number : null).Where(value => value.HasValue).ToList();
 				if (values.Count > 0) totals[id] = values.Sum()!.Value;

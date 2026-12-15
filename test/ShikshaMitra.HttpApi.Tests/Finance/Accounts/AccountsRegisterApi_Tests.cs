@@ -97,14 +97,11 @@ public class AccountsRegisterApi_Tests(FinanceRoutingApiTestFactory factory) : S
         var firstSorted = await ReadPageAsync(url + "&sortBy=amount&sortDescending=false&pageSize=1");
         firstSorted.TotalCount.ShouldBe(2); firstSorted.Items.Single().Amount.ShouldBe(5m);
         (await ReadPageAsync(url + "&sortBy=amount&sortDescending=false&pageSize=1&page=2")).Items.Single().Amount.ShouldBe(12.34m);
-        if (direction == "expense")
-        {
-            var byPaymentMethod = url + $"&paymentMethod={(int)PaymentMethodEnum.BankTransfer}&sortBy=amount&sortDescending=false&pageSize=1";
-            (await ReadPageAsync(byPaymentMethod)).TotalCount.ShouldBe(2);
-            (await ReadPageAsync(byPaymentMethod + "&page=2")).Items.Single().Amount.ShouldBe(12.34m);
-            (await ReadPageAsync(url + $"&paymentMethod={(int)PaymentMethodEnum.Cash}")).TotalCount.ShouldBe(0);
-            (await Client.GetAsync(url + "&paymentMethod=99")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        }
+        var byPaymentMethod = url + $"&paymentMethod={(int)PaymentMethodEnum.BankTransfer}&sortBy=amount&sortDescending=false&pageSize=1";
+        (await ReadPageAsync(byPaymentMethod)).TotalCount.ShouldBe(2);
+        (await ReadPageAsync(byPaymentMethod + "&page=2")).Items.Single().Amount.ShouldBe(12.34m);
+        (await ReadPageAsync(url + $"&paymentMethod={(int)PaymentMethodEnum.Cash}")).TotalCount.ShouldBe(0);
+        (await Client.GetAsync(url + "&paymentMethod=99")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         var byParty = await ReadPageAsync(url + "&sortBy=counterparty&sortDescending=false&pageSize=1");
         byParty.TotalCount.ShouldBe(2);
         byParty.Items.Single().Counterparty.ShouldBe("Another payer");
@@ -233,11 +230,18 @@ public class AccountsRegisterApi_Tests(FinanceRoutingApiTestFactory factory) : S
             };
             receipt.SetFinanceFeeAccount(accountId);
             await services.GetRequiredService<IRepository<FeePaymentReceipt, Guid>>().InsertAsync(receipt, autoSave: true);
+            await services.GetRequiredService<IRepository<PaymentMethodRecord, Guid>>().InsertAsync(
+                PaymentMethodRecord.Create(studentId, collectionId, 42m, at, PaymentMethodEnum.CreditCard,
+                    tenantId: Guid.Parse(TestAuthHandler.TestTenantId), financeFeeAccountId: accountId), autoSave: true);
         });
         var url = $"/api/accounts/register?academicYearId={Factory.SeededAcademicYearId}&direction=income&source=collection&search={reference}";
         var page = await ReadPageAsync(url);
         page.TotalCount.ShouldBe(1); page.Items.Single().FinanceFeeAccountId.ShouldBe(accountId);
         page.Items.Single().StudentName.ShouldBe(applicant); page.Items.Single().Amount.ShouldBe(42m);
+        var creditCardUrl = url + $"&paymentMethod={(int)PaymentMethodEnum.CreditCard}";
+        var cashUrl = url + $"&paymentMethod={(int)PaymentMethodEnum.Cash}";
+        (await ReadPageAsync(creditCardUrl)).Items.Single().Id.ShouldBe(receiptId);
+        (await ReadPageAsync(cashUrl)).TotalCount.ShouldBe(0);
         (await ReadPageAsync(url + ColumnFilters(new { column = "studentIdentity", type = "contains", value = applicant })))
             .TotalCount.ShouldBe(1);
         var legacy = await ReadPageAsync($"/api/accounts/activity?academicYearId={Factory.SeededAcademicYearId}&source=collection&search={reference}");
@@ -261,6 +265,8 @@ public class AccountsRegisterApi_Tests(FinanceRoutingApiTestFactory factory) : S
         var confirmed = await ReadPageAsync(url);
         confirmed.TotalCount.ShouldBe(1); confirmed.Items.Single().Id.ShouldBe(automaticId);
         confirmed.Items.Single().StudentName.ShouldBe(applicant);
+        (await ReadPageAsync(creditCardUrl)).TotalCount.ShouldBe(0);
+        (await ReadPageAsync(cashUrl)).Items.Single().Id.ShouldBe(automaticId);
         (await ReadPageAsync($"/api/accounts/activity?academicYearId={Factory.SeededAcademicYearId}&source=collection&search={reference}"))
             .TotalCount.ShouldBe(1);
         var automaticDetail = await Client.GetAsync($"/api/accounts/register/collection/{automaticId}?academicYearId={Factory.SeededAcademicYearId}");

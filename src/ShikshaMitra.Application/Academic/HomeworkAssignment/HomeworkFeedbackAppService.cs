@@ -76,7 +76,13 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 		GetHomeworkSubmissionsFilterDto filter)
 	{
 		var result = await ReadSubmissionsAsync(academicMediumId, filter, studentId);
-		return result.Data.SingleOrDefault() ?? throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+		var submission = result.Data.SingleOrDefault()
+			?? throw new BusinessException(HomeworkAssignmentErrorCodes.AccessDenied);
+		if (submission.Status == (int)SubmissionStatus.Draft)
+			throw new BusinessException("ShikshaMitra.Submission:NotSubmittedYet")
+				.WithData("StudentId", studentId)
+				.WithData("HomeworkId", filter.HomeworkId);
+		return submission;
 	}
 
 	private async Task<HomeworkSubmissionsResponseDto> ReadSubmissionsAsync(Guid academicMediumId,
@@ -203,9 +209,9 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 				EvaluationStatus = GetEvaluationStatus(submission?.Status, submission?.Feedback),
 				FeedbackStatus = string.IsNullOrWhiteSpace(submission?.Feedback) ? "Feedback Pending" : "Feedback Added",
 				Percentage = CalculatePercentage(submission?.Marks, submission?.TotalMarks ?? taskRubricTotalMarks),
-				SubmittedContent = submission?.SubmittedContent,
-				SubmittedDocumentUrl = submission?.SubmittedDocumentUrl,
-				OriginalFileName = submission?.OriginalFileName,
+				SubmittedContent = submission?.Status == SubmissionStatus.Draft ? null : submission?.SubmittedContent,
+				SubmittedDocumentUrl = submission?.Status == SubmissionStatus.Draft ? null : submission?.SubmittedDocumentUrl,
+				OriginalFileName = submission?.Status == SubmissionStatus.Draft ? null : submission?.OriginalFileName,
 				SubmissionAttachments = SubmissionAttachmentMapper.Map(submission)
 			};
 
@@ -242,7 +248,7 @@ public class HomeworkFeedbackAppService : ApplicationService, IHomeworkFeedbackA
 		{
 			TotalStudents = submissions.Count,
 			Submitted = submissions.Count(s => s.Status is (int)SubmissionStatus.Submitted or (int)SubmissionStatus.Late or (int)SubmissionStatus.Reviewed or (int)SubmissionStatus.NeedsReview),
-			NotSubmitted = submissions.Count(s => s.Status == (int)SubmissionStatus.NotSubmitted),
+			NotSubmitted = submissions.Count(s => s.Status is (int)SubmissionStatus.NotSubmitted or (int)SubmissionStatus.Draft),
 			Reviewed = submissions.Count(s => s.Status == (int)SubmissionStatus.Reviewed),
 			NeedsReview = submissions.Count(s => s.Status is (int)SubmissionStatus.Submitted or (int)SubmissionStatus.Late or (int)SubmissionStatus.NeedsReview),
 			Late = submissions.Count(s => s.Status == (int)SubmissionStatus.Late),

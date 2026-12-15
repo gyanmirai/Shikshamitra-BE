@@ -7,8 +7,6 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Examination.Exams.Dtos;
 using ShikshaMitra.Academic.Examination.Settings;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.Students;
-using ShikshaMitra.Students.StudentEnrollments;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 
@@ -45,9 +43,8 @@ public partial class ExamAppService
             .Select(assignment => new { assignment.SubjectId, GroupId = assignment.ElectiveGroupId!.Value }));
         var groupsBySubject = assignments.GroupBy(assignment => assignment.SubjectId)
             .ToDictionary(group => group.Key, group => group.First().GroupId);
-        var eligibleStudents = (await studentRepository.GetQueryableAsync()).Where(student => student.DivisionId.HasValue &&
-            divisionIds.Contains(student.DivisionId.Value) && student.Status == StudentLifeCycleStatusEnum.Enrolled &&
-            student.AdmissionApprovalStatus == StudentEnrollmentApprovalState.Approved && !student.IsDeleted).Select(student => student.Id);
+        var eligibleStudents = (await GetEnrolledExamStudentsQueryAsync(exam.StandardId, divisionIds))
+            .Select(student => student.Id);
         var marks = (await examMarkRepository.GetQueryableAsync()).Where(mark => mark.ExamId == exam.Id &&
             subjectIds.Contains(mark.SubjectId) && divisionIds.Contains(mark.DivisionId) && mark.MarksObtained.HasValue && eligibleStudents.Contains(mark.StudentId));
         var conditions = new List<Expression<Func<ExamMark, bool>>>();

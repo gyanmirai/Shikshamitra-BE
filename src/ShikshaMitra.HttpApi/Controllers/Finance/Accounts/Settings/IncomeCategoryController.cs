@@ -72,4 +72,9 @@ public class IncomeCategoryController(ITransactionCategoryAppService incomeCateg
 	public Task<PagedResultDto<AccountSettingVersionHistoryItemDto>> GetVersionHistoryAsync(Guid incomeCategoryId,
 		[FromQuery] int skipCount = 0, [FromQuery] int maxResultCount = 50) =>
 		incomeCategoryAppService.GetVersionHistoryAsync(incomeCategoryId, TransactionType.Income, skipCount, maxResultCount);
+
+	[HttpGet("{incomeCategoryId:guid}/version-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_IncomeCategory.Edit)]
+	public Task<TransactionCategoryVersionImpactResponse> GetVersionImpactAsync(Guid incomeCategoryId) =>
+		incomeCategoryAppService.GetVersionImpactAsync(incomeCategoryId, TransactionType.Income);
 }

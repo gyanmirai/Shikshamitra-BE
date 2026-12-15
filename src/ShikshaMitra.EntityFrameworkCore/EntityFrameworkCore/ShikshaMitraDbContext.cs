@@ -14,6 +14,7 @@ using Volo.Abp.FeatureManagement.EntityFrameworkCore;
 using Volo.Abp.Identity;
 using Volo.Abp.Identity.EntityFrameworkCore;
 using Volo.Abp.OpenIddict.EntityFrameworkCore;
+using Volo.Abp.PermissionManagement;
 using Volo.Abp.PermissionManagement.EntityFrameworkCore;
 using Volo.Abp.SettingManagement.EntityFrameworkCore;
 using Volo.Abp.TenantManagement;
@@ -51,6 +52,9 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 	public DbSet<Tenant> Tenants { get; set; }
 	public DbSet<TenantConnectionString> TenantConnectionStrings { get; set; }
 
+	public DbSet<StaffServiceBookEntry> StaffServiceBookEntries { get; set; }
+	public DbSet<StaffDocumentVersion> StaffDocumentVersions { get; set; }
+
 	// ───────────────────────────────────────────────
 	// OnModelCreating
 	// ───────────────────────────────────────────────
@@ -60,6 +64,11 @@ public partial class ShikshaMitraDbContext(DbContextOptions<ShikshaMitraDbContex
 
 		// ABP module configurations
 		builder.ConfigurePermissionManagement();
+		// Preserve uniqueness for unscoped definitions after ABP adds the nullable resource name.
+		builder.Entity<PermissionDefinitionRecord>()
+			.HasIndex(x => new { x.ResourceName, x.Name })
+			.IsUnique()
+			.AreNullsDistinct(false);
 		builder.ConfigureSettingManagement();
 		builder.ConfigureBackgroundJobs();
 		builder.ConfigureAuditLogging();

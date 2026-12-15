@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Reports;
@@ -15,6 +16,7 @@ namespace ShikshaMitra.Finance.Reports;
 public class FinanceReportExportBackgroundJob(
     FinanceReportGenerator reportGenerator,
     FinancePdfService pdfService,
+    FinanceReportBrandingReader brandingReader,
     FinanceExcelService excelService,
     IHrReportExportJobRepository jobRepository,
     IBlobContainer blobContainer,
@@ -44,7 +46,13 @@ public class FinanceReportExportBackgroundJob(
             byte[] fileBytes;
             if (string.Equals(args.Request.Format, "pdf", StringComparison.OrdinalIgnoreCase))
             {
-                fileBytes = await pdfService.GenerateReportPdfAsync(data);
+                var scope = args.ExecutionScope.Pdf;
+                var outstanding = args.ExecutionScope.OutstandingReport;
+                var branding = scope == null && outstanding != null
+                    ? await brandingReader.ReadAsync(args.TenantId, args.Request.Filters.AcademicYearIds?.FirstOrDefault(),
+                        outstanding.BoardId, outstanding.MediumId, outstanding.OrganizationId)
+                    : await brandingReader.ReadAsync(args.TenantId, scope?.Identity);
+                fileBytes = await pdfService.GenerateReportPdfAsync(data, branding, scope);
             }
             else
             {

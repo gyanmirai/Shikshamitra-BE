@@ -35,43 +35,6 @@ public partial class CompensationRevisionAppService(
 	IClock clock, IEmployeeAuthorizationService employeeAuthorizationService, EmployeeStatutoryProfileAppService profileService,
 	EmployeeStatutoryProfileResolver profileResolver, PfEligibilityResolver pfEligibility) : ApplicationService, ICompensationRevisionAppService
 {
-	public async Task<CompensationRevisionListDto> GetListAsync(Guid employeeId)
-	{
-		await CheckReadAccessAsync(employeeId);
-		var revisions = await asyncExecuter.ToListAsync(
-			(await revisionRepository.GetQueryableAsync())
-				.Where(x => x.EmployeeId == employeeId)
-				.OrderByDescending(x => x.EffectiveMonth)
-				.ThenByDescending(x => x.RevisionNumber));
-		var readiness = await activationReadinessService.GetAsync(employeeId);
-		return new CompensationRevisionListDto
-		{
-			Items = await MapManyAsync(revisions, await CanViewAuditAsync(), readiness)
-		};
-	}
-
-	public async Task<CompensationRevisionDto?> GetEffectiveAsync(Guid employeeId, DateTime month)
-	{
-		await CheckReadAccessAsync(employeeId);
-		var effectiveMonth = NormalizeMonth(month);
-		var revision = await asyncExecuter.FirstOrDefaultAsync(
-			(await revisionRepository.GetQueryableAsync())
-				.Where(x => x.EmployeeId == employeeId && x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= effectiveMonth)
-				.OrderByDescending(x => x.EffectiveMonth)
-				.ThenByDescending(x => x.RevisionNumber));
-		return revision == null
-			? null
-			: await MapAsync(revision, await CanViewAuditAsync(), await activationReadinessService.GetAsync(employeeId));
-	}
-
-	private async Task CheckReadAccessAsync(Guid employeeId)
-	{
-		if (!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.View) &&
-			!await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.Manage))
-			throw new AbpAuthorizationException("Salary history requires compensation View or Manage permission.");
-		await employeeAuthorizationService.CheckEmployeeScopeAccessAsync(employeeId);
-	}
-
 	[Volo.Abp.Uow.UnitOfWork(true)]
 	public virtual async Task<CompensationRevisionDto> SaveAsync(Guid employeeId, SaveEmployeeCompensationDto input)
 	{
@@ -191,42 +154,6 @@ public partial class CompensationRevisionAppService(
 		return result;
 	}
 
-	private static PayrollStatutoryProfile? NormalizeProfile(PayrollStatutoryProfile? profile) => profile == null ? null : profile with
-	{
-		VersionId = null, EffectiveMonth = default,
-		PfNumber = EmployeeStatutoryProfileVersion.NormalizeNumber(profile.PfNumber), UanNumber = EmployeeStatutoryProfileVersion.NormalizeNumber(profile.UanNumber),
-		EsicInsuranceNumber = EmployeeStatutoryProfileVersion.NormalizeNumber(profile.EsicInsuranceNumber),
-		PfDisabledReason = profile.ApplyPf ? null : profile.PfDisabledReason?.Trim(), EsicDisabledReason = profile.ApplyEsic ? null : profile.EsicDisabledReason?.Trim()
-	};
-	private static void EnsureCalculationCanBeSaved(SalaryTemplateCalculationDto calculation)
-	{
-		if (calculation.PfEligibility is { CanSave: false } decision)
-			throw new BusinessException("HR:Payroll:PfEnrollmentBlocked").WithData("issueCode", decision.IssueCode!);
-		if (!calculation.TargetResult.IsExact && !calculation.TargetResult.IsExplainedByEnrollment)
-		{
-			throw new BusinessException("HR:Payroll:CompensationTargetNotExact")
-				.WithData("difference", calculation.TargetResult.Difference);
-		}
-		if (!calculation.EmployeeStateInsurance.CanCalculate)
-		{
-			throw new BusinessException("HR:Payroll:CompensationStatutoryCalculationBlocked")
-				.WithData("issueCodes", calculation.EmployeeStateInsurance.IssueCodes.Concat(calculation.Warnings).Distinct().ToArray());
-		}
-		var blockingIssues = calculation.EmployeeStateInsurance.IssueCodes.Where(code =>
-			code is EsiStatutoryCalculator.EnrollmentReviewIssue or EsiStatutoryCalculator.InsuranceNumberIssue or
-				EsiStatutoryCalculator.BasicComponentIssue or EsiStatutoryCalculator.WageClassificationIssue or EsiStatutoryCalculator.EstablishmentInactiveIssue or
-				EsiStatutoryCalculator.DisabilityReliefEvidenceIssue).ToList();
-		if (calculation.EmployeeStateInsurance.RegistrationPending)
-		{
-			blockingIssues.Remove(EsiStatutoryCalculator.InsuranceNumberIssue);
-		}
-		if (blockingIssues.Count > 0)
-		{
-			throw new BusinessException("HR:Payroll:CompensationStatutoryCalculationBlocked")
-				.WithData("issueCodes", blockingIssues);
-		}
-	}
-
 	private async Task InsertLinesAsync(EmployeeCompensationRevision revision, SalaryTemplateCalculationDto calculation)
 	{
 		var inputs = calculation.Earnings.Select(x => (Line: x, IsEarning: true))
@@ -242,128 +169,6 @@ public partial class CompensationRevisionAppService(
 		await lineRepository.InsertManyAsync(lines, autoSave: false);
 	}
 
-	private async Task EnsureNoLockedPayrollAsync(Guid employeeId, DateTime effectiveMonth)
-	{
-		var locked = await payrollSnapshotRepository.GetListAsync(x => x.EmployeeId == employeeId && x.IsLocked);
-		if (locked.Any(x => string.CompareOrdinal(x.MonthYear, effectiveMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture)) >= 0))
-		{
-			throw new BusinessException("HR:Payroll:CompensationRevisionLockedPayroll")
-				.WithData("effectiveMonth", effectiveMonth.ToString("yyyy-MM", CultureInfo.InvariantCulture));
-		}
-	}
-
-	private async Task<List<CompensationRevisionDto>> MapManyAsync(
-		IReadOnlyList<EmployeeCompensationRevision> revisions,
-		bool includeAudit,
-		EmployeeActivationReadinessDto readiness)
-	{
-		if (revisions.Count == 0)
-		{
-			return [];
-		}
-		var revisionIds = revisions.Select(x => x.Id).ToList();
-		var lines = await lineRepository.GetListAsync(x => revisionIds.Contains(x.RevisionId));
-		var linesByRevision = lines.ToLookup(x => x.RevisionId);
-		var currentMonth = NormalizeMonth(clock.Now);
-		var currentId = revisions.Where(x => x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= currentMonth)
-			.OrderByDescending(x => x.EffectiveMonth).ThenByDescending(x => x.RevisionNumber).FirstOrDefault()?.Id;
-		return revisions.Select(x => Map(x, linesByRevision[x.Id], includeAudit, readiness, currentId, currentMonth)).ToList();
-	}
-
-	private async Task<CompensationRevisionDto> MapAsync(
-		EmployeeCompensationRevision revision,
-		bool includeAudit,
-		EmployeeActivationReadinessDto readiness)
-	{
-		var lines = await lineRepository.GetListAsync(x => x.RevisionId == revision.Id);
-		var currentMonth = NormalizeMonth(clock.Now);
-		var currentId = await asyncExecuter.FirstOrDefaultAsync(
-			(await revisionRepository.GetQueryableAsync())
-				.Where(x => x.EmployeeId == revision.EmployeeId && x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= currentMonth)
-				.OrderByDescending(x => x.EffectiveMonth)
-				.ThenByDescending(x => x.RevisionNumber)
-				.Select(x => (Guid?)x.Id));
-		return Map(revision, lines, includeAudit, readiness, currentId, currentMonth);
-	}
-
-	private static CompensationRevisionDto Map(
-		EmployeeCompensationRevision revision,
-		IEnumerable<EmployeeCompensationRevisionLine> lines,
-		bool includeAudit,
-		EmployeeActivationReadinessDto readiness,
-		Guid? currentId,
-		DateTime currentMonth)
-	{
-		var calculation = TryDeserializeCalculation(revision.CalculationSnapshotJson);
-		var overrides = TryDeserializeOverrides(revision.OverridesJson);
-		return new CompensationRevisionDto
-		{
-			PfEnrollment = calculation?.PfEnrollment ?? new(), PfEligibility = calculation?.PfEligibility,
-			Id = revision.Id,
-			EmployeeId = revision.EmployeeId,
-			RevisionNumber = revision.RevisionNumber,
-			EffectiveMonth = revision.EffectiveMonth,
-			Status = revision.Status switch
-			{
-				CompensationRevisionStatus.Approved => "EFFECTIVE",
-				CompensationRevisionStatus.Superseded => "SUPERSEDED",
-				_ => "LEGACY_NON_EFFECTIVE"
-			},
-			IsCurrent = revision.Id == currentId,
-			IsScheduled = revision.Status == CompensationRevisionStatus.Approved && revision.EffectiveMonth > currentMonth,
-			SalaryBasis = ToContractEnum(revision.SalaryBasis.ToString()),
-			ProtectionPolicy = ToContractEnum(revision.ProtectionPolicy.ToString()),
-			QuotedMonthlyAmount = revision.QuotedMonthlyAmount,
-			ProtectedMonthlyAmount = revision.ProtectedMonthlyAmount,
-			GrossSalary = revision.GrossSalary,
-			NetSalary = revision.NetSalary,
-			EmployerCost = revision.EmployerCost,
-			SourceSalaryTemplateId = revision.SourceSalaryTemplateId,
-			SourceSalaryTemplateVersionId = revision.SourceSalaryTemplateVersionId,
-			SourceSalaryTemplateVersion = revision.SourceSalaryTemplateVersion,
-			PfRuleId = revision.PfRuleId,
-			EsiManagementMode = revision.EsiManagementMode, EsiPolicyId = revision.EsiPolicyId, EsiExternalReason = revision.EsiExternalReason,
-			StatutoryProfile = revision.StatutoryProfile,
-			IsCustomized = overrides.Count > 0,
-			Overrides = overrides,
-			CustomizationReason = revision.CustomizationReason,
-			Warnings = calculation?.Warnings ?? [],
-			EstimatedStatutoryDeductions = calculation?.Deductions.Where(x => x.IsStatutory && !x.Persistable).ToList() ?? [],
-			ActivationReadiness = readiness,
-			CalculationSnapshotJson = includeAudit ? revision.CalculationSnapshotJson : null,
-			CreatorId = includeAudit ? revision.CreatorId : null,
-			SavedByUserId = includeAudit ? revision.ApprovedByUserId : null,
-			SavedAt = includeAudit ? revision.ApprovedAt : null,
-			Lines = lines.OrderBy(x => x.DisplayOrder).Select(x => new CompensationRevisionLineDto
-			{
-				Id = x.Id,
-				ComponentId = x.ComponentId,
-				Name = x.Name,
-				Description = x.Description,
-				Amount = x.Amount,
-				IsEarning = x.IsEarning,
-				SemanticType = ToContractEnum(x.SemanticType.ToString()),
-				Source = ToContractEnum(x.Source.ToString()),
-				DisplayOrder = x.DisplayOrder
-			}).ToList()
-		};
-	}
-
-	private static SalaryTemplateCalculationDto? TryDeserializeCalculation(string json)
-	{
-		try { return JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(json); }
-		catch (JsonException) { return null; }
-	}
-
-	private static List<SalaryRuleOverrideDto> TryDeserializeOverrides(string json)
-	{
-		try { return JsonSerializer.Deserialize<List<SalaryRuleOverrideDto>>(json) ?? []; }
-		catch (JsonException) { return []; }
-	}
-
-	private Task<bool> CanViewAuditAsync() => AuthorizationService.IsGrantedAsync(
-		ShikshaMitraSubmodulePermissions.HR.PayrollManagement_CompensationRevisions.ViewAudit);
-
 	private static DateTime NormalizeMonth(DateTime value) =>
 		DateTime.SpecifyKind(new DateTime(value.Year, value.Month, 1), DateTimeKind.Utc);
 
@@ -373,7 +178,4 @@ public partial class CompensationRevisionAppService(
 		if (Enum.TryParse<TEnum>(normalized, true, out var parsed)) return parsed;
 		throw new BusinessException("HR:Payroll:CompensationRevisionInvalidEnum").WithData("value", value);
 	}
-
-	private static string ToContractEnum(string value) =>
-		string.Concat(value.Select((character, index) => index > 0 && char.IsUpper(character) ? "_" + character : character.ToString())).ToUpperInvariant();
 }

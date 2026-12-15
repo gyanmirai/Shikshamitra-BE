@@ -36,6 +36,8 @@ public class ChargeData
 	public List<string> AvailableActions { get; set; } = [];
 }
 
+public sealed record ChargeCategoryOption(Guid Id, string Name);
+
 public class ChargeListResponse
 {
 	public bool Success { get; set; } = true;

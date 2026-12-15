@@ -11,5 +11,12 @@ public class ChargeCategoryConfiguration : IEntityTypeConfiguration<ChargeCatego
 	{
 		builder.ToTable("Finance_ChargeCategories", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(x => new { x.RevisionFamilyId, x.VersionNumber })
+			.IsUnique()
+			.HasDatabaseName("IX_Finance_ChargeCategories_FamilyVersion");
+		builder.HasIndex(x => x.RevisionFamilyId)
+			.IsUnique()
+			.HasFilter("\"SupersededAt\" IS NULL AND \"IsDeleted\" = false")
+			.HasDatabaseName("IX_Finance_ChargeCategories_CurrentFamily");
 	}
 }

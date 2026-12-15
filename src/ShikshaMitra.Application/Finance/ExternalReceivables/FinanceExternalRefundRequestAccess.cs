@@ -24,7 +24,7 @@ public class FinanceExternalRefundRequestAccess(FinanceExternalSettlementAuthori
 	IFinanceExternalSourceScope sourceScope, FinanceScopeAccessService financeScope,
 	IRepository<FinanceExternalReceivableSourceLink, Guid> links, IRepository<Charge, Guid> charges,
 	IFeeRefundRepository refunds, IRepository<AcademicYear, Guid> years, IRepository<IdentityUser, Guid> identities,
-	IUserScopeAccessService scopeAccess, IPermissionChecker permissions, ICurrentTenant tenant, ICurrentUser user)
+	IFinanceAcademicScopeAccessService scopeAccess, IPermissionChecker permissions, ICurrentTenant tenant, ICurrentUser user)
 	: ITransientDependency
 {
 	public async Task<FinanceExternalSettlementContext> RequireAsync(FeeRefundRequest request, string action)

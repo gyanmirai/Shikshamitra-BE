@@ -16,6 +16,7 @@ public partial class StudentOnboardingAppService
 	public async Task<StudentOnboardingCaseDto> AssignGrNumberAsync(Guid id, AssignStudentOnboardingGrNumberDto input)
 	{
 		using var work = unitOfWorkManager.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
+		await GrNumbers.LockAsync();
 		var item = await GetCaseAsync(id);
 		EnsureConcurrency(item, input.ConcurrencyStamp);
 		var student = await studentRepository.GetAsync(item.StudentId);
@@ -32,34 +33,37 @@ public partial class StudentOnboardingAppService
 			throw new BusinessException(StudentOnboardingErrorCodes.CaseNotEditable).WithData("Reason", "Correct committed identifiers through Student Records.");
 		var config = await configurationManager.GetAsync(item.AcademicYearId);
 		var rule = config?.ResolveRule("grNumber", item, Clock.Now);
-		var series = (config == null ? await seriesRepository.FindAsync(input.NumberSeriesId) : await GetConfiguredSeriesAsync(config, item, true))
+		var series = (config == null ? await seriesRepository.FindAsync(input.NumberSeriesId) :
+			await GrNumbers.GetSeriesAsync(config, rule, item.AcademicYearId, persist: true))
 			?? throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesUnavailable);
 		if (series.Id != input.NumberSeriesId || series.IdentifierType != StudentIdentifierType.GrNumber ||
 			config == null && series.AcademicYearId != item.AcademicYearId || series.StandardId.HasValue && series.StandardId != item.IntendedStandardId)
 			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierSeriesUnavailable);
 		series.EnsureAvailable(Clock.Now);
-		if (manual && config != null && (!rule.HasValue || !OnboardingRuleConfiguration.Boolean(rule.Value, "manualEntryAllowed") ||
-			OnboardingRuleConfiguration.Text(config.Root.GetProperty("grNumber"), "assignmentMode") == "automatic"))
+		if (manual && config?.AllowsManualGrAssignment(item, Clock.Now) == false)
 			throw OnboardingRuleConfiguration.Invalid("Manual GR entry is not allowed by the published rule.");
 		long sequence; string value;
-		var collisionRead = new GrCollisionReadContext();
+		var collisionRead = await GrNumbers.CreateReadAsync(student);
 		if (manual)
 		{
-			sequence = input.ManualSequence ?? 0; value = input.ManualValue!.Trim();
-			if (sequence == 0 && value.StartsWith(series.Prefix, StringComparison.Ordinal) && value.EndsWith(series.Suffix, StringComparison.Ordinal) && value.Length > series.Prefix.Length + series.Suffix.Length)
-				long.TryParse(value.Substring(series.Prefix.Length, value.Length - series.Prefix.Length - series.Suffix.Length), out sequence);
-			if (sequence > 0) { series.AdvancePastManualSequence(sequence); await seriesRepository.UpdateAsync(series, false); }
+			value = input.ManualValue!.Trim();
+			sequence = series.ValidateManualGrNumber(value, input.ManualSequence,
+				rule.HasValue ? OnboardingRuleConfiguration.Number(rule.Value, "startingNumber", 1) : 1);
 		}
 		else
 		{
 			if (!automaticByLock && config != null && OnboardingRuleConfiguration.Text(config.Root.GetProperty("grNumber"), "assignmentMode") == "manual")
 				throw OnboardingRuleConfiguration.Invalid("Enter a GR number under the manual assignment rule.");
-			do { (sequence, value) = series.Allocate(Clock.Now); }
-			while (await GrNumbers.IsInUseAsync(value, student.Id, existing?.Id, collisionRead));
+			(sequence, value) = await GrNumbers.NextAvailableAsync(series, student.Id, existing?.Id, collisionRead, Clock.Now);
 			await seriesRepository.UpdateAsync(series, false);
 		}
 		if (value.Length > 100 || await GrNumbers.IsInUseAsync(value, student.Id, existing?.Id, collisionRead))
 			throw new BusinessException(StudentOnboardingErrorCodes.IdentifierAlreadyAllocated);
+		if (manual)
+		{
+			series.AdvancePastManualSequence(sequence);
+			await seriesRepository.UpdateAsync(series, false);
+		}
 		if (existing == null)
 		{
 			existing = new StudentIdentifierAllocation(GuidGenerator.Create(), CurrentTenant.Id, id, student.Id,

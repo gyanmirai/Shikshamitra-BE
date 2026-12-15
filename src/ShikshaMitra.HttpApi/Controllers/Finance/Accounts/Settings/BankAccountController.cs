@@ -56,6 +56,11 @@ public class BankAccountController : AbpController
 		return _bankAccountAppService.UpdateAsync(bankAccountId, input);
 	}
 
+	[HttpGet("{bankAccountId:guid}/version-impact")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Edit)]
+	public Task<BankAccountVersionImpactResponse> GetVersionImpactAsync(Guid bankAccountId, [FromQuery] string bankName) =>
+		_bankAccountAppService.GetVersionImpactAsync(bankAccountId, bankName);
+
 	[HttpDelete("{bankAccountId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Delete)]
 	public Task DeleteAsync(Guid bankAccountId)
@@ -67,6 +72,11 @@ public class BankAccountController : AbpController
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.ChangeStatus)]
 	public Task<BankAccountResponse> UpdateStatusAsync(Guid bankAccountId, [FromBody] AccountSettingStatusUpdateRequest input) =>
 		_bankAccountAppService.UpdateStatusAsync(bankAccountId, input);
+
+	[HttpPut("{bankAccountId:guid}/default")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.Edit)]
+	public Task<BankAccountResponse> SetDefaultAsync(Guid bankAccountId, [FromBody] SetDefaultBankAccountRequest input) =>
+		_bankAccountAppService.SetDefaultAsync(bankAccountId, input);
 
 	[HttpGet("{bankAccountId:guid}/versions")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Finance.Accounts_Settings_BankAccount.View)]

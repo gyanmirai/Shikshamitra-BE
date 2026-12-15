@@ -13,6 +13,7 @@ public class ConcessionTypeConfiguration : IEntityTypeConfiguration<ConcessionTy
 		builder.ConfigureByConvention();
 		builder.Property(x => x.Name).HasMaxLength(ConcessionTypeConsts.MaxNameLength).IsRequired();
 		builder.Property(x => x.NormalizedName).HasMaxLength(ConcessionTypeConsts.MaxNameLength).IsRequired();
+		builder.Property(x => x.OriginalRequestName).HasMaxLength(ConcessionTypeConsts.MaxNameLength);
 		builder.Property(x => x.Description).HasMaxLength(ConcessionTypeConsts.MaxDescriptionLength);
 		builder.Property(x => x.IsActive).IsRequired().HasDefaultValue(true);
 		builder.Property(x => x.DeactivationReason).HasMaxLength(ConcessionTypeConsts.MaxDeactivationReasonLength);

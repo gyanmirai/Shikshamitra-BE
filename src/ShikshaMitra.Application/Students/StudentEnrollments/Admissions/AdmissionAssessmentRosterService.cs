@@ -164,12 +164,14 @@ public class AdmissionAssessmentRosterService(
 			var matchingStages = AdmissionAssessmentColumnFilters.Apply(rows.Select(summary =>
 			{
 				var attempt = sortAttempts.GetValueOrDefault(summary.Context.Stage.Id);
+				var session = attempt?.SessionId is Guid sessionId ? sessionRows.GetValueOrDefault(sessionId) : null;
 				return new AdmissionAssessmentColumnFilterRow
 				{
 					StageId = summary.Context.Stage.Id,
 					ApplicationNumber = summary.Context.Application.ApplicationNumber,
 					ClassName = summary.Context.ClassName,
-					SessionName = attempt?.SessionId is Guid sessionId ? sessionRows.GetValueOrDefault(sessionId)?.Name ?? string.Empty : string.Empty,
+					SessionName = session?.Name ?? string.Empty,
+					SlotName = AdmissionAssessmentSlotName.Display(session),
 					Attendance = summary.DisplayAttendance,
 					Status = summary.DisplayStatus,
 					Outcome = attempt?.Outcome ?? string.Empty

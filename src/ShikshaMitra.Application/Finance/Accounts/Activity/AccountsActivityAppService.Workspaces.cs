@@ -4,8 +4,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Finance.Common;
 using Volo.Abp;
@@ -40,10 +42,11 @@ public partial class AccountsActivityAppService
         var income = input.Direction == "income";
         if (!income && input.Direction != "expense") throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         await CheckWorkspacePermissionAsync(income);
-        if (input.PaymentMethod is { } method && (income || !Enum.IsDefined(method)))
+        var paymentMethod = input.PaymentMethod;
+        if (paymentMethod is { } method && !Enum.IsDefined(method))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         var source = input.Source?.Trim().ToLowerInvariant();
-        if (source != null && (income ? source is not ("income" or "collection") : source is not ("expense" or "refund")))
+        if (source != null && (income ? source is not ("income" or "collection" or "cash deposit") : source is not ("expense" or "refund")))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
         if (input.AcademicYearId == Guid.Empty || input.Page < 1 || input.Page > 1000 || input.PageSize is < 1 or > 100 || input.Search?.Length > 100)
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
@@ -51,7 +54,7 @@ public partial class AccountsActivityAppService
         var tableQuery = FinanceTableQuery.Parse(input.Filters, null, sortBy,
             input.SortDescending ? "desc" : "asc", AccountsRegisterTable.Columns);
         if (tableQuery.Filters.Any(f => f.Column == "source" && (f.Type != "equals" ||
-                !(income ? new[] { "Income", "Collection" } : new[] { "Expense", "Refund" }).Contains(f.Value.GetString()))) ||
+                !(income ? new[] { "Income", "Collection", "Cash deposit" } : new[] { "Expense", "Refund" }).Contains(f.Value.GetString()))) ||
             tableQuery.Filters.Any(f => f.Column == "sourceStatus" && (f.Type != "equals" ||
                 !(income ? new[] { "Received", "Reversed" } : new[] { "Paid", "Returned", "Awaiting payout" }).Contains(f.Value.GetString()))))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
@@ -66,21 +69,34 @@ public partial class AccountsActivityAppService
         var profiles = await WorkspaceStudentsAsync(input.AcademicYearId);
         var scopedStudents = await scopeAccessService.GetScopedStudentIdsQueryAsync();
         var students = await studentRepository.GetQueryableAsync();
-        var transactions = await scopeAccessService.FilterPooledCashTransactionsAsync(
-            await transactionRepository.GetQueryableAsync(), input.AcademicYearId);
+        var allTransactions = await transactionRepository.GetQueryableAsync();
+        var transactions = await scopeAccessService.FilterPooledCashTransactionsAsync(allTransactions, input.AcademicYearId);
         var categories = await categoryRepository.GetQueryableAsync();
         var type = income ? TransactionType.Income : TransactionType.Expense;
         // Suppress receipt/refund fallbacks using ALL routing evidence, including None.
         var automatic = transactions.Where(x => x.SourceKey != null);
         transactions = AccountsRecognitionQuery.ExcludeNone(transactions, categories);
-        if (input.PaymentMethod is { } selectedMethod)
+        transactions = transactions.Where(t => t.AcademicYearId == input.AcademicYearId && t.TransactionType == type && t.IsConfirmed &&
+            (t.FinanceFeeAccountId.HasValue ? scopedAccounts.Contains(t.FinanceFeeAccountId.Value) :
+                !t.StudentId.HasValue || scopedStudents.Contains(t.StudentId.Value)));
+        var parties = await evidenceQuery.PartiesAsync(CurrentTenant.Id, input.AcademicYearId);
+        var receiptDocuments = await receiptRepository.GetQueryableAsync();
+        var queries = new List<IQueryable<WorkspaceRecord>>();
+        var historicalRows = new List<WorkspaceRecord>();
+        IQueryable<DepositIncomeLine>? depositLines = null;
+        if (income && (paymentMethod is null or PaymentMethodEnum.Cash))
+        {
+            depositLines = await CashDepositIncomeAsync(input.AcademicYearId,
+                AccountsRecognitionQuery.ExcludeNone(allTransactions, categories), transactions);
+            var batchTransactions = depositLines.Select(x => x.Transaction.Id);
+            transactions = transactions.Where(t => !batchTransactions.Contains(t.Id));
+            queries.Add(CashDepositRows(depositLines));
+        }
+        if (paymentMethod is { } selectedMethod)
         {
             var paymentMethodValue = (int)selectedMethod;
             transactions = transactions.Where(transaction => transaction.PaymentMethod == paymentMethodValue);
         }
-        var parties = await evidenceQuery.PartiesAsync(CurrentTenant.Id, input.AcademicYearId);
-        var queries = new List<IQueryable<WorkspaceRecord>>();
-        var historicalRows = new List<WorkspaceRecord>();
         queries.Add(from t in transactions
                     join party in parties on t.Id equals party.Id
                     join category in categories on t.CategoryId equals category.Id into categoryGroup
@@ -89,17 +105,21 @@ public partial class AccountsActivityAppService
                     from s in studentGroup.DefaultIfEmpty()
                     join a in accounts on t.FinanceFeeAccountId equals (Guid?)a.Id into accountGroup
                     from a in accountGroup.DefaultIfEmpty()
-                    where t.AcademicYearId == input.AcademicYearId && t.TransactionType == type && t.IsConfirmed &&
-                        ((t.FinanceFeeAccountId.HasValue && scopedAccounts.Contains(t.FinanceFeeAccountId!.Value)) ||
-                         (!t.FinanceFeeAccountId.HasValue && (t.StudentId == null || scopedStudents.Contains(t.StudentId!.Value))))
                     select new WorkspaceRecord
                     {
-                        Id = t.Id, SourceId = t.SourceId ?? t.Id, StudentId = t.StudentId, FinanceFeeAccountId = t.FinanceFeeAccountId,
-                        StudentName = a != null ? a.ApplicantName : s == null ? t.Name : ((s.FirstName ?? "") + " " + (s.MiddleName == null || s.MiddleName == "" ? "" : s.MiddleName + " ") + (s.LastName ?? "")).Trim(),
-                        CategoryId = t.CategoryId, CategoryName = t.CategoryNameSnapshot ?? (c == null ? "Unavailable category" : c.Name),
-                        BankAccountId = t.BankAccountId, BankLabel = t.BankLabelSnapshot ?? "",
-                        Reference = t.Name, Amount = t.Amount, Date = t.PaymentDate,
-                        Counterparty = t.SourceKey == null ? party.Counterparty : "",
+                        Id = t.Id, SourceId = t.SourceId ?? t.Id,
+                        StudentId = !income && t.SourceKey == null ? null : t.StudentId,
+                        FinanceFeeAccountId = !income && t.SourceKey == null ? null : t.FinanceFeeAccountId,
+                        StudentName = !income && t.SourceKey == null ? "" : a != null ? a.ApplicantName : s == null ? t.Name : ((s.FirstName ?? "") + " " + (s.MiddleName == null || s.MiddleName == "" ? "" : s.MiddleName + " ") + (s.LastName ?? "")).Trim(),
+                        CategoryId = t.CategoryId, CategoryName = (c == null ? null : c.TransactionDisplayNameOverride) ??
+                            t.CategoryNameSnapshot ?? (c == null ? "Unavailable category" : c.Name),
+                        BankAccountId = t.BankAccountId, BankLabel = t.BankDisplayLabel ?? t.BankLabelSnapshot ?? "",
+                        Reference = income && t.SourceKey != null ? receiptDocuments
+                            .Where(receipt => receipt.FeeCollectionTransactionId == t.SourceId && !receipt.LinkedFinalReceiptId.HasValue)
+                            .OrderBy(receipt => receipt.ReceiptScope == FeeReceiptScope.Charge).ThenBy(receipt => receipt.ReceiptNumber)
+                            .Select(receipt => receipt.ReceiptNumber).FirstOrDefault() ?? t.Name : t.Name,
+                        Amount = t.Amount, Date = t.PaymentDate,
+                        Counterparty = !income || t.SourceKey == null ? party.Counterparty : "",
                         Source = t.SourceKey == null ? (income ? "Income" : "Expense") : (income ? "Collection" : "Refund"),
                         Status = t.Amount < 0 ? (income ? "Reversed" : "Returned") : (income ? "Received" : "Paid")
                     });
@@ -107,6 +127,13 @@ public partial class AccountsActivityAppService
         {
             var receipts = await receiptRepository.GetQueryableAsync();
             var collections = await collectionRepository.GetQueryableAsync();
+            if (paymentMethod is { } receiptMethod)
+            {
+                var matchingPayments = (await paymentMethods.GetQueryableAsync())
+                    .Where(payment => payment.PaymentMethod == receiptMethod);
+                collections = collections.Where(collection =>
+                    matchingPayments.Any(payment => payment.FeeRecordMetadataId == collection.Id));
+            }
             queries.Add(from r in receipts
                         join c in collections on r.FeeCollectionTransactionId equals c.Id
                         join s in students on r.StudentId equals (Guid?)s.Id into studentGroup
@@ -132,7 +159,7 @@ public partial class AccountsActivityAppService
         {
             var refunds = AccountsRecognitionQuery.ExcludeNone(await refundRepository.GetQueryableAsync(), categories);
             var entries = await refundEntryRepository.GetQueryableAsync();
-            if (input.PaymentMethod is { } refundMethod)
+            if (paymentMethod is { } refundMethod)
             {
                 // Older entries record the refund method as a code or its display label.
                 var methods = refundMethod switch
@@ -217,11 +244,36 @@ public partial class AccountsActivityAppService
         var categoryOptions = await AsyncExecuter.ToListAsync(combined.Where(x => x.CategoryId != null)
             .Select(x => new { Id = x.CategoryId!.Value, Label = x.CategoryName }).Distinct());
         options.AddRange(categoryOptions.Select(x => new AccountsCategoryOptionDto(x.Id, x.Label)));
+        if (depositLines != null && (source is null or "cash deposit"))
+        {
+            var depositCategories = await AsyncExecuter.ToListAsync((from line in depositLines
+                join category in categories on line.Transaction.CategoryId equals category.Id
+                select new { category.Id, Label = category.TransactionDisplayNameOverride ??
+                    line.Transaction.CategoryNameSnapshot ?? category.Name }).Distinct());
+            options.AddRange(depositCategories.Select(x => new AccountsCategoryOptionDto(x.Id, x.Label)));
+        }
         combined = WithWorkspaceStudents(combined, profiles);
-        combined = combined.Where(x => x.Date >= period.StartUtc && x.Date < period.EndUtc);
-        if (input.CategoryId.HasValue) combined = combined.Where(x => x.CategoryId == input.CategoryId);
+        var allMonths = !input.Month.HasValue;
+        combined = combined.Where(x => x.Date >= period.StartUtc &&
+            (x.Date < period.EndUtc || (allMonths && x.Source == "Cash deposit")));
+        Guid[]? categoryFilter = null;
+        if (input.CategoryId is { } categoryId)
+        {
+            var familyIds = await AsyncExecuter.ToListAsync(categories.FindFamilyVersionIds(categoryId));
+            categoryFilter = familyIds.Count == 0 ? [categoryId] : familyIds.ToArray();
+            var ids = categoryFilter;
+            if (depositLines == null)
+                combined = combined.Where(x => x.CategoryId.HasValue && Enumerable.Contains(ids, x.CategoryId.Value));
+            else
+            {
+                var categorizedBatches = depositLines.Where(x => Enumerable.Contains(ids, x.Transaction.CategoryId))
+                    .Select(x => x.Link.BatchId);
+                combined = combined.Where(x => (x.CategoryId.HasValue && Enumerable.Contains(ids, x.CategoryId.Value)) ||
+                    (x.Source == "Cash deposit" && categorizedBatches.Contains(x.Id)));
+            }
+        }
         if (tableQuery.Filters.Any(f => f.Column == "counterparty"))
-            combined = combined.Where(x => x.Source == "Income" || x.Source == "Expense");
+            combined = combined.Where(x => x.Source == "Income" || x.Source == "Expense" || x.Source == "Cash deposit");
         combined = rowFilters.Apply(combined, WorkspaceFields);
         var search = input.Search?.Trim().ToLowerInvariant();
         if (!string.IsNullOrEmpty(search)) combined = combined.Where(x => x.Reference.ToLower().Contains(search) ||
@@ -234,7 +286,7 @@ public partial class AccountsActivityAppService
         historical = rowFilters.Apply(historical.AsQueryable(), WorkspaceFields).Where(x =>
             !tableQuery.Filters.Any(f => f.Column == "counterparty") &&
             x.Date >= period.StartUtc && x.Date < period.EndUtc &&
-            (!input.CategoryId.HasValue || x.CategoryId == input.CategoryId) &&
+            (categoryFilter == null || x.CategoryId.HasValue && categoryFilter.Contains(x.CategoryId.Value)) &&
             (string.IsNullOrEmpty(term) || x.Reference.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              x.StudentName.Contains(term, StringComparison.OrdinalIgnoreCase) || x.GrNumber.Contains(term, StringComparison.OrdinalIgnoreCase) ||
              x.CategoryName.Contains(term, StringComparison.OrdinalIgnoreCase) || x.BankLabel.Contains(term, StringComparison.OrdinalIgnoreCase))).ToList();
@@ -258,8 +310,16 @@ public partial class AccountsActivityAppService
                 Counterparty = x.Counterparty, BankLabel = x.BankLabel, Reference = x.Reference, Source = x.Source, SourceStatus = x.Status,
                 Amount = x.Amount, OccurredAt = new DateTimeOffset(DateTime.SpecifyKind(x.Date, DateTimeKind.Utc)), CanOpenSource = true
             }).ToList();
-        foreach (var row in result.Items.Where(x => (x.Source is "Income" or "Expense") && !x.StudentId.HasValue))
-            row.StudentName = row.Counterparty;
+        foreach (var row in result.Items.Where(x => x.Source == "Income" && !x.StudentId.HasValue))
+            row.StudentName = row.Counterparty ?? "";
+        if (!income)
+        {
+            var refundRows = result.Items.Where(x => x.Source == "Refund").ToList();
+            var payees = await CashRefundPayees.ReadAsync(refundRepository, input.AcademicYearId,
+                refundRows.Select(x => x.SourceId).Distinct().ToArray());
+            foreach (var row in refundRows)
+                if (payees.TryGetValue(row.SourceId, out var payee)) row.Counterparty = payee;
+        }
         return result;
     }
 

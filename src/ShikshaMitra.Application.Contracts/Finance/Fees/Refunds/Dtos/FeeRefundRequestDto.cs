@@ -112,6 +112,9 @@ public class FeeRefundRequestDto
     /// <summary>School-assigned GR number.</summary>
     public int? StudentGrNo { get; set; }
 
+    /// <summary>Displayed GR number, including any formatting assigned during onboarding.</summary>
+    public string? StudentGrNumber { get; set; }
+
     /// <summary>Roll number within the division.</summary>
     public int? StudentRollNo { get; set; }
 

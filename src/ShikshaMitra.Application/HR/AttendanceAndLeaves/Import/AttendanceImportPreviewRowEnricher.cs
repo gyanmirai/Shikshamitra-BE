@@ -42,18 +42,16 @@ public class AttendanceImportPreviewRowEnricher(
 				continue;
 			}
 
-			if (row.AttendanceDateValue.HasValue &&
-			    !EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(
-				    employee.EmployeeStatusType,
-				    employee.StatusEffectiveDate,
-				    row.AttendanceDateValue.Value))
+			if (!target.IsEligible)
 			{
 				row.Errors.Add("Staff is not active on the attendance date.");
 				continue;
 			}
 
 			row.EmployeeId = employee.Id;
-			row.Action = target.Exists ? "replace" : "create";
+			row.Action = target.AttendanceId.HasValue ? "replace" : "create";
+			row.ExistingAttendanceId = target.AttendanceId;
+			row.AttendanceLastModifiedAt = target.LastModifiedAt;
 			AddNameMismatchWarning(row, employee);
 			matchedRows.Add((row, employee));
 		}
@@ -111,8 +109,13 @@ public class AttendanceImportPreviewRowEnricher(
 
 		try
 		{
-			if (captureModeLookup.GetValueOrDefault((employee.Id, row.AttendanceDateValue.Value)) == AttendanceCaptureMode.ManualStatus)
+			row.CaptureMode = captureModeLookup.GetValueOrDefault((employee.Id, row.AttendanceDateValue.Value));
+			if (row.CaptureMode == AttendanceCaptureMode.ManualStatus)
 			{
+				row.TimeIn = null;
+				row.TimeOut = null;
+				row.TimeInValue = null;
+				row.TimeOutValue = null;
 				return;
 			}
 

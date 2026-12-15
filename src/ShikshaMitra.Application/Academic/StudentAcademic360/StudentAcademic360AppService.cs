@@ -571,17 +571,17 @@ public partial class StudentAcademic360AppService(
         return exams.Select(exam =>
         {
             var header = headersByExam[exam.Id].FirstOrDefault();
-            var detail = header == null ? null : detailsByHeader[header.Id].FirstOrDefault();
-            var examMarks = marksByExam[exam.Id].ToList();
+            var detail = header == null ? null : detailsByHeader[header.Id].FirstOrDefault(item => item.ExamId == exam.Id);
+            var examMarks = marksByExam[exam.Id].Where(mark => detail != null || mark.IsPublished).ToList();
             var totalMarks = detail?.TotalMaxMarks ?? exam.ExamSubjects.Sum(s => s.TotalMarks ?? 0);
-            var obtained = detail?.TotalObtainedMarks ?? examMarks.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
-            var percentage = detail?.Percentage ?? (totalMarks <= 0 ? 0 : Math.Round(obtained * 100d / totalMarks, 2));
+            var scoredMarks = examMarks.Where(mark => !mark.IsAbsent && mark.MarksObtained.HasValue).ToList();
+            var obtained = detail?.TotalObtainedMarks ?? (scoredMarks.Count == 0 ? null : scoredMarks.Sum(mark => mark.MarksObtained));
 
             var examStart = exam.ExamSubjects.Where(s => s.StartTime.HasValue).Select(s => s.StartTime!.Value).OrderBy(x => x).FirstOrDefault();
             var examEnd = exam.ExamSubjects.Where(s => s.EndTime.HasValue).Select(s => s.EndTime!.Value).OrderByDescending(x => x).FirstOrDefault();
             var examDate = exam.ExamSubjects.Where(s => s.ExamDate.HasValue).Select(s => s.ExamDate!.Value).OrderBy(x => x).FirstOrDefault();
             var examStatus = ResolveExamStatus(exam.Status, examDate, examStart, examEnd);
-            var gradingStatus = ResolveGradingStatus(examStatus, header?.Status);
+            var gradingStatus = ResolveGradingStatus(examStatus, detail != null, header != null);
 
             return new StudentAcademic360ExamResultDto
             {
@@ -592,13 +592,13 @@ public partial class StudentAcademic360AppService(
                 ExamDate = examDate == default ? null : examDate,
                 StartDate = examStart == default ? null : examStart,
                 EndDate = examEnd == default ? null : examEnd,
-                ResultAvailable = header?.Status is ExamResultStatus.Published or ExamResultStatus.Frozen,
-                ResultPublishedDate = header?.PublishedOn,
-                ResultStatus = gradingStatus,
+                ResultAvailable = detail != null,
+                ResultPublishedDate = detail != null ? header?.PublishedOn : null,
+                ResultStatus = detail?.ResultStatus.ToString() ?? gradingStatus,
                 Rank = detail?.ClassRank,
                 TotalMarks = totalMarks,
                 ObtainedMarks = obtained,
-                Percentage = percentage,
+                Percentage = detail?.Percentage,
                 Grade = detail?.Grade ?? string.Empty,
                 Subjects = exam.ExamSubjects.Select(subject =>
                 {
@@ -607,10 +607,10 @@ public partial class StudentAcademic360AppService(
                     {
                         SubjectName = subjectNames.GetValueOrDefault(subject.SubjectId, "Subject"),
                         MaxMarks = (subject.TotalMarks ?? 0).ToString("F2"),
-                        MarksObtained = mark == null ? string.Empty : mark.IsAbsent ? "Ab" : (mark.MarksObtained ?? 0).ToString("F2"),
+                        MarksObtained = mark?.IsAbsent == true ? "Ab" : mark?.MarksObtained?.ToString("F2") ?? string.Empty,
                         Grade = string.Empty,
                         Remarks = mark?.Feedback ?? string.Empty,
-                        IsPassed = mark != null && !mark.IsAbsent && (mark.MarksObtained ?? 0) >= (subject.PassingMarks ?? 0)
+                        IsPassed = mark is { IsAbsent: false, MarksObtained: double score } ? score >= (subject.PassingMarks ?? 0) : null
                     };
                 }).ToList()
             };
@@ -654,19 +654,11 @@ public partial class StudentAcademic360AppService(
         return "Scheduled";
     }
 
-    private static string ResolveGradingStatus(string examStatus, ExamResultStatus? resultStatus)
+    private static string ResolveGradingStatus(string examStatus, bool hasResult, bool hasPublishedHeader)
     {
-        if (examStatus is "Scheduled" or "Ongoing")
-        {
-            return "Not Applicable";
-        }
-
-        return resultStatus switch
-        {
-            ExamResultStatus.Generated => "In Progress",
-            ExamResultStatus.Published or ExamResultStatus.Frozen => "Completed",
-            _ => "Not Started"
-        };
+        if (hasResult) return "Completed";
+        if (hasPublishedHeader) return "No Result";
+        return examStatus is "Scheduled" or "Ongoing" ? "Not Applicable" : "Not Started";
     }
 
     private static List<StudentAcademic360SubjectPerformanceDto> BuildSubjectPerformance(
@@ -760,7 +752,8 @@ public partial class StudentAcademic360AppService(
         StudentAcademic360LearningTaskSummaryDto tasks,
         IReadOnlyCollection<StudentAcademic360ExamResultDto> exams)
     {
-        if (attendance.TotalDays == 0 && tasks.TotalAssigned == 0 && exams.Count == 0)
+        var scores = RecordedExamScores(exams).ToList();
+        if (attendance.TotalDays == 0 && tasks.TotalAssigned == 0 && scores.Count == 0)
         {
             return new StudentAcademic360HealthDto
             {
@@ -774,25 +767,25 @@ public partial class StudentAcademic360AppService(
         var attendanceEarned = attendance.TotalDays == 0 ? 0 : (int)Math.Round(attendance.Percentage * 25 / 100);
         var homeworkRate = tasks.TotalAssigned == 0 ? 0 : tasks.Submitted * 100d / tasks.TotalAssigned;
         var homeworkEarned = tasks.TotalAssigned == 0 ? 0 : (int)Math.Round(homeworkRate * 25 / 100);
-        var examAverage = exams.Count == 0 ? 0 : exams.Average(e => e.Percentage);
-        var examEarned = exams.Count == 0 ? 0 : (int)Math.Round(examAverage * 30 / 100);
+        var examAverage = scores.Count == 0 ? 0 : scores.Average();
+        var examEarned = scores.Count == 0 ? 0 : (int)Math.Round(examAverage * 30 / 100);
         var consistencyEarned = tasks.Late == 0 && attendance.AbsentDays <= 2 ? 10 : 5;
-        var improvementEarned = exams.Count >= 2 && exams.First().Percentage >= exams.Last().Percentage ? 10 : exams.Count > 0 ? 6 : 0;
+        var improvementEarned = scores.Count >= 2 && scores[0] >= scores[^1] ? 10 : scores.Count > 0 ? 6 : 0;
         var score = attendanceEarned + homeworkEarned + examEarned + consistencyEarned + improvementEarned;
 
         return new StudentAcademic360HealthDto
         {
             Score = score,
             Status = score >= 80 ? "On Track" : score >= 65 ? "Improving" : score >= 50 ? "Needs Attention" : "Support Recommended",
-            Trend = exams.Count >= 2 && exams.First().Percentage >= exams.Last().Percentage ? "Improving" : "Monitoring",
+            Trend = scores.Count >= 2 && scores[0] >= scores[^1] ? "Improving" : "Monitoring",
             Explanation = "Weighted from attendance, homework completion, examination average, consistency, and improvement.",
             Factors =
             [
                 new() { Label = "Attendance", Earned = attendanceEarned, Maximum = 25, Evidence = attendance.TotalDays == 0 ? "No attendance data" : $"{attendance.Percentage}% attendance" },
                 new() { Label = "Homework", Earned = homeworkEarned, Maximum = 25, Evidence = tasks.TotalAssigned == 0 ? "No learning tasks" : $"{tasks.Submitted}/{tasks.TotalAssigned} submitted" },
-                new() { Label = "Examinations", Earned = examEarned, Maximum = 30, Evidence = exams.Count == 0 ? "No exam data" : $"{Math.Round(examAverage, 2)}% average" },
+                new() { Label = "Examinations", Earned = examEarned, Maximum = 30, Evidence = scores.Count == 0 ? "No exam data" : $"{Math.Round(examAverage, 2)}% average" },
                 new() { Label = "Consistency", Earned = consistencyEarned, Maximum = 10, Evidence = $"{tasks.Late} late tasks, {attendance.AbsentDays} absences" },
-                new() { Label = "Improvement", Earned = improvementEarned, Maximum = 10, Evidence = exams.Count < 2 ? "Need at least two exams" : "Compared latest and previous exams" }
+                new() { Label = "Improvement", Earned = improvementEarned, Maximum = 10, Evidence = scores.Count < 2 ? "Need at least two exams" : "Compared latest and previous exams" }
             ]
         };
     }
@@ -804,13 +797,14 @@ public partial class StudentAcademic360AppService(
         StudentAcademic360HealthDto? health)
     {
         var homeworkRate = tasks.TotalAssigned == 0 ? (double?)null : Math.Round(tasks.Submitted * 100d / tasks.TotalAssigned, 2);
-        var examAverage = exams.Count == 0 ? (double?)null : Math.Round(exams.Average(e => e.Percentage), 2);
+        var scores = RecordedExamScores(exams).ToList();
+        var examAverage = scores.Count == 0 ? (double?)null : Math.Round(scores.Average(), 2);
 
         return
         [
             new() { Key = "attendance", Label = "Attendance", DisplayValue = attendance.TotalDays == 0 ? "No data" : $"{attendance.Percentage}%", Status = attendance.TotalDays == 0 ? "no-data" : attendance.Percentage >= 75 ? "good" : "attention", Trend = "Last 30 days", DataSource = "Student attendance", Tooltip = "Present days divided by marked attendance days." },
             new() { Key = "homework", Label = "Homework Completion", DisplayValue = homeworkRate.HasValue ? $"{homeworkRate}%" : "No data", Status = homeworkRate.HasValue ? homeworkRate >= 80 ? "good" : "attention" : "no-data", Trend = $"{tasks.Pending} pending", DataSource = "Homework and assignment submissions", Tooltip = "Submitted tasks divided by assigned tasks." },
-            new() { Key = "examAverage", Label = "Exam Average", DisplayValue = examAverage.HasValue ? $"{examAverage}%" : "No data", Status = examAverage.HasValue ? examAverage >= 60 ? "good" : "attention" : "no-data", Trend = $"{exams.Count} exams", DataSource = "Exam marks and results", Tooltip = "Average percentage across recent exams." },
+            new() { Key = "examAverage", Label = "Exam Average", DisplayValue = examAverage.HasValue ? $"{examAverage}%" : "No data", Status = examAverage.HasValue ? examAverage >= 60 ? "good" : "attention" : "no-data", Trend = $"{scores.Count} exams", DataSource = "Exam marks and results", Tooltip = "Average percentage across recent exams." },
             new() { Key = "health", Label = "Academic Health", DisplayValue = health?.Score.HasValue == true ? $"{health.Score}/100" : "Insufficient data", Status = health?.Status ?? "no-data", Trend = health?.Trend ?? "Not enough data", DataSource = "Academic 360 summary", Tooltip = health?.Explanation ?? "Requires attendance, homework, or exam data." }
         ];
     }
@@ -897,7 +891,8 @@ public partial class StudentAcademic360AppService(
             Date = DateTime.UtcNow.Date,
             Type = "Exam",
             Title = e.ExamName,
-            Description = e.Percentage > 0 ? $"{e.Percentage}% | {e.ResultStatus}" : e.ResultStatus,
+            Description = e.Percentage.HasValue && !e.ResultStatus.Equals("Absent", StringComparison.OrdinalIgnoreCase)
+                ? $"{e.Percentage}% | {e.ResultStatus}" : e.ResultStatus,
             Severity = e.ResultStatus.Contains("Fail", StringComparison.OrdinalIgnoreCase) ? "Important" : "Information",
             Source = "Examination"
         }));

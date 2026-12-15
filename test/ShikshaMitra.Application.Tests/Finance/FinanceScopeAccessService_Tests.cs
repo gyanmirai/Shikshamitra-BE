@@ -212,7 +212,7 @@ public class FinanceScopeAccessService_Tests : ShikshaMitraApplicationTestBase<S
 			var actorId = GetRequiredService<Volo.Abp.Users.ICurrentUser>().Id!.Value;
 			await Should.ThrowAsync<AbpAuthorizationException>(() =>
 				GetRequiredService<FinanceReviewerAccessService>().EnsureReviewerCanDecideAsync(
-					actorId, null, Guid.NewGuid(), yearId,
+					actorId, Guid.NewGuid(), yearId,
 					ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.View,
 					ShikshaMitraSubmodulePermissions.Finance.Fees_Charges.Approve));
 		});
@@ -232,21 +232,18 @@ public class FinanceScopeAccessService_Tests : ShikshaMitraApplicationTestBase<S
 		});
 
 	[Fact]
-	public Task Family_maker_without_employee_uses_open_checker_route_while_missing_maker_needs_admin() =>
+	public Task A_missing_maker_requires_an_administrator() =>
 		RunAsync(false, async yearId =>
 		{
-			var actorId = GetRequiredService<Volo.Abp.Users.ICurrentUser>().Id!.Value;
 			var reviewers = GetRequiredService<FinanceReviewerAccessService>();
 			var view = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.View;
 			var decision = ShikshaMitraSubmodulePermissions.Finance.Fees_Concession.Approve;
-			(await reviewers.FindEligibleReviewerAsync(actorId, Guid.NewGuid(), yearId, view, decision))
-				.ShouldBe(Guid.Empty);
-			(await reviewers.FindEligibleReviewerAsync(Guid.NewGuid(), Guid.NewGuid(), yearId, view, decision))
-				.ShouldBeNull();
+			await Should.ThrowAsync<AbpAuthorizationException>(() =>
+				reviewers.EnsureReviewerCanDecideAsync(Guid.Empty, Guid.NewGuid(), yearId, view, decision));
 		});
 
 	[Fact]
-	public async Task Class_teacher_request_and_generic_scope_are_capped_but_reviewer_scope_uses_effective_grant()
+	public async Task Finance_scope_uses_the_academic_grant_independently_of_class_teacher_assignment()
 	{
 		using (_tenant.Change(TestTenantId))
 		{
@@ -282,28 +279,33 @@ public class FinanceScopeAccessService_Tests : ShikshaMitraApplicationTestBase<S
 							IdentificationMark1: null, City: null, State: null, Country: null, PinCode: null, ShiftId: null), null, null), true);
 				await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
 					new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: userId,
-						academicYearId: year.Id, description: "Broad grant for cap test"), true);
+						academicYearId: year.Id, educationBoardId: board.Id, educationMediumId: medium.Id,
+						educationMediumStageId: stage.Id, standardId: standard.Id, divisionId: other.Id,
+						description: "Finance access to division B"), true);
+				await GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+					new UserScopeAssignment(Guid.NewGuid(), TestTenantId, userId: userId,
+						academicYearId: year.Id, educationBoardId: board.Id, educationMediumId: medium.Id,
+						educationMediumStageId: stage.Id, standardId: standard.Id, divisionId: assigned.Id,
+						description: "Derived from Academic Access."), true);
 				await GetRequiredService<IRepository<ClassTeacher, Guid>>().InsertAsync(
 					new ClassTeacher(Guid.NewGuid(), TestTenantId, standard.Id, assigned.Id, employee.Id,
 						medium.Id, year.Id, board.Id, medium.Id, stage.Id), true);
 				var students = GetRequiredService<IRepository<Student, Guid>>();
+				await students.InsertAsync(new Student(Guid.NewGuid(), TestTenantId,
+					"Denied", null, "Student", year.Id, board.Id, medium.Id, stage.Id, standard.Id, assigned.Id), true);
 				var allowed = await students.InsertAsync(new Student(Guid.NewGuid(), TestTenantId,
-					"Allowed", null, "Student", year.Id, board.Id, medium.Id, stage.Id, standard.Id, assigned.Id), true);
-				var otherStudent = await students.InsertAsync(new Student(Guid.NewGuid(), TestTenantId,
-					"Denied", null, "Student", year.Id, board.Id, medium.Id, stage.Id, standard.Id, other.Id), true);
+					"Allowed", null, "Student", year.Id, board.Id, medium.Id, stage.Id, standard.Id, other.Id), true);
 
 				var result = (await _access.GetRequestScopedStudentsQueryForUserAsync(userId, year.Id))
 					.Select(student => student.Id).ToArray();
 				result.ShouldBe(new[] { allowed.Id });
-				(await _access.GetRequestScopedStudentsQueryForUserAsync(
-					userId, year.Id, capTeacherAssignments: false))
-					.Select(student => student.Id).ToArray().OrderBy(id => id)
-					.ShouldBe(new[] { allowed.Id, otherStudent.Id }.OrderBy(id => id));
 				using (_principal.Change(new ClaimsPrincipal(new ClaimsIdentity([
 					new Claim(AbpClaimTypes.UserId, userId.ToString()),
 					new Claim(AbpClaimTypes.TenantId, TestTenantId.ToString())], "Test"))))
 				{
 					(await _access.GetScopedStudentIdsQueryAsync()).ToArray().ShouldBe(new[] { allowed.Id });
+					var context = await GetRequiredService<IFinanceWorkContextAppService>().GetAsync(year.Id);
+					context.ScopeOptions.Select(option => option.DivisionId).ShouldBe(new[] { other.Id });
 				}
 			});
 		}

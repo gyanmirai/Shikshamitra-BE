@@ -56,7 +56,7 @@ internal static class AdmissionFormBindingRegistry
 				"Guardian.FirstName" => confirmed.FirstName ?? (parts.Length > 0 ? parts[0] : string.Empty),
 				"Guardian.LastName" => confirmed.LastName ?? (parts.Length > 1 ? parts[1] : null),
 				"Guardian.Mobile" => confirmed.Mobile ?? AdmissionStudentProfileMapping.Read(applicant, prefix + ".Mobile"),
-				_ => confirmed.Email
+				_ => confirmed.Email ?? AdmissionSiblingParentSelection.ReadApplicationEmail(applicant, confirmed.Relationship)
 			};
 		}
 		return key switch
@@ -72,6 +72,8 @@ internal static class AdmissionFormBindingRegistry
 			"Guardian.LastName" => guardian?.LastName,
 			"Guardian.Mobile" => guardian?.Mobile,
 			"Guardian.Email" => guardian?.Email,
+			"Father.Email" or "Mother.Email" => AdmissionAdditionalStudentFieldCatalog.GetValue(key, applicant) ??
+				AdmissionSiblingParentSelection.ReadApplicationEmail(applicant, key == "Father.Email" ? "father" : "mother"),
 			"Address.AddressLine1" => applicant.AddressLine1,
 			"Address.AddressLine2" => applicant.AddressLine2,
 			"Address.City" => applicant.City,

@@ -51,7 +51,8 @@ public class AdmissionParentRegistrationData : ApplicationService, ITransientDep
 		{
 			var prefix = role == "father" ? "Father" : role == "mother" ? "Mother" : "Guardian";
 			var name = AdmissionStudentProfileMapping.Read(applicant, prefix + ".Name") ?? "";
-			var email = AdmissionStudentProfileMapping.Read(applicant, prefix + ".Email")?.Trim();
+			var email = (AdmissionStudentProfileMapping.Read(applicant, prefix + ".Email") ??
+				AdmissionSiblingParentSelection.ReadApplicationEmail(applicant, role))?.Trim();
 			var relationship = role == "guardian" ? applicant.GetProperty<string>(StudentFamilyContactSelection.GuardianRelationshipKey) : null;
 			return new AdmissionParentRecipientDto { Relationship = role, FullName = name, Email = email, RelationshipLabel = relationship,
 				IsMainContact = role == main, CanSend = !string.IsNullOrWhiteSpace(name) && MailAddress.TryCreate(email, out var address) &&

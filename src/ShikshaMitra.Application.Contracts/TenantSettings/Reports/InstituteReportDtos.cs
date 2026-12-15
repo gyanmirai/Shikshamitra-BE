@@ -90,6 +90,7 @@ public class InstituteReportHistoryRowDto
 
 public class InstituteReportHistoryInput : PagedAndSortedResultRequestDto
 {
+	public bool ExportBatch { get; set; }
 	[StringLength(200)] public string? Filter { get; set; }
 	[StringLength(16384)] public string? ColumnFilters { get; set; }
 	[StringLength(100)] public string? TimeZone { get; set; }

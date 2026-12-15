@@ -99,6 +99,7 @@ public class BankActivityDetail : BankActivityRow
 	public string? Notes { get; set; }
 	public List<BankActivityAllocation> Allocations { get; set; } = [];
 	public List<BankActivityCredit> Credits { get; set; } = [];
+	public List<ShikshaMitra.Finance.Accounts.CashManagement.CashDepositReceiptDto> DepositReceipts { get; set; } = [];
 	public bool CanDownloadEvidence { get; set; }
 	public string? SupportingDocumentName { get; set; }
 }

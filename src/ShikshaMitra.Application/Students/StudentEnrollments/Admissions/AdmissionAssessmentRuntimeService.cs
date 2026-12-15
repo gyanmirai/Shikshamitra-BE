@@ -21,6 +21,15 @@ public class AdmissionAssessmentRuntimeService(IRepository<AdmissionAssessmentAt
 			(!stageId.HasValue || item.StageInstanceId == stageId.Value) && item.Status != "cancelled")
 			.OrderByDescending(item => item.CreationTime).ThenByDescending(item => item.AttemptNumber));
 	}
+	internal async Task<Dictionary<Guid, AdmissionAssessmentAttempt>> GetLatestByApplicationAsync(Guid[] applicationIds)
+	{
+		var query = await attempts.GetQueryableAsync();
+		return (await AsyncExecuter.ToListAsync(query.Where(item => Enumerable.Contains(applicationIds, item.ApplicationId) &&
+				item.Status != "cancelled").GroupBy(item => item.ApplicationId)
+			.Select(group => group.OrderByDescending(item => item.CreationTime)
+				.ThenByDescending(item => item.AttemptNumber).First())))
+			.ToDictionary(item => item.ApplicationId);
+	}
 	public async Task<AdmissionAssessmentAttempt?> EnsureCompleteAsync(Guid applicationId, Guid stageId)
 	{
 		await access.GetContextAsync(applicationId, stageId);

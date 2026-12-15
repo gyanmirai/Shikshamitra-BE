@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 
@@ -14,14 +15,15 @@ public class AdmissionWorkflowCommandService(
 	IRepository<AdmissionFormDefinition, Guid> formRepository,
 	IRepository<AdmissionWorkflowGovernanceHistory, Guid> historyRepository,
 	AdmissionWorkflowDefinitionStore definitionStore,
-	AdmissionWorkflowReadService readService,
 	AdmissionWorkflowValidationService validationService,
 	AdmissionWorkflowGovernanceService governanceService)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<AdmissionWorkflowDto> CreateAsync(CreateUpdateAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		AdmissionWorkflowDefinitionStore.EnsureWritableJourney(input, allowEmpty: true);
+		await EnsureStageFormsNotDeletedAsync(input);
 		var id = GuidGenerator.Create();
 		var code = AdmissionSettingsCode.ForCreate(input.Code, "WF", id);
 		await EnsureNameAvailableAsync(input.Name);
@@ -44,8 +46,10 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> UpdateAsync(Guid id, CreateUpdateAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		var workflow = await definitionStore.GetAsync(id);
 		AdmissionWorkflowDefinitionStore.EnsureWritableJourney(input);
+		await EnsureStageFormsNotDeletedAsync(input);
 		workflow.PrepareForEdit();
 		EnsureConcurrency(workflow, input.ConcurrencyStamp);
 		var code = AdmissionSettingsCode.ForUpdate(input.Code, workflow.Code);
@@ -65,22 +69,13 @@ public class AdmissionWorkflowCommandService(
 		return await definitionStore.GetDtoAsync(workflow);
 	}
 
-	public async Task DeleteAsync(Guid id, string? concurrencyStamp = null)
-	{
-		var workflow = await definitionStore.GetAsync(id);
-		workflow.EnsureDraft();
-		EnsureConcurrency(workflow, concurrencyStamp);
-		if (await readService.IsInUseAsync(id))
-		{
-			throw new BusinessException(AdmissionWorkflowErrorCodes.WorkflowInUse,
-				"A workflow used by an offering or application cannot be deleted.");
-		}
-		await definitionStore.DeleteChildrenAsync(id);
-		await workflowRepository.DeleteAsync(workflow, autoSave: true);
-	}
+	public Task DeleteAsync(Guid id, string? concurrencyStamp = null) =>
+		LazyServiceProvider.LazyGetRequiredService<IAdmissionSettingsDeletionAppService>()
+			.DeleteAsync(AdmissionSettingKind.Workflow, id, concurrencyStamp);
 
 	public async Task<AdmissionWorkflowDto> CloneAsync(Guid id, CloneAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		var source = await definitionStore.GetAsync(id);
 		await definitionStore.EnsureSupportedStagesAsync(source.Id);
 		var cloneId = GuidGenerator.Create();
@@ -102,6 +97,7 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> CreateNewVersionAsync(Guid id)
 	{
+		await Deployment.LockAsync();
 		await AcquirePublicationLockAsync(id);
 		var source = await definitionStore.GetAsync(id);
 		if (IsPending(source.Status))
@@ -141,18 +137,53 @@ public class AdmissionWorkflowCommandService(
 		return validation;
 	}
 
-	public async Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp)
+	internal async Task<AdmissionPublicationImpactDto> GetPublicationImpactAsync(Guid id)
 	{
+		var workflow = await definitionStore.GetAsync(id);
+		var impact = await Deployment.WorkflowAsync(workflow);
+		var validation = await validationService.ValidateAsync(workflow, checkPublishedVersion: true);
+		impact.BlockingReasons.AddRange(validation.Issues.Where(issue => issue.Severity == AdmissionWorkflowValidationSeverity.Error)
+			.Select(issue => issue.Message).Except(impact.BlockingReasons, StringComparer.Ordinal));
+		return impact;
+	}
+
+	private AdmissionVersionDeploymentService Deployment => LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>();
+
+	private Task EnsureStageFormsNotDeletedAsync(CreateUpdateAdmissionWorkflowDto input) => Deployment.EnsureNoDeletedFormsAsync(
+		input.Stages.Where(stage => stage.StageType == AdmissionWorkflowStageType.Form)
+			.Select(stage => AdmissionFormStageAccessService.ReadFormDefinitionId(stage.ConfigurationJson)).OfType<Guid>());
+
+	public Task<AdmissionWorkflowDto> PublishAsync(Guid id, string? concurrencyStamp) => PublishCoreAsync(id, concurrencyStamp, null);
+
+	internal Task<AdmissionWorkflowDto> ApplyVersionAsync(Guid id, ApplyAdmissionVersionDto input) =>
+		PublishCoreAsync(id, input.ConcurrencyStamp, input);
+
+	private async Task<AdmissionWorkflowDto> PublishCoreAsync(Guid id, string? concurrencyStamp, ApplyAdmissionVersionDto? request)
+	{
+		if (request?.UpdateAdmittedStudentDetails.HasValue == true)
+			throw AdmissionVersionDeploymentService.Blocked("Choose a student audience only for a Registration form update.");
+		await Deployment.LockAsync();
 		await AcquirePublicationLockAsync(id);
 		var workflow = await definitionStore.GetAsync(id);
 		if (workflow.Status == AdmissionWorkflowStatus.Published)
+		{
+			if (request != null && workflow.GetProperty<string>(AdmissionFormVersionFamilyService.AppliedReview) != request.ReviewToken)
+				throw AdmissionVersionDeploymentService.Blocked("This version was published using a different review. Refresh the page.");
 			return await definitionStore.GetDtoAsync(workflow);
+		}
 		EnsureConcurrency(workflow, concurrencyStamp);
 		if (workflow.Status is not (AdmissionWorkflowStatus.Draft or AdmissionWorkflowStatus.Validated or
 			AdmissionWorkflowStatus.Approved or AdmissionWorkflowStatus.Scheduled))
 			throw new BusinessException(AdmissionWorkflowErrorCodes.InvalidGovernanceTransition);
 		await EnsureNameAvailableAsync(workflow.Name, workflow.Code);
 		await EnsureValidAsync(workflow, checkPublishedVersion: true);
+		if (request != null)
+		{
+			await Deployment.WorkflowAsync(workflow, request);
+			workflow.SetProperty(AdmissionFormVersionFamilyService.AppliedReview, request.ReviewToken);
+		}
+		else if (workflow.Version > 1 && await Deployment.HasLinkedWorkflowsAsync(workflow))
+			throw AdmissionVersionDeploymentService.Blocked("Review changes and impact before applying this version to linked offerings.");
 		if (workflow.Status == AdmissionWorkflowStatus.Draft)
 		{
 			var fromStatus = workflow.Status;
@@ -224,6 +255,7 @@ public class AdmissionWorkflowCommandService(
 
 	public async Task<AdmissionWorkflowDto> CreateRollbackDraftAsync(Guid sourceId, RollbackAdmissionWorkflowDto input)
 	{
+		await Deployment.LockAsync();
 		await AcquirePublicationLockAsync(sourceId);
 		var source = await definitionStore.GetAsync(sourceId);
 		if (IsPending(source.Status))

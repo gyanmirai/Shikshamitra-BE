@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-11-16
+updated_on: 2026-12-04
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -163,6 +163,14 @@ dotnet test test/ShikshaMitra.HttpApi.Tests --filter "Module=HR&Tier=Smoke"
 
 Smoke tests require a running host and `APITEST_ENABLE_SMOKE=true`.
 
+### Request validation coverage
+
+`HrFromBodyValidatorCoverageGuard_Tests` checks MVC request types for FluentValidation or DataAnnotations by their compiled type.
+Keep stateful validation in the service when the result depends on current records or the order of idempotency checks.
+`EsiPolicyArchiveApi_Tests` covers that ordering, and `ProtectionMigrationApi_Tests` verifies the shared preview and apply validation returns the established payroll business error.
+`LeavePolicySafetyApi_Tests` checks missing academic years and missing nested assessments before the leave preview workflow starts.
+`EmployeeApplicationPublicApi_Tests` checks the maximum status-reason length against the persistence limit.
+
 ### Durable payroll PostgreSQL tests
 
 Use two separate, empty PostgreSQL databases on loopback, each with a name beginning `payroll_tests_`.
@@ -197,8 +205,15 @@ ESI regression tests must distinguish agreed monthly classified wages for covera
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
 Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for these contracts.
 Module API fixtures cover current module dates independent of historical attendance, restricted onboarding and the unavailability of retired appraisal data.
+`HRDashboardRefreshWorker_Tests` injects a queue failure for the first of two synthetic schools and verifies that the worker queues both dashboard previews for the healthy school while recording a failed daily run.
+It verifies that the hourly retry can complete the same daily run after recovery and that another tick leaves a completed run alone.
 
 ### Teacher performance pilot checks
+
+For CPD-only and own-record API coverage, run `TeacherPerformancePilotApi_Tests`.
+The school roster case checks mixed-board enrolment, partial attendance, identical replay, independent review, signed evidence, tenant boundaries and a formula-safe inspection workbook.
+The personal routes case checks own attendance, access without payroll operator rights, issued replacement PDF selection and denial for an unlinked or foreign identity.
+Run the same fixture with `TEACHER_PILOT_TEST_POSTGRES` pointing to a migrated disposable loopback `teacher_pilot_tests_*` database to exercise production persistence and locks.
 
 Run `TeacherPerformancePilot_Tests` for growth transitions and CPD credit and reversal invariants.
 Run `PerformanceLegacyOutcomeAuthorization_Tests` for the exact confidential grant.
@@ -1272,6 +1287,6 @@ Run `IdentityCardStudio_Tests` for actual raster decoding, dimensions, schema en
 
 ## Effective leave notice preview
 
-Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~EffectivePolicyPreview_Should_Project_Notice_Days"` with the pinned .NET 9 SDK.
+Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~EffectivePolicyPreview_Should_Project_Notice_Days"` with the SDK selected by `global.json`.
 The persisted synthetic fixture exercises the actual assignment preview and shared projection for default and employee-assigned policies, distinct Paid/Unpaid notice values of 0, 1 and 5, inactive historical rules, stable rule IDs and the camel-case JSON response contract.
 These application and serialization checks do not replace HTTP or browser acceptance.

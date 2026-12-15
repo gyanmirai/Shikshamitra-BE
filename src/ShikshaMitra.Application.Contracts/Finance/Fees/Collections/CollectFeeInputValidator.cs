@@ -6,7 +6,19 @@ using ShikshaMitra.Finance.Fees.Collections.Dtos;
 
 namespace ShikshaMitra.Finance.Fees.Collections;
 
-public class CollectFeeInputValidator : AbstractValidator<CollectFeeInput>
+public class CollectFeeInputValidator : CollectionPaymentInputValidator<CollectFeeInput>
+{
+    public CollectFeeInputValidator()
+    {
+        RuleFor(x => x.IdempotencyKey).NotEmpty().MaximumLength(100);
+    }
+}
+
+public class FeeReceiptPreviewInputValidator : CollectionPaymentInputValidator<FeeReceiptPreviewInput>
+{
+}
+
+public abstract class CollectionPaymentInputValidator<T> : AbstractValidator<T> where T : FeeReceiptPreviewInput
 {
     // Payment methods that require the cashier to confirm bank receipt
     private static readonly HashSet<PaymentMethodEnum> CashierDecidedMethods =
@@ -17,12 +29,8 @@ public class CollectFeeInputValidator : AbstractValidator<CollectFeeInput>
         PaymentMethodEnum.BankTransfer,
     ];
 
-    public CollectFeeInputValidator()
+    protected CollectionPaymentInputValidator()
     {
-        RuleFor(x => x.IdempotencyKey)
-            .NotEmpty()
-            .MaximumLength(100);
-
         RuleFor(x => x.StudentId)
             .Must((input, studentId) => studentId != Guid.Empty &&
                 (studentId.HasValue || input.FinanceFeeAccountId.HasValue))

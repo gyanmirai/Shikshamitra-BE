@@ -47,9 +47,6 @@ internal static class HRDashboardDailyStatusProjection
 		return (isWorkingDay.HasValue ? HRDashboardDailyStatus.NotMarked : HRDashboardDailyStatus.NeedsSetup, flags);
 	}
 
-	internal static HRDashboardDailyCountsDto Count(string date, IReadOnlyCollection<HRDashboardStaffDto> rows) =>
-		Count(date, rows.Select(x => (x.Status, x.ReviewFlags.Count > 0)));
-
 	internal static HRDashboardDailyCountsDto Count(
 		string date, IEnumerable<(HRDashboardDailyStatus Status, bool NeedsReview)> rows)
 	{

@@ -1,8 +1,12 @@
 using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ClosedXML.Excel;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -52,6 +56,70 @@ public class StudentBirthdaysPostgres_Tests(StudentRecordsApplicationPostgresTes
 
 		var beforeBirth = await ReadAsync($"{range}&startDate=2010-02-28&endDate=2010-03-01");
 		beforeBirth.GetProperty("totalCount").GetInt64().ShouldBe(0);
+
+		await VerifyBirthdayReportAsync(regularStudent);
+	}
+
+	private async Task VerifyBirthdayReportAsync(Guid regularStudent)
+	{
+		const string reportsUrl = "/api/students/records/reports";
+		var birthdayFrom = new DateOnly(2023, 2, 28);
+		var birthdayTo = new DateOnly(2024, 2, 28);
+		var reportScope = $"academicYearId={Factory.SeededAcademicYearId}&divisionId={Factory.SeededDivisionId}&maxResultCount=100";
+		var roster = await ReadAsync($"/api/students/records/birthdays?{reportScope}&period=custom&startDate=2023-02-28&endDate=2024-02-28");
+		using var reportResponse = await Client.GetAsync($"{reportsUrl}/preview?{reportScope}&reportType=BirthdayWishList&birthdayFrom=2023-02-28&birthdayTo=2024-02-28");
+		reportResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await reportResponse.Content.ReadAsStringAsync());
+		var report = await reportResponse.Content.ReadFromJsonAsync<JsonElement>();
+		report.GetProperty("columns").EnumerateArray().Select(column => column.GetString()).ShouldBe(["Student", "Class", "Division", "Birthday"]);
+		report.GetProperty("totalCount").GetInt64().ShouldBe(roster.GetProperty("totalCount").GetInt64());
+		var expected = roster.GetProperty("items").EnumerateArray().Select(row => (
+			Student: row.GetProperty("studentName").GetString(), Class: row.GetProperty("standardName").GetString(),
+			Division: row.GetProperty("divisionName").GetString(),
+			Birthday: DateOnly.Parse(row.GetProperty("occurrenceDate").GetString()!, CultureInfo.InvariantCulture).ToString("dd MMM", CultureInfo.InvariantCulture)));
+		var actual = report.GetProperty("rows").EnumerateArray().Select(row => (
+			row.GetProperty("Student").GetString(), row.GetProperty("Class").GetString(), row.GetProperty("Division").GetString(),
+			row.GetProperty("Birthday").GetString() ?? throw new InvalidOperationException("A birthday occurrence must have a display date.")));
+		actual.ShouldBe(expected);
+		report.TryGetProperty("exportSubjects", out _).ShouldBeFalse();
+
+		using var create = await Client.PostAsJsonAsync(reportsUrl, new StudentRecordReportInput
+		{
+			ReportType = "BirthdayWishList", AcademicYearId = Factory.SeededAcademicYearId, DivisionId = Factory.SeededDivisionId,
+			BirthdayFrom = birthdayFrom, BirthdayTo = birthdayTo, ClientKey = Guid.NewGuid().ToString("N")
+		});
+		create.StatusCode.ShouldBe(HttpStatusCode.OK, await create.Content.ReadAsStringAsync());
+		var job = (await create.Content.ReadFromJsonAsync<StudentRecordReportJobDto>())!;
+		job.Request.BirthdayFrom.ShouldBe(birthdayFrom);
+		job.Request.BirthdayTo.ShouldBe(birthdayTo);
+		using var services = Factory.Services.CreateScope();
+		using var tenant = services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		await services.ServiceProvider.GetRequiredService<StudentRecordReportRunner>().RunAsync(job.Id);
+
+		var downloadUrl = $"{reportsUrl}/{job.Id}/download";
+		using var download = await Client.GetAsync(downloadUrl);
+		download.StatusCode.ShouldBe(HttpStatusCode.OK, await download.Content.ReadAsStringAsync());
+		using var workbook = new XLWorkbook(new MemoryStream(await download.Content.ReadAsByteArrayAsync()));
+		var worksheet = workbook.Worksheet("BirthdayWishList");
+		worksheet.LastColumnUsed()!.ColumnNumber().ShouldBe(4);
+		worksheet.Cell(1, 4).GetString().ShouldBe("Birthday");
+		worksheet.RowsUsed().Skip(1).Select(row => (row.Cell(1).GetString(), row.Cell(2).GetString(), row.Cell(3).GetString(), row.Cell(4).GetString()))
+			.ShouldBe(expected.Select(row => (row.Student ?? "", row.Class ?? "", row.Division ?? "", row.Birthday)));
+
+		using (var uow = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			var repository = services.ServiceProvider.GetRequiredService<IStudentRepository>();
+			var student = await repository.GetRegistrationAggregateAsync(regularStudent);
+			var details = student!.AdditionalDetail!;
+			details.UpdateDetails(new DateTimeOffset(2012, 3, 1, 0, 0, 0, TimeSpan.Zero), details.Gender,
+				details.DateOfInquiry, details.InquiryPreferenceId, details.PreviousSchool);
+			await repository.UpdateAsync(student);
+			await uow.CompleteAsync();
+		}
+
+		using var stale = await Client.GetAsync(downloadUrl);
+		stale.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await stale.Content.ReadAsStringAsync());
+		var staleError = await stale.Content.ReadFromJsonAsync<JsonElement>();
+		staleError.GetProperty("errorCode").GetString().ShouldBe("Students:Records:ReportAuthorityChanged");
 	}
 
 	private async Task<JsonElement> ReadAsync(string url)

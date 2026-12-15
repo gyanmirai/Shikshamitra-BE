@@ -18,9 +18,9 @@ public partial class AccountsActivityAppService
     public async Task<AccountsActivityDetailDto> GetDetailAsync(Guid academicYearId, string source, Guid id)
     {
         source = source.Trim().ToLowerInvariant();
-        if (source is not ("income" or "expense" or "collection" or "refund"))
+        if (source is not ("income" or "expense" or "collection" or "refund" or "cash deposit"))
             throw new BusinessException(AccountsRegisterErrorCodes.InvalidFilter);
-        var income = source is "income" or "collection";
+        var income = source is "income" or "collection" or "cash deposit";
         await CheckWorkspacePermissionAsync(income);
         var scopedAccounts = await scopeAccessService.GetScopedFeeAccountIdsQueryAsync();
         if (!await scopeAccessService.IsAcademicContextAccessibleAsync(academicYearId, null, null, null, null) &&
@@ -28,6 +28,11 @@ public partial class AccountsActivityAppService
                 .Where(a => a.AcademicYearId == academicYearId && scopedAccounts.Contains(a.Id)))) throw new AbpAuthorizationException();
         var year = await academicYears.GetAsync(academicYearId);
         var detail = new AccountsActivityDetailDto { Id = id, AcademicYearId = academicYearId, AcademicYearName = year.Name, CanOpenSource = true };
+        if (source == "cash deposit")
+        {
+            await PopulateCashDepositDetailAsync(detail, scopedAccounts);
+            return detail;
+        }
         var transaction = await transactionRepository.FindAsync(id);
         var recognizedTransactions = AccountsRecognitionQuery.ExcludeNone(await transactionRepository.GetQueryableAsync(),
             await categoryRepository.GetQueryableAsync());
@@ -44,14 +49,15 @@ public partial class AccountsActivityAppService
             await scopeAccessService.EnsurePooledCashTransactionAccessibleAsync(transaction);
             var category = await categoryRepository.FindAsync(transaction.CategoryId);
             detail.SourceId = transaction.SourceId ?? transaction.Id;
-            detail.StudentId = transaction.StudentId;
-            detail.FinanceFeeAccountId = transaction.FinanceFeeAccountId;
+            detail.StudentId = source == "expense" ? null : transaction.StudentId;
+            detail.FinanceFeeAccountId = source == "expense" ? null : transaction.FinanceFeeAccountId;
             detail.Reference = transaction.Name;
             detail.Source = source == "income" ? "Income" : source == "expense" ? "Expense" : income ? "Collection" : "Refund";
             detail.CategoryId = transaction.CategoryId;
-            detail.CategoryName = transaction.CategoryNameSnapshot ?? category?.Name ?? "Unavailable category";
+            detail.CategoryName = (transaction.IsConfirmed ? category?.TransactionDisplayNameOverride : null) ??
+                transaction.CategoryNameSnapshot ?? category?.Name ?? "Unavailable category";
             detail.BankAccountId = transaction.BankAccountId;
-            detail.BankLabel = transaction.BankLabelSnapshot ?? "";
+            detail.BankLabel = transaction.BankDisplayLabel ?? transaction.BankLabelSnapshot ?? "";
             detail.Amount = transaction.Amount;
             detail.OccurredAt = Utc(transaction.PaymentDate);
             detail.SourceStatus = transaction.Amount < 0 ? (income ? "Reversed" : "Returned") : income ? "Received" : "Paid";
@@ -62,7 +68,7 @@ public partial class AccountsActivityAppService
                 transaction.ExtraProperties.TryGetValue("Counterparty", out var counterparty);
                 detail.Counterparty = counterparty?.ToString();
                 detail.Payments.Add(new(((PaymentMethodEnum)transaction.PaymentMethod).ToString(), transaction.Amount,
-                    detail.OccurredAt, detail.BankLabel, reference?.ToString()));
+                    detail.OccurredAt, transaction.BankLabelSnapshot, reference?.ToString()));
             }
             else
             {
@@ -161,6 +167,11 @@ public partial class AccountsActivityAppService
         if (collection.AcademicYearId != detail.AcademicYearId || collection.StudentId != detail.StudentId ||
             collection.FinanceFeeAccountId != detail.FinanceFeeAccountId ||
             collection.Status is not (FeeCollectionStatus.Paid or FeeCollectionStatus.Partial or FeeCollectionStatus.Reversed)) throw new AbpAuthorizationException();
+        var documents = await receiptRepository.GetQueryableAsync();
+        detail.Reference = await AsyncExecuter.FirstOrDefaultAsync(documents
+            .Where(r => r.FeeCollectionTransactionId == collection.Id && !r.LinkedFinalReceiptId.HasValue)
+            .OrderBy(r => r.ReceiptScope == FeeReceiptScope.Charge).ThenBy(r => r.ReceiptNumber)
+            .Select(r => r.ReceiptNumber)) ?? detail.Reference;
         detail.Notes = collection.Remarks;
         var lines = await allocations.GetListAsync(x => x.FeeRecordMetadataId == collection.Id);
         detail.Allocations = lines.Select(x => new AccountsAllocationDto(x.FeeHeadName ?? "Fee",
@@ -197,6 +208,7 @@ public partial class AccountsActivityAppService
         var refund = await refundRepository.FindWithLinesAsync(detail.SourceId) ?? throw new AbpAuthorizationException();
         if (refund.AcademicYearId != detail.AcademicYearId || refund.StudentId != detail.StudentId ||
             refund.FinanceFeeAccountId != detail.FinanceFeeAccountId) throw new AbpAuthorizationException();
+        detail.Counterparty = (refund.RefundPaymentDetails as CashRefundDetails)?.ReceivedBy;
         detail.OriginalReceiptNumber = refund.OriginalReceiptNumber;
         detail.RefundReason = refund.Reason;
         detail.ApprovalNotes = refund.ApproverNotes;

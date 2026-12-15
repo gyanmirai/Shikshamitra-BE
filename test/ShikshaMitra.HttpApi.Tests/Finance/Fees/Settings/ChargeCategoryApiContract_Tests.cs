@@ -51,13 +51,14 @@ public class ChargeCategoryApiContract_Tests
 	}
 
 	[Fact]
-	public void Delete_preflight_uses_the_usage_route_and_delete_permission()
+	public void Lifecycle_preflight_keeps_the_usage_route_and_authorizes_through_the_service()
 	{
 		var method = typeof(ChargeCategoryController).GetMethod("GetUsageAsync");
 		method.ShouldNotBeNull();
 		method.GetCustomAttribute<HttpGetAttribute>()!.Template.ShouldBe("{chargeCategoryId:guid}/usage");
-		method.GetCustomAttribute<AuthorizeAttribute>()!.Policy.ShouldBe(
-			ShikshaMitraSubmodulePermissions.Finance.Fees_Settings_ChargeCategory.Delete);
+		var authorization = method.GetCustomAttribute<AuthorizeAttribute>();
+		authorization.ShouldNotBeNull();
+		authorization.Policy.ShouldBeNull();
 	}
 
 	[Fact]

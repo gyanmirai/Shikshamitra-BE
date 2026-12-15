@@ -13,14 +13,14 @@ namespace ShikshaMitra.TenantSettings;
 public partial class InitialSetupApi_Tests
 {
 	[Theory]
-	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.CamelCase, "divisionOne")]
-	[InlineData(AcademicTextCase.Default, AcademicTextCase.CamelCase, "division one")]
-	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.Capitalize, "divisionOne")]
-	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.PascalCase, "divisionOne")]
-	[InlineData(AcademicTextCase.Uppercase, AcademicTextCase.CamelCase, "DIVISION ONE")]
-	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.Uppercase, "divisionOne")]
-	public async Task Repeated_raw_structure_drafts_reuse_formatted_names_and_preserve_them_during_other_edits(
-		AcademicTextCase initial, AcademicTextCase changed, string savedName)
+	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.CamelCase, "divisionOne", "standardOne")]
+	[InlineData(AcademicTextCase.Default, AcademicTextCase.CamelCase, "divisionOne", "standardOne")]
+	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.Capitalize, "Divisionone", "Standardone")]
+	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.PascalCase, "Divisionone", "Standardone")]
+	[InlineData(AcademicTextCase.Uppercase, AcademicTextCase.CamelCase, "divisionOne", "standardOne")]
+	[InlineData(AcademicTextCase.CamelCase, AcademicTextCase.Uppercase, "DIVISIONONE", "STANDARDONE")]
+	public async Task Repeated_raw_structure_drafts_reuse_the_same_records_after_formatting_changes(
+		AcademicTextCase initial, AcademicTextCase changed, string savedName, string savedStandard)
 	{
 		using var school = await NewSchoolAsync();
 		(await school.PutAsJsonAsync("/api/app/academic-field-formatting", new AcademicFieldFormattingDto
@@ -52,12 +52,7 @@ public partial class InitialSetupApi_Tests
 		division.Name.ShouldBe(savedName);
 		division.Strength.ShouldBe(35);
 		var standard = (await school.GetFromJsonAsync<StandardDto>($"/api/app/standard/{division.StandardId}"))!;
-		standard.Name.ShouldBe(initial switch
-		{
-			AcademicTextCase.Default => "standard one",
-			AcademicTextCase.Uppercase => "STANDARD ONE",
-			_ => "standardOne"
-		});
+		standard.Name.ShouldBe(savedStandard);
 		standard.AgeLowerLimit.ShouldBe(7);
 	}
 }

@@ -62,10 +62,13 @@ public partial class StudentFeeStructureAppService
 		var termVersions = terms.SelectMany(term => term.Versions.Select(version => (version.Id, Label: $"{term.Name} · v{version.VersionNumber}")))
 			.ToDictionary(term => term.Id, term => term.Label);
 
+		var financeCreationEvidence = await ReadFinanceAssignmentEvidenceAsync(input.AcademicYearId, [assignment]);
+		var origin = AssignmentOrigin(assignment, original, financeCreationEvidence.Contains(assignment.Id));
+		if (original != null) original.AssignmentSource = origin;
 		var activity = new List<AssignmentHistoryActivity>();
 		if (assignment.CreationTime != default)
-			activity.Add(new("initial", assignment.FinanceFeeAccountId.HasValue || original?.AssignmentSource == "Admission"
-				? "Assigned from admission" : "Fee structure assigned", UtcTimestamp(assignment.CreationTime), assignment.CreatorId,
+			activity.Add(new("initial", origin == "Admission"
+				? "Assigned from admission" : "Assigned from Finance", UtcTimestamp(assignment.CreationTime), assignment.CreatorId,
 				null, original?.OverrideReason, HistoryDiff([], DescribeAssignment(original))));
 		for (var i = 0; i < corrections.Count; i++)
 		{
@@ -157,6 +160,7 @@ public partial class StudentFeeStructureAppService
 	{
 		var values = new Dictionary<string, AssignmentHistoryValue>();
 		if (snapshot == null) return values;
+		values["source"] = new("Assignment source", snapshot.AssignmentSource);
 		values["structure"] = new("Fee structure", $"{snapshot.StructureName} · v{snapshot.RevisionNumber}");
 		values["start"] = new("Charge start", FormatHistoryDate(snapshot.ChargeStartDate), "date");
 		values["end"] = new("Charge end", FormatHistoryDate(snapshot.ChargeEndDate), "date");

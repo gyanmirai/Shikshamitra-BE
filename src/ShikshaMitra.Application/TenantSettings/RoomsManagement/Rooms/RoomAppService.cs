@@ -5,6 +5,8 @@ using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
 using ShikshaMitra.TenantSettings.RoomsManagement.Buildings;
 using ShikshaMitra.TenantSettings.RoomsManagement.RoomTypes;
 using ShikshaMitra.Constants.Permissions;
@@ -21,6 +23,7 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 	private readonly IRepository<RoomType, Guid> _roomTypeRepository;
 	private readonly IRepository<RoomFeature, Guid> _featureRepository;
 	private BuildingRoomCapacityManager Capacity => LazyServiceProvider.LazyGetRequiredService<BuildingRoomCapacityManager>();
+	private IRoomFeatureQuery FeatureQuery => LazyServiceProvider.LazyGetRequiredService<IRoomFeatureQuery>();
 
 	public RoomAppService(
 		IRepository<Room, Guid> repository,
@@ -66,22 +69,6 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 	{
 		var query = await base.CreateFilteredQueryAsync(input);
 
-		if (!string.IsNullOrWhiteSpace(input.Filter))
-		{
-			var filter = input.Filter.Trim().ToLowerInvariant();
-			var buildings = await _buildingRepository.GetQueryableAsync();
-			var floors = await _floorRepository.GetQueryableAsync();
-			var matchingBuildingIds = buildings
-				.Where(building => building.BuildingName.ToLower().Contains(filter))
-				.Select(building => building.Id);
-			var matchingFloorIds = floors
-				.Where(floor => floor.FloorName.ToLower().Contains(filter))
-				.Select(floor => floor.Id);
-			query = query.Where(room => room.RoomName.ToLower().Contains(filter)
-				|| matchingBuildingIds.Contains(room.BuildingId)
-				|| matchingFloorIds.Contains(room.FloorId));
-		}
-
 		if (input.BuildingId.HasValue)
 		{
 			query = query.Where(r => r.BuildingId == input.BuildingId.Value);
@@ -105,7 +92,8 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		await CheckGetPolicyAsync();
 		var room = await Repository.GetAsync(id);
 		var building = await _buildingRepository.FindAsync(room.BuildingId);
-		var floor = await _floorRepository.FindAsync(room.FloorId);
+		var floor = building == null ? null : await _floorRepository.FindAsync(
+			floor => floor.Id == room.FloorId && floor.BuildingId == building.Id);
 		var roomType = await _roomTypeRepository.FindAsync(room.RoomTypeId);
 
 		var dto = ObjectMapper.Map<Room, RoomDto>(room);
@@ -126,6 +114,7 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 	public override async Task<RoomDto> CreateAsync(CreateUpdateRoomDto input)
 	{
 		await CheckCreatePolicyAsync();
+		if (input.Features?.Count > 0) await FeatureQuery.LockCatalogueAsync(CurrentTenant.Id);
 		var rules = await LazyServiceProvider.LazyGetRequiredService<InstituteFieldFormattingStore>().GetAsync("rooms");
 		input.RoomName = InstituteFieldFormattingCatalog.Required(rules, "roomName", input.RoomName, RoomConsts.MaxRoomNameLength);
 		var building = await Capacity.LockBuildingAsync(input.BuildingId);
@@ -152,8 +141,12 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 	public override async Task<RoomDto> UpdateAsync(Guid id, CreateUpdateRoomDto input)
 	{
 		await CheckUpdatePolicyAsync();
-		var room = await Repository.GetAsync(id);
+		await FeatureQuery.LockCatalogueAsync(CurrentTenant.Id);
 		var building = await Capacity.LockBuildingAsync(input.BuildingId);
+		var divisions = LazyServiceProvider.LazyGetRequiredService<IDivisionRepository>();
+		await divisions.LockRoomForAssignmentAsync(id);
+		var room = await Repository.GetAsync(id);
+		var previousCapacity = room.Capacity;
 		var floor = await ValidateFloorBelongsToBuildingAsync(input.FloorId, input.BuildingId);
 		var roomType = await _roomTypeRepository.GetAsync(input.RoomTypeId);
 		await Capacity.EnsureRoomSpaceAsync(floor, id);
@@ -161,6 +154,11 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		room.SetColumnLayout(input.ColumnRows, input.BenchCapacity);
 		room.Features = await ResolveFeaturesAsync(input.Features);
 		await ApplyImageAsync(room, input);
+		if (room.Capacity > previousCapacity)
+		{
+			var divisionManager = LazyServiceProvider.LazyGetRequiredService<DivisionManager>();
+			await divisionManager.IncreaseStrengthForRoomAsync(id, room.Capacity);
+		}
 		await Repository.UpdateAsync(room, autoSave: true);
 
 		var dto = ObjectMapper.Map<Room, RoomDto>(room);
@@ -179,16 +177,44 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 			.Select(x => new RoomFeatureDto { Id = x.Id, Name = x.Name }).ToList());
 	}
 
-	public async Task<RoomFeatureDto> CreateFeatureAsync(CreateRoomFeatureDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<RoomFeatureDto> CreateFeatureAsync(CreateRoomFeatureDto input)
 	{
 		await CheckCreatePolicyAsync();
-		var rules = await LazyServiceProvider.LazyGetRequiredService<InstituteFieldFormattingStore>().GetAsync("rooms");
-		var name = InstituteFieldFormattingCatalog.Required(rules, "featureName", input.Name, 100);
+		await FeatureQuery.LockCatalogueAsync(CurrentTenant.Id);
+		var name = await FormatFeatureNameAsync(input.Name);
 		var feature = new RoomFeature(GuidGenerator.Create(), CurrentTenant.Id, name);
-		var existing = await _featureRepository.FindAsync(x => x.NormalizedName == feature.NormalizedName);
+		var existing = await _featureRepository.FindAsync(x =>
+			x.TenantId == feature.TenantId && x.NormalizedName == feature.NormalizedName);
 		if (existing != null) return new RoomFeatureDto { Id = existing.Id, Name = existing.Name };
 		await _featureRepository.InsertAsync(feature, autoSave: true);
 		return new RoomFeatureDto { Id = feature.Id, Name = feature.Name };
+	}
+
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<RoomFeatureDto> UpdateFeatureAsync(Guid id, CreateRoomFeatureDto input)
+	{
+		await CheckUpdatePolicyAsync();
+		await FeatureQuery.LockCatalogueAsync(CurrentTenant.Id);
+		var feature = await _featureRepository.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id);
+		var name = await FormatFeatureNameAsync(input.Name);
+		await LazyServiceProvider.LazyGetRequiredService<RoomFeatureManager>().RenameAsync(feature, name);
+		return new RoomFeatureDto { Id = feature.Id, Name = feature.Name };
+	}
+
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task DeleteFeatureAsync(Guid id)
+	{
+		await CheckDeletePolicyAsync();
+		await FeatureQuery.LockCatalogueAsync(CurrentTenant.Id);
+		var feature = await _featureRepository.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id);
+		await LazyServiceProvider.LazyGetRequiredService<RoomFeatureManager>().DeleteAsync(feature);
+	}
+
+	private async Task<string> FormatFeatureNameAsync(string name)
+	{
+		var rules = await LazyServiceProvider.LazyGetRequiredService<InstituteFieldFormattingStore>().GetAsync("rooms");
+		return InstituteFieldFormattingCatalog.Required(rules, "featureName", name, RoomFeature.MaxNameLength);
 	}
 
 	private async Task<List<string>> ResolveFeaturesAsync(List<string>? names)

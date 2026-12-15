@@ -43,10 +43,10 @@ No grants are broadened or reseeded by this feature.
 | Leave balances | One current staff leave-policy rule, calculated at capture time | Detail, summary |
 | Salary register | One staff member in one payroll month from saved evidence | Detail, summary, component register |
 | Salary statement | One selected staff member in one payroll month, including unavailable months | Detail, summary |
-| Performance | One accessible review assignment in a selected cycle | Detail, summary |
 | Policies and audit | One policy assignment or scoped HR audit event | Detail, summary |
 
-Twenty built-in templates cover the initial staff, attendance, leave, payroll, performance, policy, and audit use cases.
+Eighteen built-in templates cover staff, attendance, leave, payroll, policy, and audit use cases when the caller has all applicable source grants.
+The legacy performance source and its review completion and finalized outcomes templates are unavailable following the teacher performance pilot release.
 
 | Starter template | Meaning of one output row |
 | --- | --- |
@@ -66,8 +66,6 @@ Twenty built-in templates cover the initial staff, attendance, leave, payroll, p
 | Staff salary statement | One month for the selected staff member, including unavailable evidence |
 | Earnings/deductions breakdown | One staff payroll month with saved component columns |
 | Department payroll summary | One current department with totals from saved payroll evidence |
-| Review completion | One accessible review assignment |
-| Finalized outcomes | One accessible finalized review assignment |
 | Policy assignments | One scoped policy assignment |
 | HR audit activity | One scoped HR audit event |
 

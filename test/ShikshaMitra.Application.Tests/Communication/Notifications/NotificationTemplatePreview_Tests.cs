@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using NSubstitute;
 using ShikshaMitra.Academic.Notifications;
+using ShikshaMitra.Finance.Notifications;
 using Shouldly;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
@@ -23,14 +24,37 @@ public class NotificationTemplatePreview_Tests
 	private readonly List<CommunicationTemplateRevision> _rows = [];
 	private readonly INotificationTemplateReadService _reader = Substitute.For<INotificationTemplateReadService>();
 	private readonly NotificationTemplatePreviewService _preview;
+	private readonly IConfiguration _configuration;
+	private readonly NotificationTemplateVariableValidator _validator;
 	public NotificationTemplatePreview_Tests()
 	{
 		var tenant = Substitute.For<ICurrentTenant>(); tenant.Id.Returns(_tenantId);
 		var revisions = Substitute.For<IRepository<CommunicationTemplateRevision, Guid>>(); revisions.GetQueryableAsync().Returns(_rows.AsQueryable());
-		var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["App:ClientUrl"] = "https://school.example" }).Build();
-		var validator = new NotificationTemplateVariableValidator([new AcademicNotificationCatalogue([])], configuration);
+		_configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["App:ClientUrl"] = "https://school.example" }).Build();
+		_validator = new NotificationTemplateVariableValidator([new AcademicNotificationCatalogue([]), new FinanceNotificationCatalogue()], _configuration);
 		var executer = new AsyncQueryableExecuter([]);
-		_preview = new(_reader, tenant, revisions, executer, validator, new(tenant, revisions, executer, validator), configuration);
+		_preview = new(_reader, tenant, revisions, executer, _validator, new(tenant, revisions, executer, _validator), _configuration);
+	}
+
+	[Theory]
+	[InlineData("Receipt available.", "Receipt available.")]
+	[InlineData("Receipt available. {{source_link}}", "Receipt available. https://preview.example.invalid/")]
+	public void Finance_draft_preview_works_with_local_http_without_permitting_the_example_link_for_delivery(string body, string expected)
+	{
+		_configuration["App:ClientUrl"] = "http://localhost:3000";
+		var draft = new CommunicationTemplateRevision(Guid.NewGuid(), _tenantId, _templateId, 1,
+			FinanceNotificationEventKeys.ReceiptIssued, "Guardian", CommunicationChannelType.InApp, "en", "Receipt", body, 1);
+
+		var preview = _preview.RenderExample(draft);
+
+		preview.IsSynthetic.ShouldBeTrue();
+		preview.Rendered.IsSuccess.ShouldBeTrue();
+		preview.Rendered.Body.ShouldBe(expected);
+		var definition = _validator.GetDefinition(draft.EventKey);
+		var variables = NotificationTemplatePreviewService.CreateExampleVariables(definition, preview.Rendered.LinkUrl);
+		var delivery = new NotificationRenderInput(draft.Id, draft.EventKey, draft.SchemaVersion, draft.RecipientKind,
+			draft.Channel, draft.LanguageCode, variables);
+		_validator.ValidateRender(delivery, draft).ShouldBe(NotificationErrorCodes.TemplateInvalid);
 	}
 	[Fact]
 	public async Task Draft_preview_uses_labelled_synthetic_values_without_publishing_the_draft()

@@ -34,6 +34,12 @@ public class EsiContributionContinuityApi_Tests(ShikshaMitraApiTestFactory facto
 		var (_, currentPeriodEnd) = EsiStatutoryCalculator.GetContributionPeriod(DateTime.UtcNow);
 		var periodStart = currentPeriodEnd.AddDays(1);
 		var priorMonth = periodStart.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+		var policies = await GetAndReadAsync<List<EsiPolicyDto>>("/api/payroll/statutory-schemes/esi/policies/options");
+		var policy = policies.Single(x => x.IsDefault);
+		var priorMonthEnd = periodStart.AddMonths(1).AddDays(-1);
+		var rule = policy.Versions.Where(x => x.EffectiveFrom <= priorMonthEnd)
+			.OrderByDescending(x => x.EffectiveFrom).ThenByDescending(x => x.Version).First();
+		(rule.EffectiveTo == null || rule.EffectiveTo >= periodStart).ShouldBeTrue();
 		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "EsiContinuity");
 		var snapshotId = Guid.NewGuid();
 		var slipId = Guid.NewGuid();
@@ -42,10 +48,9 @@ public class EsiContributionContinuityApi_Tests(ShikshaMitraApiTestFactory facto
 		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
 		{
 			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-			var ruleId = Guid.NewGuid();
 			var snapshot = new PayrollRunItemSnapshot(snapshotId, tenantId, priorMonth, employeeId)
 			{
-				EmployeeStateInsuranceRuleId = ruleId,
+				EmployeeStateInsuranceRuleId = rule.Id,
 				EmployeeStateInsuranceCoverageDecision = "WITHIN_WAGE_CEILING",
 				EmployeeStateInsuranceNumber = "1234567890"
 			};
@@ -54,7 +59,7 @@ public class EsiContributionContinuityApi_Tests(ShikshaMitraApiTestFactory facto
 				.Single(x => x.GetParameters().Length == 8);
 			var slip = (SalarySlip) constructor.Invoke([slipId, tenantId, employeeId, priorMonth,
 				new List<SalarySlipLineItem>(), new List<SalarySlipLineItem>(), DateTime.UtcNow, null]);
-			typeof(SalarySlip).GetProperty(nameof(SalarySlip.EmployeeStateInsuranceRuleId))!.SetValue(slip, ruleId);
+			typeof(SalarySlip).GetProperty(nameof(SalarySlip.EmployeeStateInsuranceRuleId))!.SetValue(slip, rule.Id);
 			typeof(SalarySlip).GetProperty(nameof(SalarySlip.EmployeeStateInsuranceWages))!.SetValue(slip, 20000m);
 			typeof(SalarySlip).GetProperty(nameof(SalarySlip.EmployeeStateInsuranceCoverageDecision))!.SetValue(slip, "WITHIN_WAGE_CEILING");
 			typeof(SalarySlip).GetProperty(nameof(SalarySlip.EmployeeStateInsuranceNumber))!.SetValue(slip, "1234567890");
@@ -72,13 +77,22 @@ public class EsiContributionContinuityApi_Tests(ShikshaMitraApiTestFactory facto
 			SalaryBasis = "GROSS",
 			MonthlyAmount = 30000m,
 			EffectiveMonth = periodStart.AddMonths(1),
-			PfApplicable = false
+			EsiManagementMode = EsiManagement.InPlatform,
+			EsiPolicyId = policy.Id,
+			PfApplicable = false,
+			StatutoryProfileOverride = new()
+			{
+				ApplyPf = false,
+				PfDisabledReason = "Provident fund is outside this ESIC continuity scenario."
+			},
+			StatutoryProfileUpdateEsic = false
 		};
 		var url = $"/api/payroll/salary-templates/versions/{template.EditableVersion.Id}/calculate";
 		var response = await Client.PostAsJsonAsync(url, input, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var calculation = (await response.Content.ReadFromJsonAsync<SalaryTemplateCalculationDto>(JsonOptions))!;
 		calculation.EmployeeStateInsurance.IsConfigured.ShouldBeTrue(await response.Content.ReadAsStringAsync());
+		calculation.EmployeeStateInsurance.PolicyId.ShouldBe(policy.Id);
 		calculation.EmployeeStateInsurance.CoverageDecision.ShouldBe("CONTRIBUTION_PERIOD_CONTINUATION");
 		calculation.EmployeeStateInsurance.EmployeeContribution.ShouldBe(225m);
 		calculation.EmployeeStateInsurance.EmployerContribution.ShouldBe(975m);

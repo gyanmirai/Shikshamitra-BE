@@ -108,7 +108,7 @@ public sealed partial class AcademicNotificationEndToEndApi_Tests
 		var services = scope.ServiceProvider;
 		using var school = services.GetRequiredService<ICurrentTenant>().Change(School);
 		var store = services.GetRequiredService<IBackgroundJobStore>();
-		var job = (await store.GetWaitingJobsAsync(1000)).Single(x => x.JobArgs.Contains(exportId.ToString("D"), StringComparison.OrdinalIgnoreCase));
+		var job = (await store.GetWaitingJobsAsync(null, 1000)).Single(x => x.JobArgs.Contains(exportId.ToString("D"), StringComparison.OrdinalIgnoreCase));
 		var args = services.GetRequiredService<IJsonSerializer>().Deserialize<AcademicReportExportJobArgs>(job.JobArgs);
 		args.JobId.ShouldBe(exportId);
 		await services.GetRequiredService<AcademicReportExportBackgroundJob>().ExecuteAsync(args);

@@ -2,27 +2,114 @@ using System;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Security.Claims;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.ClassTeacher;
+using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Authorization;
+using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Security.Claims;
 using Volo.Abp;
 using Volo.Abp.Identity;
+using Volo.Abp.PermissionManagement;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using Xunit;
+using P = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Academics;
 
 namespace ShikshaMitra.Academic.Dashboard;
 
 public class AcademicInsightsQueries_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
+	protected override void AfterAddApplication(IServiceCollection services)
+	{
+		base.AfterAddApplication(services);
+		services.RemoveAll<IPermissionChecker>();
+		services.AddTransient<IPermissionChecker, ShikshaMitraPermissionChecker>();
+	}
+
+	[Fact]
+	public Task Staff_Overview_Should_Return_All_Admin_Sections_In_Dashboard_Order() => WithUnitOfWorkAsync(async () =>
+	{
+		var tenant = Guid.NewGuid();
+		using var selectedTenant = GetRequiredService<ICurrentTenant>().Change(tenant);
+		var role = await GetRequiredService<IRepository<IdentityRole, Guid>>()
+			.InsertAsync(new(Guid.NewGuid(), "admin", tenant), autoSave: true);
+		var actor = new IdentityUser(Guid.NewGuid(), "insights-admin", "insights-admin@example.test", tenant);
+		actor.AddRole(role.Id);
+		await GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(actor, autoSave: true);
+		using var principal = SignIn(tenant, actor.Id);
+		var input = await CreateAcademicContextAsync();
+		var result = await GetRequiredService<IAcademicInsightsAppService>().GetAsync(input);
+
+		result.Sections.Select(x => x.Key).ToArray().ShouldBe([
+			"classrooms", "student360", "calendar", "curriculum", "lesson", "timetable", "tasks",
+			"evaluation", "exams", "reports", "notifications", "audits", "settings"]);
+		result.Sections.ShouldAllBe(section => section.Status != "error");
+	});
+
+	[Fact]
+	public async Task Staff_Overview_Uses_Persisted_Role_Grants_And_Observes_Explicit_Denials_On_The_Next_Read()
+	{
+		var tenant = Guid.NewGuid();
+		var userId = Guid.NewGuid();
+		using var selectedTenant = GetRequiredService<ICurrentTenant>().Change(tenant);
+		var input = await WithUnitOfWorkAsync(async () =>
+		{
+			var role = await GetRequiredService<IRepository<IdentityRole, Guid>>()
+				.InsertAsync(new(Guid.NewGuid(), "insights-coordinator", tenant), autoSave: true);
+			var actor = new IdentityUser(userId, "insights-coordinator", "coordinator@example.test", tenant);
+			actor.AddRole(role.Id);
+			await GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(actor, autoSave: true);
+			await GetRequiredService<IUserScopeAssignmentRepository>()
+				.InsertAsync(new(Guid.NewGuid(), tenant, userId), autoSave: true);
+			var permissions = GetRequiredService<IPermissionManager>();
+			await permissions.SetAsync(P.Dashboard.View, "R", role.Name, true);
+			await permissions.SetAsync(P.Notification.View, "R", role.Name, true);
+			await permissions.SetAsync(P.CurriculumManagement_Reports.View, "R", role.Name, true);
+			await permissions.SetAsync(P.CurriculumManagement_SettingsSubjectCreation.View, "R", role.Name, true);
+			return await CreateAcademicContextAsync();
+		});
+		using var principal = SignIn(tenant, userId);
+		var service = GetRequiredService<IAcademicInsightsAppService>();
+
+		var allowed = await WithUnitOfWorkAsync(() => service.GetAsync(input));
+		allowed.Sections.Select(section => section.Key).ToArray().ShouldBe(["student360", "reports", "notifications", "settings"]);
+		allowed.Sections.Single(section => section.Key == "settings").Items.Single().Id.ShouldBe("subjects");
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var denies = GetRequiredService<IUserPermissionDenyStore>();
+			await denies.SetDeniedAsync(userId, P.Notification.View, true);
+			await denies.SetDeniedAsync(userId, P.CurriculumManagement_Reports.View, true);
+		});
+
+		var denied = await WithUnitOfWorkAsync(() => service.GetAsync(input));
+		denied.Sections.Select(section => section.Key).ToArray().ShouldBe(["student360", "settings"]);
+	}
+
+	private IDisposable SignIn(Guid tenant, Guid actor) =>
+		GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity([
+			new Claim(AbpClaimTypes.UserId, actor.ToString()), new Claim(AbpClaimTypes.TenantId, tenant.ToString())], "test")));
+
+	private async Task<AcademicInsightsInput> CreateAcademicContextAsync()
+	{
+		var year = await GetRequiredService<AcademicYearManager>().CreateAsync("Insights year", DateTime.Today.AddDays(-30), DateTime.Today.AddDays(300));
+		await GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year, autoSave: true);
+		var board = await GetRequiredService<EducationBoardManager>().CreateAsync(year.Id, EducationBoardType.CBSE);
+		await GetRequiredService<IRepository<EducationBoard, Guid>>().InsertAsync(board, autoSave: true);
+		var medium = await GetRequiredService<EducationMediumManager>().CreateAsync(board.Id, "English");
+		await GetRequiredService<IRepository<EducationMedium, Guid>>().InsertAsync(medium, autoSave: true);
+		return new() { AcademicYearId = year.Id, BoardId = board.Id, EducationMediumId = medium.Id };
+	}
+
 	[Fact]
 	public Task Normal_Save_Shaped_Class_Teacher_Mappings_With_Null_Year_Must_Be_Visible() => WithUnitOfWorkAsync(async () =>
 	{

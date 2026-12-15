@@ -169,7 +169,13 @@ public class MobileAttendanceAppService(MobileAcademicContextAppService context,
 		leave.SetSchoolDayDuration(duration);
 		leave.SetEnrollmentPlacement(p.MediumId, p.StandardId, p.DivisionId);
 		leave.SetMobileAttachments(MobileAttachmentStore.Serialize(attachments));
-		if (id.HasValue) await leaves.UpdateAsync(leave, autoSave: true); else await leaves.InsertAsync(leave, autoSave: true);
+		if (id.HasValue)
+			await leaves.UpdateAsync(leave, autoSave: true);
+		else
+		{
+			leave.RecordRequestOrigin(CurrentUser.Id ?? throw new AbpAuthorizationException());
+			await leaves.InsertAsync(leave, autoSave: true);
+		}
 		return Map(leave, type.LeaveTypeName, p);
 	}
 

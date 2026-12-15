@@ -33,7 +33,8 @@ public class AttendanceImportBatchRecorder(
 
 	internal async Task EnsureFileNameIsUniqueForPayrollMonthAsync(string fileName, string? monthYear)
 	{
-		var normalizedFileName = NormalizeImportFileName(fileName);
+		var normalizedFileName = NormalizeImportFileName(
+			AttendanceImportPreviewMapper.TruncateForStorage(fileName, ImportBatchFileNameMaxLength));
 		if (string.IsNullOrWhiteSpace(normalizedFileName))
 		{
 			return;
@@ -41,9 +42,7 @@ public class AttendanceImportBatchRecorder(
 
 		var query = await attendanceImportBatchRepository.GetQueryableAsync();
 
-		query = monthYear == null
-			? query.Where(x => x.PayrollMonthYear == null)
-			: query.Where(x => x.PayrollMonthYear == monthYear);
+		query = query.Where(x => x.Status == AttendanceImportBatchStatus.Confirmed && x.PayrollMonthYear == monthYear);
 
 		var existingFileNames = await asyncExecuter.ToListAsync(query.Select(x => x.FileName));
 		if (existingFileNames.Any(x => NormalizeImportFileName(x) == normalizedFileName))

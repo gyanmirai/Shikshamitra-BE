@@ -173,7 +173,7 @@ public sealed partial class LibraryPostgresWorkflow_Tests
 	{
 		// This acceptance case intentionally requires the worker's actual India local timezone.
 		// It never changes the process timezone or the host/audit clock.
-		var defaultClock = new Clock(Options.Create(new AbpClockOptions()));
+		var defaultClock = new Clock(Options.Create(new AbpClockOptions()), new CurrentTimezoneProvider(), new TZConvertTimezoneProvider());
 		defaultClock.Now.Kind.ShouldNotBe(DateTimeKind.Utc);
 		new DateTimeOffset(defaultClock.Now).Offset.ShouldBe(TimeSpan.FromMinutes(330),
 			"This gate proves the actual non-UTC (+05:30) worker boundary rather than repeating the UTC-host control.");

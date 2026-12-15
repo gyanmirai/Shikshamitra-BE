@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -38,9 +39,15 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 		(await GetOnboardingWorklistPageAsync(Client, root + "&ownerNameFilter=not%20assigned&ownerNameOperator=equals")).TotalCount.ShouldBe(1);
 		foreach (var sort in new[] { "Placement asc", "DivisionName desc", "AssignedToUserName asc", "OwnerName desc", "RollNumber desc", "Status asc" })
 			(await GetOnboardingWorklistPageAsync(Client, root + "&sorting=" + Uri.EscapeDataString(sort))).TotalCount.ShouldBe(3);
+		var current = root + $"&useCurrentPlacement=true&placementDivisionId={fixture.DivisionB}&sorting=Placement%20asc";
+		var liveRows = await GetOnboardingWorklistPageAsync(Client, current);
+		liveRows.TotalCount.ShouldBe(2);
+		liveRows.Items.Single(row => row.Id == fixture.Cases[0]).CurrentEnrollment!.DivisionId.ShouldBe(fixture.DivisionB);
+		(await GetOnboardingWorklistPageAsync(Client, filter + "&useCurrentPlacement=true")).Items.Single().Id.ShouldBe(fixture.Cases[1]);
 		using var scoped = CreateClientAs(fixture.Staff); scoped.DefaultRequestHeaders.Add("__tenant", TenantId.ToString());
 		(await GetOnboardingWorklistPageAsync(scoped, root + "&studentNameFilter=patel&sorting=StudentName%20desc")).TotalCount.ShouldBe(2);
 		(await GetOnboardingWorklistPageAsync(scoped, root + $"&placementDivisionId={fixture.DivisionB}")).TotalCount.ShouldBe(0);
+		(await GetOnboardingWorklistPageAsync(scoped, current)).TotalCount.ShouldBe(0);
 		using var invalid = await Client.GetAsync(root + "&sorting=StudentName%20desc%2C%20Id%20asc");
 		invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await invalid.Content.ReadAsStringAsync());
 	}
@@ -102,6 +109,18 @@ public sealed partial class StudentRecordsApplicationPostgres_Tests
 			item.RecordIdentifier(null, index == 0 ? 1 : index == 1 ? 3 : 5, DateTime.UtcNow);
 			if (index != 2) item.AssignOwner(owner.Id);
 			await SeedOnboardingWorklistPostgresRequirementsAsync(services, item, application, student);
+			if (index == 0)
+			{
+				student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
+				student.UpdateAcademicPlacement(factory.SeededAcademicYearId, factory.SeededBoardId, factory.SeededMediumId,
+					factory.SeededMediumStageId, factory.SeededStandardId, divisionB.Id);
+				student.AssignRollNo(1);
+				await services.GetRequiredService<IStudentRepository>().UpdateAsync(student, true);
+				var enrollment = StudentEnrollment.Create(Guid.NewGuid(), TenantId, student.Id, factory.SeededAcademicYearId,
+					factory.SeededStandardId, divisionB.Id, 1);
+				await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment, true);
+				item.CompleteHistoricalImport(enrollment.Id, divisionA.Id, 1, DateTime.UtcNow);
+			}
 			await casesRepository.UpdateAsync(item, true); cases[index] = item.Id;
 		}
 		return new OnboardingWorklistPostgresFixture(divisionA.Id, divisionB.Id, staff.Id, cases);

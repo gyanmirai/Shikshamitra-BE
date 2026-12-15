@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.AcademicSetups;
@@ -21,24 +22,38 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		RunCertificationScenarioAsync(async () =>
 		{
 			var fixture = await CreateOnboardingWorklistFixtureAsync();
-			async Task<int> Measure(StudentOnboardingStatus? status) => await WithUnitOfWorkAsync(async () =>
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var requests = GetRequiredService<IRepository<StudentCredentialEmailRequest, Guid>>();
+				foreach (var item in fixture.Cases)
+				{
+					var request = NewNormalCredentialRequest(item);
+					request.RequireSavedOwnerValidation(TestUserId);
+					await requests.InsertAsync(request, true);
+				}
+			});
+			async Task<int> Measure(StudentOnboardingStatus? status, int skipCount, int expectedTotal) => await WithUnitOfWorkAsync(async () =>
 			{
 				var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 				db.ChangeTracker.Clear();
 				using var capture = new AcademicQueryCounter(db.Database.GetDbConnection());
 				var result = await GetRequiredService<IStudentOnboardingAppService>().GetListAsync(new()
 				{
-					StandardId = fixture.Offering.StandardId, PendingTask = "credentials", Status = status, MaxResultCount = 1
+					StandardId = fixture.Offering.StandardId, PendingTask = "credentials", Status = status, SkipCount = skipCount, MaxResultCount = 1
 				});
-				result.TotalCount.ShouldBe(status.HasValue ? 1 : 4, "The default required guardian account remains pending for each unenrolled case.");
-				result.Items.Count.ShouldBe(1);
+				result.TotalCount.ShouldBe(expectedTotal, "Each matching case has a pending staff-requested credential email.");
+				result.Items.Count.ShouldBe(skipCount < expectedTotal ? 1 : 0);
+				result.Items.ShouldAllBe(item => item.CredentialsPending);
 				return capture.ReadCommands.Count(sql => sql.Contains("FROM \"AppAdmissionApplicants\"", StringComparison.Ordinal));
 			});
-			var single = await Measure(StudentOnboardingStatus.Pending);
-			var all = await Measure(null);
-			Console.WriteLine($"SQLite credentials queue candidates=1/4; applicant reads={single}/{all}.");
+			// Empty pages isolate the filtering batch from the fresh metadata read during row mapping.
+			var single = await Measure(StudentOnboardingStatus.Pending, skipCount: 1, expectedTotal: 1);
+			var all = await Measure(null, skipCount: 4, expectedTotal: 4);
+			var populated = await Measure(null, skipCount: 0, expectedTotal: 4);
+			Console.WriteLine($"SQLite credentials queue applicant reads for one candidate, four candidates, and one returned row: {single}/{all}/{populated}.");
 			single.ShouldBe(1);
 			all.ShouldBe(1, "Read each cohort's parent-flow metadata together before counting and paging.");
+			populated.ShouldBe(2, "The returned onboarding case reads current credential metadata after paging.");
 		});
 
 	[Fact]
@@ -75,7 +90,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		});
 
 	[Fact]
-	public Task Onboarding_placement_choices_batch_counts_without_tracking_divisions_or_reservations() =>
+	public Task Onboarding_placement_choices_batch_active_enrollment_counts_and_ignore_legacy_holds() =>
 		RunCertificationScenarioAsync(async () =>
 		{
 			var fixture = await CreateOnboardingWorklistFixtureAsync();
@@ -83,9 +98,9 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var optionA = first.Items.Single(item => item.Id == fixture.DivisionA);
 			optionA.Name.ShouldBe("Worklist A");
 			optionA.Capacity.ShouldBe(30);
-			optionA.LiveReservations.ShouldBe(2);
-			optionA.AvailableSeats.ShouldBe(28 - optionA.ActiveEnrollments);
-			first.Items.Single(item => item.Id == fixture.DivisionB).LiveReservations.ShouldBe(1);
+			optionA.LiveReservations.ShouldBe(0);
+			optionA.AvailableSeats.ShouldBe(30 - optionA.ActiveEnrollments);
+			first.Items.Single(item => item.Id == fixture.DivisionB).LiveReservations.ShouldBe(0);
 			await WithUnitOfWorkAsync(async () =>
 			{
 				var manager = GetRequiredService<DivisionManager>();
@@ -98,7 +113,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			});
 			var many = await MeasurePlacementChoicesAsync(fixture.Cases[0].Id);
 			many.Items.Count.ShouldBe(first.Items.Count + 4);
-			many.Items.Single(item => item.Id == fixture.DivisionA).LiveReservations.ShouldBe(2, "Expired reservations must not consume seats.");
+			many.Items.Single(item => item.Id == fixture.DivisionA).AvailableSeats.ShouldBe(optionA.AvailableSeats);
 			Console.WriteLine($"SQLite onboarding placements: {first.Items.Count} divisions={first.Reads} reads; {many.Items.Count} divisions={many.Reads} reads.");
 			many.Reads.ShouldBeLessThanOrEqualTo(first.Reads, "Choice query count must stay fixed as divisions grow.");
 			many.TrackedDivisions.ShouldBe(0);

@@ -42,16 +42,17 @@ public partial class StudentFeeStructureAppService
 			result.AssignmentId = existing.Id;
 			result.StructureId = existing.FeeStructureStandardId;
 			result.FinanceFeeAccountId = existing.FinanceFeeAccountId;
-			result.Source = existing.FinanceFeeAccountId.HasValue ? "Admission" : "Finance";
+			var snapshot = SavedAssignment(existing);
+			result.Source = AssignmentOrigin(existing, snapshot, reads.FinanceCreationEvidence.Contains(existing.Id));
 			result.AssignmentConcurrencyStamp = existing.ConcurrencyStamp;
 			if (!includeEditDetails) return result;
 			result.StructureEditBlocker = reads.Blockers[existing.Id] ?? (!enrollment.IsActive ? InactiveEditBlocker : null);
 			result.CanEditStructure = result.StructureEditBlocker == null;
-			var snapshot = SavedAssignment(existing);
 			result.AssignedAssignment = snapshot;
 			result.StructureRevision = snapshot?.RevisionNumber;
 			if (snapshot != null)
 			{
+				snapshot.AssignmentSource = result.Source;
 				foreach (var head in snapshot.Heads)
 					ProjectOptionalServicePeriods(existing, head);
 				result.JoiningDate = snapshot.RegistrationJoiningDate;

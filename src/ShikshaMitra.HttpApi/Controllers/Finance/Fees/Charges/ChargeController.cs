@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Charges.Dtos;
 using Volo.Abp;
@@ -48,7 +51,11 @@ public class ChargeController(IChargeAppService chargeAppService) : AbpControlle
 		[FromQuery] Guid? boardId = null,
 		[FromQuery] Guid? standardId = null,
 		[FromQuery] Guid? divisionId = null,
-		[FromQuery] string? filters = null)
+		[FromQuery] string? filters = null,
+		[FromQuery] bool awaitingMyReview = false,
+		[FromQuery] Guid? chargeCategoryId = null,
+		[FromQuery] DateTimeOffset? dueDateFrom = null,
+		[FromQuery] DateTimeOffset? dueDateBefore = null)
 	{
 		var request = new GetChargesRequest
 		{
@@ -57,17 +64,25 @@ public class ChargeController(IChargeAppService chargeAppService) : AbpControlle
 			PageSize = Math.Min(pageSize, MaxChargePageSize),
 			Search = search,
 			Filters = filters,
+			AwaitingMyReview = awaitingMyReview,
 			Status = status,
 			SortBy = sortBy,
 			SortOrder = sortOrder,
 			EducationMediumId = educationMediumId,
 			BoardId = boardId,
 			StandardId = standardId,
-			DivisionId = divisionId
+			DivisionId = divisionId,
+			ChargeCategoryId = chargeCategoryId,
+			DueDateFrom = dueDateFrom,
+			DueDateBefore = dueDateBefore
 		};
 
 		return chargeAppService.GetAllAsync(request);
 	}
+
+	[HttpGet("category-options")]
+	public Task<List<ChargeCategoryOption>> GetCategoryOptionsAsync([FromQuery] Guid academicYearId) =>
+		chargeAppService.GetCategoryOptionsAsync(academicYearId);
 
 	/// <summary>Read fee-assigned students in the actor's Finance charge scope.</summary>
 	[HttpGet("eligible-students")]

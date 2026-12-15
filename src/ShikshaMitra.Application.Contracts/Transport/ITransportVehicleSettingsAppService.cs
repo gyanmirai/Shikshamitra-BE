@@ -28,5 +28,5 @@ public interface ITransportVehicleSettingsAppService
 
 	Task<List<TransportOptionDto>> GetVehicleTypeOptionsAsync(Guid academicMediumId);
 	Task<List<TransportOptionDto>> GetFuelTypeOptionsAsync(Guid academicMediumId);
-	Task<List<TransportOptionDto>> GetServiceTypeOptionsAsync(Guid academicMediumId);
+	Task<List<TransportServiceTypeOptionDto>> GetServiceTypeOptionsAsync(Guid academicMediumId);
 }

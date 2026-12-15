@@ -28,5 +28,13 @@ public enum EmployeeRuleField
     /// <summary>
     /// Filter by gender
     /// </summary>
-    Gender = 4
+    Gender = 4,
+    LastName = 5,
+    Designation = 6,
+    JoiningDate = 7,
+    Shift = 8,
+    ReportingManagerCode = 9,
+    EmployeeAccountLinked = 10,
+    EmployeeRecordedLeaveOn = 11,
+    EmployeeMissingPunchOn = 12
 }

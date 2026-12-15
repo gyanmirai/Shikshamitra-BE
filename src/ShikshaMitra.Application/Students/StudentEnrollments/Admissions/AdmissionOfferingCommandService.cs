@@ -23,6 +23,7 @@ public class AdmissionOfferingCommandService(
 {
 	public async Task<AdmissionOfferingDto> CreateAsync(Guid admissionCycleId, CreateAdmissionOfferingDto input)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		var validation = await configurationValidator.ValidateAsync(admissionCycleId, input);
 		AdmissionOfferingConfigurationValidator.EnsureCanSave(validation, input.IsActive);
 		var offering = CreateEntity(admissionCycleId, input);
@@ -40,6 +41,7 @@ public class AdmissionOfferingCommandService(
 
 	public async Task<AdmissionOfferingDto> UpdateAsync(Guid id, UpdateAdmissionOfferingDto input)
 	{
+		await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		var offering = await GetOfferingAsync(id);
 		EnsureConcurrency(offering, input.ConcurrencyStamp);
 		if (offering.IsActive != input.IsActive)
@@ -88,17 +90,9 @@ public class AdmissionOfferingCommandService(
 		return await readService.GetAsync(offering.Id);
 	}
 
-	public async Task DeleteAsync(Guid id, string concurrencyStamp)
-	{
-		var offering = await GetOfferingAsync(id);
-		EnsureConcurrency(offering, concurrencyStamp);
-		if (await applicationRepository.AnyAsync(application => application.AdmissionOfferingId == offering.Id))
-		{
-			throw new BusinessException(AdmissionErrorCodes.OfferingHasApplications,
-				"An Admission Offering with Applications cannot be deleted. Deactivate it instead.");
-		}
-		await offeringRepository.DeleteAsync(offering, autoSave: true);
-	}
+	public Task DeleteAsync(Guid id, string concurrencyStamp) =>
+		LazyServiceProvider.LazyGetRequiredService<IAdmissionSettingsDeletionAppService>()
+			.DeleteAsync(AdmissionSettingKind.Offering, id, concurrencyStamp);
 
 	public async Task<AdmissionOfferingDto> CloneAsync(Guid id, CloneAdmissionOfferingDto input)
 	{
@@ -138,6 +132,7 @@ public class AdmissionOfferingCommandService(
 		Guid admissionCycleId,
 		BulkCreateAdmissionOfferingsDto input)
 	{
+		if (!input.PreviewOnly) await LazyServiceProvider.LazyGetRequiredService<AdmissionVersionDeploymentService>().LockAsync();
 		var result = new BulkAdmissionOfferingResultDto { IsPreview = input.PreviewOnly };
 		var pending = new List<(BulkAdmissionOfferingItemDto Item, CreateAdmissionOfferingDto Input)>();
 		var standardIds = input.Items.Select(item => item.StandardId).Distinct().ToArray();
@@ -149,6 +144,7 @@ public class AdmissionOfferingCommandService(
 		{
 			var createInput = ToCreateDto(input, item);
 			createInput.StageId = standards.GetValueOrDefault(item.StandardId)?.EducationMediumStageId ?? Guid.Empty;
+			createInput.WorkflowDefinitionId = sharedConfiguration.WorkflowDefinitionId;
 			createInput.Track = sharedConfiguration.Track;
 			createInput.EntryMode = sharedConfiguration.EntryMode;
 			createInput.InquiryFormDefinitionId = sharedConfiguration.InquiryFormDefinitionId;

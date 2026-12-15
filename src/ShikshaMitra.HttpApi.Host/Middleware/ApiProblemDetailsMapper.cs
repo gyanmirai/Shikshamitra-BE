@@ -1,8 +1,10 @@
-﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Security.Roles;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Domain.Finance.Policies;
@@ -31,6 +33,9 @@ public static class ApiProblemDetailsMapper
 			NotificationErrorCodes.ReviewChanged or NotificationErrorCodes.ReviewExpired or NotificationErrorCodes.ReviewConsumed or
 			NotificationErrorCodes.ApprovalSetupRequired or NotificationErrorCodes.RetryRequiresReview => StatusCodes.Status409Conflict,
 			NotificationErrorCodes.TemplateTestRateLimited => StatusCodes.Status429TooManyRequests,
+			"CommunicationSettings:DuplicateName" or
+				CommunicationSettingRules.Archived or CommunicationSettingRules.InUse or
+				CommunicationSettingRules.ReplacementRequired => StatusCodes.Status409Conflict,
 			Library.LibraryErrorCodes.ReceivingCommandConflict or Library.LibraryErrorCodes.ReceivingPlanChanged or
 				Library.LibraryErrorCodes.CatalogueConfigurationChanged => StatusCodes.Status409Conflict,
 			Library.LibraryErrorCodes.StockImportPlanChanged or Library.LibraryErrorCodes.StockImportCommandConflict => StatusCodes.Status409Conflict,
@@ -39,6 +44,10 @@ public static class ApiProblemDetailsMapper
 				Library.LibraryErrorCodes.StockVerificationInvalidState or Library.LibraryErrorCodes.StockVerificationDecisionsRequired => StatusCodes.Status409Conflict,
 				Library.LibraryErrorCodes.CatalogueRevisionChanged => StatusCodes.Status409Conflict,
 			Academic.Curriculum.ElectivePreferenceErrorCodes.Conflict => StatusCodes.Status409Conflict,
+			Transport.TransportFareRuleErrorCodes.PeriodChanged or Transport.TransportPricingModelErrorCodes.AlreadyLocked or
+				Transport.TransportErrorCodes.VehicleTypeInUse or Transport.TransportErrorCodes.VehicleDocumentInUse or
+				Transport.TransportErrorCodes.ServiceTypeInUse or Transport.TransportErrorCodes.FuelTypeInUse or
+				Transport.TransportErrorCodes.ServiceTypeNotAvailable or Transport.TransportErrorCodes.ServiceTypeUsageUnknown => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionJourneyResumeErrorCodes.Conflict => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionFormCorrectionErrorCodes.Conflict => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Conflict => StatusCodes.Status409Conflict,
@@ -54,17 +63,30 @@ public static class ApiProblemDetailsMapper
 			StudentRollNumberErrorCodes.StalePreview or StudentRollNumberErrorCodes.InvalidState => StatusCodes.Status409Conflict,
 			StudentRollNumberErrorCodes.AdminRequired or StudentRollNumberErrorCodes.ApproverRequired => StatusCodes.Status403Forbidden,
 			RoleErrorCodes.AssignedToUsers or RoleErrorCodes.ReferencedByEmployees => StatusCodes.Status409Conflict,
+			UserScopeErrorCodes.ManualAcademicScopeChanged => StatusCodes.Status409Conflict,
 			TenantSettingsDomainErrorCodes.DuplicateStandardName or
-			TenantSettingsDomainErrorCodes.DuplicateDivisionName => StatusCodes.Status409Conflict,
+			TenantSettingsDomainErrorCodes.EducationBoardInUse or
+			TenantSettingsDomainErrorCodes.DuplicateDivisionName or
+			TenantSettingsDomainErrorCodes.DivisionRoomAlreadyAssigned => StatusCodes.Status409Conflict,
 			FeeCollectionErrorCodes.IdempotencyConflict => StatusCodes.Status409Conflict,
 			AccountSettingErrorCodes.DuplicateName or AccountSettingErrorCodes.DuplicateCode or
+				AccountSettingErrorCodes.CategoryVersionSuperseded or AccountSettingErrorCodes.CategoryVersionImpactChanged or
 				AccountSettingErrorCodes.ActiveRecordCannotBeDeleted or AccountSettingErrorCodes.CategoryInUse or
-				AccountSettingErrorCodes.BankAccountInUse => StatusCodes.Status409Conflict,
-			Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryInUse => StatusCodes.Status409Conflict,
+				AccountSettingErrorCodes.BankAccountInUse or AccountSettingErrorCodes.BankDefaultRequiresActive or
+					AccountSettingErrorCodes.BankDefaultRequiresReplacement => StatusCodes.Status409Conflict,
+			AccountSettingErrorCodes.CategoryVersionChangeReasonRequired => StatusCodes.Status400BadRequest,
+			Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryInUse or
+				Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryVersionSuperseded or
+				Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryVersionImpactChanged or
+				Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryArchiveInUse => StatusCodes.Status409Conflict,
+			Finance.Fees.Charges.FinanceChargeErrorCodes.ChargeCategoryVersionChangeReasonRequired => StatusCodes.Status400BadRequest,
 			FinanceFeeCategoryErrorCodes.CannotDeleteInUse or FinanceFeeHeadErrorCodes.CannotDeleteInUse or
 				FeeStructureErrorCodes.CannotDeleteInUse or ReceiptBookErrorCodes.CannotDeleteInUse or
 				ConcessionTypeErrorCodes.CannotDeleteInUse or ConcessionTypeErrorCodes.ActiveCannotBeDeleted or
+				FinanceFeeCategoryErrorCodes.CannotArchiveInUse or ConcessionTypeErrorCodes.CannotArchiveInUse or
+				ReceiptBookErrorCodes.CannotDeactivateInUse or PaymentTermErrorCodes.ArchiveWithDraftMappings or
 				PaymentTermErrorCodes.DeleteWithReferences or PaymentTermErrorCodes.DeleteRequiresDraft or
+				PaymentTermErrorCodes.DefaultTermRequired or
 				PaymentTermErrorCodes.DeleteBoardDefault or PaymentTermErrorCodes.DuplicateCode or
 				PaymentTermErrorCodes.DuplicateName => StatusCodes.Status409Conflict,
 			CollectionPolicyErrorCodes.DefaultPolicyCannotBeRemoved or CollectionPolicyErrorCodes.PolicyInUse or

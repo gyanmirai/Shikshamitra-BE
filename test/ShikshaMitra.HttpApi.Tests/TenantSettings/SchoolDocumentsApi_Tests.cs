@@ -66,6 +66,52 @@ public partial class SchoolDocumentsApi_Tests(SchoolDocumentsTestFactory factory
 		(await host.GetAsync(Url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Stale_metadata_edit_returns_conflict_when_another_user_changes_attachments(bool addAttachment)
+	{
+		var tenantId = Guid.NewGuid();
+		await factory.SeedTenantAsync(tenantId);
+		using var administrator = factory.CreateClient();
+		administrator.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenantId.ToString());
+		administrator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			SchoolDocumentPermissions.View + "," + SchoolDocumentPermissions.Add + "," + SchoolDocumentPermissions.Delete);
+		using var editor = factory.CreateClient();
+		editor.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, tenantId.ToString());
+		editor.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
+		editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			SchoolDocumentPermissions.View + "," + SchoolDocumentPermissions.Add);
+
+		var saved = await CreateAsync(administrator, "Synthetic permission record", 2);
+		var url = $"{Url}/{saved.Id}";
+		var opened = (await editor.GetFromJsonAsync<SchoolDocumentDto>(url))!;
+		var openedFileIds = opened.Files.Select(x => x.Id).ToArray();
+		using var change = Form(saved.Name, saved, count: addAttachment ? 1 : 0,
+			retained: addAttachment ? openedFileIds : [openedFileIds[0]]);
+		using var changed = await administrator.PutAsync(url, change);
+		changed.StatusCode.ShouldBe(HttpStatusCode.OK, await changed.Content.ReadAsStringAsync());
+		var current = (await changed.Content.ReadFromJsonAsync<SchoolDocumentDto>())!;
+		current.ConcurrencyStamp.ShouldNotBe(opened.ConcurrencyStamp);
+		current.Files.Count.ShouldBe(addAttachment ? 3 : 1);
+
+		using var stale = Form("Stale notes update", opened, retained: openedFileIds);
+		using var rejected = await editor.PutAsync(url, stale);
+		rejected.StatusCode.ShouldBe(HttpStatusCode.Conflict, await rejected.Content.ReadAsStringAsync());
+		var reloaded = (await editor.GetFromJsonAsync<SchoolDocumentDto>(url))!;
+		reloaded.Name.ShouldBe(current.Name);
+		reloaded.ConcurrencyStamp.ShouldBe(current.ConcurrencyStamp);
+		var currentFileIds = current.Files.Select(x => x.Id).ToArray();
+		reloaded.Files.Select(x => x.Id).ShouldBe(currentFileIds);
+
+		using var retry = Form("Reviewed update", reloaded, retained: currentFileIds);
+		using var accepted = await editor.PutAsync(url, retry);
+		accepted.StatusCode.ShouldBe(HttpStatusCode.OK, await accepted.Content.ReadAsStringAsync());
+		var updated = (await accepted.Content.ReadFromJsonAsync<SchoolDocumentDto>())!;
+		updated.Name.ShouldBe("Reviewed update");
+		updated.Files.Select(x => x.Id).ShouldBe(currentFileIds);
+	}
+
 	[Fact]
 	public async Task File_removal_requires_delete_permission_and_soft_delete_blocks_file_access()
 	{

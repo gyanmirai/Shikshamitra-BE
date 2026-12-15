@@ -18,9 +18,9 @@ public partial class StudentOnboardingAppService
 		await stepRepository.UpdateAsync(approval, false);
 	}
 	private Task<StudentIdentifierSeries?> GetConfiguredSeriesAsync(
-		OnboardingRuleConfiguration configuration, StudentOnboardingCase item, bool persist)
+		OnboardingRuleConfiguration configuration, StudentOnboardingCase item, bool persist, Guid? divisionId = null)
 		// Numbering coverage is the academic path, independent of legacy readiness profile IDs.
-		=> GrNumbers.GetSeriesAsync(configuration, configuration.ResolveRule("grNumber", item, DateTime.UtcNow),
+		=> GrNumbers.GetSeriesAsync(configuration, configuration.ResolveRule("grNumber", item, DateTime.UtcNow, divisionId),
 			item.AcademicYearId, persist);
 
 	private StudentGrNumberAllocator GrNumbers => LazyServiceProvider.LazyGetRequiredService<StudentGrNumberAllocator>();

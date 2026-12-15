@@ -780,6 +780,12 @@ public partial class LessonPlanAppService(
         }
     }
 
+    internal async Task EnsureDiaryWriteAccessAsync(TeacherDiary diary, LessonPlan plan)
+    {
+        await EnsureLessonPlanAccessAsync(plan, "teacher-diary-evidence");
+        await EnsureOwnTeacherRecordAsync(diary.TeacherId, "update");
+    }
+
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_LessonPlan.Add)]
     public async Task<TeacherDiaryDto> CreateTeacherDiaryAsync(CreateUpdateTeacherDiaryDto input)
     {

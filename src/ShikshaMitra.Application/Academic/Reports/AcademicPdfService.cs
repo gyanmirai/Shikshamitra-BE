@@ -20,6 +20,8 @@ namespace ShikshaMitra.Academic.Reports;
 /// </summary>
 public class AcademicPdfService : ITransientDependency
 {
+	internal sealed record SummarySection(string Title, KeyValuePair<string, int>[] Counts, bool Inline = false);
+	private sealed record TablePresentation(string Subtitle, IReadOnlyList<SummarySection> Summaries, SummarySection? Totals);
 	private const string AccentColor = "#1E3A5F";
 	private const string AccentLight = "#EEF2F7";
 	private const string AltRowBg = "#F8FAFC";
@@ -47,25 +49,30 @@ public class AcademicPdfService : ITransientDependency
 	internal void WriteReportPdf(AcademicReportPreviewDto report, IEnumerable<Dictionary<string, string?>> rows,
 		int rowCount, Stream destination) => CreateDocument(report, rows, rowCount).GeneratePdf(destination);
 
+	internal byte[] GenerateTabularReportPdf(AcademicReportPreviewDto report, string subtitle,
+		IReadOnlyList<SummarySection> summaries, SummarySection? totals = null) =>
+		CreateDocument(report, presentation: new(subtitle, summaries, totals)).GeneratePdf();
+
 	private static IDocument CreateDocument(AcademicReportPreviewDto report,
-		IEnumerable<Dictionary<string, string?>>? rows = null, int? rowCount = null)
+		IEnumerable<Dictionary<string, string?>>? rows = null, int? rowCount = null, TablePresentation? presentation = null)
 	{
 		return Document.Create(container =>
 		{
 			container.Page(page =>
 			{
-				page.Size(PageSizes.A4.Landscape());
+				page.Size(presentation != null && report.Columns.Count > 12 ? PageSizes.A3.Landscape() : PageSizes.A4.Landscape());
 				page.Margin(20);
 				page.DefaultTextStyle(x => x.FontSize(8.5f).FontColor(Colors.Grey.Darken4).WithPortableFonts());
 
-				page.Header().Element(c => AcademicReportIdentityHeader.Compose(c, report, header => ComposeHeader(header, report)));
-				page.Content().Element(c => ComposeTable(c, report, rows ?? report.Rows, rowCount ?? report.Rows.Count));
+				page.Header().Element(c => AcademicReportIdentityHeader.Compose(c, report,
+					header => ComposeHeader(header, report, presentation?.Subtitle ?? "Curriculum Report")));
+				page.Content().Element(c => ComposeContent(c, report, rows ?? report.Rows, rowCount ?? report.Rows.Count, presentation));
 				page.Footer().Element(ComposeFooter);
 			});
 		});
 	}
 
-	private static void ComposeHeader(IContainer container, AcademicReportPreviewDto report)
+	private static void ComposeHeader(IContainer container, AcademicReportPreviewDto report, string subtitle)
 	{
 		container.Background(AccentColor).Padding(14).Row(row =>
 		{
@@ -73,7 +80,7 @@ public class AcademicPdfService : ITransientDependency
 			{
 				left.Item().Text(report.ReportType)
 					.FontSize(16).Bold().FontColor(Colors.White);
-				left.Item().Text("Curriculum Report \u2022 School Management System")
+				left.Item().Text($"{subtitle} \u2022 School Management System")
 					.FontSize(8).FontColor("#93C5FD");
 			});
 			row.ConstantItem(180).AlignRight().AlignMiddle().Column(right =>
@@ -87,10 +94,67 @@ public class AcademicPdfService : ITransientDependency
 		});
 	}
 
-	private static void ComposeTable(IContainer container, AcademicReportPreviewDto report,
-		IEnumerable<Dictionary<string, string?>> rows, int rowCount)
+	private static void ComposeContent(IContainer container, AcademicReportPreviewDto report,
+		IEnumerable<Dictionary<string, string?>> rows, int rowCount, TablePresentation? presentation)
 	{
-		if (rowCount == 0)
+		if (presentation == null)
+		{
+			ComposeTable(container, report, rows, rowCount);
+			return;
+		}
+
+		container.Column(column =>
+		{
+			column.Item().Element(table => ComposeTable(table, report, rows, rowCount, compact: true, presentation.Totals));
+			foreach (var summary in presentation.Summaries)
+			{
+				if (summary.Counts.Length == 0) continue;
+				var sectionContainer = column.Item().ShowEntire().PaddingTop(8);
+				if (summary.Inline)
+				{
+					ComposeInlineSummary(sectionContainer, summary);
+					continue;
+				}
+				sectionContainer.Column(section =>
+				{
+					section.Spacing(3);
+					section.Item().Text(summary.Title).FontSize(10).Bold().FontColor(AccentColor);
+					section.Item().Table(metrics =>
+					{
+						metrics.ColumnsDefinition(columns =>
+						{
+							columns.RelativeColumn();
+							columns.RelativeColumn();
+							columns.RelativeColumn();
+						});
+						foreach (var count in summary.Counts)
+							metrics.Cell().PaddingRight(6).Text($"{count.Key}: {count.Value}");
+					});
+				});
+			}
+		});
+	}
+
+	private static void ComposeInlineSummary(IContainer container, SummarySection summary)
+	{
+		container.Background(AccentLight).Border(0.5f).BorderColor(BorderColor).Padding(8).Row(row =>
+		{
+			row.ConstantItem(88).Text(summary.Title).Bold().FontColor(AccentColor);
+			foreach (var count in summary.Counts)
+			{
+				row.RelativeItem().PaddingRight(6).Text(text =>
+				{
+					text.Span(count.Key + ": ");
+					text.Span(count.Value.ToString("N0")).Bold().FontColor(AccentColor);
+				});
+			}
+		});
+	}
+
+	private static void ComposeTable(IContainer container, AcademicReportPreviewDto report,
+		IEnumerable<Dictionary<string, string?>> rows, int rowCount, bool compact = false, SummarySection? totals = null)
+	{
+		if (rowCount == 0 && totals == null)
 		{
 			container.Background(AccentLight).Padding(20).AlignCenter()
 				.Text("No records found for the selected filters.")
@@ -113,11 +177,17 @@ public class AcademicPdfService : ITransientDependency
 					header.Cell()
 						.Background(AccentColor)
 						.BorderBottom(1.5f).BorderColor(AccentColor)
-						.PaddingHorizontal(8).PaddingVertical(7)
+						.PaddingHorizontal(compact ? 4 : 8).PaddingVertical(7)
 						.Text(col.Label)
-						.FontSize(8).Bold().FontColor(Colors.White);
+						.FontSize(compact ? 7.5f : 8).BreakAnywhere(compact).Bold().FontColor(Colors.White);
 				}
 			});
+
+			if (rowCount == 0)
+			{
+				table.Cell().ColumnSpan((uint)report.Columns.Count).Padding(10).AlignCenter()
+					.Text("No records found for the selected filters.");
+			}
 
 			var rowIndex = 0;
 			foreach (var row in rows)
@@ -127,7 +197,7 @@ public class AcademicPdfService : ITransientDependency
 				{
 					var value = row.TryGetValue(col.Id, out var v) ? v ?? string.Empty : string.Empty;
 
-					if (!string.IsNullOrEmpty(value))
+					if (!compact && !string.IsNullOrEmpty(value))
 					{
 						if (value.Contains("<") && value.Contains(">"))
 						{
@@ -142,14 +212,30 @@ public class AcademicPdfService : ITransientDependency
 					table.Cell()
 						.Background(bg)
 						.BorderBottom(0.5f).BorderColor(BorderColor)
-						.PaddingHorizontal(8).PaddingVertical(5)
+						.PaddingHorizontal(compact ? 4 : 8).PaddingVertical(5)
 						.Text(value)
-						.FontSize(8).FontColor(Colors.Grey.Darken4);
+						.FontSize(compact ? 7.5f : 8).BreakAnywhere(compact).FontColor(Colors.Grey.Darken4);
 				}
 				rowIndex++;
 			}
+
+			if (totals is { Counts.Length: > 0 })
+			{
+				var counts = totals.Counts.ToDictionary(count => count.Key, count => count.Value, StringComparer.Ordinal);
+				var labelColumns = report.Columns.TakeWhile(column => !counts.ContainsKey(column.Id)).Count();
+				TotalCell(table.Cell().ColumnSpan((uint)Math.Max(1, labelColumns)))
+					.Text(totals.Title).Bold().FontColor(AccentColor);
+				foreach (var column in report.Columns.Skip(Math.Max(1, labelColumns)))
+				{
+					TotalCell(table.Cell()).Text(counts.TryGetValue(column.Id, out var value) ? value.ToString("N0") : string.Empty)
+						.Bold().FontColor(AccentColor);
+				}
+			}
 		});
 	}
+
+	private static IContainer TotalCell(IContainer cell) =>
+		cell.Background(AccentLight).BorderTop(1).BorderColor(AccentColor).PaddingHorizontal(4).PaddingVertical(7);
 
 	private static void ComposeFooter(IContainer container)
 	{

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -8,16 +9,23 @@ using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Domain.Entities;
 using ShikshaMitra.TenantSettings.Formatting;
+using ShikshaMitra.TenantSettings.AcademicSetups.Divisions;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.TenantSettings;
 
 [Authorize]
 public class ShiftManagementAppService(
 	IRepository<ShiftManagement, Guid> repository,
-	IRepository<Standard, Guid> standardRepository)
+	IRepository<Standard, Guid> standardRepository,
+	IDataFilter<ISoftDelete> softDeleteFilter,
+	IDivisionRepository divisionRepository,
+	DivisionRoomBookingManager roomBookings,
+	DivisionRoomConflictFeedback roomConflictFeedback)
 	: CrudAppService<ShiftManagement, ShiftManagementDto, Guid, PagedAndSortedResultRequestDto, CreateUpdateShiftManagementDto>(repository),
 	IShiftManagementAppService
 {
@@ -46,22 +54,36 @@ public class ShiftManagementAppService(
 		return await base.CreateAsync(input);
 	}
 
-	public override Task<ShiftManagementDto> UpdateAsync(Guid id, CreateUpdateShiftManagementDto input)
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
+	public override async Task<ShiftManagementDto> UpdateAsync(Guid id, CreateUpdateShiftManagementDto input)
 	{
+		await CheckUpdatePolicyAsync();
 		ValidateShiftTimeRange(input);
-		return base.UpdateAsync(id, input);
+		await divisionRepository.LockRoomBookingScheduleAsync();
+		var shift = await GetEntityByIdAsync(id);
+		return await roomConflictFeedback.WithConflictDetailsAsync(async () =>
+		{
+			if (shift.StartTime != input.StartTime || shift.EndTime != input.EndTime)
+				await roomBookings.ValidateShiftTimeChangeAsync(id, input.StartTime, input.EndTime);
+			return await base.UpdateAsync(id, input);
+		});
 	}
 
+	[UnitOfWork(isTransactional: true, isolationLevel: IsolationLevel.ReadCommitted)]
 	public override async Task DeleteAsync(Guid id)
 	{
+		await CheckDeletePolicyAsync();
+		await divisionRepository.LockRoomBookingScheduleAsync();
 		await GetEntityByIdAsync(id);
-		var isAssignedToStandard = await standardRepository.AnyAsync(x => x.ShiftId == id);
 
-		if (isAssignedToStandard)
+		using (softDeleteFilter.Disable())
 		{
-			throw new BusinessException(
-				HRErrorCodes.AttendancePolicyEvaluationInvalidShift,
-				"Shift cannot be deleted because it is assigned to classes.");
+			if (await standardRepository.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.ShiftId == id))
+			{
+				throw new BusinessException(
+					HRErrorCodes.AttendancePolicyEvaluationInvalidShift,
+					"Shift cannot be deleted because it is assigned to classes.");
+			}
 		}
 
 		await base.DeleteAsync(id);

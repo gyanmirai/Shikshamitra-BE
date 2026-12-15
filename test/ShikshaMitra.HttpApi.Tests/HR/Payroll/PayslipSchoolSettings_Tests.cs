@@ -191,9 +191,13 @@ public class PayslipSchoolSettings_Tests
 			AssertSettings((await api.GetFromJsonAsync<PayslipSettingsDto>(SettingsUrl, Json))!, saved);
 
 			// Settings are tenant-wide; exercise actual academic-year records rather than an ignored settings query parameter.
+			using var academicSetup = CreateSchoolClient(factory, tenantId, adminId);
+			academicSetup.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+			academicSetup.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+				ShikshaMitraSubmodulePermissions.InstituteSetup.AcademicSetup.Add);
 			foreach (var year in new[] { 2040, 2041 })
 			{
-				var createdYear = await api.PostAsJsonAsync("/api/app/academic-year", new CreateUpdateAcademicYearDto
+				var createdYear = await academicSetup.PostAsJsonAsync("/api/app/academic-year", new CreateUpdateAcademicYearDto
 				{
 					Name = $"Payslip acceptance {year}-{year + 1}",
 					StartYear = new DateTime(year, 4, 1, 0, 0, 0, DateTimeKind.Utc),

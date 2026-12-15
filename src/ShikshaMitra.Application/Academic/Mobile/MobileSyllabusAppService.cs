@@ -18,12 +18,19 @@ namespace ShikshaMitra.Academic.Mobile;
 public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 	IRepository<AssignedSubjectChapter, Guid> chapters, IRepository<ChapterProgress, Guid> progress,
 	IRepository<Subject, Guid> subjects, IRepository<LearningResource, Guid> resources,
-	IRepository<AssignedSubjectDocument, Guid> documents, MobileAttachmentStore files)
+	IRepository<AssignedSubjectDocument, Guid> documents, MobileAttachmentStore files,
+	MobileSyllabusSubjectTeacherReader subjectTeachers)
 	: ApplicationService, IMobileSyllabusAppService
 {
 	public async Task<List<MobileChapterDto>> ReadChaptersAsync(MobilePlacement p)
 	{
 		var assignments = await context.GetSubjectsAsync(p);
+		return await ReadChaptersAsync(p, assignments, await subjectTeachers.ReadAsync(assignments));
+	}
+
+	private async Task<List<MobileChapterDto>> ReadChaptersAsync(MobilePlacement p,
+		List<AssignedSubject> assignments, Dictionary<Guid, List<string>> teacherNames)
+	{
 		var ids = assignments.Select(x => x.Id).ToArray();
 		var list = await chapters.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, x.AssignedSubjectId) &&
 			(x.PublishStatus == "Published" || x.PublishStatus == "published") && (x.Visibility == "Students" || p.IsGuardian && x.Visibility == "Parents" || x.Visibility == "All"));
@@ -32,7 +39,9 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 		return list.OrderBy(x => x.ChapterNumber).ThenBy(x => x.Id).Select(c =>
 		{
 			var value = coverage.SingleOrDefault(x => x.ChapterId == c.Id)?.Progress ?? 0;
-			return new MobileChapterDto { Id = c.Id, StandardId = p.StandardId, SubjectId = assignments.Single(x => x.Id == c.AssignedSubjectId).SubjectId,
+			var assignment = assignments.Single(x => x.Id == c.AssignedSubjectId);
+			return new MobileChapterDto { Id = c.Id, StandardId = p.StandardId, SubjectId = assignment.SubjectId,
+				TeacherNames = teacherNames.GetValueOrDefault(assignment.Id, []),
 				ChapterNumber = c.ChapterNumber, ChapterName = c.ChapterName, Description = c.Description, Topic = c.Topic, UnitName = c.UnitName,
 				TermName = c.TermName, ChapterStartTime = c.ChapterStartTime, ChapterEndTime = c.ChapterEndTime, LearningOutcomes = c.LearningOutcomes,
 				EstimatedTeachingDays = c.EstimatedTeachingDays, EstimatedPeriods = c.EstimatedPeriods, DifficultyLevel = c.DifficultyLevel,
@@ -47,7 +56,8 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 	{
 		var p = await context.ResolveAsync(input);
 		var assigned = await context.GetSubjectsAsync(p);
-		var rows = await ReadChaptersAsync(p);
+		var teacherNames = await subjectTeachers.ReadAsync(assigned);
+		var rows = await ReadChaptersAsync(p, assigned, teacherNames);
 		var ids = assigned.Select(x => x.SubjectId).ToArray();
 		var subjectDetails = (await subjects.GetListAsync(x => Enumerable.Contains(ids, x.Id))).ToDictionary(x => x.Id);
 		var summaries = assigned.Select(a =>
@@ -56,7 +66,8 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 			var subject = subjectDetails.GetValueOrDefault(a.SubjectId);
 			var summary = Summarize(group);
 			return new MobileSubjectProgressDto(a.SubjectId, subject?.Name ?? "", a.SubjectCode,
-				summary.CoveragePercentage, summary.TotalChapters, summary.CompletedChapters, summary.InProgressChapters, summary.UpcomingChapters, subject?.Color);
+				summary.CoveragePercentage, summary.TotalChapters, summary.CompletedChapters, summary.InProgressChapters, summary.UpcomingChapters, subject?.Color)
+				{ TeacherNames = teacherNames.GetValueOrDefault(a.Id, []) };
 		}).ToList();
 		var total = Summarize(rows);
 		return new(p.Student.Id, p.Year.Id, MobileAcademicContextAppService.Name(p.Student), $"{p.StandardName} - {p.DivisionName}",
@@ -66,8 +77,10 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 	public async Task<MobileChapterPageDto> GetChaptersAsync(Guid subjectId, MobileListInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		if (!(await context.GetSubjectsAsync(p)).Any(x => x.SubjectId == subjectId)) throw new EntityNotFoundException(typeof(Subject), subjectId);
-		var chaptersForSubject = (await ReadChaptersAsync(p)).Where(x => x.SubjectId == subjectId).ToList();
+		var assigned = (await context.GetSubjectsAsync(p)).Where(x => x.SubjectId == subjectId).ToList();
+		if (assigned.Count == 0) throw new EntityNotFoundException(typeof(Subject), subjectId);
+		var teacherNames = await subjectTeachers.ReadAsync(assigned);
+		var chaptersForSubject = await ReadChaptersAsync(p, assigned, teacherNames);
 		var summary = Summarize(chaptersForSubject);
 		IEnumerable<MobileChapterDto> rows = chaptersForSubject;
 		if (!string.IsNullOrEmpty(input.Status)) rows = rows.Where(x => x.CoverageStatus == input.Status);
@@ -76,7 +89,8 @@ public class MobileSyllabusAppService(MobileAcademicContextAppService context,
 		return new MobileChapterPageDto {
 			StudentId = page.StudentId, AcademicYearId = page.AcademicYearId,
 			Items = page.Items, TotalCount = page.TotalCount, PageNumber = page.PageNumber,
-			PageSize = page.PageSize, Summary = summary
+			PageSize = page.PageSize, Summary = summary,
+			TeacherNames = assigned.SelectMany(a => teacherNames.GetValueOrDefault(a.Id, [])).ToList()
 		};
 	}
 

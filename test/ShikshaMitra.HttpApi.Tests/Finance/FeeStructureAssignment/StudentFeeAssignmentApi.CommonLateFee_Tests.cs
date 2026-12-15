@@ -49,7 +49,8 @@ public partial class StudentFeeAssignmentApi_Tests
 	{
 		// Reuse existing synthetic enrollment/account/scope prerequisites without
 		// modifying the shared fixture or its unrelated policy scenarios.
-		var (input, availableHeads) = await CreateFixtureAsync(optionalHeads: true, useCurrentAcademicContext: true);
+		var (input, availableHeads) = await CreateAssignmentFixtureAsync(optionalHeads: true,
+			useCurrentAcademicContext: true, withRefundPolicy: false, variableOptionalHead: false, monthlySchedule: true);
 		var heads = availableHeads.Take(2).ToArray();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		var userId = Guid.Parse(TestAuthHandler.TestUserId);
@@ -101,6 +102,19 @@ public partial class StudentFeeAssignmentApi_Tests
 		policy.AcademicYearId.ShouldBe(input.AcademicYearId, "The browser-created policy must belong to the scenario academic year.");
 		policy.ApplyLateFeeToAllFeeHeads.ShouldBeTrue(); policy.LateFeeApplyOnFeeHeads.ShouldBeEmpty(); policy.FeeHeadOverrides.ShouldBeEmpty();
 		candidate.CollectionPolicyId = policy.Id;
+		var proration = await PostAndReadAsync<ProrationPolicyDto>("/api/finance/proration-policies", new CreateUpdateProrationPolicyDto
+		{
+			AcademicYearId = input.AcademicYearId,
+			PolicyName = candidate.Name + " proration",
+			PolicyCode = $"PR-{Guid.NewGuid():N}"[..16],
+			Status = "Active",
+			FeeHeadRules = heads.Select(headId => new ProrationPolicyRuleDto
+			{
+				FeeHeadId = headId,
+				RuleType = "FullMonthCharge"
+			}).ToList()
+		});
+		candidate.ProrationPolicyId = proration.Id;
 		var draft = await PostAndReadAsync<FeeStructureCreateResponse>($"/api/fee-structures?feeStructureMetadataId={metadataId}",
 			new StandardFeeStructureSaveRequest { StandardId = standardId, StandardFeeStructures = candidate });
 		var published = await PostAndReadAsync<FeeStructureCreateResponse>($"/api/fee-structures/{draft.Id}/publish",

@@ -45,7 +45,7 @@ public class AdmissionFormInheritanceService_Tests
 	}
 
 	[Fact]
-	public async Task Exact_source_version_requires_explicit_approval()
+	public async Task Unrelated_source_requires_explicit_approval()
 	{
 		var school = Guid.NewGuid();
 		var approved = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
@@ -53,6 +53,22 @@ public class AdmissionFormInheritanceService_Tests
 		var registration = Registration(school, approved.Id);
 		var result = await Service(school, [registration, approved, otherVersion]).ComposeAsync(registration.Id, otherVersion.Id);
 		result.Issues.ShouldContain(issue => issue.Code == "SourceNotApproved");
+	}
+
+	[Fact]
+	public async Task Reviewed_successor_uses_approved_inheritance_rules_with_the_new_exact_source()
+	{
+		var school = Guid.NewGuid();
+		var original = Form(school, "Original", AdmissionFormPurpose.Inquiry);
+		var next = new AdmissionFormDefinition(Guid.NewGuid(), school, original.Name, original.Code, original.LayoutType,
+			2, original.Id, purpose: AdmissionFormPurpose.Inquiry);
+		AdmissionInquiryVersionApproval.CopyLineage(original, next);
+		next.SetProperty(AdmissionFormVersionFamilyService.AppliedReview, "reviewed");
+		next.Publish(Guid.NewGuid());
+		var registration = Registration(school, original.Id);
+		var result = await Service(school, [registration, original, next]).ComposeAsync(registration.Id, next.Id);
+		result.Issues.ShouldNotContain(issue => issue.Code == "SourceNotApproved");
+		result.InquiryFormDefinitionId.ShouldBe(next.Id);
 	}
 
 	[Fact]
@@ -324,6 +340,89 @@ public class AdmissionFormInheritanceService_Tests
 		result.Definition.Sections.SelectMany(item => item.Fields).Single().Label.ShouldBe("Captured DOB");
 		result.InquiryFormDefinitionId.ShouldBe(source.Id);
 		System.Text.Json.JsonSerializer.Serialize(new[] { registration, source }).ShouldBe(before);
+	}
+
+	[Fact]
+	public async Task Saved_preview_moves_the_exact_inquiry_section_without_changing_the_source()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = new AdmissionFormDefinition(Guid.NewGuid(), school, "Registration", "REG_MOVE",
+			AdmissionFormLayoutType.Stepper, purpose: AdmissionFormPurpose.Registration);
+		var student = new AdmissionFormSectionDefinition(Guid.NewGuid(), registration.Id, "STUDENT", "Student", 0, null,
+			Guid.NewGuid(), "STUDENT_STEP", "Student", 0);
+		var family = new AdmissionFormSectionDefinition(Guid.NewGuid(), registration.Id, "FAMILY", "Family", 1, null,
+			Guid.NewGuid(), "FAMILY_STEP", "Family", 1);
+		var sourceSection = Section(source);
+		var sourceField = Field(source, sourceSection, "Captured date of birth");
+		AdmissionFormInheritanceMetadataStore.Write(registration, new()
+		{
+			Purpose = AdmissionFormPurpose.Registration,
+			Inheritance = new()
+			{
+				Enabled = true,
+				Sources = [new()
+				{
+					InquiryFormDefinitionId = source.Id,
+					SectionPlacements = [new() { SourceSectionCode = sourceSection.Code, TargetStepCode = "FAMILY_STEP" }]
+				}]
+			}
+		});
+		var preview = await Service(school, [registration, source], sourceSections: [sourceSection, student, family],
+			sourceFields: [sourceField]).GetSavedPreviewAsync(registration.Id, source.Id);
+
+		preview.IsValid.ShouldBeTrue();
+		var moved = preview.Definition.Sections.Single(section => section.SourceSectionCode == sourceSection.Code);
+		moved.StepId.ShouldBe(family.StepId);
+		moved.DisplayOrder.ShouldBeGreaterThan(preview.Definition.Sections.Single(section => section.Id == family.Id).DisplayOrder);
+		var field = moved.Fields.ShouldHaveSingleItem();
+		field.Label.ShouldBe(sourceField.Label);
+		field.InheritedFrom!.InquiryFormDefinitionId.ShouldBe(source.Id);
+		sourceSection.StepId.ShouldBeNull();
+	}
+
+	[Fact]
+	public async Task Saved_preview_and_runtime_use_registration_field_placement_from_draft_metadata()
+	{
+		var school = Guid.NewGuid();
+		var source = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Registration(school, source.Id);
+		var inquirySection = Section(source);
+		var inquiryField = Field(source, inquirySection, "Captured date of birth");
+		var registrationSection = Section(registration);
+		var local = new AdmissionFormFieldDefinition(Guid.NewGuid(), registration.Id, registrationSection.Id,
+			"DISABILITY", "Disability details", AdmissionFormFieldType.Textarea, AdmissionFormBindingType.System,
+			"Applicant.DisabilityDetails", false, false, 0, null, null, null, null, null);
+		var placements = new Dictionary<Guid, string> { [source.Id] = inquirySection.Code };
+		AdmissionFormMetadataStore.WriteExperience(registration, new()
+		{
+			Inheritance = AdmissionFormInheritanceMetadataStore.ReadPolicy(registration),
+			Sections = [new() { Code = registrationSection.Code, Fields = [new()
+			{
+				Code = local.Code, BindingType = AdmissionFormBindingType.System, InquirySectionPlacements = placements
+			}] }]
+		});
+		var service = Service(school, [registration, source], sourceSections: [inquirySection, registrationSection],
+			sourceFields: [inquiryField, local]);
+		var saved = await service.ReadDefinitionAsync(registration.Id);
+		saved.Sections.Single().Fields.Single().InquirySectionPlacements.ShouldBe(placements);
+		var sourceBefore = System.Text.Json.JsonSerializer.Serialize(await service.ReadDefinitionAsync(source.Id));
+
+		foreach (var result in new[]
+		{
+			await service.GetSavedPreviewAsync(registration.Id, source.Id),
+			await service.ComposeAsync(registration.Id, source.Id)
+		})
+		{
+			result.IsValid.ShouldBeTrue();
+			var section = result.Definition.Sections.Single(item => item.SourceSectionCode == inquirySection.Code);
+			var placed = section.Fields.Single(field => field.Code == local.Code);
+			placed.InheritedFrom.ShouldBeNull();
+			placed.SectionId.ShouldBe(section.Id);
+			placed.Label.ShouldBe("Disability details");
+			placed.ReadOnly.ShouldBeFalse();
+		}
+		System.Text.Json.JsonSerializer.Serialize(await service.ReadDefinitionAsync(source.Id)).ShouldBe(sourceBefore);
 	}
 
 	[Fact]

@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
@@ -8,6 +10,7 @@ using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.EntityFrameworkCore.Students.StudentEnrollments.Admissions;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
@@ -31,9 +34,11 @@ public class AdmissionWorkflowPublicationLockPostgres_Tests
 		await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{connection.Database}\"", admin)) await create.ExecuteNonQueryAsync();
 		try
 		{
-			// Scheduling locks execute raw provider SQL and need no school/identity tables or seeding.
+			// Use a provider-initialized empty model so EF can compose unmapped metadata projections.
+			await using var modelSource = new ProjectionContext(new DbContextOptionsBuilder<ProjectionContext>()
+				.UseNpgsql(connection.ConnectionString).Options);
 			var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connection.ConnectionString)
-				.UseModel(new ModelBuilder().FinalizeModel()).Options;
+				.UseModel(modelSource.Model).Options;
 			await using var first = new ShikshaMitraDbContext(options);
 			await using var second = new ShikshaMitraDbContext(options);
 			await using var otherTenant = new ShikshaMitraDbContext(options);
@@ -56,6 +61,7 @@ public class AdmissionWorkflowPublicationLockPostgres_Tests
 			await firstTransaction.CommitAsync();
 			await waiting.WaitAsync(TimeSpan.FromSeconds(5));
 			await secondTransaction.CommitAsync(); await isolatedTransaction.CommitAsync();
+			await VerifyVersionProjectionAsync(first, tenant);
 		}
 		finally
 		{
@@ -63,5 +69,31 @@ public class AdmissionWorkflowPublicationLockPostgres_Tests
 			await using var drop = new NpgsqlCommand($"DROP DATABASE \"{connection.Database}\" WITH (FORCE)", admin);
 			await drop.ExecuteNonQueryAsync();
 		}
+	}
+	private sealed class ProjectionContext(DbContextOptions<ProjectionContext> options) : DbContext(options);
+
+	private static async Task VerifyVersionProjectionAsync(ShikshaMitraDbContext db, Guid tenantId)
+	{
+		await db.Database.ExecuteSqlRawAsync("""
+			CREATE TABLE "AppAdmissionInquiries" ("Id" uuid PRIMARY KEY, "TenantId" uuid, "AdmissionOfferingId" uuid, "IsDeleted" boolean, "ExtraProperties" jsonb)
+			""");
+		var offeringId = Guid.NewGuid();
+		var captured = Guid.NewGuid();
+		var pin = JsonSerializer.Serialize(new AdmissionIntakeVersions(offeringId, Guid.NewGuid(), captured, Guid.NewGuid()));
+		var metadata = JsonSerializer.Serialize(new { AdmissionPinnedIntakeVersions = pin, AdmissionFormResponseDefinitionId = captured });
+		foreach (var (tenant, deleted) in new[] { (tenantId, false), (tenantId, false), (tenantId, true), (Guid.NewGuid(), false) })
+			await db.Database.ExecuteSqlInterpolatedAsync($"""
+				INSERT INTO "AppAdmissionInquiries" VALUES ({Guid.NewGuid()}, {tenant}, {offeringId}, {deleted}, CAST({metadata} AS jsonb))
+				""");
+		var provider = Substitute.For<IDbContextProvider<ShikshaMitraDbContext>>();
+		provider.GetDbContextAsync().Returns(db);
+		var currentTenant = Substitute.For<ICurrentTenant>();
+		currentTenant.Id.Returns(tenantId);
+		var source = await new EfCoreAdmissionInquiryRepository(provider, currentTenant).GetVersionMetadataAsync();
+		var actual = await source.Where(row => row.AdmissionOfferingId == offeringId)
+			.GroupBy(row => new { row.PinJson, row.CapturedDefinition }).Select(group => new { group.Key, Count = group.Count() }).SingleAsync();
+		actual.Count.ShouldBe(2);
+		actual.Key.PinJson.ShouldBe(pin);
+		actual.Key.CapturedDefinition.ShouldBe(captured.ToString());
 	}
 }

@@ -138,6 +138,43 @@ public class AdmissionOfferingConfigurationUsage_Tests
 		target.GetProperty<bool>("AdmissionConfigurationUsed").ShouldBeTrue();
 	}
 
+	[Fact]
+	public void Existing_inquiries_keep_their_versions_across_successive_publications()
+	{
+		var offering = CreateOffering();
+		var legacy = CreateInquiry(offering);
+		var first = AdmissionIntakeVersions.Current(offering);
+		offering.PreserveInitialIntakeVersions();
+		offering.ConfigureReferences(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+		var second = AdmissionIntakeVersions.Current(offering);
+		var inquiry = CreateInquiry(offering);
+		inquiry.PinIntakeVersions(offering);
+		offering.PreserveInitialIntakeVersions();
+		offering.ConfigureReferences(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+		inquiry.PinIntakeVersions(offering);
+		AdmissionIntakeVersions.For(offering, legacy).ShouldBe(first);
+		AdmissionIntakeVersions.For(offering, inquiry).ShouldBe(second);
+		AdmissionIntakeVersions.For(offering, null).ShouldBe(AdmissionIntakeVersions.Current(offering));
+	}
+
+	[Fact]
+	public async Task Later_intakes_share_the_read_lock_but_reject_a_concurrent_version_switch()
+	{
+		var offering = CreateOffering();
+		offering.SetProperty("AdmissionConfigurationUsed", true);
+		_configurationLock.AcquireAndRefreshAsync(offering, shared: true).Returns(_ =>
+		{
+			offering.ConfigureReferences(offering.WorkflowDefinitionId, offering.InquiryFormDefinitionId, Guid.NewGuid());
+			return Task.CompletedTask;
+		});
+		(await Should.ThrowAsync<BusinessException>(() => CreateService().RecordAsync(offering)))
+			.Code.ShouldBe(AdmissionErrorCodes.OfferingConcurrencyConflict);
+	}
+
+	private static AdmissionInquiry CreateInquiry(AdmissionOffering offering) =>
+		new(Guid.NewGuid(), offering.TenantId, "TEST", offering.AdmissionCycleId, offering.Id,
+			"Student", "9999999999", null, AdmissionInquirySource.WalkIn, null);
+
 	private AdmissionOfferingConfigurationUsageService CreateService() => new(_offerings,
 		Substitute.For<IRepository<AdmissionInquiry, Guid>>(), Substitute.For<IRepository<AdmissionApplication, Guid>>(),
 		Substitute.For<IDataFilter>(), _configurationLock);

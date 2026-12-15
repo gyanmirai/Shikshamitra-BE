@@ -101,6 +101,7 @@ public class FeePaymentHistoryDto
 {
     public List<FeePaymentHistoryReceiptDto> Receipts { get; set; } = [];
     public Guid PaymentId { get; set; }
+    public string? CollectionReference { get; set; }
     public string ReceiptNumber { get; set; } = string.Empty;
     public DateOnly Date { get; set; }
     public double Amount { get; set; }
@@ -115,6 +116,9 @@ public class FeePaymentHistoryReceiptDto
     public Guid ReceiptId { get; set; }
     public string ReceiptNumber { get; set; } = string.Empty;
     public string Scope { get; set; } = string.Empty;
+    public bool IsProvisional { get; set; }
+    public Guid? LinkedProvisionalReceiptId { get; set; }
+    public string? LinkedProvisionalReceiptNumber { get; set; }
     public bool HasPdf { get; set; }
 }
 

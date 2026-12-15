@@ -14,6 +14,8 @@ public class AttendanceRegisterInput : PagedResultRequestDto
 	public Guid? EducationMediumId { get; set; }
 	public Guid? StandardId { get; set; }
 	public Guid? DivisionId { get; set; }
+	public bool BelowTargetOnly { get; set; }
+	public bool AssignedClassesOnly { get; set; }
 	public DateTime StartDate { get; set; }
 	public DateTime EndDate { get; set; }
 }
@@ -49,6 +51,7 @@ public class AttendanceSummaryDayDto
 	public AttendanceStatus Status { get; set; }
 	public bool Late { get; set; }
 	public bool HalfDay { get; set; }
+	public bool HasApprovedLeave { get; set; }
 	public string? Remarks { get; set; }
 	public bool Expected { get; set; }
 	public string? ExclusionReason { get; set; }

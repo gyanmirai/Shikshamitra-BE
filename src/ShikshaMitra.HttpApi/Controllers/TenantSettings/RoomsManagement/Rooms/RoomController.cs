@@ -40,6 +40,17 @@ public class RoomController(IRoomAppService roomAppService) : AbpController
 	[HttpPost("features")]
 	public Task<RoomFeatureDto> CreateFeatureAsync([FromBody] CreateRoomFeatureDto input) => roomAppService.CreateFeatureAsync(input);
 
+	[HttpPut("features/{id:guid}")]
+	public Task<RoomFeatureDto> UpdateFeatureAsync(Guid id, [FromBody] CreateRoomFeatureDto input) =>
+		roomAppService.UpdateFeatureAsync(id, input);
+
+	[HttpDelete("features/{id:guid}")]
+	public async Task<IActionResult> DeleteFeatureAsync(Guid id)
+	{
+		await roomAppService.DeleteFeatureAsync(id);
+		return NoContent();
+	}
+
 	[HttpGet]
 	[ProducesResponseType(typeof(PagedResultDto<RoomDto>), StatusCodes.Status200OK)]
 	public async Task<PagedResultDto<RoomDto>> GetListAsync([FromQuery] GetRoomListDto input)

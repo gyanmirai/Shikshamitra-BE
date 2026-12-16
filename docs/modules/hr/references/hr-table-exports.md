@@ -3,7 +3,7 @@ module: hr
 domain: references
 content_type: Reference
 status: canonical
-updated_on: 2026-10-26
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -45,7 +45,7 @@ Action controls are excluded and sensitive values retain the owning reader maski
 ## Capture and state transitions
 
 A new export starts Queued, claims an attempt and transitions to Running.
-The job rebuilds the current database principal, rechecks access and reads a consistent repeatable-read database snapshot.
+The job rebuilds the current database principal, rechecks access and reads a serializable database snapshot.
 Every matching row is processed before publishing Completed metadata and file bytes atomically.
 Filters and counts run before pagination in the owning source.
 Generated report exports read materialized captured rows and never rerun source calculations.
@@ -92,7 +92,15 @@ Preserve deployment files, attendance, employee records, payroll evidence and of
 
 The read-only operational endpoint and table export share the owning authorized readers, server field catalog and projection. Legacy endpoint inputs remain compatible. Criteria are applied to a complete bounded server capture, not a loaded browser page and not SQL predicate pushdown. A transactional snapshot covers the capture. Reader ordering has stable ID ties; raw numeric enum/editing envelopes are preserved. ESI calculates one authorized model per capture and slices that model for source batches. Its existing view/configuration-draft permissions still apply.
 
-The configured cap is 500,000 source rows, captured in batches of 100 (at most 5,000 reader pages). An over-cap population, changing total or incomplete page sequence returns an error with no partial result. Header filters cannot reduce the population before capture; narrow the existing period/staff/organization/domain-search scope first. Every new query request recaptures its population. This design has linear allocation/capture cost and sorting cost, and underlying reader/database cost varies by dataset. It is intended for scoped HR workspaces, not an unmeasured guarantee of interactive latency at the cap.
+The configured cap is 500,000 source rows.
+Staff directory capture uses batches of up to 1,000 rows within the framework paging limit and retains the directory's first name, last name and ID ordering.
+Other sources continue to use batches of 100 rows.
+Interactive directory reads without table criteria still request only the selected page.
+An over-cap population, changing total or incomplete page sequence during criteria capture returns an error with no partial result.
+Header filters apply after capture, so narrow the period, staff, organization or domain search first.
+Every new query request recaptures its population.
+Capture and workbook memory grow with the number of rows and columns.
+Successful jobs log the allowlisted table, format, row and byte counts and elapsed capture, render and persistence times without query content or staff identifiers.
 
 Synthetic owning-reader measurements on this Windows host: 10,000 rows / 100 pages / 288 ms / about 50.5 MB allocated; 25,000 rows / 250 pages / 544 ms / about 120.4 MB allocated. Both return ten response rows and reuse the same captured population for export within the operation. These measurements exclude production database latency and are allocation totals, not peak resident memory. They do not establish performance at 500,000 rows. Changed-population and over-cap tests explicitly verify failure rather than partial answers. No migration, permission grant, hierarchy expansion or production data mutation is required.
 

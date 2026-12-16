@@ -170,6 +170,17 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 			{
 				workbook.Worksheet("Report").LastRowUsed()!.RowNumber().ShouldBe(expected.TotalCount + 5);
 				workbook.Worksheet("Report").Column(2).CellsUsed().ShouldContain(x => x.DataType == XLDataType.DateTime);
+				// All synthetic names tie, so paging must preserve the owning directory's stable Id tiebreaker.
+				using var check = uows.Begin(requiresNew: true);
+				var context = await services.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				var expectedCodes = await context.Set<Employee>().Where(x => x.Department == "Reporting bulk acceptance")
+					.OrderBy(x => x.FirstName).ThenBy(x => x.LastName).ThenBy(x => x.Id)
+					.Select(x => x.EmployeeCode).ToListAsync();
+				var exportedCodes = workbook.Worksheet("Report").Column(1).CellsUsed()
+					.Select(x => x.GetString().Split(' ')[^1]).Where(x => x.StartsWith("REPORT-BULK-", StringComparison.Ordinal)).ToList();
+				expectedCodes.Count.ShouldBe(25001);
+				exportedCodes.ShouldBe(expectedCodes);
+				await check.CompleteAsync();
 			}
 			using (var change = uows.Begin(requiresNew: true, isTransactional: true))
 			{

@@ -5,7 +5,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
@@ -53,7 +52,7 @@ public class HRAttendanceDashboardAppService(
 			counts[^1], counts, unavailable, canViewReview ? ReadReview(days[selected]) : null);
 	}
 
-	private async Task<Dictionary<DateOnly, List<Employee>>> ReadPopulationsAsync(
+	private async Task<Dictionary<DateOnly, List<DashboardEmployee>>> ReadPopulationsAsync(
 		UserScopeContext scope, bool wide, List<DateOnly> dates)
 	{
 		if (wide)
@@ -68,7 +67,7 @@ public class HRAttendanceDashboardAppService(
 		var years = await AsyncExecuter.ToListAsync(query
 			.Where(year => year.StartDate <= end && year.EndDate >= start)
 			.Select(year => new { year.Id, year.StartDate, year.EndDate }));
-		var result = new Dictionary<DateOnly, List<Employee>>();
+		var result = new Dictionary<DateOnly, List<DashboardEmployee>>();
 		var yearByDate = dates.Select(date => (Date: date, YearIds: years
 			.Where(year => DateOnly.FromDateTime(year.StartDate) <= date && DateOnly.FromDateTime(year.EndDate) >= date)
 			.Select(year => year.Id).ToList()));

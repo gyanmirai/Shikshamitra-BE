@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-04
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -67,6 +67,12 @@ HR source paths are organized by subsystem:
 The HR source files group related workflows such as payroll review and issuance, captured report results, and onboarding finalization.
 Related partial files keep the same service registration and authorization boundary.
 Dashboard requests take one timestamp from the application clock for the selected school date and generated timestamp.
+Operational dashboards project only the employee fields needed for workforce counts, group rules, eligibility and staff display.
+The overview can reuse that authorized population for its seven-day window, applying joining and exit dates separately from today's workforce count.
+Attendance-only requests still obtain their own scoped population.
+The request-local attendance assignment index checks direct assignments before eligible groups and resolves ties by priority, latest effective date and then ascending ID.
+The daily staff page reuses the same shift snapshot for filtering and display.
+Slow overview section warnings record the section name and elapsed milliseconds without staff details or filters.
 Queries that explicitly require a tenant predicate use the tenant ID captured for that operation.
 
 ## Implementation rules

@@ -18,6 +18,7 @@ using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -105,6 +106,85 @@ public class AttendanceImportApi_Tests : ShikshaMitraApiTestBase
 			new AttendanceImportConfirmRequestDto { PreviewToken = retry.PreviewToken! }, JsonOptions);
 		rejected.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await rejected.Content.ReadAsStringAsync());
 		(await GetAttendanceAsync(allowed.Id, date)).Remarks.ShouldBe("Original attendance");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Automated_runs_must_limit_whole_batch_actions_to_authorized_staff()
+	{
+		const string runs = "/api/hr/attendance/automated-runs";
+		var allowed = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"LogScoped{Guid.NewGuid():N}");
+		var denied = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"LogUnassigned{Guid.NewGuid():N}");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, allowed.Id);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, denied.Id);
+		var callerId = Guid.NewGuid();
+		var date = await SetUpCsvEmployeeScopeAsync(callerId, allowed.Id, denied.Id);
+		using var caller = CreateClientAs(callerId);
+		caller.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+		caller.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(",",
+			ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View,
+			ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.Add));
+
+		var allowedRow = $"{date:dd-MM-yyyy},{allowed.EmployeeCode},,,FullDayLeave,Allowed,,";
+		var deniedRow = $"{date:dd-MM-yyyy},{denied.EmployeeCode},,,Invalid,Outside scope,,";
+		using var mixedUpload = BuildCsvUpload(allowedRow + Environment.NewLine + deniedRow);
+		var fileName = mixedUpload.Single().Headers.ContentDisposition!.FileName!.Trim('"');
+		using var response = await Client.PostAsync($"{BaseUrl}/preview", mixedUpload);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var list = await caller.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
+			$"{runs}?search={fileName}", JsonOptions);
+		var batch = list!.Items.Single();
+		batch.HasFullBatchScope.ShouldBeFalse();
+		batch.CanDownloadFile.ShouldBeFalse();
+		var path = $"{runs}/{batch.Id}";
+		var mixed = await caller.GetFromJsonAsync<AttendanceImportLogDetailDto>(path, JsonOptions);
+		mixed!.HasFullBatchScope.ShouldBeFalse();
+		mixed.ErrorsSummary.ShouldBeEmpty();
+		var admin = await Client.GetFromJsonAsync<AttendanceImportLogDetailDto>(path, JsonOptions);
+		admin!.HasFullBatchScope.ShouldBeTrue();
+		admin.CanDownloadFile.ShouldBeTrue();
+		admin.ErrorsSummary.ShouldNotBeEmpty();
+		var rows = await caller.GetFromJsonAsync<PagedResultDto<AttendanceImportRowDto>>($"{path}/rows", JsonOptions);
+		rows!.TotalCount.ShouldBe(1);
+		rows.Items.Single().EmployeeId.ShouldBe(allowed.Id);
+		using var file = await caller.GetAsync($"{path}/download-file");
+		using var errors = await caller.GetAsync($"{path}/download-error-report");
+		using var locked = await caller.PostAsync($"{path}/lock", null);
+		using var unlocked = await caller.DeleteAsync($"{path}/lock");
+		new[] { file, errors, locked, unlocked }.Select(x => x.StatusCode)
+			.ShouldBe(Enumerable.Repeat(HttpStatusCode.Forbidden, 4));
+
+		using var ownUpload = BuildCsvUpload(allowedRow);
+		var ownFileName = ownUpload.Single().Headers.ContentDisposition!.FileName!.Trim('"');
+		using var ownPreview = await Client.PostAsync($"{BaseUrl}/preview", ownUpload);
+		ownPreview.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var ownList = await caller.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
+			$"{runs}?search={ownFileName}", JsonOptions);
+		var own = ownList!.Items.Single();
+		own.HasFullBatchScope.ShouldBeTrue();
+		own.CanDownloadFile.ShouldBeFalse();
+		using var raw = await caller.GetAsync($"{runs}/{own.Id}/download-file");
+		raw.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var ownLock = await caller.PostAsync($"{runs}/{own.Id}/lock", null);
+		ownLock.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		using var ownUnlock = await caller.DeleteAsync($"{runs}/{own.Id}/lock");
+		ownUnlock.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using (var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin())
+		{
+			await services.GetRequiredService<IRepository<EmployeeOrganizationAssignment, Guid>>()
+				.DeleteAsync(x => x.EmployeeId == allowed.Id);
+			await uow.CompleteAsync();
+		}
+
+		var revoked = await caller.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
+			$"{runs}?search={fileName}", JsonOptions);
+		revoked!.TotalCount.ShouldBe(0);
+		using var hidden = await caller.GetAsync(path);
+		hidden.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	private async Task<DateOnly> SetUpCsvEmployeeScopeAsync(Guid callerId, Guid allowed, Guid denied)
@@ -514,4 +594,3 @@ public class AttendanceImportApi_Tests : ShikshaMitraApiTestBase
 		}
 	}
 }
-

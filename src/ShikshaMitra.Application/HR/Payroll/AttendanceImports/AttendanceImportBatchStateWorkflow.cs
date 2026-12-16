@@ -15,7 +15,7 @@ public class AttendanceImportBatchStateWorkflow(
 {
 	public async Task LockBatchAsync(Guid importId)
 	{
-		var batch = await accessService.GetOwnedBatchAsync(importId);
+		var batch = await accessService.GetBatchForUpdateAsync(importId, requireWholeBatch: true);
 		if (batch.IsBatchLocked)
 		{
 			return;
@@ -27,7 +27,7 @@ public class AttendanceImportBatchStateWorkflow(
 
 	public async Task UnlockBatchAsync(Guid importId)
 	{
-		var batch = await accessService.GetOwnedBatchAsync(importId);
+		var batch = await accessService.GetBatchForUpdateAsync(importId, requireWholeBatch: true);
 		if (!batch.IsBatchLocked)
 		{
 			return;

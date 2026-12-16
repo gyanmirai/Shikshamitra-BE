@@ -222,6 +222,15 @@ Restricted operators can import employees assigned to an accessible stage for th
 Existing attendance assigned to an inaccessible stage is excluded from preview and cannot be overwritten.
 Preview reports out-of-scope codes as unknown, and confirmation rejects the entire batch if a cached target is no longer in scope.
 
+Automated run and payroll import log lists require current HR scope and filter batches before counting and paging.
+Delegated staff can open a batch containing at least one visible staff code and see only rows matching their current scope.
+Counts describe the batch, while error and warning summaries require full batch visibility.
+List and detail responses include `hasFullBatchScope` for error downloads and whole-batch lock changes, and `canDownloadFile` for file downloads.
+These flags supplement the endpoint action grants.
+Only school-wide operators can download an original upload because it may contain unparsed columns or worksheets.
+Generated files, error reports and lock changes require visibility of every row, including unresolved codes, which are visible only school-wide.
+Confirmation, row edits and lock changes acquire the tenant payroll lock before reading batch state.
+
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 

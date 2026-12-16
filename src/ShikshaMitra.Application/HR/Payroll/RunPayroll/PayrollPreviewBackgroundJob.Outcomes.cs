@@ -1,0 +1,86 @@
+using System;
+using System.Diagnostics;
+using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
+using Volo.Abp.BackgroundJobs;
+using Volo.Abp.Uow;
+
+namespace ShikshaMitra.HR.Payroll.RunPayroll;
+
+public partial class PayrollPreviewBackgroundJob
+{
+	private async Task ReportProgressAsync(Guid id, int attempt, int completed)
+	{
+		using var progress = uows.Begin(requiresNew: true, isTransactional: true);
+		await revisions.LockAsync();
+		var run = await runs.GetAsync(id);
+		run.ReportProgress(attempt, completed);
+		await runs.UpdateAsync(run, autoSave: true);
+		await progress.CompleteAsync();
+	}
+
+	private async Task FinishFailedAttemptAsync(Guid id, int? attempt, string code, long started, bool retry)
+	{
+		using var failure = uows.Begin(requiresNew: true, isTransactional: true);
+		await revisions.LockAsync();
+		var run = await runs.GetAsync(id);
+		// A late failure from an expired worker must never overwrite its replacement.
+		if (run.IsTerminal || (attempt.HasValue ? run.Attempts != attempt.Value || run.Status != "RUNNING" : run.Status != "QUEUED"))
+			return;
+		if (retry && run.Attempts < 3)
+		{
+			run.Retry(attempt!.Value, code);
+			await runs.UpdateAsync(run, autoSave: true);
+			await jobs.EnqueueAsync(new PayrollPreviewJobArgs { TenantId = tenant.Id, RunId = id }, delay: TimeSpan.FromSeconds(5));
+		}
+		else
+		{
+			run.Fail(code, clock.Now);
+			await runs.UpdateAsync(run, autoSave: true);
+		}
+		await CommitOutcomeAsync(failure, run, started);
+	}
+
+	private async Task CommitOutcomeAsync(IUnitOfWork unit, PayrollPreviewRun run, long started)
+	{
+		await unit.CompleteAsync();
+
+		// Only count committed transitions. Terminal replays and lost attempts leave no outcome.
+		var level = run.Status switch
+		{
+			"FAILED" => LogLevel.Error,
+			"QUEUED" => LogLevel.Warning,
+			_ => LogLevel.Information
+		};
+		var category = run.ErrorCode switch
+		{
+			null => "NONE",
+			HRErrorCodes.PayrollPreviewStale => "STALE",
+			HRErrorCodes.PayrollPreviewNotFound => "UNAVAILABLE",
+			_ => "PROCESSING"
+		};
+		var band = run.EmployeeCount switch
+		{
+			<= 50 => "0-50",
+			<= 250 => "51-250",
+			<= 1000 => "251-1000",
+			_ => "1001+"
+		};
+		TryLog(() => logger.Log(level,
+			"Payroll preview committed {PreviewStatus} ({PreviewCategory}), roster {RosterBand}, attempt {Attempt}, worker duration {ElapsedMs} ms.",
+			run.Status, category, band, run.Attempts, Stopwatch.GetElapsedTime(started).TotalMilliseconds));
+	}
+
+	private static void TryLog(Action write)
+	{
+		try
+		{
+			write();
+		}
+		catch (Exception)
+		{
+			// A broken log provider cannot undo a commit or prevent a retry. Do not call it recursively.
+			Activity.Current?.AddEvent(new ActivityEvent("PayrollPreview.LogWriteFailed"));
+		}
+	}
+}

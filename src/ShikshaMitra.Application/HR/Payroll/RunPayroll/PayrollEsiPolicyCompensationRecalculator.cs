@@ -42,9 +42,12 @@ public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructur
 			Recalculate(revision, item.Components, rules, contexts[revision.EmployeeId], pf, tax, profiles.GetValueOrDefault(revision.EmployeeId));
 		}
 	}
-	internal static bool HasPolicyVersionChange(EmployeeCompensationRevision revision, Guid currentRuleId)
+	internal static bool HasPolicyVersionChange(EmployeeCompensationRevision revision, Guid currentRuleId) =>
+		HasPolicyVersionChange(revision.CalculationSnapshotJson, currentRuleId);
+
+	internal static bool HasPolicyVersionChange(string calculationSnapshotJson, Guid currentRuleId)
 	{
-		var snapshot = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(revision.CalculationSnapshotJson);
+		var snapshot = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(calculationSnapshotJson);
 		return snapshot?.EmployeeStateInsurance.RuleId is { } savedRuleId && savedRuleId != currentRuleId;
 	}
 	internal static void Recalculate(EmployeeCompensationRevision revision, List<EmployeePayrollComponent> components,

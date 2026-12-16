@@ -27,15 +27,18 @@ public class PfEligibilityResolver(IRepository<PfCoverageConfiguration, Guid> co
 
 	public async Task<IReadOnlyDictionary<Guid, bool>> GetMemberHistoryAsync(IReadOnlyCollection<Guid> ids, DateTime month)
 	{
-		var members = await revisions.GetListAsync(x => ids.Contains(x.EmployeeId) && x.EffectiveMonth <= month &&
-			x.PfRuleId != null && (x.Status == CompensationRevisionStatus.Approved || x.Status == CompensationRevisionStatus.Superseded));
+		var members = await executer.ToListAsync((await revisions.GetQueryableAsync()).Where(x =>
+			ids.Contains(x.EmployeeId) && x.EffectiveMonth <= month && x.PfRuleId != null &&
+			(x.Status == CompensationRevisionStatus.Approved || x.Status == CompensationRevisionStatus.Superseded))
+			.Select(x => new { x.EmployeeId, x.CalculationSnapshotJson }));
 		var monthKey = month.ToString("yyyy-MM");
 		var locked = await executer.ToListAsync((await snapshots.GetQueryableAsync()).Where(x => ids.Contains(x.EmployeeId) && x.IsLocked &&
 			x.ProvidentFundRuleId != null && string.Compare(x.MonthYear, monthKey) < 0).Select(x => new { x.EmployeeId, x.StatutoryApplicationJson }));
 		var issued = await executer.ToListAsync((await slips.GetQueryableAsync()).Where(x => ids.Contains(x.EmployeeId) && x.ProvidentFundRuleId != null &&
 			string.Compare(x.MonthYear, monthKey) < 0 && (x.Status == ShikshaMitra.HR.Payroll.SalarySlips.SalarySlipStatus.Finalized || x.Status == ShikshaMitra.HR.Payroll.SalarySlips.SalarySlipStatus.Paid))
 			.Select(x => new { x.EmployeeId, x.StatutoryApplicationJson }));
-		return members.Where(IsEstablishedMember).Select(x => x.EmployeeId).Concat(locked.Concat(issued).Where(x => AppliedMembership(x.StatutoryApplicationJson)).Select(x => x.EmployeeId))
+		return members.Where(x => IsEstablishedMember(x.CalculationSnapshotJson)).Select(x => x.EmployeeId)
+			.Concat(locked.Concat(issued).Where(x => AppliedMembership(x.StatutoryApplicationJson)).Select(x => x.EmployeeId))
 			.Distinct().ToDictionary(x => x, _ => true);
 	}
 	public async Task<PfCoverageConfiguration?> GetCoverageAsync(DateTime month) =>
@@ -43,9 +46,9 @@ public class PfEligibilityResolver(IRepository<PfCoverageConfiguration, Guid> co
 			.OrderByDescending(x => x.EffectiveMonth).FirstOrDefault();
 	private static bool AppliedMembership(string? json) => json == null ||
 		JsonSerializer.Deserialize<PayrollStatutoryApplication>(json)?.ProvidentFund is { Apply: true, Eligible: true };
-	private static bool IsEstablishedMember(EmployeeCompensationRevision revision)
+	private static bool IsEstablishedMember(string calculationSnapshotJson)
 	{
-		var calculation = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(revision.CalculationSnapshotJson);
+		var calculation = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(calculationSnapshotJson);
 		return calculation?.PfEnrollment.Membership == "EXISTING_MEMBER" || calculation?.StatutoryApplication == null ||
 			calculation.StatutoryApplication.ProvidentFund is { Apply: true, Eligible: true };
 	}

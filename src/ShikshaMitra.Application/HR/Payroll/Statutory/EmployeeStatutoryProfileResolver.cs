@@ -14,7 +14,15 @@ public class EmployeeStatutoryProfileResolver(IRepository<EmployeeStatutoryProfi
 	IRepository<EmployeePayrollDetails, Guid> details, IRepository<EmployeeStatutoryEnrollment, Guid> enrollments,
 	IRepository<EmployeeCompensationRevision, Guid> compensation, ICurrentTenant tenant) : ITransientDependency
 {
-	public async Task<Dictionary<Guid, PayrollStatutoryProfile>> ResolveAsync(DateTime month, IReadOnlyCollection<Guid> employeeIds)
+	public Task<Dictionary<Guid, PayrollStatutoryProfile>> ResolveAsync(DateTime month, IReadOnlyCollection<Guid> employeeIds) =>
+		ResolveAsync(month, employeeIds, null);
+
+	// The preview already selected this employee's approved revision for the same school and month.
+	internal async Task<PayrollStatutoryProfile> ResolveForPreviewAsync(Guid employeeId, DateTime month, bool legacyApplyPf) =>
+		(await ResolveAsync(month, [employeeId], new Dictionary<Guid, bool> { [employeeId] = legacyApplyPf }))[employeeId];
+
+	private async Task<Dictionary<Guid, PayrollStatutoryProfile>> ResolveAsync(DateTime month,
+		IReadOnlyCollection<Guid> employeeIds, Dictionary<Guid, bool>? legacyPf)
 	{
 		month = new DateTime(month.Year, month.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var ids = employeeIds.ToArray();
@@ -25,14 +33,13 @@ public class EmployeeStatutoryProfileResolver(IRepository<EmployeeStatutoryProfi
 		// Read legacy facts until the migration backfill, without inventing registration numbers.
 		var legacyDetails = (await details.GetListAsync(x => Enumerable.Contains(missing, x.EmployeeId))).ToDictionary(x => x.EmployeeId);
 		var legacyEnrollment = (await enrollments.GetListAsync(x => x.TenantId == tenant.Id && x.SchemeCode == "ESI" && Enumerable.Contains(missing, x.EmployeeId))).ToDictionary(x => x.EmployeeId);
-		var revisions = (await compensation.GetListAsync(x => x.TenantId == tenant.Id && Enumerable.Contains(missing, x.EmployeeId) &&
+		legacyPf ??= (await compensation.GetListAsync(x => x.TenantId == tenant.Id && Enumerable.Contains(missing, x.EmployeeId) &&
 			x.EffectiveMonth <= month && x.Status == CompensationRevisionStatus.Approved)).GroupBy(x => x.EmployeeId)
-			.ToDictionary(x => x.Key, x => x.OrderByDescending(y => y.EffectiveMonth).ThenByDescending(y => y.RevisionNumber).First());
+			.ToDictionary(x => x.Key, x => x.OrderByDescending(y => y.EffectiveMonth).ThenByDescending(y => y.RevisionNumber).First().PfRuleId.HasValue);
 		foreach (var id in missing)
 		{
 			var bank = legacyDetails.GetValueOrDefault(id);
-			var revision = revisions.GetValueOrDefault(id);
-			var applyPf = revision == null || revision.PfRuleId.HasValue;
+			var applyPf = legacyPf.GetValueOrDefault(id, true);
 			result[id] = new PayrollStatutoryProfile
 			{
 				ApplyPf = applyPf, PfNumber = EmployeeStatutoryProfileVersion.NormalizeNumber(bank?.EpfNumber),

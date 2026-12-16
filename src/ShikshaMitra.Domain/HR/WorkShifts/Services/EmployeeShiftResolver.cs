@@ -38,8 +38,12 @@ public class EmployeeShiftResolver(IRepository<EmployeeShiftAssignment, Guid> as
 	public static EmployeeWorkShift Snapshot(EmployeeShiftAssignment x) => new(x.WorkShiftId, x.TenantId, x.ShiftName, x.StartTime, x.EndTime);
 	public async Task<EmployeeWorkShift?> FindShiftAsync(Guid employeeId, DateOnly date)
 	{ var row = await FindAsync(employeeId, date); return row == null ? null : Snapshot(row); }
-	public async Task<System.Collections.Generic.Dictionary<Guid, EmployeeWorkShift>> ForDateAsync(IEnumerable<Guid> employeeIds, DateOnly date) =>
-	 (await LoadAsync(employeeIds, date, date)).ToDictionary(x => x.EmployeeId, Snapshot);
+	public async Task<Dictionary<Guid, EmployeeWorkShift>> ForDateAsync(IEnumerable<Guid> employeeIds, DateOnly date)
+	{
+		// Shift snapshots never modify the underlying assignment.
+		using var tracking = assignments.DisableTracking();
+		return (await LoadAsync(employeeIds, date, date)).ToDictionary(x => x.EmployeeId, Snapshot);
+	}
 	public async Task<EmployeeShiftAssignment?> FindAsync(Guid employeeId, DateOnly date) =>
 		   (await LoadAsync([employeeId], date, date)).SingleOrDefault();
 	public async Task<EmployeeShiftAssignment> RequireAsync(Guid employeeId, DateOnly date) =>

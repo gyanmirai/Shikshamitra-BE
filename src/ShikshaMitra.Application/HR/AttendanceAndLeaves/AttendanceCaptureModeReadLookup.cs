@@ -18,12 +18,13 @@ internal static class AttendanceCaptureModeReadLookup
 			.ToDictionary(x => (x.employeeId, x.date), _ => fallback);
 
 	internal static Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>> BuildGroupKeysByEmployeeYear(
-		List<Employee> employees,
+		IReadOnlyList<IEmployeeGroupCandidate> employees,
 		Dictionary<Guid, List<Group>> groupsByYear)
 	{
 		var lookup = new Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>>();
 		foreach (var (academicYearId, groups) in groupsByYear)
 		{
+			if (groups.Count == 0) continue;
 			foreach (var employee in employees)
 			{
 				var keys = groups
@@ -49,27 +50,6 @@ internal static class AttendanceCaptureModeReadLookup
 			.Distinct(StringComparer.OrdinalIgnoreCase)
 			.ToList();
 
-	internal static HrPolicyAssignment? SelectAssignment(
-		Guid employeeId,
-		Guid academicYearId,
-		DateOnly date,
-		List<HrPolicyAssignment> assignments,
-		Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>> groupKeysByEmployeeYear)
-	{
-		var employeeKey = ToTargetKey(employeeId);
-		groupKeysByEmployeeYear.TryGetValue((employeeId, academicYearId), out var groupKeys);
-		return assignments
-			.Where(x => x.AcademicYearId == academicYearId && x.IsEffectiveOn(date.ToDateTime(TimeOnly.MinValue)))
-			.Where(x => x.TargetType == HrPolicyAssignmentTargetType.Employee
-				? string.Equals(x.TargetKey, employeeKey, StringComparison.OrdinalIgnoreCase)
-				: groupKeys?.Contains(x.TargetKey) == true)
-			.OrderByDescending(GetSpecificity)
-			.ThenByDescending(x => x.Priority)
-			.ThenByDescending(x => x.EffectiveFrom)
-			.ThenBy(x => x.Id)
-			.FirstOrDefault();
-	}
-
 	internal static AttendanceCaptureMode ResolveCaptureMode(
 		HrPolicyAssignment? assignment,
 		Guid academicYearId,
@@ -86,9 +66,6 @@ internal static class AttendanceCaptureModeReadLookup
 
 		return policyLookup.DefaultModes.GetValueOrDefault(academicYearId, fallback);
 	}
-
-	private static int GetSpecificity(HrPolicyAssignment assignment) =>
-		assignment.TargetType == HrPolicyAssignmentTargetType.Employee ? 100 : 50;
 
 	private static string ToTargetKey(Guid id) => id.ToString("D").ToLowerInvariant();
 }

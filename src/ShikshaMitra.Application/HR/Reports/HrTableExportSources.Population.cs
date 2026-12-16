@@ -39,6 +39,10 @@ namespace ShikshaMitra.HR.Reports;
 
 public partial class HrTableExportSources
 {
+	// Directory capture uses the owning paged reader, including its authorization and validation limits.
+	internal static int CapturePageSize(string table) =>
+		table == "employee-table" ? Math.Min(1000, LimitedResultRequestDto.MaxMaxResultCount) : 100;
+
 	public async Task<HrTableExportPage> ReadAsync(HrTableExportRequest request, int offset, int size, bool capturePopulation = false)
 	{
 		Validate(request);
@@ -58,7 +62,7 @@ public partial class HrTableExportSources
 			return nativePage;
 		}
 		if (request.Table is "hr-generated-report" or "hr-generated-report-history" || (!capturePopulation && !criteria.HasCriteria))
-			return await ReadUnfilteredAsync(request, offset, size);
+			return await ReadUnfilteredAsync(request, offset, size, includeEnvelope: request.Table != "employee-table");
 		var key = request.Table + request.Query.GetRawText();
 		if (_operationalQuery != key)
 		{
@@ -92,10 +96,11 @@ public partial class HrTableExportSources
 				return await manualAttendancePage(input.SkipCount, input.MaxResultCount);
 			}
 			long? expected = null;
+			var pageSize = CapturePageSize(request.Table);
 			while (true)
 			{
 				Service<Volo.Abp.Threading.ICancellationTokenProvider>().Token.ThrowIfCancellationRequested();
-				var page = await ReadUnfilteredAsync(request, next, 100,
+				var page = await ReadUnfilteredAsync(request, next, pageSize,
 					request.Table == "hr-attendance-register" ? ReadAttendancePageAsync : null,
 					request.Table == "hr-manual-attendance" ? ReadManualAttendancePageAsync : null);
 				if (page.Total > HrReportingEngine.MaximumPopulation) throw new Volo.Abp.BusinessException(HRErrorCodes.ReportPopulationTooLarge);
@@ -110,7 +115,7 @@ public partial class HrTableExportSources
 					.Where(row => engine.Matches(row.Values)));
 				next = page.NextOffset ?? next + page.Rows.Count;
 				if (next >= page.Total) break;
-				if (page.Rows.Count < 100 || next > HrReportingEngine.MaximumPopulation) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the query.");
+				if (page.Rows.Count < pageSize || next > HrReportingEngine.MaximumPopulation) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the query.");
 			}
 			if (capturedCount != expected) throw HrReportingEngine.Invalid("The table source returned an incomplete population. Retry the query.");
 			_operationalRows = engine.Order(all, row => row.Values).ToList();

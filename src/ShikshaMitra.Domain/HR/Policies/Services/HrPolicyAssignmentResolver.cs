@@ -20,18 +20,21 @@ public partial class HrPolicyAssignmentResolver(
 	private Dictionary<Guid, ILookup<string, HrPolicyAssignment>>? batchAssignmentsByTarget;
 	private Dictionary<(Guid Year, Guid Employee), List<PolicyTargetKey>>? batchTargets;
 	private (DateTime Start, DateTime End)? batchPeriod;
+	private PageAssignments? pageAssignments;
 
-	internal IDisposable BeginReadBatch((DateTime Start, DateTime End)? period = null, bool preloadDatedAssignments = true)
+	internal IDisposable BeginReadBatch((DateTime Start, DateTime End)? period = null, Employee[]? pageEmployees = null)
 	{
 		var previousGroups = batchGroups;
 		var previousAssignments = batchAssignments;
 		var previousAssignmentsByTarget = batchAssignmentsByTarget;
 		var previousTargets = batchTargets;
 		var previousPeriod = batchPeriod;
+		var previousPage = pageAssignments;
+		pageAssignments = pageEmployees == null ? null : new PageAssignments(pageEmployees);
 		batchGroups = new();
-		batchAssignments = period == null && preloadDatedAssignments ? new() : null;
+		batchAssignments = period == null && pageEmployees == null ? new() : null;
 		batchAssignmentsByTarget = period != null ? new() : null;
-		batchTargets = period != null ? new() : null;
+		batchTargets = period != null || pageEmployees != null ? new() : null;
 		batchPeriod = period;
 		return new Volo.Abp.DisposeAction(() =>
 		{
@@ -40,6 +43,7 @@ public partial class HrPolicyAssignmentResolver(
 			batchAssignmentsByTarget = previousAssignmentsByTarget;
 			batchTargets = previousTargets;
 			batchPeriod = previousPeriod;
+			pageAssignments = previousPage;
 		});
 	}
 	internal async Task<HrPolicyAssignmentResolution> ResolveForEmployeeAsync(
@@ -118,6 +122,11 @@ public partial class HrPolicyAssignmentResolver(
 	private async Task<List<HrPolicyAssignment>> ReadCandidatesAsync(
 		Guid year, DateTime date, List<string> targetKeys, CancellationToken cancellationToken)
 	{
+		if (pageAssignments != null)
+		{
+			return await ReadPageCandidatesAsync(pageAssignments, year, date, targetKeys, cancellationToken);
+		}
+
 		if (batchPeriod is { } period && batchAssignmentsByTarget != null)
 		{
 			if (!batchAssignmentsByTarget.TryGetValue(year, out var byTarget))
@@ -138,9 +147,7 @@ public partial class HrPolicyAssignmentResolver(
 			return datedAssignments.Where(x => targetKeys.Contains(x.TargetKey)).ToList();
 		}
 
-		var datedQuery = (await assignmentRepository.GetQueryableAsync()).Where(x =>
-			x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= date &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date));
+		var datedQuery = await GetDatedQueryAsync(year, date);
 		if (batchAssignments == null)
 		{
 			return await AsyncExecuter.ToListAsync(datedQuery.Where(x => targetKeys.Contains(x.TargetKey)), cancellationToken);
@@ -150,6 +157,11 @@ public partial class HrPolicyAssignmentResolver(
 		batchAssignments[(year, date)] = all;
 		return all.Where(x => targetKeys.Contains(x.TargetKey)).ToList();
 	}
+
+	private async Task<IQueryable<HrPolicyAssignment>> GetDatedQueryAsync(Guid year, DateTime date) =>
+		(await assignmentRepository.GetQueryableAsync()).Where(x =>
+			x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= date &&
+			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date));
 
 	private async Task<List<PolicyTargetKey>> GetTargetKeysAsync(
 		Employee? employee, Guid? groupId, Guid year, CancellationToken cancellationToken)

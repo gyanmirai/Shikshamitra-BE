@@ -7,13 +7,29 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class LeaveManagementProjection_Tests
 {
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Details_Should_Advertise_Only_Existing_Attachments(bool hasAttachment)
+	{
+		var leave = CreateApprovedLeave(approvedUnits: 7m);
+		leave.Attachment = hasAttachment ? [1, 2, 3] : null;
+
+		var row = LeaveManagementProjection.Row.Compile()(leave);
+		var dto = LeaveManagementProjection.ToDetailsDto(
+			row, ("System", null), new LeaveManagementUnits(8m, leave.ApprovedLeaveUnits));
+
+		row.HasAttachment.ShouldBe(hasAttachment);
+		dto.AttachmentUrl.ShouldBe(hasAttachment ? $"/api/leave-management/{leave.Id}/attachment" : null);
+	}
+
 	[Fact]
 	public void ApprovedLeaveUnits_Should_Use_Persisted_Snapshot_While_TotalDays_Uses_Resolved_Units()
 	{
 		var leave = CreateApprovedLeave(approvedUnits: 7m);
 
 		var dto = LeaveManagementProjection.ToDetailsDto(
-			leave,
+			LeaveManagementProjection.Row.Compile()(leave),
 			("Lalu Solanki", "LALU"),
 			new LeaveManagementUnits(TotalDays: 8m, ApprovedLeaveUnits: leave.ApprovedLeaveUnits));
 
@@ -27,7 +43,7 @@ public class LeaveManagementProjection_Tests
 		var leave = CreateApprovedLeave(approvedUnits: 8m);
 
 		var dto = LeaveManagementProjection.ToDetailsDto(
-			leave,
+			LeaveManagementProjection.Row.Compile()(leave),
 			("Lalu Solanki", "LALU"),
 			new LeaveManagementUnits(TotalDays: 8m, ApprovedLeaveUnits: leave.ApprovedLeaveUnits));
 

@@ -149,7 +149,7 @@ public class HRDashboardOperationalReader(
 	};
 
 	private Task<bool> IsGrantedAsync(string permission) => AuthorizationService.IsGrantedAsync(permission);
-	private static DateOnly SchoolDate(DateTimeOffset now) =>
+	internal static DateOnly SchoolDate(DateTimeOffset now) =>
 		DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromMinutes(330)).DateTime);
 
 	private static DateOnly ParseDate(string? input, DateOnly today)

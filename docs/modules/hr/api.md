@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-13
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -659,6 +659,18 @@ Reads do not create payroll previews or alter attendance, leave, or audit record
 The combined `/api/hr/dashboard/summary` route is retired, and Main preview reads and refresh requests are rejected.
 Scheduled refreshes ignore existing Main snapshots and create only Attendance and Payroll previews.
 Existing snapshot history remains stored, and separate attendance and payroll preview workflows remain supported.
+
+### Saved dashboard previews
+
+`GET /api/hr/dashboard/previews/{key}` and `POST /api/hr/dashboard/previews/{key}/refresh` require `HR.Dashboard.View`, the corresponding Attendance or Payroll dashboard View permission and staff scope.
+Attendance reads only active staff and the seven-day attendance and approved-leave window.
+Payroll uses the IST school month and the latest successful saved run matching the eligible employee set, validating its academic year when supplied, calculation version, current input revision and exact row coverage.
+The refresh reads review markers and finalized or paid slips without calculating payroll or modifying payroll records.
+Fully issued months need no working run.
+Missing, incomplete or stale payroll data produces `Failed` with `isStale=true` and a safe diagnostic.
+Failure retains the prior payload and last successful timestamp when available.
+Automatic retries wait five minutes per tenant, dashboard and staff scope.
+An explicit refresh can retry sooner.
 
 ## Error and contract rules
 

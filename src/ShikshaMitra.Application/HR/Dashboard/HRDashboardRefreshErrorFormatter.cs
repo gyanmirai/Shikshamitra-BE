@@ -5,36 +5,13 @@ namespace ShikshaMitra.HR.Dashboard;
 
 internal static class HRDashboardRefreshErrorFormatter
 {
-	public static string Format(Exception exception)
+	public static string Format(Exception exception) => exception switch
 	{
-		if (exception is BusinessException businessException)
-		{
-			var code = string.IsNullOrWhiteSpace(businessException.Code)
-				? null
-				: businessException.Code;
-			var message = string.IsNullOrWhiteSpace(businessException.Message) ||
-				businessException.Message.StartsWith("Exception of type", StringComparison.Ordinal)
-					? null
-					: businessException.Message;
-
-			if (code != null && message != null)
-			{
-				return $"{code}: {message}";
-			}
-
-			if (code != null)
-			{
-				return code;
-			}
-
-			if (businessException.InnerException?.Message is { Length: > 0 } innerMessage)
-			{
-				return innerMessage;
-			}
-		}
-
-		return string.IsNullOrWhiteSpace(exception.Message)
-			? "Dashboard refresh failed."
-			: exception.Message;
-	}
+		BusinessException { Code: HRErrorCodes.PayrollPreviewNotFound or HRErrorCodes.PayrollPreviewStale
+			or HRErrorCodes.PayrollAcademicYearNotFound or HRErrorCodes.PayrollMonthOutsideAcademicYear } =>
+			"Prepare a current payroll preview for this month's staff scope, then refresh the dashboard.",
+		BusinessException { Code: HRErrorCodes.DashboardScopeChanged } =>
+			"Your staff scope has changed. Reopen the dashboard to refresh your view.",
+		_ => "Dashboard refresh failed. Try again in a few minutes."
+	};
 }

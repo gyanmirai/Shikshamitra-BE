@@ -5,12 +5,6 @@ namespace ShikshaMitra.HR.Dashboard;
 
 internal static class HRDashboardProjection
 {
-	public static HRDashboardAttendancePreviewDto BuildAttendancePreview(HRDashboardSummaryDto summary) =>
-		HRDashboardPreviewProjection.BuildAttendancePreview(summary);
-
-	public static HRDashboardPayrollPreviewDto BuildPayrollPreview(HRDashboardSummaryDto summary) =>
-		HRDashboardPreviewProjection.BuildPayrollPreview(summary);
-
 	public static HRDashboardAttendanceTodayDto BuildAttendanceToday(
 		IReadOnlyCollection<AttendanceTrendRow> attendanceRows,
 		IReadOnlyCollection<LeaveTrendRow> approvedLeaves,

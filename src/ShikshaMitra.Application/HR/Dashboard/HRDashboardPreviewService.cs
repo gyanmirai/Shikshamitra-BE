@@ -23,6 +23,7 @@ public class HRDashboardPreviewService(
 	: ApplicationService
 {
 	private const int PayloadVersion = 1;
+	private static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(5);
 	private static readonly TimeSpan RefreshStaleAfter = TimeSpan.FromMinutes(15);
 
 	public async Task<HRDashboardPreviewDto> GetPreviewAsync(string dashboardKey)
@@ -72,6 +73,7 @@ public class HRDashboardPreviewService(
 
 			foreach (var preview in previews)
 			{
+				if (IsCoolingDown(preview, Clock.Now)) continue;
 				preview.MarkRefreshing(null, Clock.Now);
 				await previewRepository.UpdateAsync(preview, autoSave: true);
 				await backgroundJobManager.EnqueueAsync(new HrDashboardPreviewRefreshJobArgs
@@ -89,7 +91,9 @@ public class HRDashboardPreviewService(
 	{
 		if (args.DashboardKey == HrDashboardKeys.Main) return;
 		var preview = await previewRepository.FindAsync(args.PreviewId);
-		if (preview == null)
+		if (preview == null || args.TenantId != CurrentTenant.Id || preview.TenantId != args.TenantId
+			|| preview.DashboardKey != args.DashboardKey || preview.ScopeKey != args.ScopeKey
+			|| preview.Status is not (HrDashboardPreviewStatus.Refreshing or HrDashboardPreviewStatus.Empty))
 		{
 			return;
 		}
@@ -97,7 +101,8 @@ public class HRDashboardPreviewService(
 		try
 		{
 			var refreshScope = await scopeService.ResolveRefreshScopeAsync(args);
-			if (!string.Equals(preview.ScopeKey, HRDashboardScopeService.BuildScopeKey(refreshScope), StringComparison.Ordinal))
+			if (refreshScope.TenantId != CurrentTenant.Id || !HrUserScopeAccess.HasAnyConcreteHrStageAccess(refreshScope)
+				|| !string.Equals(preview.ScopeKey, HRDashboardScopeService.BuildScopeKey(refreshScope), StringComparison.Ordinal))
 			{
 				throw new BusinessException(HRErrorCodes.DashboardScopeChanged);
 			}
@@ -105,7 +110,7 @@ public class HRDashboardPreviewService(
 			var payloadJson = await payloadBuilder.BuildAsync(preview.DashboardKey, refreshScope);
 			preview.MarkReady(payloadJson, PayloadVersion, Clock.Now);
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
 			Logger.LogWarning(
 				ex,
@@ -158,6 +163,7 @@ public class HRDashboardPreviewService(
 			await previewRepository.InsertAsync(preview, autoSave: true);
 		}
 
+		if (IsCoolingDown(preview, Clock.Now)) return preview;
 		var dto = projectionService.ToDto(preview, Clock.Now);
 		if (dto.Status is HrDashboardPreviewStatus.Empty or HrDashboardPreviewStatus.Failed || dto.IsStale)
 		{
@@ -166,6 +172,11 @@ public class HRDashboardPreviewService(
 
 		return preview;
 	}
+
+	// The persisted failure time is shared across workers, but isolated by tenant, dashboard and staff scope.
+	internal static bool IsCoolingDown(HrDashboardPreview preview, DateTime now) =>
+		preview.Status == HrDashboardPreviewStatus.Failed && preview.LastModificationTime.HasValue
+		&& now - preview.LastModificationTime.Value < FailureCooldown;
 
 	private async Task QueueRefreshAsync(
 		HrDashboardPreview preview,

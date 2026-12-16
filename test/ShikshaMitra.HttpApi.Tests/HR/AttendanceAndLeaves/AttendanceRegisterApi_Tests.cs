@@ -160,20 +160,23 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		deniedTable.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(5, 10, "Summer Vacation")]
+	[InlineData(12, 12, "Diwali Break")]
+	[InlineData(12, 15, "Diwali Break")]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Register_Should_Mark_Holiday_Attendance_As_Non_Editable()
+	public async Task Register_Should_Mark_Holiday_Attendance_As_Non_Editable(int month, int day, string holiday)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegHoliday{Guid.NewGuid():N}";
-		var holidayDate = new DateOnly(2026, 5, 10);
+		var holidayDate = new DateOnly(2026, month, day);
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: holidayDate.ToDateTime(TimeOnly.MinValue).AddDays(-1));
 		await SeedAttendanceAsync(employee.Id, holidayDate, EmployeeTestHelper.DefaultMediumStageId);
 
 		var response = await Client.GetAsync(
-			$"{RegisterUrl}?startDate=2026-05-10&endDate=2026-05-10&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
+			$"{RegisterUrl}?startDate={holidayDate:yyyy-MM-dd}&endDate={holidayDate:yyyy-MM-dd}&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var payload = await response.Content.ReadFromJsonAsync<AttendanceRegisterResponse>(JsonOptions)
@@ -182,7 +185,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 
 		row.IsHoliday.ShouldBeTrue();
 		row.HolidayName.ShouldNotBeNull();
-		row.HolidayName.ShouldContain("Summer Vacation");
+		row.HolidayName.ShouldContain(holiday);
 		row.HolidayReason.ShouldNotBeNull();
 		row.HolidayReason.ShouldContain("Holiday:");
 		row.CanEdit.ShouldBeFalse();
@@ -271,7 +274,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegManualStatus{Guid.NewGuid():N}";
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
@@ -306,7 +309,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegManualRaw{Guid.NewGuid():N}";
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var csvEmployee = await CreateActiveRegisterEmployeeAsync($"{marker}Csv",
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		var integrationEmployee = await CreateActiveRegisterEmployeeAsync($"{marker}Integration",
@@ -362,7 +365,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegManualStatusAdjust{Guid.NewGuid():N}";
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
@@ -465,7 +468,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegCount{Guid.NewGuid():N}";
-		var attendanceDate = DateTime.UtcNow.AddDays(-1);
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay.ToDateTime(TimeOnly.MinValue);
 		var startEnd = attendanceDate.ToString("yyyy-MM-dd");
 		var presentEmployee = await CreateActiveRegisterEmployeeAsync($"{marker}Present", dateOfJoining: attendanceDate.AddDays(-10));
 		var absentEmployee = await CreateActiveRegisterEmployeeAsync($"{marker}Absent", dateOfJoining: attendanceDate.AddDays(-10));
@@ -537,7 +540,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegCreate{Guid.NewGuid():N}";
-		var attendanceDate = DateTime.UtcNow.AddDays(-1);
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay.ToDateTime(TimeOnly.MinValue);
 		var startEnd = attendanceDate.ToString("yyyy-MM-dd");
 		var employee = await CreateActiveRegisterEmployeeAsync(marker, dateOfJoining: attendanceDate.AddDays(-10));
 
@@ -781,7 +784,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 
 		var seeded = await SeedRegisterAcademicOrganizationsAsync();
 		var marker = $"RegUnassignedAll{Guid.NewGuid():N}";
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		await ClearEmployeeOrganizationAssignmentsAsync(employee.Id);

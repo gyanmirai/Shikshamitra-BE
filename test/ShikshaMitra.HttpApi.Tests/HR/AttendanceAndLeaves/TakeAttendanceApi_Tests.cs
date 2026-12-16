@@ -481,9 +481,12 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		payload.Summary.OnLeave.ShouldBe(0);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(5, 10, "Summer Vacation")]
+	[InlineData(12, 12, "Diwali Break")]
+	[InlineData(12, 15, "Diwali Break")]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task SaveDay_Should_Reject_Holiday_Attendance()
+	public async Task SaveDay_Should_Reject_Holiday_Attendance(int month, int day, string holiday)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
@@ -494,7 +497,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new TakeAttendanceSaveInput
 		{
-			AttendanceDate = "10-05-2026",
+			AttendanceDate = new DateOnly(2026, month, day).ToString("dd-MM-yyyy"),
 			Entries =
 			[
 				new TakeAttendanceSaveEntryDto
@@ -509,7 +512,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		var body = await response.Content.ReadAsStringAsync();
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, body);
 		body.ShouldContain("HR:Attendance:020314");
-		body.ShouldContain("Summer Vacation");
+		body.ShouldContain(holiday);
 	}
 
 	[Fact]
@@ -610,10 +613,10 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var uniqueName = $"LeftEditableHistory{Guid.NewGuid():N}";
-		var historicalDate = DateTime.UtcNow.AddDays(-1);
+		var historicalDate = SeededAttendanceCalendar.WorkingDay.ToDateTime(TimeOnly.MinValue);
 		var created = await CreateActiveEmployeeAsync(
 			uniqueName,
-			dateOfJoining: DateTime.UtcNow.AddDays(-2));
+			dateOfJoining: historicalDate.AddDays(-1));
 		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, created.Id, EmployeeTestHelper.DefaultShiftId);
 
 		var initialSave = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new TakeAttendanceSaveInput
@@ -733,7 +736,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var attendanceDate = DateTime.UtcNow.AddDays(-1);
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay.ToDateTime(TimeOnly.MinValue);
 		var employee = await CreateActiveEmployeeAsync(
 			$"ManualStatusSave{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.AddDays(-10));
@@ -767,7 +770,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var attendanceDate = DateTime.UtcNow.AddDays(-1);
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay.ToDateTime(TimeOnly.MinValue);
 		var attendanceDateOnly = DateOnly.FromDateTime(attendanceDate);
 		var employee = await CreateActiveEmployeeAsync(
 			$"ManualTimeSave{Guid.NewGuid():N}",
@@ -844,7 +847,7 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		var attendanceDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1));
+		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var mismatchedPunchDate = attendanceDate.AddMonths(-1);
 		var employee = await CreateActiveEmployeeAsync(
 			$"ManualDateTimePunch{Guid.NewGuid():N}",

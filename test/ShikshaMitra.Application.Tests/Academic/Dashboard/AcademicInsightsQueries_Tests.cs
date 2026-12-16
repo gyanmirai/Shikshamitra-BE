@@ -95,6 +95,52 @@ public class AcademicInsightsQueries_Tests : ShikshaMitraApplicationTestBase<Shi
 		denied.Sections.Select(section => section.Key).ToArray().ShouldBe(["student360", "settings"]);
 	}
 
+	[Fact]
+	public async Task Academic_attention_applies_source_grants_and_role_scope_independently()
+	{
+		var tenant = Guid.NewGuid();
+		using var selectedTenant = GetRequiredService<ICurrentTenant>().Change(tenant);
+		var userId = Guid.NewGuid();
+		var input = await WithUnitOfWorkAsync(async () =>
+		{
+			var role = await GetRequiredService<IRepository<IdentityRole, Guid>>()
+				.InsertAsync(new(Guid.NewGuid(), "attention-coordinator", tenant), autoSave: true);
+			var actor = new IdentityUser(userId, "attention-coordinator", "coverage@example.test", tenant);
+			actor.AddRole(role.Id);
+			await GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(actor, autoSave: true);
+			await GetRequiredService<IUserScopeAssignmentRepository>()
+				.InsertAsync(new(Guid.NewGuid(), tenant, userId), autoSave: true);
+			var permissionManager = GetRequiredService<IPermissionManager>();
+			await permissionManager.SetAsync(P.Dashboard.View, "R", role.Name, true);
+			return await CreateAcademicContextAsync();
+		});
+		using var principal = SignIn(tenant, userId);
+		var service = GetRequiredService<IAcademicInsightsAppService>();
+		var denied = await WithUnitOfWorkAsync(() => service.GetAttentionAsync(input));
+		denied.Status.ShouldBe("unavailable");
+		denied.Items.ShouldBeEmpty();
+		denied.MarksReview.ShouldBeNull();
+		denied.OverdueLessonPlans.ShouldBeNull();
+
+		await WithUnitOfWorkAsync(() => GetRequiredService<IPermissionManager>()
+			.SetAsync(P.CurriculumManagement_LessonPlan.View, "R", "attention-coordinator", true));
+		var plansOnly = await WithUnitOfWorkAsync(() => service.GetAttentionAsync(input));
+		plansOnly.Status.ShouldBe("ready");
+		plansOnly.Items.ShouldBeEmpty();
+		plansOnly.OverdueLessonPlans.ShouldNotBeNull().Count.ShouldBe(0);
+
+		await WithUnitOfWorkAsync(() => GetRequiredService<IPermissionManager>()
+			.SetAsync(P.Timetable_TimetableManagement.View, "R", "attention-coordinator", true));
+		var allowed = await WithUnitOfWorkAsync(() => service.GetAttentionAsync(input));
+		allowed.Items.Single().Key.ShouldBe("uncoveredPeriods");
+		allowed.MarksReview.ShouldBeNull();
+
+		await WithUnitOfWorkAsync(() => GetRequiredService<IPermissionManager>()
+			.SetAsync(P.Examination_RecordMarks.View, "R", "attention-coordinator", true));
+		var withMarks = await WithUnitOfWorkAsync(() => service.GetAttentionAsync(input));
+		withMarks.MarksReview.ShouldNotBeNull().Count.ShouldBe(0);
+	}
+
 	private IDisposable SignIn(Guid tenant, Guid actor) =>
 		GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity([
 			new Claim(AbpClaimTypes.UserId, actor.ToString()), new Claim(AbpClaimTypes.TenantId, tenant.ToString())], "test")));
@@ -128,7 +174,7 @@ public class AcademicInsightsQueries_Tests : ShikshaMitraApplicationTestBase<Shi
 		await repository.InsertAsync(new(Guid.NewGuid(), tenant, standard, Guid.NewGuid(), Guid.NewGuid(), medium), autoSave: true);
 		await repository.InsertAsync(new(Guid.NewGuid(), Guid.NewGuid(), standard, allowed[4], Guid.NewGuid(), medium), autoSave: true);
 		var c = new AcademicInsightsContext(new() { AcademicYearId = year, BoardId = Guid.NewGuid(), EducationMediumId = medium }, tenant,
-			new UserScopeContext { TenantId = tenant, DivisionIds = allowed.ToList() }, false, allowed.Select(id => new AcademicInsightDivision(id, standard, stage, id.ToString())).ToList());
+			new UserScopeContext { TenantId = tenant, DivisionIds = allowed.ToList() }, false, allowed.Select(id => new AcademicInsightDivision(id, standard, stage, id.ToString(), "Class")).ToList());
 		var result = await GetRequiredService<AcademicInsightsTeachingReader>().ClassroomsAsync(c);
 		result.Metrics.Single(x => x.Key == "mapped").Value.ShouldBe(2);
 		result.Series.Single().Points.Single(x => x.Key == allowed[0].ToString()).Status.ShouldBe("mapped");
@@ -185,7 +231,7 @@ public class AcademicInsightsQueries_Tests : ShikshaMitraApplicationTestBase<Shi
 		await repository.InsertAsync(Plan(tenant, year, Guid.NewGuid()), autoSave: true);
 		await repository.InsertAsync(Plan(Guid.NewGuid(), year, division), autoSave: true);
 		var c = new AcademicInsightsContext(new() { AcademicYearId = year, BoardId = Guid.NewGuid(), EducationMediumId = Guid.NewGuid() }, tenant,
-			new UserScopeContext { TenantId = tenant, DivisionIds = [division], IsAdmin = true }, false, [new(division, standard, Guid.NewGuid(), "Class A")]);
+			new UserScopeContext { TenantId = tenant, DivisionIds = [division], IsAdmin = true }, false, [new(division, standard, Guid.NewGuid(), "Class A", "Class")]);
 		var result = await GetRequiredService<AcademicInsightsTeachingReader>().LessonsAsync(c);
 		result.Metrics.Single(x => x.Key == "plans").Value.ShouldBe(1);
 		result.Series.Single().Points.Sum(x => x.Value).ShouldBe(1);

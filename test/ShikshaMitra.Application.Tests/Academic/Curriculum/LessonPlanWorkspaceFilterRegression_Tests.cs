@@ -11,6 +11,43 @@ namespace ShikshaMitra.Academic.Curriculum;
 
 public class LessonPlanWorkspaceFilterRegression_Tests : LessonPlanProgressTestBase
 {
+    [Fact]
+    public async Task Teacher_Diary_Workspace_Should_Return_Diaries_For_The_Selected_Page()
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using (Tenant.Change(TenantId))
+            using (AsLessonPlanOwner())
+            {
+                await SeedContextAsync();
+                await SeedLessonPlanOwnerAsync();
+                var plan = await InsertPlanAsync();
+                await AddDiaryAsync(plan, 45);
+
+                var input = new GetLessonPlanWorkspaceInput
+                {
+                    View = "teacherDiary",
+                    AcademicYearId = YearId,
+                    AcademicMediumId = AcademicMediumId,
+                    MaxResultCount = 1
+                };
+
+                var firstPage = await Service.GetWorkspaceAsync(input);
+                firstPage.TotalCount.ShouldBe(1);
+                firstPage.Items.Single().Id.ShouldBe(plan.Id);
+                var diary = firstPage.Diaries.Single();
+                diary.LessonPlanId.ShouldBe(plan.Id);
+                diary.ActualCompletionPercentage.ShouldBe(45);
+
+                input.SkipCount = 1;
+                var emptyPage = await Service.GetWorkspaceAsync(input);
+                emptyPage.TotalCount.ShouldBe(1);
+                emptyPage.Items.ShouldBeEmpty();
+                emptyPage.Diaries.ShouldBeEmpty();
+            }
+        });
+    }
+
     [Theory]
     [InlineData("lessonList", "plannedDate")]
     [InlineData("teacherDiary", "plannedDate")]

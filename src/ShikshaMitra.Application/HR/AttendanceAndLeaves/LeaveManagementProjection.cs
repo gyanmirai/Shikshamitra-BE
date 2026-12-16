@@ -27,6 +27,7 @@ internal static class LeaveManagementProjection
 			EndDate = leave.EndDate.DateTime,
 			TotalDays = units.TotalDays,
 			HalfDay = leave.HalfDay,
+			HalfDaySession = leave.HalfDaySession,
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
 			MediumStageName = leave.LeavePolicy?.AcademicYear?.Name ?? "",
 			Description = leave.Description ?? "",
@@ -59,6 +60,7 @@ internal static class LeaveManagementProjection
 			EndDate = leave.EndDateOnly.ToDateTime(TimeOnly.MinValue),
 			TotalDays = units.TotalDays,
 			HalfDay = leave.HalfDay,
+			HalfDaySession = leave.HalfDaySession,
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
 			Status = ToApiStatus(leave.Status),
 			MediumStageName = mediumStage?.MediumStageName ?? string.Empty
@@ -86,6 +88,7 @@ internal static class LeaveManagementProjection
 			EndDate = leave.EndDate.DateTime,
 			TotalDays = units.TotalDays,
 			HalfDay = leave.HalfDay,
+			HalfDaySession = leave.HalfDaySession,
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
 			Description = leave.Description ?? "",
 			AttachmentUrl = leave.Attachment != null ? $"/api/leave-management/{leave.Id}/attachment" : null,

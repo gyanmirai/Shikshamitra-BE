@@ -19,8 +19,10 @@ namespace ShikshaMitra.Academic.Examination.Results;
 
 public partial class ExamResultAppService_ElectiveSubjects_Tests
 {
-    [Fact]
-    public async Task Result_Readiness_Should_Keep_Elective_Checks_Without_Student_Or_Mark_Graphs()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Result_Readiness_Should_Keep_Elective_Checks_Without_Student_Or_Mark_Graphs(bool includeSubjectProgress)
     {
         await WithUnitOfWorkAsync(async () =>
         {
@@ -31,12 +33,13 @@ public partial class ExamResultAppService_ElectiveSubjects_Tests
                 var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
                 db.ChangeTracker.Clear();
                 using var capture = new AcademicReportPerformance_Tests.ReportQueryCapture(db.Database.GetDbConnection());
-                var readiness = await _resultAppService.GetReadinessAsync(fixture.Exam.Id, fixture.Division.Id);
+                var readiness = await _resultAppService.GetReadinessAsync(fixture.Exam.Id, fixture.Division.Id, includeSubjectProgress);
                 readiness.IsReady.ShouldBeTrue();
                 readiness.Percentage.ShouldBe(100);
                 readiness.RequiredSubjects.ShouldBe(2);
                 readiness.CompletedSubjects.ShouldBe(2);
                 readiness.MissingMarks.ShouldBe(0);
+                (readiness.SubjectProgress?.Count).ShouldBe(includeSubjectProgress ? 2 : null);
                 db.ChangeTracker.Entries<Student>().ShouldBeEmpty();
                 db.ChangeTracker.Entries<ExamMark>().ShouldBeEmpty();
                 capture.Commands.ShouldAllBe(sql => !sql.Contains("\"PrimaryContactNo\"", StringComparison.Ordinal) &&

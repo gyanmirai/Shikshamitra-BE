@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace ShikshaMitra.Academic.Examination.Results.Dtos;
 
@@ -89,7 +90,13 @@ public class ResultReadinessDto
     public int WarningCount { get; set; }
     public List<string> PendingSubjects { get; set; } = new();
     public List<ReadinessCheckDto> Checks { get; set; } = new();
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ExamSubjectProgressDto>? SubjectProgress { get; set; }
 }
+
+public record ExamSubjectProgressDto(Guid SubjectId, string SubjectName, int RequiredEntries, int MarksEntered,
+    int RecordedAbsences, int OtherAttendance, int MissingEntries, int AwaitingReview, int WorkflowStatus);
 
 public class ReadinessCheckDto
 {
@@ -133,6 +140,12 @@ public class StudentResultViewDto
     public string Status { get; set; } = string.Empty;
 
     public List<StudentSubjectMarkDto> Subjects { get; set; } = new();
+
+    [JsonIgnore]
+    public ExamStudentResultStatus? CurrentReportCardStatus { get; set; }
+
+    [JsonIgnore]
+    public string? CurrentReportCardGrade { get; set; }
 }
 
 public class StudentSubjectMarkDto
@@ -143,4 +156,10 @@ public class StudentSubjectMarkDto
     public string Grade { get; set; } = string.Empty;
     public string Remarks { get; set; } = string.Empty;
     public bool? IsPassed { get; set; }
+
+    [JsonIgnore]
+    public ReportCardPilotRowDto? ReportCardPaper { get; set; }
+
+    [JsonIgnore]
+    public bool IsMarkReleased { get; set; }
 }

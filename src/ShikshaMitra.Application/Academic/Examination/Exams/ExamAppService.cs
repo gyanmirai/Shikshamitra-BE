@@ -847,7 +847,7 @@ public partial class ExamAppService(
 		=> CanAccessExam(exam.StandardId, standard.EducationMediumStageId, stage.EducationMediumId,
 			exam.ExamDivisions.Select(division => division.DivisionId), scope);
 
-	private static bool CanAccessExam(Guid standardId, Guid stageId, Guid mediumId,
+	internal static bool CanAccessExam(Guid standardId, Guid stageId, Guid mediumId,
 		IEnumerable<Guid> divisionIds, UserScopeContext scope)
 	{
 		if (scope.IsAdmin || scope.HasWildcardAcademicYear)
@@ -931,7 +931,7 @@ public partial class ExamAppService(
 			requestedSubjectIds.IsSubsetOf(allocatedSubjectIds);
 	}
 
-	private async Task<Dictionary<Guid, HashSet<Guid>>> GetCurrentPrimaryTeacherSubjectIdsByStandardAsync(
+	internal async Task<Dictionary<Guid, HashSet<Guid>>> GetCurrentPrimaryTeacherSubjectIdsByStandardAsync(
 		IReadOnlyCollection<Guid> standardIds)
 	{
 		if (!CurrentUser.Id.HasValue || standardIds.Count == 0)

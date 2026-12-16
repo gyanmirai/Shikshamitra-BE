@@ -1,6 +1,8 @@
 ﻿using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.Permissions.PermissionDefinitionProviders.Base;
 using System.Collections.Generic;
+using Volo.Abp.Authorization.Permissions;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.Security.Permissions.PermissionDefinitionProviders;
 
@@ -36,4 +38,10 @@ public class AcademicsPermissionDefinitionProvider : BaseModulePermissionDefinit
 	/// Gets all submodules for Academics module (Curriculum, Exams, Timetable, Assignments).
 	/// </summary>
 	protected override Dictionary<string, ShikshaMitraSubmodulePermissions.SubmoduleInfo> ModuleSubmodules => ShikshaMitraSubmodulePermissions.Academics.Submodules;
+
+	protected override void AfterDefinePermissions(IPermissionDefinitionContext context, PermissionGroupDefinition group, PermissionDefinition root)
+	{
+		foreach (var name in ShikshaMitraSubmodulePermissions.Academics.Examination_SettingsReportCardTemplates.All)
+			context.GetPermissionOrNull(name)!.MultiTenancySide = MultiTenancySides.Tenant;
+	}
 }

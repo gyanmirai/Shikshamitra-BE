@@ -344,6 +344,14 @@ Each Rooms Management controller exposes the standard collection and item operat
 | `RoomTypeController` | `GET`, `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}` |
 | `RoomController` | `GET`, `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}` |
 
+### Room order within a floor
+
+`GET /api/app/room` and `GET /api/institute-setup/rooms` accept `useFloorRoomOrder=true` with `floorId`. The server applies the saved order before paging. An explicit column sort takes precedence. Rooms with no saved position follow the positioned rooms, ordered by creation time descending and ID ascending.
+
+`PUT /api/institute-setup/rooms/buildings/{buildingId}/floors/{floorId}/order` requires Room Management Add and returns `204`. Send `roomIds` in the desired order and `expectedRoomIds` in the order loaded by the editor. The request must cover every room on the selected tenant's floor exactly once. A stale request is rejected before applying changes. Retrying an order that already took effect succeeds.
+
+Migration `20261215120000_AddRoomFloorSortOrder` adds nullable positions for existing rooms. Moving a room to another floor clears its position so it joins the destination's unpositioned rooms.
+
 ## Request and response sources
 
 Use these paths before changing payload shape.

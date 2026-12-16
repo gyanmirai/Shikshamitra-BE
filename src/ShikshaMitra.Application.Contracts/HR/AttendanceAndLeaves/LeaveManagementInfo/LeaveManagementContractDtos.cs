@@ -28,6 +28,7 @@ public class LeaveManagementItemResponse
 	[Required]
 	public decimal TotalDays { get; set; }
 	public bool HalfDay { get; set; }
+	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
 	[Required]
 	public string MediumStageName { get; set; } = string.Empty;
@@ -92,6 +93,7 @@ public class LeaveRequestDetailsResponse
 	[Required]
 	public decimal TotalDays { get; set; }
 	public bool HalfDay { get; set; }
+	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
 	[Required]
 	public string Description { get; set; } = string.Empty;

@@ -8,6 +8,7 @@ public class GetRoomListDto : PagedAndSortedResultRequestDto
 	public string? Filter { get; set; }
 	public Guid? BuildingId { get; set; }
 	public Guid? FloorId { get; set; }
+	public bool UseFloorRoomOrder { get; set; }
 	public Guid? RoomTypeId { get; set; }
 	public Guid? DivisionStandardId { get; set; }
 	public Guid? DivisionId { get; set; }

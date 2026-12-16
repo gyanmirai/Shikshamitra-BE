@@ -264,9 +264,12 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.AttachmentUrl.ShouldNotBeNullOrWhiteSpace();
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(null)]
+	[InlineData(LeaveHalfDaySession.Morning)]
+	[InlineData(LeaveHalfDaySession.Afternoon)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Admin_Should_Create_Auto_Approved_Leave_When_Resolved_Rule_Does_Not_Require_Approval()
+	public async Task Admin_Should_Create_Auto_Approved_Leave_When_Resolved_Rule_Does_Not_Require_Approval(LeaveHalfDaySession? session)
 	{
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var leaveDate = FirstNonSunday(startDate);
@@ -284,6 +287,11 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "startDate");
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "endDate");
 		form.Add(new StringContent("Auto-approval leave request"), "reason");
+		if (session.HasValue)
+		{
+			form.Add(new StringContent("true"), "halfDay");
+			form.Add(new StringContent(((int)session.Value).ToString(System.Globalization.CultureInfo.InvariantCulture)), "halfDaySession");
+		}
 
 		var response = await Client.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
 		var rawPayload = await response.Content.ReadAsStringAsync();
@@ -300,7 +308,9 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.Status.ShouldBe("APPROVED");
 		detail.PaidType.ShouldBe("Unpaid");
 		detail.LeavePolicyId.ShouldBe(policy.Id);
-		detail.ApprovedLeaveUnits.ShouldBe(1m);
+		detail.HalfDay.ShouldBe(session.HasValue);
+		detail.HalfDaySession.ShouldBe(session);
+		detail.ApprovedLeaveUnits.ShouldBe(session.HasValue ? 0.5m : 1m);
 	}
 
 	[Fact]

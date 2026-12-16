@@ -23,9 +23,10 @@ public class ExamResultController(
     /// </summary>
     [HttpGet("readiness")]
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
-    public async Task<ResultReadinessDto> GetReadinessAsync([FromQuery] Guid examId, [FromQuery] Guid divisionId)
+    public Task<ResultReadinessDto> GetReadinessAsync([FromQuery] Guid examId, [FromQuery] Guid divisionId,
+        [FromQuery] bool includeSubjectProgress = false)
     {
-        return await examResultAppService.GetReadinessAsync(examId, divisionId);
+        return examResultAppService.GetReadinessAsync(examId, divisionId, includeSubjectProgress);
     }
 
     /// <summary>

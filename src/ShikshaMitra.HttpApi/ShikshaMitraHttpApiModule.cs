@@ -71,6 +71,18 @@ public class ShikshaMitraHttpApiModule : AbpModule
 			options.Map("MobileAcademics:SubmissionConflict", System.Net.HttpStatusCode.Conflict);
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(Academic.Curriculum.ElectivePreferenceErrorCodes.InvalidRequest, System.Net.HttpStatusCode.BadRequest);
+			options.Map(Academic.Curriculum.PeriodLessonLogRules.AlreadySaved, System.Net.HttpStatusCode.Conflict);
+			options.Map(Academic.Curriculum.PeriodLessonLogRules.PeriodChanged, System.Net.HttpStatusCode.Conflict);
+			options.Map(Academic.Curriculum.PeriodLessonLogRules.PeriodNotEnded, System.Net.HttpStatusCode.BadRequest);
+			foreach (var code in new[] {
+				Academic.Examination.Settings.ReportCardTemplateErrorCodes.InvalidGroups,
+				Academic.Examination.Settings.ReportCardTemplateErrorCodes.InvalidLabel,
+				Academic.Examination.Settings.ReportCardTemplateErrorCodes.DuplicateLabel,
+				Academic.Examination.Settings.ReportCardTemplateErrorCodes.InvalidSubjects,
+				Academic.Examination.Settings.ReportCardTemplateErrorCodes.SubjectNotAssigned,
+				Academic.Examination.Settings.ReportCardTemplateErrorCodes.SubjectUsedMoreThanOnce,
+				Academic.Examination.Settings.ReportCardTemplateErrorCodes.StandaloneSubjectLabel })
+				options.Map(code, System.Net.HttpStatusCode.BadRequest);
 			options.Map("MobileAcademics:IdempotencyConflict", System.Net.HttpStatusCode.Conflict);
 			options.Map(Security.UserScope.UserScopeErrorCodes.ManualAcademicScopeChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map(Students.StudentErrorCodes.InvalidIdAssignment, System.Net.HttpStatusCode.BadRequest);

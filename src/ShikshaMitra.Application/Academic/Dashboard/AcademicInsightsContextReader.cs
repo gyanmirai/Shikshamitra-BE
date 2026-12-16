@@ -15,7 +15,7 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Academic.Dashboard;
 
-public record AcademicInsightDivision(Guid Id, Guid StandardId, Guid StageId, string Label);
+public record AcademicInsightDivision(Guid Id, Guid StandardId, Guid StageId, string Label, string StandardName);
 public record AcademicInsightsContext(AcademicInsightsInput Input, Guid TenantId, UserScopeContext Scope, bool WholeMedium, List<AcademicInsightDivision> Divisions)
 {
 	public Guid[] DivisionIds => Divisions.Select(x => x.Id).ToArray();
@@ -46,7 +46,7 @@ public class AcademicInsightsContextReader(AcademicSetupAccess identity, IUserSc
 			join stage in await stages.GetQueryableAsync() on s.EducationMediumStageId equals stage.Id
 			where d.TenantId == tenant && s.TenantId == tenant && stage.TenantId == tenant && stage.EducationMediumId == input.EducationMediumId &&
 				(!input.StandardId.HasValue || s.Id == input.StandardId) && (!input.DivisionId.HasValue || d.Id == input.DivisionId)
-			select new AcademicInsightDivision(d.Id, s.Id, stage.Id, s.Name + " / " + d.Name);
+			select new AcademicInsightDivision(d.Id, s.Id, stage.Id, s.Name + " / " + d.Name, s.Name);
 		var rows = await AsyncExecuter.ToListAsync(query);
 		var allowed = rows.Where(x => AcademicInsightsScopePolicy.CanReadDivision(scope, input.AcademicYearId, input.BoardId,
 			input.EducationMediumId, x.StageId, x.StandardId, x.Id)).ToList();

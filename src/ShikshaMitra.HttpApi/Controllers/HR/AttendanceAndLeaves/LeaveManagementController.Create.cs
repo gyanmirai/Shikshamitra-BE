@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using System;
 using System.ComponentModel.DataAnnotations;
@@ -24,6 +25,7 @@ public partial class LeaveManagementController
 		[FromForm, Required] DateTime startDate,
 		[FromForm, Required] DateTime endDate,
 		[FromForm] bool halfDay,
+		[FromForm] LeaveHalfDaySession? halfDaySession,
 		[FromForm, Required, MinLength(5), MaxLength(500)] string reason,
 		IFormFile? file,
 		[ModelBinder(Name = "attachment.File")] IFormFile? attachmentFile)
@@ -35,6 +37,7 @@ public partial class LeaveManagementController
 			StartDate = startDate,
 			EndDate = endDate,
 			HalfDay = halfDay,
+			HalfDaySession = halfDaySession,
 			Reason = reason
 		};
 		var uploadedFile = file ?? attachmentFile;
@@ -56,6 +59,7 @@ public partial class LeaveManagementController
 		[FromForm, Required] DateTime startDate,
 		[FromForm, Required] DateTime endDate,
 		[FromForm] bool halfDay,
+		[FromForm] LeaveHalfDaySession? halfDaySession,
 		[FromForm, Required, MinLength(5), MaxLength(500)] string reason,
 		IFormFile? file,
 		[ModelBinder(Name = "attachment.File")] IFormFile? attachmentFile)
@@ -66,6 +70,7 @@ public partial class LeaveManagementController
 			StartDate = startDate,
 			EndDate = endDate,
 			HalfDay = halfDay,
+			HalfDaySession = halfDaySession,
 			Reason = reason
 		};
 

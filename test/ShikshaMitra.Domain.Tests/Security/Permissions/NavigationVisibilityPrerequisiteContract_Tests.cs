@@ -78,6 +78,17 @@ public class NavigationVisibilityPrerequisiteContract_Tests
 	}
 
 	[Theory]
+	[InlineData("View")]
+	[InlineData("Manage")]
+	public void Report_card_template_actions_require_examination_settings_visibility(string action)
+	{
+		var paths = NavigationVisibilityPrerequisites.GetPaths($"Academics.Examination.Settings.ReportCardTemplates.{action}");
+		paths.Length.ShouldBe(1);
+		paths[0].ShouldBe(new[] { "ShikshaMitra.Module.Academics", "ShikshaMitra.Module.Academics.Examination",
+			"ShikshaMitra.Module.Academics.Examination.Settings" });
+	}
+
+	[Theory]
 	[InlineData("HR.Employee.EmployeeListExtra.Edit")]
 	[InlineData("Unknown.Future.Permission")]
 	[InlineData("hr.employee.employeelist.edit")]

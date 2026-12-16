@@ -150,6 +150,8 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		var floor = await ValidateFloorBelongsToBuildingAsync(input.FloorId, input.BuildingId);
 		var roomType = await _roomTypeRepository.GetAsync(input.RoomTypeId);
 		await Capacity.EnsureRoomSpaceAsync(floor, id);
+		if (room.BuildingId != input.BuildingId || room.FloorId != input.FloorId)
+			room.SetFloorSortOrder(null);
 		ObjectMapper.Map(input, room);
 		room.SetColumnLayout(input.ColumnRows, input.BenchCapacity);
 		room.Features = await ResolveFeaturesAsync(input.Features);

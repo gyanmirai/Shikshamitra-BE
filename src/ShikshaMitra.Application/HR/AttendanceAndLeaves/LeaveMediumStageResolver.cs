@@ -20,11 +20,10 @@ public class LeaveMediumStageResolver(
 	: ITransientDependency
 {
 	internal async Task<Dictionary<Guid, (Guid MediumStageId, string MediumStageName)>> ResolveAsync(
-		IReadOnlyCollection<EmployeeLeave> leaves,
+		IEnumerable<Guid?> employeeUserIds,
 		Guid academicYearId)
 	{
-		var userIds = leaves
-			.Select(x => x.Employee?.UserId)
+		var userIds = employeeUserIds
 			.Where(x => x.HasValue)
 			.Select(x => x!.Value)
 			.Distinct()

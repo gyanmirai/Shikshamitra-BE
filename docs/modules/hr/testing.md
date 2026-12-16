@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-04
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -65,6 +65,14 @@ Run `EmployeeWorkAssignmentApi_Tests` for the positive multi-organization HTTP i
 ## Payslip settings sample regression
 
 For the read-only settings sample, run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~PayslipSettingsPreview_Tests|FullyQualifiedName~PayslipPdfLayout_Tests"`. It covers View-only rendering, denied actions/host/anonymous access, invalid presentation, unchanged settings, no-store PDF responses, logo embedding, long identity fields and 64 appearance combinations through the issuance renderer. All payroll facts are synthetic. Optional `PAYSLIP_VERIFY_ARTIFACTS` writes generated sample PDFs to an owned local folder for visual inspection; no PostgreSQL server is required.
+
+## Leave management reads
+
+Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~LeaveManagementProjection_Tests|FullyQualifiedName~LeaveManagementAppService_Tests|FullyQualifiedName~LeaveWorkCalendarUnitService_Tests"` for attachment metadata, approved units, and dated policy resolution across employees and months.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~LeaveManagementApi_Tests` for HTTP scope, calendar dates, and attachment upload through download.
+When measuring PostgreSQL reads, use synthetic attachment-bearing leaves and compare 25- and 100-row pages with the same month and policy.
+Verify that the page query selects attachment presence only and assignment queries scale with distinct academic years and payroll resolution dates.
+Include a second employee with a different assignment when verifying leave units.
 
 ## Leave policy impact reader coverage
 

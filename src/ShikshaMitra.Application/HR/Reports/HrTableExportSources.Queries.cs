@@ -2,10 +2,8 @@ using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Search;
@@ -21,7 +19,6 @@ using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Policies;
-using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.TenantSettings;
@@ -31,7 +28,6 @@ using Volo.Abp.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.Reports;
 

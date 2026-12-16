@@ -3,7 +3,7 @@ module: hr
 domain: references
 content_type: Reference
 status: canonical
-updated_on: 2026-12-15
+updated_on: 2026-12-16
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -79,7 +79,7 @@ Current record access is rechecked before serving captured employee identifiers 
 
 ## Validation and release
 
-Run HrTableExport_Tests, HrTableExportApi_Tests, HrReportingEngine_Tests and HrReportingWorkspaceApi_Tests.
+Run HrTableExport_Tests, HrTableExportApi_Tests, HrReportingEngine_Tests, HrReportingWorkbook_Tests and HrReportingWorkspaceApi_Tests.
 Run employee list/options/document, attendance-import, policy and professional-management regression cases for changed readers.
 Run HrReportingPostgres_Tests against a fresh disposable loopback reporting_tests_* database.
 The PostgreSQL acceptance population exceeds 25,000 records and checks immutable downloads, date cells, capture retention and saved payroll evidence.
@@ -99,7 +99,10 @@ Interactive directory reads without table criteria still request only the select
 An over-cap population, changing total or incomplete page sequence during criteria capture returns an error with no partial result.
 Header filters apply after capture, so narrow the period, staff, organization or domain search first.
 Every new query request recaptures its population.
-Capture and workbook memory grow with the number of rows and columns.
+The XLSX writer streams worksheet XML into the compressed package, avoiding a second in-memory workbook model.
+Text stays literal, including formula-like values.
+Only strings requiring SpreadsheetML escapes are held for the shared string part.
+The captured population, stored pages and final compressed bytes still grow with export size.
 Successful jobs log the allowlisted table, format, row and byte counts and elapsed capture, render and persistence times without query content or staff identifiers.
 
 Synthetic owning-reader measurements on this Windows host: 10,000 rows / 100 pages / 288 ms / about 50.5 MB allocated; 25,000 rows / 250 pages / 544 ms / about 120.4 MB allocated. Both return ten response rows and reuse the same captured population for export within the operation. These measurements exclude production database latency and are allocation totals, not peak resident memory. They do not establish performance at 500,000 rows. Changed-population and over-cap tests explicitly verify failure rather than partial answers. No migration, permission grant, hierarchy expansion or production data mutation is required.

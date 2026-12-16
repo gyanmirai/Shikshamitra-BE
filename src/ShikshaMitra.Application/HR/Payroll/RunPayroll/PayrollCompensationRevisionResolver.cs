@@ -11,6 +11,7 @@ using ShikshaMitra.HR.Payroll.Templates;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -20,7 +21,8 @@ public sealed record PayrollCompensationRevisionResolution(
 
 public class PayrollCompensationRevisionResolver(
 	IRepository<EmployeeCompensationRevision, Guid> revisionRepository,
-	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository)
+	IRepository<EmployeeCompensationRevisionLine, Guid> lineRepository,
+	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
 	public async Task<IReadOnlyDictionary<Guid, PayrollCompensationRevisionResolution>> ResolveAsync(
@@ -29,19 +31,8 @@ public class PayrollCompensationRevisionResolver(
 		int month,
 		ILookup<Guid, EmployeePayrollComponent> existingComponentsByEmployee)
 	{
-		var effectiveMonth = DateTime.SpecifyKind(new DateTime(year, month, 1), DateTimeKind.Utc);
-		var employeeIdSet = employeeIds.Distinct().ToHashSet();
-		var revisions = await revisionRepository.GetListAsync(x =>
-			employeeIdSet.Contains(x.EmployeeId) &&
-			x.Status == CompensationRevisionStatus.Approved &&
-			x.EffectiveMonth <= effectiveMonth);
-		var effectiveByEmployee = revisions
-			.GroupBy(x => x.EmployeeId)
-			.ToDictionary(
-				x => x.Key,
-				x => x.OrderByDescending(item => item.EffectiveMonth)
-					.ThenByDescending(item => item.RevisionNumber)
-					.First());
+		var effective = await EffectiveRevisionsAsync(employeeIds, year, month);
+		var effectiveByEmployee = (await asyncExecuter.ToListAsync(effective)).ToDictionary(x => x.EmployeeId);
 		if (effectiveByEmployee.Count == 0)
 		{
 			return new Dictionary<Guid, PayrollCompensationRevisionResolution>();
@@ -79,6 +70,30 @@ public class PayrollCompensationRevisionResolver(
 		}
 
 		return result;
+	}
+
+	// Year-end settlements need the agreed recurring gross only, without temporary earnings or template JSON.
+	internal async Task<IReadOnlyDictionary<Guid, decimal>> ResolveGrossAsync(
+		IReadOnlyCollection<Guid> employeeIds, int year, int month)
+	{
+		var effective = await EffectiveRevisionsAsync(employeeIds, year, month);
+		var rows = await asyncExecuter.ToListAsync(effective.Select(x => new { x.EmployeeId, x.GrossSalary }));
+		return rows.ToDictionary(x => x.EmployeeId, x => x.GrossSalary);
+	}
+
+	private async Task<IQueryable<EmployeeCompensationRevision>> EffectiveRevisionsAsync(
+		IReadOnlyCollection<Guid> employeeIds, int year, int month)
+	{
+		var effectiveMonth = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
+		var ids = employeeIds.Distinct().ToArray();
+		var revisions = await revisionRepository.GetQueryableAsync();
+		var eligible = revisions.Where(x => Enumerable.Contains(ids, x.EmployeeId) &&
+			x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= effectiveMonth);
+
+		// Keep the latest approved month, breaking ties by revision number, in the database.
+		return eligible.Where(x => !eligible.Any(other => other.EmployeeId == x.EmployeeId &&
+			(other.EffectiveMonth > x.EffectiveMonth ||
+				(other.EffectiveMonth == x.EffectiveMonth && other.RevisionNumber > x.RevisionNumber))));
 	}
 
 	internal static void ApplySnapshotFormulas(EmployeeCompensationRevision revision, List<EmployeePayrollComponent> components)

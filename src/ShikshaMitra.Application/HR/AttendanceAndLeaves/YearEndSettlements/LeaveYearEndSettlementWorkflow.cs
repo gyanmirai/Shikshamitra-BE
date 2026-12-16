@@ -4,11 +4,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
@@ -29,11 +27,10 @@ public partial class LeaveYearEndSettlementWorkflow(
 	IEmployeeRepository employeeRepository,
 	LeaveBalanceUnitService leaveBalanceUnitService,
 	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService,
-	IEmployeePayrollComponentRepository payrollComponentRepository,
+	PayrollCompensationRevisionResolver compensationRevisionResolver,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
 	HrPolicyResolver hrPolicyResolver,
 	LeaveCarryForwardBalanceReader carryForwardBalanceReader,
-	PayrollComponentVersionResolver componentVersionResolver,
 	PayrollCalendarResolver payrollCalendarResolver,
 	PayrollBasisPreviewResolver payrollBasisPreviewResolver,
 	PayrollAdjustmentWorkflow payrollAdjustmentWorkflow,

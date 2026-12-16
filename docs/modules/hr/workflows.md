@@ -97,6 +97,10 @@ Changing the proposal or editing an assignment after preview requires a fresh re
 Run `LeaveRequestConcurrencyPostgres_Tests` with `PAYROLL_TEST_POSTGRES` pointing to a dedicated empty loopback `payroll_tests_*` database to verify these workflows through HTTP.
 
 Encashment requires a valid basis for the affected payroll month.
+The daily amount uses the gross on the latest approved compensation revision effective for the posting month, divided by that month’s payroll basis days.
+A later revision number wins when the effective months match.
+Temporary earnings and legacy recurring components do not determine this amount.
+A missing or nonpositive approved gross blocks the settlement with `payroll_gross_missing`.
 A missing manual basis blocks the settlement with `payroll_basis_missing` and no adjustment is posted.
 The affected payroll policy must be corrected before refreshing and finalizing the settlement.
 Finalization compares the supplied review token against the saved preview and the recalculated staff outcomes under the tenant's payroll write lock.

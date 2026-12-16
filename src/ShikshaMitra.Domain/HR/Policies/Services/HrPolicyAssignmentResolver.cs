@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -46,6 +46,7 @@ public partial class HrPolicyAssignmentResolver(
 			pageAssignments = previousPage;
 		});
 	}
+
 	internal async Task<HrPolicyAssignmentResolution> ResolveForEmployeeAsync(
 		Employee employee,
 		Guid academicYearId,
@@ -118,50 +119,6 @@ public partial class HrPolicyAssignmentResolver(
 		steps.Add(BuildDefaultStep(winner is null ? "matched" : "skipped", winner is null ? "default_fallback" : "lower_specificity"));
 		return new HrPolicyAssignmentResolution(winner, steps);
 	}
-
-	private async Task<List<HrPolicyAssignment>> ReadCandidatesAsync(
-		Guid year, DateTime date, List<string> targetKeys, CancellationToken cancellationToken)
-	{
-		if (pageAssignments != null)
-		{
-			return await ReadPageCandidatesAsync(pageAssignments, year, date, targetKeys, cancellationToken);
-		}
-
-		if (batchPeriod is { } period && batchAssignmentsByTarget != null)
-		{
-			if (!batchAssignmentsByTarget.TryGetValue(year, out var byTarget))
-			{
-				var query = await assignmentRepository.GetQueryableAsync();
-				var assignments = await AsyncExecuter.ToListAsync(query.Where(x =>
-					x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= period.End &&
-					(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= period.Start)), cancellationToken);
-				batchAssignmentsByTarget[year] = byTarget = assignments.ToLookup(x => x.TargetKey);
-			}
-			return targetKeys.SelectMany(key => byTarget[key])
-				.Where(x => x.EffectiveFrom <= date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date))
-				.ToList();
-		}
-
-		if (batchAssignments?.TryGetValue((year, date), out var datedAssignments) == true)
-		{
-			return datedAssignments.Where(x => targetKeys.Contains(x.TargetKey)).ToList();
-		}
-
-		var datedQuery = await GetDatedQueryAsync(year, date);
-		if (batchAssignments == null)
-		{
-			return await AsyncExecuter.ToListAsync(datedQuery.Where(x => targetKeys.Contains(x.TargetKey)), cancellationToken);
-		}
-
-		var all = await AsyncExecuter.ToListAsync(datedQuery, cancellationToken);
-		batchAssignments[(year, date)] = all;
-		return all.Where(x => targetKeys.Contains(x.TargetKey)).ToList();
-	}
-
-	private async Task<IQueryable<HrPolicyAssignment>> GetDatedQueryAsync(Guid year, DateTime date) =>
-		(await assignmentRepository.GetQueryableAsync()).Where(x =>
-			x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= date &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date));
 
 	private async Task<List<PolicyTargetKey>> GetTargetKeysAsync(
 		Employee? employee, Guid? groupId, Guid year, CancellationToken cancellationToken)

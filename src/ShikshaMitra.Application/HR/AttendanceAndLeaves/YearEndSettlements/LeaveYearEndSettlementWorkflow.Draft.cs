@@ -2,23 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Employees.Payroll;
-using ShikshaMitra.HR.Payroll;
-using ShikshaMitra.HR.Payroll.RunPayroll;
-using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.Settings;
-using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
-using Volo.Abp;
-using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Guids;
-using Volo.Abp.Linq;
-using Volo.Abp.MultiTenancy;
-using Volo.Abp.Timing;
-using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
@@ -58,33 +43,7 @@ public partial class LeaveYearEndSettlementWorkflow
 			.ToDictionary(x => (x.EmployeeId, x.SourceLeavePolicyRuleId));
 
 		using var policyBatch = hrPolicyResolver.BeginReadBatch(employees);
-		var sources = new List<(Employee Employee, LeavePolicy Policy, LeavePolicyRule Rule)>();
-		foreach (var employee in employees)
-		{
-			HrResolvedPolicies sourcePolicies;
-			try
-			{
-				sourcePolicies = await hrPolicyResolver.ResolveAsync(employee.Id, sourceYear.EndDate.Date, sourceYear.Id);
-			}
-			catch (BusinessException ex) when (IsPolicyResolutionSkip(ex))
-			{
-				continue;
-			}
-
-			var sourcePolicy = sourcePolicies.LeavePolicy;
-			var sourceRule = sourcePolicy?.Rules.FirstOrDefault(rule =>
-				rule.IsActive &&
-				rule.PaidType == LeavePaidType.Paid &&
-				!rule.IsUnlimited &&
-				(rule.CarryForward || rule.Encashable));
-			if (sourcePolicy == null || sourceRule == null)
-			{
-				continue;
-			}
-
-			sources.Add((employee, sourcePolicy, sourceRule));
-		}
-
+		var sources = await ResolveDraftSourcesAsync(employees, sourceYear);
 		if (sources.Count == 0)
 		{
 			return result;
@@ -199,13 +158,6 @@ public partial class LeaveYearEndSettlementWorkflow
 		await ApplyPayrollPostingIssuesAsync(result);
 		return result;
 	}
-
-	private static bool IsPolicyResolutionSkip(BusinessException ex) =>
-		ex.Code is
-			HRErrorCodes.DefaultLeavePolicyRequired or
-			HRErrorCodes.LeavePolicyNotFound or
-			HRErrorCodes.LeavePolicyInactive or
-			HRErrorCodes.HrPolicyAssignmentAcademicYearMismatch;
 
 	private static decimal RoundDays(decimal value) =>
 		Math.Round(value, 2, MidpointRounding.AwayFromZero);

@@ -22,6 +22,10 @@ public class HRDashboardPreviewProjectionService : ITransientDependency
 			NextScheduledRefreshAt = HRDashboardPreviewSchedule.GetNextScheduledRefreshAt(now)
 		};
 
+	internal static bool IsStale(HrDashboardPreview preview, DateTime now) =>
+		preview.Status == HrDashboardPreviewStatus.Failed ||
+		!preview.LastRefreshedAt.HasValue || now - preview.LastRefreshedAt.Value > PreviewStaleAfter;
+
 	public HRDashboardPreviewDto ToDto(HrDashboardPreview preview, DateTime now) =>
 		new()
 		{
@@ -32,8 +36,7 @@ public class HRDashboardPreviewProjectionService : ITransientDependency
 				? RemoveLegacyAttendanceIdentities(preview.PayloadJson)
 				: preview.PayloadJson,
 			PayloadVersion = preview.PayloadVersion,
-			IsStale = preview.Status == HrDashboardPreviewStatus.Failed ||
-				!preview.LastRefreshedAt.HasValue || now - preview.LastRefreshedAt.Value > PreviewStaleAfter,
+			IsStale = IsStale(preview, now),
 			LastRefreshedAt = preview.LastRefreshedAt,
 			LastSuccessfulRefreshAt = preview.LastRefreshedAt,
 			NextScheduledRefreshAt = HRDashboardPreviewSchedule.GetNextScheduledRefreshAt(now),

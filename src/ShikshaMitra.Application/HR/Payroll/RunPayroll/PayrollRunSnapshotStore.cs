@@ -43,6 +43,7 @@ public class PayrollRunSnapshotStore(
 	{
 		var existingByEmployee = (await GetByMonthAsync(monthYear))
 			.ToDictionary(x => x.EmployeeId, x => x);
+		var newSnapshots = new List<PayrollRunItemSnapshot>();
 
 		foreach (var item in items)
 		{
@@ -80,8 +81,11 @@ public class PayrollRunSnapshotStore(
 				monthYear,
 				item.EmployeeId);
 			PayrollRunProjection.ApplySnapshotValues(snapshot, item, issuesJson, attendancePolicyWarningsJson, earningsJson, deductionsJson, employerContributionsJson, adjustmentsJson);
-			await payrollRunItemSnapshotRepository.InsertAsync(snapshot, autoSave: false);
+			newSnapshots.Add(snapshot);
 		}
+
+		if (newSnapshots.Count > 0)
+			await payrollRunItemSnapshotRepository.InsertManyAsync(newSnapshots, autoSave: false);
 
 		await unitOfWorkManager.Current!.SaveChangesAsync();
 	}

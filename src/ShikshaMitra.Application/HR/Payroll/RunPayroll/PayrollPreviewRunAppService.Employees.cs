@@ -38,7 +38,8 @@ public partial class PayrollPreviewRunAppService
 		summary.ReviewedCount = await AsyncExecuter.CountAsync(snapshotQuery.Where(x => !x.IsLocked && generationReviews.Any(review => review.EmployeeId == x.EmployeeId)));
 		summary.LockedCount = await AsyncExecuter.CountAsync(snapshotQuery.Where(x => x.IsLocked));
 		var pageIds = rows.Select(x => x.EmployeeId).ToList();
-		var reviews = (await AsyncExecuter.ToListAsync(snapshotQuery.Where(x => pageIds.Contains(x.EmployeeId))))
+		var reviews = (await AsyncExecuter.ToListAsync(snapshotQuery.Where(x => pageIds.Contains(x.EmployeeId))
+			.Select(x => new { x.EmployeeId, x.IsLocked, x.ReviewStatus, x.ReviewedAt, x.ReviewedByUserId })))
 			.ToDictionary(x => x.EmployeeId);
 		var items = rows.Select(x => JsonSerializer.Deserialize<RunPayrollItem>(x.ItemJson)!).ToList();
 		var reviewedIds = (await AsyncExecuter.ToListAsync(generationReviews.Where(x => pageIds.Contains(x.EmployeeId)).Select(x => x.EmployeeId))).ToHashSet();

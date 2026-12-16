@@ -27,7 +27,12 @@ Attendance import preview and confirmation share the tenant-qualified cache key 
 Confirmation rechecks scope and staleness under the payroll write fence, then loads full attendance entities only for the validated replacement IDs.
 
 Payroll previews calculate asynchronously and keep versioned results.
-The monthly register and preview status resolve current eligibility from a narrow lifecycle projection.
+The monthly register, preview start and status resolve current eligibility from the same narrow lifecycle projection.
+The worker loads attendance, reviews and approved compensation as read-only inputs so payroll writes do not revisit a month of unchanged source records.
+For payroll and year-end settlements the latest approved revision is selected by employee, effective month and revision number.
+The employee lookup uses the existing tenant and employee index and excludes future revisions.
+New snapshots enter the existing unit of work as a batch, while updates retain the locked and reviewed row checks.
+Page reads project only the review and lock fields from the mutable snapshot alongside each versioned result.
 The register pages saved facts first and loads only details from the sources present on that page.
 Its `rowsOnly=true` mode returns saved staff identity, payable days, net pay, and locked state in `registerRows`.
 This mode uses the same scope, criteria, and pagination and skips the detailed evidence and total count queries.

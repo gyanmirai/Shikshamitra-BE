@@ -301,6 +301,12 @@ Direct payslip issuance and manual Send/Resend retain GenerateSalarySlip.Add as 
 Concurrent workers serialize under the tenant fence.
 Provider acceptance is recorded separately from inbox delivery.
 Processing attempts receive a delayed recovery job; an ambiguous crash or SMTP failure becomes UNCERTAIN without an automatic resend.
+Each committed terminal transition emits a structured delivery event with `DeliveryStatus`, `DeliveryCategory`, `Automatic` and `ElapsedMs`.
+Duration covers this worker invocation, including lock waits and provider work, and excludes queue time.
+Count `UNCERTAIN` separately from `FAILED` and compare provider acceptance with delivery history before considering a manual resend.
+Provider acceptance does not confirm inbox receipt.
+Use authorized school history for individual investigations.
+The event fields omit addresses, document details and user identifiers.
 Delivery failure does not roll back finalized payroll.
 Only successfully issued employees in a partially successful lock receive automatic delivery intents.
 Changing automatic email does not cancel previously committed intents; subsequent issuance uses the saved setting.

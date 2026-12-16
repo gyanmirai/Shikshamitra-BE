@@ -1,6 +1,5 @@
 using ShikshaMitra.Groups;
 using ShikshaMitra.Common;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.Security.UserScope;
 using System;
@@ -31,71 +30,44 @@ public class HrReportPolicyScopeService(
 		return query.Where(x => visibleAssignmentIds.Contains(x.Id));
 	}
 
-	public async Task<HashSet<Guid>?> ResolveVisibleAssignmentIdsForAuditAsync(
-		IQueryable<HrPolicyAssignment> query,
-		UserScopeContext scope)
-	{
-		if (HrUserScopeAccess.HasHrWideAccess(scope))
-		{
-			return null;
-		}
-
-		return (await ResolveVisibleAssignmentIdsAsync(query, scope)).ToHashSet();
-	}
-
 	private async Task<List<Guid>> ResolveVisibleAssignmentIdsAsync(
 		IQueryable<HrPolicyAssignment> query,
 		UserScopeContext scope)
 	{
-		var scopedEmployees = await asyncExecuter.ToListAsync(
-			(await employeeQueryService.BuildScopedEmployeeQueryAsync(scope))
-				.Where(employee => !employee.EmployeeStatusType.HasValue || employee.EmployeeStatusType == EmployeeStatusType.Active));
-		var scopedEmployeeIds = scopedEmployees.Select(employee => employee.Id).ToHashSet();
-		if (scopedEmployeeIds.Count == 0)
-		{
-			return [];
-		}
+		var assignments = await asyncExecuter.ToListAsync(query.Select(x => new { x.Id, x.TargetType, x.TargetKey }));
+		if (assignments.Count == 0) return [];
+		var active = (await employeeQueryService.BuildScopedEmployeeQueryAsync(scope))
+			.Where(employee => !employee.EmployeeStatusType.HasValue || employee.EmployeeStatusType == EmployeeStatusType.Active);
+		var scopedEmployees = assignments.Any(x => x.TargetType == HrPolicyAssignmentTargetType.Group)
+			? await asyncExecuter.ToListAsync(active)
+			: null;
+		var scopedEmployeeIds = scopedEmployees == null
+			? (await asyncExecuter.ToListAsync(active.Select(employee => employee.Id))).ToHashSet()
+			: scopedEmployees.Select(employee => employee.Id).ToHashSet();
+		if (scopedEmployeeIds.Count == 0) return [];
 
-		var assignments = await asyncExecuter.ToListAsync(query);
 		var visibleIds = new List<Guid>();
+		var groupAssignments = new Dictionary<Guid, List<Guid>>();
 		foreach (var assignment in assignments)
 		{
-			if (assignment.TargetType == HrPolicyAssignmentTargetType.Employee &&
-				Guid.TryParse(assignment.TargetKey, out var employeeId) &&
-				scopedEmployeeIds.Contains(employeeId))
-			{
+			if (!Guid.TryParse(assignment.TargetKey, out var target)) continue;
+			if (assignment.TargetType == HrPolicyAssignmentTargetType.Employee && scopedEmployeeIds.Contains(target))
 				visibleIds.Add(assignment.Id);
-				continue;
-			}
+			if (assignment.TargetType != HrPolicyAssignmentTargetType.Group) continue;
 
-			if (assignment.TargetType == HrPolicyAssignmentTargetType.Group &&
-				await GroupContainsScopedEmployeeAsync(assignment.TargetKey, scopedEmployees, scopedEmployeeIds))
-			{
-				visibleIds.Add(assignment.Id);
-			}
+			if (!groupAssignments.TryGetValue(target, out var ids))
+				groupAssignments[target] = ids = [];
+			ids.Add(assignment.Id);
 		}
 
+		if (groupAssignments.Count == 0 || scopedEmployees == null) return visibleIds;
+		var groupIds = groupAssignments.Keys.ToArray();
+		var groups = await groupRepository.WithDetailsAsync(g => g.Members, g => g.EmployeeRules);
+		foreach (var group in await asyncExecuter.ToListAsync(groups.Where(g => Enumerable.Contains(groupIds, g.Id))))
+		{
+			if (HrPolicyGroupMembership.ResolveEmployeeIds(group, scopedEmployees).Any(scopedEmployeeIds.Contains))
+				visibleIds.AddRange(groupAssignments[group.Id]);
+		}
 		return visibleIds;
-	}
-
-	private async Task<bool> GroupContainsScopedEmployeeAsync(
-		string targetKey,
-		IReadOnlyList<Employee> scopedEmployees,
-		IReadOnlySet<Guid> scopedEmployeeIds)
-	{
-		if (!Guid.TryParse(targetKey, out var groupId))
-		{
-			return false;
-		}
-
-		var group = await groupRepository.GetWithDetailsAsync(groupId);
-		if (group == null)
-		{
-			return false;
-		}
-
-		return HrPolicyGroupMembership
-			.ResolveEmployeeIds(group, scopedEmployees)
-			.Any(scopedEmployeeIds.Contains);
 	}
 }

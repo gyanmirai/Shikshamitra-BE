@@ -13,7 +13,9 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
@@ -52,6 +54,38 @@ public class HrReportingPostgresFactory : ShikshaMitraApiTestFactory
 public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : ShikshaMitraApiTestBase(factory), IClassFixture<HrReportingPostgresFactory>
 {
 	private const string Root = "/api/hr/reports/runs";
+	[HrReportingPostgresFact]
+	public async Task Policy_Source_Excludes_Unclassified_Events_And_Private_Payroll_Reviews()
+	{
+		await PrepareIdentityAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var services = Factory.Services.CreateScope();
+		var sp = services.ServiceProvider;
+		using var tenant = sp.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var uow = sp.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var marker = Guid.NewGuid().ToString("N");
+		var events = sp.GetRequiredService<IRepository<HrAuditEvent, Guid>>();
+		foreach (var (type, action) in new[]
+		{
+			("policy_assignment", "edited"), ("payroll_run", "locked"), ("payroll_run", "review_unchanged"),
+			("hr_report_run", "report_queued"), ("employee_account", "created")
+		})
+		{
+			await events.InsertAsync(new HrAuditEvent(Guid.NewGuid(), tenantId, null, type, Guid.NewGuid(),
+				marker, action, null, null, DateTime.UtcNow, marker));
+		}
+		await uow.SaveChangesAsync();
+		var reader = sp.GetRequiredService<HrReportPolicyRowReader>();
+		var scope = new UserScopeContext { UserId = Guid.Parse(TestAuthHandler.TestUserId), TenantId = tenantId, IsAdmin = true };
+		var rows = await reader.BuildRowsAsync(new HrReportRequestDto { Filters = new() }, scope);
+		rows.Where(row => row["summary"] == marker).Select(row => row["action"]).OrderBy(x => x)
+			.ShouldBe(new[] { "edited", "locked" });
+		scope = new UserScopeContext { UserId = scope.UserId, TenantId = tenantId, MediumStageIds = [Factory.SeededMediumStageId] };
+		var limited = await reader.BuildRowsAsync(new HrReportRequestDto { Filters = new() }, scope);
+		limited.ShouldNotContain(row => row["summary"] == marker);
+		await uow.CompleteAsync();
+	}
+
 	[HrReportingPostgresFact]
 	public async Task Retention_Should_Remove_Expired_Rows_And_Files_While_Keeping_History()
 	{

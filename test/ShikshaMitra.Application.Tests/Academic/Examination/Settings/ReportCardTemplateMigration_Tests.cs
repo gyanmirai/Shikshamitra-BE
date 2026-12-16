@@ -18,6 +18,7 @@ namespace ShikshaMitra.Academic.Examination.Settings;
 public class ReportCardTemplateMigration_Tests
 {
 	private const string Prior = "20261211160000_AddPublishedReportCardSnapshots";
+	private const string BeforeTemplates = "20261211160000_RemoveCommunicationPriorityRank";
 	private const string Next = "20261211170000_AddReportCardTemplates";
 
 	[Fact]
@@ -37,13 +38,13 @@ public class ReportCardTemplateMigration_Tests
 		current.FindEntityType(typeof(ReportCardTemplate))!.FindProperty(nameof(ReportCardTemplate.ConcurrencyStamp))!
 			.IsConcurrencyToken.ShouldBeTrue();
 		var migrator = db.GetService<IMigrator>();
-		var upgrade = migrator.GenerateScript(Prior, Next, MigrationsSqlGenerationOptions.Idempotent);
+		var upgrade = migrator.GenerateScript(BeforeTemplates, Next, MigrationsSqlGenerationOptions.Idempotent);
 		upgrade.ShouldContain("CREATE TABLE \"academic_ReportCardTemplates\"");
 		upgrade.ShouldContain("CREATE TABLE \"academic_ReportCardTemplateRevisions\"");
 		upgrade.ShouldContain("CREATE UNIQUE INDEX \"IX_ReportCardTemplates_TenantId_StandardId\"");
 		upgrade.ShouldContain("CREATE UNIQUE INDEX \"IX_ReportCardTemplateRevisions_TemplateId_Number\"");
 		upgrade.ShouldNotContain("academic_ExamResultDetails");
-		var downgrade = migrator.GenerateScript(Next, Prior);
+		var downgrade = migrator.GenerateScript(Next, BeforeTemplates);
 		downgrade.ShouldContain("DROP TABLE \"academic_ReportCardTemplates\"");
 		downgrade.ShouldContain("DROP TABLE \"academic_ReportCardTemplateRevisions\"");
 		downgrade.ShouldNotContain("academic_ExamResultDetails");
@@ -75,7 +76,7 @@ public class ReportCardTemplateMigration_Tests
 				INSERT INTO "academic_ExamResultDetails" ("Id", "ReportCardJson", "ReportCardPublishedAt", "ReportCardPublishedById")
 				VALUES ('10000000-0000-0000-0000-000000000001', '{"grade":"A"}', '2026-12-11 10:00:00+00', '20000000-0000-0000-0000-000000000001');
 				""");
-			var upgrade = migrator.GenerateScript(Prior, Next, MigrationsSqlGenerationOptions.Idempotent);
+			var upgrade = migrator.GenerateScript(BeforeTemplates, Next, MigrationsSqlGenerationOptions.Idempotent);
 			await ExecuteAsync(connection, upgrade);
 			await ExecuteAsync(connection, upgrade);
 
@@ -93,7 +94,7 @@ public class ReportCardTemplateMigration_Tests
 			await VerifyOverlappingEditsAsync(connection, otherConnection);
 			await VerifyActivationReadersSerializeAsync(settings.ConnectionString, otherConnection, db);
 
-			await ExecuteAsync(connection, migrator.GenerateScript(Next, Prior));
+			await ExecuteAsync(connection, migrator.GenerateScript(Next, BeforeTemplates));
 			await using var snapshot = new NpgsqlCommand("""
 				SELECT "ReportCardJson" FROM "academic_ExamResultDetails"
 				WHERE "ReportCardPublishedAt" = '2026-12-11 10:00:00+00' AND "ReportCardPublishedById" = '20000000-0000-0000-0000-000000000001'

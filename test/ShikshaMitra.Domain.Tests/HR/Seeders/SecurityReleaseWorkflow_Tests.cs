@@ -28,7 +28,8 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("DOTNET_ENVIRONMENT: Staging", workflow);
 		Assert.Contains("DOTNET_USELAUNCHSETTINGS: '0'", workflow);
 		Assert.Contains("SeedTestLogins: 'true'", workflow);
-		Assert.DoesNotContain("ShikshaMitra__Seeders__", workflow);
+		Assert.Single(Regex.Matches(workflow, "ShikshaMitra__Seeders__"));
+		Assert.Matches(@"(?m)Run DbMigrator\r?\n\s+env:\r?\n\s+ConnectionStrings__Default:[^\r\n]+\r?\n\s+ShikshaMitra__Seeders__Enabled: 'false'\r?$", workflow);
 		Assert.Contains("dotnet tool install -g Volo.Abp.Cli --version 10.7.1", workflow);
 		Assert.Contains("abp install-libs", workflow);
 		Assert.Contains("dotnet build --configuration Release", workflow);

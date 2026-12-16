@@ -2,6 +2,7 @@
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Calendar.HolidayTypes;
 using Shouldly;
+using Volo.Abp;
 using Xunit;
 
 namespace ShikshaMitra.HR.Calendar;
@@ -125,6 +126,7 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
         await CreateTestHolidayTypeAsync("Independence Day");
         await CreateTestHolidayTypeAsync("Republic Day");
         await CreateTestHolidayTypeAsync("Christmas Holiday");
+        await CreateTestHolidayTypeAsync("Christmas Break");
 
         var input = new GetHolidayTypeListRequestDto
         {
@@ -137,8 +139,11 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
         var result = await _holidayTypeAppService.GetListAsync(input);
 
         // Assert
-        result.Items.ShouldAllBe(x => x.Name.Contains("Day"));
-        result.Items.ShouldNotContain(x => x.Name == "Christmas Holiday");
+        result.Items.ShouldAllBe(x => x.Name.Contains("Day", StringComparison.OrdinalIgnoreCase));
+        result.Items.ShouldContain(x => x.Name == "Independence Day");
+        result.Items.ShouldContain(x => x.Name == "Republic Day");
+        result.Items.ShouldContain(x => x.Name == "Christmas Holiday");
+        result.Items.ShouldNotContain(x => x.Name == "Christmas Break");
     }
 
     #endregion
@@ -193,20 +198,24 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     #region Edge Cases
 
     [Fact]
-    public async Task Should_Handle_Special_Characters_In_Name()
+    public async Task Should_Reject_Punctuation_In_Holiday_Type_Name()
     {
-        // Arrange
-        var input = new CreateUpdateHolidayTypeDto
-        {
-            Name = "Holiday & Festival (Special) - 2024",
-            Color = "#FF0000"
-        };
+        var error = await Should.ThrowAsync<BusinessException>(() =>
+            CreateTestHolidayTypeAsync("Holiday & Festival (Special) - 2024"));
 
-        // Act
-        var result = await _holidayTypeAppService.CreateAsync(input);
+        error.Code.ShouldBe("CommunicationSettings:InvalidName");
+    }
 
-        // Assert
-        result.Name.ShouldBe(input.Name);
+    [Fact]
+    public async Task Should_Preserve_Unicode_Letters_Marks_And_Numbers_On_Read()
+    {
+        const string name = "दीपावली अवकाश २०२६";
+        var created = await CreateTestHolidayTypeAsync(name);
+
+        var stored = await _holidayTypeAppService.GetAsync(created.Id);
+
+        created.Name.ShouldBe(name);
+        stored.Name.ShouldBe(name);
     }
 
     [Fact]

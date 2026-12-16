@@ -3,7 +3,7 @@ module: examination
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-10-28
+updated_on: 2026-12-11
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -47,3 +47,37 @@ Creating or editing a plan fails when any selected subject already belongs to an
 | `StandardId` | Optional consistency filter; a different standard returns an empty array |
 
 Only enrolled, approved students and their applicable locked elective selections contribute marks. Subject grading scales use their configured total and inclusive ranges, matching Grade Entry; an unmatched custom range contributes no label. Nonempty labels are trimmed and ordinal-distinct, with their case preserved. There is no result cap. Missing subjects, divisions, eligible marks, or labels return an empty array.
+
+## Exam progress
+
+`GET /api/academics/results/readiness` accepts `examId`, `divisionId`, and optional `includeSubjectProgress=true`. It uses the Result Creation View grant and the existing exam and division scope. The opt-in `subjectProgress` array groups required entries for the selected exam by subject, using the same enrollment and elective applicability as result generation.
+
+Each row contains `subjectId`, `subjectName`, `requiredEntries`, `marksEntered`, `recordedAbsences`, `otherAttendance`, `missingEntries`, `awaitingReview`, and `workflowStatus`. Zero is a valid mark. Recorded absence, medical leave, and exemption complete the entry. A blank entry for a present student counts as missing and blocks result generation. `awaitingReview` counts completed entries for a subject whose marks are submitted or under verification. Its count overlaps the completed-entry columns.
+
+## Report card pilot
+
+The routes under `/api/academics/results/report-card-pilot` use Result Creation View. `GET /demo` returns synthetic data for one Class 9 term card. `POST /preview` accepts `examId`, `divisionId`, `studentId`, and optional `remarks`. It reads a generated result within the existing tenant and exam scope and returns the card, any publication blockers, and a preview token when the user can publish. Remarks are limited to 500 characters.
+
+The demo uses 33% as the passing threshold. Its grade minimums are 90 for A+, 80 for A, 70 for B+, 60 for B, 50 for C+, 40 for C, and 33 for D. Lower scores receive F. Physics `24/30`, Chemistry `28/35`, and Biology `26/35` produce Science `78/100`. Mathematics `86/100` brings the total to `164/200`, or 82%. School cards use the existing exam and paper grading settings.
+
+`POST /publish` also requires Result Creation Publish and the token from the reviewed preview. It requires a published or frozen underlying result that is eligible for release. Released paper entries must reconcile with the stored result totals, grade, and pass status. The card displays marks to at most two decimal places and checks the rounded paper totals against the stored result before publishing. Edits after preview require a fresh token. The first successful publication stores the full card, template version, timestamp, and publisher. A retry of the same preview returns the stored card. The new publication stores an audit entry with the result and division.
+
+For classes without an active template, the pilot groups Physics, Chemistry, and Biology into Science when all three scored papers are present and the result has no separate Science paper. With an active template, unpublished cards group the configured subject IDs and display their papers in the saved order. The composite uses the exam grade scale and carries a failed component into the composite status. If a paper is inapplicable or unscored, or a composite label matches a remaining subject, the card shows the original papers. The underlying result supplies the overall grade and totals.
+
+An unpublished card includes the active `templateRevisionId` when one exists. The preview token covers this ID, so activation requires a fresh preview even when the displayed groups are identical. A published card returns its saved snapshot and does not resolve the active template.
+
+The existing `/api/mobile/v1/results/{id}/report-card/download` uses the stored card for the verified student or guardian. Withheld results are excluded. Legacy results continue through the existing download workflow.
+
+## Class report card templates
+
+The routes under `/api/academics/report-card-templates/{standardId}` require a tenant user, **Report Card Templates View**, and scope covering the whole class. The write routes also require **Report Card Templates Manage**. A division assignment, including a division assignment with the class in its hierarchy, does not grant class template access.
+
+| Operation | Request and response |
+| --- | --- |
+| `GET` | Returns the class's available subjects with their IDs, names, and configured colors, plus draft groups, the active revision, the concurrency stamp, and whether the user can manage the template. A class without a saved draft returns a null stamp. |
+| `PUT /draft` | Saves ordered `groups` with a `label` and ordered `subjectIds` for each. Send `concurrencyStamp` from the last read or write. Use null for the first save. The response includes the new stamp and the current active revision. |
+| `POST /activate` | Send the saved draft's `concurrencyStamp`. Activation writes an immutable numbered revision with its activation time and actor. A retry with the same stamp returns the same revision while it remains active. |
+
+The draft accepts up to 12 groups, with 2–8 class-assigned subjects per group and labels up to 80 characters. Duplicate labels, repeated subjects, and names matching standalone subjects return HTTP 400. Activation revalidates class subject assignments. A stale stamp returns HTTP 409. Saving a draft leaves the active revision in place. An empty group list can be saved and activated.
+
+Activation applies to unpublished cards for the selected class, including cards for earlier exams. An empty active revision displays individual papers. Apply `20261211170000_AddReportCardTemplates` after the published snapshot migration to add the two settings tables.

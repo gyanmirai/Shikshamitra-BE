@@ -23,6 +23,7 @@ public class RoomAuthorization_Tests
 	[InlineData("features", false)]
 	[InlineData("create", true)]
 	[InlineData("update", true)]
+	[InlineData("reorder", true)]
 	[InlineData("add-feature", true)]
 	public async Task Direct_calls_require_room_permissions_before_accessing_storage(string operation, bool write)
 	{
@@ -47,6 +48,7 @@ public class RoomAuthorization_Tests
 			"features" => () => service.GetFeaturesAsync(),
 			"create" => () => service.CreateAsync(new()),
 			"update" => () => service.UpdateAsync(Guid.NewGuid(), new()),
+			"reorder" => () => service.ReorderFloorRoomsAsync(Guid.NewGuid(), Guid.NewGuid(), new()),
 			_ => () => service.CreateFeatureAsync(new() { Name = "Smart Board" })
 		};
 		(await Should.ThrowAsync<AbpAuthorizationException>(action)).Data["PolicyName"].ShouldBe(denied);

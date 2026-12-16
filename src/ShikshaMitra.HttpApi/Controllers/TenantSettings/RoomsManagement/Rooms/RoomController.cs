@@ -22,6 +22,14 @@ public class RoomController(IRoomAppService roomAppService) : AbpController
 {
 	private static readonly JsonSerializerOptions RoomJson = new(JsonSerializerDefaults.Web);
 
+	[HttpPut("buildings/{buildingId:guid}/floors/{floorId:guid}/order")]
+	[Authorize(ShikshaMitraSubmodulePermissions.InstituteSetup.RoomManagement.Add)]
+	public async Task<IActionResult> ReorderFloorRoomsAsync(Guid buildingId, Guid floorId, [FromBody] ReorderFloorRoomsDto input)
+	{
+		await roomAppService.ReorderFloorRoomsAsync(buildingId, floorId, input);
+		return NoContent();
+	}
+
 	[HttpGet("{id}/image")]
 	public Task<RoomImageDto?> GetImageAsync(Guid id) => roomAppService.GetImageAsync(id);
 

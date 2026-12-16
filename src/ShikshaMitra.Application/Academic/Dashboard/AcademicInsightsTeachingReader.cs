@@ -7,6 +7,7 @@ using ShikshaMitra.Academic.Syllabus;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Timetable.Timetables;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -19,7 +20,7 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 	IRepository<AssignedSubject, Guid> subjects, IRepository<ChapterProgress, Guid> progress,
 	IRepository<AssignedSubjectChapter, Guid> chapters, IRepository<LessonPlan, Guid> lessons,
 	IRepository<Timetable.Timetables.Timetable, Guid> timetables, IRepository<Exam, Guid> exams,
-	IRepository<Employee, Guid> employees) : ApplicationService
+	IRepository<Employee, Guid> employees, IRepository<Standard, Guid> standards) : ApplicationService
 {
 	public static int ToDayOfWeek(int sourceDay) => (sourceDay + 1) % 7;
 	public async Task<AcademicInsightSectionDto> ClassroomsAsync(AcademicInsightsContext c)
@@ -51,8 +52,40 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 		.Select(g => g.OrderByDescending(x => x.CreationTime).ThenByDescending(x => x.Id).Select(x => x.Id).First());
 	public async Task<AcademicInsightSectionDto> LessonsAsync(AcademicInsightsContext c)
 	{
+		var query = await ReadScopedLessonPlansAsync(c);
+		var rows = await AsyncExecuter.ToListAsync(query.GroupBy(x => x.Status).Select(g => new { Status = g.Key, Count = g.Count() }));
+		return new() { Key = "lesson", Status = rows.Count == 0 ? "empty" : "ready", Summary = "Lesson plan review states for your own/reporting teachers and exact active class teacher assignments within the selected scope.",
+			Series = [new("status", rows.Select(x => new AcademicInsightPointDto(x.Status.ToString(), x.Status.ToString(), x.Count)).ToList())],
+			Metrics = [new("plans", "Lesson plans", rows.Sum(x => x.Count))] };
+	}
+
+	internal async Task<AcademicInsightOverdueLessonPlansDto> CountOverdueLessonPlansAsync(AcademicInsightsContext context, DateTime now)
+	{
+		var overdue = await ReadOverdueLessonPlansAsync(context, now);
+		var classes = await AsyncExecuter.ToListAsync(
+			from plan in overdue
+			join standard in await standards.GetQueryableAsync() on plan.StandardId equals standard.Id
+			where standard.TenantId == context.TenantId
+			group plan by new { standard.Id, standard.Name } into classPlans
+			orderby classPlans.Key.Name, classPlans.Key.Id
+			select new AcademicInsightOverdueLessonPlanClassDto(classPlans.Key.Id, classPlans.Key.Name, classPlans.Count()));
+		return new(classes.Sum(row => row.Count), classes);
+	}
+
+	internal async Task<IQueryable<LessonPlan>> ReadOverdueLessonPlansAsync(AcademicInsightsContext context, DateTime now)
+	{
+		var today = EffectiveTimetableDay.At(EffectiveTimetableDay.SchoolDate(now), TimeOnly.MinValue).UtcDateTime;
+		return (await ReadScopedLessonPlansAsync(context)).Where(plan => plan.PlannedDate < today &&
+			(plan.Status == LessonPlanStatus.Draft || plan.Status == LessonPlanStatus.NeedsChanges));
+	}
+
+	internal async Task<IQueryable<LessonPlan>> ReadScopedLessonPlansAsync(AcademicInsightsContext c)
+	{
 		var ids = c.DivisionIds;
 		var query = (await lessons.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId && x.AcademicYearId == c.Input.AcademicYearId && Enumerable.Contains(ids, x.DivisionId));
+		if (c.Input.StandardId is { } standardId)
+			query = query.Where(plan => plan.StandardId == standardId);
+
 		if (!c.Scope.IsAdmin)
 		{
 			var ownEmployees = (await employees.GetQueryableAsync()).Where(x => x.TenantId == c.TenantId && x.UserId == CurrentUser.Id).Select(x => x.Id);
@@ -61,10 +94,7 @@ public class AcademicInsightsTeachingReader(IRepository<ClassTeacherEntity, Guid
 			query = await LazyServiceProvider.LazyGetRequiredService<LessonPlanAppService>()
 				.ApplyInsightsOwnerScopeAsync(query, c.Scope.IsAdmin, classDivisions);
 		}
-		var rows = await AsyncExecuter.ToListAsync(query.GroupBy(x => x.Status).Select(g => new { Status = g.Key, Count = g.Count() }));
-		return new() { Key = "lesson", Status = rows.Count == 0 ? "empty" : "ready", Summary = "Lesson plan review states for your own/reporting teachers and exact active class teacher assignments within the selected scope.",
-			Series = [new("status", rows.Select(x => new AcademicInsightPointDto(x.Status.ToString(), x.Status.ToString(), x.Count)).ToList())],
-			Metrics = [new("plans", "Lesson plans", rows.Sum(x => x.Count))] };
+		return query;
 	}
 	public async Task<AcademicInsightSectionDto> TimetableAsync(AcademicInsightsContext c)
 	{

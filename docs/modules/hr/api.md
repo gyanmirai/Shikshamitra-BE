@@ -248,6 +248,8 @@ The staff reporting hierarchy uses the same descendant read and returns each lev
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
 Calendar items return those stored dates at midnight in the existing date-time fields.
 
+The multipart forms for `POST /api/leave-management` and `POST /api/leave-management/my` accept `halfDaySession` for a single-date request with `halfDay=true`. Send `1` for Morning or `2` for Afternoon. Leave list, detail, and calendar responses expose the nullable session. Existing half-day requests without a session remain valid and require manual review for period-level lesson log coverage. A half-day still uses 0.5 leave units.
+
 ### Leave impact and immutable versions
 
 | Endpoint | Existing permission and contract |

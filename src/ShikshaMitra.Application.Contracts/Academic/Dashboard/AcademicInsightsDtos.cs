@@ -44,7 +44,18 @@ public record AcademicInsightMetricDto(string Key, string Label, double? Value, 
 public record AcademicInsightSeriesDto(string Name, List<AcademicInsightPointDto> Points);
 public record AcademicInsightPointDto(string Key, string Label, double Value, double? X = null, double? Y = null, string? Status = null);
 public record AcademicInsightItemDto(string Id, string Label, string? Detail = null, DateTime? Date = null, string? Status = null, double? Value = null);
+public record AcademicInsightAttentionDto(DateOnly Date, string Status, IReadOnlyList<AcademicInsightAttentionItemDto> Items,
+	AcademicInsightMarksReviewDto? MarksReview = null, AcademicInsightOverdueLessonPlansDto? OverdueLessonPlans = null);
+public record AcademicInsightAttentionItemDto(string Key, int Count);
+public record AcademicInsightOverdueLessonPlansDto(int Count, IReadOnlyList<AcademicInsightOverdueLessonPlanClassDto> Classes);
+public record AcademicInsightOverdueLessonPlanClassDto(Guid StandardId, string ClassName, int Count);
+public record AcademicInsightMarksReviewDto(int Count, IReadOnlyList<AcademicInsightMarksReviewItemDto> Items);
+public record AcademicInsightMarksReviewItemDto(Guid ExamId, Guid StandardId, Guid DivisionId, Guid SubjectId,
+	string ExamName, string SubjectName, string DivisionLabel, DateOnly ExamDate, string Status);
+
 public interface IAcademicInsightsAppService : IApplicationService
 {
 	Task<AcademicInsightsDto> GetAsync(AcademicInsightsInput input);
+	Task<AcademicInsightAttentionDto> GetAttentionAsync(AcademicInsightsInput input);
+	Task<AcademicTeachingWeekDto> GetTeachingWeekAsync(AcademicTeachingWeekInput input);
 }

@@ -23,6 +23,9 @@ public class LeaveRequestCreateDtoValidator : AbstractValidator<LeaveRequestCrea
 		RuleFor(x => x)
 			.Must(x => !x.HalfDay || x.StartDate.Date == x.EndDate.Date)
 			.WithMessage("Half-day leave must start and end on the same date.");
+		RuleFor(x => x.HalfDaySession)
+			.Must((input, session) => session is null || (input.HalfDay && Enum.IsDefined(session.Value)))
+			.WithMessage("Select Morning or Afternoon for a half-day leave request.");
 
 		RuleFor(x => x.Reason)
 			.NotEmpty()

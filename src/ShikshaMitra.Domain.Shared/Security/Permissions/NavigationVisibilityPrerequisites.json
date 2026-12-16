@@ -19,6 +19,7 @@
   "Academics.Examination.SeatAllocation": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Examination"]],
   "Academics.Examination.Settings.ExamTypes": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Examination","ShikshaMitra.Module.Academics.Examination.Settings"],["ShikshaMitra.Module.Academics"]],
   "Academics.Examination.Settings.GradeScaling": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Examination","ShikshaMitra.Module.Academics.Examination.Settings"],["ShikshaMitra.Module.Academics"]],
+  "Academics.Examination.Settings.ReportCardTemplates": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.Examination","ShikshaMitra.Module.Academics.Examination.Settings"]],
   "Academics.HomeworkAndAssignment.AssessmentAndFeedback": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.HomeworkAssignment"]],
   "Academics.HomeworkAndAssignment.LearningTasks": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.HomeworkAssignment"]],
   "Academics.HomeworkAndAssignment.Reports": [["ShikshaMitra.Module.Academics","ShikshaMitra.Module.Academics.HomeworkAssignment"]],

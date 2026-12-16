@@ -56,6 +56,7 @@ public class LeaveManagementAppService(
 			StartDate = input.StartDate,
 			EndDate = input.EndDate,
 			HalfDay = input.HalfDay,
+			HalfDaySession = input.HalfDaySession,
 			Reason = input.Reason
 		};
 		return await CreateAsync(academicYearId, selfRequest, attachment);

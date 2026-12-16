@@ -12,7 +12,7 @@ public interface IExamResultAppService : IApplicationService
     /// Checks whether all prerequisites for result generation are met
     /// (marks verified, grading scale set, etc.).
     /// </summary>
-    Task<ResultReadinessDto> GetReadinessAsync(Guid examId, Guid divisionId);
+    Task<ResultReadinessDto> GetReadinessAsync(Guid examId, Guid divisionId, bool includeSubjectProgress = false);
 
     /// <summary>
     /// Generates (or regenerates) the result for a given Exam + Division.
@@ -48,4 +48,8 @@ public interface IExamResultAppService : IApplicationService
     /// Fetches all values for viewing a student result.
     /// </summary>
     Task<StudentResultViewDto> GetStudentResultDetailsAsync(Guid examId, Guid studentId, Guid? divisionId = null);
+
+    Task<ReportCardPilotDto> GetReportCardDemoAsync();
+    Task<ReportCardPilotDto> PreviewReportCardAsync(ReportCardPilotInput input);
+    Task<ReportCardPilotDto> PublishReportCardAsync(PublishReportCardPilotInput input);
 }

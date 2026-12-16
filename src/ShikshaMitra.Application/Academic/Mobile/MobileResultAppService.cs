@@ -7,6 +7,7 @@ using QuestPDF.Fluent;
 using QuestPDF.Infrastructure;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Examination.Results;
+using ShikshaMitra.Academic.Examination.Results.Dtos;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -18,7 +19,7 @@ namespace ShikshaMitra.Academic.Mobile;
 [RemoteService(false)]
 public class MobileResultAppService(MobileAcademicContextAppService context, MobileExamAppService exams,
 	IRepository<ExamResultHeader, Guid> headers, IRepository<ExamResultDetail, Guid> details,
-	IRepository<ExamMark, Guid> marks) : ApplicationService, IMobileResultAppService
+	IRepository<ExamMark, Guid> marks, IRepository<Exam, Guid> examRepository) : ApplicationService, IMobileResultAppService
 {
 	public async Task<List<MobileYearDto>> GetYearsAsync(MobileAcademicInput input) =>
 		(await context.GetAsync(new() { StudentId = input.StudentId, AcademicYearId = input.AcademicYearId })).AvailableAcademicYears;
@@ -27,20 +28,35 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 	{
 		var p = await context.ResolveAsync(input);
 		var examRows = await exams.ReadDtosAsync(p);
+		if (examRows.Count == 0) return MobileAcademicContextAppService.Page(Array.Empty<MobileResultDto>(), input, p);
+		var visibleExamIds = examRows.Select(exam => exam.Id).ToArray();
+		var cards = (await AsyncExecuter.ToListAsync(await GetPublishedCardsQueryAsync(p, examIds: visibleExamIds)))
+			.ToDictionary(card => card.HeaderId);
+		var legacyRows = await ReadLegacyRowsAsync(p, examRows);
+		var rows = legacyRows.Select(row => cards.TryGetValue(row.Id, out var publication)
+			? ToPublishedResult(publication with { ExamDate = row.ExamDate }, ReportCardPilotBuilder.Read(publication.Json), p)
+			: row);
+		if (!string.IsNullOrWhiteSpace(input.Search)) rows = rows.Where(x => x.ExamTitle.Contains(input.Search.Trim(), StringComparison.OrdinalIgnoreCase));
+		if (!string.IsNullOrEmpty(input.Status)) rows = rows.Where(x => x.Status == input.Status);
+		return MobileAcademicContextAppService.Page(rows, input, p);
+	}
+
+	private async Task<List<MobileResultDto>> ReadLegacyRowsAsync(MobilePlacement p, IReadOnlyList<MobileExamDto> examRows)
+	{
+		if (examRows.Count == 0) return [];
 		var examIds = examRows.Select(x => x.Id).ToArray();
 		var published = await headers.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.DivisionId == p.DivisionId && Enumerable.Contains(examIds, x.ExamId) &&
 			(x.Status == ExamResultStatus.Published || x.Status == ExamResultStatus.Frozen));
 		var headerIds = published.Select(x => x.Id).ToArray();
-		var snapshots = await details.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id && Enumerable.Contains(headerIds, x.ResultHeaderId));
-		var publishedMarks = await marks.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id &&
-			x.DivisionId == p.DivisionId && Enumerable.Contains(examIds, x.ExamId) && x.IsPublished);
-		var rows = examRows.Where(x => x.Status == "completed" || published.Any(h => h.ExamId == x.Id)).Select(e =>
+		var snapshots = await AsyncExecuter.ToListAsync((await details.GetQueryableAsync())
+			.Where(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id && x.DivisionId == p.DivisionId &&
+				Enumerable.Contains(headerIds, x.ResultHeaderId))
+			.Select(x => new { x.ResultHeaderId, x.ExamId, x.ResultStatus, x.TotalObtainedMarks, x.TotalMaxMarks, x.Percentage, x.Grade, x.ClassRank }));
+		return examRows.Where(x => x.Status == "completed" || published.Any(h => h.ExamId == x.Id)).Select(e =>
 		{
 			var header = published.SingleOrDefault(x => x.ExamId == e.Id);
-			var detail = header == null ? null : snapshots.SingleOrDefault(x => x.ResultHeaderId == header.Id);
-			var hasAllMarks = e.Schedule.Count > 0 && e.Schedule.All(subject => publishedMarks.Any(mark => mark.ExamId == e.Id &&
-				mark.SubjectId == subject.SubjectId && (mark.IsAbsent || mark.MarksObtained.HasValue)));
-			var released = detail != null && detail.ResultStatus != ExamStudentResultStatus.Withheld && hasAllMarks;
+			var detail = header == null ? null : snapshots.SingleOrDefault(x => x.ResultHeaderId == header.Id && x.ExamId == e.Id);
+			var released = detail != null && detail.ResultStatus != ExamStudentResultStatus.Withheld && e.ResultStatus == "published";
 			return new MobileResultDto { Id = header?.Id ?? e.Id, ExamId = e.Id, ExamTitle = e.Title, AcademicYear = p.Year.Name,
 				StudentName = MobileAcademicContextAppService.Name(p.Student), GradeSection = $"{p.StandardName} - {p.DivisionName}",
 				ExamDate = e.Schedule.FirstOrDefault()?.ExamDate, PublishedDate = released ? header?.PublishedOn : null,
@@ -48,22 +64,35 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 				OverallObtained = released ? detail!.TotalObtainedMarks : null, OverallTotal = released ? detail!.TotalMaxMarks : null,
 				Percentage = released ? detail!.Percentage : null, Grade = released ? detail!.Grade : null, PassStatus = released ? detail!.ResultStatus.ToString() : null,
 				Rank = released ? detail!.ClassRank : null };
-		});
-		if (!string.IsNullOrWhiteSpace(input.Search)) rows = rows.Where(x => x.ExamTitle.Contains(input.Search.Trim(), StringComparison.OrdinalIgnoreCase));
-		if (!string.IsNullOrEmpty(input.Status)) rows = rows.Where(x => x.Status == input.Status);
-		return MobileAcademicContextAppService.Page(rows, input, p);
+		}).ToList();
 	}
 
 	public async Task<MobileResultDto> GetAsync(Guid id, MobileAcademicInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		MobileResultDto? dto = null;
-		for (var page = 1; dto == null; page++) {
-			var result = await GetListAsync(new() { StudentId = p.Student.Id, AcademicYearId = p.Year.Id, PageSize = 100, PageNumber = page });
-			dto = result.Items.SingleOrDefault(x => x.Id == id);
-			if (page * 100 >= result.TotalCount) break;
-		}
-		dto = dto
+		var publication = await FindPublishedCardAsync(id, p);
+		if (publication == null) return await GetLegacyResultAsync(id, input, p);
+
+		var card = ReportCardPilotBuilder.Read(publication.Json);
+		var result = ToPublishedResult(publication, card, p);
+		var legacySubjects = (await GetLegacyResultAsync(id, input, p)).Subjects.ToDictionary(subject => subject.SubjectId);
+		result.Subjects = card.Rows.SelectMany(row => row.ComponentRows ?? [row])
+			.Where(row => row.SubjectId.HasValue)
+			.Select(row =>
+			{
+				var subjectId = row.SubjectId!.Value;
+				var legacy = legacySubjects.GetValueOrDefault(subjectId);
+				return new MobileSubjectResultDto(subjectId, row.Subject, (double?)row.Obtained, (double)row.Maximum,
+					row.Obtained.HasValue && row.Maximum > 0 ? (double)Math.Round(row.Obtained.Value / row.Maximum * 100, 2) : null,
+					row.Status.ToLowerInvariant(), legacy?.TeacherRemark, legacy?.ClassAverage, legacy?.HighestPercentage);
+			})
+			.ToList();
+		return result;
+	}
+
+	private async Task<MobileResultDto> GetLegacyResultAsync(Guid id, MobileAcademicInput input, MobilePlacement p)
+	{
+		var dto = (await ReadLegacyRowsAsync(p, await exams.ReadDtosAsync(p))).SingleOrDefault(row => row.Id == id)
 			?? throw new EntityNotFoundException(typeof(ExamResultHeader), id);
 		if (dto.Status != "published") return dto;
 		var exam = await exams.GetAsync(dto.ExamId, input);
@@ -86,9 +115,17 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 
 	public async Task<MobileFileDto> DownloadReportCardAsync(Guid id, MobileAcademicInput input)
 	{
-		var result = await GetAsync(id, input);
-		if (result.Status != "published") throw MobileAcademicContextAppService.Invalid("The report card is not published.");
 		var p = await context.ResolveAsync(input);
+		var publication = await FindPublishedCardAsync(id, p);
+		if (publication != null)
+		{
+			var card = ReportCardPilotBuilder.Read(publication.Json);
+			return new(ReportCardPilotPdfRenderer.Render(card, publication.PublishedAt),
+				$"report-card-{publication.ExamId:N}.pdf", "application/pdf");
+		}
+
+		var result = await GetLegacyResultAsync(id, input, p);
+		if (result.Status != "published") throw MobileAcademicContextAppService.Invalid("The report card is not published.");
 		var bytes = Document.Create(document => document.Page(page =>
 		{
 			page.Margin(36);
@@ -117,5 +154,55 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 			page.Footer().AlignCenter().Text(t => { t.Span("Page "); t.CurrentPageNumber(); });
 		})).GeneratePdf();
 		return new(bytes, $"report-card-{result.ExamId:N}.pdf", "application/pdf");
+	}
+
+	private async Task<PublishedReportCard?> FindPublishedCardAsync(Guid id, MobilePlacement p)
+	{
+		var publication = await AsyncExecuter.SingleOrDefaultAsync(await GetPublishedCardsQueryAsync(p, id));
+		if (publication == null) return null;
+		var examDate = await exams.ReadVisibleExamDateAsync(p, publication.ExamId);
+		return examDate.HasValue ? publication with { ExamDate = examDate } : null;
+	}
+
+	private async Task<IQueryable<PublishedReportCard>> GetPublishedCardsQueryAsync(MobilePlacement p, Guid? headerId = null, Guid[]? examIds = null)
+	{
+		var tenantId = CurrentTenant.Id;
+		var releasedHeaders = (await headers.GetQueryableAsync()).Where(header => header.TenantId == tenantId &&
+			header.DivisionId == p.DivisionId && (header.Status == ExamResultStatus.Published || header.Status == ExamResultStatus.Frozen));
+		if (headerId.HasValue) releasedHeaders = releasedHeaders.Where(header => header.Id == headerId.Value);
+		if (examIds != null) releasedHeaders = releasedHeaders.Where(header => Enumerable.Contains(examIds, header.ExamId));
+
+		return from header in releasedHeaders
+			join detail in await details.GetQueryableAsync() on header.Id equals detail.ResultHeaderId
+			join exam in await examRepository.GetQueryableAsync() on header.ExamId equals exam.Id
+			where detail.TenantId == tenantId && detail.StudentId == p.Student.Id && detail.DivisionId == p.DivisionId &&
+				detail.ExamId == exam.Id && exam.TenantId == tenantId && exam.StandardId == p.StandardId &&
+				detail.ResultStatus != ExamStudentResultStatus.Withheld && detail.ReportCardJson != null && detail.ReportCardPublishedAt.HasValue
+			orderby header.Id
+			select new PublishedReportCard(header.Id, exam.Id, detail.ReportCardPublishedAt!.Value, detail.ReportCardJson!, detail.ClassRank);
+	}
+
+	private static MobileResultDto ToPublishedResult(PublishedReportCard publication, ReportCardPilotCardDto card, MobilePlacement p) => new()
+	{
+		Id = publication.HeaderId,
+		ExamId = publication.ExamId,
+		ExamTitle = card.TermName,
+		AcademicYear = p.Year.Name,
+		StudentName = card.StudentName,
+		GradeSection = $"{card.ClassName} - {card.DivisionName}",
+		ExamDate = publication.ExamDate,
+		PublishedDate = publication.PublishedAt,
+		Status = "published",
+		OverallObtained = (double)card.ObtainedMarks,
+		OverallTotal = (double)card.TotalMarks,
+		Percentage = (double)card.Percentage,
+		Grade = card.Grade,
+		PassStatus = card.Result,
+		Rank = publication.Rank
+	};
+
+	private sealed record PublishedReportCard(Guid HeaderId, Guid ExamId, DateTime PublishedAt, string Json, int? Rank)
+	{
+		public DateTime? ExamDate { get; init; }
 	}
 }

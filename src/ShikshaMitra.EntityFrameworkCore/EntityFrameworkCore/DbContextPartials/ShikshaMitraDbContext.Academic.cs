@@ -35,6 +35,7 @@ public partial class ShikshaMitraDbContext
     public DbSet<StudentElectiveCorrection> StudentElectiveCorrections { get; set; }
     public DbSet<LessonPlan> LessonPlans { get; set; }
     public DbSet<TeacherDiary> TeacherDiaries { get; set; }
+    public DbSet<PeriodLessonLog> PeriodLessonLogs { get; set; }
 
     // ───────────────────────────────────────────────
     // Academic — Class Teacher
@@ -105,6 +106,8 @@ public partial class ShikshaMitraDbContext
     public DbSet<ExamResultHeader> ExamResultHeaders { get; set; }
     public DbSet<ExamResultDetail> ExamResultDetails { get; set; }
     public DbSet<ExamResultAuditLog> ExamResultAuditLogs { get; set; }
+    public DbSet<ReportCardTemplate> ReportCardTemplates { get; set; }
+    public DbSet<ReportCardTemplateRevision> ReportCardTemplateRevisions { get; set; }
 
     // ───────────────────────────────────────────────
     // Academic — Timetable (Settings)

@@ -90,7 +90,8 @@ public class LeaveRequestCreationWorkflow(
 			input.Reason,
 			input.HalfDay,
 			autoApprove: !resolved.Rule.RequiresApproval,
-			approvedLeaveUnits: resolved.RequestedUnits);
+			approvedLeaveUnits: resolved.RequestedUnits,
+			halfDaySession: input.HalfDaySession);
 
 		if (attachmentBytes is { Length: > 0 })
 		{

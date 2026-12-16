@@ -1393,6 +1393,98 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("academic_LessonPlans", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Academic.Curriculum.PeriodLessonLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicMediumId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("ClassConducted")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<Guid>("DivisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsSubstitution")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("MissedReason")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
+                    b.Property<DateTime>("PeriodEndUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("PeriodStartUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ScheduledTeacherKey")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("SchoolDate")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("SlotId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("StandardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SubjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TeacherId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<Guid>("TimetableId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TopicCovered")
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "SchoolDate", "TimetableId", "SlotId", "SubjectId", "ScheduledTeacherKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_PeriodLessonLogs_Period");
+
+                    b.ToTable("academic_PeriodLessonLogs", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Academic.Curriculum.Settings.ElectiveGroup", b =>
                 {
                     b.Property<Guid>("Id")
@@ -2553,6 +2645,16 @@ namespace ShikshaMitra.Migrations
                     b.Property<double>("Percentage")
                         .HasColumnType("double precision");
 
+                    b.Property<string>("ReportCardJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime?>("ReportCardPublishedAt")
+                        .IsConcurrencyToken()
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ReportCardPublishedById")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("ResultHeaderId")
                         .HasColumnType("uuid");
 
@@ -3250,6 +3352,41 @@ namespace ShikshaMitra.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("academic_GradingScales", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Academic.Examination.Settings.ReportCardTemplate", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("uuid");
+                    b.Property<Guid?>("ActiveRevisionId").HasColumnType("uuid");
+                    b.Property<string>("ConcurrencyStamp").IsConcurrencyToken().IsRequired().HasMaxLength(40)
+                        .HasColumnType("character varying(40)").HasColumnName("ConcurrencyStamp");
+                    b.Property<DateTime>("CreationTime").HasColumnType("timestamp with time zone").HasColumnName("CreationTime");
+                    b.Property<Guid?>("CreatorId").HasColumnType("uuid").HasColumnName("CreatorId");
+                    b.Property<string>("DraftJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<string>("ExtraProperties").IsRequired().HasColumnType("text").HasColumnName("ExtraProperties");
+                    b.Property<bool>("HasUnactivatedChanges").HasColumnType("boolean");
+                    b.Property<DateTime?>("LastModificationTime").HasColumnType("timestamp with time zone").HasColumnName("LastModificationTime");
+                    b.Property<Guid?>("LastModifierId").HasColumnType("uuid").HasColumnName("LastModifierId");
+                    b.Property<Guid>("StandardId").HasColumnType("uuid");
+                    b.Property<Guid>("TenantId").HasColumnType("uuid").HasColumnName("TenantId");
+                    b.HasKey("Id");
+                    b.HasIndex("TenantId", "StandardId").IsUnique().HasDatabaseName("IX_ReportCardTemplates_TenantId_StandardId");
+                    b.ToTable("academic_ReportCardTemplates", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Academic.Examination.Settings.ReportCardTemplateRevision", b =>
+                {
+                    b.Property<Guid>("Id").HasColumnType("uuid");
+                    b.Property<DateTime>("ActivatedAt").HasColumnType("timestamp with time zone");
+                    b.Property<Guid>("ActivatedById").HasColumnType("uuid");
+                    b.Property<string>("GroupsJson").IsRequired().HasColumnType("jsonb");
+                    b.Property<int>("Number").HasColumnType("integer");
+                    b.Property<string>("SourceDraftStamp").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
+                    b.Property<Guid>("TemplateId").HasColumnType("uuid");
+                    b.Property<Guid>("TenantId").HasColumnType("uuid").HasColumnName("TenantId");
+                    b.HasKey("Id");
+                    b.HasIndex("TemplateId", "Number").IsUnique().HasDatabaseName("IX_ReportCardTemplateRevisions_TemplateId_Number");
+                    b.ToTable("academic_ReportCardTemplateRevisions", (string)null);
                 });
 
             modelBuilder.Entity("ShikshaMitra.Academic.Homework.HomeworkAssignmentType", b =>
@@ -16195,6 +16332,9 @@ namespace ShikshaMitra.Migrations
 
                     b.Property<bool>("HalfDay")
                         .HasColumnType("boolean");
+
+                    b.Property<int?>("HalfDaySession")
+                        .HasColumnType("integer");
 
                     b.Property<bool>("IsDeleted")
                         .ValueGeneratedOnAdd()
@@ -40583,6 +40723,9 @@ namespace ShikshaMitra.Migrations
                     b.Property<Guid>("FloorId")
                         .HasColumnType("uuid");
 
+                    b.Property<int?>("FloorSortOrder")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime?>("LastModificationTime")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("LastModificationTime");
@@ -46175,6 +46318,16 @@ namespace ShikshaMitra.Migrations
                         .HasForeignKey("GradingScaleId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("ShikshaMitra.Academic.Examination.Settings.ReportCardTemplateRevision", b =>
+                {
+                    b.HasOne("ShikshaMitra.Academic.Examination.Settings.ReportCardTemplate", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("FK_ReportCardTemplateRevisions_TemplateId");
                 });
 
             modelBuilder.Entity("ShikshaMitra.Academic.HomeworkAssignment.AssessmentRubricCriterion", b =>

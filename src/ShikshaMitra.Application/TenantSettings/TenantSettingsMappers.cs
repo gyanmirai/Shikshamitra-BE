@@ -93,6 +93,7 @@ public partial class CreateUpdateRoomDtoToRoomMapper : MapperBase<CreateUpdateRo
 	public override Room Map(CreateUpdateRoomDto source) => Create(source);
 
 	[MapperIgnoreTarget(nameof(Room.TenantId))]
+	[MapperIgnoreTarget(nameof(Room.FloorSortOrder))]
 	[MapperIgnoreTarget(nameof(Room.LastModificationTime))]
 	[MapperIgnoreTarget(nameof(Room.LastModifierId))]
 	[MapperIgnoreTarget(nameof(Room.CreationTime))]

@@ -38,7 +38,7 @@ public class AcademicInsightsCalendarQueries_Tests : ShikshaMitraApplicationTest
 			appliesToAll: false, standardId: standard, divisionId: Guid.NewGuid()));
 		await GetRequiredService<IRepository<AcademicCalendarDay, Guid>>().InsertManyAsync(days, autoSave: true);
 		var context = new AcademicInsightsContext(new() { AcademicYearId = year, BoardId = Guid.NewGuid(), EducationMediumId = medium },
-			tenant, new UserScopeContext { TenantId = tenant }, false, [new(division, standard, Guid.NewGuid(), "Class A")]);
+			tenant, new UserScopeContext { TenantId = tenant }, false, [new(division, standard, Guid.NewGuid(), "Class A", "Class")]);
 		var result = await GetRequiredService<AcademicInsightsOperationalReader>().CalendarAsync(context);
 		result.Status.ShouldBe(eventCount == 0 ? "empty" : "ready");
 		result.Metrics.Single(x => x.Key == "upcoming").Value.ShouldBe(eventCount);

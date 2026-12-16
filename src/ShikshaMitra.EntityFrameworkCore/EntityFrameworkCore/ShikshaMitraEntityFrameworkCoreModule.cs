@@ -86,6 +86,8 @@ public class ShikshaMitraEntityFrameworkCoreModule : AbpModule
             options.AddRepository<ShikshaMitra.TenantSettings.SchoolIdentity.SchoolIdentityProfile,
                 ShikshaMitra.TenantSettings.SchoolIdentity.EfCoreSchoolIdentityProfileRepository>();
             options.AddRepository<AssignedSubjectDocument, EfCoreRepository<ShikshaMitraDbContext, AssignedSubjectDocument, Guid>>();
+            options.AddRepository<ShikshaMitra.Academic.Examination.Settings.ReportCardTemplate,
+                ShikshaMitra.Academic.Examination.Settings.EfCoreReportCardTemplateRepository>();
 
             options.Entity<AssignedSubject>(opt =>
             {

@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Setup;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Security.Permissions;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -17,7 +18,8 @@ namespace ShikshaMitra.Academic.Dashboard;
 [Authorize, RemoteService(false)]
 public class AcademicInsightsAppService(AcademicSetupAccess identity, IPermissionChecker permissions,
 	IIdentityUserRepository users, AcademicInsightsContextReader contexts, AcademicInsightsTeachingReader teaching,
-	AcademicInsightsTaskReader tasks, AcademicInsightsStudentReader students, AcademicInsightsOperationalReader operations)
+	AcademicInsightsTaskReader tasks, AcademicInsightsStudentReader students, AcademicInsightsOperationalReader operations,
+	AcademicInsightsAttentionReader attention, AcademicInsightsTeachingWeekReader teachingWeek, AdminPermissionAccess admins)
 	: ApplicationService, IAcademicInsightsAppService
 {
 	private sealed record Section(string Key, Func<Task<AcademicInsightSectionDto?>> Read,
@@ -31,6 +33,36 @@ public class AcademicInsightsAppService(AcademicSetupAccess identity, IPermissio
 		return await AcademicInsightsEntryAccess.ReadAsync(persistedRoles, await permissions.IsGrantedAsync(P.Dashboard.View),
 			() => LazyServiceProvider.LazyGetRequiredService<AcademicInsightsPersonalReader>().ReadAsync(input),
 			() => ReadStaffAsync(input, persistedRoles));
+	}
+
+	[Authorize(P.Dashboard.View)]
+	public async Task<AcademicInsightAttentionDto> GetAttentionAsync(AcademicInsightsInput input)
+	{
+		Validator.ValidateObject(input, new ValidationContext(input), true);
+		await identity.RequireIdentityAsync();
+		var userId = CurrentUser.Id!.Value;
+		var roles = (await users.GetRolesAsync(userId)).Select(role => role.Name).ToArray();
+		if (AcademicInsightsEntryAccess.IsPersonal(roles))
+			throw new AbpAuthorizationException();
+
+		var grants = (await permissions.IsGrantedAsync([
+			P.Timetable_TimetableManagement.View, P.CurriculumManagement_LessonPlan.View, P.Examination_RecordMarks.View])).Result;
+		var canReadTimetable = grants[P.Timetable_TimetableManagement.View] == PermissionGrantResult.Granted;
+		var canReadPlans = grants[P.CurriculumManagement_LessonPlan.View] == PermissionGrantResult.Granted;
+		var canReadLogs = canReadPlans && await admins.IsAdminAsync(userId);
+		return await attention.ReadAsync(await contexts.ReadAsync(input), Clock.Now.ToUniversalTime(),
+			canReadTimetable, canReadLogs, grants[P.Examination_RecordMarks.View] == PermissionGrantResult.Granted, canReadPlans);
+	}
+
+	[Authorize(P.Dashboard.View)]
+	[Authorize(P.CurriculumManagement_LessonPlan.View)]
+	public async Task<AcademicTeachingWeekDto> GetTeachingWeekAsync(AcademicTeachingWeekInput input)
+	{
+		Validator.ValidateObject(input, new ValidationContext(input), true);
+		await identity.RequireIdentityAsync();
+		if (CurrentUser.Id is not Guid userId || !await admins.IsAdminAsync(userId))
+			throw new AbpAuthorizationException();
+		return await teachingWeek.ReadAsync(await contexts.ReadAsync(input), input.WeekOf, Clock.Now.ToUniversalTime());
 	}
 
 	private async Task<AcademicInsightsDto> ReadStaffAsync(AcademicInsightsInput input, string[] persistedRoles)

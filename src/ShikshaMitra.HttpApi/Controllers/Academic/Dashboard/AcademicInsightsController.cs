@@ -2,6 +2,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Academic.Dashboard;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
 using Volo.Abp.AspNetCore.Mvc;
 
@@ -12,4 +13,17 @@ public class AcademicInsightsController(IAcademicInsightsAppService insights) : 
 {
 	[HttpGet]
 	public Task<AcademicInsightsDto> GetAsync([FromQuery] AcademicInsightsInput input) => insights.GetAsync(input);
+
+	[HttpGet("attention")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Dashboard.View)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+	public Task<AcademicInsightAttentionDto> GetAttentionAsync([FromQuery] AcademicInsightsInput input) =>
+		insights.GetAttentionAsync(input);
+
+	[HttpGet("teaching-week")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.Dashboard.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Academics.CurriculumManagement_LessonPlan.View)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+	public Task<AcademicTeachingWeekDto> GetTeachingWeekAsync([FromQuery] AcademicTeachingWeekInput input) =>
+		insights.GetTeachingWeekAsync(input);
 }

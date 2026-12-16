@@ -102,7 +102,10 @@ public partial class RoomAppService
 			query = query.Where(string.Join(" || ", predicates.Select(predicate => "(" + predicate + ")")), values.ToArray());
 		}
 		var total = await AsyncExecuter.CountAsync(query);
-		var rows = await AsyncExecuter.ToListAsync(query.OrderBy(Sorting(input.Sorting)).ThenBy(row => row.Room.Id)
+		var ordered = input.UseFloorRoomOrder && input.FloorId.HasValue && string.IsNullOrWhiteSpace(input.Sorting)
+			? query.OrderBy(row => row.Room.FloorSortOrder ?? int.MaxValue).ThenByDescending(row => row.Room.CreationTime)
+			: query.OrderBy(Sorting(input.Sorting));
+		var rows = await AsyncExecuter.ToListAsync(ordered.ThenBy(row => row.Room.Id)
 			.Skip(input.SkipCount).Take(input.MaxResultCount));
 		var conflictMessages = new Dictionary<Guid, string>();
 		if (roomConflicts != null && rows.Count > 0)

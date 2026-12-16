@@ -22,6 +22,7 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid LeavePolicyRuleId { get; private set; }
 	public LeavePaidType PaidType { get; private set; }
 	public bool HalfDay { get; private set; }
+	public LeaveHalfDaySession? HalfDaySession { get; private set; }
 	public DateTimeOffset StartDate { get; private set; }
 	public DateTimeOffset EndDate { get; private set; }
 	public DateOnly StartDateOnly { get; private set; }
@@ -50,14 +51,20 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		bool halfDay,
 		DateTimeOffset startDate,
 		DateTimeOffset endDate,
-		string description, string rejectionReason) : base(id)
+		string description, string rejectionReason, LeaveHalfDaySession? halfDaySession = null) : base(id)
 	{
+		if (halfDaySession is { } session && (!halfDay || !Enum.IsDefined(session)))
+			throw new BusinessException(HRErrorCodes.LeaveHalfDaySessionInvalid);
+		if (halfDaySession.HasValue && startDate.Date != endDate.Date)
+			throw new BusinessException(HRErrorCodes.LeaveHalfDayMustBeSingleDate);
+
 		TenantId = tenantId;
 		EmployeeId = Check.NotNull(employeeId, nameof(employeeId));
 		LeavePolicyId = Check.NotNull(leavePolicyId, nameof(leavePolicyId));
 		LeavePolicyRuleId = Check.NotNull(leavePolicyRuleId, nameof(leavePolicyRuleId));
 		PaidType = paidType;
 		HalfDay = halfDay;
+		HalfDaySession = halfDaySession;
 		StartDate = startDate;
 		EndDate = endDate;
 		StartDateOnly = DateOnly.FromDateTime(startDate.Date);
@@ -119,8 +126,10 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		DateTimeOffset startDate,
 		DateTimeOffset endDate,
 		string description,
-		bool halfDay = false)
+		bool halfDay = false,
+		LeaveHalfDaySession? halfDaySession = null)
 	{
-		return new EmployeeLeave(id, tenantId, employeeId, leavePolicyId, leavePolicyRuleId, paidType, halfDay, startDate, endDate, description, null!);
+		return new EmployeeLeave(id, tenantId, employeeId, leavePolicyId, leavePolicyRuleId, paidType, halfDay,
+			startDate, endDate, description, null!, halfDaySession);
 	}
 }

@@ -264,6 +264,8 @@ The direct-call suite also covers compensation-history and effective-revision Vi
 These tests do not exercise PostgreSQL locks, workers or deployed permissions.
 
 Policy regression coverage must prove semantic manual-holiday audit comparison, restore-name collisions, archived/current filtering before paging, leave-policy restore conflicts, normal-workflow archive rejection, and stable unique-constraint errors.
+Policy tests that inspect audit events must provision an authorized test actor explicitly.
+Keep `Hr_Audit_Trail_Should_Deny_An_Existing_Actor_Without_School_Or_Stage_Scope` unscoped to verify that a tenant identity alone does not authorize either the list or an entity history.
 Report regression coverage must prove PDF row-cap metadata, inverted-date request suppression, newly queued export visibility, failed-export deletion wiring, UTC PostgreSQL timestamp boundaries, broad-owner to narrow-recipient rejection, compatible recipient access, cross-tenant rejection, owner and recipient scope revocation, schedule-owner permission revocation, invalid-first schedule isolation, legacy queued-snapshot capture, fail-closed legacy generation without an effective owner scope, retry generation fencing, and stale queued-snapshot rejection by the export worker.
 Scheduled-delivery coverage must prove that delivery waits for unit-of-work completion, still runs without an ambient unit of work, and cannot fail an already committed schedule.
 

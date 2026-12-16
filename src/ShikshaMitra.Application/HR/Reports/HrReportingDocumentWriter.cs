@@ -1,10 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Text.Json;
-using ClosedXML.Excel;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -17,56 +15,13 @@ public static class HrReportingDocumentWriter
 	public static byte[] Excel(HrReportRun run, HrReportingResult result)
 	{
 		var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(run.ParametersJson, HrReportingEngine.Json)!;
-		using var workbook = new XLWorkbook(); var sheet = workbook.Worksheets.Add("Report");
-		sheet.Cell(1, 1).Value = result.SchoolName;
-		sheet.Cell(2, 1).Value = run.Name;
-		sheet.Cell(3, 1).Value = Context(run);
-		const int header = 5;
-		for (var col = 0; col < result.Columns.Count; col++) sheet.Cell(header, col + 1).Value = result.Columns[col].Label;
-		var index = header + 1;
-		foreach (var row in result.Rows)
-		{
-			for (var col = 0; col < result.Columns.Count; col++)
-			{
-				var field = result.Columns[col]; var cell = sheet.Cell(index, col + 1); var value = Scalar(row.GetValueOrDefault(field.Id));
-				if (value == null) { cell.Value = "Unavailable"; continue; }
-				if (field.Type is "number" or "money" && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number))
-				{ cell.Value = number; cell.Style.NumberFormat.Format = field.Type == "money" ? "#,##0.00" : "0.##"; }
-				else if (field.Type == "date" && DateOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-				{ cell.Value = date.ToDateTime(TimeOnly.MinValue); cell.Style.DateFormat.Format = "dd-mmm-yyyy"; }
-				else if (field.Type == "datetime" && DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
-				{ cell.Value = TimeZoneInfo.ConvertTime(instant, TimeZoneInfo.FindSystemTimeZoneById(parameters.TimeZone)).DateTime; cell.Style.DateFormat.Format = "dd-mmm-yyyy hh:mm"; }
-					else if (field.Type == "boolean" && bool.TryParse(value, out var flag)) cell.Value = flag;
-					else cell.Value = value;
-			}
-			index++;
-		}
-		if (result.Columns.Count > 0)
-		{
-			var range = sheet.Range(header, 1, Math.Max(header, index - 1), result.Columns.Count);
-			range.SetAutoFilter(); sheet.Row(header).Style.Font.Bold = true; sheet.Row(header).Style.Fill.BackgroundColor = XLColor.LightGray;
-			for (var col = 0; col < result.Columns.Count; col++) if (result.Totals.TryGetValue(result.Columns[col].Id, out var total) && total.HasValue) sheet.Cell(index + 1, col + 1).Value = total.Value;
-			var textColumn = result.Columns.FindIndex(x => x.Type is "string" or "text");
-			if (result.Totals.Count > 0 && textColumn >= 0 && !result.Totals.ContainsKey(result.Columns[textColumn].Id)) sheet.Cell(index + 1, textColumn + 1).Value = "Totals (available values)";
-			var sampleLastRow = Math.Min(index, 200);
-			sheet.Columns(1, result.Columns.Count).AdjustToContents(header, sampleLastRow);
-			foreach (var column in sheet.ColumnsUsed()) column.Width = Math.Clamp(column.Width, 12, 40);
-		}
-		sheet.SheetView.FreezeRows(header); sheet.SheetView.FreezeColumns(Math.Min(2, result.Columns.Count));
-		if (run.DataSource == "table:payroll-review-sheet" && result.Rows.Count > 0)
-		{
-			for (var col = 0; col < result.Columns.Count; col++)
-				if (result.Columns[col].Id is "earningBreakdown" or "deductionBreakdown")
-					sheet.Range(header + 1, col + 1, index - 1, col + 1).Style.Alignment.WrapText = true;
-			sheet.Rows(header + 1, index - 1).AdjustToContents();
-		}
-		var info = workbook.Worksheets.Add("Report details");
-		var lines = new[] { result.SchoolName, result.SchoolAddress, run.Name, Context(run), "Template: " + run.TemplateId + " revision " + run.Revision, "Rules: " + Rules(run), "Parameters: " + run.ParametersJson, "Rows: " + run.RowCount };
-		for (var i = 0; i < lines.Length; i++) info.Cell(i + 1, 1).Value = lines[i];
-		for (var i = 0; i < result.Warnings.Count; i++) info.Cell(lines.Length + i + 1, 1).Value = result.Warnings[i];
-		info.Column(1).Width = 100;
-		using var stream = new MemoryStream(); workbook.SaveAs(stream); return stream.ToArray();
+		var context = Context(run);
+		string[] details = [result.SchoolName, result.SchoolAddress, run.Name, context, "Template: " + run.TemplateId + " revision " + run.Revision,
+			"Rules: " + Rules(run), "Parameters: " + run.ParametersJson, "Rows: " + run.RowCount];
+		return HrReportingWorkbook.Write(result, run.Name, context, parameters.TimeZone,
+			run.DataSource == "table:payroll-review-sheet", details.Concat(result.Warnings));
 	}
+
 	public static byte[] Pdf(HrReportRun run, HrReportingResult result)
 	{
 		if (result.Rows.Count > 10000 || (long)result.Rows.Count * result.Columns.Count > 200000) throw HrReportingEngine.Invalid("PDF supports up to 10,000 rows and 200,000 cells. Use Excel or narrow the report.");
@@ -142,7 +97,7 @@ public static class HrReportingDocumentWriter
 		}
 		var rules = Group(design.Filters, "filters"); return string.IsNullOrEmpty(rules) ? "No additional template filters" : rules;
 	}
-	private static string? Scalar(object? value) => value is JsonElement element ? element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : element.ToString() : Convert.ToString(value, CultureInfo.InvariantCulture);
+	internal static string? Scalar(object? value) => value is JsonElement element ? element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? null : element.ToString() : Convert.ToString(value, CultureInfo.InvariantCulture);
 	private static string Display(object? value, string type, string timezone)
 	{
 		var text = Scalar(value); if (text == null) return "Unavailable";

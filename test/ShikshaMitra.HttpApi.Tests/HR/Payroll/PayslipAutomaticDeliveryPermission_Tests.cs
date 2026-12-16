@@ -41,6 +41,7 @@ public class PayslipAutomaticDeliveryPermission_Tests
 		var api = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Delivery School", "Delivery Road, Ahmedabad, Gujarat");
 		var settings = (await api.GetFromJsonAsync<PayslipSettingsDto>("/api/payroll/payslip-settings", json))!;
 		settings.AutomaticEmail = true;
 		settings.IdempotencyKey = Guid.NewGuid();

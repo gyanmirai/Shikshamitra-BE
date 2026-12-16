@@ -8,6 +8,7 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using static ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementRequestRules;
 
@@ -44,22 +45,18 @@ public partial class LeaveManagementReader(
 
 	public async Task<LeaveRequestDetailsDto> GetAsync(Guid leaveRequestId)
 	{
-		var query = await employeeLeaveRepository.WithDetailsAsync(
-			x => x.Employee!,
-			x => x.LeavePolicy!,
-			x => x.LeavePolicyRule!,
-			x => x.LeavePolicy!.AcademicYear!);
-
+		using var tracking = employeeLeaveRepository.DisableTracking();
+		var query = await employeeLeaveRepository.GetQueryableAsync();
 		var leave = await asyncExecuter.FirstOrDefaultAsync(
-			query.Where(x => x.Id == leaveRequestId))
+			query.Where(x => x.Id == leaveRequestId).Select(LeaveManagementProjection.Row))
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
 		await leaveActorAccessService.EnsureActorCanAccessEmployeeAsync(leave.EmployeeId);
 
 		var details = await MapToDetailsDtoAsync(leave);
-		var academicYearId = leave.LeavePolicy?.AcademicYearId;
+		var academicYearId = leave.AcademicYearId;
 		if (academicYearId.HasValue)
 		{
-			var lookup = await leaveMediumStageResolver.ResolveAsync([leave], academicYearId.Value);
+			var lookup = await leaveMediumStageResolver.ResolveAsync([leave.Employee?.UserId], academicYearId.Value);
 			if (leave.Employee?.UserId is Guid userId && lookup.TryGetValue(userId, out var mediumStage))
 			{
 				details.MediumStageId = mediumStage.MediumStageId;
@@ -103,17 +100,7 @@ public partial class LeaveManagementReader(
 			scopedEmployeeId,
 			scopedEmployeeIds);
 
-		var detailQuery = await employeeLeaveRepository.WithDetailsAsync(
-			x => x.Employee!,
-			x => x.LeavePolicy!,
-			x => x.LeavePolicy!.AcademicYear!,
-			x => x.LeavePolicyRule!);
-
-		var leaveRequests = await asyncExecuter.ToListAsync(
-			detailQuery.Where(x => pageIds.Contains(x.Id)));
-
-		var idOrder = pageIds.Select((id, index) => (id, index)).ToDictionary(t => t.id, t => t.index);
-		leaveRequests = leaveRequests.OrderBy(l => idOrder[l.Id]).ToList();
+		var leaveRequests = await ReadPageAsync(pageIds);
 		var submitterLookup = await leaveSubmitterResolver.ResolveForLeavesAsync(leaveRequests);
 		var unitsByLeaveId = await BuildUnitLookupAsync(leaveRequests);
 
@@ -130,7 +117,25 @@ public partial class LeaveManagementReader(
 		return new PagedLeaveManagementResultDto { TotalCount = totalCount, Items = items };
 	}
 
-	private async Task<LeaveRequestDetailsDto> MapToDetailsDtoAsync(EmployeeLeave leave)
+	private async Task<List<LeaveManagementPageRow>> ReadPageAsync(List<Guid> pageIds)
+	{
+		if (pageIds.Count == 0)
+		{
+			return [];
+		}
+
+		// Project the authorized page without loading attachments or policy aggregates.
+		// Dynamic group rules still need the employee for dated policy resolution.
+		using var tracking = employeeLeaveRepository.DisableTracking();
+		var query = await employeeLeaveRepository.GetQueryableAsync();
+		var rows = await asyncExecuter.ToListAsync(
+			query.Where(x => pageIds.Contains(x.Id)).Select(LeaveManagementProjection.Row));
+
+		var order = pageIds.Select((id, index) => (id, index)).ToDictionary(t => t.id, t => t.index);
+		return rows.OrderBy(row => order[row.Id]).ToList();
+	}
+
+	private async Task<LeaveRequestDetailsDto> MapToDetailsDtoAsync(LeaveManagementPageRow leave)
 	{
 		var submitterLookup = await leaveSubmitterResolver.ResolveByCreatorIdsAsync(
 			leave.CreatorId.HasValue
@@ -144,7 +149,7 @@ public partial class LeaveManagementReader(
 		return LeaveManagementProjection.ToDetailsDto(leave, submitter, units);
 	}
 
-	private async Task<Dictionary<Guid, LeaveManagementUnits>> BuildUnitLookupAsync(IReadOnlyCollection<EmployeeLeave> leaves)
+	private async Task<Dictionary<Guid, LeaveManagementUnits>> BuildUnitLookupAsync(IReadOnlyCollection<LeaveManagementPageRow> leaves)
 	{
 		using var batch = readSafeLeaveUnitResolver.BeginReadBatch(
 			leaves.Select(leave => leave.Employee).OfType<Employee>().DistinctBy(employee => employee.Id));
@@ -159,7 +164,7 @@ public partial class LeaveManagementReader(
 	}
 
 	private async Task<LeaveManagementUnits> ResolveUnitsAsync(
-		EmployeeLeave leave,
+		LeaveManagementPageRow leave,
 		IDictionary<ReadSafeLeaveUnitCacheKey, decimal>? unitCache = null)
 	{
 		var totalDays = await readSafeLeaveUnitResolver.CalculateUnitsForReadAsync(
@@ -167,7 +172,7 @@ public partial class LeaveManagementReader(
 			leave.StartDate.DateTime,
 			leave.EndDate.DateTime,
 			leave.HalfDay,
-			leave.LeavePolicy?.AcademicYearId,
+			leave.AcademicYearId,
 			unitCache);
 		var approvedUnits = leave.Status == EmployeeLeaveStatusType.Approved
 			? leave.ApprovedLeaveUnits

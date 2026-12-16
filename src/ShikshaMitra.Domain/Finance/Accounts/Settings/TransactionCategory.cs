@@ -149,7 +149,7 @@ public class TransactionCategory : FullAuditedAggregateRoot<Guid>, IMultiTenant
 			CategoryType == TransactionType.Income
 				? AccountSettingConsts.MaxIncomeCategoryNameLength
 				: AccountSettingConsts.MaxNameLength);
-		NormalizedName = AccountSettingConsts.NormalizeName(Name);
+		NormalizedName = AccountSettingConsts.NormalizeCategoryName(Name);
 		Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
 		DefaultAccountHeadId = defaultAccountHeadId;
 		EffectiveFrom = effectiveFrom;

@@ -193,10 +193,11 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 	{
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(input.CampaignType, input.TemplateId);
 		var campaign = new CommunicationCampaign(GuidGenerator.Create(), CurrentTenant.Id);
+		await ValidateAnnouncementDraftTimingAsync(input);
 		await ApplySettingReferencesAsync(campaign, input);
 		ApplyCampaignInput(campaign, input);
 
-		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition, campaign.AcademicYearId);
+		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition, campaign.AcademicYearId, rejectInvalidScope: true);
 		campaign.RecipientCount = preview.TotalRecipientCount;
 		campaign.EligibleRecipientCount = preview.EligibleRecipientCount;
 		campaign.BlockedRecipientCount = preview.BlockedRecipientCount;
@@ -236,9 +237,10 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		}
 
 		RequireCampaignUpdateYear(campaign.AcademicYearId, input);
+		await ValidateAnnouncementDraftTimingAsync(input);
 		await ApplySettingReferencesAsync(campaign, input);
 		ApplyCampaignInput(campaign, input);
-		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition, campaign.AcademicYearId);
+		var preview = await BuildAudiencePreviewAsync(input.AudienceDefinition, campaign.AcademicYearId, rejectInvalidScope: true);
 		campaign.RecipientCount = preview.TotalRecipientCount;
 		campaign.EligibleRecipientCount = preview.EligibleRecipientCount;
 		campaign.BlockedRecipientCount = preview.BlockedRecipientCount;
@@ -361,6 +363,18 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 	private async Task<CommunicationCampaignDto> PublishCampaignCoreAsync(CommunicationCampaign campaign, string? privateLink = null, Guid? relatedInquiryId = null)
 	{
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
+		if (string.Equals(campaign.CampaignType, "Announcement", StringComparison.OrdinalIgnoreCase))
+		{
+			if (campaign.SourceModule == CommunicationSourceModule.Manual && campaign.AcademicYearId.HasValue)
+				await ValidateAnnouncementTimingAsync(campaign.AcademicYearId, campaign.ScheduledAt, campaign.DueAt);
+
+			var now = DateTimeOffset.UtcNow;
+			if (campaign.DueAt <= now)
+				throw new BusinessException("Communication:AnnouncementDueTimePassed");
+			if (campaign.ScheduledAt > now)
+				throw new BusinessException("Communication:AnnouncementPublishTimeNotReached");
+		}
+
 		if (campaign.SourceEntityType == ParentRegistrationSource && privateLink == null)
 			throw new BusinessException("Communication:UseParentRegistrationDelivery");
 		if (campaign.PublishedAt.HasValue || await HasCampaignHistoryAsync(campaign.Id))
@@ -411,6 +425,22 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 
 		await ValidateTemplateApprovalAsync(campaign, providers.Values);
 
+		var gateways = channels.ToDictionary(channel => channel, channel => GetGateway(channel, providers[channel].ProviderName));
+		var formats = IsAnnouncementCampaign(campaign.CampaignType) ? ReadAnnouncementFormats(campaign.AudienceDefinitionJson) : null;
+		var formatValues = formats == null ? null : new AnnouncementFormatValues(campaign.Title,
+			AnnouncementFormatRenderer.PlainMessage(campaign.Body), NormalizeAnnouncementLink(campaign.LinkUrl), campaign.ScheduledAt,
+			campaign.DueAt, "Aarav Shah", AnnouncementSchoolTimeZone);
+		if (formatValues != null)
+		{
+			var configured = await ReadNotificationChannelsAsync();
+			var unavailable = channels.Where(channel => !configured.Contains(channel) ||
+				gateways[channel] is QueueOnlyCommunicationChannelGateway).ToList();
+			if (unavailable.Count > 0)
+				throw new UserFriendlyException($"Announcement delivery is unavailable for {string.Join(", ", unavailable.Select(NotificationChannelLabel))}.",
+					code: "Communication:AnnouncementDeliveryUnavailable");
+			ValidateRenderedAnnouncementFormats(channels, formats!, formatValues, requireContent: true);
+		}
+
 		var recipients = resolution.Recipients;
 		foreach (var recipient in recipients)
 		{
@@ -418,6 +448,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		}
 
 		var attempts = new List<DeliveryAttempt>();
+		var sentAnnouncementDestinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var recipient in recipients)
 		{
 			foreach (var channel in channels)
@@ -429,10 +460,15 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 					RecipientSnapshotId = recipient.Id,
 					Channel = channel,
 					ProviderName = provider.ProviderName,
-					Destination = ResolveDestination(recipient, channel),
+					Destination = audience.AnnouncementAudienceMode != null
+						? ResolveAnnouncementDestination(recipient, channel) : ResolveDestination(recipient, channel),
 					QueuedAt = DateTimeOffset.UtcNow,
 					CurrencyCode = "INR"
 				};
+
+				var destinationKey = $"{channel}:{attempt.Destination}";
+				if (audience.AnnouncementAudienceMode != null && sentAnnouncementDestinations.Contains(destinationKey))
+					continue;
 
 				if (attempt.Destination.IsNullOrWhiteSpace())
 				{
@@ -449,19 +485,29 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				}
 				else
 				{
-					var sendResult = await GetGateway(channel, provider.ProviderName).SendAsync(new CommunicationSendRequest
+					var rendered = formatValues == null ? null : AnnouncementFormatRenderer.Render(channel,
+						formats!.Find(format => format.Channel == channel), formatValues with { RecipientName = recipient.DisplayName },
+						preview: false, requireContent: true);
+					if (rendered?.Errors.Count > 0)
+					{
+						MarkAttemptSkipped(attempt, "ANNOUNCEMENT_FORMAT_INVALID", string.Join(" ", rendered.Errors));
+						attempts.Add(attempt);
+						await _deliveryAttemptRepository.InsertAsync(attempt);
+						continue;
+					}
+					var sendResult = await gateways[channel].SendAsync(new CommunicationSendRequest
 					{
 						CampaignId = campaign.Id,
 						RecipientSnapshotId = recipient.Id,
 						Channel = channel,
 						ProviderName = provider.ProviderName,
 						Destination = attempt.Destination,
-						Subject = campaign.Subject,
-						Body = campaign.Body,
+						Subject = rendered == null ? campaign.Subject : rendered.Subject,
+						Body = rendered?.Body ?? campaign.Body,
 						HtmlBody = campaign.SourceEntityType == ParentRegistrationSource && privateLink != null &&
 							string.Equals(provider.ProviderName.Trim(), "SMTP", StringComparison.OrdinalIgnoreCase)
 							? ParentRegistrationEmailContent.Html(recipient.DisplayName, campaign.SourceReference, privateLink) : null,
-						LinkUrl = privateLink ?? campaign.LinkUrl,
+						LinkUrl = rendered == null ? privateLink ?? campaign.LinkUrl : null,
 						LanguageCode = recipient.PreferredLanguageCode.IsNullOrWhiteSpace() ? campaign.LanguageCode : recipient.PreferredLanguageCode,
 						AttemptNumber = attempt.AttemptNumber
 					});
@@ -474,6 +520,9 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 					attempt.CurrencyCode = sendResult.CurrencyCode;
 					attempt.QueuedAt = sendResult.QueuedAt ?? attempt.QueuedAt;
 					attempt.SentAt = sendResult.SentAt;
+					if (audience.AnnouncementAudienceMode != null &&
+						attempt.Status is CommunicationDeliveryStatus.Delivered or CommunicationDeliveryStatus.Sent or CommunicationDeliveryStatus.Queued)
+						sentAnnouncementDestinations.Add(destinationKey);
 				}
 
 				attempts.Add(attempt);
@@ -559,6 +608,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			LinkUrl = campaign.LinkUrl,
 			LanguageCode = campaign.LanguageCode,
 			ScheduledAt = campaign.ScheduledAt,
+			DueAt = campaign.DueAt,
 			RequiresAcknowledgement = campaign.RequiresAcknowledgement
 		};
 
@@ -1065,13 +1115,19 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.Body = input.Body;
 		campaign.ApprovalRequired = input.ApprovalRequired;
 		campaign.TemplateId = input.TemplateId;
-		campaign.AudienceDefinitionJson = Serialize(input.AudienceDefinition);
+		if (campaign.SourceModule == CommunicationSourceModule.Manual &&
+			string.Equals(campaign.CampaignType, "Announcement", StringComparison.OrdinalIgnoreCase))
+			ValidateAnnouncementMessage(input);
+		campaign.AudienceDefinitionJson = StoreCampaignConfiguration(input, campaign.AudienceDefinitionJson);
 		campaign.ChannelsJson = Serialize(input.Channels.Distinct().ToList());
 		campaign.FallbackOrderJson = Serialize(input.FallbackOrder.Distinct().ToList());
 		campaign.AttachmentsJson = Serialize(input.Attachments);
 		campaign.LinkUrl = input.LinkUrl;
 		campaign.LanguageCode = input.LanguageCode.IsNullOrWhiteSpace() ? "en" : input.LanguageCode.Trim();
-		campaign.ScheduledAt = input.ScheduledAt;
+		campaign.ScheduledAt = input.ScheduledAt?.ToUniversalTime();
+		campaign.DueAt = string.Equals(campaign.CampaignType, "Announcement", StringComparison.OrdinalIgnoreCase)
+			? input.DueAt?.ToUniversalTime() : null;
+
 		campaign.RequiresAcknowledgement = input.RequiresAcknowledgement;
 	}
 
@@ -1148,12 +1204,15 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			TemplateId = campaign.TemplateId,
 			AnnouncementTypeId = campaign.AnnouncementTypeId,
 			AudienceDefinition = Deserialize(campaign.AudienceDefinitionJson, new CommunicationAudienceDefinitionDto()),
+			ChannelFormats = IsAnnouncementCampaign(campaign.CampaignType) ? ReadAnnouncementFormats(campaign.AudienceDefinitionJson) : null,
 			Channels = Deserialize(campaign.ChannelsJson, new List<CommunicationChannelType>()),
 			FallbackOrder = Deserialize(campaign.FallbackOrderJson, new List<CommunicationChannelType>()),
 			Attachments = Deserialize(campaign.AttachmentsJson, new List<CommunicationAttachmentDto>()),
 			LinkUrl = campaign.LinkUrl,
 			LanguageCode = campaign.LanguageCode,
 			ScheduledAt = campaign.ScheduledAt,
+			DueAt = campaign.DueAt,
+			AnnouncementStatus = campaign.GetAnnouncementStatus(DateTimeOffset.UtcNow),
 			PublishedAt = campaign.PublishedAt,
 			RequiresAcknowledgement = campaign.RequiresAcknowledgement,
 			RecipientCount = campaign.RecipientCount,
@@ -1375,9 +1434,13 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		}
 	}
 
-	private async Task<CommunicationAudiencePreviewDto> BuildAudiencePreviewAsync(CommunicationAudienceDefinitionDto input, Guid? academicYearId = null)
+	private async Task<CommunicationAudiencePreviewDto> BuildAudiencePreviewAsync(CommunicationAudienceDefinitionDto input, Guid? academicYearId = null, bool rejectInvalidScope = false)
 	{
 		var resolution = await ResolveAcademicAudienceAsync(Guid.Empty, input, academicYearId);
+		if (rejectInvalidScope && resolution.HasInvalidAcademicScope)
+			throw new UserFriendlyException("Choose academic filters from the selected year and their parent levels.",
+				code: "Communication:AnnouncementAudienceScopeInvalid");
+
 		var total = resolution.Recipients.Count;
 		var blocked = resolution.Recipients.Count(x => !x.IsEligible);
 

@@ -1,15 +1,66 @@
 using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.Employees;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
+internal sealed class LeaveManagementPageRow
+{
+	public required Guid Id { get; init; }
+	public required int PublicId { get; init; }
+	public required Guid? CreatorId { get; init; }
+	public required DateTime CreationTime { get; init; }
+	public required Guid EmployeeId { get; init; }
+	public required Employee? Employee { get; init; }
+	public required Guid LeavePolicyId { get; init; }
+	public required Guid? AcademicYearId { get; init; }
+	public required string? AcademicYearName { get; init; }
+	public required LeavePaidType PaidType { get; init; }
+	public required DateTimeOffset StartDate { get; init; }
+	public required DateTimeOffset EndDate { get; init; }
+	public required DateOnly StartDateOnly { get; init; }
+	public required DateOnly EndDateOnly { get; init; }
+	public required bool HalfDay { get; init; }
+	public required decimal ApprovedLeaveUnits { get; init; }
+	public required string? Description { get; init; }
+	public required string? RejectionReason { get; init; }
+	public required EmployeeLeaveStatusType Status { get; init; }
+	public required bool HasAttachment { get; init; }
+}
+
 internal static class LeaveManagementProjection
 {
+	public static readonly Expression<Func<EmployeeLeave, LeaveManagementPageRow>> Row = x =>
+		new LeaveManagementPageRow
+		{
+			Id = x.Id,
+			PublicId = x.PublicId,
+			CreatorId = x.CreatorId,
+			CreationTime = x.CreationTime,
+			EmployeeId = x.EmployeeId,
+			Employee = x.Employee,
+			LeavePolicyId = x.LeavePolicyId,
+			AcademicYearId = x.LeavePolicy != null ? x.LeavePolicy.AcademicYearId : null,
+			AcademicYearName = x.LeavePolicy != null && x.LeavePolicy.AcademicYear != null ? x.LeavePolicy.AcademicYear.Name : null,
+			PaidType = x.PaidType,
+			StartDate = x.StartDate,
+			EndDate = x.EndDate,
+			StartDateOnly = x.StartDateOnly,
+			EndDateOnly = x.EndDateOnly,
+			HalfDay = x.HalfDay,
+			ApprovedLeaveUnits = x.ApprovedLeaveUnits,
+			Description = x.Description,
+			RejectionReason = x.RejectionReason,
+			Status = x.Status,
+			HasAttachment = x.Attachment != null
+		};
+
 	public static LeaveManagementDto ToManagementDto(
-		EmployeeLeave leave,
+		LeaveManagementPageRow leave,
 		(string Name, string? EmployeeCode) submitter,
 		LeaveManagementUnits units) =>
 		new()
@@ -29,14 +80,14 @@ internal static class LeaveManagementProjection
 			HalfDay = leave.HalfDay,
 			HalfDaySession = leave.HalfDaySession,
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
-			MediumStageName = leave.LeavePolicy?.AcademicYear?.Name ?? "",
+			MediumStageName = leave.AcademicYearName ?? "",
 			Description = leave.Description ?? "",
 			Remarks = leave.RejectionReason,
 			Status = ToApiStatus(leave.Status)
 		};
 
 	public static LeaveManagementCalendarItemDto ToCalendarItemDto(
-		EmployeeLeave leave,
+		LeaveManagementPageRow leave,
 		IReadOnlyDictionary<Guid, (Guid MediumStageId, string MediumStageName)> employeeMediumStageLookup,
 		LeaveManagementUnits units)
 	{
@@ -68,15 +119,15 @@ internal static class LeaveManagementProjection
 	}
 
 	public static LeaveRequestDetailsDto ToDetailsDto(
-		EmployeeLeave leave,
+		LeaveManagementPageRow leave,
 		(string Name, string? EmployeeCode) submitter,
 		LeaveManagementUnits units) =>
 		new()
 		{
 			Id = leave.Id,
 			PublicId = leave.PublicId,
-			MediumStageId = leave.LeavePolicy?.AcademicYearId ?? Guid.Empty,
-			MediumStageName = leave.LeavePolicy?.AcademicYear?.Name ?? "",
+			MediumStageId = leave.AcademicYearId ?? Guid.Empty,
+			MediumStageName = leave.AcademicYearName ?? "",
 			EmployeeId = leave.EmployeeId,
 			EmployeeName = leave.Employee?.EmployeeNameWithFather ?? "Unknown",
 			EmployeeCode = leave.Employee?.EmployeeCode ?? "Unknown",
@@ -91,7 +142,7 @@ internal static class LeaveManagementProjection
 			HalfDaySession = leave.HalfDaySession,
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
 			Description = leave.Description ?? "",
-			AttachmentUrl = leave.Attachment != null ? $"/api/leave-management/{leave.Id}/attachment" : null,
+			AttachmentUrl = leave.HasAttachment ? $"/api/leave-management/{leave.Id}/attachment" : null,
 			Remarks = leave.RejectionReason,
 			Status = ToApiStatus(leave.Status)
 		};

@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-13
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -94,6 +94,21 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 
 Employee create and update flows must protect email, mobile, date of birth, date of joining, role, and academic scope consistency.
 
+Transport Staff reuses the HR employee document record. Its scoped
+`/api/transport/staff/employee-documents` checklist reads only document types allowed for the transport role.
+Schools can map HR document setting IDs using the role arrays
+`Transport:StaffDocuments:{tenantId}:Driver` and `Transport:StaffDocuments:{tenantId}:Conductor`.
+The default Driver checklist reuses an existing driving licence type. A school with no matching type
+gets one optional HR document type during its first authorized Driver licence upload. Conductor
+uses the school mapping. Missing requirements remain advisory during route assignment.
+Transport upload requires the existing Transport Staff permission plus
+`ShikshaMitra.Module.Transport.TransportStaffManagement.UploadDocuments` or authorized HR document editing.
+File preview continues to require HR employee document read access and employee scope.
+The checklist returns `schoolDate` for the licence expiry picker. Driver saves reject a licence
+number used by another employee in the school (`TR:Staff:050009`), ignoring case, spaces and
+hyphens. A new or changed expiry must be on or after the school date (`TR:Staff:050010`). Updates
+to other fields may keep the same driver, licence number and historical expiry date.
+
 The deactivation check returns reporting-manager eligibility and advisory `libraryClearanceStatus` and `libraryOutstandingLoanCount`. Library totals require exact `Library.LibraryMembers.View` and school-wide scope. Narrow assignments receive Limited with their permitted count. Restricted returns a null count. HR's existing `canDeactivate` decision continues to enforce the direct-report rule. Library staff process physical returns through the original loan.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
@@ -124,6 +139,8 @@ For `PUT /api/employees/{id}/personal-info`, omitted `designation`, `qualificati
 An explicit `null` or empty string clears only the supplied field; a supplied nonempty value replaces it.
 Presence is tracked independently per field through JSON binding, contract mapping, and the application service; all other personal-info field semantics and create behavior stay unchanged.
 Generic personal-information updates still reject email changes with HR:Employee:010034.
+A generic Identity update that would disconnect the linked staff email returns HTTP 403.
+The controlled account-email endpoint is required for this change.
 The controlled account-email GET returns userId, employeeEmail, accountEmail, userName and a concurrencyToken covering both records.
 PUT requires email, a 5-512 character reason, confirmEmployeeVerified=true, that concurrencyToken and a non-empty idempotencyKey.
 It validates the unique same-tenant employee-account link and rejects duplicate employee or Identity addresses and duplicate email-based usernames.
@@ -164,6 +181,12 @@ Approved half-day leave removes one-half attendance unit but leaves the unrecord
 A stored attendance row suppresses the same-day leave overlay in HR dashboard totals and trend points.
 
 ### Application work assignment
+
+Invitation creation checks the trimmed, case-insensitive email against existing staff and open applications within the current school.
+Competing invitations for that address share a PostgreSQL transaction lock until the winning insert commits.
+The duplicate receives HTTP 400 with `HR:Employee:010409`.
+Another school may invite the same address independently.
+Email delivery runs after the insert commits.
 
 Invitation creation accepts optional `workAssignment`: `mode` is `specificOrganizations`, `schoolWide`, or `decideLater`. Specific work requires `academicYearId` and 1–100 unique `organizationIds`, using stage IDs from the actor/tenant/year-scoped `/api/app/academic-organization-options` catalogue. Other modes require no year and an empty ID list. Unknown, duplicate, empty, foreign, unavailable, or out-of-scope choices are rejected before invitation persistence/email.
 
@@ -207,6 +230,15 @@ Restricted operators can import employees assigned to an accessible stage for th
 Existing attendance assigned to an inaccessible stage is excluded from preview and cannot be overwritten.
 Preview reports out-of-scope codes as unknown, and confirmation rejects the entire batch if a cached target is no longer in scope.
 
+Automated run and payroll import log lists require current HR scope and filter batches before counting and paging.
+Delegated staff can open a batch containing at least one visible staff code and see only rows matching their current scope.
+Counts describe the batch, while error and warning summaries require full batch visibility.
+List and detail responses include `hasFullBatchScope` for error downloads and whole-batch lock changes, and `canDownloadFile` for file downloads.
+These flags supplement the endpoint action grants.
+Only school-wide operators can download an original upload because it may contain unparsed columns or worksheets.
+Generated files, error reports and lock changes require visibility of every row, including unresolved codes, which are visible only school-wide.
+Confirmation, row edits and lock changes acquire the tenant payroll lock before reading batch state.
+
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
@@ -238,11 +270,18 @@ Every operation also requires school-wide HR scope in the current tenant.
 
 | Operation | Permission |
 |---|---|
-| List by academic year or get by run ID | `HR.LeaveManagement.Setting.LeavePolicy.View` |
+| List or page by academic year, get by run ID, or export staff rows | `HR.LeaveManagement.Setting.LeavePolicy.View` |
 | Generate or refresh a preview | `HR.LeaveManagement.Setting.LeavePolicy.Edit` |
 | Finalize a reviewed run | `HR.PayrollManagement.RunPayroll.Adjustments` |
 
-The draft detail and preview responses include an opaque `reviewToken` for the reviewed items.
+Use GET /page with academicYearId, skipCount, and maxResultCount to get the whole-run totals and one staff page.
+The default page size is 25 and the limit is 100.
+A year without a run returns JSON null.
+GET /{runId}/export returns the matching staff rows without paging.
+Both reads accept blockedOnly, sortBy, and descending.
+Preview and finalize accept summaryOnly=true to return the run summary without staff rows.
+The paged review token identifies the saved draft and is independent of pagination, sorting and the blocked-only filter.
+The draft detail and full preview responses include an opaque `reviewToken` for the reviewed items.
 Send it in the JSON body of `POST /{runId}/finalize`.
 A stale token or changed payout, carry-forward, or other reviewed staff result returns HTTP 409 with `HR:Leave:020044` and writes no settlement.
 Refresh the preview, review the new results, and submit its token.
@@ -640,6 +679,18 @@ The combined `/api/hr/dashboard/summary` route is retired, and Main preview read
 Scheduled refreshes ignore existing Main snapshots and create only Attendance and Payroll previews.
 Existing snapshot history remains stored, and separate attendance and payroll preview workflows remain supported.
 
+### Saved dashboard previews
+
+`GET /api/hr/dashboard/previews/{key}` and `POST /api/hr/dashboard/previews/{key}/refresh` require `HR.Dashboard.View`, the corresponding Attendance or Payroll dashboard View permission and staff scope.
+Attendance reads only active staff and the seven-day attendance and approved-leave window.
+Payroll uses the IST school month and the latest successful saved run matching the eligible employee set, validating its academic year when supplied, calculation version, current input revision and exact row coverage.
+The refresh reads review markers and finalized or paid slips without calculating payroll or modifying payroll records.
+Fully issued months need no working run.
+Missing, incomplete or stale payroll data produces `Failed` with `isStale=true` and a safe diagnostic.
+Failure retains the prior payload and last successful timestamp when available.
+Automatic retries wait five minutes per tenant, dashboard and staff scope.
+An explicit refresh can retry sooner.
+
 ## Error and contract rules
 
 Use business exceptions with stable HR error codes for domain failures.
@@ -957,6 +1008,10 @@ Operational criteria and complete table exports share `HrTableExportSources` and
 The table count reflects matching rows. Other owning-reader business summary metadata retains its canonical domain scope (for example the selected payroll/calculation month); table header criteria do not recalculate payroll or statutory business totals. Salary totals explicitly labeled for displayed rows are recomputed for the displayed matching page.
 
 ## Employee work shift APIs
+
+The `hr-shifts` operational table query and export include `isActive` as Active or Inactive alongside the shift name and times.
+Status criteria apply before pagination within the current school and require HR shift View.
+Lookup access alone does not grant table access.
 
 | Method | Endpoint | Required action |
 | --- | --- | --- |

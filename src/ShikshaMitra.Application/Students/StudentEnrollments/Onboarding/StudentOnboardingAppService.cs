@@ -893,10 +893,11 @@ public partial class StudentOnboardingAppService
 			item.DivisionId == onboardingCase.DivisionId && item.RollNumber == onboardingCase.RollNumber && item.IsActive))
 			throw new BusinessException(StudentOnboardingErrorCodes.RollNumberDuplicate);
 
-		DateTime? admissionEffectiveDate = reviewedReturn
-			? null
-			: ((await applicationRepository.GetAsync(onboardingCase.ApplicationId)).GetJoiningDate() ??
-				ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(now));
+		var application = reviewedReturn ? null : await applicationRepository.GetAsync(onboardingCase.ApplicationId);
+		var admissionEffectiveDate = application == null ? (DateTime?)null :
+			application.GetJoiningDate() ?? ShikshaMitra.Students.StudentEnrollments.Admissions.AdmissionCycleWindowEvaluator.GetInstitutionDate(now);
+		var prepareDeferredSelection = application != null && application.GetFeeCollectionDeferral() != null &&
+			application.GetFeeSelection() is { } feeSelection && feeSelection.OwnerStageId != onboardingCase.Id;
 		var enrollment = reviewedReturn
 			? await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Students.Records.StudentRecordAdmissionReturnService>().ActivateEnrollmentAsync(onboardingCase)
 			: StudentEnrollment.Create(GuidGenerator.Create(), CurrentTenant.Id, student.Id, onboardingCase.AcademicYearId,
@@ -922,7 +923,7 @@ public partial class StudentOnboardingAppService
 		await AddEventAsync(id, "Activated", "Enrollment activated. Complete the requested app access setup.");
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		await LazyServiceProvider.LazyGetRequiredService<ShikshaMitra.Finance.Fees.Collections.IAdmissionFinanceIntegration>()
-			.BindActivatedStudentAsync(onboardingCase.ApplicationId, onboardingCase.StudentId, enrollment.Id);
+			.BindActivatedStudentAsync(onboardingCase.ApplicationId, onboardingCase.StudentId, enrollment.Id, prepareDeferredSelection);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return await MapCaseAsync(onboardingCase, true);
 	}

@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR;
-using ShikshaMitra.HR.Employees;
-using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -18,24 +16,23 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 [RemoteService(false)]
 public class AttendanceImportLogReader(
 	IRepository<AttendanceImportBatch, Guid> attendanceImportBatchRepository,
-	IRepository<AttendanceImportRow, Guid> attendanceImportRowRepository,
 	ISalarySlipRepository salarySlipRepository,
 	AttendanceImportEmployeeResolver employeeResolver,
-	IUserScopeService scopes, HrEmployeeScopeQueryService staffScopes)
+	AttendanceImportLogAccessService access)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<PagedResultDto<AttendanceImportLogListItemDto>> GetListAsync(GetAttendanceImportLogListInput input)
 	{
 		AttendanceImportLogPaging.Validate(input.SkipCount, input.MaxResultCount, maxUpperBound: 200);
 
-		var query = await attendanceImportBatchRepository.GetQueryableAsync();
+		var query = await access.GetVisibleBatchesAsync();
 
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim();
 			query = query.Where(x =>
-				x.FileName.Contains(search) ||
-				x.ImportedByName.Contains(search));
+				x.Batch.FileName.Contains(search) ||
+				x.Batch.ImportedByName.Contains(search));
 		}
 
 		if (!string.IsNullOrWhiteSpace(input.PayrollMonth))
@@ -47,7 +44,7 @@ public class AttendanceImportLogReader(
 					.WithData("acceptedFormats", "YYYY-MM, MMMM-YYYY, or date-like values");
 			}
 
-			query = query.Where(x => x.PayrollMonthYear == normalizedPayrollMonth);
+			query = query.Where(x => x.Batch.PayrollMonthYear == normalizedPayrollMonth);
 		}
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
@@ -55,7 +52,8 @@ public class AttendanceImportLogReader(
 		var maxResultCount = input.MaxResultCount <= 0 ? 50 : input.MaxResultCount;
 		var items = await AsyncExecuter.ToListAsync(
 			query
-				.OrderByDescending(x => x.ImportedAt)
+				.OrderByDescending(x => x.Batch.ImportedAt)
+				.ThenBy(x => x.Batch.Id)
 				.Skip(skipCount)
 				.Take(maxResultCount));
 
@@ -67,8 +65,7 @@ public class AttendanceImportLogReader(
 
 	public async Task<AttendanceImportLogDetailDto> GetAsync(Guid importId)
 	{
-		var entity = await attendanceImportBatchRepository.FindAsync(importId)
-			?? throw new EntityNotFoundException(typeof(AttendanceImportBatch), importId);
+		var entity = await access.GetVisibleBatchAsync(importId);
 
 		var finalizedMonthLookup = await BuildFinalizedMonthLookupAsync([entity]);
 		return AttendanceImportLogProjection.ToDetailDto(entity, finalizedMonthLookup);
@@ -78,30 +75,17 @@ public class AttendanceImportLogReader(
 	{
 		AttendanceImportLogPaging.Validate(input.SkipCount, input.MaxResultCount, maxUpperBound: 500);
 
-		var batch = await attendanceImportBatchRepository.FindAsync(importId)
+		_ = await attendanceImportBatchRepository.FindAsync(importId)
 			?? throw new EntityNotFoundException(typeof(AttendanceImportBatch), importId);
 
-		var query = await attendanceImportRowRepository.GetQueryableAsync();
-		query = query.Where(x => x.BatchId == importId);
-		var scope = await scopes.GetUserScopeAsync(CurrentUser.Id ?? throw new Volo.Abp.Authorization.AbpAuthorizationException());
-		if (!HrUserScopeAccess.HasHrWideAccess(scope))
-		{
-			staffScopes.EnsureHasConcreteHrAccess(scope, nameof(GetRowsAsync));
-			var authorized = await staffScopes.BuildScopedEmployeeQueryAsync(scope);
-			query = query.Where(row => (from employee in authorized
-				where employee.EmployeeCode != null
-				let normalizedEmployeeCode = employee.EmployeeCode!.ToUpper()
-				let normalizedImportCode = row.EmployeeCode.ToUpper()
-				where normalizedEmployeeCode == normalizedImportCode
-				select employee).Any());
-		}
-
+		var query = await access.GetVisibleRowsAsync(importId);
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var skipCount = Math.Max(0, input.SkipCount);
 		var maxResultCount = input.MaxResultCount <= 0 ? 50 : input.MaxResultCount;
 		var items = await AsyncExecuter.ToListAsync(
 			query
 				.OrderBy(x => x.RowNumber)
+				.ThenBy(x => x.Id)
 				.Skip(skipCount)
 				.Take(maxResultCount));
 		var employeeLookup = await employeeResolver.BuildLookupByCodeAsync(items);
@@ -111,20 +95,23 @@ public class AttendanceImportLogReader(
 			items.Select(row => AttendanceImportLogProjection.ToRowDto(row, employeeLookup)).ToList());
 	}
 
-	private async Task<Dictionary<string, bool>> BuildFinalizedMonthLookupAsync(IEnumerable<AttendanceImportBatch> items)
+	private async Task<HashSet<string>> BuildFinalizedMonthLookupAsync(IEnumerable<ScopedImportBatch> items)
 	{
-		var monthYears = items
-			.Select(x => x.PayrollMonthYear)
-			.Where(x => !string.IsNullOrWhiteSpace(x))
+		var months = items
+			.Where(x => x.Batch.Status == AttendanceImportBatchStatus.Confirmed)
+			.Select(x => x.Batch.PayrollMonthYear)
+			.Where(month => !string.IsNullOrWhiteSpace(month))
 			.Distinct(StringComparer.OrdinalIgnoreCase)
-			.ToList();
+			.ToArray();
+		if (months.Length == 0)
+			return [];
 
-		var result = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-		foreach (var monthYear in monthYears)
-		{
-			result[monthYear!] = await salarySlipRepository.HasFinalizedSlipsForMonthAsync(monthYear!);
-		}
-
-		return result;
+		var slips = await salarySlipRepository.GetQueryableAsync();
+		var locked = await AsyncExecuter.ToListAsync(slips
+			.Where(slip => Enumerable.Contains(months, slip.MonthYear) &&
+				(slip.Status == SalarySlipStatus.Finalized || slip.Status == SalarySlipStatus.Paid))
+			.Select(slip => slip.MonthYear)
+			.Distinct());
+		return locked.ToHashSet(StringComparer.OrdinalIgnoreCase);
 	}
 }

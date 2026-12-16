@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Volo.Abp.Application.Dtos;
 
@@ -35,6 +36,10 @@ public class TransportStaffListRequestDto : TransportPagedRequestDto<TransportSt
 {
 	public TransportStaffRole? Role { get; set; }
 	public TransportStaffStatus? StaffStatus { get; set; }
+	[RegularExpression("OnFile|Pending|NotConfigured")]
+	public string? DocumentStatus { get; set; }
+	[RegularExpression("Expired|ExpiringSoon|Current|NoExpiry")]
+	public string? LicenceStatus { get; set; }
 }
 
 public class TransportStaffOptionsRequestDto
@@ -171,6 +176,7 @@ public class TransportRouteDto : AuditedEntityDto<Guid>
 	public TransportRecordStatus Status { get; set; }
 	public int Stops { get; set; }
 	public string PublicationStatus { get; set; } = "Legacy";
+	public string? ServiceDirection { get; set; }
 	public int ScheduledTripCount { get; set; }
 	public int Capacity { get; set; }
 	public int Students { get; set; }
@@ -235,6 +241,8 @@ public class ChangeTransportStatusDto
 
 public class TransportStaffDto : AuditedEntityDto<Guid>
 {
+	public string DocumentStatus { get; set; } = "NotConfigured";
+	public string LicenceStatus { get; set; } = "NoExpiry";
 	public Guid AcademicMediumId { get; set; }
 	public Guid EmployeeId { get; set; }
 	public string EmployeeCode { get; set; } = string.Empty;
@@ -468,6 +476,10 @@ public class TransportVehicleDto : AuditedEntityDto<Guid>
 	public string? SchoolAssignedNo { get; set; }
 	public string? SchoolAssignedNumber { get; set; }
 	public string Owner { get; set; } = string.Empty;
+	public string? OwnershipType { get; set; }
+	public Guid? TransportProviderId { get; set; }
+	public string? TransportProviderName { get; set; }
+	public string? RegisteredOwnerName { get; set; }
 	public Guid FuelTypeId { get; set; }
 	public string FuelType { get; set; } = string.Empty;
 	public bool IsAc { get; set; }
@@ -494,7 +506,7 @@ public class CreateUpdateTransportVehicleDto
 	public int SeatingCapacity { get; set; }
 	public string VehicleColor { get; set; } = string.Empty;
 	public string? SchoolAssignedNo { get; set; }
-	public string Owner { get; set; } = string.Empty;
+	public string? Owner { get; set; }
 	public Guid FuelTypeId { get; set; }
 	public bool IsAc { get; set; }
 	public string? Description { get; set; }

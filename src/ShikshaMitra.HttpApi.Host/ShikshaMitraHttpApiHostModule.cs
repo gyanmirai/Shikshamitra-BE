@@ -557,6 +557,8 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			// app.UseDevAutoAuth();
 		}
 
+		var timeRequestPhases = ApiRequestTimingCheckpoints.IsEnabled(configuration, env);
+		if (timeRequestPhases) ApiRequestTimingCheckpoints.BeforeAuth(app);
 		app.UseAuthentication();
 		app.UseAbpOpenIddictValidation();
 
@@ -575,6 +577,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 			return next(httpContext);
 		});
 		app.UseAuthorization();
+		if (timeRequestPhases) ApiRequestTimingCheckpoints.AfterAuth(app);
 		app.Use(next => httpContext =>
 		{
 			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(
@@ -604,6 +607,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		});
 		app.UseAuditing();
 		app.UseAbpSerilogEnrichers();
+		if (timeRequestPhases) ApiRequestTimingCheckpoints.BeforeEndpoint(app);
 		app.Use(next => httpContext =>
 		{
 			Diagnostics.ApiRequestTimingScope.Current?.RecordPayrollCheckpoint(

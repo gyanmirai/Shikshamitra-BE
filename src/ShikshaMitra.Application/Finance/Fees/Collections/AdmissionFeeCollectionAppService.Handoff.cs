@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Logging;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Accounts.Incomes;
@@ -13,6 +14,7 @@ using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Students;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.Finance.Fees.Collections;
@@ -57,16 +59,53 @@ public partial class AdmissionFeeCollectionAppService : IAdmissionFinanceIntegra
         await LinkAccountStudentAsync(source, account, studentId);
     }
 
-    public async Task BindActivatedStudentAsync(Guid applicationId, Guid studentId, Guid enrollmentId)
+    public async Task BindActivatedStudentAsync(Guid applicationId, Guid studentId, Guid enrollmentId, bool prepareDeferredSelection = false)
     {
         await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Activate);
         var account = await accounts.FindAsync(a => a.ApplicationId == applicationId);
-        if (account == null) return;
+        const string preparePermission = ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.Add;
+        if (account == null && (!prepareDeferredSelection ||
+            !await AuthorizationService.IsGrantedAsync(preparePermission) ||
+            !await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View)))
+            return;
         var source = await ContextReader.GetAsync(applicationId);
-        EnsureHandoffContext(source, account, studentId);
-        if (enrollmentId == Guid.Empty || source.EnrollmentId != enrollmentId)
+        if (enrollmentId == Guid.Empty || source.EnrollmentId != enrollmentId || source.StudentId != studentId)
             throw new BusinessException(AdmissionFeeCollectionErrorCodes.InvalidState);
+        if (account == null)
+        {
+            if (!await scope.IsRequestStudentAccessibleAsync(studentId, source.AcademicYearId, preparePermission)) return;
+            account = await PrepareDeferredAssignmentAsync(source, studentId);
+            if (account == null) return;
+        }
         await BindEnrolledStudentAsync(source, account);
+    }
+
+    private async Task<FinanceFeeAccount?> PrepareDeferredAssignmentAsync(AdmissionFinanceContext source, Guid studentId)
+    {
+        if (!source.CanCollect || !source.StructureId.HasValue ||
+            await LazyServiceProvider.LazyGetRequiredService<IRepository<StudentFeeStructure, Guid>>()
+                .AnyAsync(a => a.StudentId == studentId && a.AcademicYearId == source.AcademicYearId) ||
+            await accounts.AnyAsync(a => a.StudentId == studentId && a.AcademicYearId == source.AcademicYearId && a.AssignmentSnapshotJson != null))
+            return null;
+
+        var account = CreateAdmissionFeeAccount(source);
+        AdmissionAssignmentPreparation calculated;
+        try
+        {
+            calculated = await AssignmentCalculator.PrepareAdmissionAsync(source, account.Id, []);
+        }
+        catch (Exception error) when (error is BusinessException or EntityNotFoundException)
+        {
+            // Configuration gaps and required fee inputs must not block academic activation.
+            // No financial rows have been written. Finance can complete the selection later.
+            Logger.LogInformation(error, "Deferred fees require Finance review for admission application {ApplicationId}.", source.ApplicationId);
+            return null;
+        }
+
+        await accounts.InsertAsync(account, false);
+        await SavePreparationAsync(account, calculated);
+        await CurrentUnitOfWork!.SaveChangesAsync();
+        return account;
     }
 
     private void EnsureHandoffContext(AdmissionFinanceContext source, FinanceFeeAccount account, Guid studentId)

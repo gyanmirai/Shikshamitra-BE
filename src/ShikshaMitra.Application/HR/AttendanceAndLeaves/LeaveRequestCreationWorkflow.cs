@@ -2,6 +2,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using System;
 using System.Threading.Tasks;
@@ -18,6 +19,7 @@ public class LeaveRequestCreationWorkflow(
 	EmployeeLeaveManager employeeLeaveManager,
 	LeaveValidationService leaveValidationService,
 	IAcademicYearRepository academicYearRepository,
+	IPayrollInputRevisionStore payrollFence,
 	LeaveActorAccessService leaveActorAccessService)
 	: ApplicationService
 {
@@ -65,6 +67,9 @@ public class LeaveRequestCreationWorkflow(
 
 		var attachmentBytes = await LeaveAttachmentProcessor.ExtractAttachmentBytesAsync(attachment);
 
+		// SaveChanges takes this same tenant lock. Acquire it before the overlap and balance reads
+		// so another committed request cannot invalidate the checks before the insert.
+		await payrollFence.LockAsync();
 		var resolved = await leaveValidationService.ValidateLeaveRequestAsync(
 			targetEmployee.Id,
 			paidType,

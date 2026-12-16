@@ -19,12 +19,16 @@ public partial class FinanceScopeAccessService
 		query = query.Where(t => t.TenantId == CurrentTenant.Id && t.AcademicYearId == yearId);
 		var candidates = await AsyncExecuter.ToListAsync(query.Where(t => t.PaymentMethod == 0 &&
 			t.TransactionType == TransactionType.Expense && t.CashCollectionId.HasValue)
-			.Select(t => new { t.Id, t.ExtraProperties }));
+			.Select(t => new { t.Id, SourceId = t.CashCollectionId!.Value, t.ExtraProperties }));
 		var allocations = new Dictionary<Guid, Guid[]>();
 		var denied = new HashSet<Guid>();
 		foreach (var candidate in candidates)
 		{
-			if (!candidate.ExtraProperties.TryGetValue("CashAllocations", out var evidence)) continue;
+			if (!candidate.ExtraProperties.TryGetValue("CashAllocations", out var evidence))
+			{
+				allocations[candidate.Id] = [candidate.SourceId];
+				continue;
+			}
 			try
 			{
 				using var json = JsonDocument.Parse(evidence?.ToString() ?? "null");

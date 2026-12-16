@@ -54,10 +54,10 @@ public class HRDashboardOperationalStaffReader(
 			(!input.IsTeaching.HasValue || (x.EmployeeGroup == EmployeeGroupType.Teaching) == input.IsTeaching.Value) &&
 			(string.IsNullOrWhiteSpace(input.Department) || string.Equals(x.Department, input.Department.Trim(), StringComparison.OrdinalIgnoreCase)) &&
 			(!input.ShiftId.HasValue || effectiveShifts.GetValueOrDefault(x.Id)?.Id == input.ShiftId)).ToList();
-		return new(employees, options, stageIdsByEmployee, stageNames, shifts.ToDictionary(x => x.Id, x => x.ShiftName));
+		return new(employees, options, stageIdsByEmployee, stageNames, effectiveShifts.ToDictionary(x => x.Key, x => x.Value.ShiftName));
 	}
 
-	internal async Task<List<Employee>> LoadEmployeesAsync(
+	internal async Task<List<DashboardEmployee>> LoadEmployeesAsync(
 		UserScopeContext scope, DateOnly start, DateOnly end, Guid? academicYearId = null, Guid? stageId = null)
 	{
 		var query = await scopeQuery.BuildScopedEmployeeQueryAsync(scope, new HrEmployeeScopeOptions
@@ -68,16 +68,13 @@ public class HRDashboardOperationalStaffReader(
 			AcademicYearId = academicYearId,
 			EducationMediumStageId = stageId
 		});
-		return await executer.ToListAsync(query);
+		return await executer.ToListAsync(query.Select(DashboardEmployee.Projection));
 	}
 
-	internal async Task<Dictionary<DateOnly, List<HRDashboardStaffDto>>> ReadDaysAsync(
-		DashboardStaffPopulation population, List<DateOnly> dates)
+	internal async Task<List<HRDashboardStaffDto>> ReadDayAsync(DashboardStaffPopulation population, DateOnly date)
 	{
-		var days = await ReadClassifiedDaysAsync(dates.ToDictionary(date => date, _ => population.Employees));
-		var shifts = (await shiftResolver.LoadAsync(population.Employees.Select(x => x.Id), dates[0], dates[^1]))
-			.ToLookup(x => x.EmployeeId);
-		return days.ToDictionary(pair => pair.Key, pair => pair.Value.Select(day => new HRDashboardStaffDto
+		var days = await ReadClassifiedDaysAsync(new() { [date] = population.Employees });
+		return days[date].Select(day => new HRDashboardStaffDto
 		{
 			EmployeeId = day.Employee.Id,
 			Name = StaffName(day.Employee),
@@ -86,18 +83,18 @@ public class HRDashboardOperationalStaffReader(
 			Department = day.Employee.Department,
 			Stages = population.StageIds.GetValueOrDefault(day.Employee.Id, []).Where(population.StageNames.ContainsKey)
 				.Select(x => new HRDashboardOptionDto { Id = x, Name = population.StageNames[x] }).ToList(),
-			ShiftName = shifts[day.Employee.Id].SingleOrDefault(x => x.Covers(pair.Key))?.ShiftName,
+			ShiftName = population.ShiftNamesByEmployee.GetValueOrDefault(day.Employee.Id),
 			Status = day.Status,
 			ApprovedLeaveCoverage = day.LeaveCoverage,
 			Source = day.Record?.Source.ToString(),
 			TimeIn = day.Record?.TimeIn,
 			TimeOut = day.Record?.TimeOut,
 			ReviewFlags = day.Flags
-		}).ToList());
+		}).ToList();
 	}
 
 	internal async Task<Dictionary<DateOnly, List<DashboardAttendanceDay>>> ReadClassifiedDaysAsync(
-		Dictionary<DateOnly, List<Employee>> employeesByDate)
+		Dictionary<DateOnly, List<DashboardEmployee>> employeesByDate)
 	{
 		var dates = employeesByDate.Keys.Order().ToList();
 		var employees = employeesByDate.Values.SelectMany(x => x).DistinctBy(x => x.Id).ToList();
@@ -105,6 +102,7 @@ public class HRDashboardOperationalStaffReader(
 		var ids = employees.Select(x => x.Id).ToList();
 		var start = dates[0];
 		var end = dates[^1];
+		using var tracking = attendanceRepository.DisableTracking();
 		var attendanceQuery = await attendanceRepository.GetQueryableAsync();
 		var attendance = await executer.ToListAsync(attendanceQuery.Where(x => ids.Contains(x.EmployeeId) &&
 			x.AttendanceDate >= start && x.AttendanceDate <= end));
@@ -121,14 +119,19 @@ public class HRDashboardOperationalStaffReader(
 		var result = new Dictionary<DateOnly, List<DashboardAttendanceDay>>();
 		foreach (var date in dates)
 		{
-			var rows = new List<DashboardAttendanceDay>();
-			foreach (var employee in employeesByDate[date].Where(x => IsEligible(x, date)))
+			var rows = new List<DashboardAttendanceDay>(employeesByDate[date].Count);
+			foreach (var employee in employeesByDate[date].Where(x => x.IsEligible(date, date)))
 			{
 				attendanceLookup.TryGetValue((employee.Id, date), out var recorded);
-				var calendar = calendars.GetValueOrDefault((employee.Id, date), new(null, null));
-				var coveringLeaves = leaveLookup[employee.Id].Where(x => x.StartDateOnly <= date && x.EndDateOnly >= date).ToList();
-				var fullLeave = coveringLeaves.Any(x => !x.HalfDay);
-				var halfLeave = coveringLeaves.Any(x => x.HalfDay);
+				var calendar = calendars.GetValueOrDefault((employee.Id, date));
+				var fullLeave = false;
+				var halfLeave = false;
+				foreach (var leave in leaveLookup[employee.Id])
+				{
+					if (leave.StartDateOnly > date || leave.EndDateOnly < date) continue;
+					if (leave.HalfDay) halfLeave = true;
+					else fullLeave = true;
+				}
 				var incomplete = recorded != null && recorded.Source is AttendanceRecordSource.Integration or AttendanceRecordSource.CsvImport &&
 					(recorded.TimeIn.HasValue != recorded.TimeOut.HasValue);
 				var (status, flags) = HRDashboardDailyStatusProjection.Classify(recorded?.StatusType, fullLeave, halfLeave, calendar.IsWorkingDay, incomplete);
@@ -142,19 +145,15 @@ public class HRDashboardOperationalStaffReader(
 		return result;
 	}
 
-	internal static string StaffName(Employee employee) =>
+	internal static string StaffName(DashboardEmployee employee) =>
 		string.Join(" ", new[] { employee.FirstName, employee.MiddleName, employee.LastName }
 			.Where(x => !string.IsNullOrWhiteSpace(x)));
-
-	internal static bool IsEligible(Employee employee, DateOnly date) =>
-		(employee.DateOfJoining ?? DateOnly.FromDateTime(employee.CreationTime)) <= date &&
-		EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(employee.EmployeeStatusType, employee.StatusEffectiveDate, date);
 }
 
 internal sealed record DashboardAttendanceDay(
-	Employee Employee, EmployeeAttendance? Record, HRDashboardDailyStatus Status,
+	DashboardEmployee Employee, EmployeeAttendance? Record, HRDashboardDailyStatus Status,
 	HRDashboardLeaveCoverage? LeaveCoverage, List<HRDashboardReviewFlagDto> Flags);
 
 internal sealed record DashboardStaffPopulation(
-	List<Employee> Employees, HRDashboardFilterOptionsDto Filters,
-	Dictionary<Guid, List<Guid>> StageIds, Dictionary<Guid, string> StageNames, Dictionary<Guid, string> ShiftNames);
+	List<DashboardEmployee> Employees, HRDashboardFilterOptionsDto Filters,
+	Dictionary<Guid, List<Guid>> StageIds, Dictionary<Guid, string> StageNames, Dictionary<Guid, string> ShiftNamesByEmployee);

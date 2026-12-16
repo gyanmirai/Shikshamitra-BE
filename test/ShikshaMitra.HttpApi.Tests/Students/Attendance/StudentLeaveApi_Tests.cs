@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -83,9 +84,16 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
         created.StudentId.ShouldBe(student.StudentId);
         created.Status.ShouldBe(StudentLeaveStatusEnum.Pending);
         created.TotalDays.ShouldBe(1);
+        created.AttachmentSize.ShouldBe(3);
 
         var pendingList = await GetLeaveListAsync(student.StudentId, StudentLeaveStatusEnum.Pending);
-        pendingList.Items.ShouldContain(l => l.Id == created.Id);
+        var pendingItem = pendingList.Items.Single(l => l.Id == created.Id);
+        pendingItem.AttachmentFileName.ShouldBe("medical-note.pdf");
+        pendingItem.AttachmentSize.ShouldBe(3);
+        var attachmentUrl = $"{LeaveBaseUrl}/{created.Id}/attachment/download";
+        (await Client.GetByteArrayAsync(attachmentUrl)).ShouldBe(new byte[] { 1, 2, 3 });
+        using var createOnly = PermissionClient(ShikshaMitraSubmodulePermissions.Students.Attendance_LeaveAndAbsent.Add);
+        (await createOnly.GetAsync(attachmentUrl)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         var countsUrl = $"{LeaveBaseUrl}/status-counts?academicYearId={context.AcademicYearId}&organizationId={context.AcademicMediumStageId}&studentId={student.StudentId}";
         var pendingCounts = await Client.GetFromJsonAsync<StudentLeaveStatusCountsDto>(countsUrl, JsonOptions);
         pendingCounts.ShouldNotBeNull();
@@ -120,6 +128,7 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
         updated.Status.ShouldBe(StudentLeaveStatusEnum.Pending);
         updated.Description.ShouldBe("Updated while pending");
         updated.HasAttachment.ShouldBeTrue();
+        (await Client.GetByteArrayAsync(attachmentUrl)).ShouldBe(new byte[] { 1, 2, 3 });
 
         var approveResponse = await Client.PostAsJsonAsync(
             $"{LeaveBaseUrl}/{created.Id}/approve",
@@ -135,6 +144,7 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
         approved.ShouldNotBeNull();
         approved.Status.ShouldBe(StudentLeaveStatusEnum.Approved);
         approved.Remarks.ShouldBe("Approved by API regression");
+        (await Client.GetByteArrayAsync(attachmentUrl)).ShouldBe(new byte[] { 1, 2, 3 });
 
         var approvedList = await GetLeaveListAsync(student.StudentId, StudentLeaveStatusEnum.Approved);
         approvedList.Items.Single(l => l.Id == created.Id).Status.ShouldBe(StudentLeaveStatusEnum.Approved);
@@ -239,12 +249,112 @@ public class StudentLeaveApi_Tests : ShikshaMitraApiTestBase
 
         var conflict = await Client.PostAsJsonAsync($"{LeaveBaseUrl}/{second.Id}/approve",
             new ApproveRejectStudentLeaveDto { Status = StudentLeaveStatusEnum.Approved, Remarks = "Conflicting leave approval" }, JsonOptions);
-        conflict.IsSuccessStatusCode.ShouldBeFalse();
-        (await conflict.Content.ReadAsStringAsync()).ShouldContain("OverlappingApprovedLeave");
+        await AssertOverlapAsync(conflict, first, schoolMorning, schoolMorning);
         var pending = await GetLeaveListAsync(student.StudentId, StudentLeaveStatusEnum.Pending);
         pending.Items.ShouldContain(l => l.Id == second.Id);
         var approvedList = await GetLeaveListAsync(student.StudentId, StudentLeaveStatusEnum.Approved);
         approvedList.Items.Single().Id.ShouldBe(first.Id);
+    }
+
+    [Fact]
+    public async Task Should_Block_Overlapping_Create_And_Edit_Only_For_The_Same_Student()
+    {
+        var context = await ResolveSeededDivisionContextAsync();
+        var student = await CreateEnrolledStudentAsync(context, "LeaveDates");
+        var other = await CreateEnrolledStudentAsync(context, "OtherLeaveDates");
+        var type = await CreateLeaveTypeAsync();
+        var start = context.ReferenceDate.AddDays(8);
+        var end = start.AddDays(3);
+        var input = new CreateStudentLeaveDto
+        {
+            StudentId = student.StudentId, StudentLeaveTypeId = type.Id, LeaveDate = start, EndDate = end
+        };
+        var creation = await Client.PostAsJsonAsync(LeaveBaseUrl, input, JsonOptions);
+        creation.StatusCode.ShouldBe(HttpStatusCode.OK, await creation.Content.ReadAsStringAsync());
+        var original = (await creation.Content.ReadFromJsonAsync<StudentLeaveDto>(JsonOptions))!;
+        var approval = await Client.PostAsJsonAsync($"{LeaveBaseUrl}/{original.Id}/approve",
+            new ApproveRejectStudentLeaveDto { Status = StudentLeaveStatusEnum.Approved }, JsonOptions);
+        approval.StatusCode.ShouldBe(HttpStatusCode.OK, await approval.Content.ReadAsStringAsync());
+
+        input.LeaveDate = end;
+        input.EndDate = end.AddDays(3);
+        await AssertOverlapAsync(await Client.PostAsJsonAsync(LeaveBaseUrl, input, JsonOptions), original, start, end);
+        input.LeaveDate = start.AddDays(1);
+        input.EndDate = start.AddDays(2);
+        await AssertOverlapAsync(await Client.PostAsJsonAsync(LeaveBaseUrl, input, JsonOptions), original, start, end);
+        input.IsHalfDay = true;
+        input.EndDate = null;
+        await AssertOverlapAsync(await Client.PostAsJsonAsync(LeaveBaseUrl, input, JsonOptions), original, start, end);
+        (await GetLeaveListAsync(student.StudentId, StudentLeaveStatusEnum.Pending)).TotalCount.ShouldBe(0);
+
+        input.StudentId = other.StudentId;
+        var independent = await Client.PostAsJsonAsync(LeaveBaseUrl, input, JsonOptions);
+        independent.StatusCode.ShouldBe(HttpStatusCode.OK, await independent.Content.ReadAsStringAsync());
+        var nextDay = end.AddDays(1);
+        var pending = await CreateLeaveAsync(student.StudentId, type.Id, nextDay, "Dates stay unchanged on conflict");
+        var update = new UpdateStudentLeaveDto
+        {
+            StudentLeaveTypeId = type.Id, LeaveDate = end, EndDate = end.AddDays(2)
+        };
+        await AssertOverlapAsync(await Client.PutAsJsonAsync($"{LeaveBaseUrl}/{pending.Id}", update, JsonOptions), original, start, end);
+        var saved = await Client.GetFromJsonAsync<StudentLeaveDto>($"{LeaveBaseUrl}/{pending.Id}", JsonOptions);
+        saved!.LeaveDate.ShouldBe(nextDay);
+        saved.Status.ShouldBe(StudentLeaveStatusEnum.Pending);
+    }
+
+    [Fact]
+    public async Task Should_Replace_And_Remove_A_Saved_Attachment_And_Read_It_After_Rejection()
+    {
+        var context = await ResolveSeededDivisionContextAsync();
+        var student = await CreateEnrolledStudentAsync(context, "LeaveAttachment");
+        var type = await CreateLeaveTypeAsync();
+        var date = context.ReferenceDate.AddDays(9);
+        var leave = await CreateLeaveAsync(student.StudentId, type.Id, date, "Supporting document");
+        var url = $"{LeaveBaseUrl}/{leave.Id}";
+        var input = new UpdateStudentLeaveDto
+        {
+            StudentLeaveTypeId = type.Id, LeaveDate = date, EndDate = date,
+            Attachment = [1], AttachmentFileName = "original.pdf", AttachmentContentType = "application/pdf"
+        };
+        (await Client.PutAsJsonAsync(url, input, JsonOptions)).EnsureSuccessStatusCode();
+
+        input.Attachment = [4, 5];
+        input.AttachmentFileName = "replacement.pdf";
+        (await Client.PutAsJsonAsync(url, input, JsonOptions)).EnsureSuccessStatusCode();
+        var replaced = await Client.GetFromJsonAsync<StudentLeaveDto>(url, JsonOptions);
+        replaced!.AttachmentFileName.ShouldBe("replacement.pdf");
+        replaced.AttachmentSize.ShouldBe(2);
+        (await Client.GetByteArrayAsync($"{url}/attachment/download")).ShouldBe(new byte[] { 4, 5 });
+
+        input.Attachment = null;
+        input.RemoveAttachment = true;
+        (await Client.PutAsJsonAsync(url, input, JsonOptions)).EnsureSuccessStatusCode();
+        var removed = await Client.GetFromJsonAsync<StudentLeaveDto>(url, JsonOptions);
+        removed!.HasAttachment.ShouldBeFalse();
+        removed.AttachmentFileName.ShouldBeNull();
+        removed.AttachmentSize.ShouldBeNull();
+        (await Client.GetAsync($"{url}/attachment/download")).IsSuccessStatusCode.ShouldBeFalse();
+
+        input.Attachment = [6, 7, 8];
+        input.AttachmentFileName = "decision.pdf";
+        input.RemoveAttachment = false;
+        (await Client.PutAsJsonAsync(url, input, JsonOptions)).EnsureSuccessStatusCode();
+        var rejection = await Client.PostAsJsonAsync($"{url}/reject",
+            new ApproveRejectStudentLeaveDto { Status = StudentLeaveStatusEnum.Rejected, RejectionReason = "Reviewed" }, JsonOptions);
+        rejection.StatusCode.ShouldBe(HttpStatusCode.OK, await rejection.Content.ReadAsStringAsync());
+        (await Client.GetByteArrayAsync($"{url}/attachment/download")).ShouldBe(new byte[] { 6, 7, 8 });
+    }
+
+    private static async Task AssertOverlapAsync(HttpResponseMessage response, StudentLeaveDto approved,
+        DateTimeOffset start, DateTimeOffset end)
+    {
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("errorCode").GetString().ShouldBe(AttendanceOperationErrorCodes.OverlappingApprovedLeave);
+        var from = start.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        var to = end.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
+        problem.RootElement.GetProperty("detail").GetString().ShouldBe(
+            $"{approved.StudentName} already has an approved leave from {from} to {to}. Please choose different dates.");
     }
 
     [Fact]

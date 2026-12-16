@@ -49,11 +49,12 @@ public class HrReportingRunJob(IRepository<HrReportRun, Guid> runs, IRepository<
 			if (current.Status != "Running" || current.AttemptId != args.AttemptId) return;
 			using var actor = principal.Change(await access.PrincipalAsync(current.OwnerUserId));
 			await access.EnsureAsync(current.DataSource, current.OwnerUserId);
-			await scopeAuthorization.EnsureRecipientCoversSnapshotAsync(JsonSerializer.Deserialize<HrReportExportScopeSnapshot>(current.ScopeJson)!, current.OwnerUserId);
 			var d = JsonSerializer.Deserialize<HrReportDesignDto>(current.DefinitionJson, HrReportingEngine.Json)!;
 			var p = JsonSerializer.Deserialize<HrReportParametersDto>(current.ParametersJson, HrReportingEngine.Json)!;
 			await access.EnsureDesignAsync(d, current.OwnerUserId);
 			var capturedScope = JsonSerializer.Deserialize<HrReportExportScopeSnapshot>(current.ScopeJson)!;
+			await scopeAuthorization.EnsureRecipientCoversSnapshotAsync(capturedScope, current.OwnerUserId);
+			await access.EnsureAuditScopeAsync(current, capturedScope, generating: true);
 			var generationScope = new UserScopeContext { UserId = current.OwnerUserId, TenantId = current.TenantId, IsAdmin = capturedScope.HasTenantWideAccess, HasWildcardAcademicYear = capturedScope.HasTenantWideAccess, MediumStageIds = [.. capturedScope.MediumStageIds] };
 			var dataset = await reader.ReadAsync(d, p, generationScope, current.CapturedAt, p.TimeZone, () => cancellation.EnsureActiveAsync(current));
 			await cancellation.EnsureActiveAsync(current);

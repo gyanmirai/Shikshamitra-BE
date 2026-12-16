@@ -163,51 +163,107 @@ public class RuleFieldsAppService : ApplicationService, IRuleFieldsAppService
             Label = System.Text.RegularExpressions.Regex.Replace(value.ToString(), "(?<=[a-z])(?=[A-Z])", " "),
         }).ToList();
 
-    /// <inheritdoc />
+    internal static readonly List<RuleFieldDto> BaseStudentFields = new()
+    {
+        // Gender — enum with Male / Female (from GenderEnum)
+        new()
+        {
+            Field = nameof(StudentRuleField.Gender),
+            FieldValue = (int)StudentRuleField.Gender,
+            Name = "Gender",
+            Type = nameof(RuleFieldType.Enum),
+            TypeValue = (int)RuleFieldType.Enum,
+            Operators = EnumOperators,
+            Options = Enum.GetValues<GenderEnum>()
+                .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
+                .ToList()
+        },
+
+        // Admission Status — enum with all StudentLifeCycleStatusEnum values
+        new()
+        {
+            Field = nameof(StudentRuleField.AdmissionStatus),
+            FieldValue = (int)StudentRuleField.AdmissionStatus,
+            Name = "Admission Status",
+            Type = nameof(RuleFieldType.Enum),
+            TypeValue = (int)RuleFieldType.Enum,
+            Operators = EnumOperators,
+            Options = Enum.GetValues<StudentLifeCycleStatusEnum>()
+                .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
+                .ToList()
+        },
+
+        // Name — free-text string
+        new()
+        {
+            Field = nameof(StudentRuleField.Name),
+            FieldValue = (int)StudentRuleField.Name,
+            Name = "Name",
+            Type = nameof(RuleFieldType.String),
+            TypeValue = (int)RuleFieldType.String,
+            Operators = StringOperators,
+            Options = null
+        }
+    };
+
+    internal static readonly List<RuleFieldDto> BaseEmployeeFields = new()
+    {
+        // Department — free-text string on Employee entity
+        new()
+        {
+            Field = nameof(EmployeeRuleField.Department),
+            FieldValue = (int)EmployeeRuleField.Department,
+            Name = "Department",
+            Type = nameof(RuleFieldType.String),
+            TypeValue = (int)RuleFieldType.String,
+            Operators = StringOperators,
+            Options = null
+        },
+
+        // Employment Type — enum with Teaching / NonTeaching
+        new()
+        {
+            Field = nameof(EmployeeRuleField.EmploymentType),
+            FieldValue = (int)EmployeeRuleField.EmploymentType,
+            Name = "Employment Type",
+            Type = nameof(RuleFieldType.Enum),
+            TypeValue = (int)RuleFieldType.Enum,
+            Operators = EnumOperators,
+            Options = Enum.GetValues<EmployeeGroupType>()
+                .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
+                .ToList()
+        },
+
+        // Gender — enum with Male / Female / Other (from GenderType)
+        new()
+        {
+            Field = nameof(EmployeeRuleField.Gender),
+            FieldValue = (int)EmployeeRuleField.Gender,
+            Name = "Gender",
+            Type = nameof(RuleFieldType.Enum),
+            TypeValue = (int)RuleFieldType.Enum,
+            Operators = EnumOperators,
+            Options = Enum.GetValues<GenderType>()
+                .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
+                .ToList()
+        },
+
+        // Name — free-text string
+        new()
+        {
+            Field = nameof(EmployeeRuleField.Name),
+            FieldValue = (int)EmployeeRuleField.Name,
+            Name = "Name",
+            Type = nameof(RuleFieldType.String),
+            TypeValue = (int)RuleFieldType.String,
+            Operators = StringOperators,
+            Options = null
+        }
+    };
+
     public async Task<List<RuleFieldDto>> GetStudentRuleFieldsAsync()
     {
-        var fields = new List<RuleFieldDto>
-        {
-            // Gender — enum with Male / Female (from GenderEnum)
-            new()
-            {
-                Field = nameof(StudentRuleField.Gender),
-                FieldValue = (int)StudentRuleField.Gender,
-                Name = "Gender",
-                Type = nameof(RuleFieldType.Enum),
-                TypeValue = (int)RuleFieldType.Enum,
-                Operators = EnumOperators,
-                Options = Enum.GetValues<GenderEnum>()
-                    .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
-                    .ToList()
-            },
-
-            // Admission Status — enum with all StudentLifeCycleStatusEnum values
-            new()
-            {
-                Field = nameof(StudentRuleField.AdmissionStatus),
-                FieldValue = (int)StudentRuleField.AdmissionStatus,
-                Name = "Admission Status",
-                Type = nameof(RuleFieldType.Enum),
-                TypeValue = (int)RuleFieldType.Enum,
-                Operators = EnumOperators,
-                Options = Enum.GetValues<StudentLifeCycleStatusEnum>()
-                    .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
-                    .ToList()
-            },
-
-            // Name — free-text string
-            new()
-            {
-                Field = nameof(StudentRuleField.Name),
-                FieldValue = (int)StudentRuleField.Name,
-                Name = "Name",
-                Type = nameof(RuleFieldType.String),
-                TypeValue = (int)RuleFieldType.String,
-                Operators = StringOperators,
-                Options = null
-            }
-        };
+        var fields = BaseStudentFields.ToList();
 
         foreach (var source in RestrictedStudentFields)
         {
@@ -217,63 +273,9 @@ public class RuleFieldsAppService : ApplicationService, IRuleFieldsAppService
         return fields;
     }
 
-    /// <inheritdoc />
     public async Task<List<RuleFieldDto>> GetEmployeeRuleFieldsAsync()
     {
-        var fields = new List<RuleFieldDto>
-        {
-            // Department — free-text string on Employee entity
-            new()
-            {
-                Field = nameof(EmployeeRuleField.Department),
-                FieldValue = (int)EmployeeRuleField.Department,
-                Name = "Department",
-                Type = nameof(RuleFieldType.String),
-                TypeValue = (int)RuleFieldType.String,
-                Operators = StringOperators,
-                Options = null
-            },
-
-            // Employment Type — enum with Teaching / NonTeaching
-            new()
-            {
-                Field = nameof(EmployeeRuleField.EmploymentType),
-                FieldValue = (int)EmployeeRuleField.EmploymentType,
-                Name = "Employment Type",
-                Type = nameof(RuleFieldType.Enum),
-                TypeValue = (int)RuleFieldType.Enum,
-                Operators = EnumOperators,
-                Options = Enum.GetValues<EmployeeGroupType>()
-                    .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
-                    .ToList()
-            },
-
-            // Gender — enum with Male / Female / Other (from GenderType)
-            new()
-            {
-                Field = nameof(EmployeeRuleField.Gender),
-                FieldValue = (int)EmployeeRuleField.Gender,
-                Name = "Gender",
-                Type = nameof(RuleFieldType.Enum),
-                TypeValue = (int)RuleFieldType.Enum,
-                Operators = EnumOperators,
-                Options = Enum.GetValues<GenderType>()
-                    .Select(v => new RuleFieldOptionDto { Value = v.ToString(), Label = v.ToString(), IntValue = (int)v })
-                    .ToList()
-            },
-
-            // Name — free-text string
-            new()
-            {
-                Field = nameof(EmployeeRuleField.Name),
-                FieldValue = (int)EmployeeRuleField.Name,
-                Name = "Name",
-                Type = nameof(RuleFieldType.String),
-                TypeValue = (int)RuleFieldType.String,
-                Operators = StringOperators,
-                Options = null
-            }
-        };
+        var fields = BaseEmployeeFields.ToList();
 
         if (await AuthorizationService.IsGrantedAsync(StaffRecordsView))
             fields.AddRange(EmployeeProfileFields);

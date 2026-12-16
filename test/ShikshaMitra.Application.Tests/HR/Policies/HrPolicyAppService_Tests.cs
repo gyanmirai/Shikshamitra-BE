@@ -1618,6 +1618,7 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task WorkCalendar_Update_Should_NoOp_When_Unchanged()
 	{
+		await EnsureSchoolWideActorAsync();
 		var context = await CreatePolicyContextAsync();
 		var beforeEvents = await _auditTrail.GetEntityEventsAsync("work_calendar_policy", context.WorkCalendar.Id, new HrAuditEventListRequestDto
 		{
@@ -1658,6 +1659,7 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task Attendance_Update_Should_NoOp_When_Unchanged()
 	{
+		await EnsureSchoolWideActorAsync();
 		var context = await CreatePolicyContextAsync();
 		var beforeEvents = await _auditTrail.GetEntityEventsAsync("attendance_policy", context.AttendancePolicy.Id, new HrAuditEventListRequestDto
 		{
@@ -1710,6 +1712,7 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task Archive_Should_NoOp_When_Policy_Is_Already_Archived()
 	{
+		await EnsureSchoolWideActorAsync();
 		var context = await CreatePolicyContextAsync();
 		var payroll = await _payrollPolicies.CreateAsync(new CreateUpdatePayrollPolicyDto
 		{
@@ -2018,6 +2021,7 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task Hr_Audit_Trail_Should_Record_Policy_And_Assignment_Changes()
 	{
+		await EnsureSchoolWideActorAsync();
 		var context = await CreatePolicyContextAsync();
 		await _payrollPolicies.UpdateAsync(context.PayrollPolicy.Id, new CreateUpdatePayrollPolicyDto
 		{
@@ -2053,6 +2057,7 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task Hr_Audit_Trail_Should_Filter_By_Entity_Action_Date_And_Academic_Year()
 	{
+		await EnsureSchoolWideActorAsync();
 		var context = await CreatePolicyContextAsync();
 		var group = await CreateGroupAsync(context.AcademicYearId, "FilteredAudit");
 		var assignment = await _assignments.CreateAsync(BuildAssignment(context, "group", group.Id.ToString("D"), group.Name));
@@ -2079,6 +2084,7 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task Unarchive_Should_NoOp_When_Policy_Is_Not_Archived()
 	{
+		await EnsureSchoolWideActorAsync();
 		var context = await CreatePolicyContextAsync();
 		var before = await _auditTrail.GetEntityEventsAsync("payroll_policy", context.PayrollPolicy.Id, new HrAuditEventListRequestDto
 		{
@@ -2100,6 +2106,7 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task Unarchive_Should_Write_Audit_When_Policy_Was_Archived()
 	{
+		await EnsureSchoolWideActorAsync();
 		var context = await CreatePolicyContextAsync();
 		var policy = await _payrollPolicies.CreateAsync(new CreateUpdatePayrollPolicyDto
 		{

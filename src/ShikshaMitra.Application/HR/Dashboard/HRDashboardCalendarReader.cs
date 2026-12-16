@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Groups;
 using ShikshaMitra.HR.AttendanceAndLeaves;
-using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Dashboard;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -25,7 +24,7 @@ public class HRDashboardCalendarReader(
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
 	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), DashboardCalendarDay>> ReadAsync(
-		List<Employee> employees, List<DateOnly> dates)
+		List<DashboardEmployee> employees, List<DateOnly> dates)
 	{
 		var result = new Dictionary<(Guid, DateOnly), DashboardCalendarDay>();
 		if (employees.Count == 0) return result;
@@ -39,10 +38,12 @@ public class HRDashboardCalendarReader(
 			groups[id] = await groupRepository.GetListWithDetailsAsync(id);
 		var groupKeys = AttendanceCaptureModeReadLookup.BuildGroupKeysByEmployeeYear(employees, groups);
 		var targets = AttendanceCaptureModeReadLookup.BuildTargetKeys(employees.Select(x => x.Id).ToList(), groupKeys);
+		using var tracking = assignmentRepository.DisableTracking();
 		var assignmentQuery = await assignmentRepository.GetQueryableAsync();
 		var assignments = await executer.ToListAsync(assignmentQuery.Where(x =>
 			yearIds.Contains(x.AcademicYearId) && x.IsActive && targets.Contains(x.TargetKey) &&
 			x.EffectiveFrom <= end && (!x.EffectiveTo.HasValue || x.EffectiveTo >= start)));
+		var index = new AttendanceAssignmentIndex(assignments, groupKeys);
 		var policyQuery = await policyRepository.GetQueryableAsync();
 		var policies = await executer.ToListAsync(policyQuery.Where(x => yearIds.Contains(x.AcademicYearId) && x.Status == HrPolicyStatus.Active));
 		var calendarsQuery = await calendarRepository.GetQueryableAsync();
@@ -61,25 +62,29 @@ public class HRDashboardCalendarReader(
 		{
 			var day = date.ToDateTime(TimeOnly.MinValue);
 			var matchingYears = years.Where(x => x.StartDate <= day && x.EndDate >= day).ToList();
+			if (matchingYears.Count != 1) continue;
+			var yearId = matchingYears[0].Id;
+			var workingDays = new Dictionary<Guid, bool>();
 			foreach (var employee in employees)
 			{
 				var key = (employee.Id, date);
-				result[key] = new(null, null);
-				if (matchingYears.Count != 1) continue;
-				var yearId = matchingYears[0].Id;
-				var assignment = AttendanceCaptureModeReadLookup.SelectAssignment(employee.Id, yearId, date, assignments, groupKeys);
+				var assignment = index.Select(employee.Id, yearId, date);
 				var policy = assignment == null ? defaults.GetValueOrDefault(yearId) : policyById.GetValueOrDefault(assignment.AttendancePolicyId);
 				if (policy == null || policy.AcademicYearId != yearId ||
 					!calendars.TryGetValue(policy.WorkCalendarPolicyId, out var calendar) || calendar.AcademicYearId != yearId ||
 					(calendar.EffectiveFrom.HasValue && calendar.EffectiveFrom.Value.Date > day) ||
 					(calendar.EffectiveTo.HasValue && calendar.EffectiveTo.Value.Date < day)) continue;
-				var holiday = holidaysByCalendar[calendar.Id].Any(x => x.FromDate <= date && x.ToDate >= date);
-				var weeklyOff = EmployeeDashboardProjection.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs());
-				result[key] = new(!holiday && !weeklyOff, policy.CaptureMode);
+				if (!workingDays.TryGetValue(calendar.Id, out var working))
+				{
+					var holiday = holidaysByCalendar[calendar.Id].Any(x => x.FromDate <= date && x.ToDate >= date);
+					var weeklyOff = EmployeeDashboardProjection.IsWeeklyOff(date.DayOfWeek, calendar.WeeklyOffPattern, calendar.GetCustomWeeklyOffs());
+					workingDays[calendar.Id] = working = !holiday && !weeklyOff;
+				}
+				result[key] = new(working, policy.CaptureMode);
 			}
 		}
 		return result;
 	}
 }
 
-internal sealed record DashboardCalendarDay(bool? IsWorkingDay, AttendanceCaptureMode? CaptureMode);
+internal readonly record struct DashboardCalendarDay(bool? IsWorkingDay, AttendanceCaptureMode? CaptureMode);

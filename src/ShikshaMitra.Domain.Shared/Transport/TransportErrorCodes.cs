@@ -33,6 +33,12 @@ public static class TransportErrorCodes
 	public const string StaffEmployeeNotFound = "TR:Staff:050003";
 	public const string StaffEmployeeInactive = "TR:Staff:050004";
 	public const string StaffRoleInvalid = "TR:Staff:050005";
+	public const string StaffDocumentNotConfigured = "TR:Staff:050006";
+	public const string StaffDocumentAlreadyOnFile = "TR:Staff:050007";
+	public const string StaffDocumentFileInvalid = "TR:Staff:050008";
+	public const string StaffLicenceNumberDuplicate = "TR:Staff:050009";
+	public const string StaffLicenceExpiryPast = "TR:Staff:050010";
+	public const string StaffLicenceNumberInvalid = "TR:Staff:050011";
 	public const string RouteAssignmentConflict = "TR:RouteAssignment:060001";
 	public const string RouteAssignmentInvalid = "TR:RouteAssignment:060002";
 	public const string MemberSourceInvalid = "TR:Member:070001";

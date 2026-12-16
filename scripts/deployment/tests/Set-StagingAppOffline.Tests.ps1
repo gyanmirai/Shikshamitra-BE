@@ -21,7 +21,13 @@ function Invoke-WebRequest {
     if ($Uri -cnotin @($offlineTest.ScmUri, $offlineTest.StartupUri) -or $offlineTest.Responses.Count -eq 0) {
         throw "Unexpected HTTP request: $Method $Uri"
     }
-    $offlineTest.Requests.Add([pscustomobject]@{ Method = $Method; Headers = $Headers; Body = $Body })
+    $offlineTest.Requests.Add([pscustomobject]@{
+        Uri = $Uri
+        Method = $Method
+        Headers = $Headers
+        Body = $Body
+        TimeoutSec = $TimeoutSec
+    })
     $response = $offlineTest.Responses.Dequeue()
     if ($response -is [Exception]) { throw $response }
     return $response
@@ -40,8 +46,9 @@ function Invoke-DrainTest {
 
     $offlineTest.Responses = [System.Collections.Generic.Queue[object]]::new($Responses)
     $offlineTest.Requests = [System.Collections.Generic.List[object]]::new()
+    $offlineTest.Messages = [System.Collections.Generic.List[string]]::new()
     try {
-        & $deploymentScript -Mode $Mode
+        & $deploymentScript -Mode $Mode | ForEach-Object { $offlineTest.Messages.Add([string]$_) }
         if ($ExpectedError) { throw "Expected a failure containing '$ExpectedError'." }
     }
     catch {
@@ -67,6 +74,9 @@ try {
         $timeout; (New-TestResponse 404); (New-TestResponse 201); (New-TestResponse 503 $ownedMarker)
     )
     if (!$offlineTest.Requests[2].Body.Contains($ownedMarker)) { throw 'The drain must write its own run marker.' }
+    if ($offlineTest.Requests[3].Uri -ne $offlineTest.StartupUri -or $offlineTest.Requests[3].TimeoutSec -ne 45) {
+        throw 'The drain must allow 45 seconds for the public staging probe.'
+    }
 
     Invoke-DrainTest -Mode Exit -ExpectedMethods 'Get Get Delete' -Responses @(
         (New-TestResponse 503); (New-TestResponse 200 $ownedMarker '"current"'); (New-TestResponse 204)
@@ -83,6 +93,29 @@ try {
     Invoke-DrainTest -Mode Enter -ExpectedMethods 'Get Put' -Responses @(
         (New-TestResponse 404); $timeout
     ) -ExpectedError 'Synthetic request timeout.'
+
+    $privateBody = 'synthetic response body'
+    Invoke-DrainTest -Mode Enter -ExpectedMethods 'Get Put Get Get Get Get Get Get' -Responses @(
+        (New-TestResponse 404); (New-TestResponse 201)
+        $timeout
+        (New-TestResponse 200 "$ownedMarker $privateBody")
+        (New-TestResponse 503 $previousMarker)
+        (New-TestResponse 502)
+        (New-TestResponse 302)
+        (New-TestResponse 503 $privateBody)
+    ) -ExpectedError 'No release files were copied.'
+    $probeLog = $offlineTest.Messages -join [Environment]::NewLine
+    foreach ($message in @(
+        'Azure SCM accepted the staging maintenance file (HTTP 201).'
+        'Staging maintenance probe 1/6 failed (TaskCanceledException).'
+        'Staging maintenance probe 2/6 returned HTTP 200 (current marker: True).'
+        'Staging maintenance probe 3/6 returned HTTP 503 (current marker: False).'
+    )) {
+        if (!$probeLog.Contains($message)) { throw "Expected the diagnostic '$message'." }
+    }
+    if ($probeLog -match 'synthetic response body|Synthetic request timeout|shikshamitra-staging-deploy:') {
+        throw 'Diagnostics included response content, exception details, or deployment markers.'
+    }
 }
 finally {
     $env:AZURE_PUBLISH_PROFILE = $originalProfile
@@ -90,4 +123,4 @@ finally {
     $env:GITHUB_RUN_ATTEMPT = $originalAttempt
 }
 
-Write-Output 'Six staging maintenance regression cases passed.'
+Write-Output 'Seven staging maintenance regression cases passed.'

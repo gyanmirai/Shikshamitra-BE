@@ -32,21 +32,15 @@ public partial class HrPolicyAssignmentImpactService
 			assignment.EffectiveTo);
 	}
 
-	private async Task<bool> AssignmentChangeCanAffectPayrollAsync(
+	private static bool AssignmentChangeCanAffectPayroll(
 		string action,
-		Guid? assignmentId,
+		HrPolicyAssignment? existing,
 		HrPolicyAssignmentTargetType targetType,
 		string targetKey,
 		CreateUpdateHrPolicyAssignmentDto assignment,
 		bool isDelete)
 	{
-		if (isDelete || !assignmentId.HasValue || !IsExistingAssignmentUpdate(action))
-		{
-			return true;
-		}
-
-		var existing = await assignmentRepository.FindAsync(assignmentId.Value);
-		if (existing == null)
+		if (isDelete || existing == null || !IsExistingAssignmentUpdate(action))
 		{
 			return true;
 		}

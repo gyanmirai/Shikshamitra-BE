@@ -346,6 +346,60 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         });
 
     [Fact]
+    public Task Deferred_admission_selection_should_be_assigned_on_activation_without_a_payment() =>
+        RunCertificationScenarioAsync(async () =>
+        {
+            var fixture = await CreateCollectibleAdmissionAsync("DeferredAssignment");
+            await CompleteCollectibleDecisionAsync(fixture.Application.Id);
+            var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "deferred-assignment-finalize");
+            var fees = GetRequiredService<IAdmissionFeeCollectionAppService>();
+            (await fees.GetSummaryAsync(fixture.Application.Id)).AccountId.ShouldBeNull();
+
+            var activated = await ActivateCollectibleOnboardingAsync(fixture, finalized, confirmFees: false);
+            activated.StudentEnrollmentId.ShouldNotBeNull();
+            var assignments = GetRequiredService<IStudentFeeStructureAppService>();
+            var page = await assignments.GetStudentsAsync(new() { AcademicYearId = fixture.YearId });
+            var row = page.Items.Single(student => student.StudentId == finalized.StudentId);
+            row.AssignmentState.ShouldBe("Assigned");
+            row.IsFeeStructureAssigned.ShouldBeTrue();
+            row.StructureId.ShouldBe(fixture.StructureId);
+
+            var balance = await fees.GetSummaryAsync(fixture.Application.Id);
+            balance.HasPaymentEvidence.ShouldBeFalse();
+            balance.OutstandingAmount.ShouldBe(1000m);
+            balance.Receipts.ShouldBeEmpty();
+            var due = (await AccountDuesAsync(balance.AccountId!.Value)).Single();
+            due.StudentFeeStructureId.ShouldBe(row.AssignmentId);
+
+            var onboarding = GetRequiredService<IStudentOnboardingAppService>();
+            await onboarding.ActivateAsync(activated.Id, new()
+                { IdempotencyKey = "finance-handoff-activate", ConcurrencyStamp = activated.ConcurrencyStamp });
+            (await AccountDuesAsync(balance.AccountId.Value)).Single().Id.ShouldBe(due.Id);
+        });
+
+    [Fact]
+    public Task Deferred_admission_selection_with_an_unpriced_fee_should_stay_pending_after_activation() =>
+        RunCertificationScenarioAsync(async () =>
+        {
+            var fixture = await CreateCollectibleAdmissionAsync("DeferredVariableFee");
+            var variable = await CreateCollectibleRevisionAsync(fixture, null);
+            var selections = GetRequiredService<IAdmissionFeeSelectionAppService>();
+            var selection = await selections.GetAsync(fixture.Application.Id);
+            await selections.SaveAsync(fixture.Application.Id, new() { StructureId = variable.Id, ConcurrencyStamp = selection.ConcurrencyStamp });
+            await CompleteCollectibleDecisionAsync(fixture.Application.Id);
+            var finalized = await FinalizeAsync(await _applicationAppService.GetAsync(fixture.Application.Id), true, "deferred-variable-finalize");
+
+            var activated = await ActivateCollectibleOnboardingAsync(fixture, finalized, confirmFees: false);
+            activated.StudentEnrollmentId.ShouldNotBeNull();
+            var fees = GetRequiredService<IAdmissionFeeCollectionAppService>();
+            (await fees.GetSummaryAsync(fixture.Application.Id)).AccountId.ShouldBeNull();
+            var page = await GetRequiredService<IStudentFeeStructureAppService>().GetStudentsAsync(new() { AcademicYearId = fixture.YearId });
+            var row = page.Items.Single(student => student.StudentId == finalized.StudentId);
+            row.AssignmentState.ShouldBe("Selected");
+            row.IsFeeStructureAssigned.ShouldBeFalse();
+        });
+
+    [Fact]
     public Task Onboarding_collection_should_work_when_the_admission_workflow_has_no_payment_stage() =>
         RunCertificationScenarioAsync(async () =>
         {
@@ -1030,7 +1084,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         }
         await CompleteOnboardingDecisionAsync(applicationId);
     }
-    private async Task<StudentOnboardingCaseDto> ActivateCollectibleOnboardingAsync(CollectibleAdmissionFixture fixture, AdmissionFinalizationResultDto finalized)
+    private async Task<StudentOnboardingCaseDto> ActivateCollectibleOnboardingAsync(CollectibleAdmissionFixture fixture, AdmissionFinalizationResultDto finalized, bool confirmFees = true)
     {
         var service = GetRequiredService<IStudentOnboardingAppService>();
         var division = await WithUnitOfWorkAsync(async () =>
@@ -1044,11 +1098,14 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
         var series = (await service.GetAvailableIdentifierSeriesAsync(item.Id)).Single();
         item = await service.AssignGrNumberAsync(item.Id, new() { NumberSeriesId = series.Id, ConcurrencyStamp = item.ConcurrencyStamp });
         item = await service.RefreshReadinessAsync(item.Id, item.ConcurrencyStamp);
-        var currentSelection = await service.GetFeeStructureAsync(item.Id);
-        var selection = await service.SaveFeeStructureAsync(item.Id, new() { StructureId = fixture.StructureId,
-            OptionalHeadIds = currentSelection.Selection?.Heads.Where(h => h.IsOptional).Select(h => h.FeeHeadId).ToList() ?? [],
-            ConcurrencyStamp = item.ConcurrencyStamp });
-        selection.OnboardingConfirmed.ShouldBeTrue();
+        if (confirmFees)
+        {
+            var currentSelection = await service.GetFeeStructureAsync(item.Id);
+            var selection = await service.SaveFeeStructureAsync(item.Id, new() { StructureId = fixture.StructureId,
+                OptionalHeadIds = currentSelection.Selection?.Heads.Where(h => h.IsOptional).Select(h => h.FeeHeadId).ToList() ?? [],
+                ConcurrencyStamp = item.ConcurrencyStamp });
+            selection.OnboardingConfirmed.ShouldBeTrue();
+        }
         item = await service.GetAsync(item.Id);
         return await service.ActivateAsync(item.Id, new() { IdempotencyKey = "finance-handoff-activate", ConcurrencyStamp = item.ConcurrencyStamp });
     }

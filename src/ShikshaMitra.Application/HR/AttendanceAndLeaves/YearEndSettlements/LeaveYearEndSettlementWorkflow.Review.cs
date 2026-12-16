@@ -27,7 +27,18 @@ public partial class LeaveYearEndSettlementWorkflow
 	private static LeaveYearEndSettlementRunDto MapRun(
 		LeaveYearEndSettlementRun run,
 		IReadOnlyCollection<LeaveYearEndSettlementItem> items,
-		IReadOnlyDictionary<Guid, Employee> employeeLookup) =>
+		IReadOnlyDictionary<Guid, Employee> employeeLookup,
+		string? reviewToken = null)
+	{
+		var result = MapSummary(run);
+		result.ReviewToken = reviewToken ?? (run.Status == LeaveYearEndSettlementRunStatus.Draft && items.Count > 0
+			? LeaveYearEndSettlementReviewToken.Create(run.Id, run.TargetAcademicYearId, items)
+			: null);
+		result.Items = items.Select(item => MapItem(item, employeeLookup.GetValueOrDefault(item.EmployeeId))).ToList();
+		return result;
+	}
+
+	private static LeaveYearEndSettlementRunDto MapSummary(LeaveYearEndSettlementRun run) =>
 		new()
 		{
 			Id = run.Id,
@@ -42,11 +53,7 @@ public partial class LeaveYearEndSettlementWorkflow
 			TotalCarriedDays = run.TotalCarriedDays,
 			TotalEncashedDays = run.TotalEncashedDays,
 			TotalForfeitedDays = run.TotalForfeitedDays,
-			TotalEncashmentAmount = run.TotalEncashmentAmount,
-			ReviewToken = run.Status == LeaveYearEndSettlementRunStatus.Draft && items.Count > 0
-				? LeaveYearEndSettlementReviewToken.Create(run.Id, run.TargetAcademicYearId, items)
-				: null,
-			Items = items.Select(item => MapItem(item, employeeLookup.GetValueOrDefault(item.EmployeeId))).ToList()
+			TotalEncashmentAmount = run.TotalEncashmentAmount
 		};
 
 	private static void EnsureReviewed(

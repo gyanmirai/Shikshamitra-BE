@@ -18,7 +18,9 @@ public class HrReportingCapturedAccess(HrReportingAccess access, HrReportExportS
 	public async Task EnsureAsync(HrReportRun run)
 	{
 		await access.EnsureDesignAsync(JsonSerializer.Deserialize<HrReportDesignDto>(run.DefinitionJson, HrReportingEngine.Json)!, run.OwnerUserId);
-		await scopeAuthorization.EnsureRecipientCoversSnapshotAsync(JsonSerializer.Deserialize<HrReportExportScopeSnapshot>(run.ScopeJson)!, run.OwnerUserId);
+		var snapshot = JsonSerializer.Deserialize<HrReportExportScopeSnapshot>(run.ScopeJson)!;
+		await scopeAuthorization.EnsureRecipientCoversSnapshotAsync(snapshot, run.OwnerUserId);
+		await access.EnsureAuditScopeAsync(run, snapshot);
 		PayrollIssuedReportBoundary.EnsureLegacyPayslipRequest(new() { ReportType = run.Name, DataSource = run.DataSource });
 		var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(run.ParametersJson, HrReportingEngine.Json)!;
 		PayrollIssuedReportBoundary.EnsureLegacyCapture(run.DataSource, parameters.IncludeDrafts, PayrollIssuedReportBoundary.IsIssuedOnly(run));

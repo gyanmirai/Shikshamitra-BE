@@ -127,7 +127,7 @@ public class PayrollScopedEmployeeResolver(
 		return await BuildEmployeeQueryAsync(scope, false);
 	}
 
-	private async Task<IQueryable<Employee>> BuildEmployeeQueryAsync(UserScopeContext scope, bool includeUnknownStageEmployees)
+	internal async Task<IQueryable<Employee>> BuildEmployeeQueryAsync(UserScopeContext scope, bool includeUnknownStageEmployees)
 	{
 		var employeeQuery = await hrEmployeeScopeQueryService.BuildScopedEmployeeQueryAsync(scope);
 		if (includeUnknownStageEmployees || HrUserScopeAccess.HasHrWideAccess(scope))

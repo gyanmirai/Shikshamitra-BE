@@ -63,6 +63,7 @@ public class AttendanceCaptureModeReadLookupReader(
 		var assignments = targetKeys.Count == 0
 			? []
 			: await LoadAssignmentsAsync(yearIds, targetKeys, days.First(), days.Last());
+		var index = new AttendanceAssignmentIndex(assignments, groupKeysByEmployeeYear);
 		var policyLookup = await LoadPolicyModesAsync(yearIds, assignments.Select(x => x.AttendancePolicyId));
 
 		foreach (var employee in employees)
@@ -74,7 +75,7 @@ public class AttendanceCaptureModeReadLookupReader(
 					continue;
 				}
 
-				var assignment = AttendanceCaptureModeReadLookup.SelectAssignment(employee.Id, academicYearId.Value, date, assignments, groupKeysByEmployeeYear);
+				var assignment = index.Select(employee.Id, academicYearId.Value, date);
 				lookup[(employee.Id, date)] = AttendanceCaptureModeReadLookup.ResolveCaptureMode(assignment, academicYearId.Value, policyLookup, fallback);
 			}
 		}

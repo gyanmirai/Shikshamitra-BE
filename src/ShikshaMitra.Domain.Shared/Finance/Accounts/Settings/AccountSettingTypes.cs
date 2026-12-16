@@ -28,4 +28,8 @@ public static class AccountSettingConsts
 
 	public static string NormalizeName(string value) =>
 		(value ?? string.Empty).Trim().ToUpperInvariant();
+
+	public static string NormalizeCategoryName(string value) =>
+		string.Join(" ", (value ?? string.Empty).Split((char[]?)null, System.StringSplitOptions.RemoveEmptyEntries))
+			.ToUpperInvariant();
 }

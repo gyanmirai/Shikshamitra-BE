@@ -382,6 +382,126 @@ public class AdmissionFormInheritanceService_Tests
 	}
 
 	[Fact]
+	public async Task Saved_layout_places_a_linked_question_in_registration_without_changing_its_source()
+	{
+		var school = Guid.NewGuid();
+		var inquiry = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Registration(school, inquiry.Id);
+		var sourceSection = Section(inquiry);
+		var targetSection = Section(registration);
+		var source = Field(inquiry, sourceSection, "Captured date of birth");
+		AdmissionFormInheritanceMetadataStore.Write(registration, new()
+		{
+			Purpose = AdmissionFormPurpose.Registration,
+			Inheritance = new()
+			{
+				Enabled = true,
+				Sources = [new()
+				{
+					InquiryFormDefinitionId = inquiry.Id,
+					SectionOrder = [$"registration:{targetSection.Code}"],
+					FieldOrder = new() { [$"registration:{targetSection.Code}"] = [$"inquiry:{source.Code}"] }
+				}]
+			}
+		});
+		var service = Service(school, [registration, inquiry], sourceSections: [sourceSection, targetSection],
+			sourceFields: [source]);
+
+		var preview = await service.GetSavedPreviewAsync(registration.Id, inquiry.Id);
+
+		preview.IsValid.ShouldBeTrue();
+		var question = preview.Definition.Sections.Single(section => section.Id == targetSection.Id)
+			.Fields.ShouldHaveSingleItem();
+		question.InheritedFrom!.SourceFieldCode.ShouldBe(source.Code);
+		question.InheritedFrom!.InquiryFormDefinitionId.ShouldBe(inquiry.Id);
+		(await service.ReadDefinitionAsync(inquiry.Id)).Sections.Single().Fields.Single().SectionId.ShouldBe(sourceSection.Id);
+	}
+
+	[Fact]
+	public async Task Draft_preview_keeps_an_emptied_inquiry_section_available_until_removed_in_registration()
+	{
+		var school = Guid.NewGuid();
+		var inquiry = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Form(school, "Registration", AdmissionFormPurpose.Registration, publish: false);
+		var sourceSection = Section(inquiry);
+		var question = Field(inquiry, sourceSection, "Birth date");
+		var service = Service(school, [registration, inquiry], sourceSections: [sourceSection], sourceFields: [question]);
+		var registrationSection = new CreateUpdateAdmissionFormSectionDto
+			{ Id = Guid.NewGuid(), Code = "REGISTRATION_DETAILS", Name = "Student details" };
+		var registerKey = $"registration:{registrationSection.Code}";
+		var sourceKey = $"inquiry:{sourceSection.Code}";
+		var questionKey = $"inquiry:{question.Code}";
+		var source = new AdmissionFormInheritanceSourceDto { InquiryFormDefinitionId = inquiry.Id };
+		var input = new AdmissionFormInheritancePreviewInput
+		{
+			RegistrationFormDefinitionId = registration.Id,
+			InquiryFormDefinitionId = inquiry.Id,
+			Draft = new()
+			{
+				ConcurrencyStamp = registration.ConcurrencyStamp, Sections = [registrationSection],
+				Inheritance = new() { Enabled = true, Sources = [source] }
+			}
+		};
+
+		source.FieldOrder = new() { [registerKey] = [questionKey] };
+		var movedOut = await service.PreviewAsync(input);
+		movedOut.Issues.ShouldBeEmpty();
+		movedOut.Definition.Sections.ShouldNotContain(section => section.SourceSectionCode == sourceSection.Code);
+		var empty = movedOut.EmptyInquirySections!.ShouldHaveSingleItem();
+		empty.SourceSectionCode.ShouldBe(sourceSection.Code);
+		empty.Fields.ShouldBeEmpty();
+
+		source.FieldOrder = new() { [sourceKey] = [questionKey] };
+		var movedBack = await service.PreviewAsync(input);
+		movedBack.EmptyInquirySections!.ShouldBeEmpty();
+		movedBack.Definition.Sections.Single(section => section.Id == empty.Id)
+			.Fields.Single().InheritedFrom!.SourceFieldCode.ShouldBe(question.Code);
+
+		source.FieldOrder = new() { [registerKey] = [questionKey] };
+		source.RemovedEmptySectionCodes = [sourceSection.Code];
+		var removed = await service.PreviewAsync(input);
+		removed.EmptyInquirySections!.ShouldBeEmpty();
+		removed.Definition.Sections.Single().Fields.Single().InheritedFrom!.SourceFieldCode.ShouldBe(question.Code);
+		(await service.ReadDefinitionAsync(inquiry.Id)).Sections.Single().Fields.Single().SectionId.ShouldBe(sourceSection.Id);
+	}
+
+	[Fact]
+	public async Task Saved_registration_layout_keeps_the_empty_card_removal_for_its_inquiry_version()
+	{
+		var school = Guid.NewGuid();
+		var inquiry = Form(school, "Inquiry", AdmissionFormPurpose.Inquiry);
+		var registration = Form(school, "Registration", AdmissionFormPurpose.Registration, publish: false);
+		var sourceSection = Section(inquiry);
+		var baseSection = Section(registration);
+		var query = Field(inquiry, sourceSection, "Birth date");
+		var local = new AdmissionFormFieldDefinition(Guid.NewGuid(), registration.Id, baseSection.Id,
+			"DISABILITY", "Disability details", AdmissionFormFieldType.Textarea, AdmissionFormBindingType.System,
+			"Applicant.DisabilityDetails", false, false, 0, null, null, null, null, null);
+		AdmissionFormMetadataStore.WriteExperience(registration, new()
+		{
+			Inheritance = new() { Enabled = true, Sources = [new()
+			{
+				InquiryFormDefinitionId = inquiry.Id, RemovedEmptyRegistrationSectionCodes = [baseSection.Code]
+			}] },
+			Sections = [new() { Code = baseSection.Code, Fields = [new()
+			{
+				Code = local.Code, BindingType = local.BindingType,
+				InquirySectionPlacements = new() { [inquiry.Id] = sourceSection.Code }
+			}] }]
+		});
+		registration.Publish(null);
+		var service = Service(school, [registration, inquiry], sourceSections: [sourceSection, baseSection], sourceFields: [query, local]);
+
+		var saved = await service.ReadDefinitionAsync(registration.Id);
+		saved.Inheritance!.Sources.Single().RemovedEmptyRegistrationSectionCodes!.ShouldBe(new[] { baseSection.Code });
+		saved.Sections.Single().Fields.Single().Id.ShouldBe(local.Id);
+		var composed = await service.GetSavedPreviewAsync(registration.Id, inquiry.Id);
+		composed.IsValid.ShouldBeTrue();
+		composed.Definition.Sections.ShouldNotContain(section => section.Id == baseSection.Id);
+		composed.Definition.Sections.Single().Fields.ShouldContain(field => field.Id == local.Id);
+	}
+
+	[Fact]
 	public async Task Saved_preview_and_runtime_use_registration_field_placement_from_draft_metadata()
 	{
 		var school = Guid.NewGuid();

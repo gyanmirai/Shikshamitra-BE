@@ -35,7 +35,7 @@ public class AttendanceImportRowsSaveWorkflow(
 				.WithData("reason", "Duplicate import row ids are not allowed.");
 		}
 
-		var batch = await accessService.GetOwnedBatchAsync(importId);
+		var batch = await accessService.GetBatchForUpdateAsync(importId, requireWholeBatch: false);
 		if (batch.RunSource == AttendanceImportRunSource.FileUpload && batch.Status != AttendanceImportBatchStatus.Confirmed)
 			throw new BusinessException(HRErrorCodes.AttendanceImportConfirmationRequired);
 
@@ -51,8 +51,8 @@ public class AttendanceImportRowsSaveWorkflow(
 		}
 
 		var requestedRowIds = input.Entries.Select(x => x.RowId).ToList();
-		var rowsQuery = await attendanceImportRowRepository.GetQueryableAsync();
-		rowsQuery = rowsQuery.Where(x => x.BatchId == importId && requestedRowIds.Contains(x.Id));
+		var rowsQuery = await accessService.GetVisibleRowsAsync(importId);
+		rowsQuery = rowsQuery.Where(x => requestedRowIds.Contains(x.Id));
 
 		var importRows = await AsyncExecuter.ToListAsync(rowsQuery);
 		if (importRows.Count != requestedRowIds.Count)

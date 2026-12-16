@@ -47,6 +47,7 @@ public class TransportRoutePlanningAppService(
 		await EnsureUniqueCodeAsync(academicMediumId, input.RouteCode, null);
 		var route = TransportRoute.CreatePlanningDraft(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId,
 			input.RouteName, input.RouteCode, input.Description, input.StartPoint, input.EndPoint);
+		if (input.ServiceDirection is { } direction) route.SetPlanningServiceDirection(direction);
 		await routes.InsertAsync(route, autoSave: true);
 		return await legacyRoutes.GetAsync(route.Id, academicMediumId);
 	}
@@ -58,6 +59,7 @@ public class TransportRoutePlanningAppService(
 		await EnsureUniqueCodeAsync(academicMediumId, input.RouteCode, routeId);
 		route.UpdatePlanningDetails(input.RouteName, input.RouteCode, input.Description,
 			input.HasStartPoint ? input.StartPoint : route.StartPoint, input.HasEndPoint ? input.EndPoint : route.EndPoint);
+		if (input.ServiceDirection is { } direction) route.SetPlanningServiceDirection(direction);
 		await routes.UpdateAsync(route, autoSave: true);
 		return await legacyRoutes.GetAsync(routeId, academicMediumId);
 	}
@@ -98,6 +100,11 @@ public class TransportRoutePlanningAppService(
 		{
 			throw TransportScheduleValidator.Invalid("CompleteTripRequired");
 		}
+		if (route.PlanningServiceDirection is { } direction &&
+			(ready.Count != scheduled.Count || !HasRequiredSchedules(direction, ready)))
+		{
+			throw TransportScheduleValidator.Invalid("ServiceDirectionSchedulesRequired");
+		}
 
 		var allowedStops = await GetActiveConfiguredStopsAsync(routeId, academicMediumId);
 		await validator.ValidatePublicationAsync(ready, stopsByTrip, allowedStops, academicMediumId);
@@ -119,7 +126,7 @@ public class TransportRoutePlanningAppService(
 		Guid routeId, Guid academicMediumId, SaveTransportScheduledTripDto input, Guid? tripId = null)
 	{
 		using var unit = BeginScheduleWrite();
-		await GetRouteAsync(routeId, academicMediumId, nameof(SaveTripAsync));
+		var route = await GetRouteAsync(routeId, academicMediumId, nameof(SaveTripAsync));
 		var activeStops = await GetActiveConfiguredStopsAsync(routeId, academicMediumId);
 		var scheduledStops = TransportScheduleValidator.ParseStops(input.Stops, activeStops);
 		var trip = tripId.HasValue
@@ -130,6 +137,16 @@ public class TransportRoutePlanningAppService(
 		if (input.ConcurrencyStamp != null && tripId.HasValue && input.ConcurrencyStamp != trip.ConcurrencyStamp)
 		{
 			throw new AbpDbConcurrencyException("The scheduled trip changed. Reload it and try again.");
+		}
+		if (route.PlanningServiceDirection is { } direction)
+		{
+			if ((direction != "Both" && input.Direction != direction) ||
+				(tripId.HasValue && trip.Direction != input.Direction) ||
+				(!tripId.HasValue && await trips.AnyAsync(item => item.RouteId == routeId
+					&& item.AcademicMediumId == academicMediumId && item.Direction == input.Direction)))
+			{
+				throw TransportScheduleValidator.Invalid("InvalidServiceDirectionSchedule");
+			}
 		}
 		var start = TransportScheduleValidator.ParseTime(input.StartTime);
 		var end = TransportScheduleValidator.ParseTime(input.EndTime);
@@ -290,6 +307,12 @@ public class TransportRoutePlanningAppService(
 
 	private IUnitOfWork BeginScheduleWrite() => unitOfWorkManager.Begin(new AbpUnitOfWorkOptions
 		{ IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
+
+	private static bool HasRequiredSchedules(string direction, List<TransportScheduledTrip> schedules) =>
+		direction == "Both"
+			? schedules.Count == 2 && schedules.Any(item => item.Direction == "Pickup")
+				&& schedules.Any(item => item.Direction == "Drop")
+			: schedules.Count == 1 && schedules[0].Direction == direction;
 
 	private TransportScheduledTrip NewTrip(Guid routeId, Guid academicMediumId, SaveTransportScheduledTripDto input) =>
 		new(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, routeId, input.Name, input.Direction,

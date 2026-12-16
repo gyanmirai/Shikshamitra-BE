@@ -117,6 +117,7 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		}
 		ThrowIfInvalid(await ValidateCandidateAsync(feeStructureMetadataId, input.StandardId, candidate, null, !candidate.SaveAsDraft));
 		await CheckAttachmentsAsync(candidate, null);
+		await revisionLock.AcquireClassDefaultAsync(input.StandardId);
 		await EnsureUniqueNameAsync(input.StandardId, candidate.Name);
 		var entity = new FeeStructure(input.RequestId ?? GuidGenerator.Create(), CurrentTenant.Id, feeStructureMetadataId, input.StandardId, candidate.Name.Trim());
 		entity.SetProperty("CreationRequestHash", requestHash);
@@ -134,7 +135,8 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		EnsureStamp(entity, input.ConcurrencyStamp);
 		ThrowIfInvalid(await ValidateCandidateAsync(entity.FeeStructureMetadataId, entity.StandardId, input, entity, !input.SaveAsDraft));
 		await CheckAttachmentsAsync(input, entity);
-		await EnsureUniqueNameAsync(entity.StandardId, input.Name, entity.Id);
+		await revisionLock.AcquireClassDefaultAsync(entity.StandardId);
+		await EnsureUniqueNameAsync(entity.StandardId, input.Name, entity.Id, entity.RevisionRootId);
 		await EnsureRevisionFeeHeadsChangedAsync(entity, input);
 		ApplyCandidate(entity, input);
 		await feeStructureRepository.UpdateAsync(entity, autoSave: true);
@@ -181,30 +183,30 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		await EnsureUnusedAsync(entity.Id);
 		var candidate = ToRequest(entity);
 		if (entity.PreviousRevisionId.HasValue)
-			await EnsureUniqueNameAsync(entity.StandardId, candidate.Name, entity.Id);
+			await EnsureUniqueNameAsync(entity.StandardId, candidate.Name, entity.Id, entity.RevisionRootId);
 		var review = await ValidateCandidateAsync(entity.FeeStructureMetadataId, entity.StandardId, candidate, entity, true);
 		ThrowIfInvalid(review);
 		await EnsureRevisionFeeHeadsChangedAsync(entity, candidate);
 		await CheckAttachmentsAsync(candidate, entity);
 		var classDefault = await ClassDefaults.FindAsync(entity.StandardId);
-		var existingDefaultId = classDefault?.FeeStructureId == null
-			? await ReadEffectiveDefaultIdAsync(entity.StandardId, null)
-			: classDefault.FeeStructureId;
+		var existingDefaultId = await ReadEffectiveDefaultIdAsync(entity.StandardId, classDefault?.FeeStructureId);
 		ApplyCandidate(entity, candidate);
 		entity.SetProperty("PublicationReview", JsonSerializer.Serialize(review));
 		entity.Lock();
 		await feeStructureRepository.UpdateAsync(entity, autoSave: true);
-		if (classDefault?.FeeStructureId == null)
+		var replacesDefault = existingDefaultId.HasValue && existingDefaultId == entity.PreviousRevisionId;
+		if (replacesDefault || classDefault?.FeeStructureId == null)
 		{
 			using var untrackedPublication = feeStructureRepository.DisableTracking();
-			var defaultStructure = existingDefaultId.HasValue
+			var defaultStructure = !replacesDefault && existingDefaultId.HasValue
 				? await feeStructureRepository.GetAsync(existingDefaultId.Value)
 				: entity;
 			await SaveClassDefaultAsync(classDefault, defaultStructure);
 		}
 		var metadata = await feeStructureMetadataRepository.GetAsync(entity.FeeStructureMetadataId);
 		await LazyServiceProvider.LazyGetRequiredService<FinanceAuditWriter>().WriteAsync(metadata.AcademicYearId,
-			FinanceAuditEntityTypes.FeeStructure, entity.Id, entity.Name, FinanceAuditActions.Approve, "Fee structure published.");
+			FinanceAuditEntityTypes.FeeStructure, entity.Id, entity.Name, FinanceAuditActions.Approve, "Fee structure published.",
+			context: replacesDefault ? new { PreviousDefaultId = existingDefaultId, ClassDefaultId = entity.Id } : null);
 		return await MapAsync(entity);
 	}
 
@@ -260,7 +262,7 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		{
 			try
 			{
-				await EnsureUniqueNameAsync(current.StandardId, input.StandardFeeStructures.Name, current.Id);
+				await EnsureUniqueNameAsync(current.StandardId, input.StandardFeeStructures.Name, current.Id, current.RevisionRootId);
 				await EnsureRevisionFeeHeadsChangedAsync(current, input.StandardFeeStructures);
 			}
 			catch (BusinessException error) when (error.Code == FeeStructureErrorCodes.DuplicateName)

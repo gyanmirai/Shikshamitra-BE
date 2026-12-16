@@ -10,6 +10,7 @@ namespace ShikshaMitra.EntityFrameworkCore;
 public partial class ShikshaMitraDbContext
 {
 	public DbSet<CommunicationCampaign> CommunicationCampaigns { get; set; }
+	public DbSet<SchoolSchedule> SchoolSchedules { get; set; }
 	public DbSet<CommunicationPriority> CommunicationPriorities { get; set; }
 	public DbSet<CommunicationTemplate> CommunicationTemplates { get; set; }
 	public DbSet<ChannelProviderSetting> CommunicationChannelProviderSettings { get; set; }

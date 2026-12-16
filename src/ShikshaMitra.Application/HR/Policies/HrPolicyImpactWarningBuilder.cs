@@ -62,6 +62,11 @@ internal static class HrPolicyImpactWarningBuilder
 	public static void AddWarnings(HrPolicyImpactPreviewDto preview)
 	{
 		AddLockedPayrollWarning(preview);
+		AddAffectedEmployeeNotice(preview, warnWhenEmpty: false);
+	}
+
+	public static void AddAffectedEmployeeNotice(HrPolicyImpactPreviewDto preview, bool warnWhenEmpty)
+	{
 		if (preview.AffectedEmployeeCount > 0)
 		{
 			preview.Warnings.Add(new HrPolicyImpactWarningDto
@@ -69,6 +74,15 @@ internal static class HrPolicyImpactWarningBuilder
 				Severity = "info",
 				Code = HRErrorCodes.AffectedEmployees,
 				Message = $"{preview.AffectedEmployeeCount} staff may be affected."
+			});
+		}
+		else if (warnWhenEmpty)
+		{
+			preview.Warnings.Add(new HrPolicyImpactWarningDto
+			{
+				Severity = "warning",
+				Code = HRErrorCodes.HrPolicyNoAffectedEmployees,
+				Message = "No active staff currently match this assignment target."
 			});
 		}
 	}

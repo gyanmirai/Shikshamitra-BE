@@ -62,13 +62,15 @@ public partial class CollectFeeWorkflow
 			});
 		}
 
-		var paymentSummary = $"Fee payment of ₹{received:N0} received ({transaction.ReceiptNumber})";
+		var receiptNumber = transaction.Receipts.OrderBy(r => r.ReceiptScope == FeeReceiptScope.Charge)
+			.Select(r => r.ReceiptNumber).FirstOrDefault();
+		var paymentSummary = $"Fee payment of ₹{received:N0} received";
 		var paymentWrite = await financeAuditWriter.WriteAsync(
 			input.AcademicYearId, FinanceAuditEntityTypes.FeePayment,
-			transaction.Metadata.Id, transaction.ReceiptNumber,
+			transaction.Metadata.Id, receiptNumber ?? transaction.ReceiptNumber,
 			FinanceAuditActions.Payment, paymentSummary, studentContext,
 			input.Notes, paymentChangedFields,
-			new { paymentMethods = paymentMethods.Select(m => m.ToString()).ToList(), receiptNumber = transaction.ReceiptNumber, received, status = status.ToString() },
+			new { paymentMethods = paymentMethods.Select(m => m.ToString()).ToList(), receiptNumber, collectionReference = transaction.ReceiptNumber, received, status = status.ToString() },
 			correlationId);
 
 		var auditEventIds = new List<Guid> { paymentWrite.EventId };

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -14,6 +15,7 @@ using ShikshaMitra.Students.StudentEnrollments;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Application.Groups;
 
@@ -139,7 +141,8 @@ public partial class StudentAudienceRules(
         };
 
         if (!validValue || !field.Operators.Any(item => item.Value == (int)operation))
-            throw new UserFriendlyException($"Enter a valid operator and value for {field.Name}.");
+            throw new AbpValidationException("Invalid audience rule.",
+                [new ValidationResult($"Enter a valid operator and value for {field.Name}.")]);
     }
 
     private static bool ValidOptions(RuleFieldDto field, RuleOperator operation, string value)

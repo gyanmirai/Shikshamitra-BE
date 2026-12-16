@@ -30,15 +30,11 @@ public class PayslipDocumentApi_Tests
 		var client = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic School", "Test Road, Ahmedabad, Gujarat");
 		var initialSettings = (await client.GetFromJsonAsync<PayslipSettingsDto>("/api/payroll/payslip-settings", json))!;
-		await EsiPayrollWorkflowScenario.RequireSuccess(await client.PutAsJsonAsync("/api/payroll/payslip-settings",
-			new PayslipSettingsDto
-			{
-				SchoolName = "Synthetic School",
-				SchoolAddress = "Test Road, Ahmedabad, Gujarat",
-				ConcurrencyStamp = initialSettings.ConcurrencyStamp,
-				IdempotencyKey = Guid.NewGuid()
-			}, json));
+		initialSettings.AutomaticEmail = false;
+		initialSettings.IdempotencyKey = Guid.NewGuid();
+		await EsiPayrollWorkflowScenario.RequireSuccess(await client.PutAsJsonAsync("/api/payroll/payslip-settings", initialSettings, json));
 		var now = DateTime.UtcNow;
 		var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(client, "PayslipDocument", dateOfJoining: month);
@@ -106,10 +102,9 @@ public class PayslipDocumentApi_Tests
 		issued.Sha256.ShouldBe(Convert.ToHexString(SHA256.HashData(pdfBefore)));
 		issued.IsCurrent.ShouldBeTrue();
 		var settingsUrl = "/api/payroll/payslip-settings";
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Updated Synthetic School", "Different synthetic address");
 		var settings = (await client.GetFromJsonAsync<PayslipSettingsDto>(settingsUrl, json))!;
 		settings.AutomaticEmail.ShouldBeFalse();
-		settings.SchoolName = "Updated Synthetic School";
-		settings.SchoolAddress = "Different synthetic address";
 		settings.IdempotencyKey = Guid.NewGuid();
 		await EsiPayrollWorkflowScenario.RequireSuccess(await client.PutAsJsonAsync(settingsUrl, settings, json));
 		Convert.ToHexString(SHA256.HashData(await client.GetByteArrayAsync(pdfUrl))).ShouldBe(issued.Sha256);
@@ -190,9 +185,26 @@ public class PayslipDocumentApi_Tests
 		await ExecuteDeliveryAsync(resend.Id);
 		factory.Messages.Count.ShouldBe(1);
 		(await client.GetFromJsonAsync<List<PayslipDeliveryDto>>(historyUrl, json))!.Single(x => x.Id == resend.Id).Status.ShouldBe("UNCERTAIN");
-		var transportWarnings = factory.DeliveryLogger.ReceivedCalls()
+		var logs = factory.DeliveryLogger.ReceivedCalls()
 			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
 			.Select(call => call.GetArguments()).ToList();
+		// One committed result per delivery, despite concurrent execution and replay after SMTP failure.
+		var outcomes = logs.Where(args => Equals(args[0], LogLevel.Information)).Select(args => {
+			args[3].ShouldBeNull();
+			return ((IEnumerable<KeyValuePair<string, object?>>)args[2]!).ToDictionary(pair => pair.Key, pair => pair.Value);
+		}).ToList();
+		outcomes.Count.ShouldBe(2);
+		outcomes[0]["DeliveryStatus"].ShouldBe("PROVIDER_ACCEPTED");
+		outcomes[0]["DeliveryCategory"].ShouldBe("NONE");
+		outcomes[1]["DeliveryStatus"].ShouldBe("UNCERTAIN");
+		outcomes[1]["DeliveryCategory"].ShouldBe("SEND_OUTCOME_UNKNOWN");
+		foreach (var outcome in outcomes)
+		{
+			outcome.Keys.Order().ShouldBe(new[] { "Automatic", "DeliveryCategory", "DeliveryStatus", "ElapsedMs", "{OriginalFormat}" }.Order());
+			outcome["Automatic"].ShouldBe(false);
+			((double)outcome["ElapsedMs"]!).ShouldBeGreaterThanOrEqualTo(0);
+		}
+		var transportWarnings = logs.Where(args => Equals(args[0], LogLevel.Warning)).ToList();
 		transportWarnings.Count.ShouldBe(1);
 		transportWarnings[0][0].ShouldBe(LogLevel.Warning);
 		var warning = transportWarnings[0][2]?.ToString() ?? throw new InvalidOperationException("A sanitized warning is required.");

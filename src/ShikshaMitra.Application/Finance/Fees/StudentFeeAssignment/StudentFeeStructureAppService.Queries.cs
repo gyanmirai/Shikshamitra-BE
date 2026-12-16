@@ -220,6 +220,8 @@ public partial class StudentFeeStructureAppService
 			dues.AddRange(legacy);
 			result.Warnings.Add("Legacy assignment: historical service facts and optional-head selections were not recorded. Existing dues are shown; no history has been repaired or recalculated.");
 		}
+		var financeCreationEvidence = await ReadFinanceAssignmentEvidenceAsync(academicYearId, [assignment]);
+		var assignmentSource = AssignmentOrigin(assignment, snapshot, financeCreationEvidence.Contains(assignment.Id));
 		if (snapshot == null)
 		{
 			var structure = await feeStructureRepository.FindAsync(assignment.FeeStructureStandardId);
@@ -271,7 +273,7 @@ public partial class StudentFeeStructureAppService
 			line.OptionalServiceCancellationAmount = due.GetOptionalServiceCancellationAmount();
 		}
 		snapshot.OriginalPolicies = snapshot.Policies.ToList();
-		if (assignment.FinanceFeeAccountId.HasValue) snapshot.AssignmentSource = "Admission";
+		snapshot.AssignmentSource = assignmentSource;
 		var currentVersions = new[] { assignment.ConcessionPolicyVersionId, assignment.CollectionPolicyVersionId, assignment.RefundPolicyVersionId, assignment.ProrationPolicyVersionId }
 			.Where(x => x.HasValue).Select(x => x!.Value).ToList();
 		var currentPolicies = await financePolicyVersionRepository.GetListAsync(x => currentVersions.Contains(x.Id));

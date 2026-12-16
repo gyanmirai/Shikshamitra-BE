@@ -18,7 +18,7 @@ public class LeaveSubmitterResolver(
 	: ITransientDependency
 {
 	internal async Task<Dictionary<Guid, (string Name, string? EmployeeCode)>> ResolveForLeavesAsync(
-		IReadOnlyCollection<EmployeeLeave> leaves)
+		IReadOnlyCollection<LeaveManagementPageRow> leaves)
 	{
 		var creatorIds = leaves
 			.Where(x => x.CreatorId.HasValue)

@@ -755,6 +755,7 @@ public class TransportRouteAppService(
 			},
 			Status = route.Status,
 			PublicationStatus = route.PublicationStatus,
+			ServiceDirection = route.PlanningServiceDirection,
 			Stops = stops.Count,
 			Capacity = 0,
 			Students = 0,

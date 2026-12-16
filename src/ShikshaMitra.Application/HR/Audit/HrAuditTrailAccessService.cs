@@ -1,84 +1,85 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Security.UserScope;
+using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp;
+using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Audit;
 
 [RemoteService(false)]
-public class HrAuditTrailAccessService(IPermissionChecker permissionChecker, IUserScopeService userScopeService) : ApplicationService, ITransientDependency
+public class HrAuditTrailAccessService(
+	IPermissionChecker permissions,
+	IUserScopeService scopes,
+	IRepository<HrPolicyAssignment, Guid> assignments,
+	HrReportPolicyScopeService policyScope,
+	HrEmployeeScopeQueryService employees)
+	: ApplicationService, ITransientDependency
 {
-	private static readonly string[] PolicyAuditEntityTypes =
+	private static readonly string[] PolicyTypes =
 	[
-		"work_calendar_policy",
-		"payroll_policy",
-		"attendance_policy",
-		"policy_assignment",
-		"policy_version"
+		"work_calendar_policy", "payroll_policy", "attendance_policy",
+		"leave_policy", "policy_assignment", "policy_version"
 	];
-	private static readonly string[] AttendanceAuditEntityTypes = ["employee_attendance"];
-	private static readonly string[] PayrollAuditEntityTypes = ["payroll_run"];
 
-	public async Task<string[]?> ResolveAllowedEntityTypesAsync(string? entityType)
+	internal async Task<string[]> AllowedTypesAsync(bool schoolWide, ClaimsPrincipal? principal = null)
 	{
-		if (!string.IsNullOrWhiteSpace(entityType))
-		{
-			if (HrAuditTrailQuery.Normalize(entityType) == "payroll_run")
-			{
-				await CheckPermissionAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.ViewAudit);
-				if (!await HasSchoolWidePayrollScopeAsync())
-					throw new AbpAuthorizationException("School-wide HR scope is required for payroll activity.");
-				return PayrollAuditEntityTypes;
-			}
-			await CheckPermissionAsync(ResolveAuditPermission(entityType));
-			return null;
-		}
+		Task<bool> Granted(string permission) => principal == null
+			? permissions.IsGrantedAsync(permission)
+			: permissions.IsGrantedAsync(principal, permission);
 
 		var allowed = new List<string>();
-		if (await permissionChecker.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Policies.ViewAudit))
-		{
-			allowed.AddRange(PolicyAuditEntityTypes);
-		}
-		if (await permissionChecker.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Evaluations.ViewAudit))
-		{
-			allowed.AddRange(AttendanceAuditEntityTypes);
-		}
-		if (await permissionChecker.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.ViewAudit)
-			&& await HasSchoolWidePayrollScopeAsync())
-		{
-			allowed.AddRange(PayrollAuditEntityTypes);
-		}
-		return allowed.Distinct().ToArray();
+		if (await Granted(ShikshaMitraSubmodulePermissions.HR.Policies.ViewAudit))
+			allowed.AddRange(PolicyTypes);
+		if (await Granted(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Evaluations.ViewAudit))
+			allowed.Add("employee_attendance");
+		if (schoolWide && await Granted(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.ViewAudit))
+			allowed.Add("payroll_run");
+		return [.. allowed];
 	}
 
-	private async Task<bool> HasSchoolWidePayrollScopeAsync()
+	internal async Task<IQueryable<HrAuditEvent>> ApplyAsync(IQueryable<HrAuditEvent> query, string? entityType)
 	{
 		if (CurrentTenant.Id is not { } tenantId || CurrentUser.Id is not { } userId)
-			return false;
-		var scope = await userScopeService.GetUserScopeAsync(userId);
-		return scope.TenantId == tenantId && HrUserScopeAccess.HasHrWideAccess(scope);
-	}
+			throw new AbpAuthorizationException();
+		var scope = await scopes.GetUserScopeAsync(userId);
+		if (scope.TenantId != tenantId || !HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
+			throw new AbpAuthorizationException();
 
-	private static string ResolveAuditPermission(string? entityType)
-	{
-		return HrAuditTrailQuery.Normalize(entityType ?? string.Empty) switch
+		var wide = HrUserScopeAccess.HasHrWideAccess(scope);
+		var allowed = await AllowedTypesAsync(wide);
+		if (!string.IsNullOrWhiteSpace(entityType))
 		{
-			"employee_attendance" => ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Evaluations.ViewAudit,
-			_ => ShikshaMitraSubmodulePermissions.HR.Policies.ViewAudit
-		};
-	}
-
-	private async Task CheckPermissionAsync(string permissionName)
-	{
-		if (!await permissionChecker.IsGrantedAsync(permissionName))
-		{
-			throw new AbpAuthorizationException($"Required permission: {permissionName}");
+			var requested = HrAuditTrailQuery.Normalize(entityType);
+			if (!allowed.Contains(requested)) throw new AbpAuthorizationException();
+			allowed = [requested];
 		}
+
+		query = query.Where(x => x.TenantId == tenantId && Enumerable.Contains(allowed, x.EntityType));
+		if (wide) return query;
+
+		if (allowed.Contains("policy_assignment"))
+		{
+			var visible = await policyScope.ApplyScopeAsync(await assignments.GetQueryableAsync(), scope);
+			query = query.Where(x => x.EntityType != "policy_assignment" || visible.Any(a => a.Id == x.EntityId));
+		}
+		if (allowed.Contains("employee_attendance"))
+		{
+			var staff = await employees.BuildScopedEmployeeQueryAsync(scope);
+			var rows = await employees.BuildScopedAttendanceQueryAsync(scope);
+			query = query.Where(x => x.EntityType != "employee_attendance" ||
+				rows.Any(row => row.Id == x.EntityId && staff.Any(employee => employee.Id == row.EmployeeId)));
+		}
+		return query;
 	}
 }

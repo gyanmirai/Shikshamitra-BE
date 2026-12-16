@@ -55,4 +55,9 @@ public class TransportRoutePlanningController(ITransportRoutePlanningAppService 
 	[HttpGet("stop-options")]
 	public async Task<Result<IReadOnlyList<TransportRouteStopOptionDto>>> GetStopOptions([FromQuery] Guid academicMediumId, [FromQuery] string? search) =>
 		Result.Success(await planning.GetStopOptionsAsync(academicMediumId, search));
+
+	[HttpGet("school-location")]
+	[Authorize(EditPermission)]
+	public async Task<Result<TransportStopSchoolOriginDto?>> GetSchoolLocation([FromQuery] Guid academicMediumId) =>
+		Result.Success(await planning.GetSchoolLocationAsync(academicMediumId));
 }

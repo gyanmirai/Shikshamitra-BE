@@ -101,6 +101,23 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
+		public static class Settings_SchoolLocation
+		{
+			private const string SubmoduleName = $"{ModuleName}.Settings.SchoolLocation";
+			private const string SubmoduleDisplayName = $"{DisplayName}.Settings.SchoolLocation";
+
+			public const string View = $"{SubmoduleName}.View";
+			public const string Add = $"{SubmoduleName}.Add";
+
+			public static readonly string[] All = { View, Add };
+			public static readonly Dictionary<string, string> DisplayNames = new()
+			{
+				{ SubmoduleName, SubmoduleDisplayName },
+				{ View, $"{SubmoduleDisplayName}.View" },
+				{ Add, $"{SubmoduleDisplayName}.Add" }
+			};
+		}
+
 		public static class Settings_ZoneAreaConfiguration
 		{
 			private const string SubmoduleName = $"{ModuleName}.Settings.ZoneAreaConfiguration";

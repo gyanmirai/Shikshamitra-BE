@@ -24,6 +24,8 @@ public class TransportRouteDraftDto
 	[RegularExpression("Pickup|Drop|Both")]
 	public string? ServiceDirection { get; set; }
 
+	public TransportRouteEndpointsDto? RouteEndpoints { get; set; }
+
 	[StringLength(100)]
 	public string? StartPoint
 	{
@@ -53,10 +55,31 @@ public class TransportRouteDraftDto
 	public bool HasEndPoint { get; private set; }
 }
 
+public sealed record TransportRouteEndpointDto
+{
+	[Required, RegularExpression("School|Stop|Map|Legacy")]
+	public required string Source { get; init; }
+
+	[StringLength(100)]
+	public string? Label { get; init; }
+
+	public Guid? StopId { get; init; }
+
+	[StringLength(512)]
+	public string? PlaceId { get; init; }
+
+	public decimal? Latitude { get; init; }
+	public decimal? Longitude { get; init; }
+}
+
+public sealed record TransportRouteEndpointsDto(
+	TransportRouteEndpointDto? PickupStart = null, TransportRouteEndpointDto? PickupEnd = null,
+	TransportRouteEndpointDto? DropStart = null, TransportRouteEndpointDto? DropEnd = null);
+
 public record TransportRoutePlanningDto(
 	string PublicationStatus, bool CanPublish, bool FarePending, IReadOnlyList<TransportScheduledTripDto> ScheduledTrips);
 
-public record TransportRouteStopOptionDto(Guid Id, string StopName, decimal? Latitude, decimal? Longitude);
+public record TransportRouteStopOptionDto(Guid Id, string StopName, decimal? Latitude, decimal? Longitude, string? GooglePlaceId);
 
 public record TransportScheduledTripDto(
 	Guid Id, string Name, string Direction, IReadOnlyList<int> OperatingDays, string? StartTime, string? EndTime,
@@ -99,4 +122,5 @@ public interface ITransportRoutePlanningAppService : IApplicationService
 	Task<TransportScheduledTripDto> SaveTripAsync(Guid routeId, Guid academicMediumId, SaveTransportScheduledTripDto input, Guid? tripId = null);
 	Task DeleteDraftTripAsync(Guid routeId, Guid academicMediumId, Guid tripId);
 	Task<IReadOnlyList<TransportRouteStopOptionDto>> GetStopOptionsAsync(Guid academicMediumId, string? search);
+	Task<TransportStopSchoolOriginDto?> GetSchoolLocationAsync(Guid academicMediumId);
 }

@@ -9,8 +9,10 @@ using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.SettingManagement;
 
 namespace ShikshaMitra.Transport;
 
@@ -18,14 +20,34 @@ namespace ShikshaMitra.Transport;
 [RemoteService(false)]
 public class TransportStopAppService(
 	IRepository<TransportStop, Guid> stopRepository,
+	IRepository<TransportZoneArea, Guid> zoneAreaRepository,
 	IRepository<TransportRouteStop, Guid> routeStopRepository,
 	IRepository<TransportScheduledTripStop, Guid> scheduledStopRepository,
 	IRepository<TransportScheduledTrip, Guid> scheduledTripRepository,
 	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService
+	StudentScopeAccessService studentScopeAccessService,
+	ISettingManager settings
 ) : ApplicationService, ITransportStopAppService
 {
+	public async Task<List<string>> GetZoneOptionsAsync(Guid academicMediumId)
+	{
+		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetZoneOptionsAsync));
+		var zones = await zoneAreaRepository.GetQueryableAsync();
+		return await AsyncExecuter.ToListAsync(zones
+			.Where(zone => zone.AcademicMediumId == academicMediumId && zone.IsActive)
+			.OrderBy(zone => zone.Name)
+			.Select(zone => zone.Name));
+	}
+
+	public async Task<TransportStopSchoolOriginDto?> GetSchoolOriginAsync(Guid academicMediumId)
+	{
+		var tenantId = CurrentTenant.Id ?? throw new AbpAuthorizationException();
+		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetSchoolOriginAsync));
+		var pin = await TransportSchoolLocationAppService.ReadSavedPinAsync(settings, tenantId);
+		return pin is null ? null : new TransportStopSchoolOriginDto(pin.Latitude, pin.Longitude);
+	}
+
 	public async Task<PagedResultDto<TransportStopDto>> GetListAsync(TransportStopListRequestDto input)
 	{
 		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetListAsync));

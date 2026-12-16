@@ -35,6 +35,7 @@ public class TransportRoutePlanningAppService(
 	NotificationSchoolTimeZone schoolTimeZone,
 	ITransportRouteAppService legacyRoutes,
 	TransportScheduleValidator validator,
+	TransportRouteEndpointResolver endpointResolver,
 	IUnitOfWorkManager unitOfWorkManager) : ApplicationService, ITransportRoutePlanningAppService
 {
 	private const string PublishPermission = ShikshaMitraSubmodulePermissions.Transport.RouteManagement.Publish;
@@ -45,9 +46,13 @@ public class TransportRoutePlanningAppService(
 	{
 		await EnsureMediumAsync(academicMediumId, nameof(CreateDraftAsync));
 		await EnsureUniqueCodeAsync(academicMediumId, input.RouteCode, null);
+		var endpoints = input.RouteEndpoints is null ? null
+			: await endpointResolver.ResolveAsync(CurrentTenant.Id, academicMediumId, input.ServiceDirection, input.RouteEndpoints, null);
+		var (startPoint, endPoint) = endpoints?.InPickupOrder(input.ServiceDirection) ?? (input.StartPoint, input.EndPoint);
 		var route = TransportRoute.CreatePlanningDraft(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId,
-			input.RouteName, input.RouteCode, input.Description, input.StartPoint, input.EndPoint);
+			input.RouteName, input.RouteCode, input.Description, startPoint, endPoint);
 		if (input.ServiceDirection is { } direction) route.SetPlanningServiceDirection(direction);
+		if (endpoints is not null) route.SavePlanningEndpoints(endpoints);
 		await routes.InsertAsync(route, autoSave: true);
 		return await legacyRoutes.GetAsync(route.Id, academicMediumId);
 	}
@@ -57,9 +62,20 @@ public class TransportRoutePlanningAppService(
 	{
 		var route = await GetRouteAsync(routeId, academicMediumId, nameof(UpdateDraftDetailsAsync));
 		await EnsureUniqueCodeAsync(academicMediumId, input.RouteCode, routeId);
-		route.UpdatePlanningDetails(input.RouteName, input.RouteCode, input.Description,
-			input.HasStartPoint ? input.StartPoint : route.StartPoint, input.HasEndPoint ? input.EndPoint : route.EndPoint);
-		if (input.ServiceDirection is { } direction) route.SetPlanningServiceDirection(direction);
+		var direction = input.ServiceDirection ?? route.PlanningServiceDirection
+			?? TransportRouteEndpointResolver.GetSavedDirection(route.GetPlanningEndpoints());
+		var endpoints = input.RouteEndpoints is null ? null
+			: await endpointResolver.ResolveAsync(CurrentTenant.Id, academicMediumId, direction, input.RouteEndpoints, route);
+		if (route.IsManagedByPlanner && direction is not null && direction != route.PlanningServiceDirection)
+		{
+			if (endpoints is null && route.GetPlanningEndpoints() is not null)
+				throw new BusinessException(TransportErrorCodes.RouteEndpointsRequired).WithData("Reason", "DirectionalEndpointsRequired");
+
+			route.SetPlanningServiceDirection(direction);
+		}
+		var (startPoint, endPoint) = endpoints?.InPickupOrder(direction)
+			?? (input.HasStartPoint ? input.StartPoint : route.StartPoint, input.HasEndPoint ? input.EndPoint : route.EndPoint);
+		route.UpdatePlanningDetails(input.RouteName, input.RouteCode, input.Description, startPoint, endPoint, endpoints);
 		await routes.UpdateAsync(route, autoSave: true);
 		return await legacyRoutes.GetAsync(routeId, academicMediumId);
 	}
@@ -231,8 +247,17 @@ public class TransportRoutePlanningAppService(
 			query = query.Where(stop => stop.StopName.ToLower().Contains(term) || stop.Landmark.ToLower().Contains(term));
 		}
 
-		return await AsyncExecuter.ToListAsync(query.OrderBy(stop => stop.StopName).ThenBy(stop => stop.Id).Take(50)
-			.Select(stop => new TransportRouteStopOptionDto(stop.Id, stop.StopName, stop.Latitude, stop.Longitude)));
+		var matchingStops = await AsyncExecuter.ToListAsync(query.OrderBy(stop => stop.StopName).ThenBy(stop => stop.Id).Take(50));
+		return matchingStops.Select(stop =>
+			new TransportRouteStopOptionDto(stop.Id, stop.StopName, stop.Latitude, stop.Longitude, stop.GetGooglePlaceId())).ToList();
+	}
+
+	[Authorize(EditPermission)]
+	public virtual async Task<TransportStopSchoolOriginDto?> GetSchoolLocationAsync(Guid academicMediumId)
+	{
+		await EnsureMediumAsync(academicMediumId, nameof(GetSchoolLocationAsync));
+		var pin = await endpointResolver.GetSchoolPinAsync(CurrentTenant.Id);
+		return pin is null ? null : new TransportStopSchoolOriginDto(pin.Latitude, pin.Longitude);
 	}
 
 	private async Task<bool> IsFarePendingAsync(Guid routeId, Guid academicMediumId)

@@ -50,9 +50,13 @@ public class TransportStaffEnrollmentAccess(
 		var tenantId = currentTenant.Id;
 		var attached = (await staff.GetQueryableAsync()).Where(item => item.TenantId == tenantId &&
 			item.AcademicMediumId == mediumId && item.Role == role && item.Id != existingStaffId);
+		var hrRoleNames = role == TransportStaffRole.Driver
+			? new[] { "DRIVER", "BUS DRIVER", "SCHOOL BUS DRIVER", "TRANSPORT DRIVER" }
+			: new[] { "CONDUCTOR", "BUS CONDUCTOR", "SCHOOL BUS CONDUCTOR", "TRANSPORT CONDUCTOR" };
 		var scopedEmployees = await GetScopedEmployeesAsync();
 		return scopedEmployees.Where(employee =>
 			(employee.EmployeeStatusType == null || employee.EmployeeStatusType == EmployeeStatusType.Active) &&
+			employee.Role != null && hrRoleNames.Contains(employee.Role.NormalizedName) &&
 			!attached.Any(item => item.EmployeeId == employee.Id));
 	}
 

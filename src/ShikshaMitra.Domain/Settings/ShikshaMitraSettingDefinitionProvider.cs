@@ -9,10 +9,13 @@ public class ShikshaMitraSettingDefinitionProvider : SettingDefinitionProvider
 {
 	// Keep the existing storage key so schools retain their saved channel selections.
 	public const string NotificationChannels = "ShikshaMitra.Communication.AnnouncementChannels";
+	public const string TransportSchoolLocation = "ShikshaMitra.Transport.SchoolLocation";
 
 	public override void Define(ISettingDefinitionContext context)
 	{
 		context.Add(new SettingDefinition(NotificationChannels, isVisibleToClients: false, isInherited: false)
+			.WithProviders(TenantSettingValueProvider.ProviderName));
+		context.Add(new SettingDefinition(TransportSchoolLocation, isVisibleToClients: false, isInherited: false)
 			.WithProviders(TenantSettingValueProvider.ProviderName));
 		context.Add(new SettingDefinition("ShikshaMitra.HR.Reporting.TimeZone", "Asia/Kolkata", isVisibleToClients: false));
 		context.Add(new SettingDefinition(NotificationSettingNames.SchoolTimeZone, "Asia/Kolkata", isVisibleToClients: false));

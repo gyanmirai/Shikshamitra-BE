@@ -36,7 +36,8 @@ public class TransportRouteAppService(
 	StudentScopeAccessService studentScopeAccessService,
 	TransportRoutePricingScope pricingAccess,
 	TransportRouteStopPricingReader pricingReader,
-	TransportRouteStopPricingWriter pricingWriter
+	TransportRouteStopPricingWriter pricingWriter,
+	TransportRouteEndpointResolver routeEndpointResolver
 ) : ApplicationService, ITransportRouteAppService
 {
 	private const string PricingView = ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View;
@@ -97,9 +98,49 @@ public class TransportRouteAppService(
 		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
 		var stops = await GetStopsAsync(routeId, academicMediumId);
 		var dto = MapRoute(route, stops);
+		if (dto.RouteEndpoints is { } endpoints)
+		{
+			dto.RouteEndpoints = await AddRouteMapPointsAsync(route, stops, endpoints);
+		}
 		dto.ScheduledTripCount = (await GetTripCountsAsync([route.Id])).GetValueOrDefault(route.Id);
 		dto.VehicleAssignment = await GetVehicleAssignmentAsync(routeId, academicMediumId);
 		return dto;
+	}
+
+	private async Task<TransportRouteEndpointsDto> AddRouteMapPointsAsync(TransportRoute route,
+		List<TransportRouteStopDto> stops, TransportRouteEndpointsDto endpoints)
+	{
+		var selected = new[] { endpoints.PickupStart, endpoints.PickupEnd, endpoints.DropStart, endpoints.DropEnd };
+		var positions = stops.ToDictionary(stop => stop.StopId, stop => (stop.Latitude, stop.Longitude, stop.GooglePlaceId));
+		var externalIds = selected.Where(point => point is { Source: "Stop", StopId: not null })
+			.Select(point => point!.StopId!.Value).Where(id => !positions.ContainsKey(id)).Distinct().ToArray();
+		if (externalIds.Length > 0)
+		{
+			var externalStops = await stopRepository.GetListAsync(stop => stop.TenantId == route.TenantId
+				&& stop.AcademicMediumId == route.AcademicMediumId && Enumerable.Contains(externalIds, stop.Id));
+			foreach (var stop in externalStops)
+			{
+				positions[stop.Id] = (stop.Latitude, stop.Longitude, stop.GetGooglePlaceId());
+			}
+		}
+
+		// This gate is returned only as an endpoint of this accessible route.
+		var gate = route.TenantId.HasValue && selected.Any(point => point?.Source == "School")
+			? await routeEndpointResolver.GetSchoolPinAsync(route.TenantId)
+			: null;
+		return new TransportRouteEndpointsDto(
+			WithPosition(endpoints.PickupStart), WithPosition(endpoints.PickupEnd),
+			WithPosition(endpoints.DropStart), WithPosition(endpoints.DropEnd));
+
+		TransportRouteEndpointDto? WithPosition(TransportRouteEndpointDto? point) => point switch
+		{
+			{ Source: "School" } when gate is not null => point with { Latitude = gate.Latitude, Longitude = gate.Longitude },
+			{ Source: "Stop", StopId: { } id } when positions.TryGetValue(id, out var location) => point with
+			{
+				Latitude = location.Latitude, Longitude = location.Longitude, PlaceId = location.GooglePlaceId
+			},
+			_ => point
+		};
 	}
 
 	public async Task<TransportRouteDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportRouteDto input)
@@ -731,6 +772,7 @@ public class TransportRouteAppService(
 
 	private static TransportRouteDto MapRoute(TransportRoute route, List<TransportRouteStopDto> stops)
 	{
+		var endpoints = route.GetPlanningEndpoints();
 		return new TransportRouteDto
 		{
 			Id = route.Id,
@@ -743,6 +785,10 @@ public class TransportRouteAppService(
 			Description = route.Description,
 			StartPoint = route.StartPoint,
 			EndPoint = route.EndPoint,
+			RouteEndpoints = endpoints is not null
+				? new TransportRouteEndpointsDto(MapEndpoint(endpoints.PickupStart), MapEndpoint(endpoints.PickupEnd),
+					MapEndpoint(endpoints.DropStart), MapEndpoint(endpoints.DropEnd))
+				: null,
 			PickupSchedule = new TransportScheduleDto
 			{
 				StartTime = route.PickupStartTime,
@@ -755,7 +801,7 @@ public class TransportRouteAppService(
 			},
 			Status = route.Status,
 			PublicationStatus = route.PublicationStatus,
-			ServiceDirection = route.PlanningServiceDirection,
+			ServiceDirection = route.PlanningServiceDirection ?? TransportRouteEndpointResolver.GetSavedDirection(endpoints),
 			Stops = stops.Count,
 			Capacity = 0,
 			Students = 0,
@@ -767,6 +813,15 @@ public class TransportRouteAppService(
 		};
 	}
 
+	private static TransportRouteEndpointDto? MapEndpoint(TransportRouteEndpoint? endpoint) =>
+		endpoint is null ? null : new TransportRouteEndpointDto
+		{
+			Source = endpoint.Source,
+			Label = endpoint.Label,
+			StopId = endpoint.StopId,
+			PlaceId = endpoint.PlaceId
+		};
+
 	private static TransportRouteStopDto MapRouteStop(TransportRouteStop routeStop, TransportStop stop)
 	{
 		return new TransportRouteStopDto
@@ -776,6 +831,7 @@ public class TransportRouteAppService(
 			StopName = stop.StopName,
 			Latitude = stop.Latitude,
 			Longitude = stop.Longitude,
+			GooglePlaceId = stop.GetGooglePlaceId(),
 			Order = routeStop.StopSequence,
 			ExpectedArrivalTime = routeStop.ExpectedArrivalTime,
 			ExpectedDepartureTime = routeStop.ExpectedDepartureTime,

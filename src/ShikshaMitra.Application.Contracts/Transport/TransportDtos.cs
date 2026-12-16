@@ -171,6 +171,7 @@ public class TransportRouteDto : AuditedEntityDto<Guid>
 	public string? Description { get; set; }
 	public string StartPoint { get; set; } = string.Empty;
 	public string EndPoint { get; set; } = string.Empty;
+	public TransportRouteEndpointsDto? RouteEndpoints { get; set; }
 	public TransportScheduleDto? PickupSchedule { get; set; }
 	public TransportScheduleDto? DropoffSchedule { get; set; }
 	public TransportRecordStatus Status { get; set; }
@@ -225,6 +226,7 @@ public class TransportRouteStopDto : AuditedEntityDto<Guid>
 	public string StopName { get; set; } = string.Empty;
 	public decimal? Latitude { get; set; }
 	public decimal? Longitude { get; set; }
+	public string? GooglePlaceId { get; set; }
 	public int Order { get; set; }
 	public DateTimeOffset? ExpectedArrivalTime { get; set; }
 	public DateTimeOffset? ExpectedDepartureTime { get; set; }

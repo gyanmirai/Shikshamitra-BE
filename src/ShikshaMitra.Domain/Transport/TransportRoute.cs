@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json;
 using Volo.Abp;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
@@ -10,6 +11,7 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	private const string PlannerOriginKey = "CreatedInTransportPlanner";
 	private const string ServiceDirectionKey = "PlanningServiceDirection";
+	private const string PlanningEndpointsKey = "PlanningRouteEndpoints";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public string RouteName { get; private set; } = string.Empty;
@@ -31,6 +33,17 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public string PublicationStatus => PublishedAt.HasValue ? "Published" : IsPlanningDraft ? "Draft" : "Legacy";
 	public bool IsManagedByPlanner => this.GetProperty<bool>(PlannerOriginKey);
 	public string? PlanningServiceDirection => this.GetProperty<string>(ServiceDirectionKey);
+
+	public TransportRouteEndpoints? GetPlanningEndpoints() =>
+		this.GetProperty<string>(PlanningEndpointsKey) is { } saved
+			? JsonSerializer.Deserialize<TransportRouteEndpoints>(saved)
+			: null;
+
+	public void SavePlanningEndpoints(TransportRouteEndpoints endpoints)
+	{
+		endpoints.EnsureOneSchoolLocationPerDirection();
+		this.SetProperty(PlanningEndpointsKey, JsonSerializer.Serialize(endpoints));
+	}
 
 	private TransportRoute()
 	{
@@ -85,6 +98,7 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		DateTimeOffset? dropoffStartTime,
 		DateTimeOffset? dropoffEndTime)
 	{
+		EnsureCompatibleLegacyEndpoints(startPoint, endPoint);
 		RouteName = routeName.Trim();
 		RouteCode = routeCode.Trim().ToUpperInvariant();
 		RouteType = routeType.Trim();
@@ -118,9 +132,14 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		return route;
 	}
 
-	public void UpdatePlanningDetails(string name, string code, string? description, string? startPoint, string? endPoint)
+	public void UpdatePlanningDetails(string name, string code, string? description, string? startPoint, string? endPoint,
+		TransportRouteEndpoints? endpoints = null)
 	{
 		EnsurePlanningEndpoints(startPoint, endPoint);
+		if (endpoints is null)
+			EnsureCompatibleLegacyEndpoints(startPoint, endPoint);
+		else
+			SavePlanningEndpoints(endpoints);
 		RouteName = name.Trim();
 		RouteCode = code.Trim().ToUpperInvariant();
 		Description = NormalizeNullable(description);
@@ -128,7 +147,23 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		EndPoint = endPoint!.Trim();
 	}
 
-	public void EnsurePlanningEndpoints() => EnsurePlanningEndpoints(StartPoint, EndPoint);
+	public void EnsurePlanningEndpoints()
+	{
+		EnsurePlanningEndpoints(StartPoint, EndPoint);
+		if (IsPlanningDraft)
+		{
+			GetPlanningEndpoints()?.EnsureOneSchoolLocationPerDirection();
+		}
+	}
+
+	private void EnsureCompatibleLegacyEndpoints(string? startPoint, string? endPoint)
+	{
+		if (this.GetProperty<string>(PlanningEndpointsKey) != null
+			&& (startPoint?.Trim() != StartPoint || endPoint?.Trim() != EndPoint))
+		{
+			throw new BusinessException(TransportErrorCodes.RouteEndpointsRequired).WithData("Reason", "DirectionalEndpointsRequired");
+		}
+	}
 
 	public void SetPlanningServiceDirection(string direction)
 	{

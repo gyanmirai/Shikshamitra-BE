@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Compensation;
@@ -8,6 +10,7 @@ using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Employees;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using Volo.Abp.Timing;
 
@@ -20,7 +23,9 @@ public partial class SalaryTemplateCalculationService(
 	IProfessionalTaxRepository professionalTaxRepository,
 	IEmployeeRepository employees,
 	SalaryTemplateEsiContextResolver esiContextResolver, EsiPolicyResolver esiPolicies,
-	IAsyncQueryableExecuter asyncExecuter, IClock clock, PfEligibilityResolver pfEligibilityResolver, EmployeeStatutoryProfileResolver profileResolver, EmployeeStatutoryProfileAppService profileService, Volo.Abp.Domain.Repositories.IRepository<ShikshaMitra.HR.Payroll.Compensation.EmployeeCompensationRevision, Guid> revisions) : ITransientDependency
+	IAsyncQueryableExecuter asyncExecuter, IClock clock, PfEligibilityResolver pfEligibilityResolver,
+	EmployeeStatutoryProfileResolver profileResolver, EmployeeStatutoryProfileAppService profileService,
+	IRepository<EmployeeCompensationRevision, Guid> revisions) : ITransientDependency
 {
 	internal async Task<SalaryTemplateCalculationDto> CalculateAsync(
 		IReadOnlyList<SalaryTemplateRule> rules, CalculateSalaryTemplateRequestDto input,
@@ -37,24 +42,10 @@ public partial class SalaryTemplateCalculationService(
 		if (pfApplicable && !rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.EmployeeProvidentFund))
 			throw new BusinessException("HR:Payroll:SalaryTemplatePfFormulaRequired");
 		var components = await LoadComponentsAsync(rules);
-		var savedRevision = input.EmployeeId.HasValue ? (await revisions.GetListAsync(x => x.EmployeeId == input.EmployeeId && x.EffectiveMonth <= effectiveMonth && x.Status == ShikshaMitra.HR.Payroll.Compensation.CompensationRevisionStatus.Approved))
-			.OrderByDescending(x => x.EffectiveMonth).ThenByDescending(x => x.RevisionNumber).FirstOrDefault() : null;
-		var preserveGross = savedRevision != null && savedRevision.SalaryBasis == ParseSalaryBasis(input.SalaryBasis) &&
-			savedRevision.QuotedMonthlyAmount == input.MonthlyAmount && savedRevision.EsiManagementMode == input.EsiManagementMode && savedRevision.EsiPolicyId == input.EsiPolicyId && savedRevision.SourceSalaryTemplateVersionId == versionId &&
-			System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(savedRevision.OverridesJson), System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(input.Overrides)));
-		var effectivePfRuleId = input.PfRuleId ?? (preserveGross ? savedRevision?.PfRuleId : null);
-		var pfRule = !pfHandledExternally && (pfApplicable || preserveGross) && effectivePfRuleId.HasValue
-			? await providentFundRepository.FindAsync(effectivePfRuleId.Value)
-			: null;
-		if (pfApplicable && pfRule == null)
-		{
-			throw new BusinessException("HR:Payroll:PfRuleNotFound")
-				.WithData("pfRuleId", input.PfRuleId?.ToString() ?? "missing");
-		}
-		if (pfRule != null && !pfRule.IsAvailableOn(effectiveMonth))
-		{
-			throw new BusinessException("HR:Payroll:PfRuleNotEffective").WithData("pfRuleId", pfRule.Id);
-		}
+		var savedRevision = await ReadSavedRevisionAsync(input.EmployeeId, effectiveMonth);
+		var preserveGross = savedRevision?.Matches(input, versionId) == true;
+		var pfRule = await ResolvePfRuleAsync(input, effectiveMonth, pfHandledExternally, pfApplicable,
+			preserveGross ? savedRevision : null);
 
 		var professionalTaxSlabs = await professionalTaxRepository.GetForPayrollMonthAsync(effectiveMonth, input.StatutoryProfile);
 		if (rules.Any(x => x.FormulaType == SalaryTemplateFormulaType.ProfessionalTax) && professionalTaxSlabs.Count == 0)
@@ -71,30 +62,12 @@ public partial class SalaryTemplateCalculationService(
 		EsiManagement.Validate(input.EsiManagementMode, input.EsiPolicyId, input.EsiExternalReason);
 		var esiPolicy = input.EsiManagementMode == EsiManagement.InPlatform
 			? await esiPolicies.ResolveAsync(input.EsiPolicyId, effectiveMonth, savedRevision?.EsiPolicyId == input.EsiPolicyId) : null;
-		if (preserveGross && esiPolicy != null && RunPayroll.PayrollEsiPolicyCompensationRecalculator.HasPolicyVersionChange(savedRevision!, esiPolicy.Rule.Id))
+		if (preserveGross && esiPolicy != null && RunPayroll.PayrollEsiPolicyCompensationRecalculator.HasPolicyVersionChange(savedRevision!.CalculationSnapshotJson, esiPolicy.Rule.Id))
 			preserveGross = false;
 		var esiResolution = input.EsiManagementMode == EsiManagement.External
 			? new SalaryTemplateEsiResolution(null, [], false, null)
 			: await esiContextResolver.ResolveAsync(effectiveMonth, input.StatutoryProfile, input.EmployeeId, input.EsiPolicyId, savedRevision?.EsiPolicyId == input.EsiPolicyId);
-		PayrollStatutoryProfile? applicationProfile = input.EmployeeId.HasValue ? await profileResolver.ResolveAsync(input.EmployeeId.Value, effectiveMonth) : null;
-		if (input.StatutoryProfileOverride != null)
-		{
-			if (input.EmployeeId.HasValue)
-				applicationProfile = await profileService.ValidateDraftAsync(input.EmployeeId.Value, effectiveMonth, input.StatutoryProfileOverride,
-					input.StatutoryProfileConcurrencyStamp, input.StatutoryProfileUpdatePf, input.StatutoryProfileUpdateEsic);
-			else
-			{
-				// An unsaved onboarding draft has no stored profile to merge or concurrency-check.
-				// Partial updates and persisted-profile references still require an employee.
-				if (!input.StatutoryProfileUpdatePf || !input.StatutoryProfileUpdateEsic ||
-					input.StatutoryProfileConcurrencyStamp != null || input.StatutoryProfileOverride.VersionId.HasValue)
-					throw new BusinessException("HR:Payroll:StatutoryProfileEmployeeRequired");
-				EmployeeStatutoryProfileVersion.Validate(input.StatutoryProfileOverride);
-				applicationProfile = input.StatutoryProfileOverride with { EffectiveMonth = effectiveMonth };
-			}
-		}
-		if (input.EsiManagementMode == EsiManagement.External && applicationProfile != null)
-			applicationProfile = applicationProfile with { ApplyEsic = false, EsicDisabledReason = input.EsiExternalReason?.Trim() };
+		var applicationProfile = await ResolveApplicationProfileAsync(input, effectiveMonth, savedRevision);
 		var resolvedGross = preserveGross ? savedRevision!.GrossSalary : basis == SalaryInputBasis.Gross ? input.MonthlyAmount :
 			SalaryTemplateCalculator.Calculate(basis, input.MonthlyAmount, rules, components,
 				applicationProfile == null || applicationProfile.ApplyPf ? pfRule : null,
@@ -109,9 +82,7 @@ public partial class SalaryTemplateCalculationService(
 			input.PfEnrollment, pfApplicable, pfCoverage);
 		if (applicationProfile is { ApplyPf: false } && pfEligibility.IssueCode is "PF_ENROLLMENT_REQUIRED" or "PF_MEMBERSHIP_REVIEW_REQUIRED")
 			pfEligibility = pfEligibility with { CanSave = true };
-		if (evaluation.StatutoryApplication is { } application)
-			evaluation = evaluation with { StatutoryApplication = application with { ProvidentFund = application.ProvidentFund with
-				{ Eligible = pfEligibility.Status is "MANDATORY" or "CONTINUING_MEMBER" || application.ProvidentFund.Eligible, ContributionWages = pfRule == null ? 0m : Math.Min(pfRule.ContributionBasis == PfContributionBasis.BasicAndDearnessAllowance ? pfWages : evaluation.Basic, pfRule.WageCeiling ?? decimal.MaxValue) } } };
+		evaluation = ApplyPfEvidence(evaluation, pfEligibility, pfRule, pfWages);
 		if (!pfHandledExternally && applicationProfile is { ApplyPf: true } && pfEligibility.Status != "NOT_APPLICABLE")
 		{
 			if (pfRule == null) throw new BusinessException("HR:Payroll:PfRuleNotFound");
@@ -135,7 +106,7 @@ public partial class SalaryTemplateCalculationService(
 		var applicationVariance = false;
 		if (preserveGross && basis == SalaryInputBasis.EmployerCost && evaluation.StatutoryApplication != null)
 		{
-			var previous = System.Text.Json.JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(savedRevision!.CalculationSnapshotJson)!;
+			var previous = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(savedRevision!.CalculationSnapshotJson)!;
 			applicationVariance = CompensationStatutoryVariance.IsExplained(previous, evaluation.StatutoryApplication,
 				CompensationProtectionPolicy.ProtectEmployerCost, evaluation.EmployerCost - input.MonthlyAmount);
 			if (applicationVariance) protectedAmount = input.MonthlyAmount;
@@ -144,6 +115,29 @@ public partial class SalaryTemplateCalculationService(
 			templateId, versionId, versionNumber, input, effectiveMonth, basis, protectionPolicy, evaluation,
 			protectedAmount, achievedTarget, applicationVariance, pfRule, pfEligibility, esiPolicy, esiResolution,
 			rules, applicableTaxSlabs, professionalTaxSlabs, cessationMonth);
+	}
+
+	private sealed record SavedRevision(SalaryInputBasis SalaryBasis, decimal QuotedMonthlyAmount, string EsiManagementMode,
+		Guid? EsiPolicyId, Guid? SourceSalaryTemplateVersionId, Guid? PfRuleId, decimal GrossSalary,
+		string OverridesJson, string CalculationSnapshotJson)
+	{
+		public bool Matches(CalculateSalaryTemplateRequestDto input, Guid versionId) =>
+			SalaryBasis == ParseSalaryBasis(input.SalaryBasis) && QuotedMonthlyAmount == input.MonthlyAmount &&
+			EsiManagementMode == input.EsiManagementMode && EsiPolicyId == input.EsiPolicyId &&
+			SourceSalaryTemplateVersionId == versionId &&
+			JsonNode.DeepEquals(JsonNode.Parse(OverridesJson), JsonNode.Parse(JsonSerializer.Serialize(input.Overrides)));
+	}
+
+	private async Task<SavedRevision?> ReadSavedRevisionAsync(Guid? employeeId, DateTime effectiveMonth)
+	{
+		if (employeeId is not { } id) return null;
+		var query = await revisions.GetQueryableAsync();
+		return await asyncExecuter.FirstOrDefaultAsync(query
+			.Where(x => x.EmployeeId == id && x.EffectiveMonth <= effectiveMonth && x.Status == CompensationRevisionStatus.Approved)
+			.OrderByDescending(x => x.EffectiveMonth)
+			.ThenByDescending(x => x.RevisionNumber)
+			.Select(x => new SavedRevision(x.SalaryBasis, x.QuotedMonthlyAmount, x.EsiManagementMode, x.EsiPolicyId,
+				x.SourceSalaryTemplateVersionId, x.PfRuleId, x.GrossSalary, x.OverridesJson, x.CalculationSnapshotJson)));
 	}
 
 	private async Task<Dictionary<Guid, SalaryTemplateComponent>> LoadComponentsAsync(IReadOnlyList<SalaryTemplateRule> rules)

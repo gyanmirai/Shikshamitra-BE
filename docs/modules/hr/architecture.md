@@ -31,6 +31,11 @@ The monthly register, preview start and status resolve current eligibility from 
 The worker loads attendance, reviews and approved compensation as read-only inputs so payroll writes do not revisit a month of unchanged source records.
 For payroll and year-end settlements the latest approved revision is selected by employee, effective month and revision number.
 The employee lookup uses the existing tenant and employee index and excludes future revisions.
+Interactive salary template previews project a single approved revision in the database using the same ordering.
+Only after selecting that row does the calculator compare the quote, template version, ESI assignment and overrides to decide whether to reuse the saved gross.
+An older matching quote cannot replace a newer approved change.
+If the employee has no statutory profile for that month, the preview reuses the selected revision's PF setting.
+PF membership still considers prior approved and superseded revisions, projecting only employee IDs and calculation snapshots for that check.
 New snapshots enter the existing unit of work as a batch, while updates retain the locked and reviewed row checks.
 Page reads project only the review and lock fields from the mutable snapshot alongside each versioned result.
 The register pages saved facts first and loads only details from the sources present on that page.

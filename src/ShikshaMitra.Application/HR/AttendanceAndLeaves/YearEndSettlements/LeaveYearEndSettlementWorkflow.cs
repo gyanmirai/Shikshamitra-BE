@@ -4,11 +4,9 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
@@ -28,11 +26,11 @@ public partial class LeaveYearEndSettlementWorkflow(
 	IAcademicYearRepository academicYearRepository,
 	IEmployeeRepository employeeRepository,
 	LeaveBalanceUnitService leaveBalanceUnitService,
-	IEmployeePayrollComponentRepository payrollComponentRepository,
+	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService,
+	PayrollCompensationRevisionResolver compensationRevisionResolver,
 	IRepository<PayrollRunItemSnapshot, Guid> payrollRunItemSnapshotRepository,
 	HrPolicyResolver hrPolicyResolver,
 	LeaveCarryForwardBalanceReader carryForwardBalanceReader,
-	PayrollComponentVersionResolver componentVersionResolver,
 	PayrollCalendarResolver payrollCalendarResolver,
 	PayrollBasisPreviewResolver payrollBasisPreviewResolver,
 	PayrollAdjustmentWorkflow payrollAdjustmentWorkflow,
@@ -53,7 +51,7 @@ public partial class LeaveYearEndSettlementWorkflow(
 			.Where(x => x.AcademicYearId == academicYearId)
 			.OrderByDescending(x => x.PreviewedAt));
 
-		return runs.Select(run => MapRun(run, Array.Empty<LeaveYearEndSettlementItem>(), new Dictionary<Guid, Employee>()))
+		return runs.Select(MapSummary)
 			.ToList();
 	}
 
@@ -65,7 +63,7 @@ public partial class LeaveYearEndSettlementWorkflow(
 		return MapRun(run, items, employeeLookup);
 	}
 
-	public async Task<LeaveYearEndSettlementRunDto> PreviewAsync(Guid academicYearId)
+	public async Task<LeaveYearEndSettlementRunDto> PreviewAsync(Guid academicYearId, bool summaryOnly = false)
 	{
 		await payrollInputRevisionStore.LockAsync();
 		var sourceYear = await academicYearRepository.GetAsync(academicYearId);
@@ -73,11 +71,10 @@ public partial class LeaveYearEndSettlementWorkflow(
 		var run = await FindRunAsync(sourceYear.Id);
 		if (run?.Status == LeaveYearEndSettlementRunStatus.Finalized)
 		{
-			var finalizedItems = await GetItemsAsync(run.Id);
-			var finalizedEmployeeLookup = await GetEmployeeLookupAsync(finalizedItems.Select(x => x.EmployeeId).ToHashSet());
-			return MapRun(run, finalizedItems, finalizedEmployeeLookup);
+			return summaryOnly ? MapSummary(run) : await GetAsync(run.Id);
 		}
 
+		var isNew = run == null;
 		run ??= new LeaveYearEndSettlementRun(
 			guidGenerator.Create(),
 			currentTenant.Id,
@@ -90,18 +87,17 @@ public partial class LeaveYearEndSettlementWorkflow(
 			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementNotFound);
 		}
 
-		var (draftItems, employees) = await RefreshDraftRunAsync(run, sourceYear, targetYear, clock.Now);
-		var employeeLookup = employees.ToDictionary(x => x.Id);
-		return MapRun(run, draftItems, employeeLookup);
+		var (draftItems, employees) = await RefreshDraftRunAsync(run, sourceYear, targetYear, clock.Now, isNew);
+		return summaryOnly ? MapSummary(run) : MapRun(run, draftItems, employees.ToDictionary(x => x.Id));
 	}
 
-	public async Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, string reviewToken)
+	public async Task<LeaveYearEndSettlementRunDto> FinalizeAsync(Guid runId, string reviewToken, bool summaryOnly = false)
 	{
 		await payrollInputRevisionStore.LockAsync();
 		var run = await GetRunOrThrowAsync(runId);
 		if (run.Status == LeaveYearEndSettlementRunStatus.Finalized)
 		{
-			return await GetAsync(runId);
+			return summaryOnly ? MapSummary(run) : await GetAsync(runId);
 		}
 
 		var reviewedItems = await GetItemsAsync(run.Id);
@@ -109,7 +105,11 @@ public partial class LeaveYearEndSettlementWorkflow(
 		{
 			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementReviewStale);
 		}
-		EnsureReviewed(run.Id, run.TargetAcademicYearId, reviewedItems, reviewToken);
+		var storedToken = LeaveYearEndSettlementReviewToken.Create(run.Id, run.TargetAcademicYearId, reviewedItems);
+		if (reviewToken != storedToken && reviewToken != CreatePageReviewToken(run))
+		{
+			throw new BusinessException(HRErrorCodes.LeaveYearEndSettlementReviewStale);
+		}
 
 		var sourceYear = await academicYearRepository.GetAsync(run.AcademicYearId);
 		var targetYear = await FindTargetAcademicYearAsync(sourceYear);
@@ -121,7 +121,7 @@ public partial class LeaveYearEndSettlementWorkflow(
 				.WithData("runId", run.Id);
 		}
 
-		EnsureReviewed(run.Id, targetYear?.Id, items, reviewToken);
+		EnsureReviewed(run.Id, targetYear?.Id, items, storedToken);
 
 		var refreshedPayrollKeys = new Dictionary<string, HashSet<Guid>>();
 		foreach (var item in items)
@@ -171,6 +171,11 @@ public partial class LeaveYearEndSettlementWorkflow(
 		items = await GetItemsAsync(run.Id);
 		run.MarkFinalized(clock.Now, items);
 		await runRepository.UpdateAsync(run, autoSave: true);
+
+		if (summaryOnly)
+		{
+			return MapSummary(run);
+		}
 
 		var employeeLookup = await GetEmployeeLookupAsync(items.Select(x => x.EmployeeId).ToHashSet());
 		return MapRun(run, items, employeeLookup);

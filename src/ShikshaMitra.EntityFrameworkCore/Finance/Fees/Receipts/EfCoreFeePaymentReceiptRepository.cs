@@ -80,12 +80,12 @@ public partial class EfCoreFeePaymentReceiptRepository(
         var rawRows = await (
             from r in db.Set<FeePaymentReceipt>()
             where receiptIds.Contains(r.Id)
-            join s in db.Set<Student>() on r.StudentId equals s.Id into sj
-            from s in sj.DefaultIfEmpty()
             join e in db.Set<Employee>() on r.EmployeeId equals (Guid?)e.Id into ej
             from e in ej.DefaultIfEmpty()
             join a in db.Set<FinanceFeeAccount>() on r.FinanceFeeAccountId equals (Guid?)a.Id into aj
             from a in aj.DefaultIfEmpty()
+            join s in db.Set<Student>() on (r.StudentId ?? a.StudentId) equals (Guid?)s.Id into sj
+            from s in sj.DefaultIfEmpty()
             join b in db.Set<EducationBoard>() on (a != null ? (Guid?)a.BoardId : s.AcademicBoardId) equals (Guid?)b.Id into bj
             from b in bj.DefaultIfEmpty()
             join m in db.Set<EducationMedium>() on (a != null ? a.EducationMediumId : s.AcademicMediumId) equals m.Id into mj
@@ -121,7 +121,8 @@ public partial class EfCoreFeePaymentReceiptRepository(
                 StudentName                = a != null ? a.ApplicantName : s != null
                     ? (s.FirstName + " " + (s.MiddleName ?? "") + " " + s.LastName).Trim().Replace("  ", " ")
                     : string.Empty,
-                GrNumber                   = s != null ? s.GrNo : null,
+                GrNumber                   = s != null ? s.GrNumber : null,
+                GrNo                       = s != null ? s.GrNo : null,
                 RollNumber                 = s != null ? s.RollNo : null,
                 Board                      = b != null ? b.Type.ToString() : string.Empty,
                 Medium                     = m != null ? m.Name : string.Empty,
@@ -174,7 +175,7 @@ public partial class EfCoreFeePaymentReceiptRepository(
                     EmployeeId = x.EmployeeId, EmployeeName = x.EmployeeName, EmployeeCode = x.EmployeeCode,
                     FinanceFeeAccountId        = x.FinanceFeeAccountId,
                     StudentName                = x.StudentName,
-                    GrNumber                   = x.GrNumber,
+                    GrNumber                   = x.GrNumber ?? x.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                     RollNumber                 = x.RollNumber,
                     Board                      = x.Board,
                     Medium                     = x.Medium,
@@ -313,10 +314,10 @@ public partial class EfCoreFeePaymentReceiptRepository(
         var query = BuildReceiptListQuery(db, filter);
         var rawRows = await (
             from receipt in query
-            join student in db.Set<Student>().AsNoTracking() on receipt.StudentId equals (Guid?)student.Id into students
-            from student in students.DefaultIfEmpty()
             join account in db.Set<FinanceFeeAccount>().AsNoTracking() on receipt.FinanceFeeAccountId equals (Guid?)account.Id into accounts
             from account in accounts.DefaultIfEmpty()
+            join student in db.Set<Student>().AsNoTracking() on (receipt.StudentId ?? account.StudentId) equals (Guid?)student.Id into students
+            from student in students.DefaultIfEmpty()
             join linked in db.Set<FeePaymentReceipt>().AsNoTracking() on receipt.LinkedFinalReceiptId equals (Guid?)linked.Id into linkedReceipts
             from linked in linkedReceipts.DefaultIfEmpty()
             orderby receipt.CreationTime descending, receipt.ReceiptNumber descending
@@ -334,6 +335,7 @@ public partial class EfCoreFeePaymentReceiptRepository(
                     ? (student.FirstName + " " + (student.MiddleName ?? "") + " " + student.LastName).Trim().Replace("  ", " ")
                     : account != null ? account.ApplicantName : string.Empty,
                 GrNo = student != null ? student.GrNo : null,
+                GrNumber = student != null ? student.GrNumber : null,
                 RollNo = student != null ? student.RollNo : null,
             }).ToListAsync(cancellationToken);
 
@@ -349,6 +351,7 @@ public partial class EfCoreFeePaymentReceiptRepository(
             ReceiptDate = row.ReceiptDate,
             StudentName = row.StudentName,
             GrNo = row.GrNo,
+            GrNumber = row.GrNumber ?? row.GrNo?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             RollNo = row.RollNo?.ToString(),
         }).ToList();
 
@@ -453,8 +456,8 @@ public partial class EfCoreFeePaymentReceiptRepository(
         var numericGr = int.TryParse(term, out var grNo);
         var students = db.Set<Student>().AsQueryable();
         var studentIds = numericGr
-            ? students.Where(s => s.GrNo == grNo).Select(s => s.Id)
-            : students.Where(s => EF.Functions.Like((s.FirstName + " " + s.LastName).ToLower(), pattern, "\\") ||
+            ? students.Where(s => s.GrNo == grNo || (s.GrNumber != null && s.GrNumber.ToLower() == term)).Select(s => s.Id)
+            : students.Where(s => (s.GrNumber != null && EF.Functions.Like(s.GrNumber.ToLower(), pattern, "\\")) || EF.Functions.Like((s.FirstName + " " + s.LastName).ToLower(), pattern, "\\") ||
                 EF.Functions.Like((s.FirstName + " " + s.MiddleName + " " + s.LastName).ToLower(), pattern, "\\")).Select(s => s.Id);
         var accountIds = db.Set<FinanceFeeAccount>()
             .Where(a => EF.Functions.Like(a.ApplicantName.ToLower(), pattern, "\\") ||

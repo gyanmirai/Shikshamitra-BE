@@ -21,8 +21,7 @@ public class LeaveWorkCalendarUnitService(
 	private Dictionary<string, object>? batch;
 	public IDisposable BeginReadBatch(IEnumerable<Employee>? employees = null)
 	{
-		// Leave pages share policy inputs while retaining targeted assignment queries.
-		var policyBatch = employees == null ? null : hrPolicyResolver.BeginReadBatch(employees, preloadDatedAssignments: false);
+		var policyBatch = employees == null ? null : hrPolicyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true);
 		var previous = batch;
 		batch = new();
 		return new Volo.Abp.DisposeAction(() =>

@@ -197,8 +197,10 @@ public class LeaveWorkCalendarUnitService_Tests
 		units.ShouldBe(10m);
 	}
 
-	[Fact]
-	public async Task Batched_Leave_Units_Use_The_Employee_Assignment_For_Each_Month()
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public async Task Batched_Leave_Units_Use_The_Employee_Assignment_For_Each_Month(bool includeAssignedEmployee)
 	{
 		var setup = await WithUnitOfWorkAsync(() => CreateSetupAsync());
 		var julyStart = new DateTime(2026, 7, 1);
@@ -228,10 +230,15 @@ public class LeaveWorkCalendarUnitService_Tests
 		await WithUnitOfWorkAsync(async () =>
 		{
 			var employee = await _employeeRepository.GetAsync(setup.EmployeeId);
-			using var batch = _readSafeUnitResolver.BeginReadBatch([employee]);
+			var unassigned = await CreateEmployeeAsync();
+			using var batch = _readSafeUnitResolver.BeginReadBatch(includeAssignedEmployee
+				? [unassigned, employee]
+				: [unassigned]);
 			var juneSaturday = new DateTime(2026, 6, 27);
 			var julySaturday = new DateTime(2026, 7, 4);
 			var julyHoliday = new DateTime(2026, 7, 6);
+			(await _readSafeUnitResolver.CalculateUnitsForReadAsync(
+				unassigned.Id, julyHoliday, julyHoliday, halfDay: false, setup.AcademicYearId)).ShouldBe(1m);
 			(await _readSafeUnitResolver.CalculateUnitsForReadAsync(
 				setup.EmployeeId, juneSaturday, juneSaturday, halfDay: true, setup.AcademicYearId)).ShouldBe(0.5m);
 			(await _readSafeUnitResolver.CalculateUnitsForReadAsync(
@@ -371,12 +378,20 @@ public class LeaveWorkCalendarUnitService_Tests
 			isActive: true);
 		await _leavePolicyRuleRepository.InsertAsync(leaveRule, autoSave: true);
 
+		var employee = await CreateEmployeeAsync();
+		return new LeaveUnitSetup(academicYear.Id, employee.Id, leavePolicy.Id, leaveRule.Id);
+	}
+
+	private async Task<Employee> CreateEmployeeAsync()
+	{
+		var tenantId = _currentTenant.Id;
+		var suffix = Guid.NewGuid().ToString("N")[..8];
 		var roleId = _guidGenerator.Create();
 		await _roleRepository.InsertAsync(new IdentityRole(
 			roleId,
 			$"leave-unit-role-{suffix}",
 			tenantId), autoSave: true);
-		var employee = await _employeeRepository.InsertAsync(new Employee(
+		return await _employeeRepository.InsertAsync(new Employee(
 			_guidGenerator.Create(),
 			tenantId,
 			userId: null,
@@ -417,8 +432,6 @@ public class LeaveWorkCalendarUnitService_Tests
 				ShiftId: null),
 			bankDetails: new BankDetails(null, null, null, null, null),
 			workExperiences: null), autoSave: true);
-
-		return new LeaveUnitSetup(academicYear.Id, employee.Id, leavePolicy.Id, leaveRule.Id);
 	}
 
 	private async Task InsertLeaveAsync(

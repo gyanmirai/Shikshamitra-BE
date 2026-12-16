@@ -21,12 +21,12 @@ public class HRDashboardModuleReader(
 	IRepository<PerformanceReviewStage, Guid> stageRepository,
 	IAsyncQueryableExecuter executer) : ITransientDependency
 {
-	internal async Task<List<Employee>> ReadEmployeesAsync(UserScopeContext scope) =>
-		await executer.ToListAsync(await employeeScope.BuildScopedEmployeeQueryAsync(scope));
+	internal async Task<List<DashboardEmployee>> ReadEmployeesAsync(UserScopeContext scope) =>
+		await executer.ToListAsync((await employeeScope.BuildScopedEmployeeQueryAsync(scope)).Select(DashboardEmployee.Projection));
 
-	internal static HRDashboardOperationalWorkforceDto CountWorkforce(List<Employee> employees, DateOnly today)
+	internal static HRDashboardOperationalWorkforceDto CountWorkforce(List<DashboardEmployee> employees, DateOnly today)
 	{
-		var active = employees.Where(x => HRDashboardOperationalStaffReader.IsEligible(x, today)).ToList();
+		var active = employees.Where(x => x.IsEligible(today, today)).ToList();
 		var teaching = active.Count(x => x.EmployeeGroup == EmployeeGroupType.Teaching);
 		var monthStart = new DateOnly(today.Year, today.Month, 1);
 		return new(active.Count, teaching, active.Count - teaching,

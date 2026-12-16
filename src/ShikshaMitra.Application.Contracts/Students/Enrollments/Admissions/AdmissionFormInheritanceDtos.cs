@@ -20,6 +20,14 @@ public class AdmissionFormInheritanceSourceDto
 	public List<AdmissionFormInheritedSectionPlacementDto> SectionPlacements { get; set; } = [];
 	public List<AdmissionFormInheritanceMappingDto> FieldMappings { get; set; } = [];
 	public List<AdmissionFormInheritanceLayoutDto> Layouts { get; set; } = [];
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public List<string>? SectionOrder { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public Dictionary<string, List<string>>? FieldOrder { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public List<string>? RemovedEmptySectionCodes { get; set; }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public List<string>? RemovedEmptyRegistrationSectionCodes { get; set; }
 }
 
 public class AdmissionFormInheritedSectionPlacementDto
@@ -70,6 +78,8 @@ public class AdmissionFormInheritancePreviewDto
 {
 	public AdmissionFormDto Definition { get; set; } = new();
 	public List<AdmissionFormSectionDto> InquiryContextSections { get; set; } = [];
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public List<AdmissionFormSectionDto>? EmptyInquirySections { get; set; }
 	public Guid? InquiryFormDefinitionId { get; set; }
 	public List<AdmissionFormInheritanceIssueDto> Issues { get; set; } = [];
 	public bool IsValid => Issues.Count == 0;

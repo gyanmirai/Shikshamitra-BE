@@ -247,7 +247,8 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "startDate");
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "endDate");
 		form.Add(new StringContent("Direct file attachment leave request"), "reason");
-		var fileContent = new ByteArrayContent(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+		byte[] proof = [0x89, 0x50, 0x4E, 0x47];
+		var fileContent = new ByteArrayContent(proof);
 		form.Add(fileContent, "file", "proof.png");
 
 		var response = await Client.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
@@ -261,7 +262,12 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detailResponse.StatusCode.ShouldBe(HttpStatusCode.OK, detailPayload);
 		var detail = JsonSerializer.Deserialize<LeaveRequestDetailsResponse>(detailPayload, JsonOptions);
 		detail.ShouldNotBeNull();
-		detail.AttachmentUrl.ShouldNotBeNullOrWhiteSpace();
+		detail.AttachmentUrl.ShouldBe($"{BaseUrl}/{created.Id}/attachment");
+		var attachment = await Client.GetFromJsonAsync<LeaveAttachmentDto>(detail.AttachmentUrl);
+		attachment.ShouldNotBeNull();
+		attachment.FileContent.ShouldBe(proof);
+		attachment.ContentType.ShouldBe("image/png");
+		(await Client.GetByteArrayAsync($"{detail.AttachmentUrl}/download")).ShouldBe(proof);
 	}
 
 	[Theory]

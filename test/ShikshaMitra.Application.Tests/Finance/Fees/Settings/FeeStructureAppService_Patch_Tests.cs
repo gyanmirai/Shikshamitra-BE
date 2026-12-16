@@ -70,7 +70,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
     }
 
     [Fact]
-    public async Task Draft_Revision_Requires_A_Unique_Name_And_Modified_Fee_Heads()
+    public async Task Draft_Revision_Can_Reuse_Its_History_Name_And_Requires_Modified_Fee_Heads()
     {
         using var reviewer = Reviewer();
         using var tenant = _currentTenant.Change(TestTenantId);
@@ -81,13 +81,13 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 
         var unchanged = await Should.ThrowAsync<BusinessException>(() =>
             _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new { })));
-        unchanged.Code.ShouldBe(FeeStructureErrorCodes.DuplicateName);
+        unchanged.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
         var sameName = await Should.ThrowAsync<BusinessException>(() =>
             _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new { name = published.Name.ToUpperInvariant() })));
-        sameName.Code.ShouldBe(FeeStructureErrorCodes.DuplicateName);
+        sameName.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
         var publish = await Should.ThrowAsync<BusinessException>(() =>
             _feeStructures.PublishAsync(revision.Id, new() { ConcurrencyStamp = revision.ConcurrencyStamp }));
-        publish.Code.ShouldBe(FeeStructureErrorCodes.DuplicateName);
+        publish.Code.ShouldBe(FeeStructureErrorCodes.UnchangedRevisionFeeHeads);
 
         var renameOnly = await Should.ThrowAsync<BusinessException>(() =>
             _feeStructures.PatchAsync(revision.Id, Patch(revision.ConcurrencyStamp, new { name = "Revised fees" })));

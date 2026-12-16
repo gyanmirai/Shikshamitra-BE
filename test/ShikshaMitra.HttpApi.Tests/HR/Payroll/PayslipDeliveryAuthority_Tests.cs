@@ -13,6 +13,7 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Security.UserScope;
 using Shouldly;
 using Volo.Abp.Authorization.Permissions;
@@ -51,6 +52,11 @@ public class PayslipDeliveryAuthority_Tests
 		var workflow = new EsiPayrollWorkflowScenario(factory);
 		var api = workflow.Api;
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Authority School", "Authority Road, Ahmedabad, Gujarat");
+		var settings = (await api.GetFromJsonAsync<PayslipSettingsDto>("/api/payroll/payslip-settings", Json))!;
+		settings.AutomaticEmail = false;
+		settings.IdempotencyKey = Guid.NewGuid();
+		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync("/api/payroll/payslip-settings", settings, Json));
 		await workflow.ConfigureAsync(true);
 		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(api, "PayslipAuthority", dateOfJoining: month);
@@ -72,6 +78,8 @@ public class PayslipDeliveryAuthority_Tests
 		var actorId = await CreateActorAsync(factory, roleName);
 		using var actorApi = ActorClient(factory, actorId, roleName);
 		var scopeAssignment = await AssignScopeAsync(api, actorId);
+		await GrantNavigationAsync(api, "U", actorId.ToString());
+		await GrantNavigationAsync(api, "R", roleName);
 		await SetGrantAsync(api, "U", actorId.ToString(), true);
 		await AssertRealPermissionAsync(factory, actorId, roleName, true); // Warm the real permission cache.
 		var control = await QueueAsync(actorApi, document.Id);
@@ -197,6 +205,15 @@ public class PayslipDeliveryAuthority_Tests
 		}, Json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
 		return (await response.Content.ReadFromJsonAsync<UserScopeAssignmentDto>(Json))!;
+	}
+
+	private static async Task GrantNavigationAsync(HttpClient editor, string provider, string key)
+	{
+		var path = NavigationVisibilityPrerequisites.GetPaths(SendPermission).First();
+		using var response = await editor.PutAsJsonAsync(
+			$"/api/permission-management/permissions?providerName={provider}&providerKey={Uri.EscapeDataString(key)}",
+			new { permissions = path.Select(name => new { name, isGranted = true }) }, Json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(response);
 	}
 
 	private static async Task SetGrantAsync(HttpClient editor, string provider, string key, bool granted)

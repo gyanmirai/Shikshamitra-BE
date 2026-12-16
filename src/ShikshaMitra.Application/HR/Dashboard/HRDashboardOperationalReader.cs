@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
@@ -20,8 +21,7 @@ public class HRDashboardOperationalReader(
 	HRDashboardScopeService scopeService,
 	HRDashboardOperationalStaffReader staffReader,
 	HRDashboardSecondaryReader secondaryReader,
-	HRDashboardModuleReader moduleReader,
-	HrSetupReadinessAppService setupReadiness) : ApplicationService
+	HRDashboardModuleReader moduleReader) : ApplicationService
 {
 	public async Task<HRDashboardOverviewDto> GetOverviewAsync(HRDashboardOverviewInput input)
 	{
@@ -37,7 +37,7 @@ public class HRDashboardOperationalReader(
 			ScopeLabel = HrUserScopeAccess.HasHrWideAccess(scope) ? "All authorized staff" : "Staff in your assigned scope",
 			Capabilities = capabilities
 		};
-		List<Employee>? employees = null;
+		List<DashboardEmployee>? employees = null;
 		if (capabilities.CanViewEmployees || capabilities.CanViewLeave || capabilities.CanViewPayroll || capabilities.CanViewAppraisals)
 		{
 			try { employees = await moduleReader.ReadEmployeesAsync(scope); }
@@ -62,7 +62,8 @@ public class HRDashboardOperationalReader(
 				// The overview needs classified counts, so staff-table stages, shifts, and rows can stay in the staff endpoint.
 				var daysBeforeDate = Math.Min(6, date.DayNumber);
 				var firstDay = date.AddDays(-daysBeforeDate);
-				var employeesInWindow = await staffReader.LoadEmployeesAsync(scope, firstDay, date);
+				var employeesInWindow = employees?.Where(x => x.IsEligible(firstDay, date)).ToList()
+					?? await staffReader.LoadEmployeesAsync(scope, firstDay, date);
 				var dates = Enumerable.Range(0, daysBeforeDate + 1).Select(firstDay.AddDays).ToList();
 				var days = await staffReader.ReadClassifiedDaysAsync(dates.ToDictionary(day => day, _ => employeesInWindow));
 				var trend = dates.Select(day => HRDashboardDailyStatusProjection.Count(
@@ -94,7 +95,7 @@ public class HRDashboardOperationalReader(
 		}
 		if (input.SetupAcademicYearId is Guid yearId)
 			await ReadSectionAsync("setup status", async () =>
-				result.HrSetupReady = await setupReadiness.GetSavedStatusAsync(yearId));
+				result.HrSetupReady = await LazyServiceProvider.LazyGetRequiredService<HrSetupReadinessAppService>().GetSavedStatusAsync(yearId));
 		return result;
 	}
 
@@ -109,7 +110,7 @@ public class HRDashboardOperationalReader(
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
 		var population = await staffReader.LoadPopulationAsync(input, scope, date, date);
-		var rows = (await staffReader.ReadDaysAsync(population, [date]))[date];
+		var rows = await staffReader.ReadDayAsync(population, date);
 		if (input.Status == "Review")
 		{
 			rows = rows.Where(x => x.ReviewFlags.Count > 0).ToList();
@@ -120,6 +121,7 @@ public class HRDashboardOperationalReader(
 
 	private async Task<HRDashboardSectionState> ReadSectionAsync(string section, Func<Task> read)
 	{
+		var start = Stopwatch.GetTimestamp();
 		try { await read(); return HRDashboardSectionState.Available; }
 		catch (BusinessException exception)
 		{
@@ -130,6 +132,12 @@ public class HRDashboardOperationalReader(
 		{
 			Logger.LogError(exception, "Could not read HR dashboard {Section}.", section);
 			return HRDashboardSectionState.Failed;
+		}
+		finally
+		{
+			var elapsed = Stopwatch.GetElapsedTime(start);
+			if (elapsed.TotalMilliseconds >= 500)
+				Logger.LogWarning("HR dashboard section {Section} took {ElapsedMs} ms.", section, (long)elapsed.TotalMilliseconds);
 		}
 	}
 
@@ -149,7 +157,7 @@ public class HRDashboardOperationalReader(
 	};
 
 	private Task<bool> IsGrantedAsync(string permission) => AuthorizationService.IsGrantedAsync(permission);
-	private static DateOnly SchoolDate(DateTimeOffset now) =>
+	internal static DateOnly SchoolDate(DateTimeOffset now) =>
 		DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromMinutes(330)).DateTime);
 
 	private static DateOnly ParseDate(string? input, DateOnly today)

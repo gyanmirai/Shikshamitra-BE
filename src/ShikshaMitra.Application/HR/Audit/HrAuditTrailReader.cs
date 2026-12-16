@@ -10,19 +10,13 @@ using Volo.Abp;
 namespace ShikshaMitra.HR.Audit;
 
 [RemoteService(false)]
-public class HrAuditTrailReader(IRepository<HrAuditEvent, Guid> repository)
+public class HrAuditTrailReader(IRepository<HrAuditEvent, Guid> repository, HrAuditTrailAccessService access)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<PagedResultDto<HrAuditEventDto>> GetListAsync(
-		HrAuditEventListRequestDto input,
-		string[]? allowedEntityTypes)
+		HrAuditEventListRequestDto input)
 	{
-		var query = await repository.GetQueryableAsync();
-		if (allowedEntityTypes is not null)
-		{
-			query = query.Where(x => allowedEntityTypes.Contains(x.EntityType));
-		}
-
+		var query = await access.ApplyAsync(await repository.GetQueryableAsync(), input.EntityType);
 		query = HrAuditTrailQuery.ApplyFilters(query, input);
 		var total = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(HrAuditTrailQuery.ApplySorting(query, input.Sorting)

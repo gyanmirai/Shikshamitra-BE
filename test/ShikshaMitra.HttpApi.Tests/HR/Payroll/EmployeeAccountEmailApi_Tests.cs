@@ -176,7 +176,21 @@ public class EmployeeAccountEmailApi_Tests
 			ConcurrencyStamp = identity.ConcurrencyStamp
 		};
 		var genericIdentityResult = await api.PutAsJsonAsync($"/api/identity/users/{savedAccount.UserId}", genericIdentityUpdate);
-		genericIdentityResult.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		genericIdentityResult.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await genericIdentityResult.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("detail").GetString()
+			.ShouldStartWith("Access denied for Identity User: Update.");
+		// The HTTP layer generalizes Identity failures. Check the registered validator's specific reason too.
+		await InDatabaseAsync(factory, async services =>
+		{
+			var validator = services.GetServices<Microsoft.AspNetCore.Identity.IUserValidator<IdentityUser>>()
+				.OfType<EmployeeAccountEmailUserValidator>().Single();
+			var attempted = new IdentityUser(savedAccount.UserId, identity.UserName!, genericIdentityUpdate.Email,
+				Guid.Parse(TestAuthHandler.TestTenantId));
+			var denial = await validator.ValidateAsync(services.GetRequiredService<IdentityUserManager>(), attempted);
+			denial.Succeeded.ShouldBeFalse();
+			denial.Errors.Single().Code.ShouldBe(HRErrorCodes.EmployeeEmailCannotBeChanged);
+			return true;
+		});
 		(await api.GetFromJsonAsync<EmployeeAccountEmailDto>(url))!.AccountEmail.ShouldBe(changed.AccountEmail);
 		// A normal Identity edit that retains the email is still supported.
 		genericIdentityUpdate.Email = changed.AccountEmail;

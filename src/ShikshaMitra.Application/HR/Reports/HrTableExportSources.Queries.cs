@@ -39,7 +39,8 @@ public partial class HrTableExportSources
 {
 	private async Task<HrTableExportPage> ReadUnfilteredAsync(HrTableExportRequest request, int offset, int size,
 		Func<GetGroupedAttendanceRegisterInput, Task<GroupedAttendanceRegisterResponse>>? readAttendancePage = null,
-		Func<GetTakeAttendanceDayInput, Task<TakeAttendanceDayResponse>>? readManualAttendancePage = null)
+		Func<GetTakeAttendanceDayInput, Task<TakeAttendanceDayResponse>>? readManualAttendancePage = null,
+		bool includeEnvelope = true)
 	{
 		Validate(request);
 		// These legacy readers enforce view access in their HTTP controllers.
@@ -144,7 +145,8 @@ public partial class HrTableExportSources
 		var root = JsonSerializer.SerializeToElement(response, Json);
 		var items = root.TryGetProperty("items", out var found) ? found : root.TryGetProperty("employees", out found) ? found : root.TryGetProperty("rows", out found) ? found : default;
 		if (items.ValueKind != JsonValueKind.Array) throw HrReportingEngine.Invalid("This table source did not return a complete page contract.");
-		var rows = items.EnumerateArray().Select(x => x.Clone()).ToList();
+		// SerializeToElement owns its backing document. Keep the rows on the same page buffer.
+		var rows = items.EnumerateArray().ToList();
 		if (request.Table is "hr-policy-payroll" or "hr-policy-attendance" or "hr-icard-templates")
 		{
 			for (var index = 0; index < rows.Count; index++)
@@ -167,6 +169,6 @@ public partial class HrTableExportSources
 				rows[index] = JsonSerializer.SerializeToElement(node, Json);
 			}
 		}
-		return new(rows, root.GetProperty("totalCount").GetInt64()) { Envelope = JsonSerializer.SerializeToElement(response, new JsonSerializerOptions(JsonSerializerDefaults.Web)) };
+		return new(rows, root.GetProperty("totalCount").GetInt64()) { Envelope = includeEnvelope ? JsonSerializer.SerializeToElement(response, JsonSerializerOptions.Web) : default };
 	}
 }

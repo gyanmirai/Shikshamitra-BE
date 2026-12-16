@@ -10,14 +10,12 @@ namespace ShikshaMitra.HR.Audit;
 [RemoteService(false)]
 [Authorize]
 public class HrAuditTrailAppService(
-	HrAuditTrailAccessService accessService,
 	HrAuditTrailReader reader)
 	: ApplicationService, IHrAuditTrailAppService
 {
 	public async Task<PagedResultDto<HrAuditEventDto>> GetListAsync(HrAuditEventListRequestDto input)
 	{
-		var allowedEntityTypes = await accessService.ResolveAllowedEntityTypesAsync(input.EntityType);
-		return await reader.GetListAsync(input, allowedEntityTypes);
+		return await reader.GetListAsync(input);
 	}
 
 	public async Task<PagedResultDto<HrAuditEventDto>> GetEntityEventsAsync(string entityType, Guid entityId, HrAuditEventListRequestDto input)

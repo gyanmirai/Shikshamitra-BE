@@ -199,6 +199,7 @@
   "ShikshaMitra.Module.Transport.RouteManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.RouteManagement"]],
   "ShikshaMitra.Module.Transport.StopManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.StopManagement"]],
   "ShikshaMitra.Module.Transport.TransportStaffManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.TransportStaffManagement"]],
+  "ShikshaMitra.Module.Transport.TransportStaffManagement.UploadDocuments": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.TransportStaffManagement"]],
   "ShikshaMitra.Module.Transport.VehicleManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.VehicleManagement"]],
   "Students.Admissions": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],
   "Students.Admissions.Applicants": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Enrollment"]],

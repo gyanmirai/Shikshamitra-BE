@@ -1,15 +1,14 @@
-﻿using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
-using Volo.Abp;
+using ShikshaMitra.HR.WorkShifts;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Users;
 
 namespace ShikshaMitra.HR.Policies;
 
@@ -23,7 +22,10 @@ public partial class HrPolicyAssignmentImpactService(
 	HrPolicyAssignmentOverlapChecker overlapChecker,
 	HrPolicyEmployeeOverrideImpactCounter employeeOverrideImpactCounter,
 	IRepository<HrPolicyAssignment, Guid> assignmentRepository,
-	IAsyncQueryableExecuter asyncExecuter, EmployeeShiftResolver shiftResolver)
+	ICurrentTenant currentTenant,
+	ICurrentUser currentUser,
+	IAsyncQueryableExecuter asyncExecuter,
+	EmployeeShiftResolver shiftResolver)
 	: ITransientDependency
 {
 	public const string EmployeeOverrideUpsertAction = "employee-override-upsert";
@@ -31,11 +33,21 @@ public partial class HrPolicyAssignmentImpactService(
 
 	public async Task<HrPolicyImpactPreviewDto> PreviewImpactAsync(HrPolicyAssignmentImpactPreviewRequestDto input)
 	{
+		var (preview, proposal) = await AssessAsync(input);
+		await confirmationService.AttachTokenAsync(preview, proposal);
+		HrPolicyImpactWarningBuilder.FinalizeSummary(preview);
+		return preview;
+	}
+
+	private async Task<(HrPolicyImpactPreviewDto Preview, string Proposal)> AssessAsync(
+		HrPolicyAssignmentImpactPreviewRequestDto input)
+	{
 		var assignment = input.Assignment;
 		var targetType = HrPolicyMapping.ParseAssignmentTargetType(assignment.TargetType);
 		var targetKey = HrPolicyAssignment.NormalizeTargetKey(targetType, assignment.TargetKey);
 		var action = NormalizeAction(input.Action);
 		var assignmentId = await ResolvePreviewAssignmentIdAsync(input.AssignmentId, action, targetType, targetKey, assignment);
+		var existing = assignmentId.HasValue ? await assignmentRepository.FindAsync(assignmentId.Value) : null;
 		var isEmployeeOverrideDisable = string.Equals(action, EmployeeOverrideDisableAction, StringComparison.OrdinalIgnoreCase);
 		var isDelete = string.Equals(action, "delete", StringComparison.OrdinalIgnoreCase) || isEmployeeOverrideDisable;
 		if (!isDelete)
@@ -60,9 +72,9 @@ public partial class HrPolicyAssignmentImpactService(
 		preview.AffectedEmployees = affectedEmployees.Sample
 			.Select(employee => HrPolicyAssignmentProjection.MapAffectedEmployee(employee, currentShifts.GetValueOrDefault(employee.Id)?.Id))
 			.ToList();
-		if (await AssignmentChangeCanAffectPayrollAsync(
+		if (AssignmentChangeCanAffectPayroll(
 				action,
-				assignmentId,
+				existing,
 				targetType,
 				targetKey,
 				assignment,
@@ -90,28 +102,11 @@ public partial class HrPolicyAssignmentImpactService(
 			await AddOverlapWarningAsync(preview, action, targetType, targetKey, assignment, assignmentId);
 		}
 
-		if (preview.AffectedEmployeeCount == 0)
-		{
-			preview.Warnings.Add(new HrPolicyImpactWarningDto
-			{
-				Severity = "warning",
-				Code = HRErrorCodes.HrPolicyNoAffectedEmployees,
-				Message = "No active staff currently match this assignment target."
-			});
-		}
-		else
-		{
-			preview.Warnings.Add(new HrPolicyImpactWarningDto
-			{
-				Severity = "info",
-				Code = HRErrorCodes.AffectedEmployees,
-				Message = $"{preview.AffectedEmployeeCount} staff may be affected."
-			});
-		}
+		HrPolicyImpactWarningBuilder.AddAffectedEmployeeNotice(preview, warnWhenEmpty: true);
 
-		await confirmationService.AttachTokenAsync(preview);
-		HrPolicyImpactWarningBuilder.FinalizeSummary(preview);
-		return preview;
+		var proposal = HrPolicyImpactFingerprintBuilder.BuildAssignment(
+			currentTenant.Id, currentUser.Id, action, targetType, targetKey, assignment, existing);
+		return (preview, proposal);
 	}
 
 	public async Task EnsureAssignmentImpactConfirmedAsync(
@@ -119,13 +114,13 @@ public partial class HrPolicyAssignmentImpactService(
 		Guid? assignmentId,
 		CreateUpdateHrPolicyAssignmentDto input)
 	{
-		var preview = await PreviewImpactAsync(new HrPolicyAssignmentImpactPreviewRequestDto
+		var (preview, proposal) = await AssessAsync(new HrPolicyAssignmentImpactPreviewRequestDto
 		{
 			Action = action,
 			AssignmentId = assignmentId,
 			Assignment = input
 		});
-		await confirmationService.EnsureConfirmedAsync(preview, input.ConfirmationToken);
+		await confirmationService.EnsureConfirmedAsync(preview, input.ConfirmationToken, proposal);
 	}
 
 	public Task ValidateReferencesAsync(CreateUpdateHrPolicyAssignmentDto input) =>

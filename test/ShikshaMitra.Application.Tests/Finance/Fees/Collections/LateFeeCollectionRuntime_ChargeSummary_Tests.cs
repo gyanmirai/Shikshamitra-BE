@@ -29,17 +29,20 @@ public partial class LateFeeCollectionRuntime_Tests
 			enableLateFee: false, allocationBasis: "FeeHead");
 		var payer = await _studentRepo.GetAsync(student);
 		var head = await _feeHeadRepo.GetAsync(feeHeadId);
+		// Midnight in India falls on the preceding UTC date. Keep the charge in the future.
+		var schoolDueDate = DateOnly.FromDateTime(DateTime.UtcNow).AddDays(3);
+		var dueAt = new DateTimeOffset(schoolDueDate.ToDateTime(TimeOnly.MinValue), TimeSpan.FromMinutes(330));
 		var charge = new Charge(Guid.NewGuid(), TestTenantId, year, Guid.NewGuid(), "Uniform charge",
 			Guid.NewGuid(), student, payer.AcademicBoardId!.Value, payer.AcademicMediumId,
 			Guid.NewGuid(), Guid.NewGuid(), "Charge-only collection regression", 500m,
-			new DateTimeOffset(2026, 11, 27, 18, 30, 0, TimeSpan.Zero),
+			dueAt.ToUniversalTime(),
 			ChargePriority.Medium, ChargeStatus.Pending, FakeAdminUserId);
 		charge.SetAccountingSnapshot(head.IncomeCategoryId);
 		charge.Approve(FakeAdminUserId);
 		await GetRequiredService<IRepository<Charge, Guid>>().InsertAsync(charge, autoSave: true);
 
 		var form = await _feeCollections.GetCollectFormAsync(student, year);
-		form.Charges.Single().DueDate.ShouldBe(new DateOnly(2026, 11, 28));
+		form.Charges.Single().DueDate.ShouldBe(schoolDueDate);
 		form.AllocationBasis.ShouldBe("FeeHead");
 		form.AllocationRevision.ShouldNotBeNullOrWhiteSpace();
 		var input = new CollectFeeInput

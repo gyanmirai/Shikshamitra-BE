@@ -7,6 +7,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.Fees.Collections;
+using ShikshaMitra.Finance.Fees.FeeRefund;
 using ShikshaMitra.Finance.Fees.Receipts;
 using ShikshaMitra.Finance.Common;
 using Volo.Abp;
@@ -79,6 +80,7 @@ public partial class AccountsActivityAppService
             (t.FinanceFeeAccountId.HasValue ? scopedAccounts.Contains(t.FinanceFeeAccountId.Value) :
                 !t.StudentId.HasValue || scopedStudents.Contains(t.StudentId.Value)));
         var parties = await evidenceQuery.PartiesAsync(CurrentTenant.Id, input.AcademicYearId);
+        var receiptDocuments = await receiptRepository.GetQueryableAsync();
         var queries = new List<IQueryable<WorkspaceRecord>>();
         var historicalRows = new List<WorkspaceRecord>();
         IQueryable<DepositIncomeLine>? depositLines = null;
@@ -105,13 +107,19 @@ public partial class AccountsActivityAppService
                     from a in accountGroup.DefaultIfEmpty()
                     select new WorkspaceRecord
                     {
-                        Id = t.Id, SourceId = t.SourceId ?? t.Id, StudentId = t.StudentId, FinanceFeeAccountId = t.FinanceFeeAccountId,
-                        StudentName = a != null ? a.ApplicantName : s == null ? t.Name : ((s.FirstName ?? "") + " " + (s.MiddleName == null || s.MiddleName == "" ? "" : s.MiddleName + " ") + (s.LastName ?? "")).Trim(),
+                        Id = t.Id, SourceId = t.SourceId ?? t.Id,
+                        StudentId = !income && t.SourceKey == null ? null : t.StudentId,
+                        FinanceFeeAccountId = !income && t.SourceKey == null ? null : t.FinanceFeeAccountId,
+                        StudentName = !income && t.SourceKey == null ? "" : a != null ? a.ApplicantName : s == null ? t.Name : ((s.FirstName ?? "") + " " + (s.MiddleName == null || s.MiddleName == "" ? "" : s.MiddleName + " ") + (s.LastName ?? "")).Trim(),
                         CategoryId = t.CategoryId, CategoryName = (c == null ? null : c.TransactionDisplayNameOverride) ??
                             t.CategoryNameSnapshot ?? (c == null ? "Unavailable category" : c.Name),
                         BankAccountId = t.BankAccountId, BankLabel = t.BankDisplayLabel ?? t.BankLabelSnapshot ?? "",
-                        Reference = t.Name, Amount = t.Amount, Date = t.PaymentDate,
-                        Counterparty = t.SourceKey == null ? party.Counterparty : "",
+                        Reference = income && t.SourceKey != null ? receiptDocuments
+                            .Where(receipt => receipt.FeeCollectionTransactionId == t.SourceId && !receipt.LinkedFinalReceiptId.HasValue)
+                            .OrderBy(receipt => receipt.ReceiptScope == FeeReceiptScope.Charge).ThenBy(receipt => receipt.ReceiptNumber)
+                            .Select(receipt => receipt.ReceiptNumber).FirstOrDefault() ?? t.Name : t.Name,
+                        Amount = t.Amount, Date = t.PaymentDate,
+                        Counterparty = !income || t.SourceKey == null ? party.Counterparty : "",
                         Source = t.SourceKey == null ? (income ? "Income" : "Expense") : (income ? "Collection" : "Refund"),
                         Status = t.Amount < 0 ? (income ? "Reversed" : "Returned") : (income ? "Received" : "Paid")
                     });
@@ -302,8 +310,16 @@ public partial class AccountsActivityAppService
                 Counterparty = x.Counterparty, BankLabel = x.BankLabel, Reference = x.Reference, Source = x.Source, SourceStatus = x.Status,
                 Amount = x.Amount, OccurredAt = new DateTimeOffset(DateTime.SpecifyKind(x.Date, DateTimeKind.Utc)), CanOpenSource = true
             }).ToList();
-        foreach (var row in result.Items.Where(x => (x.Source is "Income" or "Expense") && !x.StudentId.HasValue))
-            row.StudentName = row.Counterparty;
+        foreach (var row in result.Items.Where(x => x.Source == "Income" && !x.StudentId.HasValue))
+            row.StudentName = row.Counterparty ?? "";
+        if (!income)
+        {
+            var refundRows = result.Items.Where(x => x.Source == "Refund").ToList();
+            var payees = await CashRefundPayees.ReadAsync(refundRepository, input.AcademicYearId,
+                refundRows.Select(x => x.SourceId).Distinct().ToArray());
+            foreach (var row in refundRows)
+                if (payees.TryGetValue(row.SourceId, out var payee)) row.Counterparty = payee;
+        }
         return result;
     }
 

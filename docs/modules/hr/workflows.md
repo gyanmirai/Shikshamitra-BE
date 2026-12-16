@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-11-06
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -87,7 +87,20 @@ Leave workflows use policy rules and affect payroll:
 | Leave center | Show balances, history, and request state for one employee | Accrued days, remaining days, unlimited unpaid display, and negative-balance rules |
 | Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
 
+Submission takes the tenant payroll write lock before checking overlap and available days.
+Approvals, rejections and cancellations acquire the same lock before reading the current request state.
+Pending requests appear separately from used days.
+Approval rechecks the available balance after any competing transaction commits.
+
+Policy assignment confirmation binds the reviewer, tenant, target, selected assignment version and proposed changes to the reviewed impact.
+Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.
+Run `LeaveRequestConcurrencyPostgres_Tests` with `PAYROLL_TEST_POSTGRES` pointing to a dedicated empty loopback `payroll_tests_*` database to verify these workflows through HTTP.
+
 Encashment requires a valid basis for the affected payroll month.
+The daily amount uses the gross on the latest approved compensation revision effective for the posting month, divided by that month’s payroll basis days.
+A later revision number wins when the effective months match.
+Temporary earnings and legacy recurring components do not determine this amount.
+A missing or nonpositive approved gross blocks the settlement with `payroll_gross_missing`.
 A missing manual basis blocks the settlement with `payroll_basis_missing` and no adjustment is posted.
 The affected payroll policy must be corrected before refreshing and finalizing the settlement.
 Finalization compares the supplied review token against the saved preview and the recalculated staff outcomes under the tenant's payroll write lock.
@@ -288,6 +301,12 @@ Direct payslip issuance and manual Send/Resend retain GenerateSalarySlip.Add as 
 Concurrent workers serialize under the tenant fence.
 Provider acceptance is recorded separately from inbox delivery.
 Processing attempts receive a delayed recovery job; an ambiguous crash or SMTP failure becomes UNCERTAIN without an automatic resend.
+Each committed terminal transition emits a structured delivery event with `DeliveryStatus`, `DeliveryCategory`, `Automatic` and `ElapsedMs`.
+Duration covers this worker invocation, including lock waits and provider work, and excludes queue time.
+Count `UNCERTAIN` separately from `FAILED` and compare provider acceptance with delivery history before considering a manual resend.
+Provider acceptance does not confirm inbox receipt.
+Use authorized school history for individual investigations.
+The event fields omit addresses, document details and user identifiers.
 Delivery failure does not roll back finalized payroll.
 Only successfully issued employees in a partially successful lock receive automatic delivery intents.
 Changing automatic email does not cancel previously committed intents; subsequent issuance uses the saved setting.

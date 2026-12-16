@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net.Mail;
@@ -32,6 +33,7 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 {
 	public override async Task ExecuteAsync(PayslipDeliveryJobArgs args)
 	{
+		var started = Stopwatch.GetTimestamp();
 		using var tenantScope = tenant.Change(args.TenantId);
 		Guid documentId;
 		using (var claim = units.Begin(requiresNew: true, isTransactional: true))
@@ -44,16 +46,14 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 				// A fresh worker may still own this attempt. Never steal its SMTP send.
 				if (delivery.StartedAt?.ToUniversalTime() > clock.Now.ToUniversalTime().AddMinutes(-30)) return;
 				delivery.Finish("UNCERTAIN", clock.Now, "SEND_OUTCOME_UNKNOWN");
-				await deliveries.UpdateAsync(delivery);
-				await claim.CompleteAsync();
+				await CommitOutcomeAsync(claim, delivery, started);
 				return;
 			}
 			if (delivery.Status != "QUEUED") return;
 			if (!await IsAuthorizedAsync(delivery))
 			{
 				delivery.Finish("FAILED", clock.Now, "ACCESS_REVOKED");
-				await deliveries.UpdateAsync(delivery);
-				await claim.CompleteAsync();
+				await CommitOutcomeAsync(claim, delivery, started);
 				return;
 			}
 			var document = await documents.GetAsync(delivery.DocumentId);
@@ -62,16 +62,14 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 				(await issuance.GetCurrentAsync(slip.Id)).Id != document.Id)
 			{
 				delivery.Finish("SUPERSEDED", clock.Now, "DOCUMENT_REPLACED");
-				await deliveries.UpdateAsync(delivery);
-				await claim.CompleteAsync();
+				await CommitOutcomeAsync(claim, delivery, started);
 				return;
 			}
 			var employee = await employees.GetAsync(delivery.EmployeeId, includeDetails: false);
 			if (!MailAddress.TryCreate(employee.Email, out var recipient) || recipient.Address != employee.Email?.Trim())
 			{
 				delivery.Finish("FAILED", clock.Now, "EMPLOYEE_EMAIL_REQUIRED");
-				await deliveries.UpdateAsync(delivery);
-				await claim.CompleteAsync();
+				await CommitOutcomeAsync(claim, delivery, started);
 				return;
 			}
 			delivery.Start(recipient.Address, clock.Now);
@@ -123,8 +121,18 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 				attempt.Finish("UNCERTAIN", clock.Now, "SEND_OUTCOME_UNKNOWN");
 			}
 		}
-		await deliveries.UpdateAsync(attempt);
-		await send.CompleteAsync();
+		await CommitOutcomeAsync(send, attempt, started);
+	}
+
+	private async Task CommitOutcomeAsync(IUnitOfWork unit, PayslipDelivery delivery, long started)
+	{
+		await deliveries.UpdateAsync(delivery);
+		await unit.CompleteAsync();
+
+		// A replay or an uncommitted provider result is not a terminal transition.
+		logger.LogInformation(
+			"Payslip delivery completed with {DeliveryStatus} ({DeliveryCategory}), automatic {Automatic}, worker duration {ElapsedMs} ms.",
+			delivery.Status, delivery.ErrorCategory ?? "NONE", delivery.Automatic, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
 	}
 
 	private async Task<bool> IsAuthorizedAsync(PayslipDelivery attempt)

@@ -50,7 +50,7 @@ public class CashRefundFunding_Tests(FinanceReceiptApiTestFactory factory) : Shi
         var allocator = provider.GetRequiredService<CashExpenseAllocator>();
         var available = await allocator.GetAvailableAsync(year, now);
         await provider.GetRequiredService<ICashCollectionLock>().AcquireAsync(year);
-        await allocator.AllocateAsync(expense, now, useFundingPayer: false);
+        await allocator.AllocateAsync(expense, now);
         (await allocator.GetAvailableAsync(year, now)).ShouldBe(available - 30.01m);
 
         expense.StudentId.ShouldBe(recipient);

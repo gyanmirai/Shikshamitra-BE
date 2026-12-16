@@ -7,6 +7,38 @@ namespace ShikshaMitra.HR.Policies;
 
 internal static class HrPolicyImpactFingerprintBuilder
 {
+	public static string BuildAssignment(
+		Guid? tenantId, Guid? userId, string action, HrPolicyAssignmentTargetType targetType, string targetKey,
+		CreateUpdateHrPolicyAssignmentDto proposal, HrPolicyAssignment? existing)
+	{
+		var upsert = action == HrPolicyAssignmentImpactService.EmployeeOverrideUpsertAction;
+		var removing = action is "delete" or HrPolicyAssignmentImpactService.EmployeeOverrideDisableAction;
+		var reason = string.IsNullOrWhiteSpace(proposal.AssignmentReason) ? null : proposal.AssignmentReason.Trim();
+		var payload = new
+		{
+			tenantId,
+			userId,
+			targetType,
+			targetKey,
+			Version = existing?.ConcurrencyStamp,
+			From = DateOnly.FromDateTime(proposal.EffectiveFrom),
+			Reason = upsert ? reason ?? "Staff payroll step override" : reason,
+			// Removal uses the stored policy references. Legacy previews can contain a default
+			// leave policy in place of a missing reference on the selected assignment.
+			Changes = removing ? null : new
+			{
+				DisplayName = upsert ? null : proposal.TargetDisplayName?.Trim() ?? "",
+				proposal.AttendancePolicyId,
+				proposal.PayrollPolicyId,
+				proposal.LeavePolicyId,
+				To = proposal.EffectiveTo is { } end ? DateOnly.FromDateTime(end) : (DateOnly?)null,
+				proposal.Priority,
+				proposal.IsActive
+			}
+		};
+		return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(payload)));
+	}
+
 	public static string Build(HrPolicyImpactPreviewDto preview)
 	{
 		var payload = new

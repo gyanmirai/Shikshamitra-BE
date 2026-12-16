@@ -6,6 +6,7 @@ using ShikshaMitra.PeopleSearch;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Employees.Search;
 
@@ -15,8 +16,9 @@ public class StaffPeopleSearchReader(IEmployeeRepository employees, EmployeeSear
 {
 	public async Task<List<StaffPeopleSearchMatch>> SearchAsync(string term, int rowLimit, CancellationToken cancellationToken)
 	{
-		var query = await visibility.ApplyVisibilityScopeAsync(
-			(await employees.GetQueryableAsync()).Where(employee => employee.TenantId == CurrentTenant.Id));
+		// A caller running with filters disabled must still see only the current school's staff.
+		using var tenantFilter = DataFilter.Enable<IMultiTenant>();
+		var query = await visibility.ApplyVisibilityScopeAsync(await employees.GetQueryableAsync());
 		var rows = await AsyncExecuter.ToListAsync(
 			(from employee in query
 			 let first = employee.FirstName ?? string.Empty

@@ -26,24 +26,38 @@ public class LeaveYearEndSettlementController(
 		[FromQuery, Required] Guid academicYearId) =>
 		appService.GetListAsync(new LeaveYearEndSettlementListRequest { AcademicYearId = academicYearId });
 
+	[HttpGet("page")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
+	[ProducesResponseType(typeof(LeaveYearEndSettlementRunDto), StatusCodes.Status200OK)]
+	public async Task<IActionResult> GetPageAsync([FromQuery] LeaveYearEndSettlementPageRequest input) =>
+		new JsonResult(await appService.GetPageAsync(input));
+
 	[HttpGet("{runId:guid}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
 	[ProducesResponseType(typeof(LeaveYearEndSettlementRunDto), StatusCodes.Status200OK)]
 	public Task<LeaveYearEndSettlementRunDto> GetAsync([FromRoute] Guid runId) =>
 		appService.GetAsync(runId);
 
+	[HttpGet("{runId:guid}/export")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.View)]
+	public Task<List<LeaveYearEndSettlementItemDto>> GetExportAsync(
+		[FromRoute] Guid runId, [FromQuery] LeaveYearEndSettlementRowsRequest input) =>
+		appService.GetExportAsync(runId, input);
+
 	[HttpPost("preview")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_SettingLeavePolicy.Edit)]
 	[ProducesResponseType(typeof(LeaveYearEndSettlementRunDto), StatusCodes.Status200OK)]
 	public Task<LeaveYearEndSettlementRunDto> PreviewAsync(
-		[FromBody] LeaveYearEndSettlementPreviewRequest input) =>
-		appService.PreviewAsync(input);
+		[FromBody] LeaveYearEndSettlementPreviewRequest input,
+		[FromQuery] bool summaryOnly = false) =>
+		appService.PreviewAsync(input, summaryOnly);
 
 	[HttpPost("{runId:guid}/finalize")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	[ProducesResponseType(typeof(LeaveYearEndSettlementRunDto), StatusCodes.Status200OK)]
 	public Task<LeaveYearEndSettlementRunDto> FinalizeAsync(
 		[FromRoute] Guid runId,
-		[FromBody] LeaveYearEndSettlementFinalizeRequest input) =>
-		appService.FinalizeAsync(runId, input);
+		[FromBody] LeaveYearEndSettlementFinalizeRequest input,
+		[FromQuery] bool summaryOnly = false) =>
+		appService.FinalizeAsync(runId, input, summaryOnly);
 }

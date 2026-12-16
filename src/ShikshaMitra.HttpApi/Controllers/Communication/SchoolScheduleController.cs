@@ -1,0 +1,78 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using ShikshaMitra.Communication;
+using Volo.Abp.Application.Dtos;
+using Volo.Abp.AspNetCore.Mvc;
+using Volo.Abp.Uow;
+
+namespace ShikshaMitra.Controllers.Communication;
+
+[Authorize]
+[Area("app")]
+[Route("api/communication/schedules")]
+public class SchoolScheduleController(ISchoolScheduleAppService service) : AbpControllerBase
+{
+	[HttpGet("manage-access")]
+	public async Task<object> GetManageAccessAsync(Guid academicYearId) => new { CanManage = await service.CanManageAsync(academicYearId) };
+
+	[HttpGet("categories")]
+	public Task<List<CommunicationGroupAudienceDto>> GetCategoriesAsync(Guid academicYearId, string kind) => service.GetCategoriesAsync(academicYearId, kind);
+
+	[HttpGet("staff")]
+	public Task<List<CommunicationGroupAudienceDto>> FindStaffAsync(Guid academicYearId, string? search) => service.FindStaffAsync(academicYearId, search);
+
+	[HttpGet]
+	public Task<SchoolScheduleWorkspaceResult> GetListAsync(Guid academicYearId, int skipCount = 0, int maxResultCount = 10,
+		string? status = null, string? search = null, string? sort = null, bool descending = false) =>
+		service.GetListAsync(academicYearId, skipCount, maxResultCount, status, search, sort, descending);
+
+	[HttpGet("calendar")]
+	public Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTime from, DateTime to) => service.GetCalendarAsync(academicYearId, from, to);
+
+	[HttpGet("rooms")]
+	public Task<List<SchoolScheduleRoom>> GetRoomsAsync(Guid academicYearId, DateTime localDate) => service.GetRoomsAsync(academicYearId, localDate);
+
+	[HttpPost("suggest")]
+	public Task<List<SchoolScheduleSuggestion>> SuggestAsync([FromBody] SchoolScheduleInput input) => service.SuggestAsync(input);
+
+	[HttpGet("{id:guid}")]
+	public Task<SchoolScheduleDetail> GetAsync(Guid id, string? occurrenceKey = null) => service.GetAsync(id, occurrenceKey);
+
+	[HttpPost("preview")]
+	public Task<SchoolSchedulePreview> PreviewAsync([FromBody] SchoolScheduleInput input) => service.PreviewAsync(input);
+
+	[HttpPost("save")]
+	[UnitOfWork(true)]
+	public Task<SchoolScheduleDetail> SaveAsync([FromBody] SchoolScheduleSave input) => service.SaveAsync(input);
+
+	[HttpPost("{id:guid}/cancel")]
+	[UnitOfWork(true)]
+	public Task CancelAsync(Guid id, [FromBody] SchoolScheduleCancel input) => service.CancelAsync(id, input);
+
+	[HttpPost("{id:guid}/respond")]
+	[UnitOfWork(true)]
+	public Task RespondAsync(Guid id, [FromBody] SchoolScheduleResponse input) => service.RespondAsync(id, input);
+
+	[HttpPut("{id:guid}/resources")]
+	[UnitOfWork(true)]
+	public Task SetResourcesAsync(Guid id, [FromBody] SchoolScheduleResources input) => service.SetResourcesAsync(id, input);
+
+	[HttpPost("{id:guid}/files")]
+	[RequestSizeLimit(6 * 1024 * 1024)]
+	public async Task<SchoolScheduleAttachment> UploadAsync(Guid id, [FromQuery] Guid academicYearId, IFormFile file)
+	{
+		await using var content = file.OpenReadStream();
+		return await service.UploadAsync(id, academicYearId, file.FileName, file.Length, content);
+	}
+
+	[HttpGet("{id:guid}/files/{attachmentId:guid}")]
+	public async Task<IActionResult> DownloadAsync(Guid id, Guid attachmentId, string? occurrenceKey)
+	{
+		var (attachment, content) = await service.DownloadAsync(id, attachmentId, occurrenceKey);
+		return File(content, attachment.ContentType, attachment.Name);
+	}
+}

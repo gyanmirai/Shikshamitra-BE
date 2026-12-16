@@ -24,6 +24,9 @@ public class UpdateStudentLeaveDto
 
 	public byte[]? Attachment { get; set; }
 
+	/// <summary>Clear the saved file when no replacement is provided.</summary>
+	public bool RemoveAttachment { get; set; }
+
 	[MaxLength(StudentLeaveConsts.MaxAttachmentFileNameLength)]
 	public string? AttachmentFileName { get; set; }
 

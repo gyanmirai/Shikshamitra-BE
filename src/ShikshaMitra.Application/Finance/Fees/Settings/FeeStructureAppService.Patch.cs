@@ -44,7 +44,7 @@ public partial class FeeStructureAppService
 		{
 			if (entity.PreviousRevisionId.HasValue)
 			{
-				await EnsureUniqueNameAsync(entity.StandardId, candidate.Name, entity.Id);
+				await EnsureUniqueNameAsync(entity.StandardId, candidate.Name, entity.Id, entity.RevisionRootId);
 				await EnsureRevisionFeeHeadsChangedAsync(entity, candidate);
 			}
 			return await MapAsync(entity);
@@ -57,7 +57,8 @@ public partial class FeeStructureAppService
 		}
 		else ThrowIfInvalid(await ValidateCandidateAsync(entity.FeeStructureMetadataId, entity.StandardId, candidate, entity, false));
 		await CheckAttachmentsAsync(candidate, entity);
-		await EnsureUniqueNameAsync(entity.StandardId, candidate.Name, entity.Id);
+		await revisionLock.AcquireClassDefaultAsync(entity.StandardId);
+		await EnsureUniqueNameAsync(entity.StandardId, candidate.Name, entity.Id, entity.RevisionRootId);
 		await EnsureRevisionFeeHeadsChangedAsync(entity, candidate);
 		ApplyCandidate(entity, candidate);
 		receipts[input.RequestId] = hash;

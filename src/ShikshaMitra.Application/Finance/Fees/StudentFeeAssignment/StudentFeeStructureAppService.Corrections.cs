@@ -130,6 +130,8 @@ public partial class StudentFeeStructureAppService
 		var enrollment = await RequireEnrollmentAsync(input.StudentId, input.AcademicYearId, true);
 		var facts = await ReadAssignmentAdmissionAsync(input.StudentId, input.AcademicYearId, enrollment.StandardId);
 		var previous = SavedAssignment(assignment) ?? throw new BusinessException(AssignmentErrorCodes.ConfigurationInvalid);
+		var financeCreationEvidence = await ReadFinanceAssignmentEvidenceAsync(input.AcademicYearId, [assignment]);
+		previous.AssignmentSource = AssignmentOrigin(assignment, previous, financeCreationEvidence.Contains(assignment.Id));
 		PreparedAssignment prepared;
 		if (!assignment.FinanceFeeAccountId.HasValue)
 		{

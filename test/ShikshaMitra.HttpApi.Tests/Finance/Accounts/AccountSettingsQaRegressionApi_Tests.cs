@@ -221,11 +221,21 @@ public partial class AccountSettingsQaRegressionApi_Tests(AccountSettingsQaApiFa
         var name = $"Case {Guid.NewGuid():N}";
         await PostAndReadAsync<JsonElement>(url, new { name });
 
-        var response = await Client.PostAsJsonAsync(url, new { name = $"  {name.ToUpperInvariant()}  " });
+        var equivalent = "  " + name.ToUpperInvariant().Replace(" ", "\u00a0  ", StringComparison.Ordinal) + "  ";
+        var response = await Client.PostAsJsonAsync(url, new { name = equivalent });
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         var problem = await response.Content.ReadAsStringAsync();
         problem.ShouldContain(AccountSettingErrorCodes.DuplicateName);
         problem.ShouldContain("already exists");
+
+        var other = await PostAndReadAsync<JsonElement>(url, new { name = $"Other {Guid.NewGuid():N}" });
+        var update = await Client.PutAsJsonAsync($"/api/{route}/{other.GetProperty("id").GetGuid()}", new
+        {
+            name = equivalent,
+            concurrencyStamp = other.GetProperty("concurrencyStamp").GetString()
+        });
+        update.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await update.Content.ReadAsStringAsync()).ShouldContain(AccountSettingErrorCodes.DuplicateName);
     }
 
     [Fact]

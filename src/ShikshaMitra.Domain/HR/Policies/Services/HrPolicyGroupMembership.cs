@@ -8,7 +8,7 @@ namespace ShikshaMitra.HR.Policies;
 
 public static class HrPolicyGroupMembership
 {
-	public static bool MatchesEmployee(Group group, Employee employee)
+	public static bool MatchesEmployee(Group group, IEmployeeGroupCandidate employee)
 	{
 		if (group.Members.Any(member =>
 			member.MemberType == GroupMemberType.Employee &&
@@ -46,7 +46,7 @@ public static class HrPolicyGroupMembership
 		return ids.ToList();
 	}
 
-	private static bool MatchesRule(Employee employee, GroupEmployeeRule rule)
+	private static bool MatchesRule(IEmployeeGroupCandidate employee, GroupEmployeeRule rule)
 	{
 		var value = GetRuleValue(employee, rule.Field);
 		if (value == null)
@@ -57,7 +57,7 @@ public static class HrPolicyGroupMembership
 		return MatchesOperator(value, rule.Operator, rule.Value);
 	}
 
-	private static string? GetRuleValue(Employee employee, EmployeeRuleField field) => field switch
+	private static string? GetRuleValue(IEmployeeGroupCandidate employee, EmployeeRuleField field) => field switch
 	{
 		EmployeeRuleField.Department => employee.Department,
 		EmployeeRuleField.Role => employee.RoleId.ToString("D"),

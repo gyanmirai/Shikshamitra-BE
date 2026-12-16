@@ -1,0 +1,28 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+using Volo.Abp.Application.Dtos;
+using Volo.Abp.Application.Services;
+
+namespace ShikshaMitra.Communication;
+
+public interface ISchoolScheduleAppService : IApplicationService
+{
+	Task<bool> CanManageAsync(Guid academicYearId);
+	Task<List<CommunicationGroupAudienceDto>> GetCategoriesAsync(Guid academicYearId, string kind);
+	Task<List<CommunicationGroupAudienceDto>> FindStaffAsync(Guid academicYearId, string? search);
+	Task<SchoolScheduleWorkspaceResult> GetListAsync(Guid academicYearId, int skipCount = 0, int maxResultCount = 10,
+		string? status = null, string? search = null, string? sort = null, bool descending = false);
+	Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTime from, DateTime to);
+	Task<List<SchoolScheduleRoom>> GetRoomsAsync(Guid academicYearId, DateTime localDate);
+	Task<List<SchoolScheduleSuggestion>> SuggestAsync(SchoolScheduleInput input);
+	Task<SchoolScheduleDetail> GetAsync(Guid id, string? occurrenceKey = null);
+	Task<SchoolSchedulePreview> PreviewAsync(SchoolScheduleInput input);
+	Task<SchoolScheduleDetail> SaveAsync(SchoolScheduleSave input);
+	Task CancelAsync(Guid id, SchoolScheduleCancel input);
+	Task RespondAsync(Guid id, SchoolScheduleResponse input);
+	Task SetResourcesAsync(Guid id, SchoolScheduleResources input);
+	Task<SchoolScheduleAttachment> UploadAsync(Guid id, Guid academicYearId, string name, long size, Stream content);
+	Task<(SchoolScheduleAttachment Attachment, Stream Content)> DownloadAsync(Guid id, Guid attachmentId, string? occurrenceKey);
+}

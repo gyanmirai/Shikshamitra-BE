@@ -21,6 +21,9 @@ public class TransportRouteDraftDto
 	[StringLength(500)]
 	public string? Description { get; set; }
 
+	[RegularExpression("Pickup|Drop|Both")]
+	public string? ServiceDirection { get; set; }
+
 	[StringLength(100)]
 	public string? StartPoint
 	{

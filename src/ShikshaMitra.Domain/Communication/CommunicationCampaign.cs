@@ -37,6 +37,7 @@ public class CommunicationCampaign : FullAuditedAggregateRoot<Guid>, IMultiTenan
 	public string? LinkUrl { get; set; }
 	public string LanguageCode { get; set; } = "en";
 	public DateTimeOffset? ScheduledAt { get; set; }
+	public DateTimeOffset? DueAt { get; set; }
 	public DateTimeOffset? PublishedAt { get; set; }
 	public bool RequiresAcknowledgement { get; set; }
 	public int RecipientCount { get; set; }
@@ -45,6 +46,23 @@ public class CommunicationCampaign : FullAuditedAggregateRoot<Guid>, IMultiTenan
 	public int QueuedCount { get; set; }
 	public int DeliveredCount { get; set; }
 	public int FailedCount { get; set; }
+
+	public string? GetAnnouncementStatus(DateTimeOffset now)
+	{
+		if (!string.Equals(CampaignType, "Announcement", StringComparison.OrdinalIgnoreCase))
+			return null;
+
+		if (IsDeleted || Status == CommunicationCampaignStatus.Cancelled)
+			return "Deleted";
+
+		if (DeliveredCount > 0 || Status == CommunicationCampaignStatus.Sent)
+			return DueAt <= now ? "Completed" : "Delivered";
+
+		return Status is CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued
+			or CommunicationCampaignStatus.Sending or CommunicationCampaignStatus.PartiallyFailed
+			or CommunicationCampaignStatus.Failed
+			? "Scheduled" : "Draft";
+	}
 
 	protected CommunicationCampaign()
 	{

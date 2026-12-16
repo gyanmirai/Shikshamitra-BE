@@ -99,6 +99,8 @@ public partial class HrReportingWorkspaceAppService(
 		await ResolveAcademicYearPeriodAsync(definition, parameters);
 		var p = HrReportingEngine.ResolveParameters(definition, parameters, Clock.Now, await reportingTimeZone.GetAsync());
 		var scope = await scopeAuthorization.CaptureAsync(UserId(), CurrentTenant.Id);
+		if (definition.DataSource == "policies")
+			scope.AuditEntityTypes = await access.ReportAuditTypesAsync(UserId(), scope.HasTenantWideAccess);
 		var run = new HrReportRun(GuidGenerator.Create(), CurrentTenant.Id, UserId(), name, templateId, revision, definition.DataSource,
 			JsonSerializer.Serialize(definition, HrReportingEngine.Json), JsonSerializer.Serialize(p, HrReportingEngine.Json), JsonSerializer.Serialize(scope), Clock.Now);
 		if (PayrollIssuedReportBoundary.IsSalaryDocument(definition.DataSource)) run.ExtraProperties["issuedSalaryDocumentsOnly"] = true;

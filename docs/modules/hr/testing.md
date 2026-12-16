@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-04
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -207,6 +207,8 @@ Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for thes
 Module API fixtures cover current module dates independent of historical attendance, restricted onboarding and the unavailability of retired appraisal data.
 `HRDashboardRefreshWorker_Tests` injects a queue failure for the first of two synthetic schools and verifies that the worker queues both dashboard previews for the healthy school while recording a failed daily run.
 It verifies that the hourly retry can complete the same daily run after recovery and that another tick leaves a completed run alone.
+`HRDashboardApi_Tests.PayrollRefresh.cs` exercises payroll job recovery from missing, mismatched, stale and incomplete sources, the retry delay, explicit retries and preservation of the last confirmed payload.
+It checks live review and issuance counts, excludes issued staff from open issues and verifies that refresh leaves reviewed and finalized records intact.
 
 ### Teacher performance pilot checks
 

@@ -32,7 +32,8 @@ public class HRDashboardPreviewProjectionService : ITransientDependency
 				? RemoveLegacyAttendanceIdentities(preview.PayloadJson)
 				: preview.PayloadJson,
 			PayloadVersion = preview.PayloadVersion,
-			IsStale = !preview.LastRefreshedAt.HasValue || now - preview.LastRefreshedAt.Value > PreviewStaleAfter,
+			IsStale = preview.Status == HrDashboardPreviewStatus.Failed ||
+				!preview.LastRefreshedAt.HasValue || now - preview.LastRefreshedAt.Value > PreviewStaleAfter,
 			LastRefreshedAt = preview.LastRefreshedAt,
 			LastSuccessfulRefreshAt = preview.LastRefreshedAt,
 			NextScheduledRefreshAt = HRDashboardPreviewSchedule.GetNextScheduledRefreshAt(now),

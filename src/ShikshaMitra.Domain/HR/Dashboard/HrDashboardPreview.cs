@@ -48,9 +48,8 @@ public class HrDashboardPreview : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public void MarkFailed(string error, DateTime failedAt)
 	{
-		Status = string.IsNullOrWhiteSpace(PayloadJson) || PayloadJson == "{}"
-			? HrDashboardPreviewStatus.Failed
-			: HrDashboardPreviewStatus.Ready;
+		Status = HrDashboardPreviewStatus.Failed;
+		LastModificationTime = failedAt;
 		LastError = string.IsNullOrWhiteSpace(error) ? "Dashboard refresh failed." : error;
 		RefreshStartedAt = null;
 	}

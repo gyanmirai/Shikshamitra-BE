@@ -25,6 +25,8 @@ public class HRDashboardScopeService(
 		}
 
 		var scope = await userScopeService.GetUserScopeAsync(uid.Value);
+		if (scope.TenantId != CurrentTenant.Id)
+			throw new BusinessException(HRErrorCodes.DashboardScopeChanged);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 		{
 			return scope;

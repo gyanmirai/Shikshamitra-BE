@@ -205,17 +205,18 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Day_Should_Return_Holiday_Metadata_For_Summer_Vacation()
+	public async Task Day_Should_Return_Holiday_Metadata_For_Seeded_Break()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"HolidayDay{Guid.NewGuid():N}";
+		var (holidayDate, holiday) = SeededAttendanceCalendar.LongHoliday(EmployeeTestHelper.SchoolToday);
 		await CreateActiveEmployeeAsync(
 			marker,
-			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+			dateOfJoining: holidayDate.AddDays(-1).ToDateTime(TimeOnly.MinValue));
 
 		var response = await Client.GetAsync(
-			$"{BaseUrl}/day?attendanceDate=10-05-2026&skipCount=0&maxResultCount=20&search={Uri.EscapeDataString(marker)}");
+			$"{BaseUrl}/day?attendanceDate={holidayDate:dd-MM-yyyy}&skipCount=0&maxResultCount=20&search={Uri.EscapeDataString(marker)}");
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var payload = await response.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions)
@@ -223,11 +224,11 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 		payload.IsHoliday.ShouldBeTrue();
 		payload.HolidayName.ShouldNotBeNull();
-		payload.HolidayName.ShouldContain("Summer Vacation");
+		payload.HolidayName.ShouldContain(holiday);
 		var row = payload.Items.Single();
 		row.IsHoliday.ShouldBeTrue();
 		row.HolidayName.ShouldNotBeNull();
-		row.HolidayName.ShouldContain("Summer Vacation");
+		row.HolidayName.ShouldContain(holiday);
 		row.HolidayReason.ShouldNotBeNull();
 		row.HolidayReason.ShouldContain("Holiday:");
 	}
@@ -482,22 +483,20 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 	}
 
 	[Theory]
-	[InlineData(5, 10, "Summer Vacation")]
-	[InlineData(12, 12, "Diwali Break")]
-	[InlineData(12, 15, "Diwali Break")]
+	[MemberData(nameof(SeededAttendanceCalendar.Holidays), MemberType = typeof(SeededAttendanceCalendar))]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task SaveDay_Should_Reject_Holiday_Attendance(int month, int day, string holiday)
+	public async Task SaveDay_Should_Reject_Holiday_Attendance(DateTime date, string holiday)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
 			Client,
 			$"HolidaySave{Guid.NewGuid():N}",
-			dateOfJoining: new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc));
+			dateOfJoining: date.AddDays(-1));
 
 		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new TakeAttendanceSaveInput
 		{
-			AttendanceDate = new DateOnly(2026, month, day).ToString("dd-MM-yyyy"),
+			AttendanceDate = date.ToString("dd-MM-yyyy"),
 			Entries =
 			[
 				new TakeAttendanceSaveEntryDto

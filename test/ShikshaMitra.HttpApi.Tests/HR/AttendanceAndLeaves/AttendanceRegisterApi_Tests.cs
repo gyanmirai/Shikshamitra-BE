@@ -161,16 +161,14 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 	}
 
 	[Theory]
-	[InlineData(5, 10, "Summer Vacation")]
-	[InlineData(12, 12, "Diwali Break")]
-	[InlineData(12, 15, "Diwali Break")]
+	[MemberData(nameof(SeededAttendanceCalendar.Holidays), MemberType = typeof(SeededAttendanceCalendar))]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Register_Should_Mark_Holiday_Attendance_As_Non_Editable(int month, int day, string holiday)
+	public async Task Register_Should_Mark_Holiday_Attendance_As_Non_Editable(DateTime date, string holiday)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegHoliday{Guid.NewGuid():N}";
-		var holidayDate = new DateOnly(2026, month, day);
+		var holidayDate = DateOnly.FromDateTime(date);
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: holidayDate.ToDateTime(TimeOnly.MinValue).AddDays(-1));
 		await SeedAttendanceAsync(employee.Id, holidayDate, EmployeeTestHelper.DefaultMediumStageId);
@@ -201,7 +199,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegRemovedHoliday{Guid.NewGuid():N}";
-		var holidayDate = new DateOnly(2026, 5, 10);
+		var holidayDate = SeededAttendanceCalendar.LongHoliday(EmployeeTestHelper.SchoolToday).Date;
 		var snapshots = await SetDefaultAttendanceCalendarHolidayIncludedAsync(holidayDate, isIncluded: false);
 		snapshots.ShouldNotBeEmpty("The seeded default attendance calendar must contain the holiday snapshot being removed.");
 
@@ -211,7 +209,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 				dateOfJoining: holidayDate.ToDateTime(TimeOnly.MinValue).AddDays(-1));
 
 			var response = await Client.GetAsync(
-				$"{RegisterUrl}?startDate=2026-05-10&endDate=2026-05-10&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
+				$"{RegisterUrl}?startDate={holidayDate:yyyy-MM-dd}&endDate={holidayDate:yyyy-MM-dd}&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
 			response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 			var payload = await response.Content.ReadFromJsonAsync<AttendanceRegisterResponse>(JsonOptions)
@@ -237,13 +235,13 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var marker = $"RegHolidayBulk{Guid.NewGuid():N}";
-		var holidayDate = new DateOnly(2026, 5, 10);
+		var holidayDate = SeededAttendanceCalendar.LongHoliday(EmployeeTestHelper.SchoolToday).Date;
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: holidayDate.ToDateTime(TimeOnly.MinValue).AddDays(-1));
 		await SeedAttendanceAsync(employee.Id, holidayDate, EmployeeTestHelper.DefaultMediumStageId);
 
 		var registerResponse = await Client.GetAsync(
-			$"{RegisterUrl}?startDate=2026-05-10&endDate=2026-05-10&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
+			$"{RegisterUrl}?startDate={holidayDate:yyyy-MM-dd}&endDate={holidayDate:yyyy-MM-dd}&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
 		registerResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var register = await registerResponse.Content.ReadFromJsonAsync<AttendanceRegisterResponse>(JsonOptions)
 			?? throw new InvalidOperationException("Failed to deserialize register response.");

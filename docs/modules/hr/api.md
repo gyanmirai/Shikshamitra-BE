@@ -1007,6 +1007,10 @@ The table count reflects matching rows. Other owning-reader business summary met
 
 ## Employee work shift APIs
 
+The `hr-shifts` operational table query and export include `isActive` as Active or Inactive alongside the shift name and times.
+Status criteria apply before pagination within the current school and require HR shift View.
+Lookup access alone does not grant table access.
+
 | Method | Endpoint | Required action |
 | --- | --- | --- |
 | GET | /api/hr/work-shifts | HR shift View |

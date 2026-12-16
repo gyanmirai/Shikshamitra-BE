@@ -68,7 +68,7 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 		["hr-deduction-components"] = ["deductionComponentName", "description", "deductionType", "calculationType", "amount", "customComponent.componentName", "visibleInPayslip"],
 		["hr-attendance-import-rows"] = ["rowNumber", "employeeName", "attendanceDate", "timeIn", "timeOut", "errors", "warnings", "status", "attendanceStatus"],
 		["hr-attendance-imports"] = ["fileName", "payrollMonth", "importedAt", "importedByName", "totalRows", "validRows", "invalidRows", "status", "isBatchLocked"],
-		["hr-shifts"] = ["shiftName", "startTime", "endTime"],
+		["hr-shifts"] = ["shiftName", "isActive", "startTime", "endTime"],
 		["hr-document-settings"] = ["title", "documentSize", "documentTypesString"],
 		["hr-employee-documents"] = ["title", "docType", "statusVal"],
 		["hr-icard-templates"] = ["name", "organization", "orientation", "status"],

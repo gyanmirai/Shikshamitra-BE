@@ -53,7 +53,8 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Transport.Settings.ServicingType", new SubmoduleInfo(Settings_ServicingType.All, Settings_ServicingType.DisplayNames) },
 			{ "Transport.Settings.FuelType", new SubmoduleInfo(Settings_FuelType.All, Settings_FuelType.DisplayNames) },
 			{ "Transport.Settings.FeeConfiguration", new SubmoduleInfo(Settings_FeeConfiguration.All, Settings_FeeConfiguration.DisplayNames) },
-			{ "Transport.Settings.ZoneAreaConfiguration", new SubmoduleInfo(Settings_ZoneAreaConfiguration.All, Settings_ZoneAreaConfiguration.DisplayNames) }
+			{ "Transport.Settings.ZoneAreaConfiguration", new SubmoduleInfo(Settings_ZoneAreaConfiguration.All, Settings_ZoneAreaConfiguration.DisplayNames) },
+			{ "Transport.Settings.SchoolLocation", new SubmoduleInfo(Settings_SchoolLocation.All, Settings_SchoolLocation.DisplayNames) }
 		};
 	}
 }

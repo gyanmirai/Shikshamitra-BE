@@ -39,6 +39,26 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Stop_editor_can_read_only_the_saved_gate_with_its_own_permission()
+	{
+		const string settings = "/api/transport/settings/school-location";
+		var url = $"/api/transport/stops/school-origin?academicMediumId={Factory.SeededMediumId}";
+		var pin = new { placeId = "synthetic-school-origin", latitude = 21.17m, longitude = 72.83m };
+		using var saved = await Client.PutAsJsonAsync(settings, pin, JsonOptions);
+		saved.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		using var editor = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
+		editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubModulePermissions.StopManagement);
+		using var forbidden = await editor.GetAsync(settings);
+		forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var origin = (await editor.GetFromJsonAsync<JsonElement>(url, JsonOptions)).GetProperty("data");
+		origin.GetProperty("latitude").GetDecimal().ShouldBe(pin.latitude);
+		origin.GetProperty("longitude").GetDecimal().ShouldBe(pin.longitude);
+		origin.EnumerateObject().Count().ShouldBe(2);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Stops_Should_Create_List_Update_Status_And_Filter_By_Academic_Medium()
 	{
 		var mediumId = Factory.SeededMediumId;

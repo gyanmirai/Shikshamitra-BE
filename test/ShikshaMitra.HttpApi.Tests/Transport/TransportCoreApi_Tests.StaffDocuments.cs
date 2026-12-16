@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Documents;
 using ShikshaMitra.HR.Employees.Settings;
@@ -15,6 +16,8 @@ using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
+using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -34,8 +37,21 @@ public partial class TransportCoreApi_Tests
 		var before = await FindDrivingLicenceDefinitionAsync();
 		var search = Uri.EscapeDataString(employee.FirstName);
 		var optionsPath = $"/api/transport/staff/employees?academicMediumId={mediumId}&role=0&search={search}&pageNumber=1&pageSize=1";
+		var conductorOptionsPath = $"/api/transport/staff/employees?academicMediumId={mediumId}&role=1&search={search}&pageNumber=1&pageSize=1";
+		var unrelatedRole = await GetAndReadAsync<Result<PagedResultDto<TransportOptionDto>>>(optionsPath);
+		unrelatedRole.Data!.TotalCount.ShouldBe(0);
+
+		await SetHrRoleForTransportLookupAsync(employee.Id, "Bus Conductor");
+		var conductors = await GetAndReadAsync<Result<PagedResultDto<TransportOptionDto>>>(conductorOptionsPath);
+		conductors.Data!.Items.Single().Id.ShouldBe(employee.Id);
+		var wrongRole = await GetAndReadAsync<Result<PagedResultDto<TransportOptionDto>>>(optionsPath);
+		wrongRole.Data!.TotalCount.ShouldBe(0);
+
+		await SetHrRoleForTransportLookupAsync(employee.Id, "Driver");
 		var candidates = await GetAndReadAsync<Result<PagedResultDto<TransportOptionDto>>>(optionsPath);
 		candidates.Data!.Items.Single().Id.ShouldBe(employee.Id);
+		var driversExcluded = await GetAndReadAsync<Result<PagedResultDto<TransportOptionDto>>>(conductorOptionsPath);
+		driversExcluded.Data!.TotalCount.ShouldBe(0);
 
 		var staff = (await CreateTransportStaffAsync(mediumId, employee.Id, TransportStaffRole.Driver)).Data!;
 		var duplicatesExcluded = await GetAndReadAsync<Result<PagedResultDto<TransportOptionDto>>>(optionsPath);
@@ -101,6 +117,22 @@ public partial class TransportCoreApi_Tests
 		using var otherMedium = await writer.GetAsync(
 			$"/api/transport/staff/employee-documents?academicMediumId={otherMediumId}&staffId={staff.Id}");
 		otherMedium.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+	}
+
+	private async Task SetHrRoleForTransportLookupAsync(Guid employeeId, string roleName)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unitOfWork = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var roles = services.GetRequiredService<IIdentityRoleRepository>();
+		var role = await roles.FindByNormalizedNameAsync(roleName.ToUpperInvariant())
+			?? await roles.InsertAsync(new IdentityRole(Guid.NewGuid(), roleName, tenantId), autoSave: true);
+		var employee = await services.GetRequiredService<IEmployeeRepository>().GetAsync(employeeId);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		db.Entry(employee).Property(item => item.RoleId).CurrentValue = role.Id;
+		await unitOfWork.CompleteAsync();
 	}
 
 	private async Task<DocumentSetting?> FindDrivingLicenceDefinitionAsync()

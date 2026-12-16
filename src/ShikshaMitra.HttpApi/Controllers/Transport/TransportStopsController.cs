@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -32,6 +33,16 @@ public class TransportStopsController(ITransportStopAppService stopAppService) :
 		var stop = await stopAppService.CreateAsync(academicMediumId, input);
 		return Result.Success(stop);
 	}
+
+	[HttpGet("zone-options")]
+	[Authorize(ShikshaMitraSubModulePermissions.StopManagement)]
+	public async Task<Result<List<string>>> GetZoneOptions([FromQuery] Guid academicMediumId) =>
+		Result.Success(await stopAppService.GetZoneOptionsAsync(academicMediumId));
+
+	[HttpGet("school-origin")]
+	[Authorize(ShikshaMitraSubModulePermissions.StopManagement)]
+	public async Task<Result<TransportStopSchoolOriginDto?>> GetSchoolOrigin([FromQuery] Guid academicMediumId) =>
+		Result.Success(await stopAppService.GetSchoolOriginAsync(academicMediumId));
 
 	[HttpPut("{stopId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.StopManagement)]

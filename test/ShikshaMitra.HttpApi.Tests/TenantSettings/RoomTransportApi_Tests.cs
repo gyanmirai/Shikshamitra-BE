@@ -270,6 +270,48 @@ public class RoomTransportApi_Tests(RoomTransportTestFactory factory) : IClassFi
 		(await owner.GetAsync($"{Url}/{room.Id}/image/file")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
+	[Fact]
+	public async Task School_location_reads_the_tenant_address_and_isolates_pins_and_write_access()
+	{
+		const string url = "/api/transport/settings/school-location";
+		var (client, _) = await ClientAsync();
+		using var owner = client;
+		var tenantId = Guid.Parse(owner.DefaultRequestHeaders.GetValues(TestAuthHandler.TestTenantIdHeader).Single());
+		using (var scope = factory.Services.CreateScope())
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var repository = scope.ServiceProvider.GetRequiredService<ITenantRepository>();
+			var tenant = await repository.GetAsync(tenantId);
+			tenant.ExtraProperties["Address1"] = "Synthetic school road";
+			tenant.ExtraProperties["PostalCode"] = "395001";
+			await repository.UpdateAsync(tenant);
+			await unit.CompleteAsync();
+		}
+		var view = ShikshaMitraSubmodulePermissions.Transport.Settings_SchoolLocation.View;
+		var write = ShikshaMitraSubmodulePermissions.Transport.Settings_SchoolLocation.Add;
+		owner.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, view);
+		var initial = (await owner.GetFromJsonAsync<JsonElement>(url)).GetProperty("data");
+		initial.GetProperty("address").GetProperty("address1").GetString().ShouldBe("Synthetic school road");
+		initial.GetProperty("address").GetProperty("postalCode").GetString().ShouldBe("395001");
+		(!initial.TryGetProperty("location", out var initialPin) || initialPin.ValueKind == JsonValueKind.Null).ShouldBeTrue();
+
+		var pin = new { placeId = "synthetic-school", latitude = 21.17m, longitude = 72.83m };
+		(await owner.PutAsJsonAsync(url, pin)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		owner.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		owner.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{view},{write}");
+		(await owner.PutAsJsonAsync(url, new { pin.placeId, latitude = 91, pin.longitude }))
+			.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await owner.PutAsJsonAsync(url, pin)).EnsureSuccessStatusCode();
+		var saved = (await owner.GetFromJsonAsync<JsonElement>(url)).GetProperty("data");
+		saved.GetProperty("location").GetProperty("latitude").GetDecimal().ShouldBe(pin.latitude);
+
+		var (other, _) = await ClientAsync();
+		using var foreign = other;
+		foreign.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, view);
+		var foreignSettings = (await foreign.GetFromJsonAsync<JsonElement>(url)).GetProperty("data");
+		(!foreignSettings.TryGetProperty("location", out var foreignPin) || foreignPin.ValueKind == JsonValueKind.Null).ShouldBeTrue();
+	}
+
 	private async Task<(HttpClient Client, CreateUpdateRoomDto Input)> ClientAsync()
 	{
 		var tenant = Guid.NewGuid();

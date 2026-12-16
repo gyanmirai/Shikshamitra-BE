@@ -85,6 +85,7 @@ public class PayslipDeliveryCurrency_Tests
 		var workflow = new EsiPayrollWorkflowScenario(factory);
 		var api = workflow.Api;
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Currency School", "Currency Road, Ahmedabad, Gujarat");
 		await workflow.ConfigureAsync(true);
 		var settings = (await api.GetFromJsonAsync<PayslipSettingsDto>("/api/payroll/payslip-settings", Json))!;
 		settings.AutomaticEmail = true;

@@ -19,13 +19,13 @@ public class LeaveRequestActionWorkflow(
 	LeaveValidationService leaveValidationService,
 	LeaveActorAccessService leaveActorAccessService,
 	LeaveWorkCalendarUnitService leaveWorkCalendarUnitService,
+	IPayrollInputRevisionStore payrollFence,
 	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator)
 	: ApplicationService
 {
 	public async Task<LeaveActionResultDto> ApproveAsync(Guid leaveRequestId)
 	{
-		var leave = await employeeLeaveRepository.FindWithoutDetailsAsync(leaveRequestId)
-			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
+		var leave = await GetForActionAsync(leaveRequestId);
 		var leavePolicy = await leavePolicyRepository.GetWithRulesAsync(leave.LeavePolicyId)
 			?? throw new EntityNotFoundException(typeof(LeavePolicy), leave.LeavePolicyId);
 		var leaveRule = leavePolicy.Rules.FirstOrDefault(x => x.Id == leave.LeavePolicyRuleId)
@@ -74,9 +74,7 @@ public class LeaveRequestActionWorkflow(
 
 	public async Task<LeaveActionResultDto> RejectAsync(Guid leaveRequestId, LeaveRejectionRequestDto input)
 	{
-		var query = await employeeLeaveRepository.WithDetailsAsync(x => x.Employee!);
-		var leave = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == leaveRequestId))
-			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
+		var leave = await GetForActionAsync(leaveRequestId);
 
 		EnsureNotTerminalForApproverAction(leave.Status);
 		if (!IsValidStatusTransition(leave.Status, EmployeeLeaveStatusType.Rejected))
@@ -108,9 +106,7 @@ public class LeaveRequestActionWorkflow(
 
 	public async Task<LeaveRequestDeleteDto> DeleteAsync(Guid leaveRequestId)
 	{
-		var query = await employeeLeaveRepository.GetQueryableAsync();
-		var leave = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == leaveRequestId))
-			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
+		var leave = await GetForActionAsync(leaveRequestId);
 
 		if (leave.Status == EmployeeLeaveStatusType.Cancelled)
 		{
@@ -143,9 +139,7 @@ public class LeaveRequestActionWorkflow(
 	{
 		var actorEmployeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
 
-		var query = await employeeLeaveRepository.GetQueryableAsync();
-		var leave = await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == leaveRequestId))
-			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
+		var leave = await GetForActionAsync(leaveRequestId);
 
 		LeaveActorAccessService.EnsureLeaveBelongsToActor(leave.EmployeeId, actorEmployeeId);
 
@@ -157,6 +151,15 @@ public class LeaveRequestActionWorkflow(
 		await employeeLeaveManager.CancelAsync(leave);
 		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
 		return new LeaveRequestDeleteDto { Id = leave.Id };
+	}
+
+	private async Task<EmployeeLeave> GetForActionAsync(Guid leaveRequestId)
+	{
+		// Two different requests can draw from the same balance. Locking just one leave row
+		// would still let both approvals validate against the same available days.
+		await payrollFence.LockAsync();
+		return await employeeLeaveRepository.FindWithoutDetailsAsync(leaveRequestId)
+			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
 	}
 
 	private static void EnsureNotTerminalForApproverAction(EmployeeLeaveStatusType status)

@@ -28,6 +28,7 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 	public async Task Finalization_saves_salary_atomically_retries_once_and_preserves_activation_and_editing_boundaries()
 	{
 		using var factory = new PayrollPostgresTestFactory();
+		await new EmployeeInvitationConcurrencyScenario(factory).RunAsync();
 		await new Scenario(factory).RunAsync();
 	}
 

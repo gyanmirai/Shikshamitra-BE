@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
+using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
@@ -17,7 +18,6 @@ public partial class EmployeeApplicationAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Add)]
 	public async Task<EmployeeApplicationInviteDto> CreateAsync(CreateEmployeeApplicationInviteDto input)
 	{
-		await EnsureInviteEmailAvailableAsync(input.Email);
 		var workAssignment = input.WorkAssignment == null ? null : await workAssignmentValidator.ValidateAsync(input.WorkAssignment);
 
 		var token = CreateRawToken();
@@ -33,6 +33,7 @@ public partial class EmployeeApplicationAppService
 		string token,
 		DateTime now, EmployeeWorkAssignmentSummaryDto? workAssignment)
 	{
+		var normalizedEmail = input.Email.Trim().ToLowerInvariant();
 		for (var attempt = 1; attempt <= MaxApplicationNumberInsertAttempts; attempt++)
 		{
 			var application = new EmployeeApplication(
@@ -58,6 +59,10 @@ public partial class EmployeeApplicationAppService
 				using var insertionUnitOfWork = unitOfWorkManager.Begin(
 					new AbpUnitOfWorkOptions { IsTransactional = true },
 					requiresNew: true);
+				// Check after acquiring the lock, in the transaction that commits this invitation.
+				using var tenantFilter = dataFilter.Enable<IMultiTenant>();
+				await invitationWriteLock.AcquireAsync(normalizedEmail);
+				await EnsureInviteEmailAvailableAsync(normalizedEmail);
 				application = await applicationRepository.InsertAsync(application, autoSave: true);
 				await insertionUnitOfWork.CompleteAsync();
 				return application;
@@ -78,9 +83,8 @@ public partial class EmployeeApplicationAppService
 			"Staff application invitation retry loop exited unexpectedly.");
 	}
 
-	private async Task EnsureInviteEmailAvailableAsync(string email)
+	private async Task EnsureInviteEmailAvailableAsync(string normalizedEmail)
 	{
-		var normalizedEmail = email.Trim().ToLowerInvariant();
 		var employeeQuery = await employeeRepository.GetQueryableAsync();
 		if (await AsyncExecuter.AnyAsync(employeeQuery.Where(x => x.Email != null && x.Email.ToLower() == normalizedEmail)))
 		{

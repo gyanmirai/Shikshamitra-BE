@@ -178,6 +178,9 @@ Keep stateful validation in the service when the result depends on current recor
 `EsiPolicyArchiveApi_Tests` covers that ordering, and `ProtectionMigrationApi_Tests` verifies the shared preview and apply validation returns the established payroll business error.
 `LeavePolicySafetyApi_Tests` checks missing academic years and missing nested assessments before the leave preview workflow starts.
 `EmployeeApplicationPublicApi_Tests` checks the maximum status-reason length against the persistence limit.
+`EmployeeApplicationFinalizationPostgres_Tests` uses an empty disposable loopback `PAYROLL_TEST_POSTGRES` database for the complete invitation and finalization workflow.
+Its invitation scenario pauses the first insert and verifies that a second school can invite the same address while a case-variant request in the first school waits.
+It checks the duplicate response and verifies one persisted application per school.
 
 ### Durable payroll PostgreSQL tests
 

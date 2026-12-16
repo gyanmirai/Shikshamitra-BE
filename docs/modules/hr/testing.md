@@ -205,6 +205,10 @@ Without the corresponding environment variable, these PostgreSQL tests are skipp
 The release runner must provide both variables and verify nonzero executed test counts.
 An Application Control assembly-load failure may appear as no matching tests with a zero process exit code; treat that as blocked validation, never a pass.
 
+Run `PayrollCloseReconciliation_Tests` alone with a fresh disposable loopback `payroll_tests_*` database in `PAYROLL_REGISTRATION_TEST_POSTGRES`.
+It pauses one HTTP close inside payslip issuance until the competing request has retried the same school and month lease.
+It checks exact retries, competing operation IDs, two months of ESI and professional tax, advance recovery, receipt visibility, frozen PDF hashes and capture-only email delivery.
+
 Salary-slip fixtures must create effective compensation revisions before calculating permanent earnings.
 ESI regression tests must distinguish agreed monthly classified wages for coverage from attendance-adjusted wages for contributions, including above-ceiling employees with unpaid days and contribution-period continuation.
 `EsiContributionContinuity_Tests` covers finalized and paid evidence with missing or unlocked snapshots, draft exclusion, contribution-period boundaries, conflicting snapshots, and tenant/employee isolation.

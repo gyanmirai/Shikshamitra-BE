@@ -274,6 +274,35 @@ Regeneration is required before reviewing or locking superseded results.
 Registration pending permits salary preparation, payroll locking and payslip finalization.
 Eligible employee and employer contributions apply before identifiers are available; adding identifiers later does not change amounts.
 
+## Payroll preview worker timings
+
+After committing a result or scheduling a retry, the worker logs `PreviewStatus`, `PreviewCategory`, `RosterBand`, `Attempt` and `ElapsedMs`.
+Duration starts at worker entry, includes lock waits and the database commit, and excludes queue delay.
+The roster bands are 0-50, 51-250, 251-1000 and 1001+ scoped employees.
+Attempt counts started calculations and may be zero when setup fails before calculation.
+The event omits identifiers, payroll values, exception details and exact roster size.
+Terminal replays, workers that lost ownership and uncommitted writes produce no new outcome.
+Use the authorized school workspace to confirm individual run state.
+
+An unexpected processing exception produces a separate diagnostic containing only `ExceptionType` and the worker's W3C `TraceId`.
+Use that trace to find related database or runtime diagnostics in the authorized log sink.
+Keep trace IDs out of metric labels.
+An exception alone does not prove the run failed, because a retry or another worker may finish it.
+Provider failures cannot prevent retry scheduling or change a committed outcome, so missing logs require verification against the run state.
+If a logging provider throws, the worker marks the current activity with `PayrollPreview.LogWriteFailed` without invoking that provider again.
+
+| PreviewStatus | Interpretation |
+| --- | --- |
+| SUCCEEDED | The generation committed. Compare first-attempt duration within the same roster band. |
+| QUEUED | A retry was scheduled. Count separately from new submissions and completed runs. |
+| SUPERSEDED | The input, calculation version or scope became stale. Check the current generation before reviewing. |
+| FAILED | Review the authorized run status and retry history. |
+
+Categories distinguish NONE, STALE, UNAVAILABLE and PROCESSING without recording raw error text.
+If preview latency increases, compare p95 and sample counts for successful first attempts in the same band and release.
+Check retry volume and queue age separately, then inspect worker CPU, database lock waits and the approved-revision query plan.
+Repeat the [local PostgreSQL comparison](testing.md) with comparable CPU limits and data before attributing a slowdown to a release.
+
 ## Issued payslip documents and delivery
 
 The [payslip acceptance specification](references/payslip-design.md) owns the completion requirements and remaining work.

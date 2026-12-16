@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -218,6 +219,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			var rows = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=50&search=PayrollPerf");
 			rows.Items.ShouldNotBeEmpty();
 			rows.Items.ShouldAllBe(item => item.GrossSalary > 0);
+			await AssertCalculationInputsAreReadOnlyAsync(rows.Items.First().EmployeeId, size == 50 ? 8 : 9);
 			var register = $"/api/payroll/run/register?month={month}";
 			watch.Restart();
 			var firstRows = await GetAndReadAsync<RunPayrollResponse>(register + "&rowsOnly=true");
@@ -246,6 +248,26 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 				p95.ShouldBeLessThan(2000);
 			}
 		}
+	}
+
+	private async Task AssertCalculationInputsAreReadOnlyAsync(Guid employeeId, int month)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		var start = new DateOnly(2026, month, 1);
+		var attendance = await services.GetRequiredService<PayrollSnapshotRefreshLookupReader>()
+			.GetAttendanceRecordsAsync([employeeId], start, start.AddMonths(1).AddDays(-1));
+		attendance[employeeId].Count.ShouldBe(DateTime.DaysInMonth(2026, month));
+		var compensation = await services.GetRequiredService<PayrollCompensationRevisionResolver>()
+			.ResolveAsync([employeeId], 2026, month, Array.Empty<EmployeePayrollComponent>().ToLookup(x => x.EmployeeId));
+		compensation[employeeId].Components.ShouldNotBeEmpty();
+		db.ChangeTracker.Entries<EmployeeAttendance>().Count().ShouldBe(0);
+		db.ChangeTracker.Entries<EmployeeCompensationRevision>().Count().ShouldBe(0);
+		db.ChangeTracker.Entries<EmployeeCompensationRevisionLine>().Count().ShouldBe(0);
+		await uow.CompleteAsync();
 	}
 
 	private Task ExpandSyntheticPopulationAsync(int count, int batch) => WithDatabaseAsync(async db =>

@@ -40,8 +40,8 @@ public partial class PayrollPreviewRunAppService(
 		var (year, month, _) = PayrollRunRules.ParseMonth(request.Month);
 		var canonicalMonth = $"{year:0000}-{month:00}";
 		var academicYear = await academicYearResolver.ResolveAsync(request.AcademicYearId, year, month);
-		var scoped = await scopeResolver.GetScopedPayrollEmployeesAsync(year, month, false);
-		var fingerprint = ScopeFingerprint(scoped.Select(x => x.Id));
+		var scopedIds = await scopeResolver.ReadScopedEligibleIdsAsync(year, month);
+		var fingerprint = ScopeFingerprint(scopedIds);
 		var revision = await revisions.LockAsync();
 		const string command = "start-preview";
 		var actor = CurrentUser.Id!.Value;
@@ -76,7 +76,7 @@ public partial class PayrollPreviewRunAppService(
 			return ToStatus(latest, revision);
 		}
 		var run = new PayrollPreviewRun(GuidGenerator.Create(), CurrentTenant.Id, CurrentUser.Id!.Value,
-			canonicalMonth, academicYear, fingerprint, scoped.Count, Clock.Now);
+			canonicalMonth, academicYear, fingerprint, scopedIds.Count, Clock.Now);
 		await runs.InsertAsync(run, autoSave: true);
 		var jobs = LazyServiceProvider.LazyGetRequiredService<IBackgroundJobManager>();
 		await jobs.EnqueueAsync(new PayrollPreviewJobArgs { TenantId = CurrentTenant.Id, RunId = run.Id });

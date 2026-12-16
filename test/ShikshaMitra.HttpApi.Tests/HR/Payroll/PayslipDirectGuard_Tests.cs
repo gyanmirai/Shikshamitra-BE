@@ -24,6 +24,7 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Security.Claims;
+using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -61,6 +62,7 @@ public class PayslipDirectGuard_Tests
 		var workflow = new EsiPayrollWorkflowScenario(factory);
 		var api = workflow.Api;
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Guard School", "Synthetic Road, Ahmedabad, Gujarat");
 		await workflow.ConfigureAsync(true);
 		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(api, "PayslipDirectGuard", dateOfJoining: month);
@@ -193,12 +195,24 @@ public class PayslipDirectGuard_Tests
 				foreach (var action in protectedReads.Concat(protectedWrites)) await ScopeDeniedAsync(action);
 				await ScopeDeniedAsync(async () => { await settings.SaveAsync(new() { SchoolName = "Synthetic denied school", SchoolAddress = "Synthetic denied address", IdempotencyKey = Guid.NewGuid() }); });
 			}
-			using (var otherTenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid()))
+			// Settings read the school's actual Institute Setup profile, even before the first settings save.
+			Guid otherTenantId;
+			const string otherSchool = "Synthetic Other Guard School";
+			using (services.GetRequiredService<ICurrentTenant>().Change(null))
+			using (var create = units.Begin(requiresNew: true, isTransactional: true))
+			{
+				var school = await services.GetRequiredService<ITenantManager>().CreateAsync(otherSchool);
+				await services.GetRequiredService<ITenantRepository>().InsertAsync(school, autoSave: true);
+				otherTenantId = school.Id;
+				await create.CompleteAsync();
+			}
+			using (var otherTenant = services.GetRequiredService<ICurrentTenant>().Change(otherTenantId))
 			{
 				foreach (var action in protectedReads.Concat(protectedWrites)) await OtherTenantDeniedAsync(action);
 				await ScopeDeniedAsync(async () => { await settings.SaveAsync(new() { SchoolName = "Synthetic other tenant school", SchoolAddress = "Synthetic other tenant address", IdempotencyKey = Guid.NewGuid() }); });
 				using var read = units.Begin(requiresNew: true, isTransactional: false);
 				var isolated = await settings.GetAsync();
+				isolated.SchoolName.ShouldBe(otherSchool);
 				isolated.SchoolAddress.ShouldBeEmpty();
 				isolated.AutomaticEmail.ShouldBeFalse();
 			}
@@ -235,7 +249,7 @@ public class PayslipDirectGuard_Tests
 				using (var unscoped = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(Principal(outside, "admin")))
 					foreach (var action in changes)
 						(await Should.ThrowAsync<BusinessException>(action)).Code.ShouldBe(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
-				using (var otherTenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid()))
+				using (var otherTenant = services.GetRequiredService<ICurrentTenant>().Change(otherTenantId))
 					foreach (var action in changes) await Should.ThrowAsync<EntityNotFoundException>(action);
 				var calculated = await corrections.CalculateAsync(draft.Id, new() { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = draft.Attendance });
 				var reviewed = await corrections.ReviewAsync(draft.Id, new() { ConcurrencyStamp = calculated.ConcurrencyStamp });

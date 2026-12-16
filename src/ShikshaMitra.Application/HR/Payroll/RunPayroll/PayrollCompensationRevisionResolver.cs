@@ -31,6 +31,8 @@ public class PayrollCompensationRevisionResolver(
 		int month,
 		ILookup<Guid, EmployeePayrollComponent> existingComponentsByEmployee)
 	{
+		using var revisionTracking = revisionRepository.DisableTracking();
+		using var lineTracking = lineRepository.DisableTracking();
 		var effective = await EffectiveRevisionsAsync(employeeIds, year, month);
 		var effectiveByEmployee = (await asyncExecuter.ToListAsync(effective)).ToDictionary(x => x.EmployeeId);
 		if (effectiveByEmployee.Count == 0)
@@ -87,13 +89,17 @@ public class PayrollCompensationRevisionResolver(
 		var effectiveMonth = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var ids = employeeIds.Distinct().ToArray();
 		var revisions = await revisionRepository.GetQueryableAsync();
-		var eligible = revisions.Where(x => Enumerable.Contains(ids, x.EmployeeId) &&
+		var approved = revisions.Where(x =>
 			x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= effectiveMonth);
 
-		// Keep the latest approved month, breaking ties by revision number, in the database.
-		return eligible.Where(x => !eligible.Any(other => other.EmployeeId == x.EmployeeId &&
-			(other.EffectiveMonth > x.EffectiveMonth ||
-				(other.EffectiveMonth == x.EffectiveMonth && other.RevisionNumber > x.RevisionNumber))));
+		// The employee equality lets PostgreSQL seek the latest revision in the tenant/employee index.
+		// Comparing two copies of the whole roster can produce a quadratic anti join on fresh data.
+		return approved.Where(x => Enumerable.Contains(ids, x.EmployeeId) &&
+			x.Id == approved.Where(other => other.EmployeeId == x.EmployeeId)
+				.OrderByDescending(other => other.EffectiveMonth)
+				.ThenByDescending(other => other.RevisionNumber)
+				.Select(other => other.Id)
+				.First());
 	}
 
 	internal static void ApplySnapshotFormulas(EmployeeCompensationRevision revision, List<EmployeePayrollComponent> components)

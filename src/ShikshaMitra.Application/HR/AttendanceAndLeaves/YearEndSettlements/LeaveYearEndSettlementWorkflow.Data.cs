@@ -4,26 +4,48 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Employees.Payroll;
-using ShikshaMitra.HR.Payroll;
-using ShikshaMitra.HR.Payroll.RunPayroll;
-using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
-using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.Guids;
-using Volo.Abp.Linq;
-using Volo.Abp.MultiTenancy;
-using Volo.Abp.Timing;
-using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 
 public partial class LeaveYearEndSettlementWorkflow
 {
+	private async Task<List<(Employee Employee, LeavePolicy Policy, LeavePolicyRule Rule)>> ResolveDraftSourcesAsync(
+		IReadOnlyCollection<Employee> employees,
+		AcademicYear sourceYear)
+	{
+		var sources = new List<(Employee Employee, LeavePolicy Policy, LeavePolicyRule Rule)>();
+		foreach (var employee in employees)
+		{
+			HrResolvedPolicies sourcePolicies;
+			try
+			{
+				sourcePolicies = await hrPolicyResolver.ResolveAsync(employee.Id, sourceYear.EndDate.Date, sourceYear.Id);
+			}
+			catch (BusinessException ex) when (IsPolicyResolutionSkip(ex))
+			{
+				continue;
+			}
+
+			var sourcePolicy = sourcePolicies.LeavePolicy;
+			var sourceRule = sourcePolicy?.Rules.FirstOrDefault(rule =>
+				rule.IsActive &&
+				rule.PaidType == LeavePaidType.Paid &&
+				!rule.IsUnlimited &&
+				(rule.CarryForward || rule.Encashable));
+			if (sourcePolicy == null || sourceRule == null)
+			{
+				continue;
+			}
+
+			sources.Add((employee, sourcePolicy, sourceRule));
+		}
+
+		return sources;
+	}
+
 	private async Task<Guid?> ResolveTargetPaidRuleIdAsync(
 		Guid employeeId,
 		AcademicYear targetYear,
@@ -50,6 +72,13 @@ public partial class LeaveYearEndSettlementWorkflow
 			return null;
 		}
 	}
+
+	private static bool IsPolicyResolutionSkip(BusinessException ex) =>
+		ex.Code is
+			HRErrorCodes.DefaultLeavePolicyRequired or
+			HRErrorCodes.LeavePolicyNotFound or
+			HRErrorCodes.LeavePolicyInactive or
+			HRErrorCodes.HrPolicyAssignmentAcademicYearMismatch;
 
 	private async Task ReplaceDraftItemsAsync(
 		IReadOnlyCollection<LeaveYearEndSettlementItem> existing,

@@ -1,11 +1,8 @@
-﻿using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
-using Volo.Abp;
+using ShikshaMitra.HR.WorkShifts;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
@@ -27,7 +24,8 @@ public partial class HrPolicyAssignmentImpactService(
 	IRepository<HrPolicyAssignment, Guid> assignmentRepository,
 	ICurrentTenant currentTenant,
 	ICurrentUser currentUser,
-	IAsyncQueryableExecuter asyncExecuter, EmployeeShiftResolver shiftResolver)
+	IAsyncQueryableExecuter asyncExecuter,
+	EmployeeShiftResolver shiftResolver)
 	: ITransientDependency
 {
 	public const string EmployeeOverrideUpsertAction = "employee-override-upsert";
@@ -104,24 +102,7 @@ public partial class HrPolicyAssignmentImpactService(
 			await AddOverlapWarningAsync(preview, action, targetType, targetKey, assignment, assignmentId);
 		}
 
-		if (preview.AffectedEmployeeCount == 0)
-		{
-			preview.Warnings.Add(new HrPolicyImpactWarningDto
-			{
-				Severity = "warning",
-				Code = HRErrorCodes.HrPolicyNoAffectedEmployees,
-				Message = "No active staff currently match this assignment target."
-			});
-		}
-		else
-		{
-			preview.Warnings.Add(new HrPolicyImpactWarningDto
-			{
-				Severity = "info",
-				Code = HRErrorCodes.AffectedEmployees,
-				Message = $"{preview.AffectedEmployeeCount} staff may be affected."
-			});
-		}
+		HrPolicyImpactWarningBuilder.AddAffectedEmployeeNotice(preview, warnWhenEmpty: true);
 
 		var proposal = HrPolicyImpactFingerprintBuilder.BuildAssignment(
 			currentTenant.Id, currentUser.Id, action, targetType, targetKey, assignment, existing);

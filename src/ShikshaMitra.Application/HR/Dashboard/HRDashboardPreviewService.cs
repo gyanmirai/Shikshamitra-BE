@@ -26,18 +26,13 @@ public class HRDashboardPreviewService(
 	private static readonly TimeSpan FailureCooldown = TimeSpan.FromMinutes(5);
 	private static readonly TimeSpan RefreshStaleAfter = TimeSpan.FromMinutes(15);
 
-	public async Task<HRDashboardPreviewDto> GetPreviewAsync(string dashboardKey)
-	{
-		dashboardKey = await keyAccessService.NormalizeAndAuthorizeAsync(dashboardKey);
-		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
-		var scopeKey = HRDashboardScopeService.BuildScopeKey(scope);
+	public Task<HRDashboardPreviewDto> GetPreviewAsync(string dashboardKey) =>
+		ReadPreviewAsync(dashboardKey, explicitRefresh: false);
 
-		var preview = await FindPreviewAsync(dashboardKey, scopeKey);
-		preview = await EnsureRefreshQueuedAsync(preview, dashboardKey, scopeKey);
-		return projectionService.ToDto(preview, Clock.Now);
-	}
+	public Task<HRDashboardPreviewDto> RefreshPreviewAsync(string dashboardKey) =>
+		ReadPreviewAsync(dashboardKey, explicitRefresh: true);
 
-	public async Task<HRDashboardPreviewDto> RefreshPreviewAsync(string dashboardKey)
+	private async Task<HRDashboardPreviewDto> ReadPreviewAsync(string dashboardKey, bool explicitRefresh)
 	{
 		dashboardKey = await keyAccessService.NormalizeAndAuthorizeAsync(dashboardKey);
 		var scope = await scopeService.EnsureCanReadScopedEmployeesAsync();
@@ -50,7 +45,10 @@ public class HRDashboardPreviewService(
 			await previewRepository.InsertAsync(preview, autoSave: true);
 		}
 
-		await QueueRefreshAsync(preview, dashboardKey, scopeKey, CurrentUser.Id);
+		if (explicitRefresh || ShouldRefreshAutomatically(preview, Clock.Now))
+		{
+			await QueueRefreshAsync(preview, dashboardKey, scopeKey, CurrentUser.Id);
+		}
 
 		return projectionService.ToDto(preview, Clock.Now);
 	}
@@ -152,26 +150,9 @@ public class HRDashboardPreviewService(
 				x.ScopeKey == scopeKey));
 	}
 
-	private async Task<HrDashboardPreview> EnsureRefreshQueuedAsync(
-		HrDashboardPreview? preview,
-		string dashboardKey,
-		string scopeKey)
-	{
-		if (preview == null)
-		{
-			preview = new HrDashboardPreview(GuidGenerator.Create(), CurrentTenant.Id, dashboardKey, scopeKey);
-			await previewRepository.InsertAsync(preview, autoSave: true);
-		}
-
-		if (IsCoolingDown(preview, Clock.Now)) return preview;
-		var dto = projectionService.ToDto(preview, Clock.Now);
-		if (dto.Status is HrDashboardPreviewStatus.Empty or HrDashboardPreviewStatus.Failed || dto.IsStale)
-		{
-			await QueueRefreshAsync(preview, dashboardKey, scopeKey, CurrentUser.Id);
-		}
-
-		return preview;
-	}
+	internal static bool ShouldRefreshAutomatically(HrDashboardPreview preview, DateTime now) =>
+		!IsCoolingDown(preview, now) &&
+		(preview.Status == HrDashboardPreviewStatus.Empty || HRDashboardPreviewProjectionService.IsStale(preview, now));
 
 	// The persisted failure time is shared across workers, but isolated by tenant, dashboard and staff scope.
 	internal static bool IsCoolingDown(HrDashboardPreview preview, DateTime now) =>

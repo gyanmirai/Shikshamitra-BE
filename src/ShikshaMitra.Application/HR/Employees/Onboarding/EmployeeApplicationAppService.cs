@@ -35,6 +35,7 @@ public partial class EmployeeApplicationAppService(
 	IUnitOfWorkManager unitOfWorkManager,
 	IStringEncryptionService stringEncryptionService,
 	IEmployeeOnboardingInvitationEmailService invitationEmailService,
+	IEmployeeInvitationWriteLock invitationWriteLock,
 	EmployeeOnboardingAcademicScopeAssigner academicScopeAssigner,
 	ICompensationRevisionAppService compensationRevisions,
 	IRepository<EmployeeCompensationRevision, Guid> compensationRepository,

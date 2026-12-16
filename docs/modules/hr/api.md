@@ -139,6 +139,8 @@ For `PUT /api/employees/{id}/personal-info`, omitted `designation`, `qualificati
 An explicit `null` or empty string clears only the supplied field; a supplied nonempty value replaces it.
 Presence is tracked independently per field through JSON binding, contract mapping, and the application service; all other personal-info field semantics and create behavior stay unchanged.
 Generic personal-information updates still reject email changes with HR:Employee:010034.
+A generic Identity update that would disconnect the linked staff email returns HTTP 403.
+The controlled account-email endpoint is required for this change.
 The controlled account-email GET returns userId, employeeEmail, accountEmail, userName and a concurrencyToken covering both records.
 PUT requires email, a 5-512 character reason, confirmEmployeeVerified=true, that concurrencyToken and a non-empty idempotencyKey.
 It validates the unique same-tenant employee-account link and rejects duplicate employee or Identity addresses and duplicate email-based usernames.
@@ -179,6 +181,12 @@ Approved half-day leave removes one-half attendance unit but leaves the unrecord
 A stored attendance row suppresses the same-day leave overlay in HR dashboard totals and trend points.
 
 ### Application work assignment
+
+Invitation creation checks the trimmed, case-insensitive email against existing staff and open applications within the current school.
+Competing invitations for that address share a PostgreSQL transaction lock until the winning insert commits.
+The duplicate receives HTTP 400 with `HR:Employee:010409`.
+Another school may invite the same address independently.
+Email delivery runs after the insert commits.
 
 Invitation creation accepts optional `workAssignment`: `mode` is `specificOrganizations`, `schoolWide`, or `decideLater`. Specific work requires `academicYearId` and 1–100 unique `organizationIds`, using stage IDs from the actor/tenant/year-scoped `/api/app/academic-organization-options` catalogue. Other modes require no year and an empty ID list. Unknown, duplicate, empty, foreign, unavailable, or out-of-scope choices are rejected before invitation persistence/email.
 

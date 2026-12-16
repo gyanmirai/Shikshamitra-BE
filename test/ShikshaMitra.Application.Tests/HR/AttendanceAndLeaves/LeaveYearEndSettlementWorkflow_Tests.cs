@@ -7,8 +7,11 @@ using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll;
+using ShikshaMitra.HR.Payroll.Compensation;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
+using ShikshaMitra.HR.Payroll.Statutory;
+using ShikshaMitra.HR.Payroll.Templates;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -358,13 +361,7 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 
 			if (changePayroll)
 			{
-				await WithUnitOfWorkAsync(async () =>
-				{
-					var components = await _payrollComponentRepository.GetByEmployeeIdsAsync([scenario.EmployeeId]);
-					var basic = components[scenario.EmployeeId].Single();
-					basic.Amount = 37200m;
-					await _payrollComponentRepository.UpdateAsync(basic, autoSave: true);
-				});
+				await WithUnitOfWorkAsync(() => ApproveSalaryAsync(scenario.TenantId, scenario.EmployeeId, 37200m, revisionNumber: 2));
 			}
 			else
 			{
@@ -452,12 +449,45 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 		}
 	}
 
+	[Fact]
+	public async Task Legacy_components_without_an_approved_salary_cannot_authorize_encashment()
+	{
+		var scenario = await SeedScenarioAsync(legacyOnly: true);
+		using (_currentTenant.Change(scenario.TenantId))
+		{
+			var preview = await WithUnitOfWorkAsync(() => _workflow.PreviewAsync(scenario.SourceAcademicYearId));
+			var item = preview.Items.Single(x => x.EmployeeId == scenario.EmployeeId);
+			item.IssueCodes.ShouldContain(LeaveYearEndSettlementIssueCodes.PayrollGrossMissing);
+			item.Amount.ShouldBe(0m);
+			var blocked = await Should.ThrowAsync<BusinessException>(() =>
+				WithUnitOfWorkAsync(() => _workflow.FinalizeAsync(preview.Id, preview.ReviewToken!)));
+			blocked.Code.ShouldBe(HRErrorCodes.LeaveYearEndSettlementFinalizeBlocked);
+		}
+	}
+
+	private async Task ApproveSalaryAsync(Guid tenantId, Guid employeeId, decimal gross, int revisionNumber = 1)
+	{
+		var revision = new EmployeeCompensationRevision(_guidGenerator.Create(), tenantId, employeeId, revisionNumber,
+			new DateTime(2026, 4, 1));
+		revision.ReplaceDraft(revision.EffectiveMonth, SalaryInputBasis.Gross, CompensationProtectionPolicy.ProtectGross,
+			gross, gross, gross, gross, gross, null, null, null, null, "IN-GJ", "{}");
+		revision.SetEsiAssignment(EsiManagement.External, null, "Synthetic school handles ESI externally.");
+		revision.Submit(_guidGenerator.Create(), DateTime.UtcNow);
+		revision.Approve(_guidGenerator.Create(), DateTime.UtcNow);
+		await GetRequiredService<IRepository<EmployeeCompensationRevision, Guid>>().InsertAsync(revision, autoSave: true);
+		await GetRequiredService<IRepository<EmployeeCompensationRevisionLine, Guid>>().InsertAsync(
+			new EmployeeCompensationRevisionLine(_guidGenerator.Create(), tenantId, revision.Id, employeeId,
+				null, "Basic", null, gross, true, PayrollComponentSemanticType.Basic, CompensationLineSource.Template, 0),
+			autoSave: true);
+	}
+
 	private async Task<YearEndSettlementScenario> SeedScenarioAsync(
 		bool includePendingLeave = false,
 		bool includeBlockedEmployee = false,
 		bool sourceEncashable = true,
 		bool createTargetPaidRule = true,
-		DayCalculationManualMonth? manualBasis = null)
+		DayCalculationManualMonth? manualBasis = null,
+		bool legacyOnly = false)
 	{
 		var tenantId = _guidGenerator.Create();
 
@@ -493,20 +523,16 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 					createPaidRule: createTargetPaidRule);
 
 				var employee = await CreateEmployeeAsync(tenantId, new DateOnly(2026, 4, 1));
-				await _payrollComponentRepository.InsertAsync(new EmployeePayrollComponent(
-					_guidGenerator.Create(),
-					employee.Id,
-					"Basic",
-					null,
-					"Year-end settlement gross basis",
-					31000m,
-					isFixed: true,
-					isTemp: false,
-					applicableMonth: null,
-					SalaryComponentType.Fixed,
-					SalaryComponentDependency.None,
-					isEarning: true,
-					usesMasterValue: false), autoSave: true);
+				if (legacyOnly)
+				{
+					await _payrollComponentRepository.InsertAsync(new EmployeePayrollComponent(
+						_guidGenerator.Create(), employee.Id, "Basic", null, "Unapproved legacy salary", 31000m,
+						true, false, null, SalaryComponentType.Fixed, SalaryComponentDependency.None, true, false), autoSave: true);
+				}
+				else
+				{
+					await ApproveSalaryAsync(tenantId, employee.Id, 31000m);
+				}
 
 				await InsertLeaveAsync(
 					tenantId,
@@ -550,20 +576,7 @@ public class LeaveYearEndSettlementWorkflow_Tests : ShikshaMitraApplicationTestB
 				{
 					var blockedEmployee = await CreateEmployeeAsync(tenantId, new DateOnly(2026, 4, 1));
 					blockedEmployeeId = blockedEmployee.Id;
-					await _payrollComponentRepository.InsertAsync(new EmployeePayrollComponent(
-						_guidGenerator.Create(),
-						blockedEmployee.Id,
-						"Basic",
-						null,
-						"Year-end settlement gross basis",
-						31000m,
-						isFixed: true,
-						isTemp: false,
-						applicableMonth: null,
-						SalaryComponentType.Fixed,
-						SalaryComponentDependency.None,
-						isEarning: true,
-						usesMasterValue: false), autoSave: true);
+					await ApproveSalaryAsync(tenantId, blockedEmployee.Id, 31000m);
 					await InsertLeaveAsync(
 						tenantId,
 						blockedEmployee.Id,

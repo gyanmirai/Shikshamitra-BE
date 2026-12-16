@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
-using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Policies;
@@ -17,7 +16,7 @@ public partial class LeaveYearEndSettlementWorkflow
 		int Year,
 		int Month,
 		Guid? AcademicYearId,
-		ILookup<Guid, EmployeePayrollComponent> Components)
+		IReadOnlyDictionary<Guid, decimal> GrossByEmployee)
 	{
 		public Dictionary<(Guid PolicyId, Guid CalendarId), decimal> BasisDays { get; } = new();
 	}
@@ -34,12 +33,10 @@ public partial class LeaveYearEndSettlementWorkflow
 		{
 			if (!inputsByMonth.TryGetValue(payrollMonth, out var inputs))
 			{
-				var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(payrollMonth);
+				var (year, month, _) = PayrollRunRules.ParseMonth(payrollMonth);
 				var calendar = await payrollCalendarResolver.ResolveAsync(year, month);
-				var applicableComponents = await payrollComponentRepository.GetByEmployeeIdsAsync(employeeIds);
-				var resolvedComponents = await componentVersionResolver.ResolveByEmployeeAsync(
-					applicableComponents, internalMonthYear);
-				inputs = new PayrollMonthInputs(year, month, calendar.AcademicYearId, resolvedComponents);
+				var gross = await compensationRevisionResolver.ResolveGrossAsync(employeeIds, year, month);
+				inputs = new PayrollMonthInputs(year, month, calendar.AcademicYearId, gross);
 				inputsByMonth.Add(payrollMonth, inputs);
 			}
 
@@ -59,10 +56,7 @@ public partial class LeaveYearEndSettlementWorkflow
 				return 0m;
 			}
 
-			var components = PayrollComponentMonthScope.FilterForMonth(
-				inputs.Components[employeeId], inputs.Year, inputs.Month);
-			var fullGross = components.Where(x => x.IsEarning).Sum(x => x.Amount);
-			if (fullGross <= 0m)
+			if (!inputs.GrossByEmployee.TryGetValue(employeeId, out var fullGross) || fullGross <= 0m)
 			{
 				issues.Add(LeaveYearEndSettlementIssueCodes.PayrollGrossMissing);
 				return 0m;

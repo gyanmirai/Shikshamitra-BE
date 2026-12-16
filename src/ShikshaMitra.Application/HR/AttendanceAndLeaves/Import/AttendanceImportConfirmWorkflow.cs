@@ -12,6 +12,7 @@ using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Caching;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.Import;
 
@@ -29,6 +30,8 @@ public class AttendanceImportConfirmWorkflow(
 {
 	public async Task<AttendanceImportConfirmResponseDto> ConfirmAsync(AttendanceImportConfirmRequestDto input)
 	{
+		// Keep all confirmation reads tenant-filtered even inside a broader background unit of work.
+		using var tenantFilter = DataFilter.Enable<IMultiTenant>();
 		var userId = CurrentUser.Id
 			?? throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
 
@@ -140,8 +143,7 @@ public class AttendanceImportConfirmWorkflow(
 			return [];
 
 		var query = await employeeAttendanceRepository.GetQueryableAsync();
-		var existing = await AsyncExecuter.ToListAsync(query.Where(row =>
-			row.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, row.Id)));
+		var existing = await AsyncExecuter.ToListAsync(query.Where(row => Enumerable.Contains(ids, row.Id)));
 		if (existing.Count != ids.Length)
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
 

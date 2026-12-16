@@ -48,6 +48,8 @@ public class AttendanceImportLogListItemDto
 	public int CreatedCount { get; set; }
 	public int ReplacedCount { get; set; }
 	public bool CanOpen { get; set; }
+	public bool HasFullBatchScope { get; set; }
+	public bool CanDownloadFile { get; set; }
 
 	public AttendanceImportRunSource RunSource { get; set; } = AttendanceImportRunSource.FileUpload;
 

@@ -7,12 +7,13 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 internal static class AttendanceImportLogProjection
 {
 	public static AttendanceImportLogListItemDto ToListItemDto(
-		AttendanceImportBatch entity,
-		Dictionary<string, bool> finalizedMonthLookup)
+		ScopedImportBatch access,
+		IReadOnlySet<string> finalizedMonthLookup)
 	{
+		var entity = access.Batch;
 		var isPayrollLocked = entity.Status == AttendanceImportBatchStatus.Confirmed &&
 			!string.IsNullOrWhiteSpace(entity.PayrollMonthYear) &&
-			finalizedMonthLookup.GetValueOrDefault(entity.PayrollMonthYear!, false);
+			finalizedMonthLookup.Contains(entity.PayrollMonthYear!);
 
 		var status = entity.Status switch
 		{
@@ -40,6 +41,8 @@ internal static class AttendanceImportLogProjection
 			ProcessedRows = entity.ProcessedRows,
 			CreatedCount = entity.CreatedCount,
 			ReplacedCount = entity.ReplacedCount,
+			HasFullBatchScope = access.HasFullBatchScope,
+			CanDownloadFile = access.CanDownloadFile,
 			CanOpen = entity.TotalRows > 0,
 			RunSource = entity.RunSource,
 			ExternalCorrelationId = entity.ExternalCorrelationId,
@@ -49,10 +52,11 @@ internal static class AttendanceImportLogProjection
 	}
 
 	public static AttendanceImportLogDetailDto ToDetailDto(
-		AttendanceImportBatch entity,
-		Dictionary<string, bool> finalizedMonthLookup)
+		ScopedImportBatch access,
+		IReadOnlySet<string> finalizedMonthLookup)
 	{
-		var baseDto = ToListItemDto(entity, finalizedMonthLookup);
+		var entity = access.Batch;
+		var baseDto = ToListItemDto(access, finalizedMonthLookup);
 		return new AttendanceImportLogDetailDto
 		{
 			Id = baseDto.Id,
@@ -70,6 +74,8 @@ internal static class AttendanceImportLogProjection
 			ProcessedRows = baseDto.ProcessedRows,
 			CreatedCount = baseDto.CreatedCount,
 			ReplacedCount = baseDto.ReplacedCount,
+			HasFullBatchScope = access.HasFullBatchScope,
+			CanDownloadFile = access.CanDownloadFile,
 			CanOpen = baseDto.CanOpen,
 			RunSource = baseDto.RunSource,
 			ExternalCorrelationId = baseDto.ExternalCorrelationId,
@@ -77,8 +83,8 @@ internal static class AttendanceImportLogProjection
 			IsBatchLocked = baseDto.IsBatchLocked,
 			ConfirmedAt = entity.ConfirmedAt,
 			PreviewTokenExpiresAt = entity.PreviewTokenExpiresAt,
-			ErrorsSummary = [.. entity.ErrorsSummary],
-			WarningsSummary = [.. entity.WarningsSummary]
+			ErrorsSummary = access.HasFullBatchScope ? [.. entity.ErrorsSummary] : [],
+			WarningsSummary = access.HasFullBatchScope ? [.. entity.WarningsSummary] : []
 		};
 	}
 

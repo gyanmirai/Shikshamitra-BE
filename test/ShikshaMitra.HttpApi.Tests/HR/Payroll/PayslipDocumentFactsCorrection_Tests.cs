@@ -40,6 +40,8 @@ public class PayslipDocumentFactsCorrection_Tests
 		var api = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Payroll Test School",
+			"Synthetic Test Road, Ahmedabad, Gujarat");
 		await workflow.ConfigureAsync(true);
 		var settings = (await api.GetFromJsonAsync<PayslipSettingsDto>("/api/payroll/payslip-settings", json))!;
 		settings.AutomaticEmail.ShouldBeFalse();

@@ -4,6 +4,10 @@ on:
     push:
         branches: ['main']
 
+concurrency:
+    group: deploy-backend-${{ github.ref }}
+    cancel-in-progress: false
+
 env:
     AZURE_WEBAPP_NAME: shikshamitra-dev
     DOTNET_VERSION: '10.0.x'
@@ -13,11 +17,24 @@ env:
     SeedTestLogins: 'true'
 
 jobs:
+    security:
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/workflows/security-regression.yml
+
     build-and-deploy:
+        if: github.ref == 'refs/heads/main'
+        needs: security
         runs-on: ubuntu-latest
 
         steps:
             - uses: actions/checkout@v4
+
+            - name: Validate Azure publish profile
+              shell: pwsh
+              env:
+                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+              run: |
+                  $null = ./scripts/deployment/Get-AzureScmConnection.ps1 -ExpectedSiteName '${{ env.AZURE_WEBAPP_NAME }}'
 
             - name: Diagnose an existing production startup failure
               shell: pwsh
@@ -31,6 +48,12 @@ jobs:
               with:
                   dotnet-version: ${{ env.DOTNET_VERSION }}
 
+            - name: Verify selected .NET SDK
+              run: |
+                  sdk_version=$(dotnet --version)
+                  echo "Selected .NET SDK: $sdk_version"
+                  [[ "$sdk_version" == 10.0.* ]]
+
             - name: Restore
               run: dotnet restore
 
@@ -43,15 +66,6 @@ jobs:
             - name: Build
               run: dotnet build --configuration Release
 
-            # ⭐ Run ABP DbMigrator
-            - name: Run DbMigrator
-              env:
-                  ConnectionStrings__Default: ${{ secrets.DB_CONNECTION_STRING }}
-                  ShikshaMitra__Seeders__Enabled: 'false'
-              run: |
-                  cd src/ShikshaMitra.DbMigrator
-                  dotnet run --configuration Release --no-launch-profile
-
             - name: Run deployment startup regression gates
               run: |
                   dotnet test test/ShikshaMitra.HttpApi.Tests \
@@ -63,28 +77,13 @@ jobs:
             - name: Publish
               run: dotnet publish src/ShikshaMitra.HttpApi.Host -c Release -o ./publish
 
-            - name: Validate Azure publish profile
-              shell: pwsh
+            - name: Run DbMigrator
               env:
-                  AZURE_PUBLISH_PROFILE: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+                  ConnectionStrings__Default: ${{ secrets.DB_CONNECTION_STRING }}
+                  ShikshaMitra__Seeders__Enabled: 'false'
               run: |
-                  if ([string]::IsNullOrWhiteSpace($env:AZURE_PUBLISH_PROFILE)) {
-                    throw 'AZURE_WEBAPP_PUBLISH_PROFILE is empty or unavailable to this workflow.'
-                  }
-
-                  try {
-                    [xml]$profile = $env:AZURE_PUBLISH_PROFILE
-                  }
-                  catch {
-                    throw 'AZURE_WEBAPP_PUBLISH_PROFILE is not valid publish-profile XML. Download a fresh profile from the target App Service.'
-                  }
-
-                  $publishUrl = [string]$profile.publishData.publishProfile.publishUrl
-                  if ([string]::IsNullOrWhiteSpace($publishUrl)) {
-                    throw 'AZURE_WEBAPP_PUBLISH_PROFILE does not contain a publish URL.'
-                  }
-
-                  Write-Output "Publish profile XML is valid; deployment endpoint: $publishUrl"
+                  cd src/ShikshaMitra.DbMigrator
+                  dotnet run --configuration Release --no-launch-profile
 
             # ⭐ Deploy using Publish Profile
             - name: Deploy to Azure Web App

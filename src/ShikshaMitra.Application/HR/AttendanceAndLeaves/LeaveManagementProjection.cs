@@ -25,6 +25,7 @@ internal sealed class LeaveManagementPageRow
 	public required DateOnly StartDateOnly { get; init; }
 	public required DateOnly EndDateOnly { get; init; }
 	public required bool HalfDay { get; init; }
+	public required LeaveHalfDaySession? HalfDaySession { get; init; }
 	public required decimal ApprovedLeaveUnits { get; init; }
 	public required string? Description { get; init; }
 	public required string? RejectionReason { get; init; }
@@ -52,6 +53,7 @@ internal static class LeaveManagementProjection
 			StartDateOnly = x.StartDateOnly,
 			EndDateOnly = x.EndDateOnly,
 			HalfDay = x.HalfDay,
+			HalfDaySession = x.HalfDaySession,
 			ApprovedLeaveUnits = x.ApprovedLeaveUnits,
 			Description = x.Description,
 			RejectionReason = x.RejectionReason,

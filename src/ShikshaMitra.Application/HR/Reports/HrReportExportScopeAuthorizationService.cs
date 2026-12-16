@@ -15,6 +15,7 @@ public sealed class HrReportExportScopeSnapshot
 	public int Version { get; set; } = CurrentVersion;
 	public Guid? TenantId { get; set; }
 	public bool HasTenantWideAccess { get; set; }
+	public string[]? AuditEntityTypes { get; set; }
 	public List<Guid> MediumStageIds { get; set; } = [];
 }
 

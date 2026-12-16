@@ -5,6 +5,10 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Audit;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.UserScope;
+using Volo.Abp.Application.Dtos;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Infrastructure.Traits;
@@ -47,6 +51,119 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 		input.Criteria.Sorts[0].Column = "ownerUserId";
 		(await Client.PostAsJsonAsync(Root + "/runs/query", input, JsonOptions)).IsSuccessStatusCode.ShouldBeFalse();
 	}
+	[Theory]
+	[InlineData("hr_report_run")]
+	[InlineData("employee_account")]
+	[InlineData("unknown")]
+	public async Task Policy_Audit_Should_Reject_Unclassified_Entities(string entityType)
+	{
+		await PrepareAsync();
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Policies.ViewAudit);
+		(await client.GetAsync("/api/hr/audit-events?entityType=" + entityType)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await client.GetAsync($"/api/hr/{entityType}/{Guid.NewGuid()}/audit-events")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	public async Task Captured_Policy_Report_Should_Require_Original_Audit_Grants()
+	{
+		await PrepareAsync();
+		var run = await PostAndReadAsync<HrReportRunDto>(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:hr-audit", Revision = 1 });
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(',',
+			ShikshaMitraSubmodulePermissions.HR.Reports.View, ShikshaMitraSubmodulePermissions.HR.Policies.View));
+		(await client.GetAsync(Root + "/runs/" + run.Id)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await client.GetAsync(Root + "/runs/" + run.Id + "/rows")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	public async Task Combined_Audit_Should_Filter_Before_Paging_And_Enforce_Individual_Grants()
+	{
+		await PrepareAsync();
+		var marker = Guid.NewGuid().ToString("N");
+		using (var services = Factory.Services.CreateScope())
+		{
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var repository = services.ServiceProvider.GetRequiredService<IRepository<HrAuditEvent, Guid>>();
+			foreach (var type in new[] { "attendance_policy", "employee_attendance", "payroll_run", "hr_report_run" })
+			{
+				await repository.InsertAsync(new HrAuditEvent(Guid.NewGuid(), tenantId, null, type, Guid.NewGuid(),
+					marker, "locked", null, null, DateTime.UtcNow, marker));
+			}
+			await uow.CompleteAsync();
+		}
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Policies.ViewAudit);
+		var page = await client.GetFromJsonAsync<PagedResultDto<HrAuditEventDto>>("/api/hr/audit-events?maxResultCount=1&search=" + marker, JsonOptions);
+		page!.TotalCount.ShouldBe(1);
+		page.Items.Single().EntityType.ShouldBe("attendance_policy");
+		(await client.GetAsync("/api/hr/audit-events?entityType=payroll_run")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await client.GetAsync("/api/hr/audit-events?entityType=employee_attendance")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var all = await Client.GetFromJsonAsync<PagedResultDto<HrAuditEventDto>>("/api/hr/audit-events?search=" + marker, JsonOptions);
+		all!.TotalCount.ShouldBe(3);
+	}
+
+	[Fact]
+	public async Task Policy_Readers_Without_Audit_Grants_Can_Still_Request_Assignment_Reports()
+	{
+		await PrepareAsync();
+		using var client = Factory.CreateClient();
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(',',
+			ShikshaMitraSubmodulePermissions.HR.Reports.View, ShikshaMitraSubmodulePermissions.HR.Policies.View));
+		var response = await client.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto { TemplateId = "builtin:policy-assignments", Revision = 1 }, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var run = await response.Content.ReadFromJsonAsync<HrReportRunDto>(JsonOptions);
+		(await client.GetAsync(Root + "/runs/" + run!.Id)).StatusCode.ShouldBe(HttpStatusCode.OK);
+	}
+
+	[Fact]
+	public async Task Delegated_Attendance_Audit_Requires_The_Recorded_Stage_As_Well_As_Employee_Access()
+	{
+		await PrepareAsync();
+		var marker = Guid.NewGuid().ToString("N");
+		var caller = Guid.NewGuid();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "Audit" + marker);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		using (var services = Factory.Services.CreateScope())
+		{
+			var sp = services.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = sp.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = sp.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await sp.GetRequiredService<IRepository<IdentityUser, Guid>>().InsertAsync(
+				new IdentityUser(caller, "audit-" + marker, marker + "@example.invalid", tenantId));
+			var stage = Factory.SeededMediumStageId;
+			await sp.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: caller, educationMediumStageId: stage));
+			var assignments = sp.GetRequiredService<IRepository<EmployeeOrganizationAssignment, Guid>>();
+			if (!await assignments.AnyAsync(x => x.EmployeeId == employee.Id && x.EducationMediumStageId == stage))
+				await assignments.InsertAsync(new EmployeeOrganizationAssignment(Guid.NewGuid(), tenantId, employee.Id, stage));
+			var day = new DateOnly(2026, 9, 1);
+			foreach (var recordedStage in new[] { stage, Guid.NewGuid() })
+			{
+				day = day.AddDays(1);
+				var row = await sp.GetRequiredService<IEmployeeAttendanceRepository>().InsertAsync(new EmployeeAttendance
+				{
+					TenantId = tenantId, EmployeeId = employee.Id, EducationMediumStageId = recordedStage, AttendanceDate = day
+				}, autoSave: true);
+				await sp.GetRequiredService<IRepository<HrAuditEvent, Guid>>().InsertAsync(new HrAuditEvent(
+					Guid.NewGuid(), tenantId, null, "employee_attendance", row.Id, marker, "adjusted",
+					null, null, DateTime.UtcNow, recordedStage == stage ? "Visible" : "Other stage"));
+			}
+			await uow.CompleteAsync();
+		}
+		using var limited = CreateClientAs(caller);
+		limited.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+		limited.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Evaluations.ViewAudit);
+		var page = await limited.GetFromJsonAsync<PagedResultDto<HrAuditEventDto>>(
+			"/api/hr/audit-events?entityType=employee_attendance&search=" + marker, JsonOptions);
+		page!.TotalCount.ShouldBe(1);
+		page.Items.Single().Summary.ShouldBe("Visible");
+	}
+
 	private async Task PrepareAsync()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

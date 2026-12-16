@@ -68,6 +68,15 @@ Use [api.md](../api.md) for endpoint-level permission requirements.
 | `HR.Reports` | `HR.Reports` | Canonical | No change. |
 | `HR.Notification` | `HR.Notification` | Canonical | No change. |
 
+HR audit lists and entity history accept only classified policy, attendance evaluation and payroll event types.
+Delegated attendance reads require both the employee and the recorded attendance stage to be in scope.
+Policy assignments use current employee and group visibility.
+Payroll events require school-wide HR access.
+Policy reports include only authorized events and restrict delegated audit rows to visible policy assignments.
+The worker checks the captured audit grants before generation.
+History, rows, render and download require the owner to retain those grants.
+Regenerate policy reports captured before audit grants were recorded.
+
 ## Non-goals
 
 - Old Payroll Configuration and Attendance Configuration permission families are removed.

@@ -19,6 +19,7 @@ public static partial class HrTableExportProjection
 			"employee-icard-selection-table" => IdentityCard(field),
 			"employee-onboarding-table" => Onboarding(field),
 			"hr-icard-templates" when field == "status" => Activity(),
+			"hr-shifts" when field == "isActive" => Activity(),
 			"hr-document-settings" when field == "documentTypesString" => DocumentTypes(),
 			"hr-performance-templates" => Performance(field),
 			"hr-generated-report-history" => ReportHistory(field),

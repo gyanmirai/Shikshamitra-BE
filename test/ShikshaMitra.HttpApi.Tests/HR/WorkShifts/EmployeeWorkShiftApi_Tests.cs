@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees;
@@ -35,6 +36,38 @@ public class EmployeeWorkShiftApi_Tests(ShiftTenantTestFactory factory) : IClass
 	private static SaveWorkShiftInput Input(string name = "Office", string? stamp = null, int start = 9) => new() { ShiftName = name, StartTime = new(start, 0), EndTime = new(17, 0), ConcurrencyStamp = stamp };
 	private static async Task<EmployeeWorkShiftDto> CreateAsync(HttpClient client)
 	{ var r = await client.PostAsJsonAsync(Url, Input()); r.EnsureSuccessStatusCode(); return (await r.Content.ReadFromJsonAsync<EmployeeWorkShiftDto>())!; }
+	[Fact]
+	public async Task Status_criteria_apply_before_paging_only_within_the_current_shift_catalogue()
+	{
+		var (a, _) = await ClientAsync();
+		using var client = a;
+		var (b, _) = await ClientAsync();
+		using var other = b;
+		await CreateAsync(client);
+		var inactive = Input("Afternoon", start: 12);
+		inactive.IsActive = false;
+		(await client.PostAsJsonAsync(Url, inactive)).EnsureSuccessStatusCode();
+		(await other.PostAsJsonAsync(Url, inactive)).EnsureSuccessStatusCode();
+
+		var query = new {
+			table = "hr-shifts", query = new { }, size = 1,
+			criteria = new {
+				filters = new[] { new { column = "isActive", type = "equals", value = "Inactive" } },
+				sorts = new[] { new { column = "isActive", direction = "asc" } }
+			}
+		};
+		using var response = await client.PostAsJsonAsync("/api/hr/table-query", query);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+		result.GetProperty("totalCount").GetInt32().ShouldBe(1);
+		var row = result.GetProperty("items").EnumerateArray().Single();
+		row.GetProperty("shiftName").GetString().ShouldBe("Afternoon");
+		row.GetProperty("isActive").GetBoolean().ShouldBeFalse();
+
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "HR.Employee.EmployeeList.Edit");
+		(await client.PostAsJsonAsync("/api/hr/table-query", query)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
 	[Fact]
 	public async Task Catalogues_are_independent_and_actions_are_not_interchangeable()
 	{

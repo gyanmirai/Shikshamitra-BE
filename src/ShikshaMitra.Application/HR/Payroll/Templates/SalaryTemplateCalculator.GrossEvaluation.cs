@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Payroll.Statutory;
-using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.Templates;
 
@@ -65,40 +63,8 @@ internal static partial class SalaryTemplateCalculator
 						continue;
 					}
 
-					var eligibleWage = basic;
-					if (pfRule.ContributionBasis == PfContributionBasis.BasicAndDearnessAllowance)
-					{
-						eligibleWage += orderedRules
-							.Where(x => x.LineKind == SalaryTemplateLineKind.Earning &&
-							            x.SemanticType == PayrollComponentSemanticType.DearnessAllowance)
-							.Sum(x => values.GetValueOrDefault(x.Code));
-					}
-					var wageCeilingApplied = pfRule.WageCeiling is { } ceiling && eligibleWage > ceiling
-						? pfRule.WageCeiling : null;
-					if (wageCeilingApplied.HasValue)
-					{
-						eligibleWage = wageCeilingApplied.Value;
-					}
-					amount = Math.Round(eligibleWage * pfRule.EmployeePercentage / 100m, 0, MidpointRounding.AwayFromZero);
-					var employerAmount = Math.Round(eligibleWage * pfRule.EmployerPercentage / 100m, 0, MidpointRounding.AwayFromZero);
-					if (includeBreakdown)
-						detail = new(eligibleWage, pfRule.ContributionBasis == PfContributionBasis.BasicAndDearnessAllowance
-							? "basic + dearness allowance" : "basic salary", pfRule.EmployeePercentage, wageCeilingApplied,
-							Treatment: "NEAREST_RUPEE");
-					employerContributions.Add(new CalculatedSalaryLineDto
-					{
-						ComponentId = rule.ComponentId,
-						Code = "EMPLOYER_PF",
-						Name = "Employer Provident Fund",
-						Amount = employerAmount,
-						CalculationDetail = detail == null ? null : detail with { RatePercent = pfRule.EmployerPercentage },
-						SemanticType = ToContractEnum(PayrollComponentSemanticType.EmployeeProvidentFund.ToString()),
-						FormulaType = ToContractEnum(rule.FormulaType.ToString()),
-						IsStatutory = true,
-						LineSource = "SYSTEM_STATUTORY",
-						Persistable = false
-					});
-					trace.Add($"Staff PF = {eligibleWage:0.00} x {pfRule.EmployeePercentage:0.####}% = {amount:0.00}");
+					(amount, detail) = AddProvidentFund(
+						rule, pfRule, basic, orderedRules, values, employerContributions, trace, includeBreakdown);
 					break;
 				case SalaryTemplateFormulaType.ProfessionalTax:
 					var slab = ResolveProfessionalTax(gross, professionalTaxSlabs);
@@ -127,63 +93,8 @@ internal static partial class SalaryTemplateCalculator
 			values[rule.Code] = amount;
 		}
 
-		EsiStatutoryCalculationResult? esiResult = null;
-		if (esiContext != null)
-		{
-			var wageLines = earnings.Select(line => new StatutoryWageLine(
-				line.ComponentId,
-				line.Name,
-				line.Amount,
-				esiContext.ComponentTreatments.GetValueOrDefault(line.ComponentId, StatutoryWageTreatment.Unclassified), IsBasic: line.SemanticType == "BASIC"))
-				.ToList();
-			esiResult = EsiStatutoryCalculator.Calculate(
-				esiContext.EffectiveMonth,
-				esiContext.Rule,
-				esiContext.Establishment,
-				esiContext.Enrollment,
-				wageLines,
-				esiContext.Overrides, calculationSettings: esiContext.CalculationSettings);
-			if (esiResult.IsCovered && esiResult.CanCalculate)
-			{
-				var treatment = esiContext.Rule.RoundingPolicy == StatutoryRoundingPolicy.NextHigherRupee
-					? "ROUND_UP_TO_RUPEE" : null;
-				var esiDetail = includeBreakdown
-					? new SalaryLineCalculationDetailDto(esiResult.StatutoryWages, "ESIC wages",
-						esiResult.EmployeePercentage, Treatment: esiResult.EmployeeShareExempt ? "EMPLOYEE_SHARE_EXEMPT" : treatment)
-					: null;
-				deductions.Add(new CalculatedSalaryLineDto
-				{
-					ComponentId = esiContext.DeductionComponentId,
-					Code = "EMPLOYEE_ESI",
-					Name = esiContext.DeductionComponentName,
-					Amount = esiResult.EmployeeContribution,
-					CalculationDetail = esiDetail,
-					SemanticType = "EMPLOYEE_STATE_INSURANCE",
-					FormulaType = "EMPLOYEE_STATE_INSURANCE",
-					IsStatutory = true,
-					LineSource = "SYSTEM_STATUTORY",
-					Persistable = false
-				});
-				employerContributions.Add(new CalculatedSalaryLineDto
-				{
-					ComponentId = esiContext.DeductionComponentId,
-					Code = "EMPLOYER_ESI",
-					Name = "Employer State Insurance (ESI)",
-					Amount = esiResult.EmployerContribution,
-					CalculationDetail = esiDetail == null ? null : esiDetail with
-					{
-						RatePercent = esiResult.EmployerPercentage,
-						Treatment = treatment
-					},
-					SemanticType = "EMPLOYEE_STATE_INSURANCE",
-					FormulaType = "EMPLOYEE_STATE_INSURANCE",
-					IsStatutory = true,
-					LineSource = "SYSTEM_STATUTORY",
-					Persistable = false
-				});
-				trace.Add($"Staff ESI = {esiResult.EmployeeContribution:0.00}; employer ESI = {esiResult.EmployerContribution:0.00}");
-			}
-		}
+		var esiResult = AddEmployeeStateInsurance(
+			esiContext, earnings, deductions, employerContributions, trace, includeBreakdown);
 
 		foreach (var line in earnings.Concat(deductions))
 		{
@@ -234,11 +145,4 @@ internal static partial class SalaryTemplateCalculator
 		};
 		return basis == null ? null : new(getBasis(basis), GetName(basis, components), rule.Value);
 	}
-
-	private static ProfessionalTax? ResolveProfessionalTax(decimal gross, IReadOnlyList<ProfessionalTax> slabs) =>
-		slabs
-			.Where(x => gross >= x.FromSalary && (!x.ToSalary.HasValue || gross <= x.ToSalary.Value))
-			.OrderByDescending(x => x.EffectiveFrom)
-			.ThenByDescending(x => x.Version)
-			.FirstOrDefault();
 }

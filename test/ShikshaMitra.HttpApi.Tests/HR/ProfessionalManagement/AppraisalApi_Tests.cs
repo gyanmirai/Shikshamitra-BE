@@ -54,6 +54,13 @@ public partial class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factor
 		var draft = await staff.GetFromJsonAsync<AppraisalDetailDto>(Root + path);
 		draft!.Ratings.ShouldBeNull();
 		draft.Feedback.ShouldBeNull();
+		var reportPath = $"{Root}/insights?academicYearId={school.Year}";
+		var report = (await manager.GetFromJsonAsync<AppraisalYearReportDto[]>(reportPath))!.First();
+		report.Summary.Total.ShouldBe(1);
+		report.Summary.Average.ShouldBeNull();
+		report.Competencies.ShouldBeEmpty();
+		report.VerifiedCpdMinutes.ShouldBeNull();
+		(await staff.GetAsync(reportPath)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		draft.WeightedScore.ShouldBeNull();
 		draft.DevelopmentPlan.ShouldBeNull();
 		await PostAsync(reviewer, path + "/publish", new { expectedRevision = 3 }, HttpStatusCode.Forbidden);
@@ -74,6 +81,11 @@ public partial class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factor
 		final.WeightedScore.ShouldBe(4.4m);
 		final.OriginalRatings![1].Score.ShouldBe(3);
 		final.History.Length.ShouldBe(6);
+		report = (await manager.GetFromJsonAsync<AppraisalYearReportDto[]>(reportPath))!.First();
+		report.Summary.Average.ShouldBe(4.4m);
+		report.Summary.Completed.ShouldBe(1);
+		report.Competencies.Single(x => x.Name == "Assessment").Average.ShouldBe(5m);
+		report.Departments.Single().Completed.ShouldBe(1);
 	}
 
 	[Fact]

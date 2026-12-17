@@ -1,4 +1,4 @@
-﻿---
+---
 module: hr
 domain: api
 content_type: Reference
@@ -585,7 +585,9 @@ The count can include the viewer's own requests and does not determine which req
 Onboarding requires `HR.Employee.EmployeeOnboarding.View` and HR-wide scope because pending applications have no reliable school/stage ownership.
 Restricted users receive Unavailable, a safe explanation, and `canOpenOnboarding=false` rather than an unscoped count or shortcut.
 Onboarding counts ReadyForOnboarding separately from Applied, Screening, Interviewing, and Offered applications; invitations and completed/rejected applications are excluded.
-The appraisal section is unavailable after retirement of the legacy appraisal workflow.
+The appraisal section counts formal reviews visible to an independent appraisal manager across academic years.
+Pending includes every review awaiting action, including staff responses and disputes.
+Overdue means the cycle has ended in India and the review has not been acknowledged or resolved.
 Payroll uses saved snapshots for the current IST month, regardless of the attendance date.
 Each module failure produces a Failed state with a null payload without blocking independent sections.
 
@@ -594,10 +596,14 @@ Each module failure produces a Failed state with a null payload without blocking
 Use `/api/hr/professional-management/appraisals` with the exact tenant actions under `HR.PerformanceManagement.Appraisal`.
 The HR visibility prerequisite applies to grants.
 No coaching enrollment, legacy outcome permission or pilot tenant setting gives access.
+See [approval, feedback and plan options](references/appraisal-workflow.md).
 
 | Method and relative path | Required action and scope |
 | --- | --- |
 | GET `/years` | Any appraisal action with concrete HR scope |
+| GET `/deadlines` | Pending actions for the current actor by academic year, overdue or due within seven days in India |
+| GET `/insights?academicYearId={id}` | Manage, aggregate comparison with up to two earlier academic years |
+| GET or POST `/rubrics`, DELETE `/rubrics/{id}` | Manage, shared school criteria with an archive operation |
 | GET `/staff`, POST `/cycles` | Manage within the selected academic year and employee scope |
 | GET `/reviews`, GET `/reviews/{id}` | Own Self, assigned Review, independent Manage or eligible Resolve for disputed and resolved cases |
 | POST `/reviews/{id}/reflect`, `/respond` | Self on the named employee account |
@@ -612,15 +618,16 @@ Reload after a conflict and reconfirm the action.
 Review details exclude unpublished scores, evidence, feedback and development plans from the subject.
 Do not place identifiable student information in evidence.
 
-### Teacher performance pilot
+### Staff development
 
-The application exposes the pilot at `/api/hr/professional-management/pilot`.
+The development API keeps its existing route at `/api/hr/professional-management/pilot`.
 Legacy appraisal routes, dashboard metrics and HR report exports from the retired appraisal dataset are unavailable.
 Retained legacy database records have no public pilot read or write path.
 
 | Endpoint family | Methods | Exact permission suffix under `HR.PerformanceManagement.Pilot` |
 | --- | --- | --- |
-| `/context` | GET | Any pilot action |
+| `/context` | GET | Any development action |
+| `/start` | POST to create the current personal record without a mentor | `GrowthSelf` or personal `CpdSelf` before school periods |
 | `/cohort`, `/cohort/years`, `/cohort/employee-options`, `/cohort/members` | GET, PUT cohort, POST enrollment and named member actions | `ManageCohort` |
 | `/growth`, `/growth/{id}/transition` | GET and POST with a bounded transition | `GrowthSelf` or `GrowthMentor`, with participant ownership |
 | `/cpd/claims`, `/cpd/claims/{id}`, `/cpd/claims/{id}/submit` | GET for own claims, POST create/submit and PUT draft update | `CpdSelf` |
@@ -628,10 +635,10 @@ Retained legacy database records have no public pilot read or write path.
 | `/cpd/worksheet` | GET | `CpdWorksheetView` for the school's named worksheet officer |
 
 The server checks current Identity membership, exact permission, tenant, academic year and scoped employee or mentor participation.
-An account linked to multiple active staff records in the current school receives HTTP 403 for pilot requests until the link is resolved.
+An account linked to multiple active staff records in the current school receives HTTP 403 for development requests until the link is resolved.
 Each command includes a `requestId` UUID and `expectedRevision`.
 A replay with identical input returns the recorded applied revision after current authorization.
-PostgreSQL serializes writes for the single pilot cohort in a school, including first saves that have no cohort row yet.
+PostgreSQL serializes writes per school, including first saves that have no cohort row yet.
 Concurrent identical retries return the first committed result, and stale revisions or reused request IDs with changed payloads return a conflict.
 The command receipt and operational audit event commit with the record change.
 List responses use `skipCount` and `maxResultCount` up to 100.
@@ -641,16 +648,18 @@ The approved worksheet is manually reconciled by the school, with no automatic c
 
 The trusted server configuration is `TeacherPerformancePilot:Tenants:<tenant UUID>`.
 Its keys are `Mode`, `Coaching` and `Cpd`.
-Missing entries are disabled.
+Schools need no configuration to start.
+Absent settings default to Live with coaching and CPD available to authorized accounts.
+An explicit Disabled mode or lane restriction still blocks access.
 Use `Synthetic` with synthetic data in Development and Testing.
 In Staging, `TeacherPerformancePilot:StagingSyntheticTenantId` must identify the dedicated synthetic tenant before its `Synthetic` mode can open either lane.
 Production rejects `Synthetic` even if the staging tenant is configured.
-Use `Live` only after the school rollout gates pass, and `Paused` to preserve authorized reads while stopping writes.
+Use `Paused` to preserve authorized reads while stopping writes.
 
 ### School CPD and personal staff records
 
 The CPD-only workspace uses `/api/hr/school-cpd`.
-A school tenant must be enabled through `SchoolCpd:Tenants:<tenant UUID>:Enabled`.
+School CPD is available by default unless explicitly disabled through `SchoolCpd:Tenants:<tenant UUID>:Enabled`.
 Operator requests require tenant-wide HR scope and the specific action under `HR.PerformanceManagement.Pilot`.
 
 | Path under `/api/hr/school-cpd` | Use | Server authorization |

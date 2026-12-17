@@ -134,12 +134,12 @@ public partial class CommunicationAppService
 	}
 
 	private async Task<CommunicationAudienceResolutionResult> ResolveAcademicAudienceAsync(Guid campaignId,
-		CommunicationAudienceDefinitionDto audience, Guid? academicYearId)
+		CommunicationAudienceDefinitionDto audience, Guid? academicYearId, bool includeEmailAudience = false)
 	{
 		var hasStudentCriteria = audience.AutoGroup != null || audience.StudentIds.Count > 0 || audience.ClassIds.Count > 0
 			|| audience.DivisionIds.Count > 0 || audience.GroupIds.Count > 0 || audience.UserIds.Count > 0;
 		var scope = hasStudentCriteria ? await RequireCampaignAcademicYearAsync(academicYearId) : null;
-		return await _audienceResolver.ResolveAsync(campaignId, audience, academicYearId, scope);
+		return await _audienceResolver.ResolveAsync(campaignId, audience, academicYearId, scope, includeEmailAudience);
 	}
 
 	private static void RequireCampaignUpdateYear(Guid? existingYearId, CreateUpdateCommunicationCampaignDto input)

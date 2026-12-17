@@ -30,6 +30,17 @@ public class NotificationSelfController(INotificationInboxAppService inbox, INot
 	public Task<FinanceNotificationRecordDto> GetFinanceRecordAsync(Guid id, CancellationToken cancellationToken) =>
 		inbox.GetFinanceRecordAsync(id, cancellationToken);
 
+	[HttpGet("inbox/{id:guid}/announcement-documents")]
+	public Task<IReadOnlyList<AnnouncementNotificationDocumentDto>> GetAnnouncementDocumentsAsync(Guid id, CancellationToken cancellationToken) =>
+		inbox.GetAnnouncementDocumentsAsync(id, cancellationToken);
+
+	[HttpGet("inbox/{id:guid}/announcement-documents/{index:int}")]
+	public async Task<IActionResult> DownloadAnnouncementDocumentAsync(Guid id, int index, CancellationToken cancellationToken)
+	{
+		var document = await inbox.DownloadAnnouncementDocumentAsync(id, index, cancellationToken);
+		return File(document.Content, document.ContentType, document.FileName);
+	}
+
 	[HttpGet("unread-count")]
 	public Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken) => inbox.GetUnreadCountAsync(cancellationToken);
 

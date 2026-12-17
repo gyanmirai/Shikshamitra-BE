@@ -8679,7 +8679,7 @@ namespace ShikshaMitra.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("DeletionTime");
 
-                    b.Property<Guid>("DispatchId")
+                    b.Property<Guid?>("DispatchId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("ExtraProperties")
@@ -8749,7 +8749,10 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "UserId", "ReadAt", "CreationTime");
 
-                    b.ToTable("NotificationInboxItems", (string) null);
+                    b.ToTable("NotificationInboxItems", (string) null, t =>
+                        {
+                            t.HasCheckConstraint("CK_NotificationInbox_DispatchOrDirectSource", "\"DispatchId\" IS NOT NULL OR \"SourceType\" IN ('Communication.Announcement', 'Academic.SchoolSchedule')");
+                        });
                 });
 
             modelBuilder.Entity("ShikshaMitra.Communication.Notifications.NotificationIntent", b =>
@@ -17350,7 +17353,7 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("Name", "TenantId");
 
-                    b.HasIndex("TenantId", "IsDefault")
+                    b.HasIndex("TenantId", "IsMeeting", "IsDefault")
                         .IsUnique()
                         .HasDatabaseName("UX_EventType_Default")
                         .HasFilter("\"IsDeleted\" = FALSE AND \"IsActive\" = TRUE AND \"IsDefault\" = TRUE");
@@ -47144,8 +47147,7 @@ namespace ShikshaMitra.Migrations
                         .WithMany()
                         .HasForeignKey("TenantId", "DispatchId")
                         .HasPrincipalKey("TenantId", "Id")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("ShikshaMitra.Communication.Notifications.NotificationIntent", b =>

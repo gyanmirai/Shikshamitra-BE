@@ -128,18 +128,22 @@ public class AdmissionPaymentJoiningDateAppService(
 		var year = await years.GetAsync(source.AcademicYearId);
 		var locked = await capture.IsLockedAsync(application);
 		var ownerEditable = await HasEditPermissionAsync(application);
+		var joiningDate = await reader.ReadAsync(application);
 		var active = false;
+		var canRecordAfterActivation = false;
 		if (application.Status == AdmissionApplicationStatus.AdmissionFinalized)
 		{
 			var item = ownerEditable ? await access.FindOnboardingCaseAsync(application) : null;
 			active = item != null && item.Status is not (StudentOnboardingStatus.Completed or StudentOnboardingStatus.Cancelled);
+			canRecordAfterActivation = !locked && !joiningDate.HasValue && item is { Status: StudentOnboardingStatus.Completed } &&
+				application.GetFeeCollectionDeferral() != null && await HasUnassignedActiveEnrollmentAsync(item);
 		}
 		else if (application.CurrentStageInstanceId.HasValue && application.CanEndJourney)
 		{
 			var stage = await stages.FindAsync(application.CurrentStageInstanceId.Value);
 			active = stage?.StageType == AdmissionWorkflowStageType.Payment && stage.Status == AdmissionRuntimeStageStatus.Active;
 		}
-		var canConfirm = !locked && ownerEditable && source.CanCollect &&
+		var canConfirm = !locked && ownerEditable && (source.CanCollect || canRecordAfterActivation) &&
 			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.Add);
 		var canPrepareDate = false;
 		if (canConfirm && !active && application.CanEndJourney)
@@ -148,7 +152,7 @@ public class AdmissionPaymentJoiningDateAppService(
 			canPrepareDate = context.IsEditable && context.Owner is
 				{ StageType: AdmissionWorkflowStageType.Payment, Status: AdmissionRuntimeStageStatus.Pending };
 		}
-		var canEdit = canConfirm && (active || canPrepareDate);
+		var canEdit = canConfirm && (active || canPrepareDate || canRecordAfterActivation);
 		var canPreview = canEdit && (active || draftSelection) && source.StructureId.HasValue;
 		var canSelectPolicy = canPreview && await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.Finance.Fees_StructureAssign.OverridePolicies);
@@ -157,12 +161,13 @@ public class AdmissionPaymentJoiningDateAppService(
 		var policyOptions = canSelectPolicy ? await resolver.GetActiveVersionsAsync(source.AcademicYearId) : [];
 		return new()
 		{
-			JoiningDate = await reader.ReadAsync(application), ConcurrencyStamp = application.ConcurrencyStamp,
+			JoiningDate = joiningDate, ConcurrencyStamp = application.ConcurrencyStamp,
 			CanEdit = canEdit, CanPreview = canPreview, IsLocked = locked,
 			LockReason = locked ? "Fees have already been prepared. Ask Finance to review a joining date correction." :
+				canEdit ? null :
 				!source.CanCollect ? source.Blocker :
 				!canConfirm ? "You do not have permission to confirm the joining date." :
-				!canEdit ? "Joining date changes are unavailable at this stage." : null,
+				"Joining date changes are unavailable at this stage.",
 			AcademicYearStartDate = DateTime.SpecifyKind(year.StartDate.Date, DateTimeKind.Utc),
 			AcademicYearEndDate = DateTime.SpecifyKind(year.EndDate.Date, DateTimeKind.Utc),
 			CanSelectProrationPolicy = canSelectPolicy, DefaultProrationPolicyVersionId = defaultPolicy?.Id,
@@ -170,6 +175,17 @@ public class AdmissionPaymentJoiningDateAppService(
 			{ PolicyId = x.PolicyId, PolicyVersionId = x.Id, PolicyName = x.PolicyName, PolicyVersion = x.VersionNumber,
 				IsDefault = x.Id == defaultPolicy?.Id }).ToList()
 		};
+	}
+
+	private async Task<bool> HasUnassignedActiveEnrollmentAsync(StudentOnboardingCase item)
+	{
+		if (item.StudentEnrollmentId is not { } enrollmentId) return false;
+		var enrollments = LazyServiceProvider.LazyGetRequiredService<IRepository<StudentEnrollment, Guid>>();
+		if (!await enrollments.AnyAsync(e => e.Id == enrollmentId && e.TenantId == item.TenantId &&
+			e.StudentId == item.StudentId && e.AcademicYearId == item.AcademicYearId && e.IsActive)) return false;
+		var assignments = LazyServiceProvider.LazyGetRequiredService<IRepository<StudentFeeStructure, Guid>>();
+		return !await assignments.AnyAsync(a => a.TenantId == item.TenantId && a.StudentId == item.StudentId &&
+			a.AcademicYearId == item.AcademicYearId);
 	}
 
 	private Task<bool> HasEditPermissionAsync(AdmissionApplication application) => AuthorizationService.IsGrantedAsync(

@@ -59,6 +59,29 @@ public class GroupController(IGroupAppService groupAppService, IRuleFieldsAppSer
     public Task<GroupAudiencePreviewDto> PreviewAudienceAsync([FromQuery] Guid academicYearId,
         [FromBody] GroupAudienceDto input) => groupAppService.PreviewAudienceAsync(academicYearId, input);
 
+    [HttpPost("preview-audience/members")]
+    [Authorize(ShikshaMitraPermissions.Group.View)]
+    public Task<PagedResultDto<GroupAudienceRosterMemberDto>> PreviewAudienceRosterAsync(
+        [FromQuery] Guid academicYearId, [FromBody] GroupAudienceDto input,
+        [FromQuery] GetGroupAudienceRosterDto page) =>
+        groupAppService.PreviewAudienceRosterAsync(academicYearId, input, page);
+
+    [HttpPost("preview-audience/student-ids")]
+    [Authorize(ShikshaMitraPermissions.Group.View)]
+    public Task<List<Guid>> PreviewStudentIdsAsync([FromQuery] Guid academicYearId,
+        [FromBody] GroupAudienceDto input) => groupAppService.PreviewStudentIdsAsync(academicYearId, input);
+
+    [HttpGet("member-search")]
+    [Authorize(ShikshaMitraPermissions.Group.View)]
+    public Task<PagedResultDto<GroupAudienceRosterMemberDto>> SearchExtraMembersAsync(
+        [FromQuery] Guid academicYearId, [FromQuery] GetGroupAudienceRosterDto input) =>
+        groupAppService.SearchExtraMembersAsync(academicYearId, input);
+
+    [HttpGet("rules/values")]
+    [Authorize(ShikshaMitraPermissions.Group.View)]
+    public Task<PagedResultDto<RuleFieldOptionDto>> GetRuleValuesAsync([FromQuery] GetGroupRuleValuesDto input) =>
+        groupAppService.GetRuleValuesAsync(input);
+
     /// <summary>
     /// Get paginated list of groups with optional filters
     /// </summary>

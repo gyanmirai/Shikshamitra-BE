@@ -39,19 +39,7 @@ public partial class StudentAudienceRules
         {
             if (!await AuthorizationService.IsGrantedAsync(RuleFieldsAppService.ExamResultsView))
                 return students.Where(_ => false);
-            var exams = await QueryAsync<Exam>();
-            var headers = await QueryAsync<ExamResultHeader>();
-            var divisionIds = await GetScopedDivisionIdsAsync(yearId);
-            var results = from item in await QueryAsync<ExamResultDetail>()
-                join header in headers on item.ResultHeaderId equals header.Id
-                join exam in exams on header.ExamId equals exam.Id
-                where divisionIds.Contains(header.DivisionId) && item.DivisionId == header.DivisionId &&
-                    header.PublishedOn.HasValue && item.ResultStatus != ExamStudentResultStatus.Withheld
-                select new ExamRuleRow
-                {
-                    StudentId = item.StudentId, Name = exam.ExamName, Grade = item.Grade,
-                    Percentage = item.Percentage, Status = item.ResultStatus,
-                };
+            var results = await GetExamRulesQueryAsync(yearId);
             var ids = RuleQueryBuilder.ApplyStudentRules(results, examRules, ExamProperty).Select(item => item.StudentId);
             students = students.Where(student => ids.Contains(student.Id));
         }
@@ -61,24 +49,58 @@ public partial class StudentAudienceRules
         {
             if (!await AuthorizationService.IsGrantedAsync(RuleFieldsAppService.LearningSubmissionsView))
                 return students.Where(_ => false);
-            var divisions = await GetScopedDivisionIdsAsync(yearId);
-            var submissions = (await QueryAsync<StudentSubmissionEntity>()).Where(item => divisions.Contains(item.DivisionId));
-            var homework = from item in submissions
-                join task in await QueryAsync<HomeworkAssignmentEntity>() on item.HomeworkAssignmentId equals (Guid?)task.Id
-                where (task.AcademicYearId == null || task.AcademicYearId == yearId) &&
-                    (task.Status == HomeworkStatus.Published || task.Status == HomeworkStatus.Closed)
-                select new SubmissionRuleRow { StudentId = item.StudentId, Title = task.Title, Status = item.Status };
-            var assignments = from item in submissions
-                join task in await QueryAsync<AssignmentEntity>() on item.AssignmentId equals (Guid?)task.Id
-                where (task.AcademicYearId == null || task.AcademicYearId == yearId) &&
-                    (task.Status == AssignmentStatus.Published || task.Status == AssignmentStatus.Closed)
-                select new SubmissionRuleRow { StudentId = item.StudentId, Title = task.Title, Status = item.Status };
-            var ids = RuleQueryBuilder.ApplyStudentRules(homework.Concat(assignments), submissionRules, SubmissionProperty)
+            var results = await GetSubmissionRulesQueryAsync(yearId);
+            var ids = RuleQueryBuilder.ApplyStudentRules(results, submissionRules, SubmissionProperty)
                 .Select(item => item.StudentId);
             students = students.Where(student => ids.Contains(student.Id));
         }
 
         return students;
+    }
+
+    internal async Task<IQueryable<string?>> GetAcademicValueQueryAsync(Guid yearId, StudentRuleField field)
+    {
+        if (field == StudentRuleField.LearningTaskTitle)
+            return (await GetSubmissionRulesQueryAsync(yearId)).Select(item => item.Title);
+
+        var results = await GetExamRulesQueryAsync(yearId);
+        return field == StudentRuleField.PublishedExamGrade
+            ? results.Select(item => item.Grade)
+            : results.Select(item => item.Name);
+    }
+
+    private async Task<IQueryable<ExamRuleRow>> GetExamRulesQueryAsync(Guid yearId)
+    {
+        var exams = await QueryAsync<Exam>();
+        var headers = await QueryAsync<ExamResultHeader>();
+        var divisionIds = await GetScopedDivisionIdsAsync(yearId);
+        return from item in await QueryAsync<ExamResultDetail>()
+            join header in headers on item.ResultHeaderId equals header.Id
+            join exam in exams on header.ExamId equals exam.Id
+            where divisionIds.Contains(header.DivisionId) && item.DivisionId == header.DivisionId &&
+                header.PublishedOn.HasValue && item.ResultStatus != ExamStudentResultStatus.Withheld
+            select new ExamRuleRow
+            {
+                StudentId = item.StudentId, Name = exam.ExamName, Grade = item.Grade,
+                Percentage = item.Percentage, Status = item.ResultStatus,
+            };
+    }
+
+    private async Task<IQueryable<SubmissionRuleRow>> GetSubmissionRulesQueryAsync(Guid yearId)
+    {
+        var divisions = await GetScopedDivisionIdsAsync(yearId);
+        var submissions = (await QueryAsync<StudentSubmissionEntity>()).Where(item => divisions.Contains(item.DivisionId));
+        var homework = from item in submissions
+            join task in await QueryAsync<HomeworkAssignmentEntity>() on item.HomeworkAssignmentId equals (Guid?)task.Id
+            where (task.AcademicYearId == null || task.AcademicYearId == yearId) &&
+                (task.Status == HomeworkStatus.Published || task.Status == HomeworkStatus.Closed)
+            select new SubmissionRuleRow { StudentId = item.StudentId, Title = task.Title, Status = item.Status };
+        var assignments = from item in submissions
+            join task in await QueryAsync<AssignmentEntity>() on item.AssignmentId equals (Guid?)task.Id
+            where (task.AcademicYearId == null || task.AcademicYearId == yearId) &&
+                (task.Status == AssignmentStatus.Published || task.Status == AssignmentStatus.Closed)
+            select new SubmissionRuleRow { StudentId = item.StudentId, Title = task.Title, Status = item.Status };
+        return homework.Concat(assignments);
     }
 
     private async Task<IQueryable<Guid>> GetScopedDivisionIdsAsync(Guid yearId) =>

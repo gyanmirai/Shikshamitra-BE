@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Application.Contracts.Groups;
+using ShikshaMitra.Communication;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
@@ -18,6 +20,8 @@ using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Records.Settings;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.Infrastructure.Data;
@@ -92,17 +96,23 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Saved_Pending_Fee_Rule_Uses_Current_Collection_Balances()
 	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		ConcessionRequestTestHelper.DefaultAcademicYearId = Factory.SeededAcademicYearId;
 		ConcessionRequestTestHelper.DefaultMediumId = Factory.SeededMediumId;
 		ConcessionRequestTestHelper.DefaultStandardId = Factory.SeededStandardId;
 		ConcessionRequestTestHelper.DefaultDivisionId = Factory.SeededDivisionId;
-		var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services);
+		var grNumber = $"Group{Guid.NewGuid():N}";
+		var (studentId, _) = await ConcessionRequestTestHelper.CreateStudentAsync(Factory.Services, grNumber: grNumber);
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		var units = services.GetRequiredService<IUnitOfWorkManager>();
 		string firstName;
+		var studentMobileNumber = TestDataHelper.UniquePhone();
+		var studentEmail = TestDataHelper.UniqueEmail("group-student");
+		var rollNumber = Random.Shared.Next(100_000_000, 999_999_999);
 		var feeHeadId = Guid.NewGuid();
+		var houseName = TestDataHelper.UniqueName("GroupHouse");
 		using (var unit = units.Begin(requiresNew: true))
 		{
 			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -116,11 +126,21 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 			await services.GetRequiredService<IRepository<FeeHead, Guid>>().InsertAsync(
 				new FeeHead(feeHeadId, tenantId, yearId, feeCategory.Id, fixtureName, null, false, null, incomeCategory.Id));
 			var students = services.GetRequiredService<IStudentRepository>();
-			var student = await students.GetForFeeAssignmentAsync(studentId);
+			var student = await students.GetRegistrationAggregateAsync(studentId);
 			student.ShouldNotBeNull();
 			student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
+			student.AssignRollNo(rollNumber);
+			student.ApplyVerifiedRegistrationContact(studentMobileNumber, null, studentEmail, null,
+				null, null, null, null, null, null);
 			firstName = student.FirstName!;
 			await students.UpdateAsync(student);
+			var house = new HouseSettings(Guid.NewGuid(), houseName, "#2468ab", Factory.SeededMediumId)
+				{ TenantId = tenantId };
+			await services.GetRequiredService<IRepository<HouseSettings, Guid>>().InsertAsync(house);
+			var enrollment = StudentEnrollment.Create(Guid.NewGuid(), tenantId, studentId, yearId,
+				Factory.SeededStandardId, Factory.SeededDivisionId);
+			enrollment.AssignHouse(house.Id);
+			await services.GetRequiredService<IRepository<StudentEnrollment, Guid>>().InsertAsync(enrollment);
 			await unit.CompleteAsync();
 		}
 		var dueId = await FeeCollectionTestHelper.SeedDueFeeAsync(Factory.Services, studentId, feeHeadId, 350d);
@@ -164,6 +184,68 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		{
 			SelectedMembers = [new() { MemberType = GroupMemberType.Employee, MemberId = employee.Id }],
 		};
+		var previewRosterUrl = $"{BaseUrl}/preview-audience/members?academicYearId={Factory.SeededAcademicYearId}&maxResultCount=1";
+		using var previewRosterResponse = await Client.PostAsJsonAsync(previewRosterUrl, input, JsonOptions);
+		previewRosterResponse.EnsureSuccessStatusCode();
+		var previewRoster = (await previewRosterResponse.Content.ReadFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(JsonOptions))!;
+		previewRoster.TotalCount.ShouldBe(1);
+		previewRoster.Items.Single().Id.ShouldBe(studentId);
+		previewRoster.Items.Single().IsDirect.ShouldBeFalse();
+		previewRoster.Items.Single().MobileNumber.ShouldBeNull();
+		previewRoster.Items.Single().Email.ShouldBeNull();
+
+		using var excludedPreview = await Client.PostAsJsonAsync(previewRosterUrl, new GroupAudienceDto
+		{
+			RuleBased = input.RuleBased,
+			ExcludedStudentIds = [studentId],
+		}, JsonOptions);
+		excludedPreview.EnsureSuccessStatusCode();
+		(await excludedPreview.Content.ReadFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(JsonOptions))!
+			.TotalCount.ShouldBe(0);
+
+		using var studentIdsResponse = await Client.PostAsJsonAsync(
+			$"{BaseUrl}/preview-audience/student-ids?academicYearId={Factory.SeededAcademicYearId}",
+			new GroupAudienceDto { RuleBased = input.RuleBased, ExcludedStudentIds = [studentId] }, JsonOptions);
+		studentIdsResponse.EnsureSuccessStatusCode();
+		(await studentIdsResponse.Content.ReadFromJsonAsync<List<Guid>>(JsonOptions))!.ShouldBe([studentId]);
+
+		var memberSearchUrl = $"{BaseUrl}/member-search?academicYearId={Factory.SeededAcademicYearId}";
+		foreach (var term in new[] { firstName, grNumber, rollNumber.ToString() })
+		{
+			var matches = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+				$"{memberSearchUrl}&memberType=Student&search={Uri.EscapeDataString(term)}", JsonOptions);
+			matches!.Items.ShouldContain(member => member.Id == studentId && member.GrNumber == grNumber);
+		}
+		var employees = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{memberSearchUrl}&memberType=Employee&search={Uri.EscapeDataString(employee.FirstName!)}", JsonOptions);
+		employees!.Items.ShouldContain(member => member.Id == employee.Id);
+
+		var ruleValuesUrl =
+			$"{BaseUrl}/rules/values?academicYearId={Factory.SeededAcademicYearId}&memberType=0&field={(int)StudentRuleField.Name}&search={Uri.EscapeDataString(firstName)}&maxResultCount=1";
+		var valueOptions = await Client.GetFromJsonAsync<PagedResultDto<RuleFieldOptionDto>>(ruleValuesUrl, JsonOptions);
+		valueOptions!.Items.Single().Value.ShouldBe(firstName);
+		var nextOptionsPage = await Client.GetFromJsonAsync<PagedResultDto<RuleFieldOptionDto>>(
+			$"{ruleValuesUrl}&skipCount=1", JsonOptions);
+		nextOptionsPage!.TotalCount.ShouldBe(valueOptions.TotalCount);
+		nextOptionsPage.Items.ShouldBeEmpty();
+
+		var houseOptions = await Client.GetFromJsonAsync<PagedResultDto<RuleFieldOptionDto>>(
+			$"{BaseUrl}/rules/values?academicYearId={Factory.SeededAcademicYearId}&memberType=0&field={(int)StudentRuleField.House}&search={Uri.EscapeDataString(houseName)}",
+			JsonOptions);
+		houseOptions!.Items.Single().Value.ShouldBe(houseName);
+		(await PreviewAsync(new GroupAudienceDto
+		{
+			RuleBased = new RuleBasedSelectionDto
+			{
+				DivisionIds = [Factory.SeededDivisionId],
+				StudentFilters = [new() { Field = StudentRuleField.House, Operator = RuleOperator.Equals, Value = houseName }],
+			},
+		})).StudentCount.ShouldBe(1);
+
+		using var beyondPreview = await Client.PostAsJsonAsync($"{previewRosterUrl}&skipCount=1", input, JsonOptions);
+		beyondPreview.EnsureSuccessStatusCode();
+		(await beyondPreview.Content.ReadFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(JsonOptions))!.Items.ShouldBeEmpty();
+
 		using var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
 		response.EnsureSuccessStatusCode();
 		var group = await response.Content.ReadFromJsonAsync<GroupDto>(JsonOptions);
@@ -178,10 +260,15 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		matchedStudent.Id.ShouldBe(studentId);
 		matchedStudent.IsDirect.ShouldBeFalse();
 		matchedStudent.DisplayName.ShouldStartWith(firstName);
+		matchedStudent.MobileNumber.ShouldBe(studentMobileNumber);
+		matchedStudent.Email.ShouldBe(studentEmail);
 
 		var secondPage = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
 			$"{rosterUrl}?skipCount=1&maxResultCount=1", JsonOptions);
-		secondPage!.Items.Single().Id.ShouldBe(employee.Id);
+		var directEmployee = secondPage!.Items.Single();
+		directEmployee.Id.ShouldBe(employee.Id);
+		directEmployee.MobileNumber.ShouldBe(employee.MobileNo);
+		directEmployee.Email.ShouldBe(employee.Email);
 
 		var filtered = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
 			$"{rosterUrl}?memberType=Employee&search={Uri.EscapeDataString(employee.EmployeeCode)}", JsonOptions);
@@ -200,6 +287,16 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		(await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!.StudentCount.ShouldBe(0);
 		(await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
 			rosterUrl, JsonOptions))!.Items.Single().Id.ShouldBe(employee.Id);
+
+		input.ExcludedEmployeeIds = [employee.Id];
+		using var updated = await Client.PutAsJsonAsync(
+			$"{BaseUrl}/{group.Id}?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+		updated.EnsureSuccessStatusCode();
+		var reloaded = (await Client.GetFromJsonAsync<GroupDto>($"{BaseUrl}/{group.Id}", JsonOptions))!;
+		reloaded.ExcludedEmployeeIds.ShouldBe([employee.Id]);
+		reloaded.MemberCount.ShouldBe(0);
+		(await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			rosterUrl, JsonOptions))!.Items.ShouldBeEmpty();
 	}
 
 	[Fact]
@@ -379,6 +476,52 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		otherYearGroup.Name.ShouldBe(groupName);
 		currentYearGroup.AcademicYearId.ShouldBe(Factory.SeededAcademicYearId);
 		otherYearGroup.AcademicYearId.ShouldBe(otherAcademicYearId);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Group_Referenced_By_Communication_Cannot_Be_Deleted(bool useSchedule)
+	{
+		var employee = await CreateActiveEmployeeAsync("GroupDelete");
+		var prefix = TestDataHelper.UniqueName("GroupDelete");
+		var used = await CreateEmployeeGroupAsync($"{prefix} used", [employee.Id], useExactName: true);
+		var unused = await CreateEmployeeGroupAsync($"{prefix} unused", [employee.Id], useExactName: true);
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using (services.GetRequiredService<ICurrentTenant>().Change(tenantId))
+		using (var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			if (useSchedule)
+			{
+				var schedule = new SchoolSchedule(Guid.NewGuid(), tenantId, used.AcademicYearId, Guid.NewGuid(), DateTimeOffset.UtcNow);
+				schedule.Save(JsonSerializer.Serialize(new { Form = new { GroupIds = new[] { used.Id } } }), true, [], []);
+				await services.GetRequiredService<IRepository<SchoolSchedule, Guid>>().InsertAsync(schedule);
+			}
+			else
+			{
+				var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId)
+				{
+					AcademicYearId = used.AcademicYearId,
+					CampaignType = "Announcement",
+					Title = "Saved announcement",
+					AudienceDefinitionJson = JsonSerializer.Serialize(new { groupIds = new[] { used.Id }, userIds = new[] { unused.Id } }),
+				};
+				await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>().InsertAsync(campaign);
+			}
+			await uow.CompleteAsync();
+		}
+
+		var result = await Client.GetFromJsonAsync<PagedResultDto<GroupDto>>(
+			$"{BaseUrl}?academicYearId={used.AcademicYearId}&filter={Uri.EscapeDataString(prefix)}&includeDetails=true", JsonOptions);
+		result!.Items.Single(group => group.Id == used.Id).CanDelete.ShouldBeFalse();
+		result.Items.Single(group => group.Id == unused.Id).CanDelete.ShouldBeTrue();
+		var rejected = await Client.DeleteAsync($"{BaseUrl}/{used.Id}");
+		rejected.IsSuccessStatusCode.ShouldBeFalse();
+		(await rejected.Content.ReadAsStringAsync()).ShouldContain("Group:InUse");
+		(await Client.DeleteAsync($"{BaseUrl}/{unused.Id}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 	}
 
 	[Fact]

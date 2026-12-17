@@ -5,6 +5,8 @@ using System.Linq.Expressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Contracts.Groups;
+using ShikshaMitra.Application.Communication;
+using ShikshaMitra.Communication;
 using ShikshaMitra.Common;
 using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
@@ -19,6 +21,7 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
+using Volo.Abp.Uow;
 using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Application.Groups;
@@ -73,20 +76,49 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     #region CRUD Operations
 
+    private GroupAudienceReferences AudienceReferences =>
+        LazyServiceProvider.LazyGetRequiredService<GroupAudienceReferences>();
+
     public async Task<GroupDto> GetAsync(Guid id)
     {
         var group = await _groupRepository.GetWithDetailsAsync(id);
         if (group == null)
             throw new UserFriendlyException($"Group with ID {id} not found.");
 
-        return await MapToDtoAsync(group);
+        var dto = await MapToDtoAsync(group);
+        dto.CanDelete = !(await AudienceReferences.FindUsedAsync(group.TenantId, group.AcademicYearId, [id])).Contains(id);
+        return dto;
     }
 
     public async Task<PagedResultDto<GroupDto>> GetListAsync(GetGroupListRequestDto input)
     {
+        var academicScope = new AcademicAudienceFilter
+        {
+            BoardId = input.BoardId,
+            MediumId = input.MediumId,
+            ClassId = input.ClassId,
+            DivisionId = input.DivisionId,
+        };
+        var audienceGroupIds = academicScope.IsActive
+            ? (await LazyServiceProvider.LazyGetRequiredService<AcademicAudienceScopeReader>()
+                .LoadAsync(input.AcademicYearId, academicScope)).GroupIds.ToArray()
+            : null;
+        if (audienceGroupIds is { Length: 0 })
+            return new PagedResultDto<GroupDto>(0, []);
+
+        var filters = CommunicationColumnFilter.Read(input.ColumnFilters,
+            "name", "description", "studentCount", "employeeCount", "memberCount");
+        if (filters.Length > 0)
+        {
+            var result = await GetFilteredListAsync(input, audienceGroupIds, filters);
+            await SetDeleteAvailabilityAsync(input.AcademicYearId, result.Items);
+            return result;
+        }
+
         var totalCount = await _groupRepository.GetCountAsync(
             input.AcademicYearId,
-            input.Filter);
+            input.Filter,
+            audienceGroupIds: audienceGroupIds);
 
         if (!input.IncludeDetails)
         {
@@ -95,29 +127,17 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                 input.AcademicYearId,
                 input.Filter,
                 input.SkipCount,
-                input.MaxResultCount);
+                input.MaxResultCount,
+                audienceGroupIds: audienceGroupIds);
 
             foreach (var group in groupsWithCounts)
             {
                 var countDto = await MapToDtoAsync(group);
 
-                lightweightDtos.Add(new GroupDto
-                {
-                    Id = group.Id,
-                    TenantId = group.TenantId ?? Guid.Empty,
-                    AcademicYearId = group.AcademicYearId,
-                    Name = group.Name,
-                    Description = group.Description,
-                    MemberCount = countDto.MemberCount,
-                    StudentCount = countDto.StudentCount,
-                    EmployeeCount = countDto.EmployeeCount,
-                    CreationTime = group.CreationTime,
-                    CreatorId = group.CreatorId,
-                    LastModificationTime = group.LastModificationTime,
-                    LastModifierId = group.LastModifierId
-                });
+                lightweightDtos.Add(ToGroupListSummary(group, countDto));
             }
 
+            await SetDeleteAvailabilityAsync(input.AcademicYearId, lightweightDtos);
             return new PagedResultDto<GroupDto>(totalCount, lightweightDtos);
         }
 
@@ -125,7 +145,8 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             input.AcademicYearId,
             input.Filter,
             input.SkipCount,
-            input.MaxResultCount);
+            input.MaxResultCount,
+            audienceGroupIds: audienceGroupIds);
 
         var dtos = new List<GroupDto>();
         foreach (var group in groups)
@@ -134,7 +155,69 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             dtos.Add(dto);
         }
 
+        await SetDeleteAvailabilityAsync(input.AcademicYearId, dtos);
         return new PagedResultDto<GroupDto>(totalCount, dtos);
+    }
+
+    private async Task SetDeleteAvailabilityAsync(Guid academicYearId, IReadOnlyList<GroupDto> groups)
+    {
+        var used = await AudienceReferences.FindUsedAsync(CurrentTenant.Id, academicYearId, groups.Select(group => group.Id).ToArray());
+        foreach (var group in groups)
+            group.CanDelete = !used.Contains(group.Id);
+    }
+
+    private static GroupDto ToGroupListSummary(Group group, GroupDto counts) => new()
+    {
+        Id = group.Id,
+        TenantId = group.TenantId ?? Guid.Empty,
+        AcademicYearId = group.AcademicYearId,
+        Name = group.Name,
+        Description = group.Description,
+        MemberCount = counts.MemberCount,
+        StudentCount = counts.StudentCount,
+        EmployeeCount = counts.EmployeeCount,
+        CreationTime = group.CreationTime,
+        CreatorId = group.CreatorId,
+        LastModificationTime = group.LastModificationTime,
+        LastModifierId = group.LastModifierId,
+    };
+
+    private async Task<PagedResultDto<GroupDto>> GetFilteredListAsync(
+        GetGroupListRequestDto input, Guid[]? audienceGroupIds, CommunicationColumnFilter[][] filters)
+    {
+        var groups = await _groupRepository.GetListWithDetailsAsync(input.AcademicYearId, input.Filter,
+            audienceGroupIds: audienceGroupIds);
+        var textFilters = filters.Where(group => group[0].Column is "name" or "description").ToArray();
+        var countFilters = filters.Except(textFilters).ToArray();
+        var candidates = groups.Where(group => textFilters.All(criteria => criteria.Any(filter =>
+            filter.Text(filter.Column == "name" ? group.Name :
+                AnnouncementFormatRenderer.PlainMessage(group.Description ?? string.Empty))))).ToList();
+        var items = new List<GroupDto>();
+        if (countFilters.Length == 0)
+        {
+            foreach (var group in candidates.Skip(input.SkipCount).Take(input.MaxResultCount))
+            {
+                var dto = await MapToDtoAsync(group);
+                items.Add(input.IncludeDetails ? dto : ToGroupListSummary(group, dto));
+            }
+            return new PagedResultDto<GroupDto>(candidates.Count, items);
+        }
+
+        var total = 0;
+        foreach (var group in candidates)
+        {
+            var dto = await MapToDtoAsync(group);
+            if (!countFilters.All(criteria => criteria.Any(filter => filter.Number(filter.Column switch
+            {
+                "studentCount" => dto.StudentCount,
+                "employeeCount" => dto.EmployeeCount,
+                _ => dto.MemberCount
+            })))) continue;
+            if (total >= input.SkipCount && items.Count < input.MaxResultCount)
+                items.Add(input.IncludeDetails ? dto : ToGroupListSummary(group, dto));
+            total++;
+        }
+        return new PagedResultDto<GroupDto>(total, items);
     }
 
     public async Task ValidateDetailsAsync(Guid academicYearId, Guid? groupId, GroupDetailsDto input)
@@ -159,7 +242,12 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         await ApplyAudienceAsync(group, input);
         var studentIds = await ResolveStudentMemberIdsAsync(group);
         var employeeIds = await ResolveEmployeeMemberIdsAsync(group);
-        return new GroupAudiencePreviewDto(studentIds.Count, employeeIds.Count, group.Members.Count);
+        var includedStudents = studentIds.ToHashSet();
+        var includedEmployees = employeeIds.ToHashSet();
+        var directCount = group.Members.Count(member => member.MemberType == GroupMemberType.Student
+            ? includedStudents.Contains(member.MemberId)
+            : includedEmployees.Contains(member.MemberId));
+        return new GroupAudiencePreviewDto(studentIds.Count, employeeIds.Count, directCount);
     }
 
     public async Task<GroupDto> CreateAsync(Guid academicYearId, CreateUpdateGroupDto input)
@@ -203,6 +291,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     private async Task ApplyAudienceAsync(Group group, GroupAudienceDto input)
     {
+        group.SetAudienceExclusions(input.ExcludedStudentIds, input.ExcludedEmployeeIds);
         group.UpdateRuleBasedSelection(input.RuleBased?.DivisionIds ?? [], input.RuleBased?.RoleIds ?? []);
         group.UpdateNameBasedSelection(input.NameBased?.DivisionIds ?? [], input.NameBased?.RoleIds ?? []);
         ApplyRules(group, GroupSelectionType.RuleBased, input.RuleBased);
@@ -258,9 +347,18 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             group.AddEmployeeRule(new GroupEmployeeRule(GuidGenerator.Create(), group.Id, type, rule.Field, rule.Operator, rule.Value));
     }
 
+    [UnitOfWork(true)]
     public async Task DeleteAsync(Guid id)
     {
-        await _repository.DeleteAsync(id);
+        await AudienceReferences.LockAsync(CurrentTenant.Id);
+        var group = await _repository.FindAsync(id);
+        if (group is null) return;
+
+        var used = await AudienceReferences.FindUsedAsync(group.TenantId, group.AcademicYearId, [id]);
+        if (used.Contains(id))
+            throw new UserFriendlyException("This group is used by a communication record and cannot be deleted.", code: "Group:InUse");
+
+        await _repository.DeleteAsync(group);
     }
 
     #endregion
@@ -539,8 +637,10 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         if (studentIds.Count == 0)
             return new List<Guid>();
 
+        var included = studentIds.ToHashSet();
         var memberUserIds = group.Members
-            .Where(member => member.MemberType == GroupMemberType.Student && member.UserId.HasValue)
+            .Where(member => member.MemberType == GroupMemberType.Student && member.UserId.HasValue &&
+                included.Contains(member.MemberId))
             .Select(member => member.UserId!.Value);
 
         return memberUserIds.Distinct().ToList();
@@ -548,9 +648,10 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     private async Task<List<Guid>> ResolveStudentMemberIdsAsync(Group group)
     {
+        var excluded = group.GetExcludedStudentIds();
         var ruleBasedStudentRules = group.GetRuleBasedStudentRules().ToList();
         var studentIds = new HashSet<Guid>(group.Members
-            .Where(member => member.MemberType == GroupMemberType.Student)
+            .Where(member => member.MemberType == GroupMemberType.Student && !excluded.Contains(member.MemberId))
             .Select(member => member.MemberId));
 
         // If no rule-based division selections and no student rules, skip students
@@ -561,6 +662,8 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
         // Filter by academic year
         query = query.Where(s => s.AcademicYearId == group.AcademicYearId);
+        if (excluded.Length > 0)
+            query = query.Where(student => !Enumerable.Contains(excluded, student.Id));
 
         // Apply division selections from rule-based configuration
         if (group.RuleBasedDivisionIds.Count > 0)
@@ -605,9 +708,10 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     private async Task<List<Guid>> ResolveEmployeeMemberIdsAsync(Group group)
     {
+        var excluded = group.GetExcludedEmployeeIds();
         var ruleBasedEmployeeRules = group.GetRuleBasedEmployeeRules().ToList();
         var manualEmployeeIds = group.Members
-            .Where(member => member.MemberType == GroupMemberType.Employee)
+            .Where(member => member.MemberType == GroupMemberType.Employee && !excluded.Contains(member.MemberId))
             .Select(member => member.MemberId)
             .Distinct()
             .ToList();
@@ -632,6 +736,8 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
         var ruleQuery = await _employeeRepository.GetQueryableAsync();
         ruleQuery = ruleQuery.Where(IsActiveEmployeeExpression());
+        if (excluded.Length > 0)
+            ruleQuery = ruleQuery.Where(employee => !Enumerable.Contains(excluded, employee.Id));
 
         // Apply role selections from rule-based configuration
         if (group.RuleBasedRoleIds.Count > 0)
@@ -774,6 +880,8 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
                 }).ToList()
             } : null,
             NameBased = nameBasedDto,
+            ExcludedStudentIds = group.GetExcludedStudentIds(),
+            ExcludedEmployeeIds = group.GetExcludedEmployeeIds(),
             MemberCount = memberCount,
             StudentCount = resolvedStudentCount,
             EmployeeCount = resolvedEmployeeCount,

@@ -1,9 +1,12 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Common.Files;
 using ShikshaMitra.Finance.Mobile;
 using ShikshaMitra.Finance.Notifications;
 using ShikshaMitra.Students.Attendance;
@@ -24,8 +27,11 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 	IRepository<NotificationInboxItem, Guid> inbox, IRepository<NotificationDispatch, Guid> dispatches,
 	IRepository<CommunicationTemplateRevision, Guid> revisions, IRepository<CommunicationCampaign, Guid> campaigns,
 	IRepository<LessonPlan, Guid> lessonPlans, IAttendanceDayRepository attendanceDays, IStudentLeaveRepository studentLeaves,
-	StudentNotificationRecordReader studentRecords) : ApplicationService, INotificationInboxAppService
+	StudentNotificationRecordReader studentRecords, IRepository<SchoolSchedule, Guid> schedules) : ApplicationService, INotificationInboxAppService
 {
+	private const string StoredFilePrefix = "/api/files/";
+	private static readonly JsonSerializerOptions AttachmentJsonOptions = new(JsonSerializerDefaults.Web);
+
 	private sealed class OwnedItem
 	{
 		public required NotificationInboxItem Item { get; init; }
@@ -40,6 +46,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		public DateTime? AttendanceDate { get; init; }
 		public DateTimeOffset? LeaveStart { get; init; }
 		public bool RequiresReview { get; init; }
+		public bool HasAnnouncementDocuments { get; init; }
 		public bool RequiresAcknowledgement { get; init; }
 	}
 
@@ -86,6 +93,50 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
 	}
 
+	[DisableAuditing]
+	public virtual async Task<IReadOnlyList<AnnouncementNotificationDocumentDto>> GetAnnouncementDocumentsAsync(
+		Guid id, CancellationToken cancellationToken = default)
+	{
+		var attachments = await GetOwnedAnnouncementAttachmentsAsync(id, cancellationToken);
+		return attachments.Select((file, index) =>
+			new AnnouncementNotificationDocumentDto(index, file.Name, file.ContentType, file.SizeInBytes)).ToArray();
+	}
+
+	[DisableAuditing]
+	public virtual async Task<FileDownloadResult> DownloadAnnouncementDocumentAsync(Guid id, int index,
+		CancellationToken cancellationToken = default)
+	{
+		var attachments = await GetOwnedAnnouncementAttachmentsAsync(id, cancellationToken);
+		if (index < 0 || index >= attachments.Count)
+			throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
+		var attachment = attachments[index];
+		var fileName = Uri.UnescapeDataString(attachment.Url[StoredFilePrefix.Length..]);
+		if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains("..", StringComparison.Ordinal) ||
+			fileName.Any(character => character is '/' or '\\' or '?' or '#' || char.IsControl(character)))
+			throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
+
+		var files = LazyServiceProvider.LazyGetRequiredService<IFileStorageAppService>();
+		var result = await files.GetAsync(fileName);
+		return result with { FileName = attachment.Name };
+	}
+
+	private async Task<List<CommunicationAttachmentDto>> GetOwnedAnnouncementAttachmentsAsync(Guid id,
+		CancellationToken cancellationToken)
+	{
+		var owned = (await GetOwnedQueryAsync(cancellationToken)).Where(row =>
+			row.Item.Id == id && row.Item.SourceType == NotificationInboxItem.AnnouncementSource);
+		var campaignQuery = await campaigns.GetQueryableAsync();
+		var attachments = await AsyncExecuter.SingleOrDefaultAsync(
+			from row in owned
+			join campaign in campaignQuery on row.CampaignId equals (Guid?)campaign.Id
+			where campaign.TenantId == row.Item.TenantId
+			select campaign.AttachmentsJson, cancellationToken)
+			?? throw new EntityNotFoundException(typeof(NotificationInboxItem), id);
+		return (JsonSerializer.Deserialize<List<CommunicationAttachmentDto>>(attachments, AttachmentJsonOptions) ?? [])
+			.Where(file => file?.Url?.StartsWith(StoredFilePrefix, StringComparison.Ordinal) == true &&
+				!string.IsNullOrWhiteSpace(file.Name)).ToList();
+	}
+
 	[UnitOfWork(true)]
 	public virtual Task<NotificationInboxItemDto> MarkReadAsync(Guid id, CancellationToken cancellationToken = default) => ChangeStateAsync(id, false, cancellationToken);
 
@@ -116,9 +167,13 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		var isDigest = entry.EventKey == StudentNotificationEventKeys.LowAttendanceDigest &&
 			row.SourceType == StudentNotificationEventKeys.DigestSource;
 		var isLifecycle = StudentLifecycleNotificationRecords.SourceFor(entry.EventKey) == row.SourceType;
-		return new(row.Id, row.Title, row.Body, SafeLink(row.RelativeLink), row.CreationTime, row.ReadAt,
+		var link = entry.HasAnnouncementDocuments
+			? $"/dashboard?openNotifications=1&announcementDocuments={row.Id:D}"
+			: SafeLink(row.RelativeLink);
+		return new(row.Id, row.Title, row.Body, link, row.CreationTime, row.ReadAt,
 			row.AcknowledgedAt, entry.RequiresReview, entry.RequiresAcknowledgement)
 		{
+			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
 			SourceType = studentSource || isLifecycle || financeSource ? row.SourceType : null,
 			SourceId = studentSource || isLifecycle || financeSource ? row.SourceId : null,
 			StudentId = studentSource || financeSource ? row.StudentId : null,
@@ -155,6 +210,9 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				x.Item.SourceType != NotificationCampaignTypes.AcademicTemplateTestSource &&
 				plans.Any(plan => plan.Id == x.Item.SourceId && plan.TenantId == x.Item.TenantId && !plan.IsDeleted &&
 					plan.Status == LessonPlanStatus.NeedsChanges && plan.ReviewedAt <= x.Item.CreationTime),
+			HasAnnouncementDocuments = x.Item.SourceType == NotificationInboxItem.AnnouncementSource &&
+				campaignQuery.Any(campaign => campaign.Id == x.CampaignId && campaign.TenantId == x.Item.TenantId &&
+					!campaign.IsDeleted && campaign.AttachmentsJson != "[]"),
 			RequiresAcknowledgement = campaignQuery.Any(campaign => campaign.Id == x.CampaignId &&
 				campaign.TenantId == x.Item.TenantId && !campaign.IsDeleted && campaign.RequiresAcknowledgement)
 		});
@@ -177,8 +235,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		if (auditKeys.Length != 0 && (canViewPayments || !owner.IsVerifiedPortalAccount))
 			visibleAuditIds = owner.IsVerifiedPortalAccount ? await auditVisibility.VisibleForGuardiansAsync(owner.TenantId, guardians)
 				: await auditVisibility.VisibleForStaffAsync(owner.TenantId);
-		return from item in ownerItems
-			join dispatch in await dispatches.GetQueryableAsync() on item.DispatchId equals dispatch.Id
+		var dispatchedItems = from item in ownerItems
+			join dispatch in await dispatches.GetQueryableAsync() on item.DispatchId equals (Guid?)dispatch.Id
 			join revision in await revisions.GetQueryableAsync() on dispatch.TemplateRevisionId equals revision.Id
 			where item.TenantId == owner.TenantId && item.UserId == owner.UserId && !item.IsDeleted &&
 				dispatch.TenantId == owner.TenantId && !dispatch.IsDeleted && revision.TenantId == owner.TenantId &&
@@ -195,6 +253,26 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				 revision.IsPublished && (revision.RecipientKind == "Guardian" ? item.StudentId.HasValue && guardians.Contains(item.StudentId.Value) :
 				 revision.RecipientKind == "StudentAccount" ? item.StudentId.HasValue && self.Contains(item.StudentId.Value) : true))
 			select new OwnedItem { Item = item, EventKey = revision.EventKey, CampaignId = dispatch.CampaignId };
+
+		var announcements = from item in ownerItems
+			join campaign in await campaigns.GetQueryableAsync() on item.SourceId equals campaign.Id
+			where item.DispatchId == null && item.SourceType == NotificationInboxItem.AnnouncementSource &&
+				campaign.TenantId == owner.TenantId && campaign.PublishedAt.HasValue && !campaign.IsDeleted &&
+				campaign.Status != CommunicationCampaignStatus.Cancelled &&
+				(!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
+					(item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
+					 item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
+			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AnnouncementSource, CampaignId = campaign.Id };
+		var scheduleNotices = from item in ownerItems
+			join schedule in await schedules.GetQueryableAsync() on item.SourceId equals schedule.Id
+			where item.DispatchId == null && item.SourceType == NotificationInboxItem.SchoolScheduleSource &&
+				schedule.TenantId == owner.TenantId && schedule.Scheduled &&
+				(!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
+					(item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
+					 item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
+			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null };
+
+		return dispatchedItems.Concat(announcements).Concat(scheduleNotices);
 	}
 
 	private static string? SafeLink(string value) => value.StartsWith('/') && !value.StartsWith("//", StringComparison.Ordinal) &&

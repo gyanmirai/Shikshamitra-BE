@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Groups;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -8,6 +9,7 @@ using ShikshaMitra.Communication.Settings;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 
 namespace ShikshaMitra.Application.Communication;
 
@@ -29,15 +31,25 @@ public partial class CommunicationAppService
         campaign.ImportanceLevel = input.ImportanceLevel ?? existingLegacyLevel;
         if (CurrentTenant.Id is not Guid tenantId) return;
 
-        await SettingsLock.AcquireAsync(tenantId, "priorities");
-        var requestedPriority = input.PriorityId
-            ?? (!input.ImportanceLevel.HasValue || existingLegacyLevel == input.ImportanceLevel
-                ? campaign.PriorityId : null);
-        var priority = await ResolvePriorityAsync(tenantId, requestedPriority, input.ImportanceLevel,
-            campaign.PriorityId, copying, useDefault: !requestedPriority.HasValue && !input.ImportanceLevel.HasValue,
-            permitLegacyFallback: true);
-        campaign.PriorityId = priority?.Id;
-        campaign.ImportanceLevel = priority?.LegacyLevel ?? input.ImportanceLevel ?? existingLegacyLevel;
+        if (input.SourceModule == CommunicationSourceModule.Manual
+            && string.Equals(input.CampaignType?.Trim(), "Announcement", StringComparison.OrdinalIgnoreCase)
+            && input.ImportanceLevel.HasValue && !input.PriorityId.HasValue)
+        {
+            if (existingLegacyLevel != input.ImportanceLevel)
+                campaign.PriorityId = null;
+        }
+        else
+        {
+            await SettingsLock.AcquireAsync(tenantId, "priorities");
+            var requestedPriority = input.PriorityId
+                ?? (!input.ImportanceLevel.HasValue || existingLegacyLevel == input.ImportanceLevel
+                    ? campaign.PriorityId : null);
+            var priority = await ResolvePriorityAsync(tenantId, requestedPriority, input.ImportanceLevel,
+                campaign.PriorityId, copying, useDefault: !requestedPriority.HasValue && !input.ImportanceLevel.HasValue,
+                permitLegacyFallback: true);
+            campaign.PriorityId = priority?.Id;
+            campaign.ImportanceLevel = priority?.LegacyLevel ?? input.ImportanceLevel ?? existingLegacyLevel;
+        }
 
         if (!input.AnnouncementTypeId.HasValue)
         {
@@ -112,7 +124,8 @@ public partial class CommunicationAppService
 
     private async Task<CommunicationCampaignDto> MapCampaignWithSettingsAsync(CommunicationCampaign campaign)
     {
-        var dto = MapCampaign(campaign);
+        var sentAnnouncementIds = await FindPartiallySentAnnouncementIdsAsync([campaign]);
+        var dto = MapCampaign(campaign, sentAnnouncementIds.Contains(campaign.Id));
         await EnrichCampaignSettingsAsync([dto]);
         return dto;
     }
@@ -123,6 +136,41 @@ public partial class CommunicationAppService
         var typeIds = campaigns.Where(x => x.AnnouncementTypeId.HasValue)
             .Select(x => x.AnnouncementTypeId!.Value).Distinct().ToArray();
         var tenant = CurrentTenant.Id;
+        var announcementGroups = campaigns.Where(campaign => IsAnnouncementCampaign(campaign.CampaignType)).ToList();
+        var groupIds = announcementGroups.SelectMany(campaign => campaign.AudienceDefinition.GroupIds).Distinct().ToArray();
+        if (groupIds.Length > 0)
+        {
+            var repository = LazyServiceProvider.LazyGetRequiredService<IGroupRepository>();
+            var names = (await AsyncExecuter.ToListAsync((await repository.GetQueryableAsync())
+                .Where(group => group.TenantId == tenant && Enumerable.Contains(groupIds, group.Id))
+                .Select(group => new { group.Id, group.Name, group.AcademicYearId })))
+                .ToDictionary(group => group.Id);
+            foreach (var campaign in announcementGroups)
+            {
+                foreach (var id in campaign.AudienceDefinition.GroupIds)
+                    if (names.TryGetValue(id, out var group) && campaign.AcademicYearId == group.AcademicYearId)
+                        campaign.GroupNames[id] = group.Name;
+            }
+        }
+
+        var creatorIds = campaigns.Select(campaign => campaign.CreatorId).OfType<Guid>().Distinct().ToArray();
+
+        if (tenant.HasValue && creatorIds.Length != 0)
+        {
+            var users = LazyServiceProvider.LazyGetRequiredService<IRepository<IdentityUser, Guid>>();
+            var creators = (await AsyncExecuter.ToListAsync((await users.GetQueryableAsync())
+                .Where(user => user.TenantId == tenant && Enumerable.Contains(creatorIds, user.Id))
+                .Select(user => new { user.Id, user.Name, user.Surname, user.UserName })))
+                .ToDictionary(user => user.Id);
+            foreach (var campaign in campaigns)
+            {
+                if (campaign.CreatorId is not Guid creatorId || !creators.TryGetValue(creatorId, out var creator))
+                    continue;
+                var displayName = string.Join(" ", new[] { creator.Name, creator.Surname }
+                    .Where(part => !string.IsNullOrWhiteSpace(part)));
+                campaign.CreatorName = displayName.IsNullOrWhiteSpace() ? creator.UserName : displayName;
+            }
+        }
 
         if (priorityIds.Length != 0)
         {

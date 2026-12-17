@@ -4,51 +4,78 @@ using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.Application.Communication;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Communication.Settings;
 using Volo.Abp;
 using Volo.Abp.BackgroundJobs;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Guids;
+using Volo.Abp.Linq;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Communication;
 
 internal sealed record SchoolScheduleNotice(string Action, string Title, string? Key, DateTimeOffset Start,
-	DateTimeOffset Due, DateTimeOffset Expires, List<SchoolScheduleInvitee>? People, CommunicationChannelType[] Channels);
+	DateTimeOffset Due, DateTimeOffset Expires, List<SchoolScheduleInvitee>? People, CommunicationChannelType[] Channels,
+	bool DirectInbox = false, string? Kind = null, string? Message = null,
+	AnnouncementChannelFormatDto? InboxFormat = null, DateTimeOffset? End = null,
+	string? TimeZone = null, string? ActionLink = null, bool DirectEmail = false, bool EmailQueued = false)
+{
+	internal CommunicationChannelType[] RuleChannels => Channels.Where(channel =>
+		(!DirectInbox || channel != CommunicationChannelType.InApp) &&
+		(!DirectEmail || channel != CommunicationChannelType.Email)).ToArray();
+}
 
 public sealed record SchoolScheduleDeliveryArgs(Guid TenantId, Guid ScheduleId, string Revision);
 public sealed record SchoolScheduleNoticeBatchArgs(Guid TenantId, Guid ScheduleId, List<string> Revisions);
 
 [RemoteService(false)]
-public sealed class SchoolScheduleNotifications(IBackgroundJobManager jobs) : ITransientDependency
+public sealed class SchoolScheduleNotifications(IBackgroundJobManager jobs, SchoolScheduleInboxDelivery inbox) : ITransientDependency
 {
 	internal async Task QueueAsync(SchoolSchedule entry, SchoolScheduleState state, SchoolScheduleInput form,
 		IReadOnlyCollection<SchoolScheduleInvitee> invitees, IReadOnlyList<SchoolScheduleSlot> dates,
 		string action, DateTimeOffset now, string? occurrenceKey = null)
 	{
-		var people = invitees.Where(item => item.UserId.HasValue).DistinctBy(item => item.UserId).ToList();
-		if (entry.TenantId is not { } tenantId || dates.Count == 0 || people.Count == 0 || form.Channels.Count == 0) return;
+		if (entry.TenantId is not { } tenantId || dates.Count == 0 || invitees.Count == 0 || form.Channels.Count == 0) return;
 		var channels = form.Channels.Distinct().ToArray();
+		var directEmail = channels.Contains(CommunicationChannelType.Email);
+		var people = invitees.Where(item => item.UserId.HasValue || directEmail && item.Email != null).ToList();
+		if (people.Count == 0) return;
 		var revisions = new List<string>();
 		var primary = dates[0];
 		var notificationTitle = form.Private ? $"Private {form.Kind.ToLowerInvariant()}" : form.Title;
-		Add(new(action, notificationTitle, occurrenceKey, primary.Start, now, action == "Cancelled" ? now.AddDays(7) : dates[^1].End, people, channels));
+		var directInbox = channels.Contains(CommunicationChannelType.InApp);
+		var message = form.Private || action == "Cancelled" || string.IsNullOrWhiteSpace(form.Description)
+			? null : AnnouncementFormatRenderer.PlainMessage(form.Description);
+		var format = directInbox && !form.Private && action != "Cancelled" ? form.InboxFormat : null;
+		if (format is not null) message = SchoolScheduleInboxDelivery.TemplateMessage(form);
+		var immediate = new SchoolScheduleNotice(action, notificationTitle, occurrenceKey, primary.Start, now,
+			action == "Cancelled" ? now.AddDays(7) : dates[^1].End, people, channels, directInbox, form.Kind, message,
+			format, primary.End.AddDays(form.AllDay ? -1 : 0), form.TimeZone, form.Private ? null : form.JoinLink, directEmail);
+		var revision = Add(immediate);
+		if (directInbox) await inbox.DeliverAsync(entry, state, immediate, revision);
+		if (directEmail || immediate.RuleChannels.Length > 0) revisions.Add(revision);
 		if (action != "Cancelled") foreach (var date in dates)
 		{
 			foreach (var reminder in form.Reminders)
 			{
 				var due = date.Start.AddMinutes(-reminder);
-				if (due > now) Add(new("Reminder", notificationTitle, date.Key, date.Start, due, date.Start, null, channels));
+				if (due > now) revisions.Add(Add(new("Reminder", notificationTitle, date.Key, date.Start,
+					due, date.Start, null, channels, directInbox, form.Kind, TimeZone: form.TimeZone,
+					ActionLink: form.Private ? null : form.JoinLink, DirectEmail: directEmail)));
 			}
 		}
-		await jobs.EnqueueAsync(new SchoolScheduleNoticeBatchArgs(tenantId, entry.Id, revisions));
+		if (revisions.Count > 0)
+			await jobs.EnqueueAsync(new SchoolScheduleNoticeBatchArgs(tenantId, entry.Id, revisions));
 
-		void Add(SchoolScheduleNotice notice)
+		string Add(SchoolScheduleNotice notice)
 		{
-			var revision = Guid.NewGuid().ToString("N");
-			state.Notices[revision] = notice;
-			revisions.Add(revision);
+			var key = Guid.NewGuid().ToString("N");
+			state.Notices[key] = notice;
+			return key;
 		}
 	}
 
@@ -82,22 +109,38 @@ public sealed class SchoolScheduleNoticeBatchJob(IRepository<SchoolSchedule, Gui
 }
 
 public sealed class SchoolScheduleDeliveryJob(IRepository<SchoolSchedule, Guid> entries, ICurrentTenant tenant,
-	IUnitOfWorkManager units, INotificationIntentWriter writer, SchoolScheduleNotificationSource source) : AsyncBackgroundJob<SchoolScheduleDeliveryArgs>, ITransientDependency
+	IUnitOfWorkManager units, INotificationIntentWriter writer, SchoolScheduleNotificationSource source, SchoolScheduleInboxDelivery inbox,
+	SchoolScheduleEmailDelivery email, ICommunicationSettingsLock writeLock) : AsyncBackgroundJob<SchoolScheduleDeliveryArgs>, ITransientDependency
 {
 	public override async Task ExecuteAsync(SchoolScheduleDeliveryArgs args)
 	{
 		using var school = tenant.Change(args.TenantId);
 		using var uow = units.Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
+		await writeLock.AcquireAsync(args.TenantId, $"schedule-notice:{args.ScheduleId:N}");
 		var entry = await entries.FindAsync(args.ScheduleId);
 		if (entry is not { Scheduled: true } || entry.TenantId != args.TenantId) return;
 		var state = SchoolScheduleState.Read(entry);
 		var notice = state.Notices.GetValueOrDefault(args.Revision);
 		if (notice is null || notice.Expires <= DateTimeOffset.UtcNow) return;
-		var recipients = await source.RecipientsAsync(state, notice);
-		if (recipients.Count == 0) return;
-		await writer.WriteAsync(new NotificationEventInput(SchoolScheduleNotificationSource.Event, SchoolScheduleNotificationSource.Source,
-			entry.Id, args.Revision, notice.Due, recipients,
-			entry.OrganizerId, ExpiresAt: notice.Expires), CancellationToken.None);
+		if (notice.Action == "Reminder" && (notice.Key is null || state.Occurrence(notice.Key)?.Start != notice.Start)) return;
+		if (notice.DirectInbox && notice.Action == "Reminder")
+			await inbox.DeliverAsync(entry, state, notice, args.Revision);
+		if (notice.RuleChannels.Length > 0)
+		{
+			var recipients = await source.RecipientsAsync(state, notice);
+			if (recipients.Count > 0)
+				await writer.WriteAsync(new NotificationEventInput(SchoolScheduleNotificationSource.Event, SchoolScheduleNotificationSource.Source,
+					entry.Id, args.Revision, notice.Due, recipients,
+					entry.OrganizerId, ExpiresAt: notice.Expires), CancellationToken.None);
+		}
+		if (notice.DirectEmail && !notice.EmailQueued &&
+			await email.QueueAsync(notice, notice.People ?? state.AudienceFor(notice.Key)))
+		{
+			// Commit the queued jobs and the notice marker together so a retry cannot enqueue the same batch again.
+			state.Notices[args.Revision] = notice with { EmailQueued = true };
+			state.Save(entry);
+			await entries.UpdateAsync(entry);
+		}
 		await uow.CompleteAsync();
 	}
 }
@@ -107,7 +150,7 @@ public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule,
 	: INotificationSourceAdapter, ITransientDependency
 {
 	internal const string Event = "Academic.SchoolSchedule.Notice";
-	internal const string Source = "Academic.SchoolSchedule";
+	internal const string Source = NotificationInboxItem.SchoolScheduleSource;
 	private const string Selector = "ScheduleInvitee";
 	internal static readonly NotificationEventDefinition Definition = new(Event, "Calendar", Source, Source, 1,
 		NotificationTriggerType.Change, NotificationDeliveryProfile.Routine, [Selector],
@@ -141,8 +184,7 @@ public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule,
 		if (notice is null || notice.Action == "Reminder" && (notice.Key is null || state.Occurrence(notice.Key)?.Start != notice.Start))
 			return Missing(context.SourceRevision);
 		var recipients = await RecipientsAsync(state, notice);
-		var link = notice.Action == "Cancelled" ? "/school-schedule" : $"/school-schedule?scheduleId={entry.Id:D}" +
-			(notice.Key is null ? string.Empty : $"&occurrence={notice.Key}");
+		var link = SchoolScheduleInboxDelivery.Link(entry, notice);
 		var variables = new Dictionary<string, NotificationVariableValueDto>
 		{
 			["schedule_title"] = new(NotificationVariableType.Text, notice.Title),
@@ -151,7 +193,7 @@ public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule,
 		};
 		return new NotificationSourceSnapshot(true, null, context.SourceRevision, link, variables, recipients, notice.Expires,
 			[new(new NotificationSourceScopeDto(entry.AcademicYearId), recipients)])
-			{ DeliveryLimits = new([Selector], notice.Channels) };
+			{ DeliveryLimits = new([Selector], notice.RuleChannels) };
 	}
 
 	private static NotificationSourceSnapshot Missing(string revision) => new(false, NotificationErrorCodes.SourceUnavailable, revision, null,

@@ -38,7 +38,7 @@ public class EventTypeSeederContributor(
         var meeting = new EventType(guidGenerator.Create(), tenantId, name, "#1E88E5",
             "Default meeting event type - uses Meeting Date field")
         {
-            IsDefault = !await eventTypes.AnyAsync(type => type.TenantId == tenantId && type.IsActive)
+            IsDefault = !await eventTypes.AnyAsync(type => type.TenantId == tenantId && type.IsActive && type.IsMeeting)
         };
         await eventTypes.InsertAsync(meeting, autoSave: true);
     }

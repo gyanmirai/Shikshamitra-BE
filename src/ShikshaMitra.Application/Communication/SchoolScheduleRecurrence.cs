@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using Volo.Abp;
 
 namespace ShikshaMitra.Communication;
@@ -7,12 +9,78 @@ namespace ShikshaMitra.Communication;
 internal static class SchoolScheduleRecurrence
 {
 	internal const int MaximumOccurrences = 400;
-	internal static readonly TimeSpan BookingWindow = TimeSpan.FromDays(366);
 
 	internal static TimeZoneInfo GetZone(string id)
 	{
 		if (TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone)) return zone;
 		throw Invalid("Select a valid time zone.");
+	}
+
+	internal static void ValidateTimingShape(SchoolScheduleInput form, SchoolScheduleInput? published)
+	{
+		if (form.Kind == "Event" && form.Repeat is not null &&
+			published is not { Kind: "Event", Repeat: not null })
+			throw Invalid("Events have a single start and end date and time.");
+		if (form.AllDay && published is not { AllDay: true })
+			throw Invalid("Choose a start and end time.");
+		if (form.Kind == "Meeting" && form.StartLocal is { } start && form.EndLocal is { } end &&
+			start.Date != end.Date && (published is not
+				{ Kind: "Meeting", StartLocal: { } oldStart, EndLocal: { } oldEnd } ||
+				end.Date - start.Date != oldEnd.Date - oldStart.Date))
+			throw Invalid("A meeting must start and end on the same date.");
+	}
+
+	internal static void ValidateFutureTimes(SchoolScheduleInput form, DateTimeOffset now)
+	{
+		var repeatUntil = form.Repeat is { EndMode: "OnDate" } ? form.Repeat.Until : null;
+		if (!form.StartLocal.HasValue && !form.EndLocal.HasValue && !repeatUntil.HasValue) return;
+		var zone = GetZone(form.TimeZone);
+		if (form.StartLocal is { } start && Offset(start, zone) <= now ||
+			form.EndLocal is { } end && Offset(form.AllDay ? end.Date.AddDays(1) : end, zone) <= now)
+			throw Invalid("Choose a date and time in the future.");
+		if (repeatUntil is { } last && last.Date < TimeZoneInfo.ConvertTime(now, zone).Date)
+			throw Invalid("Choose a last repeat date on or after today.");
+	}
+
+	internal static void ValidateAcademicYearDates(SchoolScheduleInput form, DateTime yearStart, DateTime yearEnd)
+	{
+		bool OutsideYear(DateTime? date) => date is { } day && (day.Date < yearStart.Date || day.Date > yearEnd.Date);
+		if (OutsideYear(form.StartLocal)) throw Invalid("The start date must be within the academic year.");
+		if (OutsideYear(form.EndLocal)) throw Invalid("The end date must be within the academic year.");
+		if (form.Repeat is { EndMode: "OnDate" } repeat && OutsideYear(repeat.Until))
+			throw Invalid("The last repeat date must be within the academic year.");
+	}
+
+	internal static List<SchoolScheduleSlot> MakeAcademicYearDates(SchoolScheduleInput form, DateTime yearStart, DateTime yearEnd)
+	{
+		ValidateAcademicYearDates(form, yearStart, yearEnd);
+		var zone = Validate(form);
+		var repeat = form.Repeat;
+		var endOfYear = yearEnd.Date.AddDays(1);
+		bool EndsWithinYear(SchoolScheduleSlot slot)
+		{
+			var localEnd = TimeZoneInfo.ConvertTime(slot.End, zone).DateTime;
+			return form.AllDay ? localEnd <= endOfYear : localEnd < endOfYear;
+		}
+		var endsWithYear = repeat?.EndMode is "AcademicYear" or "Never";
+		if (endsWithYear && repeat is not null)
+		{
+			repeat.EndMode = "AcademicYear";
+			repeat.Until = yearEnd.Date;
+		}
+		var candidates = Expand(form, zone, yearEnd.Date);
+		if (endsWithYear) candidates = candidates.TakeWhile(EndsWithinYear);
+		var dates = candidates.Take(MaximumOccurrences + 1).ToList();
+		if (dates.Count > MaximumOccurrences)
+			throw Invalid("Choose up to 400 occurrences.");
+		if (dates.Any(slot => !EndsWithinYear(slot)) || repeat?.EndMode == "After" && dates.Count != repeat.Count)
+			throw Invalid("All occurrences must fit within the academic year. Reduce the repeat count or choose an earlier last date.");
+		if (dates.Count > 0 && endsWithYear && repeat is not null)
+		{
+			// Persist a finite rule so future calendar reads and notifications use the same cutoff.
+			repeat.Until = DateTime.ParseExact(dates[^1].Key, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+		}
+		return dates;
 	}
 
 	internal static TimeZoneInfo Validate(SchoolScheduleInput form)
@@ -32,7 +100,7 @@ internal static class SchoolScheduleRecurrence
 		if (repeat.Frequency is "Monthly" or "Yearly" && (repeat.MonthPattern is not ("Date" or "LastDay" or "Weekday") ||
 			(repeat.MonthPattern == "Weekday" && (repeat.Ordinal is not (-1 or 1 or 2 or 3 or 4) || repeat.Weekday is < 0 or > 6))))
 			throw Invalid("Choose a valid day or weekday of the month.");
-		if (repeat.EndMode is not ("OnDate" or "After" or "Never") ||
+		if (repeat.EndMode is not ("OnDate" or "After" or "AcademicYear" or "Never") ||
 			(repeat.EndMode == "After" && (repeat.Count is null or < 1 or > MaximumOccurrences)) ||
 			(repeat.EndMode == "OnDate" && (repeat.Until is null || repeat.Until.Value.Date < start.Date || repeat.Until > start.AddYears(10))))
 			throw Invalid("Select an end date within ten years or an occurrence count from 1 to 400.");
@@ -49,7 +117,7 @@ internal static class SchoolScheduleRecurrence
 		end = AsLocal(form.AllDay ? end.Date.AddDays(1) : end);
 		var duration = end - start;
 		var repeat = form.Repeat;
-		var lastDate = repeat?.EndMode == "OnDate" && repeat.Until is { } until && until.Date < through.Date
+		var lastDate = repeat is { EndMode: "OnDate" or "AcademicYear", Until: { } until } && until.Date < through.Date
 			? until.Date : through.Date;
 		var count = 0;
 		for (var date = start.Date; date <= lastDate; date = date.AddDays(1))

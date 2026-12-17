@@ -51,6 +51,44 @@ public partial class CommunicationAppService
 		return schoolDay >= year.StartDate.Date && schoolDay <= year.EndDate.Date;
 	}
 
+	private static void ValidateAnnouncementPublication(CommunicationCampaign campaign,
+		CommunicationAudienceDefinitionDto audience, bool hasChannels, DateTimeOffset now,
+		bool scheduleFuture, bool validateCompose)
+	{
+		var errors = new List<ValidationResult>();
+		if (validateCompose)
+		{
+			if (string.IsNullOrWhiteSpace(campaign.Title))
+				errors.Add(new ValidationResult("Enter a title.", ["title"]));
+			if (!campaign.AnnouncementTypeId.HasValue)
+				errors.Add(new ValidationResult("Select an announcement type.", ["type"]));
+			if (!Enum.IsDefined(campaign.ImportanceLevel))
+				errors.Add(new ValidationResult("Select a priority.", ["importance_level"]));
+			if (audience.AnnouncementAudienceMode is not ("AutoGroup" or "CustomGroup"))
+				errors.Add(new ValidationResult("Choose an audience mode.", ["audienceMode"]));
+			else if (audience.AnnouncementAudienceMode == "AutoGroup" && audience.AutoGroup?.Roles.Count is not > 0)
+				errors.Add(new ValidationResult("Select Parents, Staff, or Students.", ["autoGroup.roles"]));
+			else if (audience.AnnouncementAudienceMode == "CustomGroup" && audience.GroupIds.Count == 0)
+				errors.Add(new ValidationResult("Select at least one saved group.", ["audience"]));
+			if (!hasChannels)
+				errors.Add(new ValidationResult("Select at least one delivery channel.", ["notification_preferences"]));
+			if (string.IsNullOrWhiteSpace(AnnouncementFormatRenderer.PlainMessage(campaign.Body)))
+				errors.Add(new ValidationResult("Enter an announcement message.", ["description"]));
+		}
+		if (!campaign.ScheduledAt.HasValue || !scheduleFuture && campaign.ScheduledAt > now)
+			errors.Add(new ValidationResult(campaign.ScheduledAt.HasValue
+				? "Choose a publish time that has already arrived." : "Enter a publish date and time.", ["startDate"]));
+		var currentMinute = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMinute));
+		if (scheduleFuture && campaign.ScheduledAt < currentMinute)
+			errors.Add(new ValidationResult("Choose the current time or a future time.", ["startDate"]));
+		if (!campaign.DueAt.HasValue || campaign.DueAt <= now)
+			errors.Add(new ValidationResult(campaign.DueAt.HasValue
+				? "Choose a due time after the current time." : "Enter a due date and time.", ["endDate"]));
+
+		if (errors.Count > 0)
+			throw new AbpValidationException("Check the required announcement fields.", errors);
+	}
+
 	private static TimeZoneInfo GetAnnouncementSchoolTimeZone()
 	{
 		try

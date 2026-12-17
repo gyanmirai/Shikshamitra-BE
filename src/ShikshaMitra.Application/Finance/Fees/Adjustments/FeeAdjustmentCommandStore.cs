@@ -21,6 +21,8 @@ public class FeeAdjustmentCommandStore(
     ICurrentUser user,
     IClock clock) : ITransientDependency
 {
+    internal const string AuditEntityType = "adjustment_command_receipt";
+
     private static string Hash(object payload) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload))));
 
@@ -44,7 +46,7 @@ public class FeeAdjustmentCommandStore(
     public Task RecordAsync(string action, string key, object payload, Guid requestId,
         Guid studentId, Guid academicYearId) => events.InsertAsync(
             new FinanceAuditEvent(ReceiptId(action, key), tenant.Id, academicYearId,
-                "fees.adjustment", "adjustment_command_receipt", requestId, string.Empty,
+                "fees.adjustment", AuditEntityType, requestId, string.Empty,
                 action, studentId, null, null, null, user.GetId(), null, null,
                 clock.Now, "Adjustment command completed.", correlationId: Hash(payload)),
             autoSave: false);

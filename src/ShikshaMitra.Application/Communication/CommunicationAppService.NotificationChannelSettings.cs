@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Settings;
 using Volo.Abp;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.DependencyInjection;
 using Volo.Abp.SettingManagement;
 
 namespace ShikshaMitra.Application.Communication;
@@ -49,13 +51,8 @@ public partial class CommunicationAppService
 			}).ToList();
 	}
 
-	private async Task<CommunicationChannelType[]> ReadNotificationChannelsAsync()
-	{
-		var stored = await Settings.GetOrNullForTenantAsync(NotificationChannelSetting, CurrentTenant.GetId(), fallback: false);
-		return stored is null
-			? [CommunicationChannelType.InApp]
-			: JsonSerializer.Deserialize<CommunicationChannelType[]>(stored, JsonOptions) ?? [];
-	}
+	private Task<CommunicationChannelType[]> ReadNotificationChannelsAsync() =>
+		LazyServiceProvider.LazyGetRequiredService<ConfiguredCommunicationChannels>().ReadAsync();
 
 	private static List<CommunicationChannelType> SupportedNotificationChannels() =>
 		[CommunicationChannelType.Sms, CommunicationChannelType.InApp, CommunicationChannelType.WhatsApp, CommunicationChannelType.Email];
@@ -66,4 +63,21 @@ public partial class CommunicationAppService
 		CommunicationChannelType.Sms => "SMS",
 		_ => channel.ToString()
 	};
+}
+
+public sealed class ConfiguredCommunicationChannels(ISettingManager settings, ICurrentTenant tenant) : ITransientDependency
+{
+	private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+	{
+		Converters = { new JsonStringEnumConverter() }
+	};
+
+	internal async Task<CommunicationChannelType[]> ReadAsync()
+	{
+		var stored = await settings.GetOrNullForTenantAsync(ShikshaMitraSettingDefinitionProvider.NotificationChannels,
+			tenant.GetId(), fallback: false);
+		return stored is null
+			? [CommunicationChannelType.InApp]
+			: JsonSerializer.Deserialize<CommunicationChannelType[]>(stored, Json) ?? [];
+	}
 }

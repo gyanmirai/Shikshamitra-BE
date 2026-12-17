@@ -15,6 +15,9 @@ namespace ShikshaMitra.Application.Contracts.Groups;
 /// </summary>
 public class GroupDto : AuditedEntityDto<Guid>
 {
+    public Guid[] ExcludedStudentIds { get; set; } = [];
+    public Guid[] ExcludedEmployeeIds { get; set; } = [];
+
     public Guid TenantId { get; set; }
 
     /// <summary>
@@ -31,6 +34,8 @@ public class GroupDto : AuditedEntityDto<Guid>
     /// Optional description of the group
     /// </summary>
     public string? Description { get; set; }
+
+    public bool CanDelete { get; set; } = true;
 
     /// <summary>
     /// Rule-based selection configuration.

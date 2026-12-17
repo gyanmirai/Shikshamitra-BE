@@ -3356,36 +3356,99 @@ namespace ShikshaMitra.Migrations
 
             modelBuilder.Entity("ShikshaMitra.Academic.Examination.Settings.ReportCardTemplate", b =>
                 {
-                    b.Property<Guid>("Id").HasColumnType("uuid");
-                    b.Property<Guid?>("ActiveRevisionId").HasColumnType("uuid");
-                    b.Property<string>("ConcurrencyStamp").IsConcurrencyToken().IsRequired().HasMaxLength(40)
-                        .HasColumnType("character varying(40)").HasColumnName("ConcurrencyStamp");
-                    b.Property<DateTime>("CreationTime").HasColumnType("timestamp with time zone").HasColumnName("CreationTime");
-                    b.Property<Guid?>("CreatorId").HasColumnType("uuid").HasColumnName("CreatorId");
-                    b.Property<string>("DraftJson").IsRequired().HasColumnType("jsonb");
-                    b.Property<string>("ExtraProperties").IsRequired().HasColumnType("text").HasColumnName("ExtraProperties");
-                    b.Property<bool>("HasUnactivatedChanges").HasColumnType("boolean");
-                    b.Property<DateTime?>("LastModificationTime").HasColumnType("timestamp with time zone").HasColumnName("LastModificationTime");
-                    b.Property<Guid?>("LastModifierId").HasColumnType("uuid").HasColumnName("LastModifierId");
-                    b.Property<Guid>("StandardId").HasColumnType("uuid");
-                    b.Property<Guid>("TenantId").HasColumnType("uuid").HasColumnName("TenantId");
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ActiveRevisionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("DraftJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("HasUnactivatedChanges")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<Guid>("StandardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
                     b.HasKey("Id");
-                    b.HasIndex("TenantId", "StandardId").IsUnique().HasDatabaseName("IX_ReportCardTemplates_TenantId_StandardId");
+
+                    b.HasIndex("TenantId", "StandardId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReportCardTemplates_TenantId_StandardId");
+
                     b.ToTable("academic_ReportCardTemplates", (string)null);
                 });
 
             modelBuilder.Entity("ShikshaMitra.Academic.Examination.Settings.ReportCardTemplateRevision", b =>
                 {
-                    b.Property<Guid>("Id").HasColumnType("uuid");
-                    b.Property<DateTime>("ActivatedAt").HasColumnType("timestamp with time zone");
-                    b.Property<Guid>("ActivatedById").HasColumnType("uuid");
-                    b.Property<string>("GroupsJson").IsRequired().HasColumnType("jsonb");
-                    b.Property<int>("Number").HasColumnType("integer");
-                    b.Property<string>("SourceDraftStamp").IsRequired().HasMaxLength(40).HasColumnType("character varying(40)");
-                    b.Property<Guid>("TemplateId").HasColumnType("uuid");
-                    b.Property<Guid>("TenantId").HasColumnType("uuid").HasColumnName("TenantId");
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("ActivatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ActivatedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("GroupsJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("Number")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SourceDraftStamp")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
                     b.HasKey("Id");
-                    b.HasIndex("TemplateId", "Number").IsUnique().HasDatabaseName("IX_ReportCardTemplateRevisions_TemplateId_Number");
+
+                    b.HasIndex("TemplateId", "Number")
+                        .IsUnique()
+                        .HasDatabaseName("IX_ReportCardTemplateRevisions_TemplateId_Number");
+
                     b.ToTable("academic_ReportCardTemplateRevisions", (string)null);
                 });
 
@@ -9414,6 +9477,52 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("WhatsAppTemplateBindings", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.Communication.SchoolSchedule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<Guid[]>("CoOrganizerIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Details")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.PrimitiveCollection<Guid[]>("InviteeUserIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<Guid>("OrganizerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Scheduled")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<string>("Version")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "CreatedAt");
+
+                    b.ToTable("SchoolSchedules", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.Communication.Settings.CommunicationPriority", b =>
                 {
                     b.Property<Guid>("Id")
@@ -9512,23 +9621,6 @@ namespace ShikshaMitra.Migrations
                         .HasFilter("\"IsDeleted\" = FALSE");
 
                     b.ToTable("CommunicationPriorities", (string)null);
-                });
-
-            modelBuilder.Entity("ShikshaMitra.Communication.SchoolSchedule", b =>
-                {
-                    b.Property<Guid>("Id").HasColumnType("uuid");
-                    b.Property<Guid>("AcademicYearId").HasColumnType("uuid");
-                    b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
-                    b.PrimitiveCollection<Guid[]>("CoOrganizerIds").IsRequired().HasColumnType("uuid[]");
-                    b.Property<string>("Details").IsRequired().HasColumnType("jsonb");
-                    b.PrimitiveCollection<Guid[]>("InviteeUserIds").IsRequired().HasColumnType("uuid[]");
-                    b.Property<Guid>("OrganizerId").HasColumnType("uuid");
-                    b.Property<bool>("Scheduled").HasColumnType("boolean");
-                    b.Property<Guid?>("TenantId").HasColumnType("uuid");
-                    b.Property<string>("Version").IsConcurrencyToken().IsRequired().HasMaxLength(32).HasColumnType("character varying(32)");
-                    b.HasKey("Id");
-                    b.HasIndex("TenantId", "AcademicYearId", "CreatedAt");
-                    b.ToTable("SchoolSchedules");
                 });
 
             modelBuilder.Entity("ShikshaMitra.Communication.UsageLedgerEntry", b =>
@@ -23343,6 +23435,83 @@ namespace ShikshaMitra.Migrations
                     b.ToTable("HR_WorkCalendarPolicies", (string)null);
                 });
 
+            modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.AppraisalCycle", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AcademicYearId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<string>("CriteriaJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("DeleterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("DeleterId");
+
+                    b.Property<DateTime?>("DeletionTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("DeletionTime");
+
+                    b.Property<DateOnly>("EndsOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("IsDeleted");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateOnly>("StartsOn")
+                        .HasColumnType("date");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "AcademicYearId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("AppAppraisalCycles", (string)null);
+                });
+
             modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.ClassroomObservation", b =>
                 {
                     b.Property<Guid>("Id")
@@ -24554,6 +24723,123 @@ namespace ShikshaMitra.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("AppSchoolCpdSessions", (string)null);
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.StaffAppraisal", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ConcurrencyStamp")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("ConcurrencyStamp");
+
+                    b.Property<string>("CorrectedRatingsJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("CreationTime");
+
+                    b.Property<Guid?>("CreatorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("CreatorId");
+
+                    b.Property<Guid>("CycleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("DeleterId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("DeleterId");
+
+                    b.Property<DateTime?>("DeletionTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("DeletionTime");
+
+                    b.Property<string>("DevelopmentPlan")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("EmployeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EmployeeUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ExtraProperties")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("ExtraProperties");
+
+                    b.Property<string>("Feedback")
+                        .HasColumnType("text");
+
+                    b.Property<string>("HistoryJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("IsDeleted");
+
+                    b.Property<DateTime?>("LastModificationTime")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("LastModificationTime");
+
+                    b.Property<Guid?>("LastModifierId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("LastModifierId");
+
+                    b.Property<Guid?>("PublisherUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RatingsJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Reflection")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Resolution")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Response")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ReviewerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReviewerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("TenantId");
+
+                    b.Property<decimal?>("WeightedScore")
+                        .HasPrecision(3, 2)
+                        .HasColumnType("numeric(3,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TenantId", "CycleId", "EmployeeId")
+                        .IsUnique();
+
+                    b.HasIndex("TenantId", "EmployeeId", "Status");
+
+                    b.HasIndex("TenantId", "ReviewerId", "Status");
+
+                    b.ToTable("AppStaffAppraisals", (string)null);
                 });
 
             modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.TeacherCpdClaim", b =>
@@ -48824,6 +49110,16 @@ namespace ShikshaMitra.Migrations
                     b.HasOne("ShikshaMitra.HR.ProfessionalManagement.SchoolCpdPeriod", null)
                         .WithMany()
                         .HasForeignKey("TenantId", "PeriodId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("ShikshaMitra.HR.ProfessionalManagement.StaffAppraisal", b =>
+                {
+                    b.HasOne("ShikshaMitra.HR.ProfessionalManagement.AppraisalCycle", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "CycleId")
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();

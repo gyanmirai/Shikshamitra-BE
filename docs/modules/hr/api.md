@@ -589,6 +589,29 @@ The appraisal section is unavailable after retirement of the legacy appraisal wo
 Payroll uses saved snapshots for the current IST month, regardless of the attendance date.
 Each module failure produces a Failed state with a null payload without blocking independent sections.
 
+### Staff appraisals
+
+Use `/api/hr/professional-management/appraisals` with the exact tenant actions under `HR.PerformanceManagement.Appraisal`.
+The HR visibility prerequisite applies to grants.
+No coaching enrollment, legacy outcome permission or pilot tenant setting gives access.
+
+| Method and relative path | Required action and scope |
+| --- | --- |
+| GET `/years` | Any appraisal action with concrete HR scope |
+| GET `/staff`, POST `/cycles` | Manage within the selected academic year and employee scope |
+| GET `/reviews`, GET `/reviews/{id}` | Own Self, assigned Review, independent Manage or eligible Resolve for disputed and resolved cases |
+| POST `/reviews/{id}/reflect`, `/respond` | Self on the named employee account |
+| POST `/reviews/{id}/review` | Review on the named reviewer account with current access to the subject |
+| POST `/reviews/{id}/reassign`, `/publish` | Manage independently of both participants |
+| POST `/reviews/{id}/resolve` | Resolve independently of both participants and the publisher |
+
+Staff and review lists accept `academicYearId`, `search`, `skipCount` and `maxResultCount` up to 100 per page.
+Reviews also accept `cycleId` and the exact status name.
+Send date-only ISO values for the period and the current `expectedRevision` on each transition.
+Reload after a conflict and reconfirm the action.
+Review details exclude unpublished scores, evidence, feedback and development plans from the subject.
+Do not place identifiable student information in evidence.
+
 ### Teacher performance pilot
 
 The application exposes the pilot at `/api/hr/professional-management/pilot`.

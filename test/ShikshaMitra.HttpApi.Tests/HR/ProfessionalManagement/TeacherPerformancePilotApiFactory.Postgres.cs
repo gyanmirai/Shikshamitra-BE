@@ -51,6 +51,19 @@ internal sealed class TeacherPilotWriteProbe : DbCommandInterceptor
 	private TaskCompletionSource writing = Signal();
 	private TaskCompletionSource contending = Signal();
 	private TaskCompletionSource released = Signal();
+	private int commands;
+	private string? racePrefix;
+	private TaskCompletionSource raceReady = Signal();
+	private int arrivals;
+
+	public int Commands => Volatile.Read(ref commands);
+
+	public void RacePair(string prefix)
+	{
+		raceReady = Signal();
+		arrivals = 0;
+		racePrefix = prefix;
+	}
 
 	public Task Writing => writing.Task;
 	public Task Contending => contending.Task;
@@ -71,6 +84,15 @@ internal sealed class TeacherPilotWriteProbe : DbCommandInterceptor
 		CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
 	{
 		BeforeCommand(command);
+		if (racePrefix is { } prefix && command.CommandText.Contains(prefix, StringComparison.Ordinal))
+		{
+			if (Interlocked.Increment(ref arrivals) == 2)
+			{
+				racePrefix = null;
+				raceReady.TrySetResult();
+			}
+			await raceReady.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
+		}
 		if (command.CommandText.Contains("INSERT INTO \"AppTeacherPilotCohorts\"", StringComparison.Ordinal) &&
 			Interlocked.Exchange(ref blockFirstInsert, 0) == 1)
 		{
@@ -89,6 +111,7 @@ internal sealed class TeacherPilotWriteProbe : DbCommandInterceptor
 
 	private void BeforeCommand(DbCommand command)
 	{
+		Interlocked.Increment(ref commands);
 		if (writing.Task.IsCompleted && (command.CommandText.Contains("FROM \"AppTeacherPilotCohorts\"", StringComparison.Ordinal) ||
 			command.CommandText.Contains("pg_advisory_xact_lock", StringComparison.Ordinal)))
 			contending.TrySetResult();

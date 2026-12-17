@@ -107,7 +107,7 @@ public static class ApiProblemDetailsMapper
 			Finance.Accounts.Reconciliation.ReconciliationErrorCodes.AlreadyRejected or
 			Finance.Accounts.Reconciliation.ReconciliationErrorCodes.TerminalStatus => StatusCodes.Status409Conflict,
 			HRErrorCodes.WorkShiftReferenced or HRErrorCodes.ShiftAssignmentProtected => StatusCodes.Status409Conflict,
-			TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
+			AppraisalErrors.Conflict or TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
 			HRErrorCodes.PayrollPreviewStale or HRErrorCodes.PayrollPreviewNotReady => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveYearEndSettlementReviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveYearEndSettlementScopeRequired => StatusCodes.Status403Forbidden,

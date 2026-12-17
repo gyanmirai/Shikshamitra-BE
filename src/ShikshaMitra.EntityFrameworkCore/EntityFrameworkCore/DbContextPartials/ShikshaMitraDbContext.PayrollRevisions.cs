@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Setup;
 using ShikshaMitra.Library.Shared;
 using Volo.Abp.MultiTenancy;
@@ -87,6 +88,8 @@ public partial class ShikshaMitraDbContext
 	internal static bool IsPayrollInput(object entity, Type? entityType = null)
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
+		// Formal appraisals have no compensation side effects and must not invalidate a payroll preview.
+		if (entity is AppraisalCycle or StaffAppraisal) return false;
 		if (entity is LeaveYearEndSettlementRun) return false;
 		if (entity is LeaveYearEndSettlementItem settlement)
 			return settlement.Status == LeaveYearEndSettlementItemStatus.Finalized;

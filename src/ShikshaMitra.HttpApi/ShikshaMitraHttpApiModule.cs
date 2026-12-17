@@ -44,6 +44,9 @@ public class ShikshaMitraHttpApiModule : AbpModule
 			options.Map("Students:Records:CertificateTemplateDraftRequired", System.Net.HttpStatusCode.Conflict);
 			options.Map("Students:Records:CertificateTemplatePublishedRequired", System.Net.HttpStatusCode.Conflict);
 			options.Map("Students:Records:CertificatePreviewStale", System.Net.HttpStatusCode.Conflict);
+			options.Map(HR.ProfessionalManagement.AppraisalErrors.IneligibleAssignment, System.Net.HttpStatusCode.BadRequest);
+			options.Map(HR.ProfessionalManagement.AppraisalErrors.InvalidInput, System.Net.HttpStatusCode.BadRequest);
+			options.Map(HR.ProfessionalManagement.AppraisalErrors.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.InvalidInput, System.Net.HttpStatusCode.BadRequest);
 			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Conflict, System.Net.HttpStatusCode.Conflict);
 			options.Map(HR.ProfessionalManagement.TeacherPilotErrors.Paused, System.Net.HttpStatusCode.Conflict);

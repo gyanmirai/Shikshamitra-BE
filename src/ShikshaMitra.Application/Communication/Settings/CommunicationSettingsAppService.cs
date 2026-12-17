@@ -5,7 +5,6 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Application.Contracts.Communication.Settings;
 using ShikshaMitra.Communication.AnnouncementTypes;
 using ShikshaMitra.HR.Calendar.EventTypes;
-using ShikshaMitra.HR.Calendar.HolidayTypes;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -23,8 +22,6 @@ namespace ShikshaMitra.Communication.Settings;
 public class CommunicationSettingsAppService(
     IRepository<AnnouncementType, Guid> announcements,
     IRepository<EventType, Guid> events,
-    IRepository<HolidayType, Guid> holidays,
-    IRepository<CommunicationPriority, Guid> priorities,
     ICommunicationSettingsLock settingsLock) : ApplicationService, ICommunicationSettingsAppService
 {
     public async Task<PagedResultDto<CommunicationSettingDto>> ListAsync(
@@ -63,12 +60,11 @@ public class CommunicationSettingsAppService(
     public async Task<CommunicationSettingDto> CreateAsync(string kind, CommunicationSettingInput input)
     {
         var catalog = await BeginWriteAsync(kind, PermissionAction.Add);
-        var values = Validate(kind, input);
-        await CheckUniqueNameAsync(catalog, Guid.Empty, values.Key);
+        var values = Validate(input);
+        await CheckUniqueNameAsync(catalog, kind, Guid.Empty, values.Key);
         var entry = catalog.Create(values);
-        entry.IsActive = input.IsActive;
-        entry.IsDefault = entry.IsActive && !await AsyncExecuter.AnyAsync(
-            (await catalog.QueryAsync()).Where(x => x.IsActive));
+        entry.IsActive = true;
+        entry.IsDefault = !await AsyncExecuter.AnyAsync(await catalog.QueryAsync());
         await catalog.InsertAsync(entry);
         return await ReadResultAsync(catalog, entry.Id);
     }
@@ -80,8 +76,8 @@ public class CommunicationSettingsAppService(
         var entry = await catalog.GetAsync(id);
         var savedName = await AsyncExecuter.FirstAsync(
             (await catalog.QueryAsync()).Where(x => x.Id == id).Select(x => x.Name));
-        var values = Validate(kind, input, savedName);
-        await CheckUniqueNameAsync(catalog, id, values.Key);
+        var values = Validate(input, savedName);
+        await CheckUniqueNameAsync(catalog, kind, id, values.Key);
         catalog.Update(entry, values);
         await catalog.SaveAsync(entry);
         return await ReadResultAsync(catalog, id);
@@ -95,20 +91,10 @@ public class CommunicationSettingsAppService(
         if (!entry.IsActive) return;
 
         var archiveReason = CommunicationSettingRules.ArchiveReason(reason);
-        var replacementId = entry.IsDefault
-            ? await AsyncExecuter.FirstOrDefaultAsync((await catalog.QueryAsync())
-                .Where(x => x.Id != id && x.IsActive)
-                .OrderBy(x => x.NormalizedName).ThenBy(x => x.Id)
-                .Select(x => (Guid?)x.Id))
-            : null;
         entry.SetProperty(CommunicationSettingRules.ArchiveReasonProperty, archiveReason);
         entry.IsDefault = false;
         entry.IsActive = false;
         await catalog.SaveAsync(entry);
-        if (replacementId.HasValue)
-        {
-            await ReplaceDefaultAsync(catalog, await catalog.GetAsync(replacementId.Value));
-        }
     }
 
     [UnitOfWork(true)]
@@ -118,9 +104,9 @@ public class CommunicationSettingsAppService(
         var entry = await catalog.GetAsync(id);
         if (entry.IsActive) return;
 
-        await CheckUniqueNameAsync(catalog, id, entry.NormalizedName);
+        await CheckUniqueNameAsync(catalog, kind, id, entry.NormalizedName);
         entry.IsDefault = !await AsyncExecuter.AnyAsync(
-            (await catalog.QueryAsync()).Where(x => x.Id != id && x.IsActive));
+            (await catalog.QueryAsync()).Where(x => x.Id != id && x.IsActive && x.IsDefault));
         entry.IsActive = true;
         entry.RemoveProperty(CommunicationSettingRules.ArchiveReasonProperty);
         await catalog.SaveAsync(entry);
@@ -131,11 +117,18 @@ public class CommunicationSettingsAppService(
     {
         var catalog = await BeginWriteAsync(kind, PermissionAction.Add);
         var entry = await catalog.GetAsync(id);
+        if (entry.IsActive && entry.IsDefault) return;
+        await MakeDefaultAsync(catalog, entry);
+        await catalog.SaveAsync(entry);
+    }
+
+    private async Task MakeDefaultAsync(Catalog catalog, ICommunicationSetting entry)
+    {
         if (!entry.IsActive) throw new BusinessException(CommunicationSettingRules.Archived);
         if (entry.IsDefault) return;
 
         var oldDefaultId = await AsyncExecuter.FirstOrDefaultAsync(
-            (await catalog.QueryAsync()).Where(x => x.IsDefault).Select(x => (Guid?)x.Id));
+            (await catalog.QueryAsync()).Where(x => x.IsActive && x.IsDefault).Select(x => (Guid?)x.Id));
         if (oldDefaultId.HasValue)
         {
             var oldDefault = await catalog.GetAsync(oldDefaultId.Value);
@@ -143,7 +136,7 @@ public class CommunicationSettingsAppService(
             await catalog.SaveAsync(oldDefault);
         }
 
-        await ReplaceDefaultAsync(catalog, entry);
+        entry.IsDefault = true;
     }
 
     [UnitOfWork(true)]
@@ -151,7 +144,7 @@ public class CommunicationSettingsAppService(
     {
         var catalog = await BeginWriteAsync(kind, PermissionAction.Delete);
         var entry = await catalog.GetAsync(id);
-        if (entry.HasBeenUsed || IsSystemEntry(entry))
+        if (entry.HasBeenUsed)
         {
             throw new BusinessException(CommunicationSettingRules.InUse);
         }
@@ -169,7 +162,7 @@ public class CommunicationSettingsAppService(
         var catalog = CatalogFor(kind);
         await AuthorizationService.CheckAsync(action == PermissionAction.Add
             ? catalog.Permissions.Add : catalog.Permissions.Delete);
-        await settingsLock.AcquireAsync(TenantId(), kind);
+        await settingsLock.AcquireAsync(TenantId(), kind == "meeting-types" ? "event-types" : kind);
         return catalog;
     }
 
@@ -198,10 +191,14 @@ public class CommunicationSettingsAppService(
         await catalog.SaveAsync(entry);
     }
 
-    private async Task CheckUniqueNameAsync(Catalog catalog, Guid id, string key)
+    private async Task CheckUniqueNameAsync(Catalog catalog, string kind, Guid id, string key)
     {
-        if (await AsyncExecuter.AnyAsync(
-            (await catalog.QueryAsync()).Where(x => x.Id != id && x.NormalizedName == key)))
+        var tenant = TenantId();
+        var exists = kind is "event-types" or "meeting-types"
+            ? await events.AnyAsync(x => x.TenantId == tenant && x.Id != id && x.NormalizedName == key)
+            : await AsyncExecuter.AnyAsync(
+                (await catalog.QueryAsync()).Where(x => x.Id != id && x.NormalizedName == key));
+        if (exists)
         {
             throw new BusinessException("CommunicationSettings:DuplicateName");
         }
@@ -213,17 +210,12 @@ public class CommunicationSettingsAppService(
         return ToDto(entry);
     }
 
-    private static bool IsSystemEntry(ICommunicationSetting entry) =>
-        entry is EventType { IsMeeting: true } or CommunicationPriority { LegacyLevel: not null };
-
     private static CommunicationSettingDto ToDto(Entry entry)
     {
-        var canDelete = !entry.HasBeenUsed && !entry.IsSystem;
-        var blockedReason = entry.HasBeenUsed ? "This entry has been used and can only be archived."
-            : entry.IsSystem ? "This entry is used by the system and can only be archived." : null;
+        var blockedReason = entry.HasBeenUsed ? "This entry has been used and can only be archived." : null;
 
         return new(entry.Id, entry.Name, entry.Description, entry.IsActive, entry.IsDefault,
-            entry.BadgeColor, canDelete, blockedReason);
+            !entry.HasBeenUsed, blockedReason);
     }
 
     private Guid TenantId() => CurrentTenant.Id
@@ -241,45 +233,38 @@ public class CommunicationSettingsAppService(
                 x => new Entry { Id = x.Id, Name = x.AnnouncementTypeName, NormalizedName = x.NormalizedName, Description = x.Description, IsActive = x.IsActive, IsDefault = x.IsDefault, HasBeenUsed = x.HasBeenUsed },
                 v => new AnnouncementType(GuidGenerator.Create(), tenant, null, v.Name, v.Description),
                 (x, v) => x.Update(v.Name, v.Description, x.Color)),
-            "event-types" => new Catalog<EventType>(events,
+            "event-types" => EventCatalog(tenant, false,
                 new(Permissions.Settings_EventType.View, Permissions.Settings_EventType.Add,
-                    Permissions.Settings_EventType.Delete),
-                x => x.TenantId == tenant,
-                x => new Entry { Id = x.Id, Name = x.Name, NormalizedName = x.NormalizedName, Description = x.Description, IsActive = x.IsActive, IsDefault = x.IsDefault, HasBeenUsed = x.HasBeenUsed, IsSystem = x.IsMeeting },
-                v => EventType.Create(tenant, v.Name, CommunicationSettingRules.NeutralColor, v.Description),
-                (x, v) => x.UpdateSettingDetails(v.Name, v.Description)),
-            "holiday-types" => new Catalog<HolidayType>(holidays,
-                new(Permissions.Settings_HolidayType.View, Permissions.Settings_HolidayType.Add,
-                    Permissions.Settings_HolidayType.Delete),
-                x => x.TenantId == tenant,
-                x => new Entry { Id = x.Id, Name = x.Name, NormalizedName = x.NormalizedName, Description = x.Description, IsActive = x.IsActive, IsDefault = x.IsDefault, HasBeenUsed = x.HasBeenUsed },
-                v => HolidayType.Create(GuidGenerator.Create(), v.Name,
-                    CommunicationSettingRules.NeutralColor, v.Description, tenant),
-                (x, v) => x.UpdateSettingDetails(v.Name, v.Description)),
-            "priorities" => new Catalog<CommunicationPriority>(priorities,
-                new(Permissions.Settings_Priority.View, Permissions.Settings_Priority.Add,
-                    Permissions.Settings_Priority.Delete),
-                x => x.TenantId == tenant,
-                x => new Entry { Id = x.Id, Name = x.Name, NormalizedName = x.NormalizedName, Description = x.Description, IsActive = x.IsActive, IsDefault = x.IsDefault, HasBeenUsed = x.HasBeenUsed, IsSystem = x.LegacyLevel != null, BadgeColor = x.BadgeColor },
-                v => new CommunicationPriority(GuidGenerator.Create(), tenant, v.Name,
-                    v.Description, v.BadgeColor),
-                (x, v) => x.Update(v.Name, v.Description, v.BadgeColor)),
+                    Permissions.Settings_EventType.Delete)),
+            "meeting-types" => EventCatalog(tenant, true,
+                new(Permissions.Settings_MeetingType.View, Permissions.Settings_MeetingType.Add,
+                    Permissions.Settings_MeetingType.Delete)),
             _ => throw new EntityNotFoundException()
         };
     }
 
-    private static Values Validate(string kind, CommunicationSettingInput input, string? savedName = null)
+    private Catalog EventCatalog(Guid tenant, bool isMeeting, Access permissions) =>
+        new Catalog<EventType>(events, permissions,
+            x => x.TenantId == tenant && x.IsMeeting == isMeeting,
+            x => new Entry
+            {
+                Id = x.Id, Name = x.Name, NormalizedName = x.NormalizedName, Description = x.Description,
+                IsActive = x.IsActive, IsDefault = x.IsDefault, HasBeenUsed = x.HasBeenUsed
+            },
+            v => EventType.Create(tenant, v.Name, CommunicationSettingRules.NeutralColor, v.Description, isMeeting),
+            (x, v) => x.UpdateSettingDetails(v.Name, v.Description));
+
+    private static Values Validate(CommunicationSettingInput input, string? savedName = null)
     {
         var name = input.Name == savedName && savedName is not null
             ? savedName
             : CommunicationSettingRules.Name(input.Name);
-        return new(name, CommunicationSettingRules.Key(name), CommunicationSettingRules.Description(input.Description),
-            kind == "priorities" ? CommunicationSettingRules.BadgeColor(input.BadgeColor) : null);
+        return new(name, CommunicationSettingRules.Key(name), CommunicationSettingRules.Description(input.Description));
     }
 
     private enum PermissionAction { Add, Delete }
     private sealed record Access(string View, string Add, string Delete);
-    private sealed record Values(string Name, string Key, string? Description, string? BadgeColor);
+    private sealed record Values(string Name, string Key, string? Description);
     private sealed class Entry
     {
         public Guid Id { get; init; }
@@ -289,8 +274,6 @@ public class CommunicationSettingsAppService(
         public bool IsActive { get; init; }
         public bool IsDefault { get; init; }
         public bool HasBeenUsed { get; init; }
-        public bool IsSystem { get; init; }
-        public string? BadgeColor { get; init; }
     }
 
     private abstract class Catalog(Access permissions)

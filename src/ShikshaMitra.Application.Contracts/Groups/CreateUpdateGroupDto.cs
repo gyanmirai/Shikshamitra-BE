@@ -45,6 +45,10 @@ public sealed record GroupAudiencePreviewDto(int StudentCount, int EmployeeCount
 
 public class GroupAudienceDto : IValidatableObject
 {
+    // Omitted values retain exclusions on updates from older clients.
+    public List<Guid>? ExcludedStudentIds { get; set; }
+    public List<Guid>? ExcludedEmployeeIds { get; set; }
+
     /// <summary>
     /// Rule-based selection configuration.
     /// All users matching the criteria are automatically included.

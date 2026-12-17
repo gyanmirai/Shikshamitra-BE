@@ -11,10 +11,12 @@ public interface ICommunicationAppService : IApplicationService
 	Task<CommunicationDashboardDto> GetDashboardAsync(Guid? academicYearId = null);
 
 	Task<PagedResultDto<CommunicationCampaignDto>> GetCampaignsAsync(GetCommunicationCampaignListRequestDto input);
+	Task<AnnouncementWorklistResult> GetAnnouncementWorklistAsync(AnnouncementWorklistRequest input);
 	Task<CommunicationCampaignDto> GetCampaignAsync(Guid id, Guid? academicYearId = null);
 	Task<CommunicationCampaignDto> CreateCampaignAsync(CreateUpdateCommunicationCampaignDto input);
 	Task<CommunicationCampaignDto> UpdateCampaignAsync(Guid id, CreateUpdateCommunicationCampaignDto input);
 	Task DeleteCampaignAsync(Guid id, Guid? academicYearId = null);
+	Task RemoveAnnouncementAsync(Guid id, string reason, Guid? academicYearId = null);
 	Task<PagedResultDto<CommunicationGroupAudienceDto>> GetGroupAudienceAsync(CommunicationAcademicAudienceRequestDto input);
 	Task<PagedResultDto<CommunicationStudentAudienceDto>> GetStudentAudienceAsync(CommunicationAcademicAudienceRequestDto input);
 	Task<List<CommunicationOptionDto>> GetNotificationChannelOptionsAsync(Guid academicYearId);
@@ -27,6 +29,8 @@ public interface ICommunicationAppService : IApplicationService
 	Task<CommunicationCampaignDto> ApproveCampaignAsync(Guid id, CommunicationApprovalDto input);
 	Task<CommunicationCampaignDto> RejectCampaignAsync(Guid id, CommunicationApprovalDto input);
 	Task<CommunicationCampaignDto> PublishCampaignAsync(Guid id, Guid? academicYearId = null);
+	Task<CommunicationCampaignDto> PublishAnnouncementNowAsync(Guid id, Guid? academicYearId = null);
+	Task<CommunicationCampaignDto> ScheduleAnnouncementAsync(Guid id, Guid? academicYearId = null);
 	Task<CommunicationCampaignDto> CancelCampaignAsync(Guid id);
 	Task<CommunicationCampaignDto> CloneCampaignAsync(Guid id, Guid? academicYearId = null);
 

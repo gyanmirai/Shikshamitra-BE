@@ -12,6 +12,7 @@ public class FeeStructureSummaryDto
  public FeeStructureStatus Status { get; set; }
  public string ConcurrencyStamp { get; set; } = string.Empty;
  public int RevisionNumber { get; set; }
+	public Guid RevisionRootId { get; set; }
  public bool IsClassDefault { get; set; }
 }
 

@@ -92,7 +92,13 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         var published = await _feeStructures.PublishAsync(saved.Id, new() { ConcurrencyStamp = saved.ConcurrencyStamp });
 
         published.Name.ShouldBe(original.Name);
-        (await _feeStructures.GetSummariesAsync(standard)).Single(row => row.IsClassDefault).Id.ShouldBe(published.Id);
+        var defaultSummary = (await _feeStructures.GetSummariesAsync(standard)).Single(row => row.IsClassDefault);
+        defaultSummary.Id.ShouldBe(published.Id);
+        defaultSummary.RevisionRootId.ShouldBe(original.RevisionRootId);
+        defaultSummary.RevisionNumber.ShouldBe(published.RevisionNumber);
+        (await Should.ThrowAsync<BusinessException>(() => _feeStructures.SetClassDefaultAsync(standard,
+            new() { StructureId = original.Id, ExpectedStructureId = published.Id })))
+            .Code.ShouldBe(FeeStructureErrorCodes.DefaultRequiresPublication);
         (await GetRequiredService<IRepository<FeeStructure, Guid>>().GetAsync(original.Id)).FeeStructureDetails.Single().Amount.ShouldBe(original.FeeHeads.Single().Amount);
     }
 

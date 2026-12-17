@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Communication;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
+using Volo.Abp.Content;
 using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Controllers.Communication;
@@ -20,15 +21,16 @@ public class SchoolScheduleController(ISchoolScheduleAppService service) : AbpCo
 	public async Task<object> GetManageAccessAsync(Guid academicYearId) => new { CanManage = await service.CanManageAsync(academicYearId) };
 
 	[HttpGet("categories")]
-	public Task<List<CommunicationGroupAudienceDto>> GetCategoriesAsync(Guid academicYearId, string kind) => service.GetCategoriesAsync(academicYearId, kind);
+	public Task<List<SchoolScheduleCategoryDto>> GetCategoriesAsync(Guid academicYearId, string kind) => service.GetCategoriesAsync(academicYearId, kind);
 
 	[HttpGet("staff")]
 	public Task<List<CommunicationGroupAudienceDto>> FindStaffAsync(Guid academicYearId, string? search) => service.FindStaffAsync(academicYearId, search);
 
 	[HttpGet]
 	public Task<SchoolScheduleWorkspaceResult> GetListAsync(Guid academicYearId, int skipCount = 0, int maxResultCount = 10,
-		string? status = null, string? search = null, string? sort = null, bool descending = false) =>
-		service.GetListAsync(academicYearId, skipCount, maxResultCount, status, search, sort, descending);
+		string? status = null, string? search = null, string? sort = null, bool descending = false,
+		[FromQuery] AcademicAudienceFilter? academicScope = null, string? columnFilters = null) =>
+		service.GetListAsync(academicYearId, skipCount, maxResultCount, status, search, sort, descending, academicScope, columnFilters);
 
 	[HttpGet("calendar")]
 	public Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTime from, DateTime to) => service.GetCalendarAsync(academicYearId, from, to);
@@ -65,8 +67,8 @@ public class SchoolScheduleController(ISchoolScheduleAppService service) : AbpCo
 	[RequestSizeLimit(6 * 1024 * 1024)]
 	public async Task<SchoolScheduleAttachment> UploadAsync(Guid id, [FromQuery] Guid academicYearId, IFormFile file)
 	{
-		await using var content = file.OpenReadStream();
-		return await service.UploadAsync(id, academicYearId, file.FileName, file.Length, content);
+		using var content = new RemoteStreamContent(file.OpenReadStream(), file.FileName, file.ContentType, file.Length);
+		return await service.UploadAsync(id, academicYearId, content);
 	}
 
 	[HttpGet("{id:guid}/files/{attachmentId:guid}")]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using ShikshaMitra.Common.Files;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 
@@ -21,7 +22,10 @@ public sealed record NotificationInboxItemDto(Guid Id, string Title, string Body
 	public Guid? StudentId { get; init; }
 	public string? EventKey { get; init; }
 	public DateOnly? SchoolDate { get; init; }
+	public bool HasAnnouncementDocuments { get; init; }
 }
+
+public sealed record AnnouncementNotificationDocumentDto(int Index, string Name, string? ContentType, long? SizeInBytes);
 
 public sealed record StudentNotificationRecordDto(string SourceType, string StudentName, DateOnly Date, string Status,
 	DateOnly? EndDate = null, string? DecisionReason = null);
@@ -49,6 +53,8 @@ public interface INotificationInboxAppService : IApplicationService
 	Task<NotificationUnreadCountDto> GetUnreadCountAsync(CancellationToken cancellationToken = default);
 	Task<StudentNotificationRecordDto> GetStudentRecordAsync(Guid id, CancellationToken cancellationToken = default);
 	Task<FinanceNotificationRecordDto> GetFinanceRecordAsync(Guid id, CancellationToken cancellationToken = default);
+	Task<IReadOnlyList<AnnouncementNotificationDocumentDto>> GetAnnouncementDocumentsAsync(Guid id, CancellationToken cancellationToken = default);
+	Task<FileDownloadResult> DownloadAnnouncementDocumentAsync(Guid id, int index, CancellationToken cancellationToken = default);
 	Task<NotificationInboxItemDto> MarkReadAsync(Guid id, CancellationToken cancellationToken = default);
 	Task<NotificationInboxItemDto> AcknowledgeAsync(Guid id, CancellationToken cancellationToken = default);
 }

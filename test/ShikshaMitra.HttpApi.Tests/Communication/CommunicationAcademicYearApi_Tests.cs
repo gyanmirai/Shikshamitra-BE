@@ -6,12 +6,17 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Controllers.Communication;
+using ShikshaMitra.Groups;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Onboarding.AcademicYears;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.Divisions;
+using ShikshaMitra.TenantSettings.EducationBoards;
 using Shouldly;
+using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -29,12 +34,110 @@ public class CommunicationAcademicYearApi_Tests(ShikshaMitraApiTestFactory facto
 		var yearId = Guid.NewGuid();
 
 		using var announcements = await Client.GetAsync($"/api/announcements?academicYearId={yearId}");
+		using var worklist = await Client.GetAsync($"/api/announcements/worklist?academicYearId={yearId}");
 		using var students = await Client.GetAsync($"/api/communication/campaigns/audience/students?academicYearId={yearId}");
 
 		announcements.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		worklist.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		students.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using var groups = await Client.GetAsync($"/api/communication/campaigns/audience/groups?academicYearId={yearId}");
 		groups.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	public async Task Worklists_filter_academic_audiences_before_counting_and_paging()
+	{
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var marker = Guid.NewGuid().ToString("N");
+		Guid yearId;
+		Guid boardId;
+		Guid mediumId;
+		Guid classId;
+		Guid divisionId;
+		Guid firstMatch;
+		Guid secondMatch;
+		Guid groupId;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var years = services.GetRequiredService<IAcademicYearRepository>();
+			var year = await services.GetRequiredService<AcademicYearManager>()
+				.CreateAsync("Announcement worklist " + marker, new DateTime(2090, 1, 1), new DateTime(2090, 12, 31));
+			yearId = (await years.InsertAsync(year, autoSave: true)).Id;
+			Task<T> SaveAsync<T>(T entity) where T : class, IEntity<Guid> =>
+				services.GetRequiredService<IRepository<T, Guid>>().InsertAsync(entity, autoSave: true);
+			var board = await SaveAsync(await services.GetRequiredService<EducationBoardManager>()
+				.CreateAsync(yearId, EducationBoardType.CBSE, new DateTime(2090, 1, 1), new DateTime(2090, 12, 31)));
+			boardId = board.Id;
+			mediumId = (await SaveAsync(await services.GetRequiredService<EducationMediumManager>()
+				.CreateAsync(boardId, "English"))).Id;
+			var stageId = (await SaveAsync(await services.GetRequiredService<EducationMediumStageManager>()
+				.CreateAsync(mediumId, "Primary"))).Id;
+			classId = (await SaveAsync(await services.GetRequiredService<StandardManager>()
+				.CreateAsync(stageId, "Class 1", 6, null))).Id;
+			var divisionManager = services.GetRequiredService<DivisionManager>();
+			divisionId = (await SaveAsync(await divisionManager.CreateAsync(classId, "A", 30))).Id;
+			var otherDivisionId = (await SaveAsync(await divisionManager.CreateAsync(classId, "B", 30))).Id;
+
+			var campaigns = services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>();
+			async Task<Guid> AddAsync(string title, Guid targetDivision, CommunicationCampaignStatus status, DateTimeOffset? dueAt = null)
+			{
+				var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId)
+				{
+					AcademicYearId = yearId,
+					CampaignType = "Announcement",
+					Title = title,
+					Status = status,
+					DueAt = dueAt,
+					AudienceDefinitionJson = JsonSerializer.Serialize(new CommunicationAudienceDefinitionDto
+					{
+						AutoGroup = new AnnouncementAutoAudienceDto
+						{
+							Roles = ["Students"],
+							BoardIds = [boardId],
+							MediumIds = [mediumId],
+							OrganizationIds = [stageId],
+							ClassIds = [classId],
+							DivisionIds = [targetDivision],
+						},
+					}, JsonOptions),
+				};
+				return (await campaigns.InsertAsync(campaign, autoSave: true)).Id;
+			}
+
+			firstMatch = await AddAsync("Excursion briefing", divisionId, CommunicationCampaignStatus.Draft);
+			secondMatch = await AddAsync("Excursion reminder", divisionId, CommunicationCampaignStatus.Draft);
+			await AddAsync("Excursion update", divisionId, CommunicationCampaignStatus.Sent, DateTimeOffset.UtcNow.AddDays(-1));
+			await AddAsync("Excursion cancelled", divisionId, CommunicationCampaignStatus.Cancelled);
+			await AddAsync("Another briefing", divisionId, CommunicationCampaignStatus.Draft);
+			await AddAsync("Other Excursion", otherDivisionId, CommunicationCampaignStatus.Draft);
+			var group = Group.Create(Guid.NewGuid(), tenantId, yearId, "Division A", null);
+			group.SetRuleBasedDivisionIds([divisionId]);
+			groupId = (await SaveAsync(group)).Id;
+			var otherGroup = Group.Create(Guid.NewGuid(), tenantId, yearId, "Division B", null);
+			otherGroup.SetRuleBasedDivisionIds([otherDivisionId]);
+			await SaveAsync(otherGroup);
+			await uow.CompleteAsync();
+		}
+
+		var scopeQuery = $"academicYearId={yearId}&boardId={boardId}&mediumId={mediumId}&classId={classId}&divisionId={divisionId}";
+		var query = $"/api/announcements/worklist?{scopeQuery}&status=Draft&search=Excursion&maxResultCount=1";
+		var firstPage = await Client.GetFromJsonAsync<AnnouncementWorklistResult>(query, JsonOptions);
+		var secondPage = await Client.GetFromJsonAsync<AnnouncementWorklistResult>($"{query}&skipCount=1", JsonOptions);
+
+		firstPage!.TotalCount.ShouldBe(2);
+		firstPage.Counts["All"].ShouldBe(3);
+		firstPage.Counts["Draft"].ShouldBe(2);
+		firstPage.Counts["Completed"].ShouldBe(1);
+		firstPage.Counts["Deleted"].ShouldBe(1);
+		var actualIds = new[] { firstPage.Items.Single().Id, secondPage!.Items.Single().Id };
+		actualIds.Order().ShouldBe(new[] { firstMatch, secondMatch }.Order());
+
+		var groups = await Client.GetFromJsonAsync<JsonElement>($"/api/groups?{scopeQuery}", JsonOptions);
+		groups.GetProperty("totalCount").GetInt32().ShouldBe(1);
+		groups.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(groupId);
 	}
 
 	[Fact]

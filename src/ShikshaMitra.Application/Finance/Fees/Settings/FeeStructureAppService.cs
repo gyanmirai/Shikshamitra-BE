@@ -191,10 +191,16 @@ public partial class FeeStructureAppService : ApplicationService, IFeeStructureA
 		var classDefault = await ClassDefaults.FindAsync(entity.StandardId);
 		var existingDefaultId = await ReadEffectiveDefaultIdAsync(entity.StandardId, classDefault?.FeeStructureId);
 		ApplyCandidate(entity, candidate);
+		var replacesDefault = existingDefaultId.HasValue && existingDefaultId == entity.PreviousRevisionId;
+		if (!replacesDefault && entity.PreviousRevisionId.HasValue && existingDefaultId is { } defaultId)
+		{
+			var existingDefault = await feeStructureRepository.GetAsync(defaultId);
+			replacesDefault = PublishedFeeStructureSelection.SameNamedSeries(existingDefault, entity) &&
+				existingDefault.RevisionNumber < entity.RevisionNumber;
+		}
 		entity.SetProperty("PublicationReview", JsonSerializer.Serialize(review));
 		entity.Lock();
 		await feeStructureRepository.UpdateAsync(entity, autoSave: true);
-		var replacesDefault = existingDefaultId.HasValue && existingDefaultId == entity.PreviousRevisionId;
 		if (replacesDefault || classDefault?.FeeStructureId == null)
 		{
 			using var untrackedPublication = feeStructureRepository.DisableTracking();

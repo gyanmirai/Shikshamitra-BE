@@ -33,7 +33,7 @@ public class FeeHeadAssignmentRequestValidator : AbstractValidator<FeeHeadAssign
             : x.MonthlyRate.HasValue
                 ? !x.IsOneTime && x.PaymentTermId.HasValue && IsValidAmount(x.MonthlyRate)
                 : IsValidAmount(x.Amount))
-            .WithMessage("Fixed fees require a valid amount; variable fees must not contain a structure amount.");
+            .WithMessage("Fixed fee amounts and rates must be greater than zero, at most 9,999,999,999.99, and have up to 2 decimal places. Variable fees must not contain a structure amount.");
 		RuleFor(x => x.InstallmentOverrides).NotNull();
 		RuleForEach(x => x.InstallmentOverrides).NotNull().ChildRules(row =>
 		{
@@ -48,5 +48,5 @@ public class FeeHeadAssignmentRequestValidator : AbstractValidator<FeeHeadAssign
 	}
 
 	private static bool IsValidAmount(decimal? amount) =>
-		amount is >= 0 and <= 9999999999.99m && decimal.Round(amount.Value, 2) == amount;
+		amount is > 0 and <= 9999999999.99m && decimal.Round(amount.Value, 2) == amount;
 }

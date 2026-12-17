@@ -17,7 +17,8 @@ namespace ShikshaMitra.Communication;
 public class SchoolScheduleAccounts(IRepository<StudentPortalAccountLink, Guid> links, IRepository<IdentityUser, Guid> users,
 	IAsyncQueryableExecuter queries, ICurrentTenant tenant, NotificationPersonalStudentAccess studentAccess) : ITransientDependency
 {
-	internal async Task<List<SchoolScheduleInvitee>> ResolveAsync(List<CommunicationRecipientSnapshot> eligible, bool optional)
+	internal async Task<List<SchoolScheduleInvitee>> ResolveAsync(List<CommunicationRecipientSnapshot> eligible, bool optional,
+		bool captureEmail = false)
 	{
 		var students = eligible.Where(item => item.RecipientType is "Student" or "ParentGuardian")
 			.Select(item => item.RecipientId).OfType<Guid>().Distinct().ToArray();
@@ -30,14 +31,39 @@ public class SchoolScheduleAccounts(IRepository<StudentPortalAccountLink, Guid> 
 		return eligible.Select(item =>
 		{
 			if (item.RecipientType is not ("Student" or "ParentGuardian") || item.RecipientId is not { } student)
-				return new SchoolScheduleInvitee(item.RecipientId ?? item.UserId ?? item.Id, item.UserId, item.DisplayName, optional);
+				return WithEmail(new SchoolScheduleInvitee(item.RecipientId ?? item.UserId ?? item.Id, item.UserId, item.DisplayName, optional), item);
 			var type = item.RecipientType == "Student" ? "student" : "guardian";
 			var matches = accounts[student].Where(account => account.AccountType == type && (type == "student" || MatchesContact(item, account.Email, account.PhoneNumber)))
 				.Select(account => account.UserId).Distinct().Take(2).ToArray();
 			var key = $"{item.RecipientType}|{student:N}|{item.Email?.Trim().ToUpperInvariant()}|{Digits(item.MobileNumber)}";
 			var id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes(key)).AsSpan(0, 16));
-			return new SchoolScheduleInvitee(id, matches.Length == 1 ? matches[0] : null, item.DisplayName, optional, student, type);
+			return WithEmail(new SchoolScheduleInvitee(id, matches.Length == 1 ? matches[0] : null, item.DisplayName, optional, student, type), item);
 		}).ToList();
+
+		SchoolScheduleInvitee WithEmail(SchoolScheduleInvitee invitee, CommunicationRecipientSnapshot item) =>
+			captureEmail && CommunicationEmailDelivery.Address(item.Email) is { Length: > 0 } address
+				? invitee with { Email = address, EmailRecipientId = item.RecipientId } : invitee;
+	}
+
+	internal async Task<Dictionary<Guid, bool>> GetActiveInboxAccountsAsync(IEnumerable<SchoolScheduleInvitee> recipients)
+	{
+		if (tenant.Id is not Guid tenantId) return [];
+		var ids = recipients.Select(row => row.UserId).OfType<Guid>().Distinct().ToArray();
+		if (ids.Length == 0) return [];
+		var now = DateTimeOffset.UtcNow;
+		var candidates = await queries.ToListAsync((await users.GetQueryableAsync())
+			.Where(user => user.TenantId == tenantId && !user.IsDeleted && user.IsActive &&
+				Enumerable.Contains(ids, user.Id))
+			.Select(user => new
+			{
+				user.Id,
+				user.LockoutEnabled,
+				user.LockoutEnd,
+				Verified = user.EmailConfirmed && !user.ShouldChangePasswordOnNextLogin &&
+					user.Email != null && user.Email != ""
+			}));
+		return candidates.Where(user => !user.LockoutEnabled || user.LockoutEnd == null || user.LockoutEnd <= now)
+			.ToDictionary(user => user.Id, user => user.Verified);
 	}
 
 	internal async Task<HashSet<(Guid Student, string Type)>> GetCurrentLinksAsync(Guid user)

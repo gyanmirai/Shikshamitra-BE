@@ -10,10 +10,10 @@ namespace ShikshaMitra.Finance.Reports;
 
 public class FinanceExcelService : ITransientDependency
 {
-    public Task<byte[]> GenerateReportExcelAsync(FinanceReportPreviewDto data)
+    public Task<byte[]> GenerateReportExcelAsync(FinanceReportPreviewDto data, string worksheetName = "Finance report")
     {
         using var workbook = new XLWorkbook();
-        var sheet = workbook.AddWorksheet("Finance report");
+        var sheet = workbook.AddWorksheet(worksheetName);
         for (var index = 0; index < data.Columns.Count; index++)
         {
             var column = data.Columns[index];

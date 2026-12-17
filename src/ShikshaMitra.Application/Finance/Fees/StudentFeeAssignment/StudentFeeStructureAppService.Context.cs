@@ -112,7 +112,7 @@ public partial class StudentFeeStructureAppService
 			result.Status = "NeedsAttention";
 			result.ErrorCode = error.Code;
 			result.Blocker = error.Code == ProrationPolicyErrorCodes.JoiningDateRequired
-				? "Review the actual joining date in Student Applications, then refresh this assignment."
+				? "Record the student’s actual joining date before previewing prorated fees."
 				: error.Code == ProrationPolicyErrorCodes.JoiningDateInvalid
 					? "Review the admission joining date for this academic year."
 					: "The Finance policy configuration or prepared assignment records need review before assignment.";

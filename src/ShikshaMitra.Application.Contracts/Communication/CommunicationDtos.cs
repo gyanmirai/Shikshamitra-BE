@@ -52,8 +52,9 @@ public class AnnouncementComposePreviewInput
 }
 
 public sealed record AnnouncementChannelReachDto(string Label, int Reachable);
+public sealed record CommunicationEmailReach(int Reachable, int MissingEmail);
 public sealed record AnnouncementComposePreviewDto(int TotalRecipients, int UnreachableRecipients,
-	List<AnnouncementChannelReachDto> Channels, List<string> Issues, bool CanSchedule);
+	List<AnnouncementChannelReachDto> Channels, List<string> Issues, bool CanSchedule, CommunicationEmailReach? Email = null);
 
 public class CommunicationAudienceDefinitionDto
 {
@@ -141,11 +142,16 @@ public class CreateUpdateCommunicationCampaignDto
 
 public class CommunicationCampaignDto : EntityDto<Guid>
 {
+	[System.Text.Json.Serialization.JsonIgnore]
+	public Guid? CreatorId { get; set; }
+	public string? CreatorName { get; set; }
 	public List<AnnouncementChannelFormatDto>? ChannelFormats { get; set; }
 	public Guid? PriorityId { get; set; }
 	public string? PriorityName { get; set; }
 	public string? PriorityBadgeColor { get; set; }
 	public string? AnnouncementTypeName { get; set; }
+	public Dictionary<Guid, string> GroupNames { get; set; } = [];
+	public bool CanEditAnnouncement { get; set; }
 
 	public Guid? AcademicMediumId { get; set; }
 	public Guid? AcademicYearId { get; set; }
@@ -196,6 +202,33 @@ public class GetCommunicationCampaignListRequestDto : PagedAndSortedResultReques
 	public string? CampaignType { get; set; }
 	public Guid? AcademicMediumId { get; set; }
 }
+
+public class AnnouncementWorklistRequest : PagedResultRequestDto
+{
+	public Guid AcademicYearId { get; set; }
+	public Guid? BoardId { get; set; }
+	public Guid? MediumId { get; set; }
+	public Guid? ClassId { get; set; }
+	public Guid? DivisionId { get; set; }
+	public string? Status { get; set; }
+	public string? Search { get; set; }
+	public string? ColumnFilters { get; set; }
+}
+
+public class AcademicAudienceFilter
+{
+	public Guid? BoardId { get; set; }
+	public Guid? MediumId { get; set; }
+	public Guid? ClassId { get; set; }
+	public Guid? DivisionId { get; set; }
+
+	public bool IsActive => BoardId.HasValue || MediumId.HasValue || ClassId.HasValue || DivisionId.HasValue;
+}
+
+public record AnnouncementWorklistResult(
+	List<CommunicationCampaignDto> Items,
+	int TotalCount,
+	Dictionary<string, int> Counts);
 
 public class CalendarCommunicationRequestDto
 {

@@ -23,8 +23,12 @@ public sealed class GroupAudienceRosterMemberDto
     public GroupMemberType MemberType { get; init; }
     public string DisplayName { get; init; } = string.Empty;
     public string? Identifier { get; init; }
+    public string? GrNumber { get; init; }
+    public string? RollNumber { get; init; }
     public string? StandardName { get; init; }
     public string? DivisionName { get; init; }
     public string? Designation { get; init; }
+    public string? MobileNumber { get; set; }
+    public string? Email { get; set; }
     public bool IsDirect { get; init; }
 }

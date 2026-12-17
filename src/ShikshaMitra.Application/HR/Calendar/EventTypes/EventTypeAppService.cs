@@ -78,7 +78,7 @@ public class EventTypeAppService :
 		var name = CommunicationSettingRules.Name(input.Name);
 		await CheckUniqueNameAsync(name);
 		var entity = EventType.Create(tenantId, name, input.Color, CommunicationSettingRules.Description(input.Description));
-		entity.IsDefault = !await eventTypeRepository.AnyAsync(type => type.IsActive);
+		entity.IsDefault = !await eventTypeRepository.AnyAsync(type => type.IsActive && type.IsMeeting == entity.IsMeeting);
 		await eventTypeRepository.InsertAsync(entity, autoSave: true);
 		return ObjectMapper.Map<EventType, EventTypeDto>(entity);
 	}
@@ -107,7 +107,7 @@ public class EventTypeAppService :
 		var entity = await eventTypeRepository.GetAsync(id);
 		if (entity.IsMeeting || entity.HasBeenUsed || await eventRepository.AnyAsync(item => item.EventTypeId == id))
 			throw new BusinessException(CommunicationSettingRules.InUse);
-		if (entity.IsDefault && await eventTypeRepository.AnyAsync(type => type.Id != id && type.IsActive))
+		if (entity.IsDefault && await eventTypeRepository.AnyAsync(type => type.Id != id && type.IsActive && type.IsMeeting == entity.IsMeeting))
 			throw new BusinessException(CommunicationSettingRules.ReplacementRequired);
 
 		await eventTypeRepository.DeleteAsync(entity, autoSave: true);

@@ -132,7 +132,7 @@ public partial class SchoolCpdAppService
 			let employee = claim.EmployeeId ?? (member == null ? Guid.Empty : member.TeacherEmployeeId)
 			where claim.TenantId == actor.Tenant && (member == null || member.TenantId == actor.Tenant) &&
 				claim.CompletedOn == date && Enumerable.Contains(ids, employee) &&
-				claim.Status != TeacherCpdStatus.Rejected && claim.Status != TeacherCpdStatus.Reversed
+				claim.Status != TeacherCpdStatus.Draft && claim.Status != TeacherCpdStatus.Rejected && claim.Status != TeacherCpdStatus.Reversed
 			select new ActivityCandidate(employee, claim.Id, claim.Status, claim.SessionKey, claim.Activity, claim.Provider, claim.SessionReference);
 		return await AsyncExecuter.ToListAsync(query);
 	}

@@ -157,7 +157,7 @@ public partial class TeacherPerformancePilotAppService
 		var actor = await access.GetActorAsync(writing);
 		actor.Require(permission);
 		actor.RequireLane(coaching: false, writing);
-		if (writing && (access.UsesSchoolCpdWorkspace(actor.TenantId) || await access.HasSchoolCpdPeriodsAsync(actor.TenantId)))
+		if (writing && await access.HasSchoolCpdPeriodsAsync(actor.TenantId))
 			throw new BusinessException(TeacherPilotErrors.Paused);
 		if (permission == Permissions.CpdSelf && !actor.EmployeeId.HasValue) throw new AbpAuthorizationException();
 		return actor;
@@ -165,7 +165,7 @@ public partial class TeacherPerformancePilotAppService
 
 	private async Task<IQueryable<TeacherCpdClaim>> CpdClaimsAsync(TeacherPilotActor actor) =>
 		(await claims.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId && x.MemberId.HasValue &&
-			(!x.PeriodId.HasValue || !access.UsesSchoolCpdWorkspace(actor.TenantId)));
+			!x.PeriodId.HasValue);
 
 	private void EditClaim(TeacherCpdClaim claim, TeacherCpdClaimInput input)
 	{

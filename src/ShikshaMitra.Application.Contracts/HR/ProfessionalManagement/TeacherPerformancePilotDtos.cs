@@ -9,18 +9,19 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 
 public enum TeacherGrowthOperation { Propose, Agree, DraftObservation, ShareObservation, TeacherContext, Handover, FollowUp, Complete, Defer }
 
-public record TeacherPilotContextDto(bool Paused, bool Coaching, bool Cpd, string? CohortName, bool OwnEnrollmentActive);
+public record TeacherPilotContextDto(bool Paused, bool Coaching, bool Cpd, string? CohortName, bool OwnEnrollmentActive,
+	bool CanStart, bool SchoolCpd, DateOnly? StartsOn, DateOnly? EndsOn);
 public record TeacherPilotYearDto(Guid Id, string Name);
 public record TeacherPilotEmployeeDto(Guid Id, Guid UserId, string Name, string Code);
 public record TeacherPilotCohortDto(Guid Id, int Revision, Guid AcademicYearId, string Name, DateOnly StartsOn,
 	DateOnly EndsOn, DateOnly CpdStartsOn, DateOnly CpdEndsOn, string GoalPrompt, string GujaratiPrompt,
 	string WorksheetReference, Guid? WorksheetOfficerUserId);
 public record TeacherPilotMemberDto(Guid Id, int Revision, Guid TeacherEmployeeId, string TeacherName,
-	Guid MentorEmployeeId, string MentorName, bool Closed);
+	Guid? MentorEmployeeId, string MentorName, bool Closed);
 public record TeacherPilotGrowthDto(Guid MemberId, string TeacherName, int Revision, int MentorRevision, bool IsTeacher, bool Closed, TeacherGoalStatus? Status,
 	string GoalPrompt, string GujaratiPrompt, string? Goal, string? Action, string? Support, DateOnly? DueOn,
 	string? ObservationContext, string? Strength, string? NextAction, DateOnly? FollowUpDueOn, bool ObservationShared,
-	string? TeacherContext, string? Handover, bool NeedsHandover, DateOnly? FollowedUpOn, string? FollowUp, string? ClosureReason);
+	string? TeacherContext, string? Handover, bool NeedsHandover, DateOnly? FollowedUpOn, string? FollowUp, string? ClosureReason, bool SelfDirected);
 public record TeacherCpdClaimDto(Guid Id, int Revision, Guid MemberId, string TeacherName, string Activity, string Provider,
 	string SessionReference, DateOnly CompletedOn, TeacherCpdKind Kind, TeacherCpdMode Mode, int? ClaimedAttendanceMinutes,
 	TeacherCpdStatus Status, int? VerifiedAttendanceMinutes, int CreditedMinutes, TeacherCpdChannel? Channel,
@@ -103,6 +104,7 @@ public class TeacherCpdDecisionInput : TeacherPilotCommand
 public interface ITeacherPerformancePilotAppService : IApplicationService
 {
 	Task<TeacherPilotContextDto> GetContextAsync();
+	Task<TeacherPilotCommandResult> StartAsync(TeacherPilotCommand input);
 	Task<TeacherPilotCohortDto?> GetCohortAsync();
 	Task<IReadOnlyList<TeacherPilotYearDto>> GetYearsAsync();
 	Task<PagedResultDto<TeacherPilotEmployeeDto>> GetEmployeeOptionsAsync(Guid academicYearId, string? search, TeacherPilotPageInput page);

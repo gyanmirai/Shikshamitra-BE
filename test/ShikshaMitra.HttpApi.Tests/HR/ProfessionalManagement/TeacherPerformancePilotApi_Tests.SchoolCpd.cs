@@ -6,7 +6,6 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using ClosedXML.Excel;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees.Dashboard;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -33,8 +32,6 @@ public partial class TeacherPerformancePilotApi_Tests
 	{
 		var school = await factory.SeedAsync();
 		var outsider = await factory.SeedAsync();
-		var configuration = Factory.Services.GetRequiredService<IConfiguration>();
-		configuration[$"SchoolCpd:Tenants:{school.Tenant:D}:Enabled"] = "true";
 		await factory.InAsync(school.Tenant, async services =>
 		{
 			var date = school.Today.ToDateTime(TimeOnly.MinValue);
@@ -48,6 +45,16 @@ public partial class TeacherPerformancePilotApi_Tests
 		using var coordinator = As(school.Tenant, school.Mentor.User);
 		using var teacher = As(school.Tenant, school.Teacher.User);
 		using var foreign = As(outsider.Tenant, outsider.Mentor.User);
+		await WriteAsync(teacher, HttpMethod.Post, "/start", new { requestId = Guid.NewGuid(), expectedRevision = 0 });
+		var draft = await WriteAsync(teacher, HttpMethod.Post, "/cpd/claims", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = 0, activity = "Private draft", provider = "School",
+			sessionReference = "PRIVATE", completedOn = school.Today,
+			kind = TeacherCpdKind.PrescribedContribution, mode = TeacherCpdMode.Contribution
+		});
+		var pending = (await coordinator.GetFromJsonAsync<PagedResultDto<SchoolCpdRecordDto>>(
+			$"{SchoolCpdRoot}/records?unassigned=true"))!;
+		pending.Items.ShouldBeEmpty();
 		var boards = (await coordinator.GetFromJsonAsync<SchoolCpdBoard[]>($"{SchoolCpdRoot}/boards"))!;
 		var cbse = await CreatePeriodAsync(coordinator, boards.Single(x => x.IsCbse).Id, school.Today);
 		var gseb = await CreatePeriodAsync(coordinator, boards.Single(x => !x.IsCbse).Id, school.Today);
@@ -58,6 +65,16 @@ public partial class TeacherPerformancePilotApi_Tests
 			(await assigned.Content.ReadAsStringAsync()).ShouldNotContain("InternalServerError");
 			assigned.IsSuccessStatusCode.ShouldBeTrue();
 		}
+
+		var privateClaims = (await teacher.GetFromJsonAsync<PagedResultDto<TeacherCpdClaimDto>>($"{Root}/cpd/claims"))!;
+		privateClaims.Items.Single().Id.ShouldBe(draft.Id);
+		using var attribute = await coordinator.PostAsJsonAsync($"{SchoolCpdRoot}/records/{draft.Id}/attribute",
+			new SchoolCpdReconcileInput { PeriodId = cbse.Id, ExpectedRevision = draft.AppliedRevision });
+		attribute.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		using var reviewDraft = await coordinator.PostAsJsonAsync($"{SchoolCpdRoot}/records/{draft.Id}/review",
+			new SchoolCpdReviewInput { RequestId = Guid.NewGuid(), ExpectedRevision = draft.AppliedRevision,
+				Decision = TeacherCpdStatus.Reversed, Note = "Drafts cannot be reversed." });
+		reviewDraft.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
 		var roster = new SchoolCpdRosterInput
 		{
@@ -92,7 +109,11 @@ public partial class TeacherPerformancePilotApi_Tests
 		using var forbiddenExport = await teacher.GetAsync($"{SchoolCpdRoot}/periods/{cbse.Id}/inspection.xlsx");
 		forbiddenExport.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using var foreignExport = await foreign.GetAsync($"{SchoolCpdRoot}/periods/{cbse.Id}/inspection.xlsx");
-		foreignExport.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		// This operator has worksheet access in a different school.
+		// A foreign period is indistinguishable from an absent period.
+		foreignExport.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		using var missing = await foreign.GetAsync($"{SchoolCpdRoot}/periods/{Guid.NewGuid()}/inspection.xlsx");
+		missing.StatusCode.ShouldBe(foreignExport.StatusCode);
 
 		using var stream = new MemoryStream(await coordinator.GetByteArrayAsync($"{SchoolCpdRoot}/periods/{cbse.Id}/inspection.xlsx"));
 		using var workbook = new XLWorkbook(stream);

@@ -42,7 +42,7 @@ HR behavior is split by operational area:
 | Payroll | Implemented | Component settings, versioned compensation revisions, Monthly salary and Monthly cost to school (CTC) quotes, ESI statutory setup and calculation, readiness, preview, reviews, adjustments, lock, salary slips, and PDF output |
 | HR policies | Implemented | Work calendar policies, attendance policies, payroll policies, assignments, effective preview, versions, audit, and holiday impact |
 | Staff appraisals | School permissions | Formal cycles for teaching and support staff with school-defined weights, reflection, evidence, publication and independent dispute resolution |
-| Teacher performance pilot | Tenant opt-in | School-owned cohort, growth goals, shared observations, follow-up, verified CPD claims and an internal worksheet |
+| Staff development | School permissions | Personal growth goals, optional mentors, shared observations, follow-up, verified CPD claims and an internal worksheet |
 | Reports | Implemented | Reusable private/school templates, guided generation, captured results, and Excel/PDF downloads |
 | Notifications | Implemented | HR notification settings and notification history surfaces |
 | Events and holidays | Partial | Calendar contracts exist, but frontend HR navigation must be verified before treating HR menu access as shipped |

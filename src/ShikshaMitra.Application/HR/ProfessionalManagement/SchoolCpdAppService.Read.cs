@@ -46,6 +46,7 @@ public partial class SchoolCpdAppService
 			join cohort in await legacyCohorts.GetQueryableAsync() on member.CohortId equals cohort.Id
 			where claim.TenantId == actor.Tenant && member.TenantId == actor.Tenant && cohort.TenantId == actor.Tenant &&
 				cohort.AcademicYearId == period.AcademicYearId && claim.PeriodId == null &&
+				claim.Status != TeacherCpdStatus.Draft &&
 				claim.CompletedOn >= period.StartsOn && claim.CompletedOn <= period.EndsOn
 			select claim.Id;
 		var unassignedCount = await AsyncExecuter.CountAsync(unassigned);
@@ -70,7 +71,7 @@ public partial class SchoolCpdAppService
 			(unassigned ? x.PeriodId == null : x.PeriodId.HasValue));
 		if (periodId.HasValue) candidateClaims = candidateClaims.Where(x => x.PeriodId == periodId);
 		if (own) candidateClaims = candidateClaims.Where(x => x.EmployeeId == actor.EmployeeId);
-		if (!own && !unassigned) candidateClaims = candidateClaims.Where(x => x.Status != TeacherCpdStatus.Draft);
+		if (!own) candidateClaims = candidateClaims.Where(x => x.Status != TeacherCpdStatus.Draft);
 		var staff = (await employees.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
 		var history = (await decisions.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);
 		var schoolSessions = (await sessions.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant);

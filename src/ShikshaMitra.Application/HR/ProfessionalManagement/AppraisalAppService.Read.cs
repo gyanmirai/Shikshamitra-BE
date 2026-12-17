@@ -18,6 +18,9 @@ public partial class AppraisalAppService
 		public required string EmployeeName { get; init; }
 		public required string EmployeeCode { get; init; }
 		public required string ReviewerName { get; init; }
+		public string? Department { get; init; }
+		public bool IsContributor { get; init; }
+		public bool HasApproved { get; init; }
 		public bool IsSubject { get; init; }
 		public bool IsReviewer { get; init; }
 		public bool IsManager { get; init; }
@@ -28,6 +31,7 @@ public partial class AppraisalAppService
 	{
 		var staff = await access.ScopedEmployeesAsync(actor, yearId);
 		var people = (await employees.GetQueryableAsync()).Where(e => e.TenantId == actor.TenantId);
+		var contributorKey = AppraisalInvitation.Key(actor.EmployeeId, actor.UserId);
 		var self = actor.Can(Permissions.Self);
 		var review = actor.Can(Permissions.Review);
 		var manage = actor.Can(Permissions.Manage);
@@ -39,18 +43,22 @@ public partial class AppraisalAppService
 			   from reviewer in reviewers.DefaultIfEmpty()
 			   where r.TenantId == actor.TenantId && c.TenantId == actor.TenantId && c.AcademicYearId == yearId &&
 				   e.UserId == r.EmployeeUserId
-			   let independent = actor.UserId != r.EmployeeUserId && actor.UserId != r.ReviewerUserId &&
+			   let invited = Enumerable.Contains(r.ContributorUserIds, actor.UserId)
+			   let isContributor = review && invited && Enumerable.Contains(r.PendingContributorKeys, contributorKey) &&
+				   (r.Status == AppraisalStatus.AwaitingReflection || r.Status == AppraisalStatus.AwaitingReview)
+			   let hasApproved = Enumerable.Contains(r.ApproverUserIds, actor.UserId)
+			   let independent = !invited && actor.UserId != r.EmployeeUserId && actor.UserId != r.ReviewerUserId &&
 				   actor.EmployeeId != r.EmployeeId && actor.EmployeeId != r.ReviewerId
 			   let isSubject = self && actor.UserId == r.EmployeeUserId && actor.EmployeeId == r.EmployeeId
 			   let isReviewer = review && actor.UserId == r.ReviewerUserId && actor.EmployeeId == r.ReviewerId
 			   let isManager = manage && independent
-			   let isResolver = resolve && independent && actor.UserId != r.PublisherUserId &&
+			   let isResolver = resolve && !hasApproved && independent && actor.UserId != r.PublisherUserId &&
 				   (r.Status == AppraisalStatus.Disputed || r.Status == AppraisalStatus.Resolved)
-			   where isSubject || isReviewer || isManager || isResolver
+			   where isContributor || isSubject || isReviewer || isManager || isResolver
 			   select new ReviewRow
 			   {
 				   Review = r, Cycle = c, EmployeeName = (e.FirstName ?? "") + " " + (e.LastName ?? ""),
-				   EmployeeCode = e.EmployeeCode,
+				   EmployeeCode = e.EmployeeCode, Department = e.Department, IsContributor = isContributor, HasApproved = hasApproved,
 				   ReviewerName = reviewer == null ? "" : (reviewer.FirstName ?? "") + " " + (reviewer.LastName ?? ""),
 				   IsSubject = isSubject, IsReviewer = isReviewer, IsManager = isManager, IsResolver = isResolver
 			   };
@@ -92,7 +100,9 @@ public partial class AppraisalAppService
 			.Skip(input.SkipCount).Take(input.MaxResultCount)
 			.Select(x => Summary<AppraisalSummaryDto>(x.Review.Id, x.Cycle.Id, x.Cycle.Name,
 				x.Review.EmployeeId, x.Review.ReviewerId, x.EmployeeName, x.ReviewerName, x.Cycle.StartsOn, x.Cycle.EndsOn,
-				x.Review.Status, x.Review.Revision, x.IsSubject, x.IsReviewer, x.IsManager, x.IsResolver)));
+				x.Review.Status, x.Review.Revision, x.IsSubject, x.IsReviewer, x.IsManager, x.IsResolver,
+				x.IsContributor, x.HasApproved, x.Review.ApprovalLevels, x.Review.ApproverUserIds.Length,
+				x.Review.PublisherUserId.HasValue, x.Review.NextFollowUp.HasValue)));
 		return new(count, items);
 	}
 
@@ -102,11 +112,24 @@ public partial class AppraisalAppService
 		var r = row.Review;
 		var c = row.Cycle;
 		var dto = Summary<AppraisalDetailDto>(r.Id, c.Id, c.Name, r.EmployeeId, r.ReviewerId, row.EmployeeName, row.ReviewerName,
-			c.StartsOn, c.EndsOn, r.Status, r.Revision, row.IsSubject, row.IsReviewer, row.IsManager, row.IsResolver);
+			c.StartsOn, c.EndsOn, r.Status, r.Revision, row.IsSubject, row.IsReviewer, row.IsManager, row.IsResolver,
+			row.IsContributor, row.HasApproved, r.ApprovalLevels, r.ApproverUserIds.Length,
+			r.PublisherUserId.HasValue, r.NextFollowUp.HasValue);
 		dto.Criteria = c.Criteria();
+		dto.IsContributorOnly = row.IsContributor;
+		if (row.IsContributor) return dto;
 		dto.Reflection = r.Reflection;
 		dto.History = r.History().Select(e => new AppraisalHistoryDto(e.Action, e.At)).ToArray();
 		if (row.IsSubject && !r.PublisherUserId.HasValue) return dto;
+		var workflow = r.Workflow();
+		dto.ImprovementPlan = workflow.ImprovementPlan;
+		dto.FollowUps = workflow.FollowUps;
+		if (row.IsManager || row.IsReviewer)
+		{
+			dto.InvitedCount = r.ContributorUserIds.Length;
+			dto.Contributions = workflow.Contributions;
+			dto.Approvals = workflow.Approvals;
+		}
 		if (r.RatingsJson is not null)
 		{
 			dto.Ratings = JsonSerializer.Deserialize<AppraisalRating[]>(r.CorrectedRatingsJson ?? r.RatingsJson);
@@ -123,14 +146,19 @@ public partial class AppraisalAppService
 
 	private static T Summary<T>(Guid id, Guid cycleId, string cycleName, Guid employeeId, Guid reviewerId,
 		string employeeName, string reviewerName, DateOnly startsOn, DateOnly endsOn, AppraisalStatus status,
-		int revision, bool subject, bool reviewer, bool manager, bool resolver) where T : AppraisalSummaryDto, new() => new()
+		int revision, bool subject, bool reviewer, bool manager, bool resolver, bool contributor,
+		bool hasApproved, int levels, int approvals, bool published, bool hasPlan) where T : AppraisalSummaryDto, new() => new()
 	{
 		Id = id, CycleId = cycleId, CycleName = cycleName, EmployeeId = employeeId, ReviewerId = reviewerId,
 		EmployeeName = employeeName, ReviewerName = reviewerName, StartsOn = startsOn, EndsOn = endsOn,
 		Status = status.ToString(), Revision = revision,
+		ApprovalLevels = levels, ApprovalsCompleted = approvals + (published ? 1 : 0),
+		CanApprove = manager && !hasApproved && status == AppraisalStatus.AwaitingApproval,
+		CanContribute = contributor,
+		CanFollowUp = (manager || reviewer) && published && hasPlan && status != AppraisalStatus.Disputed,
 		CanReflect = subject && status == AppraisalStatus.AwaitingReflection,
 		CanReview = reviewer && status == AppraisalStatus.AwaitingReview,
-		CanPublish = manager && status == AppraisalStatus.AwaitingPublication,
+		CanPublish = manager && !hasApproved && status == AppraisalStatus.AwaitingPublication,
 		CanRespond = subject && status == AppraisalStatus.Published,
 		CanResolve = resolver && status == AppraisalStatus.Disputed,
 		CanReassign = manager && status is AppraisalStatus.AwaitingReflection or AppraisalStatus.AwaitingReview

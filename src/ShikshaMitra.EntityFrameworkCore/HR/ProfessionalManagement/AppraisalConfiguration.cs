@@ -21,6 +21,8 @@ public class AppraisalConfiguration : IEntityTypeConfiguration<AppraisalCycle>, 
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "StaffAppraisals", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 		builder.Property(x => x.TenantId).IsRequired();
+		builder.Property(x => x.ApprovalLevels).HasDefaultValue(1);
+		builder.Property(x => x.WorkflowJson).HasDefaultValue("{}");
 		builder.Property(x => x.Revision).IsConcurrencyToken();
 		builder.Property(x => x.WeightedScore).HasPrecision(3, 2);
 		builder.HasOne<AppraisalCycle>().WithMany().HasForeignKey(x => new { x.TenantId, x.CycleId })

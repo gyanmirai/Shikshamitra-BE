@@ -11,7 +11,7 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 public record AppraisalEvent(string Action, Guid UserId, DateTimeOffset At,
 	Guid? ReviewerId = null, Guid? ReviewerUserId = null, string? Reason = null);
 
-public class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
+public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
 	public Guid CycleId { get; private set; }
@@ -35,7 +35,7 @@ public class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	private StaffAppraisal() { }
 
 	public StaffAppraisal(Guid id, AppraisalCycle cycle, Guid employeeId, Guid reviewerId, Guid employeeUserId,
-		Guid reviewerUserId, Guid userId) : base(id)
+		Guid reviewerUserId, Guid userId, int approvalLevels = 1, AppraisalInvitation[]? invitations = null) : base(id)
 	{
 		if (employeeId == reviewerId || employeeId == Guid.Empty || reviewerId == Guid.Empty ||
 			employeeUserId == reviewerUserId || employeeUserId == Guid.Empty || reviewerUserId == Guid.Empty)
@@ -46,6 +46,7 @@ public class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		ReviewerId = reviewerId;
 		EmployeeUserId = employeeUserId;
 		ReviewerUserId = reviewerUserId;
+		ConfigureWorkflow(approvalLevels, invitations ?? []);
 		Advance(userId, AppraisalStatus.AwaitingReflection);
 	}
 
@@ -53,7 +54,8 @@ public class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	{
 		if (Status is not (AppraisalStatus.AwaitingReflection or AppraisalStatus.AwaitingReview) || Revision != expectedRevision)
 			throw new BusinessException(AppraisalErrors.Conflict);
-		if (reviewerId == EmployeeId || reviewerId == ReviewerId || reviewerUserId == EmployeeUserId ||
+		if (ContributorUserIds.Contains(reviewerUserId) || Workflow().Invitations.Any(x => x.EmployeeId == reviewerId) ||
+			reviewerId == EmployeeId || reviewerId == ReviewerId || reviewerUserId == EmployeeUserId ||
 			reviewerId == Guid.Empty || reviewerUserId == Guid.Empty)
 			throw new BusinessException(AppraisalErrors.InvalidInput);
 		var change = new AppraisalEvent("Reassigned", userId, DateTimeOffset.UtcNow, reviewerId, reviewerUserId, Required(reason));
@@ -71,21 +73,24 @@ public class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	}
 
 	public void Review(Guid userId, int expectedRevision, AppraisalCycle cycle, IReadOnlyList<AppraisalRating> ratings,
-		string feedback, string developmentPlan)
+		string feedback, string developmentPlan, AppraisalImprovementPlan? improvementPlan = null)
 	{
 		Expect(expectedRevision, AppraisalStatus.AwaitingReview);
 		var summary = Required(feedback);
 		var plan = Required(developmentPlan);
-		WeightedScore = Score(cycle, ratings);
+		var score = Score(cycle, ratings);
+		if (improvementPlan != null) SetImprovementPlan(cycle, improvementPlan);
+		WeightedScore = score;
 		RatingsJson = JsonSerializer.Serialize(ratings);
 		Feedback = summary;
 		DevelopmentPlan = plan;
-		Advance(userId, AppraisalStatus.AwaitingPublication);
+		Advance(userId, ApprovalLevels > 1 ? AppraisalStatus.AwaitingApproval : AppraisalStatus.AwaitingPublication);
 	}
 
 	public void Publish(Guid userId, int expectedRevision)
 	{
 		Expect(expectedRevision, AppraisalStatus.AwaitingPublication);
+		RequireIndependent(userId);
 		PublisherUserId = userId;
 		Advance(userId, AppraisalStatus.Published);
 	}
@@ -101,6 +106,7 @@ public class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		IReadOnlyList<AppraisalRating>? ratings)
 	{
 		Expect(expectedRevision, AppraisalStatus.Disputed);
+		RequireIndependent(userId);
 		var reason = Required(resolution);
 		if (ratings is not null)
 		{

@@ -1,11 +1,16 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
+using ShikshaMitra.Application.Contracts.Communication.Settings;
 using ShikshaMitra.Application.Contracts.Groups;
 using ShikshaMitra.Communication;
 using ShikshaMitra.EntityFrameworkCore;
@@ -14,7 +19,11 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Students;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
+using ShikshaMitra.TenantSettings.Standards;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.MultiTenancy;
@@ -372,7 +381,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Student_Audience_Should_Resolve_Parent_First_Recipient()
 	{
-		var studentId = await CreateStudentWithParentContactAsync();
+		var (studentId, _) = await CreateStudentWithParentContactAsync();
 
 		var preview = await PostAndReadAsync<CommunicationAudiencePreviewDto>(
 			$"{CampaignsUrl}/audience/preview",
@@ -573,7 +582,145 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 			?? throw new InvalidOperationException("Group response was empty.");
 	}
 
-	private async Task<Guid> CreateStudentWithParentContactAsync(string firstName = "Comm")
+	[Fact]
+	public async Task Configured_meeting_type_is_used_for_scheduling_and_can_be_archived_after_use()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		const string meetingTypes = "/api/communication/settings/meeting-types";
+		const string eventTypes = "/api/communication/settings/event-types";
+		const string schedules = "/api/communication/schedules";
+		var start = DateTime.SpecifyKind(DateTime.UtcNow.Date.AddDays(7).AddHours(10), DateTimeKind.Unspecified);
+		var (studentId, yearId) = await CreateStudentWithParentContactAsync("Planning", start);
+		var suffix = Guid.NewGuid().ToString("N")[..8];
+		var type = await PostAndReadAsync<CommunicationSettingDto>(meetingTypes,
+			new CommunicationSettingInput { Name = $"Staff meeting {suffix}" });
+		var eventType = await PostAndReadAsync<CommunicationSettingDto>(eventTypes,
+			new CommunicationSettingInput { Name = $"School event {suffix}" });
+
+		using var scheduler = Factory.CreateClient();
+		scheduler.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "Communication.Announcements.Add");
+		async Task<List<CommunicationGroupAudienceDto>> ReadCategoriesAsync(string kind) =>
+			(await scheduler.GetFromJsonAsync<List<CommunicationGroupAudienceDto>>(
+				$"{schedules}/categories?academicYearId={yearId}&kind={kind}", JsonOptions))!;
+		using var settingsWithoutGrant = await scheduler.GetAsync(meetingTypes);
+		Assert.Equal(HttpStatusCode.Forbidden, settingsWithoutGrant.StatusCode);
+
+		Assert.Contains(await ReadCategoriesAsync("Meeting"), item => item.Id == type.Id && item.Name == type.Name);
+		Assert.DoesNotContain(await ReadCategoriesAsync("Event"), item => item.Id == type.Id);
+		Assert.DoesNotContain(await ReadCategoriesAsync("Meeting"), item => item.Id == eventType.Id);
+
+		var form = new SchoolScheduleInput
+		{
+			Id = Guid.NewGuid(), AcademicYearId = yearId, Kind = "Meeting", Title = "Staff planning",
+			Category = eventType.Id.ToString(), StartLocal = start, EndLocal = start.AddHours(1),
+			Venue = "Staff room", TimeZone = "UTC",
+			People = [new(studentId, false, "Parents")]
+		};
+		using var wrongType = await Client.PostAsJsonAsync($"{schedules}/preview", form, JsonOptions);
+		Assert.Equal(HttpStatusCode.BadRequest, wrongType.StatusCode);
+		var problem = await wrongType.Content.ReadFromJsonAsync<ProblemDetails>(JsonOptions);
+		Assert.NotNull(problem);
+		Assert.Equal("Choose an active category for this type.", problem.Detail);
+
+		form.Category = type.Id.ToString();
+		var preview = await PostAndReadAsync<SchoolSchedulePreview>($"{schedules}/preview", form);
+		var scheduled = await PostAndReadAsync<SchoolScheduleDetail>($"{schedules}/save",
+			new SchoolScheduleSave(form, true, preview.AudienceVersion, "Series", null));
+		Assert.Equal(type.Id.ToString(), scheduled.Form.Category);
+		using var deleteUsed = await Client.DeleteAsync($"{meetingTypes}/{type.Id}");
+		Assert.Equal(HttpStatusCode.Conflict, deleteUsed.StatusCode);
+
+		using var archive = await Client.PostAsJsonAsync($"{meetingTypes}/{type.Id}/archive",
+			new CommunicationArchiveInput("Retired meeting type"), JsonOptions);
+		archive.EnsureSuccessStatusCode();
+		Assert.DoesNotContain(await ReadCategoriesAsync("Meeting"), item => item.Id == type.Id);
+		using var archivedType = await Client.PostAsJsonAsync($"{schedules}/preview", form, JsonOptions);
+		Assert.False(archivedType.IsSuccessStatusCode);
+	}
+
+	[Fact]
+	public async Task School_schedule_accepts_a_multipart_attachment_before_the_draft_exists()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var id = Guid.NewGuid();
+		var bytes = "%PDF-1.4\n%%EOF"u8.ToArray();
+		using var body = new MultipartFormDataContent();
+		using var file = new ByteArrayContent(bytes);
+		file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
+		body.Add(file, "file", "meeting-notes.pdf");
+		using var response = await Client.PostAsync(
+			$"/api/communication/schedules/{id}/files?academicYearId={Factory.SeededAcademicYearId}", body);
+		var json = await response.Content.ReadAsStringAsync();
+		Assert.True(response.IsSuccessStatusCode, json);
+		var attachment = await response.Content.ReadFromJsonAsync<SchoolScheduleAttachment>(JsonOptions);
+		Assert.NotNull(attachment);
+		Assert.Equal("meeting-notes.pdf", attachment.Name);
+		Assert.Equal(bytes.LongLength, attachment.Size);
+		Assert.False(string.IsNullOrWhiteSpace(attachment.Token));
+	}
+
+	[Theory]
+	[InlineData("Series", true)]
+	[InlineData("Following", true)]
+	[InlineData("Occurrence", true)]
+	[InlineData("Occurrence", false)]
+	public async Task School_schedule_cancellation_appears_in_list_and_status_counts(string cancelScope, bool hasPast)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		const string schedules = "/api/communication/schedules";
+		var id = Guid.NewGuid();
+		var yearId = Factory.SeededAcademicYearId;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var userId = Guid.Parse(TestAuthHandler.TestUserId);
+		var now = DateTimeOffset.UtcNow;
+		var firstDay = now.UtcDateTime.Date.AddDays(hasPast ? -1 : 1).AddHours(10);
+		var start = DateTime.SpecifyKind(firstDay, DateTimeKind.Unspecified);
+		var title = $"Planning {id:N}";
+		using (var serviceScope = Factory.Services.CreateScope())
+		{
+			var services = serviceScope.ServiceProvider;
+			using var tenantScope = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>()
+				.Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
+			var entry = new SchoolSchedule(id, tenantId, yearId, userId, now);
+			var state = new SchoolScheduleState
+			{
+				Form = new SchoolScheduleInput
+				{
+					Id = id, AcademicYearId = yearId, Title = title, Kind = "Meeting",
+					StartLocal = start, EndLocal = start.AddHours(1), TimeZone = "UTC",
+					Repeat = new SchoolScheduleRepeat { Frequency = "Daily", Interval = 2, EndMode = "After", Count = hasPast ? 2 : 1 }
+				}
+			};
+			state.Save(entry);
+			var db = await services.GetRequiredService<Volo.Abp.EntityFrameworkCore.IDbContextProvider<ShikshaMitraDbContext>>()
+				.GetDbContextAsync();
+			db.Add(entry);
+			await unit.CompleteAsync();
+		}
+
+		var before = await Client.GetFromJsonAsync<SchoolScheduleDetail>($"{schedules}/{id}", JsonOptions);
+		Assert.NotNull(before);
+		using var response = await Client.PostAsJsonAsync($"{schedules}/{id}/cancel",
+			new SchoolScheduleCancel(before.Form.Version!, cancelScope, cancelScope == "Series" ? null : before.Occurrence!.Key), JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var detail = await Client.GetFromJsonAsync<SchoolScheduleDetail>($"{schedules}/{id}", JsonOptions);
+		Assert.Equal("Cancelled", detail!.State);
+		Assert.Empty(detail.Dates.Where(date => date.Start > now));
+		if (hasPast) Assert.NotNull(detail.Occurrence);
+
+		foreach (var status in new[] { "Scheduled", "Ongoing", "Completed", "Cancelled" })
+		{
+			var page = await Client.GetFromJsonAsync<SchoolScheduleWorkspaceResult>(
+				$"{schedules}?academicYearId={yearId}&status={status}&search={id:N}", JsonOptions);
+			Assert.NotNull(page);
+			Assert.Equal(1, page.Counts["Cancelled"]);
+			Assert.Equal(status == "Cancelled" ? 1 : 0, page.TotalCount);
+		}
+	}
+
+	private async Task<(Guid StudentId, Guid AcademicYearId)> CreateStudentWithParentContactAsync(
+		string firstName = "Comm", DateTime? scheduleDate = null)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -585,12 +732,22 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 		using (currentTenant.Change(tenantId))
 		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{
-			var boardId = await dbContext.Set<EducationBoard>()
-				.IgnoreAutoIncludes()
-				.AsNoTracking()
-				.OrderBy(x => x.Id)
-				.Select(x => x.Id)
-				.FirstAsync();
+			var placements =
+				from year in dbContext.Set<AcademicYear>()
+				join board in dbContext.Set<EducationBoard>() on year.Id equals board.AcademicYearId
+				join medium in dbContext.Set<EducationMedium>() on board.Id equals medium.EducationBoardId
+				join stage in dbContext.Set<EducationMediumStage>() on medium.Id equals stage.EducationMediumId
+				join standard in dbContext.Set<Standard>() on stage.Id equals standard.EducationMediumStageId
+				join division in dbContext.Set<Division>() on standard.Id equals division.StandardId
+				select new
+				{
+					AcademicYearId = year.Id, year.StartDate, year.EndDate, BoardId = board.Id,
+					MediumId = medium.Id, StageId = stage.Id, StandardId = standard.Id, DivisionId = division.Id
+				};
+			var placement = scheduleDate is { } date
+				? await placements.Where(row => row.StartDate <= date.Date && row.EndDate >= date.Date)
+					.OrderBy(row => row.DivisionId).FirstAsync()
+				: await placements.SingleAsync(row => row.DivisionId == Factory.SeededDivisionId);
 			var studentId = Guid.NewGuid();
 			var student = Student.CreateDirectRegistration(
 				studentId,
@@ -598,21 +755,23 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 				firstName,
 				null,
 				"Parent",
-				Factory.SeededAcademicYearId,
-				boardId,
-				Factory.SeededMediumId,
-				Factory.SeededMediumStageId,
-				Factory.SeededStandardId,
-				Factory.SeededDivisionId,
+				placement.AcademicYearId,
+				placement.BoardId,
+				placement.MediumId,
+				placement.StageId,
+				placement.StandardId,
+				placement.DivisionId,
 				DateTimeOffset.UtcNow.AddYears(-10),
 				GenderEnum.Female,
 				primaryContactNo: $"+91{Random.Shared.Next(700000000, 999999999)}",
 				email: $"commparent{Guid.NewGuid():N}@example.test");
+			if (scheduleDate.HasValue)
+				student.ChangeStatus(StudentLifeCycleStatusEnum.Enrolled);
 
 			await studentRepository.InsertAsync(student, autoSave: false);
 			await uow.CompleteAsync();
 
-			return studentId;
+			return (studentId, placement.AcademicYearId);
 		}
 	}
 }

@@ -104,7 +104,7 @@ public partial class AppraisalApi_Tests
 			await PostAsync(manager, "/cycles", input);
 		});
 		var first = (await ListAsync(manager, school)).Items.First();
-		foreach (var path in new[] { "/years", $"/staff?academicYearId={school.Year}&search=Staff",
+		foreach (var path in new[] { "/years", "/deadlines", $"/insights?academicYearId={school.Year}", $"/staff?academicYearId={school.Year}&search=Staff",
 			$"/reviews?academicYearId={school.Year}&status=AwaitingReflection&search=Staff&skipCount=50",
 			$"/reviews/{first.Id}" })
 		{

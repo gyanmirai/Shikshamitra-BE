@@ -31,12 +31,15 @@ internal sealed class SchoolScheduleState
 
 	internal IEnumerable<SchoolScheduleSlot> Dates(DateTime through, DateTime? from = null)
 	{
-		if (Cancelled) return [];
+		if (Cancelled && Cutoff is null) return [];
 		if (Cutoff is { } cutoff && cutoff <= through) through = cutoff.AddDays(-1);
 		return SchoolScheduleRecurrence.Expand(Form, SchoolScheduleRecurrence.GetZone(Form.TimeZone), through, from)
 			.Where(date => !Exceptions.TryGetValue(date.Key, out var exception) || !exception.Cancelled)
 			.Select(date => Exceptions.TryGetValue(date.Key, out var exception) && exception.Date is not null ? exception.Date : date);
 	}
+
+	internal bool AllOccurrencesCancelled() => Cutoff is null && Form.StartLocal is { } start &&
+		Exceptions.Values.Any(item => item.Cancelled) && !Dates(start.AddYears(10)).Any();
 
 	internal SchoolScheduleSlot? Occurrence(string key)
 	{

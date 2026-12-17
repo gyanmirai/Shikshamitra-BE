@@ -13,6 +13,7 @@ using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using ShikshaMitra.TenantSettings.Divisions;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Standards;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -34,7 +35,11 @@ public class StudentDiaryRemarkAppService(
 	IRepository<TeacherSubjectAllocation, Guid> subjectAllocations,
 	IRepository<Standard, Guid> standards,
 	IRepository<Division, Guid> divisions,
+	IRepository<AcademicYear, Guid> academicYears,
 	IRepository<Subject, Guid> subjectsCatalog,
+	IRepository<StudentDiaryRemarkCategory, Guid> categories,
+	IRepository<StudentDiaryRemarkEvent, Guid> remarkEvents,
+	IRepository<StudentPortalAccountLink, Guid> portalLinks,
 	IIdentityUserRepository users,
 	StudentScopeAccessService studentScope,
 	AttendanceWorkspaceAccessService staffAccess,
@@ -42,14 +47,10 @@ public class StudentDiaryRemarkAppService(
 {
 	public async Task<StudentDiaryStudentListDto> GetStaffStudentsAsync(GetStudentDiaryRemarksInput input)
 	{
+		await EnsureCapabilityAsync("View");
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.View);
 		var query = await GetStaffStudentQueryAsync();
-		if (!string.IsNullOrWhiteSpace(input.Filter))
-		{
-			var filter = input.Filter.Trim();
-			query = query.Where(x => (x.FirstName ?? "").Contains(filter) || (x.MiddleName ?? "").Contains(filter) ||
-				(x.LastName ?? "").Contains(filter));
-		}
+		query = StudentDiaryStudentSearch.Apply(query, input.Filter);
 		var requestedStandardIds = input.StandardIds ?? Array.Empty<Guid>();
 		if (requestedStandardIds.Length > 0)
 			query = query.Where(x => x.StandardId.HasValue && Enumerable.Contains(requestedStandardIds, x.StandardId.Value));
@@ -58,7 +59,7 @@ public class StudentDiaryRemarkAppService(
 		var total = await AsyncExecuter.CountAsync(query);
 		var page = Math.Max(0, input.SkipCount);
 		var size = Math.Clamp(input.MaxResultCount, 1, 100);
-		var studentRows = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName)
+		var studentRows = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.FirstName).ThenBy(x => x.LastName).ThenBy(x => x.Id)
 			.Skip(page).Take(size).Select(x => new
 			{
 				x.Id,
@@ -95,6 +96,7 @@ public class StudentDiaryRemarkAppService(
 
 	public async Task<PagedResultDto<StudentDiaryRemarkDto>> GetStaffRemarksAsync(GetStudentDiaryRemarksInput input)
 	{
+		await EnsureCapabilityAsync("View");
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.View);
 		var allowedStudents = await GetStaffStudentQueryAsync();
 		var query = (await remarks.GetQueryableAsync()).Where(x => allowedStudents.Any(s => s.Id == x.StudentId));
@@ -108,6 +110,7 @@ public class StudentDiaryRemarkAppService(
 				classAssignments.Any(a => Enumerable.Contains(employeeIds, a.TeacherId) && a.Status == ClassTeacherAssignmentStatus.Active &&
 					a.StandardId == remark.StandardId && a.DivisionId == remark.DivisionId &&
 					(!a.AcademicYearId.HasValue || a.AcademicYearId == remark.AcademicYearId)) ||
+				!remark.SubjectId.HasValue ||
 				(remark.SubjectId.HasValue && subjectAssignments.Any(a => a.StandardId == remark.StandardId &&
 					a.DivisionId == remark.DivisionId && a.SubjectId == remark.SubjectId &&
 					a.Teachers.Any(t => Enumerable.Contains(employeeIds, t.TeacherId)))));
@@ -119,7 +122,7 @@ public class StudentDiaryRemarkAppService(
 			query = query.Where(x => x.Text.Contains(filter) || (x.ParentComment != null && x.ParentComment.Contains(filter)));
 		}
 		var total = await AsyncExecuter.CountAsync(query);
-		var page = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime)
+		var page = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.CreationTime).ThenByDescending(x => x.Id)
 			.Skip(Math.Max(0, input.SkipCount)).Take(Math.Clamp(input.MaxResultCount, 1, 100)));
 		foreach (var remark in page) await EnsureStaffCanReadRemarkAsync(remark);
 		return new PagedResultDto<StudentDiaryRemarkDto>(total, await MapRemarksAsync(page, family: false));
@@ -127,6 +130,7 @@ public class StudentDiaryRemarkAppService(
 
 	public async Task<StudentDiarySubjectsDto> GetStaffSubjectsAsync(Guid studentId)
 	{
+		await EnsureCapabilityAsync("View");
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.View);
 		var student = await GetStudentAsync(studentId);
 		var permitted = await GetStaffStudentQueryAsync();
@@ -151,67 +155,259 @@ public class StudentDiaryRemarkAppService(
 
 	public async Task<StudentDiaryRemarkDto> CreateAsync(Guid studentId, CreateStudentDiaryRemarkDto input)
 	{
+		await EnsureCapabilityAsync(input.SaveAsDraft ? "Draft" : "Send");
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.Add);
 		var student = await GetStudentAsync(studentId);
 		await EnsureStaffCanCreateAsync(student, input.SubjectId);
 		if (!student.AcademicYearId.HasValue || !student.StandardId.HasValue)
 			throw new BusinessException(StudentDiaryErrorCodes.StudentPlacementRequired);
-		var remark = new StudentDiaryRemark(GuidGenerator.Create(), CurrentTenant.Id, student.Id,
-			student.AcademicYearId.Value, student.StandardId.Value, student.DivisionId, input.SubjectId, input.Text);
+		var structured = !string.IsNullOrWhiteSpace(input.Title) || input.IncidentDate.HasValue || input.CategoryId.HasValue;
+		if (structured && (!input.IncidentDate.HasValue || !input.CategoryId.HasValue || string.IsNullOrWhiteSpace(input.Title)))
+			throw new BusinessException("StudentDiary:StructuredFieldsRequired");
+		// The legacy constructor represents an already-posted remark. Never let a draft
+		// request fall through that path and silently become visible to the family.
+		if (input.SaveAsDraft && !structured)
+			throw new BusinessException("StudentDiary:StructuredFieldsRequired");
+		var legacy = !structured;
+		var category = input.CategoryId.HasValue ? await categories.GetAsync(input.CategoryId.Value) : null;
+		if (category?.TenantId != CurrentTenant.Id || category?.IsArchived == true) throw new EntityNotFoundException(typeof(StudentDiaryRemarkCategory), input.CategoryId);
+		if (structured) await EnsureIncidentDateAsync(student.AcademicYearId.Value, input.IncidentDate!.Value);
+		var remark = legacy
+			? new StudentDiaryRemark(GuidGenerator.Create(), CurrentTenant.Id, student.Id, student.AcademicYearId.Value,
+				student.StandardId.Value, student.DivisionId, input.SubjectId, input.Text)
+			: new StudentDiaryRemark(GuidGenerator.Create(), CurrentTenant.Id, student.Id, student.AcademicYearId.Value,
+				student.StandardId.Value, student.DivisionId, input.SubjectId, input.IncidentDate, category!.Id, category!.Name,
+				input.Title, input.Text, input.NextStep, !input.SaveAsDraft, null);
 		await remarks.InsertAsync(remark, autoSave: true);
+		await RecordEventAsync(remark, legacy ? "Legacy" : input.SaveAsDraft ? "DraftSaved" : "Sent",
+			input.SaveAsDraft ? "Saved as a staff-only draft" : null);
 		return (await MapRemarksAsync([remark], family: false))[0];
 	}
 
-	public async Task<StudentDiaryRemarkDto> EditAsync(Guid id, EditStudentDiaryRemarkDto input)
+	public async Task<StudentDiaryRemarkDto> SendAsync(Guid id, SendStudentDiaryRemarkDto input)
 	{
+		await EnsureCapabilityAsync("Send");
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.Add);
 		var remark = await remarks.GetAsync(id);
 		await EnsureStaffCanReadRemarkAsync(remark);
 		if (remark.CreatorId != CurrentUser.Id) throw new AbpAuthorizationException();
-	await EnsureStaffCanCreateAsync(await GetStudentAsync(remark.StudentId), input.SubjectId);
-		remark.Edit(input.Text, input.SubjectId);
+		if (remark.IsSent) return (await MapRemarksAsync([remark], family: false))[0];
+		remark.PublishToStudentFamily();
 		await remarks.UpdateAsync(remark, autoSave: true);
+		await RecordEventAsync(remark, "Sent", "Published to linked student and family accounts");
 		return (await MapRemarksAsync([remark], family: false))[0];
+	}
+
+	public async Task<StudentDiaryGuardiansDto> GetGuardiansAsync(Guid studentId)
+	{
+		await EnsureCapabilityAsync("View");
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.View);
+		var permittedStudents = await GetStaffStudentQueryAsync();
+		if (!await AsyncExecuter.AnyAsync(permittedStudents.Where(x => x.Id == studentId))) throw new AbpAuthorizationException();
+		return new StudentDiaryGuardiansDto { Items = await GetEligibleGuardiansAsync(studentId) };
+	}
+
+	public async Task<StudentDiaryCapabilitiesDto> GetMyCapabilitiesAsync()
+	{
+		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
+		var userId = CurrentUser.Id.Value;
+		var roleRows = await users.GetRolesAsync(userId);
+		var roleNames = roleRows.Select(x => x.Name ?? string.Empty).ToArray();
+		var schoolwide = roleNames.Any(IsSchoolWideRole) || await staffAccess.IsAdminAsync();
+		var activeEmployee = await employees.AnyAsync(x => x.TenantId == CurrentTenant.Id && x.UserId == userId && x.EmployeeStatusType == EmployeeStatusType.Active);
+		if (!activeEmployee && !schoolwide) throw new EntityNotFoundException(typeof(Employee), userId);
+		var employeeIds = (await employees.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.UserId == userId &&
+			x.EmployeeStatusType == EmployeeStatusType.Active)).Select(x => x.Id).ToArray();
+		var hasDiaryAssignment = employeeIds.Length > 0 &&
+			(await AsyncExecuter.AnyAsync((await classTeachers.GetQueryableAsync()).Where(x =>
+				Enumerable.Contains(employeeIds, x.TeacherId) && x.Status == ClassTeacherAssignmentStatus.Active))) ||
+			(employeeIds.Length > 0 && await AsyncExecuter.AnyAsync((await subjectAllocations.GetQueryableAsync()).Where(x =>
+				x.Teachers.Any(t => Enumerable.Contains(employeeIds, t.TeacherId)))));
+		// Assignment records are the source of truth for teaching access. The role fallback
+		// supports teachers whose assignment record has not been configured yet, while every
+		// student/remark operation still applies the actual class and subject scope.
+		var teacher = hasDiaryAssignment || roleNames.Any(x => x.Equals("Teacher", StringComparison.OrdinalIgnoreCase) || x.Equals("Class Teacher", StringComparison.OrdinalIgnoreCase) || x.Equals("Subject Teacher", StringComparison.OrdinalIgnoreCase));
+		return new StudentDiaryCapabilitiesDto
+		{
+			CanView = teacher || schoolwide,
+			CanCreateDraft = teacher || schoolwide,
+			CanSend = teacher || schoolwide,
+			CanEditOwn = teacher || schoolwide,
+			CanWithdraw = teacher || schoolwide,
+			CanManageCategories = schoolwide
+		};
+	}
+
+	private static bool IsSchoolWideRole(string roleName) => roleName.Equals("Principal", StringComparison.OrdinalIgnoreCase) || roleName.Equals("Vice Principal", StringComparison.OrdinalIgnoreCase) || roleName.Equals("School Admin", StringComparison.OrdinalIgnoreCase) || roleName.Equals("School Administrator", StringComparison.OrdinalIgnoreCase);
+
+	private async Task EnsureCapabilityAsync(string capability)
+	{
+		if (!CurrentUser.Id.HasValue) throw new AbpAuthorizationException();
+		var access = await GetMyCapabilitiesAsync();
+		var allowed = capability switch { "View" => access.CanView, "Draft" => access.CanCreateDraft, "Send" => access.CanSend, "Edit" => access.CanEditOwn, "Withdraw" => access.CanWithdraw, "Categories" => access.CanManageCategories, _ => false };
+		if (!allowed) throw new AbpAuthorizationException();
+	}
+
+	private async Task<List<StudentDiaryGuardianDto>> GetEligibleGuardiansAsync(Guid studentId)
+	{
+		var linkRows = await portalLinks.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == studentId && x.AccountType == "guardian");
+		var result = new List<StudentDiaryGuardianDto>();
+		foreach (var link in linkRows.OrderBy(x => x.CreationTime).ThenBy(x => x.Id))
+		{
+			var associations = await portalAccess.GetDeliveryAssociationsAsync(link.UserId);
+			if (!associations.Any(x => x.StudentId == studentId && x.AccountType == "guardian")) continue;
+			var user = await users.FindAsync(link.UserId);
+			if (user == null) continue;
+			result.Add(new StudentDiaryGuardianDto { Id = link.UserId, Name = string.Join(" ", new[] { user.Name, user.Surname }.Where(x => !string.IsNullOrWhiteSpace(x))), Relationship = link.Relationship, IsPrimary = result.Count == 0 });
+		}
+		return result;
+	}
+
+	public async Task<List<StudentDiaryRemarkCategoryDto>> GetCategoriesAsync(bool includeArchived = false)
+	{
+		await EnsureCapabilityAsync("View");
+		await EnsureDefaultCategoriesAsync();
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.View);
+		var rows = await categories.GetListAsync(x => includeArchived || !x.IsArchived);
+		return rows.OrderBy(x => x.SortOrder).ThenBy(x => x.Name).Select(x => new StudentDiaryRemarkCategoryDto { Id = x.Id, Name = x.Name, IsArchived = x.IsArchived, SortOrder = x.SortOrder }).ToList();
+	}
+
+	private async Task EnsureDefaultCategoriesAsync()
+	{
+		var defaults = new[] { "ID card", "Uniform", "Classroom conduct", "School rules", "Other" };
+		var existing = await categories.GetListAsync();
+		var names = existing.Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+		var missing = defaults.Select((name, index) => (name, index)).Where(x => !names.Contains(x.name)).ToArray();
+		for (var index = 0; index < missing.Length; index++)
+			await categories.InsertAsync(new StudentDiaryRemarkCategory(GuidGenerator.Create(), CurrentTenant.Id, missing[index].name, missing[index].index), autoSave: index == missing.Length - 1);
+	}
+
+	public async Task<StudentDiaryRemarkCategoryDto> CreateCategoryAsync(SaveStudentDiaryRemarkCategoryDto input)
+	{
+		await EnsureCapabilityAsync("Categories");
+		var duplicate = await categories.AnyAsync(x => x.Name == input.Name.Trim());
+		if (duplicate) throw new BusinessException("StudentDiary:DuplicateCategory");
+		var item = new StudentDiaryRemarkCategory(GuidGenerator.Create(), CurrentTenant.Id, input.Name, input.SortOrder);
+		await categories.InsertAsync(item, autoSave: true);
+		return new StudentDiaryRemarkCategoryDto { Id = item.Id, Name = item.Name, IsArchived = item.IsArchived, SortOrder = item.SortOrder };
+	}
+
+	public async Task<StudentDiaryRemarkCategoryDto> UpdateCategoryAsync(Guid id, SaveStudentDiaryRemarkCategoryDto input)
+	{
+		await EnsureCapabilityAsync("Categories");
+		var item = await categories.GetAsync(id);
+		if (item.TenantId != CurrentTenant.Id || item.IsArchived) throw new EntityNotFoundException(typeof(StudentDiaryRemarkCategory), id);
+		item.Rename(input.Name);
+		item.SetSortOrder(input.SortOrder);
+		await categories.UpdateAsync(item, autoSave: true);
+		return new StudentDiaryRemarkCategoryDto { Id = item.Id, Name = item.Name, IsArchived = item.IsArchived, SortOrder = item.SortOrder };
+	}
+
+	public async Task ArchiveCategoryAsync(Guid id)
+	{
+		await EnsureCapabilityAsync("Categories");
+		var item = await categories.GetAsync(id);
+		if (item.TenantId != CurrentTenant.Id) throw new EntityNotFoundException(typeof(StudentDiaryRemarkCategory), id);
+		if (await remarks.AnyAsync(x => x.CategoryId == id)) item.Archive();
+		else await categories.DeleteAsync(item, autoSave: true);
+		if (item.IsArchived) await categories.UpdateAsync(item, autoSave: true);
+	}
+
+	public async Task<StudentDiaryRemarkDto> EditAsync(Guid id, EditStudentDiaryRemarkDto input)
+	{
+		await EnsureCapabilityAsync("Edit");
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.Add);
+		var remark = await remarks.GetAsync(id);
+		await EnsureStaffCanReadRemarkAsync(remark);
+		if (remark.CreatorId != CurrentUser.Id) throw new AbpAuthorizationException();
+		var student = await GetStudentAsync(remark.StudentId);
+		var subjectId = input.SubjectId ?? remark.SubjectId;
+		await EnsureStaffCanCreateAsync(student, subjectId);
+		if (input.IncidentDate.HasValue && input.CategoryId.HasValue && !string.IsNullOrWhiteSpace(input.Title))
+		{
+			var category = await categories.GetAsync(input.CategoryId.Value);
+			if (category.TenantId != CurrentTenant.Id || category.IsArchived) throw new EntityNotFoundException(typeof(StudentDiaryRemarkCategory), input.CategoryId);
+			await EnsureIncidentDateAsync(remark.AcademicYearId, input.IncidentDate.Value);
+			remark.EditStructured(input.IncidentDate.Value, category.Id, category.Name, input.Title, input.Text, input.NextStep, subjectId);
+		}
+		else remark.Edit(input.Text, subjectId);
+		await remarks.UpdateAsync(remark, autoSave: true);
+		await RecordEventAsync(remark, "Edited");
+		return (await MapRemarksAsync([remark], family: false))[0];
+	}
+
+	private async Task EnsureIncidentDateAsync(Guid academicYearId, DateOnly incidentDate)
+	{
+		var year = await academicYears.GetAsync(x => x.Id == academicYearId && x.TenantId == CurrentTenant.Id);
+		var date = incidentDate.ToDateTime(TimeOnly.MinValue);
+		if (date.Date < year.StartDate.Date || date.Date > year.EndDate.Date || date.Date > Clock.Now.Date)
+			throw new BusinessException(StudentDiaryErrorCodes.InvalidIncidentDate);
 	}
 
 	public async Task<StudentDiaryRemarkDto> WithdrawAsync(Guid id, WithdrawStudentDiaryRemarkDto input)
 	{
+		await EnsureCapabilityAsync("Withdraw");
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Academics.StudentDiary.Delete);
 		var original = await remarks.GetAsync(id);
 		await EnsureStaffCanReadRemarkAsync(original);
 		if (original.CreatorId != CurrentUser.Id) throw new AbpAuthorizationException();
-		var replacement = new StudentDiaryRemark(GuidGenerator.Create(), CurrentTenant.Id, original.StudentId,
-			original.AcademicYearId, original.StandardId, original.DivisionId, input.SubjectId, input.ReplacementText);
-		await EnsureStaffCanCreateAsync(await GetStudentAsync(original.StudentId), input.SubjectId);
+		var subjectId = input.SubjectId ?? original.SubjectId;
+		StudentDiaryRemark replacement;
+		if (original.CategoryId.HasValue && original.IncidentDate.HasValue)
+		{
+			var category = input.CategoryId.HasValue ? await categories.GetAsync(input.CategoryId.Value) : await categories.GetAsync(original.CategoryId.Value);
+			if (category.TenantId != CurrentTenant.Id || category.IsArchived) throw new EntityNotFoundException(typeof(StudentDiaryRemarkCategory), category.Id);
+			var incidentDate = input.IncidentDate ?? original.IncidentDate.Value;
+			await EnsureIncidentDateAsync(original.AcademicYearId, incidentDate);
+			var replacementTitle = string.IsNullOrWhiteSpace(input.ReplacementTitle)
+				? original.Title ?? "Updated remark"
+				: input.ReplacementTitle.Trim();
+			replacement = new StudentDiaryRemark(GuidGenerator.Create(), CurrentTenant.Id, original.StudentId, original.AcademicYearId,
+				original.StandardId, original.DivisionId, subjectId, incidentDate, category.Id, category.Name,
+				replacementTitle, input.ReplacementText, input.NextStep ?? original.NextStep, true, original.RecipientUserId);
+		}
+		else replacement = new StudentDiaryRemark(GuidGenerator.Create(), CurrentTenant.Id, original.StudentId,
+			original.AcademicYearId, original.StandardId, original.DivisionId, subjectId, input.ReplacementText);
+		await EnsureStaffCanCreateAsync(await GetStudentAsync(original.StudentId), replacement.SubjectId);
 		original.Withdraw(replacement.Id);
 		await remarks.InsertAsync(replacement);
 		await remarks.UpdateAsync(original, autoSave: true);
+		await RecordEventAsync(original, "Withdrawn", $"Replacement: {replacement.Id}");
+		await RecordEventAsync(replacement, "ReplacementPosted", $"Replaces: {original.Id}");
 		return (await MapRemarksAsync([original], family: false))[0];
 	}
 
-	public async Task<PagedResultDto<StudentDiaryRemarkDto>> GetFamilyRemarksAsync(Guid studentId)
+	public async Task<PagedResultDto<StudentDiaryRemarkDto>> GetFamilyRemarksAsync(Guid studentId, int? skipCount = null, int? maxResultCount = null)
 	{
 		var studentLink = await ResolveFamilyStudentAsync(studentId, guardianOnly: false);
-		var rows = await remarks.GetListAsync(x => x.StudentId == studentLink.StudentId);
-		return new PagedResultDto<StudentDiaryRemarkDto>(rows.Count,
-			await MapRemarksAsync(rows.OrderByDescending(x => x.CreationTime).ToList(), family: true));
+		var query = (await remarks.GetQueryableAsync()).Where(x => x.StudentId == studentLink.StudentId && x.IsSent);
+		var total = await AsyncExecuter.CountAsync(query);
+		var ordered = query.OrderByDescending(x => x.IncidentDate).ThenByDescending(x => x.CreationTime).ThenByDescending(x => x.Id);
+		var rows = skipCount.HasValue || maxResultCount.HasValue
+			? await AsyncExecuter.ToListAsync(ordered.Skip(Math.Max(0, skipCount ?? 0)).Take(Math.Clamp(maxResultCount ?? 25, 1, 100)))
+			: await AsyncExecuter.ToListAsync(ordered);
+		return new PagedResultDto<StudentDiaryRemarkDto>(total, await MapRemarksAsync(rows, family: true));
 	}
 
 	public async Task<StudentDiaryRemarkDto> AcknowledgeAsync(Guid id)
 	{
 		var remark = await remarks.GetAsync(id);
+		if (!remark.IsSent) throw new EntityNotFoundException(typeof(StudentDiaryRemark), id);
 		await ResolveFamilyStudentAsync(remark.StudentId, guardianOnly: true);
 		remark.Acknowledge(CurrentUser.Id ?? throw new AbpAuthorizationException(), Clock.Now);
 		await remarks.UpdateAsync(remark, autoSave: true);
+		await RecordEventAsync(remark, "Acknowledged");
 		return (await MapRemarksAsync([remark], family: true))[0];
 	}
 
 	public async Task<StudentDiaryRemarkDto> CommentAsync(Guid id, ParentStudentDiaryCommentDto input)
 	{
 		var remark = await remarks.GetAsync(id);
+		if (!remark.IsSent) throw new EntityNotFoundException(typeof(StudentDiaryRemark), id);
 		await ResolveFamilyStudentAsync(remark.StudentId, guardianOnly: true);
 		remark.AddParentComment(CurrentUser.Id ?? throw new AbpAuthorizationException(), input.Comment, Clock.Now);
 		await remarks.UpdateAsync(remark, autoSave: true);
+		await RecordEventAsync(remark, "Replied");
 		return (await MapRemarksAsync([remark], family: true))[0];
 	}
 
@@ -245,8 +441,7 @@ public class StudentDiaryRemarkAppService(
 		var allowed = await GetStaffStudentQueryAsync();
 		if (!await AsyncExecuter.AnyAsync(allowed.Where(x => x.Id == student.Id))) throw new AbpAuthorizationException();
 		if (await IsSchoolWideStaffAsync() || await IsAssignedClassTeacherAsync(student)) return;
-		if (!subjectId.HasValue) throw new AbpAuthorizationException();
-		await EnsureSubjectAssignmentAsync(student, subjectId.Value);
+		if (subjectId.HasValue) await EnsureSubjectAssignmentAsync(student, subjectId.Value);
 	}
 
 	private async Task EnsureStaffCanReadRemarkAsync(StudentDiaryRemark remark)
@@ -255,8 +450,7 @@ public class StudentDiaryRemarkAppService(
 		var accessible = await GetStaffStudentQueryAsync();
 		if (!await AsyncExecuter.AnyAsync(accessible.Where(x => x.Id == student.Id))) throw new AbpAuthorizationException();
 		if (await IsSchoolWideStaffAsync() || await IsAssignedClassTeacherAsync(student)) return;
-		if (!remark.SubjectId.HasValue) throw new AbpAuthorizationException();
-		await EnsureSubjectAssignmentAsync(student, remark.SubjectId.Value);
+		if (remark.SubjectId.HasValue) await EnsureSubjectAssignmentAsync(student, remark.SubjectId.Value);
 	}
 
 	private async Task<bool> IsAssignedClassTeacherAsync(Student student)
@@ -276,11 +470,7 @@ public class StudentDiaryRemarkAppService(
 		if (await staffAccess.IsAdminAsync()) return true;
 		if (!CurrentUser.Id.HasValue) return false;
 		var roles = await users.GetRolesAsync(CurrentUser.Id.Value);
-		return roles.Any(role =>
-			role.Name?.Equals("Principal", StringComparison.OrdinalIgnoreCase) == true ||
-			role.Name?.Equals("Vice Principal", StringComparison.OrdinalIgnoreCase) == true ||
-			role.Name?.Equals("School Admin", StringComparison.OrdinalIgnoreCase) == true ||
-			role.Name?.Equals("School Administrator", StringComparison.OrdinalIgnoreCase) == true);
+		return roles.Any(role => IsSchoolWideRole(role.Name ?? string.Empty));
 	}
 
 	private async Task EnsureSubjectAssignmentAsync(Student student, Guid subjectId)
@@ -303,7 +493,10 @@ public class StudentDiaryRemarkAppService(
 
 	private async Task<List<StudentDiaryRemarkDto>> MapRemarksAsync(IReadOnlyList<StudentDiaryRemark> entities, bool family)
 	{
-		var actorIds = entities.SelectMany(x => new[] { x.CreatorId, x.AcknowledgedByUserId, x.ParentCommentByUserId })
+		var ids = entities.Select(x => x.Id).ToArray();
+		var events = ids.Length == 0 ? new List<StudentDiaryRemarkEvent>() : await remarkEvents.GetListAsync(x => Enumerable.Contains(ids, x.RemarkId));
+		var actorIds = entities.SelectMany(x => new[] { x.CreatorId, x.AcknowledgedByUserId, x.ParentCommentByUserId, x.RecipientUserId })
+			.Concat(events.Select(x => x.ActorUserId))
 			.Where(x => x.HasValue).Select(x => x!.Value).Distinct().ToArray();
 		var actorNames = new Dictionary<Guid, string>();
 		if (actorIds.Length > 0)
@@ -311,12 +504,18 @@ public class StudentDiaryRemarkAppService(
 				actorNames[user.Id] = string.Join(" ", new[] { user.Name, user.Surname }.Where(n => !string.IsNullOrWhiteSpace(n))) is { Length: > 0 } name ? name : user.UserName ?? string.Empty;
 		var studentIds = entities.Select(x => x.StudentId).Distinct().ToArray();
 		var studentRows = await AsyncExecuter.ToListAsync((await students.GetQueryableWithoutAutoIncludesAsync())
-			.Where(s => Enumerable.Contains(studentIds, s.Id)).Select(s => new { s.Id, Name = string.Join(" ", new[] { s.FirstName, s.MiddleName, s.LastName }.Where(n => !string.IsNullOrWhiteSpace(n))) }));
-		var studentNames = studentRows.ToDictionary(x => x.Id, x => x.Name);
+			.Where(s => Enumerable.Contains(studentIds, s.Id))
+			.Select(s => new { s.Id, s.FirstName, s.MiddleName, s.LastName }));
+		// Keep name formatting out of the EF query. Provider translation of string.Join/Where
+		// inside the projection fails on SQL Server, turning a successful create into a 500
+		// while mapping the response.
+		var studentNames = studentRows.ToDictionary(
+			x => x.Id,
+			x => string.Join(" ", new[] { x.FirstName, x.MiddleName, x.LastName }.Where(n => !string.IsNullOrWhiteSpace(n))));
 		var subjectIds = entities.Where(x => x.SubjectId.HasValue).Select(x => x.SubjectId!.Value).Distinct().ToArray();
 		List<Subject> subjectRows = subjectIds.Length == 0 ? new List<Subject>() : await subjectsCatalog.GetListAsync(x => Enumerable.Contains(subjectIds, x.Id));
 		var subjectNames = subjectRows.ToDictionary(x => x.Id, x => x.Name);
-		return entities.Select(x => new StudentDiaryRemarkDto
+		var mapped = entities.Select(x => new StudentDiaryRemarkDto
 		{
 			Id = x.Id,
 			StudentId = x.StudentId,
@@ -327,6 +526,15 @@ public class StudentDiaryRemarkAppService(
 			SubjectId = x.SubjectId,
 			SubjectName = x.SubjectId.HasValue ? subjectNames.GetValueOrDefault(x.SubjectId.Value) : null,
 			Text = family && x.IsWithdrawn ? string.Empty : x.Text,
+			IncidentDate = x.IncidentDate,
+			CategoryId = x.CategoryId,
+			CategoryLabel = x.CategoryLabel ?? (x.Title == null ? "Legacy" : null),
+			Title = family && x.IsWithdrawn ? null : x.Title ?? "Legacy remark",
+			NextStep = family ? null : x.NextStep,
+			IsSent = x.IsSent,
+			Status = x.IsWithdrawn ? "Withdrawn" : x.Title == null ? "Legacy" : !x.IsSent ? "Draft" : x.ParentCommentAt.HasValue ? "Replied" : x.AcknowledgedAt.HasValue ? "Acknowledged" : "Sent",
+			RecipientUserId = x.RecipientUserId,
+			RecipientName = actorNames.GetValueOrDefault(x.RecipientUserId ?? Guid.Empty),
 			AuthorName = actorNames.GetValueOrDefault(x.CreatorId ?? Guid.Empty),
 			CreationTime = x.CreationTime,
 			LastModificationTime = x.LastModificationTime,
@@ -341,7 +549,24 @@ public class StudentDiaryRemarkAppService(
 			ParentCommentByName = family && x.IsWithdrawn ? null : actorNames.GetValueOrDefault(x.ParentCommentByUserId ?? Guid.Empty),
 			ParentCommentAt = family && x.IsWithdrawn ? null : x.ParentCommentAt,
 			CanEdit = !family && x.CreatorId == CurrentUser.Id && !x.IsWithdrawn && !x.HasParentAction,
+			CanPublish = !family && x.CreatorId == CurrentUser.Id && !x.IsSent && !x.IsWithdrawn,
 			CanWithdraw = !family && x.CreatorId == CurrentUser.Id && !x.IsWithdrawn
 		}).ToList();
+		foreach (var dto in mapped)
+		{
+			IEnumerable<StudentDiaryRemarkEvent> itemEvents = events.Where(x => x.RemarkId == dto.Id).OrderBy(x => x.OccurredAt);
+			if (family && dto.IsWithdrawn) itemEvents = itemEvents.Where(x => x.Action == "Withdrawn").OrderBy(x => x.OccurredAt);
+			dto.Timeline = itemEvents.Select(x => new StudentDiaryRemarkTimelineDto
+			{
+				Time = x.OccurredAt,
+				Action = x.Action,
+				ActorName = actorNames.GetValueOrDefault(x.ActorUserId ?? Guid.Empty),
+				Details = family && dto.IsWithdrawn ? null : x.Details
+			}).ToList();
+		}
+		return mapped;
 	}
+
+	private Task RecordEventAsync(StudentDiaryRemark remark, string action, string? details = null) =>
+		remarkEvents.InsertAsync(new StudentDiaryRemarkEvent(GuidGenerator.Create(), CurrentTenant.Id, remark.Id, CurrentUser.Id, Clock.Now, action, details), autoSave: true);
 }

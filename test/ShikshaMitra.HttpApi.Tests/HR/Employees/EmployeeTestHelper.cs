@@ -77,12 +77,17 @@ public static class EmployeeTestHelper
 		string? firstNameSuffix = null,
 		bool isTeaching = true,
 		DateTime? dateOfJoining = null,
-		string? department = null)
+		string? department = null,
+		ShikshaMitraApiTestFactory? factory = null)
 	{
 		var personalInfo = BuildPersonalInfoRequest(firstNameSuffix);
 		personalInfo.IsTeaching = isTeaching;
 		personalInfo.Department = department;
-		personalInfo.RoleId = await ResolveCompatibleRoleIdAsync(client, isTeaching);
+		personalInfo.RoleId = factory != null && isTeaching
+			? factory.SeededRoleId
+			: await ResolveCompatibleRoleIdAsync(client, isTeaching);
+		if (factory != null)
+			personalInfo.InitialWorkShiftAssignment!.WorkShiftId = factory.SeededShiftId;
 		if (dateOfJoining.HasValue)
 		{
 			personalInfo.Doj = dateOfJoining.Value;
@@ -108,7 +113,7 @@ public static class EmployeeTestHelper
 
 		var employee = await response.Content.ReadFromJsonAsync<PersonalInfoResponse>(JsonOptions)
 			?? throw new InvalidOperationException("Failed to create test employee");
-		await AssignDefaultAcademicPermissionAsync(client, employee);
+		await AssignDefaultAcademicPermissionAsync(client, employee, factory);
 		return employee;
 	}
 
@@ -303,13 +308,18 @@ public static class EmployeeTestHelper
 		];
 	}
 
-	private static async Task AssignDefaultAcademicPermissionAsync(HttpClient client, PersonalInfoResponse employee)
+	private static async Task AssignDefaultAcademicPermissionAsync(
+		HttpClient client, PersonalInfoResponse employee, ShikshaMitraApiTestFactory? factory = null)
 	{
+		var academicYearId = factory?.SeededAcademicYearId ?? DefaultAcademicYearId;
+		var boardId = factory?.SeededBoardId ?? DefaultBoardId;
+		var mediumId = factory?.SeededMediumId ?? DefaultMediumId;
+		var stageId = factory?.SeededMediumStageId ?? DefaultMediumStageId;
 		if (!employee.UserId.HasValue ||
-			DefaultAcademicYearId == Guid.Empty ||
-			DefaultBoardId == Guid.Empty ||
-			DefaultMediumId == Guid.Empty ||
-			DefaultMediumStageId == Guid.Empty)
+			academicYearId == Guid.Empty ||
+			boardId == Guid.Empty ||
+			mediumId == Guid.Empty ||
+			stageId == Guid.Empty)
 		{
 			return;
 		}
@@ -319,14 +329,14 @@ public static class EmployeeTestHelper
 			new
 			{
 				userIds = new[] { employee.UserId.Value },
-				academicYearId = DefaultAcademicYearId,
+				academicYearId,
 				scopes = new[]
 				{
 					new
 					{
-						educationBoardId = DefaultBoardId,
-						educationMediumId = DefaultMediumId,
-						educationMediumStageId = DefaultMediumStageId
+						educationBoardId = boardId,
+						educationMediumId = mediumId,
+						educationMediumStageId = stageId
 					}
 				},
 				description = "HTTP API test default employee academic permission"

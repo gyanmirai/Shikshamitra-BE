@@ -11,6 +11,7 @@ using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Groups;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Attendance;
+using ShikshaMitra.Students.Records.Settings;
 using ShikshaMitra.Students.StudentEnrollments;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -22,6 +23,7 @@ namespace ShikshaMitra.Application.Groups;
 [RemoteService(false)]
 public partial class StudentAudienceRules(
     IRepository<StudentEnrollment, Guid> enrollments,
+    IRepository<HouseSettings, Guid> houses,
     IRepository<AttendanceDay, Guid> attendanceDays,
     StudentScopeAccessService studentScope,
     AttendanceWorkspaceAccessService attendanceAccess,
@@ -45,6 +47,15 @@ public partial class StudentAudienceRules(
             students = await studentScope.ApplyCurrentUserScopeAsync(students);
         }
         students = RuleQueryBuilder.ApplyStudentRules(students, rules, GetProfileProperty);
+        var houseRules = rules.Where(rule => rule.Field == StudentRuleField.House).ToList();
+        if (houseRules.Count > 0)
+        {
+            var houseRows = await GetHouseRowsAsync(students, academicYearId);
+            var matchingStudents = RuleQueryBuilder.ApplyStudentRules(
+                houseRows.Where(row => row.HouseName != null), houseRules, _ => nameof(StudentHouseRow.HouseName))
+                .Select(row => row.StudentId);
+            students = students.Where(student => matchingStudents.Contains(student.Id));
+        }
         students = await ApplyAcademicAsync(students, academicYearId, rules);
 
         var attendanceRules = rules.Where(rule => IsAttendanceField(rule.Field)).ToList();
@@ -106,10 +117,34 @@ public partial class StudentAudienceRules(
         StudentRuleField.AdmissionStatus => nameof(Student.Status),
         StudentRuleField.Name => nameof(Student.FirstName),
         StudentRuleField.LastName => nameof(Student.LastName),
-        StudentRuleField.House => "AdditionalDetail.House.Name",
         StudentRuleField.AdmissionApproval => nameof(Student.AdmissionApprovalStatus),
         _ => string.Empty,
     };
+
+    internal async Task<IQueryable<StudentHouseRow>> GetHouseRowsAsync(IQueryable<Student> students, Guid academicYearId)
+    {
+        var activeEnrollments = (await enrollments.GetQueryableAsync())
+            .Where(enrollment => enrollment.AcademicYearId == academicYearId && enrollment.IsActive);
+        var houseQuery = await houses.GetQueryableAsync();
+        // Read current placements and keep the legacy profile assignment available for older records.
+        return
+            from student in students
+            join enrollment in activeEnrollments on student.Id equals enrollment.StudentId into placements
+            from enrollment in placements.DefaultIfEmpty()
+            join house in houseQuery on enrollment.HouseId equals (Guid?)house.Id into assignedHouses
+            from house in assignedHouses.DefaultIfEmpty()
+            select new StudentHouseRow
+            {
+                StudentId = student.Id,
+                HouseName = house == null ? student.AdditionalDetail!.House!.Name : house.Name
+            };
+    }
+
+    internal sealed class StudentHouseRow
+    {
+        public Guid StudentId { get; init; }
+        public string? HouseName { get; init; }
+    }
 
     private static string GetFinanceProperty(StudentRuleField field) => field switch
     {

@@ -18,6 +18,13 @@ public class GetGroupListRequestDto : PagedAndSortedResultRequestDto
     /// </summary>
     public string? Filter { get; set; }
 
+    public string? ColumnFilters { get; set; }
+
+    public Guid? BoardId { get; set; }
+    public Guid? MediumId { get; set; }
+    public Guid? ClassId { get; set; }
+    public Guid? DivisionId { get; set; }
+
     /// <summary>
     /// Includes rule, member, and resolved selection details in list results.
     /// Keep this false for lookup/dropdown use cases.

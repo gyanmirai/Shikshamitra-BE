@@ -254,15 +254,20 @@ Never reverse the migration on a populated school because it drops both appraisa
 Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AppraisalApi_Tests --logger "console;verbosity=detailed"`.
 The concurrency case synchronizes competing SQL writes and requires one success, one HTTP 409, a single committed history and no payroll input revision change.
 The load case launches 100-person cycles, then searches and pages 2,300 reviews with four concurrent readers.
+It also measures deadline aggregation and the multi-year report.
+Apply the full chain including `20261217041441_CompletePerformanceManagement` before running these tests.
+Run `PerformanceMigration_Tests` with `PERFORMANCE_MIGRATION_TEST_POSTGRES` pointing to a fresh, empty loopback `teacher_pilot_tests_*` database.
+It upgrades from `AddFormalStaffAppraisals` with and without the old tenant-only index and verifies the unique school-year index after each path.
+A missing obsolete index is safe to ignore, but conflicting school-year records must still stop the upgrade.
 Each endpoint has a first call, two warmups and 20 measured requests, including HTTP response consumption.
 Use the printed command counts and latency percentiles to investigate p95 at or above 1,000 ms.
 The test host uses synthetic authentication and real database grants.
 Verify OpenIddict login separately with the [frontend authenticated workflow](../../../../Shikshamitra-FE/docs/hr/testing.md).
 Grant school permissions deliberately and verify with separate accounts for the subject, reviewer, publisher and resolver.
 
-### Teacher performance pilot checks
+### Staff development checks
 
-For CPD-only and own-record API coverage, run `TeacherPerformancePilotApi_Tests`.
+For first use without configuration, self-directed growth and CPD reporting coverage, run `TeacherPerformancePilotApi_Tests`.
 The school roster case checks mixed-board enrolment, partial attendance, identical replay, independent review, signed evidence, tenant boundaries and a formula-safe inspection workbook.
 The personal routes case checks own attendance, access without payroll operator rights, issued replacement PDF selection and denial for an unlinked or foreign identity.
 Run the same fixture with `TEACHER_PILOT_TEST_POSTGRES` pointing to a migrated disposable loopback `teacher_pilot_tests_*` database to exercise production persistence and locks.

@@ -80,6 +80,27 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Fee_Head_Configuration_Rejects_Zero_Fixed_Amounts(bool monthly)
+    {
+        var line = new FeeHeadAssignmentRequest
+        {
+            FeeHeadId = Guid.NewGuid(),
+            Amount = 0m,
+            MonthlyRate = monthly ? 0m : null,
+            PaymentTermId = Guid.NewGuid(),
+            PaymentTermVersionId = Guid.NewGuid()
+        };
+
+        var validator = new FeeHeadAssignmentRequestValidator();
+        validator.Validate(line).IsValid.ShouldBeFalse();
+        if (monthly) line.MonthlyRate = 0.01m;
+        else line.Amount = 0.01m;
+        validator.Validate(line).IsValid.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task Publish_Without_Concession_Policy_Does_Not_Select_A_Default()
     {

@@ -8,13 +8,13 @@ namespace ShikshaMitra.EntityFrameworkCore.Communication;
 internal static class CommunicationSettingConfiguration
 {
     internal static void ConfigureLifecycle<T>(this EntityTypeBuilder<T> builder,
-        string indexPrefix, string scope = "") where T : class, ICommunicationSetting
+        string indexPrefix, string scope = "", params string[] defaultPartitions) where T : class, ICommunicationSetting
     {
         builder.Property(x => x.NormalizedName).HasMaxLength(300).IsRequired();
         var rows = "\"IsDeleted\" = FALSE" + scope;
         builder.HasIndex("TenantId", nameof(ICommunicationSetting.NormalizedName))
             .IsUnique().HasFilter(rows).HasDatabaseName($"UX_{indexPrefix}_Name");
-        builder.HasIndex("TenantId", nameof(ICommunicationSetting.IsDefault))
+        builder.HasIndex(["TenantId", .. defaultPartitions, nameof(ICommunicationSetting.IsDefault)])
             .IsUnique().HasFilter(rows + " AND \"IsActive\" = TRUE AND \"IsDefault\" = TRUE")
             .HasDatabaseName($"UX_{indexPrefix}_Default");
     }

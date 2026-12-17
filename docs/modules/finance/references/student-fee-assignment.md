@@ -175,6 +175,8 @@ Each `servicePeriods` item contains `feeHeadId`, `source`, and source-specific f
 
 The server normalizes service dates to UTC midnight. It stores the verification label, source reference/revision and reasons in the assignment snapshot. Finance uses one calendar month for one-time heads. It also uses a service month for required full-charge annual heads with a single installment and a verified admission joining date. The published installment still determines the due date.
 
+When an active student reached activation after deferring fee collection, staff with Fee Collections View and Add and Student Onboarding Edit can record a missing actual joining date from Structure Assignment. The existing Admission joining-date endpoint saves the date to the admission and student record. This recovery is available before fees have been prepared or assigned. After saving the date, the assignment refreshes and uses the saved date in the normal proration preview.
+
 The protected token expires after 20 minutes and binds tenant, user, command, exact prepared result and source/configuration revisions.
 Preview additionally returns optional UTC `previewExpiresAt` for client feedback; this field is absent from saved evidence and the prepared-result fingerprint.
 Expiry is checked against the server's confirmation acceptance time, captured once for the entire bulk command, before expensive recalculation.

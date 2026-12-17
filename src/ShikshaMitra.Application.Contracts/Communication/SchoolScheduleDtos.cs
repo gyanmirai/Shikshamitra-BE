@@ -39,6 +39,7 @@ public sealed class SchoolScheduleInput
 	public bool Private { get; set; }
 	public List<int> Reminders { get; set; } = [];
 	public List<CommunicationChannelType> Channels { get; set; } = [];
+	public AnnouncementChannelFormatDto? InboxFormat { get; set; }
 	public List<SchoolScheduleAttachment> Attachments { get; set; } = [];
 }
 
@@ -59,15 +60,23 @@ public sealed class SchoolScheduleRepeat
 
 public sealed record SchoolSchedulePersonSelection(Guid Id, bool Optional, string Kind = "Student");
 public sealed record SchoolScheduleInvitee(Guid Id, Guid? UserId, string Name, bool Optional,
-	Guid? PortalStudentId = null, string? PortalAccountType = null);
+	Guid? PortalStudentId = null, string? PortalAccountType = null)
+{
+	public string? Email { get; init; }
+	public Guid? EmailRecipientId { get; init; }
+}
 public sealed record SchoolScheduleSlot(string Key, DateTimeOffset Start, DateTimeOffset End);
 public sealed record SchoolSchedulePreview(int Recipients, int Required, int Optional, string AudienceVersion,
-	List<SchoolScheduleSlot> Dates, int? OccurrenceCount, List<string> Warnings, List<string> Conflicts);
+	List<SchoolScheduleSlot> Dates, int? OccurrenceCount, List<string> Warnings, List<string> Conflicts,
+	CommunicationEmailReach? Email = null);
 public sealed record SchoolScheduleSave(SchoolScheduleInput Form, bool Schedule, string? AudienceVersion,
 	string Scope = "Series", string? OccurrenceKey = null);
 public sealed record SchoolScheduleCancel(string Version, string Scope, string? OccurrenceKey);
 public sealed record SchoolScheduleListItem(Guid Id, string Kind, string Title, string State,
-	SchoolScheduleSlot? Date, bool Recurring, bool CanManage, string Version, int? Invitees, string? Location, string TimeZone, bool AllDay);
+	SchoolScheduleSlot? Date, bool Recurring, bool CanManage, string Version, int? Invitees, string? Location, string TimeZone, bool AllDay)
+{
+	public List<string> GroupNames { get; init; } = [];
+}
 public sealed record SchoolScheduleWorkspaceResult(List<SchoolScheduleListItem> Items, int TotalCount, Dictionary<string, int> Counts);
 public sealed record SchoolScheduleCalendarItem(Guid Id, string Title, string Kind, bool AllDay, SchoolScheduleSlot Date);
 public sealed record SchoolScheduleRoom(Guid Id, string Name, string Status);

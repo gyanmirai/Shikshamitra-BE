@@ -12,7 +12,8 @@ namespace ShikshaMitra.Communication;
 public partial class CommunicationAudienceResolver
 {
 	private async Task<CommunicationAudienceResolutionResult> ResolveAnnouncementAutoGroupAsync(
-		Guid campaignId, AnnouncementAutoAudienceDto auto, Guid? academicYearId, UserScopeContext? scope)
+		Guid campaignId, AnnouncementAutoAudienceDto auto, Guid? academicYearId, UserScopeContext? scope,
+		bool includeEmailAudience)
 	{
 		var result = new CommunicationAudienceResolutionResult();
 		if (!academicYearId.HasValue || scope == null)
@@ -84,7 +85,7 @@ public partial class CommunicationAudienceResolver
 				StudentIds = await _queries.ToListAsync(students.Select(student => student.Id))
 			};
 			result.FilterMatchedCount += studentOptions.StudentIds.Count;
-			await AddStudentAudienceAsync(campaignId, recipients, studentOptions, result, [], year, scope);
+			await AddStudentAudienceAsync(campaignId, recipients, studentOptions, result, [], year, scope, includeEmailAudience);
 		}
 
 		if (includesStaff)

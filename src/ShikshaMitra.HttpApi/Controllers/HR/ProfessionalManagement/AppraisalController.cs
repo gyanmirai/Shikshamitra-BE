@@ -14,7 +14,7 @@ namespace ShikshaMitra.Controllers.HR.ProfessionalManagement;
 [ApiController, Area("app"), Authorize, DisableAuditing, RemoteService(Name = "Default")]
 [Route("api/hr/professional-management/appraisals")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public class AppraisalController(IAppraisalAppService service) : AbpControllerBase
+public partial class AppraisalController(IAppraisalAppService service) : AbpControllerBase
 {
 	[HttpGet("years")]
 	public Task<IReadOnlyList<AppraisalYearDto>> GetYearsAsync() => service.GetYearsAsync();
@@ -42,6 +42,18 @@ public class AppraisalController(IAppraisalAppService service) : AbpControllerBa
 	[HttpPost("reviews/{id:guid}/review")]
 	public Task<AppraisalResultDto> ReviewAsync(Guid id, AppraisalReviewInput input) =>
 		service.ReviewAsync(id, input);
+
+	[HttpPost("reviews/{id:guid}/approve")]
+	public Task<AppraisalResultDto> ApproveAsync(Guid id, AppraisalApprovalInput input) =>
+		service.ApproveAsync(id, input);
+
+	[HttpPost("reviews/{id:guid}/contribute")]
+	public Task<AppraisalResultDto> ContributeAsync(Guid id, AppraisalContributionInput input) =>
+		service.ContributeAsync(id, input);
+
+	[HttpPost("reviews/{id:guid}/follow-up")]
+	public Task<AppraisalResultDto> FollowUpAsync(Guid id, AppraisalFollowUpInput input) =>
+		service.FollowUpAsync(id, input);
 
 	[HttpPost("reviews/{id:guid}/publish")]
 	public Task<AppraisalResultDto> PublishAsync(Guid id, AppraisalCommand input) =>

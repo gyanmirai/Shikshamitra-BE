@@ -25,7 +25,7 @@ public partial class FeeStructureAppService
    .Where(x => x.StandardId == standardId).OrderBy(x => x.CreationTime).ThenBy(x => x.Id)
    .Select(x => new FeeStructureSummaryDto { Id = x.Id, Name = x.Name,
     Status = x.IsLocked ? FeeStructureStatus.Locked : FeeStructureStatus.Unlocked,
-    ConcurrencyStamp = x.ConcurrencyStamp, RevisionNumber = x.RevisionNumber }));
+				ConcurrencyStamp = x.ConcurrencyStamp, RevisionNumber = x.RevisionNumber, RevisionRootId = x.RevisionRootId }));
   var publishedIds = summaries.Where(row => row.Status == FeeStructureStatus.Locked).Select(row => row.Id).ToArray();
   if (publishedIds.Length > 0)
   {

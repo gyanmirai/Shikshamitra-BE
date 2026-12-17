@@ -3,17 +3,24 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Domain.Finance.Accounts.Settings;
 using ShikshaMitra.Domain.Finance.Fees.Settings;
+using ShikshaMitra.Domain.Finance.Policies;
 using ShikshaMitra.Finance.Accounts.Settings;
 using ShikshaMitra.Finance.Accounts.Transactions;
 using ShikshaMitra.Finance.ConcessionRequests;
 using ShikshaMitra.Finance.FeeCollectionTests;
+using ShikshaMitra.Finance.Accounts.Reconciliation;
+using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Finance.Fees.Collections.Dtos;
 using ShikshaMitra.Finance.Fees.FeeCollection;
+using ShikshaMitra.Finance.Fees.FeeRefund.Dtos;
+using ShikshaMitra.Finance.Fees.Receipts;
+using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Finance.Fees.Settings;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
@@ -375,6 +382,174 @@ public class FeeCollectionV2Api_Tests : ShikshaMitraApiTestBase
         var output = await response.Content.ReadFromJsonAsync<CollectFeeOutput>(JsonOptions);
         output.ShouldNotBeNull();
         output.ReceiptNumber.ShouldStartWith("REC-");
+    }
+
+    [Theory]
+    [InlineData(PaymentMethodEnum.Cash)]
+    [InlineData(PaymentMethodEnum.UPI)]
+    [TestTier(TestTraits.Tiers.Critical)]
+    public async Task Mixed_collection_settles_only_the_selected_installment_and_charge(PaymentMethodEnum method)
+    {
+        var yearId = Factory.SeededAcademicYearId;
+        var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+        var studentId = Guid.NewGuid();
+        var studentName = $"Mixed{studentId:N}";
+        var feeHeadId = await FeeCollectionTestHelper.CreateFeeHeadAsync(Client);
+        var firstId = Guid.NewGuid();
+        var secondId = Guid.NewGuid();
+        var chargeId = Guid.NewGuid();
+
+        using (var scope = Factory.Services.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
+        using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+        {
+            var services = scope.ServiceProvider;
+            var student = new Student(studentId, tenantId, studentName, null, "Test",
+                yearId, Factory.SeededBoardId, Factory.SeededMediumId, Factory.SeededMediumStageId,
+                Factory.SeededStandardId, Factory.SeededDivisionId, status: StudentLifeCycleStatusEnum.Enrolled);
+            await services.GetRequiredService<IRepository<Student, Guid>>().InsertAsync(student);
+
+            var collection = new CollectionPolicy(Guid.NewGuid(), tenantId, yearId, new CollectionPolicySnapshot
+            {
+                PolicyName = studentName, PolicyCode = studentName[..20], Status = CollectionPolicyStatus.Active,
+                AllowOnlineCollection = true, ReceiptGrouping = CollectionReceiptGrouping.Combined,
+                AllocationBasis = CollectionAllocationBasis.Installment
+            }.ToUpdateModel());
+            var collectionVersion = new FinancePolicyVersion(Guid.NewGuid(), tenantId, "collection", collection.Id,
+                yearId, collection.Version, collection.PolicyName, collection.Status.ToString(),
+                collection.ToSnapshot().Serialize(), "created", "Mixed collection fixture");
+            var refund = new RefundPolicy(Guid.NewGuid(), tenantId, yearId,
+                new RefundPolicyUpdateModel(studentName, studentName[..20], "Mixed collection fixture",
+                    RefundPolicyStatus.Active, false, RefundFeeHeadScope.AllFeeHeads, [], true, false, true,
+                    RefundAmountMode.ManualUpToEligible, null, null, null, null, RoundingMethodType.None,
+                    RefundDeductionType.None, null, null, null, [RefundPayoutMethod.Cash], 2));
+            var refundVersion = new FinancePolicyVersion(Guid.NewGuid(), tenantId, "refund", refund.Id, yearId,
+                refund.Version, refund.PolicyName, refund.Status.ToString(),
+                JsonSerializer.Serialize(refund.ToSnapshot()), "created", "Mixed collection fixture");
+            var versions = services.GetRequiredService<IRepository<FinancePolicyVersion, Guid>>();
+            await services.GetRequiredService<IRepository<CollectionPolicy, Guid>>().InsertAsync(collection);
+            await services.GetRequiredService<IRepository<RefundPolicy, Guid>>().InsertAsync(refund);
+            await versions.InsertAsync(collectionVersion);
+            await versions.InsertAsync(refundVersion);
+            var assignment = new StudentFeeStructure(Guid.NewGuid(), tenantId, studentId, Guid.NewGuid(), yearId,
+                null, null, ConcessionFeeHeadScope.EntireFeeStructure, [],
+                collectionPolicyId: collection.Id, collectionPolicyVersionId: collectionVersion.Id,
+                refundPolicyId: refund.Id, refundPolicyVersionId: refundVersion.Id);
+            await services.GetRequiredService<IRepository<StudentFeeStructure, Guid>>().InsertAsync(assignment);
+            var dues = services.GetRequiredService<IDueFeeRepository>();
+            var first = new DueFee(firstId, tenantId, studentId, feeHeadId, MonthEnum.September, 2026,
+                false, 6000m, new DateTime(2026, 9, 5));
+            var second = new DueFee(secondId, tenantId, studentId, feeHeadId, MonthEnum.March, 2027,
+                false, 6000m, new DateTime(2027, 3, 5));
+            first.BindAssignment(assignment.Id);
+            first.ApplyPayment(2000m);
+            second.BindAssignment(assignment.Id);
+            await dues.InsertAsync(first);
+            await dues.InsertAsync(second);
+
+            var head = await services.GetRequiredService<IRepository<FeeHead, Guid>>().GetAsync(feeHeadId);
+            var charge = new Charge(chargeId, tenantId, yearId, Guid.NewGuid(), "Annual Day Participation",
+                Guid.NewGuid(), studentId, Factory.SeededBoardId, Factory.SeededMediumId,
+                Factory.SeededStandardId, Factory.SeededDivisionId, "Annual Day Participation", 500m,
+                DateTimeOffset.UtcNow.AddDays(1), ChargePriority.Medium, ChargeStatus.Approved, Guid.NewGuid());
+            charge.SetAccountingSnapshot(head.IncomeCategoryId);
+            await services.GetRequiredService<IRepository<Charge, Guid>>().InsertAsync(charge);
+            await uow.CompleteAsync();
+        }
+
+        var formUrl = $"{BaseUrl}/{studentId}/collect-form?academicYearId={yearId}";
+        var form = (await Client.GetFromJsonAsync<FeeCollectFormDto>(formUrl, JsonOptions))!;
+        form.ReceiptGrouping.ShouldBe("Combined");
+        form.AllocationBasis.ShouldBe("Installment");
+
+        var input = FeeCollectionTestHelper.BuildCollectFeeInput(studentId, yearId, feeHeadId, firstId, 4000d);
+        input.ChargePayments.Add(new() { ChargeId = chargeId, Amount = 500d });
+        input.AutomaticAllocation = new()
+        {
+            Revision = form.AllocationRevision!, DueFeeIds = [firstId], ChargeIds = [chargeId]
+        };
+        input.Payments[0].Amount = 4500d;
+        if (method == PaymentMethodEnum.UPI)
+        {
+            input.PaymentConfirmed = true;
+            input.Payments[0].PaymentMethod = method;
+            input.Payments[0].BankAccountId = await CreateReceivingBankAsync();
+            input.Payments[0].Details = new() { ["upiTransactionId"] = "TEST123456", ["upiId"] = "test@upi" };
+        }
+
+        var preview = await Client.PostAsJsonAsync($"{BaseUrl}/receipt-preview", input, JsonOptions);
+        preview.StatusCode.ShouldBe(HttpStatusCode.OK, await preview.Content.ReadAsStringAsync());
+        var document = (await preview.Content.ReadFromJsonAsync<List<FeeReceiptPreviewDto>>(JsonOptions))!.Single();
+        document.Scope.ShouldBe("Combined");
+        var feeName = form.Ledger.SelectMany(month => month.Items).Single(line => line.DueFeeId == firstId).FeeHeadName;
+        var previewText = ReceiptPdfTextReader.Read(document.Pdf);
+        previewText.ShouldContain(feeName);
+        previewText.ShouldContain("Annual Day Participation");
+
+        var rejected = FeeCollectionTestHelper.BuildCollectFeeInput(studentId, yearId, feeHeadId, firstId, 4000d);
+        rejected.AutomaticAllocation = input.AutomaticAllocation;
+        rejected.DueFeePayments.Add(new() { DueFeeId = secondId, FeeHeadId = feeHeadId, Amount = 500d });
+        rejected.Payments = input.Payments;
+        rejected.PaymentConfirmed = input.PaymentConfirmed;
+        var invalid = await Client.PostAsJsonAsync(BaseUrl, rejected, JsonOptions);
+        invalid.IsSuccessStatusCode.ShouldBeFalse();
+        (await invalid.Content.ReadAsStringAsync()).ShouldContain(FeeCollectionErrorCodes.AllocationChanged);
+
+        input.Payments[0].Amount = 4501d;
+        var mismatch = await Client.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+        mismatch.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        input.Payments[0].Amount = 4500d;
+
+        var response = await Client.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+        response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        var output = (await response.Content.ReadFromJsonAsync<CollectFeeOutput>(JsonOptions))!;
+        output.PaidDueFees.Single().DueFeeId.ShouldBe(firstId);
+        output.PaidDueFees.Single().AmountPaid.ShouldBe(4000d);
+        output.PaidCharges!.Single().ChargeId.ShouldBe(chargeId);
+        output.PaidCharges!.Single().AmountPaid.ShouldBe(500d);
+        output.FeeReceiptAmount.ShouldBe(4500m);
+        output.ChargeReceiptId.ShouldBeNull();
+        var receiptId = output.FeeReceiptId!.Value;
+        var pdf = await Client.GetByteArrayAsync($"/api/v1/fee-receipts/{receiptId}/pdf");
+        var receiptText = ReceiptPdfTextReader.Read(pdf);
+        receiptText.ShouldContain(feeName);
+        receiptText.ShouldContain("Annual Day Participation");
+        using (var scope = Factory.Services.CreateScope())
+        using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
+        using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+        {
+            var receipts = await scope.ServiceProvider.GetRequiredService<IFeePaymentReceiptRepository>()
+                .GetListAsync(row => row.FeeCollectionTransactionId == output.Id);
+            var receipt = receipts.Single();
+            receipt.Id.ShouldBe(receiptId);
+            receipt.ReceiptScope.ShouldBe(FeeReceiptScope.Combined);
+            receipt.FeePaidAmount.ShouldBe(4000m);
+            receipt.ChargePaidAmount.ShouldBe(500m);
+            await uow.CompleteAsync();
+        }
+
+        var updated = (await Client.GetFromJsonAsync<FeeCollectFormDto>(formUrl, JsonOptions))!;
+        var lines = updated.Ledger.SelectMany(month => month.Items).ToDictionary(line => line.DueFeeId);
+        lines[firstId].Paid.ShouldBe(6000d);
+        lines[secondId].Paid.ShouldBe(0d);
+        lines[secondId].Due.ShouldBe(6000d);
+        var updatedCharge = updated.Charges.Single(charge => charge.ChargeId == chargeId);
+        updatedCharge.PaidAmount.ShouldBe(500d);
+        updatedCharge.PendingAmount.ShouldBe(0d);
+
+        var summaryUrl = $"{BaseUrl}?academicYearId={yearId}&boardId={Factory.SeededBoardId}" +
+            $"&educationMediumId={Factory.SeededMediumId}&search={studentName}";
+        var summary = (await Client.GetFromJsonAsync<PagedResultDto<FeeCollectionSummaryItemDto>>(summaryUrl, JsonOptions))!.Items.Single();
+        summary.PaidFees.ShouldBe(6000d);
+        summary.PendingCharges.ShouldBe(0d);
+
+        var eligibility = (await Client.GetFromJsonAsync<RefundEligibilityDto>(
+            $"/api/fee-refunds/eligibility?studentId={studentId}&academicYearId={yearId}", JsonOptions))!;
+        var sources = eligibility.FeeHeads.SelectMany(head => head.Months)
+            .Where(line => line.SourceReceiptId == receiptId).ToList();
+        sources.Count.ShouldBe(2);
+        sources.Single(line => line.DueFeeId == firstId).Refundable.ShouldBe(4000m);
+        sources.Single(line => line.ChargeId == chargeId).Refundable.ShouldBe(500m);
     }
 
     // ── GET /api/v2/fee-collections/{studentId}/fee-details ──────────────────

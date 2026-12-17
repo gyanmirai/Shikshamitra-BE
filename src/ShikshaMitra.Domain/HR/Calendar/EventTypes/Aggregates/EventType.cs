@@ -37,12 +37,11 @@ public class EventType : FullAuditedAggregateRoot<Guid>, ICommunicationSetting
 
     protected EventType() { }
 
-    internal EventType(Guid id, Guid? tenantId, string name, string color, string? description = null) : base(id)
+    internal EventType(Guid id, Guid? tenantId, string name, string color, string? description = null, bool? isMeeting = null) : base(id)
     {
         TenantId = tenantId;
         Name = name ?? throw new ArgumentNullException(nameof(name));
-        IsMeeting = string.Equals(name, EventTypeNames.MeetingEvent, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(name, "Meeting Event", StringComparison.OrdinalIgnoreCase);
+        IsMeeting = isMeeting ?? string.Equals(name, EventTypeNames.MeetingEvent, StringComparison.OrdinalIgnoreCase);
         NormalizedName = CommunicationSettingRules.Key(Name);
         Color = color ?? throw new ArgumentNullException(nameof(color));
         Description = description;
@@ -51,9 +50,9 @@ public class EventType : FullAuditedAggregateRoot<Guid>, ICommunicationSetting
     /// <summary>
     /// Factory method to create new EventType instance
     /// </summary>
-    public static EventType Create(Guid? tenantId, string name, string color, string? description = null)
+    public static EventType Create(Guid? tenantId, string name, string color, string? description = null, bool? isMeeting = null)
     {
-        return new EventType(Guid.NewGuid(), tenantId, name, color, description);
+        return new EventType(Guid.NewGuid(), tenantId, name, color, description, isMeeting);
     }
 
     /// <summary>

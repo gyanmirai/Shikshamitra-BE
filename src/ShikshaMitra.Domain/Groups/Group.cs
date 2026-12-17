@@ -2,7 +2,9 @@ using System.Diagnostics.CodeAnalysis;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -16,6 +18,24 @@ namespace ShikshaMitra.Groups;
 /// </summary>
 public class Group : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+    private const string ExcludedStudentsProperty = "AudienceExcludedStudentIds";
+    private const string ExcludedEmployeesProperty = "AudienceExcludedEmployeeIds";
+
+    public Guid[] GetExcludedStudentIds() => ReadExclusions(ExcludedStudentsProperty);
+    public Guid[] GetExcludedEmployeeIds() => ReadExclusions(ExcludedEmployeesProperty);
+
+    public void SetAudienceExclusions(IEnumerable<Guid>? students, IEnumerable<Guid>? employees)
+    {
+        if (students != null)
+            this.SetProperty(ExcludedStudentsProperty, JsonSerializer.Serialize(students.Where(id => id != Guid.Empty).Distinct()));
+        if (employees != null)
+            this.SetProperty(ExcludedEmployeesProperty, JsonSerializer.Serialize(employees.Where(id => id != Guid.Empty).Distinct()));
+    }
+
+    private Guid[] ReadExclusions(string property) => this.GetProperty<string>(property) is { } json
+        ? JsonSerializer.Deserialize<Guid[]>(json) ?? []
+        : [];
+
     public Guid? TenantId { get; private set; }
 
     /// <summary>

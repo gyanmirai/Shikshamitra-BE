@@ -440,6 +440,12 @@ public class NotificationTemplatesController(ICommunicationAppService appService
 [Route("api/announcements")]
 public class AnnouncementsController(ICommunicationAppService appService) : AbpControllerBase
 {
+	[HttpGet("worklist")]
+	public Task<AnnouncementWorklistResult> GetWorklistAsync([FromQuery] AnnouncementWorklistRequest input)
+	{
+		return appService.GetAnnouncementWorklistAsync(input);
+	}
+
 	[HttpGet]
 	public Task<PagedResultDto<CommunicationCampaignDto>> GetListAsync([FromQuery] LegacyCommunicationListRequest input)
 	{
@@ -490,11 +496,21 @@ public class AnnouncementsController(ICommunicationAppService appService) : AbpC
 		return appService.DeleteCampaignAsync(id, academicYearId);
 	}
 
-	[HttpPut("{id:guid}/publish")]
-	public Task<CommunicationCampaignDto> PublishAsync(Guid id, [FromQuery] Guid? academicYearId = null)
+	[HttpPut("{id:guid}/remove")]
+	public async Task<IActionResult> RemoveAsync(Guid id, [FromQuery] Guid academicYearId, [FromBody] AnnouncementRemovalRequest input)
 	{
-		return appService.PublishCampaignAsync(id, academicYearId);
+		await appService.RemoveAnnouncementAsync(id, input.Reason, academicYearId);
+		return NoContent();
 	}
+
+	[HttpPut("{id:guid}/publish")]
+	public Task<CommunicationCampaignDto> PublishAsync(Guid id, [FromQuery] Guid? academicYearId = null,
+		[FromQuery] bool publishNow = false)
+		=> publishNow ? appService.PublishAnnouncementNowAsync(id, academicYearId) : appService.PublishCampaignAsync(id, academicYearId);
+
+	[HttpPut("{id:guid}/schedule")]
+	public Task<CommunicationCampaignDto> ScheduleAsync(Guid id, [FromQuery] Guid? academicYearId = null)
+		=> appService.ScheduleAnnouncementAsync(id, academicYearId);
 }
 
 [Area("app")]
@@ -595,6 +611,8 @@ public class LegacyCommunicationListRequest
 		return request;
 	}
 }
+
+public record AnnouncementRemovalRequest([Required, StringLength(500)] string Reason);
 
 public class LegacyCampaignDraftDto
 {

@@ -15,7 +15,7 @@ public class TeacherPerformancePilotConfiguration :
 	public void Configure(EntityTypeBuilder<TeacherPilotCohort> builder)
 	{
 		ConfigureRecord(builder, "TeacherPilotCohorts");
-		builder.HasIndex(x => x.TenantId).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId }).IsUnique();
 		builder.Property(x => x.Name).HasMaxLength(160);
 		builder.Property(x => x.GoalPrompt).HasMaxLength(500);
 		builder.Property(x => x.GujaratiPrompt).HasMaxLength(500);

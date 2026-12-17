@@ -23,10 +23,14 @@ Each workflow points to the API and testing pages that validate it.
 
 ## School CPD rollout and inspection
 
-Apply the additive migrations and complete the backend rollout before enabling a school.
+Deploy the database changes and backend before the updated frontend.
+Staff with active school access and personal development permissions can start their own annual records without a mentor or administrator setup.
+The current academic year uses school dates in India Standard Time.
+If a school wants custom dates and worksheet references, configure them before the first staff record.
 The workspace uses the tenant as the school boundary and a board, academic year and verified staff date range for training eligibility.
 Setup operators can enrol staff singly or by school staff code, including eligible historical staff and staff without sign-ins.
-The migration retains pilot membership and adds the employee identity for duplicate checking.
+School CPD retains earlier personal claims for reconciliation.
+Unsubmitted personal drafts stay visible only to the claimant and do not contribute to duplicate previews or workbook counts.
 Attribute legacy records only after confirming the applicable period.
 The inspection workbook shows the count of unresolved legacy rows in the academic year and date range.
 Finalize that reconciliation before relying on the workbook for external reporting.

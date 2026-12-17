@@ -47,7 +47,7 @@ public partial class TeacherPerformancePilotAppService
 						goal != null && goal.ObservationShared && goal.ObservationMentorRevision != member.MentorRevision && !handover,
 						goal != null && (own || goal.FollowUpMentorRevision == member.MentorRevision) ? goal.FollowedUpOn : null,
 						goal != null && (own || goal.FollowUpMentorRevision == member.MentorRevision) ? goal.FollowUp : null,
-						goal != null && own ? goal.ClosureReason : null);
+						goal != null && own ? goal.ClosureReason : null, member.MentorEmployeeId == null);
 		return await PageAsync(query, page);
 	}
 
@@ -88,13 +88,16 @@ public partial class TeacherPerformancePilotAppService
 
 		switch (input.Operation)
 		{
-			case TeacherGrowthOperation.Propose: goal.Propose(input.Text, input.Action, input.Support, input.Date!.Value); break;
+			case TeacherGrowthOperation.Propose:
+				goal.Propose(input.Text, input.Action, input.Support, input.Date!.Value);
+				if (!member.MentorEmployeeId.HasValue) goal.Agree();
+				break;
 			case TeacherGrowthOperation.Agree: goal.Agree(); break;
 			case TeacherGrowthOperation.DraftObservation: goal.DraftObservation(member.MentorRevision, input.Text, input.Support, input.Action, input.Date!.Value); break;
 			case TeacherGrowthOperation.ShareObservation: goal.ShareObservation(member.MentorRevision); break;
 			case TeacherGrowthOperation.TeacherContext: goal.RecordTeacherContext(input.Text); break;
 			case TeacherGrowthOperation.Handover: goal.ShareHandover(member.MentorRevision, input.Text); break;
-			case TeacherGrowthOperation.FollowUp: goal.RecordFollowUp(member.MentorRevision, input.Date!.Value, input.Text); break;
+			case TeacherGrowthOperation.FollowUp: goal.RecordFollowUp(member.MentorRevision, input.Date!.Value, input.Text, !member.MentorEmployeeId.HasValue); break;
 			case TeacherGrowthOperation.Complete: goal.Close(defer: false, input.Text); break;
 			case TeacherGrowthOperation.Defer: goal.Close(defer: true, input.Text); break;
 			default: throw new BusinessException(TeacherPilotErrors.InvalidInput);

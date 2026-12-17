@@ -98,8 +98,8 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 					throw new BusinessException(AppraisalErrors.IneligibleAssignment);
 			}
 
-			foreach (var assignment in assignments)
-				await RequireGrantAsync(users[assignment.EmployeeId], Permissions.Self);
+			foreach (var employeeId in assignments.Select(a => a.EmployeeId).Distinct())
+				await RequireGrantAsync(users[employeeId], Permissions.Self);
 
 			// Check the reviewer's own scope once per group, independent of the manager's wider access.
 			foreach (var group in assignments.GroupBy(a => a.ReviewerId))

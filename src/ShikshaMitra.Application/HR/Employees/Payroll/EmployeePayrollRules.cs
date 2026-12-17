@@ -32,15 +32,13 @@ internal static class EmployeePayrollRules
 			if (!string.IsNullOrWhiteSpace(input.BankDetails.AccountNumber) &&
 				!Regex.IsMatch(input.BankDetails.AccountNumber, @"^\d{8,20}$"))
 			{
-				throw new BusinessException(HRErrorCodes.EmployeePayrollInvalidAccountNumber)
-					.WithData("accountNumber", input.BankDetails.AccountNumber);
+				throw new BusinessException(HRErrorCodes.EmployeePayrollInvalidAccountNumber);
 			}
 
 			if (!string.IsNullOrWhiteSpace(input.BankDetails.IfscCode) &&
 				!Regex.IsMatch(input.BankDetails.IfscCode, @"^[A-Z]{4}0[A-Z0-9]{6}$"))
 			{
-				throw new BusinessException(HRErrorCodes.EmployeePayrollInvalidIfscCode)
-					.WithData("ifscCode", input.BankDetails.IfscCode);
+				throw new BusinessException(HRErrorCodes.EmployeePayrollInvalidIfscCode);
 			}
 		}
 

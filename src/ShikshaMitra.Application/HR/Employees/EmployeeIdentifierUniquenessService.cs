@@ -24,8 +24,7 @@ public class EmployeeIdentifierUniquenessService(IEmployeeRepository employeeRep
 
 			if (panExists)
 			{
-				throw new BusinessException(HRErrorCodes.EmployeePanAlreadyExists)
-					.WithData("panNo", panNo);
+				throw new BusinessException(HRErrorCodes.EmployeePanAlreadyExists);
 			}
 		}
 
@@ -38,8 +37,7 @@ public class EmployeeIdentifierUniquenessService(IEmployeeRepository employeeRep
 
 			if (adharExists)
 			{
-				throw new BusinessException(HRErrorCodes.EmployeeAdharAlreadyExists)
-					.WithData("adharNo", adharNo);
+				throw new BusinessException(HRErrorCodes.EmployeeAdharAlreadyExists);
 			}
 		}
 	}

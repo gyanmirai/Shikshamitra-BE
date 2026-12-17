@@ -9,9 +9,13 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using NSubstitute;
+using NSubstitute.ClearExtensions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -218,6 +222,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			var rows = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=50&search=PayrollPerf");
 			rows.Items.ShouldNotBeEmpty();
 			rows.Items.ShouldAllBe(item => item.GrossSalary > 0);
+			await AssertCalculationInputsAreReadOnlyAsync(rows.Items.First().EmployeeId, size == 50 ? 8 : 9);
 			var register = $"/api/payroll/run/register?month={month}";
 			watch.Restart();
 			var firstRows = await GetAndReadAsync<RunPayrollResponse>(register + "&rowsOnly=true");
@@ -246,6 +251,26 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 				p95.ShouldBeLessThan(2000);
 			}
 		}
+	}
+
+	private async Task AssertCalculationInputsAreReadOnlyAsync(Guid employeeId, int month)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(TenantId);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		var start = new DateOnly(2026, month, 1);
+		var attendance = await services.GetRequiredService<PayrollSnapshotRefreshLookupReader>()
+			.GetAttendanceRecordsAsync([employeeId], start, start.AddMonths(1).AddDays(-1));
+		attendance[employeeId].Count.ShouldBe(DateTime.DaysInMonth(2026, month));
+		var compensation = await services.GetRequiredService<PayrollCompensationRevisionResolver>()
+			.ResolveAsync([employeeId], 2026, month, Array.Empty<EmployeePayrollComponent>().ToLookup(x => x.EmployeeId));
+		compensation[employeeId].Components.ShouldNotBeEmpty();
+		db.ChangeTracker.Entries<EmployeeAttendance>().Count().ShouldBe(0);
+		db.ChangeTracker.Entries<EmployeeCompensationRevision>().Count().ShouldBe(0);
+		db.ChangeTracker.Entries<EmployeeCompensationRevisionLine>().Count().ShouldBe(0);
+		await uow.CompleteAsync();
 	}
 
 	private Task ExpandSyntheticPopulationAsync(int count, int batch) => WithDatabaseAsync(async db =>
@@ -348,7 +373,10 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			run.Start(Guid.NewGuid(), DateTime.UtcNow.AddHours(-1));
 			await db.SaveChangesAsync();
 		});
+		factory.PreviewLogger.ClearReceivedCalls();
 		await ExecuteAsync(recoverable.Id);
+		await ExecuteAsync(recoverable.Id);
+		AssertCommittedOutcome("SUCCEEDED", "NONE", 2, LogLevel.Information);
 		var recovered = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{recoverable.Id}");
 		recovered.Status.ShouldBe("SUCCEEDED", recovered.ErrorMessage);
 		recovered.IsCurrent.ShouldBeTrue();
@@ -361,6 +389,8 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			await db.SaveChangesAsync();
 		});
 		await ExecuteAsync(exhausted.Id);
+		await ExecuteAsync(exhausted.Id);
+		AssertCommittedOutcome("FAILED", "PROCESSING", 3, LogLevel.Error);
 		var failed = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{exhausted.Id}");
 		failed.Status.ShouldBe("FAILED");
 		failed.IsCurrent.ShouldBeFalse();
@@ -369,6 +399,36 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			(await db.PayrollPreviewRuns.SingleAsync(x => x.Id == exhausted.Id)).Attempts.ShouldBe(3);
 			(await db.PayrollPreviewEmployees.CountAsync(x => x.RunId == exhausted.Id)).ShouldBe(0);
 		});
+	}
+
+	private void AssertCommittedOutcome(string status, string category, int attempt, LogLevel level, string? incidentTrace = null)
+	{
+		var logs = factory.PreviewLogger.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+			.Select(call => call.GetArguments()).ToList();
+		logs.Count.ShouldBe(incidentTrace == null ? 1 : 2);
+		if (incidentTrace != null)
+		{
+			logs[0][0].ShouldBe(LogLevel.Error);
+			logs[0][3].ShouldBeNull();
+			var incident = ((IEnumerable<KeyValuePair<string, object?>>)logs[0][2]!)
+				.ToDictionary(pair => pair.Key, pair => pair.Value);
+			incident.Keys.Order().ShouldBe(new[] { "ExceptionType", "TraceId", "{OriginalFormat}" }.Order());
+			incident["ExceptionType"].ShouldBe(nameof(NpgsqlException));
+			incident["TraceId"].ShouldBe(incidentTrace);
+		}
+		var log = logs.Last();
+		log[0].ShouldBe(level);
+		log[3].ShouldBeNull();
+		var fields = ((IEnumerable<KeyValuePair<string, object?>>)log[2]!)
+			.ToDictionary(pair => pair.Key, pair => pair.Value);
+		fields.Keys.Order().ShouldBe(new[] { "Attempt", "ElapsedMs", "PreviewCategory", "PreviewStatus", "RosterBand", "{OriginalFormat}" }.Order());
+		fields["PreviewStatus"].ShouldBe(status);
+		fields["PreviewCategory"].ShouldBe(category);
+		fields["Attempt"].ShouldBe(attempt);
+		fields["RosterBand"].ShouldBeOneOf("0-50", "51-250", "251-1000", "1001+");
+		((double)fields["ElapsedMs"]!).ShouldBeGreaterThanOrEqualTo(0);
+		factory.PreviewLogger.ClearReceivedCalls();
 	}
 
 	private async Task<T> WithLeaseAsync<T>(string month, Func<Func<Task>, Task<T>> action)
@@ -399,7 +459,9 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 				var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == stale.Id);
 				db.Entry(stored).Property(x => x.ScopeFingerprint).CurrentValue = new string('0', 64);
 			});
+			factory.PreviewLogger.ClearReceivedCalls();
 			await ExecuteAsync(stale.Id);
+			AssertCommittedOutcome("SUPERSEDED", "STALE", 0, LogLevel.Information);
 			await WithDatabaseAsync(async db =>
 			{
 				(await db.PayrollPreviewRuns.SingleAsync(x => x.Id == stale.Id)).Status.ShouldBe("SUPERSEDED");
@@ -409,7 +471,26 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			await ChangeAttendanceAsync(new DateOnly(2027, 1, 4));
 			var run = await StartAsync(month);
 			factory.Barrier.FailNextCommand("AppEmployeeAttendances");
-			await ExecuteAsync(run.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			using (var trace = new Activity("test-preview").SetIdFormat(ActivityIdFormat.W3C).Start())
+			{
+				var providerFailures = 0;
+				factory.PreviewLogger.WhenForAnyArgs(sink => sink.LogInformation("Synthetic provider"))
+					.Do(_ =>
+					{
+						providerFailures++;
+						throw new InvalidOperationException("Synthetic provider failure");
+					});
+				try
+				{
+					await ExecuteAsync(run.Id).WaitAsync(TimeSpan.FromSeconds(30));
+					providerFailures.ShouldBe(2);
+					AssertCommittedOutcome("QUEUED", "PROCESSING", 1, LogLevel.Warning, trace.TraceId.ToString());
+				}
+				finally
+				{
+					factory.PreviewLogger.ClearSubstitute();
+				}
+			}
 			(await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}")).Status.ShouldBe("QUEUED");
 			Guid baselineId = default;
 			Guid revision = default;
@@ -423,6 +504,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			});
 
 			await ExecuteAsync(run.Id).WaitAsync(TimeSpan.FromSeconds(30));
+			AssertCommittedOutcome("SUCCEEDED", "NONE", 2, LogLevel.Information);
 			var finished = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
 			finished.Status.ShouldBe("SUCCEEDED", finished.ErrorMessage);
 			finished.IsCurrent.ShouldBeTrue();

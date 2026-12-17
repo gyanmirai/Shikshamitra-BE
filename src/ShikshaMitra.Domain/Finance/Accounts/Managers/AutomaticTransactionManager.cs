@@ -15,12 +15,14 @@ public class AutomaticTransactionManager(IRepository<Transaction, Guid> entries,
  public async Task RecordAsync(Guid yearId, Guid categoryId, string categoryName, Guid? bankId,
    string? bankLabel, string name, decimal amount, int method, TransactionType type,
    string key, Guid sourceId, Guid? studentId, bool confirmed = true, DateTime? paymentDate = null,
-   Guid? financeFeeAccountId = null, Guid? employeeId = null)
+   Guid? financeFeeAccountId = null, Guid? employeeId = null, string? counterparty = null)
  {
    if (await entries.AnyAsync(x => x.SourceKey == key)) return;
-   await entries.InsertAsync(Transaction.Automatic(Guid.NewGuid(), tenant.Id, yearId, categoryId,
+   var entry = Transaction.Automatic(Guid.NewGuid(), tenant.Id, yearId, categoryId,
      categoryName, bankId, bankLabel, name, amount, method, paymentDate ?? clock.Now, type, key, sourceId, studentId, confirmed,
-     financeFeeAccountId: financeFeeAccountId, employeeId: employeeId), autoSave: true);
+     financeFeeAccountId: financeFeeAccountId, employeeId: employeeId);
+    if (!string.IsNullOrWhiteSpace(counterparty)) entry.ExtraProperties["Counterparty"] = counterparty.Trim();
+    await entries.InsertAsync(entry, autoSave: true);
  }
  public async Task ConfirmAsync(Guid sourceId)
  {

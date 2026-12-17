@@ -158,6 +158,8 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 			var replayOutput = JsonSerializer.Deserialize<CollectFeeOutput>(replay.CommandResultJson)
 				?? throw new UserFriendlyException("The saved fee collection result could not be read.");
 			await PopulateSavedReceiptAmountsAsync(replayOutput, replay.Id);
+			replayOutput.CollectionReference = replay.ReceiptNumber;
+			replayOutput.ReceiptNumber = replayOutput.FeeReceiptNumber ?? replayOutput.ChargeReceiptNumber ?? string.Empty;
 			await serializableUow.CompleteAsync();
 			return replayOutput;
 		}
@@ -255,7 +257,8 @@ public partial class CollectFeeWorkflow : ApplicationService, ITransientDependen
 
 		var output = new CollectFeeOutput
 		{
-			Id = transaction.Metadata.Id, ReceiptNumber = transaction.ReceiptNumber,
+			Id = transaction.Metadata.Id, CollectionReference = transaction.ReceiptNumber,
+			ReceiptNumber = feeReceipt?.ReceiptNumber ?? chargeReceipt?.ReceiptNumber ?? string.Empty,
 			ReceiptGrouping = (effectivePolicy?.ReceiptGrouping ?? CollectionReceiptGrouping.Separate).ToString(),
 			FeeReceiptNumber = feeReceipt?.ReceiptNumber, FeeReceiptId = feeReceipt?.Id,
 			ChargeReceiptId = chargeReceipt?.Id, ChargeReceiptNumber = chargeReceipt?.ReceiptNumber,

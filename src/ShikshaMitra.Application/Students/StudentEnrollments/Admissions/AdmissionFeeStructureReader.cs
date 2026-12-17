@@ -24,7 +24,8 @@ public class AdmissionFeeStructureReader(
 	IRepository<FeeHead, Guid> heads) : ApplicationService, ITransientDependency
 {
 	public static string ReferenceCurrency => new StudentFeeAssignmentPreviewDto().Currency;
-	public async Task<List<AdmissionFeeStructureCandidateDto>> GetCandidatesAsync(AdmissionApplication application)
+	public async Task<List<AdmissionFeeStructureCandidateDto>> GetCandidatesAsync(AdmissionApplication application,
+		bool includeClassDefault = true)
 	{
 		var offering = await offerings.GetAsync(application.AdmissionOfferingId);
 		var cycle = await cycles.GetAsync(application.AdmissionCycleId);
@@ -43,11 +44,19 @@ public class AdmissionFeeStructureReader(
 		var headIds = lines.Select(d => d.FeeHeadId).Distinct().ToArray();
 		var names = (await heads.GetListAsync(h => h.TenantId == application.TenantId && Enumerable.Contains(headIds, h.Id) && h.IsActive && h.AcademicYearId == cycle.AcademicYearId))
 			.ToDictionary(h => h.Id, h => h.Name);
+		Guid? defaultId = null;
+		if (includeClassDefault && rows.Count > 0)
+		{
+			var defaults = LazyServiceProvider.LazyGetRequiredService<IRepository<FeeStructureClassDefault, Guid>>();
+			var configured = await defaults.FindAsync(row => row.Id == offering.StandardId && row.TenantId == application.TenantId);
+			defaultId = PublishedFeeStructureSelection.ResolveClassDefault(configured?.FeeStructureId,
+				rows.OrderBy(row => row.CreationTime).ThenBy(row => row.Id).Select(row => row.Id), replaced);
+		}
 		return rows.Where(s => lines.Where(d => d.FeeStructureId == s.Id).All(d => names.ContainsKey(d.FeeHeadId)))
 			.OrderBy(s => s.Name).ThenByDescending(s => s.RevisionNumber).Select(s => new AdmissionFeeStructureCandidateDto
 		{
 			StructureId = s.Id, StructureName = s.Name, RevisionNumber = s.RevisionNumber,
-			AcademicYearId = cycle.AcademicYearId, StandardId = s.StandardId,
+			AcademicYearId = cycle.AcademicYearId, StandardId = s.StandardId, IsClassDefault = s.Id == defaultId,
 			Heads = lines.Where(d => d.FeeStructureId == s.Id).OrderBy(d => names.GetValueOrDefault(d.FeeHeadId)).Select(d =>
 				new AdmissionFeeSelectionHeadDto { FeeHeadId = d.FeeHeadId, FeeHeadName = names.GetValueOrDefault(d.FeeHeadId, "Fee head"),
 					ConfiguredAmount = d.Amount, IsVariable = d.IsVariable, IsOptional = d.IsOptional, IsOneTime = d.IsOneTime,
@@ -58,7 +67,7 @@ public class AdmissionFeeStructureReader(
 	public async Task<AdmissionFeeSelectionSnapshot> CreateSnapshotAsync(AdmissionApplication application, Guid ownerStageId,
 		string? currency, SaveAdmissionFeeSelectionDto input, Guid actorId)
 	{
-		var structure = (await GetCandidatesAsync(application)).SingleOrDefault(s => s.StructureId == input.StructureId)
+		var structure = (await GetCandidatesAsync(application, includeClassDefault: false)).SingleOrDefault(s => s.StructureId == input.StructureId)
 			?? throw new BusinessException(AdmissionFeeSelectionErrorCodes.InvalidSelection,
 				"Choose a published fee structure for this application's academic year and class.");
 		if (input.OptionalHeadIds == null || input.OptionalHeadIds.Count > 100 ||

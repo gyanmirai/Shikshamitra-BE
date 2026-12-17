@@ -311,6 +311,8 @@ Activity and timeline DTOs return `actorName`; completed workflow and Onboarding
 
 `POST /api/student/enrollment/admissions/applications/{id}/approve-and-finalize` accepts `{concurrencyStamp,idempotencyKey,existingStudentId?,confirmCreateNew,applyStudentProfileFields}` and returns the existing `AdmissionFinalizationResultDto`. Decide, Advance and Finalize permission aliases all remain required, with the existing tenant and offering scope. The command records approval, completes only the final Approval through the authoritative workflow runtime, creates/links the Student and Onboarding case, and performs document/Finance handoffs in one transaction. Failure rolls back all writes. It retains duplicate resolution, core identity, actual saved contact, guardian-responsibility, document, fee-selection, seat and concurrency guards. It has no manual contact-verification field and leaves `GuardianContactVerifiedAt` null. An already finalized retry returns the recorded Student/case without replaying handoffs or audit events. The legacy `/finalize` input and attestation behavior remain compatible.
 
+A pinned workflow with a nonterminal Approval and a terminal Approval uses a Principal decision. On a nonterminal Approval, `POST /decision/approve` stores a recommendation with optional note, actor, and timestamp on the current stage instance without changing application approval status. `POST /workflow/advance` requires that recommendation; manual skip and override are unavailable for these two types of Approval steps. The workflow read projects `isAdmissionsReview`, `reviewRecommendation`, `principalFinalizationRequired`, and `canFinalizeAsPrincipal`. Terminal decisions and both finalization commands require current membership in the tenant's `Principal` role in addition to the existing permission and scope checks. Single Approval workflows retain their ordinary actions.
+
 Student captured summaries exclude Aadhaar, APAAR, PEN, UDISE, PAN and raw photo payloads. Their existing canonical storage and read permissions remain authoritative. The original admission evidence stays on the applicant.
 
 ## App Login settings
@@ -483,7 +485,9 @@ The query setting is omitted from durable correction request JSON when null, pre
 
 `GET /api/students/attendance/leaves/status-counts` returns `pendingCount`, `approvedCount` and `rejectedCount` for the same scoped year, search and non-status table criteria as the list.
 It ignores the active status, paging and sorting and removes a status column criterion before counting all three groups.
-Leave pages return attachment indicators and filenames without attachment content; the existing authorized detail/download endpoints retain their payload behavior.
+Leave pages return attachment indicators, filenames, and byte sizes. File content is available through the existing scoped `GET /api/students/attendance/leaves/{id}/attachment/download` endpoint under Attendance_LeaveAndAbsent.View.
+Updating a pending leave retains its attachment by default. Supply a new file to replace it, or set `removeAttachment` to clear it when submitting without a replacement.
+Create, edit, and approve check the student's approved leave against inclusive school-calendar dates. An overlap returns HTTP 400 with `StudentAttendance:OverlappingApprovedLeave` and a message that names the student and gives the conflicting dates.
 
 Daily saves require current `revision` when a day exists and `rosterRevision` from the roster response.
 Daily roster reads check the exact active employee-linked ClassTeacher assignment before loading student identities, directory enrichment or statistics; tenant-wide UserScope alone does not authorize an unassigned class. History rows intersect the existing tenant/year/academic scope with active teacher assignments to the recorded day, so an assignment revocation also removes that history on the next request. Configured database administrators retain their existing data-scope exception and still require View. The workspace uses the same assignment authority.
@@ -1292,7 +1296,7 @@ The service returns server-controlled ownership, requiredness, locking and confi
 | Method and relative route | Contract |
 |---|---|
 | GET base | Read the application's saved selection and current capabilities |
-| GET `/candidates` | Read eligible published Finance structures for the Offering class and admission-cycle academic year |
+| GET `/candidates` | Read eligible published Finance structures for the Offering class and admission-cycle academic year. `isClassDefault` identifies the effective Finance class default when it is eligible. |
 | PUT base | Save `structureId`, `optionalHeadIds` and application `concurrencyStamp`; mandatory heads are included by the server |
 | POST `/confirm-onboarding` | Explicitly confirm the saved choice with application `concurrencyStamp` |
 
@@ -1482,6 +1486,10 @@ New Registration drafts store `inheritance.useRegistrationSteps` after an inheri
 Existing publish validates every approved source composition. Active routes and application start enforce compatibility; incomplete inactive drafts retain their existing save behavior. Published/base definitions stay immutable. Legacy requests without inheritance settings retain existing behavior. `Admissions.FormInheritance...` business failures identify invalid policy, incompatible source or unavailable frozen schema without weakening existing tenant, permission, ownership or concurrency checks.
 
 Registration draft fields can carry `inquirySectionPlacements`, an optional object keyed by approved Inquiry version ID with the destination’s original section code as its value. The saved field keeps its own code and Registration binding. Composition places it after the source questions without marking it as inherited. Other Inquiry versions continue to use the field’s authored section unless they have their own placement. The mapping is saved in existing form metadata and counts as a change between form versions.
+
+Each approved source can also store `sectionOrder` and `fieldOrder` for the effective Registration layout. Order entries distinguish original Inquiry codes from authored Registration codes. Inherited questions retain their source identity and rules. Moving one between sections requires always-visible, non-repeatable sections. The read-only Inquiry context stays separate from submitted answers even when displayed inside a Registration section.
+
+Inheritance previews with a draft return `emptyInquirySections` as builder drop targets after their last question moves. An approved source can store `removedEmptySectionCodes` to dismiss those empty targets for that Registration and Inquiry version. The optional `removedEmptyRegistrationSectionCodes` suppresses empty authored Registration sections in the composition for that source only. Sections that contain composed fields or Inquiry context remain visible. Neither setting removes fields from the saved definitions or affects direct Registration.
 
 Discovery includes exact versions captured by tenant inquiries on accessible connected Offerings. Archived source retention requires this captured history or an enabled previously Published/Archived Registration-family approval; an unsaved draft cannot manufacture that proof. New Offering source selection still requires Published. Discovery returns source/version and connection metadata, not applicant answers.
 

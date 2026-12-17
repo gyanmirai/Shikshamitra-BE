@@ -75,7 +75,9 @@ public class EsiPolicyAppService(IRepository<EsiPolicy, Guid> policies,
 		var history = await versions.GetListAsync(x => x.EsiPolicyId == id);
 		if (history.Any(x => x.EffectiveFrom >= input.EffectiveFrom.Date))
 			throw new BusinessException(HRErrorCodes.EsiPolicyVersionOverlap);
-		await InsertVersionAsync(policy, input, history.Select(x => x.Version).DefaultIfEmpty().Max() + 1);
+		var versionNumber = history.Select(x => x.Version).DefaultIfEmpty().Max() + 1;
+		await InsertVersionAsync(policy, input, versionNumber);
+		policy.RecordVersionAdded(versionNumber);
 		await policies.UpdateAsync(policy);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return (await ReadAsync()).Single(x => x.Id == id);

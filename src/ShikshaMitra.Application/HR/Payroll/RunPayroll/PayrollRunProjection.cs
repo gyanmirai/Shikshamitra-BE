@@ -142,7 +142,7 @@ internal static partial class PayrollRunProjection
 			MonthYear = adjustment.MonthYear,
 			EmployeeId = adjustment.EmployeeId,
 			Name = adjustment.Name,
-			Amount = (double) adjustment.Amount,
+			Amount = adjustment.Amount,
 			IsEarning = adjustment.IsEarning,
 			Reason = adjustment.Reason,
 			Description = adjustment.Description,

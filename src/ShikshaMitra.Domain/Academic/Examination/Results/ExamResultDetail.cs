@@ -1,4 +1,5 @@
 using System;
+using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -24,6 +25,9 @@ public class ExamResultDetail : FullAuditedEntity<Guid>, IMultiTenant
     public int? SectionRank { get; private set; }
 
     public ExamStudentResultStatus ResultStatus { get; private set; }
+    public string? ReportCardJson { get; private set; }
+    public DateTime? ReportCardPublishedAt { get; private set; }
+    public Guid? ReportCardPublishedById { get; private set; }
 
     private ExamResultDetail() { }
 
@@ -59,5 +63,15 @@ public class ExamResultDetail : FullAuditedEntity<Guid>, IMultiTenant
     public void MarkAsWithheld()
     {
         ResultStatus = ExamStudentResultStatus.Withheld;
+    }
+
+    public void PublishReportCard(string json, DateTime publishedAt, Guid publishedById)
+    {
+        if (ReportCardPublishedAt.HasValue || ResultStatus == ExamStudentResultStatus.Withheld)
+            throw new BusinessException("Academic:ReportCard:CannotPublish");
+
+        ReportCardJson = Check.NotNullOrWhiteSpace(json, nameof(json));
+        ReportCardPublishedAt = publishedAt;
+        ReportCardPublishedById = publishedById;
     }
 }

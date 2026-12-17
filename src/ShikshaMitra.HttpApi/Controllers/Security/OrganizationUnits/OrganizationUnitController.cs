@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Security.OrganizationUnits;
 using ShikshaMitra.Security.OrganizationUnits.Dtos;
 using System;
@@ -9,6 +10,7 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.Security.OrganizationUnits;
 
+[Authorize]
 [Route("api/organization-units")]
 public class OrganizationUnitController(IOrganizationUnitAppService organizationUnitAppService)
 	: AbpController

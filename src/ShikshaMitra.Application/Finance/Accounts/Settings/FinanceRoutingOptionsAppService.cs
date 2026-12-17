@@ -41,6 +41,6 @@ public class FinanceRoutingOptionsAppService(IFinanceRoutingLookupReader lookup,
    var bankRows = includeBanks ? await lookup.GetBanksAsync(CurrentTenant.Id, academicYearId, instant) : [];
    return new(income ? categoryRows.Select(x => new FinanceRoutingOption(x.Id, x.Name)).ToList() : [],
      expense ? categoryRows.Select(x => new FinanceRoutingOption(x.Id, x.Name)).ToList() : [],
-     bankRows.Select(x => new FinanceRoutingOption(x.Id, x.Name)).ToList());
+     bankRows.Select(x => new FinanceRoutingBankOption(x.Id, x.Name, x.IsDefault)).ToList());
  }
 }

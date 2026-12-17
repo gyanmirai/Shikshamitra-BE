@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Calendar.Holidays;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Policies;
@@ -18,9 +19,16 @@ public class LeaveWorkCalendarUnitService(
 	IRepository<WorkCalendarHoliday, Guid> workCalendarHolidayRepository) : DomainService
 {
 	private Dictionary<string, object>? batch;
-	public IDisposable BeginReadBatch()
+	public IDisposable BeginReadBatch(IEnumerable<Employee>? employees = null)
 	{
-		var previous = batch; batch = new(); return new Volo.Abp.DisposeAction(() => batch = previous);
+		var policyBatch = employees == null ? null : hrPolicyResolver.BeginReadBatch(employees, restrictAssignmentsToPage: true);
+		var previous = batch;
+		batch = new();
+		return new Volo.Abp.DisposeAction(() =>
+		{
+			batch = previous;
+			policyBatch?.Dispose();
+		});
 	}
 	private async Task<T> ReadAsync<T>(string key, Func<Task<T>> read)
 	{

@@ -47,7 +47,7 @@ Charge Category
     -> reconciliation reversal excludes reversed allocations and reopens In Process when necessary
 ```
 
-Transport billing already posts a run through `ChargeRequestManager` and stores Finance charge request/line IDs. Library maintains a separate charge model and is not automatically settled through Finance. Any source-module integration must use the target origin and idempotency contract below rather than relying on notes or duplicate charge creation.
+Historical Transport dues retain their Finance charge request and line IDs. Transport Pricing Model calculates the fare when a transport application is approved. The Transport fee-run generation and Finance posting endpoints have been retired. Library maintains a separate charge model and is not automatically settled through Finance. Source-module integrations use the target origin and idempotency contract below.
 
 ## Four-state batch lifecycle
 

@@ -27,4 +27,5 @@ public class StudentLeaveDto : FullAuditedEntityDto<Guid>
 	public string? RejectionReason { get; set; }
 	public bool HasAttachment { get; set; }
 	public string? AttachmentFileName { get; set; }
+	public int? AttachmentSize { get; set; }
 }

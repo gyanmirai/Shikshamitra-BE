@@ -331,11 +331,16 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
+		f.Enrollment.ConfirmAdmissionEffectiveDate(f.Year.StartDate);
+		await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(f.Enrollment, true);
 		var header = await Insert(new ExamResultHeader(Guid.NewGuid(), f.Exam.Id, f.Enrollment.DivisionId!.Value, f.User.Id, tenantId));
 		var detail = await Insert(new ExamResultDetail(Guid.NewGuid(), header.Id, f.Exam.Id, f.Student.Id, f.Enrollment.DivisionId.Value, 20, 18, 90, "A", 1, 1, ExamStudentResultStatus.Pass, tenantId));
 		var service = GetRequiredService<IMobileResultAppService>();
 		var input = new MobileAcademicInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
 		(await service.GetAsync(f.Exam.Id, input)).OverallObtained.ShouldBeNull();
+		var mark = new ExamMark(Guid.NewGuid(), f.Exam.Id, f.Student.Id, f.SubjectId, f.Enrollment.DivisionId.Value, 18, false, tenantId: tenantId);
+		mark.Publish();
+		await Insert(mark);
 		header.Publish(f.User.Id); await GetRequiredService<IRepository<ExamResultHeader, Guid>>().UpdateAsync(header, true);
 		(await service.GetAsync(header.Id, input)).OverallObtained.ShouldBe(18);
 		QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;

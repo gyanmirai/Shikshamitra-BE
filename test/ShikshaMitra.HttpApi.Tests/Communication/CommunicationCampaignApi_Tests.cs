@@ -409,6 +409,37 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 		preview.SampleRecipients[0].UserId.ShouldBe(employee.UserId);
 	}
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Student_Group_Should_Resolve_Parent_Recipients_From_Current_Matches()
+	{
+		var marker = $"CommParent{Guid.NewGuid():N}"[..20];
+		var input = new CreateUpdateGroupDto
+		{
+			Name = marker,
+			RuleBased = new RuleBasedSelectionDto
+			{
+				StudentFilters = [new() { Field = StudentRuleField.Name, Operator = RuleOperator.Equals, Value = marker }]
+			}
+		};
+		using var response = await Client.PostAsJsonAsync($"/api/groups?academicYearId={Factory.SeededAcademicYearId}", input, JsonOptions);
+		response.EnsureSuccessStatusCode();
+		var group = await response.Content.ReadFromJsonAsync<GroupDto>(JsonOptions);
+		group.ShouldNotBeNull();
+		group.StudentCount.ShouldBe(0);
+
+		await CreateStudentWithParentContactAsync(marker);
+		var preview = await PostAndReadAsync<CommunicationAudiencePreviewDto>(
+			$"{CampaignsUrl}/audience/preview", new CommunicationAudienceDefinitionDto
+			{
+				GroupIds = { group.Id },
+				ParentsFirst = true
+			});
+
+		preview.GroupRecipientCount.ShouldBe(1);
+		preview.SampleRecipients.Single().RecipientType.ShouldBe("ParentGuardian");
+	}
+
 	private async Task<ChannelProviderSettingDto> CreateProviderAsync(
 		CommunicationChannelType channel,
 		bool consentRequired = false,
@@ -542,7 +573,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 			?? throw new InvalidOperationException("Group response was empty.");
 	}
 
-	private async Task<Guid> CreateStudentWithParentContactAsync()
+	private async Task<Guid> CreateStudentWithParentContactAsync(string firstName = "Comm")
 	{
 		using var scope = Factory.Services.CreateScope();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -564,7 +595,7 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 			var student = Student.CreateDirectRegistration(
 				studentId,
 				tenantId,
-				"Comm",
+				firstName,
 				null,
 				"Parent",
 				Factory.SeededAcademicYearId,

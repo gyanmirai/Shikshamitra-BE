@@ -249,22 +249,20 @@ public partial class StudentFeeAssignmentApi_Tests(FinanceReceiptApiTestFactory 
 				LateFeeType = "PerDay", PercentageBase = "OutstandingAmount", CompoundFrequency = "Daily", RoundingMethod = "None"
 			});
 			candidate.CollectionPolicyId = policy.Id;
-			if (monthlySchedule)
+			// Publishing requires an active proration policy for annual and monthly terms.
+			var proration = await provider.GetRequiredService<IProrationPolicyAppService>().CreateAsync(new CreateUpdateProrationPolicyDto
 			{
-				var proration = await provider.GetRequiredService<IProrationPolicyAppService>().CreateAsync(new CreateUpdateProrationPolicyDto
+				AcademicYearId = year.Id,
+				PolicyName = candidate.Name + " proration",
+				PolicyCode = $"PR-{Guid.NewGuid():N}"[..16],
+				Status = "Active",
+				FeeHeadRules = heads.Select(headId => new ProrationPolicyRuleDto
 				{
-					AcademicYearId = year.Id,
-					PolicyName = candidate.Name + " proration",
-					PolicyCode = $"PR-{Guid.NewGuid():N}"[..16],
-					Status = "Active",
-					FeeHeadRules = heads.Select(headId => new ProrationPolicyRuleDto
-					{
-						FeeHeadId = headId,
-						RuleType = "FullMonthCharge",
-					}).ToList(),
-				});
-				candidate.ProrationPolicyId = proration.Id;
-			}
+					FeeHeadId = headId,
+					RuleType = "FullMonthCharge",
+				}).ToList(),
+			});
+			candidate.ProrationPolicyId = proration.Id;
 			if (withRefundPolicy)
 			{
 				var expenseHead = new AccountHead(Guid.NewGuid(), tenantId, year.Id, candidate.Name + " Refund", AccountHeadType.Expense, null, null);

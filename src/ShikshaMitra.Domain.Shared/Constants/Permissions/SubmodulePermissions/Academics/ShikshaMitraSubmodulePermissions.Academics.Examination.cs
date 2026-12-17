@@ -145,6 +145,20 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
+		public static class Examination_SettingsReportCardTemplates
+		{
+			private const string SubmoduleName = $"{ModuleName}.Examination.Settings.ReportCardTemplates";
+			private const string SubmoduleDisplayName = $"{DisplayName}.Examination.Settings.ReportCardTemplates";
+			public const string View = $"{SubmoduleName}.View";
+			public const string Manage = $"{SubmoduleName}.Manage";
+			public static readonly string[] All = { View, Manage };
+			public static readonly Dictionary<string, string> DisplayNames = new()
+			{
+				{ View, $"{SubmoduleDisplayName}.View" },
+				{ Manage, $"{SubmoduleDisplayName}.Manage" }
+			};
+		}
+
 		public static class Examination_ResultCreation
 		{
 			private const string SubmoduleName = $"{ModuleName}.Examination.ResultCreation";

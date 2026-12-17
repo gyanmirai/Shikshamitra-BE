@@ -4,7 +4,6 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Calendar.EventTypes;
-using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
@@ -28,7 +27,7 @@ public class EventTypeApi_Tests : ShikshaMitraApiTestBase
 	{
 		var input = new CreateUpdateEventTypeDto
 		{
-			Name = TestDataHelper.UniqueName("AnnualDay"),
+			Name = CalendarTestHelper.UniqueTypeName("AnnualDay"),
 			Color = "#FF5733",
 			Description = "Annual day celebration",
 		};
@@ -78,7 +77,7 @@ public class EventTypeApi_Tests : ShikshaMitraApiTestBase
 
 		var updateDto = new CreateUpdateEventTypeDto
 		{
-			Name = TestDataHelper.UniqueName("UpdatedEvt"),
+			Name = CalendarTestHelper.UniqueTypeName("UpdatedEvt"),
 			Color = "#28A745",
 			Description = "Updated description",
 		};

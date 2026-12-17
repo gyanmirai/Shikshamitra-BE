@@ -1,0 +1,657 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Calendar.EventTypes;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using Volo.Abp.Application.Dtos;
+using Volo.Abp.Application.Services;
+using Volo.Abp;
+using Volo.Abp.Authorization;
+using Volo.Abp.Domain.Entities;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
+
+namespace ShikshaMitra.Communication;
+
+[Authorize, RemoteService(false)]
+public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedules, IRepository<EventType, Guid> eventTypes,
+	IAcademicYearRepository academicYears, IUserScopeService scopes, ICommunicationAudienceResolver audience,
+	SchoolScheduleRooms roomBookings, SchoolScheduleNotifications notices, SchoolScheduleAccounts accounts,
+	SchoolScheduleFiles files) : ApplicationService, ISchoolScheduleAppService
+{
+	private Guid UserId => CurrentUser.Id ?? throw new AbpAuthorizationException();
+	private DateTimeOffset Now => new(Clock.Now.ToUniversalTime());
+
+	public async Task<bool> CanManageAsync(Guid academicYearId)
+	{
+		if (!await HasManagePermissionAsync()) return false;
+		var year = await academicYears.FindAsync(academicYearId);
+		if (year is null || year.TenantId != CurrentTenant.Id) return false;
+		var scope = await scopes.GetUserScopeAsync(UserId);
+		return scope.HasTenantWideScope() || scope.AcademicYearIds.Contains(academicYearId);
+	}
+
+	public async Task<List<CommunicationGroupAudienceDto>> GetCategoriesAsync(Guid academicYearId, string kind)
+	{
+		await RequireManageAsync(academicYearId);
+		if (kind is not ("Meeting" or "Event")) throw SchoolScheduleRecurrence.Invalid("Choose Meeting or Event.");
+		var isMeeting = kind == "Meeting";
+		return await AsyncExecuter.ToListAsync((await eventTypes.GetQueryableAsync())
+			.Where(item => item.TenantId == CurrentTenant.Id && item.IsActive && item.IsMeeting == isMeeting)
+			.OrderBy(item => item.Name).Select(item => new CommunicationGroupAudienceDto(item.Id, item.Name)));
+	}
+
+	public async Task<List<CommunicationGroupAudienceDto>> FindStaffAsync(Guid academicYearId, string? search)
+	{
+		var scope = await RequireManageAsync(academicYearId);
+		if (string.IsNullOrWhiteSpace(search) || search.Trim().Length is < 2 or > 80) return [];
+		var allowed = await StaffIdsAsync(academicYearId, scope);
+		var needle = search.Trim().ToUpperInvariant();
+		var users = LazyServiceProvider.LazyGetRequiredService<IRepository<IdentityUser, Guid>>();
+		return await AsyncExecuter.ToListAsync((await users.GetQueryableAsync())
+			.Where(item => item.TenantId == CurrentTenant.Id && item.IsActive && Enumerable.Contains(allowed, item.Id) &&
+				((item.Name ?? "") + " " + (item.Surname ?? "") + " " + item.UserName).ToUpper().Contains(needle))
+			.OrderBy(item => item.Name).ThenBy(item => item.Surname).ThenBy(item => item.Id).Take(20)
+			.Select(item => new CommunicationGroupAudienceDto(item.Id, ((item.Name ?? "") + " " + (item.Surname ?? "")).Trim())));
+	}
+
+	public async Task<SchoolScheduleWorkspaceResult> GetListAsync(Guid academicYearId, int skipCount = 0, int maxResultCount = 10,
+		string? status = null, string? search = null, string? sort = null, bool descending = false)
+	{
+		var user = UserId;
+		var canManage = await CanManageAsync(academicYearId);
+		var query = (await schedules.GetQueryableAsync()).Where(entry => entry.TenantId == CurrentTenant.Id && entry.AcademicYearId == academicYearId &&
+			((canManage && (entry.OrganizerId == user || entry.CoOrganizerIds.Contains(user))) || (entry.Scheduled && entry.InviteeUserIds.Contains(user))));
+		if (status is not (null or "All" or "Draft" or "Scheduled" or "Ongoing" or "Completed" or "Cancelled") || search?.Length > 120)
+			throw SchoolScheduleRecurrence.Invalid("Choose a valid status or shorten the search.");
+		var entries = await AsyncExecuter.ToListAsync(query.OrderByDescending(item => item.CreatedAt).ThenBy(item => item.Id));
+		var portalLinks = entries.Any(entry => !canManage || !IsOrganizer(entry, user)) ? await accounts.GetCurrentLinksAsync(user) : [];
+		var now = Now;
+		var rows = entries.Select(entry =>
+		{
+			var state = SchoolScheduleState.Read(entry);
+			var managed = canManage && IsOrganizer(entry, user);
+			var dates = VisibleDates(state, user, managed, now, portalLinks).ToList();
+			if (!managed && dates.Count == 0 && (!state.Cancelled || !state.Invitees.Any(item => SchoolScheduleAccounts.Includes(item, user, portalLinks)))) return null;
+			var date = dates.FirstOrDefault(slot => slot.End > now) ?? dates.LastOrDefault();
+			var form = FormFor(state, date?.Key);
+			return new SchoolScheduleListItem(entry.Id, form.Kind, form.Title, GetStatus(entry, state, date, now), date,
+				state.Form.Repeat is not null, managed, managed ? entry.Version : string.Empty,
+				managed && entry.Scheduled ? state.AudienceFor(date?.Key).Count : null,
+				form.LocationMode == "Online" ? "Online" : form.Venue, form.TimeZone, form.AllDay);
+		}).OfType<SchoolScheduleListItem>().ToList();
+		var counts = rows.GroupBy(item => item.State).ToDictionary(group => group.Key, group => group.Count());
+		counts["All"] = rows.Count;
+		IEnumerable<SchoolScheduleListItem> filtered = status is null or "All" ? rows : rows.Where(item => item.State == status);
+		if (!string.IsNullOrWhiteSpace(search))
+		{
+			var term = search.Trim();
+			filtered = filtered.Where(item => item.Title.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+				item.Kind.Contains(term, StringComparison.OrdinalIgnoreCase) || item.Location?.Contains(term, StringComparison.OrdinalIgnoreCase) == true);
+		}
+		var matching = filtered.ToList();
+		IEnumerable<SchoolScheduleListItem> sorted = sort switch
+		{
+			"title" => Order(matching, item => item.Title, descending),
+			"kind" => Order(matching, item => item.Kind, descending),
+			"start" => Order(matching, item => item.Date?.Start, descending),
+			"end" => Order(matching, item => item.Date?.End, descending),
+			"state" => Order(matching, item => item.State, descending),
+			"invitees" => Order(matching, item => item.Invitees, descending),
+			"location" => Order(matching, item => item.Location, descending),
+			_ => matching
+		};
+		return new SchoolScheduleWorkspaceResult(sorted.Skip(Math.Max(0, skipCount)).Take(Math.Clamp(maxResultCount, 1, 100)).ToList(), matching.Count, counts);
+	}
+
+	private static IOrderedEnumerable<SchoolScheduleListItem> Order<T>(IEnumerable<SchoolScheduleListItem> rows,
+		Func<SchoolScheduleListItem, T> field, bool descending) => descending ? rows.OrderByDescending(field) : rows.OrderBy(field);
+
+	public async Task<SchoolScheduleDetail> GetAsync(Guid id, string? occurrenceKey = null)
+	{
+		var entry = await GetEntryAsync(id);
+		var managed = IsOrganizer(entry, UserId) && await CanManageAsync(entry.AcademicYearId);
+		return ToDetail(entry, SchoolScheduleState.Read(entry), managed, occurrenceKey, managed ? [] : await accounts.GetCurrentLinksAsync(UserId));
+	}
+
+	public async Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTime from, DateTime to)
+	{
+		if (from.Year < 1900 || to.Year > 9900 || to <= from || to - from > TimeSpan.FromDays(93))
+			throw SchoolScheduleRecurrence.Invalid("Select a calendar date range of up to 93 days.");
+		var canManage = await CanManageAsync(academicYearId);
+		var user = UserId;
+		var entries = await AsyncExecuter.ToListAsync((await schedules.GetQueryableAsync()).Where(entry =>
+			entry.TenantId == CurrentTenant.Id && entry.AcademicYearId == academicYearId && entry.Scheduled &&
+			((canManage && (entry.OrganizerId == user || entry.CoOrganizerIds.Contains(user))) || entry.InviteeUserIds.Contains(user))));
+		var result = new List<SchoolScheduleCalendarItem>();
+		var portalLinks = entries.Any(entry => !canManage || !IsOrganizer(entry, user)) ? await accounts.GetCurrentLinksAsync(user) : [];
+		foreach (var entry in entries)
+		{
+			var state = SchoolScheduleState.Read(entry);
+			if (state.Form.StartLocal is null) continue;
+			var windowStart = new DateTimeOffset(DateTime.SpecifyKind(from.Date, DateTimeKind.Utc));
+			var windowEnd = new DateTimeOffset(DateTime.SpecifyKind(to.Date, DateTimeKind.Utc));
+			var managed = canManage && IsOrganizer(entry, user);
+			foreach (var slot in state.Dates(to.AddDays(1)).Where(slot => slot.End > windowStart && slot.Start < windowEnd))
+			{
+				if (!managed && !state.AudienceFor(slot.Key).Any(item => SchoolScheduleAccounts.Includes(item, user, portalLinks))) continue;
+				var form = FormFor(state, slot.Key);
+				result.Add(new SchoolScheduleCalendarItem(entry.Id, form.Title, form.Kind, form.AllDay, slot));
+			}
+		}
+		return result.OrderBy(item => item.Date.Start).ToList();
+	}
+
+	public async Task<SchoolSchedulePreview> PreviewAsync(SchoolScheduleInput input)
+	{
+		var scope = await RequireManageAsync(input.AcademicYearId);
+		await ValidateForScheduleAsync(input);
+		var invitees = await ResolveAsync(input, scope);
+		var entry = await schedules.FindAsync(input.Id);
+		var previous = entry is not null && entry.TenantId == CurrentTenant.Id && IsOrganizer(entry, UserId) ? SchoolScheduleState.Read(entry) : null;
+		return await PreviewAsync(input, invitees, previous);
+	}
+
+	public async Task<List<SchoolScheduleRoom>> GetRoomsAsync(Guid academicYearId, DateTime localDate)
+	{
+		await RequireManageAsync(academicYearId);
+		if (localDate.Year is < 1900 or > 9900) throw SchoolScheduleRecurrence.Invalid("Choose a valid date.");
+		return await roomBookings.ListAsync(localDate);
+	}
+
+	public async Task<List<SchoolScheduleSuggestion>> SuggestAsync(SchoolScheduleInput input)
+	{
+		var scope = await RequireManageAsync(input.AcademicYearId);
+		if (input.AllDay || input.StartLocal is not { } start || input.EndLocal is not { } end || start.Date != end.Date || end <= start)
+			throw SchoolScheduleRecurrence.Invalid("Choose a same-day timed slot to see suggested times.");
+		var invitees = input.Kind == "Meeting" && (input.AudienceMode is not null || input.People.Count > 0) ? await ResolveAsync(input, scope) : [];
+		var targets = invitees.Where(item => !item.Optional && item.UserId.HasValue).Select(item => item.UserId!.Value).Append(UserId).Distinct().ToArray();
+		var unknown = invitees.Count(item => !item.Optional && item.UserId is null);
+		var nearby = await AsyncExecuter.ToListAsync((await schedules.GetQueryableAsync()).Where(entry => entry.TenantId == CurrentTenant.Id &&
+			entry.Scheduled && entry.Id != input.Id && (Enumerable.Contains(targets, entry.OrganizerId) || entry.InviteeUserIds.Any(id => Enumerable.Contains(targets, id)))));
+		var busy = nearby.SelectMany(entry =>
+		{
+			var state = SchoolScheduleState.Read(entry);
+			return state.Dates(start.AddDays(1), start.AddDays(-1)).Where(date => FormFor(state, date.Key).ShowAs != "Free")
+				.Select(date => (Date: date, People: state.AudienceFor(date.Key).Select(item => item.UserId ?? Guid.Empty).Append(entry.OrganizerId).ToArray()));
+		}).ToList();
+		var zone = SchoolScheduleRecurrence.GetZone(input.TimeZone);
+		var length = end - start;
+		var suggestions = new List<SchoolScheduleSuggestion>();
+		var ownEntry = await schedules.FindAsync(input.Id);
+		var own = ownEntry is not null && ownEntry.TenantId == CurrentTenant.Id && ownEntry.OrganizerId == UserId ? SchoolScheduleState.Read(ownEntry) : null;
+		var candidate = CopyForm(input);
+		candidate.Repeat = null;
+		for (var offset = 0; offset <= 6; offset++)
+		{
+			var nextStart = start.AddMinutes(30 * offset);
+			var nextEnd = nextStart.Add(length);
+			if (nextEnd.Date != start.Date) break;
+			candidate.StartLocal = nextStart;
+			candidate.EndLocal = nextEnd;
+			var slot = SchoolScheduleRecurrence.Expand(candidate, zone, nextStart).Single();
+			if (slot.Start <= Now || (await roomBookings.CheckAsync(candidate, [slot], own)).Count > 0) continue;
+			var overlapping = busy.Where(item => item.Date.Start < slot.End && item.Date.End > slot.Start).SelectMany(item => item.People).ToHashSet();
+			suggestions.Add(new SchoolScheduleSuggestion(nextStart, nextEnd, targets.Count(overlapping.Contains), unknown));
+		}
+		return suggestions.OrderBy(item => item.Conflicts).ThenBy(item => item.StartLocal).Take(5).ToList();
+	}
+
+	public async Task<SchoolScheduleDetail> SaveAsync(SchoolScheduleSave input)
+	{
+		var form = input.Form;
+		var scope = await RequireManageAsync(form.AcademicYearId);
+		if (form.Id == Guid.Empty || form.Kind is not ("Meeting" or "Event") || string.IsNullOrWhiteSpace(form.Title))
+			throw SchoolScheduleRecurrence.Invalid("Choose a type and enter a title.");
+		form.Title = form.Title.Trim();
+		form.Attachments = files.Validate(form.Id, CurrentTenant.Id, form.Attachments);
+		var entry = await schedules.FindAsync(form.Id);
+		if (entry is not null && (entry.TenantId != CurrentTenant.Id || !IsOrganizer(entry, UserId) || entry.AcademicYearId != form.AcademicYearId))
+			throw new AbpAuthorizationException();
+		var state = entry is null ? new SchoolScheduleState() : SchoolScheduleState.Read(entry);
+		if (form.CoOrganizerIds.Count > 20 || form.CoOrganizerIds.Except(await StaffIdsIfNeededAsync(form, scope, form.CoOrganizerIds.Count > 0)).Any())
+			throw SchoolScheduleRecurrence.Invalid("Choose co-organizers from assigned staff in the academic year.");
+		if (entry is not null && entry.OrganizerId != UserId && !form.CoOrganizerIds.ToHashSet().SetEquals(state.Form.CoOrganizerIds))
+			throw SchoolScheduleRecurrence.Invalid("Only the organizer can change co-organizers.");
+		if (entry is not null)
+		{
+			if (form.Version is null && entry.Scheduled && input.Schedule && state.Form.Kind == form.Kind &&
+				AudienceVersion(state.Invitees) == input.AudienceVersion) return ToDetail(entry, state, true);
+			RequireVersion(entry, form.Version);
+		}
+		if (state.Cancelled || (entry?.Scheduled == true && (!input.Schedule || state.Form.Kind != form.Kind)))
+			throw SchoolScheduleRecurrence.Invalid("This scheduled entry cannot be changed to a draft or another type.");
+		if (input.Scope is not ("Occurrence" or "Following" or "Series")) throw SchoolScheduleRecurrence.Invalid("Choose a valid edit scope.");
+		var invitees = new List<SchoolScheduleInvitee>();
+		var bookingDates = new List<SchoolScheduleSlot>();
+		if (input.Schedule)
+		{
+			await ValidateForScheduleAsync(form);
+			invitees = await ResolveAsync(form, scope);
+			if (AudienceVersion(invitees) != input.AudienceVersion)
+				throw SchoolScheduleRecurrence.Invalid("The audience changed. Review the updated audience before scheduling.");
+			bookingDates = MakeDates(form);
+		}
+		if (entry is null)
+		{
+			entry = new SchoolSchedule(form.Id, CurrentTenant.Id, form.AcademicYearId, UserId, Now);
+			state.Form = form;
+			state.Invitees = invitees;
+			if (input.Schedule) await roomBookings.ReserveAsync(form, state, bookingDates);
+			if (input.Schedule) await notices.QueueAsync(entry, state, form, invitees, bookingDates, "Invited", Now);
+			state.Save(entry, input.Schedule);
+			await schedules.InsertAsync(entry, autoSave: true);
+		}
+		else if (entry.Scheduled && input.Scope == "Occurrence")
+		{
+			var original = RequireFutureOccurrence(state, input.OccurrenceKey);
+			if (form.Repeat is not null) throw SchoolScheduleRecurrence.Invalid("Choose the series to change recurrence.");
+			var date = MakeDates(form).Single() with { Key = original.Key };
+			var originalAudience = state.AudienceFor(original.Key);
+			await roomBookings.ReleaseAsync(state, [original.Key]);
+			await roomBookings.ReserveAsync(form, state, [date]);
+			SchoolScheduleNotifications.Supersede(state, original.Key, following: false, Now);
+			await notices.QueueAsync(entry, state, form, Removed(originalAudience, invitees), [original], "Cancelled", Now, original.Key);
+			await notices.QueueAsync(entry, state, form, invitees, [date], "Updated", Now, original.Key);
+			state.Exceptions[original.Key] = new SchoolScheduleException(false, date, form, invitees);
+			state.Save(entry);
+			await schedules.UpdateAsync(entry, autoSave: true);
+			return ToDetail(entry, state, true, original.Key);
+		}
+		else if (entry.Scheduled && (input.Scope == "Following" || state.Dates(Now.UtcDateTime.AddDays(2)).Any(item => item.Start <= Now)))
+		{
+			var cutoff = input.Scope == "Following" ? RequireFutureOccurrence(state, input.OccurrenceKey) : NextDate(state);
+			state.Cutoff = DateTime.ParseExact(cutoff.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+			await roomBookings.ReleaseAsync(state, state.Reservations.Keys.Where(key => string.CompareOrdinal(key, cutoff.Key) >= 0));
+			SchoolScheduleNotifications.Supersede(state, cutoff.Key, following: true, Now);
+			await notices.QueueAsync(entry, state, state.Form, Removed(state.Invitees, invitees), [cutoff], "Cancelled", Now);
+			state.Save(entry);
+			await schedules.UpdateAsync(entry);
+			var nextId = GuidGenerator.Create();
+			form.Attachments = files.Validate(form.Id, CurrentTenant.Id, form.Attachments, nextId);
+			form.Id = nextId;
+			entry = new SchoolSchedule(form.Id, CurrentTenant.Id, form.AcademicYearId, entry.OrganizerId, Now);
+			state = new SchoolScheduleState { Form = form, Invitees = invitees };
+			await roomBookings.ReserveAsync(form, state, bookingDates);
+			await notices.QueueAsync(entry, state, form, invitees, bookingDates, "Updated", Now);
+			state.Save(entry);
+			await schedules.InsertAsync(entry, autoSave: true);
+		}
+		else
+		{
+			var wasScheduled = entry.Scheduled;
+			var removed = Removed(state.Invitees, invitees);
+			SchoolScheduleNotifications.Supersede(state, null, following: false, Now);
+			if (wasScheduled) await notices.QueueAsync(entry, state, state.Form, removed, bookingDates, "Cancelled", Now);
+			state.Form = form;
+			state.Invitees = invitees;
+			await roomBookings.ReleaseAsync(state, state.Reservations.Keys);
+			if (input.Schedule)
+			{
+				bookingDates = bookingDates.Where(date => state.Exceptions.GetValueOrDefault(date.Key)?.Cancelled != true)
+					.Select(date => state.Exceptions.GetValueOrDefault(date.Key)?.Date ?? date).OrderBy(date => date.Start).ToList();
+				foreach (var group in bookingDates.GroupBy(date => FormFor(state, date.Key)))
+					await roomBookings.ReserveAsync(group.Key, state, group.ToList());
+			}
+			if (input.Schedule) await notices.QueueAsync(entry, state, form, invitees, bookingDates, wasScheduled ? "Updated" : "Invited", Now);
+			state.Save(entry, input.Schedule);
+			await schedules.UpdateAsync(entry, autoSave: true);
+		}
+		return ToDetail(entry, state, true);
+	}
+
+	public async Task CancelAsync(Guid id, SchoolScheduleCancel input)
+	{
+		var entry = await GetManagedAsync(id, input.Version);
+		if (!entry.Scheduled)
+		{
+			await schedules.DeleteAsync(entry, autoSave: true);
+			return;
+		}
+		var state = SchoolScheduleState.Read(entry);
+		if (input.Scope == "Occurrence")
+		{
+			var occurrence = RequireFutureOccurrence(state, input.OccurrenceKey);
+			await roomBookings.ReleaseAsync(state, [occurrence.Key]);
+			SchoolScheduleNotifications.Supersede(state, occurrence.Key, following: false, Now);
+			await notices.QueueAsync(entry, state, FormFor(state, occurrence.Key), state.AudienceFor(occurrence.Key), [occurrence], "Cancelled", Now, occurrence.Key);
+			state.Exceptions[occurrence.Key] = new SchoolScheduleException(true);
+		}
+		else if (input.Scope is "Following" or "Series")
+		{
+			var occurrence = input.Scope == "Following" ? RequireFutureOccurrence(state, input.OccurrenceKey) : NextDate(state);
+			await roomBookings.ReleaseAsync(state, state.Reservations.Keys.Where(key => string.CompareOrdinal(key, occurrence.Key) >= 0));
+			SchoolScheduleNotifications.Supersede(state, input.Scope == "Series" ? null : occurrence.Key, following: true, Now);
+			await notices.QueueAsync(entry, state, state.Form, state.Invitees.Concat(state.Exceptions.Values.SelectMany(item => item.Invitees ?? [])).ToList(), [occurrence], "Cancelled", Now);
+			state.Cutoff = DateTime.ParseExact(occurrence.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+			state.Cancelled = !state.Dates(state.Cutoff.Value).Any();
+		}
+		else throw SchoolScheduleRecurrence.Invalid("Choose a valid cancellation scope.");
+		state.Save(entry);
+		await schedules.UpdateAsync(entry, autoSave: true);
+	}
+
+	public async Task RespondAsync(Guid id, SchoolScheduleResponse input)
+	{
+		var entry = await GetEntryAsync(id);
+		var state = SchoolScheduleState.Read(entry);
+		var occurrence = RequireFutureOccurrence(state, input.OccurrenceKey);
+		var portalLinks = await accounts.GetCurrentLinksAsync(UserId);
+		if (!entry.Scheduled || !state.AudienceFor(occurrence.Key).Any(item => SchoolScheduleAccounts.Includes(item, UserId, portalLinks))) throw new AbpAuthorizationException();
+		var form = FormFor(state, occurrence.Key);
+		if (form.ResponseMode == "Rsvp" && input.Response is "Accepted" or "Tentative" or "Declined" && input.Guests == 0)
+		{
+			if (input.EntireSeries && (state.Form.ResponseMode != "Rsvp" || !state.Invitees.Any(item => item.UserId == UserId)))
+				throw SchoolScheduleRecurrence.Invalid("Respond to this occurrence only.");
+			SetAnswer(state, input.EntireSeries ? "series" : occurrence.Key, input);
+		}
+		else if (form.ResponseMode == "Registration" && input.Response is "Registered" or "Withdrawn" && !input.EntireSeries)
+		{
+			if (input.Response == "Registered")
+			{
+				if (input.Guests < 0 || input.Guests > (form.CollectGuests ? form.MaximumGuests ?? 0 : 0))
+					throw SchoolScheduleRecurrence.Invalid("The guest count is outside the allowed range.");
+				if (form.RegistrationClosesMinutesBefore is { } minutes && Now >= occurrence.Start.AddMinutes(-minutes))
+					throw SchoolScheduleRecurrence.Invalid("Registration has closed.");
+				var occupied = state.Responses.GetValueOrDefault(occurrence.Key)?.Where(item => item.Key != UserId && item.Value.Response == "Registered")
+					.Sum(item => item.Value.Guests + 1) ?? 0;
+				if (form.Capacity is { } capacity && occupied + 1 + input.Guests > capacity)
+					throw SchoolScheduleRecurrence.Invalid("This occurrence has reached its capacity.");
+			}
+			SetAnswer(state, occurrence.Key, input);
+		}
+		else throw SchoolScheduleRecurrence.Invalid("This response is unavailable for the selected occurrence.");
+		state.Save(entry);
+		await schedules.UpdateAsync(entry, autoSave: true);
+	}
+
+	public async Task SetResourcesAsync(Guid id, SchoolScheduleResources input)
+	{
+		var entry = await GetManagedAsync(id, input.Version);
+		var state = SchoolScheduleState.Read(entry);
+		if (!entry.Scheduled || state.Occurrence(input.OccurrenceKey) is not { } occurrence || occurrence.End > Now || input.Text?.Length > 10000)
+			throw SchoolScheduleRecurrence.Invalid("Resources can be added to a completed occurrence.");
+		if (string.IsNullOrWhiteSpace(input.Text)) state.Resources.Remove(occurrence.Key);
+		else state.Resources[occurrence.Key] = input.Text.Trim();
+		if (input.Files is { } attachments) state.ResourceFiles[occurrence.Key] = files.Validate(id, CurrentTenant.Id, attachments);
+		state.Save(entry);
+		await schedules.UpdateAsync(entry, autoSave: true);
+	}
+
+	public async Task<SchoolScheduleAttachment> UploadAsync(Guid id, Guid academicYearId, string name, long size, Stream content)
+	{
+		await RequireManageAsync(academicYearId);
+		if (id == Guid.Empty) throw SchoolScheduleRecurrence.Invalid("Open a schedule before uploading attachments.");
+		var entry = await schedules.FindAsync(id);
+		if (entry is not null && (entry.TenantId != CurrentTenant.Id || entry.AcademicYearId != academicYearId || !IsOrganizer(entry, UserId)))
+			throw new AbpAuthorizationException();
+		return await files.UploadAsync(id, CurrentTenant.Id, name, size, content);
+	}
+
+	public async Task<(SchoolScheduleAttachment Attachment, Stream Content)> DownloadAsync(Guid id, Guid attachmentId, string? occurrenceKey)
+	{
+		var entry = await GetEntryAsync(id);
+		var state = SchoolScheduleState.Read(entry);
+		var managed = IsOrganizer(entry, UserId) && await CanManageAsync(entry.AcademicYearId);
+		var details = ToDetail(entry, state, managed, occurrenceKey, managed ? [] : await accounts.GetCurrentLinksAsync(UserId));
+		if (!managed && details.State == "Cancelled") throw new EntityNotFoundException(typeof(SchoolSchedule), id);
+		var key = details.Occurrence?.Key;
+		var item = FormFor(state, key).Attachments.Concat(key is null ? [] : state.ResourceFiles.GetValueOrDefault(key) ?? [])
+			.FirstOrDefault(attachment => attachment.Id == attachmentId) ?? throw new EntityNotFoundException(typeof(SchoolSchedule), id);
+		return await files.OpenAsync(id, CurrentTenant.Id, item);
+	}
+
+	private void SetAnswer(SchoolScheduleState state, string key, SchoolScheduleResponse input)
+	{
+		if (!state.Responses.TryGetValue(key, out var answers)) state.Responses[key] = answers = new();
+		answers[UserId] = new SchoolScheduleAnswer(input.Response, input.Response == "Registered" ? input.Guests : 0);
+	}
+
+	private async Task<bool> HasManagePermissionAsync() =>
+		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Communication.Announcements.Add) ||
+		await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add);
+
+	private async Task<UserScopeContext> RequireManageAsync(Guid academicYearId)
+	{
+		if (!await CanManageAsync(academicYearId)) throw new AbpAuthorizationException();
+		return await scopes.GetUserScopeAsync(UserId);
+	}
+
+	private async Task<SchoolSchedule> GetEntryAsync(Guid id)
+	{
+		var entry = await schedules.FindAsync(id);
+		if (entry is null || entry.TenantId != CurrentTenant.Id) throw new EntityNotFoundException(typeof(SchoolSchedule), id);
+		if (!(IsOrganizer(entry, UserId) && await CanManageAsync(entry.AcademicYearId)) && !(entry.Scheduled && entry.InviteeUserIds.Contains(UserId)))
+			throw new EntityNotFoundException(typeof(SchoolSchedule), id);
+		return entry;
+	}
+
+	private async Task<SchoolSchedule> GetManagedAsync(Guid id, string version)
+	{
+		var entry = await GetEntryAsync(id);
+		if (!IsOrganizer(entry, UserId)) throw new AbpAuthorizationException();
+		await RequireManageAsync(entry.AcademicYearId);
+		RequireVersion(entry, version);
+		return entry;
+	}
+
+	private static void RequireVersion(SchoolSchedule entry, string? version)
+	{
+		if (entry.Version != version) throw SchoolScheduleRecurrence.Invalid("This entry changed. Reopen it and review the latest version.");
+	}
+
+	private static bool IsOrganizer(SchoolSchedule entry, Guid userId) => entry.OrganizerId == userId || entry.CoOrganizerIds.Contains(userId);
+
+	private async Task<Guid[]> StaffIdsAsync(Guid year, UserScopeContext scope)
+	{
+		if (!scope.HasAcademicYearWideScope(year)) return [];
+		var lookup = LazyServiceProvider.LazyGetRequiredService<EmployeeOrganizationScopeLookupReader>();
+		var resolver = LazyServiceProvider.LazyGetRequiredService<EmployeeOrganizationScopeResolver>();
+		var stages = await lookup.LoadStageInfosAsync(year);
+		var assigned = (await resolver.GetUserIdsWithAnyStageAsync(stages.Select(item => item.Id), year)).ToArray();
+		if (assigned.Length == 0) return [];
+		var employees = LazyServiceProvider.LazyGetRequiredService<IEmployeeRepository>();
+		return (await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync()).Where(item => item.UserId.HasValue &&
+			Enumerable.Contains(assigned, item.UserId.Value)).Select(item => item.UserId!.Value).Distinct())).ToArray();
+	}
+
+	private Task<Guid[]> StaffIdsIfNeededAsync(SchoolScheduleInput form, UserScopeContext scope, bool needed) =>
+		needed ? StaffIdsAsync(form.AcademicYearId, scope) : Task.FromResult(Array.Empty<Guid>());
+
+	private async Task ValidateForScheduleAsync(SchoolScheduleInput form)
+	{
+		if (form.Kind is not ("Meeting" or "Event") || string.IsNullOrWhiteSpace(form.Title) || !Guid.TryParse(form.Category, out var category))
+			throw SchoolScheduleRecurrence.Invalid("Enter a title and select a valid category.");
+		var type = await eventTypes.FindAsync(category);
+		if (type is null || type.TenantId != CurrentTenant.Id || !type.IsActive || type.IsMeeting != (form.Kind == "Meeting"))
+			throw SchoolScheduleRecurrence.Invalid("Choose an active category for this type.");
+		var dates = MakeDates(form);
+		if (dates.Count == 0 || dates[0].Start <= Now) throw SchoolScheduleRecurrence.Invalid("Choose a start time in the future.");
+		if (form.LocationMode is not ("InPerson" or "Online" or "Hybrid") ||
+			(form.LocationMode is "InPerson" or "Hybrid" && form.RoomId is null && string.IsNullOrWhiteSpace(form.Venue)) ||
+			(form.LocationMode is "Online" or "Hybrid" && (!Uri.TryCreate(form.JoinLink, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps)))
+			throw SchoolScheduleRecurrence.Invalid("Choose the location and enter a venue or HTTPS join link as required.");
+		if (form.ResponseMode is not ("CalendarOnly" or "Rsvp" or "Registration") || form.Kind == "Meeting" && form.ResponseMode == "Registration" ||
+			form.ResponseMode == "Registration" && (form.Capacity is <= 0 || form.RegistrationClosesMinutesBefore is <= 0 or > 525600 ||
+				form.CollectGuests && form.MaximumGuests is null or < 1 or > 100))
+			throw SchoolScheduleRecurrence.Invalid("Check the response mode, registration deadline, capacity and guest limit.");
+		if (form.ShowAs is not ("Free" or "Busy" or "Tentative" or "OutOfOffice")) throw SchoolScheduleRecurrence.Invalid("Choose a calendar availability status.");
+		if (form.Reminders.Any(item => item is < 1 or > 525600) || form.Reminders.Distinct().Count() != form.Reminders.Count)
+			throw SchoolScheduleRecurrence.Invalid("Use unique reminder times before each occurrence.");
+		if (form.Reminders.Count > 5 || form.Channels.Any(channel => !SchoolScheduleNotificationSource.Definition.SupportedChannels.Contains(channel)))
+			throw SchoolScheduleRecurrence.Invalid("Choose supported delivery channels and up to five reminders.");
+		if (form.LocationMode == "InPerson") form.JoinLink = null;
+		if (form.LocationMode == "Online") { form.Venue = null; form.RoomId = null; }
+		if (form.Kind == "Meeting") form.Programme = null;
+		else form.Agenda = null;
+	}
+
+	private async Task<List<SchoolScheduleInvitee>> ResolveAsync(SchoolScheduleInput form, UserScopeContext scope)
+	{
+		var invitees = new List<SchoolScheduleInvitee>();
+		if (form.AudienceMode is not (null or "AutoGroup" or "CustomGroup") || form.People.Count > 100 || form.GroupIds.Count > 50 ||
+			form.People.Any(item => item.Kind is not ("Student" or "Parents" or "Staff") || item.Id == Guid.Empty))
+			throw SchoolScheduleRecurrence.Invalid("Choose a valid group or named invitees.");
+		async Task AddAsync(CommunicationAudienceDefinitionDto definition, bool optional, string? directKind = null)
+		{
+			var result = await audience.ResolveAsync(Guid.Empty, definition, form.AcademicYearId, scope);
+			if (result.BlockingIssues.Count > 0 || result.HasInvalidAcademicScope || directKind is not null && result.Issues.Count > 0)
+				throw SchoolScheduleRecurrence.Invalid((result.BlockingIssues.FirstOrDefault() ?? result.Issues.FirstOrDefault()) ?? "The audience is outside the permitted scope.");
+			var matching = result.Recipients.Where(item => item.IsEligible && (directKind switch
+			{
+				"Student" => item.RecipientType == "Student",
+				"Parents" => item.RecipientType == "ParentGuardian",
+				"Staff" => item.UserId.HasValue,
+				_ => true
+			})).ToList();
+			if (directKind is not null && matching.Count == 0) throw SchoolScheduleRecurrence.Invalid("No eligible recipient matched the selected person.");
+			invitees.AddRange(await accounts.ResolveAsync(matching, form.Kind == "Meeting" && optional));
+		}
+		if (form.AudienceMode == "AutoGroup")
+			await AddAsync(new CommunicationAudienceDefinitionDto { AutoGroup = form.AutoGroup ?? new() }, form.OptionalGroup);
+		if (form.AudienceMode == "CustomGroup")
+		{
+			if (form.GroupIds.Count == 0) throw SchoolScheduleRecurrence.Invalid("Choose a saved group or clear the group audience.");
+			await AddAsync(new CommunicationAudienceDefinitionDto { GroupIds = form.GroupIds, IncludeStudentsWhenEligible = true }, form.OptionalGroup);
+		}
+		var staff = form.People.Where(person => person.Kind == "Staff").ToList();
+		if (staff.Select(person => person.Id).Except(await StaffIdsIfNeededAsync(form, scope, staff.Count > 0)).Any())
+			throw SchoolScheduleRecurrence.Invalid("Choose staff assigned to the current academic year.");
+		foreach (var group in form.People.GroupBy(person => (person.Kind, person.Optional)))
+			await AddAsync(new CommunicationAudienceDefinitionDto
+			{
+				StudentIds = group.Key.Kind == "Staff" ? [] : group.Select(item => item.Id).Distinct().ToList(),
+				UserIds = group.Key.Kind == "Staff" ? group.Select(item => item.Id).Distinct().ToList() : [], ParentsFirst = group.Key.Kind == "Parents",
+				IncludeStudentsWhenEligible = group.Key.Kind == "Student"
+			}, group.Key.Optional, directKind: group.Key.Kind);
+		if (invitees.Count == 0) throw SchoolScheduleRecurrence.Invalid("Choose at least one eligible invitee.");
+		return invitees.GroupBy(item => (item.UserId.HasValue, Key: item.UserId ?? item.Id))
+			.Select(group => group.OrderBy(item => item.Optional).First()).OrderBy(item => item.UserId ?? item.Id).ToList();
+	}
+
+	private async Task<SchoolSchedulePreview> PreviewAsync(SchoolScheduleInput form, List<SchoolScheduleInvitee> invitees, SchoolScheduleState? previous)
+	{
+		var dates = MakeDates(form);
+		var warnings = new List<string>();
+		if (form.Repeat?.EndMode == "Never") warnings.Add("The preview shows dates for the first year of this open-ended series.");
+		if (invitees.Any(item => !item.UserId.HasValue)) warnings.Add("Some invitees have no linked account for their in-app calendar.");
+		if (form.Reminders.Any(minutes => dates[0].Start.AddMinutes(-minutes) <= Now)) warnings.Add("A reminder for the first occurrence is already past.");
+		var conflicts = await roomBookings.CheckAsync(form, dates, previous);
+		return new SchoolSchedulePreview(invitees.Count, invitees.Count(item => !item.Optional), invitees.Count(item => item.Optional),
+			AudienceVersion(invitees), dates.Take(40).ToList(), form.Repeat?.EndMode == "Never" ? null : dates.Count, warnings, conflicts);
+	}
+
+	private static string AudienceVersion(List<SchoolScheduleInvitee> invitees) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
+		string.Join('|', invitees.Select(item => $"{item.UserId ?? item.Id:N}:{item.Optional}")))));
+
+	private static List<SchoolScheduleInvitee> Removed(List<SchoolScheduleInvitee> before, List<SchoolScheduleInvitee> after)
+	{
+		var remaining = after.Where(item => item.UserId.HasValue).Select(item => item.UserId!.Value).ToHashSet();
+		return before.Where(item => item.UserId is { } user && !remaining.Contains(user)).ToList();
+	}
+
+	private static List<SchoolScheduleSlot> MakeDates(SchoolScheduleInput form)
+	{
+		var zone = SchoolScheduleRecurrence.Validate(form);
+		var start = form.StartLocal!.Value;
+		var horizon = form.Repeat?.EndMode switch
+		{
+			"Never" => start.Add(SchoolScheduleRecurrence.BookingWindow),
+			"After" => start.AddYears(10),
+			"OnDate" => form.Repeat.Until!.Value,
+			_ => start
+		};
+		var dates = SchoolScheduleRecurrence.Expand(form, zone, horizon).Take(SchoolScheduleRecurrence.MaximumOccurrences + 1).ToList();
+		if (dates.Count > SchoolScheduleRecurrence.MaximumOccurrences || form.Repeat?.EndMode == "After" && dates.Count != form.Repeat.Count)
+			throw SchoolScheduleRecurrence.Invalid("Choose up to 400 occurrences within a ten-year period.");
+		return dates;
+	}
+
+	private SchoolScheduleSlot RequireFutureOccurrence(SchoolScheduleState state, string? key) =>
+		key is not null && state.Occurrence(key) is { } date && date.Start > Now ? date : throw SchoolScheduleRecurrence.Invalid("Choose an upcoming occurrence.");
+
+	private SchoolScheduleSlot NextDate(SchoolScheduleState state) => state.Dates(Now.UtcDateTime.AddYears(10), Now.UtcDateTime.AddDays(-2))
+		.FirstOrDefault(date => date.Start > Now) ?? throw SchoolScheduleRecurrence.Invalid("This series has no upcoming occurrences.");
+
+	private static IEnumerable<SchoolScheduleSlot> VisibleDates(SchoolScheduleState state, Guid user, bool managed, DateTimeOffset now,
+		HashSet<(Guid Student, string Type)> portalLinks)
+	{
+		if (state.Form.StartLocal is not { } start) return [];
+		var dates = state.Dates(now.UtcDateTime.AddYears(2), now.UtcDateTime.AddYears(-2));
+		if (state.Form.Repeat is null) dates = state.Dates(start.Date);
+		return dates.Where(date => managed || state.AudienceFor(date.Key).Any(item => SchoolScheduleAccounts.Includes(item, user, portalLinks))).OrderBy(date => date.Start);
+	}
+
+	private SchoolScheduleDetail ToDetail(SchoolSchedule entry, SchoolScheduleState state, bool managed, string? key = null,
+		HashSet<(Guid Student, string Type)>? portalLinks = null)
+	{
+		var now = Now;
+		portalLinks ??= [];
+		var dates = entry.Scheduled ? VisibleDates(state, UserId, managed, now, portalLinks).ToList() : [];
+		var date = key is null ? dates.FirstOrDefault(item => item.End > now) ?? dates.LastOrDefault() : state.Occurrence(key);
+		var audience = state.AudienceFor(date?.Key);
+		var hasInvitation = audience.Any(person => SchoolScheduleAccounts.Includes(person, UserId, portalLinks));
+		if (key is not null && date is null || !managed && (!hasInvitation || !state.Cancelled && date is null))
+			throw new EntityNotFoundException(typeof(SchoolSchedule), entry.Id);
+		var form = CopyForm(FormFor(state, date?.Key));
+		form.Id = entry.Id;
+		form.Version = managed ? entry.Version : null;
+		if (date is not null && key is not null)
+		{
+			var zone = SchoolScheduleRecurrence.GetZone(form.TimeZone);
+			form.StartLocal = TimeZoneInfo.ConvertTime(date.Start, zone).DateTime;
+			form.EndLocal = TimeZoneInfo.ConvertTime(date.End, zone).DateTime.AddDays(form.AllDay ? -1 : 0);
+		}
+		if (!managed)
+		{
+			form.AutoGroup = null; form.GroupIds = []; form.People = []; form.CoOrganizerIds = [];
+			form.Attachments = form.Attachments.Select(item => item with { Token = null }).ToList();
+			if (state.Cancelled) { form.JoinLink = null; form.Description = null; form.Agenda = null; form.Programme = null; form.Attachments = []; }
+		}
+		var answer = state.AnswerFor(date?.Key, UserId);
+		var answers = managed ? audience.Where(item => item.UserId.HasValue).Select(item => state.AnswerFor(date?.Key, item.UserId!.Value)).ToList() : [];
+		return new SchoolScheduleDetail(form, GetStatus(entry, state, date, now), managed, dates.Where(item => item.End > now).Take(40).ToList(),
+			managed ? audience.Count : 0, date, answer?.Response, answers.Count(item => item?.Response == "Accepted"),
+			answers.Count(item => item?.Response == "Tentative"), answers.Count(item => item?.Response == "Declined"),
+			answers.Where(item => item?.Response == "Registered").Sum(item => 1 + item!.Guests),
+			date is not null && date.Start > now && hasInvitation && form.ResponseMode != "CalendarOnly",
+			date is not null ? state.Resources.GetValueOrDefault(date.Key) : null,
+			managed ? WithVersion(CopyForm(state.Form), entry) : null,
+			date is not null && state.ResourceFiles.TryGetValue(date.Key, out var attachments)
+				? attachments.Select(item => managed ? item : item with { Token = null }).ToList() : [],
+			managed ? RemainingCount(state, date?.Key) : null,
+			managed ? RemainingCount(state, dates.FirstOrDefault(item => item.Start > now)?.Key) : null);
+	}
+
+	private static int? RemainingCount(SchoolScheduleState state, string? key)
+	{
+		if (key is null || state.Form.StartLocal is not { } start || state.Form.Repeat is not { EndMode: "After" }) return null;
+		return SchoolScheduleRecurrence.Expand(state.Form, SchoolScheduleRecurrence.GetZone(state.Form.TimeZone), state.Cutoff?.AddDays(-1) ?? start.AddYears(10))
+			.Count(date => string.CompareOrdinal(date.Key, key) >= 0);
+	}
+
+	private static SchoolScheduleInput CopyForm(SchoolScheduleInput form) => JsonSerializer.Deserialize<SchoolScheduleInput>(JsonSerializer.Serialize(form))!;
+
+	private static SchoolScheduleInput WithVersion(SchoolScheduleInput form, SchoolSchedule entry)
+	{
+		form.Id = entry.Id;
+		form.Version = entry.Version;
+		return form;
+	}
+
+	private static SchoolScheduleInput FormFor(SchoolScheduleState state, string? key) =>
+		key is not null && state.Exceptions.TryGetValue(key, out var exception) && exception.Form is not null ? exception.Form : state.Form;
+
+	private static string GetStatus(SchoolSchedule entry, SchoolScheduleState state, SchoolScheduleSlot? date, DateTimeOffset now) =>
+		!entry.Scheduled ? "Draft" : state.Cancelled ? "Cancelled" : date is null || date.End <= now ? "Completed" : date.Start <= now ? "Ongoing" : "Scheduled";
+}

@@ -17,7 +17,12 @@ public static class GrossEarningAllocation
 	public static decimal Money(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
 	public static IReadOnlyDictionary<Guid, decimal> Calculate(decimal gross,
-		IReadOnlyList<GrossEarningRule> rules, decimal fixedAmountFactor = 1m, bool allowUnallocatedProbe = false)
+		IReadOnlyList<GrossEarningRule> rules, decimal fixedAmountFactor = 1m, bool allowUnallocatedProbe = false) =>
+		Calculate(gross, rules, out _, fixedAmountFactor, allowUnallocatedProbe);
+
+	public static IReadOnlyDictionary<Guid, decimal> Calculate(decimal gross,
+		IReadOnlyList<GrossEarningRule> rules, out IReadOnlyDictionary<Guid, decimal> unrounded,
+		decimal fixedAmountFactor = 1m, bool allowUnallocatedProbe = false)
 	{
 		if (rules.Select(x => x.ComponentId).Distinct().Count() != rules.Count ||
 			rules.Count(x => x.FormulaType == SalaryTemplateFormulaType.RemainderOfGross) > 1)
@@ -56,6 +61,7 @@ public static class GrossEarningAllocation
 			return values[id];
 		}
 		foreach (var rule in rules) Evaluate(rule.ComponentId);
+		unrounded = values;
 		var allocated = values.Values.Sum();
 		if (Math.Abs(gross - allocated) > ArithmeticTolerance)
 		{

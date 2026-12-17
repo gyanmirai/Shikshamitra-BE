@@ -32,8 +32,33 @@ public class CommunicationExplicitRecipientDto
 	public bool IsParentDefault { get; set; } = true;
 }
 
+public class AnnouncementAutoAudienceDto
+{
+	public List<string> Roles { get; set; } = new();
+	public string StaffType { get; set; } = "All";
+	public List<Guid> BoardIds { get; set; } = new();
+	public List<Guid> MediumIds { get; set; } = new();
+	public List<Guid> OrganizationIds { get; set; } = new();
+	public List<Guid> ClassIds { get; set; } = new();
+	public List<Guid> DivisionIds { get; set; } = new();
+}
+
+public class AnnouncementComposePreviewInput
+{
+	public string? AudienceMode { get; set; }
+	public AnnouncementAutoAudienceDto? AutoGroup { get; set; }
+	public List<Guid> GroupIds { get; set; } = new();
+	public List<CommunicationChannelType> Channels { get; set; } = new();
+}
+
+public sealed record AnnouncementChannelReachDto(string Label, int Reachable);
+public sealed record AnnouncementComposePreviewDto(int TotalRecipients, int UnreachableRecipients,
+	List<AnnouncementChannelReachDto> Channels, List<string> Issues, bool CanSchedule);
+
 public class CommunicationAudienceDefinitionDto
 {
+	public string? AnnouncementAudienceMode { get; set; }
+	public AnnouncementAutoAudienceDto? AutoGroup { get; set; }
 	public List<Guid> GroupIds { get; set; } = new();
 	public List<Guid> OrganizationIds { get; set; } = new();
 	public List<Guid> ClassIds { get; set; } = new();
@@ -78,6 +103,7 @@ public class CommunicationAudiencePreviewDto
 
 public class CreateUpdateCommunicationCampaignDto
 {
+	public List<AnnouncementChannelFormatDto>? ChannelFormats { get; set; }
 	public Guid? PriorityId { get; set; }
 
 	public Guid? AcademicMediumId { get; set; }
@@ -109,11 +135,13 @@ public class CreateUpdateCommunicationCampaignDto
 	public string? LinkUrl { get; set; }
 	public string LanguageCode { get; set; } = "en";
 	public DateTimeOffset? ScheduledAt { get; set; }
+	public DateTimeOffset? DueAt { get; set; }
 	public bool RequiresAcknowledgement { get; set; }
 }
 
 public class CommunicationCampaignDto : EntityDto<Guid>
 {
+	public List<AnnouncementChannelFormatDto>? ChannelFormats { get; set; }
 	public Guid? PriorityId { get; set; }
 	public string? PriorityName { get; set; }
 	public string? PriorityBadgeColor { get; set; }
@@ -144,6 +172,8 @@ public class CommunicationCampaignDto : EntityDto<Guid>
 	public string? LinkUrl { get; set; }
 	public string LanguageCode { get; set; } = "en";
 	public DateTimeOffset? ScheduledAt { get; set; }
+	public DateTimeOffset? DueAt { get; set; }
+	public string? AnnouncementStatus { get; set; }
 	public DateTimeOffset? PublishedAt { get; set; }
 	public bool RequiresAcknowledgement { get; set; }
 	public int RecipientCount { get; set; }

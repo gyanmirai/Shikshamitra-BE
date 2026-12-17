@@ -23,6 +23,12 @@ Roles define what a user can do.
 UserScope defines which tenant data rows a staff user can see.
 Never use a role name as a substitute for tenant or data-scope filtering.
 
+The built-in `admin` role name is reserved.
+Identity role management prevents creating that role, renaming a role to or from that name, deleting the built-in role, and making it a default role for account registration.
+These rules also apply to older built-in roles that lack the static marker.
+An existing registration default can be cleared through an authorized update.
+See the [permission consistency standard](../security/permission-consistency.md) for the built-in role's effective grants.
+
 ## Create roles through the Identity API
 
 Use the ABP Identity API when you need to create a role manually.

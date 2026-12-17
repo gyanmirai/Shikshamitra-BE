@@ -58,7 +58,9 @@ public class ShikshaMitraDomainSharedModule : AbpModule
             options.MapCodeNamespace("CommunicationSettings", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("ShikshaMitra.TenantSettings", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("ST", typeof(ShikshaMitraResource));
+            options.MapCodeNamespace("TR", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("HR", typeof(ShikshaMitraResource));
+            options.MapCodeNamespace("Appraisal", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("Academic", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("InstituteReports", typeof(ShikshaMitraResource));
             options.MapCodeNamespace("UserScope", typeof(ShikshaMitraResource));

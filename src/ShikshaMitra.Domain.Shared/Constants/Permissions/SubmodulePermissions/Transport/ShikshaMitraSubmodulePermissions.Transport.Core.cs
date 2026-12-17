@@ -42,6 +42,8 @@ public static partial class ShikshaMitraSubmodulePermissions
 			public const string View = $"{SubmoduleName}.View";
 			public const string Add = $"{SubmoduleName}.Add";
 			public const string Delete = $"{SubmoduleName}.Delete";
+			public const string Publish = $"{ShikshaMitraSubModulePermissions.RouteManagement}.Publish";
+			public const string MigrationReview = $"{ShikshaMitraSubModulePermissions.RouteManagement}.MigrationReview";
 
 			public static readonly string[] All = { View, Add, Delete };
 			public static readonly Dictionary<string, string> DisplayNames = BuildCrudDisplayNames(SubmoduleName, SubmoduleDisplayName, All);
@@ -68,6 +70,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			public const string View = $"{SubmoduleName}.View";
 			public const string Add = $"{SubmoduleName}.Add";
 			public const string Delete = $"{SubmoduleName}.Delete";
+			public const string UploadDocuments = $"{ShikshaMitraSubModulePermissions.TransportStaffManagement}.UploadDocuments";
 
 			public static readonly string[] All = { View, Add, Delete };
 			public static readonly Dictionary<string, string> DisplayNames = BuildCrudDisplayNames(SubmoduleName, SubmoduleDisplayName, All);

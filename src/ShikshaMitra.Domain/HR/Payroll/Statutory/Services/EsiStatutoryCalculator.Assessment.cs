@@ -140,7 +140,8 @@ public static partial class EsiStatutoryCalculator
 
 		// Monthly-rated average daily wages use full contractual wages divided by 26,
 		// so unpaid days cannot create an employee-share exemption.
-		var employeeContribution = fullMonthCalculationWages / 26m <= rule.EmployeeShareDailyWageExemption
+		var employeeShareExempt = fullMonthCalculationWages / 26m <= rule.EmployeeShareDailyWageExemption;
+		var employeeContribution = employeeShareExempt
 			? 0m : ApplyRounding(statutoryWages * employeePercentage / 100m, rule.RoundingPolicy);
 		var employerContribution = ApplyRounding(statutoryWages * employerPercentage / 100m, rule.RoundingPolicy);
 		var employeeAmountOverride = activeOverrides.FirstOrDefault(x => x.OverrideType == StatutoryOverrideType.EmployeeAmount);
@@ -181,6 +182,7 @@ public static partial class EsiStatutoryCalculator
 			EligibilityWages = coverageWages,
 			EmployeePercentage = employeePercentage,
 			EmployerPercentage = employerPercentage,
+			EmployeeShareExempt = employeeShareExempt && employeeAmountOverride?.Amount == null,
 			CalculationSettings = calculationSettings,
 			ReferenceStatutoryWages = referenceWages
 		};

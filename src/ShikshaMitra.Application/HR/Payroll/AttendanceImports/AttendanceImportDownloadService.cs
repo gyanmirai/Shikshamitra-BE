@@ -9,7 +9,6 @@ using ShikshaMitra.HR;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.BlobStoring;
-using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.DependencyInjection;
 
@@ -17,7 +16,7 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 [RemoteService(false)]
 public class AttendanceImportDownloadService(
-	IRepository<AttendanceImportBatch, Guid> attendanceImportBatchRepository,
+	AttendanceImportLogAccessService accessService,
 	IRepository<AttendanceImportRow, Guid> attendanceImportRowRepository,
 	IBlobContainer blobContainer,
 	IExcelService excelService)
@@ -27,7 +26,7 @@ public class AttendanceImportDownloadService(
 
 	public async Task<AttendanceImportDownloadDto> DownloadFileAsync(Guid importId)
 	{
-		var batch = await GetBatchAsync(importId);
+		var batch = await accessService.GetWholeBatchAsync(importId, downloadFile: true);
 		if (!string.IsNullOrWhiteSpace(batch.OriginalFileBlobName))
 		{
 			await using var stream = await blobContainer.GetAsync(batch.OriginalFileBlobName);
@@ -53,7 +52,7 @@ public class AttendanceImportDownloadService(
 
 	public async Task<AttendanceImportDownloadDto> DownloadErrorReportAsync(Guid importId)
 	{
-		var batch = await GetBatchAsync(importId);
+		var batch = await accessService.GetWholeBatchAsync(importId);
 		var rows = (await GetRowsAsync(importId))
 			.Where(x => x.Errors.Count > 0)
 			.ToList();
@@ -68,10 +67,6 @@ public class AttendanceImportDownloadService(
 			"AttendanceImportErrors",
 			BuildErrorRows(rows));
 	}
-
-	private async Task<AttendanceImportBatch> GetBatchAsync(Guid importId) =>
-		await attendanceImportBatchRepository.FindAsync(importId)
-		?? throw new EntityNotFoundException(typeof(AttendanceImportBatch), importId);
 
 	private async Task<List<AttendanceImportRow>> GetRowsAsync(Guid importId)
 	{

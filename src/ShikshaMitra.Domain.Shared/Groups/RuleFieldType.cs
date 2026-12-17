@@ -13,5 +13,8 @@ public enum RuleFieldType
     /// <summary>
     /// Enum/select field with predefined options (supports Equals, NotEquals, In)
     /// </summary>
-    Enum = 1
+    Enum = 1,
+    Number = 2,
+    Date = 3,
+    Boolean = 4
 }

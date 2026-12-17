@@ -89,6 +89,17 @@ public class RunPayrollController : AbpControllerBase
 		return await _runPayrollAppService.LockPayrollAsync(request);
 	}
 
+	[HttpGet("locks/{operationId:guid}")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
+	[ProducesResponseType(typeof(PayrollLockResponse), StatusCodes.Status200OK)]
+	[ProducesResponseType(StatusCodes.Status404NotFound)]
+	public virtual async Task<ActionResult<PayrollLockResponse>> GetLockResultAsync(Guid operationId)
+	{
+		var result = await _runPayrollAppService.GetLockResultAsync(operationId);
+		if (result == null) return NotFound();
+		return Ok(result);
+	}
+
 	/// <summary>
 	/// Marks selected payroll rows as reviewed before lock.
 	/// </summary>

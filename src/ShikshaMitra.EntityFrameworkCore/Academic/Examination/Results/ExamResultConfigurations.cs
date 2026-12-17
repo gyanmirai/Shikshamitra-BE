@@ -39,6 +39,7 @@ public class ExamResultDetailConfiguration : IEntityTypeConfiguration<ExamResult
         builder.Property(x => x.ClassRank).IsRequired(false);
         builder.Property(x => x.SectionRank).IsRequired(false);
         builder.Property(x => x.ResultStatus).IsRequired();
+        builder.Property(x => x.ReportCardPublishedAt).IsConcurrencyToken();
 
         builder.HasIndex(x => new { x.ResultHeaderId, x.StudentId }).IsUnique();
         builder.HasIndex(x => x.StudentId);

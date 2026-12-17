@@ -42,7 +42,7 @@ public partial class PayrollReviewWorkflow(
 		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, month, employeeIds);
 		await EnsureUnclaimedAsync(internalMonthYear, employeeIds, request.PreviewRunId);
 		if (await FindRecordedOperationAsync(request.PreviewRunId, operationKey) is { } recorded)
-			return BuildResponse(request.Month, action, recorded);
+			return BuildResponse(internalMonthYear, action, recorded);
 		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
 
 		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear);
@@ -104,7 +104,7 @@ public partial class PayrollReviewWorkflow(
 			updated++;
 		}
 
-		return await SaveReviewAsync(request, academicYearId, $"{year:0000}-{month:00}", action, updated, operationKey);
+		return await SaveReviewAsync(request, academicYearId, internalMonthYear, action, updated, operationKey);
 	}
 
 	public async Task<PayrollLockResponse> UnmarkReviewedAsync(PayrollRunReviewRequest request)
@@ -118,7 +118,7 @@ public partial class PayrollReviewWorkflow(
 		var targetEmployees = await scopedEmployeeResolver.ResolveScopedTargetEmployeesAsync(year, month, employeeIds);
 		await EnsureUnclaimedAsync(internalMonthYear, employeeIds);
 		if (await FindRecordedOperationAsync(request.PreviewRunId, operationKey) is { } recorded)
-			return BuildResponse(request.Month, action, recorded);
+			return BuildResponse(internalMonthYear, action, recorded);
 		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
 
 		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear);
@@ -154,7 +154,7 @@ public partial class PayrollReviewWorkflow(
 			removed++;
 		}
 
-		return await SaveReviewAsync(request, academicYearId, $"{year:0000}-{month:00}", action, removed, operationKey);
+		return await SaveReviewAsync(request, academicYearId, internalMonthYear, action, removed, operationKey);
 	}
 
 	internal async Task EnsureReviewCanChangeAsync(

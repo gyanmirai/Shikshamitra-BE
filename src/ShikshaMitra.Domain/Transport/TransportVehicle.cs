@@ -19,6 +19,9 @@ public class TransportVehicle : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public string VehicleColor { get; private set; } = string.Empty;
 	public string? SchoolAssignedNo { get; private set; }
 	public string Owner { get; private set; } = string.Empty;
+	public TransportVehicleOwnershipType? OwnershipType { get; private set; }
+	public Guid? TransportProviderId { get; private set; }
+	public string? RegisteredOwnerName { get; private set; }
 	public Guid FuelTypeId { get; private set; }
 	public bool IsAc { get; private set; }
 	public string? Description { get; private set; }
@@ -102,6 +105,17 @@ public class TransportVehicle : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public void ChangeStatus(TransportVehicleStatus status)
 	{
 		Status = status;
+	}
+
+	public void SetRegistrationOwnership(TransportVehicleOwnershipType ownershipType, TransportProvider? provider, string? registeredOwnerName)
+	{
+		if ((ownershipType == TransportVehicleOwnershipType.ThirdParty) != (provider != null) ||
+			(provider != null && (provider.AcademicMediumId != AcademicMediumId || provider.TenantId != TenantId)))
+			throw new ArgumentException("Select a transport provider in the vehicle's academic medium for third-party ownership.", nameof(provider));
+
+		OwnershipType = ownershipType;
+		TransportProviderId = provider?.Id;
+		RegisteredOwnerName = NormalizeNullable(registeredOwnerName);
 	}
 
 	private static string? NormalizeNullable(string? value) =>

@@ -26,10 +26,7 @@ public class MobileExamAppService(MobileAcademicContextAppService context, Publi
 	{
 		var utcNow = Clock.Now;
 		var today = ExamScheduleStatusResolver.GetInstitutionNow(utcNow).Date;
-		var assigned = (await context.GetSubjectsAsync(p)).Select(x => x.SubjectId).ToHashSet();
-		var visible = (await exams.ReadExamsAsync(p))
-			.Select(exam => (Exam: exam, Papers: PublishedStudentExamReader.ConsumerPapers(exam, assigned, p.AdmissionEffectiveDate)))
-			.Where(row => row.Papers.Count > 0).ToList();
+		var visible = await ReadVisiblePapersAsync(p);
 		var names = await exams.ReadSubjectNamesAsync(visible.SelectMany(row => row.Papers));
 		var results = await exams.ReadResultsAsync(p, visible.Select(row => row.Exam.Id).ToArray());
 		return visible.Select(row =>
@@ -45,6 +42,17 @@ public class MobileExamAppService(MobileAcademicContextAppService context, Publi
 			return new MobileExamDto(row.Exam.Id, row.Exam.ExamName, p.Year.Name, $"{p.StandardName} - {p.DivisionName}", status,
 				resultStatus, window.FirstDate.HasValue ? Math.Max(0, (window.FirstDate.Value - today).Days) : 0, schedule);
 		}).OrderBy(x => x.Schedule[0].ExamDate).ThenBy(x => x.Id).ToList();
+	}
+
+	internal async Task<DateTime?> ReadVisibleExamDateAsync(MobilePlacement p, Guid examId) =>
+		(await ReadVisiblePapersAsync(p, examId)).SingleOrDefault().Papers?.FirstOrDefault()?.ExamDate;
+
+	private async Task<List<(Exam Exam, List<ExamSubject> Papers)>> ReadVisiblePapersAsync(MobilePlacement p, Guid? examId = null)
+	{
+		var assigned = (await context.GetSubjectsAsync(p)).Select(x => x.SubjectId).ToHashSet();
+		return (await exams.ReadExamsAsync(p, examId))
+			.Select(exam => (Exam: exam, Papers: PublishedStudentExamReader.ConsumerPapers(exam, assigned, p.AdmissionEffectiveDate)))
+			.Where(row => row.Papers.Count > 0).ToList();
 	}
 
 	public async Task<MobilePage<MobileExamDto>> GetListAsync(MobileListInput input)

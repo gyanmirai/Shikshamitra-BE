@@ -30,9 +30,7 @@ public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructur
 		var pfIds = changed.Where(x => !pfHandledExternally && x.Revision.PfRuleId.HasValue)
 			.Select(x => x.Revision.PfRuleId!.Value).Distinct().ToArray();
 		var pfRules = (await providentFund.GetListAsync(x => Enumerable.Contains(pfIds, x.Id))).ToDictionary(x => x.Id);
-		var monthEnd = month.AddMonths(1).AddDays(-1);
-		var tax = await professionalTax.GetListAsync(x => x.IsActive && x.JurisdictionCode == "IN-GJ" &&
-			x.EffectiveFrom <= monthEnd && (!x.EffectiveTo.HasValue || x.EffectiveTo >= month));
+		var tax = await professionalTax.GetForPayrollMonthAsync(month, "IN-GJ");
 		foreach (var item in changed)
 		{
 			var revision = item.Revision;
@@ -40,12 +38,16 @@ public class PayrollEsiPolicyCompensationRecalculator(IRepository<SalaryStructur
 				throw new Volo.Abp.BusinessException("HR:Payroll:CompensationRevisionSnapshotInvalid");
 			var rules = SalaryTemplateAppService.ApplyOverrides(source.GetRules(), JsonSerializer.Deserialize<List<SalaryRuleOverrideDto>>(revision.OverridesJson) ?? []);
 			var pf = revision.PfRuleId is { } pfId ? pfRules.GetValueOrDefault(pfId) : null;
+			if (pf != null && !pf.IsAvailableOn(month)) pf = null;
 			Recalculate(revision, item.Components, rules, contexts[revision.EmployeeId], pf, tax, profiles.GetValueOrDefault(revision.EmployeeId));
 		}
 	}
-	internal static bool HasPolicyVersionChange(EmployeeCompensationRevision revision, Guid currentRuleId)
+	internal static bool HasPolicyVersionChange(EmployeeCompensationRevision revision, Guid currentRuleId) =>
+		HasPolicyVersionChange(revision.CalculationSnapshotJson, currentRuleId);
+
+	internal static bool HasPolicyVersionChange(string calculationSnapshotJson, Guid currentRuleId)
 	{
-		var snapshot = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(revision.CalculationSnapshotJson);
+		var snapshot = JsonSerializer.Deserialize<SalaryTemplateCalculationDto>(calculationSnapshotJson);
 		return snapshot?.EmployeeStateInsurance.RuleId is { } savedRuleId && savedRuleId != currentRuleId;
 	}
 	internal static void Recalculate(EmployeeCompensationRevision revision, List<EmployeePayrollComponent> components,

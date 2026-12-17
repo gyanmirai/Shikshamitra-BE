@@ -57,10 +57,7 @@ public partial class AdmissionFeeCollectionAppService
 		}
 		if (account == null)
 		{
-			account = new FinanceFeeAccount(GuidGenerator.Create(), CurrentTenant.Id, source.ApplicationId, source.ApplicantId,
-				source.AcademicYearId, source.BoardId, source.MediumId, source.StageId, source.StandardId, source.ApplicantName,
-				new ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos.StudentFeeAssignmentPreviewDto().Currency, source.StudentId);
-			account.SetDivision(source.DivisionId);
+			account = CreateAdmissionFeeAccount(source);
 			await accounts.InsertAsync(account, false);
 		}
 		else if (saved != null)
@@ -92,14 +89,28 @@ public partial class AdmissionFeeCollectionAppService
 		{
 			var calculated = await AssignmentCalculator.PrepareAdmissionAsync(source, account.Id, input.VariableFeeHeads,
 				input.ProrationPolicyVersionId, input.PolicyOverrideReason, requireOverrideReason: false, configuration: input);
-			account.CaptureAssignment(calculated.Structure.Id, calculated.Structure.RevisionNumber, JsonSerializer.Serialize(calculated.Preview), calculated.Fingerprint);
-			await Dues.InsertManyAsync(calculated.Dues, false);
+			await SavePreparationAsync(account, calculated);
 		}
 		await accounts.UpdateAsync(account, false);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		if (source.EnrollmentId.HasValue) await BindEnrolledStudentAsync(source, account);
 		await unit.CompleteAsync();
 		return await GetSummaryAsync(applicationId);
+	}
+
+	private FinanceFeeAccount CreateAdmissionFeeAccount(AdmissionFinanceContext source)
+	{
+		var account = new FinanceFeeAccount(GuidGenerator.Create(), CurrentTenant.Id, source.ApplicationId, source.ApplicantId,
+			source.AcademicYearId, source.BoardId, source.MediumId, source.StageId, source.StandardId, source.ApplicantName,
+			new ShikshaMitra.Finance.Fees.StudentFeeAssignment.Dtos.StudentFeeAssignmentPreviewDto().Currency, source.StudentId);
+		account.SetDivision(source.DivisionId);
+		return account;
+	}
+
+	private async Task SavePreparationAsync(FinanceFeeAccount account, AdmissionAssignmentPreparation calculated)
+	{
+		account.CaptureAssignment(calculated.Structure.Id, calculated.Structure.RevisionNumber, JsonSerializer.Serialize(calculated.Preview), calculated.Fingerprint);
+		await Dues.InsertManyAsync(calculated.Dues, false);
 	}
 
 	private static bool AssignmentConfigurationMatches(

@@ -72,11 +72,13 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 
 		var scope = await scopes.GetUserScopeAsync(userId);
 		employeeScope.EnsureHasConcreteHrAccess(scope, "teacher performance");
-		var employeeId = await queryer.SingleOrDefaultAsync(
+		var activeEmployeeIds = await queryer.ToListAsync(
 			(await employees.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
 				x.UserId == userId && x.EmployeeStatusType == EmployeeStatusType.Active)
 				.Select(x => (Guid?)x.Id).Take(2));
-		return new TeacherPilotActor(tenantId, userId, employeeId, mode, setting.GetValue<bool>("Coaching"),
+		// Deny ambiguous links before deriving operator or self-service access.
+		if (activeEmployeeIds.Count > 1) throw new AbpAuthorizationException();
+		return new TeacherPilotActor(tenantId, userId, activeEmployeeIds.FirstOrDefault(), mode, setting.GetValue<bool>("Coaching"),
 			setting.GetValue<bool>("Cpd"), grants, scope);
 	}
 

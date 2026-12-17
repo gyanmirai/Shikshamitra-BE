@@ -264,6 +264,7 @@ public partial class EfCoreStudentLeaveRepository : EfCoreRepository<ShikshaMitr
 		IsHalfDay = leave.IsHalfDay, LeaveDate = leave.LeaveDate, EndDate = leave.EndDate, TotalDays = leave.TotalDays,
 		Description = leave.Description, Remarks = leave.Remarks, Status = leave.Status, RejectionReason = leave.RejectionReason,
 		HasAttachment = leave.Attachment != null && leave.Attachment.Length > 0, AttachmentFileName = leave.AttachmentFileName,
+		AttachmentSize = leave.Attachment == null ? null : leave.Attachment.Length,
 		CreationTime = leave.CreationTime, CreatorId = leave.CreatorId, LastModificationTime = leave.LastModificationTime, LastModifierId = leave.LastModifierId });
 
 	private async Task<List<StudentLeave>> ApplySortingAndPagingAsync(

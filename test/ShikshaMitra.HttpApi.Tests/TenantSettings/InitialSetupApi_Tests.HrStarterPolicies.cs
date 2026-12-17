@@ -121,12 +121,26 @@ public partial class InitialSetupApi_Tests
 		var edited = await school.SendAsync(editRequest);
 		edited.StatusCode.ShouldBe(HttpStatusCode.OK, await edited.Content.ReadAsStringAsync());
 		(await school.GetFromJsonAsync<WorkCalendarPolicyDto>($"/api/hr/work-calendar-policies/{calendar.Id}"))!.WeeklyOffPattern.ShouldBe("sunday");
-		var leaveEdit = await school.PutAsJsonAsync($"/api/leave-policies/{leave.Id}", new LeavePolicyUpdateRequest {
+		var reviewDate = Factory.Services.GetRequiredService<IClock>().Now.Date;
+		if (reviewDate < leave.EffectiveFrom.Date || (leave.EffectiveTo is DateTime end && reviewDate > end.Date))
+			reviewDate = leave.EffectiveFrom.Date;
+		var leaveReviewScope = new LeavePolicyReviewScope { AsOfDate = reviewDate, ExpectedVersion = leave.Version };
+		var leaveUpdate = new LeavePolicyUpdateRequest {
+			ExpectedVersion = leave.Version, ImpactScope = leaveReviewScope,
 			PolicyTitle = "Our reviewed synthetic leave policy", Status = "Active", IsDefault = true,
 			EffectiveFrom = leave.EffectiveFrom, EffectiveTo = leave.EffectiveTo, Description = "Synthetic administrator choice",
 			Rules = leave.Rules.Select(rule => new LeavePolicyRuleRequest {
 				PaidType = rule.PaidType, EntitlementMode = rule.EntitlementMode, AccrualPolicyType = rule.AccrualPolicyType,
-				LeaveCount = 7, RequiresApproval = true, MaxDaysPerRequest = 7, AllowHalfDay = true, IsActive = true }).ToList() });
+				LeaveCount = 7, RequiresApproval = true, MaxDaysPerRequest = 7, AllowHalfDay = true, IsActive = true }).ToList() };
+		using var leavePreviewResponse = await school.PostAsJsonAsync("/api/leave-policies/impact/preview", new LeavePolicyImpactRequest {
+			AcademicYearId = yearId, PolicyId = leave.Id, Action = "update",
+			AsOfDate = leaveReviewScope.AsOfDate, ExpectedVersion = leaveReviewScope.ExpectedVersion, Proposal = leaveUpdate });
+		leavePreviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await leavePreviewResponse.Content.ReadAsStringAsync());
+		var leavePreview = (await leavePreviewResponse.Content.ReadFromJsonAsync<LeavePolicyImpactReviewDto>())!;
+		leavePreview.ConfirmationToken.ShouldNotBeNullOrWhiteSpace();
+		using var leaveEditRequest = new HttpRequestMessage(HttpMethod.Put, $"/api/leave-policies/{leave.Id}") { Content = JsonContent.Create(leaveUpdate) };
+		leaveEditRequest.Headers.Add(HrPolicyImpactConfirmationService.HeaderName, leavePreview.ConfirmationToken);
+		using var leaveEdit = await school.SendAsync(leaveEditRequest);
 		leaveEdit.StatusCode.ShouldBe(HttpStatusCode.OK, await leaveEdit.Content.ReadAsStringAsync());
 		await InHrTenantAsync(school, async services => await services.GetRequiredService<HrStarterPolicyInitializer>().InitializeAsync(
 			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(yearId)));

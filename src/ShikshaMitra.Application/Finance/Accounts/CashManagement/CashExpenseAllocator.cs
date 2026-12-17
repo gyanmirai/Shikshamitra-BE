@@ -22,7 +22,7 @@ public sealed class CashExpenseAllocator(
 	ICurrentTenant tenant) : ITransientDependency
 {
 	// The caller owns the transaction and acquires the academic-year lock before allocating.
-	internal async Task AllocateAsync(Transaction expense, DateTimeOffset paymentDate, bool useFundingPayer)
+	internal async Task AllocateAsync(Transaction expense, DateTimeOffset paymentDate)
 	{
 		var candidates = (await GetCandidatesAsync(expense.AcademicYearId, paymentDate))
 			.OrderBy(source => source.CollectedAt).ThenBy(source => source.Id);
@@ -46,8 +46,8 @@ public sealed class CashExpenseAllocator(
 			allocations.Add(new CashExpenseAllocation(cash.Id, allocationId, amount));
 			if (!expense.CashCollectionId.HasValue)
 				expense.LinkCashCollection(cash.Id,
-					studentId: useFundingPayer ? cash.StudentId : expense.StudentId,
-					financeFeeAccountId: useFundingPayer ? cash.FinanceFeeAccountId : expense.FinanceFeeAccountId,
+					studentId: expense.StudentId,
+					financeFeeAccountId: expense.FinanceFeeAccountId,
 					employeeId: expense.EmployeeId);
 			await sources.UpdateAsync(cash, autoSave: true);
 			remaining -= amount;

@@ -17,6 +17,7 @@ public class HrReportPolicyRowReader(
 	IRepository<HrPolicyAssignment, Guid> policyAssignmentRepository,
 	IRepository<HrAuditEvent, Guid> auditRepository,
 	HrReportPolicyScopeService policyScopeService,
+	HrAuditTrailAccessService auditAccess,
 	IAsyncQueryableExecuter asyncExecuter) : ITransientDependency
 {
 	public async Task<List<Dictionary<string, string?>>> BuildRowsAsync(HrReportRequestDto input, UserScopeContext scope)
@@ -68,14 +69,21 @@ public class HrReportPolicyRowReader(
 		HrReportRequestDto input,
 		UserScopeContext scope)
 	{
-		var policyQuery = await BuildScopedPolicyAssignmentQueryAsync(input, scope);
 		var visibleAssignments = await policyScopeService.ApplyScopeAsync(await policyAssignmentRepository.GetQueryableAsync(), scope);
-		var visibleAssignmentIds = await policyScopeService.ResolveVisibleAssignmentIdsForAuditAsync(visibleAssignments, scope);
-		var auditQuery = BuildScopedAuditQuery(
-			ApplyAuditDateFilters(await auditRepository.GetQueryableAsync(), input),
-			visibleAssignmentIds)
+		var policyQuery = ApplyPolicyDateFilters(visibleAssignments, input);
+		var wide = HrUserScopeAccess.HasHrWideAccess(scope);
+		var allowed = await auditAccess.AllowedTypesAsync(wide);
+		var auditQuery = ApplyAuditDateFilters(await auditRepository.GetQueryableAsync(), input)
+			.Where(x => x.TenantId == scope.TenantId && Enumerable.Contains(allowed, x.EntityType))
 			// Payroll review activity has its own permission and scope checks.
-			.Where(x => x.EntityType != "payroll_run" || x.Action == "locked");
+			.Where(x => x.EntityType != "payroll_run" || x.Action == HrAuditTrailQuery.PayrollLockedAction ||
+				x.Action == HrAuditTrailQuery.PayrollPartiallyLockedAction);
+
+		if (!wide)
+		{
+			auditQuery = auditQuery.Where(x => x.EntityType == "policy_assignment" &&
+				visibleAssignments.Any(a => a.Id == x.EntityId));
+		}
 
 		var policyRows = policyQuery.Select(x => new PolicyReportProjection
 		{
@@ -105,14 +113,6 @@ public class HrReportPolicyRowReader(
 		});
 
 		return policyRows.Concat(auditRows);
-	}
-
-	private async Task<IQueryable<HrPolicyAssignment>> BuildScopedPolicyAssignmentQueryAsync(
-		HrReportRequestDto input,
-		UserScopeContext scope)
-	{
-		var policyQuery = ApplyPolicyDateFilters(await policyAssignmentRepository.GetQueryableAsync(), input);
-		return await policyScopeService.ApplyScopeAsync(policyQuery, scope);
 	}
 
 	private static IQueryable<HrPolicyAssignment> ApplyPolicyDateFilters(
@@ -151,20 +151,6 @@ public class HrReportPolicyRowReader(
 		}
 
 		return query;
-	}
-
-	private static IQueryable<HrAuditEvent> BuildScopedAuditQuery(
-		IQueryable<HrAuditEvent> auditQuery,
-		HashSet<Guid>? visibleAssignmentIds)
-	{
-		if (visibleAssignmentIds == null)
-		{
-			return auditQuery;
-		}
-
-		return auditQuery.Where(x =>
-			x.EntityType == "policy_assignment" &&
-			visibleAssignmentIds.Contains(x.EntityId));
 	}
 
 	private static Dictionary<string, string?> ToRow(PolicyReportProjection row) => Row(

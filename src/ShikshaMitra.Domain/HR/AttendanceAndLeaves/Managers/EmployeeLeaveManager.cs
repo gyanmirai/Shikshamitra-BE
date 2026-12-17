@@ -31,7 +31,8 @@ public class EmployeeLeaveManager(IEmployeeLeaveRepository employeeLeaveReposito
 		string description,
 		bool halfDay = false,
 		bool autoApprove = false,
-		decimal approvedLeaveUnits = 0m)
+		decimal approvedLeaveUnits = 0m,
+		LeaveHalfDaySession? halfDaySession = null)
 	{
 		var leaveId = guidGenerator.Create();
 		var tenantId = CurrentTenant.Id;
@@ -46,7 +47,8 @@ public class EmployeeLeaveManager(IEmployeeLeaveRepository employeeLeaveReposito
 			startDate,
 			endDate,
 			description,
-			halfDay);
+			halfDay,
+			halfDaySession);
 
 		if (autoApprove)
 		{

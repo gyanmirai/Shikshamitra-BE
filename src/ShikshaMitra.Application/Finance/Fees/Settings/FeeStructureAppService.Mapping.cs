@@ -115,7 +115,7 @@ public partial class FeeStructureAppService
 
 
 
-	private async Task EnsureUniqueNameAsync(Guid standardId, string name, Guid? exceptId = null)
+	private async Task EnsureUniqueNameAsync(Guid standardId, string name, Guid? exceptId = null, Guid? revisionRootId = null)
 
 	{
 
@@ -123,7 +123,8 @@ public partial class FeeStructureAppService
 
 		if (await feeStructureRepository.AnyAsync(x =>
 
-			x.StandardId == standardId && x.Id != exceptId && x.NormalizedName == normalized))
+			x.StandardId == standardId && x.Id != exceptId && x.NormalizedName == normalized &&
+			(!revisionRootId.HasValue || x.RevisionRootId != revisionRootId.Value)))
 
 			throw new BusinessException(FeeStructureErrorCodes.DuplicateName);
 

@@ -27,7 +27,7 @@ public partial class StudentFeeStructureAppService
 			throw new BusinessException(AssignmentErrorCodes.StructureMismatch);
 		if (facts.Account?.AssignmentSnapshotJson != null)
 		{
-			var saved = await ReadPreparedAdmissionAsync(facts, input.StudentId, enrollment.Id);
+			var saved = await ReadPreparedAdmissionAsync(facts, input.StudentId, enrollment.Id, isFinanceEntry: true);
 			ValidatePreparedRequest(input, saved.Preview);
 			return saved;
 		}
@@ -80,7 +80,7 @@ public partial class StudentFeeStructureAppService
 	}
 
 	private async Task<PreparedAssignment> ReadPreparedAdmissionAsync(AssignmentAdmissionFacts facts, Guid studentId, Guid enrollmentId,
-		List<DueFee>? loadedDues = null, IReadOnlyDictionary<Guid, FeeStructure>? loadedStructures = null)
+		List<DueFee>? loadedDues = null, IReadOnlyDictionary<Guid, FeeStructure>? loadedStructures = null, bool isFinanceEntry = false)
 	{
 		var account = facts.Account!;
 		StudentFeeAssignmentPreviewDto saved;
@@ -111,7 +111,7 @@ public partial class StudentFeeStructureAppService
 		}
 		saved.StudentId = studentId;
 		saved.EnrollmentId = enrollmentId;
-		saved.AssignmentSource = "Admission";
+		if (isFinanceEntry) saved.AssignmentSource = "Finance";
 		saved.ApplicationId = facts.Application.Id;
 		var structure = loadedStructures == null ? await feeStructureRepository.GetAsync(saved.StructureId)
 			: loadedStructures.GetValueOrDefault(saved.StructureId) ?? throw new BusinessException(AssignmentErrorCodes.ConfigurationInvalid);

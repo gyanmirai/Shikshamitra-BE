@@ -116,6 +116,40 @@ public class RoomFloorCapacity_Tests : ShikshaMitraApplicationTestBase<ShikshaMi
 		(await buildings.GetAsync(input.BuildingId)).Floors.Single().Id.ShouldBe(input.FloorId);
 	}
 
+	[Fact]
+	public async Task Saved_order_is_paged_and_rejects_stale_or_cross_floor_changes()
+	{
+		var tenants = GetRequiredService<ICurrentTenant>();
+		using var tenant = tenants.Change(Guid.NewGuid());
+		var input = await CreateInputAsync(3);
+		var rooms = GetRequiredService<IRoomAppService>();
+		await rooms.CreateAsync(input);
+		input.RoomName = "Second room";
+		await rooms.CreateAsync(input);
+		var original = (await rooms.GetListAsync(new() { FloorId = input.FloorId, UseFloorRoomOrder = true }))
+			.Items.Select(room => room.Id).ToArray();
+		var reordered = original.Reverse().ToArray();
+		var request = new ReorderFloorRoomsDto { RoomIds = reordered, ExpectedRoomIds = original };
+
+		await rooms.ReorderFloorRoomsAsync(input.BuildingId, input.FloorId, request);
+		await rooms.ReorderFloorRoomsAsync(input.BuildingId, input.FloorId, request);
+		var secondPage = await rooms.GetListAsync(new()
+		{
+			FloorId = input.FloorId, UseFloorRoomOrder = true, MaxResultCount = 1, SkipCount = 1
+		});
+		secondPage.Items.Single().Id.ShouldBe(reordered[1]);
+		await Should.ThrowAsync<UserFriendlyException>(() => rooms.ReorderFloorRoomsAsync(input.BuildingId,
+			input.FloorId, new() { RoomIds = original, ExpectedRoomIds = original }));
+
+		var outside = await rooms.CreateAsync(await CreateInputAsync());
+		await Should.ThrowAsync<UserFriendlyException>(() => rooms.ReorderFloorRoomsAsync(input.BuildingId,
+			input.FloorId, new() { RoomIds = [outside.Id, reordered[0]], ExpectedRoomIds = reordered }));
+		using (tenants.Change(Guid.NewGuid()))
+			await Should.ThrowAsync<EntityNotFoundException>(() => rooms.ReorderFloorRoomsAsync(input.BuildingId, input.FloorId, request));
+		(await rooms.GetListAsync(new() { FloorId = input.FloorId, UseFloorRoomOrder = true })).Items
+			.Select(room => room.Id).ShouldBe(reordered);
+	}
+
 	private Task<CreateUpdateRoomDto> CreateInputAsync(int limit = 1) => WithUnitOfWorkAsync(async () =>
 	{
 		var building = await GetRequiredService<IRepository<Building, Guid>>()

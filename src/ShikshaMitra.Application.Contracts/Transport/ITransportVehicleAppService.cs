@@ -9,10 +9,11 @@ public interface ITransportVehicleAppService
 {
 	Task<PagedResultDto<TransportVehicleDto>> GetListAsync(TransportVehicleListRequestDto input);
 	Task<TransportVehicleDto> GetAsync(Guid vehicleId, Guid academicMediumId);
-	Task<TransportVehicleDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportVehicleDto input);
+	Task<TransportVehicleDto> CreateAsync(Guid academicMediumId, RegisterTransportVehicleDto input);
+	Task<PagedResultDto<TransportProviderDto>> GetProvidersAsync(TransportProviderListRequestDto input);
 	Task<TransportVehicleDto> UpdateAsync(Guid vehicleId, Guid academicMediumId, CreateUpdateTransportVehicleDto input);
 	Task<TransportVehicleDto> ChangeStatusAsync(Guid vehicleId, Guid academicMediumId, ChangeTransportVehicleStatusDto input);
-	Task<List<TransportOptionDto>> GetOptionsAsync(TransportVehicleOptionsRequestDto input);
+	Task<List<TransportVehicleOptionDto>> GetOptionsAsync(TransportVehicleOptionsRequestDto input);
 
 	Task<List<TransportVehicleDocumentDto>> GetDocumentsAsync(Guid vehicleId, Guid academicMediumId);
 	Task<TransportVehicleDocumentDto> UploadDocumentAsync(Guid vehicleId, Guid academicMediumId, TransportVehicleDocumentUploadDto input);

@@ -7,8 +7,11 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using NSubstitute;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp.EntityFrameworkCore;
 using Xunit;
 
@@ -27,9 +30,11 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 {
 	protected virtual string ConnectionVariable => "PAYROLL_TEST_POSTGRES";
 	public PayrollCalculationBarrier Barrier { get; } = new();
+	public ILogger<PayrollPreviewBackgroundJob> PreviewLogger { get; } = Substitute.For<ILogger<PayrollPreviewBackgroundJob>>();
 
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
+		services.AddSingleton(PreviewLogger);
 		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
 		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
 			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)

@@ -118,7 +118,7 @@ public partial class LateFeeCollectionRuntime_Tests
 	}
 
 	[Fact]
-	public async Task Ledger_Adjustment_Eligibility_Uses_Settled_Paid_Credit_And_Reservation()
+	public async Task Ledger_Adjustment_Eligibility_Excludes_Settled_Dues_And_Preserves_Paid_Credit_Reservations()
 	{
 		using (_currentTenant.Change(TestTenantId))
 		{
@@ -147,11 +147,13 @@ public partial class LateFeeCollectionRuntime_Tests
 				}, autoSave: true);
 			var service = GetRequiredService<IFeeAdjustmentAppService>();
 			var eligibility = await service.GetEligibilityAsync(student, year);
-			eligibility.TotalAdjustable.ShouldBe(50d);
+			// Only outstanding installments are eligible for reductions. Paid credit is separate.
+			eligibility.TotalAdjustable.ShouldBe(0d);
 			eligibility.TotalPaid.ShouldBe((double)(due.OriginalAmount - 50m));
 			eligibility.TotalAlreadyAdjusted.ShouldBe(50d);
-			eligibility.FeeHeads.Single().FeeHeadId.ShouldBe(head);
-			eligibility.FeeHeads.Single().Months.Single().DueFeeId.ShouldBe(due.Id);
+			eligibility.FeeHeads.ShouldBeEmpty();
+			due.OverpaymentAmount.ShouldBe(200m);
+			due.RefundableBalance.ShouldBe(50m);
 			var payer = await GetRequiredService<IRepository<Students.Student, Guid>>().GetAsync(student);
 			var adjustment = new FeeAdjustmentRequest(Guid.NewGuid(), TestTenantId, student, year,
 				payer.AcademicBoardId!.Value, payer.AcademicMediumId, payer.StandardId.GetValueOrDefault(),
@@ -161,8 +163,11 @@ public partial class LateFeeCollectionRuntime_Tests
 				adjustment.Id, due.Id, head, due.Month, due.Year, 150d)]);
 			await GetRequiredService<IFeeAdjustmentRepository>().InsertAsync(adjustment, autoSave: true);
 			var editEligibility = await service.GetEligibilityAsync(student, year, adjustment.Id);
-			editEligibility.TotalAdjustable.ShouldBe(200d);
-			(await _dueFeeRepo.GetAsync(due.Id)).ReservedPaidCreditAmount.ShouldBe(150m);
+			editEligibility.TotalAdjustable.ShouldBe(0d);
+			editEligibility.FeeHeads.ShouldBeEmpty();
+			var persisted = await _dueFeeRepo.GetAsync(due.Id);
+			persisted.ReservedPaidCreditAmount.ShouldBe(150m);
+			persisted.RefundableBalance.ShouldBe(50m);
 			await Should.ThrowAsync<Volo.Abp.Authorization.AbpAuthorizationException>(
 				() => service.GetEligibilityAsync(student, Guid.NewGuid()));
 		}

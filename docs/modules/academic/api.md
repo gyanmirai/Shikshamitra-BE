@@ -3,7 +3,7 @@ module: academic
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-23
+updated_on: 2026-12-11
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -15,6 +15,47 @@ Contracts live in `src/ShikshaMitra.Application.Contracts/Academic/Setup/Academi
 Operational workspaces, lookups, paged histories and report reads are documented in [UI read contracts](./references/ui-read-performance.md).
 
 ## Endpoints
+
+### Daily timetable
+
+`GET /api/academics/timetable/management/daily-grid` requires an active school account and `Academics.Timetable.TimetableManagement.View`. The requested medium and school-local date must belong to the academic year. Tenant and UserScope checks apply before paging.
+
+| Query parameter | Use |
+|---|---|
+| `date`, `academicYearId`, `academicMediumId` | Required. Supply the school date as `YYYY-MM-DD`. |
+| `standardId`, `divisionId` | Optional class and division filters. An out-of-scope explicit selection is rejected. |
+| `teacherId` | Optional employee ID. Return only divisions and teaching periods where that employee is the scheduled teacher or confirmed full-period substitute. |
+| `skipCount`, `maxResultCount` | Page division rows, with up to 50 rows per response. |
+
+The response contains `totalCount` and `items`. Each division row contains its timetable ID, `dayType`, optional calendar title, and periods in time order. Day types are `workingDay`, `event`, `holiday`, `nonWorkingDay`, `halfDay`, and `noPublishedTimetable`.
+
+Published closures take precedence. A published calendar for the selected medium applies within its date range when its year matches or it has no explicit year. A half-day retains periods and breaks wholly inside the published working hours. Teaching cells identify the subject assignment and its times, room, and original and effective teacher. Coverage statuses are `scheduled`, `uncovered`, `awaitingAcknowledgement`, `partialCover`, and `substituted`. A full-period assignment applies when acknowledged, completed, or assigned without an acknowledgement requirement. Hard-blocked and cancelled assignments cannot replace the teacher. The staff response includes coverage windows without HR reasons or staffing notes.
+
+### My lesson periods
+
+`GET /api/academic/curriculum/lesson-logs/my-periods` accepts the school-local `date` (`YYYY-MM-DD`), `academicYearId`, and `academicMediumId`. It requires `Academics.CurriculumManagement.LessonPlan.View` and an active school account with one unambiguous, active employee link. The server uses that employee and the caller's division scope.
+
+The `periods` array contains teaching periods for which the caller is responsible under the currently published timetable and calendar. Confirmed full-period cover transfers responsibility to the substitute when the duty matches the assignment. If the duty specifies an original teacher, that teacher must match the scheduled teacher. Pending acknowledgement does not transfer responsibility. Closures, breaks, uncovered periods, and partial cover are excluded.
+
+Each `key` contains the school date, timetable ID, slot ID, subject ID, and original scheduled teacher reference. The reader normalizes that reference to the employee ID when available. Equivalent timetable saves can recreate the slot-subject association without changing this key. Periods include start and end times, class, division, subject, and whether the caller is covering as a substitute. `isLogged` indicates that the key already has a saved log. `canLog` is true once the period has ended and still needs a log. Saving also requires the Add permission.
+
+`POST /api/academic/curriculum/lesson-logs` requires `Academics.CurriculumManagement.LessonPlan.View` and `Academics.CurriculumManagement.LessonPlan.Add`. Send `academicYearId`, `academicMediumId`, the `periodKey` from the read endpoint, `classConducted`, and the applicable text fields. A conducted class requires `topicCovered`. An unheld class requires `missedReason`. Each accepts up to 256 characters, and optional `notes` accepts up to 2,048 characters.
+
+The server checks assignment and scope again before saving. It returns `201 Created` with the ID, period key, saved content, and `savedAt` timestamp. A period that has yet to end returns `400` with `Academic:LessonLog:PeriodNotEnded`. A key that no longer identifies a period assigned to the caller returns `409` with `Academic:LessonLog:PeriodChanged`. A second save for the same key returns `409` with `Academic:LessonLog:AlreadySaved`. A database constraint enforces one saved log per period key within a school, including when requests arrive at the same time.
+
+### Lesson log heatmap
+
+`GET /api/academic/curriculum/lesson-logs/heatmap` accepts the same school date, academic year, and medium as My Lesson Periods. It requires `Academics.CurriculumManagement.LessonPlan.View` and an active school account. The current tenant's built-in `admin` role can see all scheduled teachers in its selected academic scope. An active reporting manager with a linked staff record can see scheduled teachers in their current HR reporting hierarchy, including teachers who report through another manager. The response applies the daily timetable's calendar and division scope before returning teacher rows.
+
+| Status | Rule |
+|---|---|
+| `logged` | A saved log matches the period key. Credit stays with the teacher who saved it, including after a coverage or leave change. |
+| `missing` | The assigned teacher has an ended period without a saved log or an excuse. |
+| `excused` | The assigned teacher has approved full-day leave (`approvedLeave`) or approved leave for the half-day session that contains the period (`approvedMorningLeave` or `approvedAfternoonLeave`), or confirmed full-period cover transfers responsibility away from the original teacher (`confirmedSubstitution`). |
+| `upcoming` | The assigned teacher's period is still in progress or has yet to begin. |
+| `unavailable` | Partial cover, staff unavailability, or an unresolved teacher reference leaves the period without a teacher who can submit a log. |
+
+The substitute's cell is evaluated under their own assignment and leave. Partial and unconfirmed cover do not transfer responsibility. Morning leave excuses periods ending at or before noon in school time. Afternoon leave excuses periods starting at or after noon. A period crossing noon needs another reason to be excused. `approvedHalfDayLeave` marks any approved half-day leave on the teacher row. `hasUnspecifiedHalfDayLeave` flags records without a session for manual review. Closures, breaks, and periods outside published half-day hours do not appear. The response contains status and timetable details without lesson notes or leave descriptions.
 
 ### Staff notification configuration
 
@@ -402,6 +443,31 @@ POST accepts a missing or null `settingKey`, or `welcome`, when any eligible con
 A setting key requires that exact setting's View action.
 Only the first successful writer receives `firstVisit: true`.
 The stored actor identifier is never returned.
+
+### Academic Insights attention
+
+`GET /api/academic/dashboard/insights/attention` accepts `academicYearId`, `boardId`, and `educationMediumId`, with optional `standardId` and `divisionId`. It uses the same hierarchy and division scope as Academic Insights. It requires an active staff account with Dashboard View and denies portal-only accounts.
+
+The response returns today's school-local `date`, a `status`, and `items` containing a `key` and `count` for each available daily check. A zero count indicates there are no items of that kind in the selected scope. Daily checks apply when today falls within the selected year. `unavailable` indicates that no permitted check applies.
+
+| Key | Required access | Count |
+|---|---|---|
+| `uncoveredPeriods` | Timetable Management View | Teaching assignments marked uncovered in today's published timetable whose end time is still ahead |
+| `missingLessonLogs` | Lesson Plan View and the active school administrator role | Today's ended periods marked missing by the Lesson Log Heatmap |
+
+The endpoint shares one dated timetable read across the daily checks. Health, leave, staffing, and lesson details stay in the owning workflows.
+
+With Record Marks View, the response also includes `marksReview.count` and up to five `marksReview.items` in the selected academic year, even when the daily checks do not apply. The count represents submitted or under-verification subject-and-division batches for exams that have ended. Cancelled exams are excluded. Each item carries the exam date and the exam, subject, class and division identifiers for Grade Entry. For an undated paper, the first scheduled exam date in the selected year sets the Grade Entry month. Individual marks and reviewer notes stay in Grade Entry.
+
+With Lesson Plan View, `overdueLessonPlans` returns a total and the classes with open plans. A draft or plan needing changes is overdue once its planned date has passed in the school time zone. Counts use the selected academic year and the same division and staff access rules as the Lesson Plans insights section. The lesson plan workspace accepts `view=lessonList` and `overdueOnly=true` with `academicYearId`, `boardId`, `academicMediumId`, `standardId`, and optional `divisionId`. It requires Lesson Plan View and applies the same overdue and scope rules before paging the class list.
+
+### Weekly teaching
+
+`GET /api/academic/dashboard/insights/teaching-week` requires Dashboard View, Lesson Plan View, and built-in school administrator membership. It uses the Academic Insights year, board, medium, and optional class and division scope. Pass `weekOf` as an ISO date to read its Monday–Sunday school week. The default is the current school week or the nearest week in the selected academic year.
+
+The response provides per-day counts for the permitted classes. Planned counts saved plans other than rejected plans. Taught counts lesson logs marked conducted, including confirmed substitute teaching. The queries group both sources inside the selected academic year and week. These totals describe separate records and do not imply a one-to-one match.
+
+Lesson Plans accepts `weekOf` with `view=lessonList`, `academicYearId`, `boardId`, `academicMediumId`, `standardId`, and optional `divisionId`; it uses the same plan cohort. The daily lesson log heatmap accepts optional `standardId` and `divisionId` within the selected academic scope.
 
 ## Timetable conflict context
 

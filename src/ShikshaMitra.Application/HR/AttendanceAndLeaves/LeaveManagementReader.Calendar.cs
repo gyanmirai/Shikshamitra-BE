@@ -1,13 +1,10 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.TenantSettings.AcademicYears;
-using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
-using Volo.Abp.Linq;
 using static ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementRequestRules;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
@@ -42,19 +39,9 @@ public partial class LeaveManagementReader
 			employeeId: null,
 			employeeIds: scopedEmployeeIds);
 
-		var detailQuery = await employeeLeaveRepository.WithDetailsAsync(
-			x => x.Employee!,
-			x => x.LeavePolicy!,
-			x => x.LeavePolicy!.AcademicYear!,
-			x => x.LeavePolicyRule!);
-
-		var leaves = await asyncExecuter.ToListAsync(
-			detailQuery.Where(x => pageIds.Contains(x.Id)));
-
-		var idOrder = pageIds.Select((id, index) => (id, index)).ToDictionary(t => t.id, t => t.index);
-		leaves = leaves.OrderBy(l => idOrder[l.Id]).ToList();
+		var leaves = await ReadPageAsync(pageIds);
 		var employeeMediumStageLookup = await leaveMediumStageResolver.ResolveAsync(
-			leaves,
+			leaves.Select(leave => leave.Employee?.UserId),
 			input.AcademicYearId);
 		var unitsByLeaveId = await BuildUnitLookupAsync(leaves);
 

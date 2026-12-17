@@ -162,7 +162,8 @@ public partial class FeeRefundAppService
                     request.VoucherNumber, amount, PayoutMethodValue(payout.Method),
                     TransactionType.Expense,
                     $"refund:{payout.Id:N}", request.Id, request.StudentId, paymentDate: payout.SettlementDate.UtcDateTime,
-                    financeFeeAccountId: request.FinanceFeeAccountId, employeeId: request.EmployeeId);
+                    financeFeeAccountId: request.FinanceFeeAccountId, employeeId: request.EmployeeId,
+                    counterparty: (request.RefundPaymentDetails as CashRefundDetails)?.ReceivedBy);
         }
         await WriteAuditAsync(request, FinanceAuditActions.Refund,
             $"Refund {request.VoucherNumber} completed.",

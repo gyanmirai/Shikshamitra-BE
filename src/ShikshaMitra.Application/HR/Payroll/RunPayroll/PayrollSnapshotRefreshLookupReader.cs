@@ -21,6 +21,8 @@ public class PayrollSnapshotRefreshLookupReader(
 		DateOnly startDate,
 		DateOnly endDate)
 	{
+		// Keep a month of read-only attendance out of every later payroll change detection pass.
+		using var tracking = attendanceRepository.DisableTracking();
 		var attendanceQuery = await attendanceRepository.GetQueryableAsync();
 
 		var attendanceRecords = await asyncExecuter.ToListAsync(
@@ -38,6 +40,7 @@ public class PayrollSnapshotRefreshLookupReader(
 
 	public async Task<Dictionary<Guid, PayrollRunReview>> GetReviewsByEmployeeAsync(string monthYear)
 	{
+		using var tracking = payrollRunReviewRepository.DisableTracking();
 		var query = await payrollRunReviewRepository.GetQueryableAsync();
 
 		return (await asyncExecuter.ToListAsync(query.Where(x => x.MonthYear == monthYear)))

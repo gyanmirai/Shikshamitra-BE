@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Academic.Dashboard;
 using ShikshaMitra.Constants.Permissions;
 using Volo.Abp;
+using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Academic.Curriculum;
 
@@ -31,12 +33,12 @@ public partial class LessonPlanAppService
         matches = ApplyWorkspaceTable(matches, input, filters, sorts);
         var selected = matches.ToList();
         var pageIds = selected.Skip(input.SkipCount).Take(input.MaxResultCount).Select(key => key.Id).ToArray();
-        var rows = await AsyncExecuter.ToListAsync(cohort.Where(plan => pageIds.Contains(plan.Id)));
+        var rows = await AsyncExecuter.ToListAsync(cohort.Where(plan => Enumerable.Contains(pageIds, plan.Id)));
         var items = await MapLessonPlansAsync(rows);
         var positions = pageIds.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index);
         items = items.OrderBy(item => positions[item.Id]).ToList();
         var diaries = await AsyncExecuter.ToListAsync((await teacherDiaryRepository.GetQueryableAsync())
-            .Where(diary => pageIds.Contains(diary.LessonPlanId)));
+            .Where(diary => Enumerable.Contains(pageIds, diary.LessonPlanId)));
         return new LessonPlanWorkspaceDto
         {
             TotalCount = selected.Count, Items = items, Diaries = await MapTeacherDiariesAsync(diaries), Summary = summary
@@ -45,6 +47,9 @@ public partial class LessonPlanAppService
 
     private async Task<IQueryable<LessonPlan>> GetWorkspaceCohortAsync(GetLessonPlanWorkspaceInput input)
     {
+        if (input.OverdueOnly || input.WeekOf.HasValue)
+            return await GetClassWorkspaceCohortAsync(input);
+
         var query = await ApplyLessonPlanFiltersAsync(await lessonPlanRepository.GetQueryableAsync(), new GetLessonPlansInput
         {
             AcademicYearId = input.AcademicYearId, AcademicMediumId = input.View == "reviewQueue" ? null : input.AcademicMediumId,
@@ -63,6 +68,25 @@ public partial class LessonPlanAppService
                 .Where(plan => teachers.Contains(plan.TeacherId));
         }
         return query;
+    }
+
+    private async Task<IQueryable<LessonPlan>> GetClassWorkspaceCohortAsync(GetLessonPlanWorkspaceInput input)
+    {
+        if (input.View != "lessonList" || (input.OverdueOnly && input.WeekOf.HasValue) || input.AcademicYearId is not { } year || year == Guid.Empty ||
+            input.BoardId is not { } board || board == Guid.Empty || input.AcademicMediumId is not { } medium || medium == Guid.Empty ||
+            input.StandardId is not { } standard || standard == Guid.Empty)
+            throw new BusinessException("LessonPlan:InvalidWorkspaceCriteria");
+
+        var context = await LazyServiceProvider.LazyGetRequiredService<AcademicInsightsContextReader>().ReadAsync(new()
+        {
+            AcademicYearId = year, BoardId = board, EducationMediumId = medium, StandardId = standard, DivisionId = input.DivisionId
+        });
+        var now = Clock.Now.ToUniversalTime();
+        if (input.OverdueOnly)
+            return await LazyServiceProvider.LazyGetRequiredService<AcademicInsightsTeachingReader>().ReadOverdueLessonPlansAsync(context, now);
+
+        var week = LazyServiceProvider.LazyGetRequiredService<AcademicInsightsTeachingWeekReader>();
+        return await week.ReadPlansAsync(context, await week.ReadWindowAsync(context, input.WeekOf, now));
     }
 
     private static LessonPlanWorkspaceSummaryDto WorkspaceSummary(List<WorkspaceKey> keys, Dictionary<string, System.Text.Json.JsonElement> criteria)

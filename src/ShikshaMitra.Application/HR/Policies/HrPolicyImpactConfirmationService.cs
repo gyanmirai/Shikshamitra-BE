@@ -20,7 +20,7 @@ public class HrPolicyImpactConfirmationService(
 	private const int ExpiryMinutes = 15;
 	private const string CachePrefix = "hr-policy-impact-token:";
 
-	public async Task AttachTokenAsync(HrPolicyImpactPreviewDto preview)
+	public async Task AttachTokenAsync(HrPolicyImpactPreviewDto preview, string? proposalFingerprint = null)
 	{
 		preview.ConfirmationToken = null;
 		preview.ExpiresAt = null;
@@ -47,6 +47,7 @@ public class HrPolicyImpactConfirmationService(
 			NormalizeAction(preview.Action),
 			HasBlockingWarnings: false,
 			HrPolicyImpactFingerprintBuilder.Build(preview),
+			proposalFingerprint,
 			expiresAt);
 
 		await cache.SetAsync(
@@ -61,7 +62,8 @@ public class HrPolicyImpactConfirmationService(
 		preview.ExpiresAt = expiresAt;
 	}
 
-	public async Task EnsureConfirmedAsync(HrPolicyImpactPreviewDto preview, string? confirmationToken = null)
+	public async Task EnsureConfirmedAsync(
+		HrPolicyImpactPreviewDto preview, string? confirmationToken = null, string? proposalFingerprint = null)
 	{
 		preview.BlockingWarnings = HrPolicyImpactWarningBuilder.GetBlockingWarnings(preview);
 		if (preview.BlockingWarnings.Count > 0)
@@ -95,6 +97,7 @@ public class HrPolicyImpactConfirmationService(
 
 		if (payload.ExpiresAt < clock.Now ||
 			payload.HasBlockingWarnings ||
+			!string.Equals(payload.ProposalFingerprint, proposalFingerprint, StringComparison.Ordinal) ||
 			!string.Equals(payload.RiskFingerprint, HrPolicyImpactFingerprintBuilder.Build(preview), StringComparison.Ordinal) ||
 			!string.Equals(payload.PolicyType, preview.PolicyType, StringComparison.OrdinalIgnoreCase) ||
 			payload.PolicyId != preview.PolicyId ||
@@ -115,5 +118,6 @@ public class HrPolicyImpactConfirmationService(
 		string Action,
 		bool HasBlockingWarnings,
 		string RiskFingerprint,
+		string? ProposalFingerprint,
 		DateTime ExpiresAt);
 }

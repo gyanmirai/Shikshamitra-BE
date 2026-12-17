@@ -70,7 +70,7 @@ public class TransportDashboardReportAppService(
 		new("new-transport-enrolment", "New Transport Enrolment Report", "Student Transport Reports", true, "New enrollment transport applications."),
 		new("transport-fee-pending", "Transport Fee Pending Report", "Fee & Accounting Reports", true, "Pending transport dues for student and employee passengers."),
 		new("route-wise-transport-fee", "Route-wise Transport Fee Report", "Fee & Accounting Reports", true, "Transport dues summarized by route and stop."),
-		new("fee-run-posting-summary", "Fee-run Posting Summary Report", "Fee & Accounting Reports", true, "Fee-run generation and Finance posting summary."),
+		new("fee-run-posting-summary", "Transport Billing History", "Fee & Accounting Reports", true, "Previously generated dues and Finance posting history."),
 		new("monthly-transportation-summary", "Monthly Transportation Summary Report", "Fee & Accounting Reports", true, "Monthly dues and posting totals."),
 		new("transport-performance-dashboard", "Transport Performance Dashboard Report", "Administrative & Audit Reports", true, "Dashboard KPI snapshot as report rows."),
 		new("gps-tracking", "GPS Tracking Report", "Attendance & Trip Reports", false, UnsupportedMessage),
@@ -131,7 +131,6 @@ public class TransportDashboardReportAppService(
 			RouteCapacityUsagePercent = CalculatePercent(routeUsage.Sum(route => route.OccupiedSeats), routeUsage.Sum(route => route.Capacity)),
 			MissingRequiredDocuments = CountMissingRequiredDocuments(data),
 			ExpiringComplianceItems = CountExpiringComplianceItems(data),
-			FeeRunsPendingFinancePost = CountFeeRunsPendingFinancePost(data),
 			RouteCapacityUsage = routeUsage,
 			ActiveRouteOperations = BuildOperationRows(data, routeUsage)
 		};
@@ -491,11 +490,6 @@ public class TransportDashboardReportAppService(
 		if (pendingEmployeeDues.Count > 0)
 		{
 			alerts.Add(Alert("Billing", "Medium", "Employee transport dues pending", $"{pendingEmployeeDues.Count} employee transport due(s) are pending inside Transport.", null, "TransportFeeDue", now));
-		}
-
-		foreach (var run in data.FeeRuns.Where(run => run.Status != TransportFeeRunStatus.FinancePosted && run.StudentDueCount > 0))
-		{
-			alerts.Add(Alert("Billing", "Medium", "Fee run pending Finance posting", $"Fee run {run.PeriodFrom:dd-MMM-yyyy} to {run.PeriodTo:dd-MMM-yyyy} has student dues pending Finance posting.", run.Id, "TransportFeeRun", run.CreationTime));
 		}
 
 		return alerts;
@@ -1182,13 +1176,6 @@ public class TransportDashboardReportAppService(
 
 		return new[] { compliance.InsuranceExpiryDate, compliance.PucExpiryDate, compliance.FitnessExpiryDate }
 			.Count(date => !date.HasValue || date.Value.Date <= threshold);
-	}
-
-	private static int CountFeeRunsPendingFinancePost(TransportReportContext data)
-	{
-		return data.FeeRuns.Count(run =>
-			run.StudentDueCount > 0 &&
-			run.Status != TransportFeeRunStatus.FinancePosted);
 	}
 
 	private static TransportDashboardAlertDto Alert(

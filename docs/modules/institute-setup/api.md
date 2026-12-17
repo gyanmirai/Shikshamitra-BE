@@ -3,7 +3,7 @@ module: institute-setup
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-11-19
+updated_on: 2026-12-13
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -23,6 +23,8 @@ Hierarchy projections omit stage banner bytes; School Identity owns the separate
 Room lists support server pagination/search/sorting and bounded `columnFilters` JSON.
 Up to ten filters combine OR within one column and AND across columns; string operators are `contains`, `equals`, `startsWith` and `endsWith`, and numeric operators are `equals`, `greaterThan`, `lessThan` and `between` with `min`/`max`.
 Supported text columns are room, building, floor, room-type names and the comma-joined features; numeric columns are capacity and total benches.
+Room list and detail responses resolve floor names through the room's tenant-visible building.
+An invalid legacy floor reference leaves the room visible with a null floor name, and its unrelated floor name cannot match a text search or column filter.
 Unsupported filters and sorting fields fail validation instead of filtering only a returned page.
 
 `POST /api/institute-setup/rooms` and `PUT /api/institute-setup/rooms/{id}` accept multipart form field `input` containing room-command JSON and optional binary `image`.
@@ -31,7 +33,8 @@ Existing JSON room commands remain compatible.
 `GET /api/institute-setup/rooms/{id}/image/file` returns authenticated binary bytes or 204 when absent, with private no-store and nosniff headers.
 Building floors expose grouped `roomCount`. Room placement conflicts use `RoomFloorLimitReached` under the Tenant Settings error prefix.
 Division room references are validated against the current tenant.
-Unassign current and retained historical division references before deleting a room; deletion does not silently clear academic records.
+Room deletion returns `ShikshaMitra.TenantSettings:RoomInUse` while a current division or lecture slot template uses the room.
+Archived divisions, lecture slot configurations and slot groups still block deletion when they retain a room reference.
 
 ### Building floor capacity errors
 
@@ -48,6 +51,11 @@ Preview and update require Academic Setup Edit and scope covering the whole boar
 
 ## Academic date updates
 
+`POST /api/app/academic-year` requires Academic Setup Add and tenant-wide scope to create a new year.
+`PUT /api/app/academic-year/{id}` requires Academic Setup Edit and scope covering the whole target year.
+`DELETE /api/app/academic-year/{id}` requires Academic Setup Delete and scope covering the whole target year.
+All three actions require a current school, and update and delete address only years owned by that school.
+
 `PUT /api/app/education-board/{id}` accepts `startDate` and `endDate` for unused boards. `PUT /api/app/academic-year/{id}` accepts `startYear` and `endYear`. Boards inheriting the old year range and their calendars follow the updated dates. See [product rules](./product.md#academic-dates-and-calendars).
 
 `Academic:Calendar:DatesExcludeMarkers` rejects a range that would exclude active calendar entries, with `Calendar` in the exception data. `Academic:Calendar:BoardOutsideAcademicYear` rejects a year range that excludes a custom board range, with `Board` in the exception data. These failures preserve the existing records through the application transaction.
@@ -55,7 +63,12 @@ Preview and update require Academic Setup Edit and scope covering the whole boar
 ## Paged report history
 
 `GET /api/app/institute-setup-report/history?skipCount={n}&maxResultCount={n}` returns compact rows and a scoped total.
-Optional `filter`, allowlisted `sorting` and `columnFilters` apply before counting and paging. History pages contain at most 100 rows; at most ten column filters are accepted. Date filters use UTC minute boundaries after the frontend normalizes local table input.
+Optional `filter`, allowlisted `sorting` and `columnFilters` apply before counting and paging.
+History pages contain at most 100 rows.
+Complete table exports can set `exportBatch=true` and request up to 500 rows per page using the same filters, sort and ownership checks.
+Each page checks the current permissions again.
+At most ten column filters are accepted.
+Date filters use UTC minute boundaries after the frontend normalizes local table input.
 Optional `timeZone` identifies the browser timezone for global searches of displayed dates; omitted values use UTC and invalid identifiers fail validation. Date-like global searches compare permitted job IDs and timestamp metadata in memory before SQL counting/paging. Ordinary history reads and text criteria keep the bounded SQL path; this compatibility path does not load job requests or file bytes.
 `POST /api/app/institute-setup-report/statuses` accepts a bounded list of pending job IDs; detail and regeneration use the existing single-export endpoint.
 These endpoints preserve requester ownership, tenant isolation and current source grants.
@@ -220,6 +233,8 @@ The base route is `api/institute-setup/school-identity`. Configuration operation
 | GET branding/logo | Authenticated school-default logo bytes, or 204 when absent/hidden |
 | GET branding/banner | Authenticated school-default banner bytes, or 204 when absent/hidden |
 
+School Identity upload audit records include the operation and asset context, and omit the original filename and image bytes.
+
 Branding metadata reads the current tenant's persisted Institute Setup name, postal address and public school contact text, omits empty address components, and normalizes legacy location objects to display text. `schoolPhone` and `schoolEmail` reuse `ContactNumber` and `Email`; `schoolWebsite` reads the optional existing `Website` key. A missing institute name falls back to the tenant name; missing address/contact/website data remains empty. The existing tenant load supplies these fields without another query. It requires no School Identity management grant and exposes no setup drafts, private account credentials or principal signature.
 
 Branding images use `Cache-Control: private, no-cache`, tenant-and-asset-specific ETags, and `Vary: Authorization, Cookie, __tenant`.
@@ -285,7 +300,9 @@ These validations require no schema migration.
 | `ShikshaMitra.TenantSettings:FloorRoomLimitBelowUsage` | The requested floor limit is below the number of saved rooms |
 
 Both business errors use HTTP 400 ProblemDetails with `errorCode`, a localized `detail`, and `BuildingId`, `FloorId`, `FloorName`, `RoomLimit` and `RoomCount` in its top-level `data` object.
-Room writes keep the existing Room Management Add policy; building reads require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View` and building updates require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`.
+Room writes use Room Management Add.
+Building list and detail require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.View`, create and update require `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Add`, and removal requires `ShikshaMitra.Module.InstituteSetup.BuildingManagement.Delete`.
+The Building application service checks these actions directly, and callers with Add receive the saved building and its floor counts after a create or update.
 
 Room create/update DTOs accept optional `columnRows`, an ordered array of bench-row counts per column.
 When supplied, the domain allows 0 to 50 columns and 0 to 20 students per bench; each configured column still requires 1 to 100 rows.
@@ -294,7 +311,9 @@ If the array is empty or `benchCapacity` is zero, both `totalBenches` and `capac
 With positive students per bench, `totalBenches` is the row-count sum and `capacity` is that sum times `benchCapacity`.
 Configured rows remain saved when students per bench is zero, so a later positive value restores their calculated totals.
 Null or omitted `columnRows` preserves the legacy rectangular-layout fallback.
-Responses return the saved array, and the zero-value behavior requires no additional migration.
+Responses return `null` for legacy rectangular layouts, including older records that stored an empty array with positive rectangular columns.
+Rooms saved with an explicitly empty layout return `[]` and zero seats.
+This behavior requires no schema migration.
 
 | Feature catalogue operation | Contract | Permission |
 | --- | --- | --- |
@@ -324,6 +343,14 @@ Each Rooms Management controller exposes the standard collection and item operat
 | `BuildingController` | `GET`, `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}` |
 | `RoomTypeController` | `GET`, `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}` |
 | `RoomController` | `GET`, `GET {id}`, `POST`, `PUT {id}`, `DELETE {id}` |
+
+### Room order within a floor
+
+`GET /api/app/room` and `GET /api/institute-setup/rooms` accept `useFloorRoomOrder=true` with `floorId`. The server applies the saved order before paging. An explicit column sort takes precedence. Rooms with no saved position follow the positioned rooms, ordered by creation time descending and ID ascending.
+
+`PUT /api/institute-setup/rooms/buildings/{buildingId}/floors/{floorId}/order` requires Room Management Add and returns `204`. Send `roomIds` in the desired order and `expectedRoomIds` in the order loaded by the editor. The request must cover every room on the selected tenant's floor exactly once. A stale request is rejected before applying changes. Retrying an order that already took effect succeeds.
+
+Migration `20261215120000_AddRoomFloorSortOrder` adds nullable positions for existing rooms. Moving a room to another floor clears its position so it joins the destination's unpositioned rooms.
 
 ## Request and response sources
 

@@ -2,10 +2,8 @@ using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Search;
@@ -21,7 +19,6 @@ using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.HR.Policies;
-using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.TenantSettings;
@@ -31,7 +28,6 @@ using Volo.Abp.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp.Domain.Repositories;
-using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.Reports;
 
@@ -39,12 +35,40 @@ public partial class HrTableExportSources
 {
 	private async Task<HrTableExportPage> ReadUnfilteredAsync(HrTableExportRequest request, int offset, int size,
 		Func<GetGroupedAttendanceRegisterInput, Task<GroupedAttendanceRegisterResponse>>? readAttendancePage = null,
-		Func<GetTakeAttendanceDayInput, Task<TakeAttendanceDayResponse>>? readManualAttendancePage = null)
+		Func<GetTakeAttendanceDayInput, Task<TakeAttendanceDayResponse>>? readManualAttendancePage = null,
+		bool includeEnvelope = true)
 	{
 		Validate(request);
+		await CheckScreenAccessAsync(request.Table);
+		if (request.Table == "hr-generated-report")
+			return await ReadCapturedReportAsync(request, offset, size);
+		if (request.Table == "hr-generated-report-history")
+		{
+			var history = await Service<IHrReportingWorkspaceAppService>().GetRunsAsync(offset, size, ReportingCriteria(request));
+			return new(history.Items.Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), offset + size + (history.HasMore ? 1 : 0), offset + size);
+		}
+		if (request.Table == PayrollReviewSheetSource.Table)
+		{
+			var review = await Service<PayrollReviewSheetSource>().VerifyAsync(request.Query);
+			return new(review.Items.Skip(offset).Take(size).Select(item => JsonSerializer.SerializeToElement(item, Json)).ToList(), review.Items.Count);
+		}
+		var query = BuildPageQuery(request, offset, size);
+		var response = await ReadSourceAsync(request, query, offset, size, readAttendancePage, readManualAttendancePage);
+		var root = JsonSerializer.SerializeToElement(response, Json);
+		var items = root.TryGetProperty("items", out var found) ? found : root.TryGetProperty("employees", out found) ? found : root.TryGetProperty("rows", out found) ? found : default;
+		if (items.ValueKind != JsonValueKind.Array) throw HrReportingEngine.Invalid("This table source did not return a complete page contract.");
+		// SerializeToElement owns its backing document. Keep the rows on the same page buffer.
+		var rows = items.EnumerateArray().ToList();
+		if (request.Table is "hr-policy-payroll" or "hr-policy-attendance" or "hr-icard-templates")
+			await PopulateLabelsAsync(request.Table, rows);
+		return new(rows, root.GetProperty("totalCount").GetInt64()) { Envelope = includeEnvelope ? JsonSerializer.SerializeToElement(response, JsonSerializerOptions.Web) : default };
+	}
+
+	private async Task CheckScreenAccessAsync(string table)
+	{
 		// These legacy readers enforce view access in their HTTP controllers.
 		// Reapply the exact screen policy because exports call the reader directly.
-		var screenPermission = request.Table switch
+		var screenPermission = table switch
 		{
 			"hr-earning-components" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsEarningComponents.View,
 			"hr-deduction-components" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsDeductionComponents.View,
@@ -54,45 +78,50 @@ public partial class HrTableExportSources
 			_ => null
 		};
 		if (screenPermission != null) await Service<IAuthorizationService>().CheckAsync(screenPermission);
-		if (request.Table is ("hr-attendance-imports" or "hr-attendance-import-rows") &&
+		if (table is ("hr-attendance-imports" or "hr-attendance-import-rows") &&
 			!await Service<IAuthorizationService>().IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View))
 			await Service<IAuthorizationService>().CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.View);
-		if (request.Table == "hr-generated-report")
+	}
+
+	private async Task<HrTableExportPage> ReadCapturedReportAsync(HrTableExportRequest request, int offset, int size)
+	{
+		var run = await CapturedRunAsync(request);
+		var id = run.Id;
+		var service = Service<IHrReportingWorkspaceAppService>();
+		var criteria = ReportingCriteria(request);
+		if (criteria.HasCriteria)
 		{
-			var run = await CapturedRunAsync(request);
-			var id = run.Id;
-			var service = Service<IHrReportingWorkspaceAppService>();
-			var criteria = ReportingCriteria(request);
-			if (criteria.HasCriteria)
+			var key = request.Query.GetRawText();
+			if (_capturedQuery != key)
 			{
-				var key = request.Query.GetRawText();
-				if (_capturedQuery != key)
-				{
-					_capturedRows = await service.GetExportRowsAsync(id, criteria);
-					_capturedQuery = key;
-				}
-				return new(_capturedRows!.Skip(offset).Take(size).Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), _capturedRows!.Count);
+				_capturedRows = await service.GetExportRowsAsync(id, criteria);
+				_capturedQuery = key;
 			}
-			var page = await service.GetRowsAsync(id, offset / size + 1, size, criteria);
-			return new(page.Rows.Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), page.TotalCount);
+			return new(_capturedRows!.Skip(offset).Take(size).Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), _capturedRows!.Count);
 		}
-		if (request.Table == "hr-generated-report-history")
-		{
-			var history = await Service<IHrReportingWorkspaceAppService>().GetRunsAsync(offset, size, ReportingCriteria(request));
-			return new(history.Items.Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), offset + size + (history.HasMore ? 1 : 0), offset + size);
-		}
+		var page = await service.GetRowsAsync(id, offset / size + 1, size, criteria);
+		return new(page.Rows.Select(x => JsonSerializer.SerializeToElement(x, Json)).ToList(), page.TotalCount);
+	}
+
+	private static JsonObject BuildPageQuery(HrTableExportRequest request, int offset, int size)
+	{
 		var q = JsonNode.Parse(request.Query.GetRawText())!.AsObject();
-		if (request.Table == PayrollReviewSheetSource.Table)
-		{
-			var review = await Service<PayrollReviewSheetSource>().VerifyAsync(request.Query);
-			return new(review.Items.Skip(offset).Take(size).Select(item => JsonSerializer.SerializeToElement(item, Json)).ToList(), review.Items.Count);
-		}
 		foreach (var entry in q.ToList())
 			if (entry.Value is JsonValue value && value.TryGetValue<string>(out var text) && string.IsNullOrWhiteSpace(text)) q.Remove(entry.Key);
 		if (request.Table is "hr-shifts" or "hr-professional-tax") q.Remove("sorting");
 		if (request.Table == "hr-shifts") q["sorting"] = "ShiftName asc, Id asc";
 		if (request.Table == "hr-professional-tax") q["sorting"] = "JurisdictionCode asc, EffectiveFrom asc, FromSalary asc, Id asc";
-		q["skipCount"] = offset; q["maxResultCount"] = size; q["page"] = offset / size + 1; q["pageSize"] = size;
+		q["skipCount"] = offset;
+		q["maxResultCount"] = size;
+		q["page"] = offset / size + 1;
+		q["pageSize"] = size;
+		return q;
+	}
+
+	private async Task<object> ReadSourceAsync(HrTableExportRequest request, JsonObject q, int offset, int size,
+		Func<GetGroupedAttendanceRegisterInput, Task<GroupedAttendanceRegisterResponse>>? readAttendancePage,
+		Func<GetTakeAttendanceDayInput, Task<TakeAttendanceDayResponse>>? readManualAttendancePage)
+	{
 		T Input<T>()
 		{
 			try { return q.Deserialize<T>(Json) ?? throw HrReportingEngine.Invalid("Provide valid table filters."); }
@@ -100,7 +129,7 @@ public partial class HrTableExportSources
 		}
 		Guid RequiredId(string key) => Guid.TryParse(q[key]?.ToString(), out var id) && id != Guid.Empty ? id : throw HrReportingEngine.Invalid($"Choose a valid {key} before exporting.");
 		Guid? OptionalId(string key) => q[key] == null ? null : RequiredId(key);
-		object response = request.Table switch
+		return request.Table switch
 		{
 			"hr-policy-versions" => await Service<IHrPolicyVersionAppService>().GetListAsync(q["policyType"]?.ToString() ?? "", RequiredId("policyId"), Input<PagedAndSortedResultRequestDto>(), q["search"]?.ToString(), q["action"]?.ToString()),
 			"hr-policy-assignments" => await Service<IHrPolicyAssignmentAppService>().GetListAsync(Input<PolicyListRequestDto>()),
@@ -115,21 +144,13 @@ public partial class HrTableExportSources
 			"hr-self-leave-history" => await Service<ILeaveManagementAppService>().GetMyListAsync(Input<LeaveManagementGetListInput>()),
 			"hr-pf-rules" => await Service<IProvidentFundAppService>().GetFilteredListAsync(offset, size, q["search"]?.ToString()),
 			"hr-professional-tax" => await Service<IProfessionalTaxAppService>().GetListAsync(Input<PagedAndSortedResultRequestDto>()),
-			"employee-table" => await Service<IEmployeeSearchAppService>().GetFilteredListAsync(Input<GetEmployeeListInput>()),
-			"employee-icard-selection-table" => await Service<IEmployeeSearchAppService>().GetFilteredListAsync(Input<GetEmployeeListInput>()),
+			"employee-table" or "employee-icard-selection-table" => await Service<IEmployeeSearchAppService>().GetFilteredListAsync(Input<GetEmployeeListInput>()),
 			"employee-onboarding-table" => await Service<IEmployeeApplicationAppService>().GetListAsync(Input<GetEmployeeApplicationListInput>()),
 			"hr-attendance-register" when readAttendancePage != null => await readAttendancePage(Input<GetGroupedAttendanceRegisterInput>()),
 			"hr-attendance-register" => await Service<IAttendanceRegisterAppService>().GetGroupedAsync(Input<GetGroupedAttendanceRegisterInput>()),
 			"hr-manual-attendance" when readManualAttendancePage != null => await readManualAttendancePage(Input<GetTakeAttendanceDayInput>()),
 			"hr-manual-attendance" => await Service<ITakeAttendanceAppService>().GetDayAsync(Input<GetTakeAttendanceDayInput>()),
-			"payroll-monthly-workbench-table" when q["month"] != null => await Service<IPayrollPreviewRunAppService>()
-				.GetRegisterAsync(new PayrollRegisterInput
-				{
-					Month = q["month"]!.ToString(), AcademicYearId = OptionalId("academicYearId"),
-					Page = offset / size, PageSize = size, Search = q["search"]?.ToString(),
-					Sort = q["sort"]?.ToString(), Descending = q["descending"]?.GetValue<bool>() == true,
-					ReviewState = q["reviewState"]?.ToString(), IssueClass = q["issueClass"]?.ToString(), IssueCode = q["issueCode"]?.ToString()
-				}),
+			"payroll-monthly-workbench-table" when q["month"] != null => await ReadRegisterAsync(q, OptionalId("academicYearId"), offset, size),
 			"payroll-monthly-workbench-table" => await Service<IPayrollPreviewRunAppService>().GetEmployeesAsync(RequiredId("runId"), new PayrollPreviewPageInput { Page = offset / size, PageSize = size, Search = q["search"]?.ToString() }),
 			"hr-payroll-registration-readiness" => await Service<IEmployeeStatutoryProfileAppService>().GetReadinessAsync(q["month"]?.ToString(), offset / size + 1, size, q["search"]?.ToString()),
 			"esi-employee-impact" => await ReadEsiAsync(q, offset, size),
@@ -141,32 +162,37 @@ public partial class HrTableExportSources
 			"hr-salary-documents" => await ReadSalaryAsync(request, q),
 			_ => throw HrReportingEngine.Invalid("Choose a supported HR table.")
 		};
-		var root = JsonSerializer.SerializeToElement(response, Json);
-		var items = root.TryGetProperty("items", out var found) ? found : root.TryGetProperty("employees", out found) ? found : root.TryGetProperty("rows", out found) ? found : default;
-		if (items.ValueKind != JsonValueKind.Array) throw HrReportingEngine.Invalid("This table source did not return a complete page contract.");
-		var rows = items.EnumerateArray().Select(x => x.Clone()).ToList();
-		if (request.Table is "hr-policy-payroll" or "hr-policy-attendance" or "hr-icard-templates")
+	}
+
+	private Task<RunPayrollResponse> ReadRegisterAsync(JsonObject q, Guid? academicYearId, int offset, int size) =>
+		Service<IPayrollPreviewRunAppService>().GetRegisterAsync(new PayrollRegisterInput
 		{
-			for (var index = 0; index < rows.Count; index++)
+			Month = q["month"]!.ToString(), AcademicYearId = academicYearId,
+			Page = offset / size, PageSize = size, Search = q["search"]?.ToString(),
+			Sort = q["sort"]?.ToString(), Descending = q["descending"]?.GetValue<bool>() == true,
+			ReviewState = q["reviewState"]?.ToString(), IssueClass = q["issueClass"]?.ToString(), IssueCode = q["issueCode"]?.ToString()
+		});
+
+	private async Task PopulateLabelsAsync(string table, List<JsonElement> rows)
+	{
+		for (var index = 0; index < rows.Count; index++)
+		{
+			var node = JsonNode.Parse(rows[index].GetRawText())!.AsObject();
+			if (table == "hr-icard-templates")
 			{
-				var node = JsonNode.Parse(rows[index].GetRawText())!.AsObject();
-				if (request.Table == "hr-icard-templates")
+				if (Guid.TryParse(node["mediumStageId"]?.ToString(), out var organizationId))
 				{
-					if (Guid.TryParse(node["mediumStageId"]?.ToString(), out var organizationId))
-					{
-						if (!_organizationNames.ContainsKey(organizationId)) _organizationNames[organizationId] = (await Service<IRepository<EducationMediumStage, Guid>>().FindAsync(organizationId))?.Name;
-						node["organization"] = _organizationNames[organizationId] ?? "Unavailable organization";
-					}
-					else node["organization"] = "All organizations";
+					if (!_organizationNames.ContainsKey(organizationId)) _organizationNames[organizationId] = (await Service<IRepository<EducationMediumStage, Guid>>().FindAsync(organizationId))?.Name;
+					node["organization"] = _organizationNames[organizationId] ?? "Unavailable organization";
 				}
-				else if (Guid.TryParse(node["workCalendarPolicyId"]?.ToString(), out var calendarId))
-				{
-					if (!_calendarNames.ContainsKey(calendarId)) _calendarNames[calendarId] = (await Service<IWorkCalendarPolicyAppService>().GetAsync(calendarId)).Name;
-					node["workCalendarPolicyName"] = _calendarNames[calendarId];
-				}
-				rows[index] = JsonSerializer.SerializeToElement(node, Json);
+				else node["organization"] = "All organizations";
 			}
+			else if (Guid.TryParse(node["workCalendarPolicyId"]?.ToString(), out var calendarId))
+			{
+				if (!_calendarNames.ContainsKey(calendarId)) _calendarNames[calendarId] = (await Service<IWorkCalendarPolicyAppService>().GetAsync(calendarId)).Name;
+				node["workCalendarPolicyName"] = _calendarNames[calendarId];
+			}
+			rows[index] = JsonSerializer.SerializeToElement(node, Json);
 		}
-		return new(rows, root.GetProperty("totalCount").GetInt64()) { Envelope = JsonSerializer.SerializeToElement(response, new JsonSerializerOptions(JsonSerializerDefaults.Web)) };
 	}
 }

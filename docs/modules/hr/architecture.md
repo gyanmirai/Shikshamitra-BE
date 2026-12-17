@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-04
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -23,8 +23,21 @@ The staff profile ID reader keeps the existing employee-access check, then proje
 
 Attendance register lock lookup projects requested distinct lock dates in one query and reuses that result for page rows and summaries. Central holiday overlap is filtered before materialization. Report history authorizes its already-loaded run entities through the same tenant/owner, captured-access and interrupted-work recovery checks used by direct ID reads; it does not introduce an authorization cache.
 
+Attendance import preview and confirmation share the tenant-qualified cache key and staff eligibility projection.
+Confirmation rechecks scope and staleness under the payroll write fence, then loads full attendance entities only for the validated replacement IDs.
+
 Payroll previews calculate asynchronously and keep versioned results.
-The monthly register and preview status resolve current eligibility from a narrow lifecycle projection.
+The monthly register, preview start and status resolve current eligibility from the same narrow lifecycle projection.
+The worker loads attendance, reviews and approved compensation as read-only inputs so payroll writes do not revisit a month of unchanged source records.
+For payroll and year-end settlements the latest approved revision is selected by employee, effective month and revision number.
+The employee lookup uses the existing tenant and employee index and excludes future revisions.
+Interactive salary template previews project a single approved revision in the database using the same ordering.
+Only after selecting that row does the calculator compare the quote, template version, ESI assignment and overrides to decide whether to reuse the saved gross.
+An older matching quote cannot replace a newer approved change.
+If the employee has no statutory profile for that month, the preview reuses the selected revision's PF setting.
+PF membership still considers prior approved and superseded revisions, projecting only employee IDs and calculation snapshots for that check.
+New snapshots enter the existing unit of work as a batch, while updates retain the locked and reviewed row checks.
+Page reads project only the review and lock fields from the mutable snapshot alongside each versioned result.
 The register pages saved facts first and loads only details from the sources present on that page.
 Its `rowsOnly=true` mode returns saved staff identity, payable days, net pay, and locked state in `registerRows`.
 This mode uses the same scope, criteria, and pagination and skips the detailed evidence and total count queries.
@@ -58,12 +71,19 @@ HR source paths are organized by subsystem:
 | Payroll | `HR/Payroll` | Payroll settings, salary structures, payroll run, attendance imports, and salary slips |
 | Calendar | `HR/Calendar` | HR events, holidays, event types, holiday types, and calendar views |
 | Policies | `HR/Policies` | Work calendar, attendance policy, payroll policy, assignments, impact, versions, and audit |
+| Formal staff appraisals | `HR/ProfessionalManagement/AppraisalAccess`, `AppraisalAppService`, `AppraisalCycle`, `StaffAppraisal` | Tenant-qualified cycle key, pinned staff and account IDs, revision concurrency, immutable rubric and original ratings, action history |
 | Teacher performance pilot | `HR/ProfessionalManagement/TeacherPerformancePilot*` | Cohort, coaching and CPD with exact grants, canonical employee scope, tenant-qualified records and current participant checks |
 | Reports | `HR/Reports` | Report catalog, options, preview, export, and history |
 
 The HR source files group related workflows such as payroll review and issuance, captured report results, and onboarding finalization.
 Related partial files keep the same service registration and authorization boundary.
 Dashboard requests take one timestamp from the application clock for the selected school date and generated timestamp.
+Operational dashboards project only the employee fields needed for workforce counts, group rules, eligibility and staff display.
+The overview can reuse that authorized population for its seven-day window, applying joining and exit dates separately from today's workforce count.
+Attendance-only requests still obtain their own scoped population.
+The request-local attendance assignment index checks direct assignments before eligible groups and resolves ties by priority, latest effective date and then ascending ID.
+The daily staff page reuses the same shift snapshot for filtering and display.
+Slow overview section warnings record the section name and elapsed milliseconds without staff details or filters.
 Queries that explicitly require a tenant predicate use the tenant ID captured for that operation.
 
 ## Implementation rules
@@ -112,6 +132,9 @@ Use current source paths and the six canonical module pages instead.
 `PayrollSalaryDocumentRowReader` joins scoped issued facts and optional draft snapshots without loading PDF bytes or recalculating history.
 `PayslipLogoService` validates tenant blob references and decoded PNG/JPEG images.
 `PayslipIssuanceService` freezes presentation evidence and batches employee/bank reads during locking.
+Payroll lock reads slips and reviewed snapshots only for the authorized employee selection under the existing month fence.
+The payroll activity trail records partial issuance separately and includes the preview run ID with the generated, skipped, and failed counts.
+The preview run ID also appears in the payroll lock log scope for support correlation.
 The PayrollEnrollmentAndSalaryDocuments migration backfills only known identifiers and flags, preserves legacy payloads and adds leave/presentation evidence.
 Its operations exclude unrelated retired tables and the student custom-profile table already owned by its earlier migration.
 

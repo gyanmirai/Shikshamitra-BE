@@ -13,4 +13,5 @@ public interface ITransportStaffAppService
 	Task<TransportStaffDto> UpdateAsync(Guid staffId, Guid academicMediumId, CreateUpdateTransportStaffDto input);
 	Task<TransportStaffDto> ChangeStatusAsync(Guid staffId, Guid academicMediumId, ChangeTransportStaffStatusDto input);
 	Task<List<TransportOptionDto>> GetOptionsAsync(TransportStaffOptionsRequestDto input);
+	Task<PagedResultDto<TransportOptionDto>> GetEmployeeOptionsAsync(TransportStaffEmployeeSearchDto input);
 }

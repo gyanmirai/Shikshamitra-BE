@@ -14,7 +14,10 @@ public class Room : AuditedAggregateRoot<Guid>, IMultiTenant
 	public int Capacity { get; set; }
 	public Guid BuildingId { get; set; }
 	public Guid FloorId { get; set; }
+	public int? FloorSortOrder { get; private set; }
 	public Guid RoomTypeId { get; set; }
+
+	public void SetFloorSortOrder(int? position) => FloorSortOrder = position;
 
 	// Benches Details
 	public int TotalBenches { get; set; }

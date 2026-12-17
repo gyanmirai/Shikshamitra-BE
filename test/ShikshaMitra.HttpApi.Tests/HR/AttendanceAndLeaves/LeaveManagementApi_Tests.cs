@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common.Middleware;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.ReportingManagerInfo;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -110,6 +111,13 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			LeavePaidType.Paid,
 			leaveDate,
 			"My leave list regression request");
+		var secondLeaveId = await SeedPendingLeaveRequestAsync(
+			employee.Id,
+			policy.Id,
+			paidRule.Id,
+			LeavePaidType.Paid,
+			FirstNonSunday(leaveDate.AddDays(1)),
+			"Second request for the same employee on the page");
 		using var employeeClient = CreateClientAs(employee.UserId.Value);
 
 		var response = await employeeClient.GetAsync(
@@ -122,6 +130,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		payload.CurrentPage.ShouldBe(1);
 		payload.PageSize.ShouldBe(100);
 		payload.Items.ShouldContain(x => x.Id == leaveId);
+		payload.Items.ShouldContain(x => x.Id == secondLeaveId);
 		payload.Items.ShouldAllBe(x => x.EmployeeId == employee.Id);
 	}
 
@@ -238,7 +247,8 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "startDate");
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "endDate");
 		form.Add(new StringContent("Direct file attachment leave request"), "reason");
-		var fileContent = new ByteArrayContent(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+		byte[] proof = [0x89, 0x50, 0x4E, 0x47];
+		var fileContent = new ByteArrayContent(proof);
 		form.Add(fileContent, "file", "proof.png");
 
 		var response = await Client.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
@@ -252,12 +262,20 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detailResponse.StatusCode.ShouldBe(HttpStatusCode.OK, detailPayload);
 		var detail = JsonSerializer.Deserialize<LeaveRequestDetailsResponse>(detailPayload, JsonOptions);
 		detail.ShouldNotBeNull();
-		detail.AttachmentUrl.ShouldNotBeNullOrWhiteSpace();
+		detail.AttachmentUrl.ShouldBe($"{BaseUrl}/{created.Id}/attachment");
+		var attachment = await Client.GetFromJsonAsync<LeaveAttachmentDto>(detail.AttachmentUrl);
+		attachment.ShouldNotBeNull();
+		attachment.FileContent.ShouldBe(proof);
+		attachment.ContentType.ShouldBe("image/png");
+		(await Client.GetByteArrayAsync($"{detail.AttachmentUrl}/download")).ShouldBe(proof);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(null)]
+	[InlineData(LeaveHalfDaySession.Morning)]
+	[InlineData(LeaveHalfDaySession.Afternoon)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Admin_Should_Create_Auto_Approved_Leave_When_Resolved_Rule_Does_Not_Require_Approval()
+	public async Task Admin_Should_Create_Auto_Approved_Leave_When_Resolved_Rule_Does_Not_Require_Approval(LeaveHalfDaySession? session)
 	{
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var leaveDate = FirstNonSunday(startDate);
@@ -275,6 +293,11 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "startDate");
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "endDate");
 		form.Add(new StringContent("Auto-approval leave request"), "reason");
+		if (session.HasValue)
+		{
+			form.Add(new StringContent("true"), "halfDay");
+			form.Add(new StringContent(((int)session.Value).ToString(System.Globalization.CultureInfo.InvariantCulture)), "halfDaySession");
+		}
 
 		var response = await Client.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
 		var rawPayload = await response.Content.ReadAsStringAsync();
@@ -291,7 +314,9 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.Status.ShouldBe("APPROVED");
 		detail.PaidType.ShouldBe("Unpaid");
 		detail.LeavePolicyId.ShouldBe(policy.Id);
-		detail.ApprovedLeaveUnits.ShouldBe(1m);
+		detail.HalfDay.ShouldBe(session.HasValue);
+		detail.HalfDaySession.ShouldBe(session);
+		detail.ApprovedLeaveUnits.ShouldBe(session.HasValue ? 0.5m : 1m);
 	}
 
 	[Fact]
@@ -617,6 +642,39 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Leave_List_Includes_Indirect_Reports_After_A_Wide_Direct_Level()
+	{
+		var manager = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"WideLeaveManager{Guid.NewGuid():N}");
+		var (directReportIds, indirectReportId, unrelatedEmployeeId) = await SeedWideReportingHierarchyAsync(manager.Id);
+		var policy = await CreateLeavePolicyFixtureAsync("WideReporting");
+		var rule = policy.Rules.Single(item => item.PaidType == "Paid");
+		var (yearStart, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var leaveDate = DateTime.SpecifyKind(FirstNonSunday(yearStart.AddDays(1)), DateTimeKind.Utc);
+		var visibleLeave = await SeedPendingLeaveRequestAsync(
+			indirectReportId, policy.Id, rule.Id, LeavePaidType.Paid, leaveDate, "Indirect report leave");
+		await SeedPendingLeaveRequestAsync(
+			unrelatedEmployeeId, policy.Id, rule.Id, LeavePaidType.Paid, leaveDate, "Unrelated employee leave");
+
+		using var managerClient = CreateClientAs(manager.UserId!.Value);
+		managerClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
+		using var response = await managerClient.GetAsync(
+			$"{BaseUrl}?academicYearId={AcademicYearId}&leavePolicyId={policy.Id}&status=Pending");
+		var body = await response.Content.ReadAsStringAsync();
+
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
+		var result = JsonSerializer.Deserialize<LeaveManagementListResponse>(body, JsonOptions)!;
+		result.TotalCount.ShouldBe(1);
+		result.Items.ShouldHaveSingleItem().Id.ShouldBe(visibleLeave);
+
+		using var reportResponse = await managerClient.GetAsync("/api/employees/reporting-manager/my/employees");
+		reportResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var hierarchy = await reportResponse.Content.ReadFromJsonAsync<EmployeesUnderManagerResponse>(JsonOptions);
+		hierarchy.ShouldNotBeNull();
+		hierarchy.Employees.Select(employee => employee.Id).ShouldBe(directReportIds.Append(indirectReportId));
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Leave_Calendar_With_DateOnly_Range()
 	{
 		var start = Uri.EscapeDataString($"{DateTime.UtcNow.Year}-06-01");
@@ -783,6 +841,41 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 
 			await leaveRepository.InsertAsync(leave, autoSave: true);
 			return leave.Id;
+		}
+	}
+
+	private async Task<(Guid[] DirectReportIds, Guid IndirectReportId, Guid UnrelatedEmployeeId)>
+		SeedWideReportingHierarchyAsync(Guid managerId)
+	{
+		var directReportIds = new Guid[64];
+		for (var index = 0; index < directReportIds.Length; index++)
+		{
+			directReportIds[index] = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, $"WideLeaveReport{index:D2}");
+		}
+
+		var indirectReportId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WideLeaveIndirect");
+		var unrelatedEmployeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WideLeaveUnrelated");
+		using var scope = Factory.Services.CreateScope();
+		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
+		var employees = scope.ServiceProvider.GetRequiredService<IEmployeeRepository>();
+		var unitOfWorkManager = scope.ServiceProvider.GetRequiredService<Volo.Abp.Uow.IUnitOfWorkManager>();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+
+		using (currentTenant.Change(tenantId))
+		using (var unit = unitOfWorkManager.Begin(new Volo.Abp.Uow.AbpUnitOfWorkOptions(), requiresNew: true))
+		{
+			var reports = (await employees.GetListAsync(employee => Enumerable.Contains(directReportIds, employee.Id)))
+				.OrderBy(employee => employee.EmployeeCode, StringComparer.Ordinal).ToList();
+			foreach (var report in reports)
+			{
+				report.AssignReportingManager(managerId);
+			}
+
+			var indirectReport = await employees.GetAsync(indirectReportId);
+			indirectReport.AssignReportingManager(reports[^1].Id);
+			await employees.UpdateManyAsync(reports.Append(indirectReport), autoSave: true);
+			await unit.CompleteAsync();
+			return (reports.Select(report => report.Id).ToArray(), indirectReportId, unrelatedEmployeeId);
 		}
 	}
 

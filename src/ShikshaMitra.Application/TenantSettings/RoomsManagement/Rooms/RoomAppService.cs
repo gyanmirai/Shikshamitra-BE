@@ -69,22 +69,6 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 	{
 		var query = await base.CreateFilteredQueryAsync(input);
 
-		if (!string.IsNullOrWhiteSpace(input.Filter))
-		{
-			var filter = input.Filter.Trim().ToLowerInvariant();
-			var buildings = await _buildingRepository.GetQueryableAsync();
-			var floors = await _floorRepository.GetQueryableAsync();
-			var matchingBuildingIds = buildings
-				.Where(building => building.BuildingName.ToLower().Contains(filter))
-				.Select(building => building.Id);
-			var matchingFloorIds = floors
-				.Where(floor => floor.FloorName.ToLower().Contains(filter))
-				.Select(floor => floor.Id);
-			query = query.Where(room => room.RoomName.ToLower().Contains(filter)
-				|| matchingBuildingIds.Contains(room.BuildingId)
-				|| matchingFloorIds.Contains(room.FloorId));
-		}
-
 		if (input.BuildingId.HasValue)
 		{
 			query = query.Where(r => r.BuildingId == input.BuildingId.Value);
@@ -108,7 +92,8 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		await CheckGetPolicyAsync();
 		var room = await Repository.GetAsync(id);
 		var building = await _buildingRepository.FindAsync(room.BuildingId);
-		var floor = await _floorRepository.FindAsync(room.FloorId);
+		var floor = building == null ? null : await _floorRepository.FindAsync(
+			floor => floor.Id == room.FloorId && floor.BuildingId == building.Id);
 		var roomType = await _roomTypeRepository.FindAsync(room.RoomTypeId);
 
 		var dto = ObjectMapper.Map<Room, RoomDto>(room);
@@ -165,6 +150,8 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		var floor = await ValidateFloorBelongsToBuildingAsync(input.FloorId, input.BuildingId);
 		var roomType = await _roomTypeRepository.GetAsync(input.RoomTypeId);
 		await Capacity.EnsureRoomSpaceAsync(floor, id);
+		if (room.BuildingId != input.BuildingId || room.FloorId != input.FloorId)
+			room.SetFloorSortOrder(null);
 		ObjectMapper.Map(input, room);
 		room.SetColumnLayout(input.ColumnRows, input.BenchCapacity);
 		room.Features = await ResolveFeaturesAsync(input.Features);

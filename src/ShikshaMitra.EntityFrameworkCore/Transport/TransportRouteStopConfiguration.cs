@@ -29,7 +29,7 @@ public class TransportRouteStopConfiguration : IEntityTypeConfiguration<Transpor
 
 		builder.HasIndex(x => x.RouteId);
 		builder.HasIndex(x => x.StopId);
-		builder.HasIndex(x => new { x.RouteId, x.StopId }).IsUnique();
-		builder.HasIndex(x => new { x.RouteId, x.StopSequence }).IsUnique();
+		builder.HasIndex(x => new { x.RouteId, x.StopId }).IsUnique().HasFilter("\"IsDeleted\" = FALSE");
+		builder.HasIndex(x => new { x.RouteId, x.StopSequence }).IsUnique().HasFilter("\"IsDeleted\" = FALSE");
 	}
 }

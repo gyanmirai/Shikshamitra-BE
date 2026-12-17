@@ -49,9 +49,9 @@ public class HrSetupPayrollReadinessReader(
 			CanConfigure = await permissions.IsGrantedAsync(H.PayrollManagement_SettingsPfRule.View) &&
 				await permissions.IsGrantedAsync(H.PayrollManagement_SettingsPfRule.Add) && currentUser.Id.HasValue &&
 				HrUserScopeAccess.HasHrWideAccess(await scope.GetUserScopeAsync(currentUser.Id.Value)) });
-		var monthEnd = month.AddMonths(1).AddDays(-1);
-		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= monthEnd && (!x.EffectiveTo.HasValue || x.EffectiveTo >= month));
-		var taxRules = await professionalTax.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= monthEnd && (!x.EffectiveTo.HasValue || x.EffectiveTo >= month));
+		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= month &&
+			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= month) && (x.EmployeePercentage > 0 || x.EmployerPercentage > 0));
+		var taxRules = await professionalTax.GetForPayrollMonthAsync(month, "IN-GJ", tenantId);
 		var esiRules = await esiPolicies.ResolveAllAsync(month);
 		var configurations = await esiConfigurations.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= month);
 		var dependencies = new HashSet<string>();

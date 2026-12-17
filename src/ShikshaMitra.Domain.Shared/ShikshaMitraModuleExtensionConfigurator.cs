@@ -171,22 +171,24 @@ public static class ShikshaMitraModuleExtensionConfigurator
 				}
 			);
 
+		// School Identity imports these historical values from the entity.
+		// Omitting DTO definitions keeps generic tenant reads and writes out of asset management.
 		ObjectExtensionManager.Instance
 			.AddOrUpdateProperty<byte[]>(
-				new[] { typeof(TenantDto), typeof(TenantCreateDto), typeof(TenantUpdateDto), typeof(Tenant) },
+				new[] { typeof(Tenant) },
 				"Logo"
 			);
 
 		ObjectExtensionManager.Instance
 		.AddOrUpdateProperty<byte[]>(
-			new[] { typeof(TenantDto), typeof(TenantCreateDto), typeof(TenantUpdateDto), typeof(Tenant) },
+				new[] { typeof(Tenant) },
 			"Banner"
 		);
 
 
 		ObjectExtensionManager.Instance
 		.AddOrUpdateProperty<byte[]>(
-			new[] { typeof(TenantDto), typeof(TenantCreateDto), typeof(TenantUpdateDto), typeof(Tenant) },
+				new[] { typeof(Tenant) },
 			"PrincipleSign"
 		);
 

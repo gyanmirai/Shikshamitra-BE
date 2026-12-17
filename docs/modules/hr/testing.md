@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-04
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -37,6 +37,12 @@ Its synthetic authentication and fixture-reset endpoints exist only in the test 
 
 ## HR read performance regressions
 
+Run `HRDashboardEmployee_Tests` and `HRDashboardQuery_Tests` for policy selection across years, name and role matching, deterministic precedence and the employee projection's PostgreSQL columns.
+Run `HRDashboardApi_Tests` and `HrSetupReadinessApi_Tests` for HTTP scope, historical eligibility, trend counts, previews and saved setup status.
+Include `HrOperationalTableQuery_UnitTests` and `HrReportingWorkspaceApi_Tests` for interactive table criteria and export authorization.
+With a disposable loopback `HR_REPORTING_TEST_POSTGRES` database, `HrReportingPostgres_Tests` checks exact staff code order across the 25,001 synthetic tied-name rows, typed dates and immutable downloads after edits.
+Measure completion through the final download byte separately from workbook validation and check application allocations separately from peak resident memory.
+
 Run `EmployeeProfileRead_Tests` and `AttendanceRegisterLookupPerformance_Tests` in the Application test project, `EmployeeDocumentProjection_Tests` in EntityFrameworkCore tests, and `EmployeeDocumentApi_Tests`, `AttendanceRegisterApi_Tests`, `HrReportingWorkspaceApi_Tests` and `HrReportingHistoryPerformanceApi_Tests` in HTTP API tests. Keep broader HR regression suites and the pinned SDK solution build as integration gates.
 
 The fixtures distinguish actual SQLite query budgets from PostgreSQL SQL compilation without a connection. Lock tests compare former per-date reads with batched reads at increasing date populations and retain tenant/date parity. Profile and document projections check excluded unrelated graph fields without pretending authorization performs no reads. HTTP tests retain missing/denied/tenant behavior, document contents and checklist paging. Report history tests preserve access checks, recovery and accurate history paging while counting redundant run reads.
@@ -65,6 +71,14 @@ Run `EmployeeWorkAssignmentApi_Tests` for the positive multi-organization HTTP i
 ## Payslip settings sample regression
 
 For the read-only settings sample, run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~PayslipSettingsPreview_Tests|FullyQualifiedName~PayslipPdfLayout_Tests"`. It covers View-only rendering, denied actions/host/anonymous access, invalid presentation, unchanged settings, no-store PDF responses, logo embedding, long identity fields and 64 appearance combinations through the issuance renderer. All payroll facts are synthetic. Optional `PAYSLIP_VERIFY_ARTIFACTS` writes generated sample PDFs to an owned local folder for visual inspection; no PostgreSQL server is required.
+
+## Leave management reads
+
+Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~LeaveManagementProjection_Tests|FullyQualifiedName~LeaveManagementAppService_Tests|FullyQualifiedName~LeaveWorkCalendarUnitService_Tests"` for attachment metadata, approved units, and dated policy resolution across employees and months.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~LeaveManagementApi_Tests` for HTTP scope, calendar dates, and attachment upload through download.
+When measuring PostgreSQL reads, use synthetic attachment-bearing leaves and compare 25- and 100-row pages with the same month and policy.
+Verify that the page query selects attachment presence only and assignment queries scale with distinct academic years and payroll resolution dates.
+Include a second employee with a different assignment when verifying leave units.
 
 ## Leave policy impact reader coverage
 
@@ -170,6 +184,9 @@ Keep stateful validation in the service when the result depends on current recor
 `EsiPolicyArchiveApi_Tests` covers that ordering, and `ProtectionMigrationApi_Tests` verifies the shared preview and apply validation returns the established payroll business error.
 `LeavePolicySafetyApi_Tests` checks missing academic years and missing nested assessments before the leave preview workflow starts.
 `EmployeeApplicationPublicApi_Tests` checks the maximum status-reason length against the persistence limit.
+`EmployeeApplicationFinalizationPostgres_Tests` uses an empty disposable loopback `PAYROLL_TEST_POSTGRES` database for the complete invitation and finalization workflow.
+Its invitation scenario pauses the first insert and verifies that a second school can invite the same address while a case-variant request in the first school waits.
+It checks the duplicate response and verifies one persisted application per school.
 
 ### Durable payroll PostgreSQL tests
 
@@ -185,7 +202,14 @@ dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Payroll
 
 `PayrollPreviewPostgres_Tests` covers ten-request deduplication, generation-wide summaries, attendance edits during calculation, stale review and lock rejection, owner-checked lease release and renewal, database-error propagation, abandoned attempts, and bounded retries.
 The first-preview regression verifies that a stale staff scope cannot create the ESIC baseline and that an authorized run commits it before capturing its input revision, then reuses it through retry and refresh.
+The abandoned-attempt and first-preview cases also check the [worker outcome fields](workflows.md#payroll-preview-worker-timings) for successful, stale, retry and exhausted attempts.
+Replaying a terminal success or failure must leave the number of committed outcomes unchanged.
+An injected database failure with a throwing log provider checks the retry, the restricted diagnostic fields and W3C trace continuity.
 Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, supplies attendance, executes the real worker, and measures 20 requests per endpoint for p95.
+It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
+For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
+The worker timing excludes fixture setup and request measurements.
+The 1,000-employee month follows the 50-employee month in the same test process, so only the first month includes initial worker startup.
 Require 50 employees within 15 seconds, 1,000 within 60 seconds, and start/status/page p95 below two seconds.
 Local timings are diagnostic evidence; repeat these gates on the documented staging infrastructure before release.
 
@@ -193,6 +217,14 @@ Local timings are diagnostic evidence; repeat these gates on the documented stag
 Without the corresponding environment variable, these PostgreSQL tests are skipped, not passed.
 The release runner must provide both variables and verify nonzero executed test counts.
 An Application Control assembly-load failure may appear as no matching tests with a zero process exit code; treat that as blocked validation, never a pass.
+
+Run `PayrollCloseReconciliation_Tests` alone with a fresh disposable loopback `payroll_tests_*` database in `PAYROLL_REGISTRATION_TEST_POSTGRES`.
+It pauses one HTTP close inside payslip issuance until the competing request has retried the same school and month lease.
+It checks exact retries, competing operation IDs, two months of ESI and professional tax, advance recovery, receipt visibility, frozen PDF hashes and capture-only email delivery.
+
+Run `LeaveEncashmentPayroll_Tests` alone with a separate empty loopback `payroll_tests_*` database in `PAYROLL_WORKFLOW_TEST_POSTGRES`.
+It exercises the year-end preview, repeated finalization, single system adjustment and issued net pay with a future salary revision.
+Run `LeaveYearEndSettlementWorkflow_Tests` for missing approved salary, stale review, carry-forward and blocked payroll cases.
 
 Salary-slip fixtures must create effective compensation revisions before calculating permanent earnings.
 ESI regression tests must distinguish agreed monthly classified wages for coverage from attendance-adjusted wages for contributions, including above-ceiling employees with unpaid days and contribution-period continuation.
@@ -204,7 +236,29 @@ ESI regression tests must distinguish agreed monthly classified wages for covera
 
 Operational dashboard tests cover daily classification, count reconciliation, stable pagination, exact section grants, restricted UserScope, revoked read access, tenant isolation, request validation, and retirement of the combined Main reads.
 Run `HRDashboardDailyStatusProjection_Tests` and `HRDashboardApi_Tests` for these contracts.
+Run `HRDashboardPreviewFreshness_Tests` to check that automatic refresh and displayed staleness agree at the 24-hour boundary, including the separate five-minute retry delay after a failed refresh.
 Module API fixtures cover current module dates independent of historical attendance, restricted onboarding and the unavailability of retired appraisal data.
+`HRDashboardRefreshWorker_Tests` injects a queue failure for the first of two synthetic schools and verifies that the worker queues both dashboard previews for the healthy school while recording a failed daily run.
+It verifies that the hourly retry can complete the same daily run after recovery and that another tick leaves a completed run alone.
+`HRDashboardApi_Tests.PayrollRefresh.cs` exercises payroll job recovery from missing, mismatched, stale and incomplete sources, the retry delay, explicit retries and preservation of the last confirmed payload.
+It checks live review and issuance counts, excludes issued staff from open issues and verifies that refresh leaves reviewed and finalized records intact.
+
+### Staff appraisal checks
+
+Run `StaffAppraisal_Tests` in Domain.Tests and `AppraisalApi_Tests` in HttpApi.Tests alongside the existing pilot and permission consistency suites.
+Check denial after revocation, cross-school IDs, draft confidentiality, revision conflicts, weighted scoring and independent resolution.
+Set `TEACHER_PILOT_TEST_POSTGRES` to a migrated, disposable loopback database named `teacher_pilot_tests_*` for the concurrency and latency cases.
+The fixture creates synthetic schools and persists test records.
+On an empty test database, migrate through `20261215120000_AddRoomFloorSortOrder`, apply `20261217014611_AddFormalStaffAppraisals`, reverse to the preceding migration and reapply before loading data.
+Never reverse the migration on a populated school because it drops both appraisal tables.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AppraisalApi_Tests --logger "console;verbosity=detailed"`.
+The concurrency case synchronizes competing SQL writes and requires one success, one HTTP 409, a single committed history and no payroll input revision change.
+The load case launches 100-person cycles, then searches and pages 2,300 reviews with four concurrent readers.
+Each endpoint has a first call, two warmups and 20 measured requests, including HTTP response consumption.
+Use the printed command counts and latency percentiles to investigate p95 at or above 1,000 ms.
+The test host uses synthetic authentication and real database grants.
+Verify OpenIddict login separately with the [frontend authenticated workflow](../../../../Shikshamitra-FE/docs/hr/testing.md).
+Grant school permissions deliberately and verify with separate accounts for the subject, reviewer, publisher and resolver.
 
 ### Teacher performance pilot checks
 
@@ -248,6 +302,8 @@ The direct-call suite also covers compensation-history and effective-revision Vi
 These tests do not exercise PostgreSQL locks, workers or deployed permissions.
 
 Policy regression coverage must prove semantic manual-holiday audit comparison, restore-name collisions, archived/current filtering before paging, leave-policy restore conflicts, normal-workflow archive rejection, and stable unique-constraint errors.
+Policy tests that inspect audit events must provision an authorized test actor explicitly.
+Keep `Hr_Audit_Trail_Should_Deny_An_Existing_Actor_Without_School_Or_Stage_Scope` unscoped to verify that a tenant identity alone does not authorize either the list or an entity history.
 Report regression coverage must prove PDF row-cap metadata, inverted-date request suppression, newly queued export visibility, failed-export deletion wiring, UTC PostgreSQL timestamp boundaries, broad-owner to narrow-recipient rejection, compatible recipient access, cross-tenant rejection, owner and recipient scope revocation, schedule-owner permission revocation, invalid-first schedule isolation, legacy queued-snapshot capture, fail-closed legacy generation without an effective owner scope, retry generation fencing, and stale queued-snapshot rejection by the export worker.
 Scheduled-delivery coverage must prove that delivery waits for unit-of-work completion, still runs without an ambient unit of work, and cannot fail an already committed schedule.
 
@@ -1285,6 +1341,6 @@ Run `IdentityCardStudio_Tests` for actual raster decoding, dimensions, schema en
 
 ## Effective leave notice preview
 
-Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~EffectivePolicyPreview_Should_Project_Notice_Days"` with the pinned .NET 9 SDK.
+Run `dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~EffectivePolicyPreview_Should_Project_Notice_Days"` with the SDK selected by `global.json`.
 The persisted synthetic fixture exercises the actual assignment preview and shared projection for default and employee-assigned policies, distinct Paid/Unpaid notice values of 0, 1 and 5, inactive historical rules, stable rule IDs and the camel-case JSON response contract.
 These application and serialization checks do not replace HTTP or browser acceptance.

@@ -11,8 +11,10 @@ using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Transport;
 
@@ -22,14 +24,25 @@ public class TransportRouteAppService(
 	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<TransportStop, Guid> stopRepository,
 	IRepository<TransportRouteStop, Guid> routeStopRepository,
+	IRepository<TransportScheduledTrip, Guid> scheduledTripRepository,
+	IRepository<TransportScheduledTripStop, Guid> scheduledStopRepository,
+	IRepository<TransportLegacyTripLink, Guid> legacyTripLinkRepository,
+	IRepository<TransportMemberRouteAssignment, Guid> memberAssignmentRepository,
 	IRepository<TransportVehicle, Guid> vehicleRepository,
 	IRepository<TransportStaff, Guid> staffRepository,
 	IRepository<TransportRouteAssignment, Guid> assignmentRepository,
 	IRepository<Employee, Guid> employeeRepository,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService
+	StudentScopeAccessService studentScopeAccessService,
+	TransportRoutePricingScope pricingAccess,
+	TransportRouteStopPricingReader pricingReader,
+	TransportRouteStopPricingWriter pricingWriter,
+	TransportRouteEndpointResolver routeEndpointResolver
 ) : ApplicationService, ITransportRouteAppService
 {
+	private const string PricingView = ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View;
+	private const string PricingEdit = ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.Add;
+
 	public async Task<PagedResultDto<TransportRouteDto>> GetListAsync(TransportRouteListRequestDto input)
 	{
 		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetListAsync));
@@ -52,6 +65,14 @@ public class TransportRouteAppService(
 			query = query.Where(route => route.Status == input.Status.Value);
 		}
 
+		query = input.PublicationStatus switch
+		{
+			"Draft" => query.Where(route => route.IsPlanningDraft),
+			"Published" => query.Where(route => route.PublishedAt != null),
+			"Legacy" => query.Where(route => !route.IsPlanningDraft && route.PublishedAt == null),
+			_ => query
+		};
+
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var routes = await AsyncExecuter.ToListAsync(
 			query
@@ -60,9 +81,15 @@ public class TransportRouteAppService(
 				.Take(input.NormalizedPageSize));
 
 		var routeStops = await GetRouteStopsForRoutesAsync(routes.Select(route => route.Id).ToList());
-		return new PagedResultDto<TransportRouteDto>(
-			totalCount,
-			routes.Select(route => MapRoute(route, routeStops)).ToList());
+		var ids = routes.Select(route => route.Id).ToArray();
+		var tripCounts = await GetTripCountsAsync(ids);
+		var rows = routes.Select(route =>
+		{
+			var row = MapRoute(route, routeStops);
+			row.ScheduledTripCount = tripCounts.GetValueOrDefault(route.Id);
+			return row;
+		}).ToList();
+		return new PagedResultDto<TransportRouteDto>(totalCount, rows);
 	}
 
 	public async Task<TransportRouteDto> GetAsync(Guid routeId, Guid academicMediumId)
@@ -71,8 +98,49 @@ public class TransportRouteAppService(
 		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
 		var stops = await GetStopsAsync(routeId, academicMediumId);
 		var dto = MapRoute(route, stops);
+		if (dto.RouteEndpoints is { } endpoints)
+		{
+			dto.RouteEndpoints = await AddRouteMapPointsAsync(route, stops, endpoints);
+		}
+		dto.ScheduledTripCount = (await GetTripCountsAsync([route.Id])).GetValueOrDefault(route.Id);
 		dto.VehicleAssignment = await GetVehicleAssignmentAsync(routeId, academicMediumId);
 		return dto;
+	}
+
+	private async Task<TransportRouteEndpointsDto> AddRouteMapPointsAsync(TransportRoute route,
+		List<TransportRouteStopDto> stops, TransportRouteEndpointsDto endpoints)
+	{
+		var selected = new[] { endpoints.PickupStart, endpoints.PickupEnd, endpoints.DropStart, endpoints.DropEnd };
+		var positions = stops.ToDictionary(stop => stop.StopId, stop => (stop.Latitude, stop.Longitude, stop.GooglePlaceId));
+		var externalIds = selected.Where(point => point is { Source: "Stop", StopId: not null })
+			.Select(point => point!.StopId!.Value).Where(id => !positions.ContainsKey(id)).Distinct().ToArray();
+		if (externalIds.Length > 0)
+		{
+			var externalStops = await stopRepository.GetListAsync(stop => stop.TenantId == route.TenantId
+				&& stop.AcademicMediumId == route.AcademicMediumId && Enumerable.Contains(externalIds, stop.Id));
+			foreach (var stop in externalStops)
+			{
+				positions[stop.Id] = (stop.Latitude, stop.Longitude, stop.GetGooglePlaceId());
+			}
+		}
+
+		// This gate is returned only as an endpoint of this accessible route.
+		var gate = route.TenantId.HasValue && selected.Any(point => point?.Source == "School")
+			? await routeEndpointResolver.GetSchoolPinAsync(route.TenantId)
+			: null;
+		return new TransportRouteEndpointsDto(
+			WithPosition(endpoints.PickupStart), WithPosition(endpoints.PickupEnd),
+			WithPosition(endpoints.DropStart), WithPosition(endpoints.DropEnd));
+
+		TransportRouteEndpointDto? WithPosition(TransportRouteEndpointDto? point) => point switch
+		{
+			{ Source: "School" } when gate is not null => point with { Latitude = gate.Latitude, Longitude = gate.Longitude },
+			{ Source: "Stop", StopId: { } id } when positions.TryGetValue(id, out var location) => point with
+			{
+				Latitude = location.Latitude, Longitude = location.Longitude, PlaceId = location.GooglePlaceId
+			},
+			_ => point
+		};
 	}
 
 	public async Task<TransportRouteDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportRouteDto input)
@@ -143,14 +211,36 @@ public class TransportRouteAppService(
 			orderby routeStop.StopSequence
 			select new { RouteStop = routeStop, Stop = stop });
 
-		return rows.Select(row => MapRouteStop(row.RouteStop, row.Stop)).ToList();
+		var result = rows.Select(row => MapRouteStop(row.RouteStop, row.Stop)).ToList();
+		if (result.Count > 0 && await AuthorizationService.IsGrantedAsync(PricingView)
+			&& await pricingAccess.FindAcademicYearIdAsync(academicMediumId) is Guid academicYearId)
+		{
+			var prices = await pricingReader.GetLatestPricesAsync(academicYearId, routeId,
+				result.Select(stop => stop.StopId).ToArray());
+			foreach (var stop in result)
+			{
+				if (!prices.TryGetValue(stop.StopId, out var price))
+					continue;
+
+				stop.StopFare = price.Amount;
+				stop.StopFareEffectiveFrom = price.EffectiveFrom;
+			}
+		}
+
+		return result;
 	}
 
-	public async Task<List<TransportRouteStopDto>> AssignStopsAsync(Guid routeId, Guid academicMediumId, AssignTransportRouteStopsDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<List<TransportRouteStopDto>> AssignStopsAsync(Guid routeId, Guid academicMediumId, AssignTransportRouteStopsDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(AssignStopsAsync));
-		await GetRouteForMediumAsync(routeId, academicMediumId);
-		ValidateRouteStops(input);
+		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
+		var hasPricing = input.Stops.Any(stop => stop.Pricing != null);
+		if (route.IsPlanningDraft || route.PublishedAt.HasValue || hasPricing)
+		{
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Transport.RouteManagement.Add);
+		}
+		ValidateRouteStops(input, route.IsPlanningDraft);
 
 		var stopIds = input.Stops.Select(stop => stop.StopId).Distinct().ToList();
 		var stops = await stopRepository.GetListAsync(stop =>
@@ -163,11 +253,51 @@ public class TransportRouteAppService(
 				.WithData("RouteId", routeId);
 		}
 
+		if (hasPricing)
+		{
+			await AuthorizationService.CheckAsync(PricingView);
+			await AuthorizationService.CheckAsync(PricingEdit);
+			await pricingWriter.SaveStopPricesAsync(academicMediumId, routeId, input.Stops);
+		}
+
 		var existing = await routeStopRepository.GetListAsync(routeStop => routeStop.RouteId == routeId);
+		var removedStopIds = existing.Where(stop => !stopIds.Contains(stop.StopId)).Select(stop => stop.StopId).ToArray();
+		if (removedStopIds.Length > 0)
+		{
+			var protectedTrips = (await scheduledTripRepository.GetQueryableAsync())
+				.Where(trip => trip.RouteId == routeId && trip.AcademicMediumId == academicMediumId);
+			if (route.IsPlanningDraft)
+			{
+				var links = await legacyTripLinkRepository.GetQueryableAsync();
+				protectedTrips = protectedTrips.Where(trip => trip.PublishedAt != null || trip.LegacyDirection != null
+					|| links.Any(link => link.AcademicMediumId == academicMediumId && link.ScheduledTripId == trip.Id));
+			}
+
+			var scheduledStops = await scheduledStopRepository.GetQueryableAsync();
+			var protectedStopReferences = from stop in scheduledStops
+				join trip in protectedTrips on stop.ScheduledTripId equals trip.Id
+				where Enumerable.Contains(removedStopIds, stop.StopId)
+				select stop.Id;
+			if (await AsyncExecuter.AnyAsync(protectedStopReferences)
+				|| await memberAssignmentRepository.AnyAsync(assignment => assignment.RouteId == routeId
+					&& assignment.AcademicMediumId == academicMediumId && assignment.EffectiveTo == null
+					&& Enumerable.Contains(removedStopIds, assignment.StopId)))
+			{
+				throw new BusinessException(TransportErrorCodes.RouteStopInvalid).WithData("Reason", "StopInUse");
+			}
+		}
+
+		if (route.IsPlanningDraft)
+		{
+			// Use the route's concurrency stamp to guard against publishing while its stops are being replaced.
+			await routeRepository.UpdateAsync(route);
+		}
+
 		foreach (var routeStop in existing)
 		{
 			await routeStopRepository.DeleteAsync(routeStop, autoSave: false);
 		}
+		await CurrentUnitOfWork!.SaveChangesAsync();
 
 		foreach (var inputStop in input.Stops.OrderBy(stop => stop.Order))
 		{
@@ -188,10 +318,31 @@ public class TransportRouteAppService(
 		return await GetStopsAsync(routeId, academicMediumId);
 	}
 
+	[Authorize(PricingView)]
+	public virtual async Task<TransportRouteStopDistanceDto?> GetPricingDistanceAsync(Guid routeId, Guid academicYearId,
+		Guid academicMediumId, Guid stopId)
+	{
+		await pricingAccess.EnsureScopeAsync(academicYearId, academicMediumId, nameof(GetPricingDistanceAsync));
+		await pricingAccess.EnsureAssignedStopAsync(academicMediumId, routeId, stopId);
+		var distance = await pricingReader.GetDistanceAsync(academicYearId, routeId, stopId);
+		return distance == null ? null : new TransportRouteStopDistanceDto(distance.DistanceKm, distance.Source.ToString());
+	}
+
+	[Authorize(PricingView)]
+	[Authorize(PricingEdit)]
+	[UnitOfWork(isTransactional: true)]
+	public virtual Task<TransportRouteStopDistanceDto> SavePricingDistanceAsync(Guid routeId, Guid academicYearId,
+		Guid academicMediumId, Guid stopId, TransportRouteStopDistanceInputDto input) =>
+		pricingWriter.SaveDistanceAsync(routeId, academicYearId, academicMediumId, stopId, input);
+
 	public async Task<TransportRouteDto> ChangeStatusAsync(Guid routeId, Guid academicMediumId, ChangeTransportStatusDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(ChangeStatusAsync));
 		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
+		if (input.Status == TransportRecordStatus.Active && route.IsManagedByPlanner && route.Status != TransportRecordStatus.Active)
+		{
+			throw new BusinessException(TransportErrorCodes.RoutePublishRequired);
+		}
 		if (input.Status != TransportRecordStatus.Active)
 		{
 			await CloseCurrentAssignmentAsync(routeId, academicMediumId, input.Remarks ?? "Route deactivated");
@@ -463,14 +614,28 @@ public class TransportRouteAppService(
 		}
 	}
 
-	private static void ValidateRouteStops(AssignTransportRouteStopsDto input)
+	private async Task<Dictionary<Guid, int>> GetTripCountsAsync(Guid[] routeIds)
 	{
-		if (input.Stops.Count == 0)
+		if (routeIds.Length == 0)
+		{
+			return [];
+		}
+
+		var query = await scheduledTripRepository.GetQueryableAsync();
+		var counts = await AsyncExecuter.ToListAsync(query.Where(trip => Enumerable.Contains(routeIds, trip.RouteId))
+			.GroupBy(trip => trip.RouteId).Select(group => new { RouteId = group.Key, Count = group.Count() }));
+		return counts.ToDictionary(item => item.RouteId, item => item.Count);
+	}
+
+	private static void ValidateRouteStops(AssignTransportRouteStopsDto input, bool allowEmpty)
+	{
+		if (!allowEmpty && input.Stops.Count == 0)
 		{
 			throw new BusinessException(TransportErrorCodes.RouteStopInvalid);
 		}
 
-		if (input.Stops.Select(stop => stop.StopId).Distinct().Count() != input.Stops.Count)
+		if (input.Stops.Select(stop => stop.StopId).Distinct().Count() != input.Stops.Count
+			|| input.Stops.Select(stop => stop.Order).Distinct().Count() != input.Stops.Count)
 		{
 			throw new BusinessException(TransportErrorCodes.RouteStopInvalid);
 		}
@@ -607,6 +772,7 @@ public class TransportRouteAppService(
 
 	private static TransportRouteDto MapRoute(TransportRoute route, List<TransportRouteStopDto> stops)
 	{
+		var endpoints = route.GetPlanningEndpoints();
 		return new TransportRouteDto
 		{
 			Id = route.Id,
@@ -619,6 +785,10 @@ public class TransportRouteAppService(
 			Description = route.Description,
 			StartPoint = route.StartPoint,
 			EndPoint = route.EndPoint,
+			RouteEndpoints = endpoints is not null
+				? new TransportRouteEndpointsDto(MapEndpoint(endpoints.PickupStart), MapEndpoint(endpoints.PickupEnd),
+					MapEndpoint(endpoints.DropStart), MapEndpoint(endpoints.DropEnd))
+				: null,
 			PickupSchedule = new TransportScheduleDto
 			{
 				StartTime = route.PickupStartTime,
@@ -630,6 +800,8 @@ public class TransportRouteAppService(
 				EndTime = route.DropoffEndTime
 			},
 			Status = route.Status,
+			PublicationStatus = route.PublicationStatus,
+			ServiceDirection = route.PlanningServiceDirection ?? TransportRouteEndpointResolver.GetSavedDirection(endpoints),
 			Stops = stops.Count,
 			Capacity = 0,
 			Students = 0,
@@ -641,6 +813,15 @@ public class TransportRouteAppService(
 		};
 	}
 
+	private static TransportRouteEndpointDto? MapEndpoint(TransportRouteEndpoint? endpoint) =>
+		endpoint is null ? null : new TransportRouteEndpointDto
+		{
+			Source = endpoint.Source,
+			Label = endpoint.Label,
+			StopId = endpoint.StopId,
+			PlaceId = endpoint.PlaceId
+		};
+
 	private static TransportRouteStopDto MapRouteStop(TransportRouteStop routeStop, TransportStop stop)
 	{
 		return new TransportRouteStopDto
@@ -648,6 +829,9 @@ public class TransportRouteAppService(
 			Id = routeStop.Id,
 			StopId = routeStop.StopId,
 			StopName = stop.StopName,
+			Latitude = stop.Latitude,
+			Longitude = stop.Longitude,
+			GooglePlaceId = stop.GetGooglePlaceId(),
 			Order = routeStop.StopSequence,
 			ExpectedArrivalTime = routeStop.ExpectedArrivalTime,
 			ExpectedDepartureTime = routeStop.ExpectedDepartureTime,

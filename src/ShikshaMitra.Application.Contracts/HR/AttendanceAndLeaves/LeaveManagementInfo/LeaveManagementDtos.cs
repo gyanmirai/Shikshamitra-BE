@@ -51,6 +51,7 @@ public class LeaveManagementCalendarItemDto
 	public DateTime EndDate { get; set; }
 	public decimal TotalDays { get; set; }
 	public bool HalfDay { get; set; }
+	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
 	public string Status { get; set; } = string.Empty;
 	public string MediumStageName { get; set; } = string.Empty;
@@ -93,6 +94,7 @@ public class LeaveManagementDto
 	public DateTime EndDate { get; set; }
 	public decimal TotalDays { get; set; }
 	public bool HalfDay { get; set; }
+	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
 	public string MediumStageName { get; set; } = string.Empty;
 	public string Description { get; set; } = string.Empty;
@@ -123,6 +125,7 @@ public class LeaveRequestDetailsDto
 	public DateTime EndDate { get; set; }
 	public decimal TotalDays { get; set; }
 	public bool HalfDay { get; set; }
+	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public decimal ApprovedLeaveUnits { get; set; }
 	public string Description { get; set; } = string.Empty;
 	public string? AttachmentUrl { get; set; }
@@ -137,6 +140,7 @@ public class LeaveRequestCreateDto
 	public DateTime StartDate { get; set; }
 	public DateTime EndDate { get; set; }
 	public bool HalfDay { get; set; }
+	public LeaveHalfDaySession? HalfDaySession { get; set; }
 	public string Reason { get; set; } = string.Empty;
 }
 

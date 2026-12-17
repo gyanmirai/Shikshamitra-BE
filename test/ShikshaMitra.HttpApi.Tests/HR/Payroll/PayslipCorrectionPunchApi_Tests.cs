@@ -11,6 +11,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
@@ -130,12 +131,9 @@ public class PayslipCorrectionPunchApi_Tests
 			policy.EarlyExitEnabled, policy.EarlyExitGraceTime, true, AttendanceOvertimeRate.TwoX, 30,
 			policy.HolidayWorkBehavior, policy.PayrollPreviewEnabled, 100m);
 		await policies.UpdateAsync(policy, autoSave: true);
-		var shifts = scope.ServiceProvider.GetRequiredService<IRepository<ShiftManagement, Guid>>();
-		var shift = await shifts.InsertAsync(new() { ShiftName = "Synthetic correction clock shift", StartTime = new(9, 0), EndTime = new(17, 0) }, autoSave: true);
-		var employees = scope.ServiceProvider.GetRequiredService<IEmployeeRepository>();
-		var employee = await employees.GetAsync(employeeId);
-		employee.ShiftId = shift.Id;
-		await employees.UpdateAsync(employee, autoSave: true);
+		var shifts = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>();
+		var shift = await shifts.InsertAsync(new EmployeeWorkShift(Guid.NewGuid(),
+			EsiPayrollWorkflowScenario.Tenant, "Synthetic correction clock shift", new(9, 0), new(17, 0)), autoSave: true);
 		var attendance = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
 		var day = (await attendance.GetListAsync(x => x.EmployeeId == employeeId && x.AttendanceDate.Year == month.Year && x.AttendanceDate.Month == month.Month))
 			.OrderBy(x => x.AttendanceDate).First(x => x.AttendanceDate.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
@@ -143,5 +141,6 @@ public class PayslipCorrectionPunchApi_Tests
 		day.TimeOut = new DateTimeOffset(day.AttendanceDate.ToDateTime(new(19, 0)), TimeSpan.Zero);
 		await attendance.UpdateAsync(day, autoSave: true);
 		await unit.CompleteAsync();
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(factory, employeeId, shift.Id, DateOnly.FromDateTime(month));
 	}
 }

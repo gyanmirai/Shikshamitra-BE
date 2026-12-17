@@ -1,6 +1,7 @@
 ﻿using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.Permissions.PermissionDefinitionProviders.Base;
 using System.Collections.Generic;
+using System.Linq;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.MultiTenancy;
 
@@ -41,7 +42,8 @@ public class HRPermissionDefinitionProvider : BaseModulePermissionDefinitionProv
 
 	protected override void AfterDefinePermissions(IPermissionDefinitionContext context, PermissionGroupDefinition group, PermissionDefinition modulePermission)
 	{
-		foreach (var action in ShikshaMitraSubmodulePermissions.HR.TeacherPerformancePilot.All)
+		foreach (var action in ShikshaMitraSubmodulePermissions.HR.TeacherPerformancePilot.All
+			.Concat(ShikshaMitraSubmodulePermissions.HR.Appraisal.All))
 		{
 			var permission = context.GetPermissionOrNull(action);
 			if (permission != null) permission.MultiTenancySide = MultiTenancySides.Tenant;

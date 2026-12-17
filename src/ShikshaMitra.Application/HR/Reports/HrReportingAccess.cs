@@ -4,6 +4,7 @@ using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Audit;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.DependencyInjection;
@@ -14,7 +15,7 @@ using Volo.Abp.Security.Claims;
 
 namespace ShikshaMitra.HR.Reports;
 
-public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepository users, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant) : ITransientDependency
+public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepository users, IRepository<IdentityRole, Guid> roles, ICurrentTenant tenant, HrAuditTrailAccessService auditAccess) : ITransientDependency
 {
 	public async Task<ClaimsPrincipal> PrincipalAsync(Guid userId)
 	{
@@ -33,6 +34,22 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 		claims.AddRange(roleNames.Select(name => new Claim(AbpClaimTypes.Role, name)));
 		return new ClaimsPrincipal(new ClaimsIdentity(claims, "Reporting", AbpClaimTypes.UserName, AbpClaimTypes.Role));
 	}
+	internal async Task<string[]> ReportAuditTypesAsync(Guid userId, bool schoolWide)
+	{
+		var allowed = await auditAccess.AllowedTypesAsync(schoolWide, await PrincipalAsync(userId));
+		return schoolWide ? allowed : allowed.Where(type => type == "policy_assignment").ToArray();
+	}
+
+	internal async Task EnsureAuditScopeAsync(HrReportRun run, HrReportExportScopeSnapshot snapshot, bool generating = false)
+	{
+		if (run.DataSource != "policies") return;
+		// Older policy results did not record their audit grants and must be regenerated.
+		var captured = snapshot.AuditEntityTypes ?? throw new AbpAuthorizationException();
+		var current = await ReportAuditTypesAsync(run.OwnerUserId, snapshot.HasTenantWideAccess);
+		if (captured.Except(current).Any() || (generating && current.Except(captured).Any()))
+			throw new AbpAuthorizationException("Audit permissions changed. Generate a new report.");
+	}
+
 	public async Task<bool> CanReadAsync(string dataset, Guid userId)
 	{
 		var principal = await PrincipalAsync(userId);

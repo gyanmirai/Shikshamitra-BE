@@ -9,10 +9,12 @@ namespace ShikshaMitra.HR.Dashboard;
 [Authorize(ShikshaMitraSubmodulePermissions.HR.Dashboard.View)]
 [RemoteService(false)]
 public class HRDashboardAppService(
-	HRDashboardOperationalReader operationalReader,
-	HRDashboardPreviewService previewService)
+	HRDashboardOperationalReader operationalReader)
 	: ApplicationService, IHRDashboardAppService
 {
+	// Preview generation has separate attendance and payroll dependencies.
+	private HRDashboardPreviewService PreviewService => LazyServiceProvider.LazyGetRequiredService<HRDashboardPreviewService>();
+
 	public Task<HRDashboardOverviewDto> GetOverviewAsync(HRDashboardOverviewInput input) =>
 		operationalReader.GetOverviewAsync(input);
 
@@ -21,16 +23,16 @@ public class HRDashboardAppService(
 		operationalReader.GetStaffAsync(input);
 
 	public Task<HRDashboardPreviewDto> GetPreviewAsync(string dashboardKey) =>
-		previewService.GetPreviewAsync(dashboardKey);
+		PreviewService.GetPreviewAsync(dashboardKey);
 
 	public Task<HRDashboardPreviewDto> RefreshPreviewAsync(string dashboardKey) =>
-		previewService.RefreshPreviewAsync(dashboardKey);
+		PreviewService.RefreshPreviewAsync(dashboardKey);
 
 	[AllowAnonymous]
 	public Task RefreshExistingPreviewsAsync() =>
-		previewService.RefreshExistingPreviewsAsync();
+		PreviewService.RefreshExistingPreviewsAsync();
 
 	[AllowAnonymous]
 	public Task ExecutePreviewRefreshAsync(HrDashboardPreviewRefreshJobArgs args) =>
-		previewService.ExecutePreviewRefreshAsync(args);
+		PreviewService.ExecutePreviewRefreshAsync(args);
 }

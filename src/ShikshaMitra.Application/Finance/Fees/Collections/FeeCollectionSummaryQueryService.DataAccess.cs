@@ -19,6 +19,19 @@ namespace ShikshaMitra.Finance.Fees.Collections;
 
 public partial class FeeCollectionSummaryQueryService
 {
+	internal async Task<List<FeeCollectionSummaryItemDto>> GetAudienceBalancesAsync(
+		Guid academicYearId, IQueryable<Guid> candidateIds, CancellationToken cancellationToken = default)
+	{
+		var input = new GetFeeCollectionSummaryInput { AcademicYearId = academicYearId, StudentRecordsOnly = true };
+		var students = (await financeScopeAccessService.GetScopedStudentsQueryAsync()).Where(student =>
+			student.AcademicYearId == academicYearId && student.Status == StudentLifeCycleStatusEnum.Enrolled &&
+			candidateIds.Contains(student.Id));
+		var accounts = await BuildFilteredFeeAccountQueryAsync(input, students.Select(student => student.Id));
+		var (rows, singleAccountStudents, rosterAccountStudents) = await BuildPayerRowsAsync(input, students, accounts, cancellationToken);
+		await PopulateBalancesAsync(input, rows, singleAccountStudents, rosterAccountStudents, cancellationToken);
+		return MapToDto(rows);
+	}
+
 	private async Task<(List<FeeCollectionRawRow> Rows, HashSet<Guid> SingleAccountStudents,
 		Dictionary<Guid, Guid>? RosterAccountStudents, int TotalCount)>
 		BuildPagedPayerRowsAsync(GetFeeCollectionSummaryInput input, CancellationToken cancellationToken)

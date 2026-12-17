@@ -22,7 +22,8 @@ public class RoleDeletionTestFactory : ShikshaMitraApiTestFactory
 {
 	protected override bool InitializeTestData => false;
 
-	public async Task<(Guid TenantId, Guid RoleId)> SeedAsync(int users = 0, bool employee = false, bool archived = false)
+	public async Task<(Guid TenantId, Guid RoleId)> SeedAsync(int users = 0, bool employee = false, bool archived = false,
+		string roleName = "Intern Teacher", bool isDefault = false)
 	{
 		using var scope = Services.CreateScope();
 		var services = scope.ServiceProvider;
@@ -31,7 +32,7 @@ public class RoleDeletionTestFactory : ShikshaMitraApiTestFactory
 		var tenant = await services.GetRequiredService<ITenantManager>().CreateAsync("role-delete-" + Guid.NewGuid().ToString("N"));
 		await services.GetRequiredService<IRepository<Tenant, Guid>>().InsertAsync(tenant);
 		using var currentTenant = services.GetRequiredService<ICurrentTenant>().Change(tenant.Id);
-		var role = new IdentityRole(Guid.NewGuid(), "Intern Teacher", tenant.Id);
+		var role = new IdentityRole(Guid.NewGuid(), roleName, tenant.Id) { IsDefault = isDefault };
 		await services.GetRequiredService<IIdentityRoleRepository>().InsertAsync(role);
 		Guid? linkedUser = null;
 		for (var i = 0; i < users; i++)

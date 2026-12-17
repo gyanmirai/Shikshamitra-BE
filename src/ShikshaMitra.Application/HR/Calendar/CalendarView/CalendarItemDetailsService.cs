@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.Groups;
 using ShikshaMitra.Application.Contracts.HR.Calendar.CalendarView;
@@ -22,6 +23,7 @@ public class CalendarItemDetailsService(
 	IHolidayRepository holidayRepository,
 	IRepository<EventType, Guid> eventTypeRepository,
 	IHolidayTypeRepository holidayTypeRepository,
+	CalendarViewVisibilityService visibilityService,
 	IGroupAppService groupAppService) : ApplicationService, ITransientDependency
 {
 	public async Task<CalendarItemDetailsDto> GetItemDetailsAsync(Guid itemId)
@@ -29,16 +31,28 @@ public class CalendarItemDetailsService(
 		var eventEntity = await eventRepository.FindAsync(itemId);
 		if (eventEntity != null)
 		{
+			await EnsureAudienceVisibilityAsync(itemId, eventEntity.AcademicYearId, eventEntity.AudienceIds);
 			return await MapEventToDetailsAsync(eventEntity);
 		}
 
 		var holiday = await holidayRepository.FindAsync(itemId);
 		if (holiday != null)
 		{
+			await EnsureAudienceVisibilityAsync(itemId, holiday.AcademicYearId, holiday.AudienceIds);
 			return await MapHolidayToDetailsAsync(holiday);
 		}
 
 		throw new EntityNotFoundException(typeof(CalendarItemDetailsDto), itemId);
+	}
+
+	private async Task EnsureAudienceVisibilityAsync(Guid itemId, Guid academicYearId, IReadOnlyCollection<Guid> audienceIds)
+	{
+		if (audienceIds.Count == 0)
+			return;
+
+		var visibility = await visibilityService.ResolveAsync(academicYearId);
+		if (!CalendarViewVisibilityService.CanView(visibility, audienceIds))
+			throw new EntityNotFoundException(typeof(CalendarItemDetailsDto), itemId);
 	}
 
 	private async Task<CalendarItemDetailsDto> MapEventToDetailsAsync(Event eventEntity)
@@ -101,7 +115,7 @@ public class CalendarItemDetailsService(
 		};
 	}
 
-	private async Task<int> CountAudienceMembersAsync(System.Collections.Generic.IEnumerable<Guid> audienceIds)
+	private async Task<int> CountAudienceMembersAsync(IEnumerable<Guid> audienceIds)
 	{
 		var audienceCount = 0;
 		foreach (var audienceId in audienceIds)

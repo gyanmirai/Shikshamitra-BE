@@ -43,6 +43,7 @@ public class PortalTimetableAppService(
     IRepository<SubstitutionRequest, Guid> substitutions)
     : ApplicationService, IPortalTimetableAppService
 {
+    private const string InvalidContext = "Academic:PortalTimetable:InvalidContext";
     private static readonly TimeZoneInfo SchoolZone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
 
     public async Task<PortalTimetableContextDto> GetContextAsync(Guid? studentId = null, Guid? academicYearId = null)
@@ -115,28 +116,30 @@ public class PortalTimetableAppService(
         var roomIds = timetable.Slots.SelectMany(x => x.Subjects).Where(x => x.RoomId.HasValue).Select(x => x.RoomId!.Value).Distinct().ToArray();
         var roomMap = (await rooms.GetListAsync(x => Enumerable.Contains(roomIds, x.Id))).ToDictionary(x => x.Id);
         var student = await ResolveStudentAsync(context.Student.Id);
-        var calendarIds = (await calendars.GetListAsync(x => x.Status == CalendarStatus.Published &&
-            x.AcademicYearId == input.AcademicYearId && x.AcademicMediumId == student.AcademicMediumId)).Select(x => x.Id).ToArray();
         var start = input.FromDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         var end = input.ToDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var days = await calendarDays.GetListAsync(x => Enumerable.Contains(calendarIds, x.AcademicCalendarId) &&
-            x.Status == CalendarDayStatus.Active && x.Date >= start && x.Date < end &&
-            (x.AppliesToAll || (x.StandardId == standardId && (!x.DivisionId.HasValue || x.DivisionId == divisionId))));
+        var dayQuery = from day in await calendarDays.GetQueryableAsync()
+                       join calendar in await calendars.GetQueryableAsync() on day.AcademicCalendarId equals calendar.Id
+                       where day.TenantId == CurrentTenant.Id && calendar.TenantId == CurrentTenant.Id &&
+                           calendar.Status == CalendarStatus.Published && calendar.AcademicMediumId == student.AcademicMediumId &&
+                           (!calendar.AcademicYearId.HasValue || calendar.AcademicYearId == input.AcademicYearId) &&
+                           day.Status == CalendarDayStatus.Active && day.Date >= start && day.Date < end &&
+                           day.Date >= calendar.StartDate.Date && day.Date <= calendar.EndDate.Date &&
+                           (day.AppliesToAll || day.StandardId == standardId && (!day.DivisionId.HasValue || day.DivisionId == divisionId))
+                       select day;
+        var days = await AsyncExecuter.ToListAsync(dayQuery);
         var changes = await substitutions.GetListAsync(x => x.TimetableId == timetable.Id && x.AcademicYearId == input.AcademicYearId &&
             x.StandardId == standardId && x.DivisionId == divisionId && x.Date >= start && x.Date < end &&
-            x.SubstituteTeacherId.HasValue && x.ConflictStatus != SubstitutionConflictStatus.HardBlock &&
-            (x.Status == SubstitutionStatus.Acknowledged || x.Status == SubstitutionStatus.Completed ||
-                (x.Status == SubstitutionStatus.Assigned && !x.AcknowledgementRequired)));
+            x.SubstituteTeacherId.HasValue);
         foreach (var day in result.Days)
         {
             var exceptions = days.Where(x => DateOnly.FromDateTime(x.Date) == day.Date).ToList();
-            var closure = exceptions.FirstOrDefault(x => x.DayType is DayType.Holiday or DayType.Vacation or DayType.EmergencyClosure);
-            if (closure != null) { day.IsWorkingDay = false; day.DayType = "holiday"; day.DayTitle = closure.Title; continue; }
-            if (!day.IsWorkingDay) { day.DayType = "nonWorkingDay"; continue; }
-            day.DayTitle = exceptions.FirstOrDefault()?.Title;
-            if (exceptions.Any(x => x.DayType == DayType.HalfDay)) day.DayType = "halfDay";
-            else if (exceptions.Any(x => x.DayType == DayType.Event)) day.DayType = "event";
-            var dayIndex = ((int)day.Date.DayOfWeek + 6) % 7;
+            var effectiveDay = EffectiveTimetableDay.Resolve(exceptions, day.IsWorkingDay, InvalidContext);
+            day.IsWorkingDay = effectiveDay.IsWorkingDay;
+            day.DayTitle = effectiveDay.Title;
+            day.DayType = effectiveDay.Type ?? day.DayType;
+            if (!day.IsWorkingDay) continue;
+            var dayIndex = (int)EffectiveTimetableDay.Weekday(day.Date);
             var slots = timetable.Slots.Where(x => (int)x.Day == dayIndex).OrderBy(x => x.StartTime).ThenBy(x => x.Sequence);
             foreach (var slot in slots)
             {
@@ -159,13 +162,11 @@ public class PortalTimetableAppService(
                         period.Teacher = new() { Id = teacher.Id, Name = teacher.EmployeeName };
                     if (item.RoomId.HasValue && roomMap.TryGetValue(item.RoomId.Value, out var room))
                         period.Room = new() { Id = room.Id, Name = room.RoomName };
-                    var replacements = changes.Where(x => DateOnly.FromDateTime(x.Date) == day.Date &&
-                        x.TimetableSlotId == slot.Id && x.TimetableSlotSubjectId == item.Id && x.SubjectId == item.SubjectId &&
-                        x.StartTime == slot.StartTime && x.EndTime == slot.EndTime).ToList();
-                    if (replacements.Count > 1) throw Invalid("The timetable has conflicting confirmed substitutions.");
-                    if (replacements.Count == 1)
+                    var change = EffectiveTimetableDay.ConfirmedFullPeriod(changes.Where(duty =>
+                        DateOnly.FromDateTime(duty.Date) == day.Date && EffectiveTimetableDay.IsForAssignment(duty, slot, item)),
+                        slot, InvalidContext);
+                    if (change != null)
                     {
-                        var change = replacements[0];
                         period.ReplacementTeacher = new() { Id = change.SubstituteTeacherId!.Value, Name = change.SubstituteTeacherName ?? string.Empty };
                         if (change.AssignedRoomId.HasValue) period.Room = new() { Id = change.AssignedRoomId.Value, Name = change.AssignedRoomName ?? string.Empty };
                         period.Status = "substituted";
@@ -178,12 +179,9 @@ public class PortalTimetableAppService(
                 if (!day.Periods.Any(x => x.StartDateTime == At(day.Date, slot.StartTime) && x.EndDateTime == At(day.Date, slot.EndTime)))
                     day.Periods.Add(Break(slot.Id, slot.StartTime, slot.EndTime, slot.BreakType, day.Date));
             day.Periods = day.Periods.OrderBy(x => x.StartDateTime).ThenBy(x => x.PeriodId).ToList();
-            foreach (var halfDay in exceptions.Where(x => x.DayType == DayType.HalfDay))
-            {
-                if (!halfDay.StartTime.HasValue || !halfDay.EndTime.HasValue || halfDay.EndTime <= halfDay.StartTime)
-                    throw Invalid("A published half day has invalid working hours.");
-                day.Periods.RemoveAll(x => x.StartDateTime.TimeOfDay < halfDay.StartTime.Value || x.EndDateTime.TimeOfDay > halfDay.EndTime.Value);
-            }
+            if (effectiveDay.Type == "halfDay")
+                day.Periods.RemoveAll(period => !effectiveDay.Contains(
+                    TimeOnly.FromTimeSpan(period.StartDateTime.TimeOfDay), TimeOnly.FromTimeSpan(period.EndDateTime.TimeOfDay)));
             foreach (var period in day.Periods)
                 if (period.Status != "substituted") period.Status = SchoolNow() >= period.EndDateTime ? "completed" :
                     SchoolNow() >= period.StartDateTime ? "ongoing" : "scheduled";
@@ -197,16 +195,12 @@ public class PortalTimetableAppService(
     }
 
     private DateTimeOffset SchoolNow() => TimeZoneInfo.ConvertTime(new DateTimeOffset(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc)), SchoolZone);
-    private static DateTimeOffset At(DateOnly date, TimeOnly time)
-    {
-        var local = date.ToDateTime(time, DateTimeKind.Unspecified);
-        return new(local, SchoolZone.GetUtcOffset(local));
-    }
+    private static DateTimeOffset At(DateOnly date, TimeOnly time) => EffectiveTimetableDay.At(date, time);
     private static PortalTimetablePeriodDto Break(Guid id, TimeOnly start, TimeOnly end, BreakType? type, DateOnly date) => new()
     {
         PeriodId = id, PeriodType = "break", BreakType = type?.ToString().ToLowerInvariant(),
         Title = type == global::ShikshaMitra.Academic.Timetable.BreakType.Lunch ? "Lunch Break" : "Short Break",
         StartDateTime = At(date, start), EndDateTime = At(date, end)
     };
-    private static BusinessException Invalid(string reason) => new BusinessException("Academic:PortalTimetable:InvalidContext").WithData("Reason", reason);
+    private static BusinessException Invalid(string reason) => new BusinessException(InvalidContext).WithData("Reason", reason);
 }

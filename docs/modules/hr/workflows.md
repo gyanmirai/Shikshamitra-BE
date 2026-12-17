@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-11-06
+updated_on: 2026-12-15
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -87,7 +87,20 @@ Leave workflows use policy rules and affect payroll:
 | Leave center | Show balances, history, and request state for one employee | Accrued days, remaining days, unlimited unpaid display, and negative-balance rules |
 | Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
 
+Submission takes the tenant payroll write lock before checking overlap and available days.
+Approvals, rejections and cancellations acquire the same lock before reading the current request state.
+Pending requests appear separately from used days.
+Approval rechecks the available balance after any competing transaction commits.
+
+Policy assignment confirmation binds the reviewer, tenant, target, selected assignment version and proposed changes to the reviewed impact.
+Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.
+Run `LeaveRequestConcurrencyPostgres_Tests` with `PAYROLL_TEST_POSTGRES` pointing to a dedicated empty loopback `payroll_tests_*` database to verify these workflows through HTTP.
+
 Encashment requires a valid basis for the affected payroll month.
+The daily amount uses the gross on the latest approved compensation revision effective for the posting month, divided by that month’s payroll basis days.
+A later revision number wins when the effective months match.
+Temporary earnings and legacy recurring components do not determine this amount.
+A missing or nonpositive approved gross blocks the settlement with `payroll_gross_missing`.
 A missing manual basis blocks the settlement with `payroll_basis_missing` and no adjustment is posted.
 The affected payroll policy must be corrected before refreshing and finalizing the settlement.
 Finalization compares the supplied review token against the saved preview and the recalculated staff outcomes under the tenant's payroll write lock.
@@ -122,7 +135,9 @@ Eligible components with zero earned wages produce zero employee and employer PF
 Update the affected salary structure to match its assigned PF rule, then run a fresh preview and review before locking or finalizing.
 The same blocker applies to correction approval.
 
-New preview runs store calculation version `3` in `ExtraProperties`, and an absent version is `0`.
+New preview runs store calculation version `4` in `ExtraProperties`, and an absent version is `0`.
+Version `4` selects Professional Tax and usable PF rules on the first day of the payroll month across salary previews and payroll.
+A rule that starts after day one first applies in a later payroll month if it remains effective then.
 Version `3` counts approved unpaid leave as attendance evidence while preserving its zero payable units.
 Obsolete queued/running previews are superseded, and old completed previews cannot be reused, reviewed, or locked as current payroll.
 A replacement preview requires review of the new generation.
@@ -259,6 +274,35 @@ Regeneration is required before reviewing or locking superseded results.
 Registration pending permits salary preparation, payroll locking and payslip finalization.
 Eligible employee and employer contributions apply before identifiers are available; adding identifiers later does not change amounts.
 
+## Payroll preview worker timings
+
+After committing a result or scheduling a retry, the worker logs `PreviewStatus`, `PreviewCategory`, `RosterBand`, `Attempt` and `ElapsedMs`.
+Duration starts at worker entry, includes lock waits and the database commit, and excludes queue delay.
+The roster bands are 0-50, 51-250, 251-1000 and 1001+ scoped employees.
+Attempt counts started calculations and may be zero when setup fails before calculation.
+The event omits identifiers, payroll values, exception details and exact roster size.
+Terminal replays, workers that lost ownership and uncommitted writes produce no new outcome.
+Use the authorized school workspace to confirm individual run state.
+
+An unexpected processing exception produces a separate diagnostic containing only `ExceptionType` and the worker's W3C `TraceId`.
+Use that trace to find related database or runtime diagnostics in the authorized log sink.
+Keep trace IDs out of metric labels.
+An exception alone does not prove the run failed, because a retry or another worker may finish it.
+Provider failures cannot prevent retry scheduling or change a committed outcome, so missing logs require verification against the run state.
+If a logging provider throws, the worker marks the current activity with `PayrollPreview.LogWriteFailed` without invoking that provider again.
+
+| PreviewStatus | Interpretation |
+| --- | --- |
+| SUCCEEDED | The generation committed. Compare first-attempt duration within the same roster band. |
+| QUEUED | A retry was scheduled. Count separately from new submissions and completed runs. |
+| SUPERSEDED | The input, calculation version or scope became stale. Check the current generation before reviewing. |
+| FAILED | Review the authorized run status and retry history. |
+
+Categories distinguish NONE, STALE, UNAVAILABLE and PROCESSING without recording raw error text.
+If preview latency increases, compare p95 and sample counts for successful first attempts in the same band and release.
+Check retry volume and queue age separately, then inspect worker CPU, database lock waits and the approved-revision query plan.
+Repeat the [local PostgreSQL comparison](testing.md) with comparable CPU limits and data before attributing a slowdown to a release.
+
 ## Issued payslip documents and delivery
 
 The [payslip acceptance specification](references/payslip-design.md) owns the completion requirements and remaining work.
@@ -286,6 +330,12 @@ Direct payslip issuance and manual Send/Resend retain GenerateSalarySlip.Add as 
 Concurrent workers serialize under the tenant fence.
 Provider acceptance is recorded separately from inbox delivery.
 Processing attempts receive a delayed recovery job; an ambiguous crash or SMTP failure becomes UNCERTAIN without an automatic resend.
+Each committed terminal transition emits a structured delivery event with `DeliveryStatus`, `DeliveryCategory`, `Automatic` and `ElapsedMs`.
+Duration covers this worker invocation, including lock waits and provider work, and excludes queue time.
+Count `UNCERTAIN` separately from `FAILED` and compare provider acceptance with delivery history before considering a manual resend.
+Provider acceptance does not confirm inbox receipt.
+Use authorized school history for individual investigations.
+The event fields omit addresses, document details and user identifiers.
 Delivery failure does not roll back finalized payroll.
 Only successfully issued employees in a partially successful lock receive automatic delivery intents.
 Changing automatic email does not cancel previously committed intents; subsequent issuance uses the saved setting.
@@ -383,3 +433,20 @@ No historical attendance or payroll is recalculated.
 Before reopening writes, rollback uses the verified pre-cutover backup and previous application versions.
 After reopening writes, use a reviewed forward repair; the migration intentionally refuses destructive Down execution.
 The migrator needs permission to install the `btree_gist` extension if it is absent. On Azure Database for PostgreSQL Flexible Server, add `btree_gist` to the server's `azure.extensions` allowlist before running the cutover migration; keep any extensions already allowed. This is a server parameter, not a database migration setting. After the parameter change takes effect, rerun DbMigrator so it can install the extension and create the non-overlap constraint.
+
+## Run a staff appraisal
+
+1. Choose an academic year, a unique cycle name and a period within the year.
+2. Define 1 to 20 criteria with positive integer percentage weights totalling 100 and assign up to 100 distinct employees to named reviewers.
+3. Launch to freeze the terms and open self-reflection immediately.
+   Dates describe the assessment period, so late responses remain possible.
+4. After reflection, the reviewer supplies evidence and a 1 to 5 rating for every criterion, feedback and a development plan.
+   A manager may change the reviewer with a reason before ratings are submitted.
+5. An independent manager publishes the result.
+   The score is the sum of each rating multiplied by its percentage weight divided by 100.
+6. The employee acknowledges receipt or raises a reasoned dispute.
+   An independent resolver records the decision and may replace the complete rating set while retaining the original.
+
+Use [CBSE SQAAF section 3.1.3](https://cbseacademic.nic.in/web_material/Circulars/2023/SQAA_Framework_Apr2023.pdf#page=147) and [Gujarat quality and assessment guidance](https://samagrashiksha.ssagujarat.org/en/Quality-Education,-Assessment-Monitoring) as inputs to school policy.
+The examples do not constitute board certification or a prescribed GSEB formula.
+Coaching notes, CPD credits, salary decisions and retired appraisal records remain separate.

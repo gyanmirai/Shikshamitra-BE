@@ -264,9 +264,19 @@ public partial class FeeRefundAppService
 		public HashSet<Guid>? ReviewableIds { get; init; }
 	}
 
+	private bool IsRefundRequester(FeeRefundRequest request) =>
+		CurrentUser.Id is Guid actorId && (request.CreatorId ?? request.SubmittedByUserId) == actorId;
+
+	private async Task<bool> IsRefundReviewableAsync(FeeRefundRequest request, RefundActionCheckCache? cache = null) =>
+		cache?.ReviewableIds?.Contains(request.Id) ??
+		await AsyncExecuter.AnyAsync((await GetReviewableRefundIdsAsync(request.AcademicYearId)).Where(id => id == request.Id));
+
 	private async Task FilterAvailableActionsAsync(FeeRefundRequest request, FeeRefundRequestDto dto,
 		RefundActionCheckCache? cache = null)
 	{
+		bool? reviewable = null;
+		async Task<bool> ReviewableAsync() => reviewable ??= await IsRefundReviewableAsync(request, cache);
+
 		async Task<bool> GrantedAsync(string permission)
 		{
 			if (cache != null && cache.Grants.TryGetValue(permission, out var granted)) return granted;
@@ -295,18 +305,13 @@ public partial class FeeRefundAppService
 		var filtered = new List<string>();
 		foreach (var action in dto.AvailableActions)
 		{
-			if (action == "edit" && !request.CanEdit) continue;
 			if (!required.TryGetValue(action, out var permission) ||
 				!await GrantedAsync(permission)) continue;
+			if (action == "edit" && (!request.CanEdit ||
+				(request.WorkflowVersion == 1 && !IsRefundRequester(request) && !await ReviewableAsync()))) continue;
 			if (action == "approve" && request.WorkflowVersion == 1 && request.RefundMethod == "Cash" &&
 				!await GrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process)) continue;
-			if (action is "approve" or "reject" or "startReview")
-			{
-				var canReview = cache?.ReviewableIds?.Contains(request.Id) ??
-					await AsyncExecuter.AnyAsync((await GetReviewableRefundIdsAsync(request.AcademicYearId))
-						.Where(id => id == request.Id));
-				if (!canReview) continue;
-			}
+			if ((action is "approve" or "reject" or "startReview") && !await ReviewableAsync()) continue;
 			if ((action == "confirmPayout" || action == "failPayout") &&
 				request.Settlements.LastOrDefault()?.InitiatedByUserId == CurrentUser.Id &&
 				(action == "failPayout" || request.RefundMethod != "Cash")) continue;
@@ -369,9 +374,12 @@ public partial class FeeRefundAppService
 		var canProcess = canApprove && await AuthorizationService.IsGrantedAsync(
 			ShikshaMitraSubmodulePermissions.Finance.Fees_Refund.Process);
 		var scope = await financeReviewerAccessService.GetReportingScopeAsync();
+		// Use the recorded creator for ordinary version 1 refunds, including rows edited before submitter preservation.
 		requests = requests.Where(request => (request.RefundPolicyVersionId.HasValue || request.ConcessionRequestId.HasValue) &&
 			request.CreatorId != scope.ActorId &&
-			request.SubmittedByUserId != scope.ActorId &&
+			(request.SubmittedByUserId != scope.ActorId ||
+			 (request.WorkflowVersion == 1 && request.CreatorId.HasValue && !request.ConcessionRequestId.HasValue &&
+			  !request.FinanceExternalSourceLinkId.HasValue)) &&
 			(request.Status == FeeRefundStatus.Submitted &&
 			 (canReject || (request.WorkflowVersion != 1 && canStart) ||
 			  (canApprove && (request.WorkflowVersion != 1 || request.RefundMethod != "Cash" || canProcess))) ||

@@ -1,0 +1,30 @@
+using System;
+using System.ComponentModel.DataAnnotations;
+using ShikshaMitra.Groups;
+using Volo.Abp.Application.Dtos;
+
+namespace ShikshaMitra.Application.Contracts.Groups;
+
+public sealed class GetGroupAudienceRosterDto : PagedResultRequestDto
+{
+    [StringLength(150)]
+    public string? Search { get; set; }
+
+    [EnumDataType(typeof(GroupMemberType))]
+    public GroupMemberType? MemberType { get; set; }
+
+    [Range(1, 100)]
+    public override int MaxResultCount { get; set; } = 25;
+}
+
+public sealed class GroupAudienceRosterMemberDto
+{
+    public Guid Id { get; init; }
+    public GroupMemberType MemberType { get; init; }
+    public string DisplayName { get; init; } = string.Empty;
+    public string? Identifier { get; init; }
+    public string? StandardName { get; init; }
+    public string? DivisionName { get; init; }
+    public string? Designation { get; init; }
+    public bool IsDirect { get; init; }
+}

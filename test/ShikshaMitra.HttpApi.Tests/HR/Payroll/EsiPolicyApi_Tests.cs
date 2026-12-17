@@ -90,12 +90,33 @@ public class EsiPolicyApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMit
 		(await Client.PostAsJsonAsync($"{Url}/{policy.Id}/versions", version)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		version.EffectiveFrom = new(2046, 8, 1);
 		var saved = await PostAndReadAsync<EsiPolicyDto>($"{Url}/{policy.Id}/versions", version);
+		saved.ConcurrencyStamp.ShouldNotBe(policy.ConcurrencyStamp);
+		var replay = await PostAndReadAsync<EsiPolicyDto>($"{Url}/{policy.Id}/versions", version);
+		replay.ConcurrencyStamp.ShouldBe(saved.ConcurrencyStamp);
+		replay.Versions.Count.ShouldBe(2);
+
 		version.IdempotencyKey = Guid.NewGuid(); version.EffectiveFrom = new(2046, 9, 1);
-		(await Client.PostAsJsonAsync($"{Url}/{policy.Id}/versions", version)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
-		(await Client.PostAsJsonAsync($"{Url}/{policy.Id}/archive", new { saved.ConcurrencyStamp, confirmed = true })).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		using var stale = await Client.PostAsJsonAsync($"{Url}/{policy.Id}/versions", version);
+		stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await stale.Content.ReadAsStringAsync()).ShouldContain("ESI_PREVIEW_STALE");
+
+		version.ConcurrencyStamp = saved.ConcurrencyStamp;
+		var successor = await PostAndReadAsync<EsiPolicyDto>($"{Url}/{policy.Id}/versions", version);
+		successor.ConcurrencyStamp.ShouldNotBe(saved.ConcurrencyStamp);
+		var persisted = (await GetAndReadAsync<List<EsiPolicyDto>>(Url)).Single(x => x.Id == policy.Id);
+		persisted.ConcurrencyStamp.ShouldBe(successor.ConcurrencyStamp);
+		persisted.Versions.Count.ShouldBe(3);
+
+		version.IdempotencyKey = Guid.NewGuid();
+		version.ConcurrencyStamp = persisted.ConcurrencyStamp;
+		using var overlap = await Client.PostAsJsonAsync($"{Url}/{policy.Id}/versions", version);
+		overlap.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await overlap.Content.ReadAsStringAsync()).ShouldContain("HR:Payroll:EsiPolicyVersionOverlap");
+
+		(await Client.PostAsJsonAsync($"{Url}/{policy.Id}/archive", new { persisted.ConcurrencyStamp, confirmed = true })).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		var all = await GetAndReadAsync<List<EsiPolicyDto>>(Url);
 		all.Single(x => x.Id == policy.Id).IsArchived.ShouldBeTrue();
-		all.Single(x => x.Id == policy.Id).Versions.Count.ShouldBe(2);
+		all.Single(x => x.Id == policy.Id).Versions.Count.ShouldBe(3);
 	}
 	private async Task<EsiPolicyDto> CreateAsync() => await PostAndReadAsync<EsiPolicyDto>(Url, Draft());
 	private static CreateEsiPolicyDto Draft() => new() { Name = "ESIC Test " + Guid.NewGuid().ToString("N")[..8], Code = "TEST_" + Guid.NewGuid().ToString("N").ToUpperInvariant(),

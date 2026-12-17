@@ -78,10 +78,31 @@ internal static class AdmissionFormInheritanceMetadataStore
 			if (source.FieldMappings.Select(mapping => mapping.SourceFieldCode.Trim().ToUpperInvariant()).Distinct().Count() != source.FieldMappings.Count ||
 				source.SectionPlacements.Select(placement => placement.SourceSectionCode.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != source.SectionPlacements.Count ||
 				source.Layouts.Select(layout => layout.FieldIdentity.Trim().ToUpperInvariant()).Distinct().Count() != source.Layouts.Count) throw InvalidPolicy();
+			if (source.SectionOrder is { } sections && !ValidLayoutOrder(sections) ||
+				!ValidRemovedSectionCodes(source.RemovedEmptySectionCodes) ||
+				!ValidRemovedSectionCodes(source.RemovedEmptyRegistrationSectionCodes) ||
+				source.FieldOrder is { } fields && (fields.Count > 500 ||
+					fields.Any(pair => !ValidLayoutKey(pair.Key) || pair.Value == null || !ValidLayoutOrder(pair.Value)) ||
+					fields.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Count ||
+					fields.Values.Sum(order => order.Count) > 2000 ||
+					fields.Values.SelectMany(order => order).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Values.Sum(order => order.Count)))
+				throw InvalidPolicy();
 		}
 	}
 
 	private static bool ValidSectionPlacementCode(string? code) => !string.IsNullOrWhiteSpace(code) && code.Length <= 128;
+
+	private static bool ValidRemovedSectionCodes(List<string>? codes) => codes == null ||
+		(codes.Count <= 500 && codes.All(ValidSectionPlacementCode) && codes.Distinct(StringComparer.OrdinalIgnoreCase).Count() == codes.Count);
+
+	private static bool ValidLayoutKey(string? key) =>
+		key is { Length: > 8 and <= 142 } &&
+		(key.StartsWith("inquiry:", StringComparison.OrdinalIgnoreCase) ||
+			key.StartsWith("registration:", StringComparison.OrdinalIgnoreCase)) &&
+		ValidSectionPlacementCode(key[(key.IndexOf(':') + 1)..]);
+
+	private static bool ValidLayoutOrder(List<string> order) => order.Count <= 500 &&
+		order.All(ValidLayoutKey) && order.Distinct(StringComparer.OrdinalIgnoreCase).Count() == order.Count;
 
 	public static string Identity(AdmissionFormDefinition form, AdmissionFormFieldDefinition field, Dictionary<string, string>? identities = null)
 	{

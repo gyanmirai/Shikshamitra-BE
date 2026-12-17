@@ -9,11 +9,11 @@ using System.Text.Json.Nodes;
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 /// <summary>Composes one applicant's source schema; never mutates either published definition.</summary>
-public static class AdmissionFormInheritanceComposer
+public static partial class AdmissionFormInheritanceComposer
 {
 	public static AdmissionFormInheritanceComposition Compose(
 		AdmissionFormSchema registration, AdmissionFormSchema? inquiry, AdmissionFormInheritancePolicy policy,
-		int? coreFieldPolicyVersion = null, bool allowMissingPlacementSections = false)
+		int? coreFieldPolicyVersion = null, bool allowMissingPlacementSections = false, bool includeEmptyInquirySections = false)
 	{
 		var result = new AdmissionFormInheritanceComposition { Definition = Clone(registration) };
 		if (!policy.Enabled || inquiry == null) return result;
@@ -274,7 +274,16 @@ public static class AdmissionFormInheritanceComposer
 				section.StepVisibilityRuleJson = null;
 			}
 		}
+		ApplyQuestionOrder(result, sourcePolicy, authoredEmptySections, includeEmptyInquirySections);
 		OrderSections(result.Definition, result.InquiryContextSections, sourceSectionIds, authoredEmptySections, movedSectionOrders, useRegistrationSteps);
+		ApplySectionOrder(result, sourcePolicy);
+		if (sourcePolicy.RemovedEmptyRegistrationSectionCodes is { Count: > 0 } removed)
+		{
+			var removedCodes = removed.ToHashSet(StringComparer.OrdinalIgnoreCase);
+			result.Definition.Sections.RemoveAll(section => section.SourceSectionCode == null &&
+				section.Fields.Count == 0 && removedCodes.Contains(section.Code) &&
+				result.InquiryContextSections.All(context => context.Id != section.Id));
+		}
 		result.Definition.SupportedLanguages = languages;
 		return result;
 	}
@@ -409,7 +418,7 @@ public static class AdmissionFormInheritanceComposer
 		// A source-only section can live entirely in the immutable context payload.
 		// Order the complete presentation union, then apply the same metadata to both faces
 		// of a mixed section without adding context fields to editable Registration.
-		var allSource = source.Concat(contextSections).ToList();
+		var allSource = source.Concat(contextSections.Where(section => sourceSectionIds.Contains(section.Id))).ToList();
 		var sourceGroups = allSource.GroupBy(section => section.Id)
 			.OrderBy(group => group.Min(section => section.DisplayOrder)).ToList();
 		var registration = definition.Sections.Where(section => !sourceSectionIds.Contains(section.Id) &&
@@ -417,7 +426,8 @@ public static class AdmissionFormInheritanceComposer
 			.OrderBy(section => section.DisplayOrder).ToList();
 		var orderedSections = sourceGroups.Where(group => !movedSectionOrders.ContainsKey(group.Key))
 			.Cast<IEnumerable<AdmissionFormSchemaSection>>()
-			.Concat(registration.Select(section => new[] { section }))
+			.Concat(registration.Select(section => new[] { section }
+				.Concat(contextSections.Where(context => context.Id == section.Id))))
 			.Concat(sourceGroups.Where(group => movedSectionOrders.ContainsKey(group.Key)).OrderBy(group => movedSectionOrders[group.Key]));
 		var sectionOrder = 0;
 		foreach (var group in orderedSections)
@@ -437,6 +447,8 @@ public static class AdmissionFormInheritanceComposer
 				foreach (var section in group) section.StepDisplayOrder = stepOrder;
 				stepOrder++;
 			}
+		foreach (var context in contextSections.Where(section => !sourceSectionIds.Contains(section.Id)))
+			context.StepDisplayOrder = registration.Find(section => section.Id == context.Id)?.StepDisplayOrder;
 	}
 
 	private static string? CombineVisibilityRules(string? section, string? step)

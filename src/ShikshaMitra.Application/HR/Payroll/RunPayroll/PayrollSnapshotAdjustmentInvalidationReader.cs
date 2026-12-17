@@ -71,7 +71,7 @@ public class PayrollSnapshotAdjustmentInvalidationReader(
 			adjustment.MonthYear,
 			adjustment.EmployeeId,
 			adjustment.Name,
-			(decimal)adjustment.Amount,
+			adjustment.Amount,
 			adjustment.IsEarning,
 			adjustment.Reason,
 			adjustment.Description,

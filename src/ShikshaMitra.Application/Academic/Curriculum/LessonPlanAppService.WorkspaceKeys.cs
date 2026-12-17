@@ -20,9 +20,10 @@ public partial class LessonPlanAppService
         var teacherIds = keys.Select(key => key.TeacherId).Distinct().ToArray();
         var reviewerIds = keys.Where(key => key.ReviewerId.HasValue).Select(key => key.ReviewerId!.Value).Distinct().ToArray();
         var teachers = await AsyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync())
-            .Where(employee => teacherIds.Contains(employee.Id) || (employee.UserId.HasValue && reviewerIds.Contains(employee.UserId.Value)))
+            .Where(employee => Enumerable.Contains(teacherIds, employee.Id) ||
+                (employee.UserId.HasValue && Enumerable.Contains(reviewerIds, employee.UserId.Value)))
             .Select(employee => new LessonEmployeeName(employee.Id, employee.UserId, employee.FirstName, employee.LastName)));
-        var users = await AsyncExecuter.ToListAsync((await identityUserRepository.GetQueryableAsync()).Where(user => reviewerIds.Contains(user.Id))
+        var users = await AsyncExecuter.ToListAsync((await identityUserRepository.GetQueryableAsync()).Where(user => Enumerable.Contains(reviewerIds, user.Id))
             .Select(user => new LessonIdentityName(user.Id, user.Name, user.Surname, user.UserName)));
         var standards = await AsyncExecuter.ToListAsync((await standardRepository.GetQueryableAsync()).Where(row => query.Any(plan => plan.StandardId == row.Id)).Select(row => new { row.Id, row.Name }));
         var divisions = await AsyncExecuter.ToListAsync((await divisionRepository.GetQueryableAsync()).Where(row => query.Any(plan => plan.DivisionId == row.Id)).Select(row => new { row.Id, row.Name }));

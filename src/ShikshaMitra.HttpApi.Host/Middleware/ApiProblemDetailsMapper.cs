@@ -4,6 +4,7 @@ using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.Security.Roles;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.Finance.Fees.Collections;
 using ShikshaMitra.Domain.Finance.Policies;
@@ -43,6 +44,10 @@ public static class ApiProblemDetailsMapper
 				Library.LibraryErrorCodes.StockVerificationInvalidState or Library.LibraryErrorCodes.StockVerificationDecisionsRequired => StatusCodes.Status409Conflict,
 				Library.LibraryErrorCodes.CatalogueRevisionChanged => StatusCodes.Status409Conflict,
 			Academic.Curriculum.ElectivePreferenceErrorCodes.Conflict => StatusCodes.Status409Conflict,
+			Transport.TransportFareRuleErrorCodes.PeriodChanged or Transport.TransportPricingModelErrorCodes.AlreadyLocked or
+				Transport.TransportErrorCodes.VehicleTypeInUse or Transport.TransportErrorCodes.VehicleDocumentInUse or
+				Transport.TransportErrorCodes.ServiceTypeInUse or Transport.TransportErrorCodes.FuelTypeInUse or
+				Transport.TransportErrorCodes.ServiceTypeNotAvailable or Transport.TransportErrorCodes.ServiceTypeUsageUnknown => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionJourneyResumeErrorCodes.Conflict => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionFormCorrectionErrorCodes.Conflict => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Conflict => StatusCodes.Status409Conflict,
@@ -58,6 +63,7 @@ public static class ApiProblemDetailsMapper
 			StudentRollNumberErrorCodes.StalePreview or StudentRollNumberErrorCodes.InvalidState => StatusCodes.Status409Conflict,
 			StudentRollNumberErrorCodes.AdminRequired or StudentRollNumberErrorCodes.ApproverRequired => StatusCodes.Status403Forbidden,
 			RoleErrorCodes.AssignedToUsers or RoleErrorCodes.ReferencedByEmployees => StatusCodes.Status409Conflict,
+			UserScopeErrorCodes.ManualAcademicScopeChanged => StatusCodes.Status409Conflict,
 			TenantSettingsDomainErrorCodes.DuplicateStandardName or
 			TenantSettingsDomainErrorCodes.EducationBoardInUse or
 			TenantSettingsDomainErrorCodes.DuplicateDivisionName or
@@ -101,7 +107,7 @@ public static class ApiProblemDetailsMapper
 			Finance.Accounts.Reconciliation.ReconciliationErrorCodes.AlreadyRejected or
 			Finance.Accounts.Reconciliation.ReconciliationErrorCodes.TerminalStatus => StatusCodes.Status409Conflict,
 			HRErrorCodes.WorkShiftReferenced or HRErrorCodes.ShiftAssignmentProtected => StatusCodes.Status409Conflict,
-			TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
+			AppraisalErrors.Conflict or TeacherPilotErrors.Conflict or TeacherPilotErrors.Paused => StatusCodes.Status409Conflict,
 			HRErrorCodes.PayrollPreviewStale or HRErrorCodes.PayrollPreviewNotReady => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveYearEndSettlementReviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveYearEndSettlementScopeRequired => StatusCodes.Status403Forbidden,

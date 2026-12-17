@@ -38,23 +38,34 @@ public partial class ExamResultAppService(
     IRepository<Standard, Guid> standardRepository,
     IRepository<Division, Guid> divisionRepository,
     IUserScopeService userScopeService,
-    ExamPrimaryTeacherAccessService examPrimaryTeacherAccessService) : ApplicationService, IExamResultAppService
+    ExamPrimaryTeacherAccessService examPrimaryTeacherAccessService,
+    IRepository<ReportCardTemplate, Guid> reportCardTemplateRepository,
+    IRepository<ReportCardTemplateRevision, Guid> reportCardTemplateRevisionRepository) : ApplicationService, IExamResultAppService
 {
     // ─────────────────────────────────────────────────────────────────────────
     // Readiness check
     // ─────────────────────────────────────────────────────────────────────────
 
     [Authorize(ShikshaMitraSubmodulePermissions.Academics.Examination_ResultCreation.View)]
-    public async Task<ResultReadinessDto> GetReadinessAsync(Guid examId, Guid divisionId)
+    public async Task<ResultReadinessDto> GetReadinessAsync(Guid examId, Guid divisionId, bool includeSubjectProgress = false)
     {
         var exam = await GetScopedExamAsync(examId, divisionId);
         var students = await AsyncExecuter.ToListAsync((await studentRepository.GetQueryableAsync())
             .Where(student => student.DivisionId == divisionId && student.Status == StudentLifeCycleStatusEnum.Enrolled && !student.IsDeleted)
             .Select(student => student.Id));
         var applicableSubjects = await subjectApplicabilityResolver.ResolveAsync(exam, students, readOnly: true);
-        var marks = await AsyncExecuter.ToListAsync((await examMarkRepository.GetQueryableAsync())
-            .Where(mark => mark.ExamId == examId && mark.DivisionId == divisionId)
-            .Select(mark => new { mark.StudentId, mark.SubjectId }).Distinct());
+        var marksQuery = (await examMarkRepository.GetQueryableAsync()).Where(mark =>
+            mark.ExamId == examId && mark.DivisionId == divisionId &&
+            (mark.MarksObtained.HasValue || mark.IsAbsent || mark.AttendanceStatus != ExamAttendanceStatus.Present));
+        if (includeSubjectProgress)
+        {
+            var progressMarks = await AsyncExecuter.ToListAsync(marksQuery.Select(mark => new ProgressMark(
+                mark.StudentId, mark.SubjectId, mark.AttendanceStatus, mark.IsAbsent)));
+            return await GetReadinessAsync(exam, divisionId, applicableSubjects,
+                progressMarks.Select(mark => (mark.StudentId, mark.SubjectId)), progressMarks);
+        }
+
+        var marks = await AsyncExecuter.ToListAsync(marksQuery.Select(mark => new { mark.StudentId, mark.SubjectId }));
         return await GetReadinessAsync(exam, divisionId, applicableSubjects, marks.Select(mark => (mark.StudentId, mark.SubjectId)));
     }
 
@@ -71,10 +82,13 @@ public partial class ExamResultAppService(
     }
 
     private Task<ResultReadinessDto> GetReadinessAsync(Exam exam, Guid divisionId, ResultInputs inputs)
-        => GetReadinessAsync(exam, divisionId, inputs.ApplicableSubjectIdsByStudent, inputs.Marks.Select(mark => (mark.StudentId, mark.SubjectId)));
+        => GetReadinessAsync(exam, divisionId, inputs.ApplicableSubjectIdsByStudent, inputs.Marks
+            .Where(mark => mark.MarksObtained.HasValue || mark.IsAbsent || mark.AttendanceStatus != ExamAttendanceStatus.Present)
+            .Select(mark => (mark.StudentId, mark.SubjectId)));
 
     private async Task<ResultReadinessDto> GetReadinessAsync(Exam exam, Guid divisionId,
-        Dictionary<Guid, HashSet<Guid>> applicableSubjectIdsByStudent, IEnumerable<(Guid StudentId, Guid SubjectId)> marks)
+        Dictionary<Guid, HashSet<Guid>> applicableSubjectIdsByStudent, IEnumerable<(Guid StudentId, Guid SubjectId)> marks,
+        IReadOnlyList<ProgressMark>? progressMarks = null)
     {
         var examId = exam.Id;
         var checks = new List<ReadinessCheckDto>();
@@ -93,24 +107,24 @@ public partial class ExamResultAppService(
         });
 
         // Check 2: All marks published/locked
-        var workflowStates = await workflowStateRepository.GetListAsync(
-            s => s.ExamId == examId && s.DivisionId == divisionId);
+        var workflowStates = await AsyncExecuter.ToListAsync((await workflowStateRepository.GetQueryableAsync())
+            .Where(state => state.ExamId == examId && state.DivisionId == divisionId)
+            .Select(state => new { state.SubjectId, state.Status }));
         var verifiedSubjectIds = workflowStates
             .Where(s => s.Status == ExamMarksWorkflowStatus.Published && requiredSubjectIds.Contains(s.SubjectId))
             .Select(s => s.SubjectId)
             .ToHashSet();
         var verifiedCount = verifiedSubjectIds.Count;
         var totalSubjects = requiredSubjectIds.Count;
-        var pendingSubjectIds = exam.ExamSubjects
-            .Where(s => requiredSubjectIds.Contains(s.SubjectId) && !verifiedSubjectIds.Contains(s.SubjectId))
-            .Select(s => s.SubjectId)
-            .ToList();
-        var pendingSubjects = pendingSubjectIds.Count == 0
-            ? new List<string>()
-            : (await subjectRepository.GetListAsync(s => pendingSubjectIds.Contains(s.Id)))
-                .Select(s => s.Name)
-                .OrderBy(name => name)
-                .ToList();
+        var pendingSubjectIds = requiredSubjectIds.Except(verifiedSubjectIds).ToArray();
+        var labelIds = progressMarks == null ? pendingSubjectIds : requiredSubjectIds.ToArray();
+        var subjectNames = labelIds.Length == 0 ? new Dictionary<Guid, string>() :
+            (await AsyncExecuter.ToListAsync((await subjectRepository.GetQueryableAsync())
+                .Where(subject => labelIds.Contains(subject.Id))
+                .Select(subject => new { subject.Id, subject.Name })))
+            .ToDictionary(subject => subject.Id, subject => subject.Name);
+        var pendingSubjects = pendingSubjectIds.Where(subjectNames.ContainsKey)
+            .Select(id => subjectNames[id]).OrderBy(name => name).ToList();
         var completedSubjects = Math.Min(verifiedCount, totalSubjects);
         var allMarksVerified = totalSubjects > 0 && verifiedCount >= totalSubjects;
         checks.Add(new ReadinessCheckDto
@@ -179,6 +193,9 @@ public partial class ExamResultAppService(
             BlockerCount = blockerCount,
             WarningCount = warningCount,
             PendingSubjects = pendingSubjects,
+            SubjectProgress = progressMarks == null ? null : BuildSubjectProgress(applicableSubjectIdsByStudent,
+                markKeys, progressMarks, workflowStates.ToDictionary(state => state.SubjectId, state => state.Status),
+                subjectNames),
             Checks = checks
         };
     }
@@ -266,27 +283,12 @@ public partial class ExamResultAppService(
                     .ToList();
 
                 var totalMaxMarks = applicableExamSubjects.Sum(s => s.TotalMarks ?? 0);
-                var totalPassMarks = applicableExamSubjects.Sum(s =>
-                    s.PassingMarks ?? ((s.TotalMarks ?? 100.0) * 0.33));
-                var isAbsent = applicableExamSubjects.Count == 0 ||
-                    studentMarks.Count == 0 ||
-                    studentMarks.All(m => m.IsAbsent);
+                var isAbsent = DidNotSitExam(applicableExamSubjects, studentMarks);
                 var obtained = isAbsent ? 0.0 : studentMarks.Where(m => !m.IsAbsent).Sum(m => m.MarksObtained ?? 0);
                 var pct = totalMaxMarks > 0 ? Math.Round(obtained / totalMaxMarks * 100, 2) : 0;
                 var grade = isAbsent ? "—" : ComputeGrade(obtained, totalMaxMarks, gradeRanges, scaleTotal);
 
-                // Check if they failed any subject (missing mark, absent, or obtained < passing marks)
-                var failedAnySubject = !isAbsent && applicableExamSubjects.Any(s =>
-                {
-                    var mark = studentMarks.FirstOrDefault(m => m.SubjectId == s.SubjectId);
-                    if (mark == null || mark.IsAbsent) return true;
-                    var passingMarksVal = s.PassingMarks ?? ((s.TotalMarks ?? 100.0) * 0.33);
-                    return (mark.MarksObtained ?? 0) < passingMarksVal;
-                });
-
-                var status = isAbsent ? ExamStudentResultStatus.Absent
-                    : obtained >= totalPassMarks && !failedAnySubject ? ExamStudentResultStatus.Pass
-                    : ExamStudentResultStatus.Fail;
+                var status = CalculateResultStatus(applicableExamSubjects, studentMarks, obtained, isAbsent);
 
                 return new
                 {
@@ -519,6 +521,23 @@ public partial class ExamResultAppService(
              : p >= 50 ? "C+" : p >= 40 ? "C" : p >= 33 ? "D" : "F";
     }
 
+    private static bool DidNotSitExam(IReadOnlyCollection<ExamSubject> papers, IReadOnlyCollection<ExamMark> marks) =>
+        papers.Count == 0 || marks.Count == 0 || marks.All(mark => mark.IsAbsent);
+
+    private static ExamStudentResultStatus CalculateResultStatus(IReadOnlyCollection<ExamSubject> papers,
+        IReadOnlyCollection<ExamMark> marks, double obtained, bool isAbsent)
+    {
+        if (isAbsent) return ExamStudentResultStatus.Absent;
+
+        static double PassingMarks(ExamSubject paper) => paper.PassingMarks ?? (paper.TotalMarks ?? 100.0) * 0.33;
+        var failedAnyPaper = papers.Any(paper =>
+        {
+            var mark = marks.FirstOrDefault(candidate => candidate.SubjectId == paper.SubjectId);
+            return mark == null || mark.IsAbsent || (mark.MarksObtained ?? 0) < PassingMarks(paper);
+        });
+        return obtained >= papers.Sum(PassingMarks) && !failedAnyPaper ? ExamStudentResultStatus.Pass : ExamStudentResultStatus.Fail;
+    }
+
     private static ResultHeaderDto MapToHeaderDto(
         ExamResultHeader header,
         IList<ExamResultDetail> details)
@@ -607,6 +626,14 @@ public partial class ExamResultAppService(
         if (detail == null)
             throw new EntityNotFoundException(typeof(ExamResultDetail));
 
+        return (await ReadStudentResultDetailsAsync(exam, student, detail)).View;
+    }
+
+    private async Task<(StudentResultViewDto View, ICollection<GradeRange>? GradeRanges, double ScaleTotal)> ReadStudentResultDetailsAsync(
+        Exam exam, Student student, ExamResultDetail detail, bool includeReportCardPapers = false)
+    {
+        var examId = exam.Id;
+        var studentId = student.Id;
         var standardName = (await standardRepository.FindAsync(exam.StandardId))?.Name ?? "—";
         var divisionName = (await divisionRepository.FindAsync(detail.DivisionId))?.Name ?? "—";
         var totalStudentsCount = (int)await resultDetailRepository.CountAsync(
@@ -704,11 +731,13 @@ public partial class ExamResultAppService(
                 MarksObtained = marksObtainedStr,
                 Grade = subjectGrade,
                 Remarks = subjectRemarks,
-                IsPassed = isSubjectPassed
+                IsPassed = isSubjectPassed,
+                IsMarkReleased = includeReportCardPapers && mark?.IsPublished == true,
+                ReportCardPaper = includeReportCardPapers ? CreateReportCardPaper(examSub, mark, subName, subjectGrade, isSubjectPassed) : null
             });
         }
 
-        return new StudentResultViewDto
+        var result = new StudentResultViewDto
         {
             StudentId = studentId,
             StudentName = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }
@@ -728,6 +757,17 @@ public partial class ExamResultAppService(
             Status = detail.ResultStatus.ToString().ToUpperInvariant(),
             Subjects = subjectMarks
         };
+
+        var validScaleTotal = scaleTotal > 0 ? scaleTotal : 100;
+        if (includeReportCardPapers)
+        {
+            var isAbsent = DidNotSitExam(applicableExamSubjects, marks);
+            var obtained = isAbsent ? 0 : marks.Where(mark => !mark.IsAbsent).Sum(mark => mark.MarksObtained ?? 0);
+            var total = applicableExamSubjects.Sum(paper => paper.TotalMarks ?? 0);
+            result.CurrentReportCardStatus = CalculateResultStatus(applicableExamSubjects, marks, obtained, isAbsent);
+            result.CurrentReportCardGrade = isAbsent ? "—" : ComputeGrade(obtained, total, gradeRanges, validScaleTotal);
+        }
+        return (result, gradeRanges, validScaleTotal);
     }
 
     private sealed record ResultInputs(

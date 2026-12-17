@@ -86,13 +86,18 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		await SeedAttendanceOnDateAsync(blocked.Id, new DateOnly(2026, 6, 4));
 		var refreshed = await GetPayrollPreviewAsync(month, forceRefresh: true);
 		refreshed.Items.Single(x => x.EmployeeId == blocked.Id).IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
-		using var reviewed = await Client.PostAsJsonAsync(ReviewUrl, new PayrollRunReviewRequest
+		var request = new PayrollRunReviewRequest
 		{
-			Month = month, PreviewRunId = LastPreviewId(month), EmployeeIds = [ready.Id, blocked.Id]
-		}, JsonOptions);
+			Month = "JUNE-2026", PreviewRunId = LastPreviewId(month), EmployeeIds = [ready.Id, blocked.Id],
+			OperationId = Guid.NewGuid()
+		};
+		using var reviewed = await Client.PostAsJsonAsync(ReviewUrl, request, JsonOptions);
 		var reviewedBody = await reviewed.Content.ReadAsStringAsync();
 		reviewed.StatusCode.ShouldBe(HttpStatusCode.OK, reviewedBody);
 		(await reviewed.Content.ReadFromJsonAsync<PayrollLockResponse>(JsonOptions))!.EmployeesProcessed.ShouldBe(2);
+		using var replay = await Client.PostAsJsonAsync(ReviewUrl, request, JsonOptions);
+		replay.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await replay.Content.ReadAsStringAsync()).ShouldBe(reviewedBody);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -813,7 +818,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var adjustment = item.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction");
 			var deduction = item.DeductionComponents.Single(x => x.Name == "Late arrival deduction");
 
-			adjustment.Amount.ShouldBe(250d);
+			adjustment.Amount.ShouldBe(250m);
 			adjustment.IsEarning.ShouldBeFalse();
 			adjustment.IsSystemGenerated.ShouldBeTrue();
 			adjustment.SourceType.ShouldBe(PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction);
@@ -1113,7 +1118,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var adjustment = item.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction");
 			var deduction = item.DeductionComponents.Single(x => x.Name == "Late arrival deduction");
 
-			adjustment.Amount.ShouldBe(250d);
+			adjustment.Amount.ShouldBe(250m);
 			adjustment.Description.ShouldNotBeNull();
 			adjustment.Description!.ShouldNotContain(exactGraceDate.ToString("yyyy-MM-dd"));
 			adjustment.Description.ShouldContain(overGraceDate.ToString("yyyy-MM-dd"));
@@ -1170,7 +1175,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var refreshedPreview = await GetPayrollPreviewAsync(month, forceRefresh: false);
 			var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
 			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300d);
-			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300d);
+			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(300m);
 			refreshedItem.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 		}
 		finally
@@ -1223,7 +1228,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 			var refreshedPreview = await GetPayrollPreviewAsync(month, forceRefresh: false);
 			var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
 			refreshedItem.DeductionComponents.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250d);
-			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250d);
+			refreshedItem.PayrollAdjustments.Single(x => x.Name == "Late arrival deduction").Amount.ShouldBe(250m);
 			refreshedItem.IssueCodes.ShouldNotContain(IssueCodes.AttendanceSalaryDeductionConfiguration);
 			await AssertSnapshotAdjustmentsMatchAsync(employee.Id, month);
 		}
@@ -1366,18 +1371,23 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 		await MarkPayrollSnapshotReviewedAsync(employee.Id, "2026-06");
 
-		var adjustmentResponse = await Client.PostAsJsonAsync(
-			$"{BaseUrl}/adjustments",
-			new PayrollAdjustmentRequest
-			{
-				Month = "2026-06",
-				EmployeeId = employee.Id,
-				Name = "Review reset allowance",
-				Amount = 750d,
-				IsEarning = true,
-				Reason = "Regression coverage"
-			},
-			JsonOptions);
+		var adjustment = new PayrollAdjustmentRequest
+		{
+			Month = "2026-06",
+			EmployeeId = employee.Id,
+			Name = "Review reset allowance",
+			IsEarning = true,
+			Reason = "Regression coverage"
+		};
+		foreach (var amount in new[] { 0.001m, 0m, -1m, 10_000_000_000_000_000m })
+		{
+			adjustment.Amount = amount;
+			using var invalid = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", adjustment, JsonOptions);
+			invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await invalid.Content.ReadAsStringAsync());
+		}
+
+		adjustment.Amount = 750.25m;
+		using var adjustmentResponse = await Client.PostAsJsonAsync($"{BaseUrl}/adjustments", adjustment, JsonOptions);
 		var adjustmentBody = await adjustmentResponse.Content.ReadAsStringAsync();
 		adjustmentResponse.StatusCode.ShouldBe(HttpStatusCode.OK, adjustmentBody);
 
@@ -1399,7 +1409,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		var refreshedPreview = await GetPayrollPreviewAsync("2026-06", forceRefresh: false);
 		var refreshedItem = refreshedPreview.Items.Single(x => x.EmployeeId == employee.Id);
 		refreshedItem.ReviewStatus.ShouldBe(ReviewStatuses.Pending);
-		refreshedItem.NetPay.ShouldBe(firstItem.NetPay + 750d);
+		refreshedItem.NetPay.ShouldBe(firstItem.NetPay + 750.25d);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -1875,17 +1885,29 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		reviewResponse.StatusCode.ShouldBe(HttpStatusCode.OK, reviewBody);
 		await AssertSnapshotAdjustmentsMatchAsync(employeeId, month);
 
-		var lockResponse = await Client.PostAsJsonAsync(
-			BaseUrl,
-			new RunPayrollRequest
-			{
-				Month = month,
-				PreviewRunId = LastPreviewId(month),
-				EmployeeIds = new List<Guid> { employeeId }
-			},
-			JsonOptions);
+		var request = new RunPayrollRequest
+		{
+			OperationId = Guid.NewGuid(),
+			Month = month,
+			PreviewRunId = LastPreviewId(month),
+			EmployeeIds = new List<Guid> { employeeId }
+		};
+		var receiptUrl = $"{BaseUrl}/locks/{request.OperationId}";
+		(await Client.GetAsync(receiptUrl)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		var lockResponse = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 		var lockBody = await lockResponse.Content.ReadAsStringAsync();
 		lockResponse.StatusCode.ShouldBe(HttpStatusCode.OK, lockBody);
+
+		var receipt = await Client.GetAsync(receiptUrl);
+		receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await receipt.Content.ReadAsStringAsync()).ShouldBe(lockBody);
+		var retry = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		retry.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await retry.Content.ReadAsStringAsync()).ShouldBe(lockBody);
+
+		request.SectionReviewOverrideReason = "Different operation";
+		var conflict = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
+		(await conflict.Content.ReadAsStringAsync()).ShouldContain("PAYROLL_COMMAND_KEY_CONFLICT");
 	}
 
 	private async Task AssertSnapshotAdjustmentsMatchAsync(Guid employeeId, string monthYear)
@@ -1909,7 +1931,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 					x.MonthYear,
 					x.EmployeeId,
 					x.Name,
-					(decimal)x.Amount,
+					x.Amount,
 					x.IsEarning,
 					x.Reason,
 					x.Description,

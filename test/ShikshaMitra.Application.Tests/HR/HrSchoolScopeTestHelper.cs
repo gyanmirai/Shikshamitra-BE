@@ -12,7 +12,7 @@ namespace ShikshaMitra.HR;
 
 internal static class HrSchoolScopeTestHelper
 {
-	public static async Task EnsureCurrentActorAsync(IServiceProvider services)
+	public static async Task<Guid> EnsureCurrentIdentityAsync(IServiceProvider services)
 	{
 		var userId = services.GetRequiredService<ICurrentUser>().GetId();
 		var tenantId = services.GetRequiredService<ICurrentTenant>().Id;
@@ -23,6 +23,13 @@ internal static class HrSchoolScopeTestHelper
 				$"hr-fixture-{userId:N}@example.invalid", tenantId), autoSave: true);
 		}
 
+		return userId;
+	}
+
+	public static async Task EnsureCurrentActorAsync(IServiceProvider services)
+	{
+		var userId = await EnsureCurrentIdentityAsync(services);
+		var tenantId = services.GetRequiredService<ICurrentTenant>().Id;
 		var scopes = services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>();
 		if (!(await scopes.GetListAsync(x => x.UserId == userId && x.IsActive)).Any(x => x.GrantsAllAcademicYears()))
 		{

@@ -8,14 +8,89 @@ using ShikshaMitra.Finance.Fees.FeeCollection;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Identity;
 using Xunit;
 
 namespace ShikshaMitra.Students.StudentEnrollments.Admissions;
 
 public partial class AdmissionWorkflowRuntimeIntegration_Tests
 {
+	[Fact]
+	public Task Two_decision_stages_save_a_staff_review_then_require_the_principal_to_finalize() =>
+		RunCertificationScenarioAsync(async () =>
+		{
+			var fixture = await CreateCertificationFixtureAsync("PrincipalDecision", completeWorkflow: false);
+			var id = fixture.Application.Id;
+			var reviewId = fixture.Application.CurrentStageInstanceId!.Value;
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var stages = GetRequiredService<IRepository<AdmissionApplicationStageInstance, Guid>>();
+				var review = await stages.GetAsync(reviewId);
+				var definitions = GetRequiredService<IRepository<AdmissionWorkflowStageDefinition, Guid>>();
+				var definition = await definitions.GetAsync(review.DefinitionStageId);
+				definition.Update(definition.Code, definition.Name, definition.StageType, definition.DisplayOrder,
+					definition.IsRequired, definition.AllowManualSkip, definition.Description, definition.ConfigurationJson, definition.IsEntryStage, false);
+				await definitions.UpdateAsync(definition, true);
+				var final = new AdmissionWorkflowStageDefinition(Guid.NewGuid(), definition.WorkflowDefinitionId, "PRINCIPAL", "Principal finalization",
+					AdmissionWorkflowStageType.Approval, definition.DisplayOrder + 1, true, false, null, null, false, true);
+				await definitions.InsertAsync(final, true);
+				await stages.InsertAsync(new AdmissionApplicationStageInstance(Guid.NewGuid(), TestTenantId,
+					review.WorkflowInstanceId, final.Id, final.Code, final.Name, final.StageType, final.DisplayOrder, false), true);
+				await GetRequiredService<IRepository<AdmissionWorkflowTransitionDefinition, Guid>>().InsertAsync(new(
+					Guid.NewGuid(), definition.WorkflowDefinitionId, definition.Id, final.Id, 1, isDefault: true), true);
+			});
+
+			var beforeReview = await _applicationAppService.GetWorkflowAsync(id);
+			beforeReview.Stages.Single(stage => stage.Id == reviewId).IsAdmissionsReview.ShouldBeTrue();
+			(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.AdvanceWorkflowAsync(id, new()
+			{
+				ExpectedCurrentStageInstanceId = reviewId, ConcurrencyStamp = fixture.Application.ConcurrencyStamp,
+				IdempotencyKey = "continue-before-review"
+			}))).Code.ShouldBe(AdmissionApplicationErrorCodes.StageCannotAdvance);
+
+			var savedReview = await _applicationAppService.ApproveAsync(id,
+				new() { ConcurrencyStamp = fixture.Application.ConcurrencyStamp, Reason = "Documents reviewed" });
+			savedReview.Status.ShouldBe(AdmissionApplicationStatus.Submitted);
+			savedReview.CurrentStageInstanceId.ShouldBe(reviewId);
+			(await _applicationAppService.GetDecisionHistoryAsync(id)).ShouldBeEmpty();
+			var runtime = await _applicationAppService.AdvanceWorkflowAsync(id, new()
+			{
+				ExpectedCurrentStageInstanceId = reviewId, ConcurrencyStamp = savedReview.ConcurrencyStamp,
+				IdempotencyKey = "continue-principal-review"
+			});
+			runtime.Stages.Single(stage => stage.Id == runtime.CurrentStageInstanceId).IsTerminalStage.ShouldBeTrue();
+			runtime.Stages.Single(stage => stage.Id == reviewId).ReviewRecommendation.ShouldNotBeNull().Note.ShouldBe("Documents reviewed");
+			runtime.PrincipalFinalizationRequired.ShouldBeTrue();
+			runtime.CanFinalizeAsPrincipal.ShouldBeFalse();
+			var application = await _applicationAppService.GetAsync(id);
+			var request = CombinedFinalization(application, "principal-finalize");
+			await Should.ThrowAsync<AbpAuthorizationException>(() => _applicationAppService.ApproveAndFinalizeAsync(id, request));
+			await Should.ThrowAsync<AbpAuthorizationException>(() => _applicationAppService.FinalizeAsync(id, new()
+			{
+				ConcurrencyStamp = application.ConcurrencyStamp, IdempotencyKey = "principal-finalize-legacy",
+				ConfirmCreateNew = true, ConfirmGuardianContactVerified = true
+			}));
+			(await _applicationAppService.GetAsync(id)).Status.ShouldBe(AdmissionApplicationStatus.Submitted);
+
+			await WithUnitOfWorkAsync(async () =>
+			{
+				var roles = GetRequiredService<IdentityRoleManager>();
+				if (!await roles.RoleExistsAsync("Principal"))
+					(await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "Principal", TestTenantId))).Succeeded.ShouldBeTrue();
+				var users = GetRequiredService<IdentityUserManager>();
+				(await users.AddToRoleAsync((await users.FindByIdAsync(TestUserId.ToString()))!, "Principal")).Succeeded.ShouldBeTrue();
+			});
+			(await _applicationAppService.GetWorkflowAsync(id)).CanFinalizeAsPrincipal.ShouldBeTrue();
+			var finalized = await _applicationAppService.ApproveAndFinalizeAsync(id, request);
+			finalized.Application.Status.ShouldBe(AdmissionApplicationStatus.AdmissionFinalized);
+			(await _applicationAppService.ApproveAndFinalizeAsync(id, request)).OnboardingCaseId.ShouldBe(finalized.OnboardingCaseId);
+			await WithUnitOfWorkAsync(async () =>
+				(await _onboardingCaseRepository.CountAsync(item => item.ApplicationId == id)).ShouldBe(1));
+		});
+
 	[Fact]
 	public Task Combined_approval_previews_without_writes_and_finalizes_once_without_contact_attestation() =>
 		RunCertificationScenarioAsync(async () =>

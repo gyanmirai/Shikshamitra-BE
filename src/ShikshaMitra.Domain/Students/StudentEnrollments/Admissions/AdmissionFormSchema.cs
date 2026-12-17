@@ -105,5 +105,6 @@ public class AdmissionFormInheritanceComposition
 {
 	public AdmissionFormSchema Definition { get; set; } = new();
 	public List<AdmissionFormSchemaSection> InquiryContextSections { get; set; } = [];
+	public List<AdmissionFormSchemaSection> EmptyInquirySections { get; set; } = [];
 	public List<AdmissionFormInheritanceIssue> Issues { get; set; } = [];
 }

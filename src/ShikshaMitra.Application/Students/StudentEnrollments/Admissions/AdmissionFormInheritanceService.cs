@@ -105,7 +105,7 @@ public class AdmissionFormInheritanceService(
 		if (inquiry.Status != AdmissionFormStatus.Published && !retainedArchivedSource)
 			throw new BusinessException(AdmissionFormInheritanceErrorCodes.IncompatibleSource, "Choose a published Inquiry version or a retained version captured on a connected admission route.");
 		return ComposeCore(registration, inquiry, requireApprovedSource: false, publicSourceProjection: false,
-			validateAddresses: registration.Status == AdmissionFormStatus.Draft);
+			validateAddresses: registration.Status == AdmissionFormStatus.Draft, includeEmptyInquirySections: input.Draft != null);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionForms.ViewUsage)]
@@ -221,7 +221,7 @@ public class AdmissionFormInheritanceService(
 		=> ComposeCore(registration, inquiry, requireApprovedSource, false);
 
 	private static AdmissionFormInheritancePreviewDto ComposeCore(AdmissionFormDto registration, AdmissionFormDto inquiry,
-		bool requireApprovedSource, bool publicSourceProjection, bool validateAddresses = false)
+		bool requireApprovedSource, bool publicSourceProjection, bool validateAddresses = false, bool includeEmptyInquirySections = false)
 	{
 		if (inquiry.Purpose != AdmissionFormPurpose.Inquiry)
 			return new() { Definition = registration, Issues = [new() { Code = "InvalidSource", Message = "Choose an Inquiry form as the source." }] };
@@ -258,7 +258,8 @@ public class AdmissionFormInheritanceService(
 				section.Fields.RemoveAll(field => field.BindingType == AdmissionFormBindingType.System &&
 					field.BindingKey is "Applicant.FirstName" or "Applicant.MiddleName" or "Applicant.LastName");
 		var composition = AdmissionFormInheritanceComposer.Compose(registrationSchema, Convert<AdmissionFormSchema>(inquiry), policy,
-			registration.CoreFieldPolicyVersion, allowMissingPlacementSections: publicSourceProjection);
+			registration.CoreFieldPolicyVersion, allowMissingPlacementSections: publicSourceProjection,
+			includeEmptyInquirySections: includeEmptyInquirySections);
 		var definition = Convert<AdmissionFormDto>(composition.Definition);
 		definition.CoreFieldPolicyVersion = registration.CoreFieldPolicyVersion;
 		definition.PrintSettings = AdmissionFormMetadataStore.NormalizePrintSettings(registration.PrintSettings);
@@ -281,6 +282,7 @@ public class AdmissionFormInheritanceService(
 		{
 			Definition = definition, InquiryFormDefinitionId = inquiry.Id,
 			InquiryContextSections = contextSections,
+			EmptyInquirySections = includeEmptyInquirySections ? Convert<List<AdmissionFormSectionDto>>(composition.EmptyInquirySections) : null,
 			Issues = issues
 		};
 	}

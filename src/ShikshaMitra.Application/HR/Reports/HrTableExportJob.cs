@@ -1,5 +1,6 @@
 using System;
 using System.Data;
+using System.Diagnostics;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
@@ -51,7 +52,10 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			using var actor = principal.Change(await principals.PrincipalAsync(current.OwnerUserId));
 			await access.EnsureAsync(current);
 			var request = HrTableExportAppService.Request(current);
+			var started = Stopwatch.GetTimestamp();
 			var result = new HrReportingResult { Columns = await sources.ColumnsAsync(request) };
+			var pageSize = HrTableExportSources.CapturePageSize(request.Table);
+			var dateFields = result.Columns.Where(x => x.Type == "date").Select(x => x.Id).ToHashSet();
 			var staff = new HashSet<Guid>();
 			var parameters = JsonSerializer.Deserialize<HrReportParametersDto>(current.ParametersJson, HrReportingEngine.Json)!;
 			var schoolToday = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(current.CapturedAt, TimeZoneInfo.FindSystemTimeZoneById(parameters.TimeZone)).DateTime);
@@ -60,7 +64,7 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			while (true)
 			{
 				await cancellation.EnsureActiveAsync(current);
-				var page = await sources.ReadAsync(request, offset, 100);
+				var page = await sources.ReadAsync(request, offset, pageSize);
 				if (page.Total > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 				if (offset == 0 && request.Table == "hr-salary-documents" &&
 					page.Envelope.TryGetProperty("queryWarnings", out var notices))
@@ -69,7 +73,7 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 				{
 					result.Rows.Add(request.Columns.ToDictionary(x => x.Id, x => {
 						var value = HrTableExportProjection.Value(request.Table, x.Id, item, schoolToday);
-						return result.Columns.Single(c => c.Id == x.Id).Type == "date" && value is string text && text.Length >= 10 && DateOnly.TryParse(text[..10], out var date) ? date : value;
+						return dateFields.Contains(x.Id) && value is string text && text.Length >= 10 && DateOnly.TryParse(text[..10], out var date) ? date : value;
 					}));
 					var id = item.TryGetProperty("employeeId", out var employee) ? employee : request.Table == "employee-table" && item.TryGetProperty("id", out employee) ? employee : default;
 					if (id.ValueKind == JsonValueKind.String && Guid.TryParse(id.GetString(), out var employeeId)) staff.Add(employeeId);
@@ -98,7 +102,9 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 				Columns = result.Columns, Totals = result.Totals, EmployeeIds = result.EmployeeIds, EmployeeCodes = result.EmployeeCodes,
 				SchoolName = result.SchoolName, SchoolAddress = result.SchoolAddress, Warnings = result.Warnings
 			}, HrReportingEngine.Json));
+			var renderStarted = Stopwatch.GetTimestamp();
 			var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result) : HrReportingDocumentWriter.Excel(current, result);
+			var rendered = Stopwatch.GetTimestamp();
 			foreach (var (chunk, index) in result.Rows.Chunk(200).Select((chunk, index) => (chunk, index)))
 				await pages.InsertAsync(new HrReportRunPage(Guid.NewGuid(), current.TenantId, current.Id, index, JsonSerializer.Serialize(chunk, HrReportingEngine.Json), current.ExpiresAt));
 			result.Rows = [];
@@ -106,6 +112,12 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(current, request.Format), bytes, overrideExisting: false);
 			current.AttachExport(request.Format);
 			await runs.UpdateAsync(current, true); await capture.CompleteAsync();
+			logger.LogInformation(
+				"HR table export completed for {Table} in {Format} with {RowCount} rows, {Bytes} bytes, capture {CaptureMs} ms, render {RenderMs} ms, persist {PersistMs} ms.",
+				request.Table, request.Format, current.RowCount, bytes.Length,
+				(long)Stopwatch.GetElapsedTime(started, renderStarted).TotalMilliseconds,
+				(long)Stopwatch.GetElapsedTime(renderStarted, rendered).TotalMilliseconds,
+				(long)Stopwatch.GetElapsedTime(rendered).TotalMilliseconds);
 		}
 		catch (Exception exception)
 		{

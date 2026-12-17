@@ -31,7 +31,7 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 
 	[HttpGet("options")]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
-	public async Task<Result<List<TransportOptionDto>>> GetVehicleOptions([FromQuery] TransportVehicleOptionsRequestDto input)
+	public async Task<Result<List<TransportVehicleOptionDto>>> GetVehicleOptions([FromQuery] TransportVehicleOptionsRequestDto input)
 	{
 		var options = await vehicleAppService.GetOptionsAsync(input);
 		return Result.Success(options);
@@ -45,11 +45,21 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 		return Result.Success(vehicle);
 	}
 
+	[HttpGet("transport-providers")]
+	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.VehicleManagement.Add)]
+	public async Task<Result<PagedResultDto<TransportProviderDto>>> GetTransportProviders([FromQuery] TransportProviderListRequestDto input)
+	{
+		var providers = await vehicleAppService.GetProvidersAsync(input);
+		return Result.Success(providers);
+	}
+
 	[HttpPost]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.VehicleManagement.Add)]
 	public async Task<Result<TransportVehicleDto>> CreateVehicle(
 		[FromQuery] Guid academicMediumId,
-		[FromBody] CreateUpdateTransportVehicleDto input)
+		[FromBody] RegisterTransportVehicleDto input)
 	{
 		var vehicle = await vehicleAppService.CreateAsync(academicMediumId, input);
 		return Result.Success(vehicle);

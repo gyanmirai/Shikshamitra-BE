@@ -85,10 +85,10 @@ public partial class CashManagementAppService(IRepository<CashCollection, Guid> 
 				.OrderBy(x => x.CreationTime).ThenBy(x => x.Id)));
 		var bankRows = operation == "expense" ? [] : await AsyncExecuter.ToListAsync((await banks.GetQueryableAsync())
 			.Where(x => x.TenantId == CurrentTenant.Id && x.AcademicYearId == academicYearId && x.IsActive)
-			.Select(x => new { x.Id, x.BankName, x.AccountNumber, x.EffectiveFrom, x.EffectiveTo }));
+			.Select(x => new { x.Id, x.BankName, x.AccountNumber, x.EffectiveFrom, x.EffectiveTo, x.IsDefault }));
 		var now = Now;
 		return new CashOptions(bankRows.Where(x => !(x.EffectiveFrom > now || x.EffectiveTo < now))
-			.OrderBy(x => x.BankName).Select(x => new CashBankOption(x.Id, $"{x.BankName} • {x.AccountNumber[^Math.Min(4, x.AccountNumber.Length)..]}")).ToList(),
+			.OrderBy(x => x.BankName).Select(x => new CashBankOption(x.Id, $"{x.BankName} • {x.AccountNumber[^Math.Min(4, x.AccountNumber.Length)..]}", x.IsDefault)).ToList(),
 			available);
 	}
 	public Task<CashDetail> ApproveAsync(Guid id, CashApproval input) => ExecuteAsync(id, input, P.Approve, "approve", async cash =>

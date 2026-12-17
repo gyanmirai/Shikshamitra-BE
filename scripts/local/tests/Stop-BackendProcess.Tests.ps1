@@ -15,9 +15,9 @@ function Assert-Guard([bool]$Condition, [string]$Message) {
 Assert-Guard (Test-Path -LiteralPath $helper) 'Backend cleanup is missing: a previous runtime will still lock the next VS Code build.'
 Import-Module $module -Force
 $cases = @(
-    @{ Path = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Debug/net9.0/ShikshaMitra.HttpApi.Host.dll"; Target = 'Host' },
-    @{ Path = "$repository/src/ShikshaMitra.DbMigrator/bin/Debug/net9.0/ShikshaMitra.DbMigrator.dll"; Target = 'DbMigrator' },
-    @{ Path = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Release/net9.0/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
+    @{ Path = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Debug/net10.0/ShikshaMitra.HttpApi.Host.dll"; Target = 'Host' },
+    @{ Path = "$repository/src/ShikshaMitra.DbMigrator/bin/Debug/net10.0/ShikshaMitra.DbMigrator.dll"; Target = 'DbMigrator' },
+    @{ Path = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Release/net10.0/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
     @{ Path = "$repository/.artifacts/runtime/bin/ShikshaMitra.HttpApi.Host/debug/ShikshaMitra.HttpApi.Host.dll"; Target = 'Host' },
     @{ Path = "$repository/.artifacts/relationship-validation-runtime/ShikshaMitra.HttpApi.Host.dll"; Target = 'Host' },
     @{ Path = "$repository/.artifacts/flat-runtime/ShikshaMitra.DbMigrator.dll"; Target = 'DbMigrator' },
@@ -25,10 +25,10 @@ $cases = @(
     @{ Path = "$repository/.artifacts/publish/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
     @{ Path = "$repository/.artifacts/verification/publish/ShikshaMitra.HttpApi.Host/debug/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
     @{ Path = "$repository/.artifacts/published/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
-    @{ Path = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Debug/net9.0/publish/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
+    @{ Path = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Debug/net10.0/publish/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
     @{ Path = "${repository}-other/.artifacts/flat-runtime/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
-    @{ Path = "${repository}-other/src/ShikshaMitra.HttpApi.Host/bin/Debug/net9.0/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
-    @{ Path = "$repository/src/ShikshaMitra.Application/bin/Debug/net9.0/ShikshaMitra.Application.dll"; Target = '' },
+    @{ Path = "${repository}-other/src/ShikshaMitra.HttpApi.Host/bin/Debug/net10.0/ShikshaMitra.HttpApi.Host.dll"; Target = '' },
+    @{ Path = "$repository/src/ShikshaMitra.Application/bin/Debug/net10.0/ShikshaMitra.Application.dll"; Target = '' },
     @{ Path = "$repository/publish/ShikshaMitra.HttpApi.Host.dll"; Target = '' }
 )
 foreach ($case in $cases) {
@@ -39,10 +39,10 @@ $testCommand = [pscustomobject]@{ Name = 'dotnet.exe'; ExecutablePath = 'C:\Prog
 Assert-Guard ([string]::IsNullOrEmpty((Get-BackendProcessTarget -Repository $repository -ProcessRecord $testCommand))) 'A test runner must never be selected.'
 $decoy = [pscustomobject]@{ Name = 'other.exe'; ExecutablePath = 'C:\other.exe'; CommandLine = 'other.exe "' + $cases[0].Path + '"' }
 Assert-Guard ([string]::IsNullOrEmpty((Get-BackendProcessTarget -Repository $repository -ProcessRecord $decoy))) 'A DLL mentioned in an unrelated command must not select that process.'
-$appHost = [pscustomobject]@{ Name = 'ShikshaMitra.HttpApi.Host.exe'; ExecutablePath = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Debug/net9.0/ShikshaMitra.HttpApi.Host.exe"; CommandLine = '' }
+$appHost = [pscustomobject]@{ Name = 'ShikshaMitra.HttpApi.Host.exe'; ExecutablePath = "$repository/src/ShikshaMitra.HttpApi.Host/bin/Debug/net10.0/ShikshaMitra.HttpApi.Host.exe"; CommandLine = '' }
 Assert-Guard ((Get-BackendProcessTarget -Repository $repository -ProcessRecord $appHost) -eq 'Host') 'A native apphost in the development output must also be selected.'
 $spacedRoot = 'C:\Development\repo with spaces'
-$spacedRecord = [pscustomobject]@{ ExecutablePath = 'C:\Program Files\dotnet\dotnet.exe'; CommandLine = '"C:\Program Files\dotnet\dotnet.exe" "C:\Development\repo with spaces\src\ShikshaMitra.HttpApi.Host\bin\Debug\net9.0\ShikshaMitra.HttpApi.Host.dll"' }
+$spacedRecord = [pscustomobject]@{ ExecutablePath = 'C:\Program Files\dotnet\dotnet.exe'; CommandLine = '"C:\Program Files\dotnet\dotnet.exe" "C:\Development\repo with spaces\src\ShikshaMitra.HttpApi.Host\bin\Debug\net10.0\ShikshaMitra.HttpApi.Host.dll"' }
 Assert-Guard ((Get-BackendProcessTarget -Repository $spacedRoot -ProcessRecord $spacedRecord) -eq 'Host') 'Quoted checkout paths with spaces must be recognized.'
 $debugger = [pscustomobject]@{ ProcessId = 100; ParentProcessId = 1; CreationDate = [datetime]'2026-11-03T01:00:00'; ExecutablePath = 'C:\Extensions\vsdbg.exe'; CommandLine = 'vsdbg --interpreter=vscode' }
 $debuggee = [pscustomobject]@{ ProcessId = 101; ParentProcessId = 100; CreationDate = [datetime]'2026-11-03T01:01:00'; ExecutablePath = 'C:\Program Files\dotnet\dotnet.exe'; CommandLine = 'dotnet "' + $cases[0].Path + '"' }
@@ -89,7 +89,7 @@ try {
     $project = Join-Path $testRoot 'Fixture.csproj'
     @'
 <Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework></PropertyGroup>
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup>
 </Project>
 '@ | Set-Content -LiteralPath $project
     @'

@@ -1,4 +1,7 @@
 using System;
+using System.Linq;
+using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -6,6 +9,8 @@ namespace ShikshaMitra.Transport;
 
 public class TransportStop : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string GooglePlaceIdProperty = "GooglePlaceId";
+
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public string StopName { get; private set; } = string.Empty;
@@ -14,8 +19,10 @@ public class TransportStop : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public string? AddressLine1 { get; private set; }
 	public string? AddressLine2 { get; private set; }
 	public string? PinCode { get; private set; }
-	public decimal Amount { get; private set; }
+	public decimal? Amount { get; private set; }
 	public decimal ApproxKmFromSchool { get; private set; }
+	public decimal? Latitude { get; private set; }
+	public decimal? Longitude { get; private set; }
 	public string? Description { get; private set; }
 	public TransportRecordStatus Status { get; private set; }
 
@@ -30,7 +37,7 @@ public class TransportStop : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		string stopName,
 		string landmark,
 		string? zoneId,
-		decimal amount,
+		decimal? amount,
 		decimal approxKmFromSchool,
 		string? pinCode,
 		string? addressLine1,
@@ -47,7 +54,7 @@ public class TransportStop : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		string stopName,
 		string landmark,
 		string? zoneId,
-		decimal amount,
+		decimal? amount,
 		decimal approxKmFromSchool,
 		string? pinCode,
 		string? addressLine1,
@@ -68,6 +75,35 @@ public class TransportStop : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public void ChangeStatus(TransportRecordStatus status)
 	{
 		Status = status;
+	}
+
+	public void SetManualLocation(decimal? latitude, decimal? longitude)
+	{
+		if (latitude.HasValue != longitude.HasValue || latitude is < -90 or > 90 || longitude is < -180 or > 180)
+		{
+			throw new BusinessException(TransportErrorCodes.StopCoordinatesInvalid);
+		}
+
+		Latitude = latitude;
+		Longitude = longitude;
+	}
+
+	public string? GetGooglePlaceId() => this.GetProperty<string>(GooglePlaceIdProperty);
+
+	public void SetGooglePlaceId(string? placeId)
+	{
+		if (placeId is null)
+		{
+			this.RemoveProperty(GooglePlaceIdProperty);
+			return;
+		}
+
+		if (placeId.Length == 0 || placeId.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)))
+		{
+			throw new BusinessException(TransportErrorCodes.StopGooglePlaceIdInvalid);
+		}
+
+		this.SetProperty(GooglePlaceIdProperty, placeId);
 	}
 
 	private static string? NormalizeNullable(string? value)

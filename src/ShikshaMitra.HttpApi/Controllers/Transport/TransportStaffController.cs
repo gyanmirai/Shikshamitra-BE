@@ -1,20 +1,26 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Transport;
+using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
+using Volo.Abp.Content;
 
 namespace ShikshaMitra.Controllers.Transport;
 
 [ApiController]
 [Authorize]
 [Route("api/transport/staff")]
-public class TransportStaffController(ITransportStaffAppService staffAppService) : AbpController
+public class TransportStaffController(
+	ITransportStaffAppService staffAppService,
+	ITransportStaffDocumentsAppService documents) : AbpController
 {
 	[HttpGet]
 	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
@@ -30,6 +36,44 @@ public class TransportStaffController(ITransportStaffAppService staffAppService)
 	{
 		var options = await staffAppService.GetOptionsAsync(input);
 		return Result.Success(options);
+	}
+
+	[HttpGet("employees")]
+	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
+	public async Task<Result<PagedResultDto<TransportOptionDto>>> GetEmployeeOptions([FromQuery] TransportStaffEmployeeSearchDto input) =>
+		Result.Success(await staffAppService.GetEmployeeOptionsAsync(input));
+
+	[HttpGet("employee-documents")]
+	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
+	public async Task<Result<TransportStaffDocumentChecklistDto>> GetEmployeeDocuments([FromQuery] TransportStaffDocumentRequestDto input) =>
+		Result.Success(await documents.GetChecklistAsync(input));
+
+	[HttpPost("employee-documents")]
+	[Consumes("multipart/form-data")]
+	[RequestSizeLimit(ITransportStaffDocumentsAppService.MaxFileSizeBytes + (1024 * 1024))]
+	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
+	public async Task<Result<TransportStaffDocumentChecklistDto>> UploadEmployeeDocument(
+		[FromQuery] TransportStaffDocumentRequestDto input,
+		[FromForm] Guid documentTypeId,
+		[FromForm] IFormFile? file,
+		CancellationToken cancellationToken)
+	{
+		if (file is null || file.Length <= 0 || file.Length > ITransportStaffDocumentsAppService.MaxFileSizeBytes)
+			throw new BusinessException(TransportErrorCodes.StaffDocumentFileInvalid);
+
+		using var content = new RemoteStreamContent(file.OpenReadStream(), file.FileName, file.ContentType, file.Length);
+		return Result.Success(await documents.UploadAsync(input, documentTypeId, content, cancellationToken));
+	}
+
+	[HttpGet("employee-documents/{documentTypeId:guid}/file")]
+	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
+	public async Task<FileContentResult> DownloadEmployeeDocument(
+		[FromQuery] TransportStaffDocumentRequestDto input, Guid documentTypeId)
+	{
+		var document = await documents.DownloadAsync(input, documentTypeId);
+		Response.Headers.CacheControl = "no-store";
+		Response.Headers.XContentTypeOptions = "nosniff";
+		return File(document.Content, document.ContentType, document.FileName);
 	}
 
 	[HttpGet("{staffId}")]

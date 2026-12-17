@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
@@ -33,8 +31,7 @@ public class TransportChargeCategoryReferences(
 {
 	public async Task<IReadOnlyList<TransportFeeConfiguration>> GetVisibleAsync(ChargeCategory category)
 	{
-		if (!await authorization.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View) &&
-			!await CanUpdateAsync())
+		if (!await authorization.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View))
 			return [];
 
 		var familyIds = (await categories.GetQueryableAsync()).FindFamilyVersionIds(category.Id);
@@ -54,26 +51,6 @@ public class TransportChargeCategoryReferences(
 				visible.AddRange(group);
 		}
 		return visible;
-	}
-
-	// The Transport editor uses the Fee Configuration Add grant for both POST and PUT.
-	public Task<bool> CanUpdateAsync() => authorization.IsGrantedAsync(
-		ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.Add);
-
-	public async Task UpdateAsync(IReadOnlyList<TransportFeeConfiguration> rows, ChargeCategory revision,
-		DateTime changedAt, Guid? userId, string reason)
-	{
-		foreach (var row in rows)
-			row.ChangeChargeCategory(revision.Id, changedAt, userId, reason);
-		await configurations.UpdateManyAsync(rows, autoSave: true);
-	}
-
-	public static string GetToken(Guid sourceVersionId, IEnumerable<TransportFeeConfiguration> rows)
-	{
-		var entries = rows.OrderBy(row => row.Id)
-			.Select(row => $"{row.Id:N}/{row.ChargeCategoryId:N}/{row.ConcurrencyStamp}");
-		return Convert.ToHexString(SHA256.HashData(
-			Encoding.UTF8.GetBytes($"{sourceVersionId:N}:{string.Join("|", entries)}")));
 	}
 
 	internal async Task<bool> CanAccessMediumAsync(Guid mediumId, Guid academicYearId)

@@ -1,5 +1,7 @@
 using System;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Audit;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -30,6 +32,7 @@ public class PayrollPolicyWorkflow(
 
 		if (entity.IsDefault)
 		{
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.Policies.SetDefault);
 			HrPolicyStatusGuard.EnsureDefaultIsActive(entity.Status);
 			await EnsureCreateDefaultConfirmedAsync(input);
 			await defaultService.ClearDefaultsAsync(entity.AcademicYearId);
@@ -52,6 +55,11 @@ public class PayrollPolicyWorkflow(
 		EnsureAcademicYearUnchanged(entity.AcademicYearId, input.AcademicYearId);
 		var status = HrPolicyMapping.ParsePolicyStatus(input.Status);
 		HrPolicyStatusGuard.EnsureArchiveUsesArchiveWorkflow(status);
+		var defaultDesignationChanged = entity.IsDefault != input.IsDefault || (entity.IsDefault && entity.Status != status);
+		if (defaultDesignationChanged)
+		{
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.Policies.SetDefault);
+		}
 		await workCalendarValidator.EnsureUsableAsync(input.WorkCalendarPolicyId, entity.AcademicYearId, status);
 		var dayCalculationType = HrPolicyMapping.ParseDayCalculationType(input.DayCalculationType);
 		var manualMonthDays = HrPolicyMapping.ToManualMonths(input.ManualMonthDays);
@@ -93,7 +101,7 @@ public class PayrollPolicyWorkflow(
 			saturdayWorkPolicy,
 			holidayOverrides);
 
-		if (entity.IsDefault)
+		if (defaultDesignationChanged && entity.IsDefault)
 		{
 			await defaultService.ClearDefaultsAsync(entity.AcademicYearId, entity.Id);
 		}

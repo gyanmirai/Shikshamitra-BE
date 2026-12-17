@@ -32,7 +32,9 @@ public class InstituteFieldFormattingAppService(InstituteFieldFormattingStore st
 		await CheckAsync(scope, true);
 		Check.NotNull(input, nameof(input));
 		InstituteFieldFormattingCatalog.Validate(scope, input.Fields);
-		if (scope == "rooms")
+		if (scope == "schoolIdentity")
+			await LazyServiceProvider.LazyGetRequiredService<SchoolIdentityScopeAccess>().EnsureAsync(null, null, manage: true);
+		else if (scope == "rooms")
 			await LazyServiceProvider.LazyGetRequiredService<IRoomFeatureQuery>().LockCatalogueAsync(CurrentTenant.Id);
 		var previous = await store.GetAsync(scope);
 		var changes = input.Fields.ToDictionary(

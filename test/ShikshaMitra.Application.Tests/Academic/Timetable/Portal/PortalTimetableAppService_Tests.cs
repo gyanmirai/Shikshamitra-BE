@@ -34,7 +34,7 @@ using TimetableEntity = ShikshaMitra.Academic.Timetable.Timetables.Timetable;
 
 namespace ShikshaMitra.Academic.Timetable.Portal;
 
-public class PortalTimetableAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
+public partial class PortalTimetableAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
     private IPortalTimetableAppService Service => GetRequiredService<IPortalTimetableAppService>();
 

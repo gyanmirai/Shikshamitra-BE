@@ -68,6 +68,13 @@ A pre-save comparison reduces accidental concurrent overwrites but is not a comp
 
 ## Server enforcement
 
+The partial Department administration API at `/api/organization-units` is restricted to active current-tenant users with a persisted direct membership in the protected `admin` role.
+The HTTP surface requires authentication and the application service enforces the tenant administrator boundary for every read and write.
+The Department feature remains hidden from Security navigation.
+
+The ABP permission group read uses the same provider, tenant, and scope checks as the full permission read.
+The upstream ABP resource-permission endpoints deny access because their resource model has no mapping to the school permission catalogue.
+
 The flat, nested, and user-override permission-service entry points share provider policy and catalogue validation.
 
 | API | Contract |
@@ -179,8 +186,9 @@ Never use a database reset or blanket reseed as an access repair.
 
 Run the backend and frontend Security Regression checks locally before merging feature work.
 GitHub Actions restricts the reusable security workflows to `main`.
-Routine backend deployment does not call the full Security Regression workflow.
-The backend deploy job consumes the API host and DbMigrator published by the build job after the startup regression tests pass.
+Routine backend deployment requires the reusable Security Regression workflow.
+The combined backend release job validates the publish profile, verifies the selected SDK, builds, runs startup regressions, and publishes the API host before running DbMigrator.
+Backend runs are serialized without cancelling an in-progress deployment.
 Do not add pull-request triggers or require PR workflow runs; every job must guard `github.ref == 'refs/heads/main'`.
 Cross-repository changes still require both repositories' local checks and coordinated contract review.
 Branch-protection configuration needs separate authorization.

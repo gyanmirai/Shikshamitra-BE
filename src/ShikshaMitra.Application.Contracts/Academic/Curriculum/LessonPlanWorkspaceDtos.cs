@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace ShikshaMitra.Academic.Curriculum;
@@ -5,6 +6,9 @@ namespace ShikshaMitra.Academic.Curriculum;
 public class GetLessonPlanWorkspaceInput : GetLessonPlansInput
 {
     public string View { get; set; } = "lessonList";
+    public bool OverdueOnly { get; set; }
+    public DateOnly? WeekOf { get; set; }
+    public Guid? BoardId { get; set; }
     public string? UiCriteria { get; set; }
     public string? SearchTerm { get; set; }
     public string[]? SearchColumns { get; set; }

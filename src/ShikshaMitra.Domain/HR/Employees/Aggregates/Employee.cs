@@ -12,7 +12,7 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Employees;
 
-public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant
+public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeGroupCandidate
 {
 	public Guid? TenantId { get; private set; }
 	public Guid? UserId { get; private set; }

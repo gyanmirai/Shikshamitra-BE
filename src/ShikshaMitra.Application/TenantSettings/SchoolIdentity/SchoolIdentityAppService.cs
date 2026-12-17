@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Auditing;
 using Volo.Abp.Authorization;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.BlobStoring;
@@ -112,6 +113,8 @@ public partial class SchoolIdentityAppService(
 		return result;
 	}
 
+	// The controller records safe request metadata. This call receives the raw file.
+	[DisableAuditing]
 	public async Task<SchoolIdentityAssetDto> UploadAsync(SchoolIdentityAssetKind kind, Guid? boardId, Guid? mediumId,
 		string fileName, byte[] bytes, Guid? organizationId = null)
 	{

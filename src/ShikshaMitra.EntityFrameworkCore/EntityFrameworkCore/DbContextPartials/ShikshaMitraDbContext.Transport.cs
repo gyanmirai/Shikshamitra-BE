@@ -10,6 +10,7 @@ public partial class ShikshaMitraDbContext
 	public DbSet<TransportRouteStop> TransportRouteStops { get; set; }
 	public DbSet<TransportRouteStopPrice> TransportRouteStopPrices { get; set; }
 	public DbSet<TransportScheduledTrip> TransportScheduledTrips { get; set; }
+	public DbSet<TransportAttendanceRun> TransportAttendanceRuns { get; set; }
 	public DbSet<TransportScheduledTripStop> TransportScheduledTripStops { get; set; }
 	public DbSet<TransportLegacyTripLink> TransportLegacyTripLinks { get; set; }
 	public DbSet<TransportVehicleType> TransportVehicleTypes { get; set; }

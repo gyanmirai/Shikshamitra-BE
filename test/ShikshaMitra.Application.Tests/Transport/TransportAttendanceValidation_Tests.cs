@@ -1,0 +1,69 @@
+using System;
+using System.Linq;
+using Shouldly;
+using Xunit;
+
+namespace ShikshaMitra.Transport;
+
+public class TransportAttendanceValidation_Tests
+{
+	[Fact]
+	public void Mark_requires_a_stop_and_accepts_an_explicit_school_gate()
+	{
+		var validator = new MarkTransportAttendanceDtoValidator();
+		var mark = new MarkTransportAttendanceDto
+		{
+			Version = "version",
+			MemberId = Guid.NewGuid(),
+			Action = TransportAttendanceActions.DropOff
+		};
+		validator.Validate(mark).Errors.Select(error => error.PropertyName).ShouldContain(nameof(mark.StopId));
+
+		mark.StopId = Guid.Empty;
+		validator.Validate(mark).IsValid.ShouldBeTrue();
+	}
+
+	[Theory]
+	[InlineData(TransportAttendanceActions.Flag)]
+	[InlineData(TransportAttendanceActions.ClearFlag)]
+	[InlineData(TransportAttendanceActions.DidNotRide)]
+	[InlineData(TransportAttendanceActions.UndoDidNotRide)]
+	[InlineData(TransportAttendanceActions.UndoBoarding)]
+	[InlineData(TransportAttendanceActions.UndoDropOff)]
+	public void Exceptions_and_corrections_require_a_meaningful_reason(string action)
+	{
+		var validator = new MarkTransportAttendanceDtoValidator();
+		var mark = new MarkTransportAttendanceDto
+		{
+			Version = "version",
+			MemberId = Guid.NewGuid(),
+			StopId = Guid.NewGuid(),
+			Action = action,
+			Reason = "  "
+		};
+		validator.Validate(mark).Errors.Select(error => error.PropertyName).ShouldContain(nameof(mark.Reason));
+
+		mark.Reason = "Confirmed with the transport coordinator.";
+		validator.Validate(mark).IsValid.ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Rejects_unspecified_scope_unsupported_actions_and_unconfirmed_closure()
+	{
+		new TransportAttendanceScopeValidator().Validate(new TransportAttendanceScope()).Errors.Count.ShouldBe(2);
+
+		var mark = new MarkTransportAttendanceDto
+		{
+			Version = "version",
+			MemberId = Guid.NewGuid(),
+			StopId = Guid.NewGuid(),
+			Action = "Unknown"
+		};
+		new MarkTransportAttendanceDtoValidator().Validate(mark).Errors
+			.Select(error => error.PropertyName).ShouldContain(nameof(mark.Action));
+
+		var close = new CloseTransportAttendanceDto { Version = "version" };
+		new CloseTransportAttendanceDtoValidator().Validate(close).Errors
+			.Select(error => error.PropertyName).ShouldContain(nameof(close.BusChecked));
+	}
+}

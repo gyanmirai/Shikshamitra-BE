@@ -197,6 +197,7 @@
   "ShikshaMitra.Module.Transport.ApplicationManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.ApplicationManagement"]],
   "ShikshaMitra.Module.Transport.Dashboard": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.Dashboard"]],
   "ShikshaMitra.Module.Transport.Reports": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.Reports"]],
+  "ShikshaMitra.Module.Transport.Attendance": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.Attendance"]],
   "ShikshaMitra.Module.Transport.RouteManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.RouteManagement"]],
   "ShikshaMitra.Module.Transport.StopManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.StopManagement"]],
   "ShikshaMitra.Module.Transport.TransportStaffManagement": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.TransportStaffManagement"]],

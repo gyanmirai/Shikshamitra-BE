@@ -104,6 +104,12 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
+		public static class Attendance
+		{
+			public const string View = $"{ShikshaMitraSubModulePermissions.TransportAttendance}.View";
+			public const string Add = $"{ShikshaMitraSubModulePermissions.TransportAttendance}.Add";
+		}
+
 		public static class Notification
 		{
 			private const string SubmoduleName = $"{ModuleName}.Notification";

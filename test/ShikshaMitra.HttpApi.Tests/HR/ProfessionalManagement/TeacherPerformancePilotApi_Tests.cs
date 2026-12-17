@@ -89,6 +89,53 @@ public partial class TeacherPerformancePilotApi_Tests(TeacherPerformancePilotApi
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Staff_can_start_without_tenant_configuration_cohort_or_mentor_and_complete_a_personal_goal()
+	{
+		var school = await factory.SeedAsync();
+		using var teacher = As(school.Tenant, school.Teacher.User);
+		using var mentor = As(school.Tenant, school.Mentor.User);
+		var context = (await teacher.GetFromJsonAsync<TeacherPilotContextDto>($"{Root}/context"))!;
+		context.CanStart.ShouldBeTrue();
+		context.CohortName.ShouldBeNull();
+		context.Cpd.ShouldBeTrue();
+		var command = new { requestId = Guid.NewGuid(), expectedRevision = 0 };
+		using var denied = await mentor.PostAsJsonAsync($"{Root}/start", command);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var started = await WriteAsync(teacher, HttpMethod.Post, "/start", command);
+		(await WriteAsync(teacher, HttpMethod.Post, "/start", command)).Replayed.ShouldBeTrue();
+		using var duplicate = await teacher.PostAsJsonAsync($"{Root}/start", command with { requestId = Guid.NewGuid() });
+		duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		var path = $"/growth/{started.Id}/transition";
+		var proposal = await WriteAsync(teacher, HttpMethod.Post, path, new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = 0, operation = TeacherGrowthOperation.Propose,
+			text = "Try collaborative work", action = "Pairs", date = school.Today
+		});
+		var own = (await teacher.GetFromJsonAsync<PagedResultDto<TeacherPilotGrowthDto>>($"{Root}/growth"))!.Items.Single();
+		own.SelfDirected.ShouldBeTrue();
+		own.ObservationShared.ShouldBeFalse();
+		(await mentor.GetFromJsonAsync<PagedResultDto<TeacherPilotGrowthDto>>($"{Root}/growth"))!.Items.ShouldBeEmpty();
+		var progress = await WriteAsync(teacher, HttpMethod.Post, path, new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = proposal.AppliedRevision,
+			operation = TeacherGrowthOperation.FollowUp, text = "Improved participation", date = school.Today
+		});
+		await WriteAsync(teacher, HttpMethod.Post, path, new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = progress.AppliedRevision, operation = TeacherGrowthOperation.Complete
+		});
+		(await teacher.GetFromJsonAsync<PagedResultDto<TeacherPilotGrowthDto>>($"{Root}/growth"))!.Items.Single()
+			.Status.ShouldBe(TeacherGoalStatus.Completed);
+		await WriteAsync(teacher, HttpMethod.Post, "/cpd/claims", new
+		{
+			requestId = Guid.NewGuid(), expectedRevision = 0, activity = "Teaching materials", provider = "School",
+			sessionReference = "Reference A", completedOn = school.Today,
+			kind = TeacherCpdKind.PrescribedContribution, mode = TeacherCpdMode.Contribution
+		});
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Named_coaching_and_verified_CPD_use_real_grants_and_current_membership()
 	{
 		var (tenant, year, teacher, mentor, successor, today) = await factory.SeedAsync();
@@ -97,6 +144,7 @@ public partial class TeacherPerformancePilotApi_Tests(TeacherPerformancePilotApi
 		using var successorClient = As(tenant, successor.User);
 		var config = Factory.Services.GetRequiredService<IConfiguration>();
 		var modeKey = $"TeacherPerformancePilot:Tenants:{tenant:D}:Mode";
+		config[modeKey] = "Disabled";
 		using (var disabled = await mentorClient.GetAsync($"{Root}/context"))
 			disabled.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		config[modeKey] = "Synthetic";

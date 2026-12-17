@@ -89,7 +89,7 @@ public partial class ShikshaMitraDbContext
 	{
 		if (entity is PayrollAdjustment adjustment) return !adjustment.IsSystemGenerated;
 		// Formal appraisals have no compensation side effects and must not invalidate a payroll preview.
-		if (entity is AppraisalCycle or StaffAppraisal) return false;
+		if (entity is AppraisalRubric or AppraisalCycle or StaffAppraisal) return false;
 		if (entity is LeaveYearEndSettlementRun) return false;
 		if (entity is LeaveYearEndSettlementItem settlement)
 			return settlement.Status == LeaveYearEndSettlementItemStatus.Finalized;

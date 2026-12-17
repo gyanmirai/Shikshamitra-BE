@@ -16,6 +16,7 @@ namespace ShikshaMitra.Controllers.HR.ProfessionalManagement;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public class TeacherPerformancePilotController(ITeacherPerformancePilotAppService pilot) : AbpControllerBase
 {
+	[HttpPost("start")] public Task<TeacherPilotCommandResult> StartAsync(TeacherPilotCommand input) => pilot.StartAsync(input);
 	[HttpGet("context")] public Task<TeacherPilotContextDto> GetContextAsync() => pilot.GetContextAsync();
 	[HttpGet("cohort")] public Task<TeacherPilotCohortDto?> GetCohortAsync() => pilot.GetCohortAsync();
 	[HttpPut("cohort")] public Task<TeacherPilotCommandResult> SaveCohortAsync(TeacherPilotCohortInput input) => pilot.SaveCohortAsync(input);

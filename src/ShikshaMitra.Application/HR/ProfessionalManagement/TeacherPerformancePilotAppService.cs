@@ -31,10 +31,17 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 	{
 		var actor = await access.GetActorAsync();
 		var cohort = await FindCohortAsync(actor);
-		var ownEnrollment = cohort is not null && actor.EmployeeId.HasValue &&
-			await AsyncExecuter.AnyAsync((await ScopedMembersAsync(actor, cohort))
-				.Where(x => x.TeacherEmployeeId == actor.EmployeeId && !x.Closed));
-		return new(actor.Mode == TeacherPilotMode.Paused, actor.Coaching, actor.Cpd, cohort?.Name, ownEnrollment);
+		var year = await CurrentYearAsync(actor);
+		var schoolCpd = actor.Cpd && await access.HasSchoolCpdPeriodsAsync(actor.TenantId);
+		var own = year is not null && actor.EmployeeId.HasValue &&
+			((actor.Coaching && actor.Can(Permissions.GrowthSelf)) || (actor.Cpd && !schoolCpd && actor.Can(Permissions.CpdSelf))) &&
+			await AsyncExecuter.AnyAsync((await access.ScopedEmployeesAsync(actor, year.Id)).Where(x => x.Id == actor.EmployeeId));
+		var member = own && cohort != null ? await members.FindAsync(x => x.TenantId == actor.TenantId &&
+			x.CohortId == cohort.Id && x.TeacherEmployeeId == actor.EmployeeId) : null;
+		return new(actor.Mode == TeacherPilotMode.Paused, actor.Coaching, actor.Cpd, cohort?.Name, member is { Closed: false },
+			own && member is null && actor.Mode != TeacherPilotMode.Paused, schoolCpd,
+			cohort?.StartsOn ?? (year == null ? null : DateOnly.FromDateTime(year.StartDate)),
+			cohort?.EndsOn ?? (year == null ? null : DateOnly.FromDateTime(year.EndDate)));
 	}
 
 	public async Task<TeacherPilotCohortDto?> GetCohortAsync()
@@ -49,8 +56,8 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 	public async Task<IReadOnlyList<TeacherPilotYearDto>> GetYearsAsync()
 	{
 		var actor = await SetupActorAsync();
-		return await AsyncExecuter.ToListAsync((await years.GetQueryableAsync()).Where(x => x.TenantId == actor.TenantId)
-			.OrderByDescending(x => x.StartDate).ThenBy(x => x.Id).Take(100).Select(x => new TeacherPilotYearDto(x.Id, x.Name)));
+		var year = await CurrentYearAsync(actor);
+		return year == null ? [] : [new TeacherPilotYearDto(year.Id, year.Name)];
 	}
 
 	public async Task<PagedResultDto<TeacherPilotEmployeeDto>> GetEmployeeOptionsAsync(Guid academicYearId, string? search, TeacherPilotPageInput page)
@@ -94,8 +101,20 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 		return actor;
 	}
 
-	private Task<TeacherPilotCohort?> FindCohortAsync(TeacherPilotActor actor) =>
-		cohorts.FindAsync(x => x.TenantId == actor.TenantId);
+	private async Task<AcademicYear?> CurrentYearAsync(TeacherPilotActor actor)
+	{
+		var today = Today().ToDateTime(TimeOnly.MinValue);
+		var tomorrow = today.AddDays(1);
+		return await AsyncExecuter.FirstOrDefaultAsync((await years.GetQueryableAsync())
+			.Where(x => x.TenantId == actor.TenantId && x.StartDate < tomorrow && x.EndDate >= today)
+			.OrderByDescending(x => x.StartDate).ThenBy(x => x.Id));
+	}
+
+	private async Task<TeacherPilotCohort?> FindCohortAsync(TeacherPilotActor actor)
+	{
+		var year = await CurrentYearAsync(actor);
+		return year is null ? null : await cohorts.FindAsync(x => x.TenantId == actor.TenantId && x.AcademicYearId == year.Id);
+	}
 
 	private async Task<TeacherPilotCohort> GetRequiredCohortAsync(TeacherPilotActor actor) =>
 		await FindCohortAsync(actor) ?? throw new EntityNotFoundException(typeof(TeacherPilotCohort));
@@ -136,8 +155,8 @@ public partial class TeacherPerformancePilotAppService(TeacherPerformancePilotAc
 	{
 		await receipts.InsertAsync(new TeacherPilotCommandReceipt(GuidGenerator.Create(), actor.TenantId, actor.UserId, input.RequestId,
 			Digest(operation, target, input), record.Id, record.Revision, new DateTimeOffset(Clock.Now.ToUniversalTime())));
-		await audit.WriteAsync(cohort.AcademicYearId, "TeacherPerformancePilot", record.Id, "Teacher performance pilot",
-			operation, "Teacher performance pilot transition.", context: new { record.Revision, input.RequestId });
+		await audit.WriteAsync(cohort.AcademicYearId, "TeacherPerformancePilot", record.Id, "Staff development",
+			operation, "Staff development transition.", context: new { record.Revision, input.RequestId });
 		return new(record.Id, record.Revision, false);
 	}
 

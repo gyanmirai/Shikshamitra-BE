@@ -23,12 +23,7 @@ public class AppraisalCycle : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		DateOnly endsOn, IReadOnlyList<AppraisalCriterion> criteria) : base(id)
 	{
 		if (tenantId == Guid.Empty || academicYearId == Guid.Empty || startsOn == default || endsOn < startsOn ||
-			string.IsNullOrWhiteSpace(name) || name.Length > 160 ||
-			criteria is not { Count: >= 1 and <= 20 } ||
-			criteria.Any(c => c is null || string.IsNullOrWhiteSpace(c.Name) || c.Name.Length > 160 ||
-				c.Guidance?.Length > 500 || c.Weight is < 1 or > 100) ||
-			criteria.Select(c => c.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != criteria.Count ||
-			criteria.Sum(c => c.Weight) != 100)
+			string.IsNullOrWhiteSpace(name) || name.Length > 160)
 			throw new BusinessException(AppraisalErrors.InvalidInput);
 
 		TenantId = tenantId;
@@ -36,7 +31,18 @@ public class AppraisalCycle : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Name = name.Trim();
 		StartsOn = startsOn;
 		EndsOn = endsOn;
-		CriteriaJson = JsonSerializer.Serialize(criteria.Select(c => c with { Name = c.Name.Trim(), Guidance = c.Guidance?.Trim() }));
+		CriteriaJson = SerializeCriteria(criteria);
+	}
+
+	internal static string SerializeCriteria(IReadOnlyList<AppraisalCriterion> criteria)
+	{
+		if (criteria is not { Count: >= 1 and <= 20 } ||
+			criteria.Any(c => c is null || string.IsNullOrWhiteSpace(c.Name) || c.Name.Length > 160 ||
+				c.Guidance?.Length > 500 || c.Weight is < 1 or > 100) ||
+			criteria.Select(c => c.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != criteria.Count ||
+			criteria.Sum(c => c.Weight) != 100)
+			throw new BusinessException(AppraisalErrors.InvalidInput);
+		return JsonSerializer.Serialize(criteria.Select(c => c with { Name = c.Name.Trim(), Guidance = c.Guidance?.Trim() }));
 	}
 
 	public AppraisalCriterion[] Criteria() => JsonSerializer.Deserialize<AppraisalCriterion[]>(CriteriaJson)!;

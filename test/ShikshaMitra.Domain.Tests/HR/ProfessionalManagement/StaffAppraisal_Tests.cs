@@ -19,6 +19,40 @@ public class StaffAppraisal_Tests
 		new(Guid.NewGuid(), cycle, Guid.NewGuid(), Guid.NewGuid(), _staff, _reviewer, _manager);
 
 	[Fact]
+	public void Multi_level_approval_and_follow_up_require_distinct_signatures_and_current_revisions()
+	{
+		var cycle = Cycle(new AppraisalCriterion("Teaching", null, 100));
+		var peer = new AppraisalInvitation(Guid.NewGuid(), Guid.NewGuid(), "Peer");
+		StaffAppraisal Create(int levels, params AppraisalInvitation[] contributors) =>
+			new(Guid.NewGuid(), cycle, Guid.NewGuid(), Guid.NewGuid(), _staff, _reviewer, _manager, levels, contributors);
+		Should.Throw<BusinessException>(() => Create(5));
+		Should.Throw<BusinessException>(() => Create(2, peer, peer));
+		Should.Throw<BusinessException>(() => Create(2, peer with { UserId = _staff }));
+		var review = Create(3, peer);
+		Should.Throw<BusinessException>(() => review.Reassign(_manager, 1, peer.EmployeeId, peer.UserId, "Peer conflict"));
+		review.Contribute(peer.UserId, peer.EmployeeId, 1, "Clear", "More practice");
+		Should.Throw<BusinessException>(() => review.Contribute(peer.UserId, peer.EmployeeId, 2, "Again", "Again"));
+		review.Reflect(_staff, 2, "Reflection");
+		review.Review(_reviewer, 3, cycle, [new(4, "Evidence")], "Feedback", "Plan",
+			new("Goal", "Success", "Support", cycle.EndsOn));
+		Should.Throw<BusinessException>(() => review.Approve(peer.UserId, 4, "Peer"));
+		review.Approve(_manager, 4, "Verified");
+		Should.Throw<BusinessException>(() => review.Approve(_manager, 5, "Repeat"));
+		review.Approve(Guid.NewGuid(), 5, "Confirmed");
+		Should.Throw<BusinessException>(() => review.Publish(_manager, 6));
+		review.Publish(Guid.NewGuid(), 6);
+		review.Respond(_staff, 7, true, "Clarification");
+		Should.Throw<BusinessException>(() => review.FollowUp(_reviewer, 8, "Disputed", true, null));
+		Should.Throw<BusinessException>(() => review.Resolve(_manager, 8, cycle, "Earlier approver", null));
+		review.Resolve(Guid.NewGuid(), 8, cycle, "Resolved", null);
+		Should.Throw<BusinessException>(() => review.FollowUp(_reviewer, 9, "Missing date", false, null));
+		review.FollowUp(_reviewer, 9, "Complete", true, null);
+		Should.Throw<BusinessException>(() => review.FollowUp(_reviewer, 10, "Reopen", false, DateOnly.MaxValue));
+		review.NextFollowUp.ShouldBeNull();
+		review.Revision.ShouldBe(10);
+	}
+
+	[Fact]
 	public void Criteria_are_frozen_unique_and_require_a_complete_weight_budget()
 	{
 		Should.Throw<BusinessException>(() => Cycle());

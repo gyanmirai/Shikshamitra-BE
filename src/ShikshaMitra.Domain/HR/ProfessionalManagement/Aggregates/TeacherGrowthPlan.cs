@@ -79,9 +79,9 @@ public class TeacherGrowthPlan : TeacherPilotRecord
 		Revision++;
 	}
 
-	public void RecordFollowUp(int mentorRevision, DateOnly date, string? outcome)
+	public void RecordFollowUp(int mentorRevision, DateOnly date, string? outcome, bool selfDirected = false)
 	{
-		Require(Status == TeacherGoalStatus.Agreed && ObservationShared && FollowedUpOn is null);
+		Require(Status == TeacherGoalStatus.Agreed && (ObservationShared || selfDirected) && FollowedUpOn is null);
 		FollowedUpOn = date;
 		FollowUp = Text(outcome, 2000);
 		FollowUpMentorRevision = mentorRevision;

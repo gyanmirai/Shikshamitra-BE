@@ -9,7 +9,7 @@ public class TeacherPilotMember : TeacherPilotRecord
 {
 	public Guid CohortId { get; private set; }
 	public Guid TeacherEmployeeId { get; private set; }
-	public Guid MentorEmployeeId { get; private set; }
+	public Guid? MentorEmployeeId { get; private set; }
 	public int MentorRevision { get; private set; }
 	public int CohortRevision { get; private set; }
 	public string GoalPrompt { get; private set; } = "";
@@ -18,7 +18,7 @@ public class TeacherPilotMember : TeacherPilotRecord
 	public string AssignmentReason { get; private set; } = "";
 
 	protected TeacherPilotMember() { }
-	public TeacherPilotMember(Guid id, Guid tenantId, TeacherPilotCohort cohort, Guid teacher, Guid mentor) : base(id, tenantId)
+	public TeacherPilotMember(Guid id, Guid tenantId, TeacherPilotCohort cohort, Guid teacher, Guid? mentor) : base(id, tenantId)
 	{
 		if (teacher == mentor || teacher == Guid.Empty || mentor == Guid.Empty)
 			throw new BusinessException(TeacherPilotErrors.InvalidInput);

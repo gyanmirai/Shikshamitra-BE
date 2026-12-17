@@ -111,7 +111,8 @@ public class SaveEmployeeCompensationDtoValidator : AbstractValidator<SaveEmploy
 	{
 		RuleFor(x => x.TemplateVersionId).NotEmpty();
 		RuleFor(x => x.SalaryBasis).Must(x => x is "GROSS" or "EMPLOYER_COST");
-		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m);
+		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m)
+			.PrecisionScale(18, 2, true).WithMessage("Use up to two decimal places for the monthly amount.");
 		RuleFor(x => x.EffectiveMonth).Must(x => x.Day == 1);
 		RuleFor(x => x.ExpectedEsiPolicyVersionId).NotEmpty().When(x => x.EsiManagementMode == EsiManagement.InPlatform)
 			.WithMessage("Preview salary before saving to confirm the effective ESIC policy version.");

@@ -46,6 +46,14 @@ public partial class CompensationRevisionAppService(
 				x.EmployeeId == employeeId && x.IdempotencyKey == input.IdempotencyKey));
 		if (replay != null)
 		{
+			if (replay.EffectiveMonth != NormalizeMonth(input.EffectiveMonth) ||
+				replay.SourceSalaryTemplateVersionId != input.TemplateVersionId ||
+				replay.SalaryBasis != ParseEnum<SalaryInputBasis>(input.SalaryBasis) ||
+				replay.QuotedMonthlyAmount != input.MonthlyAmount ||
+				replay.CustomizationReason != (string.IsNullOrWhiteSpace(input.CustomizationReason) ? null : input.CustomizationReason.Trim()) ||
+				!JsonElement.DeepEquals(JsonElement.Parse(replay.OverridesJson), JsonSerializer.SerializeToElement(input.Overrides)))
+				throw new BusinessException("HR:Payroll:CompensationSaveConflict");
+
 			var original = TryDeserializeCalculation(replay.CalculationSnapshotJson);
 			var originalExternalPf = original?.PfEligibility?.Status == PfEligibilityDecision.HandledExternally;
 			if (input.ExpectedPfHandledExternally is { } expected && expected != originalExternalPf)

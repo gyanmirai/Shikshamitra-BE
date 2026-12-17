@@ -31,6 +31,34 @@ public partial class CompensationRevisionApi_Tests : ShikshaMitraApiTestBase
 	}
 
 	[Fact]
+	public async Task Compensation_should_reject_fractions_of_a_paise_without_creating_a_revision()
+	{
+		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
+		await EnsureEsiOnlySchoolAsync();
+		var employeeId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "CompPrecision");
+		var template = await GetDefaultTemplateAsync(Client);
+		var url = $"/api/payroll/employees/{employeeId}/compensation";
+		var request = await Request(template, 50000.005m, Guid.NewGuid().ToString("N"));
+
+		var preview = await Client.PostAsJsonAsync(
+			$"/api/payroll/salary-templates/versions/{request.TemplateVersionId}/calculate",
+			new CalculateSalaryTemplateRequestDto
+			{
+				EmployeeId = employeeId, MonthlyAmount = request.MonthlyAmount,
+				SalaryBasis = request.SalaryBasis, EffectiveMonth = request.EffectiveMonth,
+				PfApplicable = request.PfApplicable, PfRuleId = request.PfRuleId, EsiPolicyId = request.EsiPolicyId
+			}, JsonOptions);
+		preview.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await preview.Content.ReadAsStringAsync()).ShouldContain("two decimal places");
+
+		var response = await Client.PutAsJsonAsync(url, request, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var history = await Client.GetFromJsonAsync<CompensationRevisionListDto>(url, JsonOptions);
+		history.ShouldNotBeNull();
+		history.Items.ShouldBeEmpty();
+	}
+
+	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Direct_save_should_be_idempotent_and_supersede_the_same_effective_month()
 	{
@@ -60,6 +88,11 @@ public partial class CompensationRevisionApi_Tests : ShikshaMitraApiTestBase
 		var replay = await replayResponse.Content.ReadFromJsonAsync<CompensationRevisionDto>(JsonOptions);
 		replay.ShouldNotBeNull();
 		replay.Id.ShouldBe(first.Id);
+
+		var changed = await Request(template, 51000m, idempotencyKey);
+		var conflict = await Client.PutAsJsonAsync(
+			$"/api/payroll/employees/{employeeId}/compensation", changed, JsonOptions);
+		conflict.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
 		var secondRequest = await Request(template, 55000m, Guid.NewGuid().ToString("N"));
 		secondRequest.ExpectedRevision = first.RevisionNumber;

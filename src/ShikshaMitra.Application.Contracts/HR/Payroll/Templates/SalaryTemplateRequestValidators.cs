@@ -13,7 +13,8 @@ public class PreviewSalaryTemplateRequestDtoValidator : AbstractValidator<Previe
 	public PreviewSalaryTemplateRequestDtoValidator()
 	{
 		RuleFor(x => x.SalaryBasis).Must(x => x is "GROSS" or "EMPLOYER_COST");
-		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m);
+		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m)
+			.PrecisionScale(18, 2, true).WithMessage("Use up to two decimal places for the monthly amount.");
 		RuleFor(x => x.EffectiveMonth).Must(x => x.Year >= 1900 && x.Day == 1);
 		RuleFor(x => x.Rules).NotEmpty();
 		RuleForEach(x => x.Rules).SetValidator(new SalaryTemplateRuleDtoValidator());
@@ -71,7 +72,8 @@ public class CalculateSalaryTemplateRequestDtoValidator : AbstractValidator<Calc
 	public CalculateSalaryTemplateRequestDtoValidator()
 	{
 		RuleFor(x => x.SalaryBasis).Must(x => x is "GROSS" or "EMPLOYER_COST");
-		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m);
+		RuleFor(x => x.MonthlyAmount).GreaterThan(0m).LessThanOrEqualTo(100_000_000m)
+			.PrecisionScale(18, 2, true).WithMessage("Use up to two decimal places for the monthly amount.");
 		RuleFor(x => x.EffectiveMonth).Must(x => x.Day == 1).WithMessage("EffectiveMonth must be the first day of a month.");
 		RuleFor(x => x.StatutoryProfile).Equal("IN-GJ");
 		RuleFor(x => x.CustomizationReason).NotEmpty().MaximumLength(500).When(x => x.Overrides.Count > 0);

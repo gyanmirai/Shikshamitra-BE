@@ -315,6 +315,10 @@ Salary-template reads require Salary Templates View, except the active assignmen
 Template create, update, default and archive calls retain their independent Add, Edit, SetDefault and Archive actions, including idempotent responses without an extra View prerequisite.
 Compensation-history and effective-revision application reads require Compensation Revisions View or Manage plus the existing employee-scope check before querying salary data.
 
+Template preview, salary calculation and compensation saves require a positive monthly amount up to 100,000,000 with at most two decimal places.
+Compensation retries must retain the same month, template version, salary basis, amount, overrides and customization reason.
+Changing those terms under an existing employee request key returns HTTP 409 with `HR:Payroll:CompensationSaveConflict`.
+
 Migration preview accepts `sourceRevisionId` and the first day of the target `effectiveMonth`.
 Apply also requires the signed `previewToken` returned by preview.
 The source must be the effective approved Monthly salary revision with a complete calculation snapshot.
@@ -349,6 +353,9 @@ Generation employee results and the complete summary publish in one transaction.
 Input revisions currently use a conservative tenant-wide fence, so an input change can invalidate additional unlocked employees.
 Attendance, HR policy/calendar, compensation, employment, enrollment, and manual adjustment writes advance that fence transactionally.
 Calculator-generated adjustments are outputs and do not invalidate their own calculation.
+Manual adjustment writes require a positive decimal amount that fits `numeric(18,2)`.
+The earning flag determines the direction of the adjustment.
+Review and unreview retries return the same canonical month as the first successful response.
 Review markers identify the exact generation, and locking retains the revision fence and owner-checked month lease until commit.
 Direct lock accepts an optional client-generated UUID in operationId.
 After an interrupted response, repeat the same payload and operation ID to retrieve the committed result, or use the receipt read below.

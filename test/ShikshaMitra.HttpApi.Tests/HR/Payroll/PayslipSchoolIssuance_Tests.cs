@@ -31,6 +31,7 @@ public sealed class PayslipSchoolIssuanceFactAttribute : FactAttribute
 
 public sealed class PayslipSchoolIssuanceTestFactory : PayslipPostgresTestFactory
 {
+	protected override bool SeedPayslipSchoolProfile => false;
 	protected override string ConnectionVariable => "PAYROLL_PAYSLIP_SCHOOL_ISSUANCE_TEST_POSTGRES";
 }
 

@@ -9,7 +9,7 @@ public class PayrollAdjustmentDto
 	public string MonthYear { get; set; } = string.Empty;
 	public Guid EmployeeId { get; set; }
 	public string Name { get; set; } = string.Empty;
-	public double Amount { get; set; }
+	public decimal Amount { get; set; }
 	public bool IsEarning { get; set; }
 	public string Reason { get; set; } = string.Empty;
 	public string? Description { get; set; }
@@ -26,7 +26,7 @@ public class PayrollAdjustmentRequest
 	public Guid? AcademicYearId { get; set; }
 	public Guid EmployeeId { get; set; }
 	public string Name { get; set; } = string.Empty;
-	public double Amount { get; set; }
+	public decimal Amount { get; set; }
 	public bool IsEarning { get; set; }
 	public string Reason { get; set; } = string.Empty;
 	public string? Description { get; set; }
@@ -38,6 +38,7 @@ public class PayrollAdjustmentRequestValidator : AbstractValidator<PayrollAdjust
 	{
 		RuleFor(x => x.Month).NotEmpty().MaximumLength(30);
 		RuleFor(x => x.EmployeeId).NotEmpty();
+		RuleFor(x => x.Amount).GreaterThan(0m).PrecisionScale(18, 2, true);
 		RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
 		RuleFor(x => x.Reason).NotEmpty().MaximumLength(500);
 		RuleFor(x => x.Description).MaximumLength(1000);

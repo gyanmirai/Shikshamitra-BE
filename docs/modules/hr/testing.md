@@ -247,7 +247,17 @@ It checks live review and issuance counts, excludes issued staff from open issue
 
 Run `StaffAppraisal_Tests` in Domain.Tests and `AppraisalApi_Tests` in HttpApi.Tests alongside the existing pilot and permission consistency suites.
 Check denial after revocation, cross-school IDs, draft confidentiality, revision conflicts, weighted scoring and independent resolution.
-Verify the additive migration and concurrency on disposable PostgreSQL before production rollout.
+Set `TEACHER_PILOT_TEST_POSTGRES` to a migrated, disposable loopback database named `teacher_pilot_tests_*` for the concurrency and latency cases.
+The fixture creates synthetic schools and persists test records.
+On an empty test database, migrate through `20261215120000_AddRoomFloorSortOrder`, apply `20261217014611_AddFormalStaffAppraisals`, reverse to the preceding migration and reapply before loading data.
+Never reverse the migration on a populated school because it drops both appraisal tables.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests --filter FullyQualifiedName~AppraisalApi_Tests --logger "console;verbosity=detailed"`.
+The concurrency case synchronizes competing SQL writes and requires one success, one HTTP 409, a single committed history and no payroll input revision change.
+The load case launches 100-person cycles, then searches and pages 2,300 reviews with four concurrent readers.
+Each endpoint has a first call, two warmups and 20 measured requests, including HTTP response consumption.
+Use the printed command counts and latency percentiles to investigate p95 at or above 1,000 ms.
+The test host uses synthetic authentication and real database grants.
+Verify OpenIddict login separately with the [frontend authenticated workflow](../../../../Shikshamitra-FE/docs/hr/testing.md).
 Grant school permissions deliberately and verify with separate accounts for the subject, reviewer, publisher and resolver.
 
 ### Teacher performance pilot checks

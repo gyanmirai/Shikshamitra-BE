@@ -21,7 +21,7 @@ using School = ShikshaMitra.HR.ProfessionalManagement.TeacherPerformancePilotApi
 namespace ShikshaMitra.HR.ProfessionalManagement;
 
 [TestModule(TestTraits.Modules.HR)]
-public class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factory)
+public partial class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factory, Xunit.Abstractions.ITestOutputHelper output)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<TeacherPerformancePilotApiFactory>
 {
 	private const string Root = "/api/hr/professional-management/appraisals";
@@ -104,6 +104,10 @@ public class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factory)
 			.InsertAsync(new UserPermissionDeny(Guid.NewGuid(), school.Tenant, school.Teacher.User, Permissions.Self), true));
 		using var revoked = await staff.GetAsync($"{Root}/reviews/{review.Id}");
 		revoked.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var afterDenial = Cycle(school);
+		afterDenial.Name = "Second term";
+		await PostAsync(manager, "/cycles", afterDenial, HttpStatusCode.BadRequest);
+		(await ListAsync(manager, school)).TotalCount.ShouldBe(1);
 	}
 
 	private static AppraisalCycleInput Cycle(School school) => new()

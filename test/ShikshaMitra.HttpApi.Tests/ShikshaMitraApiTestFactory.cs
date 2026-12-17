@@ -73,6 +73,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 	public Guid SeededDivisionId { get; private set; }
 	protected virtual bool InitializeTestData => true;
 	protected virtual bool IncludeHrFixtures => true;
+	protected virtual bool SeedPayslipSchoolProfile => false;
 	protected override IHost CreateHost(IHostBuilder builder)
 	{
 		var host = base.CreateHost(builder);
@@ -119,6 +120,16 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			await EnsureTestAuthUserHasTenantWideScopeAsync(services, tenantId);
 			if (includeHrFixtures)
 			{
+				if (SeedPayslipSchoolProfile)
+				{
+					// Issuance reads Institute Setup, independently of the saved payslip preferences.
+					var tenants = services.GetRequiredService<Volo.Abp.TenantManagement.ITenantRepository>();
+					var profile = await tenants.GetAsync(tenantId);
+					profile.SetProperty("InstituteName", "Synthetic Payroll Test School");
+					profile.SetProperty("Address1", "Synthetic Test Road, Ahmedabad, Gujarat");
+					await tenants.UpdateAsync(profile);
+				}
+
 				var payslipSettings = services.GetRequiredService<IRepository<ShikshaMitra.HR.Payroll.SalarySlips.PayslipSettings, Guid>>();
 				if (await payslipSettings.FindAsync(tenantId) == null)
 				{

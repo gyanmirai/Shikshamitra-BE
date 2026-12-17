@@ -703,6 +703,48 @@ public class ApiProblemDetailsPipeline_Tests
 		detail.ShouldNotBe(ApiProblemDetailsMapper.GetDefaultDetail(StatusCodes.Status400BadRequest));
 	}
 
+	[Fact]
+	public async Task Every_HR_code_has_an_English_message()
+	{
+		var assembly = typeof(ShikshaMitraDomainSharedModule).Assembly;
+		using var resource = assembly.GetManifestResourceStream(assembly.GetManifestResourceNames()
+			.Single(name => name.EndsWith("Localization.ShikshaMitra.en.json")))!;
+		using var messages = await JsonDocument.ParseAsync(resource);
+		var texts = messages.RootElement.GetProperty("Texts");
+		var missing = typeof(HRErrorCodes).GetFields()
+			.Where(field => field.IsLiteral)
+			.Select(field => field.GetRawConstantValue()).OfType<string>()
+			.Where(code => !texts.TryGetProperty(code, out var text) || string.IsNullOrWhiteSpace(text.GetString()));
+		missing.ShouldBeEmpty();
+	}
+
+	[Theory]
+	[InlineData(HRErrorCodes.EmployeeEmailRequired, "Enter", null)]
+	[InlineData(HRErrorCodes.EmployeePanAlreadyExists, "PAN", "panNo")]
+	[InlineData(HRErrorCodes.EmployeeAdharAlreadyExists, "Aadhaar", "adharNo")]
+	public async Task Staff_contact_errors_explain_the_field_without_echoing_identifiers(string code, string field, string? key)
+	{
+		var assembly = typeof(ShikshaMitraDomainSharedModule).Assembly;
+		using var resource = assembly.GetManifestResourceStream(assembly.GetManifestResourceNames()
+			.Single(name => name.EndsWith("Localization.ShikshaMitra.en.json")))!;
+		using var messages = await JsonDocument.ParseAsync(resource);
+		var resolver = CreateResolver(messages.RootElement.GetProperty("Texts").EnumerateObject()
+			.Where(item => item.Name.StartsWith("HR:", System.StringComparison.Ordinal))
+			.ToDictionary(item => item.Name, item => item.Value.GetString()!));
+		var http = new DefaultHttpContext();
+		http.Request.Path = "/api/hr/employees/personal-info";
+		http.Response.Body = new MemoryStream();
+		var error = new BusinessException(code);
+		if (key != null) error.WithData(key, "synthetic-identifier");
+		await new ApiProblemDetailsMiddleware(_ => throw error,
+			NullLogger<ApiProblemDetailsMiddleware>.Instance, resolver).InvokeAsync(http);
+		http.Response.Body.Position = 0;
+		using var response = await JsonDocument.ParseAsync(http.Response.Body);
+		response.RootElement.GetProperty("detail").GetString()!.ShouldContain(field);
+		response.RootElement.GetProperty("detail").GetString()!.ShouldNotContain("synthetic-identifier");
+		response.RootElement.GetProperty("errorCode").GetString().ShouldBe(code);
+	}
+
 	private static ApiProblemDetailsErrorDetailResolver CreateResolver(IDictionary<string, string> values)
 	{
 		return new ApiProblemDetailsErrorDetailResolver(new FakeStringLocalizer(values));

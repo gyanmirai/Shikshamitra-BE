@@ -28,9 +28,10 @@ public class PayrollPreviewRun_Tests
 	public void New_previews_are_versioned_and_legacy_previews_default_to_zero()
 	{
 		var run = Create();
-		run.CalculationVersion.ShouldBe(3);
+		run.CalculationVersion.ShouldBe(PayrollPreviewRun.CurrentCalculationVersion);
+		run.CalculationVersion.ShouldBeGreaterThanOrEqualTo(4);
 		run.HasCurrentCalculationVersion.ShouldBeTrue();
-		run.ExtraProperties[PayrollPreviewRun.CalculationVersionProperty] = 2;
+		run.ExtraProperties[PayrollPreviewRun.CalculationVersionProperty] = PayrollPreviewRun.CurrentCalculationVersion - 1;
 		run.HasCurrentCalculationVersion.ShouldBeFalse();
 		run.ExtraProperties.Remove(PayrollPreviewRun.CalculationVersionProperty);
 		run.CalculationVersion.ShouldBe(0);

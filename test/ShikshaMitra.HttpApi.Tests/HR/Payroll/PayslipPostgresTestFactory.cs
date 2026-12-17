@@ -16,6 +16,7 @@ namespace ShikshaMitra.HR.Payroll;
 
 public class PayslipPostgresTestFactory : PayrollPostgresTestFactory
 {
+	protected override bool SeedPayslipSchoolProfile => true;
 	protected override string ConnectionVariable => "PAYROLL_REGISTRATION_TEST_POSTGRES";
 	public ConcurrentQueue<CapturedPayslipEmail> Messages { get; } = new();
 	public bool FailEmail { get; set; }

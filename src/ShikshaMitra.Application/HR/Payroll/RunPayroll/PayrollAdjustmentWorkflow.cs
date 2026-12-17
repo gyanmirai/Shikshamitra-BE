@@ -32,7 +32,7 @@ public class PayrollAdjustmentWorkflow(
 			internalMonthYear,
 			request.EmployeeId,
 			request.Name,
-			(decimal)request.Amount,
+			request.Amount,
 			request.IsEarning,
 			request.Reason,
 			request.Description);
@@ -57,7 +57,7 @@ public class PayrollAdjustmentWorkflow(
 
 		adjustment.Update(
 			request.Name,
-			(decimal)request.Amount,
+			request.Amount,
 			request.IsEarning,
 			request.Reason,
 			request.Description);

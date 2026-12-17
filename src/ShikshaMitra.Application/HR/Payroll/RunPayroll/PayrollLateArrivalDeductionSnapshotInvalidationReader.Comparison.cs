@@ -74,7 +74,7 @@ public partial class PayrollLateArrivalDeductionSnapshotInvalidationReader
 		var hasMatchingAdjustment =
 			current != null &&
 			current.SourceId == expectedDeduction.SourceId &&
-			Math.Round((decimal) current.Amount, 2, MidpointRounding.AwayFromZero) == expectedDeduction.Amount &&
+			Math.Round(current.Amount, 2, MidpointRounding.AwayFromZero) == expectedDeduction.Amount &&
 			!current.IsEarning &&
 			current.IsSystemGenerated;
 		var hasMatchingDeductionComponent = (Deserialize<List<RunPayrollComponentItem>>(snapshot.DeductionComponentsJson) ?? [])

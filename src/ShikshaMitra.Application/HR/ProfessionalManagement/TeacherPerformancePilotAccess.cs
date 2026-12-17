@@ -57,7 +57,7 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 		var mode = RequireEnabledMode(setting, tenantId);
 		if (writing)
 		{
-			// Check current mode, identity, and scope after waiting for any preceding write.
+			// Check current availability, identity, and scope after waiting for any preceding write.
 			await writeLock.AcquireAsync(tenantId);
 			mode = RequireEnabledMode(setting, tenantId);
 		}
@@ -78,19 +78,19 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 				.Select(x => (Guid?)x.Id).Take(2));
 		// Deny ambiguous links before deriving operator or self-service access.
 		if (activeEmployeeIds.Count > 1) throw new AbpAuthorizationException();
-		return new TeacherPilotActor(tenantId, userId, activeEmployeeIds.FirstOrDefault(), mode, setting.GetValue<bool>("Coaching"),
-			setting.GetValue<bool>("Cpd"), grants, scope);
+		return new TeacherPilotActor(tenantId, userId, activeEmployeeIds.FirstOrDefault(), mode, setting.GetValue("Coaching", true),
+			setting.GetValue("Cpd", true), grants, scope);
 	}
 
 	public bool UsesSchoolCpdWorkspace(Guid tenantId) =>
-		configuration.GetValue<bool>($"SchoolCpd:Tenants:{tenantId:D}:Enabled");
+		configuration.GetValue($"SchoolCpd:Tenants:{tenantId:D}:Enabled", true);
 
 	public Task<bool> HasSchoolCpdPeriodsAsync(Guid tenantId) =>
 		cpdPeriods.AnyAsync(x => x.TenantId == tenantId);
 
 	private TeacherPilotMode RequireEnabledMode(IConfiguration setting, Guid tenantId)
 	{
-		var modeText = setting["Mode"];
+		var modeText = setting["Mode"] ?? nameof(TeacherPilotMode.Live);
 		if (!Enum.TryParse<TeacherPilotMode>(modeText, ignoreCase: true, out var mode) ||
 			!string.Equals(modeText, mode.ToString(), StringComparison.OrdinalIgnoreCase) ||
 			mode == TeacherPilotMode.Disabled ||

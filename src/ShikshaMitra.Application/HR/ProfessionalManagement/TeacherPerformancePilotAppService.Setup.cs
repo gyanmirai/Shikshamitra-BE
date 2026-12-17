@@ -21,14 +21,52 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 
 public partial class TeacherPerformancePilotAppService
 {
+	public async Task<TeacherPilotCommandResult> StartAsync(TeacherPilotCommand input)
+	{
+		var actor = await access.GetActorAsync(writing: true);
+		actor.RequireWritable();
+		if (actor.EmployeeId is not Guid employee ||
+			!(actor.Coaching && actor.Can(Permissions.GrowthSelf) ||
+				actor.Cpd && actor.Can(Permissions.CpdSelf) && !await access.HasSchoolCpdPeriodsAsync(actor.TenantId)))
+			throw new AbpAuthorizationException();
+		var year = await CurrentYearAsync(actor) ?? throw new BusinessException(TeacherPilotErrors.Conflict);
+		await access.RequireStaffAsync(actor, year.Id, employee);
+		var replay = await ReplayAsync(actor, "start", year.Id, input);
+		if (replay is not null) return replay;
+		if (input.ExpectedRevision != 0) throw new BusinessException(TeacherPilotErrors.Conflict);
+
+		var cohort = await FindCohortAsync(actor);
+		if (cohort == null)
+		{
+			var starts = DateOnly.FromDateTime(year.StartDate);
+			var ends = DateOnly.FromDateTime(year.EndDate);
+			cohort = new TeacherPilotCohort(GuidGenerator.Create(), actor.TenantId);
+			cohort.Configure(year.Id, "Staff development", starts, ends, starts, ends, null, null,
+				"Internal development record", null, false);
+			cohort.RegisterEnrollment();
+			await cohorts.InsertAsync(cohort, autoSave: true);
+		}
+		else
+		{
+			if (await members.AnyAsync(x => x.TenantId == actor.TenantId &&
+				x.CohortId == cohort.Id && x.TeacherEmployeeId == employee))
+				throw new BusinessException(TeacherPilotErrors.Conflict);
+			cohort.RegisterEnrollment();
+			await cohorts.UpdateAsync(cohort, autoSave: true);
+		}
+		var member = new TeacherPilotMember(GuidGenerator.Create(), actor.TenantId, cohort, employee, null);
+		await members.InsertAsync(member);
+		return await RecordAsync(actor, cohort, member, "start", year.Id, input);
+	}
+
 	public async Task<TeacherPilotCommandResult> SaveCohortAsync(TeacherPilotCohortInput input)
 	{
 		var actor = await SetupActorAsync(writing: true);
 		var replay = await ReplayAsync(actor, "cohort", null, input);
 		if (replay is not null) return replay;
 
-		var year = await years.FindAsync(x => x.Id == input.AcademicYearId && x.TenantId == actor.TenantId);
-		if (year is null || input.StartsOn < DateOnly.FromDateTime(year.StartDate) ||
+		var year = await CurrentYearAsync(actor);
+		if (year is null || year.Id != input.AcademicYearId || input.StartsOn < DateOnly.FromDateTime(year.StartDate) ||
 			input.EndsOn > DateOnly.FromDateTime(year.EndDate))
 			throw new BusinessException(TeacherPilotErrors.InvalidInput);
 		if (!await AsyncExecuter.AnyAsync(await access.ScopedEmployeesAsync(actor, year.Id)))

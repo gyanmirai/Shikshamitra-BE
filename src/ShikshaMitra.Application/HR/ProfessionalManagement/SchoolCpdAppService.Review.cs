@@ -71,7 +71,8 @@ public partial class SchoolCpdAppService
 	public async Task ReviewAsync(Guid id, SchoolCpdReviewInput input)
 	{
 		var actor = await RequireAsync(Permissions.CpdVerify, writing: true);
-		var claim = await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id) ??
+		var claim = await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id &&
+			x.Status != TeacherCpdStatus.Draft) ??
 			throw new EntityNotFoundException(typeof(TeacherCpdClaim));
 		var legacy = !claim.PeriodId.HasValue;
 		if (legacy && (!actor.Has(Permissions.CpdSetup) || !claim.MemberId.HasValue ||
@@ -119,7 +120,8 @@ public partial class SchoolCpdAppService
 	{
 		var actor = await RequireAsync(Permissions.CpdSetup, writing: true);
 		var period = await GetPeriodAsync(actor, input.PeriodId);
-		var claim = await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.MemberId.HasValue) ??
+		var claim = await claims.FindAsync(x => x.TenantId == actor.Tenant && x.Id == id && x.MemberId.HasValue &&
+			x.Status != TeacherCpdStatus.Draft) ??
 			throw new EntityNotFoundException(typeof(TeacherCpdClaim));
 		if (claim.PeriodId == period.Id) return;
 		claim.Expect(input.ExpectedRevision);

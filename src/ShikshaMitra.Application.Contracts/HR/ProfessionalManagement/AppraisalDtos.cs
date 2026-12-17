@@ -9,12 +9,14 @@ namespace ShikshaMitra.HR.ProfessionalManagement;
 
 public record AppraisalYearDto(Guid Id, string Name, DateOnly StartsOn, DateOnly EndsOn);
 public record AppraisalStaffDto(Guid Id, Guid UserId, string Name, string Code);
-public record AppraisalAssignmentInput(Guid EmployeeId, Guid ReviewerId);
+public record AppraisalContributorInput(Guid EmployeeId, string Relationship);
+public record AppraisalAssignmentInput(Guid EmployeeId, Guid ReviewerId, AppraisalContributorInput[]? Contributors = null);
 public record AppraisalResultDto(Guid Id);
 public record AppraisalHistoryDto(string Action, DateTimeOffset At);
 
 public class AppraisalCycleInput
 {
+	[Range(1, 4)] public int ApprovalLevels { get; set; } = 1;
 	public Guid AcademicYearId { get; set; }
 	[Required, StringLength(160)] public string Name { get; set; } = "";
 	public DateOnly StartsOn { get; set; }
@@ -53,8 +55,27 @@ public class AppraisalReflectionInput : AppraisalCommand
 	[Required, StringLength(2000)] public string Reflection { get; set; } = "";
 }
 
+public class AppraisalApprovalInput : AppraisalCommand
+{
+	[Required, StringLength(2000)] public string Note { get; set; } = "";
+}
+
+public class AppraisalContributionInput : AppraisalCommand
+{
+	[Required, StringLength(2000)] public string Strengths { get; set; } = "";
+	[Required, StringLength(2000)] public string Suggestions { get; set; } = "";
+}
+
+public class AppraisalFollowUpInput : AppraisalCommand
+{
+	[Required, StringLength(2000)] public string Note { get; set; } = "";
+	[Required] public bool? Completed { get; set; }
+	public DateOnly? NextDate { get; set; }
+}
+
 public class AppraisalReviewInput : AppraisalCommand
 {
+	public AppraisalImprovementPlan? ImprovementPlan { get; set; }
 	[Required, MinLength(1), MaxLength(20)] public AppraisalRating[] Ratings { get; set; } = [];
 	[Required, StringLength(2000)] public string Feedback { get; set; } = "";
 	[Required, StringLength(2000)] public string DevelopmentPlan { get; set; } = "";
@@ -85,6 +106,11 @@ public class AppraisalSummaryDto
 	public DateOnly EndsOn { get; set; }
 	public string Status { get; set; } = "";
 	public int Revision { get; set; }
+	public int ApprovalLevels { get; set; }
+	public int ApprovalsCompleted { get; set; }
+	public bool CanApprove { get; set; }
+	public bool CanContribute { get; set; }
+	public bool CanFollowUp { get; set; }
 	public bool CanReflect { get; set; }
 	public bool CanReview { get; set; }
 	public bool CanPublish { get; set; }
@@ -96,6 +122,12 @@ public class AppraisalSummaryDto
 public class AppraisalDetailDto : AppraisalSummaryDto
 {
 	public AppraisalCriterion[] Criteria { get; set; } = [];
+	public bool IsContributorOnly { get; set; }
+	public int InvitedCount { get; set; }
+	public AppraisalContribution[] Contributions { get; set; } = [];
+	public AppraisalApproval[] Approvals { get; set; } = [];
+	public AppraisalImprovementPlan? ImprovementPlan { get; set; }
+	public AppraisalFollowUp[] FollowUps { get; set; } = [];
 	public string? Reflection { get; set; }
 	public AppraisalRating[]? Ratings { get; set; }
 	public AppraisalRating[]? OriginalRatings { get; set; }
@@ -107,7 +139,7 @@ public class AppraisalDetailDto : AppraisalSummaryDto
 	public AppraisalHistoryDto[] History { get; set; } = [];
 }
 
-public interface IAppraisalAppService : IApplicationService
+public partial interface IAppraisalAppService : IApplicationService
 {
 	Task<IReadOnlyList<AppraisalYearDto>> GetYearsAsync();
 	Task<PagedResultDto<AppraisalStaffDto>> GetStaffAsync(AppraisalListInput input);
@@ -117,6 +149,9 @@ public interface IAppraisalAppService : IApplicationService
 	Task<AppraisalResultDto> ReassignAsync(Guid id, AppraisalReassignmentInput input);
 	Task<AppraisalResultDto> ReflectAsync(Guid id, AppraisalReflectionInput input);
 	Task<AppraisalResultDto> ReviewAsync(Guid id, AppraisalReviewInput input);
+	Task<AppraisalResultDto> ApproveAsync(Guid id, AppraisalApprovalInput input);
+	Task<AppraisalResultDto> ContributeAsync(Guid id, AppraisalContributionInput input);
+	Task<AppraisalResultDto> FollowUpAsync(Guid id, AppraisalFollowUpInput input);
 	Task<AppraisalResultDto> PublishAsync(Guid id, AppraisalCommand input);
 	Task<AppraisalResultDto> RespondAsync(Guid id, AppraisalResponseInput input);
 	Task<AppraisalResultDto> ResolveAsync(Guid id, AppraisalResolutionInput input);

@@ -477,8 +477,9 @@ Hidden deferrals survive partial-permission saves, and stale writes require a re
 
 ## Student Diary
 
-1. Staff opens Academic → Curriculum → Student Diary, searches within their allowed students, and selects a student.
-2. Class teachers and school admins may post general or subject remarks. Subject teachers select one of their assigned subjects.
-3. The author can edit until a linked parent acknowledges or comments. A parent may acknowledge and add one comment independently; either action blocks staff edits.
-4. Once a parent acts, the author can withdraw and post a replacement. Family accounts see a withdrawal notice and a link to the replacement; the original text remains in staff history.
-5. All linked parents see the same action state. Students see remarks and family follow-up read-only. Opening the module refreshes current state; there are no alerts in the first release.
+1. Staff opens Academic → Curriculum → Student Diary and searches the paged, assignment-scoped student roster by name. The row offers only add and history actions.
+2. Staff enters incident date, category, title, and description. Role permissions and class/subject assignment scope are checked by the API; subject access is inferred from the selected student's class assignments.
+3. Staff can save a staff-only draft or post immediately to the student's linked family and student accounts. No recipient is selected and a guardian link is not required to create or publish. Saved drafts can be posted from staff history.
+4. Linked parents/guardians see the remark. One family acknowledgement and one comment are shared across linked parent accounts; a comment also acknowledges the remark. Students see all family follow-up read-only.
+5. Before a family action, only the author may edit. After acknowledgement or comment, the author withdraws and reposts. The family sees a withdrawal notice and replacement link; staff history retains the old text and lifecycle timeline.
+6. Principals and school administrators use Curriculum → Remark Categories to manage categories. Used categories are archived. Roster, staff history, and current mobile family history are paginated; old mobile requests without page parameters retain compatibility.

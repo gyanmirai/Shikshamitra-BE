@@ -719,10 +719,13 @@ public class ApiProblemDetailsPipeline_Tests
 	}
 
 	[Theory]
+	[InlineData(HRErrorCodes.LeavePolicyCreateMethodNotSupported, "academic year", null)]
+	[InlineData(HRErrorCodes.LeavePolicyUpdateMethodNotSupported, "leave policy", null)]
+	[InlineData(HRErrorCodes.PayrollSnapshotMigrationRequired, "administrator", null)]
 	[InlineData(HRErrorCodes.EmployeeEmailRequired, "Enter", null)]
 	[InlineData(HRErrorCodes.EmployeePanAlreadyExists, "PAN", "panNo")]
 	[InlineData(HRErrorCodes.EmployeeAdharAlreadyExists, "Aadhaar", "adharNo")]
-	public async Task Staff_contact_errors_explain_the_field_without_echoing_identifiers(string code, string field, string? key)
+	public async Task HR_errors_explain_recovery_without_echoing_identifiers(string code, string field, string? key)
 	{
 		var assembly = typeof(ShikshaMitraDomainSharedModule).Assembly;
 		using var resource = assembly.GetManifestResourceStream(assembly.GetManifestResourceNames()
@@ -732,7 +735,7 @@ public class ApiProblemDetailsPipeline_Tests
 			.Where(item => item.Name.StartsWith("HR:", System.StringComparison.Ordinal))
 			.ToDictionary(item => item.Name, item => item.Value.GetString()!));
 		var http = new DefaultHttpContext();
-		http.Request.Path = "/api/hr/employees/personal-info";
+		http.Request.Path = "/api/hr";
 		http.Response.Body = new MemoryStream();
 		var error = new BusinessException(code);
 		if (key != null) error.WithData(key, "synthetic-identifier");

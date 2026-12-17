@@ -298,18 +298,19 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Draft_Retains_Its_Formats_In_The_Announcement_Response()
 	{
+		const string inAppBody = "{{message}}\n{{action_link}}{{document_link}}";
 		var created = await PostAndReadAsync<JsonElement>(ScopedUrl(), new
 		{
 			Title = "Customized draft",
-			Channels = new[] { "In-App" },
+			Message = "<p>Read the announcement.</p>",
+			Channels = new[] { "In-App", "Email" },
 			ChannelFormats = new[]
 			{
-				new { Channel = CommunicationChannelType.InApp, Body = "Hello {{recipient_name}}\n{{message}}" }
+				new { Channel = CommunicationChannelType.InApp, Body = inAppBody }
 			}
 		});
 		var stored = await GetAndReadAsync<JsonElement>(ScopedUrl($"/{created.GetProperty("id").GetGuid()}"));
-		stored.GetProperty("channelFormats")[0].GetProperty("body").GetString()
-			.ShouldBe("Hello {{recipient_name}}\n{{message}}");
+		stored.GetProperty("channelFormats")[0].GetProperty("body").GetString().ShouldBe(inAppBody);
 		stored.GetProperty("announcementStatus").GetString().ShouldBe("Draft");
 	}
 }

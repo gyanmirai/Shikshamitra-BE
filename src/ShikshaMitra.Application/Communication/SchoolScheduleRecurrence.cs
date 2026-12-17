@@ -174,5 +174,6 @@ internal static class SchoolScheduleRecurrence
 		return new DateTimeOffset(local, zone.GetUtcOffset(local));
 	}
 
-	internal static UserFriendlyException Invalid(string message) => new(message, "Communication:InvalidSchoolSchedule");
+	internal static BusinessException Invalid(string reason) =>
+		new BusinessException(SchoolScheduleErrorCodes.InvalidSchedule, reason).WithData("Reason", reason);
 }

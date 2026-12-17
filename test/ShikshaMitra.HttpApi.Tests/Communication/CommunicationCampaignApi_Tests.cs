@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
@@ -616,7 +617,10 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 			People = [new(studentId, false, "Parents")]
 		};
 		using var wrongType = await Client.PostAsJsonAsync($"{schedules}/preview", form, JsonOptions);
-		Assert.False(wrongType.IsSuccessStatusCode);
+		Assert.Equal(HttpStatusCode.BadRequest, wrongType.StatusCode);
+		var problem = await wrongType.Content.ReadFromJsonAsync<ProblemDetails>(JsonOptions);
+		Assert.NotNull(problem);
+		Assert.Equal("Choose an active category for this type.", problem.Detail);
 
 		form.Category = type.Id.ToString();
 		var preview = await PostAndReadAsync<SchoolSchedulePreview>($"{schedules}/preview", form);

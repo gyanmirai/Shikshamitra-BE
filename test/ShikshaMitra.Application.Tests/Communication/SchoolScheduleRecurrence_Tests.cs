@@ -45,7 +45,7 @@ public class SchoolScheduleRecurrence_Tests
 	{
 		var start = new DateTime(2027, 1, 4);
 		var form = Schedule(start, new SchoolScheduleRepeat { Frequency = "Weekly", Days = [2], EndMode = "Never" });
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.Validate(form));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.Validate(form));
 		form.Repeat = null;
 		form.AllDay = true;
 		form.EndLocal = form.StartLocal;
@@ -60,16 +60,16 @@ public class SchoolScheduleRecurrence_Tests
 		var yearEnd = new DateTime(2027, 3, 31);
 		var form = Schedule(new DateTime(2027, 2, 15, 10, 0, 0), new SchoolScheduleRepeat
 		{ Frequency = "Monthly", EndMode = "After", Count = 3 });
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.MakeAcademicYearDates(form, yearStart, yearEnd));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.MakeAcademicYearDates(form, yearStart, yearEnd));
 		form.Repeat!.EndMode = "OnDate";
 		form.Repeat.Until = yearEnd.AddDays(1);
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.MakeAcademicYearDates(form, yearStart, yearEnd));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.MakeAcademicYearDates(form, yearStart, yearEnd));
 		form.Repeat = null;
 		form.StartLocal = yearStart.AddDays(-1);
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.ValidateAcademicYearDates(form, yearStart, yearEnd));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.ValidateAcademicYearDates(form, yearStart, yearEnd));
 		form.StartLocal = yearEnd;
 		form.EndLocal = yearEnd.AddDays(1);
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.ValidateAcademicYearDates(form, yearStart, yearEnd));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.ValidateAcademicYearDates(form, yearStart, yearEnd));
 	}
 
 	[Fact]
@@ -106,9 +106,9 @@ public class SchoolScheduleRecurrence_Tests
 		form.Kind = "Meeting";
 		SchoolScheduleRecurrence.ValidateTimingShape(form, null);
 		form.EndLocal = start.AddDays(1);
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.ValidateTimingShape(form, null));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.ValidateTimingShape(form, null));
 		form.Kind = "Event";
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.ValidateTimingShape(form, null));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.ValidateTimingShape(form, null));
 		form.Repeat = null;
 		SchoolScheduleRecurrence.ValidateTimingShape(form, null);
 	}
@@ -119,12 +119,12 @@ public class SchoolScheduleRecurrence_Tests
 		var start = new DateTime(2027, 1, 4, 10, 0, 0);
 		var form = Schedule(start, new SchoolScheduleRepeat { Frequency = "Daily" });
 		var now = new DateTimeOffset(start, TimeSpan.FromMinutes(330));
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.ValidateFutureTimes(form, now));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.ValidateFutureTimes(form, now));
 		SchoolScheduleRecurrence.ValidateFutureTimes(form, now.AddMinutes(-1));
 		form.StartLocal = null;
 		form.EndLocal = null;
 		form.Repeat = new SchoolScheduleRepeat { Frequency = "Daily", EndMode = "OnDate", Until = start.Date.AddDays(-1) };
-		Assert.Throws<UserFriendlyException>(() => SchoolScheduleRecurrence.ValidateFutureTimes(form, now));
+		Assert.Throws<BusinessException>(() => SchoolScheduleRecurrence.ValidateFutureTimes(form, now));
 	}
 
 	private static SchoolScheduleInput Schedule(DateTime start, SchoolScheduleRepeat repeat) => new()

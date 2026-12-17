@@ -91,4 +91,29 @@ public class CommunicationTableAndScheduleNotice_Tests
 		Assert.Equal("Parent meeting", fallback.Title);
 		Assert.Contains("You are invited", fallback.Body);
 	}
+
+	[Theory]
+	[InlineData("Meeting")]
+	[InlineData("Event")]
+	public void In_app_schedule_preview_accepts_the_default_format_with_documents(string kind)
+	{
+		var form = new SchoolScheduleInput
+		{
+			Kind = kind,
+			Title = "School planning",
+			Description = "<p>Review this term.</p>",
+			Attachments = [new(Guid.NewGuid(), "Agenda.pdf", "application/pdf", 512, null)],
+			InboxFormat = new AnnouncementChannelFormatDto
+			{
+				Channel = CommunicationChannelType.InApp,
+				Body = "{{message}}\n{{action_link}}\n{{document_link}}"
+			}
+		};
+
+		var result = SchoolScheduleInboxDelivery.Preview(form, null, requireContent: true);
+
+		Assert.Empty(result.Errors);
+		Assert.Equal("School planning", result.Subject);
+		Assert.Equal("Review this term.", result.Body);
+	}
 }

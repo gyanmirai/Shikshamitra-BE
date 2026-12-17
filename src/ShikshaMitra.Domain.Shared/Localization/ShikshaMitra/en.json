@@ -1,6 +1,7 @@
 {
     "Culture": "en",
     "Texts": {
+        "Communication:InvalidSchoolSchedule": "{Reason}",
         "CommunicationSettings:InvalidName": "Use 3 to 80 letters, numbers, or spaces and start with a letter.",
         "CommunicationSettings:InvalidProviderName": "Use 3 to 120 letters, numbers, or spaces for the provider name.",
         "CommunicationSettings:InvalidDescription": "Enter a description of up to 500 characters.",

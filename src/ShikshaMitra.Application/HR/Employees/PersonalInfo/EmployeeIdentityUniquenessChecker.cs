@@ -29,8 +29,7 @@ public class EmployeeIdentityUniquenessChecker(
 
 			if (panExists)
 			{
-				throw new BusinessException(HRErrorCodes.EmployeePanAlreadyExists)
-					.WithData("panNo", panNo);
+				throw new BusinessException(HRErrorCodes.EmployeePanAlreadyExists);
 			}
 		}
 
@@ -43,8 +42,7 @@ public class EmployeeIdentityUniquenessChecker(
 
 			if (adharExists)
 			{
-				throw new BusinessException(HRErrorCodes.EmployeeAdharAlreadyExists)
-					.WithData("adharNo", adharNo);
+				throw new BusinessException(HRErrorCodes.EmployeeAdharAlreadyExists);
 			}
 		}
 	}

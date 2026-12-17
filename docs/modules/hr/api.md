@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-15
+updated_on: 2026-12-17
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -18,6 +18,10 @@ Do not restore raw generated exports under `docs/`.
 Advisory school setup-review endpoints and storage are documented in [setup review](references/setup-review.md).
 
 ## Shared request rules
+
+Use the stable error code for branching and the localized detail for staff guidance.
+Every constant in [HRErrorCodes](../../../src/ShikshaMitra.Domain.Shared/HR/HRErrorCodes.cs) needs an English entry in [the localization catalog](../../../src/ShikshaMitra.Domain.Shared/Localization/ShikshaMitra/en.json).
+Duplicate staff PAN, Aadhaar and email checks and bank account and IFSC format checks must omit submitted values from error messages and exception data.
 
 All tenant-scoped HR APIs require authentication and tenant context:
 

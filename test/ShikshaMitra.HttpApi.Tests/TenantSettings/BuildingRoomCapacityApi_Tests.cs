@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -131,6 +132,44 @@ public class BuildingRoomCapacityApi_Tests(BuildingRoomCapacityTestFactory facto
 		saved.Floors[0].FloorNo.ShouldBe(0);
 		saved.Floors[0].TotalRoom.ShouldBe(10);
 		saved.Floors[0].RoomCount.ShouldBe(2);
+	}
+
+	[Fact]
+	public async Task Reordered_unused_floors_are_returned_in_saved_order_by_the_buildings_list()
+	{
+		var (client, input) = await ClientAsync();
+		using var owner = client;
+		using var room = await owner.PostAsJsonAsync(RoomsUrl, input, Json);
+		room.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var url = $"{BuildingsUrl}/{input.BuildingId}";
+		var update = Update(input, 10);
+		update.TotalFloors = 3;
+		update.FloorsToAdd =
+		[
+			new() { FloorName = "Top Floor", FloorNo = 1, TotalRoom = 10 },
+			new() { FloorName = "Second Floor", FloorNo = 2, TotalRoom = 10 },
+		];
+		using var added = await owner.PutAsJsonAsync(url, update, Json);
+		added.StatusCode.ShouldBe(HttpStatusCode.OK, await added.Content.ReadAsStringAsync());
+		var floors = (await added.Content.ReadFromJsonAsync<BuildingDto>(Json))!.Floors;
+		var ground = floors.Single(floor => floor.Id == input.FloorId);
+		var top = floors.Single(floor => floor.FloorName == "Top Floor");
+		var second = floors.Single(floor => floor.FloorName == "Second Floor");
+
+		update.FloorsToAdd.Clear();
+		update.FloorsToUpdate.AddRange(
+		[
+			new() { Id = second.Id, FloorName = second.FloorName, FloorNo = 1, TotalRoom = 10 },
+			new() { Id = top.Id, FloorName = top.FloorName, FloorNo = 2, TotalRoom = 10 },
+		]);
+		using var reordered = await owner.PutAsJsonAsync(url, update, Json);
+		reordered.StatusCode.ShouldBe(HttpStatusCode.OK, await reordered.Content.ReadAsStringAsync());
+
+		var buildings = (await owner.GetFromJsonAsync<List<BuildingDto>>(BuildingsUrl, Json))!;
+		var savedFloors = buildings.Single(building => building.Id == input.BuildingId).Floors;
+		savedFloors.Select(floor => floor.Id).ShouldBe([ground.Id, second.Id, top.Id]);
+		savedFloors.Select(floor => floor.FloorNo).ShouldBe([0, 1, 2]);
+		savedFloors[0].RoomCount.ShouldBe(1);
 	}
 
 	[Fact]

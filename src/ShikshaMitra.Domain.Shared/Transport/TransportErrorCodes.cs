@@ -64,4 +64,8 @@ public static class TransportErrorCodes
 	public const string ReportAiPromptInvalid = "TR:Report:100002";
 	public const string ReportAiInvalidResponse = "TR:Report:100003";
 	public const string ReportAiInvalidCatalogToken = "TR:Report:100004";
+	public const string AttendanceInvalid = "TR:Attendance:110001";
+	public const string AttendanceIncomplete = "TR:Attendance:110002";
+	public const string AttendanceInvalidSetup = "TR:Attendance:110003";
+	public const string AttendanceScopeMismatch = "TR:Attendance:110004";
 }

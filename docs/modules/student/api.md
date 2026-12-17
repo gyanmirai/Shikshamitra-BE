@@ -1756,11 +1756,16 @@ All routes use `/api/app/student-diary`.
 | `GET /students` | `Academics.StudentDiary.View` | Paged student roster within staff assignment scope. |
 | `GET /students/{studentId}/subjects` | `Academics.StudentDiary.View` | Assigned subjects and whether a general remark is allowed. |
 | `GET /remarks` | `Academics.StudentDiary.View` | Paged staff history for students/classes/subjects the caller can access. |
-| `POST /students/{studentId}/remarks` | `Academics.StudentDiary.Add` | Create remark. |
-| `PUT /remarks/{id}` | `Academics.StudentDiary.Add` | Author edit before parent action. |
-| `POST /remarks/{id}/withdraw` | `Academics.StudentDiary.Delete` | Withdraw and post replacement. |
-| `GET /family/remarks?studentId=...` | Verified portal link | Family read list; withdrawn text/comment is suppressed. |
+| `GET /categories?includeArchived=false` | Staff `View` capability | Read category list; first request initializes the five standard categories for a tenant. |
+| `POST /categories`, `PUT /categories/{id}`, `DELETE /categories/{id}` | Principal or school-administrator role | Create/update categories; delete unused categories or archive used categories. |
+| `POST /students/{studentId}/remarks` | Employee `Create draft` capability when `SaveAsDraft=true`, otherwise `Create and publish`, plus `Academics.StudentDiary.Add` | Create a structured remark with `incidentDate`, `categoryId`, `title`, and `text`. `SaveAsDraft=true` keeps it staff-only; otherwise it is immediately published to linked student and family accounts. `subjectId` and `nextStep` remain accepted for older clients, but the new staff form omits both. Text-only legacy requests remain readable and posted. |
+| `POST /remarks/{id}/send` | Employee `Create and publish` capability and `Academics.StudentDiary.Add` | Publish an existing draft to all linked student and family accounts. The legacy recipient field is ignored. |
+| `GET /students/{studentId}/guardians` | Staff `View` capability and student scope | Legacy recipient lookup retained for older clients; new staff forms do not require or select a guardian. |
+| `PUT /remarks/{id}` | Author, employee `Edit own` capability and `Academics.StudentDiary.Add` | Edit before any shared guardian action. |
+| `POST /remarks/{id}/withdraw` | Author, employee `Withdraw` capability and `Academics.StudentDiary.Delete` | Withdraw and post replacement. |
+| `GET /capabilities/me` | Authenticated staff identity | Return role-derived Student Diary capabilities for UI presentation. These flags do not replace action permissions or server-side class/subject scope checks. |
+| `GET /family/remarks?studentId=...&skipCount=...&maxResultCount=...` | Verified student or guardian portal link | Paged published remarks for the linked student, without recipient filtering. Omit paging fields for the old all-items response. Withdrawn text and comment are suppressed. |
 | `POST /family/remarks/{id}/acknowledge` | Verified guardian link | Record shared acknowledgement actor/time once. |
-| `POST /family/remarks/{id}/comment` | Verified guardian link | Record one comment (max 1,000 chars). |
+| `POST /family/remarks/{id}/comment` | Verified guardian link | Record one comment (max 1,000 chars) and shared acknowledgement in the same operation. |
 
-Remark text is limited to 2,000 characters. Family requests resolve the student through `StudentPortalAccessService`; a submitted student ID alone grants no access. Student-self links can read but only guardian links can acknowledge/comment.
+Remark description is limited to 2,000 characters; title to 160 and comment to 1,000. Status is one of Draft, Sent, Acknowledged, Replied, Withdrawn, or Legacy. Family requests resolve the student through `StudentPortalAccessService`; a submitted student ID alone grants no access. Student-self links can read but only guardian links can acknowledge/comment. Staff operations require the applicable `Academics.StudentDiary.View/Add` grant and the caller's class/subject assignment scope; withdraw also requires Delete. Class teachers and subject teachers receive role-derived capabilities, while principals and school administrators receive school-wide scope. No per-employee overrides are stored.

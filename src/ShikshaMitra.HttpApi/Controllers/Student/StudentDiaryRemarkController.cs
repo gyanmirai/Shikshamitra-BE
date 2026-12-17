@@ -29,6 +29,27 @@ public sealed class StudentDiaryRemarkController(IStudentDiaryRemarkAppService s
 	public Task<StudentDiaryRemarkDto> CreateAsync(Guid studentId, [FromBody] CreateStudentDiaryRemarkDto input) =>
 		service.CreateAsync(studentId, input);
 
+	[HttpPost("remarks/{id:guid}/send")]
+	public Task<StudentDiaryRemarkDto> SendAsync(Guid id, [FromBody] SendStudentDiaryRemarkDto input) => service.SendAsync(id, input);
+
+	[HttpGet("students/{studentId:guid}/guardians")]
+	public Task<StudentDiaryGuardiansDto> GetGuardiansAsync(Guid studentId) => service.GetGuardiansAsync(studentId);
+
+	[HttpGet("capabilities/me")]
+	public Task<StudentDiaryCapabilitiesDto> GetMyCapabilitiesAsync() => service.GetMyCapabilitiesAsync();
+
+	[HttpGet("categories")]
+	public Task<System.Collections.Generic.List<StudentDiaryRemarkCategoryDto>> GetCategoriesAsync([FromQuery] bool includeArchived = false) => service.GetCategoriesAsync(includeArchived);
+
+	[HttpPost("categories")]
+	public Task<StudentDiaryRemarkCategoryDto> CreateCategoryAsync([FromBody] SaveStudentDiaryRemarkCategoryDto input) => service.CreateCategoryAsync(input);
+
+	[HttpPut("categories/{id:guid}")]
+	public Task<StudentDiaryRemarkCategoryDto> UpdateCategoryAsync(Guid id, [FromBody] SaveStudentDiaryRemarkCategoryDto input) => service.UpdateCategoryAsync(id, input);
+
+	[HttpDelete("categories/{id:guid}")]
+	public Task ArchiveCategoryAsync(Guid id) => service.ArchiveCategoryAsync(id);
+
 	[HttpPut("remarks/{id:guid}")]
 	public Task<StudentDiaryRemarkDto> EditAsync(Guid id, [FromBody] EditStudentDiaryRemarkDto input) =>
 		service.EditAsync(id, input);
@@ -38,8 +59,8 @@ public sealed class StudentDiaryRemarkController(IStudentDiaryRemarkAppService s
 		service.WithdrawAsync(id, input);
 
 	[HttpGet("family/remarks")]
-	public Task<Volo.Abp.Application.Dtos.PagedResultDto<StudentDiaryRemarkDto>> GetFamilyRemarksAsync([FromQuery] Guid studentId) =>
-		service.GetFamilyRemarksAsync(studentId);
+	public Task<Volo.Abp.Application.Dtos.PagedResultDto<StudentDiaryRemarkDto>> GetFamilyRemarksAsync([FromQuery] Guid studentId, [FromQuery] int? skipCount = null, [FromQuery] int? maxResultCount = null) =>
+		service.GetFamilyRemarksAsync(studentId, skipCount, maxResultCount);
 
 	[HttpPost("family/remarks/{id:guid}/acknowledge")]
 	public Task<StudentDiaryRemarkDto> AcknowledgeAsync(Guid id) => service.AcknowledgeAsync(id);

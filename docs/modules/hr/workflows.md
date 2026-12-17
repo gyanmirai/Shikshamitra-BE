@@ -433,3 +433,20 @@ No historical attendance or payroll is recalculated.
 Before reopening writes, rollback uses the verified pre-cutover backup and previous application versions.
 After reopening writes, use a reviewed forward repair; the migration intentionally refuses destructive Down execution.
 The migrator needs permission to install the `btree_gist` extension if it is absent. On Azure Database for PostgreSQL Flexible Server, add `btree_gist` to the server's `azure.extensions` allowlist before running the cutover migration; keep any extensions already allowed. This is a server parameter, not a database migration setting. After the parameter change takes effect, rerun DbMigrator so it can install the extension and create the non-overlap constraint.
+
+## Run a staff appraisal
+
+1. Choose an academic year, a unique cycle name and a period within the year.
+2. Define 1 to 20 criteria with positive integer percentage weights totalling 100 and assign up to 100 distinct employees to named reviewers.
+3. Launch to freeze the terms and open self-reflection immediately.
+   Dates describe the assessment period, so late responses remain possible.
+4. After reflection, the reviewer supplies evidence and a 1 to 5 rating for every criterion, feedback and a development plan.
+   A manager may change the reviewer with a reason before ratings are submitted.
+5. An independent manager publishes the result.
+   The score is the sum of each rating multiplied by its percentage weight divided by 100.
+6. The employee acknowledges receipt or raises a reasoned dispute.
+   An independent resolver records the decision and may replace the complete rating set while retaining the original.
+
+Use [CBSE SQAAF section 3.1.3](https://cbseacademic.nic.in/web_material/Circulars/2023/SQAA_Framework_Apr2023.pdf#page=147) and [Gujarat quality and assessment guidance](https://samagrashiksha.ssagujarat.org/en/Quality-Education,-Assessment-Monitoring) as inputs to school policy.
+The examples do not constitute board certification or a prescribed GSEB formula.
+Coaching notes, CPD credits, salary decisions and retired appraisal records remain separate.

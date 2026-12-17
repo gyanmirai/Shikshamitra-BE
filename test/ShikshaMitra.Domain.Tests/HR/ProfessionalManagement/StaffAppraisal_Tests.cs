@@ -1,0 +1,77 @@
+using System;
+using System.Linq;
+using Shouldly;
+using Volo.Abp;
+using Xunit;
+
+namespace ShikshaMitra.HR.ProfessionalManagement;
+
+public class StaffAppraisal_Tests
+{
+	private readonly Guid _manager = Guid.NewGuid();
+	private readonly Guid _staff = Guid.NewGuid();
+	private readonly Guid _reviewer = Guid.NewGuid();
+
+	private static AppraisalCycle Cycle(params AppraisalCriterion[] criteria) =>
+		new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "Term 1", new(2026, 6, 1), new(2026, 10, 31), criteria);
+
+	private StaffAppraisal Launch(AppraisalCycle cycle) =>
+		new(Guid.NewGuid(), cycle, Guid.NewGuid(), Guid.NewGuid(), _staff, _reviewer, _manager);
+
+	[Fact]
+	public void Criteria_are_frozen_unique_and_require_a_complete_weight_budget()
+	{
+		Should.Throw<BusinessException>(() => Cycle());
+		Should.Throw<BusinessException>(() => Cycle(new("Learning", null, 60), new(" learning ", null, 40)));
+		Should.Throw<BusinessException>(() => Cycle(new("One", null, 55), new("Two", null, 46)));
+		Should.Throw<BusinessException>(() => Cycle(new("One", null, 0), new("Two", null, 100)));
+		AppraisalCriterion[] source = [new("ગુજરાતી", "Observation", 100)];
+		var cycle = Cycle(source);
+		source[0] = new("Different", null, 99);
+		cycle.Criteria().Single().Name.ShouldBe("ગુજરાતી");
+	}
+
+	[Fact]
+	public void Review_rejects_stale_partial_out_of_range_and_unsupported_scores()
+	{
+		var cycle = Cycle(new("Teaching", null, 75), new("Development", null, 25));
+		var review = Launch(cycle);
+		Should.Throw<BusinessException>(() => review.Publish(_manager, 1));
+		review.Reflect(_staff, 1, "Reflection");
+		Should.Throw<BusinessException>(() => review.Reflect(_staff, 1, "Changed"));
+		void Submit(AppraisalRating[] ratings) => review.Review(_reviewer, 2, cycle, ratings, "Summary", "Training");
+		Should.Throw<BusinessException>(() => Submit([new(3, "Observation")]));
+		Should.Throw<BusinessException>(() => Submit([new(3, "Observation"), new(6, "Log")]));
+		Should.Throw<BusinessException>(() => Submit([new(3, "Observation"), new(4, " ")]));
+		review.Revision.ShouldBe(2);
+		Submit([new(3, "Observation"), new(4, "Log")]);
+		review.WeightedScore.ShouldBe(3.25m);
+		review.Publish(_manager, 3);
+		Should.Throw<BusinessException>(() => review.Respond(_staff, 4, true, " "));
+		review.Respond(_staff, 4, false, null);
+		Should.Throw<BusinessException>(() => review.Resolve(Guid.NewGuid(), 5, cycle, "Cannot resolve", null));
+		review.Status.ShouldBe(AppraisalStatus.Acknowledged);
+	}
+
+	[Fact]
+	public void Reassignment_retains_audit_and_corrections_preserve_the_original_evidence()
+	{
+		var cycle = Cycle(new AppraisalCriterion("Teaching", null, 100));
+		var review = Launch(cycle);
+		var successor = Guid.NewGuid();
+		review.Reflect(_staff, 1, "Reflection");
+		Should.Throw<BusinessException>(() => review.Reassign(_manager, 2, Guid.NewGuid(), _staff, "Same person"));
+		review.Reassign(_manager, 2, Guid.NewGuid(), successor, "Transfer");
+		review.History()[0].ReviewerUserId.ShouldBe(_reviewer);
+		review.History()[2].Reason.ShouldBe("Transfer");
+		review.Review(successor, 3, cycle, [new(3, "Lesson log")], "Feedback", "Plan");
+		Should.Throw<BusinessException>(() => review.Reassign(_manager, 4, Guid.NewGuid(), _reviewer, "Too late"));
+		review.Publish(_manager, 4);
+		review.Respond(_staff, 5, true, "Missing observation");
+		review.Resolve(Guid.NewGuid(), 6, cycle, "Observation accepted", [new(4, "Observed")]);
+		review.WeightedScore.ShouldBe(4m);
+		review.RatingsJson!.ShouldContain("Lesson log");
+		review.CorrectedRatingsJson!.ShouldContain("Observed");
+		review.History().Length.ShouldBe(7);
+	}
+}

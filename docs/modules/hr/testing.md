@@ -243,6 +243,13 @@ It verifies that the hourly retry can complete the same daily run after recovery
 `HRDashboardApi_Tests.PayrollRefresh.cs` exercises payroll job recovery from missing, mismatched, stale and incomplete sources, the retry delay, explicit retries and preservation of the last confirmed payload.
 It checks live review and issuance counts, excludes issued staff from open issues and verifies that refresh leaves reviewed and finalized records intact.
 
+### Staff appraisal checks
+
+Run `StaffAppraisal_Tests` in Domain.Tests and `AppraisalApi_Tests` in HttpApi.Tests alongside the existing pilot and permission consistency suites.
+Check denial after revocation, cross-school IDs, draft confidentiality, revision conflicts, weighted scoring and independent resolution.
+Verify the additive migration and concurrency on disposable PostgreSQL before production rollout.
+Grant school permissions deliberately and verify with separate accounts for the subject, reviewer, publisher and resolver.
+
 ### Teacher performance pilot checks
 
 For CPD-only and own-record API coverage, run `TeacherPerformancePilotApi_Tests`.

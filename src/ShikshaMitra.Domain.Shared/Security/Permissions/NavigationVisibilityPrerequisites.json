@@ -104,6 +104,7 @@
   "HR.PayrollManagement.Settings.ProfessionalTax": [["ShikshaMitra.Module.HR","ShikshaMitra.Module.HR.Payroll","ShikshaMitra.Module.HR.Payroll.Settings"]],
   "HR.PayrollManagement.Settings.SalaryTemplates": [["ShikshaMitra.Module.HR","ShikshaMitra.Module.HR.Payroll","ShikshaMitra.Module.HR.Payroll.Settings"]],
   "HR.PayrollManagement.Settings.StatutorySchemes": [["ShikshaMitra.Module.HR","ShikshaMitra.Module.HR.Payroll","ShikshaMitra.Module.HR.Payroll.Settings"]],
+  "HR.PerformanceManagement.Appraisal": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.ManageCycles": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.Outcomes": [["ShikshaMitra.Module.HR"]],
   "HR.PerformanceManagement.Overview": [["ShikshaMitra.Module.HR"]],

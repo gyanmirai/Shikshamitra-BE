@@ -71,6 +71,7 @@ HR source paths are organized by subsystem:
 | Payroll | `HR/Payroll` | Payroll settings, salary structures, payroll run, attendance imports, and salary slips |
 | Calendar | `HR/Calendar` | HR events, holidays, event types, holiday types, and calendar views |
 | Policies | `HR/Policies` | Work calendar, attendance policy, payroll policy, assignments, impact, versions, and audit |
+| Formal staff appraisals | `HR/ProfessionalManagement/AppraisalAccess`, `AppraisalAppService`, `AppraisalCycle`, `StaffAppraisal` | Tenant-qualified cycle key, pinned staff and account IDs, revision concurrency, immutable rubric and original ratings, action history |
 | Teacher performance pilot | `HR/ProfessionalManagement/TeacherPerformancePilot*` | Cohort, coaching and CPD with exact grants, canonical employee scope, tenant-qualified records and current participant checks |
 | Reports | `HR/Reports` | Report catalog, options, preview, export, and history |
 

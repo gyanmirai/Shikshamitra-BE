@@ -11,9 +11,7 @@ namespace ShikshaMitra.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.DropIndex(
-                name: "IX_AppTeacherPilotCohorts_TenantId",
-                table: "AppTeacherPilotCohorts");
+            migrationBuilder.Sql("DROP INDEX IF EXISTS \"IX_AppTeacherPilotCohorts_TenantId\";");
 
             migrationBuilder.AlterColumn<Guid>(
                 name: "MentorEmployeeId",

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Setup;
+using ShikshaMitra.HR.ProfessionalManagement;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -38,7 +39,7 @@ public class HRDashboardOperationalReader(
 			Capabilities = capabilities
 		};
 		List<DashboardEmployee>? employees = null;
-		if (capabilities.CanViewEmployees || capabilities.CanViewLeave || capabilities.CanViewPayroll || capabilities.CanViewAppraisals)
+		if (capabilities.CanViewEmployees || capabilities.CanViewLeave || capabilities.CanViewPayroll)
 		{
 			try { employees = await moduleReader.ReadEmployeesAsync(scope); }
 			catch (Exception exception) when (exception is not OperationCanceledException)
@@ -46,7 +47,6 @@ public class HRDashboardOperationalReader(
 				Logger.LogError(exception, "Could not read scoped HR employees.");
 				if (capabilities.CanViewEmployees) result.WorkforceState = HRDashboardSectionState.Failed;
 				if (capabilities.CanViewLeave) result.LeaveState = HRDashboardSectionState.Failed;
-				if (capabilities.CanViewAppraisals) result.AppraisalState = HRDashboardSectionState.Failed;
 				if (capabilities.CanViewPayroll) result.PayrollState = HRDashboardSectionState.Failed;
 			}
 		}
@@ -80,9 +80,9 @@ public class HRDashboardOperationalReader(
 		if (capabilities.CanViewPayroll && ids != null)
 			result.PayrollState = await ReadSectionAsync("payroll", async () =>
 				result.Payroll = await secondaryReader.ReadPayrollAsync(today.ToString("yyyy-MM"), ids));
-		if (capabilities.CanViewAppraisals && ids != null)
+		if (capabilities.CanViewAppraisals)
 			result.AppraisalState = await ReadSectionAsync("appraisals", async () =>
-				result.Appraisal = await moduleReader.ReadAppraisalsAsync(ids, today));
+				result.Appraisal = await LazyServiceProvider.LazyGetRequiredService<IAppraisalAppService>().GetDashboardAsync());
 		if (capabilities.CanViewOnboarding)
 		{
 			if (!capabilities.CanOpenOnboarding)
@@ -151,6 +151,7 @@ public class HRDashboardOperationalReader(
 		CanMarkAttendance = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.View) &&
 			await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Add),
 		CanViewLeave = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View),
+		CanViewAppraisals = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Appraisal.Manage),
 		CanViewPayroll = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_Dashboard.View),
 		CanOpenPayroll = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View),
 		CanViewOnboarding = await IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)

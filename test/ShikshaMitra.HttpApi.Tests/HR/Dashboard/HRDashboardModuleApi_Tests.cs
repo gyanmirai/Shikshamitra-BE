@@ -35,8 +35,8 @@ public partial class HRDashboardApi_Tests
 		current.Onboarding!.ReadyCount.ShouldBe(before.Onboarding!.ReadyCount + 120);
 		current.Onboarding.InProgressCount.ShouldBe(before.Onboarding.InProgressCount + 1);
 
-		current.Appraisal.ShouldBeNull();
-		current.Capabilities.CanViewAppraisals.ShouldBeFalse();
+		current.Appraisal.ShouldBe(before.Appraisal);
+		current.Capabilities.CanViewAppraisals.ShouldBeTrue();
 		historical.Workforce.ShouldBe(current.Workforce);
 		historical.Onboarding.ShouldBe(current.Onboarding);
 		historical.Appraisal.ShouldBe(current.Appraisal);

@@ -1,0 +1,57 @@
+using System;
+using System.Linq;
+using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.Dashboard;
+using Volo.Abp.PermissionManagement;
+using System.Net;
+using System.Net.Http.Json;
+using System.Threading.Tasks;
+using ShikshaMitra.Infrastructure.Traits;
+using Shouldly;
+using Xunit;
+
+namespace ShikshaMitra.HR.ProfessionalManagement;
+
+public partial class AppraisalApi_Tests
+{
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Rubrics_are_school_scoped_and_deadlines_follow_the_current_actor()
+	{
+		var (school, _) = await SetupAsync();
+		var (other, _) = await SetupAsync();
+		await factory.InAsync(school.Tenant, async services =>
+			await services.GetRequiredService<IPermissionGrantRepository>().InsertAsync(new PermissionGrant(
+				Guid.NewGuid(), "HR.Dashboard.View", "U", school.Successor.User.ToString(), school.Tenant), true));
+		using var manager = AppraisalClient(school, school.Successor.User);
+		using var staff = AppraisalClient(school, school.Teacher.User);
+		using var reviewer = AppraisalClient(school, school.Mentor.User);
+		using var stranger = AppraisalClient(other, other.Successor.User);
+		var input = Cycle(school);
+		var rubric = new SaveRubricInput("શિક્ષણ", input.Criteria);
+		var path = Root + "/rubrics";
+		await PostAsync(staff, "/rubrics", rubric, HttpStatusCode.Forbidden);
+		await PostAsync(manager, "/rubrics", rubric);
+		await PostAsync(manager, "/rubrics", rubric, HttpStatusCode.Conflict);
+		var saved = (await manager.GetFromJsonAsync<AppraisalRubricDto[]>(path))!.Single();
+		saved.Criteria.Length.ShouldBe(2);
+		(await stranger.GetFromJsonAsync<AppraisalRubricDto[]>(path))!.ShouldBeEmpty();
+		(await stranger.DeleteAsync($"{path}/{saved.Id}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		input.EndsOn = school.Today.AddDays(-1);
+		await PostAsync(manager, "/cycles", input);
+		(await manager.DeleteAsync($"{path}/{saved.Id}")).EnsureSuccessStatusCode();
+		(await manager.GetFromJsonAsync<AppraisalRubricDto[]>(path))!.ShouldBeEmpty();
+		var dashboard = await manager.GetFromJsonAsync<HRDashboardOverviewDto>("/api/hr/dashboard/overview");
+		dashboard!.Capabilities.CanViewAppraisals.ShouldBeTrue();
+		dashboard.Appraisal!.PendingCount.ShouldBe(1);
+		dashboard.Appraisal.OverdueCount.ShouldBe(1);
+		var deadlines = Root + "/deadlines";
+		(await staff.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.Single().Overdue.ShouldBe(1);
+		(await reviewer.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.ShouldBeEmpty();
+		var id = (await ListAsync(staff, school)).Items.Single().Id;
+		await PostAsync(staff, $"/reviews/{id}/reflect", new { expectedRevision = 1, reflection = "Term reflection" });
+		(await staff.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.ShouldBeEmpty();
+		(await reviewer.GetFromJsonAsync<AppraisalDeadlineDto[]>(deadlines))!.Single().Overdue.ShouldBe(1);
+	}
+}

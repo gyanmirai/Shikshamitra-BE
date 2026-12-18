@@ -14,7 +14,7 @@ namespace ShikshaMitra.Controllers.Transport;
 [ApiController]
 [Authorize]
 [Route("api/transport/routes")]
-public class TransportRoutesController(ITransportRouteAppService routeAppService) : AbpController
+public class TransportRoutesController(ITransportRouteAppService routeAppService, ITransportAcademicScope academicScope) : AbpController
 {
 	[HttpGet]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
@@ -26,19 +26,19 @@ public class TransportRoutesController(ITransportRouteAppService routeAppService
 
 	[HttpGet("{routeId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
-	public async Task<Result<TransportRouteDto>> GetRoute(Guid routeId, [FromQuery] Guid academicMediumId)
+	public async Task<Result<TransportRouteDto>> GetRoute(Guid routeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var route = await routeAppService.GetAsync(routeId, academicMediumId);
+		var route = await routeAppService.GetAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(route);
 	}
 
 	[HttpPost]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<TransportRouteDto>> CreateRoute(
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] CreateUpdateTransportRouteDto input)
 	{
-		var route = await routeAppService.CreateAsync(academicMediumId, input);
+		var route = await routeAppService.CreateAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(route);
 	}
 
@@ -46,18 +46,18 @@ public class TransportRoutesController(ITransportRouteAppService routeAppService
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<TransportRouteDto>> UpdateRoute(
 		Guid routeId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] CreateUpdateTransportRouteDto input)
 	{
-		var route = await routeAppService.UpdateAsync(routeId, academicMediumId, input);
+		var route = await routeAppService.UpdateAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(route);
 	}
 
 	[HttpGet("{routeId}/stops")]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
-	public async Task<Result<List<TransportRouteStopDto>>> GetRouteStops(Guid routeId, [FromQuery] Guid academicMediumId)
+	public async Task<Result<List<TransportRouteStopDto>>> GetRouteStops(Guid routeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var stops = await routeAppService.GetStopsAsync(routeId, academicMediumId);
+		var stops = await routeAppService.GetStopsAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(stops);
 	}
 
@@ -65,10 +65,10 @@ public class TransportRoutesController(ITransportRouteAppService routeAppService
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<List<TransportRouteStopDto>>> AssignRouteStops(
 		Guid routeId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] AssignTransportRouteStopsDto input)
 	{
-		var stops = await routeAppService.AssignStopsAsync(routeId, academicMediumId, input);
+		var stops = await routeAppService.AssignStopsAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(stops);
 	}
 
@@ -76,31 +76,31 @@ public class TransportRoutesController(ITransportRouteAppService routeAppService
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<TransportRouteStopDistanceDto?>> GetPricingDistance(Guid routeId,
 		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] Guid stopId) =>
-		Result.Success(await routeAppService.GetPricingDistanceAsync(routeId, academicYearId, academicMediumId, stopId));
+		Result.Success(await routeAppService.GetPricingDistanceAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), stopId));
 
 	[HttpPut("{routeId}/pricing-distance")]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<TransportRouteStopDistanceDto>> SavePricingDistance(Guid routeId,
 		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, [FromQuery] Guid stopId,
 		[FromBody] TransportRouteStopDistanceInputDto input) =>
-		Result.Success(await routeAppService.SavePricingDistanceAsync(routeId, academicYearId, academicMediumId, stopId, input));
+		Result.Success(await routeAppService.SavePricingDistanceAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), stopId, input));
 
 	[HttpPut("{routeId}/status")]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<TransportRouteDto>> ChangeRouteStatus(
 		Guid routeId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] ChangeTransportStatusDto input)
 	{
-		var route = await routeAppService.ChangeStatusAsync(routeId, academicMediumId, input);
+		var route = await routeAppService.ChangeStatusAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(route);
 	}
 
 	[HttpGet("{routeId}/vehicle-assignment")]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
-	public async Task<Result<TransportRouteAssignmentDto?>> GetVehicleAssignment(Guid routeId, [FromQuery] Guid academicMediumId)
+	public async Task<Result<TransportRouteAssignmentDto?>> GetVehicleAssignment(Guid routeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var assignment = await routeAppService.GetVehicleAssignmentAsync(routeId, academicMediumId);
+		var assignment = await routeAppService.GetVehicleAssignmentAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(assignment);
 	}
 
@@ -108,18 +108,18 @@ public class TransportRoutesController(ITransportRouteAppService routeAppService
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
 	public async Task<Result<TransportRouteAssignmentDto>> AssignVehicle(
 		Guid routeId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] AssignTransportRouteVehicleDto input)
 	{
-		var assignment = await routeAppService.AssignVehicleAsync(routeId, academicMediumId, input);
+		var assignment = await routeAppService.AssignVehicleAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(assignment);
 	}
 
 	[HttpDelete("{routeId}/vehicle-assignment")]
 	[Authorize(ShikshaMitraSubModulePermissions.RouteManagement)]
-	public async Task<IActionResult> DeleteVehicleAssignment(Guid routeId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DeleteVehicleAssignment(Guid routeId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		await routeAppService.DeleteVehicleAssignmentAsync(routeId, academicMediumId);
+		await routeAppService.DeleteVehicleAssignmentAsync(routeId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return NoContent();
 	}
 

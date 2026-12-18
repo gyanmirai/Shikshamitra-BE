@@ -1,13 +1,12 @@
-using Microsoft.AspNetCore.Authorization;
-using ShikshaMitra.Communication.Notifications;
-using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
-using ShikshaMitra.Transport.Notifications;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using System;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Transport.Notifications;
+using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -15,7 +14,6 @@ using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.SettingManagement;
 using Volo.Abp.Uow;
-using Volo.Abp;
 
 namespace ShikshaMitra.Transport;
 
@@ -28,44 +26,45 @@ public class TransportStopAppService(
 	IRepository<TransportScheduledTripStop, Guid> scheduledStopRepository,
 	IRepository<TransportScheduledTrip, Guid> scheduledTripRepository,
 	IRepository<TransportRoute, Guid> routeRepository,
-	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService,
+	TransportAcademicScope academicScope,
 	TransportSharedStopPricing sharedPricing,
+	ITransportSettingsDependencyLock dependencyLock,
 	ISettingManager settings
 ) : ApplicationService, ITransportStopAppService
 {
-	public async Task<List<string>> GetZoneOptionsAsync(Guid academicMediumId)
+	public async Task<List<string>> GetZoneOptionsAsync(Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetZoneOptionsAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetZoneOptionsAsync));
 		var zones = await zoneAreaRepository.GetQueryableAsync();
 		return await AsyncExecuter.ToListAsync(zones
-			.Where(zone => zone.AcademicMediumId == academicMediumId && zone.IsActive)
+			.Where(zone => zone.AcademicYearId == academicYearId && zone.IsActive)
 			.OrderBy(zone => zone.Name)
 			.Select(zone => zone.Name));
 	}
 
-	public async Task<TransportStopSchoolOriginDto?> GetSchoolOriginAsync(Guid academicMediumId)
+	public async Task<TransportStopSchoolOriginDto?> GetSchoolOriginAsync(Guid academicYearId)
 	{
 		var tenantId = CurrentTenant.Id ?? throw new AbpAuthorizationException();
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetSchoolOriginAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetSchoolOriginAsync));
 		var pin = await TransportSchoolLocationAppService.ReadSavedPinAsync(settings, tenantId);
 		return pin is null ? null : new TransportStopSchoolOriginDto(pin.Latitude, pin.Longitude);
 	}
 
-	public async Task<TransportStopPricingContextDto> GetPricingContextAsync(Guid academicMediumId, Guid? stopId)
+	public async Task<TransportStopPricingContextDto> GetPricingContextAsync(Guid academicYearId, Guid? stopId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetPricingContextAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetPricingContextAsync));
 		if (stopId.HasValue)
-			await GetStopForMediumAsync(stopId.Value, academicMediumId);
-		return await sharedPricing.GetContextAsync(academicMediumId, stopId);
+			await GetStopForYearAsync(stopId.Value, academicYearId);
+		return await sharedPricing.GetContextAsync(academicYearId, stopId);
 	}
 
 	public async Task<PagedResultDto<TransportStopDto>> GetListAsync(TransportStopListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetListAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetListAsync));
 
 		var query = await stopRepository.GetQueryableAsync();
-		query = query.Where(stop => stop.AcademicMediumId == input.AcademicMediumId);
+		query = query.Where(stop => stop.AcademicYearId == input.AcademicYearId);
 
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
@@ -95,22 +94,23 @@ public class TransportStopAppService(
 				.Take(input.NormalizedPageSize));
 		var stopIds = items.Select(stop => stop.Id).ToArray();
 		var routeCounts = await GetRouteCountsAsync(stopIds);
-		var fares = await sharedPricing.GetVisibleFaresAsync(input.AcademicMediumId, stopIds);
+		var fares = await sharedPricing.GetVisibleFaresAsync(input.AcademicYearId, stopIds);
 		return new PagedResultDto<TransportStopDto>(totalCount,
 			items.Select(stop => MapStop(stop, routeCounts.GetValueOrDefault(stop.Id), fares.GetValueOrDefault(stop.Id))).ToList());
 	}
 
 	[UnitOfWork(isTransactional: true)]
-	public virtual async Task<TransportStopDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportStopDto input)
+	public virtual async Task<TransportStopDto> CreateAsync(Guid academicYearId, CreateUpdateTransportStopDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(CreateAsync), writing: true);
 		ValidateStopInput(input, input.GooglePlaceId);
-		await EnsureStopNameIsUniqueAsync(academicMediumId, input.StopName);
+		await dependencyLock.AcquireAsync();
+		await EnsureStopNameIsUniqueAsync(academicYearId, input.StopName);
 
 		var stop = new TransportStop(
 			GuidGenerator.Create(),
 			CurrentTenant.Id,
-			academicMediumId,
+			Guid.Empty,
 			input.StopName,
 			input.Landmark ?? string.Empty,
 			NormalizeZone(input),
@@ -120,8 +120,9 @@ public class TransportStopAppService(
 			input.AddressLine1,
 			input.AddressLine2,
 			input.Description);
+		stop.SetAcademicYear(academicYearId);
 		ApplyLocation(stop, input);
-		var fare = await sharedPricing.SaveAsync(academicMediumId, stop.Id, input, isNew: true);
+		var fare = await sharedPricing.SaveAsync(academicYearId, stop.Id, input, isNew: true);
 
 		await stopRepository.InsertAsync(stop, autoSave: true);
 		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.StopCreated, stop.Id);
@@ -129,12 +130,14 @@ public class TransportStopAppService(
 	}
 
 	[UnitOfWork(isTransactional: true)]
-	public virtual async Task<TransportStopDto> UpdateAsync(Guid stopId, Guid academicMediumId, CreateUpdateTransportStopDto input)
+	public virtual async Task<TransportStopDto> UpdateAsync(Guid stopId, Guid academicYearId, CreateUpdateTransportStopDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
-		var stop = await GetStopForMediumAsync(stopId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(UpdateAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var stop = await GetStopForYearAsync(stopId, academicYearId);
 		ValidateStopInput(input, input.HasGooglePlaceId ? input.GooglePlaceId : stop.GetGooglePlaceId());
-		await EnsureStopNameIsUniqueAsync(academicMediumId, input.StopName, stopId);
+		if (NormalizeName(input.StopName) != NormalizeName(stop.StopName))
+			await EnsureStopNameIsUniqueAsync(academicYearId, input.StopName, stopId);
 
 		stop.UpdateDetails(
 			input.StopName,
@@ -147,17 +150,19 @@ public class TransportStopAppService(
 			input.AddressLine2,
 			input.Description);
 		ApplyLocation(stop, input);
-		var fare = await sharedPricing.SaveAsync(academicMediumId, stopId, input, isNew: false);
+		var fare = await sharedPricing.SaveAsync(academicYearId, stopId, input, isNew: false);
 
 		await stopRepository.UpdateAsync(stop, autoSave: true);
-		fare ??= (await sharedPricing.GetVisibleFaresAsync(academicMediumId, [stop.Id])).GetValueOrDefault(stop.Id);
+		fare ??= (await sharedPricing.GetVisibleFaresAsync(academicYearId, [stop.Id])).GetValueOrDefault(stop.Id);
 		return MapStop(stop, (await GetRouteCountsAsync([stop.Id])).GetValueOrDefault(stop.Id), fare);
 	}
 
-	public async Task<TransportStopDto> ChangeStatusAsync(Guid stopId, Guid academicMediumId, ChangeTransportStatusDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportStopDto> ChangeStatusAsync(Guid stopId, Guid academicYearId, ChangeTransportStatusDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(ChangeStatusAsync));
-		var stop = await GetStopForMediumAsync(stopId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(ChangeStatusAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var stop = await GetStopForYearAsync(stopId, academicYearId);
 		if (input.Status != TransportRecordStatus.Active)
 		{
 			var routeQuery = await routeRepository.GetQueryableAsync();
@@ -167,7 +172,7 @@ public class TransportStopAppService(
 				join trip in tripQuery on route.Id equals trip.RouteId
 				join scheduledStop in stopQuery on trip.Id equals scheduledStop.ScheduledTripId
 				where scheduledStop.StopId == stopId && route.Status == TransportRecordStatus.Active
-					&& route.AcademicMediumId == academicMediumId && trip.PublishedAt != null
+					&& route.AcademicYearId == academicYearId && trip.PublishedAt != null
 				select scheduledStop.Id;
 			if (await AsyncExecuter.AnyAsync(publishedUse))
 			{
@@ -179,10 +184,10 @@ public class TransportStopAppService(
 		return MapStop(stop, (await GetRouteCountsAsync([stop.Id])).GetValueOrDefault(stop.Id));
 	}
 
-	private async Task<TransportStop> GetStopForMediumAsync(Guid stopId, Guid academicMediumId)
+	private async Task<TransportStop> GetStopForYearAsync(Guid stopId, Guid academicYearId)
 	{
 		var stop = await stopRepository.FindAsync(stopId);
-		if (stop == null || stop.AcademicMediumId != academicMediumId)
+		if (stop == null || stop.AcademicYearId != academicYearId)
 		{
 			throw new EntityNotFoundException(typeof(TransportStop), stopId);
 		}
@@ -190,24 +195,21 @@ public class TransportStopAppService(
 		return stop;
 	}
 
-	private async Task EnsureCanUseMediumAsync(Guid academicMediumId, string operation)
-	{
-		await academicMediumRepository.GetAsync(academicMediumId);
-		await studentScopeAccessService.EnsureCanAccessMediumAsync(academicMediumId, operation);
-	}
+	private Task EnsureCanUseYearAsync(Guid academicYearId, string operation, bool writing = false) =>
+		academicScope.EnsureAsync(academicYearId, operation, writing);
 
-	private async Task EnsureStopNameIsUniqueAsync(Guid academicMediumId, string stopName, Guid? excludingStopId = null)
+	private async Task EnsureStopNameIsUniqueAsync(Guid academicYearId, string stopName, Guid? excludingStopId = null)
 	{
 		var normalized = NormalizeName(stopName);
 		var stops = await stopRepository.GetListAsync(stop =>
-			stop.AcademicMediumId == academicMediumId &&
+			stop.AcademicYearId == academicYearId &&
 			(!excludingStopId.HasValue || stop.Id != excludingStopId.Value));
 
 		if (stops.Any(stop => NormalizeName(stop.StopName) == normalized))
 		{
 			throw new BusinessException(TransportErrorCodes.StopAlreadyExists)
 				.WithData("StopName", stopName)
-				.WithData("AcademicMediumId", academicMediumId);
+				.WithData("AcademicYearId", academicYearId);
 		}
 	}
 
@@ -272,6 +274,7 @@ public class TransportStopAppService(
 		return new TransportStopDto
 		{
 			Id = stop.Id,
+			AcademicYearId = stop.AcademicYearId ?? Guid.Empty,
 			AcademicMediumId = stop.AcademicMediumId,
 			StopName = stop.StopName,
 			Landmark = stop.Landmark,

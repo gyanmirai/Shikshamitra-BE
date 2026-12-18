@@ -8,6 +8,14 @@ public class TransportLegacyTripLink : FullAuditedAggregateRoot<Guid>, IMultiTen
 {
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
+	public Guid? AcademicYearId { get; private set; }
+
+	public void SetAcademicYear(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty || (AcademicYearId.HasValue && AcademicYearId != academicYearId))
+			throw new ArgumentException("The academic year is invalid or has already been assigned.", nameof(academicYearId));
+		AcademicYearId = academicYearId;
+	}
 	public Guid AssignmentId { get; private set; }
 	public Guid ScheduledTripId { get; private set; }
 	public string Direction { get; private set; } = string.Empty;

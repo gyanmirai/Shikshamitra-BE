@@ -244,6 +244,7 @@
   "Students.Records.StudentList": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
   "Students.Records.Transitions": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
   "Students.Reports": [["ShikshaMitra.Module.Students","ShikshaMitra.Module.Students.Records"]],
+  "Transport.Reports": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.Reports"]],
   "Transport.Settings.FeeConfiguration": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.Settings"]],
   "Transport.Settings.FuelType": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.Settings"]],
   "Transport.Settings.ServicingType": [["ShikshaMitra.Module.Transport","ShikshaMitra.Module.Transport.Settings"]],

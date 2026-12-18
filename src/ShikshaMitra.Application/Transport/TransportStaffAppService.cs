@@ -1,22 +1,20 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.Transport.Notifications;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
-using System.Threading.Tasks;
-using System;
+using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
-using Volo.Abp;
 
 namespace ShikshaMitra.Transport;
 
@@ -27,8 +25,7 @@ public class TransportStaffAppService(
 	IRepository<TransportRouteAssignment, Guid> assignmentRepository,
 	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<Employee, Guid> employeeRepository,
-	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService,
+	TransportAcademicScope academicScope,
 	TransportStaffEnrollmentAccess enrollmentAccess,
 	TransportStaffDocumentPolicy documentPolicy,
 	TransportStaffLicenceStatus licenceStatus,
@@ -37,10 +34,11 @@ public class TransportStaffAppService(
 {
 	public async Task<PagedResultDto<TransportStaffDto>> GetListAsync(TransportStaffListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetListAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetListAsync));
 
 		var staffQuery = (await staffRepository.GetQueryableAsync())
-			.Where(staff => staff.AcademicMediumId == input.AcademicMediumId);
+			.Where(staff => staff.AcademicYearId == input.AcademicYearId);
 		var employeeQuery = await employeeRepository.GetQueryableAsync();
 		var query =
 			from staff in staffQuery
@@ -136,13 +134,13 @@ public class TransportStaffAppService(
 			totalCount,
 			rows.Select(row => row.Staff is { } staff
 				? MapStaff(staff, row.Employee, assignments, today, row.Expected, row.Uploaded)
-				: MapDirectoryStaff(input.AcademicMediumId, row.Employee, row.Role, row.Expected, row.Uploaded)).ToList());
+				: MapDirectoryStaff(input.AcademicYearId, row.Employee, row.Role, row.Expected, row.Uploaded)).ToList());
 	}
 
-	public async Task<TransportStaffDto> GetAsync(Guid staffId, Guid academicMediumId)
+	public async Task<TransportStaffDto> GetAsync(Guid staffId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetAsync));
-		var staff = await GetStaffForMediumAsync(staffId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetAsync));
+		var staff = await GetStaffForYearAsync(staffId, academicYearId);
 		var employee = await GetEmployeeAsync(staff.EmployeeId);
 		var assignments = await GetCurrentAssignmentsForStaffAsync([staff.Id]);
 		var definitions = (await documentPolicy.GetDefinitionsAsync()).ForRole(staff.Role);
@@ -153,25 +151,27 @@ public class TransportStaffAppService(
 	}
 
 	[UnitOfWork(isTransactional: true)]
-	public async Task<TransportStaffDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportStaffDto input)
+	public async Task<TransportStaffDto> CreateAsync(Guid academicYearId, CreateUpdateTransportStaffDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(CreateAsync), writing: true);
+		await dependencyLock.AcquireAsync();
 		ValidateStaffInput(input);
 		var employee = await GetActiveEmployeeAsync(input.EmployeeId);
-		await EnsureStaffIsUniqueAsync(academicMediumId, input.EmployeeId, input.Role);
+		await EnsureStaffIsUniqueAsync(academicYearId, input.EmployeeId, input.Role);
 		await EnsureEmployeeInEnrollmentScopeAsync(input.EmployeeId);
 		await ValidateDriverLicenceAsync(input);
 
 		var staff = new TransportStaff(
 			GuidGenerator.Create(),
 			CurrentTenant.Id,
-			academicMediumId,
+			Guid.Empty,
 			input.EmployeeId,
 			input.Role,
 			GetLicenseNo(input),
 			GetLicenseExpiryDate(input),
 			input.ExperienceYears,
 			input.Remarks);
+		staff.SetAcademicYear(academicYearId);
 
 		await staffRepository.InsertAsync(staff, autoSave: true);
 		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.StaffAdded, staff.Id);
@@ -179,15 +179,18 @@ public class TransportStaffAppService(
 	}
 
 	[UnitOfWork(isTransactional: true)]
-	public async Task<TransportStaffDto> UpdateAsync(Guid staffId, Guid academicMediumId, CreateUpdateTransportStaffDto input)
+	public async Task<TransportStaffDto> UpdateAsync(Guid staffId, Guid academicYearId, CreateUpdateTransportStaffDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(UpdateAsync), writing: true);
+		await dependencyLock.AcquireAsync();
 		ValidateStaffInput(input);
-		var staff = await GetStaffForMediumAsync(staffId, academicMediumId);
+		var staff = await GetStaffForYearAsync(staffId, academicYearId);
 		var employee = await GetActiveEmployeeAsync(input.EmployeeId);
-		await EnsureStaffIsUniqueAsync(academicMediumId, input.EmployeeId, input.Role, staffId);
 		if (staff.EmployeeId != input.EmployeeId || staff.Role != input.Role)
+		{
+			await EnsureStaffIsUniqueAsync(academicYearId, input.EmployeeId, input.Role, staffId);
 			await EnsureEmployeeInEnrollmentScopeAsync(input.EmployeeId);
+		}
 		await ValidateDriverLicenceAsync(input, staff);
 
 		staff.UpdateDetails(
@@ -203,14 +206,16 @@ public class TransportStaffAppService(
 		return MapStaff(staff, employee, assignments);
 	}
 
-	public async Task<TransportStaffDto> ChangeStatusAsync(Guid staffId, Guid academicMediumId, ChangeTransportStaffStatusDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportStaffDto> ChangeStatusAsync(Guid staffId, Guid academicYearId, ChangeTransportStaffStatusDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(ChangeStatusAsync));
-		var staff = await GetStaffForMediumAsync(staffId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(ChangeStatusAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var staff = await GetStaffForYearAsync(staffId, academicYearId);
 
 		if (input.Status != TransportStaffStatus.Active)
 		{
-			var currentAssignment = await FindCurrentAssignmentForStaffAsync(staff.Id, academicMediumId);
+			var currentAssignment = await FindCurrentAssignmentForStaffAsync(staff.Id, academicYearId);
 			if (currentAssignment != null)
 			{
 				throw new BusinessException(TransportErrorCodes.RouteAssignmentConflict)
@@ -227,14 +232,15 @@ public class TransportStaffAppService(
 
 	public async Task<List<TransportOptionDto>> GetOptionsAsync(TransportStaffOptionsRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetOptionsAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetOptionsAsync));
 
 		var staffQuery = await staffRepository.GetQueryableAsync();
 		var employeeQuery = await employeeRepository.GetQueryableAsync();
 		var query =
 			from staff in staffQuery
 			join employee in employeeQuery on staff.EmployeeId equals employee.Id
-			where staff.AcademicMediumId == input.AcademicMediumId && staff.Status == TransportStaffStatus.Active
+			where staff.AcademicYearId == input.AcademicYearId && staff.Status == TransportStaffStatus.Active
 			select new { Staff = staff, Employee = employee };
 
 		if (input.Role.HasValue)
@@ -244,7 +250,7 @@ public class TransportStaffAppService(
 
 		if (input.OnlyAssignable)
 		{
-			var assignedStaffIds = await GetAssignedStaffIdsAsync(input.AcademicMediumId);
+			var assignedStaffIds = await GetAssignedStaffIdsAsync(input.AcademicYearId);
 			query = query.Where(row => !assignedStaffIds.Contains(row.Staff.Id));
 		}
 
@@ -272,13 +278,14 @@ public class TransportStaffAppService(
 
 	public async Task<PagedResultDto<TransportOptionDto>> GetEmployeeOptionsAsync(TransportStaffEmployeeSearchDto input)
 	{
-		await enrollmentAccess.EnsureMediumAsync(input.AcademicMediumId, nameof(GetEmployeeOptionsAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await enrollmentAccess.EnsureYearAsync(input.AcademicYearId, nameof(GetEmployeeOptionsAsync));
 		if (!Enum.IsDefined(input.Role))
 			throw new BusinessException(TransportErrorCodes.StaffRoleInvalid);
 		if (input.StaffId.HasValue)
-			await enrollmentAccess.RequireStaffAsync(input.StaffId.Value, input.AcademicMediumId);
+			await enrollmentAccess.RequireStaffAsync(input.StaffId.Value, input.AcademicYearId);
 
-		var query = await enrollmentAccess.GetCandidatesAsync(input.AcademicMediumId, input.Role, input.StaffId);
+		var query = await enrollmentAccess.GetCandidatesAsync(input.AcademicYearId, input.Role, input.StaffId);
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim().ToLowerInvariant();
@@ -316,10 +323,10 @@ public class TransportStaffAppService(
 			throw new Volo.Abp.Authorization.AbpAuthorizationException();
 	}
 
-	private async Task<TransportStaff> GetStaffForMediumAsync(Guid staffId, Guid academicMediumId)
+	private async Task<TransportStaff> GetStaffForYearAsync(Guid staffId, Guid academicYearId)
 	{
 		var staff = await staffRepository.FindAsync(staffId);
-		if (staff == null || staff.AcademicMediumId != academicMediumId)
+		if (staff == null || staff.AcademicYearId != academicYearId)
 		{
 			throw new EntityNotFoundException(typeof(TransportStaff), staffId);
 		}
@@ -349,16 +356,13 @@ public class TransportStaffAppService(
 		return employee;
 	}
 
-	private async Task EnsureCanUseMediumAsync(Guid academicMediumId, string operation)
-	{
-		await academicMediumRepository.GetAsync(academicMediumId);
-		await studentScopeAccessService.EnsureCanAccessMediumAsync(academicMediumId, operation);
-	}
+	private Task EnsureCanUseYearAsync(Guid academicYearId, string operation, bool writing = false) =>
+		academicScope.EnsureAsync(academicYearId, operation, writing);
 
-	private async Task EnsureStaffIsUniqueAsync(Guid academicMediumId, Guid employeeId, TransportStaffRole role, Guid? excludingStaffId = null)
+	private async Task EnsureStaffIsUniqueAsync(Guid academicYearId, Guid employeeId, TransportStaffRole role, Guid? excludingStaffId = null)
 	{
 		var exists = await staffRepository.AnyAsync(staff =>
-			staff.AcademicMediumId == academicMediumId &&
+			staff.AcademicYearId == academicYearId &&
 			staff.EmployeeId == employeeId &&
 			staff.Role == role &&
 			(!excludingStaffId.HasValue || staff.Id != excludingStaffId.Value));
@@ -368,24 +372,24 @@ public class TransportStaffAppService(
 			throw new BusinessException(TransportErrorCodes.StaffAlreadyExists)
 				.WithData("EmployeeId", employeeId)
 				.WithData("Role", role.ToString())
-				.WithData("AcademicMediumId", academicMediumId);
+				.WithData("AcademicYearId", academicYearId);
 		}
 	}
 
-	private async Task<TransportRouteAssignment?> FindCurrentAssignmentForStaffAsync(Guid staffId, Guid academicMediumId)
+	private async Task<TransportRouteAssignment?> FindCurrentAssignmentForStaffAsync(Guid staffId, Guid academicYearId)
 	{
 		var query = await assignmentRepository.GetQueryableAsync();
 		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(assignment =>
-			assignment.AcademicMediumId == academicMediumId &&
+			assignment.AcademicYearId == academicYearId &&
 			assignment.EffectiveTo == null &&
 			(assignment.DriverStaffId == staffId || assignment.ConductorStaffId == staffId)));
 	}
 
-	private async Task<HashSet<Guid>> GetAssignedStaffIdsAsync(Guid academicMediumId)
+	private async Task<HashSet<Guid>> GetAssignedStaffIdsAsync(Guid academicYearId)
 	{
 		var query = await assignmentRepository.GetQueryableAsync();
 		var rows = await AsyncExecuter.ToListAsync(query.Where(assignment =>
-			assignment.AcademicMediumId == academicMediumId &&
+			assignment.AcademicYearId == academicYearId &&
 			assignment.EffectiveTo == null));
 
 		return rows
@@ -509,6 +513,7 @@ public class TransportStaffAppService(
 		return new TransportStaffDto
 		{
 			Id = staff.Id,
+			AcademicYearId = staff.AcademicYearId ?? Guid.Empty,
 			AcademicMediumId = staff.AcademicMediumId,
 			EmployeeId = staff.EmployeeId,
 			EmployeeCode = employeeCode,
@@ -539,12 +544,12 @@ public class TransportStaffAppService(
 		};
 	}
 
-	private static TransportStaffDto MapDirectoryStaff(Guid academicMediumId, Employee employee,
+	private static TransportStaffDto MapDirectoryStaff(Guid academicYearId, Employee employee,
 		TransportStaffRole role, int expectedDocuments, int uploadedDocuments) => new()
 	{
 		Id = employee.Id,
 		IsDirectoryOnly = true,
-		AcademicMediumId = academicMediumId,
+		AcademicYearId = academicYearId,
 		EmployeeId = employee.Id,
 		EmployeeCode = employee.EmployeeCode,
 		EmployeeIdentifier = employee.EmployeeCode,

@@ -28,46 +28,43 @@ public class TransportSharedStopPricing(
 	internal const string ViewPermission = ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.View;
 	private const string EditPermission = ShikshaMitraSubmodulePermissions.Transport.Settings_FeeConfiguration.Add;
 
-	public async Task<TransportStopPricingContextDto> GetContextAsync(Guid mediumId, Guid? stopId)
+	public async Task<TransportStopPricingContextDto> GetContextAsync(Guid academicYearId, Guid? stopId)
 	{
-		var yearId = await access.FindAcademicYearIdAsync(mediumId);
 		var today = await models.GetSchoolDateAsync(DateTime.UtcNow);
-		var model = yearId is Guid id ? await models.GetConfiguredVersionAsync(id, today) : null;
-		if (yearId is not Guid academicYearId || model?.Model != nameof(TransportPricingModelType.StopBased))
-			return new(yearId, false, null, false, null, null, null);
+		var model = await models.GetConfiguredVersionAsync(academicYearId, today);
+		if (model?.Model != nameof(TransportPricingModelType.StopBased))
+			return new(academicYearId, false, null, false, null, null, null);
 
 		var canView = await authorization.IsGrantedAsync(ViewPermission);
 		var canEdit = canView && await authorization.IsGrantedAsync(EditPermission)
-			&& await studentScope.CanManageMediumAsync(mediumId);
+			&& await studentScope.CurrentUserHasAcademicYearWideScopeAsync(academicYearId);
 		var latest = canView && stopId.HasValue ? await GetLatestAsync(academicYearId, stopId.Value) : null;
 		DateOnly? effectiveFrom = null;
 		if (canEdit)
 		{
-			var year = await access.EnsureScopeAsync(academicYearId, mediumId, nameof(GetContextAsync));
+			var year = await access.EnsureScopeAsync(academicYearId, nameof(GetContextAsync));
 			effectiveFrom = await GetEffectiveDateAsync(year, today, model.EffectiveFrom, stopId, latest);
 		}
-		return new(yearId, true, model.FeePeriod, canEdit, effectiveFrom, latest?.Amount, latest?.EffectiveFrom);
+		return new(academicYearId, true, model.FeePeriod, canEdit, effectiveFrom, latest?.Amount, latest?.EffectiveFrom);
 	}
 
-	public async Task<Dictionary<Guid, TransportRouteStopPrice>> GetVisibleFaresAsync(Guid mediumId, Guid[] stopIds)
+	public async Task<Dictionary<Guid, TransportRouteStopPrice>> GetVisibleFaresAsync(Guid academicYearId, Guid[] stopIds)
 	{
-		if (stopIds.Length == 0 || !await authorization.IsGrantedAsync(ViewPermission)
-			|| await access.FindAcademicYearIdAsync(mediumId) is not Guid yearId)
+		if (stopIds.Length == 0 || !await authorization.IsGrantedAsync(ViewPermission))
 			return [];
-		return await reader.GetLatestSharedPricesAsync(yearId, stopIds);
+		return await reader.GetLatestSharedPricesAsync(academicYearId, stopIds);
 	}
 
-	public async Task<TransportRouteStopPrice?> SaveAsync(Guid mediumId, Guid stopId,
+	public async Task<TransportRouteStopPrice?> SaveAsync(Guid academicYearId, Guid stopId,
 		CreateUpdateTransportStopDto input, bool isNew)
 	{
 		if (!isNew && input.StopFare == null && input.StopFareEffectiveFrom == null)
 			return null;
 
 		await dependencyLock.AcquireAsync();
-		var yearId = await access.FindAcademicYearIdAsync(mediumId);
 		var today = await models.GetSchoolDateAsync(DateTime.UtcNow);
-		var model = yearId is Guid id ? await models.GetConfiguredVersionAsync(id, today) : null;
-		if (yearId is not Guid academicYearId || model?.Model != nameof(TransportPricingModelType.StopBased))
+		var model = await models.GetConfiguredVersionAsync(academicYearId, today);
+		if (model?.Model != nameof(TransportPricingModelType.StopBased))
 		{
 			if (input.StopFare.HasValue || input.StopFareEffectiveFrom.HasValue)
 				throw new BusinessException(TransportFareRuleErrorCodes.Invalid).WithData("Field", "pricingModel");
@@ -76,7 +73,7 @@ public class TransportSharedStopPricing(
 
 		await authorization.CheckAsync(ViewPermission);
 		await authorization.CheckAsync(EditPermission);
-		var year = await access.EnsureScopeAsync(academicYearId, mediumId, nameof(SaveAsync), writing: true);
+		var year = await access.EnsureScopeAsync(academicYearId, nameof(SaveAsync), writing: true);
 		if (input.StopFare is not decimal amount)
 			throw new BusinessException(TransportFareRuleErrorCodes.StopFareRequired).WithData("Field", "stopFare");
 		var latest = isNew ? null : await GetLatestAsync(year.Id, stopId);

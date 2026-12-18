@@ -57,9 +57,9 @@ public static class ReportAgentModuleCatalog
 			ShikshaMitraSubmodulePermissions.Library.Reports.Export,
 			ReportAgentModuleAvailability.Available),
 		new("transport.reports", "Transport", "Vehicle, route, passenger, compliance and transport fee reports.",
-			ShikshaMitraSubModulePermissions.TransportReports,
-			ShikshaMitraSubModulePermissions.TransportReports,
-			ShikshaMitraSubModulePermissions.TransportReports,
+			ShikshaMitraSubmodulePermissions.Transport.Reports.View,
+			ShikshaMitraSubmodulePermissions.Transport.Reports.View,
+			ShikshaMitraSubmodulePermissions.Transport.Reports.Add,
 			ReportAgentModuleAvailability.Available)
 	];
 }

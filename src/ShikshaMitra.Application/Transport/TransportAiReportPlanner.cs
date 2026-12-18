@@ -58,7 +58,7 @@ public class TransportAiReportPlanner(
 		var supportedReports = reports
 			.Where(report => report.IsSupported && TransportReportPlanGuard.SupportedReportKeys.Contains(report.Key))
 			.ToList();
-		var catalog = await BuildCatalogAsync(input.AcademicMediumId);
+		var catalog = await BuildCatalogAsync(input.AcademicYearId.GetValueOrDefault());
 		var output = await RequestPlanAsync(prompt, input.ClarificationAnswers, supportedReports, catalog, userId);
 		var questions = NormalizeQuestions(output.ClarificationQuestions);
 		var assumptions = (output.Assumptions ?? [])
@@ -96,12 +96,12 @@ public class TransportAiReportPlanner(
 		};
 	}
 
-	private async Task<PlannerCatalog> BuildCatalogAsync(Guid academicMediumId)
+	private async Task<PlannerCatalog> BuildCatalogAsync(Guid academicYearId)
 	{
-		var routes = await routeRepository.GetListAsync(route => route.AcademicMediumId == academicMediumId);
-		var stops = await stopRepository.GetListAsync(stop => stop.AcademicMediumId == academicMediumId);
-		var vehicles = await vehicleRepository.GetListAsync(vehicle => vehicle.AcademicMediumId == academicMediumId);
-		var staff = await staffRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId);
+		var routes = await routeRepository.GetListAsync(route => route.AcademicYearId == academicYearId);
+		var stops = await stopRepository.GetListAsync(stop => stop.AcademicYearId == academicYearId);
+		var vehicles = await vehicleRepository.GetListAsync(vehicle => vehicle.AcademicYearId == academicYearId);
+		var staff = await staffRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
 		var employeeIds = staff.Select(row => row.EmployeeId).Distinct().ToList();
 		var employees = employeeIds.Count == 0
 			? []

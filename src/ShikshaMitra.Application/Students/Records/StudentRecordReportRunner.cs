@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Academic.Reports;
+using ShikshaMitra.Common;
 using ShikshaMitra.Common.Excel;
 using ShikshaMitra.Common.Excel.Elements;
 using ShikshaMitra.Constants.Permissions;
@@ -145,6 +146,7 @@ public class StudentRecordReportRunner(IRepository<StudentRecordReportJob, Guid>
 
 	private Task<byte[]> RenderFileAsync(string type, AdmissionReportInput? admissionInput, ReportWorkbookData report, bool isPdf)
 	{
+		report = report with { Rows = ReportDateTimeDisplay.FormatRows(report.Rows, report.Columns.Select(column => (column, column))) };
 		if (!isPdf)
 			return Task.FromResult(excel.GenerateExcelAsBytes(BuildWorkbook(admissionInput?.ReportType ?? type, report)));
 		if (admissionInput != null)

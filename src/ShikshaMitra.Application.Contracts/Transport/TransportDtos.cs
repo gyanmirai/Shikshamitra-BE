@@ -9,6 +9,7 @@ namespace ShikshaMitra.Transport;
 public class TransportPagedRequestDto<TStatus> where TStatus : struct
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public int PageNumber { get; set; } = 1;
 	public int PageSize { get; set; } = 10;
 	public string? Search { get; set; }
@@ -46,6 +47,7 @@ public class TransportStaffListRequestDto : TransportPagedRequestDto<TransportSt
 public class TransportStaffOptionsRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public TransportStaffRole? Role { get; set; }
 	public bool OnlyAssignable { get; set; }
 }
@@ -53,12 +55,14 @@ public class TransportStaffOptionsRequestDto
 public class TransportVehicleOptionsRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public bool OnlyAssignable { get; set; }
 }
 
 public class TransportStopDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string StopName { get; set; } = string.Empty;
 	public string Landmark { get; set; } = string.Empty;
 	public string? ZoneId { get; set; }
@@ -168,6 +172,7 @@ public class TransportScheduleDto
 public class TransportRouteDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string RouteName { get; set; } = string.Empty;
 	public string RouteCode { get; set; } = string.Empty;
 	public string RouteType { get; set; } = string.Empty;
@@ -256,6 +261,7 @@ public class TransportStaffDto : AuditedEntityDto<Guid>
 	public string DocumentStatus { get; set; } = "NotConfigured";
 	public string LicenceStatus { get; set; } = "NoExpiry";
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public Guid EmployeeId { get; set; }
 	public string EmployeeCode { get; set; } = string.Empty;
 	public string EmployeeIdentifier { get; set; } = string.Empty;
@@ -308,6 +314,7 @@ public class AssignTransportRouteVehicleDto
 public class TransportRouteAssignmentDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public Guid RouteId { get; set; }
 	public string RouteName { get; set; } = string.Empty;
 	public string RouteCode { get; set; } = string.Empty;
@@ -337,11 +344,13 @@ public class TransportListResultDto<T>
 public class TransportAcademicMediumRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 }
 
 public class TransportVehicleListRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public int PageNumber { get; set; } = 1;
 	public int PageSize { get; set; } = 10;
 	public string? Search { get; set; }
@@ -357,6 +366,7 @@ public class TransportVehicleTypeDto : AuditedEntityDto<Guid>
 {
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string TypeName { get; set; } = string.Empty;
 	public string? ApproxSittingRange { get; set; }
@@ -376,6 +386,7 @@ public class CreateUpdateTransportVehicleTypeDto
 public class TransportRequiredVehicleDocumentDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string DocumentName { get; set; } = string.Empty;
 	public int MaxSizeMb { get; set; }
@@ -402,6 +413,7 @@ public class TransportServiceTypeDto : AuditedEntityDto<Guid>
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public int? DefaultServiceIntervalDays { get; set; }
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string TypeName { get; set; } = string.Empty;
 	public string? Description { get; set; }
@@ -436,6 +448,7 @@ public class TransportFuelTypeDto : AuditedEntityDto<Guid>
 {
 	public string ConcurrencyStamp { get; set; } = string.Empty;
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string TypeName { get; set; } = string.Empty;
 	public string? Description { get; set; }
@@ -473,6 +486,7 @@ public class TransportVehicleOptionDto : TransportOptionDto
 public class TransportVehicleDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string RegistrationNo { get; set; } = string.Empty;
 	public string RegNo { get; set; } = string.Empty;
 	public string VehicleNo { get; set; } = string.Empty;
@@ -579,6 +593,7 @@ public class TransportVehicleComplianceDto
 public class TransportVehicleMaintenanceListRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public int PageNumber { get; set; } = 1;
 	public int PageSize { get; set; } = 10;
 	public int SkipCount => (Math.Max(PageNumber, 1) - 1) * NormalizedPageSize;
@@ -675,6 +690,7 @@ public class TransportMemberAssignmentListRequestDto : TransportPagedRequestDto
 public class TransportMemberDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public TransportMemberType MemberType { get; set; }
 	public Guid? StudentId { get; set; }
 	public Guid? EmployeeId { get; set; }
@@ -711,6 +727,7 @@ public class TransportMemberRouteAssignmentDto : AuditedEntityDto<Guid>
 	public Guid? DropStopId { get; set; }
 	public string? DropStopName { get; set; }
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public Guid MemberId { get; set; }
 	public Guid RouteId { get; set; }
 	public string RouteName { get; set; } = string.Empty;
@@ -736,6 +753,7 @@ public class TransportApplicationListRequestDto : TransportPagedRequestDto<Trans
 public class TransportApplicationRouteOptionsRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string? PickupType { get; set; }
 	public Guid? PickupStopId { get; set; }
 	public Guid? DropStopId { get; set; }
@@ -787,6 +805,7 @@ public class ChangeTransportApplicationStatusDto
 public class TransportApplicationDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public TransportApplicationType ApplicationType { get; set; }
 	public string ApplicationTypeName { get; set; } = string.Empty;
 	public TransportApplicationStatus Status { get; set; }
@@ -869,6 +888,7 @@ public class TransportSuggestedRouteDto
 public class TransportZoneAreaDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string ZoneName { get; set; } = string.Empty;
 	public string? Description { get; set; }
@@ -886,6 +906,7 @@ public class CreateUpdateTransportZoneAreaDto
 public class TransportFeeConfigurationDto : AuditedEntityDto<Guid>
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public TransportFeeModelType ModelType { get; set; }
 	public string Model { get; set; } = string.Empty;
 	public string FeeModelType { get; set; } = string.Empty;
@@ -932,6 +953,7 @@ public class TransportFeeDueListRequestDto
 public class TransportMemberDueListRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public int PageNumber { get; set; } = 1;
 	public int PageSize { get; set; } = 10;
 
@@ -1130,6 +1152,7 @@ public class TransportReportColumnDto
 {
 	public string Key { get; set; } = string.Empty;
 	public string Label { get; set; } = string.Empty;
+	public bool Numeric { get; set; }
 }
 
 public class TransportReportExportDto

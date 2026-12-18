@@ -95,12 +95,14 @@ public static partial class ShikshaMitraSubmodulePermissions
 			private const string SubmoduleDisplayName = $"{DisplayName}.Reports";
 
 			public const string View = $"{SubmoduleName}.View";
+			public const string Add = $"{SubmoduleName}.Add";
 
-			public static readonly string[] All = { View };
+			public static readonly string[] All = { View, Add };
 			public static readonly Dictionary<string, string> DisplayNames = new()
 			{
 				{ SubmoduleName, SubmoduleDisplayName },
-				{ View, $"{SubmoduleDisplayName}.View" }
+				{ View, $"{SubmoduleDisplayName}.View" },
+				{ Add, $"{SubmoduleDisplayName}.Add" }
 			};
 		}
 
@@ -108,6 +110,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 		{
 			public const string View = $"{ShikshaMitraSubModulePermissions.TransportAttendance}.View";
 			public const string Add = $"{ShikshaMitraSubModulePermissions.TransportAttendance}.Add";
+			public const string OfficeScopeView = $"{ShikshaMitraSubModulePermissions.TransportAttendance}.OfficeScope.View";
 		}
 
 		public static class Notification

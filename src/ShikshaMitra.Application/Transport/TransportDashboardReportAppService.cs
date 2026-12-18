@@ -12,7 +12,10 @@ using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
+using T = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Transport;
+using F = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Finance;
 
 namespace ShikshaMitra.Transport;
 
@@ -37,7 +40,7 @@ public class TransportDashboardReportAppService(
 	IRepository<TransportFeeDue, Guid> feeDueRepository,
 	IRepository<Employee, Guid> employeeRepository,
 	IStudentRepository studentRepository,
-	IRepository<EducationMedium, Guid> academicMediumRepository,
+	TransportAcademicScope academicScope,
 	StudentScopeAccessService studentScopeAccessService,
 	ITransportAiReportPlanner aiReportPlanner
 ) : ApplicationService, ITransportDashboardReportAppService
@@ -89,7 +92,7 @@ public class TransportDashboardReportAppService(
 	[Authorize(ShikshaMitraSubModulePermissions.TransportDashboard)]
 	public async Task<TransportDashboardSummaryDto> GetDashboardSummaryAsync(Guid academicMediumId, Guid? academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetDashboardSummaryAsync));
+		academicYearId = await ResolveSchoolYearAsync(academicYearId, academicMediumId, nameof(GetDashboardSummaryAsync));
 		var data = await LoadContextAsync(academicMediumId, academicYearId);
 		var routeUsage = await BuildRouteUsageAsync(data);
 		var activeRoutes = data.Routes.Where(route => route.Status == TransportRecordStatus.Active).ToList();
@@ -139,7 +142,7 @@ public class TransportDashboardReportAppService(
 	[Authorize(ShikshaMitraSubModulePermissions.TransportDashboard)]
 	public async Task<PagedResultDto<TransportDashboardAlertDto>> GetDashboardAlertsAsync(TransportDashboardAlertListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetDashboardAlertsAsync));
+		input.AcademicYearId = await ResolveSchoolYearAsync(input.AcademicYearId, input.AcademicMediumId, nameof(GetDashboardAlertsAsync));
 		var data = await LoadContextAsync(input.AcademicMediumId, input.AcademicYearId);
 		var alerts = await BuildAlertsAsync(data);
 
@@ -168,17 +171,18 @@ public class TransportDashboardReportAppService(
 		return new PagedResultDto<TransportDashboardAlertDto>(totalCount, rows);
 	}
 
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
-	public async Task<List<TransportReportCatalogItemDto>> GetReportCatalogAsync(Guid academicMediumId)
+	[Authorize(T.Reports.View)]
+	public async Task<List<TransportReportCatalogItemDto>> GetReportCatalogAsync(Guid academicMediumId, Guid? academicYearId = null)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetReportCatalogAsync));
-		return BuildReportCatalog();
+		await ResolveSchoolYearAsync(academicYearId, academicMediumId, nameof(GetReportCatalogAsync));
+		return await BuildReportCatalogAsync();
 	}
 
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
+	[Authorize(T.Reports.View)]
 	public async Task<TransportAiReportPlanResponseDto> CreateAiReportPlanAsync(TransportAiReportPlanRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(CreateAiReportPlanAsync));
+		input.AcademicYearId = await ResolveSchoolYearAsync(input.AcademicYearId, input.AcademicMediumId, nameof(CreateAiReportPlanAsync));
+		input.AcademicMediumId = Guid.Empty;
 		if (input.AcademicYearId.HasValue)
 		{
 			await studentScopeAccessService.EnsureCanAccessAcademicYearAsync(
@@ -187,11 +191,13 @@ public class TransportDashboardReportAppService(
 		}
 
 		var userId = CurrentUser.Id ?? throw new BusinessException(TransportErrorCodes.ReportRequestInvalid);
-		return await aiReportPlanner.CreatePlanAsync(input, userId, BuildReportCatalog());
+		return await aiReportPlanner.CreatePlanAsync(input, userId, await BuildReportCatalogAsync());
 	}
 
-	private static List<TransportReportCatalogItemDto> BuildReportCatalog() =>
-		ReportDefinitions
+	private async Task<List<TransportReportCatalogItemDto>> BuildReportCatalogAsync()
+	{
+		var canReadFinance = await AuthorizationService.IsGrantedAsync(F.Fees_FeeCollections.View);
+		return ReportDefinitions.Where(definition => canReadFinance || !UsesFinanceData(definition))
 			.Select(definition => new TransportReportCatalogItemDto
 			{
 				Key = definition.Key,
@@ -201,12 +207,23 @@ public class TransportDashboardReportAppService(
 				IsSupported = definition.IsSupported
 			})
 			.ToList();
+	}
 
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
+	private static bool UsesFinanceData(ReportDefinition definition) =>
+		definition.Category == "Fee & Accounting Reports" || definition.Key == "transport-performance-dashboard";
+
+	private async Task EnsureReportSourceAsync(ReportDefinition definition)
+	{
+		if (UsesFinanceData(definition) && !await AuthorizationService.IsGrantedAsync(F.Fees_FeeCollections.View))
+			throw new AbpAuthorizationException();
+	}
+
+	[Authorize(T.Reports.View)]
 	public async Task<TransportReportResultDto> GetReportAsync(string reportKey, TransportReportListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetReportAsync));
+		input.AcademicYearId = await ResolveSchoolYearAsync(input.AcademicYearId, input.AcademicMediumId, nameof(GetReportAsync));
 		var definition = FindReportDefinition(reportKey);
+		await EnsureReportSourceAsync(definition);
 		if (!definition.IsSupported)
 		{
 			return BuildUnsupportedReport(definition);
@@ -232,11 +249,13 @@ public class TransportDashboardReportAppService(
 		};
 	}
 
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
+	[Authorize(T.Reports.View)]
+	[Authorize(T.Reports.Add)]
 	public async Task<TransportReportExportDto> ExportReportAsync(string reportKey, TransportReportListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(ExportReportAsync));
+		input.AcademicYearId = await ResolveSchoolYearAsync(input.AcademicYearId, input.AcademicMediumId, nameof(ExportReportAsync));
 		var definition = FindReportDefinition(reportKey);
+		await EnsureReportSourceAsync(definition);
 		if (!definition.IsSupported)
 		{
 			var columns = new List<TransportReportColumnDto> { new() { Key = "message", Label = "Message" } };
@@ -267,48 +286,45 @@ public class TransportDashboardReportAppService(
 	{
 		var allStudentsQuery = await studentRepository.GetQueryableWithoutAutoIncludesAsync();
 		var relevantStudentsQuery = allStudentsQuery.Where(student =>
-			student.AcademicMediumId == academicMediumId &&
-			(!academicYearId.HasValue || student.AcademicYearId == academicYearId.Value));
+			student.AcademicYearId == academicYearId);
 		var allStudentIds = await AsyncExecuter.ToListAsync(relevantStudentsQuery.Select(student => student.Id));
 		var scopedStudentsQuery = await studentScopeAccessService.ApplyCurrentUserScopeAsync(relevantStudentsQuery);
 		var allowedStudentIds = await AsyncExecuter.ToListAsync(scopedStudentsQuery.Select(student => student.Id));
 		var allowedStudentIdSet = allowedStudentIds.ToHashSet();
 		var hasAllRelevantStudents = allStudentIds.All(allowedStudentIdSet.Contains);
-		var stops = await stopRepository.GetListAsync(stop => stop.AcademicMediumId == academicMediumId);
-		var routes = await routeRepository.GetListAsync(route => route.AcademicMediumId == academicMediumId);
+		var stops = await stopRepository.GetListAsync(stop => stop.AcademicYearId == academicYearId);
+		var routes = await routeRepository.GetListAsync(route => route.AcademicYearId == academicYearId);
 		var routeIds = routes.Select(route => route.Id).ToList();
 		var routeStops = routeIds.Count == 0
 			? new List<TransportRouteStop>()
 			: await routeStopRepository.GetListAsync(routeStop => routeIds.Contains(routeStop.RouteId));
-		var vehicles = await vehicleRepository.GetListAsync(vehicle => vehicle.AcademicMediumId == academicMediumId);
-		var vehicleTypes = await vehicleTypeRepository.GetListAsync(type => type.AcademicMediumId == academicMediumId);
-		var fuelTypes = await fuelTypeRepository.GetListAsync(type => type.AcademicMediumId == academicMediumId);
-		var compliance = await complianceRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId);
-		var requiredDocuments = await requiredDocumentRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId && row.IsActive);
-		var vehicleDocuments = await vehicleDocumentRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId);
-		var maintenance = await maintenanceRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId);
-		var staff = await staffRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId);
-		var routeAssignments = await routeAssignmentRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId);
-		var members = (await memberRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId))
+		var vehicles = await vehicleRepository.GetListAsync(vehicle => vehicle.AcademicYearId == academicYearId);
+		var vehicleTypes = await vehicleTypeRepository.GetListAsync(type => type.AcademicYearId == academicYearId);
+		var fuelTypes = await fuelTypeRepository.GetListAsync(type => type.AcademicYearId == academicYearId);
+		var compliance = await complianceRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		var requiredDocuments = await requiredDocumentRepository.GetListAsync(row => row.AcademicYearId == academicYearId && row.IsActive);
+		var vehicleDocuments = await vehicleDocumentRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		var maintenance = await maintenanceRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		var staff = await staffRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		var routeAssignments = await routeAssignmentRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
+		var members = (await memberRepository.GetListAsync(row => row.AcademicYearId == academicYearId))
 			.Where(row => row.MemberType == TransportMemberType.Employee ||
 				(row.StudentId.HasValue && allowedStudentIdSet.Contains(row.StudentId.Value)))
 			.ToList();
 		var allowedMemberIds = members.Select(row => row.Id).ToHashSet();
-		var memberAssignments = (await memberAssignmentRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId))
+		var memberAssignments = (await memberAssignmentRepository.GetListAsync(row => row.AcademicYearId == academicYearId))
 			.Where(row => allowedMemberIds.Contains(row.MemberId))
 			.ToList();
-		var applications = (await applicationRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId))
+		var applications = (await applicationRepository.GetListAsync(row => row.AcademicYearId == academicYearId))
 			.Where(row => row.MemberType == TransportMemberType.Employee ||
 				(row.StudentId.HasValue && allowedStudentIdSet.Contains(row.StudentId.Value)))
 			.ToList();
 		var feeRuns = hasAllRelevantStudents
 			? await feeRunRepository.GetListAsync(row =>
-				row.AcademicMediumId == academicMediumId &&
-				(!academicYearId.HasValue || row.AcademicYearId == academicYearId.Value))
+				row.AcademicYearId == academicYearId)
 			: [];
 		var feeDues = (await feeDueRepository.GetListAsync(row =>
-			row.AcademicMediumId == academicMediumId &&
-			(!academicYearId.HasValue || row.AcademicYearId == academicYearId.Value)))
+			row.AcademicYearId == academicYearId))
 			.Where(row => row.MemberType == TransportMemberType.Employee ||
 				(row.StudentId.HasValue && allowedStudentIdSet.Contains(row.StudentId.Value)))
 			.ToList();
@@ -1329,10 +1345,12 @@ public class TransportDashboardReportAppService(
 		return $"\"{text.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 	}
 
-	private async Task EnsureCanUseMediumAsync(Guid academicMediumId, string operation)
+	private async Task<Guid> ResolveSchoolYearAsync(Guid? academicYearId, Guid academicMediumId, string operation)
 	{
-		await academicMediumRepository.GetAsync(academicMediumId);
-		await studentScopeAccessService.EnsureCanAccessMediumAsync(academicMediumId, operation);
+		var yearId = await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId);
+		await academicScope.EnsureAsync(yearId, operation);
+		if (!await studentScopeAccessService.CurrentUserHasAcademicYearWideScopeAsync(yearId)) throw new AbpAuthorizationException();
+		return yearId;
 	}
 
 	private sealed record ReportDefinition(string Key, string Title, string Category, bool IsSupported, string Description);

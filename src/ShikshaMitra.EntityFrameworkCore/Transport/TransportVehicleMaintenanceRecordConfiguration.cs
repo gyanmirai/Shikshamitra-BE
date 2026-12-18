@@ -11,6 +11,7 @@ public class TransportVehicleMaintenanceRecordConfiguration : IEntityTypeConfigu
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportVehicleMaintenanceRecords", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportVehicleMaintenanceRecord_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.VehicleId).IsRequired();

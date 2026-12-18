@@ -16,6 +16,7 @@ public interface ITransportRequestStopOptionsAppService : IApplicationService
 public sealed class TransportRequestNearbyStopsInput
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	[Range(-90, 90)]
 	public decimal? Latitude { get; set; }
 	[Range(-180, 180)]

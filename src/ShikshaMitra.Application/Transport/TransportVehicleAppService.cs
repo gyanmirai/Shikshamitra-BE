@@ -9,8 +9,6 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -19,6 +17,7 @@ using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.TenantManagement;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Transport;
 
@@ -37,9 +36,8 @@ public partial class TransportVehicleAppService(
 	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<TransportStaff, Guid> staffRepository,
 	IRepository<Employee, Guid> employeeRepository,
-	IRepository<EducationMedium, Guid> academicMediumRepository,
 	ITenantRepository tenantRepository,
-	StudentScopeAccessService studentScopeAccessService,
+	TransportAcademicScope academicScope,
 	TransportRequiredVehicleDocumentDefaults documentDefaults,
 	IReadOnlyRepository<TransportServiceType, Guid> serviceTypes,
 	IDataFilter<ISoftDelete> softDeleteFilter,
@@ -49,10 +47,11 @@ public partial class TransportVehicleAppService(
 {
 	public async Task<PagedResultDto<TransportVehicleDto>> GetListAsync(TransportVehicleListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetListAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetListAsync));
 
 		var vehicleQuery = await vehicleRepository.GetQueryableAsync();
-		vehicleQuery = vehicleQuery.Where(x => x.AcademicMediumId == input.AcademicMediumId);
+		vehicleQuery = vehicleQuery.Where(x => x.AcademicYearId == input.AcademicYearId);
 
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
@@ -92,22 +91,24 @@ public partial class TransportVehicleAppService(
 			await MapVehiclesAsync(vehicles));
 	}
 
-	public async Task<TransportVehicleDto> GetAsync(Guid vehicleId, Guid academicMediumId)
+	public async Task<TransportVehicleDto> GetAsync(Guid vehicleId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetAsync));
-		var vehicle = await GetVehicleForMediumAsync(vehicleId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetAsync));
+		var vehicle = await GetVehicleForYearAsync(vehicleId, academicYearId);
 		return (await MapVehiclesAsync([vehicle])).Single();
 	}
 
-	public async Task<TransportVehicleDto> UpdateAsync(Guid vehicleId, Guid academicMediumId, CreateUpdateTransportVehicleDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportVehicleDto> UpdateAsync(Guid vehicleId, Guid academicYearId, CreateUpdateTransportVehicleDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(UpdateAsync), writing: true);
 		ValidateVehicleInput(input);
 		await dependencyLock.AcquireAsync();
-		var vehicle = await GetVehicleForMediumAsync(vehicleId, academicMediumId);
-		await EnsureVehicleTypeCanBeSelectedAsync(academicMediumId, input.VehicleTypeId, vehicle.VehicleTypeId);
-		await EnsureFuelTypeCanBeSelectedAsync(academicMediumId, input.FuelTypeId, vehicle.FuelTypeId);
-		await EnsureRegistrationIsUniqueAsync(academicMediumId, input.RegistrationNo, vehicleId);
+		var vehicle = await GetVehicleForYearAsync(vehicleId, academicYearId);
+		await EnsureVehicleTypeCanBeSelectedAsync(academicYearId, input.VehicleTypeId, vehicle.VehicleTypeId);
+		await EnsureFuelTypeCanBeSelectedAsync(academicYearId, input.FuelTypeId, vehicle.FuelTypeId);
+		if (!string.Equals(NormalizeCode(vehicle.RegistrationNo), NormalizeCode(input.RegistrationNo), StringComparison.Ordinal))
+			await EnsureRegistrationIsUniqueAsync(academicYearId, input.RegistrationNo, vehicleId);
 
 		vehicle.UpdateDetails(
 			input.RegistrationNo,
@@ -126,16 +127,18 @@ public partial class TransportVehicleAppService(
 			input.Description);
 
 		await vehicleRepository.UpdateAsync(vehicle, autoSave: true);
-		return await GetAsync(vehicleId, academicMediumId);
+		return await GetAsync(vehicleId, academicYearId);
 	}
 
-	public async Task<TransportVehicleDto> ChangeStatusAsync(Guid vehicleId, Guid academicMediumId, ChangeTransportVehicleStatusDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportVehicleDto> ChangeStatusAsync(Guid vehicleId, Guid academicYearId, ChangeTransportVehicleStatusDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(ChangeStatusAsync));
-		var vehicle = await GetVehicleForMediumAsync(vehicleId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(ChangeStatusAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var vehicle = await GetVehicleForYearAsync(vehicleId, academicYearId);
 		if (input.Status != TransportVehicleStatus.Active)
 		{
-			var currentAssignment = await FindCurrentAssignmentForVehicleAsync(vehicleId, academicMediumId);
+			var currentAssignment = await FindCurrentAssignmentForVehicleAsync(vehicleId, academicYearId);
 			if (currentAssignment != null)
 			{
 				throw new BusinessException(TransportErrorCodes.RouteAssignmentConflict)
@@ -145,21 +148,22 @@ public partial class TransportVehicleAppService(
 		}
 		vehicle.ChangeStatus(input.Status);
 		await vehicleRepository.UpdateAsync(vehicle, autoSave: true);
-		return await GetAsync(vehicleId, academicMediumId);
+		return await GetAsync(vehicleId, academicYearId);
 	}
 
 	public async Task<List<TransportVehicleOptionDto>> GetOptionsAsync(TransportVehicleOptionsRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetOptionsAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetOptionsAsync));
 
 		var query = await vehicleRepository.GetQueryableAsync();
 		query = query.Where(vehicle =>
-			vehicle.AcademicMediumId == input.AcademicMediumId &&
+			vehicle.AcademicYearId == input.AcademicYearId &&
 			vehicle.Status == TransportVehicleStatus.Active);
 
 		if (input.OnlyAssignable)
 		{
-			var assignedVehicleIds = await GetAssignedVehicleIdsAsync(input.AcademicMediumId);
+			var assignedVehicleIds = await GetAssignedVehicleIdsAsync(input.AcademicYearId);
 			query = query.Where(vehicle => !assignedVehicleIds.Contains(vehicle.Id));
 		}
 
@@ -183,13 +187,14 @@ public partial class TransportVehicleAppService(
 		}).ToList();
 	}
 
-	public async Task<List<TransportVehicleDocumentDto>> GetDocumentsAsync(Guid vehicleId, Guid academicMediumId)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<List<TransportVehicleDocumentDto>> GetDocumentsAsync(Guid vehicleId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetDocumentsAsync));
-		await GetVehicleForMediumAsync(vehicleId, academicMediumId);
-		await documentDefaults.EnsureAsync(academicMediumId);
-		var requiredDocuments = await requiredDocumentRepository.GetListAsync(x => x.AcademicMediumId == academicMediumId && x.IsActive);
-		var uploaded = await vehicleDocumentRepository.GetListAsync(x => x.VehicleId == vehicleId && x.AcademicMediumId == academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetDocumentsAsync));
+		await GetVehicleForYearAsync(vehicleId, academicYearId);
+		await documentDefaults.EnsureAsync(academicYearId);
+		var requiredDocuments = await requiredDocumentRepository.GetListAsync(x => x.AcademicYearId == academicYearId && x.IsActive);
+		var uploaded = await vehicleDocumentRepository.GetListAsync(x => x.VehicleId == vehicleId && x.AcademicYearId == academicYearId);
 		var uploadedByRequiredId = uploaded.ToDictionary(x => x.RequiredDocumentId, x => x);
 
 		return requiredDocuments
@@ -202,22 +207,22 @@ public partial class TransportVehicleAppService(
 			.ToList();
 	}
 
-	public async Task<TransportVehicleDocumentDto> UploadDocumentAsync(Guid vehicleId, Guid academicMediumId, TransportVehicleDocumentUploadDto input)
+	public async Task<TransportVehicleDocumentDto> UploadDocumentAsync(Guid vehicleId, Guid academicYearId, TransportVehicleDocumentUploadDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(UploadDocumentAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(UploadDocumentAsync), writing: true);
 		await dependencyLock.AcquireAsync();
-		await GetVehicleForMediumAsync(vehicleId, academicMediumId);
-		var required = await GetRequiredDocumentForMediumAsync(input.RequiredDocumentId, academicMediumId);
+		await GetVehicleForYearAsync(vehicleId, academicYearId);
+		var required = await GetRequiredDocumentForYearAsync(input.RequiredDocumentId, academicYearId);
 		ValidateVehicleDocument(required, input);
 
 		var existing = await vehicleDocumentRepository.FindAsync(x =>
 			x.VehicleId == vehicleId &&
-			x.AcademicMediumId == academicMediumId &&
+			x.AcademicYearId == academicYearId &&
 			x.RequiredDocumentId == input.RequiredDocumentId);
 
 		if (existing != null)
 		{
-			return await UpdateDocumentAsync(vehicleId, existing.Id, academicMediumId, input);
+			return await UpdateDocumentAsync(vehicleId, existing.Id, academicYearId, input);
 		}
 
 		var documentId = GuidGenerator.Create();
@@ -226,25 +231,26 @@ public partial class TransportVehicleAppService(
 		var document = new TransportVehicleDocument(
 			documentId,
 			CurrentTenant.Id,
-			academicMediumId,
+			Guid.Empty,
 			vehicleId,
 			input.RequiredDocumentId,
 			input.FileName,
 			input.ContentType,
 			input.Size,
 			blobName);
+		document.SetAcademicYear(academicYearId);
 
 		await blobContainer.SaveAsync(blobName, input.Content, overrideExisting: true);
 		await vehicleDocumentRepository.InsertAsync(document, autoSave: true);
 		return MapVehicleDocument(required, document);
 	}
 
-	public async Task<TransportVehicleDocumentDto> UpdateDocumentAsync(Guid vehicleId, Guid documentId, Guid academicMediumId, TransportVehicleDocumentUploadDto input)
+	public async Task<TransportVehicleDocumentDto> UpdateDocumentAsync(Guid vehicleId, Guid documentId, Guid academicYearId, TransportVehicleDocumentUploadDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateDocumentAsync));
-		await GetVehicleForMediumAsync(vehicleId, academicMediumId);
-		var document = await GetVehicleDocumentAsync(vehicleId, documentId, academicMediumId);
-		var required = await GetRequiredDocumentForMediumAsync(document.RequiredDocumentId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(UpdateDocumentAsync), writing: true);
+		await GetVehicleForYearAsync(vehicleId, academicYearId);
+		var document = await GetVehicleDocumentAsync(vehicleId, documentId, academicYearId);
+		var required = await GetRequiredDocumentForYearAsync(document.RequiredDocumentId, academicYearId);
 		ValidateVehicleDocument(required, input);
 
 		await blobContainer.SaveAsync(document.BlobName, input.Content, overrideExisting: true);
@@ -253,11 +259,11 @@ public partial class TransportVehicleAppService(
 		return MapVehicleDocument(required, document);
 	}
 
-	public async Task<TransportVehicleDocumentDownloadDto> DownloadDocumentAsync(Guid vehicleId, Guid documentId, Guid academicMediumId)
+	public async Task<TransportVehicleDocumentDownloadDto> DownloadDocumentAsync(Guid vehicleId, Guid documentId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(DownloadDocumentAsync));
-		await GetVehicleForMediumAsync(vehicleId, academicMediumId);
-		var document = await GetVehicleDocumentAsync(vehicleId, documentId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(DownloadDocumentAsync));
+		await GetVehicleForYearAsync(vehicleId, academicYearId);
+		var document = await GetVehicleDocumentAsync(vehicleId, documentId, academicYearId);
 
 		await using var stream = await blobContainer.GetAsync(document.BlobName);
 		await using var memoryStream = new MemoryStream();
@@ -270,24 +276,28 @@ public partial class TransportVehicleAppService(
 		};
 	}
 
-	public async Task DeleteDocumentAsync(Guid vehicleId, Guid documentId, Guid academicMediumId)
+	public async Task DeleteDocumentAsync(Guid vehicleId, Guid documentId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(DeleteDocumentAsync));
-		await GetVehicleForMediumAsync(vehicleId, academicMediumId);
-		var document = await GetVehicleDocumentAsync(vehicleId, documentId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(DeleteDocumentAsync), writing: true);
+		await GetVehicleForYearAsync(vehicleId, academicYearId);
+		var document = await GetVehicleDocumentAsync(vehicleId, documentId, academicYearId);
 		await blobContainer.DeleteAsync(document.BlobName);
 		await vehicleDocumentRepository.DeleteAsync(document, autoSave: true);
 	}
 
-	public async Task<TransportVehicleComplianceDto> SaveComplianceAsync(Guid vehicleId, Guid academicMediumId, TransportVehicleComplianceDto input)
+	public async Task<TransportVehicleComplianceDto> SaveComplianceAsync(Guid vehicleId, Guid academicYearId, TransportVehicleComplianceDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(SaveComplianceAsync));
-		await GetVehicleForMediumAsync(vehicleId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(SaveComplianceAsync), writing: true);
+		await GetVehicleForYearAsync(vehicleId, academicYearId);
 		ValidateCompliance(input);
 
-		var compliance = await complianceRepository.FindAsync(x => x.VehicleId == vehicleId && x.AcademicMediumId == academicMediumId);
+		var compliance = await complianceRepository.FindAsync(x => x.VehicleId == vehicleId && x.AcademicYearId == academicYearId);
 		var isNew = compliance == null;
-		compliance ??= new TransportVehicleCompliance(GuidGenerator.Create(), CurrentTenant.Id, academicMediumId, vehicleId);
+		if (compliance == null)
+		{
+			compliance = new TransportVehicleCompliance(GuidGenerator.Create(), CurrentTenant.Id, Guid.Empty, vehicleId);
+			compliance.SetAcademicYear(academicYearId);
+		}
 
 		compliance.UpdateDetails(
 			input.InsuranceCompany,
@@ -318,11 +328,12 @@ public partial class TransportVehicleAppService(
 
 	public async Task<PagedResultDto<TransportVehicleMaintenanceRecordDto>> GetMaintenanceRecordsAsync(Guid vehicleId, TransportVehicleMaintenanceListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetMaintenanceRecordsAsync));
-		await GetVehicleForMediumAsync(vehicleId, input.AcademicMediumId);
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetMaintenanceRecordsAsync));
+		await GetVehicleForYearAsync(vehicleId, input.AcademicYearId);
 
 		var query = await maintenanceRepository.GetQueryableAsync();
-		query = query.Where(x => x.VehicleId == vehicleId && x.AcademicMediumId == input.AcademicMediumId);
+		query = query.Where(x => x.VehicleId == vehicleId && x.AcademicYearId == input.AcademicYearId);
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(
 			query
@@ -333,13 +344,13 @@ public partial class TransportVehicleAppService(
 		return new PagedResultDto<TransportVehicleMaintenanceRecordDto>(totalCount, rows.Select(MapMaintenanceRecord).ToList());
 	}
 
-	public async Task<TransportVehicleMaintenanceRecordDto> AddMaintenanceRecordAsync(Guid vehicleId, Guid academicMediumId, CreateTransportVehicleMaintenanceRecordDto input)
+	public async Task<TransportVehicleMaintenanceRecordDto> AddMaintenanceRecordAsync(Guid vehicleId, Guid academicYearId, CreateTransportVehicleMaintenanceRecordDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(AddMaintenanceRecordAsync));
-		await GetVehicleForMediumAsync(vehicleId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(AddMaintenanceRecordAsync), writing: true);
+		await GetVehicleForYearAsync(vehicleId, academicYearId);
 		ValidateMaintenance(input);
 		await dependencyLock.AcquireAsync();
-		await EnsureMaintenanceTypeStillAvailableAsync(academicMediumId, input.ServiceType);
+		await EnsureMaintenanceTypeStillAvailableAsync(academicYearId, input.ServiceType);
 
 		var photoBlobNames = new List<string>();
 		foreach (var photo in input.Photos)
@@ -353,7 +364,7 @@ public partial class TransportVehicleAppService(
 		var record = new TransportVehicleMaintenanceRecord(
 			GuidGenerator.Create(),
 			CurrentTenant.Id,
-			academicMediumId,
+			Guid.Empty,
 			vehicleId,
 			input.ServiceType,
 			input.ServiceDate,
@@ -362,17 +373,18 @@ public partial class TransportVehicleAppService(
 			input.Provider,
 			input.Notes,
 			photoBlobNames.Count == 0 ? null : string.Join("|", photoBlobNames));
+		record.SetAcademicYear(academicYearId);
 
 		await maintenanceRepository.InsertAsync(record, autoSave: true);
 		await LazyServiceProvider.LazyGetRequiredService<TransportStaffNotificationCapture>().CaptureMaintenanceAsync(record.Id);
 		return MapMaintenanceRecord(record);
 	}
 
-	private async Task EnsureMaintenanceTypeStillAvailableAsync(Guid academicMediumId, string selection)
+	private async Task EnsureMaintenanceTypeStillAvailableAsync(Guid academicYearId, string selection)
 	{
 		using (softDeleteFilter.Disable())
 		{
-			var catalog = await serviceTypes.GetListAsync(type => type.AcademicMediumId == academicMediumId);
+			var catalog = await serviceTypes.GetListAsync(type => type.AcademicYearId == academicYearId);
 			var active = catalog.Where(type => !type.IsDeleted && type.IsActive)
 				.Select(type => TransportVehicleSettingsAppService.NormalizeName(type.Name)).ToHashSet(StringComparer.Ordinal);
 			var known = catalog.SelectMany(type => type.MaintenanceNames())
@@ -385,82 +397,81 @@ public partial class TransportVehicleAppService(
 
 	public async Task<PagedResultDto<TransportVehicleHistoryRowDto>> GetRouteHistoryAsync(Guid vehicleId, TransportVehicleMaintenanceListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetRouteHistoryAsync));
-		await GetVehicleForMediumAsync(vehicleId, input.AcademicMediumId);
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetRouteHistoryAsync));
+		await GetVehicleForYearAsync(vehicleId, input.AcademicYearId);
 		return await GetVehicleAssignmentHistoryAsync(vehicleId, input);
 	}
 
 	public async Task<PagedResultDto<TransportVehicleHistoryRowDto>> GetDriverHistoryAsync(Guid vehicleId, TransportVehicleMaintenanceListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetDriverHistoryAsync));
-		await GetVehicleForMediumAsync(vehicleId, input.AcademicMediumId);
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetDriverHistoryAsync));
+		await GetVehicleForYearAsync(vehicleId, input.AcademicYearId);
 		return await GetVehicleAssignmentHistoryAsync(vehicleId, input);
 	}
 
-	private async Task<TransportVehicle> GetVehicleForMediumAsync(Guid vehicleId, Guid academicMediumId)
+	private async Task<TransportVehicle> GetVehicleForYearAsync(Guid vehicleId, Guid academicYearId)
 	{
 		var vehicle = await vehicleRepository.FindAsync(vehicleId);
-		if (vehicle == null || vehicle.AcademicMediumId != academicMediumId)
+		if (vehicle == null || vehicle.AcademicYearId != academicYearId)
 		{
 			throw new EntityNotFoundException(typeof(TransportVehicle), vehicleId);
 		}
 		return vehicle;
 	}
 
-	private async Task EnsureCanUseMediumAsync(Guid academicMediumId, string operation)
-	{
-		await academicMediumRepository.GetAsync(academicMediumId);
-		await studentScopeAccessService.EnsureCanAccessMediumAsync(academicMediumId, operation);
-	}
+	private Task EnsureCanUseYearAsync(Guid academicYearId, string operation, bool writing = false) =>
+		academicScope.EnsureAsync(academicYearId, operation, writing);
 
-	private async Task EnsureRegistrationIsUniqueAsync(Guid academicMediumId, string registrationNo, Guid? excludingVehicleId = null)
+	private async Task EnsureRegistrationIsUniqueAsync(Guid academicYearId, string registrationNo, Guid? excludingVehicleId = null)
 	{
 		var normalized = NormalizeCode(registrationNo);
 		var query = await vehicleRepository.GetQueryableAsync();
 		var registrationNumbers = await AsyncExecuter.ToListAsync(query
-			.Where(x => x.AcademicMediumId == academicMediumId && (!excludingVehicleId.HasValue || x.Id != excludingVehicleId.Value))
+			.Where(x => x.AcademicYearId == academicYearId && (!excludingVehicleId.HasValue || x.Id != excludingVehicleId.Value))
 			.Select(x => x.RegistrationNo));
 
 		if (registrationNumbers.Any(x => NormalizeCode(x) == normalized))
 		{
 			throw new BusinessException(TransportErrorCodes.VehicleAlreadyExists)
 				.WithData("RegistrationNo", normalized)
-				.WithData("AcademicMediumId", academicMediumId);
+				.WithData("AcademicYearId", academicYearId);
 		}
 	}
 
-	private async Task EnsureVehicleTypeCanBeSelectedAsync(Guid academicMediumId, Guid vehicleTypeId, Guid? currentVehicleTypeId = null)
+	private async Task EnsureVehicleTypeCanBeSelectedAsync(Guid academicYearId, Guid vehicleTypeId, Guid? currentVehicleTypeId = null)
 	{
 		var row = await vehicleTypeRepository.FindAsync(vehicleTypeId);
-		if (row == null || row.AcademicMediumId != academicMediumId || (!row.IsActive && row.Id != currentVehicleTypeId))
+		if (row == null || row.AcademicYearId != academicYearId || (!row.IsActive && row.Id != currentVehicleTypeId))
 		{
 			throw new BusinessException(TransportErrorCodes.VehicleTypeNotFound).WithData("VehicleTypeId", vehicleTypeId);
 		}
 	}
 
-	private async Task EnsureFuelTypeCanBeSelectedAsync(Guid academicMediumId, Guid fuelTypeId, Guid? currentFuelTypeId = null)
+	private async Task EnsureFuelTypeCanBeSelectedAsync(Guid academicYearId, Guid fuelTypeId, Guid? currentFuelTypeId = null)
 	{
 		var row = await fuelTypeRepository.FindAsync(fuelTypeId);
-		if (row == null || row.AcademicMediumId != academicMediumId || (!row.IsActive && row.Id != currentFuelTypeId))
+		if (row == null || row.AcademicYearId != academicYearId || (!row.IsActive && row.Id != currentFuelTypeId))
 		{
 			throw new BusinessException(TransportErrorCodes.FuelTypeNotFound).WithData("FuelTypeId", fuelTypeId);
 		}
 	}
 
-	private async Task<TransportRequiredVehicleDocument> GetRequiredDocumentForMediumAsync(Guid requiredDocumentId, Guid academicMediumId)
+	private async Task<TransportRequiredVehicleDocument> GetRequiredDocumentForYearAsync(Guid requiredDocumentId, Guid academicYearId)
 	{
 		var required = await requiredDocumentRepository.FindAsync(requiredDocumentId);
-		if (required == null || required.AcademicMediumId != academicMediumId)
+		if (required == null || required.AcademicYearId != academicYearId)
 		{
 			throw new BusinessException(TransportErrorCodes.RequiredVehicleDocumentNotFound).WithData("RequiredDocumentId", requiredDocumentId);
 		}
 		return required;
 	}
 
-	private async Task<TransportVehicleDocument> GetVehicleDocumentAsync(Guid vehicleId, Guid documentId, Guid academicMediumId)
+	private async Task<TransportVehicleDocument> GetVehicleDocumentAsync(Guid vehicleId, Guid documentId, Guid academicYearId)
 	{
 		var document = await vehicleDocumentRepository.FindAsync(documentId);
-		if (document == null || document.VehicleId != vehicleId || document.AcademicMediumId != academicMediumId)
+		if (document == null || document.VehicleId != vehicleId || document.AcademicYearId != academicYearId)
 		{
 			throw new BusinessException(TransportErrorCodes.VehicleDocumentNotFound).WithData("DocumentId", documentId);
 		}
@@ -500,6 +511,7 @@ public partial class TransportVehicleAppService(
 			return new TransportVehicleDto
 			{
 				Id = vehicle.Id,
+				AcademicYearId = vehicle.AcademicYearId ?? Guid.Empty,
 				AcademicMediumId = vehicle.AcademicMediumId,
 				RegistrationNo = vehicle.RegistrationNo,
 				RegNo = vehicle.RegistrationNo,
@@ -518,7 +530,7 @@ public partial class TransportVehicleAppService(
 				Owner = vehicle.Owner,
 				OwnershipType = vehicle.OwnershipType?.ToString(),
 				TransportProviderId = vehicle.TransportProviderId,
-				TransportProviderName = provider?.AcademicMediumId == vehicle.AcademicMediumId ? provider.Name : null,
+				TransportProviderName = provider?.AcademicYearId == vehicle.AcademicYearId ? provider.Name : null,
 				RegisteredOwnerName = vehicle.RegisteredOwnerName,
 				FuelTypeId = vehicle.FuelTypeId,
 				FuelType = fuelType ?? string.Empty,
@@ -540,20 +552,20 @@ public partial class TransportVehicleAppService(
 		}).ToList();
 	}
 
-	private async Task<TransportRouteAssignment?> FindCurrentAssignmentForVehicleAsync(Guid vehicleId, Guid academicMediumId)
+	private async Task<TransportRouteAssignment?> FindCurrentAssignmentForVehicleAsync(Guid vehicleId, Guid academicYearId)
 	{
 		var query = await assignmentRepository.GetQueryableAsync();
 		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(assignment =>
-			assignment.AcademicMediumId == academicMediumId &&
+			assignment.AcademicYearId == academicYearId &&
 			assignment.VehicleId == vehicleId &&
 			assignment.EffectiveTo == null));
 	}
 
-	private async Task<HashSet<Guid>> GetAssignedVehicleIdsAsync(Guid academicMediumId)
+	private async Task<HashSet<Guid>> GetAssignedVehicleIdsAsync(Guid academicYearId)
 	{
 		var query = await assignmentRepository.GetQueryableAsync();
 		var rows = await AsyncExecuter.ToListAsync(query.Where(assignment =>
-			assignment.AcademicMediumId == academicMediumId &&
+			assignment.AcademicYearId == academicYearId &&
 			assignment.EffectiveTo == null));
 
 		return rows.Select(assignment => assignment.VehicleId).ToHashSet();
@@ -600,7 +612,7 @@ public partial class TransportVehicleAppService(
 	{
 		var query = await assignmentRepository.GetQueryableAsync();
 		query = query.Where(assignment =>
-			assignment.AcademicMediumId == input.AcademicMediumId &&
+			assignment.AcademicYearId == input.AcademicYearId &&
 			assignment.VehicleId == vehicleId);
 
 		var totalCount = await AsyncExecuter.CountAsync(query);

@@ -11,6 +11,7 @@ public class TransportZoneAreaConfiguration : IEntityTypeConfiguration<Transport
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportZoneAreas", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportZoneArea_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.Name).IsRequired().HasMaxLength(100);

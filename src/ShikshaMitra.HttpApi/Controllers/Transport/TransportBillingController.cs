@@ -14,23 +14,23 @@ namespace ShikshaMitra.Controllers.Transport;
 [ApiController]
 [Authorize]
 [Route("api/transport")]
-public class TransportBillingController(ITransportBillingAppService billingAppService) : AbpController
+public class TransportBillingController(ITransportBillingAppService billingAppService, ITransportAcademicScope academicScope) : AbpController
 {
 	[HttpGet("zones-areas")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.View)]
-	public async Task<Result<List<TransportZoneAreaDto>>> GetZoneAreas([FromQuery] Guid academicMediumId)
+	public async Task<Result<List<TransportZoneAreaDto>>> GetZoneAreas([FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId = default)
 	{
-		var rows = await billingAppService.GetZoneAreasAsync(academicMediumId);
+		var rows = await billingAppService.GetZoneAreasAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(rows);
 	}
 
 	[HttpPost("zones-areas")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.Add)]
 	public async Task<Result<TransportZoneAreaDto>> CreateZoneArea(
-		[FromQuery] Guid academicMediumId,
-		[FromBody] CreateUpdateTransportZoneAreaDto input)
+		[FromQuery] Guid? academicYearId,
+		[FromBody] CreateUpdateTransportZoneAreaDto input, [FromQuery] Guid academicMediumId = default)
 	{
-		var row = await billingAppService.CreateZoneAreaAsync(academicMediumId, input);
+		var row = await billingAppService.CreateZoneAreaAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(row);
 	}
 
@@ -38,18 +38,18 @@ public class TransportBillingController(ITransportBillingAppService billingAppSe
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.Add)]
 	public async Task<Result<TransportZoneAreaDto>> UpdateZoneArea(
 		Guid zoneAreaId,
-		[FromQuery] Guid academicMediumId,
-		[FromBody] CreateUpdateTransportZoneAreaDto input)
+		[FromQuery] Guid? academicYearId,
+		[FromBody] CreateUpdateTransportZoneAreaDto input, [FromQuery] Guid academicMediumId = default)
 	{
-		var row = await billingAppService.UpdateZoneAreaAsync(zoneAreaId, academicMediumId, input);
+		var row = await billingAppService.UpdateZoneAreaAsync(zoneAreaId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(row);
 	}
 
 	[HttpDelete("zones-areas/{zoneAreaId}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.Settings_ZoneAreaConfiguration.Delete)]
-	public async Task<IActionResult> DeleteZoneArea(Guid zoneAreaId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DeleteZoneArea(Guid zoneAreaId, [FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId = default)
 	{
-		await billingAppService.DeleteZoneAreaAsync(zoneAreaId, academicMediumId);
+		await billingAppService.DeleteZoneAreaAsync(zoneAreaId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return NoContent();
 	}
 

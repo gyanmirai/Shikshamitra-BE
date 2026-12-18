@@ -12,6 +12,7 @@ public class TransportStaffEmployeeSearchDto : TransportPagedRequestDto<Transpor
 public class TransportStaffDocumentRequestDto
 {
 	public Guid AcademicMediumId { get; set; }
+	public Guid AcademicYearId { get; set; }
 	public Guid? StaffId { get; set; }
 	public Guid? EmployeeId { get; set; }
 	public TransportStaffRole? Role { get; set; }

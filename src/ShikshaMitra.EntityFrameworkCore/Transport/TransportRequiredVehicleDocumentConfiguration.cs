@@ -11,6 +11,7 @@ public class TransportRequiredVehicleDocumentConfiguration : IEntityTypeConfigur
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportRequiredVehicleDocuments", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportRequiredVehicleDocument_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.Name).IsRequired().HasMaxLength(100);
@@ -20,6 +21,6 @@ public class TransportRequiredVehicleDocumentConfiguration : IEntityTypeConfigur
 		builder.Property(x => x.IsActive).IsRequired();
 
 		builder.HasIndex(x => x.AcademicMediumId);
-		builder.HasIndex(x => new { x.AcademicMediumId, x.Name }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.Name }).HasDatabaseName("IX_TransportRequiredVehicleDocument_YearNaturalKey").IsUnique();
 	}
 }

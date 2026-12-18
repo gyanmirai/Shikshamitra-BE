@@ -32,30 +32,30 @@ public sealed class TransportOfficeNotificationSource(ICurrentTenant tenant,
 			return TransportNotificationEvidence.Unavailable(context);
 		var tenantId = context.TenantId;
 		var id = context.SourceId;
-		var mediums = context.EventKey switch
+		var scopes = context.EventKey switch
 		{
 			ReviewRequested => (await applications.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
 				x.Id == id && (x.Status == TransportApplicationStatus.Pending || x.Status == TransportApplicationStatus.Hold))
-				.Select(x => (Guid?)x.AcademicMediumId),
+				.Select(x => new ScopeKey(null, x.AcademicMediumId)),
 			RouteCreated or RoutePublished => (await routes.GetQueryableAsync()).Where(x =>
 				x.TenantId == tenantId && !x.IsDeleted && x.Id == id && (context.EventKey != RoutePublished || x.PublishedAt.HasValue))
-				.Select(x => (Guid?)x.AcademicMediumId),
+				.Select(x => new ScopeKey(x.AcademicYearId, x.AcademicMediumId)),
 			StopCreated => (await stops.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted && x.Id == id)
-				.Select(x => (Guid?)x.AcademicMediumId),
+				.Select(x => new ScopeKey(x.AcademicYearId, x.AcademicMediumId)),
 			VehicleRegistered => (await vehicles.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted && x.Id == id)
-				.Select(x => (Guid?)x.AcademicMediumId),
-			FeeActionRequired => await FeeReviewMediumAsync(tenantId, id),
+				.Select(x => new ScopeKey(x.AcademicYearId, x.AcademicMediumId)),
+			FeeActionRequired => await FeeReviewScopeAsync(tenantId, id),
 			_ => throw new InvalidOperationException()
 		};
-		var mediumId = await queries.FirstOrDefaultAsync(mediums, token);
-		if (!mediumId.HasValue) return TransportNotificationEvidence.Unavailable(context);
-		var scope = await evidence.MediumScopeAsync(tenantId, mediumId.Value, token);
+		var sourceScope = await queries.FirstOrDefaultAsync(scopes, token);
+		if (sourceScope == null) return TransportNotificationEvidence.Unavailable(context);
+		var scope = await evidence.OperationalScopeAsync(tenantId, sourceScope.YearId, sourceScope.MediumId, token);
 		if (scope == null) return TransportNotificationEvidence.Unavailable(context);
 		var recipients = await office.ReadAsync(tenantId, scope, context.AffectedRecipients, token);
 		return await evidence.SnapshotAsync(context, scope, recipients);
 	}
 
-	private async Task<IQueryable<Guid?>> FeeReviewMediumAsync(Guid tenantId, Guid id)
+	private async Task<IQueryable<ScopeKey>> FeeReviewScopeAsync(Guid tenantId, Guid id)
 	{
 		var entries = await audits.GetQueryableAsync();
 		return from audit in entries
@@ -65,6 +65,8 @@ public sealed class TransportOfficeNotificationSource(ICurrentTenant tenant,
 				assignment.TenantId == tenantId && !assignment.IsDeleted && member.TenantId == tenantId && !member.IsDeleted &&
 				member.StudentId.HasValue && member.StudentId == audit.StudentId && member.AcademicMediumId == assignment.AcademicMediumId &&
 				!entries.Any(x => x.TenantId == tenantId && x.Id == assignment.Id && x.Action == TransportStudentFeeSyncJob.Applied)
-			select (Guid?)assignment.AcademicMediumId;
+			select new ScopeKey(null, assignment.AcademicMediumId);
 	}
+
+	private sealed record ScopeKey(Guid? YearId, Guid MediumId);
 }

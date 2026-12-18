@@ -74,23 +74,25 @@ public class TransportScheduleValidator(
 
 	public async Task ValidateResourcesAsync(TransportScheduledTrip trip)
 	{
+		if (trip.AcademicYearId is not Guid academicYearId)
+			throw Invalid("AcademicYearRequired");
 		if (trip.VehicleId is { } vehicleId)
 		{
 			var vehicle = await vehicles.FirstOrDefaultAsync(item => item.Id == vehicleId &&
-				item.AcademicMediumId == trip.AcademicMediumId && item.Status == TransportVehicleStatus.Active);
+				item.AcademicYearId == academicYearId && item.Status == TransportVehicleStatus.Active);
 			if (vehicle == null || vehicle.SeatingCapacity < trip.SeatCapacity)
 			{
 				throw new BusinessException(TransportErrorCodes.RouteAssignmentInvalid).WithData("VehicleId", vehicleId);
 			}
 		}
 
-		await ValidateStaffAsync(trip.DriverStaffId, trip.AcademicMediumId, TransportStaffRole.Driver);
-		await ValidateStaffAsync(trip.AttendantStaffId, trip.AcademicMediumId, TransportStaffRole.Conductor);
+		await ValidateStaffAsync(trip.DriverStaffId, academicYearId, TransportStaffRole.Driver);
+		await ValidateStaffAsync(trip.AttendantStaffId, academicYearId, TransportStaffRole.Conductor);
 	}
 
 	public async Task ValidatePublicationAsync(
 		List<TransportScheduledTrip> requested, Dictionary<Guid, List<TransportScheduledTripStop>> stopsByTrip,
-		IReadOnlySet<Guid> activeConfiguredStops, Guid academicMediumId)
+		IReadOnlySet<Guid> activeConfiguredStops, Guid academicYearId)
 	{
 		var routeQuery = await routes.GetQueryableAsync();
 		var tripQuery = await trips.GetQueryableAsync();
@@ -98,16 +100,30 @@ public class TransportScheduleValidator(
 		var vehicleIds = requested.Where(trip => trip.VehicleId.HasValue).Select(trip => trip.VehicleId!.Value).Distinct().ToArray();
 		var staffIds = requested.SelectMany(trip => new[] { trip.DriverStaffId, trip.AttendantStaffId })
 			.OfType<Guid>().Distinct().ToArray();
+		// Existing medium-specific duplicates retain their IDs, but the same vehicle or employee
+		// cannot be scheduled simultaneously through two aliases after the move to year-wide scope.
+		var vehicleRows = await queries.ToListAsync((await vehicles.GetQueryableAsync())
+			.Where(item => item.AcademicYearId == academicYearId)
+			.Select(item => new { item.Id, item.RegistrationNo }));
+		var vehicleKeys = vehicleRows.ToDictionary(item => item.Id, item => item.RegistrationNo.Trim().ToUpperInvariant());
+		var requestedVehicleKeys = vehicleIds.Where(vehicleKeys.ContainsKey).Select(id => vehicleKeys[id]).ToHashSet();
+		var equivalentVehicleIds = vehicleKeys.Where(item => requestedVehicleKeys.Contains(item.Value)).Select(item => item.Key).ToArray();
+		var staffRows = await queries.ToListAsync((await staff.GetQueryableAsync())
+			.Where(item => item.AcademicYearId == academicYearId)
+			.Select(item => new { item.Id, item.EmployeeId }));
+		var employeeKeys = staffRows.ToDictionary(item => item.Id, item => item.EmployeeId);
+		var requestedEmployeeIds = staffIds.Where(employeeKeys.ContainsKey).Select(id => employeeKeys[id]).ToHashSet();
+		var equivalentStaffIds = employeeKeys.Where(item => requestedEmployeeIds.Contains(item.Value)).Select(item => item.Key).ToArray();
 		var scheduled = await queries.ToListAsync(from trip in tripQuery
 			join route in routeQuery on trip.RouteId equals route.Id
-			where trip.AcademicMediumId == academicMediumId && route.AcademicMediumId == academicMediumId
+			where trip.AcademicYearId == academicYearId && route.AcademicYearId == academicYearId
 				&& trip.PublishedAt != null && route.Status == TransportRecordStatus.Active
 				&& !Enumerable.Contains(requestedIds, trip.Id)
-				&& (trip.VehicleId.HasValue && Enumerable.Contains(vehicleIds, trip.VehicleId.Value)
-					|| trip.DriverStaffId.HasValue && Enumerable.Contains(staffIds, trip.DriverStaffId.Value)
-					|| trip.AttendantStaffId.HasValue && Enumerable.Contains(staffIds, trip.AttendantStaffId.Value))
+				&& (trip.VehicleId.HasValue && Enumerable.Contains(equivalentVehicleIds, trip.VehicleId.Value)
+					|| trip.DriverStaffId.HasValue && Enumerable.Contains(equivalentStaffIds, trip.DriverStaffId.Value)
+					|| trip.AttendantStaffId.HasValue && Enumerable.Contains(equivalentStaffIds, trip.AttendantStaffId.Value))
 			select trip);
-		await ValidateResourcesAsync(requested, vehicleIds, staffIds, academicMediumId);
+		await ValidateResourcesAsync(requested, vehicleIds, staffIds, academicYearId);
 		foreach (var candidate in requested)
 		{
 			var tripStops = stopsByTrip.GetValueOrDefault(candidate.Id) ?? [];
@@ -116,7 +132,7 @@ public class TransportScheduleValidator(
 				throw new BusinessException(TransportErrorCodes.RouteStopInvalid);
 			}
 
-			if (scheduled.Any(other => Conflicts(candidate, other)))
+			if (scheduled.Any(other => Conflicts(candidate, other, vehicleKeys, employeeKeys)))
 			{
 				throw new BusinessException(TransportErrorCodes.RouteAssignmentConflict).WithData("TripName", candidate.Name);
 			}
@@ -125,11 +141,11 @@ public class TransportScheduleValidator(
 	}
 
 	private async Task ValidateResourcesAsync(IReadOnlyList<TransportScheduledTrip> requested, Guid[] vehicleIds,
-		Guid[] staffIds, Guid academicMediumId)
+		Guid[] staffIds, Guid academicYearId)
 	{
-		var activeVehicles = vehicleIds.Length == 0 ? [] : await vehicles.GetListAsync(item => item.AcademicMediumId == academicMediumId
+		var activeVehicles = vehicleIds.Length == 0 ? [] : await vehicles.GetListAsync(item => item.AcademicYearId == academicYearId
 			&& item.Status == TransportVehicleStatus.Active && Enumerable.Contains(vehicleIds, item.Id));
-		var activeStaff = staffIds.Length == 0 ? [] : await staff.GetListAsync(item => item.AcademicMediumId == academicMediumId
+		var activeStaff = staffIds.Length == 0 ? [] : await staff.GetListAsync(item => item.AcademicYearId == academicYearId
 			&& item.Status == TransportStaffStatus.Active && Enumerable.Contains(staffIds, item.Id));
 		var capacities = activeVehicles.ToDictionary(vehicle => vehicle.Id, vehicle => vehicle.SeatingCapacity);
 		var roles = activeStaff.ToDictionary(person => person.Id, person => person.Role);
@@ -153,7 +169,7 @@ public class TransportScheduleValidator(
 		IReadOnlyList<TransportScheduledTripStop> previousStops)
 	{
 		var linked = await riderLinks.GetListAsync(item => item.ScheduledTripId == updated.Id
-			&& item.AcademicMediumId == updated.AcademicMediumId);
+			&& item.AcademicYearId == updated.AcademicYearId);
 		if (linked.Count == 0 && !updated.PublishedAt.HasValue)
 			return;
 
@@ -164,7 +180,7 @@ public class TransportScheduleValidator(
 		var today = DateTime.UtcNow.Date;
 		var current = await assignments.GetListAsync(item =>
 			(item.EffectiveTo == null || item.EffectiveTo > today) &&
-			item.AcademicMediumId == updated.AcademicMediumId && item.RouteId == updated.RouteId &&
+			item.AcademicYearId == updated.AcademicYearId && item.RouteId == updated.RouteId &&
 			(Enumerable.Contains(legacyIds, item.Id) ||
 				updated.PublishedAt.HasValue &&
 				(pickup && item.PickupStopId.HasValue && Enumerable.Contains(previousStopIds, item.PickupStopId.Value) ||
@@ -183,7 +199,7 @@ public class TransportScheduleValidator(
 	public async Task EnsureTripHasNoRiderLinksAsync(TransportScheduledTrip trip)
 	{
 		if (await riderLinks.AnyAsync(link => link.TenantId == trip.TenantId &&
-			link.AcademicMediumId == trip.AcademicMediumId && link.ScheduledTripId == trip.Id))
+			link.AcademicYearId == trip.AcademicYearId && link.ScheduledTripId == trip.Id))
 		{
 			throw Invalid("LinkedRidersRequireReassignment");
 		}
@@ -192,23 +208,31 @@ public class TransportScheduleValidator(
 	public static BusinessException Invalid(string reason) =>
 		new BusinessException(TransportErrorCodes.RouteScheduleInvalid).WithData("Reason", reason);
 
-	private async Task ValidateStaffAsync(Guid? staffId, Guid academicMediumId, TransportStaffRole role)
+	private async Task ValidateStaffAsync(Guid? staffId, Guid academicYearId, TransportStaffRole role)
 	{
-		if (staffId is { } id && !await staff.AnyAsync(item => item.Id == id && item.AcademicMediumId == academicMediumId
+		if (staffId is { } id && !await staff.AnyAsync(item => item.Id == id && item.AcademicYearId == academicYearId
 			&& item.Role == role && item.Status == TransportStaffStatus.Active))
 		{
 			throw new BusinessException(TransportErrorCodes.RouteAssignmentInvalid).WithData("StaffId", id).WithData("Role", role);
 		}
 	}
 
-	private static bool Conflicts(TransportScheduledTrip trip, TransportScheduledTrip other)
+	private static bool Conflicts(TransportScheduledTrip trip, TransportScheduledTrip other,
+		IReadOnlyDictionary<Guid, string> vehicleKeys, IReadOnlyDictionary<Guid, Guid> employeeKeys)
 	{
-		var sharesResource = trip.VehicleId.HasValue && trip.VehicleId == other.VehicleId
-			|| trip.DriverStaffId.HasValue && (trip.DriverStaffId == other.DriverStaffId || trip.DriverStaffId == other.AttendantStaffId)
-			|| trip.AttendantStaffId.HasValue && (trip.AttendantStaffId == other.AttendantStaffId || trip.AttendantStaffId == other.DriverStaffId);
+		var sharesResource = SharesResource(trip.VehicleId, other.VehicleId, vehicleKeys)
+			|| SharesResource(trip.DriverStaffId, other.DriverStaffId, employeeKeys)
+			|| SharesResource(trip.DriverStaffId, other.AttendantStaffId, employeeKeys)
+			|| SharesResource(trip.AttendantStaffId, other.DriverStaffId, employeeKeys)
+			|| SharesResource(trip.AttendantStaffId, other.AttendantStaffId, employeeKeys);
 		return sharesResource && trip.StartTime < other.EndTime && other.StartTime < trip.EndTime
 			&& trip.OperatingDays.Intersect(other.OperatingDays).Any();
 	}
+
+	private static bool SharesResource<TKey>(Guid? first, Guid? second, IReadOnlyDictionary<Guid, TKey> aliases) =>
+		first.HasValue && second.HasValue && (first == second ||
+			aliases.TryGetValue(first.Value, out var firstKey) && aliases.TryGetValue(second.Value, out var secondKey) &&
+			EqualityComparer<TKey>.Default.Equals(firstKey, secondKey));
 
 	public sealed record ScheduleStop(Guid StopId, int Order, TimeOnly? Arrival, TimeOnly? Departure);
 }

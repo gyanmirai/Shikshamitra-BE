@@ -20,15 +20,14 @@ public class TransportRouteStopPricingWriter(
 	ICurrentTenant tenant,
 	IGuidGenerator guidGenerator) : ITransientDependency
 {
-	public async Task SaveStopPricesAsync(Guid academicMediumId, Guid routeId, List<TransportRouteStopInputDto> stops)
+	public async Task SaveStopPricesAsync(Guid academicYearId, Guid routeId, List<TransportRouteStopInputDto> stops)
 	{
 		var entries = stops.Where(stop => stop.Pricing != null).ToArray();
 		if (entries.Length == 0)
 			return;
 
-		var yearId = await access.FindAcademicYearIdAsync(academicMediumId)
-			?? throw new BusinessException(TransportFareRuleErrorCodes.Invalid).WithData("Field", "academicYearId");
-		var year = await access.EnsureScopeAsync(yearId, academicMediumId, nameof(SaveStopPricesAsync), writing: true);
+		var year = await access.EnsureScopeAsync(academicYearId, nameof(SaveStopPricesAsync), writing: true);
+		var yearId = year.Id;
 
 		await dependencyLock.AcquireAsync();
 		var today = await pricingModel.GetSchoolDateAsync(DateTime.UtcNow);
@@ -63,12 +62,12 @@ public class TransportRouteStopPricingWriter(
 	}
 
 	public async Task<TransportRouteStopDistanceDto> SaveDistanceAsync(Guid routeId, Guid academicYearId,
-		Guid academicMediumId, Guid stopId, TransportRouteStopDistanceInputDto input)
+		Guid stopId, TransportRouteStopDistanceInputDto input)
 	{
-		await access.EnsureScopeAsync(academicYearId, academicMediumId, nameof(SaveDistanceAsync), writing: true);
+		await access.EnsureScopeAsync(academicYearId, nameof(SaveDistanceAsync), writing: true);
 		await dependencyLock.AcquireAsync();
 		await EnsureModelAsync(academicYearId, "DistanceBased");
-		await access.EnsureAssignedStopAsync(academicMediumId, routeId, stopId);
+		await access.EnsureAssignedStopAsync(academicYearId, routeId, stopId);
 
 		if (!Enum.TryParse<TransportFareDistanceSource>(input.Source, out var source) || source.ToString() != input.Source)
 			throw new BusinessException(TransportFareRuleErrorCodes.Invalid).WithData("Field", "source");
@@ -77,7 +76,7 @@ public class TransportRouteStopPricingWriter(
 		if (existing == null)
 		{
 			await distances.InsertAsync(new TransportFareStopDistance(guidGenerator.Create(), tenant.Id!.Value, academicYearId,
-				academicMediumId, routeId, stopId, TransportFareService.Pickup, input.DistanceKm, source));
+				Guid.Empty, routeId, stopId, TransportFareService.Pickup, input.DistanceKm, source));
 		}
 		else
 		{

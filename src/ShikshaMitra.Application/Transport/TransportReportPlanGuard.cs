@@ -60,7 +60,7 @@ public class TransportReportPlanGuard : ITransientDependency
 	public void Validate(TransportAiReportExecutionPlanDto plan, Guid expectedMediumId, Guid? expectedAcademicYearId)
 	{
 		if (!Rules.TryGetValue(plan.ReportKey, out var rules) ||
-			plan.Query.AcademicMediumId == Guid.Empty ||
+			(plan.Query.AcademicMediumId == Guid.Empty && plan.Query.AcademicYearId.GetValueOrDefault() == Guid.Empty) ||
 			plan.Query.AcademicMediumId != expectedMediumId ||
 			plan.Query.AcademicYearId != expectedAcademicYearId ||
 			plan.Query.PageNumber != 1 ||

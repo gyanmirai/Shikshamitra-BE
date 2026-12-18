@@ -207,14 +207,16 @@ public sealed class TransportNotificationDeliveryApi_Tests
 			serviceDate = DateOnly.FromDateTime(year.StartDate);
 			foreach (var tripId in tripIds)
 			{
-				var trip = new TransportScheduledTrip(tripId, School, factory.SeededMediumId, route.Id, "QA trip", "Pickup",
+				var trip = new TransportScheduledTrip(tripId, School, Guid.Empty, route.Id, "QA trip", "Pickup",
 					[1, 2, 3, 4, 5], new TimeOnly(7, 0), new TimeOnly(8, 0), 40, vehicle.Id, driver.Id, null, false);
+				trip.SetAcademicYear(factory.SeededAcademicYearId);
 				await InsertAsync(services, trip);
 				await InsertAsync(services, new TransportAttendanceRun(Guid.NewGuid(), School, factory.SeededAcademicYearId, trip,
 					serviceDate, "QA route", vehicle.VehicleNo, [new(stop.Id, "School gate", null, true)],
 					[new(memberId, "Test rider", null, null, stop.Id, stop.Id)], Actor, DateTimeOffset.UtcNow));
 			}
-			var compliance = new TransportVehicleCompliance(Guid.NewGuid(), School, factory.SeededMediumId, vehicle.Id);
+			var compliance = new TransportVehicleCompliance(Guid.NewGuid(), School, Guid.Empty, vehicle.Id);
+			compliance.SetAcademicYear(factory.SeededAcademicYearId);
 			compliance.UpdateDetails("QA insurance", "QA-1", DateTime.UtcNow.Date.AddYears(-1), DateTime.UtcNow.Date.AddDays(5), null,
 				"QA-PUC", DateTime.UtcNow.Date.AddMonths(-6), DateTime.UtcNow.Date.AddDays(-2), null, null, null, null, null);
 			await InsertAsync(services, compliance);
@@ -237,6 +239,8 @@ public sealed class TransportNotificationDeliveryApi_Tests
 			var source = services.GetServices<INotificationDueSource>().Single(x => x.SourceType == ComplianceSource);
 			var candidates = await source.ReadPageAsync(new(School, now, now, null, 20), CancellationToken.None);
 			candidates.Candidates.Select(x => x.EventKey).ShouldBe(new[] { ComplianceExpiring, ComplianceExpired }, ignoreOrder: true);
+			candidates.Candidates.ShouldAllBe(x => x.Scope.AcademicYearId == factory.SeededAcademicYearId &&
+				x.Scope.BoardId == null && x.Scope.MediumId == null);
 			foreach (var candidate in candidates.Candidates)
 			{
 				var rule = (await services.GetRequiredService<IRepository<NotificationRule, Guid>>().GetListAsync(x => x.EventKey == candidate.EventKey)).Single();

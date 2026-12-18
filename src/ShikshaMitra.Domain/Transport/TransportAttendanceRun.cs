@@ -14,6 +14,8 @@ public class TransportAttendanceRun : AuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid AcademicMediumId { get; private set; }
 	public Guid AcademicYearId { get; private set; }
 	public Guid ScheduledTripId { get; private set; }
+	public Guid? DriverUserId { get; private set; }
+	public Guid? ConductorUserId { get; private set; }
 	public DateOnly ServiceDate { get; private set; }
 	public string RouteName { get; private set; } = string.Empty;
 	public string TripName { get; private set; } = string.Empty;
@@ -49,6 +51,11 @@ public class TransportAttendanceRun : AuditedAggregateRoot<Guid>, IMultiTenant
 	}
 
 	public TransportAttendanceStop[] GetStops() => JsonSerializer.Deserialize<TransportAttendanceStop[]>(StopsJson)!;
+	public void SetCrew(Guid? driverUserId, Guid? conductorUserId)
+	{
+		DriverUserId = driverUserId;
+		ConductorUserId = conductorUserId;
+	}
 	public TransportAttendanceRider[] GetRiders() => JsonSerializer.Deserialize<TransportAttendanceRider[]>(RidersJson)!;
 	public TransportAttendanceEvent[] GetEvents() => JsonSerializer.Deserialize<TransportAttendanceEvent[]>(EventsJson)!;
 

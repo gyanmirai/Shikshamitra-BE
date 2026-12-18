@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Reports;
+using ShikshaMitra.Common;
 using ShikshaMitra.Common.Excel;
 using ShikshaMitra.Common.Excel.Elements;
 using ShikshaMitra.Students.Records;
@@ -139,15 +140,17 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 		var definition = Definition(input.ReportType);
 		var (scopeLabel, range) = definition.Period switch
 		{
-			AttendanceReportPeriod.Day => ("Date", input.StartDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+			AttendanceReportPeriod.Day => ("Date", input.StartDate.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture)),
 			AttendanceReportPeriod.Month => ("Month", input.StartDate.ToString("yyyy-MM", CultureInfo.InvariantCulture)),
-			_ => ("Date range", FormattableString.Invariant($"{input.StartDate:yyyy-MM-dd} to {input.EndDate:yyyy-MM-dd}"))
+			_ => ("Date range", FormattableString.Invariant($"{input.StartDate:dd-MM-yyyy} to {input.EndDate:dd-MM-yyyy}"))
 		};
 		var gender = input.Gender == "NotRecorded" ? AttendanceStrengthReportDimensions.NotRecorded : input.Gender;
+		var displayRows = data.Rows.Select(row => data.Columns.Zip(row, (column, value) =>
+			value is string text ? ReportDateTimeDisplay.FormatCell(column, text) : value).ToArray());
 		if (input.Format == Excel)
 		{
 			var table = new List<ExcelRow> { ExcelRowFor(data.Columns) };
-			table.AddRange(data.Rows.Select(ExcelRowFor));
+			table.AddRange(displayRows.Select(ExcelRowFor));
 			var scope = new List<ExcelRow> { ExcelRowFor([scopeLabel, range]) };
 			if (!definition.Summary) scope.Add(ExcelRowFor(["Below school target only", input.BelowTargetOnly]));
 			if (gender != null) scope.Add(ExcelRowFor(["Gender", gender]));
@@ -162,7 +165,7 @@ public class AttendanceRegisterExportService(AttendanceRegisterQueryService regi
 		var report = branding ?? throw new BusinessException(Invalid);
 		report.TotalCount = data.Rows.Count;
 		report.Columns = data.Columns.Select(label => new AcademicReportColumnDto { Id = label, Label = label }).ToList();
-		report.Rows = data.Rows.Select(row => ToDisplayRow(data.Columns, row)).ToList();
+		report.Rows = displayRows.Select(row => ToDisplayRow(data.Columns, row)).ToList();
 		var subtitle = gender == null ? $"Attendance Report • {range}" : $"Attendance Report • {range} • {gender}";
 		if (definition.MonthlyAttendance) subtitle += " • Attendance counts in student-days";
 		return pdf.GenerateTabularReportPdf(report, subtitle, []);

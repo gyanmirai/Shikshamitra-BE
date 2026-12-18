@@ -6,7 +6,6 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -19,7 +18,7 @@ namespace ShikshaMitra.Transport;
 [Authorize(ShikshaMitraSubmodulePermissions.Transport.RouteManagement.MigrationReview)]
 [RemoteService(false)]
 public class TransportLegacyRouteMigrationAppService(
-	IRepository<EducationMedium, Guid> mediumRepository,
+	TransportAcademicScope academicScope,
 	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<TransportRouteStop, Guid> routeStopRepository,
 	IRepository<TransportStop, Guid> stopRepository,
@@ -31,19 +30,22 @@ public class TransportLegacyRouteMigrationAppService(
 	IRepository<TransportScheduledTripStop, Guid> tripStopRepository,
 	IRepository<TransportLegacyTripLink, Guid> linkRepository,
 	StudentScopeAccessService scopeAccess,
-	NotificationSchoolTimeZone schoolTimeZone
+	NotificationSchoolTimeZone schoolTimeZone,
+	ITransportSettingsDependencyLock dependencyLock
 ) : ApplicationService, ITransportLegacyRouteMigrationAppService
 {
-	public virtual async Task<TransportLegacyRouteMigrationReportDto> PreviewAsync(Guid academicMediumId, Guid routeId)
+	public virtual async Task<TransportLegacyRouteMigrationReportDto> PreviewAsync(Guid academicYearId, Guid routeId)
 	{
-		var plan = await BuildPlanAsync(academicMediumId, routeId);
+		var plan = await BuildPlanAsync(academicYearId, routeId);
 		return plan.Report;
 	}
 
 	[UnitOfWork(true)]
-	public virtual async Task<TransportLegacyRouteMigrationReportDto> ApplyAsync(Guid academicMediumId, Guid routeId)
+	public virtual async Task<TransportLegacyRouteMigrationReportDto> ApplyAsync(Guid academicYearId, Guid routeId)
 	{
-		var plan = await BuildPlanAsync(academicMediumId, routeId);
+		await academicScope.EnsureAsync(academicYearId, nameof(ApplyAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var plan = await BuildPlanAsync(academicYearId, routeId);
 		if (plan.Trips.Count > 0)
 			await tripRepository.InsertManyAsync(plan.Trips);
 		if (plan.Stops.Count > 0)
@@ -66,16 +68,18 @@ public class TransportLegacyRouteMigrationAppService(
 
 	[UnitOfWork(true)]
 	public virtual async Task ResolveAsync(
-		Guid academicMediumId, Guid routeId, Guid assignmentId, ResolveTransportLegacyTripLinkDto input)
+		Guid academicYearId, Guid routeId, Guid assignmentId, ResolveTransportLegacyTripLinkDto input)
 	{
-		var route = await GetScopedRouteAsync(academicMediumId, routeId);
+		await academicScope.EnsureAsync(academicYearId, nameof(ResolveAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var route = await GetScopedRouteAsync(academicYearId, routeId);
 		var tenantId = route.TenantId!.Value;
 		var riders = await GetScopedRidersAsync(route, assignmentId);
 		var rider = await AsyncExecuter.FirstOrDefaultAsync(riders)
 			?? throw new EntityNotFoundException(typeof(TransportMemberRouteAssignment), assignmentId);
 		var assignment = rider.Assignment;
 		if (!await stopRepository.AnyAsync(stop => stop.Id == assignment.StopId && stop.TenantId == tenantId &&
-			stop.AcademicMediumId == academicMediumId && stop.Status == TransportRecordStatus.Active) ||
+			stop.AcademicYearId == academicYearId && stop.Status == TransportRecordStatus.Active) ||
 			!await routeStopRepository.AnyAsync(stop => stop.TenantId == tenantId && stop.RouteId == routeId &&
 				stop.StopId == assignment.StopId))
 			throw InvalidTripLink(assignmentId);
@@ -85,7 +89,7 @@ public class TransportLegacyRouteMigrationAppService(
 			throw InvalidTripLink(assignmentId);
 
 		var trips = await tripRepository.GetListAsync(trip =>
-			trip.TenantId == tenantId && trip.AcademicMediumId == academicMediumId && trip.RouteId == routeId &&
+			trip.TenantId == tenantId && trip.AcademicYearId == academicYearId && trip.RouteId == routeId &&
 			Enumerable.Contains(tripIds, trip.Id));
 		var matchingStops = await tripStopRepository.GetListAsync(stop =>
 			stop.TenantId == tenantId && stop.StopId == assignment.StopId && Enumerable.Contains(tripIds, stop.ScheduledTripId));
@@ -101,7 +105,7 @@ public class TransportLegacyRouteMigrationAppService(
 			throw InvalidTripLink(assignmentId);
 
 		var existing = await linkRepository.GetListAsync(link =>
-			link.TenantId == tenantId && link.AcademicMediumId == academicMediumId && link.AssignmentId == assignmentId);
+			link.TenantId == tenantId && link.AcademicYearId == academicYearId && link.AssignmentId == assignmentId);
 		if (existing.Exists(link => !tripIds.Contains(link.ScheduledTripId)))
 			throw InvalidTripLink(assignmentId);
 
@@ -110,7 +114,7 @@ public class TransportLegacyRouteMigrationAppService(
 			var current = existing.SingleOrDefault(link => link.ScheduledTripId == trip.Id);
 			if (current is null)
 			{
-				await linkRepository.InsertAsync(NewLink(tenantId, academicMediumId, assignment.Id, trip, reviewed: true));
+				await linkRepository.InsertAsync(NewLink(tenantId, academicYearId, assignment.Id, trip, reviewed: true));
 			}
 			else if (!current.Reviewed)
 			{
@@ -120,13 +124,13 @@ public class TransportLegacyRouteMigrationAppService(
 		}
 	}
 
-	private async Task<MigrationPlan> BuildPlanAsync(Guid academicMediumId, Guid routeId)
+	private async Task<MigrationPlan> BuildPlanAsync(Guid academicYearId, Guid routeId)
 	{
-		var route = await GetScopedRouteAsync(academicMediumId, routeId);
+		var route = await GetScopedRouteAsync(academicYearId, routeId);
 		var tenantId = route.TenantId!.Value;
 		var directions = ReadDirections(route.RouteType);
 		var trips = await tripRepository.GetListAsync(trip =>
-			trip.TenantId == tenantId && trip.AcademicMediumId == academicMediumId && trip.RouteId == routeId);
+			trip.TenantId == tenantId && trip.AcademicYearId == academicYearId && trip.RouteId == routeId);
 		var existingTripIds = trips.Select(trip => trip.Id).ToArray();
 		var existingStops = (await tripStopRepository.GetListAsync(stop =>
 			stop.TenantId == tenantId && Enumerable.Contains(existingTripIds, stop.ScheduledTripId))).ToLookup(stop => stop.ScheduledTripId);
@@ -141,8 +145,9 @@ public class TransportLegacyRouteMigrationAppService(
 			foreach (var direction in directions.Where(direction => trips.All(trip => trip.LegacyDirection != direction)))
 			{
 				var (start, end) = ReadTimeWindow(route, direction, timezone);
-				var trip = new TransportScheduledTrip(GuidGenerator.Create(), tenantId, academicMediumId, routeId,
+				var trip = new TransportScheduledTrip(GuidGenerator.Create(), tenantId, Guid.Empty, routeId,
 					$"Legacy {direction}", direction, [], start, end, null, null, null, null, true, direction);
+				trip.SetAcademicYear(academicYearId);
 				additions.Add(trip);
 				foreach (var routeStop in routeStops)
 				{
@@ -172,16 +177,16 @@ public class TransportLegacyRouteMigrationAppService(
 		TransportRoute route, IReadOnlyCollection<TripCandidate> candidates)
 	{
 		var tenantId = route.TenantId!.Value;
-		var mediumId = route.AcademicMediumId;
+		var yearId = route.AcademicYearId ?? throw new AbpAuthorizationException();
 		var riders = await AsyncExecuter.ToListAsync(await GetScopedRidersAsync(route));
 		var applicationIds = riders.Where(rider => rider.Assignment.ApplicationId.HasValue)
 			.Select(rider => rider.Assignment.ApplicationId!.Value).Distinct().ToArray();
 		var assignmentIds = riders.Select(rider => rider.Assignment.Id).ToArray();
 		var applications = (await applicationRepository.GetListAsync(application =>
-			application.TenantId == tenantId && application.AcademicMediumId == mediumId &&
+			application.TenantId == tenantId && application.AcademicYearId == yearId &&
 			Enumerable.Contains(applicationIds, application.Id))).ToDictionary(application => application.Id);
 		var existing = (await linkRepository.GetListAsync(link =>
-			link.TenantId == tenantId && link.AcademicMediumId == mediumId &&
+			link.TenantId == tenantId && link.AcademicYearId == yearId &&
 			Enumerable.Contains(assignmentIds, link.AssignmentId))).ToLookup(link => link.AssignmentId);
 
 		var links = new List<TransportLegacyTripLink>();
@@ -205,7 +210,7 @@ public class TransportLegacyRouteMigrationAppService(
 				var matches = candidates.Where(candidate => candidate.Trip.Direction == direction &&
 					candidate.StopIds.Contains(assignment.StopId)).Take(2).ToArray();
 				if (matches.Length == 1)
-					links.Add(NewLink(tenantId, mediumId, assignment.Id, matches[0].Trip));
+					links.Add(NewLink(tenantId, yearId, assignment.Id, matches[0].Trip));
 				else
 					tripNeedsReview = true;
 			}
@@ -223,10 +228,10 @@ public class TransportLegacyRouteMigrationAppService(
 		var students = await scopeAccess.ApplyCurrentUserScopeAsync(await studentRepository.GetQueryableWithoutAutoIncludesAsync());
 		return from assignment in assignments
 			join member in members on assignment.MemberId equals member.Id
-			where assignment.TenantId == route.TenantId && assignment.AcademicMediumId == route.AcademicMediumId &&
+			where assignment.TenantId == route.TenantId && assignment.AcademicYearId == route.AcademicYearId &&
 				assignment.RouteId == route.Id && assignment.EffectiveTo == null &&
 				(!assignmentId.HasValue || assignment.Id == assignmentId.Value) &&
-				member.TenantId == route.TenantId && member.AcademicMediumId == route.AcademicMediumId &&
+				member.TenantId == route.TenantId && member.AcademicYearId == route.AcademicYearId &&
 				member.Status == TransportMemberStatus.Active && member.CurrentRouteId == route.Id &&
 				member.CurrentStopId == assignment.StopId &&
 				(member.MemberType == TransportMemberType.Employee ||
@@ -239,26 +244,29 @@ public class TransportLegacyRouteMigrationAppService(
 		var routeStops = await routeStopRepository.GetListAsync(stop => stop.TenantId == route.TenantId && stop.RouteId == route.Id);
 		var stopIds = routeStops.Select(stop => stop.StopId).Distinct().ToArray();
 		var stops = await stopRepository.GetListAsync(stop => stop.TenantId == route.TenantId &&
-			stop.AcademicMediumId == route.AcademicMediumId && stop.Status == TransportRecordStatus.Active &&
+			stop.AcademicYearId == route.AcademicYearId && stop.Status == TransportRecordStatus.Active &&
 			Enumerable.Contains(stopIds, stop.Id));
 		var activeStopIds = stops.Select(stop => stop.Id).ToHashSet();
 		return routeStops.Where(stop => activeStopIds.Contains(stop.StopId)).OrderBy(stop => stop.StopSequence).ToList();
 	}
 
-	private async Task<TransportRoute> GetScopedRouteAsync(Guid academicMediumId, Guid routeId)
+	private async Task<TransportRoute> GetScopedRouteAsync(Guid academicYearId, Guid routeId)
 	{
 		if (CurrentTenant.Id is not Guid tenantId || tenantId == Guid.Empty) throw new AbpAuthorizationException();
-		var medium = await mediumRepository.GetAsync(academicMediumId);
-		await scopeAccess.EnsureCanAccessMediumAsync(medium.Id, nameof(TransportLegacyRouteMigrationAppService));
+		await academicScope.EnsureAsync(academicYearId, nameof(TransportLegacyRouteMigrationAppService));
 		var route = await routeRepository.FindAsync(routeId);
-		if (route is null || route.TenantId != tenantId || route.AcademicMediumId != academicMediumId)
+		if (route is null || route.TenantId != tenantId || route.AcademicYearId != academicYearId)
 			throw new EntityNotFoundException(typeof(TransportRoute), routeId);
 		return route;
 	}
 
 	private TransportLegacyTripLink NewLink(
-		Guid tenantId, Guid academicMediumId, Guid assignmentId, TransportScheduledTrip trip, bool reviewed = false) =>
-		new(GuidGenerator.Create(), tenantId, academicMediumId, assignmentId, trip.Id, trip.Direction, reviewed);
+		Guid tenantId, Guid academicYearId, Guid assignmentId, TransportScheduledTrip trip, bool reviewed = false)
+	{
+		var link = new TransportLegacyTripLink(GuidGenerator.Create(), tenantId, Guid.Empty, assignmentId, trip.Id, trip.Direction, reviewed);
+		link.SetAcademicYear(academicYearId);
+		return link;
+	}
 
 	private static BusinessException InvalidTripLink(Guid assignmentId) =>
 		new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid).WithData("AssignmentId", assignmentId);
@@ -279,7 +287,7 @@ public class TransportLegacyRouteMigrationAppService(
 		TransportMemberRouteAssignment assignment, TransportApplication? application)
 	{
 		if (application is null || application.Id != assignment.ApplicationId ||
-			application.TenantId != assignment.TenantId || application.AcademicMediumId != assignment.AcademicMediumId ||
+			application.TenantId != assignment.TenantId || application.AcademicYearId != assignment.AcademicYearId ||
 			application.Status != TransportApplicationStatus.Approved || application.MemberId != assignment.MemberId ||
 			application.AssignedRouteId != assignment.RouteId || application.AssignedStopId != assignment.StopId)
 			return [];

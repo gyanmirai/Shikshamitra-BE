@@ -8,10 +8,10 @@ namespace ShikshaMitra.Transport;
 public interface ITransportStopAppService
 {
 	Task<PagedResultDto<TransportStopDto>> GetListAsync(TransportStopListRequestDto input);
-	Task<List<string>> GetZoneOptionsAsync(Guid academicMediumId);
-	Task<TransportStopSchoolOriginDto?> GetSchoolOriginAsync(Guid academicMediumId);
-	Task<TransportStopPricingContextDto> GetPricingContextAsync(Guid academicMediumId, Guid? stopId);
-	Task<TransportStopDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportStopDto input);
-	Task<TransportStopDto> UpdateAsync(Guid stopId, Guid academicMediumId, CreateUpdateTransportStopDto input);
-	Task<TransportStopDto> ChangeStatusAsync(Guid stopId, Guid academicMediumId, ChangeTransportStatusDto input);
+	Task<List<string>> GetZoneOptionsAsync(Guid academicYearId);
+	Task<TransportStopSchoolOriginDto?> GetSchoolOriginAsync(Guid academicYearId);
+	Task<TransportStopPricingContextDto> GetPricingContextAsync(Guid academicYearId, Guid? stopId);
+	Task<TransportStopDto> CreateAsync(Guid academicYearId, CreateUpdateTransportStopDto input);
+	Task<TransportStopDto> UpdateAsync(Guid stopId, Guid academicYearId, CreateUpdateTransportStopDto input);
+	Task<TransportStopDto> ChangeStatusAsync(Guid stopId, Guid academicYearId, ChangeTransportStatusDto input);
 }

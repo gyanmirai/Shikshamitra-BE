@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.Transport;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -79,7 +80,8 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 		input.SkipCount = 0; input.MaxResultCount = 100;
 		var json = StudentRecordPayloadService.Canonical(JsonSerializer.Serialize(input, StudentRecordPayloadService.JsonOptions));
 		var existing = await jobs.FindAsync(x => x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id &&
-			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix) && !x.ReportType.StartsWith(AttendanceRegisterExportService.JobPrefix) && x.ClientKey == input.ClientKey);
+			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix) && !x.ReportType.StartsWith(AttendanceRegisterExportService.JobPrefix) &&
+			!x.ReportType.StartsWith(TransportReportWorkspaceConstants.JobPrefix) && x.ClientKey == input.ClientKey);
 		if (existing != null)
 		{
 			if (!MatchesRequest(existing, input.ReportType, json)) throw new BusinessException("Students:Records:IdempotencyConflict");
@@ -94,7 +96,8 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 	{
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
 		var query = (await jobs.GetQueryableAsync()).Where(x => x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id &&
-			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix) && !x.ReportType.StartsWith(AttendanceRegisterExportService.JobPrefix));
+			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix) && !x.ReportType.StartsWith(AttendanceRegisterExportService.JobPrefix) &&
+			!x.ReportType.StartsWith(TransportReportWorkspaceConstants.JobPrefix));
 		var now = DateTimeOffset.UtcNow;
 		var history = input as StudentRecordReportHistoryInput;
 		var reportType = history?.ReportType?.Trim();
@@ -144,7 +147,8 @@ public class StudentRecordReportAppService(IRepository<StudentRecordReportJob, G
 	{
 		await LazyServiceProvider.LazyGetRequiredService<StudentRecordsActorService>().EnsureActiveAsync();
 		return await jobs.GetAsync(x => x.Id == id && x.TenantId == CurrentTenant.Id && x.RequestedBy == CurrentUser.Id &&
-			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix) && !x.ReportType.StartsWith(AttendanceRegisterExportService.JobPrefix));
+			!x.ReportType.StartsWith(AdmissionReportCriteria.JobPrefix) && !x.ReportType.StartsWith(AttendanceRegisterExportService.JobPrefix) &&
+			!x.ReportType.StartsWith(TransportReportWorkspaceConstants.JobPrefix));
 	}
 	private async Task<StudentRecordReportJobDto> MapAsync(StudentRecordReportJob job,
 		Dictionary<string, string?>? authorityHashes = null, DateTimeOffset? asOf = null)

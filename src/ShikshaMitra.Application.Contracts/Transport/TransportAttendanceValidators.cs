@@ -7,7 +7,6 @@ public class TransportAttendanceScopeValidator : AbstractValidator<TransportAtte
 	public TransportAttendanceScopeValidator()
 	{
 		RuleFor(input => input.AcademicYearId).NotEmpty().WithMessage("Select an academic year.");
-		RuleFor(input => input.AcademicMediumId).NotEmpty().WithMessage("Select an academic medium.");
 	}
 }
 
@@ -15,7 +14,8 @@ public class MarkTransportAttendanceDtoValidator : AbstractValidator<MarkTranspo
 {
 	public MarkTransportAttendanceDtoValidator()
 	{
-		RuleFor(input => input.Version).NotEmpty().MaximumLength(40).WithMessage("Reload the trip before recording attendance.");
+		RuleFor(input => input.Version).NotEmpty().MaximumLength(40).WithMessage("Reload the trip before recording attendance.")
+			.When(input => input.Version != null);
 		RuleFor(input => input.MemberId).NotEmpty().WithMessage("Select a student on the trip.");
 		RuleFor(input => input.StopId).NotNull().WithMessage("Select the current stop.");
 		RuleFor(input => input.Action).Must(TransportAttendanceActions.IsSupported).WithMessage("Select an attendance outcome.");
@@ -29,7 +29,8 @@ public class CloseTransportAttendanceDtoValidator : AbstractValidator<CloseTrans
 {
 	public CloseTransportAttendanceDtoValidator()
 	{
-		RuleFor(input => input.Version).NotEmpty().MaximumLength(40).WithMessage("Reload the trip before closing it.");
+		RuleFor(input => input.Version).NotEmpty().MaximumLength(40).WithMessage("Reload the trip before closing it.")
+			.When(input => input.Version != null);
 		RuleFor(input => input.BusChecked).Equal(true).WithMessage("Confirm everyone has left the bus before closing the trip.");
 	}
 }

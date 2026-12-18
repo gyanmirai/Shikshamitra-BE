@@ -30,12 +30,12 @@ public class TransportNotificationHistoryAppService(TransportNotificationAccess 
 	IRepository<EducationBoard, Guid> boards,
 	IRepository<EducationMedium, Guid> mediums, IRepository<CommunicationCampaign, Guid> campaigns,
 	IRepository<NotificationIntent, Guid> intents,
-	IRepository<NotificationDispatch, Guid> dispatches) : ApplicationService, ITransportNotificationHistoryAppService
+	IRepository<NotificationDispatch, Guid> dispatches, TransportAttendanceRosterAccess rosterAccess) : ApplicationService, ITransportNotificationHistoryAppService
 {
 	public virtual async Task<PagedResultDto<TransportNotificationHistoryItemDto>> GetHistoryAsync(
 		TransportNotificationHistoryQuery input, CancellationToken cancellationToken)
 	{
-		var (tenantId, _, scope) = await access.RequireAsync(Permissions.Notification.View, cancellationToken);
+		var (tenantId, actorId, scope) = await access.RequireAsync(Permissions.Notification.View, cancellationToken);
 		if (input.AcademicYearId == Guid.Empty || input.SkipCount < 0 || input.MaxResultCount is < 1 or > 100 ||
 			input.From > input.To || input.Status.HasValue && !Enum.IsDefined(input.Status.Value))
 			throw new BusinessException(NotificationErrorCodes.RuleConfigurationInvalid);
@@ -63,10 +63,15 @@ public class TransportNotificationHistoryAppService(TransportNotificationAccess 
 			visibleMediums = visibleMediums.Where(x => scope.WildcardBoardAcademicYearIds.Contains(x.AcademicYearId) ||
 				scope.WildcardMediumBoardIds.Contains(x.BoardId) || scope.WildcardMediumStageMediumIds.Contains(x.MediumId));
 		var mediumIds = visibleMediums.Select(x => x.MediumId);
+		var yearWide = scope.HasAcademicYearWideScope(input.AcademicYearId);
+		var attendanceOffice = canReadAttendance && yearWide &&
+			(await rosterAccess.ResolveAsync(tenantId, actorId, input.AcademicYearId)).IsOffice;
 		var routeAssignments = (await assignments.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
-			!x.IsDeleted && mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			!x.IsDeleted && (x.AcademicYearId.HasValue ? yearWide && x.AcademicYearId == input.AcademicYearId :
+			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var maintenanceRecords = (await maintenance.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
-			!x.IsDeleted && mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			!x.IsDeleted && (x.AcademicYearId.HasValue ? yearWide && x.AcademicYearId == input.AcademicYearId :
+			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleReviewRequests = (await applications.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
 			mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
 		var visibleMembers = from member in await members.GetQueryableAsync()
@@ -74,17 +79,22 @@ public class TransportNotificationHistoryAppService(TransportNotificationAccess 
 			where member.TenantId == tenantId && !member.IsDeleted && member.AcademicMediumId == student.AcademicMediumId
 			select member.Id;
 		var visibleRoutes = (await routes.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
-			mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			(x.AcademicYearId.HasValue ? yearWide && x.AcademicYearId == input.AcademicYearId :
+			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleStops = (await stops.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
-			mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			(x.AcademicYearId.HasValue ? yearWide && x.AcademicYearId == input.AcademicYearId :
+			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleStaff = (await staff.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
-			mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			(x.AcademicYearId.HasValue ? yearWide && x.AcademicYearId == input.AcademicYearId :
+			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleVehicles = (await vehicles.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
-			mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			(x.AcademicYearId.HasValue ? yearWide && x.AcademicYearId == input.AcademicYearId :
+			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleCompliance = (await compliance.GetQueryableAsync()).Where(x => x.TenantId == tenantId && !x.IsDeleted &&
-			visibleVehicles.Contains(x.VehicleId) && mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			visibleVehicles.Contains(x.VehicleId) && (x.AcademicYearId.HasValue ? yearWide && x.AcademicYearId == input.AcademicYearId :
+			 mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleAttendance = (await attendance.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
-			x.AcademicYearId == input.AcademicYearId && mediumIds.Contains(x.AcademicMediumId)).Select(x => x.Id);
+			x.AcademicYearId == input.AcademicYearId && (attendanceOffice || mediumIds.Contains(x.AcademicMediumId))).Select(x => x.Id);
 		var visibleFees = from audit in await feeAudits.GetQueryableAsync()
 			join student in children on audit.StudentId equals (Guid?)student.Id
 			where audit.TenantId == tenantId && audit.AcademicYearId == input.AcademicYearId

@@ -50,7 +50,7 @@ public sealed class TransportRiderNotificationSource(ICurrentTenant tenant,
 		var status = context.EventKey == MembershipActivated ? TransportMemberStatus.Active : TransportMemberStatus.Inactive;
 		return member?.StudentId is Guid student && member.Status == status &&
 			context.SourceRevision == TransportWorkflowNotificationCapture.MembershipRevision(member)
-			? new(student, member.AcademicMediumId, null) : null;
+			? new(student, member.AcademicMediumId, member.AcademicYearId) : null;
 	}
 
 	private async Task<Rider?> ReadAttendanceAsync(NotificationIntentContext context, CancellationToken token)
@@ -75,7 +75,9 @@ public sealed class TransportRiderNotificationSource(ICurrentTenant tenant,
 		};
 		if (markedAt?.UtcTicks != ticks) return null;
 		return await queries.FirstOrDefaultAsync((await members.GetQueryableAsync()).Where(x => x.Id == memberId &&
-			x.TenantId == context.TenantId && !x.IsDeleted && x.AcademicMediumId == run.AcademicMediumId &&
+			x.TenantId == context.TenantId && !x.IsDeleted &&
+			(x.AcademicYearId.HasValue ? x.AcademicYearId == run.AcademicYearId :
+			 run.AcademicMediumId != Guid.Empty && x.AcademicMediumId == run.AcademicMediumId) &&
 			x.MemberType == TransportMemberType.Student && x.StudentId.HasValue)
 			.Select(x => new Rider(x.StudentId!.Value, x.AcademicMediumId, run.AcademicYearId)), token);
 	}

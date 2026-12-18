@@ -1,19 +1,18 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
-using ShikshaMitra.Transport.Notifications;
 using ShikshaMitra.Communication.Notifications;
-using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
-using Volo.Abp;
+using ShikshaMitra.Transport.Notifications;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.BackgroundJobs;
@@ -21,6 +20,7 @@ using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp;
 
 namespace ShikshaMitra.Transport;
 
@@ -171,6 +171,7 @@ public class TransportMemberApplicationAppService(
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(ChangeStatusAsync));
 		await dependencyLock.AcquireAsync();
 		var member = await GetMemberForMediumAsync(memberId, academicMediumId);
+		var previousStatus = member.Status;
 		var effectiveDate = input.EffectiveDate ?? Clock.Now;
 
 		if (input.Status == TransportMemberStatus.Inactive)
@@ -224,6 +225,8 @@ public class TransportMemberApplicationAppService(
 		}
 
 		await memberRepository.UpdateAsync(member, autoSave: true);
+		if (member.Status != previousStatus)
+			await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureMembershipAsync(member);
 		return (await MapMembersAsync([member])).Single();
 	}
 
@@ -322,6 +325,9 @@ public class TransportMemberApplicationAppService(
 
 		RecordRequestPreferences(application, input, estimate);
 		await applicationRepository.InsertAsync(application, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>()
+			.CaptureAsync(TransportNotificationEventKeys.ReviewRequested, application.Id);
+		await LazyServiceProvider.LazyGetRequiredService<TransportRequestNotificationCapture>().CaptureAsync(application);
 		return (await MapApplicationsAsync([application])).Single();
 	}
 

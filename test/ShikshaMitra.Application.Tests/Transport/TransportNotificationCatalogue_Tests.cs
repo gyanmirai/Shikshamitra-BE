@@ -13,12 +13,37 @@ public class TransportNotificationCatalogue_Tests
 	[InlineData(TransportNotificationEventKeys.Rejected, "PrimaryGuardian", "Guardian")]
 	[InlineData(TransportNotificationEventKeys.DriverAssigned, "AssignedDriver", "AssignedDriver")]
 	[InlineData(TransportNotificationEventKeys.MaintenanceRecorded, "AssignedDriver", "AssignedDriver")]
+	[InlineData(TransportNotificationEventKeys.Submitted, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.ReviewRequested, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.AttendanceCorrected, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.OnHold, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.Cancelled, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.RouteAssigned, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.StopChanged, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.MembershipActivated, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.MembershipEnded, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.RouteCreated, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.RoutePublished, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.StopCreated, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.RouteStopAdded, "AssignedDriver", "AssignedDriver")]
+	[InlineData(TransportNotificationEventKeys.ConductorAssigned, "AssignedConductor", "AssignedConductor")]
+	[InlineData(TransportNotificationEventKeys.StaffAdded, "TransportStaff", "TransportStaff")]
+	[InlineData(TransportNotificationEventKeys.VehicleRegistered, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.ComplianceExpiring, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.ComplianceExpired, "TransportOffice", "TransportOffice")]
+	[InlineData(TransportNotificationEventKeys.Boarded, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.DroppedOff, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.DidNotRide, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.FeeApplied, "PrimaryGuardian", "Guardian")]
+	[InlineData(TransportNotificationEventKeys.FeeActionRequired, "TransportOffice", "TransportOffice")]
 	public void Transport_events_have_an_in_app_recipient_and_starter_message(string eventKey, string selector, string recipient)
 	{
 		var definition = new TransportNotificationCatalogue().Get(eventKey);
 		Assert.Equal(selector, Assert.Single(definition.RecipientSelectors));
 		Assert.Equal(CommunicationChannelType.InApp, Assert.Single(definition.SupportedChannels));
-		Assert.Equal(NotificationTriggerType.Change, definition.TriggerType);
+		Assert.Equal(eventKey is TransportNotificationEventKeys.ComplianceExpiring or TransportNotificationEventKeys.ComplianceExpired
+			? NotificationTriggerType.Due : NotificationTriggerType.Change, definition.TriggerType);
+		Assert.Equal(TransportNotificationEventKeys.SourceFor(eventKey), definition.SourceType);
 		Assert.True(NotificationTemplateEventModule.Contains(eventKey, CommunicationSourceModule.Transport));
 		Assert.False(NotificationTemplateEventModule.Contains(eventKey, CommunicationSourceModule.Finance));
 		var content = new NotificationDefaultTemplateFactory().Create(definition, recipient, CommunicationChannelType.InApp, "en");
@@ -31,6 +56,6 @@ public class TransportNotificationCatalogue_Tests
 	{
 		Assert.Equal("TransportNotification", NotificationCampaignTypes.ForModule(CommunicationSourceModule.Transport));
 		Assert.True(NotificationCampaignTypes.IsWorkflowOwned(" transportnotification "));
-		Assert.Equal(4, new TransportNotificationCatalogue().GetAll().Select(x => x.EventKey).Distinct().Count());
+		Assert.Equal(27, new TransportNotificationCatalogue().GetAll().Select(x => x.EventKey).Distinct().Count());
 	}
 }

@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Finance.Audit;
 using ShikshaMitra.Transport;
+using ShikshaMitra.Transport.Notifications;
+using ShikshaMitra.Communication.Notifications;
 using Volo.Abp;
 using Volo.Abp.BackgroundJobs;
 using Volo.Abp.DependencyInjection;
@@ -21,7 +23,7 @@ public sealed class TransportStudentFeeSyncJob(
 	StudentFeeStructureAppService assignments,
 	IRepository<FinanceAuditEvent, Guid> auditEvents,
 	FinanceAuditWriter audit,
-	ILogger<TransportStudentFeeSyncJob> logger) : AsyncBackgroundJob<TransportStudentFeeRequestedV1>, ITransientDependency
+	ILogger<TransportStudentFeeSyncJob> logger, TransportWorkflowNotificationCapture? notifications = null) : AsyncBackgroundJob<TransportStudentFeeRequestedV1>, ITransientDependency
 {
 	internal const string Applied = "transport_student_fee_applied";
 	internal const string ActionRequired = "transport_student_fee_action_required";
@@ -34,6 +36,8 @@ public sealed class TransportStudentFeeSyncJob(
 			using var work = units.Begin(new AbpUnitOfWorkOptions
 				{ IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
 			await assignments.ApplyTransportFeeAsync(request);
+			if (notifications != null)
+				await notifications.CaptureAsync(TransportNotificationEventKeys.FeeApplied, request.AssignmentId);
 			await work.CompleteAsync();
 		}
 		catch (BusinessException exception)
@@ -47,10 +51,12 @@ public sealed class TransportStudentFeeSyncJob(
 				!await auditEvents.AnyAsync(row => row.EntityId == request.AssignmentId &&
 					row.Action == ActionRequired && row.Reason == reason))
 			{
-				await audit.WriteAsync(request.AcademicYearId, FinanceAuditEntityTypes.FeeAdjustment, request.AssignmentId,
+				var written = await audit.WriteAsync(request.AcademicYearId, FinanceAuditEntityTypes.FeeAdjustment, request.AssignmentId,
 					"Transport fee", ActionRequired, "Transport fee needs Finance review.",
 					new() { StudentId = request.StudentId }, reason,
 					context: request, correlationId: $"transport-fee-{request.AssignmentId:N}");
+				if (notifications != null)
+					await notifications.CaptureAsync(TransportNotificationEventKeys.FeeActionRequired, written.EventId);
 			}
 			await work.CompleteAsync();
 		}

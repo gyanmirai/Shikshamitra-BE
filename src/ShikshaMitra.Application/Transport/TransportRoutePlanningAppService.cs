@@ -1,21 +1,22 @@
-using System;
-using System.Collections.Generic;
-using System.Data;
-using System.Globalization;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.EducationMediums;
-using Volo.Abp;
+using ShikshaMitra.Transport.Notifications;
+using System.Collections.Generic;
+using System.Data;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using System;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
+using Volo.Abp;
 
 namespace ShikshaMitra.Transport;
 
@@ -55,6 +56,7 @@ public class TransportRoutePlanningAppService(
 		if (input.ServiceDirection is { } direction) route.SetPlanningServiceDirection(direction);
 		if (endpoints is not null) route.SavePlanningEndpoints(endpoints);
 		await routes.InsertAsync(route, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.RouteCreated, route.Id);
 		return await legacyRoutes.GetAsync(route.Id, academicMediumId);
 	}
 
@@ -127,6 +129,7 @@ public class TransportRoutePlanningAppService(
 		var allowedStops = await GetActiveConfiguredStopsAsync(routeId, academicMediumId);
 		await validator.ValidatePublicationAsync(ready, stopsByTrip, allowedStops, academicMediumId);
 		var now = DateTime.UtcNow;
+		var firstPublication = !route.PublishedAt.HasValue;
 		await PublishRouteAsync(route, ready, now);
 		await routes.UpdateAsync(route);
 		foreach (var trip in ready)
@@ -135,6 +138,8 @@ public class TransportRoutePlanningAppService(
 			await trips.UpdateAsync(trip);
 		}
 
+		if (firstPublication)
+			await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.RoutePublished, route.Id);
 		await unit.CompleteAsync();
 		return await GetPlanningAsync(routeId, academicMediumId);
 	}

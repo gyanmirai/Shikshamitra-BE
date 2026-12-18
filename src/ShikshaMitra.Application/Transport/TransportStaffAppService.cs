@@ -1,20 +1,22 @@
-using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.EducationMediums;
-using Volo.Abp;
+using ShikshaMitra.Transport.Notifications;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading.Tasks;
+using System;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
+using Volo.Abp;
 
 namespace ShikshaMitra.Transport;
 
@@ -172,6 +174,7 @@ public class TransportStaffAppService(
 			input.Remarks);
 
 		await staffRepository.InsertAsync(staff, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.StaffAdded, staff.Id);
 		return MapStaff(staff, employee, new Dictionary<Guid, TransportStaffCurrentAssignment>());
 	}
 

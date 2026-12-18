@@ -1,21 +1,22 @@
-using System;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.Students;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.Transport.Notifications;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
-using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.HR.Employees;
-using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
-using Volo.Abp;
+using System;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
+using Volo.Abp;
 
 namespace ShikshaMitra.Transport;
 
@@ -171,6 +172,7 @@ public class TransportRouteAppService(
 			input.DropoffSchedule?.EndTime);
 
 		await routeRepository.InsertAsync(route, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.RouteCreated, route.Id);
 		return MapRoute(route, new List<TransportRouteStopDto>());
 	}
 
@@ -308,11 +310,15 @@ public class TransportRouteAppService(
 		}
 		await CurrentUnitOfWork!.SaveChangesAsync();
 
+		var addedLinks = new List<Guid>();
+		var existingStopIds = existing.Select(x => x.StopId).ToHashSet();
 		foreach (var inputStop in input.Stops.OrderBy(stop => stop.Order))
 		{
+			var linkId = GuidGenerator.Create();
+			if (!existingStopIds.Contains(inputStop.StopId)) addedLinks.Add(linkId);
 			await routeStopRepository.InsertAsync(
 				new TransportRouteStop(
-					GuidGenerator.Create(),
+					linkId,
 					CurrentTenant.Id,
 					routeId,
 					inputStop.StopId,
@@ -324,6 +330,7 @@ public class TransportRouteAppService(
 		}
 
 		await CurrentUnitOfWork!.SaveChangesAsync();
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureRouteStopsAsync(routeId, addedLinks);
 		return await GetStopsAsync(routeId, academicMediumId);
 	}
 

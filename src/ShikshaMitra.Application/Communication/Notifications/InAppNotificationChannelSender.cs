@@ -82,7 +82,7 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 				return Reject("InboxDispatchUnavailable");
 		}
 		if (StudentNotificationEventKeys.IsSource(intent.SourceType) || FinanceNotificationEventKeys.IsSource(intent.SourceType) ||
-			intent.SourceType == TransportNotificationEventKeys.Source)
+			TransportNotificationEventKeys.IsGuardianSource(intent.SourceType))
 		{
 			if (studentDelivery == null || recipient.StudentId is not Guid studentId) return Reject(NotificationErrorCodes.RecipientIneligible);
 			var exclusion = await studentDelivery.RecheckAsync(tenantId, studentId, dispatch, now, cancellationToken);

@@ -6,6 +6,7 @@ using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Seeders;
+using ShikshaMitra.Transport.Notifications;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
@@ -90,8 +91,11 @@ public class TransportAttendanceAppService(
 		if (mark.StopId is not { } stopId)
 			throw new BusinessException(TransportErrorCodes.AttendanceInvalid).WithData("Reason", "MissingStop");
 		var run = await GetRunForWriteAsync(input, tripId, mark.Version);
-		run.Mark(mark.MemberId, stopId, mark.Action, mark.Reason, CurrentUser.Id!.Value, DateTimeOffset.UtcNow);
+		var markedAt = DateTimeOffset.UtcNow;
+		run.Mark(mark.MemberId, stopId, mark.Action, mark.Reason, CurrentUser.Id!.Value, markedAt);
 		await runs.UpdateAsync(run, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>()
+			.CaptureAttendanceAsync(run, mark.MemberId, mark.Action, markedAt);
 		return ToDetail(run);
 	}
 

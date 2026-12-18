@@ -1,10 +1,12 @@
-using System;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HostTenants;
 using ShikshaMitra.TenantSettings.InitialSetup;
+using ShikshaMitra.Transport.Notifications;
+using System.Linq;
+using System.Threading.Tasks;
+using System;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Uow;
 
@@ -60,6 +62,7 @@ public partial class TransportVehicleAppService
 			vehicle.SetRegistrationOwnership(ownership.Value, provider, input.RegisteredOwnerName);
 
 		await vehicleRepository.InsertAsync(vehicle, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.VehicleRegistered, vehicle.Id);
 		return (await MapVehiclesAsync([vehicle])).Single();
 	}
 

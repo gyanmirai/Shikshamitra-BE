@@ -31,11 +31,7 @@ public partial class TransportCoreApi_Tests
 
 		var result = await Client.GetFromJsonAsync<StudentNotificationCatalogueDto>(url, JsonOptions);
 		result.ShouldNotBeNull();
-		result.Events.Select(x => x.Definition.EventKey).OrderBy(x => x).ShouldBe(new[]
-		{
-			TransportNotificationEventKeys.Approved, TransportNotificationEventKeys.Rejected,
-			TransportNotificationEventKeys.DriverAssigned, TransportNotificationEventKeys.MaintenanceRecorded
-		}.OrderBy(x => x));
+		result.Events.Select(x => x.Definition.EventKey).OrderBy(x => x).ShouldBe(new TransportNotificationCatalogue().GetAll().Select(x => x.EventKey).OrderBy(x => x));
 	}
 
 	[Fact]

@@ -12,19 +12,38 @@ namespace ShikshaMitra.Transport.Notifications;
 public sealed class TransportNotificationCatalogue : INotificationEventDefinitionProvider, IScopedDependency
 {
 	private static readonly IReadOnlyList<NotificationEventDefinition> Definitions =
-		[Define(Approved, "Transport requests", Source, "PrimaryGuardian"),
-		 Define(Rejected, "Transport requests", Source, "PrimaryGuardian"),
-		 Define(DriverAssigned, "Routes & stops", AssignmentSource, Driver),
-		 Define(MaintenanceRecorded, "Fleet maintenance", MaintenanceSource, Driver)];
+		[Define(Submitted, "Transport requests"), Define(ReviewRequested, "Transport requests"), Define(Approved, "Transport requests"), Define(Rejected, "Transport requests"),
+		 Define(OnHold, "Transport requests"), Define(Cancelled, "Transport requests"),
+		 Define(RouteAssigned, "Transport members"), Define(StopChanged, "Transport members"),
+		 Define(MembershipActivated, "Transport members"), Define(MembershipEnded, "Transport members"),
+		 Define(RouteCreated, "Routes & stops"), Define(RoutePublished, "Routes & stops"),
+		 Define(StopCreated, "Routes & stops"), Define(RouteStopAdded, "Routes & stops"),
+		 Define(DriverAssigned, "Routes & stops"), Define(ConductorAssigned, "Routes & stops"),
+		 Define(StaffAdded, "Transport staff"), Define(VehicleRegistered, "Fleet"),
+		 Define(MaintenanceRecorded, "Fleet maintenance"),
+		 Define(ComplianceExpiring, "Fleet compliance", NotificationTriggerType.Due),
+		 Define(ComplianceExpired, "Fleet compliance", NotificationTriggerType.Due),
+		 Define(Boarded, "Transport attendance"), Define(DroppedOff, "Transport attendance"),
+		 Define(DidNotRide, "Transport attendance"), Define(AttendanceCorrected, "Transport attendance"), Define(FeeApplied, "Transport fees"),
+		 Define(FeeActionRequired, "Transport fees")];
 
 	public IReadOnlyList<NotificationEventDefinition> GetAll() => Definitions;
 
 	public NotificationEventDefinition Get(string eventKey) => Definitions.SingleOrDefault(x => x.EventKey == eventKey)
 		?? throw new BusinessException(NotificationErrorCodes.EventUnknown);
 
-	private static NotificationEventDefinition Define(string eventKey, string category, string source, string recipient) =>
-		new(eventKey, category, source, source, 1, NotificationTriggerType.Change,
-			NotificationDeliveryProfile.Private, [recipient], [CommunicationChannelType.InApp],
-			[new("school_name", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
-			 new("source_link", NotificationVariableType.Link, true, NotificationVariableSensitivity.AuthenticatedLink)], []);
+	private static NotificationEventDefinition Define(string eventKey, string category, NotificationTriggerType trigger = NotificationTriggerType.Change) =>
+		new(eventKey, category, SourceFor(eventKey)!, SourceFor(eventKey)!, 1, trigger,
+			NotificationDeliveryProfile.Private, [StaffSelector(eventKey) ?? "PrimaryGuardian"], [CommunicationChannelType.InApp],
+			Variables(eventKey), []);
+
+	private static IReadOnlyList<NotificationVariableDefinition> Variables(string eventKey) =>
+		eventKey is ComplianceExpiring or ComplianceExpired
+			? [new("school_name", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
+				new("source_link", NotificationVariableType.Link, true, NotificationVariableSensitivity.AuthenticatedLink),
+				new("certificate_type", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
+				new("vehicle_number", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
+				new("expiry_date", NotificationVariableType.Date, true, NotificationVariableSensitivity.Public)]
+			: [new("school_name", NotificationVariableType.Text, true, NotificationVariableSensitivity.Public),
+				new("source_link", NotificationVariableType.Link, true, NotificationVariableSensitivity.AuthenticatedLink)];
 }

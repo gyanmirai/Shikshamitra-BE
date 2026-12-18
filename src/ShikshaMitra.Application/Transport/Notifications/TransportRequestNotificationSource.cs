@@ -16,24 +16,38 @@ namespace ShikshaMitra.Transport.Notifications;
 
 [RemoteService(false), ExposeServices(typeof(INotificationSourceAdapter))]
 public sealed class TransportRequestNotificationSource(ICurrentTenant tenant, ITenantStore tenants,
-	IRepository<TransportApplication, Guid> applications, IStudentRepository students, IAsyncQueryableExecuter queries)
+	IRepository<TransportApplication, Guid> applications, IRepository<TransportMemberRouteAssignment, Guid> assignments, IStudentRepository students, IAsyncQueryableExecuter queries)
 	: INotificationSourceAdapter, ITransientDependency
 {
-	public IReadOnlyCollection<string> EventKeys { get; } = [Approved, Rejected];
+	public IReadOnlyCollection<string> EventKeys { get; } = [Submitted, Approved, Rejected, OnHold, Cancelled, RouteAssigned, StopChanged];
 
 	public async Task<NotificationSourceSnapshot> LoadAsync(NotificationIntentContext context, CancellationToken cancellationToken)
 	{
 		if (tenant.Id != context.TenantId || context.SourceType != Source || context.SourceRevision != context.EventKey ||
-			!Contains(context.EventKey) || context.AffectedRecipients.Count != 1 ||
+			!EventKeys.Contains(context.EventKey) || context.AffectedRecipients.Count != 1 ||
 			context.AffectedRecipients[0] is not { Kind: "Student", StudentId: Guid studentId })
 			return Unavailable(context);
 
-		var status = context.EventKey == Approved ? TransportApplicationStatus.Approved : TransportApplicationStatus.Rejected;
+		var status = context.EventKey switch
+		{
+			Approved or RouteAssigned or StopChanged => TransportApplicationStatus.Approved,
+			Rejected => TransportApplicationStatus.Rejected,
+			OnHold => TransportApplicationStatus.Hold,
+			Cancelled => TransportApplicationStatus.Cancelled,
+			_ => (TransportApplicationStatus?)null
+		};
 		var application = await queries.FirstOrDefaultAsync((await applications.GetQueryableAsync())
 			.Where(x => x.TenantId == context.TenantId && !x.IsDeleted && x.Id == context.SourceId &&
-				x.StudentId == studentId && x.MemberType == TransportMemberType.Student && x.Status == status)
-			.Select(x => new { x.AcademicMediumId }), cancellationToken);
+				x.StudentId == studentId && x.MemberType == TransportMemberType.Student && (!status.HasValue || x.Status == status) &&
+				(context.EventKey != RouteAssigned || x.ApplicationType != TransportApplicationType.StopChange && x.ApprovedAssignmentId.HasValue) &&
+				(context.EventKey != StopChanged || x.ApplicationType == TransportApplicationType.StopChange && x.ApprovedAssignmentId.HasValue))
+			.Select(x => new { x.AcademicMediumId, x.ApprovedAssignmentId }), cancellationToken);
 		if (application == null) return Unavailable(context);
+		if (context.EventKey is RouteAssigned or StopChanged &&
+			!await queries.AnyAsync((await assignments.GetQueryableAsync()).Where(x => x.TenantId == context.TenantId &&
+				!x.IsDeleted && x.Id == application.ApprovedAssignmentId && x.ApplicationId == context.SourceId &&
+				x.AcademicMediumId == application.AcademicMediumId), cancellationToken))
+			return Unavailable(context);
 
 		var student = await queries.FirstOrDefaultAsync((await students.GetQueryableWithoutAutoIncludesAsync())
 			.Where(x => x.TenantId == context.TenantId && !x.IsDeleted && x.Id == studentId &&

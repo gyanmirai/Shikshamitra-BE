@@ -1,12 +1,13 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.EducationMediums;
-using Volo.Abp;
+using ShikshaMitra.Transport.Notifications;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using System;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
@@ -14,6 +15,7 @@ using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.SettingManagement;
 using Volo.Abp.Uow;
+using Volo.Abp;
 
 namespace ShikshaMitra.Transport;
 
@@ -122,6 +124,7 @@ public class TransportStopAppService(
 		var fare = await sharedPricing.SaveAsync(academicMediumId, stop.Id, input, isNew: true);
 
 		await stopRepository.InsertAsync(stop, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.StopCreated, stop.Id);
 		return MapStop(stop, fare: fare);
 	}
 

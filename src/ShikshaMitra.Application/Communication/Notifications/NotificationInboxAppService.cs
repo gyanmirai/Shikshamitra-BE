@@ -243,7 +243,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				!revision.IsDeleted &&
 				((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource &&
 					item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource &&
-					item.SourceType != TransportNotificationEventKeys.Source) ||
+					item.SourceType != TransportNotificationEventKeys.Source && item.SourceType != TransportNotificationEventKeys.MemberSource &&
+					item.SourceType != TransportNotificationEventKeys.AttendanceSource && item.SourceType != TransportNotificationEventKeys.FeeSource) ||
 					(owner.IsVerifiedPortalAccount && revision.RecipientKind == "Guardian")) &&
 				(item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
 					(revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&

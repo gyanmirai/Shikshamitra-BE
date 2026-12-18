@@ -50,6 +50,7 @@ public class TransportAttendanceRun : AuditedAggregateRoot<Guid>, IMultiTenant
 
 	public TransportAttendanceStop[] GetStops() => JsonSerializer.Deserialize<TransportAttendanceStop[]>(StopsJson)!;
 	public TransportAttendanceRider[] GetRiders() => JsonSerializer.Deserialize<TransportAttendanceRider[]>(RidersJson)!;
+	public TransportAttendanceEvent[] GetEvents() => JsonSerializer.Deserialize<TransportAttendanceEvent[]>(EventsJson)!;
 
 	public void Mark(Guid memberId, Guid stopId, string action, string? reason, Guid userId, DateTimeOffset now)
 	{

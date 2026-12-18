@@ -36,6 +36,7 @@ public class TransportRoutePlanningAppService(
 	ITransportRouteAppService legacyRoutes,
 	TransportScheduleValidator validator,
 	TransportRouteEndpointResolver endpointResolver,
+	ITransportSettingsDependencyLock dependencyLock,
 	IUnitOfWorkManager unitOfWorkManager) : ApplicationService, ITransportRoutePlanningAppService
 {
 	private const string PublishPermission = ShikshaMitraSubmodulePermissions.Transport.RouteManagement.Publish;
@@ -97,6 +98,7 @@ public class TransportRoutePlanningAppService(
 	public virtual async Task<TransportRoutePlanningDto> PublishAsync(Guid routeId, Guid academicMediumId)
 	{
 		using var unit = BeginScheduleWrite();
+		await dependencyLock.AcquireAsync();
 		var route = await GetRouteAsync(routeId, academicMediumId, nameof(PublishAsync));
 		if (!route.IsManagedByPlanner && route.Status != TransportRecordStatus.Active)
 		{
@@ -189,8 +191,8 @@ public class TransportRoutePlanningAppService(
 
 		if (tripId.HasValue)
 		{
-			await validator.ValidateLinkedRidersAsync(trip, previousDirection, stopRows);
 			var previous = await tripStops.GetListAsync(stop => stop.ScheduledTripId == trip.Id);
+			await validator.ValidateLinkedRidersAsync(trip, previousDirection, stopRows, previous);
 			await tripStops.DeleteManyAsync(previous);
 			await unit.SaveChangesAsync();
 			await trips.UpdateAsync(trip);
@@ -248,8 +250,16 @@ public class TransportRoutePlanningAppService(
 		}
 
 		var matchingStops = await AsyncExecuter.ToListAsync(query.OrderBy(stop => stop.StopName).ThenBy(stop => stop.Id).Take(50));
+		var sharedFares = matchingStops.Count > 0 && await AuthorizationService.IsGrantedAsync(TransportSharedStopPricing.ViewPermission)
+			&& await pricingAccess.FindAcademicYearIdAsync(academicMediumId) is Guid yearId
+				? await stopPricing.GetLatestSharedPricesAsync(yearId, matchingStops.Select(stop => stop.Id).ToArray())
+				: [];
 		return matchingStops.Select(stop =>
-			new TransportRouteStopOptionDto(stop.Id, stop.StopName, stop.Latitude, stop.Longitude, stop.GetGooglePlaceId())).ToList();
+		{
+			var fare = sharedFares.GetValueOrDefault(stop.Id);
+			return new TransportRouteStopOptionDto(stop.Id, stop.StopName, stop.Latitude, stop.Longitude,
+				stop.GetGooglePlaceId(), fare?.Amount, fare?.EffectiveFrom, fare != null);
+		}).ToList();
 	}
 
 	[Authorize(EditPermission)]

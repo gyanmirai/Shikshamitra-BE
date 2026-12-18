@@ -35,6 +35,8 @@ public class ShikshaMitraHttpApiModule : AbpModule
 			options.Map(Transport.TransportErrorCodes.RouteEndpointsRequired, System.Net.HttpStatusCode.BadRequest);
 			options.Map(Transport.TransportErrorCodes.ApplicationFareDateInvalid, System.Net.HttpStatusCode.BadRequest);
 			options.Map(Transport.TransportPricingModelErrorCodes.AlreadyLocked, System.Net.HttpStatusCode.Conflict);
+			options.Map(Transport.TransportPricingModelErrorCodes.UnlockAcknowledgementRequired, System.Net.HttpStatusCode.Conflict);
+			options.Map(Transport.TransportPricingModelErrorCodes.PricingChanged, System.Net.HttpStatusCode.Conflict);
 			options.Map("Students:Records:CertificateDesignInvalid", System.Net.HttpStatusCode.BadRequest);
 			options.Map("Students:Records:CertificateDesignDoesNotFit", System.Net.HttpStatusCode.BadRequest);
 			options.Map("Students:Records:CertificateTemplateInvalid", System.Net.HttpStatusCode.BadRequest);

@@ -37,22 +37,40 @@ public class TransportStaffAppService(
 	{
 		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetListAsync));
 
-		var staffQuery = await staffRepository.GetQueryableAsync();
+		var staffQuery = (await staffRepository.GetQueryableAsync())
+			.Where(staff => staff.AcademicMediumId == input.AcademicMediumId);
 		var employeeQuery = await employeeRepository.GetQueryableAsync();
 		var query =
 			from staff in staffQuery
 			join employee in employeeQuery on staff.EmployeeId equals employee.Id
-			where staff.AcademicMediumId == input.AcademicMediumId
-			select new { Staff = staff, Employee = employee };
+			select new { Staff = (TransportStaff?)staff, Employee = employee, staff.Role };
+
+		if (input.IncludeDirectoryStaff)
+		{
+			var candidates = await enrollmentAccess.GetDirectoryCandidatesAsync();
+			query =
+				from employee in employeeQuery
+				join staff in staffQuery on employee.Id equals staff.EmployeeId into profiles
+				from profile in profiles.DefaultIfEmpty()
+				join candidate in candidates on (Guid?)employee.Id equals candidate.EmployeeId into directory
+				from directoryStaff in directory.DefaultIfEmpty()
+				where profile != null || directoryStaff.EmployeeId.HasValue
+				select new
+				{
+					Staff = (TransportStaff?)profile,
+					Employee = employee,
+					Role = profile != null ? profile.Role : directoryStaff.Role
+				};
+		}
 
 		if (input.Role.HasValue)
 		{
-			query = query.Where(row => row.Staff.Role == input.Role.Value);
+			query = query.Where(row => row.Role == input.Role.Value);
 		}
 
 		if ((input.StaffStatus ?? input.Status) is { } status)
 		{
-			query = query.Where(row => row.Staff.Status == status);
+			query = query.Where(row => row.Staff == null ? status == TransportStaffStatus.Active : row.Staff.Status == status);
 		}
 
 		if (!string.IsNullOrWhiteSpace(input.Search))
@@ -63,19 +81,19 @@ public class TransportStaffAppService(
 				(row.Employee.FirstName != null && row.Employee.FirstName.ToLower().Contains(search)) ||
 				(row.Employee.MiddleName != null && row.Employee.MiddleName.ToLower().Contains(search)) ||
 				(row.Employee.LastName != null && row.Employee.LastName.ToLower().Contains(search)) ||
-				(row.Employee.MobileNo != null && row.Employee.MobileNo.ToLower().Contains(search)) ||
-				(row.Staff.LicenseNo != null && row.Staff.LicenseNo.ToLower().Contains(search)));
+				(row.Staff != null && ((row.Employee.MobileNo != null && row.Employee.MobileNo.ToLower().Contains(search)) ||
+					(row.Staff.LicenseNo != null && row.Staff.LicenseNo.ToLower().Contains(search)))));
 		}
 
 		var today = await licenceStatus.TodayAsync();
 		var expiryLimit = today.AddDays(TransportStaffLicenceStatus.ExpiringInDays + 1);
 		query = input.LicenceStatus switch
 		{
-			"Expired" => query.Where(row => row.Staff.Role == TransportStaffRole.Driver && row.Staff.LicenseExpiryDate < today),
-			"ExpiringSoon" => query.Where(row => row.Staff.Role == TransportStaffRole.Driver &&
+			"Expired" => query.Where(row => row.Role == TransportStaffRole.Driver && row.Staff != null && row.Staff.LicenseExpiryDate < today),
+			"ExpiringSoon" => query.Where(row => row.Role == TransportStaffRole.Driver && row.Staff != null &&
 				row.Staff.LicenseExpiryDate >= today && row.Staff.LicenseExpiryDate < expiryLimit),
-			"Current" => query.Where(row => row.Staff.Role == TransportStaffRole.Driver && row.Staff.LicenseExpiryDate >= expiryLimit),
-			"NoExpiry" => query.Where(row => row.Staff.Role != TransportStaffRole.Driver || row.Staff.LicenseExpiryDate == null),
+			"Current" => query.Where(row => row.Role == TransportStaffRole.Driver && row.Staff != null && row.Staff.LicenseExpiryDate >= expiryLimit),
+			"NoExpiry" => query.Where(row => row.Role != TransportStaffRole.Driver || row.Staff == null || row.Staff.LicenseExpiryDate == null),
 			_ => query
 		};
 
@@ -86,8 +104,9 @@ public class TransportStaffAppService(
 		{
 			row.Staff,
 			row.Employee,
-			Expected = row.Staff.Role == TransportStaffRole.Driver ? driverTypes.Length : conductorTypes.Length,
-			Uploaded = row.Staff.Role == TransportStaffRole.Driver
+			row.Role,
+			Expected = row.Role == TransportStaffRole.Driver ? driverTypes.Length : conductorTypes.Length,
+			Uploaded = row.Role == TransportStaffRole.Driver
 				? row.Employee.Documents.Where(document => Enumerable.Contains(driverTypes, document.DocumentNameId))
 					.Select(document => document.DocumentNameId).Distinct().Count()
 				: row.Employee.Documents.Where(document => Enumerable.Contains(conductorTypes, document.DocumentNameId))
@@ -105,14 +124,17 @@ public class TransportStaffAppService(
 			readiness
 				.OrderBy(row => row.Employee.FirstName)
 				.ThenBy(row => row.Employee.LastName)
-				.ThenBy(row => row.Staff.Id)
+				.ThenBy(row => row.Staff == null ? row.Employee.Id : row.Staff.Id)
 				.Skip(input.SkipCount)
 				.Take(input.NormalizedPageSize));
 
-		var assignments = await GetCurrentAssignmentsForStaffAsync(rows.Select(row => row.Staff.Id).ToList());
+		var assignments = await GetCurrentAssignmentsForStaffAsync(rows.Where(row => row.Staff != null)
+			.Select(row => row.Staff!.Id).ToList());
 		return new PagedResultDto<TransportStaffDto>(
 			totalCount,
-			rows.Select(row => MapStaff(row.Staff, row.Employee, assignments, today, row.Expected, row.Uploaded)).ToList());
+			rows.Select(row => row.Staff is { } staff
+				? MapStaff(staff, row.Employee, assignments, today, row.Expected, row.Uploaded)
+				: MapDirectoryStaff(input.AcademicMediumId, row.Employee, row.Role, row.Expected, row.Uploaded)).ToList());
 	}
 
 	public async Task<TransportStaffDto> GetAsync(Guid staffId, Guid academicMediumId)
@@ -497,7 +519,7 @@ public class TransportStaffAppService(
 			LicenceNo = staff.LicenseNo,
 			LicenseExpiryDate = staff.LicenseExpiryDate,
 			LicenceStatus = TransportStaffLicenceStatus.Evaluate(staff.Role, staff.LicenseExpiryDate, schoolDate ?? DateTime.UtcNow.Date),
-			DocumentStatus = expectedDocuments == 0 ? "NotConfigured" : uploadedDocuments == expectedDocuments ? "OnFile" : "Pending",
+			DocumentStatus = GetDocumentStatus(expectedDocuments, uploadedDocuments),
 			LicenceExpiryDate = staff.LicenseExpiryDate,
 			LicenceExpiry = staff.LicenseExpiryDate?.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture),
 			ExperienceYears = staff.ExperienceYears,
@@ -513,6 +535,26 @@ public class TransportStaffAppService(
 			LastModifierId = staff.LastModifierId
 		};
 	}
+
+	private static TransportStaffDto MapDirectoryStaff(Guid academicMediumId, Employee employee,
+		TransportStaffRole role, int expectedDocuments, int uploadedDocuments) => new()
+	{
+		Id = employee.Id,
+		IsDirectoryOnly = true,
+		AcademicMediumId = academicMediumId,
+		EmployeeId = employee.Id,
+		EmployeeCode = employee.EmployeeCode,
+		EmployeeIdentifier = employee.EmployeeCode,
+		Name = GetEmployeeName(employee),
+		Role = role.ToString(),
+		RoleId = role,
+		Status = TransportStaffStatus.Active,
+		StatusName = nameof(TransportStaffStatus.Active),
+		DocumentStatus = GetDocumentStatus(expectedDocuments, uploadedDocuments)
+	};
+
+	private static string GetDocumentStatus(int expectedDocuments, int uploadedDocuments) =>
+		expectedDocuments == 0 ? "NotConfigured" : uploadedDocuments == expectedDocuments ? "OnFile" : "Pending";
 
 	private static string GetEmployeeName(Employee employee)
 	{

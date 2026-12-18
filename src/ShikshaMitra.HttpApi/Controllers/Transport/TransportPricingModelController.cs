@@ -28,6 +28,11 @@ public class TransportPricingModelController(ITransportPricingModelAppService pr
 	public async Task<Result<TransportPricingModelStateDto>> Lock([FromQuery] Guid academicYearId,
 		[FromBody] LockTransportPricingModelDto input) => Result.Success(await pricing.LockAsync(academicYearId, input));
 
+	[HttpPost("unlock")]
+	[Authorize(AddPermission)]
+	public async Task<Result<TransportPricingModelStateDto>> Unlock([FromQuery] Guid academicYearId,
+		[FromBody] UnlockTransportPricingModelDto input) => Result.Success(await pricing.UnlockAsync(academicYearId, input));
+
 	[HttpPost("rates")]
 	[Authorize(AddPermission)]
 	public async Task<Result<TransportPricingModelStateDto>> ScheduleRate([FromQuery] Guid academicYearId,

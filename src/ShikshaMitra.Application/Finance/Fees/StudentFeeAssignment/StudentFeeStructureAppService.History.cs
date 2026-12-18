@@ -33,10 +33,14 @@ public partial class StudentFeeStructureAppService
 			: snapshot;
 		incomplete |= original == null;
 
-		var serviceLog = await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceAuditEvent, Guid>>()
+		var serviceEvents = await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceAuditEvent, Guid>>()
 			.GetListAsync(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == input.AcademicYearId &&
 				row.StudentId == studentId && row.EntityId == assignment.Id && row.EntityType == FinanceAuditEntityTypes.FeeAdjustment &&
-				(row.Action == OptionalServiceStopped || row.Action == OptionalServiceRestarted || row.Action == OptionalServiceEnabled));
+				(row.Action == OptionalServiceStopped || row.Action == OptionalServiceRestarted || row.Action == OptionalServiceEnabled ||
+					row.Action == TransportStudentFeeSyncJob.Applied));
+		var serviceLog = serviceEvents.Where(row => row.Action != TransportStudentFeeSyncJob.Applied).ToList();
+		var transportFees = serviceEvents.Where(row => row.Action == TransportStudentFeeSyncJob.Applied).ToDictionary(row => row.Id,
+			row => ReadAssignmentHistory<TransportFeeAppliedEvidence>(row.ContextJson, ref incomplete, OptionalServiceAuditJson));
 
 		var feeChanges = await LazyServiceProvider.LazyGetRequiredService<IRepository<FinanceAuditEvent, Guid>>()
 			.GetListAsync(row => row.TenantId == CurrentTenant.Id && row.AcademicYearId == input.AcademicYearId &&
@@ -52,13 +56,15 @@ public partial class StudentFeeStructureAppService
 		var versionIds = policyChanges.SelectMany(change => change.Before.VersionIds().Concat(change.After.VersionIds()))
 			.Concat(corrections.Where(change => change.BeforePolicies != null).SelectMany(change => change.BeforePolicies!.VersionIds()))
 			.Concat(serviceRestarts.Values.OfType<OptionalServiceRestartEvidence>().Select(change => (Guid?)change.ProrationPolicyVersionId))
+			.Concat(transportFees.Values.OfType<TransportFeeAppliedEvidence>().Select(change => (Guid?)change.ProrationPolicyVersionId))
 			.OfType<Guid>().Distinct().ToList();
 		var policyVersions = (await financePolicyVersionRepository.GetListAsync(version =>
 			version.TenantId == CurrentTenant.Id && version.AcademicYearId == input.AcademicYearId && versionIds.Contains(version.Id)))
 			.ToDictionary(version => version.Id, version => $"{version.PolicyName} · v{version.VersionNumber}");
 		string? PolicyName(Guid? id) => id is Guid value ? policyVersions.GetValueOrDefault(value, "Recorded policy version unavailable") : null;
 		var names = (snapshot?.Heads ?? []).ToDictionary(head => head.FeeHeadId, head => head.FeeHeadName);
-		var terms = serviceRestarts.Count == 0 ? [] : await paymentTermRepository.GetListAsync(term => term.AcademicYearId == input.AcademicYearId);
+		var terms = serviceRestarts.Count == 0 && transportFees.Count == 0
+			? [] : await paymentTermRepository.GetListAsync(term => term.AcademicYearId == input.AcademicYearId);
 		var termVersions = terms.SelectMany(term => term.Versions.Select(version => (version.Id, Label: $"{term.Name} · v{version.VersionNumber}")))
 			.ToDictionary(term => term.Id, term => term.Label);
 
@@ -143,6 +149,25 @@ public partial class StudentFeeStructureAppService
 				incomplete |= restart == null;
 			}
 			activity.Add(new(row.Id.ToString(), action, UtcTimestamp(row.OccurredAt), row.ActorUserId, row.ActorNameSnapshot, row.Reason, details));
+		}
+		foreach (var row in serviceEvents.Where(row => row.Action == TransportStudentFeeSyncJob.Applied))
+		{
+			var fee = transportFees[row.Id];
+			if (fee == null) continue;
+			List<AssignmentHistoryChange> details =
+			[
+				new("Fee head", null, names.GetValueOrDefault(fee.FeeHeadId, "Transport fee"), null),
+				new("Effective date", null, FormatHistoryDate(fee.EffectiveStartDate), "date"),
+				new("Approved rate", null, fee.RatePerPeriod, "money"),
+				new("Fee period", null, fee.FeePeriod, null),
+				new("Payment term", null, termVersions.GetValueOrDefault(fee.PaymentTermVersionId), null),
+				new("Proration policy", null, PolicyName(fee.ProrationPolicyVersionId), null),
+				new("Installments added", null, fee.InstallmentCount, null),
+				new("Future installments superseded", null, fee.SupersededInstallmentCount, null),
+				new("New assigned amount", null, fee.AssignedAmount, "money"),
+			];
+			activity.Add(new(row.Id.ToString(), "Approved transport fee synchronized", UtcTimestamp(row.OccurredAt),
+				row.ActorUserId, row.ActorNameSnapshot, row.Reason, details));
 		}
 
 		var page = activity.OrderByDescending(item => item.OccurredAt).ThenBy(item => item.Id, StringComparer.Ordinal)

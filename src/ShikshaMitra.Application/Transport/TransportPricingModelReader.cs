@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -29,7 +31,17 @@ public class TransportPricingModelReader(
 	}
 
 	public async Task<string?> GetLockedModelAsync(Guid academicYearId) =>
-		(await FindAsync(academicYearId))?.Model.ToString();
+		(await GetConfiguredVersionAsync(academicYearId))?.Model;
+
+	internal async Task<TransportPricingVersionDto?> GetConfiguredVersionAsync(Guid academicYearId, DateOnly? asOf = null)
+	{
+		var model = await FindAsync(academicYearId);
+		if (model == null)
+			return null;
+		var today = asOf ?? await GetSchoolDateAsync(DateTime.UtcNow);
+		var rates = model.GetRates();
+		return ToVersion(model, rates.LastOrDefault(rate => rate.EffectiveFrom <= today) ?? rates[0]);
+	}
 
 	public async Task<DateOnly> GetSchoolDateAsync(DateTime timestamp)
 	{
@@ -48,7 +60,8 @@ public class TransportPricingModelReader(
 	}
 
 	internal static TransportPricingVersionDto ToVersion(TransportPricingModel model, TransportPricingRate rate) =>
-		new(rate.Id, model.Model.ToString(), model.FeePeriod.ToString(), rate.EffectiveFrom, rate.Amount, rate.RatePerKm);
+		new(rate.Id, (rate.Model ?? model.Model).ToString(), (rate.FeePeriod ?? model.FeePeriod).ToString(),
+			rate.EffectiveFrom, rate.Amount, rate.RatePerKm);
 
 	internal static bool CoversDate(AcademicYear year, DateOnly date) =>
 		date >= DateOnly.FromDateTime(year.StartDate) && date <= DateOnly.FromDateTime(year.EndDate);

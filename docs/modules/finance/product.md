@@ -111,7 +111,7 @@ and historical assignment snapshots remain authoritative.
 
 ## Fee-head module field
 
-The fee-head `Module` identifies the product module associated with that fee head. It is optional: `null` means the fee head is not associated with a specific product module. When present, it must be a valid `FeeHeadModule` enum value.
+The standalone Fee Head form can associate an unlinked fee head with Transport. Leave Module empty for an ordinary fee head. Legacy module associations remain available on reads and are preserved during edits. Use the [student fee assignment rules](./references/student-fee-assignment.md#apply-an-approved-transport-fee) to place the Transport fee head in the student's published Finance Fee Structure.
 
 Every Fee Head also owns one required same-academic-year Income Category mapping. Income Categories are independent masters; new financial routing does not require an Account Head. Create, edit, and reactivation reject inactive, cross-year, or wrong-type mappings. Once the Fee Head is used by a locked Fee Structure, its Income Category cannot change; this preserves the accounting classification of downstream dues and collections. An Income Category mapped by a Fee Head can be archived. Existing collections retain its classification, and deletion remains blocked while a reference exists.
 

@@ -21,6 +21,7 @@ using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.Standards;
+using ShikshaMitra.TenantSettings.RoomsManagement.Rooms;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Identity;
 using Volo.Abp.DependencyInjection;
@@ -356,15 +357,22 @@ public partial class ExamAppService(
 		var exam = await examRepository.GetAsync(examId, includeDetails: true);
 		await EnsureCanAccessExamAsync(exam);
 
-		// Assumption: IsRoomAssigned flag is not persisted in Exam entity based on current knowledge.
-		// Returning true if there are any room assignments or false otherwise, or strictly following what was decided.
-		// Actually, the Manager didn't persist IsRoomAssigned. So I can't return it accurately if I don't store it.
-		// However, I can check if any subject has room assignments.
-		bool hasAssignments = exam.ExamSubjects.Any(s => s.RoomAssignments.Any());
+		var roomIds = exam.ExamSubjects.SelectMany(subject => subject.RoomAssignments)
+			.SelectMany(assignment => assignment.RoomIds).Distinct().ToArray();
+		var roomNames = new Dictionary<Guid, string>();
+		if (roomIds.Length > 0)
+		{
+			var rooms = LazyServiceProvider.LazyGetRequiredService<IRepository<Room, Guid>>();
+			var assignedRooms = await AsyncExecuter.ToListAsync((await rooms.GetQueryableAsync())
+				.Where(room => room.TenantId == exam.TenantId && Enumerable.Contains(roomIds, room.Id))
+				.Select(room => new { room.Id, room.RoomName }));
+			roomNames = assignedRooms.ToDictionary(room => room.Id, room => room.RoomName);
+		}
 
 		return new ExamRoomAssignmentResponseDto
 		{
-			IsRoomAssigned = hasAssignments,
+			IsRoomAssigned = roomIds.Length > 0,
+			RoomNames = roomNames,
 			Subjects = exam.ExamSubjects.Select(s => new ExamRoomSubjectDto
 			{
 				SubjectId = s.SubjectId,

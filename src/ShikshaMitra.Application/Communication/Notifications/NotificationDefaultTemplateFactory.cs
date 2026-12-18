@@ -31,6 +31,10 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 			StudentNotificationEventKeys.ParentRegistrationReadyForReview => "Registration ready for review",
 			StudentNotificationEventKeys.OnboardingCaseReady => "Student setup ready",
 			StudentNotificationEventKeys.OnboardingLoginDeliveryFailed => "Login email needs follow-up",
+			TransportNotificationEventKeys.DriverAssigned => "Transport route assigned",
+			TransportNotificationEventKeys.MaintenanceRecorded => "Vehicle maintenance recorded",
+			TransportNotificationEventKeys.Approved => "Transport request approved",
+			TransportNotificationEventKeys.Rejected => "Transport request rejected",
 			FinanceNotificationEventKeys.ReceiptIssued => "Fee receipt available",
 			FinanceNotificationEventKeys.PendingVerification => "Fee payment awaiting verification",
 			FinanceNotificationEventKeys.VerificationRejected => "Fee payment could not be verified",
@@ -40,6 +44,10 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 		};
 		var message = (recipientKind, definition.EventKey) switch
 		{
+			(_, TransportNotificationEventKeys.DriverAssigned) => "You have been assigned to a transport route. Contact the transport office for your schedule.",
+			(_, TransportNotificationEventKeys.MaintenanceRecorded) => "A maintenance record has been added for your assigned vehicle. Contact the transport office for details.",
+			(_, TransportNotificationEventKeys.Approved) => "Your child’s transport request has been approved. Contact the school for route and pickup details.",
+			(_, TransportNotificationEventKeys.Rejected) => "Your child’s transport request was rejected. Contact the school for more information.",
 			(_, FinanceNotificationEventKeys.ReceiptIssued) => "A fee receipt is available. Open Finance to see the payment details.",
 			(_, FinanceNotificationEventKeys.PendingVerification) => "The school recorded your fee payment and is checking it. A provisional receipt is available.",
 			(_, FinanceNotificationEventKeys.VerificationRejected) => "The school could not verify your fee payment. Open Finance to check the payment status.",
@@ -148,7 +156,7 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 			(_, StudentNotificationEventKeys.OnboardingLoginDeliveryFailed) => "A requested login email failed. Review the delivery status in Student Setup.",
 			_ => subject + "."
 		};
-		if (FinanceNotificationEventKeys.Contains(definition.EventKey))
+		if (FinanceNotificationEventKeys.Contains(definition.EventKey) || TransportNotificationEventKeys.Contains(definition.EventKey))
 			return new(subject, message + "\n{{school_name}}");
 
 		var body = channel == CommunicationChannelType.WebPush ? "An academic update is available. Open the school website for details." :

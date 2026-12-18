@@ -12,7 +12,7 @@ namespace ShikshaMitra.Communication.Notifications;
 public sealed partial class NotificationTemplateVariableValidator(IEnumerable<INotificationEventDefinitionProvider> schemas,
 	IConfiguration configuration) : ITransientDependency
 {
-	internal const string FinancePreviewLink = "https://preview.example.invalid/";
+	internal const string SyntheticPreviewLink = "https://preview.example.invalid/";
 
 	public NotificationEventDefinition GetDefinition(string eventKey)
 	{
@@ -34,7 +34,7 @@ public sealed partial class NotificationTemplateVariableValidator(IEnumerable<IN
 	}
 
 	public string? ValidateRender(NotificationRenderInput input, CommunicationTemplateRevision revision,
-		bool useFinancePreviewLink = false)
+		bool useSyntheticPreviewLink = false)
 	{
 		var error = ValidatePublication(revision);
 		if (error != null) return error;
@@ -51,7 +51,7 @@ public sealed partial class NotificationTemplateVariableValidator(IEnumerable<IN
 		{
 			if (!fields.TryGetValue(key, out var field) || value == null || value.Type != field.Type)
 				return NotificationErrorCodes.TemplateInvalid;
-			if (useFinancePreviewLink && key == "source_link" && value.Type == NotificationVariableType.Link && value.Value == FinancePreviewLink)
+			if (useSyntheticPreviewLink && key == "source_link" && value.Type == NotificationVariableType.Link && value.Value == SyntheticPreviewLink)
 				continue;
 			if (!ValidValue(value)) return NotificationErrorCodes.TemplateInvalid;
 		}

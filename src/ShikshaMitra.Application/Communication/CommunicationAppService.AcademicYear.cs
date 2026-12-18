@@ -24,7 +24,7 @@ public partial class CommunicationAppService
 
 		var academicYears = LazyServiceProvider.LazyGetRequiredService<IAcademicYearRepository>();
 		var year = await academicYears.FindAsync(academicYearId.Value);
-		if (year == null || year.TenantId != CurrentTenant.Id || !CurrentUser.Id.HasValue)
+		if (year == null || year.IsDeleted || year.TenantId != CurrentTenant.Id || !CurrentUser.Id.HasValue)
 			throw new AbpAuthorizationException();
 
 		var scopes = LazyServiceProvider.LazyGetRequiredService<IUserScopeService>();
@@ -63,13 +63,17 @@ public partial class CommunicationAppService
 	}
 
 	private async Task<IQueryable<CommunicationCampaign>> FilterCampaignAcademicYearAsync(
-		IQueryable<CommunicationCampaign> campaigns, Guid? academicYearId)
+		IQueryable<CommunicationCampaign> campaigns, Guid? academicYearId, bool requireYearWideScope = false)
 	{
 		if (academicYearId.HasValue)
 		{
-			await RequireCampaignAcademicYearAsync(academicYearId);
+			var yearScope = await RequireCampaignAcademicYearAsync(academicYearId);
+			if (requireYearWideScope && yearScope?.HasAcademicYearWideScope(academicYearId) != true)
+				throw new AbpAuthorizationException();
 			return campaigns.Where(campaign => campaign.AcademicYearId == academicYearId);
 		}
+		if (requireYearWideScope)
+			throw new AbpAuthorizationException();
 
 		if (!CurrentUser.Id.HasValue)
 			return campaigns;

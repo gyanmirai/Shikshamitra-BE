@@ -468,6 +468,7 @@ public class CommunicationRecipientSnapshotDto : EntityDto<Guid>
 public class DeliveryAttemptDto : EntityDto<Guid>
 {
 	public Guid CampaignId { get; set; }
+	public DateTime CreationTime { get; set; }
 	public Guid? RecipientSnapshotId { get; set; }
 	public CommunicationChannelType Channel { get; set; }
 	public string Destination { get; set; } = string.Empty;
@@ -489,8 +490,13 @@ public class GetDeliveryAttemptListRequestDto : PagedAndSortedResultRequestDto
 {
 	public Guid? AcademicYearId { get; set; }
 	public Guid? CampaignId { get; set; }
+	[StringLength(200)]
+	public string? Search { get; set; }
 	public CommunicationChannelType? Channel { get; set; }
 	public CommunicationDeliveryStatus? Status { get; set; }
+	public DateOnly? FromDate { get; set; }
+	public DateOnly? ToDate { get; set; }
+	public CommunicationDeliveryOutcome? Outcome { get; set; }
 }
 
 public class CommunicationReplyDto : EntityDto<Guid>

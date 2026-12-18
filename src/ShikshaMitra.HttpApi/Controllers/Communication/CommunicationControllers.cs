@@ -283,6 +283,12 @@ public class CommunicationDashboardController(ICommunicationAppService appServic
 	{
 		return appService.GetDashboardAsync(academicYearId);
 	}
+
+	[HttpGet("delivery-performance")]
+	public Task<CommunicationDeliveryPerformanceDto> GetDeliveryPerformanceAsync([FromQuery] Guid academicYearId)
+	{
+		return appService.GetDeliveryPerformanceAsync(academicYearId);
+	}
 }
 
 [Area("app")]

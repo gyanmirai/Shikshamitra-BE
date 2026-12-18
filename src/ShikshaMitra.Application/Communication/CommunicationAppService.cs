@@ -1163,11 +1163,21 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		{
 			query = query.Where(x => x.Status == input.Status);
 		}
+		var searchText = input.Search?.Trim();
+		if (!string.IsNullOrEmpty(searchText))
+		{
+			var search = searchText.ToLowerInvariant();
+			query = query.Where(x => x.CampaignId.ToString().Contains(search) ||
+				x.Destination.ToLower().Contains(search) ||
+				(x.ProviderName != null && x.ProviderName.ToLower().Contains(search)));
+		}
 
+		query = await ApplyDeliveryPerformanceFiltersAsync(query, input);
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(
 			query
 				.OrderByDescending(x => x.CreationTime)
+				.ThenByDescending(x => x.Id)
 				.Skip(input.SkipCount)
 				.Take(input.MaxResultCount));
 
@@ -1547,6 +1557,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		{
 			Id = attempt.Id,
 			CampaignId = attempt.CampaignId,
+			CreationTime = attempt.CreationTime,
 			RecipientSnapshotId = attempt.RecipientSnapshotId,
 			Channel = attempt.Channel,
 			Destination = attempt.Destination,

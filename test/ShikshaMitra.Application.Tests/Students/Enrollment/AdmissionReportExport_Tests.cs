@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using ShikshaMitra.Common;
 using ShikshaMitra.Common.Excel;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students.Records;
@@ -76,6 +77,10 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			workbook.FileName.ShouldEndWith(".xlsx");
 			var xml = ReadReportProofXml(workbook.Content);
 			xml.ShouldContain(preview.Rows.Single()["Applicant"]!);
+			var rawDate = preview.Rows.Single()["Inquiry date"];
+			var displayedDate = ReportDateTimeDisplay.FormatCell("Inquiry date", rawDate);
+			displayedDate.ShouldNotBe(rawDate);
+			xml.ShouldContain(displayedDate!);
 			xml.ShouldNotContain("9876543210");
 
 			var pdfRequest = new AdmissionReportInput

@@ -152,7 +152,10 @@ public partial class TransportCoreApi_Tests
 	{
 		var medium = Factory.SeededMediumId;
 		var another = await GetOtherMediumIdAsync(medium);
-		var outsideStop = (await CreateStopAsync(another, UniqueName("Other Medium"), "East")).Data!;
+		var sharedStop = (await CreateStopAsync(another, UniqueName("Other Medium"), "East")).Data!;
+		var otherYear = await CreateOtherTransportYearAsync();
+		var outsideStop = (await PostAndReadAsync<Result<TransportStopDto>>($"/api/transport/stops?academicYearId={otherYear}",
+			new CreateUpdateTransportStopDto { StopName = UniqueName("Other Year"), Landmark = "Gate" })).Data!;
 		var code = $"TR{Guid.NewGuid():N}"[..10];
 		var name = UniqueName("Legacy plan");
 		var scope = $"?academicMediumId={medium}";
@@ -187,6 +190,7 @@ public partial class TransportCoreApi_Tests
 		using var legacyChange = await Client.PutAsJsonAsync(path,
 			new { routeName = name, routeCode = code, startPoint = "Changed without endpoints" }, JsonOptions);
 		legacyChange.IsSuccessStatusCode.ShouldBeFalse();
+		(await SaveAsync(new { dropStart = map, dropEnd = new { source = "Stop", stopId = sharedStop.Id } })).ShouldBe(HttpStatusCode.OK);
 	}
 
 	[Fact]

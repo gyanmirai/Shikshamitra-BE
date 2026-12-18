@@ -16,6 +16,9 @@ public class TransportAttendanceController(ITransportAttendanceAppService attend
 {
 	private const string Write = ShikshaMitraSubmodulePermissions.Transport.Attendance.Add;
 
+	[HttpGet("years")]
+	public async Task<Result<Guid[]>> GetYears() => Result.Success(await attendance.GetYearsAsync());
+
 	[HttpGet]
 	public async Task<Result<TransportAttendanceDayDto>> GetDay([FromQuery] TransportAttendanceScope input) =>
 		Result.Success(await attendance.GetDayAsync(input));

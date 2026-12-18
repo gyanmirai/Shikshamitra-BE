@@ -48,7 +48,18 @@ public partial class TransportCoreApi_Tests
 		rejectedEdit.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await rejectedEdit.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString().ShouldBe("TR:Staff:050009");
 
-		await CreateTransportStaffAsync(otherMediumId, first.Id, TransportStaffRole.Driver, licence);
+		var sameEmployee = new CreateUpdateTransportStaffDto
+		{
+			EmployeeId = first.Id,
+			Role = TransportStaffRole.Driver,
+			LicenceNo = licence,
+			LicenseExpiryDate = DateTime.UtcNow.Date.AddYears(2)
+		};
+		using var sameYear = await Client.PostAsJsonAsync($"/api/transport/staff?academicMediumId={otherMediumId}", sameEmployee, JsonOptions);
+		sameYear.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var otherYear = await CreateOtherTransportYearAsync();
+		using var laterYear = await Client.PostAsJsonAsync($"/api/transport/staff?academicYearId={otherYear}", sameEmployee, JsonOptions);
+		laterYear.StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
 
 	[Fact]

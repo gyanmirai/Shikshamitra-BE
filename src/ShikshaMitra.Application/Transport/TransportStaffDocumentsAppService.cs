@@ -21,6 +21,7 @@ namespace ShikshaMitra.Transport;
 [RemoteService(false)]
 public class TransportStaffDocumentsAppService(
 	TransportStaffEnrollmentAccess access,
+	TransportAcademicScope academicScope,
 	TransportStaffDocumentPolicy policy,
 	TransportStaffLicenceStatus licenceStatus,
 	IEmployeeRepository employees,
@@ -44,7 +45,7 @@ public class TransportStaffDocumentsAppService(
 		if (!input.StaffId.HasValue || input.EmployeeId.HasValue || input.Role.HasValue)
 			throw new AbpAuthorizationException();
 
-		var target = await ResolveTargetAsync(input);
+		var target = await ResolveTargetAsync(input, writing: true);
 		if (CurrentTenant.Id is not { } tenantId || !await CanUploadAsync(target.EmployeeId))
 			throw new AbpAuthorizationException();
 
@@ -150,10 +151,11 @@ public class TransportStaffDocumentsAppService(
 			TransportStaffLicenceStatus.Evaluate(target.Role, target.LicenceExpiry, today), documents, DateOnly.FromDateTime(today));
 	}
 
-	private async Task<DocumentTarget> ResolveTargetAsync(TransportStaffDocumentRequestDto input)
+	private async Task<DocumentTarget> ResolveTargetAsync(TransportStaffDocumentRequestDto input, bool writing = false)
 	{
-		await access.EnsureMediumAsync(input.AcademicMediumId, nameof(ResolveTargetAsync));
-		var existing = input.StaffId.HasValue ? await access.RequireStaffAsync(input.StaffId.Value, input.AcademicMediumId) : null;
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await access.EnsureYearAsync(input.AcademicYearId, nameof(ResolveTargetAsync), writing);
+		var existing = input.StaffId.HasValue ? await access.RequireStaffAsync(input.StaffId.Value, input.AcademicYearId) : null;
 		var employeeId = input.EmployeeId ?? existing?.EmployeeId;
 		var role = input.Role ?? existing?.Role;
 		if (!employeeId.HasValue || !role.HasValue || !Enum.IsDefined(role.Value))
@@ -161,7 +163,7 @@ public class TransportStaffDocumentsAppService(
 		if (existing is not null && existing.EmployeeId == employeeId && existing.Role == role)
 			return new(employeeId.Value, role.Value, existing.LicenseExpiryDate);
 
-		await access.EnsureCandidateAsync(input.AcademicMediumId, employeeId.Value, role.Value);
+		await access.EnsureCandidateAsync(input.AcademicYearId, employeeId.Value, role.Value);
 		return new(employeeId.Value, role.Value, null);
 	}
 

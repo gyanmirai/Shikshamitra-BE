@@ -11,6 +11,7 @@ public class TransportServiceTypeConfiguration : IEntityTypeConfiguration<Transp
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportServiceTypes", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportServiceType_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.Name).IsRequired().HasMaxLength(100);
@@ -19,6 +20,6 @@ public class TransportServiceTypeConfiguration : IEntityTypeConfiguration<Transp
 		builder.Property(x => x.IsActive).IsRequired();
 
 		builder.HasIndex(x => x.AcademicMediumId);
-		builder.HasIndex(x => new { x.AcademicMediumId, x.Name }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.Name }).HasDatabaseName("IX_TransportServiceType_YearNaturalKey").IsUnique();
 	}
 }

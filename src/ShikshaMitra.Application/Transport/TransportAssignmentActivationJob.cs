@@ -37,7 +37,9 @@ public sealed class TransportAssignmentActivationJob(
 			(!assignment.EffectiveTo.HasValue || DateOnly.FromDateTime(assignment.EffectiveTo.Value) > today))
 		{
 			var member = await members.FindAsync(assignment.MemberId);
-			if (member is { Status: TransportMemberStatus.Active } && member.AcademicMediumId == assignment.AcademicMediumId &&
+			if (member is { Status: TransportMemberStatus.Active } && member.TenantId == assignment.TenantId &&
+				member.AcademicYearId == assignment.AcademicYearId &&
+				(member.AcademicYearId.HasValue || member.AcademicMediumId == assignment.AcademicMediumId) &&
 				(!member.EffectiveFrom.HasValue || member.EffectiveFrom <= assignment.EffectiveFrom))
 			{
 				member.Activate(assignment.RouteId, assignment.StopId, assignment.EffectiveFrom, assignment.Remarks);

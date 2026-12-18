@@ -11,6 +11,7 @@ public class TransportStopConfiguration : IEntityTypeConfiguration<TransportStop
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportStops", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportStop_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.StopName).IsRequired().HasMaxLength(100);

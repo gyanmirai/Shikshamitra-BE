@@ -11,6 +11,7 @@ public class TransportLegacyTripLinkConfiguration : IEntityTypeConfiguration<Tra
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportLegacyTripLinks", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportLegacyTripLink_TenantYear");
 		builder.Property(x => x.TenantId).IsRequired();
 		builder.Property(x => x.Direction).HasMaxLength(6).IsRequired();
 		builder.HasIndex(x => new { x.TenantId, x.AcademicMediumId, x.AssignmentId, x.Direction }).IsUnique();

@@ -4,8 +4,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -17,14 +15,14 @@ namespace ShikshaMitra.Transport;
 [RemoteService(false)]
 public class TransportRequestStopOptionsAppService(
 	IRepository<TransportStop, Guid> stopRepository,
-	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService) : ApplicationService, ITransportRequestStopOptionsAppService
+	TransportAcademicScope academicScope) : ApplicationService, ITransportRequestStopOptionsAppService
 {
 	private const double NearbyRadiusKm = 3;
 
 	public virtual async Task<PagedResultDto<TransportRequestStopOption>> GetOptionsAsync(TransportPagedRequestDto input)
 	{
-		var query = await GetActiveStopsAsync(input.AcademicMediumId, nameof(GetOptionsAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		var query = await GetActiveStopsAsync(input.AcademicYearId, nameof(GetOptionsAsync));
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim().ToLowerInvariant();
@@ -47,6 +45,7 @@ public class TransportRequestStopOptionsAppService(
 
 	public virtual async Task<List<TransportRequestNearbyStop>> GetNearbyAsync(TransportRequestNearbyStopsInput input)
 	{
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
 		var placeId = input.GooglePlaceId?.Trim();
 		var hasCoordinates = input.Latitude.HasValue && input.Longitude.HasValue;
 		if ((!hasCoordinates && string.IsNullOrEmpty(placeId)) ||
@@ -57,7 +56,7 @@ public class TransportRequestStopOptionsAppService(
 		}
 
 		using var tracking = stopRepository.DisableTracking();
-		var query = await GetActiveStopsAsync(input.AcademicMediumId, nameof(GetNearbyAsync));
+		var query = await GetActiveStopsAsync(input.AcademicYearId, nameof(GetNearbyAsync));
 		if (string.IsNullOrEmpty(placeId))
 		{
 			// One degree of latitude spans at least 110 km. Apply this bound before calculating distance.
@@ -85,12 +84,11 @@ public class TransportRequestStopOptionsAppService(
 		return double.PositiveInfinity;
 	}
 
-	private async Task<IQueryable<TransportStop>> GetActiveStopsAsync(Guid academicMediumId, string operation)
+	private async Task<IQueryable<TransportStop>> GetActiveStopsAsync(Guid academicYearId, string operation)
 	{
-		await academicMediumRepository.GetAsync(academicMediumId);
-		await studentScopeAccessService.EnsureCanAccessMediumAsync(academicMediumId, operation);
+		await academicScope.EnsureAsync(academicYearId, operation);
 		var stops = await stopRepository.GetQueryableAsync();
-		return stops.Where(stop => stop.AcademicMediumId == academicMediumId &&
+		return stops.Where(stop => stop.AcademicYearId == academicYearId &&
 			stop.Status == TransportRecordStatus.Active);
 	}
 

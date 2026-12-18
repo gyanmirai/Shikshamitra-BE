@@ -10,6 +10,7 @@ using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Transport;
 
@@ -22,50 +23,59 @@ public class TransportBillingAppService(
 	IRepository<TransportFeeDue, Guid> feeDueRepository,
 	IRepository<TransportMember, Guid> memberRepository,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService
+	StudentScopeAccessService studentScopeAccessService,
+	TransportAcademicScope academicScope,
+	ITransportSettingsDependencyLock dependencyLock
 ) : ApplicationService, ITransportBillingAppService
 {
-	public async Task<List<TransportZoneAreaDto>> GetZoneAreasAsync(Guid academicMediumId)
+	public async Task<List<TransportZoneAreaDto>> GetZoneAreasAsync(Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetZoneAreasAsync));
-		var rows = await zoneAreaRepository.GetListAsync(row => row.AcademicMediumId == academicMediumId);
+		await academicScope.EnsureAsync(academicYearId, nameof(GetZoneAreasAsync));
+		var rows = await zoneAreaRepository.GetListAsync(row => row.AcademicYearId == academicYearId);
 		return rows.OrderBy(row => row.Name).Select(MapZoneArea).ToList();
 	}
 
-	public async Task<TransportZoneAreaDto> CreateZoneAreaAsync(Guid academicMediumId, CreateUpdateTransportZoneAreaDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportZoneAreaDto> CreateZoneAreaAsync(Guid academicYearId, CreateUpdateTransportZoneAreaDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateZoneAreaAsync));
+		await academicScope.EnsureAsync(academicYearId, nameof(CreateZoneAreaAsync), writing: true);
+		await dependencyLock.AcquireAsync();
 		var name = NormalizeRequiredName(input.ZoneName ?? input.Name, "Zone/area name is required.");
-		await EnsureZoneAreaNameUniqueAsync(academicMediumId, name);
+		await EnsureZoneAreaNameUniqueAsync(academicYearId, name);
 
 		var row = new TransportZoneArea(
 			GuidGenerator.Create(),
 			CurrentTenant.Id,
-			academicMediumId,
+			Guid.Empty,
 			name,
 			input.Description,
 			input.IsActive);
 
+		row.SetAcademicYear(academicYearId);
 		await zoneAreaRepository.InsertAsync(row, autoSave: true);
 		return MapZoneArea(row);
 	}
 
-	public async Task<TransportZoneAreaDto> UpdateZoneAreaAsync(Guid zoneAreaId, Guid academicMediumId, CreateUpdateTransportZoneAreaDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportZoneAreaDto> UpdateZoneAreaAsync(Guid zoneAreaId, Guid academicYearId, CreateUpdateTransportZoneAreaDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateZoneAreaAsync));
+		await academicScope.EnsureAsync(academicYearId, nameof(UpdateZoneAreaAsync), writing: true);
+		await dependencyLock.AcquireAsync();
 		var name = NormalizeRequiredName(input.ZoneName ?? input.Name, "Zone/area name is required.");
-		var row = await GetZoneAreaForMediumAsync(zoneAreaId, academicMediumId);
-		await EnsureZoneAreaNameUniqueAsync(academicMediumId, name, zoneAreaId);
+		var row = await GetZoneAreaForYearAsync(zoneAreaId, academicYearId);
+		await EnsureZoneAreaNameUniqueAsync(academicYearId, name, zoneAreaId);
 
 		row.UpdateDetails(name, input.Description, input.IsActive);
 		await zoneAreaRepository.UpdateAsync(row, autoSave: true);
 		return MapZoneArea(row);
 	}
 
-	public async Task DeleteZoneAreaAsync(Guid zoneAreaId, Guid academicMediumId)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task DeleteZoneAreaAsync(Guid zoneAreaId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(DeleteZoneAreaAsync));
-		await zoneAreaRepository.DeleteAsync(await GetZoneAreaForMediumAsync(zoneAreaId, academicMediumId), autoSave: true);
+		await academicScope.EnsureAsync(academicYearId, nameof(DeleteZoneAreaAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		await zoneAreaRepository.DeleteAsync(await GetZoneAreaForYearAsync(zoneAreaId, academicYearId), autoSave: true);
 	}
 
 	public async Task<PagedResultDto<TransportFeeRunDto>> GetRunsAsync(TransportFeeRunListRequestDto input)
@@ -242,10 +252,10 @@ public class TransportBillingAppService(
 		return run;
 	}
 
-	private async Task<TransportZoneArea> GetZoneAreaForMediumAsync(Guid zoneAreaId, Guid academicMediumId)
+	private async Task<TransportZoneArea> GetZoneAreaForYearAsync(Guid zoneAreaId, Guid academicYearId)
 	{
 		var row = await zoneAreaRepository.FindAsync(zoneAreaId);
-		if (row == null || row.AcademicMediumId != academicMediumId)
+		if (row == null || row.AcademicYearId != academicYearId)
 		{
 			throw new EntityNotFoundException(typeof(TransportZoneArea), zoneAreaId);
 		}
@@ -253,11 +263,11 @@ public class TransportBillingAppService(
 		return row;
 	}
 
-	private async Task EnsureZoneAreaNameUniqueAsync(Guid academicMediumId, string name, Guid? excludingId = null)
+	private async Task EnsureZoneAreaNameUniqueAsync(Guid academicYearId, string name, Guid? excludingId = null)
 	{
 		var normalized = NormalizeName(name);
 		var rows = await zoneAreaRepository.GetListAsync(row =>
-			row.AcademicMediumId == academicMediumId &&
+			row.AcademicYearId == academicYearId &&
 			(!excludingId.HasValue || row.Id != excludingId.Value));
 		if (rows.Any(row => NormalizeName(row.Name) == normalized))
 		{
@@ -276,6 +286,7 @@ public class TransportBillingAppService(
 	{
 		Id = row.Id,
 		AcademicMediumId = row.AcademicMediumId,
+		AcademicYearId = row.AcademicYearId ?? Guid.Empty,
 		Name = row.Name,
 		ZoneName = row.Name,
 		Description = row.Description,

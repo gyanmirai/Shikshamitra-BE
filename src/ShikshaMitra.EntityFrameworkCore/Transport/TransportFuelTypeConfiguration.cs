@@ -11,6 +11,7 @@ public class TransportFuelTypeConfiguration : IEntityTypeConfiguration<Transport
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportFuelTypes", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportFuelType_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.Name).IsRequired().HasMaxLength(100);
@@ -18,6 +19,6 @@ public class TransportFuelTypeConfiguration : IEntityTypeConfiguration<Transport
 		builder.Property(x => x.IsActive).IsRequired();
 
 		builder.HasIndex(x => x.AcademicMediumId);
-		builder.HasIndex(x => new { x.AcademicMediumId, x.Name }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.Name }).HasDatabaseName("IX_TransportFuelType_YearNaturalKey").IsUnique();
 	}
 }

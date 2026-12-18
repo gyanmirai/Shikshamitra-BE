@@ -170,7 +170,11 @@ public partial class TransportCoreApi_Tests
 		var otherMediumId = await GetOtherMediumIdAsync(mediumId);
 		using var otherMedium = await writer.GetAsync(
 			$"/api/transport/staff/employee-documents?academicMediumId={otherMediumId}&staffId={staff.Id}");
-		otherMedium.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		otherMedium.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var otherYearId = await CreateOtherTransportYearAsync();
+		using var otherYear = await writer.GetAsync(
+			$"/api/transport/staff/employee-documents?academicYearId={otherYearId}&staffId={staff.Id}");
+		otherYear.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	private async Task SetHrRoleForTransportLookupAsync(Guid employeeId, string roleName)

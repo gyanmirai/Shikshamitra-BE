@@ -109,9 +109,11 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
 			priorAssignmentId.HasValue ? TransportApplicationType.StopChange : TransportApplicationType.NewEnrollment,
 			TransportMemberType.Student, memberId, studentId, null, stopId,
 			null, null, null, null, null, "Test Transport Student", null, null, null, null, null, null);
+		application.SetAcademicYear(yearId);
 		application.RecordApproval(routeId, stopId, stopId, amount, effective, assignmentId, null, null);
 		var transport = new TransportMemberRouteAssignment(assignmentId, TestTenantId, student.AcademicMediumId, memberId,
 			routeId, stopId, applicationId, effective.ToDateTime(TimeOnly.MinValue), amount, null);
+		transport.SetAcademicYear(yearId);
 		transport.RecordServiceStops(stopId, stopId, priorAssignmentId);
 		transport.RecordPricingVersion(Guid.NewGuid(), "Monthly", null);
 		await GetRequiredService<IRepository<TransportApplication, Guid>>().InsertAsync(application, autoSave: true);

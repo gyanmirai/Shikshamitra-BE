@@ -9,6 +9,7 @@ using ShikshaMitra.Common.Responses;
 using ShikshaMitra.Finance.Charges;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
@@ -29,7 +30,15 @@ public partial class TransportCoreApi_Tests
 		var stop = (await CreateStopAsync(mediumId, UniqueName("Legacy Stop"), "North")).Data!;
 		await AssignRouteStopsAsync(mediumId, route.Id, stop.Id);
 		var (studentId, _) = await ChargeTestHelper.CreateStudentAsync(Client, Factory);
-		var start = new DateTime(1980, 2, 1, 0, 0, 0, DateTimeKind.Utc);
+		DateTime start;
+		using (var scope = Factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var year = await scope.ServiceProvider.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(Factory.SeededAcademicYearId);
+			start = DateTime.SpecifyKind(year.StartDate.Date, DateTimeKind.Utc);
+			await uow.CompleteAsync();
+		}
 		var member = await CreateApprovedTransportMemberAsync(
 			mediumId, TransportMemberType.Student, studentId, route.Id, stop.Id, start);
 		var assignments = await GetAndReadAsync<Result<PagedResultDto<TransportMemberRouteAssignmentDto>>>(

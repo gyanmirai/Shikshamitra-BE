@@ -11,6 +11,7 @@ public class TransportRouteConfiguration : IEntityTypeConfiguration<TransportRou
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportRoutes", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportRoute_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.RouteName).IsRequired().HasMaxLength(100);
@@ -24,6 +25,6 @@ public class TransportRouteConfiguration : IEntityTypeConfiguration<TransportRou
 		builder.Property(x => x.Status).IsRequired();
 
 		builder.HasIndex(x => x.AcademicMediumId);
-		builder.HasIndex(x => new { x.AcademicMediumId, x.RouteCode }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.RouteCode }).HasDatabaseName("IX_TransportRoute_YearNaturalKey").IsUnique();
 	}
 }

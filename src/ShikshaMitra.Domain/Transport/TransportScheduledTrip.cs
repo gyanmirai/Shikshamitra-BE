@@ -8,6 +8,14 @@ public class TransportScheduledTrip : FullAuditedAggregateRoot<Guid>, IMultiTena
 {
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
+	public Guid? AcademicYearId { get; private set; }
+
+	public void SetAcademicYear(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty || (AcademicYearId.HasValue && AcademicYearId != academicYearId))
+			throw new ArgumentException("The academic year is invalid or has already been assigned.", nameof(academicYearId));
+		AcademicYearId = academicYearId;
+	}
 	public Guid RouteId { get; private set; }
 	public string Name { get; private set; } = string.Empty;
 	public string Direction { get; private set; } = string.Empty;

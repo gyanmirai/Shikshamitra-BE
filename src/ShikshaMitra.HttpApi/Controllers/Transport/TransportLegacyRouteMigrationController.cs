@@ -12,20 +12,20 @@ namespace ShikshaMitra.Controllers.Transport;
 [ApiController]
 [Route("api/transport/routes/{routeId:guid}/legacy-migration")]
 [Authorize(ShikshaMitraSubmodulePermissions.Transport.RouteManagement.MigrationReview)]
-public class TransportLegacyRouteMigrationController(ITransportLegacyRouteMigrationAppService migration) : AbpController
+public class TransportLegacyRouteMigrationController(ITransportLegacyRouteMigrationAppService migration, ITransportAcademicScope academicScope) : AbpController
 {
 	[HttpGet]
-	public async Task<Result<TransportLegacyRouteMigrationReportDto>> PreviewAsync(Guid academicMediumId, Guid routeId) =>
-		Result.Success(await migration.PreviewAsync(academicMediumId, routeId));
+	public async Task<Result<TransportLegacyRouteMigrationReportDto>> PreviewAsync([FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, Guid routeId) =>
+		Result.Success(await migration.PreviewAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), routeId));
 
 	[HttpPost]
-	public async Task<Result<TransportLegacyRouteMigrationReportDto>> ApplyAsync(Guid academicMediumId, Guid routeId) =>
-		Result.Success(await migration.ApplyAsync(academicMediumId, routeId));
+	public async Task<Result<TransportLegacyRouteMigrationReportDto>> ApplyAsync([FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, Guid routeId) =>
+		Result.Success(await migration.ApplyAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), routeId));
 
 	[HttpPut("assignments/{assignmentId:guid}")]
-	public async Task<IActionResult> ResolveAsync(Guid academicMediumId, Guid routeId, Guid assignmentId, ResolveTransportLegacyTripLinkDto input)
+	public async Task<IActionResult> ResolveAsync([FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId, Guid routeId, Guid assignmentId, ResolveTransportLegacyTripLinkDto input)
 	{
-		await migration.ResolveAsync(academicMediumId, routeId, assignmentId, input);
+		await migration.ResolveAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), routeId, assignmentId, input);
 		return NoContent();
 	}
 }

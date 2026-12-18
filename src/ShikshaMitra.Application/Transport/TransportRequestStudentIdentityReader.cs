@@ -23,7 +23,7 @@ public class TransportRequestStudentIdentityReader(
 	ICurrentTenant currentTenant,
 	IAsyncQueryableExecuter executor) : ITransientDependency
 {
-	internal async Task<Dictionary<Guid, StudentIdentity>> GetAsync(Guid academicMediumId, Guid[] studentIds)
+	internal async Task<Dictionary<Guid, StudentIdentity>> GetAsync(Guid academicYearId, Guid[] studentIds)
 	{
 		if (studentIds.Length == 0)
 			return [];
@@ -32,13 +32,13 @@ public class TransportRequestStudentIdentityReader(
 		var studentQuery = await studentScope.ApplyCurrentUserScopeAsync(await students.GetQueryableWithoutAutoIncludesAsync());
 		var admissionQuery = from application in await applications.GetQueryableAsync()
 			join offering in await offerings.GetQueryableAsync() on application.AdmissionOfferingId equals offering.Id
-			where application.TenantId == tenantId && offering.TenantId == tenantId && offering.MediumId == academicMediumId &&
+			where application.TenantId == tenantId && offering.TenantId == tenantId &&
 				(application.Status == AdmissionApplicationStatus.AdmissionFinalized || application.Status == AdmissionApplicationStatus.Enrolled)
-			select new { Application = application, offering.StandardId };
+			select new { Application = application, offering.StandardId, offering.MediumId };
 		var standardQuery = (await standards.GetQueryableAsync()).Where(standard => standard.TenantId == tenantId);
 
 		var rows = await executor.ToListAsync(studentQuery
-			.Where(student => student.AcademicMediumId == academicMediumId && Enumerable.Contains(studentIds, student.Id))
+			.Where(student => student.AcademicYearId == academicYearId && Enumerable.Contains(studentIds, student.Id))
 			.Select(student => new
 			{
 				student.Id,
@@ -49,14 +49,16 @@ public class TransportRequestStudentIdentityReader(
 				Standard = student.Standard != null ? student.Standard.Name : null,
 				ApplicationNumber = !student.GrNo.HasValue && (student.GrNumber == null || student.GrNumber == "")
 					? (from candidate in admissionQuery
-					   where candidate.Application.StudentId == student.Id || candidate.Application.EnrolledStudentId == student.Id
+					   where candidate.MediumId == student.AcademicMediumId &&
+						   (candidate.Application.StudentId == student.Id || candidate.Application.EnrolledStudentId == student.Id)
 					   orderby candidate.Application.CreationTime descending, candidate.Application.Id
 					   select candidate.Application.ApplicationNumber).FirstOrDefault()
 					: null,
 				IntendedStandard = student.Standard == null
 					? (from candidate in admissionQuery
 					   join standard in standardQuery on candidate.StandardId equals standard.Id
-					   where candidate.Application.StudentId == student.Id || candidate.Application.EnrolledStudentId == student.Id
+						   where candidate.MediumId == student.AcademicMediumId &&
+							   (candidate.Application.StudentId == student.Id || candidate.Application.EnrolledStudentId == student.Id)
 					   orderby candidate.Application.CreationTime descending, candidate.Application.Id
 					   select standard.Name).FirstOrDefault()
 					: null

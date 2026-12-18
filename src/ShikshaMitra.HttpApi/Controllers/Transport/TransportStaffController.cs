@@ -20,7 +20,7 @@ namespace ShikshaMitra.Controllers.Transport;
 [Route("api/transport/staff")]
 public class TransportStaffController(
 	ITransportStaffAppService staffAppService,
-	ITransportStaffDocumentsAppService documents) : AbpController
+	ITransportStaffDocumentsAppService documents, ITransportAcademicScope academicScope) : AbpController
 {
 	[HttpGet]
 	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
@@ -78,19 +78,19 @@ public class TransportStaffController(
 
 	[HttpGet("{staffId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
-	public async Task<Result<TransportStaffDto>> GetStaffById(Guid staffId, [FromQuery] Guid academicMediumId)
+	public async Task<Result<TransportStaffDto>> GetStaffById(Guid staffId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var staff = await staffAppService.GetAsync(staffId, academicMediumId);
+		var staff = await staffAppService.GetAsync(staffId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(staff);
 	}
 
 	[HttpPost]
 	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
 	public async Task<Result<TransportStaffDto>> CreateStaff(
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] CreateUpdateTransportStaffDto input)
 	{
-		var staff = await staffAppService.CreateAsync(academicMediumId, input);
+		var staff = await staffAppService.CreateAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(staff);
 	}
 
@@ -98,10 +98,10 @@ public class TransportStaffController(
 	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
 	public async Task<Result<TransportStaffDto>> UpdateStaff(
 		Guid staffId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] CreateUpdateTransportStaffDto input)
 	{
-		var staff = await staffAppService.UpdateAsync(staffId, academicMediumId, input);
+		var staff = await staffAppService.UpdateAsync(staffId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(staff);
 	}
 
@@ -109,10 +109,10 @@ public class TransportStaffController(
 	[Authorize(ShikshaMitraSubModulePermissions.TransportStaffManagement)]
 	public async Task<Result<TransportStaffDto>> ChangeStaffStatus(
 		Guid staffId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] ChangeTransportStaffStatusDto input)
 	{
-		var staff = await staffAppService.ChangeStatusAsync(staffId, academicMediumId, input);
+		var staff = await staffAppService.ChangeStatusAsync(staffId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(staff);
 	}
 }

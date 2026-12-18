@@ -48,10 +48,26 @@ public class TransportAttendanceValidation_Tests
 	}
 
 	[Fact]
-	public void Rejects_unspecified_scope_unsupported_actions_and_unconfirmed_closure()
+	public void Scope_requires_the_academic_year_and_allows_an_optional_legacy_medium()
 	{
-		new TransportAttendanceScopeValidator().Validate(new TransportAttendanceScope()).Errors.Count.ShouldBe(2);
+		var validator = new TransportAttendanceScopeValidator();
+		var scope = new TransportAttendanceScope();
+		validator.Validate(scope).Errors.Select(error => error.PropertyName)
+			.ShouldBe([nameof(scope.AcademicYearId)]);
 
+		scope.AcademicYearId = Guid.NewGuid();
+		validator.Validate(scope).IsValid.ShouldBeTrue();
+
+		scope.AcademicMediumId = Guid.NewGuid();
+		validator.Validate(scope).IsValid.ShouldBeTrue();
+
+		scope.AcademicYearId = Guid.Empty;
+		validator.Validate(scope).IsValid.ShouldBeFalse();
+	}
+
+	[Fact]
+	public void Rejects_unsupported_actions_and_unconfirmed_closure()
+	{
 		var mark = new MarkTransportAttendanceDto
 		{
 			Version = "version",

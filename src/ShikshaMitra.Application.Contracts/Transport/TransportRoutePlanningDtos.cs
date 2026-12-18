@@ -116,12 +116,12 @@ public class SaveTransportScheduledTripDto
 
 public interface ITransportRoutePlanningAppService : IApplicationService
 {
-	Task<TransportRouteDto> CreateDraftAsync(Guid academicMediumId, TransportRouteDraftDto input);
-	Task<TransportRouteDto> UpdateDraftDetailsAsync(Guid routeId, Guid academicMediumId, TransportRouteDraftDto input);
-	Task<TransportRoutePlanningDto> GetPlanningAsync(Guid routeId, Guid academicMediumId);
-	Task<TransportRoutePlanningDto> PublishAsync(Guid routeId, Guid academicMediumId);
-	Task<TransportScheduledTripDto> SaveTripAsync(Guid routeId, Guid academicMediumId, SaveTransportScheduledTripDto input, Guid? tripId = null);
-	Task DeleteDraftTripAsync(Guid routeId, Guid academicMediumId, Guid tripId);
-	Task<IReadOnlyList<TransportRouteStopOptionDto>> GetStopOptionsAsync(Guid academicMediumId, string? search);
-	Task<TransportStopSchoolOriginDto?> GetSchoolLocationAsync(Guid academicMediumId);
+	Task<TransportRouteDto> CreateDraftAsync(Guid academicYearId, TransportRouteDraftDto input);
+	Task<TransportRouteDto> UpdateDraftDetailsAsync(Guid routeId, Guid academicYearId, TransportRouteDraftDto input);
+	Task<TransportRoutePlanningDto> GetPlanningAsync(Guid routeId, Guid academicYearId);
+	Task<TransportRoutePlanningDto> PublishAsync(Guid routeId, Guid academicYearId);
+	Task<TransportScheduledTripDto> SaveTripAsync(Guid routeId, Guid academicYearId, SaveTransportScheduledTripDto input, Guid? tripId = null);
+	Task DeleteDraftTripAsync(Guid routeId, Guid academicYearId, Guid tripId);
+	Task<IReadOnlyList<TransportRouteStopOptionDto>> GetStopOptionsAsync(Guid academicYearId, string? search);
+	Task<TransportStopSchoolOriginDto?> GetSchoolLocationAsync(Guid academicYearId);
 }

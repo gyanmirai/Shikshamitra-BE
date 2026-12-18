@@ -79,6 +79,8 @@ public class ShikshaMitraPermissionDefinitionProvider : PermissionDefinitionProv
 					L("Permission:Transport.Attendance.View"), multiTenancySide: MultiTenancySides.Tenant);
 				submodule.AddChild(ShikshaMitraSubmodulePermissions.Transport.Attendance.Add,
 					L("Permission:Transport.Attendance.Add"), multiTenancySide: MultiTenancySides.Tenant);
+				submodule.AddChild(ShikshaMitraSubmodulePermissions.Transport.Attendance.OfficeScopeView,
+					L("Permission:Transport.Attendance.OfficeScope.View"), multiTenancySide: MultiTenancySides.Tenant);
 			}
 			if (submodulePermission == ShikshaMitraSubModulePermissions.TransportStaffManagement)
 			{

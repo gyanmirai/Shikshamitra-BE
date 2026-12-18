@@ -19,7 +19,7 @@ namespace ShikshaMitra.Controllers.Transport;
 [ApiController]
 [Authorize]
 [Route("api/transport/vehicles")]
-public class TransportVehiclesController(ITransportVehicleAppService vehicleAppService) : AbpController
+public class TransportVehiclesController(ITransportVehicleAppService vehicleAppService, ITransportAcademicScope academicScope) : AbpController
 {
 	[HttpGet]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
@@ -39,9 +39,9 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 
 	[HttpGet("{vehicleId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
-	public async Task<Result<TransportVehicleDto>> GetVehicle(Guid vehicleId, [FromQuery] Guid academicMediumId)
+	public async Task<Result<TransportVehicleDto>> GetVehicle(Guid vehicleId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var vehicle = await vehicleAppService.GetAsync(vehicleId, academicMediumId);
+		var vehicle = await vehicleAppService.GetAsync(vehicleId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(vehicle);
 	}
 
@@ -58,10 +58,10 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
 	[Authorize(ShikshaMitraSubmodulePermissions.Transport.VehicleManagement.Add)]
 	public async Task<Result<TransportVehicleDto>> CreateVehicle(
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] RegisterTransportVehicleDto input)
 	{
-		var vehicle = await vehicleAppService.CreateAsync(academicMediumId, input);
+		var vehicle = await vehicleAppService.CreateAsync(await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(vehicle);
 	}
 
@@ -69,10 +69,10 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
 	public async Task<Result<TransportVehicleDto>> UpdateVehicle(
 		Guid vehicleId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] CreateUpdateTransportVehicleDto input)
 	{
-		var vehicle = await vehicleAppService.UpdateAsync(vehicleId, academicMediumId, input);
+		var vehicle = await vehicleAppService.UpdateAsync(vehicleId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(vehicle);
 	}
 
@@ -80,18 +80,18 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
 	public async Task<Result<TransportVehicleDto>> ChangeVehicleStatus(
 		Guid vehicleId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] ChangeTransportVehicleStatusDto input)
 	{
-		var vehicle = await vehicleAppService.ChangeStatusAsync(vehicleId, academicMediumId, input);
+		var vehicle = await vehicleAppService.ChangeStatusAsync(vehicleId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(vehicle);
 	}
 
 	[HttpGet("{vehicleId}/documents")]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
-	public async Task<Result<List<TransportVehicleDocumentDto>>> GetDocuments(Guid vehicleId, [FromQuery] Guid academicMediumId)
+	public async Task<Result<List<TransportVehicleDocumentDto>>> GetDocuments(Guid vehicleId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var documents = await vehicleAppService.GetDocumentsAsync(vehicleId, academicMediumId);
+		var documents = await vehicleAppService.GetDocumentsAsync(vehicleId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(documents);
 	}
 
@@ -100,12 +100,12 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
 	public async Task<Result<TransportVehicleDocumentDto>> UploadDocument(
 		Guid vehicleId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromForm] TransportVehicleDocumentUploadRequest request)
 	{
 		var document = await vehicleAppService.UploadDocumentAsync(
 			vehicleId,
-			academicMediumId,
+			await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId),
 			await ToDocumentUploadDtoAsync(request));
 		return Result.Success(document);
 	}
@@ -116,30 +116,30 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 	public async Task<Result<TransportVehicleDocumentDto>> ReplaceDocument(
 		Guid vehicleId,
 		Guid documentId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromForm] TransportVehicleDocumentUploadRequest request)
 	{
 		var document = await vehicleAppService.UpdateDocumentAsync(
 			vehicleId,
 			documentId,
-			academicMediumId,
+			await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId),
 			await ToDocumentUploadDtoAsync(request));
 		return Result.Success(document);
 	}
 
 	[HttpGet("{vehicleId}/documents/{documentId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
-	public async Task<IActionResult> DownloadDocument(Guid vehicleId, Guid documentId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DownloadDocument(Guid vehicleId, Guid documentId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var document = await vehicleAppService.DownloadDocumentAsync(vehicleId, documentId, academicMediumId);
+		var document = await vehicleAppService.DownloadDocumentAsync(vehicleId, documentId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return File(document.Content, document.ContentType, document.FileName);
 	}
 
 	[HttpDelete("{vehicleId}/documents/{documentId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
-	public async Task<IActionResult> DeleteDocument(Guid vehicleId, Guid documentId, [FromQuery] Guid academicMediumId)
+	public async Task<IActionResult> DeleteDocument(Guid vehicleId, Guid documentId, [FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		await vehicleAppService.DeleteDocumentAsync(vehicleId, documentId, academicMediumId);
+		await vehicleAppService.DeleteDocumentAsync(vehicleId, documentId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return NoContent();
 	}
 
@@ -147,10 +147,10 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
 	public async Task<Result<TransportVehicleComplianceDto>> SaveCompliance(
 		Guid vehicleId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] TransportVehicleComplianceDto input)
 	{
-		var compliance = await vehicleAppService.SaveComplianceAsync(vehicleId, academicMediumId, input);
+		var compliance = await vehicleAppService.SaveComplianceAsync(vehicleId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(compliance);
 	}
 
@@ -169,12 +169,12 @@ public class TransportVehiclesController(ITransportVehicleAppService vehicleAppS
 	[Authorize(ShikshaMitraSubModulePermissions.VehicleManagement)]
 	public async Task<Result<TransportVehicleMaintenanceRecordDto>> AddMaintenanceRecord(
 		Guid vehicleId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid academicYearId, [FromQuery] Guid academicMediumId,
 		[FromForm] TransportVehicleMaintenanceRecordRequest request)
 	{
 		var record = await vehicleAppService.AddMaintenanceRecordAsync(
 			vehicleId,
-			academicMediumId,
+			await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId),
 			await ToMaintenanceDtoAsync(request));
 		return Result.Success(record);
 	}

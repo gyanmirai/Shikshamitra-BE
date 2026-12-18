@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
@@ -19,6 +20,7 @@ namespace ShikshaMitra.Transport.Notifications;
 [RemoteService(false), ExposeServices(typeof(INotificationDueSource), typeof(INotificationSourceAdapter))]
 public sealed class TransportComplianceNotificationSource(ICurrentTenant tenant, NotificationSchoolTimeZone schoolZone,
 	IRepository<TransportVehicleCompliance, Guid> compliance, IRepository<TransportVehicle, Guid> vehicles,
+	IRepository<AcademicYear, Guid> years,
 	IRepository<EducationMedium, Guid> mediums, IRepository<EducationBoard, Guid> boards,
 	IRepository<NotificationRule, Guid> rules, TransportOfficeRecipients office, TransportNotificationEvidence evidence,
 	IAsyncQueryableExecuter queries) : INotificationDueSource, INotificationSourceAdapter, ITransientDependency
@@ -88,15 +90,27 @@ public sealed class TransportComplianceNotificationSource(ICurrentTenant tenant,
 
 	private async Task<IQueryable<ComplianceDate>> QueryAsync(Guid tenantId)
 	{
-		var records = from item in await compliance.GetQueryableAsync()
+		var eligible = from item in await compliance.GetQueryableAsync()
 			join vehicle in await vehicles.GetQueryableAsync() on item.VehicleId equals vehicle.Id
+			where item.TenantId == tenantId && !item.IsDeleted && vehicle.TenantId == tenantId && !vehicle.IsDeleted &&
+				vehicle.Status != TransportVehicleStatus.Inactive &&
+				(item.AcademicYearId.HasValue ? vehicle.AcademicYearId == item.AcademicYearId :
+				 !vehicle.AcademicYearId.HasValue && vehicle.AcademicMediumId == item.AcademicMediumId)
+			select new { item.Id, item.InsuranceExpiryDate, item.PucExpiryDate, item.FitnessExpiryDate,
+				item.AcademicYearId, item.AcademicMediumId, VehicleNumber = vehicle.RegistrationNo };
+		var yearRecords = from item in eligible
+			join year in await years.GetQueryableAsync() on item.AcademicYearId equals (Guid?)year.Id
+			where year.TenantId == tenantId && !year.IsDeleted
+			select new { item.Id, item.InsuranceExpiryDate, item.PucExpiryDate, item.FitnessExpiryDate,
+				YearId = year.Id, BoardId = (Guid?)null, MediumId = (Guid?)null, item.VehicleNumber };
+		var legacyRecords = from item in eligible
 			join medium in await mediums.GetQueryableAsync() on item.AcademicMediumId equals medium.Id
 			join board in await boards.GetQueryableAsync() on medium.EducationBoardId equals board.Id
-			where item.TenantId == tenantId && !item.IsDeleted && vehicle.TenantId == tenantId && !vehicle.IsDeleted &&
-				vehicle.Status != TransportVehicleStatus.Inactive && vehicle.AcademicMediumId == item.AcademicMediumId &&
-				medium.TenantId == tenantId && !medium.IsDeleted && board.TenantId == tenantId && !board.IsDeleted
-			select new { item.Id, item.InsuranceExpiryDate, item.PucExpiryDate, item.FitnessExpiryDate, YearId = board.AcademicYearId,
-				BoardId = board.Id, MediumId = medium.Id, VehicleNumber = vehicle.RegistrationNo };
+			where !item.AcademicYearId.HasValue && medium.TenantId == tenantId && !medium.IsDeleted &&
+				board.TenantId == tenantId && !board.IsDeleted
+			select new { item.Id, item.InsuranceExpiryDate, item.PucExpiryDate, item.FitnessExpiryDate,
+				YearId = board.AcademicYearId, BoardId = (Guid?)board.Id, MediumId = (Guid?)medium.Id, item.VehicleNumber };
+		var records = yearRecords.Concat(legacyRecords);
 		return records.Where(x => x.InsuranceExpiryDate.HasValue)
 			.Select(x => new ComplianceDate { Id = x.Id, Kind = 1, Expiry = x.InsuranceExpiryDate!.Value, YearId = x.YearId, BoardId = x.BoardId, MediumId = x.MediumId, VehicleNumber = x.VehicleNumber })
 			.Concat(records.Where(x => x.PucExpiryDate.HasValue)
@@ -121,8 +135,8 @@ public sealed class TransportComplianceNotificationSource(ICurrentTenant tenant,
 		public int Kind { get; init; }
 		public DateTime Expiry { get; init; }
 		public Guid YearId { get; init; }
-		public Guid BoardId { get; init; }
-		public Guid MediumId { get; init; }
+		public Guid? BoardId { get; init; }
+		public Guid? MediumId { get; init; }
 		public string VehicleNumber { get; init; } = string.Empty;
 		internal NotificationSourceScopeDto Scope => new(YearId, BoardId, MediumId);
 	}

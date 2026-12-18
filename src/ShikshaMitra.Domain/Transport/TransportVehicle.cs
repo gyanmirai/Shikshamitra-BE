@@ -8,6 +8,14 @@ public class TransportVehicle : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
+	public Guid? AcademicYearId { get; private set; }
+
+	public void SetAcademicYear(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty || (AcademicYearId.HasValue && AcademicYearId != academicYearId))
+			throw new ArgumentException("The academic year is invalid or has already been assigned.", nameof(academicYearId));
+		AcademicYearId = academicYearId;
+	}
 	public string RegistrationNo { get; private set; } = string.Empty;
 	public string VehicleNo { get; private set; } = string.Empty;
 	public string? VehicleName { get; private set; }
@@ -110,8 +118,10 @@ public class TransportVehicle : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public void SetRegistrationOwnership(TransportVehicleOwnershipType ownershipType, TransportProvider? provider, string? registeredOwnerName)
 	{
 		if ((ownershipType == TransportVehicleOwnershipType.ThirdParty) != (provider != null) ||
-			(provider != null && (provider.AcademicMediumId != AcademicMediumId || provider.TenantId != TenantId)))
-			throw new ArgumentException("Select a transport provider in the vehicle's academic medium for third-party ownership.", nameof(provider));
+			(provider != null && (provider.TenantId != TenantId || (AcademicYearId.HasValue
+				? provider.AcademicYearId != AcademicYearId
+				: provider.AcademicYearId.HasValue || provider.AcademicMediumId != AcademicMediumId))))
+			throw new ArgumentException("Select a transport provider in the vehicle's academic year for third-party ownership.", nameof(provider));
 
 		OwnershipType = ownershipType;
 		TransportProviderId = provider?.Id;

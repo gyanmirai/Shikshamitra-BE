@@ -13,6 +13,14 @@ public class TransportServiceType : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	private const string PreviousNamesProperty = "PreviousMaintenanceNames";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
+	public Guid? AcademicYearId { get; private set; }
+
+	public void SetAcademicYear(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty || (AcademicYearId.HasValue && AcademicYearId != academicYearId))
+			throw new ArgumentException("The academic year is invalid or has already been assigned.", nameof(academicYearId));
+		AcademicYearId = academicYearId;
+	}
 	public string Name { get; private set; } = string.Empty;
 	public string? Description { get; private set; }
 	public int? DefaultServiceIntervalDays { get; private set; }

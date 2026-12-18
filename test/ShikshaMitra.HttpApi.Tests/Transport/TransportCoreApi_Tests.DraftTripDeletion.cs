@@ -75,9 +75,9 @@ public partial class TransportCoreApi_Tests
 		var otherRoute = await CreatePlanningDraftForDeletionAsync(scope);
 		using var wrongRoute = await Client.DeleteAsync($"{otherRoute}/scheduled-trips/{trip.Id}{scope}");
 		wrongRoute.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-		var anotherMediumId = await GetOtherMediumIdAsync(Factory.SeededMediumId);
-		using var wrongMedium = await Client.DeleteAsync($"{route}/scheduled-trips/{trip.Id}?academicMediumId={anotherMediumId}");
-		wrongMedium.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		var anotherYearId = await CreateOtherTransportYearAsync();
+		using var wrongYear = await Client.DeleteAsync($"{route}/scheduled-trips/{trip.Id}?academicYearId={anotherYearId}");
+		wrongYear.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
 		using var editor = CreateClientAs(Guid.Parse(TestAuthHandler.TestUserId));
 		editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
@@ -134,9 +134,13 @@ public partial class TransportCoreApi_Tests
 		{
 			var assignments = testScope.ServiceProvider.GetRequiredService<IRepository<TransportMemberRouteAssignment, Guid>>();
 			var links = testScope.ServiceProvider.GetRequiredService<IRepository<TransportLegacyTripLink, Guid>>();
-			await assignments.InsertAsync(new TransportMemberRouteAssignment(assignmentId, tenantId, mediumId, Guid.NewGuid(),
-				routeId, stopId, null, DateTime.UtcNow.Date, 250m, "Scope fixture"));
-			await links.InsertAsync(new TransportLegacyTripLink(Guid.NewGuid(), tenantId, mediumId, assignmentId, trip.Id, "Pickup"));
+			var assignment = new TransportMemberRouteAssignment(assignmentId, tenantId, mediumId, Guid.NewGuid(),
+				routeId, stopId, null, DateTime.UtcNow.Date, 250m, "Scope fixture");
+			assignment.SetAcademicYear(Factory.SeededAcademicYearId);
+			await assignments.InsertAsync(assignment);
+			var link = new TransportLegacyTripLink(Guid.NewGuid(), tenantId, mediumId, assignmentId, trip.Id, "Pickup");
+			link.SetAcademicYear(Factory.SeededAcademicYearId);
+			await links.InsertAsync(link);
 			await unit.CompleteAsync();
 		}
 

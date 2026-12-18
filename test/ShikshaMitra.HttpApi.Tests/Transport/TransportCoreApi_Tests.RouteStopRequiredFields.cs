@@ -92,6 +92,7 @@ public partial class TransportCoreApi_Tests
 			using var unit = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var legacy = new TransportRoute(legacyId, tenantId, mediumId, name, $"TR{legacyId:N}"[..10], "",
 				0, null, null, "", "", null, null, null, null);
+			legacy.SetAcademicYear(Factory.SeededAcademicYearId);
 			legacy.SetProperty("CreatedInTransportPlanner", true);
 			await services.ServiceProvider.GetRequiredService<IRepository<TransportRoute, Guid>>().InsertAsync(legacy);
 			await unit.CompleteAsync();

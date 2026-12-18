@@ -11,6 +11,7 @@ public class TransportMemberRouteAssignmentConfiguration : IEntityTypeConfigurat
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportMemberRouteAssignments", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportMemberRouteAssignment_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.MemberId).IsRequired();

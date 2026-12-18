@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Students;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp.DependencyInjection;
@@ -16,7 +17,8 @@ namespace ShikshaMitra.Transport.Notifications;
 
 public sealed class TransportNotificationEvidence(ICurrentTenant tenant, ITenantStore tenants,
 	IStudentRepository students, IRepository<EducationMedium, Guid> mediums,
-	IRepository<EducationBoard, Guid> boards, IAsyncQueryableExecuter queries) : ITransientDependency
+	IRepository<EducationBoard, Guid> boards, IRepository<AcademicYear, Guid> years,
+	IAsyncQueryableExecuter queries) : ITransientDependency
 {
 	internal async Task<NotificationSourceScopeDto?> StudentScopeAsync(Guid tenantId, Guid studentId, Guid mediumId,
 		Guid? yearId, CancellationToken token)
@@ -39,6 +41,15 @@ public sealed class TransportNotificationEvidence(ICurrentTenant tenant, ITenant
 				board.TenantId == tenantId && !board.IsDeleted
 			select new NotificationSourceScopeDto(board.AcademicYearId, board.Id, medium.Id);
 		return await queries.FirstOrDefaultAsync(query, token);
+	}
+
+	internal async Task<NotificationSourceScopeDto?> OperationalScopeAsync(Guid tenantId, Guid? yearId,
+		Guid mediumId, CancellationToken token)
+	{
+		if (tenant.Id != tenantId) return null;
+		if (!yearId.HasValue) return await MediumScopeAsync(tenantId, mediumId, token);
+		return await queries.AnyAsync((await years.GetQueryableAsync()).Where(x => x.Id == yearId.Value &&
+			x.TenantId == tenantId && !x.IsDeleted), token) ? new NotificationSourceScopeDto(yearId) : null;
 	}
 
 	internal async Task<NotificationSourceSnapshot> SnapshotAsync(NotificationIntentContext context,

@@ -16,6 +16,7 @@
         "Permission:Transport.Attendance": "Transport Attendance",
         "Permission:Transport.Attendance.View": "View transport attendance",
         "Permission:Transport.Attendance.Add": "Record transport attendance",
+        "Permission:Transport.Attendance.OfficeScope.View": "Transport attendance office scope",
         "TR:Attendance:110001": "This attendance action is unavailable. Refresh the trip and check the current status.",
         "TR:Attendance:110002": "Resolve all attendance exceptions and confirm the bus is empty before closing the trip.",
         "TR:Attendance:110003": "Check the published trip times and stops. The trip needs at least one active rider stop and all scheduled stops must be active.",

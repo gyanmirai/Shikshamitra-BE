@@ -29,7 +29,7 @@ public class TransportRouteEndpointResolver(IRepository<TransportStop, Guid> sto
 	public Task<TransportSchoolPinDto?> GetSchoolPinAsync(Guid? tenantId) =>
 		TransportSchoolLocationAppService.ReadSavedPinAsync(settings, tenantId ?? throw new AbpAuthorizationException());
 
-	public async Task<TransportRouteEndpoints> ResolveAsync(Guid? tenantId, Guid academicMediumId, string? direction,
+	public async Task<TransportRouteEndpoints> ResolveAsync(Guid? tenantId, Guid academicYearId, string? direction,
 		TransportRouteEndpointsDto input, TransportRoute? previous)
 	{
 		var pickup = direction is "Pickup" or "Both";
@@ -46,7 +46,7 @@ public class TransportRouteEndpointResolver(IRepository<TransportStop, Guid> sto
 			.Select(point => point!.StopId!.Value).Distinct().ToArray();
 		var activeStops = stopIds.Length == 0
 			? new Dictionary<Guid, TransportStop>()
-			: (await stops.GetListAsync(stop => stop.TenantId == tenantId && stop.AcademicMediumId == academicMediumId
+			: (await stops.GetListAsync(stop => stop.TenantId == tenantId && stop.AcademicYearId == academicYearId
 				&& stop.Status == TransportRecordStatus.Active && Enumerable.Contains(stopIds, stop.Id))).ToDictionary(stop => stop.Id);
 		var hasSchoolGate = selected.Any(point => point?.Source == "School")
 			&& await GetSchoolPinAsync(tenantId) is not null;

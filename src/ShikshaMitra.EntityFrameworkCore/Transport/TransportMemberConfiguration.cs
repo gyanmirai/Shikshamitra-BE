@@ -11,6 +11,7 @@ public class TransportMemberConfiguration : IEntityTypeConfiguration<TransportMe
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportMembers", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportMember_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.MemberType).IsRequired();

@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Transport.Notifications;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -406,6 +407,7 @@ public class TransportRouteAppService(
 			input.Remarks);
 
 		await assignmentRepository.InsertAsync(assignment, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportStaffNotificationCapture>().CaptureAssignmentAsync(assignment.Id);
 		return (await MapAssignmentsAsync([assignment])).Single();
 	}
 

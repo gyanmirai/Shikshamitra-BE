@@ -242,7 +242,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				dispatch.TenantId == owner.TenantId && !dispatch.IsDeleted && revision.TenantId == owner.TenantId &&
 				!revision.IsDeleted &&
 				((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource &&
-					item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource) ||
+					item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource &&
+					item.SourceType != TransportNotificationEventKeys.Source) ||
 					(owner.IsVerifiedPortalAccount && revision.RecipientKind == "Guardian")) &&
 				(item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
 					(revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&

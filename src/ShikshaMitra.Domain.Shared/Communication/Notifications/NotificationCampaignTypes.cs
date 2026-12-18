@@ -11,16 +11,19 @@ public static class NotificationCampaignTypes
 	public const string StudentNormalized = "studentnotification";
 	public const string Finance = "FinanceNotification";
 	public const string FinanceNormalized = "financenotification";
+	public const string Transport = "TransportNotification";
+	public const string TransportNormalized = "transportnotification";
 
 	public static string? ForModule(CommunicationSourceModule module) => module switch
 	{
 		CommunicationSourceModule.Academic => Academic,
 		CommunicationSourceModule.Student => Student,
 		CommunicationSourceModule.Finance => Finance,
+		CommunicationSourceModule.Transport => Transport,
 		_ => null
 	};
 
 	public static bool IsWorkflowOwned(string? value) => value?.Trim().ToLowerInvariant() is
-		AcademicNormalized or StudentNormalized or FinanceNormalized;
+		AcademicNormalized or StudentNormalized or FinanceNormalized or TransportNormalized;
 	public static bool IsAcademic(string? value) => string.Equals(value?.Trim(), Academic, StringComparison.OrdinalIgnoreCase);
 }

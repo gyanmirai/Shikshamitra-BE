@@ -55,10 +55,14 @@ public partial class CommunicationAudienceResolver
 			return result;
 		}
 
-		// Staff assignment expansion is permitted for senders who may address the complete year.
-		if (includesStaff && !scope.HasAcademicYearWideScope(year))
+		// Staff selection expands to whole organizations, so a sender must cover each selected stage.
+		if (includesStaff && !scope.HasAcademicYearWideScope(year) &&
+			mediumStages.Where(stage => selectedStages.Contains(stage.Id)).Any(stage =>
+				!scope.WildcardMediumBoardIds.Contains(stage.BoardId) &&
+				!scope.WildcardMediumStageMediumIds.Contains(stage.MediumId) &&
+				!scope.WildcardStandardMediumStageIds.Contains(stage.Id)))
 		{
-			result.BlockingIssues.Add("Staff announcements require access to the full academic year.");
+			result.BlockingIssues.Add("Staff announcements require access to every selected organization.");
 			return result;
 		}
 
@@ -98,6 +102,11 @@ public partial class CommunicationAudienceResolver
 			{
 				var group = auto.StaffType == "Teaching" ? EmployeeGroupType.Teaching : EmployeeGroupType.NonTeaching;
 				staff = staff.Where(employee => employee.EmployeeGroup == group);
+			}
+			if (auto.StaffRoleIds.Count > 0)
+			{
+				var staffRoleIds = auto.StaffRoleIds.Distinct().ToArray();
+				staff = staff.Where(employee => Enumerable.Contains(staffRoleIds, employee.RoleId));
 			}
 			var ids = await _queries.ToListAsync(staff.Select(employee => employee.Id));
 			result.FilterMatchedCount += ids.Count;

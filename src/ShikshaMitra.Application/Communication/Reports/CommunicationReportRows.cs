@@ -23,7 +23,7 @@ public class CommunicationReportRows(
 
 	private static readonly CommunicationReportColumn[] AnnouncementColumns =
 	[
-		Column("Id", "Announcement ID"), Column("Title", "Title"), Column("Type", "Announcement type"),
+		Column("Title", "Title"), Column("Type", "Announcement type"),
 		Column("Priority", "Priority"), Column("Status", "Announcement status"),
 		Column("Audience", "Audience mode"), Column("AudienceSummary", "Audience summary"), Column("Channels", "Channels"),
 		Column("Scheduled", "Scheduled at"), Column("Published", "Published at"), Column("Due", "Due at"),
@@ -32,7 +32,7 @@ public class CommunicationReportRows(
 
 	private static readonly CommunicationReportColumn[] ScheduleColumns =
 	[
-		Column("Id", "Schedule ID"), Column("Occurrence", "Occurrence ID"), Column("Title", "Title"),
+		Column("Title", "Title"),
 		Column("Category", "Category"), Column("Start", "Start at"), Column("End", "End at"),
 		Column("AllDay", "All day"), Column("TimeZone", "Time zone"), Column("Status", "Schedule state"),
 		Column("Organizer", "Organizer"), Column("Mode", "Location mode"), Column("Venue", "Room or venue"),
@@ -41,13 +41,14 @@ public class CommunicationReportRows(
 
 	private static readonly CommunicationReportColumn[] GroupColumns =
 	[
-		Column("Id", "Group ID"), Column("GroupName", "Group name"), Column("Description", "Description"),
+		Column("GroupName", "Group name"), Column("Description", "Description"),
 		Column("Year", "Academic year"), Column("Total", "Total members", "number"),
 		Column("Students", "Student members", "number"), Column("Staff", "Staff members", "number"),
 		Column("Created", "Created at"), Column("Modified", "Last modified at")
 	];
 
-	internal async Task<CommunicationReportPreview> BuildAsync(CommunicationReportRequest input, AcademicYear year, bool export = false)
+	internal async Task<(CommunicationReportPreview Preview, Guid[] ScheduleIds)> BuildAsync(
+		CommunicationReportRequest input, AcademicYear year, bool export = false)
 	{
 		var skip = export ? 0 : (input.Page - 1) * input.PageSize;
 		var take = export ? CommunicationReportCatalog.ExportRowLimit : input.PageSize;
@@ -60,12 +61,12 @@ public class CommunicationReportRows(
 				SkipCount = skip, MaxResultCount = take
 			}, filters);
 			CheckLimit(data.TotalCount, export);
-			return Result(AnnouncementColumns, data.TotalCount, data.Items.Select(AnnouncementRow));
+			return Result(AnnouncementColumns, data.TotalCount, data.Items.Select(AnnouncementRow), []);
 		}
 		if (input.ReportType == CommunicationReportCatalog.Groups)
 		{
 			var (total, directory) = await groups.ReadReportDirectoryAsync(year.Id, filters.Search, skip, take, export);
-			return Result(GroupColumns, checked((int)total), directory.Select(row => GroupRow(row, year.Name)));
+			return Result(GroupColumns, checked((int)total), directory.Select(row => GroupRow(row, year.Name)), []);
 		}
 
 		var kind = CommunicationReportCatalog.ScheduleKind(input.ReportType);
@@ -74,11 +75,13 @@ public class CommunicationReportRows(
 		var page = occurrences.Skip(skip).Take(take).ToList();
 		var organizerNames = await schedules.OrganizerNamesAsync(page.Select(row => row.Organizer).Distinct().ToArray());
 		var categories = await CategoryNamesAsync(page);
-		return Result(ScheduleColumns, occurrences.Count, page.Select(row => ScheduleRow(row, organizerNames, categories)));
+		var scheduleIds = page.Select(row => row.Id).Distinct().ToArray();
+		return Result(ScheduleColumns, occurrences.Count, page.Select(row => ScheduleRow(row, organizerNames, categories)), scheduleIds);
 
-		CommunicationReportPreview Result(CommunicationReportColumn[] columns, int count, IEnumerable<Dictionary<string, string?>> rows) =>
-			new(input.ReportType, year.Name, count, input.Page, input.PageSize, columns, rows.ToList(),
-				filters, CommunicationReportCatalog.AppliedFilters(filters));
+		(CommunicationReportPreview Preview, Guid[] ScheduleIds) Result(CommunicationReportColumn[] columns, int count,
+			IEnumerable<Dictionary<string, string?>> rows, Guid[] ids) =>
+			(new(input.ReportType, year.Name, count, input.Page, input.PageSize, columns, rows.ToList(),
+				filters, CommunicationReportCatalog.AppliedFilters(filters)), ids);
 	}
 
 	private async Task<Dictionary<Guid, string>> CategoryNamesAsync(IReadOnlyList<ScheduleReportRow> rows)
@@ -95,7 +98,7 @@ public class CommunicationReportRows(
 
 	private static Dictionary<string, string?> AnnouncementRow(CommunicationCampaignDto item) => new()
 	{
-		["Id"] = item.Id.ToString(), ["Title"] = item.Title, ["Type"] = item.AnnouncementTypeName,
+		["Title"] = item.Title, ["Type"] = item.AnnouncementTypeName,
 		["Priority"] = item.PriorityName, ["Status"] = item.AnnouncementStatus,
 		["Audience"] = item.AudienceDefinition.AnnouncementAudienceMode switch
 		{
@@ -121,7 +124,7 @@ public class CommunicationReportRows(
 
 	private static Dictionary<string, string?> GroupRow(GroupDirectoryRow row, string academicYear) => new()
 	{
-		["Id"] = row.Group.Id.ToString(), ["GroupName"] = row.Group.Name, ["Description"] = row.Group.Description,
+		["GroupName"] = row.Group.Name, ["Description"] = row.Group.Description,
 		["Year"] = academicYear, ["Total"] = Number(row.Students + row.Staff), ["Students"] = Number(row.Students),
 		["Staff"] = Number(row.Staff), ["Created"] = SchoolTime(Utc(row.Group.CreationTime)),
 		["Modified"] = row.Group.LastModificationTime is { } changed ? SchoolTime(Utc(changed)) : null
@@ -135,7 +138,7 @@ public class CommunicationReportRows(
 		var end = form.AllDay ? row.Slot.End.AddTicks(-1) : row.Slot.End;
 		return new()
 		{
-			["Id"] = row.Id.ToString(), ["Occurrence"] = row.Slot.Key, ["Title"] = form.Title,
+			["Title"] = form.Title,
 			["Category"] = Guid.TryParse(form.Category, out var id) ? categories.GetValueOrDefault(id) : form.Category,
 			["Start"] = LocalTime(row.Slot.Start, zone, form.AllDay), ["End"] = LocalTime(end, zone, form.AllDay),
 			["AllDay"] = form.AllDay ? "Yes" : "No", ["TimeZone"] = form.TimeZone,

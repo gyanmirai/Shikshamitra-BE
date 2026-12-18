@@ -556,8 +556,11 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         await CheckRuleAccessAsync(group.GetRuleBasedStudentRules().Select(rule => rule.Field),
             group.GetRuleBasedEmployeeRules().Select(rule => rule.Field));
 
-        return new GroupAudienceMembers(await ResolveStudentMemberIdsAsync(group), await ResolveEmployeeMembersAsync(group));
+        return await ResolveAnnouncementGroupAudienceAsync(group);
     }
+
+    internal async Task<GroupAudienceMembers> ResolveAnnouncementGroupAudienceAsync(Group group) =>
+        new(await ResolveStudentMemberIdsAsync(group), await ResolveEmployeeMembersAsync(group));
 
     public async Task<bool> IsUserInGroupsAsync(Guid userId, List<Guid> groupIds)
     {

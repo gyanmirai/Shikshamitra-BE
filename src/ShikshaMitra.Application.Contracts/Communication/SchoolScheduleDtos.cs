@@ -40,6 +40,7 @@ public sealed class SchoolScheduleInput
 	public List<int> Reminders { get; set; } = [];
 	public List<CommunicationChannelType> Channels { get; set; } = [];
 	public AnnouncementChannelFormatDto? InboxFormat { get; set; }
+	public AnnouncementChannelFormatDto? EmailFormat { get; set; }
 	public List<SchoolScheduleAttachment> Attachments { get; set; } = [];
 }
 
@@ -64,6 +65,7 @@ public sealed record SchoolScheduleInvitee(Guid Id, Guid? UserId, string Name, b
 {
 	public string? Email { get; init; }
 	public Guid? EmailRecipientId { get; init; }
+	public Dictionary<string, string>? Personalization { get; init; }
 }
 public sealed record SchoolScheduleSlot(string Key, DateTimeOffset Start, DateTimeOffset End);
 public sealed record SchoolSchedulePreview(int Recipients, int Required, int Optional, string AudienceVersion,
@@ -78,7 +80,11 @@ public sealed record SchoolScheduleListItem(Guid Id, string Kind, string Title, 
 	public List<string> GroupNames { get; init; } = [];
 }
 public sealed record SchoolScheduleWorkspaceResult(List<SchoolScheduleListItem> Items, int TotalCount, Dictionary<string, int> Counts);
-public sealed record SchoolScheduleCalendarItem(Guid Id, string Title, string Kind, bool AllDay, SchoolScheduleSlot Date);
+public sealed record SchoolScheduleCalendarItem(Guid Id, string Title, string Kind, bool AllDay, SchoolScheduleSlot Date,
+	string State, bool Recurring, bool CanManage, string Version, int? Invitees, string? Location, string TimeZone)
+{
+	public List<string> GroupNames { get; init; } = [];
+}
 public sealed record SchoolScheduleRoom(Guid Id, string Name, string Status);
 public sealed record SchoolScheduleSuggestion(DateTime StartLocal, DateTime EndLocal, int Conflicts, int Unknown);
 public sealed record SchoolScheduleDetail(SchoolScheduleInput Form, string State, bool CanManage,

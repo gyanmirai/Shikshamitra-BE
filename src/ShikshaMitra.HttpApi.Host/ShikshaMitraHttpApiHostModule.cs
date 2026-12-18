@@ -112,6 +112,9 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 		var services = context.Services;
         Configure<AbpBackgroundWorkerOptions>(options => options.IsEnabled = configuration.GetValue<bool>("BackgroundWorkers:IsEnabled", true));
         Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobOptions>(options => options.IsJobExecutionEnabled = configuration.GetValue<bool>("BackgroundJobs:IsJobExecutionEnabled", true));
+		Configure<Volo.Abp.BackgroundJobs.AbpBackgroundJobWorkerOptions>(options =>
+			options.AddDedicatedWorker("ShikshaMitra:AnnouncementEmail", typeof(Application.Communication.AnnouncementEmailDeliveryArgs),
+				typeof(Application.Communication.AnnouncementEmailBatchArgs)));
 		Configure<AbpAuditingOptions>(options => options.Contributors.Add(new Diagnostics.PublicEmployeeApplicationLogProtection()));
 		Configure<Volo.Abp.OpenIddict.AbpOpenIddictClaimsPrincipalOptions>(options =>
 			options.ClaimsPrincipalHandlers.Add<ShikshaMitra.Controllers.StudentPortalSessionClaimsHandler>());

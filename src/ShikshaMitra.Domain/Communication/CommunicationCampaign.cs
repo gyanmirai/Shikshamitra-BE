@@ -56,12 +56,20 @@ public class CommunicationCampaign : FullAuditedAggregateRoot<Guid>, IMultiTenan
 			return "Deleted";
 
 		if (DeliveredCount > 0 || Status == CommunicationCampaignStatus.Sent ||
-			Status == CommunicationCampaignStatus.PartiallyFailed && PublishedAt.HasValue && hasSentAttempt)
+			PublishedAt.HasValue && hasSentAttempt)
 			return DueAt <= now ? "Completed" : "Delivered";
+
+		if (Status == CommunicationCampaignStatus.Failed ||
+			Status == CommunicationCampaignStatus.PartiallyFailed && QueuedCount == 0 ||
+			DueAt <= now && Status is (CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued or
+				CommunicationCampaignStatus.Sending or CommunicationCampaignStatus.PartiallyFailed))
+			return "Failed";
+		if (PublishedAt.HasValue && Status is (CommunicationCampaignStatus.Queued or CommunicationCampaignStatus.Sending or
+			CommunicationCampaignStatus.PartiallyFailed))
+			return "Sending";
 
 		return Status is CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued
 			or CommunicationCampaignStatus.Sending or CommunicationCampaignStatus.PartiallyFailed
-			or CommunicationCampaignStatus.Failed
 			? "Scheduled" : "Draft";
 	}
 

@@ -54,12 +54,11 @@ public class CommunicationReportExportJob(
 
 			job.MarkRunning(clock.Now);
 			await jobs.UpdateAsync(job, autoSave: true);
-			var report = await rows.BuildAsync(validated, year, export: true);
+			var (report, scheduleIds) = await rows.BuildAsync(validated, year, export: true);
 			if (CommunicationReportCatalog.IsSchedule(validated.ReportType))
 			{
-				var ids = report.Rows.Select(row => Guid.Parse(row["Id"]!)).Distinct().ToArray();
-				await schedules.EnsureManagedAsync(year.Id, ids);
-				job.ExtraProperties[CommunicationReportExportFile.ScheduleIds] = JsonSerializer.Serialize(ids);
+				await schedules.EnsureManagedAsync(year.Id, scheduleIds);
+				job.ExtraProperties[CommunicationReportExportFile.ScheduleIds] = JsonSerializer.Serialize(scheduleIds);
 			}
 
 			var label = CommunicationReportCatalog.Reports.Single(item => item.Id == validated.ReportType).Label;

@@ -33,7 +33,13 @@ public class SchoolScheduleController(ISchoolScheduleAppService service) : AbpCo
 		service.GetListAsync(academicYearId, skipCount, maxResultCount, status, search, sort, descending, academicScope, columnFilters);
 
 	[HttpGet("calendar")]
-	public Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTime from, DateTime to) => service.GetCalendarAsync(academicYearId, from, to);
+	public Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTime from, DateTime to,
+		string? status = null, [FromQuery] AcademicAudienceFilter? academicScope = null) =>
+		service.GetCalendarAsync(academicYearId, CalendarBoundary(from), CalendarBoundary(to), status, academicScope);
+
+	// Date-only callers retain the existing UTC-midnight window; timestamps preserve their instant.
+	private static DateTimeOffset CalendarBoundary(DateTime date) => new(date.Kind == DateTimeKind.Unspecified
+		? DateTime.SpecifyKind(date, DateTimeKind.Utc) : date.ToUniversalTime());
 
 	[HttpGet("rooms")]
 	public Task<List<SchoolScheduleRoom>> GetRoomsAsync(Guid academicYearId, DateTime localDate) => service.GetRoomsAsync(academicYearId, localDate);

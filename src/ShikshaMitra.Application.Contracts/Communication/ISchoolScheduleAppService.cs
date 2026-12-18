@@ -18,7 +18,8 @@ public interface ISchoolScheduleAppService : IApplicationService
 	Task<SchoolScheduleWorkspaceResult> GetListAsync(Guid academicYearId, int skipCount = 0, int maxResultCount = 10,
 		string? status = null, string? search = null, string? sort = null, bool descending = false,
 		AcademicAudienceFilter? academicScope = null, string? columnFilters = null);
-	Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTime from, DateTime to);
+	Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTimeOffset from, DateTimeOffset to,
+		string? status = null, AcademicAudienceFilter? academicScope = null);
 	Task<List<SchoolScheduleRoom>> GetRoomsAsync(Guid academicYearId, DateTime localDate);
 	Task<List<SchoolScheduleSuggestion>> SuggestAsync(SchoolScheduleInput input);
 	Task<SchoolScheduleDetail> GetAsync(Guid id, string? occurrenceKey = null);

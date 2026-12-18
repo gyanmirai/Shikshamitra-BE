@@ -13,6 +13,12 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 		CommunicationChannelType channel, string language)
 	{
 		if (!string.Equals(language, "en", StringComparison.OrdinalIgnoreCase)) throw new BusinessException(NotificationErrorCodes.TemplateInvalid);
+		if (definition.EventKey == SchoolScheduleNotificationSource.Event)
+		{
+			const string scheduleSubject = "School schedule notice";
+			const string scheduleBody = "{{schedule_title}}: {{schedule_action}}. Starts {{schedule_start}}.";
+			return new(scheduleSubject, channel == CommunicationChannelType.Email ? $"<p>{scheduleBody}</p>" : scheduleBody);
+		}
 		var action = definition.EventKey.Split('.')[^1];
 		var title = Words().Replace(action, "$1 $2");
 		var subject = definition.EventKey switch

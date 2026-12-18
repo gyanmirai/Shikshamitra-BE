@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -21,15 +22,10 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 {
 	private string ScopedUrl(string suffix = "") => $"/api/announcements{suffix}?academicYearId={Factory.SeededAcademicYearId}";
 
-	[Theory]
-	[InlineData(CommunicationDeliveryStatus.Sent, false, "Delivered")]
-	[InlineData(CommunicationDeliveryStatus.Sent, true, "Completed")]
-	[InlineData(CommunicationDeliveryStatus.Queued, false, "Scheduled")]
+	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Mixed_Delivery_Uses_The_Sent_Attempt_To_Classify_An_Announcement(
-		CommunicationDeliveryStatus attemptStatus, bool pastDue, string expectedStatus)
+	public async Task Detail_Counts_Unique_Delivery_Destinations_And_Actual_Inbox_Receipts()
 	{
-		var title = $"Mixed delivery {Guid.NewGuid():N}";
 		var id = Guid.NewGuid();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 		var now = DateTimeOffset.UtcNow;
@@ -41,8 +37,73 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 			await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>()
 				.InsertAsync(new CommunicationCampaign(id, tenantId)
 				{
+					AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Receipt totals",
+					Status = CommunicationCampaignStatus.PartiallyFailed, RecipientCount = 5, PublishedAt = now,
+					ScheduledAt = now, DueAt = now.AddHours(1), RequiresAcknowledgement = true
+				});
+			var inbox = services.GetRequiredService<IRepository<NotificationInboxItem, Guid>>();
+			var read = NotificationInboxItem.ForAnnouncement(Guid.NewGuid(), tenantId, Guid.NewGuid(), id, "Notice", "Message", null, null);
+			read.MarkRead(now);
+			var acknowledged = NotificationInboxItem.ForAnnouncement(Guid.NewGuid(), tenantId, Guid.NewGuid(), id, "Notice", "Message", null, null);
+			acknowledged.Acknowledge(now);
+			await inbox.InsertAsync(read);
+			await inbox.InsertAsync(acknowledged);
+			await inbox.InsertAsync(NotificationInboxItem.ForAnnouncement(Guid.NewGuid(), tenantId, Guid.NewGuid(), id, "Notice", "Message", null, null));
+			var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+			foreach (var (destination, status) in new[]
+			{
+				("first@example.test", CommunicationDeliveryStatus.Sent),
+				("FIRST@example.test", CommunicationDeliveryStatus.Delivered),
+				("second@example.test", CommunicationDeliveryStatus.Delivered),
+				("queued@example.test", CommunicationDeliveryStatus.Queued),
+				("failed@example.test", CommunicationDeliveryStatus.Failed)
+			})
+				await attempts.InsertAsync(new DeliveryAttempt(Guid.NewGuid(), tenantId)
+				{
+					CampaignId = id, Channel = CommunicationChannelType.Email, Destination = destination, Status = status
+				});
+			await unit.CompleteAsync();
+		}
+
+		var detail = await GetAndReadAsync<CommunicationCampaignDto>(ScopedUrl($"/{id}"));
+		var receipts = detail.AnnouncementReceiptSummary;
+		receipts.ShouldNotBeNull();
+		receipts.RecipientCount.ShouldBe(5);
+		receipts.InAppSentCount.ShouldBe(3);
+		receipts.EmailSentCount.ShouldBe(2);
+		receipts.ReadCount.ShouldBe(2);
+		receipts.AcknowledgedCount.ShouldBe(1);
+	}
+
+	[Theory]
+	[InlineData(CommunicationDeliveryStatus.Sent, false, "Delivered", false)]
+	[InlineData(CommunicationDeliveryStatus.Sent, true, "Completed", false)]
+	[InlineData(CommunicationDeliveryStatus.Sent, false, "Delivered", true)]
+	[InlineData(CommunicationDeliveryStatus.Delivered, false, "Delivered", true)]
+	[InlineData(CommunicationDeliveryStatus.Read, false, "Delivered", true)]
+	[InlineData(CommunicationDeliveryStatus.Queued, false, "Sending", false)]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Mixed_Delivery_Uses_The_Sent_Attempt_To_Classify_An_Announcement(
+		CommunicationDeliveryStatus attemptStatus, bool pastDue, string expectedStatus, bool otherRecipientQueued)
+	{
+		var title = $"Mixed delivery {Guid.NewGuid():N}";
+		var id = Guid.NewGuid();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var now = DateTimeOffset.UtcNow;
+		var campaignStatus = otherRecipientQueued ? CommunicationCampaignStatus.Queued : CommunicationCampaignStatus.PartiallyFailed;
+		var failedCount = otherRecipientQueued ? 0 : 1;
+		var queuedCount = (otherRecipientQueued ? 1 : 0) + (attemptStatus == CommunicationDeliveryStatus.Queued ? 1 : 0);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>()
+				.InsertAsync(new CommunicationCampaign(id, tenantId)
+				{
 					AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = title,
-					Status = CommunicationCampaignStatus.PartiallyFailed, FailedCount = 1,
+					Status = campaignStatus, FailedCount = failedCount,
+					QueuedCount = queuedCount,
 					ScheduledAt = now.AddMinutes(-10), PublishedAt = now.AddMinutes(-9),
 					DueAt = pastDue ? now.AddMinutes(-5) : now.AddMinutes(10)
 				});
@@ -54,15 +115,17 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 			await attempts.InsertAsync(new DeliveryAttempt(Guid.NewGuid(), tenantId)
 			{
 				CampaignId = id, Channel = CommunicationChannelType.Email,
-				Status = CommunicationDeliveryStatus.Skipped, ErrorCode = "DESTINATION_MISSING"
+				Status = otherRecipientQueued ? CommunicationDeliveryStatus.Queued : CommunicationDeliveryStatus.Skipped,
+				ErrorCode = otherRecipientQueued ? null : "DESTINATION_MISSING"
 			});
 			await unit.CompleteAsync();
 		}
 
 		var detail = await GetAndReadAsync<CommunicationCampaignDto>(ScopedUrl($"/{id}"));
 		detail.AnnouncementStatus.ShouldBe(expectedStatus);
-		detail.Status.ShouldBe(CommunicationCampaignStatus.PartiallyFailed);
-		detail.FailedCount.ShouldBe(1);
+		detail.Status.ShouldBe(campaignStatus);
+		detail.FailedCount.ShouldBe(failedCount);
+		detail.QueuedCount.ShouldBe(queuedCount);
 
 		var worklist = await GetAndReadAsync<AnnouncementWorklistResult>(
 			$"{ScopedUrl("/worklist")}&search={Uri.EscapeDataString(title)}&status={expectedStatus}");
@@ -155,18 +218,25 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Auto_Group_Draft_Persists_The_Mode_And_Selected_Roles()
 	{
+		var staffRoleId = Guid.NewGuid();
 		var created = await PostAndReadAsync<JsonElement>(ScopedUrl(), new
 		{
 			Title = "Auto group draft",
 			AudienceMode = "AutoGroup",
-			AutoGroup = new { Roles = new[] { "Parents", "Students" }, StaffType = "All" },
+			AutoGroup = new
+			{
+				Roles = new[] { "Parents", "Students", "Staff" }, StaffType = "All",
+				StaffRoleIds = new[] { staffRoleId }
+			},
 			Channels = Array.Empty<string>()
 		});
 
 		var stored = await GetAndReadAsync<JsonElement>(ScopedUrl($"/{created.GetProperty("id").GetGuid()}"));
 		var audience = stored.GetProperty("audienceDefinition");
 		audience.GetProperty("announcementAudienceMode").GetString().ShouldBe("AutoGroup");
-		audience.GetProperty("autoGroup").GetProperty("roles").GetArrayLength().ShouldBe(2);
+		audience.GetProperty("autoGroup").GetProperty("roles").GetArrayLength().ShouldBe(3);
+		audience.GetProperty("autoGroup").GetProperty("staffRoleIds").GetArrayLength().ShouldBe(1);
+		audience.GetProperty("autoGroup").GetProperty("staffRoleIds")[0].GetGuid().ShouldBe(staffRoleId);
 		stored.GetProperty("channels").GetArrayLength().ShouldBe(0);
 	}
 
@@ -259,9 +329,12 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 	[Theory]
 	[InlineData(CommunicationChannelType.InApp, null, "Classes resume on Monday", "Classes resume on Monday", false)]
 	[InlineData(CommunicationChannelType.InApp, "Hello {{recipient_name}}\n{{message}}", "Bring your sports kit", "Hello Aarav Shah", false)]
+	[InlineData(CommunicationChannelType.InApp, "{{student_class}} / {{student_division}} / {{student_roll_number}} / {{student_gr_number}} / {{student_house}}\n{{message}}", "Sports day", "Class 8 / A / 12 / GR-1042 / Green", false)]
+	[InlineData(CommunicationChannelType.Email, "{{message}}\n{{employee_code}} {{employee_department}} {{employee_role}}", "Staff meeting", "Staff meeting", false)]
 	[InlineData(CommunicationChannelType.Email, "{{title}}\n{{message}}", "Visit the school office", "Open house", false)]
 	[InlineData(CommunicationChannelType.Email, "By {{due_at}}\n{{message}}", "Return the consent form", "17/12/2026 16:30", false)]
 	[InlineData(CommunicationChannelType.Email, "{{message}}\n{{action_link}}", "Review the timetable", "https://example.test/school", false)]
+	[InlineData(CommunicationChannelType.Email, "{{message}}\n{{document_link}}", "Read the circular", "See attached documents.", false)]
 	[InlineData(CommunicationChannelType.Email, "{{unknown}}\n{{message}}", "Science fair submissions", "Unknown field", true)]
 	[InlineData(CommunicationChannelType.InApp, "{{due_at\n{{message}}", "Library reminder", "A field is incomplete", true)]
 	[InlineData(CommunicationChannelType.Sms, "{{message}}", "Parent meeting at 10 AM", "Parent meeting at 10 AM", false)]
@@ -276,6 +349,7 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 			Title = "Open house",
 			Message = message == "REPEAT_LONG" ? new string('a', 310) : $"<p>{message}</p>",
 			LinkUrl = "https://example.test/school",
+			HasDocuments = true,
 			EndDate = new DateTimeOffset(2026, 12, 17, 16, 30, 0, TimeSpan.FromMinutes(330)),
 			Channels = new[] { channel },
 			ChannelFormats = format == null ? Array.Empty<AnnouncementChannelFormatDto>() :
@@ -299,6 +373,7 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 	public async Task Draft_Retains_Its_Formats_In_The_Announcement_Response()
 	{
 		const string inAppBody = "{{message}}\n{{action_link}}{{document_link}}";
+		const string emailBody = "{{message}}\n{{document_link}}";
 		var created = await PostAndReadAsync<JsonElement>(ScopedUrl(), new
 		{
 			Title = "Customized draft",
@@ -306,11 +381,13 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 			Channels = new[] { "In-App", "Email" },
 			ChannelFormats = new[]
 			{
-				new { Channel = CommunicationChannelType.InApp, Body = inAppBody }
+				new { Channel = CommunicationChannelType.InApp, Body = inAppBody },
+				new { Channel = CommunicationChannelType.Email, Body = emailBody }
 			}
 		});
 		var stored = await GetAndReadAsync<JsonElement>(ScopedUrl($"/{created.GetProperty("id").GetGuid()}"));
 		stored.GetProperty("channelFormats")[0].GetProperty("body").GetString().ShouldBe(inAppBody);
+		stored.GetProperty("channelFormats")[1].GetProperty("body").GetString().ShouldBe(emailBody);
 		stored.GetProperty("announcementStatus").GetString().ShouldBe("Draft");
 	}
 }

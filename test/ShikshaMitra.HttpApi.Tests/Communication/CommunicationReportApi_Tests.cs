@@ -1,11 +1,15 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
+using ClosedXML.Excel;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Finance.Accounts.Reconciliation;
 using ShikshaMitra.Groups;
+using ShikshaMitra.HR.Reports;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.AcademicYears;
@@ -43,6 +47,7 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 		report!.TotalCount.ShouldBe(1);
 		report.Rows.Single()["Title"].ShouldBe("REPORT-IN-RANGE");
 		report.NormalizedFilters.DateBasis.ShouldBe("published");
+		AssertNoInternalIdentifiers(report);
 
 		using var wrongDates = await Client.PostAsJsonAsync($"{Url}/preview",
 			request with { Filters = request.Filters with { FromDate = new(2095, 3, 31) } });
@@ -73,6 +78,7 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 		printed.ShouldContain("REPORT-IN-RANGE");
 		printed.ShouldNotContain("REPORT-OTHER-YEAR");
 		printed.ShouldNotContain("REPORT-NEXT-DAY");
+		printed.ShouldNotContain("Announcement ID");
 		printed.ShouldContain("Page 1 of 1");
 	}
 
@@ -80,6 +86,7 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 	public async Task RegistersShowManagedOccurrencesAndCurrentGroupsForTheSelectedYear()
 	{
 		Guid yearId;
+		Guid meetingId;
 		using (var scope = Factory.Services.CreateScope())
 		{
 			var services = scope.ServiceProvider;
@@ -89,7 +96,7 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 				.CreateAsync("Report calendar " + Guid.NewGuid().ToString("N")[..8], new(2097, 4, 1), new(2098, 3, 31));
 			yearId = (await services.GetRequiredService<IAcademicYearRepository>().InsertAsync(year, true)).Id;
 			var schedules = services.GetRequiredService<IRepository<SchoolSchedule, Guid>>();
-			await schedules.InsertAsync(MakeSchedule(yearId, Owner, "Meeting", "Owned meeting"), true);
+			meetingId = (await schedules.InsertAsync(MakeSchedule(yearId, Owner, "Meeting", "Owned meeting"), true)).Id;
 			await schedules.InsertAsync(MakeSchedule(yearId, Guid.NewGuid(), "Meeting", "Unmanaged meeting"), true);
 			await schedules.InsertAsync(MakeSchedule(yearId, Owner, "Event", "Owned event"), true);
 			await services.GetRequiredService<IRepository<Group, Guid>>()
@@ -105,7 +112,7 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 		var meetings = await ReadPreviewAsync(request);
 		meetings.TotalCount.ShouldBe(2);
 		meetings.Rows.Select(row => row["Title"]).Distinct().ShouldBe(["Owned meeting"]);
-		meetings.Rows.Select(row => row["Occurrence"]).ShouldBe(["2097-04-01", "2097-04-02"]);
+		meetings.Rows.Select(row => row["Start"]).ShouldBe(["01 Apr 2097 09:00", "02 Apr 2097 09:00"]);
 
 		var events = await ReadPreviewAsync(request with { ReportType = "Communication.EVT-01" });
 		events.TotalCount.ShouldBe(1);
@@ -117,13 +124,50 @@ public class CommunicationReportApi_Tests(ShikshaMitraApiTestFactory factory) : 
 		});
 		groups.Rows.Single()["GroupName"].ShouldBe("School committee");
 		groups.Rows.Single()["Total"].ShouldBe("0");
+
+		using var queuedResponse = await Client.PostAsJsonAsync($"{Url}/exports", request);
+		queuedResponse.EnsureSuccessStatusCode();
+		var queued = (await queuedResponse.Content.ReadFromJsonAsync<CommunicationReportQueued>(JsonOptions))!;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			var job = services.GetRequiredService<CommunicationReportExportJob>();
+			await job.ExecuteAsync(new(queued.JobId, Tenant, Owner));
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Tenant);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var export = await services.GetRequiredService<IHrReportExportJobRepository>().GetAsync(queued.JobId);
+			var scheduleIds = JsonSerializer.Deserialize<Guid[]>(export.ExtraProperties[CommunicationReportExportFile.ScheduleIds].ToString()!);
+			scheduleIds.ShouldBe([meetingId]);
+			await uow.CompleteAsync();
+		}
+		using var excel = await Client.GetAsync($"{Url}/exports/{queued.JobId}/download?academicYearId={yearId}");
+		excel.EnsureSuccessStatusCode();
+		using var content = new MemoryStream(await excel.Content.ReadAsByteArrayAsync());
+		using var workbook = new XLWorkbook(content);
+		var sheet = workbook.Worksheet(1);
+		sheet.Row(1).CellsUsed().Select(cell => cell.GetString())
+			.ShouldBe(meetings.Columns.Select(column => column.Label));
+		sheet.CellsUsed().Select(cell => cell.GetString()).ShouldNotContain(meetingId.ToString());
 	}
 
 	private async Task<CommunicationReportPreview> ReadPreviewAsync(CommunicationReportRequest request)
 	{
 		using var response = await Client.PostAsJsonAsync($"{Url}/preview", request);
 		response.EnsureSuccessStatusCode();
-		return (await response.Content.ReadFromJsonAsync<CommunicationReportPreview>(JsonOptions))!;
+		var report = (await response.Content.ReadFromJsonAsync<CommunicationReportPreview>(JsonOptions))!;
+		AssertNoInternalIdentifiers(report);
+		return report;
+	}
+
+	private static void AssertNoInternalIdentifiers(CommunicationReportPreview report)
+	{
+		report.Columns.ShouldNotContain(column => column.Label.EndsWith(" ID", StringComparison.OrdinalIgnoreCase));
+		foreach (var row in report.Rows)
+		{
+			row.ContainsKey("Id").ShouldBeFalse();
+			row.ContainsKey("Occurrence").ShouldBeFalse();
+			row.Keys.ShouldBe(report.Columns.Select(column => column.Id), ignoreOrder: true);
+		}
 	}
 
 	private static SchoolSchedule MakeSchedule(Guid yearId, Guid organizer, string kind, string title)

@@ -289,6 +289,11 @@ Localized error codes live in `src/ShikshaMitra.Domain.Shared/TenantSettings/Ini
 
 ## Rooms Management endpoint families
 
+Room creation, renaming and moving to another building require a unique room name or number within the selected building and current tenant.
+Names are compared after trimming and case-insensitive normalization, across all floors and room types in the building.
+The JSON and multipart room write endpoints return HTTP 409 ProblemDetails with `errorCode: ShikshaMitra.TenantSettings:DuplicateRoomName`, `detail: Room '{name}' already exists in this building. Enter a different room name or number.`, and `data.name` for a duplicate.
+Existing duplicate records can retain their current building and name while being edited, or be renamed to resolve the duplicate.
+
 Building list/detail and mutation responses include `floors[].roomCount`, the current tenant's saved room count on that floor, alongside the configured `totalRoom` limit.
 Room creation and floor moves reject a destination whose count has reached its limit; room updates exclude that room from the count, so an existing room can be edited on a full floor.
 Building updates reject a floor limit below its saved room count.

@@ -108,6 +108,7 @@ Rooms Management changes must preserve these rules.
 | A room must reference valid building and room type records | Timetable and exam assignments depend on those links |
 | Capacity and benches must remain valid numeric values | Scheduling and room allocation use them |
 | Building floor data must stay consistent with room floor data | Staff need a reliable physical location map |
+| Room names or numbers must be unique within each tenant-owned building, across floors and room types | Staff can identify a room without duplicate records |
 | Creating or moving a room must fit the selected floor's configured room limit | A full floor has no remaining room places |
 | A floor with assigned rooms keeps its saved name, number and capacity and cannot be removed | Building edits preserve existing room assignments |
 | Building edits keep the first saved floor | Every established building retains its first floor while it is being edited |
@@ -116,6 +117,8 @@ Rooms Management changes must preserve these rules.
 An existing room can be edited on a full floor because its own place is excluded from the capacity check.
 Saved room counts belong to the active tenant and are returned with building floor details.
 PostgreSQL room placements, building updates and building deletions lock the same tenant-owned building row until their transaction commits, serializing limit checks with the writes they protect and keeping the parent-before-floor lock order consistent.
+Room creation and name or building changes check for existing room names under the same destination-building lock, ignoring case and surrounding whitespace.
+Existing duplicate rooms can still be edited or renamed to correct the data.
 Room limits count room records; they are separate from a room's student seating capacity.
 
 ## Known partial surfaces

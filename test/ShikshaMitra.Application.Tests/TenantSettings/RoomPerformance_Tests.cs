@@ -68,6 +68,7 @@ public class RoomPerformance_Tests(ITestOutputHelper output) : ShikshaMitraAppli
 		var room = await service.CreateAsync(input);
 		input.RoomName = "Edited";
 		(await service.UpdateAsync(room.Id, input)).RoomName.ShouldBe("Edited");
+		input.RoomName = "Another room";
 		(await Should.ThrowAsync<BusinessException>(() => service.CreateAsync(input))).Code
 			.ShouldBe("ShikshaMitra.TenantSettings:RoomFloorLimitReached");
 		var spare = await SeedAsync("Spare", 2);
@@ -84,7 +85,9 @@ public class RoomPerformance_Tests(ITestOutputHelper output) : ShikshaMitraAppli
 		var place = await SeedAsync("Capacity", 2);
 		var rooms = GetRequiredService<IRoomAppService>();
 		await rooms.CreateAsync(Input(place));
-		await rooms.CreateAsync(Input(place));
+		var second = Input(place);
+		second.RoomName = "Second room";
+		await rooms.CreateAsync(second);
 		var service = GetRequiredService<IBuildingAppService>();
 		(await Should.ThrowAsync<BusinessException>(() => service.UpdateAsync(place.BuildingId, new UpdateBuildingDto
 		{

@@ -49,6 +49,7 @@ public class RoomFloorCapacity_Tests : ShikshaMitraApplicationTestBase<ShikshaMi
 		using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
 		var destination = await CreateInputAsync();
 		var source = await CreateInputAsync();
+		source.RoomName = "Room being moved";
 		var rooms = GetRequiredService<IRoomAppService>();
 		await rooms.CreateAsync(destination);
 		var room = await rooms.CreateAsync(source);
@@ -57,6 +58,53 @@ public class RoomFloorCapacity_Tests : ShikshaMitraApplicationTestBase<ShikshaMi
 		(await Should.ThrowAsync<BusinessException>(() => rooms.UpdateAsync(room.Id, source)))
 			.Code.ShouldBe("ShikshaMitra.TenantSettings:RoomFloorLimitReached");
 		(await rooms.GetAsync(room.Id)).FloorId.ShouldBe(room.FloorId);
+	}
+
+	[Fact]
+	public async Task Room_names_are_unique_across_floors_of_a_building_and_can_repeat_in_other_buildings()
+	{
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
+		var input = await CreateInputAsync(3);
+		var rooms = GetRequiredService<IRoomAppService>();
+		var original = await rooms.CreateAsync(input);
+		var secondFloor = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<Floor, Guid>>()
+			.InsertAsync(new Floor { FloorName = "First floor", FloorNo = 1, BuildingId = input.BuildingId, TotalRoom = 3 }, true));
+		input.FloorId = secondFloor.Id;
+		(await Should.ThrowAsync<BusinessException>(() => rooms.CreateAsync(input)))
+			.Code.ShouldBe("ShikshaMitra.TenantSettings:DuplicateRoomName");
+
+		var otherBuilding = await CreateInputAsync(3);
+		var second = await rooms.CreateAsync(otherBuilding);
+		second.RoomName.ShouldBe(original.RoomName);
+		(await Should.ThrowAsync<BusinessException>(() => rooms.UpdateAsync(second.Id, input)))
+			.Code.ShouldBe("ShikshaMitra.TenantSettings:DuplicateRoomName");
+		(await rooms.GetAsync(second.Id)).BuildingId.ShouldBe(otherBuilding.BuildingId);
+
+		(await rooms.UpdateAsync(original.Id, input)).FloorId.ShouldBe(secondFloor.Id);
+		(await rooms.GetListAsync(new() { BuildingId = input.BuildingId })).TotalCount.ShouldBe(1);
+	}
+
+	[Fact]
+	public async Task Existing_duplicate_rooms_can_be_edited_and_renamed_but_no_more_duplicates_can_be_created()
+	{
+		using var tenant = GetRequiredService<ICurrentTenant>().Change(Guid.NewGuid());
+		var input = await CreateInputAsync(4);
+		var rooms = GetRequiredService<IRoomAppService>();
+		var original = await rooms.CreateAsync(input);
+		var legacy = await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<Room, Guid>>()
+			.InsertAsync(new Room
+			{
+				RoomName = "  FIRST ROOM  ", BuildingId = input.BuildingId, FloorId = input.FloorId,
+				RoomTypeId = input.RoomTypeId
+			}, true));
+		(await Should.ThrowAsync<BusinessException>(() => rooms.CreateAsync(input)))
+			.Code.ShouldBe("ShikshaMitra.TenantSettings:DuplicateRoomName");
+
+		input.ColumnRows = [3];
+		(await rooms.UpdateAsync(original.Id, input)).Capacity.ShouldBe(6);
+		input.RoomName = "Renamed room";
+		(await rooms.UpdateAsync(legacy.Id, input)).RoomName.ShouldBe("Renamed room");
+		(await rooms.GetListAsync(new() { BuildingId = input.BuildingId })).TotalCount.ShouldBe(2);
 	}
 
 	[Fact]

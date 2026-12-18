@@ -3,7 +3,7 @@ module: examination
 domain: product
 content_type: Reference
 status: canonical
-updated_on: 2026-10-19
+updated_on: 2026-12-18
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -20,6 +20,7 @@ TL;DR: an examination contains one or more seating-plan groups, and each plan ow
 | Subject ownership | An exam subject can belong to only one plan; application checks and a unique database index enforce it |
 | Readiness | Every selected subject needs a complete schedule; missing students or rooms block configuration |
 | Capacity | Usable room capacity is authoritative; disabled and reserved seats are excluded, and markers outside the physical layout do not reduce capacity |
+| Automatic division allocation | With `mixDivisions` disabled, each student can use only selected rooms assigned to their division for the plan's subjects. Shared plans use the union of those subject assignments per division. Shared room capacity is counted once, and students without sufficient permitted seats remain unallocated. |
 | Physical room layout | Saved `ColumnRows` defines the benches in each column; each bench contributes `BenchCapacity` seats. Number seats row by row, left to right, skipping missing benches |
 | Preview safety | Preview is read-only and apply merges reviewed assignments without replacing existing seats |
 | Concurrency | V2 writes echo an opaque entity version and stale writes fail |

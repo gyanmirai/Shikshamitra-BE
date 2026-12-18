@@ -312,6 +312,100 @@ public partial class ExamSeatAllocationAppService_Tests : ShikshaMitraApplicatio
 	}
 
 	[Fact]
+	public async Task AutoAllocatePreviewAsync_Should_Respect_Division_Rooms_When_Mixing_Is_Off()
+	{
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using (_currentTenant.Change(TestTenantId))
+			{
+				await EnsureAdminUserExistsAsync();
+				var (exam, examSubjectIds) = await CreateSessionExamAsync(scheduleSecondSubject: true);
+				var divisionA = exam.ExamDivisions.Single().DivisionId;
+				var divisionB = await _divisionManager.CreateAsync(exam.StandardId, "B", 30);
+				await _divisionRepository.InsertAsync(divisionB, autoSave: true);
+				exam.AddDivision(Guid.NewGuid(), divisionB.Id);
+				var roomA = await CreateRoomAsync();
+				var roomB = await CreateRoomAsync();
+				foreach (var subject in exam.ExamSubjects)
+				{
+					subject.AddRoomAssignment(new ExamSubjectDivision(Guid.NewGuid(), subject.Id, divisionA, roomA.Capacity, [roomA.Id]));
+					subject.AddRoomAssignment(new ExamSubjectDivision(Guid.NewGuid(), subject.Id, divisionB.Id, roomB.Capacity, [roomB.Id]));
+				}
+				await _examRepository.UpdateAsync(exam, autoSave: true);
+				var standard = await _standardRepository.GetAsync(exam.StandardId);
+				var stage = await _stageRepository.GetAsync(standard.EducationMediumStageId);
+				var medium = await _educationMediumRepository.GetAsync(stage.EducationMediumId);
+				var board = await _educationBoardRepository.GetAsync(medium.EducationBoardId);
+				var unique = Guid.NewGuid().ToString("N");
+				var students = new[]
+				{
+					CreateStudent(board.AcademicYearId, board.Id, medium.Id, stage.Id, standard.Id, divisionA, 1, unique),
+					CreateStudent(board.AcademicYearId, board.Id, medium.Id, stage.Id, standard.Id, divisionB.Id, 2, unique),
+					CreateStudent(board.AcademicYearId, board.Id, medium.Id, stage.Id, standard.Id, divisionA, 3, unique),
+					CreateStudent(board.AcademicYearId, board.Id, medium.Id, stage.Id, standard.Id, divisionB.Id, 4, unique)
+				};
+				await _studentRepository.InsertManyAsync(students, autoSave: true);
+				var prepared = await _seatAllocationAppService.PrepareSessionSeatingPlanAsync(exam.Id,
+					new PrepareSessionSeatingPlanInputDto { ExamSubjectIds = examSubjectIds });
+				var request = new AutoAllocateRequestDto
+				{
+					SeatingPlanId = prepared.SelectedSeatingPlanId,
+					RoomIds = [roomA.Id, roomB.Id],
+					MixDivisions = false
+				};
+				var preview = await _seatAllocationAppService.AutoAllocatePreviewAsync(exam.Id, request);
+				preview.UnallocatedStudentIds.ShouldBeEmpty();
+				preview.RoomsUsed.ShouldBe(2);
+				preview.Assignments.Where(row => row.DivisionId == divisionA).Select(row => row.RoomId).ShouldAllBe(id => id == roomA.Id);
+				preview.Assignments.Where(row => row.DivisionId == divisionB.Id).Select(row => row.RoomId).ShouldAllBe(id => id == roomB.Id);
+				var apply = new ApplyAutoAllocatePreviewInputDto
+				{
+					SeatingPlanId = request.SeatingPlanId,
+					RoomIds = request.RoomIds,
+					AllocationRulesJson = "{\"mixDivisions\":false}",
+					Assignments = preview.Assignments
+				};
+				await _seatAllocationAppService.ApplyAutoAllocatePreviewAsync(exam.Id, apply);
+				var workspace = await _seatAllocationAppService.GetSeatingPlanWorkspaceAsync(exam.Id);
+				var savedPlan = workspace.Plans.Single(plan => plan.SeatingPlanId == request.SeatingPlanId);
+				savedPlan.AllocationRulesJson.ShouldBe(apply.AllocationRulesJson);
+				savedPlan.AvailableRooms.Single(room => room.RoomId == roomA.Id).DivisionIds.ShouldBe([divisionA]);
+				savedPlan.AvailableRooms.Single(room => room.RoomId == roomB.Id).DivisionIds.ShouldBe([divisionB.Id]);
+
+				request.RoomIds = [roomA.Id];
+				preview = await _seatAllocationAppService.AutoAllocatePreviewAsync(exam.Id, request);
+				preview.Assignments.Count.ShouldBe(2);
+				preview.UnallocatedStudentIds.ShouldBe(students.Where(s => s.DivisionId == divisionB.Id).Select(s => s.Id), ignoreOrder: true);
+
+				request.RoomIds = [roomA.Id, roomB.Id];
+				request.MixDivisions = true;
+				preview = await _seatAllocationAppService.AutoAllocatePreviewAsync(exam.Id, request);
+				preview.RoomsUsed.ShouldBe(1);
+				preview.Assignments.Count.ShouldBe(4);
+				apply.Assignments = preview.Assignments;
+				await Should.ThrowAsync<UserFriendlyException>(() =>
+					_seatAllocationAppService.ApplyAutoAllocatePreviewAsync(exam.Id, apply));
+
+				// Division A can use either room, whereas B can only use A. With gaps enabled,
+				// a flexible student must be moved to room B to make space for the last B student.
+				foreach (var subject in exam.ExamSubjects)
+				{
+					subject.RoomAssignments.Single(row => row.DivisionId == divisionA)
+						.UpdateRooms([roomA.Id, roomB.Id], roomA.Capacity + roomB.Capacity);
+					subject.RoomAssignments.Single(row => row.DivisionId == divisionB.Id)
+						.UpdateRooms([roomA.Id], roomA.Capacity);
+				}
+				await _examRepository.UpdateAsync(exam, autoSave: true);
+				request.MixDivisions = false;
+				request.LeaveGap = true;
+				preview = await _seatAllocationAppService.AutoAllocatePreviewAsync(exam.Id, request);
+				preview.UnallocatedStudentIds.ShouldBeEmpty();
+				preview.Assignments.Where(row => row.DivisionId == divisionB.Id).Select(row => row.RoomId).ShouldAllBe(id => id == roomA.Id);
+				preview.Assignments.ShouldAllBe(row => row.SeatNumber % 2 == 1);
+			}
+		});
+	}
+	[Fact]
 	public async Task AutoAllocatePreviewAsync_Should_Repropose_Students_Already_Seated_In_The_Current_Plan()
 	{
 		await WithUnitOfWorkAsync(async () =>

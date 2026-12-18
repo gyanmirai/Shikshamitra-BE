@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Transport.Notifications;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -37,6 +38,7 @@ public class TransportRouteAppService(
 	TransportRoutePricingScope pricingAccess,
 	TransportRouteStopPricingReader pricingReader,
 	TransportRouteStopPricingWriter pricingWriter,
+	ITransportSettingsDependencyLock dependencyLock,
 	TransportRouteEndpointResolver routeEndpointResolver
 ) : ApplicationService, ITransportRouteAppService
 {
@@ -143,10 +145,12 @@ public class TransportRouteAppService(
 		};
 	}
 
-	public async Task<TransportRouteDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportRouteDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportRouteDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportRouteDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
 		ValidateRouteInput(input);
+		await dependencyLock.AcquireAsync();
 		await EnsureRouteCodeIsUniqueAsync(academicMediumId, input.RouteCode);
 
 		var route = new TransportRoute(
@@ -224,6 +228,7 @@ public class TransportRouteAppService(
 
 				stop.StopFare = price.Amount;
 				stop.StopFareEffectiveFrom = price.EffectiveFrom;
+				stop.SharedStopFare = price.IsSharedStopFare;
 			}
 		}
 
@@ -278,10 +283,14 @@ public class TransportRouteAppService(
 				join trip in protectedTrips on stop.ScheduledTripId equals trip.Id
 				where Enumerable.Contains(removedStopIds, stop.StopId)
 				select stop.Id;
+			var today = DateTime.UtcNow.Date;
 			if (await AsyncExecuter.AnyAsync(protectedStopReferences)
 				|| await memberAssignmentRepository.AnyAsync(assignment => assignment.RouteId == routeId
-					&& assignment.AcademicMediumId == academicMediumId && assignment.EffectiveTo == null
-					&& Enumerable.Contains(removedStopIds, assignment.StopId)))
+					&& assignment.AcademicMediumId == academicMediumId
+					&& (assignment.EffectiveTo == null || assignment.EffectiveTo > today)
+					&& (Enumerable.Contains(removedStopIds, assignment.StopId) ||
+						assignment.PickupStopId.HasValue && Enumerable.Contains(removedStopIds, assignment.PickupStopId.Value) ||
+						assignment.DropStopId.HasValue && Enumerable.Contains(removedStopIds, assignment.DropStopId.Value))))
 			{
 				throw new BusinessException(TransportErrorCodes.RouteStopInvalid).WithData("Reason", "StopInUse");
 			}
@@ -398,6 +407,7 @@ public class TransportRouteAppService(
 			input.Remarks);
 
 		await assignmentRepository.InsertAsync(assignment, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportStaffNotificationCapture>().CaptureAssignmentAsync(assignment.Id);
 		return (await MapAssignmentsAsync([assignment])).Single();
 	}
 

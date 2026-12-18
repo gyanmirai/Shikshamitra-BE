@@ -1,4 +1,5 @@
 using System;
+using ShikshaMitra.Transport.Notifications;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -363,6 +364,7 @@ public partial class TransportVehicleAppService(
 			photoBlobNames.Count == 0 ? null : string.Join("|", photoBlobNames));
 
 		await maintenanceRepository.InsertAsync(record, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportStaffNotificationCapture>().CaptureMaintenanceAsync(record.Id);
 		return MapMaintenanceRecord(record);
 	}
 

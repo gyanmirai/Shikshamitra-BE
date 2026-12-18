@@ -49,6 +49,8 @@ Charge Category
 
 Historical Transport dues retain their Finance charge request and line IDs. Transport Pricing Model calculates the fare when a transport application is approved. The Transport fee-run generation and Finance posting endpoints have been retired. Library maintains a separate charge model and is not automatically settled through Finance. Source-module integrations use the target origin and idempotency contract below.
 
+Under Stop-based pricing, Stop Management records one effective-dated fare for the stop in the academic year's configured fee period. Every route uses that fare from its effective date. Earlier route-specific fares remain available for requests dated before the shared fare. Shared fares use the existing audited stop-price versions and approval still snapshots the selected version. Writing a shared fare requires Stop Management and the existing Pricing Model view and edit permissions for the medium. Add Stop requires the fare under this model. Existing stop records can still be edited without changing their fare.
+
 ## Four-state batch lifecycle
 
 | Value | Workflow status | Server rule |

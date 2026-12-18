@@ -40,7 +40,8 @@ public partial class StudentFeeStructureAppService
 		var policies = await resolver.GetActiveVersionsAsync(academicYearId);
 		var terms = await ReadRestartTermsAsync(scope);
 		return new(scope.EarliestStart, DateOnly.FromDateTime(scope.Year.EndDate),
-			scope.LatestPeriod?.MonthlyRate ?? (scope.Head.AmountBasis == "MonthlyRate" ? scope.Head.EffectiveAmount : null),
+			scope.LatestPeriod is { FeePeriod: "Quarterly" or "Yearly" } ? null
+				: scope.LatestPeriod?.MonthlyRate ?? (scope.Head.AmountBasis == "MonthlyRate" ? scope.Head.EffectiveAmount : null),
 			defaultPolicy, terms.FirstOrDefault()?.Version.Id,
 			policies.Select(policy => new OptionalServiceRestartOption(policy.Id, policy.PolicyName, policy.VersionNumber)).ToList(),
 			terms.Select(term => new OptionalServiceRestartOption(term.Version.Id, term.Name, term.Version.VersionNumber)).ToList(),
@@ -297,7 +298,8 @@ public partial class StudentFeeStructureAppService
 			head.Included = true;
 			head.OriginalOptionalServiceEndDate = assignment.GetOriginalOptionalServiceEndDate(head.FeeHeadId);
 			head.OptionalServicePeriods = periods.Select(period => new OptionalFeeServicePeriodDto(period.Id, period.StartDate, period.EndDate,
-				period.CancellationEffectiveDate, period.MonthlyRate, period.ProrationPolicyName, period.ProrationPolicyVersion, period.AssignedAmount)).ToList();
+				period.CancellationEffectiveDate, period.MonthlyRate, period.ProrationPolicyName, period.ProrationPolicyVersion, period.AssignedAmount)
+				{ FeePeriod = period.FeePeriod, RatePerPeriod = period.RatePerPeriod }).ToList();
 		}
 	}
 

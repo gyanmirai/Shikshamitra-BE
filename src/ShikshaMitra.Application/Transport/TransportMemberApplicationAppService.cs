@@ -4,14 +4,20 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
+using ShikshaMitra.Transport.Notifications;
+using ShikshaMitra.Communication.Notifications;
+using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Students;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.BackgroundJobs;
+using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
@@ -28,19 +34,25 @@ public class TransportMemberApplicationAppService(
 	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<TransportStop, Guid> stopRepository,
 	IRepository<TransportRouteStop, Guid> routeStopRepository,
+	IRepository<TransportScheduledTrip, Guid> scheduledTripRepository,
+	IRepository<TransportScheduledTripStop, Guid> scheduledTripStopRepository,
 	IRepository<TransportRouteAssignment, Guid> routeVehicleAssignmentRepository,
 	IRepository<TransportVehicle, Guid> vehicleRepository,
 	IStudentRepository studentRepository,
-	IRepository<StudentAdditionalDetail, Guid> studentAdditionalDetailRepository,
 	IRepository<StudentContactDetail, Guid> studentContactDetailRepository,
 	IRepository<Employee, Guid> employeeRepository,
-	IRepository<EmployeeAdditionalDetails, Guid> employeeAdditionalDetailsRepository,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
 	IRepository<EducationBoard, Guid> academicBoardRepository,
 	StudentScopeAccessService studentScopeAccessService,
 	ITransportSettingsDependencyLock dependencyLock,
 	TransportPricingModelReader pricingModel,
-	TransportRouteStopPricingReader routeStopPricing
+	TransportRouteStopPricingReader routeStopPricing,
+	IReadOnlyRepository<AcademicYear, Guid> academicYearRepository,
+	IBackgroundJobManager backgroundJobs,
+	TransportStudentFeeSyncStatusReader financeSync,
+	TransportMemberSourceFlags sourceFlags,
+	NotificationSchoolTimeZone schoolTimeZone,
+	TransportRequestStudentIdentityReader studentIdentity
 ) : ApplicationService, ITransportMemberAppService, ITransportApplicationAppService
 {
 	private static readonly TransportApplicationStatus[] OpenApplicationStatuses =
@@ -53,6 +65,7 @@ public class TransportMemberApplicationAppService(
 		if (input.MemberType == TransportMemberType.Student)
 		{
 			var result = await GetStudentCandidatesAsync(input, input.SkipCount, input.NormalizedPageSize);
+			await PopulateStudentCandidateIdentityAsync(input.AcademicMediumId, result.Rows);
 			return new PagedResultDto<TransportMemberCandidateDto>(result.TotalCount, result.Rows);
 		}
 
@@ -71,6 +84,7 @@ public class TransportMemberApplicationAppService(
 			.Skip(input.SkipCount)
 			.Take(input.NormalizedPageSize)
 			.ToList();
+		await PopulateStudentCandidateIdentityAsync(input.AcademicMediumId, rows);
 
 		return new PagedResultDto<TransportMemberCandidateDto>(studentCandidates.TotalCount + employeeCandidates.TotalCount, rows);
 	}
@@ -163,7 +177,7 @@ public class TransportMemberApplicationAppService(
 		{
 			await CloseCurrentMemberAssignmentAsync(member.Id, academicMediumId, effectiveDate, input.Remarks);
 			member.Deactivate(effectiveDate, input.Remarks);
-			await SyncSourceTransportFlagAsync(member.MemberType, member.SourceId, false);
+			await sourceFlags.SetAsync(member.MemberType, member.SourceId, false);
 		}
 		else
 		{
@@ -206,7 +220,7 @@ public class TransportMemberApplicationAppService(
 				validation.Stop.Id,
 				effectiveDate,
 				input.Remarks);
-			await SyncSourceTransportFlagAsync(member.MemberType, member.SourceId, true);
+			await sourceFlags.SetAsync(member.MemberType, member.SourceId, true);
 		}
 
 		await memberRepository.UpdateAsync(member, autoSave: true);
@@ -267,6 +281,7 @@ public class TransportMemberApplicationAppService(
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
 		NormalizeInput(input);
+		await dependencyLock.AcquireAsync();
 
 		TransportMember? existingMember = null;
 		if (input.ApplicationType == TransportApplicationType.StopChange)
@@ -280,10 +295,7 @@ public class TransportMemberApplicationAppService(
 
 		var snapshot = await GetSourceSnapshotAsync(academicMediumId, input.MemberType, input.StudentId, input.EmployeeId);
 		await EnsureApplicationCanBeCreatedAsync(academicMediumId, input, snapshot.SourceId, existingMember?.Id);
-		if (input.RequestedStopId.HasValue)
-		{
-			await GetActiveStopForMediumAsync(input.RequestedStopId.Value, academicMediumId);
-		}
+		var estimate = await ValidateRequestPreferencesAsync(academicMediumId, input);
 
 		var application = new TransportApplication(
 			GuidGenerator.Create(),
@@ -308,6 +320,7 @@ public class TransportMemberApplicationAppService(
 			snapshot.PhoneNo,
 			snapshot.PhotoUrl);
 
+		RecordRequestPreferences(application, input, estimate);
 		await applicationRepository.InsertAsync(application, autoSave: true);
 		return (await MapApplicationsAsync([application])).Single();
 	}
@@ -316,6 +329,7 @@ public class TransportMemberApplicationAppService(
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
 		NormalizeInput(input);
+		await dependencyLock.AcquireAsync();
 
 		var application = await GetApplicationForMediumAsync(applicationId, academicMediumId);
 		EnsureApplicationEditable(application);
@@ -329,13 +343,11 @@ public class TransportMemberApplicationAppService(
 			input.MemberId = member.Id;
 		}
 
-		var snapshot = await GetSourceSnapshotAsync(academicMediumId, input.MemberType, input.StudentId, input.EmployeeId);
-		if (input.RequestedStopId.HasValue)
-		{
-			await GetActiveStopForMediumAsync(input.RequestedStopId.Value, academicMediumId);
-		}
+		var snapshot = await GetSourceSnapshotAsync(academicMediumId, application.MemberType, application.StudentId, application.EmployeeId);
+		var estimate = await ValidateRequestPreferencesAsync(academicMediumId, input);
 
 		application.UpdateRequest(input.RequestedStopId, input.PickupType, input.Landmark, input.AreaLocality, input.AddressLine1, input.Description);
+		RecordRequestPreferences(application, input, estimate);
 		application.UpdateApplicantSnapshot(
 			snapshot.Name,
 			snapshot.MemberCode,
@@ -349,10 +361,131 @@ public class TransportMemberApplicationAppService(
 		return (await MapApplicationsAsync([application])).Single();
 	}
 
+	public async Task<List<TransportSuggestedRouteDto>> GetRouteOptionsAsync(TransportApplicationRouteOptionsRequestDto input)
+	{
+		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetRouteOptionsAsync));
+		var selection = new RequestStopSelection(input.PickupStopId, input.DropStopId);
+		var ids = selection.StopIds();
+		if (ids.Length == 0 || !selection.IsAllowedBy(input.PickupType))
+			return [];
+
+		var routeQuery = await routeRepository.GetQueryableAsync();
+		var linkQuery = await routeStopRepository.GetQueryableAsync();
+		var stopQuery = await stopRepository.GetQueryableAsync();
+		var routes = await AsyncExecuter.ToListAsync(routeQuery.Where(route =>
+			route.AcademicMediumId == input.AcademicMediumId && route.Status == TransportRecordStatus.Active &&
+			!route.IsPlanningDraft &&
+			(from link in linkQuery
+			 join stop in stopQuery on link.StopId equals stop.Id
+			 where link.RouteId == route.Id && stop.AcademicMediumId == input.AcademicMediumId &&
+				stop.Status == TransportRecordStatus.Active && Enumerable.Contains(ids, stop.Id)
+			 select stop.Id).Distinct().Count() == ids.Length)
+			.OrderBy(route => route.RouteName)
+			.ThenBy(route => route.RouteCode));
+
+		var schedules = await GetPublishedScheduleStopsAsync(input.AcademicMediumId, routes.Select(route => route.Id).ToArray());
+		var schedulesByRoute = schedules.ToLookup(schedule => schedule.RouteId);
+		var options = routes.Select(route =>
+		{
+			var (canAssign, coverage) = GetScheduleMatch(route, selection, schedulesByRoute[route.Id]);
+			return new TransportSuggestedRouteDto
+			{
+				RouteId = route.Id,
+				RouteName = route.RouteName,
+				RouteCode = route.RouteCode,
+				StartPoint = route.StartPoint,
+				EndPoint = route.EndPoint,
+				Status = route.Status.ToString(),
+				CanAssign = canAssign,
+				ServiceCoverage = coverage
+			};
+		}).Where(option => option.CanAssign == true || input.IncludeLinkedRoutes)
+			.OrderByDescending(option => option.CanAssign).ToList();
+		var eligibleOptions = options.Where(option => option.CanAssign == true).ToList();
+		var routeIds = eligibleOptions.Select(option => option.RouteId).ToList();
+		if (routeIds.Count == 0)
+			return options;
+
+		var date = input.EffectiveDate ?? await pricingModel.GetSchoolDateAsync(Clock.Now);
+		var capacities = await GetRouteCapacityRowsAsync(routeIds, input.AcademicMediumId, reserveFrom: ToTimestamp(date));
+		var stopsByRoute = await GetRouteStopsForRoutesAsync(routeIds, input.AcademicMediumId);
+		var yearId = await GetAcademicYearIdAsync(input.AcademicMediumId);
+		var version = await pricingModel.ResolveAsync(yearId, date);
+		var fareAmounts = await GetRouteFareAmountsAsync(yearId, routeIds, ids, date, version);
+
+		foreach (var option in eligibleOptions)
+		{
+			var routeId = option.RouteId;
+			var capacity = IncludeScheduleCapacity(capacities[routeId], routeId, selection, schedulesByRoute[routeId]);
+			option.Capacity = capacity.Capacity;
+			option.OccupiedSeats = capacity.OccupiedSeats;
+			option.RemainingSeats = Math.Max(0, capacity.Capacity - capacity.OccupiedSeats);
+			option.EstimatedFeeAmount = fareAmounts[routeId];
+			option.FeePeriod = version?.FeePeriod;
+			option.PricingModel = version?.Model;
+			option.Stops = stopsByRoute.GetValueOrDefault(routeId) ?? [];
+		}
+		return options;
+	}
+
+	private async Task<decimal?> ValidateRequestPreferencesAsync(Guid academicMediumId, CreateUpdateTransportApplicationDto input)
+	{
+		if (input.RequestedLatitude.HasValue != input.RequestedLongitude.HasValue ||
+			input.RequestedLatitude is < -90 or > 90 || input.RequestedLongitude is < -180 or > 180)
+			throw new BusinessException(TransportErrorCodes.ApplicationLocationInvalid);
+		if (input.InitialStatus is not (null or TransportApplicationStatus.Pending or TransportApplicationStatus.Hold))
+			throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus);
+		if (input.InitialStatus == TransportApplicationStatus.Hold)
+			EnsureHoldReason(input.Remarks);
+
+		var selection = new RequestStopSelection(input.RequestedPickupStopId, input.RequestedDropStopId);
+		if (!selection.IsAllowedBy(input.PickupType))
+			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid);
+		if (selection.Representative is null && input.RequestedStopId is { } oldStop)
+			await GetActiveStopForMediumAsync(oldStop, academicMediumId);
+		Guid? yearId = null;
+		if (input.RequestedStartDate.HasValue)
+		{
+			yearId = await GetAcademicYearIdAsync(academicMediumId);
+			await EnsureApplicationDateAsync(yearId.Value, input.RequestedStartDate.Value);
+		}
+		if (input.PreferredRouteId is not { } routeId)
+		{
+			foreach (var id in selection.StopIds())
+				await GetActiveStopForMediumAsync(id, academicMediumId);
+			return null;
+		}
+
+		selection.EnsureComplete(input.PickupType);
+		await ValidateRouteStopSelectionAsync(academicMediumId, routeId, selection, null, reserveFrom: null);
+		var fareDate = input.RequestedStartDate ?? await pricingModel.GetSchoolDateAsync(Clock.Now);
+		yearId ??= await GetAcademicYearIdAsync(academicMediumId);
+		return (await ResolveFareAsync(yearId.Value, routeId, selection, fareDate))?.Amount;
+	}
+
+	private void RecordRequestPreferences(TransportApplication application, CreateUpdateTransportApplicationDto input, decimal? estimate)
+	{
+		application.SetRequestPreferences(input.PreferredRouteId, input.RequestedPickupStopId, input.RequestedDropStopId,
+			input.RequestedStartDate, input.RequestedLatitude, input.RequestedLongitude, input.RequestedGooglePlaceId, estimate);
+		if (input.InitialStatus == TransportApplicationStatus.Hold)
+			application.ChangeStatus(TransportApplicationStatus.Hold, CurrentUser.Id, input.Remarks);
+	}
+
 	public async Task<List<TransportSuggestedRouteDto>> GetSuggestedRoutesAsync(Guid applicationId, Guid academicMediumId)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetSuggestedRoutesAsync));
 		var application = await GetApplicationForMediumAsync(applicationId, academicMediumId);
+		if (application.RequestedPickupStopId.HasValue || application.RequestedDropStopId.HasValue)
+		{
+			return await GetRouteOptionsAsync(new TransportApplicationRouteOptionsRequestDto
+			{
+				AcademicMediumId = academicMediumId,
+				PickupType = application.PickupType,
+				PickupStopId = application.RequestedPickupStopId,
+				DropStopId = application.RequestedDropStopId,
+				EffectiveDate = application.RequestedStartDate
+			});
+		}
 
 		var routeQuery = await routeRepository.GetQueryableAsync();
 		var routeStopQuery = await routeStopRepository.GetQueryableAsync();
@@ -431,88 +564,182 @@ public class TransportMemberApplicationAppService(
 		await dependencyLock.AcquireAsync();
 		var application = await GetApplicationForMediumAsync(applicationId, academicMediumId);
 
-		if (application.Status == TransportApplicationStatus.Approved ||
-			application.Status == TransportApplicationStatus.Rejected ||
-			application.Status == TransportApplicationStatus.Cancelled)
-		{
-			throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus)
-				.WithData("ApplicationId", applicationId)
-				.WithData("Status", application.Status.ToString());
-		}
+		if (application.Status == TransportApplicationStatus.Approved && input.Status == TransportApplicationStatus.Approved &&
+			(!input.RouteId.HasValue || input.RouteId == application.AssignedRouteId) &&
+			(!input.PickupStopId.HasValue || input.PickupStopId == application.AssignedPickupStopId) &&
+			(!input.DropStopId.HasValue || input.DropStopId == application.AssignedDropStopId) &&
+			(!input.EffectiveDate.HasValue || DateOnly.FromDateTime(input.EffectiveDate.Value) == application.EffectiveStartDate))
+			return (await MapApplicationsAsync([application])).Single();
 
-		if (input.Status == TransportApplicationStatus.Approved)
+		EnsureApplicationEditable(application);
+		switch (input.Status)
 		{
-			await ApproveApplicationAsync(application, input);
-		}
-		else if (input.Status is TransportApplicationStatus.Rejected or TransportApplicationStatus.Hold or TransportApplicationStatus.Cancelled)
-		{
-			application.ChangeStatus(input.Status, CurrentUser.Id, input.Remarks);
-		}
-		else
-		{
-			throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus)
-				.WithData("Status", input.Status.ToString());
+			case TransportApplicationStatus.Approved:
+				await ApproveApplicationAsync(application, input);
+				break;
+			case TransportApplicationStatus.Hold:
+				EnsureHoldReason(input.Remarks);
+				application.ChangeStatus(input.Status, CurrentUser.Id, input.Remarks);
+				break;
+			case TransportApplicationStatus.Rejected:
+			case TransportApplicationStatus.Cancelled:
+				application.ChangeStatus(input.Status, CurrentUser.Id, input.Remarks);
+				break;
+			default:
+				throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus)
+					.WithData("Status", input.Status.ToString());
 		}
 
 		await applicationRepository.UpdateAsync(application, autoSave: true);
-		await CurrentUnitOfWork!.SaveChangesAsync();
+		await LazyServiceProvider.LazyGetRequiredService<TransportRequestNotificationCapture>().CaptureAsync(application);
+		return (await MapApplicationsAsync([application])).Single();
+	}
+
+	public async Task<TransportApplicationDto> RetryFinanceAsync(Guid applicationId, Guid academicMediumId)
+	{
+		await EnsureCanUseMediumAsync(academicMediumId, nameof(RetryFinanceAsync));
+		await dependencyLock.AcquireAsync();
+		var application = await GetApplicationForMediumAsync(applicationId, academicMediumId);
+		if (application.Status != TransportApplicationStatus.Approved || !application.StudentId.HasValue ||
+			application.ApprovedAssignmentId is not { } assignmentId)
+			throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus);
+
+		var assignment = await memberAssignmentRepository.GetAsync(assignmentId);
+		if (assignment.AcademicMediumId != academicMediumId || assignment.MemberId != application.MemberId ||
+			(!assignment.IsCurrent && (!assignment.FeeAmountSnapshot.HasValue || assignment.EffectiveTo <= assignment.EffectiveFrom)))
+			throw new BusinessException(TransportErrorCodes.ApplicationInvalidStatus);
+
+		var yearId = await GetAcademicYearIdAsync(academicMediumId);
+		if (!assignment.FeeAmountSnapshot.HasValue)
+		{
+			var today = await pricingModel.GetSchoolDateAsync(Clock.Now);
+			var date = DateOnly.FromDateTime(assignment.EffectiveFrom);
+			if (date <= today)
+				date = today.AddDays(1);
+			var selection = assignment.PickupStopId.HasValue || assignment.DropStopId.HasValue
+				? new RequestStopSelection(assignment.PickupStopId, assignment.DropStopId)
+				: RequestStopSelection.FromLegacy(assignment.StopId, application.PickupType);
+
+			var fare = await ResolveFareAsync(yearId, assignment.RouteId, selection, date);
+			if (fare != null)
+			{
+				assignment.ResolvePendingFare(fare.Amount, ToTimestamp(date), application.Id);
+				assignment.RecordPricingVersion(fare.Version.Id, fare.Version.FeePeriod, fare.StopPriceVersionId, fare.SecondStopPriceVersionId);
+				application.RecordFeeEstimate(fare.Amount);
+				await memberAssignmentRepository.UpdateAsync(assignment, autoSave: false);
+				await applicationRepository.UpdateAsync(application, autoSave: true);
+				await QueueStudentFeeAsync(application, assignment, yearId, date, fare.Version.FeePeriod);
+			}
+		}
+		else
+		{
+			var statuses = await financeSync.GetAsync([assignment.Id]);
+			var period = assignment.GetProperty<string>("PricingFeePeriod");
+			if (period != null && statuses.TryGetValue(assignment.Id, out var status) && status.State == "ActionRequired")
+			{
+				var sourceId = assignment.GetProperty<Guid?>("FareResolutionApplicationId") ?? assignment.ApplicationId;
+				if (sourceId is { } ownerId)
+				{
+					var owner = ownerId == application.Id ? application : await GetApplicationForMediumAsync(ownerId, academicMediumId);
+					var date = DateOnly.FromDateTime(assignment.FareEffectiveFrom ?? assignment.EffectiveFrom);
+					await QueueStudentFeeAsync(owner, assignment, yearId, date, period);
+				}
+			}
+		}
+
 		return (await MapApplicationsAsync([application])).Single();
 	}
 
 	private async Task ApproveApplicationAsync(TransportApplication application, ChangeTransportApplicationStatusDto input)
 	{
-		if (!application.AssignedRouteId.HasValue || !application.AssignedStopId.HasValue)
-		{
-			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid)
-				.WithData("ApplicationId", application.Id);
-		}
+		var mediumId = application.AcademicMediumId;
+		var routeId = input.RouteId ?? application.PreferredRouteId ?? application.AssignedRouteId;
+		if (!routeId.HasValue)
+			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid).WithData("ApplicationId", application.Id);
 
-		var member = await FindMemberBySourceAsync(application.AcademicMediumId, application.MemberType, application.SourceId);
-		if (application.ApplicationType == TransportApplicationType.NewEnrollment &&
-			member is { Status: TransportMemberStatus.Active })
-		{
-			throw new BusinessException(TransportErrorCodes.MemberAlreadyExists)
-				.WithData("SourceId", application.SourceId);
-		}
+		var legacy = !input.RouteId.HasValue && !input.PickupStopId.HasValue && !input.DropStopId.HasValue &&
+			!application.PreferredRouteId.HasValue && !application.RequestedPickupStopId.HasValue &&
+			!application.RequestedDropStopId.HasValue && application.AssignedStopId.HasValue;
+		var selection = legacy
+			? RequestStopSelection.FromLegacy(application.AssignedStopId, application.PickupType)
+			: new RequestStopSelection(input.PickupStopId ?? application.RequestedPickupStopId,
+				input.DropStopId ?? application.RequestedDropStopId);
+		if (selection.Representative is not { } stopId)
+			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid).WithData("ApplicationId", application.Id);
 
+		var member = await FindMemberBySourceAsync(mediumId, application.MemberType, application.SourceId);
+		if (application.ApplicationType == TransportApplicationType.NewEnrollment && member is { Status: TransportMemberStatus.Active })
+			throw new BusinessException(TransportErrorCodes.MemberAlreadyExists).WithData("SourceId", application.SourceId);
 		if (application.ApplicationType == TransportApplicationType.StopChange)
 		{
-			member = application.MemberId.HasValue
-				? await GetMemberForMediumAsync(application.MemberId.Value, application.AcademicMediumId)
-				: member;
-
+			member = application.MemberId.HasValue ? await GetMemberForMediumAsync(application.MemberId.Value, mediumId) : member;
 			if (member == null || member.Status != TransportMemberStatus.Active)
-			{
-				throw new BusinessException(TransportErrorCodes.MemberNotFound)
-					.WithData("SourceId", application.SourceId);
-			}
+				throw new BusinessException(TransportErrorCodes.MemberNotFound).WithData("SourceId", application.SourceId);
 		}
 
-		var validation = await ValidateRouteStopAssignmentAsync(
-			application.AcademicMediumId,
-			application.AssignedRouteId.Value,
-			application.AssignedStopId.Value,
-			member?.Id);
+		var yearId = await GetAcademicYearIdAsync(mediumId);
+		var schoolToday = await pricingModel.GetSchoolDateAsync(Clock.Now);
+		var date = input.EffectiveDate is { } suppliedDate
+			? DateOnly.FromDateTime(suppliedDate)
+			: application.RequestedStartDate ?? schoolToday;
+		if (date < application.RequestedStartDate)
+			throw new BusinessException(TransportErrorCodes.ApplicationDateInvalid);
+		if (!legacy || input.EffectiveDate.HasValue || application.RequestedStartDate.HasValue)
+			await EnsureApplicationDateAsync(yearId, date);
 
-		if (member != null && application.ApplicationType == TransportApplicationType.StopChange &&
-			await TryApproveSameStopFareAsync(application, member, validation.Stop, input))
+		if (legacy)
+			await ValidateRouteStopAssignmentAsync(mediumId, routeId.Value, stopId, member?.Id);
+		else
 		{
+			selection.EnsureComplete(application.PickupType);
+			await ValidateRouteStopSelectionAsync(mediumId, routeId.Value, selection, member?.Id, ToTimestamp(date));
+		}
+
+		var prior = member == null ? null : await GetLatestMemberAssignmentAsync(member.Id, mediumId);
+		if (prior is { IsCurrent: true } && date < DateOnly.FromDateTime(prior.EffectiveFrom))
+			throw new BusinessException(TransportErrorCodes.ApplicationDateInvalid);
+		if (member != null && application.ApplicationType == TransportApplicationType.StopChange &&
+			prior is { IsCurrent: true } && prior.RouteId == routeId && prior.StopId == stopId &&
+			(prior.PickupStopId.HasValue || prior.DropStopId.HasValue
+				? selection == new RequestStopSelection(prior.PickupStopId, prior.DropStopId)
+				: selection.StopIds().Length == 1))
+		{
+			var fareStart = date;
+			if (!prior.FeeAmountSnapshot.HasValue)
+			{
+				var earliest = DateOnly.FromDateTime(prior.EffectiveFrom);
+				if (earliest < schoolToday.AddDays(1))
+					earliest = schoolToday.AddDays(1);
+				fareStart = input.EffectiveDate.HasValue ? date : date > earliest ? date : earliest;
+				var pendingFare = await ResolveFareAsync(yearId, routeId.Value, selection, fareStart);
+				if (pendingFare != null)
+				{
+					if (fareStart < earliest)
+						throw new BusinessException(TransportErrorCodes.ApplicationFareDateInvalid);
+					prior.ResolvePendingFare(pendingFare.Amount, ToTimestamp(fareStart), application.Id);
+					prior.RecordPricingVersion(pendingFare.Version.Id, pendingFare.Version.FeePeriod,
+						pendingFare.StopPriceVersionId, pendingFare.SecondStopPriceVersionId);
+					await memberAssignmentRepository.UpdateAsync(prior, autoSave: false);
+					await QueueStudentFeeAsync(application, prior, yearId, fareStart, pendingFare.Version.FeePeriod);
+				}
+			}
+
+			application.LinkMember(member.Id);
+			application.RecordApproval(routeId.Value, selection.Pickup, selection.Drop, prior.FeeAmountSnapshot,
+				fareStart, prior.Id, CurrentUser.Id, input.Remarks);
 			return;
 		}
 
-		var effectiveDate = input.EffectiveDate ?? Clock.Now;
-		var fareDate = input.EffectiveDate.HasValue
-			? DateOnly.FromDateTime(effectiveDate)
-			: await pricingModel.GetSchoolDateAsync(effectiveDate);
-		var fare = await ResolveFareAsync(application.AcademicMediumId, validation.Route.Id, validation.Stop.Id, fareDate);
-		var snapshot = await GetSourceSnapshotAsync(application.AcademicMediumId, application.MemberType, application.StudentId, application.EmployeeId);
-
+		var priorAssignmentId = prior is { IsCurrent: true } ? prior.Id : (Guid?)null;
+		var effectiveDate = ToTimestamp(date);
+		var fare = await ResolveFareAsync(yearId, routeId.Value, selection, date);
+		var snapshot = await GetSourceSnapshotAsync(mediumId, application.MemberType, application.StudentId, application.EmployeeId);
 		if (member == null)
 		{
 			member = new TransportMember(
 				GuidGenerator.Create(),
 				CurrentTenant.Id,
-				application.AcademicMediumId,
+				mediumId,
 				application.MemberType,
 				application.StudentId,
 				application.EmployeeId,
@@ -529,92 +756,132 @@ public class TransportMemberApplicationAppService(
 		else
 		{
 			member.UpdateSnapshot(snapshot.Name, snapshot.MemberCode, snapshot.Role, snapshot.ClassName, snapshot.DivisionName, snapshot.PhoneNo, snapshot.PhotoUrl);
-			await CloseCurrentMemberAssignmentAsync(member.Id, application.AcademicMediumId, effectiveDate, input.Remarks ?? "Transport reassigned");
+			await CloseCurrentMemberAssignmentAsync(member.Id, mediumId, effectiveDate, input.Remarks ?? "Transport reassigned");
 		}
 
-		member.Activate(validation.Route.Id, validation.Stop.Id, effectiveDate, input.Remarks);
+		if (date <= schoolToday)
+			member.Activate(routeId.Value, stopId, effectiveDate, input.Remarks);
 		await memberRepository.UpdateAsync(member, autoSave: false);
 
 		var assignment = new TransportMemberRouteAssignment(
-			GuidGenerator.Create(),
-			CurrentTenant.Id,
-			application.AcademicMediumId,
-			member.Id,
-			validation.Route.Id,
-			validation.Stop.Id,
-			application.Id,
-			effectiveDate,
-			fare?.Amount,
-			input.Remarks);
+			GuidGenerator.Create(), CurrentTenant.Id, mediumId, member.Id, routeId.Value, stopId,
+			application.Id, effectiveDate, fare?.Amount, input.Remarks);
+		assignment.RecordServiceStops(selection.Pickup, selection.Drop, priorAssignmentId);
 		if (fare != null)
-			assignment.RecordPricingVersion(fare.Version.Id, fare.Version.FeePeriod, fare.StopPriceVersionId);
+			assignment.RecordPricingVersion(fare.Version.Id, fare.Version.FeePeriod, fare.StopPriceVersionId, fare.SecondStopPriceVersionId);
 
 		await memberAssignmentRepository.InsertAsync(assignment, autoSave: false);
-		await SyncSourceTransportFlagAsync(member.MemberType, member.SourceId, true);
-
+		if (date <= schoolToday)
+			await sourceFlags.SetAsync(member.MemberType, member.SourceId, true);
+		else
+		{
+			var localStart = date.ToDateTime(TimeOnly.MinValue);
+			var utcStart = TimeZoneInfo.ConvertTimeToUtc(localStart, await schoolTimeZone.GetAsync());
+			var delay = utcStart - Clock.Now.ToUniversalTime();
+			await backgroundJobs.EnqueueAsync(new TransportAssignmentActivationArgs(CurrentTenant.Id, assignment.Id),
+				delay: delay > TimeSpan.Zero ? delay : null);
+		}
 		application.LinkMember(member.Id);
-		application.AssignRouteStop(validation.Route.Id, validation.Stop.Id, fare?.Amount);
-		application.ChangeStatus(TransportApplicationStatus.Approved, CurrentUser.Id, input.Remarks);
+		application.RecordApproval(routeId.Value, selection.Pickup, selection.Drop, fare?.Amount, date, assignment.Id,
+			CurrentUser.Id, input.Remarks);
+		if (fare != null)
+			await QueueStudentFeeAsync(application, assignment, yearId, date, fare.Version.FeePeriod);
 	}
 
-	private async Task<bool> TryApproveSameStopFareAsync(
-		TransportApplication application, TransportMember member, TransportStop stop, ChangeTransportApplicationStatusDto input)
+	private async Task QueueStudentFeeAsync(TransportApplication application, TransportMemberRouteAssignment assignment,
+		Guid academicYearId, DateOnly fareDate, string feePeriod)
 	{
-		if (member.CurrentRouteId != application.AssignedRouteId || member.CurrentStopId != stop.Id)
-			return false;
+		if (application.StudentId is not { } studentId || !assignment.FeeAmountSnapshot.HasValue)
+			return;
 
-		var assignment = await GetLatestMemberAssignmentAsync(member.Id, application.AcademicMediumId);
-		if (assignment is not { IsCurrent: true } || assignment.RouteId != member.CurrentRouteId || assignment.StopId != stop.Id)
-			return false;
+		await backgroundJobs.EnqueueAsync(new TransportStudentFeeRequestedV1(
+			CurrentTenant.Id, academicYearId, studentId, application.Id, assignment.Id, fareDate,
+			assignment.PriorAssignmentId, assignment.FeeAmountSnapshot, feePeriod));
+	}
 
-		if (!assignment.FeeAmountSnapshot.HasValue)
-		{
-			var today = await pricingModel.GetSchoolDateAsync(Clock.Now);
-			var tomorrow = today.AddDays(1);
-			var assignmentStart = DateOnly.FromDateTime(assignment.EffectiveFrom);
-			var earliest = assignmentStart > tomorrow ? assignmentStart : tomorrow;
-			var fareDate = input.EffectiveDate.HasValue ? DateOnly.FromDateTime(input.EffectiveDate.Value) : earliest;
-			var fare = await ResolveFareAsync(application.AcademicMediumId, assignment.RouteId, assignment.StopId, fareDate);
-			if (fare != null)
-			{
-				if (fareDate < earliest)
-					throw new BusinessException(TransportErrorCodes.ApplicationFareDateInvalid);
+	private async Task<Guid> GetAcademicYearIdAsync(Guid mediumId)
+	{
+		var medium = await academicMediumRepository.GetAsync(mediumId);
+		var board = await academicBoardRepository.GetAsync(medium.EducationBoardId);
+		return board.AcademicYearId;
+	}
 
-				assignment.ResolvePendingFare(fare.Amount, fareDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc), application.Id);
-				assignment.RecordPricingVersion(fare.Version.Id, fare.Version.FeePeriod, fare.StopPriceVersionId);
-				await memberAssignmentRepository.UpdateAsync(assignment, autoSave: false);
-			}
-		}
+	private async Task EnsureApplicationDateAsync(Guid yearId, DateOnly date)
+	{
+		var year = await academicYearRepository.FindAsync(yearId);
+		if (year == null || !TransportPricingModelReader.CoversDate(year, date))
+			throw new BusinessException(TransportErrorCodes.ApplicationDateInvalid);
+	}
 
-		application.LinkMember(member.Id);
-		application.AssignRouteStop(assignment.RouteId, assignment.StopId, assignment.FeeAmountSnapshot);
-		application.ChangeStatus(TransportApplicationStatus.Approved, CurrentUser.Id, input.Remarks);
-		return true;
+	private static DateTime ToTimestamp(DateOnly date) => date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+
+	private static void EnsureHoldReason(string? remarks)
+	{
+		if (string.IsNullOrWhiteSpace(remarks) || remarks.Trim().Length > 500)
+			throw new BusinessException(TransportErrorCodes.ApplicationHoldReasonRequired);
 	}
 
 	private async Task<ResolvedFare?> ResolveFareAsync(Guid mediumId, Guid routeId, Guid stopId, DateOnly effectiveDate)
 	{
-		var medium = await academicMediumRepository.GetAsync(mediumId);
-		var board = await academicBoardRepository.GetAsync(medium.EducationBoardId);
-		var version = await pricingModel.ResolveAsync(board.AcademicYearId, effectiveDate);
-		switch (version?.Model)
-		{
-			case nameof(TransportPricingModelType.SchoolFixed) when version.Amount is decimal amount:
-				return new ResolvedFare(amount, version);
-			case nameof(TransportPricingModelType.StopBased):
-				var price = await routeStopPricing.ResolvePriceAsync(board.AcademicYearId, routeId, stopId, effectiveDate);
-				return price?.Amount is decimal stopAmount ? new ResolvedFare(stopAmount, version, price.Id) : null;
-			case nameof(TransportPricingModelType.DistanceBased) when version.RatePerKm is decimal rate:
-				var distance = await routeStopPricing.ResolveDistanceAsync(board.AcademicYearId, routeId, stopId);
-				return distance is decimal oneWayKm
-					? new ResolvedFare(decimal.Round(rate * oneWayKm, 2, MidpointRounding.AwayFromZero), version)
-					: null;
-			default:
-				return null;
-		}
+		var yearId = await GetAcademicYearIdAsync(mediumId);
+		return await ResolveFareAsync(yearId, routeId, new RequestStopSelection(stopId, null), effectiveDate);
 	}
 
-	private sealed record ResolvedFare(decimal Amount, TransportPricingVersionDto Version, Guid? StopPriceVersionId = null);
+	private async Task<ResolvedFare?> ResolveFareAsync(Guid yearId, Guid routeId, RequestStopSelection selection, DateOnly effectiveDate)
+	{
+		var version = await pricingModel.ResolveAsync(yearId, effectiveDate);
+		var stopIds = selection.StopIds();
+		var (prices, distances) = await GetFareInputsAsync(yearId, [routeId], stopIds, effectiveDate, version);
+		return CalculateFare(routeId, stopIds, version, prices, distances);
+	}
+
+	private async Task<Dictionary<Guid, decimal?>> GetRouteFareAmountsAsync(Guid academicYearId, List<Guid> routeIds,
+		Guid[] stopIds, DateOnly date, TransportPricingVersionDto? version)
+	{
+		var (prices, distances) = await GetFareInputsAsync(academicYearId, routeIds.ToArray(), stopIds, date, version);
+		return routeIds.ToDictionary(routeId => routeId, routeId => CalculateFare(routeId, stopIds, version, prices, distances)?.Amount);
+	}
+
+	private async Task<(Dictionary<(Guid, Guid), TransportRouteStopPrice>? Prices, Dictionary<(Guid, Guid), decimal>? Distances)>
+		GetFareInputsAsync(Guid academicYearId, Guid[] routeIds, Guid[] stopIds, DateOnly date, TransportPricingVersionDto? version)
+	{
+		return version?.Model switch
+		{
+			nameof(TransportPricingModelType.StopBased) =>
+				(await routeStopPricing.GetPricesForRoutesAsync(academicYearId, routeIds, stopIds, date), null),
+			nameof(TransportPricingModelType.DistanceBased) =>
+				(null, await routeStopPricing.GetDistancesForRoutesAsync(academicYearId, routeIds, stopIds)),
+			_ => (null, null)
+		};
+	}
+
+	private static ResolvedFare? CalculateFare(Guid routeId, Guid[] ids, TransportPricingVersionDto? version,
+		Dictionary<(Guid, Guid), TransportRouteStopPrice>? prices, Dictionary<(Guid, Guid), decimal>? distances)
+	{
+		if (version?.Model == nameof(TransportPricingModelType.SchoolFixed) && version.Amount is { } fixedAmount)
+			return new ResolvedFare(fixedAmount, version);
+		if (version == null || ids.Length == 0)
+			return null;
+		if (prices != null)
+		{
+			var rows = ids.Select(stopId => prices.GetValueOrDefault((routeId, stopId))).ToArray();
+			if (rows.Any(row => row?.Amount == null))
+				return null;
+			var amount = decimal.Round(rows.Average(row => row!.Amount!.Value), 2, MidpointRounding.AwayFromZero);
+			return new ResolvedFare(amount, version, rows[0]!.Id, rows.Length == 2 ? rows[1]!.Id : null);
+		}
+
+		if (distances != null && version.RatePerKm is { } rate && ids.All(stopId => distances.ContainsKey((routeId, stopId))))
+		{
+			var meanDistance = ids.Average(stopId => distances[(routeId, stopId)]);
+			return new ResolvedFare(decimal.Round(rate * meanDistance, 2, MidpointRounding.AwayFromZero), version);
+		}
+
+		return null;
+	}
+
+	private sealed record ResolvedFare(decimal Amount, TransportPricingVersionDto Version,
+		Guid? StopPriceVersionId = null, Guid? SecondStopPriceVersionId = null);
 
 	private async Task<TransportMember> ResolveExistingMemberForStopChangeAsync(Guid academicMediumId, CreateUpdateTransportApplicationDto input)
 	{
@@ -701,6 +968,120 @@ public class TransportMemberApplicationAppService(
 		return new RouteStopValidation(route, stop);
 	}
 
+	private async Task ValidateRouteStopSelectionAsync(Guid mediumId, Guid routeId, RequestStopSelection selection,
+		Guid? excludingMemberId, DateTime? reserveFrom)
+	{
+		var route = await GetActiveRouteForMediumAsync(routeId, mediumId);
+		var ids = selection.StopIds();
+		var links = await routeStopRepository.GetQueryableAsync();
+		var stops = await stopRepository.GetQueryableAsync();
+		var activeCount = await AsyncExecuter.CountAsync(
+			(from link in links
+			 join stop in stops on link.StopId equals stop.Id
+			 where link.RouteId == routeId && stop.AcademicMediumId == mediumId &&
+				stop.Status == TransportRecordStatus.Active && Enumerable.Contains(ids, stop.Id)
+			 select stop.Id).Distinct());
+		if (route.IsPlanningDraft || activeCount != ids.Length)
+			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid).WithData("RouteId", routeId);
+		var schedules = await GetPublishedScheduleStopsAsync(mediumId, [routeId]);
+		if (!GetScheduleMatch(route, selection, schedules).CanAssign)
+			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid).WithData("RouteId", routeId);
+		if (!reserveFrom.HasValue)
+			return;
+
+		var capacity = IncludeScheduleCapacity(await GetRouteCapacityAsync(routeId, mediumId, excludingMemberId, reserveFrom),
+			routeId, selection, schedules);
+		if (capacity.Capacity > 0 && capacity.OccupiedSeats >= capacity.Capacity)
+			throw new BusinessException(TransportErrorCodes.ApplicationCapacityExceeded)
+				.WithData("RouteId", routeId).WithData("Capacity", capacity.Capacity);
+	}
+
+	private async Task<List<PublishedScheduleStop>> GetPublishedScheduleStopsAsync(Guid mediumId, Guid[] routeIds)
+	{
+		if (routeIds.Length == 0)
+			return [];
+		var trips = await scheduledTripRepository.GetQueryableAsync();
+		var stops = await scheduledTripStopRepository.GetQueryableAsync();
+		return await AsyncExecuter.ToListAsync(
+			from trip in trips
+			join stop in stops on trip.Id equals stop.ScheduledTripId
+			where trip.AcademicMediumId == mediumId && trip.PublishedAt != null &&
+				Enumerable.Contains(routeIds, trip.RouteId)
+			select new PublishedScheduleStop(trip.RouteId, trip.Direction, stop.StopId, trip.SeatCapacity));
+	}
+
+	private static (bool CanAssign, string? ServiceCoverage) GetScheduleMatch(TransportRoute route,
+		RequestStopSelection selection, IEnumerable<PublishedScheduleStop> schedules)
+	{
+		if (!schedules.Any())
+			return (!route.IsManagedByPlanner && selection.StopIds().Length == 1, null);
+
+		var pickupStop = selection.Pickup ?? selection.Drop;
+		var dropStop = selection.Drop ?? selection.Pickup;
+		var pickup = schedules.Any(schedule => schedule.Direction == "Pickup" && schedule.StopId == pickupStop);
+		var drop = schedules.Any(schedule => schedule.Direction == "Drop" && schedule.StopId == dropStop);
+		var canAssign = (!selection.Pickup.HasValue || pickup) && (!selection.Drop.HasValue || drop);
+		var coverage = pickup && drop ? "Both" : pickup ? "Pickup" : drop ? "Drop" : null;
+		return (canAssign, coverage);
+	}
+
+	private static RouteCapacityRow IncludeScheduleCapacity(RouteCapacityRow capacity, Guid routeId,
+		RequestStopSelection selection, IEnumerable<PublishedScheduleStop> schedules)
+	{
+		return schedules.Where(schedule => schedule.RouteId == routeId &&
+				(schedule.Direction == "Pickup" && schedule.StopId == selection.Pickup ||
+				 schedule.Direction == "Drop" && schedule.StopId == selection.Drop))
+			.Select(schedule =>
+			{
+				var tripCapacity = schedule.Capacity.GetValueOrDefault();
+				if (tripCapacity <= 0 || capacity.Capacity > 0 && capacity.Capacity < tripCapacity)
+					tripCapacity = capacity.Capacity;
+				var tripOccupied = schedule.Direction == "Pickup" ? capacity.PickupOccupiedSeats : capacity.DropOccupiedSeats;
+				return new RouteCapacityRow(tripCapacity, tripOccupied);
+			})
+			.Where(trip => trip.Capacity > 0)
+			.OrderBy(trip => trip.Capacity - trip.OccupiedSeats)
+			.ThenBy(trip => trip.Capacity)
+			.FirstOrDefault() ?? capacity;
+	}
+
+	private sealed record PublishedScheduleStop(Guid RouteId, string Direction, Guid StopId, int? Capacity);
+
+	private sealed record RequestStopSelection(Guid? Pickup, Guid? Drop)
+	{
+		public Guid? Representative => Pickup ?? Drop;
+
+		public Guid[] StopIds() => Pickup == Drop
+			? Pickup is { } same ? [same] : []
+			: Pickup is { } pickup && Drop is { } drop ? [pickup, drop] : [Representative!.Value];
+
+		public bool IsAllowedBy(string? service)
+		{
+			var (pickup, drop) = Directions(service);
+			return (pickup || !Pickup.HasValue) && (drop || !Drop.HasValue);
+		}
+
+		public void EnsureComplete(string? service)
+		{
+			var (pickup, drop) = Directions(service);
+			if (pickup != Pickup.HasValue || drop != Drop.HasValue)
+				throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid);
+		}
+
+		public static RequestStopSelection FromLegacy(Guid? stop, string? service)
+		{
+			var (pickup, drop) = Directions(service);
+			return new RequestStopSelection(pickup ? stop : null, drop ? stop : null);
+		}
+
+		private static (bool Pickup, bool Drop) Directions(string? service) => service?.Trim().ToLowerInvariant() switch
+		{
+			"drop" or "drop only" or "droponly" or "drop-off" => (false, true),
+			"both" or "pickup & drop" or "pickup and drop" or "pickupanddrop" or "pickup/drop" => (true, true),
+			_ => (true, false)
+		};
+	}
+
 	private async Task<TransportRoute> GetActiveRouteForMediumAsync(Guid routeId, Guid academicMediumId)
 	{
 		var route = await routeRepository.FindAsync(routeId);
@@ -781,42 +1162,9 @@ public class TransportMemberApplicationAppService(
 				.Where(assignment =>
 					assignment.AcademicMediumId == academicMediumId &&
 					assignment.MemberId == memberId)
-				.OrderByDescending(assignment => assignment.EffectiveFrom));
-	}
-
-	private async Task SyncSourceTransportFlagAsync(TransportMemberType memberType, Guid sourceId, bool isTransportMember)
-	{
-		if (memberType == TransportMemberType.Student)
-		{
-			var additionalDetail = await studentAdditionalDetailRepository.FindAsync(sourceId);
-			if (additionalDetail != null)
-			{
-				additionalDetail.IsTransportMember = isTransportMember;
-				await studentAdditionalDetailRepository.UpdateAsync(additionalDetail, autoSave: false);
-			}
-
-			return;
-		}
-
-		var detailsQuery = await employeeAdditionalDetailsRepository.GetQueryableAsync();
-		var details = await AsyncExecuter.FirstOrDefaultAsync(detailsQuery.Where(row => row.EmployeeId == sourceId));
-		if (details == null)
-		{
-			details = new EmployeeAdditionalDetails(
-				GuidGenerator.Create(),
-				CurrentTenant.Id,
-				sourceId,
-				null,
-				false,
-				null,
-				false,
-				isTransportMember);
-			await employeeAdditionalDetailsRepository.InsertAsync(details, autoSave: false);
-			return;
-		}
-
-		details.Patch(null, null, null, null, isTransportMember);
-		await employeeAdditionalDetailsRepository.UpdateAsync(details, autoSave: false);
+				.OrderByDescending(assignment => assignment.EffectiveTo == null)
+				.ThenByDescending(assignment => assignment.EffectiveFrom)
+				.ThenByDescending(assignment => assignment.CreationTime));
 	}
 
 	private async Task<MemberSourceSnapshot> GetSourceSnapshotAsync(
@@ -895,6 +1243,7 @@ public class TransportMemberApplicationAppService(
 				(student.FirstName != null && student.FirstName.ToLower().Contains(searchTerm)) ||
 				(student.MiddleName != null && student.MiddleName.ToLower().Contains(searchTerm)) ||
 				(student.LastName != null && student.LastName.ToLower().Contains(searchTerm)) ||
+				(student.GrNumber != null && student.GrNumber.ToLower().Contains(searchTerm)) ||
 				(hasGrNoSearch && student.GrNo == grNoSearch));
 		}
 
@@ -930,6 +1279,23 @@ public class TransportMemberApplicationAppService(
 		}).ToList();
 
 		return new CandidateQueryResult(totalCount, rows);
+	}
+
+	private async Task PopulateStudentCandidateIdentityAsync(Guid academicMediumId, List<TransportMemberCandidateDto> candidates)
+	{
+		var ids = candidates.Where(row => row.MemberType == TransportMemberType.Student).Select(row => row.SourceId).ToArray();
+		var identities = await studentIdentity.GetAsync(academicMediumId, ids);
+		foreach (var row in candidates.Where(row => row.MemberType == TransportMemberType.Student))
+		{
+			if (!identities.TryGetValue(row.SourceId, out var identity))
+				continue;
+			row.GrNumber = identity.GrNumber;
+			row.ApplicationNumber = identity.ApplicationNumber;
+			row.BoardName = identity.BoardName;
+			row.MediumName = identity.MediumName;
+			row.StandardName = identity.StandardName;
+			row.StandardIsIntended = identity.StandardIsIntended;
+		}
 	}
 
 	private async Task<CandidateQueryResult> GetEmployeeCandidatesAsync(TransportMemberCandidateListRequestDto input, int skipCount, int pageSize)
@@ -1026,16 +1392,18 @@ public class TransportMemberApplicationAppService(
 		return sourceIds.ToHashSet();
 	}
 
-	private async Task<RouteCapacityRow> GetRouteCapacityAsync(Guid routeId, Guid academicMediumId, Guid? excludingMemberId)
+	private async Task<RouteCapacityRow> GetRouteCapacityAsync(Guid routeId, Guid academicMediumId, Guid? excludingMemberId,
+		DateTime? reserveFrom = null)
 	{
-		var capacityRows = await GetRouteCapacityRowsAsync([routeId], academicMediumId, excludingMemberId);
+		var capacityRows = await GetRouteCapacityRowsAsync([routeId], academicMediumId, excludingMemberId, reserveFrom);
 		return capacityRows.TryGetValue(routeId, out var row) ? row : new RouteCapacityRow(0, 0);
 	}
 
 	private async Task<IReadOnlyDictionary<Guid, RouteCapacityRow>> GetRouteCapacityRowsAsync(
 		List<Guid> routeIds,
 		Guid academicMediumId,
-		Guid? excludingMemberId = null)
+		Guid? excludingMemberId = null,
+		DateTime? reserveFrom = null)
 	{
 		if (routeIds.Count == 0)
 		{
@@ -1055,10 +1423,11 @@ public class TransportMemberApplicationAppService(
 		var memberAssignmentQuery = await memberAssignmentRepository.GetQueryableAsync();
 		var currentMemberAssignments = await AsyncExecuter.ToListAsync(memberAssignmentQuery.Where(assignment =>
 			assignment.AcademicMediumId == academicMediumId &&
-			assignment.EffectiveTo == null &&
+			(assignment.EffectiveTo == null || reserveFrom.HasValue && assignment.EffectiveTo > reserveFrom) &&
 			routeIds.Contains(assignment.RouteId) &&
 			(!excludingMemberId.HasValue || assignment.MemberId != excludingMemberId.Value)));
 
+		var assignmentsByRoute = currentMemberAssignments.ToLookup(assignment => assignment.RouteId);
 		return routeIds.ToDictionary(
 			routeId => routeId,
 			routeId =>
@@ -1067,8 +1436,13 @@ public class TransportMemberApplicationAppService(
 				var capacity = vehicleAssignment != null && vehicles.TryGetValue(vehicleAssignment.VehicleId, out var vehicle)
 					? vehicle.SeatingCapacity
 					: 0;
-				var occupied = currentMemberAssignments.Count(assignment => assignment.RouteId == routeId);
-				return new RouteCapacityRow(capacity, occupied);
+				var assignments = assignmentsByRoute[routeId];
+				var occupied = assignments.Select(assignment => assignment.MemberId).Distinct().Count();
+				var pickup = assignments.Where(assignment => assignment.PickupStopId.HasValue || !assignment.DropStopId.HasValue)
+					.Select(assignment => assignment.MemberId).Distinct().Count();
+				var drop = assignments.Where(assignment => assignment.DropStopId.HasValue || !assignment.PickupStopId.HasValue)
+					.Select(assignment => assignment.MemberId).Distinct().Count();
+				return new RouteCapacityRow(capacity, occupied, pickup, drop);
 			});
 	}
 
@@ -1173,18 +1547,27 @@ public class TransportMemberApplicationAppService(
 			return new List<TransportApplicationDto>();
 		}
 
-		var routeIds = applications.Select(application => application.AssignedRouteId ?? Guid.Empty).Where(id => id != Guid.Empty).Distinct().ToList();
+		var routeIds = applications.SelectMany(application => new[] { application.AssignedRouteId, application.PreferredRouteId })
+			.OfType<Guid>().Distinct().ToArray();
 		var stopIds = applications
-			.SelectMany(application => new[] { application.RequestedStopId ?? Guid.Empty, application.AssignedStopId ?? Guid.Empty })
-			.Where(id => id != Guid.Empty)
-			.Distinct()
-			.ToList();
+			.SelectMany(application => new[] { application.RequestedStopId, application.AssignedStopId,
+				application.RequestedPickupStopId, application.RequestedDropStopId,
+				application.AssignedPickupStopId, application.AssignedDropStopId })
+			.OfType<Guid>().Distinct().ToArray();
 
-		var routes = (await routeRepository.GetListAsync(route => routeIds.Contains(route.Id))).ToDictionary(route => route.Id);
-		var stops = (await stopRepository.GetListAsync(stop => stopIds.Contains(stop.Id))).ToDictionary(stop => stop.Id);
+		var routes = (await routeRepository.GetListAsync(route => Enumerable.Contains(routeIds, route.Id))).ToDictionary(route => route.Id);
+		var stops = (await stopRepository.GetListAsync(stop => Enumerable.Contains(stopIds, stop.Id))).ToDictionary(stop => stop.Id);
+		var financeAssignmentIds = applications.Where(application => application.StudentId.HasValue)
+			.Select(application => application.ApprovedAssignmentId).OfType<Guid>().Distinct().ToArray();
+		var financeStatuses = financeAssignmentIds.Length == 0
+			? new Dictionary<Guid, TransportStudentFeeSyncStatus>()
+			: await financeSync.GetAsync(financeAssignmentIds);
+		var identities = await studentIdentity.GetAsync(applications[0].AcademicMediumId,
+			applications.Select(application => application.StudentId).OfType<Guid>().Distinct().ToArray());
 
 		return applications.Select(application =>
 		{
+			var identity = identities.GetValueOrDefault(application.StudentId ?? Guid.Empty);
 			TransportRoute? route = null;
 			if (application.AssignedRouteId.HasValue)
 			{
@@ -1203,6 +1586,19 @@ public class TransportMemberApplicationAppService(
 				stops.TryGetValue(application.AssignedStopId.Value, out assignedStop);
 			}
 
+			var requested = application.RequestedPickupStopId.HasValue || application.RequestedDropStopId.HasValue
+				? new RequestStopSelection(application.RequestedPickupStopId, application.RequestedDropStopId)
+				: RequestStopSelection.FromLegacy(application.RequestedStopId, application.PickupType);
+			var assigned = application.AssignedPickupStopId.HasValue || application.AssignedDropStopId.HasValue
+				? new RequestStopSelection(application.AssignedPickupStopId, application.AssignedDropStopId)
+				: RequestStopSelection.FromLegacy(application.AssignedStopId, application.PickupType);
+			var requestedPickup = stops.GetValueOrDefault(requested.Pickup ?? Guid.Empty);
+			var requestedDrop = stops.GetValueOrDefault(requested.Drop ?? Guid.Empty);
+			var finance = application.StudentId.HasValue && application.ApprovedAssignmentId is { } assignmentId
+				? financeStatuses.GetValueOrDefault(assignmentId) ??
+					new TransportStudentFeeSyncStatus(application.EstimatedFeeAmount.HasValue ? "Pending" : "FarePending")
+				: null;
+
 			return new TransportApplicationDto
 			{
 				Id = application.Id,
@@ -1218,10 +1614,31 @@ public class TransportMemberApplicationAppService(
 				SourceId = application.SourceId,
 				RequestedStopId = application.RequestedStopId,
 				RequestedStopName = requestedStop?.StopName,
+				RequestedStopKmFromSchool = requestedStop?.ApproxKmFromSchool,
+				PreferredRouteId = application.PreferredRouteId,
+				PreferredRouteName = routes.GetValueOrDefault(application.PreferredRouteId ?? Guid.Empty)?.RouteName,
+				RequestedPickupStopId = requested.Pickup,
+				RequestedPickupStopName = requestedPickup?.StopName,
+				RequestedPickupStopKmFromSchool = requestedPickup?.ApproxKmFromSchool,
+				RequestedDropStopId = requested.Drop,
+				RequestedDropStopName = requestedDrop?.StopName,
+				RequestedDropStopKmFromSchool = requestedDrop?.ApproxKmFromSchool,
+				RequestedLatitude = application.RequestedLatitude,
+				RequestedLongitude = application.RequestedLongitude,
+				RequestedGooglePlaceId = application.GetRequestedGooglePlaceId(),
+				RequestedStartDate = application.RequestedStartDate,
+				EffectiveStartDate = application.EffectiveStartDate,
+				FinanceSyncStatus = finance?.State,
+				FinanceSyncReason = finance?.Reason,
 				AssignedRouteId = application.AssignedRouteId,
 				AssignedRouteName = route?.RouteName,
 				AssignedStopId = application.AssignedStopId,
 				AssignedStopName = assignedStop?.StopName,
+				AssignedStopKmFromSchool = assignedStop?.ApproxKmFromSchool,
+				AssignedPickupStopId = assigned.Pickup,
+				AssignedPickupStopName = stops.GetValueOrDefault(assigned.Pickup ?? Guid.Empty)?.StopName,
+				AssignedDropStopId = assigned.Drop,
+				AssignedDropStopName = stops.GetValueOrDefault(assigned.Drop ?? Guid.Empty)?.StopName,
 				PickupType = application.PickupType,
 				Landmark = application.Landmark,
 				AreaLocality = application.AreaLocality,
@@ -1230,6 +1647,12 @@ public class TransportMemberApplicationAppService(
 				EstimatedFeeAmount = application.EstimatedFeeAmount,
 				Name = application.ApplicantName,
 				MemberCode = application.ApplicantCode,
+				GrNumber = identity?.GrNumber,
+				ApplicationNumber = identity?.ApplicationNumber,
+				BoardName = identity?.BoardName,
+				MediumName = identity?.MediumName,
+				StandardName = identity?.StandardName,
+				StandardIsIntended = identity?.StandardIsIntended,
 				Role = application.ApplicantRole,
 				ClassName = application.ApplicantClassName,
 				DivisionName = application.ApplicantDivisionName,
@@ -1254,10 +1677,13 @@ public class TransportMemberApplicationAppService(
 		}
 
 		var routeIds = assignments.Select(assignment => assignment.RouteId).Distinct().ToList();
-		var stopIds = assignments.Select(assignment => assignment.StopId).Distinct().ToList();
+		var stopIds = assignments
+			.SelectMany(assignment => new Guid?[] { assignment.StopId, assignment.PickupStopId, assignment.DropStopId })
+			.OfType<Guid>().Distinct().ToArray();
 		var routes = (await routeRepository.GetListAsync(route => routeIds.Contains(route.Id))).ToDictionary(route => route.Id);
 		var stops = (await stopRepository.GetListAsync(stop => stopIds.Contains(stop.Id))).ToDictionary(stop => stop.Id);
 
+		var today = await pricingModel.GetSchoolDateAsync(Clock.Now);
 		return assignments.Select(assignment =>
 		{
 			routes.TryGetValue(assignment.RouteId, out var route);
@@ -1272,10 +1698,15 @@ public class TransportMemberApplicationAppService(
 				RouteCode = route?.RouteCode ?? string.Empty,
 				StopId = assignment.StopId,
 				StopName = stop?.StopName ?? string.Empty,
+				PickupStopId = assignment.PickupStopId,
+				PickupStopName = stops.GetValueOrDefault(assignment.PickupStopId ?? Guid.Empty)?.StopName,
+				DropStopId = assignment.DropStopId,
+				DropStopName = stops.GetValueOrDefault(assignment.DropStopId ?? Guid.Empty)?.StopName,
 				ApplicationId = assignment.ApplicationId,
 				EffectiveFrom = assignment.EffectiveFrom,
 				EffectiveTo = assignment.EffectiveTo,
-				IsCurrent = assignment.IsCurrent,
+				IsCurrent = DateOnly.FromDateTime(assignment.EffectiveFrom) <= today &&
+					(!assignment.EffectiveTo.HasValue || DateOnly.FromDateTime(assignment.EffectiveTo.Value) > today),
 				FeeAmountSnapshot = assignment.FeeAmountSnapshot,
 				FareEffectiveFrom = assignment.FareEffectiveFrom,
 				Remarks = assignment.Remarks,
@@ -1306,6 +1737,13 @@ public class TransportMemberApplicationAppService(
 	private static void NormalizeInput(CreateUpdateTransportApplicationDto input)
 	{
 		input.RequestedStopId ??= input.PreferredStopId;
+		if (input.PreferredRouteId.HasValue && input.RequestedStopId.HasValue &&
+			!input.RequestedPickupStopId.HasValue && !input.RequestedDropStopId.HasValue)
+		{
+			var selection = RequestStopSelection.FromLegacy(input.RequestedStopId, input.PickupType);
+			input.RequestedPickupStopId = selection.Pickup;
+			input.RequestedDropStopId = selection.Drop;
+		}
 		if (input.StudentId == Guid.Empty)
 		{
 			input.StudentId = null;
@@ -1384,7 +1822,7 @@ public class TransportMemberApplicationAppService(
 
 	private sealed record CandidateQueryResult(int TotalCount, List<TransportMemberCandidateDto> Rows);
 
-	private sealed record RouteCapacityRow(int Capacity, int OccupiedSeats);
+	private sealed record RouteCapacityRow(int Capacity, int OccupiedSeats, int PickupOccupiedSeats = 0, int DropOccupiedSeats = 0);
 
 	private sealed record RouteStopValidation(TransportRoute Route, TransportStop Stop);
 }

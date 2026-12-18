@@ -41750,6 +41750,18 @@ namespace ShikshaMitra.Migrations
 
             modelBuilder.Entity("ShikshaMitra.Transport.TransportApplication", b =>
                 {
+                    b.Property<Guid?>("ApprovedAssignmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AssignedDropStopId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AssignedPickupStopId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("EffectiveStartDate")
+                        .HasColumnType("date");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
@@ -41868,6 +41880,26 @@ namespace ShikshaMitra.Migrations
                     b.Property<string>("PickupType")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
+
+                    b.Property<Guid?>("PreferredRouteId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RequestedDropStopId")
+                        .HasColumnType("uuid");
+
+                    b.Property<decimal?>("RequestedLatitude")
+                        .HasPrecision(10, 7)
+                        .HasColumnType("numeric(10,7)");
+
+                    b.Property<decimal?>("RequestedLongitude")
+                        .HasPrecision(10, 7)
+                        .HasColumnType("numeric(10,7)");
+
+                    b.Property<Guid?>("RequestedPickupStopId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("RequestedStartDate")
+                        .HasColumnType("date");
 
                     b.Property<Guid?>("RequestedStopId")
                         .HasColumnType("uuid");
@@ -42988,6 +43020,9 @@ namespace ShikshaMitra.Migrations
 
             modelBuilder.Entity("ShikshaMitra.Transport.TransportMemberRouteAssignment", b =>
                 {
+                    b.Property<Guid?>("DropStopId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
@@ -43053,6 +43088,12 @@ namespace ShikshaMitra.Migrations
                         .HasColumnName("LastModifierId");
 
                     b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PickupStopId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PriorAssignmentId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Remarks")

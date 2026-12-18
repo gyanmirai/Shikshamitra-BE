@@ -66,4 +66,8 @@ public partial class StudentFeeStructure
 
 public sealed record OptionalFeeServicePeriod(Guid Id, DateOnly StartDate, DateOnly EndDate,
 	DateOnly? CancellationEffectiveDate, decimal MonthlyRate, Guid ProrationPolicyVersionId,
-	string ProrationPolicyName, int ProrationPolicyVersion, Guid PaymentTermVersionId, decimal AssignedAmount, Guid[] DueIds);
+	string ProrationPolicyName, int ProrationPolicyVersion, Guid PaymentTermVersionId, decimal AssignedAmount, Guid[] DueIds)
+{
+	public string? FeePeriod { get; init; }
+	public decimal? RatePerPeriod { get; init; }
+}

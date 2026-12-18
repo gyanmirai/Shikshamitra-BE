@@ -10,10 +10,13 @@ public record TransportPricingVersionDto(Guid Id, string Model, string FeePeriod
 
 public record TransportPricingModelStateDto(bool CanManage, bool IsLocked, DateOnly AcademicYearStart,
 	DateOnly AcademicYearEnd, DateOnly Today, TransportPricingVersionDto? Current,
-	IReadOnlyList<TransportPricingVersionDto> Scheduled);
+	IReadOnlyList<TransportPricingVersionDto> Scheduled, bool CanUnlock = false,
+	bool UnlockRequiresWarning = false, Guid? EditId = null);
 
 public record LockTransportPricingModelDto(string Model, string FeePeriod, DateOnly EffectiveFrom,
-	decimal? Amount = null, decimal? RatePerKm = null);
+	decimal? Amount = null, decimal? RatePerKm = null, Guid? EditId = null);
+
+public record UnlockTransportPricingModelDto(Guid ExpectedVersionId, bool AcknowledgeUsage = false);
 
 public record ScheduleTransportPricingRateDto(DateOnly EffectiveFrom, decimal? Amount = null,
 	decimal? RatePerKm = null);
@@ -22,5 +25,6 @@ public interface ITransportPricingModelAppService : IApplicationService
 {
 	Task<TransportPricingModelStateDto> GetAsync(Guid academicYearId);
 	Task<TransportPricingModelStateDto> LockAsync(Guid academicYearId, LockTransportPricingModelDto input);
+	Task<TransportPricingModelStateDto> UnlockAsync(Guid academicYearId, UnlockTransportPricingModelDto input);
 	Task<TransportPricingModelStateDto> ScheduleRateAsync(Guid academicYearId, ScheduleTransportPricingRateDto input);
 }

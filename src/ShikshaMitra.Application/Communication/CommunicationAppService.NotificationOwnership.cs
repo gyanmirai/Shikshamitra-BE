@@ -19,7 +19,8 @@ public partial class CommunicationAppService
 		query.Where(x => x.CampaignType == null ||
 			(x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.AcademicNormalized &&
 				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.StudentNormalized &&
-				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.FinanceNormalized));
+				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.FinanceNormalized &&
+				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.TransportNormalized));
 
 	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync(Guid? academicYearId = null)
 	{

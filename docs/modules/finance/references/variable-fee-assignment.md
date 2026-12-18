@@ -65,11 +65,10 @@ Commit remains transactional and preserves existing duplicate-assignment protect
 
 ## Module compatibility and downstream behavior
 
-New Fee Head and nested Fee Category head creation ignores the deprecated Module input.
-Unrelated edits preserve any existing legacy Module value.
+The standalone Fee Head editor accepts Transport for a new or unlinked head. Other module values and nested Fee Category head creation retain legacy behavior. Unrelated edits preserve saved module values.
 Module storage, lookup and old fixed-head service verification remain internally during the compatibility window.
 Variable assignment accepts academic-year coverage or existing authorized manual-date overrides, with no module/source mapping or automatic rate lookup.
-Verified transport source selection is rejected for variable heads.
+Manual assignment rejects verified transport source selection for variable heads. The [approved Transport integration](./student-fee-assignment.md#apply-an-approved-transport-fee) provides the dated variable rate directly through Finance.
 Transport and hostel rate configuration stays in their owning modules.
 
 Admission selection accepts a null configured amount for variable heads and stores the variable flag in its intent snapshot.

@@ -13,6 +13,7 @@ using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.SettingManagement;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Transport;
 
@@ -27,6 +28,7 @@ public class TransportStopAppService(
 	IRepository<TransportRoute, Guid> routeRepository,
 	IRepository<EducationMedium, Guid> academicMediumRepository,
 	StudentScopeAccessService studentScopeAccessService,
+	TransportSharedStopPricing sharedPricing,
 	ISettingManager settings
 ) : ApplicationService, ITransportStopAppService
 {
@@ -46,6 +48,14 @@ public class TransportStopAppService(
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetSchoolOriginAsync));
 		var pin = await TransportSchoolLocationAppService.ReadSavedPinAsync(settings, tenantId);
 		return pin is null ? null : new TransportStopSchoolOriginDto(pin.Latitude, pin.Longitude);
+	}
+
+	public async Task<TransportStopPricingContextDto> GetPricingContextAsync(Guid academicMediumId, Guid? stopId)
+	{
+		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetPricingContextAsync));
+		if (stopId.HasValue)
+			await GetStopForMediumAsync(stopId.Value, academicMediumId);
+		return await sharedPricing.GetContextAsync(academicMediumId, stopId);
 	}
 
 	public async Task<PagedResultDto<TransportStopDto>> GetListAsync(TransportStopListRequestDto input)
@@ -83,11 +93,13 @@ public class TransportStopAppService(
 				.Take(input.NormalizedPageSize));
 		var stopIds = items.Select(stop => stop.Id).ToArray();
 		var routeCounts = await GetRouteCountsAsync(stopIds);
+		var fares = await sharedPricing.GetVisibleFaresAsync(input.AcademicMediumId, stopIds);
 		return new PagedResultDto<TransportStopDto>(totalCount,
-			items.Select(stop => MapStop(stop, routeCounts.GetValueOrDefault(stop.Id))).ToList());
+			items.Select(stop => MapStop(stop, routeCounts.GetValueOrDefault(stop.Id), fares.GetValueOrDefault(stop.Id))).ToList());
 	}
 
-	public async Task<TransportStopDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportStopDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportStopDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportStopDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
 		ValidateStopInput(input, input.GooglePlaceId);
@@ -107,12 +119,14 @@ public class TransportStopAppService(
 			input.AddressLine2,
 			input.Description);
 		ApplyLocation(stop, input);
+		var fare = await sharedPricing.SaveAsync(academicMediumId, stop.Id, input, isNew: true);
 
 		await stopRepository.InsertAsync(stop, autoSave: true);
-		return MapStop(stop);
+		return MapStop(stop, fare: fare);
 	}
 
-	public async Task<TransportStopDto> UpdateAsync(Guid stopId, Guid academicMediumId, CreateUpdateTransportStopDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportStopDto> UpdateAsync(Guid stopId, Guid academicMediumId, CreateUpdateTransportStopDto input)
 	{
 		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
 		var stop = await GetStopForMediumAsync(stopId, academicMediumId);
@@ -130,9 +144,11 @@ public class TransportStopAppService(
 			input.AddressLine2,
 			input.Description);
 		ApplyLocation(stop, input);
+		var fare = await sharedPricing.SaveAsync(academicMediumId, stopId, input, isNew: false);
 
 		await stopRepository.UpdateAsync(stop, autoSave: true);
-		return MapStop(stop, (await GetRouteCountsAsync([stop.Id])).GetValueOrDefault(stop.Id));
+		fare ??= (await sharedPricing.GetVisibleFaresAsync(academicMediumId, [stop.Id])).GetValueOrDefault(stop.Id);
+		return MapStop(stop, (await GetRouteCountsAsync([stop.Id])).GetValueOrDefault(stop.Id), fare);
 	}
 
 	public async Task<TransportStopDto> ChangeStatusAsync(Guid stopId, Guid academicMediumId, ChangeTransportStatusDto input)
@@ -248,7 +264,7 @@ public class TransportStopAppService(
 		}
 	}
 
-	private static TransportStopDto MapStop(TransportStop stop, int routesUsingStop = 0)
+	private static TransportStopDto MapStop(TransportStop stop, int routesUsingStop = 0, TransportRouteStopPrice? fare = null)
 	{
 		return new TransportStopDto
 		{
@@ -262,6 +278,8 @@ public class TransportStopAppService(
 			AddressLine2 = stop.AddressLine2,
 			PinCode = stop.PinCode,
 			Amount = stop.Amount,
+			StopFare = fare?.Amount,
+			StopFareEffectiveFrom = fare?.EffectiveFrom,
 			ApproxKmFromSchool = stop.ApproxKmFromSchool,
 			Description = stop.Description,
 			Status = stop.Status,

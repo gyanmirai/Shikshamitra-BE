@@ -149,21 +149,32 @@ public class TransportScheduleValidator(
 	}
 
 	public async Task ValidateLinkedRidersAsync(
-		TransportScheduledTrip updated, string previousDirection, IReadOnlyList<TransportScheduledTripStop> stops)
+		TransportScheduledTrip updated, string previousDirection, IReadOnlyList<TransportScheduledTripStop> stops,
+		IReadOnlyList<TransportScheduledTripStop> previousStops)
 	{
 		var linked = await riderLinks.GetListAsync(item => item.ScheduledTripId == updated.Id
 			&& item.AcademicMediumId == updated.AcademicMediumId);
-		if (linked.Count == 0)
-		{
+		if (linked.Count == 0 && !updated.PublishedAt.HasValue)
 			return;
-		}
 
-		var ids = linked.Select(link => link.AssignmentId).ToArray();
-		var current = await assignments.GetListAsync(item => Enumerable.Contains(ids, item.Id) && item.EffectiveTo == null
-			&& item.AcademicMediumId == updated.AcademicMediumId && item.RouteId == updated.RouteId);
-		if (current.Count > 0 && (previousDirection != updated.Direction
-			|| current.Any(assignment => !stops.Any(stop => stop.StopId == assignment.StopId))
-			|| updated.SeatCapacity.HasValue && updated.SeatCapacity.Value < current.Count))
+		var legacyIds = linked.Select(link => link.AssignmentId).ToArray();
+		var previousStopIds = previousStops.Select(stop => stop.StopId).ToArray();
+		var pickup = previousDirection == "Pickup";
+		var drop = previousDirection == "Drop";
+		var today = DateTime.UtcNow.Date;
+		var current = await assignments.GetListAsync(item =>
+			(item.EffectiveTo == null || item.EffectiveTo > today) &&
+			item.AcademicMediumId == updated.AcademicMediumId && item.RouteId == updated.RouteId &&
+			(Enumerable.Contains(legacyIds, item.Id) ||
+				updated.PublishedAt.HasValue &&
+				(pickup && item.PickupStopId.HasValue && Enumerable.Contains(previousStopIds, item.PickupStopId.Value) ||
+				 drop && item.DropStopId.HasValue && Enumerable.Contains(previousStopIds, item.DropStopId.Value))));
+		var retainedStops = stops.Select(stop => stop.StopId).ToHashSet();
+		var riderCount = current.Select(assignment => assignment.MemberId).Distinct().Count();
+		if (riderCount > 0 && (previousDirection != updated.Direction ||
+			current.Any(assignment => !retainedStops.Contains(
+				(pickup ? assignment.PickupStopId : assignment.DropStopId) ?? assignment.StopId)) ||
+			updated.SeatCapacity.HasValue && updated.SeatCapacity.Value < riderCount))
 		{
 			throw Invalid("ActiveRidersRequireReassignment");
 		}

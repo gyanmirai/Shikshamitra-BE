@@ -41,6 +41,7 @@ public class SeatingPlanGroupDto
     public List<DivisionLiteDto> Divisions { get; set; } = [];
     public List<SeatingPlanRoomOptionDto> AvailableRooms { get; set; } = [];
     public List<Guid> SelectedRoomIds { get; set; } = [];
+    public string? AllocationRulesJson { get; set; }
     public int TotalStudents { get; set; }
     public int AllocatedStudents { get; set; }
     public int PendingStudents { get; set; }
@@ -62,6 +63,7 @@ public class SeatingPlanSessionDto
     public List<DivisionLiteDto> Divisions { get; set; } = [];
     public List<SeatingPlanRoomOptionDto> AvailableRooms { get; set; } = [];
     public List<Guid> SelectedRoomIds { get; set; } = [];
+    public string? AllocationRulesJson { get; set; }
 
     public Guid? SeatingPlanId { get; set; }
     public string? SeatingPlanName { get; set; }
@@ -87,6 +89,7 @@ public class SeatingPlanRoomOptionDto
     public int Capacity { get; set; }
     public int UsableCapacity { get; set; }
     public int DisabledSeats { get; set; }
+    public List<Guid> DivisionIds { get; set; } = [];
 }
 
 public class SeatingWorkspaceIssueDto

@@ -32,6 +32,8 @@ TL;DR: V2 exposes an exam plan-group workspace, idempotent one-or-many subject p
 
 V2 clients send `Version` on draft and apply writes.
 A mismatch returns code `SEATING_PLAN_CONCURRENCY_CONFLICT` and requires a refresh.
+
+Workspace plans expose saved `allocationRulesJson`, and room options expose the assigned `divisionIds` for the plan's subjects. When `mixDivisions` is false, automatic preview and apply enforce division-specific room assignments. A selected room outside the plan's subjects is rejected, and insufficient permitted capacity leaves students in `unallocatedStudentIds`.
 User scope and tenant filters still apply in addition to endpoint permissions.
 Creating or editing a plan fails when any selected subject already belongs to another plan or has an incomplete schedule. Mutations after publication return code `EXAMINATION_SEATING_PUBLISHED`; incomplete global publication returns `EXAMINATION_SEATING_NOT_READY` with blocker details.
 

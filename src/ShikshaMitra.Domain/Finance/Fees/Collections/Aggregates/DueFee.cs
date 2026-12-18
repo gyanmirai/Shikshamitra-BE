@@ -509,16 +509,17 @@ public DueFee(
 	public decimal GetOptionalServiceCancellationAmount() =>
 		GetOptionalServiceCancellationId().HasValue ? OriginalAmount : 0m;
 
-	public bool CanCancelOptionalServiceInstallment(Guid assignmentId, DateOnly lastServiceDate) =>
+	public bool CanCancelOptionalServiceInstallment(Guid assignmentId, DateOnly lastServiceDate, bool includeZeroAmount = false) =>
 		assignmentId != Guid.Empty && StudentFeeStructureId == assignmentId && !IsDeleted && !IsOneTime &&
 		(GetOptionalServicePeriodId().HasValue ? ProrationEligibleStartDate ?? CoverageStartDate : CoverageStartDate) is DateTime coverageStart &&
 		DateOnly.FromDateTime(coverageStart) > lastServiceDate &&
 		!GetOptionalServiceCancellationId().HasValue && !HasProtectedAssignmentUse() &&
-		RefundedAmount == 0m && NetPayableAmount > 0m && EffectiveObligationAmount == OriginalAmount;
+		RefundedAmount == 0m && EffectiveObligationAmount == OriginalAmount &&
+		(NetPayableAmount > 0m || includeZeroAmount && OriginalAmount == 0m);
 
-	public void CancelOptionalServiceInstallment(Guid assignmentId, Guid requestId, DateOnly lastServiceDate)
+	public void CancelOptionalServiceInstallment(Guid assignmentId, Guid requestId, DateOnly lastServiceDate, bool includeZeroAmount = false)
 	{
-		if (requestId == Guid.Empty || !CanCancelOptionalServiceInstallment(assignmentId, lastServiceDate))
+		if (requestId == Guid.Empty || !CanCancelOptionalServiceInstallment(assignmentId, lastServiceDate, includeZeroAmount))
 			throw new BusinessException(AssignmentErrorCodes.NoFutureOptionalInstallments);
 		// The non-cash credit removes the unused service obligation, including any prepaid portion.
 		AdjustmentCreditAmount += NetPayableAmount;

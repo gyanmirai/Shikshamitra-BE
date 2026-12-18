@@ -12,4 +12,6 @@ public static class TransportPricingModelErrorCodes
 	public const string InvalidRate = "TR:PricingModel:0008";
 	public const string UnexpectedRateFields = "TR:PricingModel:0009";
 	public const string StopBasedRateRevision = "TR:PricingModel:0010";
+	public const string UnlockAcknowledgementRequired = "TR:PricingModel:0011";
+	public const string PricingChanged = "TR:PricingModel:0012";
 }

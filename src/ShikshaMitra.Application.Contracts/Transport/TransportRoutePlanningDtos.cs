@@ -79,7 +79,8 @@ public sealed record TransportRouteEndpointsDto(
 public record TransportRoutePlanningDto(
 	string PublicationStatus, bool CanPublish, bool FarePending, IReadOnlyList<TransportScheduledTripDto> ScheduledTrips);
 
-public record TransportRouteStopOptionDto(Guid Id, string StopName, decimal? Latitude, decimal? Longitude, string? GooglePlaceId);
+public record TransportRouteStopOptionDto(Guid Id, string StopName, decimal? Latitude, decimal? Longitude, string? GooglePlaceId,
+	decimal? StopFare = null, DateOnly? StopFareEffectiveFrom = null, bool SharedStopFare = false);
 
 public record TransportScheduledTripDto(
 	Guid Id, string Name, string Direction, IReadOnlyList<int> OperatingDays, string? StartTime, string? EndTime,

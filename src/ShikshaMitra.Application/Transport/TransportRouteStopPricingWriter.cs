@@ -31,17 +31,19 @@ public class TransportRouteStopPricingWriter(
 		var year = await access.EnsureScopeAsync(yearId, academicMediumId, nameof(SaveStopPricesAsync), writing: true);
 
 		await dependencyLock.AcquireAsync();
-		var model = await pricingModel.FindAsync(yearId);
-		if (model?.Model != TransportPricingModelType.StopBased)
-			throw new BusinessException(TransportFareRuleErrorCodes.Invalid).WithData("Field", "pricingModel");
 		var today = await pricingModel.GetSchoolDateAsync(DateTime.UtcNow);
-		var start = model.GetRates()[0].EffectiveFrom;
+		var model = await pricingModel.GetConfiguredVersionAsync(yearId, today);
+		if (model?.Model != nameof(TransportPricingModelType.StopBased))
+			throw new BusinessException(TransportFareRuleErrorCodes.Invalid).WithData("Field", "pricingModel");
+		var start = model.EffectiveFrom;
 		var end = DateOnly.FromDateTime(year.EndDate);
 		var latestPrices = await reader.GetLatestPricesAsync(yearId, routeId, entries.Select(stop => stop.StopId).ToArray());
 
 		foreach (var stop in entries)
 		{
 			var price = stop.Pricing!;
+			if (latestPrices.TryGetValue(stop.StopId, out var latest) && latest.IsSharedStopFare)
+				throw new BusinessException(TransportFareRuleErrorCodes.SharedStopFare).WithData("StopId", stop.StopId);
 			var existing = await prices.FirstOrDefaultAsync(item => item.AcademicYearId == yearId
 				&& item.RouteId == routeId && item.StopId == stop.StopId && item.EffectiveFrom == price.EffectiveFrom);
 			if (existing != null && existing.Amount == price.Amount)
@@ -51,7 +53,7 @@ public class TransportRouteStopPricingWriter(
 				throw new BusinessException(TransportFareRuleErrorCodes.VersionRequired).WithData("Field", "effectiveFrom");
 			if (existing != null)
 				throw new BusinessException(TransportFareRuleErrorCodes.Conflict).WithData("StopId", stop.StopId);
-			if (latestPrices.TryGetValue(stop.StopId, out var latest)
+			if (latest != null
 				&& (price.EffectiveFrom <= today || price.EffectiveFrom <= latest.EffectiveFrom))
 				throw new BusinessException(TransportFareRuleErrorCodes.VersionRequired).WithData("Field", "effectiveFrom");
 

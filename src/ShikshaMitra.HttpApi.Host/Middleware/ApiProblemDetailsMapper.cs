@@ -45,6 +45,7 @@ public static class ApiProblemDetailsMapper
 				Library.LibraryErrorCodes.CatalogueRevisionChanged => StatusCodes.Status409Conflict,
 			Academic.Curriculum.ElectivePreferenceErrorCodes.Conflict => StatusCodes.Status409Conflict,
 			Transport.TransportFareRuleErrorCodes.PeriodChanged or Transport.TransportPricingModelErrorCodes.AlreadyLocked or
+				Transport.TransportPricingModelErrorCodes.UnlockAcknowledgementRequired or Transport.TransportPricingModelErrorCodes.PricingChanged or
 				Transport.TransportErrorCodes.VehicleTypeInUse or Transport.TransportErrorCodes.VehicleDocumentInUse or
 				Transport.TransportErrorCodes.ServiceTypeInUse or Transport.TransportErrorCodes.FuelTypeInUse or
 				Transport.TransportErrorCodes.ServiceTypeNotAvailable or Transport.TransportErrorCodes.ServiceTypeUsageUnknown => StatusCodes.Status409Conflict,

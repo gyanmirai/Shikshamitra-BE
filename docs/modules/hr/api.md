@@ -98,6 +98,12 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 
 Employee create and update flows must protect email, mobile, date of birth, date of joining, role, and academic scope consistency.
 
+`GET /api/transport/staff?includeDirectoryStaff=true` includes active drivers and conductors
+visible in the caller's HR employee scope alongside saved Transport Staff profiles for the selected
+academic medium. Both types of rows participate in the same search, filters, and pagination. A row
+with `isDirectoryOnly: true` uses the HR employee ID and can be configured through the existing
+Transport Staff create operation. Saved profiles use their Transport Staff ID.
+
 Transport Staff reuses the HR employee document record. Its scoped
 `/api/transport/staff/employee-documents` checklist reads only document types allowed for the transport role.
 Schools can map HR document setting IDs using the role arrays

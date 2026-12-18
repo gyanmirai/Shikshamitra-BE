@@ -67,7 +67,7 @@ public partial class FeeHeadAppService : ApplicationService, IFeeHeadAppService
             academicYearId,
             input.FeeCategoryId,
             input.Name.Trim(),
-            null, // Module selection is retired for new fee heads.
+            input.Module == FeeHeadModule.Transport ? FeeHeadModule.Transport : null,
             input.IsConcessionApplied,
             input.Description,
             input.IncomeCategoryId
@@ -203,7 +203,8 @@ public partial class FeeHeadAppService : ApplicationService, IFeeHeadAppService
 			throw new BusinessException(FinanceFeeHeadErrorCodes.IncomeCategoryChangeBlocked);
 		}
 
-		feeHead.Update(input.FeeCategoryId, input.Name.Trim(), feeHead.Module, input.IsConcessionApplied,
+		var module = feeHead.Module ?? (input.Module == FeeHeadModule.Transport ? FeeHeadModule.Transport : (FeeHeadModule?)null);
+		feeHead.Update(input.FeeCategoryId, input.Name.Trim(), module, input.IsConcessionApplied,
 			input.Description, input.IncomeCategoryId);
 
 		await feeHeadRepository.UpdateAsync(feeHead);

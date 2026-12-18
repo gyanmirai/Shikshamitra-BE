@@ -13,4 +13,6 @@ public static class TransportFareRuleErrorCodes
 	public const string LegacyPairPeriod = "TR:FareRules:0009";
 	public const string PeriodChanged = "TR:FareRules:0010";
 	public const string InUse = "TR:FareRules:0011";
+	public const string SharedStopFare = "TR:FareRules:0012";
+	public const string StopFareRequired = "TR:FareRules:0013";
 }

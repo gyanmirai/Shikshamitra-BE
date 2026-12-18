@@ -34,6 +34,7 @@ public class TransportRouteListRequestDto : TransportPagedRequestDto
 
 public class TransportStaffListRequestDto : TransportPagedRequestDto<TransportStaffStatus>
 {
+	public bool IncludeDirectoryStaff { get; set; }
 	public TransportStaffRole? Role { get; set; }
 	public TransportStaffStatus? StaffStatus { get; set; }
 	[RegularExpression("OnFile|Pending|NotConfigured")]
@@ -66,6 +67,8 @@ public class TransportStopDto : AuditedEntityDto<Guid>
 	public string? AddressLine2 { get; set; }
 	public string? PinCode { get; set; }
 	public decimal? Amount { get; set; }
+	public decimal? StopFare { get; set; }
+	public DateOnly? StopFareEffectiveFrom { get; set; }
 	public decimal ApproxKmFromSchool { get; set; }
 	public string? Description { get; set; }
 	public TransportRecordStatus Status { get; set; }
@@ -88,6 +91,8 @@ public class CreateUpdateTransportStopDto
 	public string Landmark { get; set; } = string.Empty;
 	public string? ZoneId { get; set; }
 	public string? Zone { get; set; }
+	public decimal? StopFare { get; set; }
+	public DateOnly? StopFareEffectiveFrom { get; set; }
 	public decimal? Amount
 	{
 		get => _amount;
@@ -216,6 +221,9 @@ public class TransportRouteStopInputDto
 
 public record TransportRouteStopPriceInputDto(decimal? Amount, DateOnly EffectiveFrom);
 
+public record TransportStopPricingContextDto(Guid? AcademicYearId, bool StopBased, string? FeePeriod,
+	bool CanEdit, DateOnly? EffectiveFrom, decimal? StopFare, DateOnly? StopFareEffectiveFrom);
+
 public record TransportRouteStopDistanceInputDto(decimal DistanceKm, string Source);
 
 public record TransportRouteStopDistanceDto(decimal DistanceKm, string Source);
@@ -233,6 +241,7 @@ public class TransportRouteStopDto : AuditedEntityDto<Guid>
 	public decimal? DistanceFromPrevious { get; set; }
 	public decimal? StopFare { get; set; }
 	public DateOnly? StopFareEffectiveFrom { get; set; }
+	public bool SharedStopFare { get; set; }
 }
 
 public class ChangeTransportStatusDto
@@ -243,6 +252,7 @@ public class ChangeTransportStatusDto
 
 public class TransportStaffDto : AuditedEntityDto<Guid>
 {
+	public bool IsDirectoryOnly { get; set; }
 	public string DocumentStatus { get; set; } = "NotConfigured";
 	public string LicenceStatus { get; set; } = "NoExpiry";
 	public Guid AcademicMediumId { get; set; }
@@ -635,6 +645,12 @@ public class TransportMemberCandidateDto
 	public TransportMemberType MemberType { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string? MemberCode { get; set; }
+	public string? GrNumber { get; set; }
+	public string? ApplicationNumber { get; set; }
+	public string? BoardName { get; set; }
+	public string? MediumName { get; set; }
+	public string? StandardName { get; set; }
+	public bool? StandardIsIntended { get; set; }
 	public string? Role { get; set; }
 	public string? ClassName { get; set; }
 	public string? DivisionName { get; set; }
@@ -690,6 +706,10 @@ public class ChangeTransportMemberStatusDto
 
 public class TransportMemberRouteAssignmentDto : AuditedEntityDto<Guid>
 {
+	public Guid? PickupStopId { get; set; }
+	public string? PickupStopName { get; set; }
+	public Guid? DropStopId { get; set; }
+	public string? DropStopName { get; set; }
 	public Guid AcademicMediumId { get; set; }
 	public Guid MemberId { get; set; }
 	public Guid RouteId { get; set; }
@@ -713,6 +733,16 @@ public class TransportApplicationListRequestDto : TransportPagedRequestDto<Trans
 	public TransportApplicationType? ApplicationType { get; set; }
 }
 
+public class TransportApplicationRouteOptionsRequestDto
+{
+	public Guid AcademicMediumId { get; set; }
+	public string? PickupType { get; set; }
+	public Guid? PickupStopId { get; set; }
+	public Guid? DropStopId { get; set; }
+	public DateOnly? EffectiveDate { get; set; }
+	public bool IncludeLinkedRoutes { get; set; }
+}
+
 public class CreateUpdateTransportApplicationDto
 {
 	public TransportApplicationType ApplicationType { get; set; } = TransportApplicationType.NewEnrollment;
@@ -721,6 +751,15 @@ public class CreateUpdateTransportApplicationDto
 	public Guid? StudentId { get; set; }
 	public Guid? EmployeeId { get; set; }
 	public Guid? PreferredStopId { get; set; }
+	public Guid? PreferredRouteId { get; set; }
+	public Guid? RequestedPickupStopId { get; set; }
+	public Guid? RequestedDropStopId { get; set; }
+	public DateOnly? RequestedStartDate { get; set; }
+	public decimal? RequestedLatitude { get; set; }
+	public decimal? RequestedLongitude { get; set; }
+	public string? RequestedGooglePlaceId { get; set; }
+	public TransportApplicationStatus? InitialStatus { get; set; }
+	public string? Remarks { get; set; }
 	public Guid? RequestedStopId { get; set; }
 	public string? PickupType { get; set; }
 	public string? Landmark { get; set; }
@@ -737,6 +776,9 @@ public class AssignTransportApplicationRouteStopDto
 
 public class ChangeTransportApplicationStatusDto
 {
+	public Guid? RouteId { get; set; }
+	public Guid? PickupStopId { get; set; }
+	public Guid? DropStopId { get; set; }
 	public TransportApplicationStatus Status { get; set; }
 	public DateTime? EffectiveDate { get; set; }
 	public string? Remarks { get; set; }
@@ -756,10 +798,31 @@ public class TransportApplicationDto : AuditedEntityDto<Guid>
 	public Guid SourceId { get; set; }
 	public Guid? RequestedStopId { get; set; }
 	public string? RequestedStopName { get; set; }
+	public decimal? RequestedStopKmFromSchool { get; set; }
+	public Guid? PreferredRouteId { get; set; }
+	public string? PreferredRouteName { get; set; }
+	public Guid? RequestedPickupStopId { get; set; }
+	public string? RequestedPickupStopName { get; set; }
+	public decimal? RequestedPickupStopKmFromSchool { get; set; }
+	public Guid? RequestedDropStopId { get; set; }
+	public string? RequestedDropStopName { get; set; }
+	public decimal? RequestedDropStopKmFromSchool { get; set; }
+	public DateOnly? RequestedStartDate { get; set; }
+	public decimal? RequestedLatitude { get; set; }
+	public decimal? RequestedLongitude { get; set; }
+	public string? RequestedGooglePlaceId { get; set; }
+	public DateOnly? EffectiveStartDate { get; set; }
+	public string? FinanceSyncStatus { get; set; }
+	public string? FinanceSyncReason { get; set; }
 	public Guid? AssignedRouteId { get; set; }
 	public string? AssignedRouteName { get; set; }
 	public Guid? AssignedStopId { get; set; }
 	public string? AssignedStopName { get; set; }
+	public decimal? AssignedStopKmFromSchool { get; set; }
+	public Guid? AssignedPickupStopId { get; set; }
+	public string? AssignedPickupStopName { get; set; }
+	public Guid? AssignedDropStopId { get; set; }
+	public string? AssignedDropStopName { get; set; }
 	public string? PickupType { get; set; }
 	public string? Landmark { get; set; }
 	public string? AreaLocality { get; set; }
@@ -768,6 +831,12 @@ public class TransportApplicationDto : AuditedEntityDto<Guid>
 	public decimal? EstimatedFeeAmount { get; set; }
 	public string Name { get; set; } = string.Empty;
 	public string? MemberCode { get; set; }
+	public string? GrNumber { get; set; }
+	public string? ApplicationNumber { get; set; }
+	public string? BoardName { get; set; }
+	public string? MediumName { get; set; }
+	public string? StandardName { get; set; }
+	public bool? StandardIsIntended { get; set; }
 	public string? Role { get; set; }
 	public string? ClassName { get; set; }
 	public string? DivisionName { get; set; }
@@ -780,6 +849,11 @@ public class TransportApplicationDto : AuditedEntityDto<Guid>
 
 public class TransportSuggestedRouteDto
 {
+	public bool? CanAssign { get; set; }
+	public string? ServiceCoverage { get; set; }
+	public decimal? EstimatedFeeAmount { get; set; }
+	public string? FeePeriod { get; set; }
+	public string? PricingModel { get; set; }
 	public Guid RouteId { get; set; }
 	public string RouteName { get; set; } = string.Empty;
 	public string RouteCode { get; set; } = string.Empty;

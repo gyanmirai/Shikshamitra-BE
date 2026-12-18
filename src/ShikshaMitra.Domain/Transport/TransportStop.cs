@@ -98,12 +98,14 @@ public class TransportStop : FullAuditedAggregateRoot<Guid>, IMultiTenant
 			return;
 		}
 
-		if (placeId.Length == 0 || placeId.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)))
-		{
-			throw new BusinessException(TransportErrorCodes.StopGooglePlaceIdInvalid);
-		}
-
+		ValidateGooglePlaceId(placeId);
 		this.SetProperty(GooglePlaceIdProperty, placeId);
+	}
+
+	internal static void ValidateGooglePlaceId(string placeId)
+	{
+		if (placeId.Length == 0 || placeId.Any(character => char.IsWhiteSpace(character) || char.IsControl(character)))
+			throw new BusinessException(TransportErrorCodes.StopGooglePlaceIdInvalid);
 	}
 
 	private static string? NormalizeNullable(string? value)

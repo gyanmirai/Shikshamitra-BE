@@ -31,18 +31,18 @@ public sealed class NotificationTemplateRenderer(ICurrentTenant tenant,
 		revision.IsPublished ? RenderPreview(revision, input) : Failure(NotificationErrorCodes.TemplateInvalid);
 
 	internal NotificationRenderResult RenderPreview(CommunicationTemplateRevision revision, NotificationRenderInput input,
-		bool useFinancePreviewLink = false)
+		bool useSyntheticPreviewLink = false)
 	{
 		if (!tenant.Id.HasValue || revision.TenantId != tenant.Id || revision.Id != input.RevisionId || revision.IsDeleted)
 			return Failure(NotificationErrorCodes.TemplateInvalid);
-		return RenderContent(revision, input, useFinancePreviewLink && input.Channel == CommunicationChannelType.InApp &&
-			FinanceNotificationEventKeys.Contains(input.EventKey));
+		return RenderContent(revision, input, useSyntheticPreviewLink && input.Channel == CommunicationChannelType.InApp &&
+			(FinanceNotificationEventKeys.Contains(input.EventKey) || TransportNotificationEventKeys.Contains(input.EventKey)));
 	}
 
 	private NotificationRenderResult RenderContent(CommunicationTemplateRevision revision, NotificationRenderInput input,
-		bool useFinancePreviewLink)
+		bool useSyntheticPreviewLink)
 	{
-		var error = validator.ValidateRender(input, revision, useFinancePreviewLink);
+		var error = validator.ValidateRender(input, revision, useSyntheticPreviewLink);
 		if (error != null) return Failure(error);
 		var subject = validator.Substitute(revision.Subject, input);
 		var body = validator.Substitute(revision.Body, input, encodeHtml: input.Channel == CommunicationChannelType.Email);

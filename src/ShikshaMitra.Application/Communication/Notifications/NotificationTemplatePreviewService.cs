@@ -32,23 +32,23 @@ public sealed class NotificationTemplatePreviewService(INotificationTemplateRead
 	internal NotificationTemplatePreviewDto RenderExample(CommunicationTemplateRevision revision)
 	{
 		var definition = validator.GetDefinition(revision.EventKey);
-		return new(true, FinanceNotificationEventKeys.Contains(revision.EventKey)
-			? RenderSynthetic(revision, definition, useFinancePreviewLink: true)
+		return new(true, (FinanceNotificationEventKeys.Contains(revision.EventKey) || TransportNotificationEventKeys.Contains(revision.EventKey))
+			? RenderSynthetic(revision, definition, useSyntheticPreviewLink: true)
 			: RenderSynthetic(revision, definition));
 	}
 
 	internal NotificationRenderResult RenderSynthetic(CommunicationTemplateRevision revision, NotificationEventDefinition definition)
-		=> RenderSynthetic(revision, definition, useFinancePreviewLink: false);
+		=> RenderSynthetic(revision, definition, useSyntheticPreviewLink: false);
 
 	private NotificationRenderResult RenderSynthetic(CommunicationTemplateRevision revision, NotificationEventDefinition definition,
-		bool useFinancePreviewLink)
+		bool useSyntheticPreviewLink)
 	{
-		var variables = CreateExampleVariables(definition, useFinancePreviewLink
-			? NotificationTemplateVariableValidator.FinancePreviewLink
+		var variables = CreateExampleVariables(definition, useSyntheticPreviewLink
+			? NotificationTemplateVariableValidator.SyntheticPreviewLink
 			: configuration["App:ClientUrl"]);
 		var input = new NotificationRenderInput(revision.Id, revision.EventKey, revision.SchemaVersion, revision.RecipientKind,
 			revision.Channel, revision.LanguageCode, variables);
-		return renderer.RenderPreview(revision, input, useFinancePreviewLink);
+		return renderer.RenderPreview(revision, input, useSyntheticPreviewLink);
 	}
 
 	internal static IReadOnlyDictionary<string, NotificationVariableValueDto> CreateExampleVariables(NotificationEventDefinition definition,

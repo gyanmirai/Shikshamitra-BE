@@ -14,6 +14,7 @@ public static class NotificationTemplateEventModule
 		CommunicationSourceModule.Student => eventKey != null && (eventKey.StartsWith("Student.Attendance.", StringComparison.Ordinal) ||
 			StudentNotificationEventKeys.IsLifecycleEvent(eventKey)),
 		CommunicationSourceModule.Finance => FinanceNotificationEventKeys.Contains(eventKey),
+		CommunicationSourceModule.Transport => TransportNotificationEventKeys.Contains(eventKey),
 		_ => false
 	};
 

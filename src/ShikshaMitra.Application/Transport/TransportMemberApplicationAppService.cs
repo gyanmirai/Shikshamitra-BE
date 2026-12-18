@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Common;
+using ShikshaMitra.Transport.Notifications;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Finance.Fees.StudentFeeAssignment;
 using ShikshaMitra.Constants.Permissions;
@@ -590,6 +591,7 @@ public class TransportMemberApplicationAppService(
 		}
 
 		await applicationRepository.UpdateAsync(application, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportRequestNotificationCapture>().CaptureAsync(application);
 		return (await MapApplicationsAsync([application])).Single();
 	}
 

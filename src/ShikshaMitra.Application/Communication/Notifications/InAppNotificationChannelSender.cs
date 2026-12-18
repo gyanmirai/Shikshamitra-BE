@@ -25,7 +25,7 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 	IRepository<NotificationInboxItem, Guid> inbox, IRepository<IdentityUser, Guid> users, IAsyncQueryableExecuter queries,
 	IGuidGenerator guids, NotificationTemplateVariableValidator validator, NotificationDeliveryProjection delivery,
 	StudentNotificationDeliveryGuard? studentDelivery = null, IDueFeeRepository? dueFees = null,
-	FinanceAuditNotificationDeliveryGuard? financeAuditDelivery = null)
+	FinanceAuditNotificationDeliveryGuard? financeAuditDelivery = null, NotificationDispatchReadiness? transportReadiness = null)
 	: INotificationChannelSender, ITransientDependency
 {
 	public CommunicationChannelType Channel => CommunicationChannelType.InApp;
@@ -81,11 +81,23 @@ public sealed class InAppNotificationChannelSender(ICurrentTenant tenant, IUnitO
 			if (dispatch.LeaseExpiresAt <= now || dispatch.ExpiresAt <= now || intent.ExpiresAt <= now)
 				return Reject("InboxDispatchUnavailable");
 		}
-		if (StudentNotificationEventKeys.IsSource(intent.SourceType) || FinanceNotificationEventKeys.IsSource(intent.SourceType))
+		if (StudentNotificationEventKeys.IsSource(intent.SourceType) || FinanceNotificationEventKeys.IsSource(intent.SourceType) ||
+			intent.SourceType == TransportNotificationEventKeys.Source)
 		{
 			if (studentDelivery == null || recipient.StudentId is not Guid studentId) return Reject(NotificationErrorCodes.RecipientIneligible);
 			var exclusion = await studentDelivery.RecheckAsync(tenantId, studentId, dispatch, now, cancellationToken);
 			if (exclusion != null) return Reject(exclusion);
+		}
+
+		if (TransportNotificationEventKeys.IsStaffSource(intent.SourceType))
+		{
+			if (transportReadiness == null) return Reject(NotificationErrorCodes.SourceUnavailable);
+			var decision = await transportReadiness.CheckAsync(intent, dispatch, now, cancellationToken);
+			if (decision.ExclusionCode != null || decision.Payload == null || decision.DueAt > now)
+				return Reject(decision.ExclusionCode ?? NotificationErrorCodes.RecipientIneligible);
+			now = new DateTimeOffset(clock.Now.ToUniversalTime());
+			if (dispatch.LeaseExpiresAt <= now || dispatch.ExpiresAt <= now || intent.ExpiresAt <= now)
+				return Reject("InboxDispatchUnavailable");
 		}
 
 		if (intent.SourceType == StudentNotificationEventKeys.RegisterSource)

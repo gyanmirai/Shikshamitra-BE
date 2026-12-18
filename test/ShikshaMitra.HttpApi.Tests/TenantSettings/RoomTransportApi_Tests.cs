@@ -37,6 +37,47 @@ public class RoomTransportApi_Tests(RoomTransportTestFactory factory) : IClassFi
 	private static readonly byte[] Jpg = [255, 216, 255, 224, 0, 0, 0, 0, 0, 0, 0, 0];
 
 	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Duplicate_room_names_return_a_conflict_and_keep_saved_rooms(bool multipart)
+	{
+		var (client, input) = await ClientAsync();
+		using var owner = client;
+		input.RoomName = "Lab 310";
+		using var created = await owner.PostAsJsonAsync(Url, input, Json);
+		created.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var first = (await created.Content.ReadFromJsonAsync<RoomDto>(Json))!;
+
+		foreach (var duplicateName in new[] { "Lab 310", "  lab 310  " })
+		{
+			input.RoomName = duplicateName;
+			using var duplicate = multipart
+				? await owner.PostAsync(Url, Form(input))
+				: await owner.PostAsJsonAsync(Url, input, Json);
+			duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict, await duplicate.Content.ReadAsStringAsync());
+			using var problem = JsonDocument.Parse(await duplicate.Content.ReadAsStringAsync());
+			problem.RootElement.GetProperty("errorCode").GetString().ShouldBe("ShikshaMitra.TenantSettings:DuplicateRoomName");
+			problem.RootElement.GetProperty("detail").GetString().ShouldBe($"Room '{duplicateName.Trim()}' already exists in this building. Enter a different room name or number.");
+		}
+
+		input.RoomName = "Lab 311";
+		using var secondResponse = await owner.PostAsJsonAsync(Url, input, Json);
+		secondResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var second = (await secondResponse.Content.ReadFromJsonAsync<RoomDto>(Json))!;
+		input.RoomName = "lab 310";
+		using var rename = multipart
+			? await owner.PutAsync($"{Url}/{second.Id}", Form(input))
+			: await owner.PutAsJsonAsync($"{Url}/{second.Id}", input, Json);
+		rename.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await owner.GetFromJsonAsync<RoomDto>($"{Url}/{second.Id}", Json))!.RoomName.ShouldBe("Lab 311");
+
+		using var selfEdit = await owner.PutAsJsonAsync($"{Url}/{first.Id}", input, Json);
+		selfEdit.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var page = (await owner.GetFromJsonAsync<Volo.Abp.Application.Dtos.PagedResultDto<RoomDto>>(Url, Json))!;
+		page.TotalCount.ShouldBe(2);
+	}
+
+	[Theory]
 	[InlineData("detail")]
 	[InlineData("list")]
 	[InlineData("search")]
@@ -209,6 +250,7 @@ public class RoomTransportApi_Tests(RoomTransportTestFactory factory) : IClassFi
 		(await owner.PutAsync($"{Url}/{room.Id}", remove)).StatusCode.ShouldBe(HttpStatusCode.OK);
 		(await owner.GetAsync($"{Url}/{room.Id}/image/file")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		input.RemoveImage = false;
+		input.RoomName = "Second room";
 		(await owner.PostAsJsonAsync(Url, input, Json)).StatusCode.ShouldBe(HttpStatusCode.Created);
 	}
 

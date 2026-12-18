@@ -68,6 +68,7 @@ public static class ApiProblemDetailsMapper
 			TenantSettingsDomainErrorCodes.DuplicateStandardName or
 			TenantSettingsDomainErrorCodes.EducationBoardInUse or
 			TenantSettingsDomainErrorCodes.DuplicateDivisionName or
+			TenantSettings.RoomsManagement.RoomsManagementErrorCodes.DuplicateRoomName or
 			TenantSettingsDomainErrorCodes.DivisionRoomAlreadyAssigned => StatusCodes.Status409Conflict,
 			FeeCollectionErrorCodes.IdempotencyConflict => StatusCodes.Status409Conflict,
 			AccountSettingErrorCodes.DuplicateName or AccountSettingErrorCodes.DuplicateCode or

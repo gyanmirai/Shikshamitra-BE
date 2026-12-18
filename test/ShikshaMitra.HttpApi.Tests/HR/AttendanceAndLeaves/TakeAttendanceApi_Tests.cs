@@ -977,6 +977,27 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public void Attendance_Date_Changes_At_India_Midnight()
+	{
+		var midnight = new DateTime(2026, 12, 13, 18, 30, 0, DateTimeKind.Utc);
+		Should.Throw<Volo.Abp.BusinessException>(() =>
+			TakeAttendanceDateParser.ParseNonFutureDate("14-12-2026", midnight.AddSeconds(-1)))
+			.Code.ShouldBe(HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
+		TakeAttendanceDateParser.ParseNonFutureDate("14-12-2026", midnight).ShouldBe(new DateTime(2026, 12, 14));
+		TakeAttendanceDateParser.ParseNonFutureDate("2026-12-14", midnight.ToLocalTime()).ShouldBe(new DateTime(2026, 12, 14));
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Should_Reject_Future_Attendance_Lock()
+	{
+		var response = await Client.PostAsync($"{BaseUrl}/day/lock?attendanceDate=2099-02-10", null);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Lock_And_Unlock_Day_Without_EducationMediumStageId()
 	{
 		var lockResponse = await Client.PostAsync($"{BaseUrl}/day/lock?attendanceDate=11-04-2026", null);

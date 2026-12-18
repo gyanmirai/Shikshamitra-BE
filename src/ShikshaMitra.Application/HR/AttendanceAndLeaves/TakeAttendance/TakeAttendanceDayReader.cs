@@ -36,12 +36,8 @@ public class TakeAttendanceDayReader(
 
 	internal async Task<Func<int, int, Task<TakeAttendanceDayResponse>>> PreparePagesAsync(GetTakeAttendanceDayInput input)
 	{
-		var date = TakeAttendanceDateParser.ParseDate(input.AttendanceDate);
+		var date = TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, clock.Now);
 		var dateOnly = DateOnly.FromDateTime(date);
-		if (date.Date > clock.Now.Date)
-		{
-			throw new BusinessException(HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
-		}
 
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		var locked = await staffAttendanceDayLockRepository.FindAsync(dateOnly);

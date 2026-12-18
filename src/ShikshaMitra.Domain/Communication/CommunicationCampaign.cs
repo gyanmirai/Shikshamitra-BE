@@ -47,7 +47,7 @@ public class CommunicationCampaign : FullAuditedAggregateRoot<Guid>, IMultiTenan
 	public int DeliveredCount { get; set; }
 	public int FailedCount { get; set; }
 
-	public string? GetAnnouncementStatus(DateTimeOffset now)
+	public string? GetAnnouncementStatus(DateTimeOffset now, bool hasSentAttempt = false)
 	{
 		if (!string.Equals(CampaignType, "Announcement", StringComparison.OrdinalIgnoreCase))
 			return null;
@@ -55,7 +55,8 @@ public class CommunicationCampaign : FullAuditedAggregateRoot<Guid>, IMultiTenan
 		if (IsDeleted || Status == CommunicationCampaignStatus.Cancelled)
 			return "Deleted";
 
-		if (DeliveredCount > 0 || Status == CommunicationCampaignStatus.Sent)
+		if (DeliveredCount > 0 || Status == CommunicationCampaignStatus.Sent ||
+			Status == CommunicationCampaignStatus.PartiallyFailed && PublishedAt.HasValue && hasSentAttempt)
 			return DueAt <= now ? "Completed" : "Delivered";
 
 		return Status is CommunicationCampaignStatus.Scheduled or CommunicationCampaignStatus.Queued

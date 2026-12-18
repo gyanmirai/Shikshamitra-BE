@@ -17,7 +17,11 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.StudentEnrollments.Admissions;
+using ShikshaMitra.Students.StudentEnrollments.Onboarding;
+using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
+using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.Transport;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
@@ -1035,6 +1039,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 	{
 		var mediumId = Factory.SeededMediumId;
 		var student = await CreateTransportPassengerAsync();
+		var admissionNumber = await LinkTransportPassengerAdmissionAsync(student.Id, student.FirstName);
 		var stop = (await CreateStopAsync(mediumId, UniqueName("Member Stop"), "Passenger")).Data!;
 		var route = (await CreateRouteAsync(mediumId, UniqueName("Member Route"))).Data!;
 		await AssignRouteStopsAsync(mediumId, route.Id, stop.Id);
@@ -1042,7 +1047,21 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		var candidates = await GetAndReadAsync<Result<PagedResultDto<TransportMemberCandidateDto>>>(
 			$"/api/transport/member-candidates?academicMediumId={mediumId}&memberType={(int)TransportMemberType.Student}&search={Uri.EscapeDataString(student.FirstName)}&pageNumber=1&pageSize=10");
 		candidates.Data.ShouldNotBeNull();
-		candidates.Data!.Items.ShouldContain(row => row.SourceId == student.Id && row.MemberType == TransportMemberType.Student);
+		var candidate = candidates.Data!.Items.Single(row => row.SourceId == student.Id);
+		candidate.MemberType.ShouldBe(TransportMemberType.Student);
+		candidate.GrNumber.ShouldBeNull();
+		candidate.ApplicationNumber.ShouldBe(admissionNumber);
+		candidate.StandardIsIntended.ShouldBe(true);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			candidate.BoardName.ShouldBe((await services.GetRequiredService<IRepository<EducationBoard, Guid>>().GetAsync(Factory.SeededBoardId)).Name);
+			candidate.MediumName.ShouldBe((await services.GetRequiredService<IRepository<EducationMedium, Guid>>().GetAsync(mediumId)).Name);
+			candidate.StandardName.ShouldBe((await services.GetRequiredService<IRepository<Standard, Guid>>().GetAsync(Factory.SeededStandardId)).Name);
+			await uow.CompleteAsync();
+		}
 
 		var application = await CreateTransportApplicationAsync(
 			mediumId,
@@ -1057,6 +1076,36 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 				AreaLocality = "North block",
 				Description = "Student transport enrollment"
 			});
+		application.ApplicationNumber.ShouldBe(admissionNumber);
+		application.BoardName.ShouldBe(candidate.BoardName);
+		application.MediumName.ShouldBe(candidate.MediumName);
+		application.StandardName.ShouldBe(candidate.StandardName);
+		application.StandardIsIntended.ShouldBe(true);
+		var formattedGr = $"GR-{Guid.NewGuid():N}"[..16];
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var students = services.GetRequiredService<IStudentRepository>();
+			var records = await students.GetQueryableWithoutAutoIncludesAsync();
+			var record = await records.SingleAsync(row => row.Id == student.Id);
+			record.AssignGrNumber(formattedGr);
+			record.UpdateAcademicPlacement(Factory.SeededAcademicYearId, Factory.SeededBoardId, mediumId,
+				Factory.SeededMediumStageId, Factory.SeededStandardId, Factory.SeededDivisionId);
+			await students.UpdateAsync(record);
+			await uow.CompleteAsync();
+		}
+		var byGr = await GetAndReadAsync<Result<PagedResultDto<TransportMemberCandidateDto>>>(
+			$"/api/transport/member-candidates?academicMediumId={mediumId}&memberType={(int)TransportMemberType.Student}&search={formattedGr}&excludeExisting=false");
+		var matchedByGr = byGr.Data!.Items.Single(row => row.SourceId == student.Id);
+		matchedByGr.GrNumber.ShouldBe(formattedGr);
+		matchedByGr.ApplicationNumber.ShouldBeNull();
+		matchedByGr.StandardIsIntended.ShouldBe(false);
+		var reopened = await GetAndReadAsync<Result<TransportApplicationDto>>($"/api/transport/applications/{application.Id}?academicMediumId={mediumId}");
+		reopened.Data!.GrNumber.ShouldBe(formattedGr);
+		reopened.Data.ApplicationNumber.ShouldBeNull();
+		reopened.Data.StandardIsIntended.ShouldBe(false);
 
 		var suggestions = await GetAndReadAsync<Result<List<TransportSuggestedRouteDto>>>(
 			$"/api/transport/applications/{application.Id}/suggested-routes?academicMediumId={mediumId}");
@@ -1375,6 +1424,47 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		firstName.ShouldNotBeNullOrWhiteSpace();
 		await uow.CompleteAsync();
 		return (studentId, firstName!);
+	}
+
+	private async Task<string> LinkTransportPassengerAdmissionAsync(Guid studentId, string firstName)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var students = services.GetRequiredService<IStudentRepository>();
+		var records = await students.GetQueryableWithoutAutoIncludesAsync();
+		var student = await records.SingleAsync(row => row.Id == studentId);
+		student.UpdateAcademicPlacement(Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId,
+			Factory.SeededMediumStageId, null, null);
+		await students.UpdateAsync(student);
+		var now = DateTime.UtcNow;
+		var key = Guid.NewGuid().ToString("N");
+		var cycle = new AdmissionCycle(Guid.NewGuid(), tenantId, "Transport admission fixture", key,
+			Factory.SeededAcademicYearId, now.AddDays(-1), now.AddDays(10));
+		await services.GetRequiredService<IRepository<AdmissionCycle, Guid>>().InsertAsync(cycle, true);
+		var offering = new AdmissionOffering(Guid.NewGuid(), tenantId, cycle.Id, null, Factory.SeededBoardId,
+			Factory.SeededMediumId, Factory.SeededMediumStageId, Factory.SeededStandardId, key, true, null, null);
+		await services.GetRequiredService<IRepository<AdmissionOffering, Guid>>().InsertAsync(offering, true);
+		var family = new AdmissionFamily(Guid.NewGuid(), tenantId, key);
+		await services.GetRequiredService<IRepository<AdmissionFamily, Guid>>().InsertAsync(family, true);
+		var applicant = new AdmissionApplicant(Guid.NewGuid(), tenantId, family.Id, firstName, null, "Student", null, null, null, studentId);
+		await services.GetRequiredService<IRepository<AdmissionApplicant, Guid>>().InsertAsync(applicant, true);
+		var application = new AdmissionApplication(Guid.NewGuid(), tenantId, $"APP-{key}", applicant.Id, null,
+			cycle.Id, offering.Id, Guid.NewGuid(), Guid.NewGuid());
+		var applications = services.GetRequiredService<IRepository<AdmissionApplication, Guid>>();
+		await applications.InsertAsync(application, true);
+		var onboarding = new StudentOnboardingCase(Guid.NewGuid(), tenantId, application.Id, applicant.Id, studentId,
+			offering.Id, Factory.SeededAcademicYearId, Factory.SeededBoardId, Factory.SeededMediumId,
+			Factory.SeededMediumStageId, Factory.SeededStandardId, key, null, now.AddDays(7));
+		await services.GetRequiredService<IRepository<StudentOnboardingCase, Guid>>().InsertAsync(onboarding, true);
+		application.Submit();
+		application.Approve(null, null);
+		application.FinalizeApprovedAdmission(studentId, onboarding.Id, now);
+		await applications.UpdateAsync(application);
+		await uow.CompleteAsync();
+		return application.ApplicationNumber;
 	}
 
 	private async Task AssignRouteStopsAsync(Guid mediumId, Guid routeId, params Guid[] stopIds)

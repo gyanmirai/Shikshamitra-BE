@@ -1,5 +1,6 @@
 using System;
 using Volo.Abp;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -7,6 +8,8 @@ namespace ShikshaMitra.Transport;
 
 public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+	private const string GooglePlaceIdProperty = "RequestedGooglePlaceId";
+
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
 	public TransportApplicationType ApplicationType { get; private set; }
@@ -16,8 +19,18 @@ public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid? StudentId { get; private set; }
 	public Guid? EmployeeId { get; private set; }
 	public Guid? RequestedStopId { get; private set; }
+	public Guid? PreferredRouteId { get; private set; }
+	public Guid? RequestedPickupStopId { get; private set; }
+	public Guid? RequestedDropStopId { get; private set; }
+	public DateOnly? RequestedStartDate { get; private set; }
+	public decimal? RequestedLatitude { get; private set; }
+	public decimal? RequestedLongitude { get; private set; }
+	public DateOnly? EffectiveStartDate { get; private set; }
+	public Guid? ApprovedAssignmentId { get; private set; }
 	public Guid? AssignedRouteId { get; private set; }
 	public Guid? AssignedStopId { get; private set; }
+	public Guid? AssignedPickupStopId { get; private set; }
+	public Guid? AssignedDropStopId { get; private set; }
 	public string? PickupType { get; private set; }
 	public string? Landmark { get; private set; }
 	public string? AreaLocality { get; private set; }
@@ -102,6 +115,34 @@ public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Description = NormalizeNullable(description);
 	}
 
+	public string? GetRequestedGooglePlaceId() => this.GetProperty<string>(GooglePlaceIdProperty);
+
+	public void SetRequestPreferences(Guid? routeId, Guid? pickupStopId, Guid? dropStopId, DateOnly? startDate,
+		decimal? latitude, decimal? longitude, string? googlePlaceId, decimal? feeAmount)
+	{
+		PreferredRouteId = routeId;
+		RequestedPickupStopId = pickupStopId;
+		RequestedDropStopId = dropStopId;
+		RequestedStartDate = startDate;
+		if (googlePlaceId != null)
+		{
+			TransportStop.ValidateGooglePlaceId(googlePlaceId);
+			this.SetProperty(GooglePlaceIdProperty, googlePlaceId);
+			// Keep Google coordinates transient. Only the place identifier is retained.
+			RequestedLatitude = null;
+			RequestedLongitude = null;
+		}
+		else
+		{
+			this.RemoveProperty(GooglePlaceIdProperty);
+			RequestedLatitude = latitude;
+			RequestedLongitude = longitude;
+		}
+		if (pickupStopId.HasValue || dropStopId.HasValue)
+			RequestedStopId = pickupStopId ?? dropStopId;
+		EstimatedFeeAmount = feeAmount;
+	}
+
 	public void UpdateApplicantSnapshot(
 		string applicantName,
 		string? applicantCode,
@@ -124,7 +165,23 @@ public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	{
 		AssignedRouteId = routeId;
 		AssignedStopId = stopId;
+		AssignedPickupStopId = null;
+		AssignedDropStopId = null;
 		EstimatedFeeAmount = feeAmount;
+	}
+
+	public void RecordFeeEstimate(decimal amount) => EstimatedFeeAmount = amount;
+
+	public void RecordApproval(Guid routeId, Guid? pickupStopId, Guid? dropStopId, decimal? feeAmount,
+		DateOnly effectiveDate, Guid assignmentId, Guid? reviewerId, string? remarks)
+	{
+		AssignRouteStop(routeId, pickupStopId ?? dropStopId ??
+			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid), feeAmount);
+		AssignedPickupStopId = pickupStopId;
+		AssignedDropStopId = dropStopId;
+		EffectiveStartDate = effectiveDate;
+		ApprovedAssignmentId = assignmentId;
+		ChangeStatus(TransportApplicationStatus.Approved, reviewerId, remarks);
 	}
 
 	public void ChangeStatus(TransportApplicationStatus status, Guid? reviewerId, string? remarks)

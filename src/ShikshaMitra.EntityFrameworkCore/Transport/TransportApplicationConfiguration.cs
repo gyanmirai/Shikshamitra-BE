@@ -22,6 +22,8 @@ public class TransportApplicationConfiguration : IEntityTypeConfiguration<Transp
 		builder.Property(x => x.AddressLine1).HasMaxLength(300);
 		builder.Property(x => x.Description).HasMaxLength(1000);
 		builder.Property(x => x.EstimatedFeeAmount).HasPrecision(18, 2);
+		builder.Property(x => x.RequestedLatitude).HasPrecision(10, 7);
+		builder.Property(x => x.RequestedLongitude).HasPrecision(10, 7);
 		builder.Property(x => x.ApplicantName).IsRequired().HasMaxLength(150);
 		builder.Property(x => x.ApplicantCode).HasMaxLength(50);
 		builder.Property(x => x.ApplicantRole).HasMaxLength(50);

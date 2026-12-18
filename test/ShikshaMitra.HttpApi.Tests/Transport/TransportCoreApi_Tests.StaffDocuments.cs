@@ -28,6 +28,60 @@ public partial class TransportCoreApi_Tests
 {
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Transport_Staff_Directory_Includes_Eligible_Employees_And_Keeps_Linked_Profiles()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var mediumId = Factory.SeededMediumId;
+		var prefix = $"TransportDirectory{Guid.NewGuid():N}"[..27];
+		var linked = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"{prefix}Linked");
+		var driver = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"{prefix}Driver");
+		var conductor = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"{prefix}Conductor");
+		var unrelated = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"{prefix}Unrelated");
+		var inactive = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"{prefix}Inactive");
+		foreach (var employee in new[] { linked, driver, conductor, unrelated })
+			await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await SetHrRoleForTransportLookupAsync(linked.Id, "School Bus Driver");
+		await SetHrRoleForTransportLookupAsync(driver.Id, "Bus Driver");
+		await SetHrRoleForTransportLookupAsync(conductor.Id, "Transport Conductor");
+		await SetHrRoleForTransportLookupAsync(inactive.Id, "Bus Driver");
+		var existing = (await CreateTransportStaffAsync(mediumId, linked.Id, TransportStaffRole.Driver)).Data!;
+		var path = $"/api/transport/staff?academicMediumId={mediumId}&search={Uri.EscapeDataString(prefix)}";
+		var legacy = (await GetAndReadAsync<Result<PagedResultDto<TransportStaffDto>>>(path)).Data!;
+		legacy.Items.Single().Id.ShouldBe(existing.Id);
+
+		var directoryPath = $"{path}&includeDirectoryStaff=true";
+		var directory = (await GetAndReadAsync<Result<PagedResultDto<TransportStaffDto>>>(directoryPath)).Data!;
+		directory.TotalCount.ShouldBe(3);
+		directory.Items.Single(row => row.EmployeeId == linked.Id).Id.ShouldBe(existing.Id);
+		directory.Items.Single(row => row.EmployeeId == linked.Id).IsDirectoryOnly.ShouldBeFalse();
+		var editable = directory.Items.Single(row => row.EmployeeId == driver.Id);
+		editable.Id.ShouldBe(driver.Id);
+		editable.IsDirectoryOnly.ShouldBeTrue();
+		editable.RoleId.ShouldBe(TransportStaffRole.Driver);
+		editable.LicenceStatus.ShouldBe("NoExpiry");
+		editable.DocumentStatus.ShouldBe("Pending");
+		var checklist = (await GetAndReadAsync<Result<TransportStaffDocumentChecklistDto>>(
+			$"/api/transport/staff/employee-documents?academicMediumId={mediumId}&employeeId={driver.Id}&role=0")).Data!;
+		checklist.Documents.ShouldContain(document => document.Status == "Missing");
+
+		var page = (await GetAndReadAsync<Result<PagedResultDto<TransportStaffDto>>>(
+			$"{directoryPath}&role=0&pageNumber=2&pageSize=1")).Data!;
+		page.TotalCount.ShouldBe(2);
+		page.Items.Count.ShouldBe(1);
+		var filters = (await GetAndReadAsync<Result<PagedResultDto<TransportStaffDto>>>(
+			$"{directoryPath}&role=0&licenceStatus=NoExpiry&documentStatus=Pending")).Data!;
+		filters.Items.Single().Id.ShouldBe(driver.Id);
+
+		var saved = (await CreateTransportStaffAsync(mediumId, driver.Id, TransportStaffRole.Driver)).Data!;
+		var refreshed = (await GetAndReadAsync<Result<PagedResultDto<TransportStaffDto>>>(directoryPath)).Data!;
+		refreshed.TotalCount.ShouldBe(3);
+		var savedRow = refreshed.Items.Single(row => row.EmployeeId == driver.Id);
+		savedRow.Id.ShouldBe(saved.Id);
+		savedRow.IsDirectoryOnly.ShouldBeFalse();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Transport_Staff_Documents_Use_Hr_Storage_With_Scoped_Upload_And_Metadata()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

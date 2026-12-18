@@ -9,6 +9,11 @@ namespace ShikshaMitra.Application.Communication;
 
 public partial class CommunicationAppService
 {
+	private AnnouncementInboxDelivery AnnouncementInbox =>
+		LazyServiceProvider.LazyGetRequiredService<AnnouncementInboxDelivery>();
+	private CommunicationEmailDelivery CommunicationEmail =>
+		LazyServiceProvider.LazyGetRequiredService<CommunicationEmailDelivery>();
+
 	public async Task<AnnouncementComposePreviewDto> PreviewAnnouncementAsync(Guid academicYearId, AnnouncementComposePreviewInput input)
 	{
 		await RequireAcademicAudienceLookupAsync(academicYearId);
@@ -18,13 +23,17 @@ public partial class CommunicationAppService
 			"CustomGroup" => new CommunicationAudienceDefinitionDto { GroupIds = input.GroupIds },
 			_ => throw new BusinessException("Communication:AnnouncementAudienceModeRequired")
 		};
-		var resolution = await ResolveAcademicAudienceAsync(Guid.Empty, audience, academicYearId);
 		var channels = input.Channels.Intersect(SupportedNotificationChannels()).ToList();
-		var providers = await GetEnabledProvidersAsync(channels);
+		var emailSelected = channels.Contains(CommunicationChannelType.Email);
+		var resolution = await ResolveAcademicAudienceAsync(Guid.Empty, audience, academicYearId, emailSelected);
+		var providers = await GetAnnouncementProvidersAsync(channels.Where(channel => channel != CommunicationChannelType.InApp).ToList());
 		var configured = await ReadNotificationChannelsAsync();
 		var unavailable = channels.Where(channel => !configured.Contains(channel) ||
-			!providers.TryGetValue(channel, out var provider) ||
-			GetGateway(channel, provider.ProviderName) is QueueOnlyCommunicationChannelGateway).ToHashSet();
+			channel != CommunicationChannelType.InApp && (!providers.TryGetValue(channel, out var provider) ||
+				GetGateway(channel, provider.ProviderName) is QueueOnlyCommunicationChannelGateway)).ToHashSet();
+		var inboxAccounts = channels.Contains(CommunicationChannelType.InApp) &&
+			!unavailable.Contains(CommunicationChannelType.InApp)
+			? await AnnouncementInbox.ResolveAsync(resolution.Recipients) : [];
 		var issues = resolution.BlockingIssues.Concat(resolution.Issues)
 			.Concat(unavailable.Select(channel => $"{NotificationChannelLabel(channel)} is unavailable.")).ToList();
 		if (channels.Count == 0) issues.Add("Select at least one delivery channel.");
@@ -34,12 +43,14 @@ public partial class CommunicationAppService
 		foreach (var channel in channels)
 		{
 			var destinations = resolution.Recipients.Where(recipient => recipient.IsEligible)
-				.Select(recipient => (recipient, destination: ResolveAnnouncementDestination(recipient, channel)))
+				.Select(recipient => (recipient, destination: channel == CommunicationChannelType.InApp
+					? inboxAccounts.GetValueOrDefault(recipient.Id)?.UserId?.ToString() ?? string.Empty
+					: ResolveAnnouncementDestination(recipient, channel)))
 				.Where(row => !string.IsNullOrWhiteSpace(row.destination)).ToArray();
 
-			if (!providers.TryGetValue(channel, out var provider) || unavailable.Contains(channel))
+			if (unavailable.Contains(channel))
 				destinations = [];
-			else if (provider.ConsentRequired && channel != CommunicationChannelType.InApp && destinations.Length > 0)
+			else if (providers.TryGetValue(channel, out var provider) && provider.ConsentRequired && destinations.Length > 0)
 			{
 				var keys = destinations.Select(row => row.destination).Distinct().ToArray();
 				var query = await _consentRecordRepository.GetQueryableAsync();
@@ -56,9 +67,24 @@ public partial class CommunicationAppService
 				NotificationChannelLabel(channel), destinations.Select(row => row.destination).Distinct(StringComparer.OrdinalIgnoreCase).Count()));
 		}
 
+		if (channels.Contains(CommunicationChannelType.InApp) && !unavailable.Contains(CommunicationChannelType.InApp) &&
+			inboxAccounts.Count == 0)
+			issues.Add("No selected recipients have an active account for In-App delivery.");
+
 		return new AnnouncementComposePreviewDto(resolution.Recipients.Count,
 			resolution.Recipients.Count - reachableRecipients.Count, counts, issues,
-			resolution.BlockingIssues.Count == 0 && unavailable.Count == 0 && reachableRecipients.Count > 0);
+			resolution.BlockingIssues.Count == 0 && unavailable.Count == 0 && reachableRecipients.Count > 0,
+			emailSelected ? new CommunicationEmailReach(counts.Single(count => count.Label == "Email").Reachable,
+				resolution.Recipients.Count(recipient => CommunicationEmailDelivery.Address(recipient.Email).Length == 0)) : null);
+	}
+
+	private async Task<Dictionary<CommunicationChannelType, ChannelProviderSetting>> GetAnnouncementProvidersAsync(
+		List<CommunicationChannelType> channels)
+	{
+		var providers = await GetEnabledProvidersAsync(channels.Where(channel => channel != CommunicationChannelType.Email).ToList());
+		if (channels.Contains(CommunicationChannelType.Email) && await CommunicationEmail.FindProviderAsync() is { } email)
+			providers.Add(CommunicationChannelType.Email, email);
+		return providers;
 	}
 
 	private static void ValidateAnnouncementMessage(CreateUpdateCommunicationCampaignDto input)
@@ -79,7 +105,10 @@ public partial class CommunicationAppService
 	}
 
 	private static string ResolveAnnouncementDestination(CommunicationRecipientSnapshot recipient, CommunicationChannelType channel) =>
-		channel == CommunicationChannelType.InApp
-			? recipient.UserId?.ToString() ?? string.Empty
-			: ResolveDestination(recipient, channel);
+		channel switch
+		{
+			CommunicationChannelType.InApp => recipient.UserId?.ToString() ?? string.Empty,
+			CommunicationChannelType.Email => CommunicationEmailDelivery.Address(recipient.Email),
+			_ => ResolveDestination(recipient, channel)
+		};
 }

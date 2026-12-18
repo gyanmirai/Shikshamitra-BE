@@ -51,7 +51,7 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
         original.FeeHeads.Single().IsVariable.ShouldBeTrue();
     }
 
-    private async Task<(AssignStudentFeeStructureDto Input, Guid HeadId)> VariableAssignmentAsync(bool variable, bool optional, bool addAdditionalHead = false, decimal fixedAmount = 1000.01m, bool monthlyTerm = false, decimal? configuredMonthlyRate = null, string? admissionCutoffAction = null, bool applyOnEarlyWithdrawal = false)
+    private async Task<(AssignStudentFeeStructureDto Input, Guid HeadId)> VariableAssignmentAsync(bool variable, bool optional, bool addAdditionalHead = false, decimal fixedAmount = 1000.01m, bool monthlyTerm = false, decimal? configuredMonthlyRate = null, string? admissionCutoffAction = null, bool applyOnEarlyWithdrawal = false, bool transportHead = false)
     {
         var (metadataId, standardId, candidate) = await ReadyCandidateAsync(monthlyTerm);
         candidate.ConcessionPolicyId = null;
@@ -82,6 +82,13 @@ public partial class FeeStructureAppService_CollectionPolicy_Tests
                 original.FeeCategoryId, "Additional fee", original.Module, false, null, original.IncomeCategoryId);
             await _feeHeadRepo.InsertAsync(additionalHead, autoSave: true);
             candidate.FeeHeads.Add(new() { FeeHeadId = additionalHead.Id, Amount = 750m, PaymentTermId = head.PaymentTermId, PaymentTermVersionId = head.PaymentTermVersionId });
+        }
+        if (transportHead)
+        {
+            var feeHead = await _feeHeadRepo.GetAsync(head.FeeHeadId);
+            feeHead.Update(feeHead.FeeCategoryId, feeHead.Name, FeeHeadModule.Transport, feeHead.IsConcessionApplied,
+                feeHead.Description, feeHead.IncomeCategoryId);
+            await _feeHeadRepo.UpdateAsync(feeHead, autoSave: true);
         }
         var draft = await _feeStructures.CreateAsync(metadataId, new() { StandardId = standardId, StandardFeeStructures = candidate });
         draft.FeeHeads.Single(x => x.FeeHeadId == head.FeeHeadId).IsVariable.ShouldBe(variable);

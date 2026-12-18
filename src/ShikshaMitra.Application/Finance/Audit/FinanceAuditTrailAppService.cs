@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Domain.Finance.Fees.Settings.PaymentTerms;
+using ShikshaMitra.Finance.Fees.FeeAdjustment;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.Divisions;
@@ -34,7 +35,7 @@ public partial class FinanceAuditTrailAppService(
 	{
 		await EnsureCanViewFinanceAuditAsync();
 
-		var query = await ApplyPayerScopeAsync(await ApplyPaymentTermScopeAsync(await repository.GetQueryableAsync()));
+		var query = await GetVisibleEventsAsync();
 		query = ApplyFilters(query, input);
 
 		var total = await AsyncExecuter.CountAsync(query);
@@ -65,7 +66,7 @@ public partial class FinanceAuditTrailAppService(
 		if (string.IsNullOrWhiteSpace(correlationId))
 			throw new BusinessException("FinanceAudit:CorrelationIdRequired");
 
-		var query = await ApplyPayerScopeAsync(await ApplyPaymentTermScopeAsync(await repository.GetQueryableAsync()));
+		var query = await GetVisibleEventsAsync();
 		var normalized = correlationId.Trim();
 		query = query.Where(x => x.CorrelationId == normalized);
 		var total = await AsyncExecuter.CountAsync(query);
@@ -88,10 +89,17 @@ public partial class FinanceAuditTrailAppService(
 	public async Task<FinanceAuditEventDto> GetAsync(Guid id)
 	{
 		await EnsureCanViewFinanceAuditAsync();
-		var entity = await AsyncExecuter.SingleOrDefaultAsync((await ApplyPayerScopeAsync(await ApplyPaymentTermScopeAsync(await repository.GetQueryableAsync()))).Where(x => x.Id == id))
+		var entity = await AsyncExecuter.SingleOrDefaultAsync((await GetVisibleEventsAsync()).Where(x => x.Id == id))
 			?? throw new Volo.Abp.Domain.Entities.EntityNotFoundException(typeof(FinanceAuditEvent), id);
 
 		return FinanceAuditTrailProjection.ToDto(entity);
+	}
+
+	private async Task<IQueryable<FinanceAuditEvent>> GetVisibleEventsAsync()
+	{
+		var query = (await repository.GetQueryableAsync())
+			.Where(e => e.EntityType != FeeAdjustmentCommandStore.AuditEntityType);
+		return await ApplyPayerScopeAsync(await ApplyPaymentTermScopeAsync(query));
 	}
 
 	private sealed class AuditClassScope : IUserScopedEntity

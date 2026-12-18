@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-15
+updated_on: 2026-12-17
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -18,6 +18,10 @@ Do not restore raw generated exports under `docs/`.
 Advisory school setup-review endpoints and storage are documented in [setup review](references/setup-review.md).
 
 ## Shared request rules
+
+Use the stable error code for branching and the localized detail for staff guidance.
+Every constant in [HRErrorCodes](../../../src/ShikshaMitra.Domain.Shared/HR/HRErrorCodes.cs) needs an English entry in [the localization catalog](../../../src/ShikshaMitra.Domain.Shared/Localization/ShikshaMitra/en.json).
+Duplicate staff PAN, Aadhaar and email checks and bank account and IFSC format checks must omit submitted values from error messages and exception data.
 
 All tenant-scoped HR APIs require authentication and tenant context:
 
@@ -93,6 +97,12 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 | Public employee application | `/api/public/employee-applications/{token}`, `/api/public/employee-applications/{token}/submit` | Anonymous token |
 
 Employee create and update flows must protect email, mobile, date of birth, date of joining, role, and academic scope consistency.
+
+`GET /api/transport/staff?includeDirectoryStaff=true` includes active drivers and conductors
+visible in the caller's HR employee scope alongside saved Transport Staff profiles for the selected
+academic medium. Both types of rows participate in the same search, filters, and pagination. A row
+with `isDirectoryOnly: true` uses the HR employee ID and can be configured through the existing
+Transport Staff create operation. Saved profiles use their Transport Staff ID.
 
 Transport Staff reuses the HR employee document record. Its scoped
 `/api/transport/staff/employee-documents` checklist reads only document types allowed for the transport role.

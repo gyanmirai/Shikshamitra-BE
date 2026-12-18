@@ -37,7 +37,10 @@ public partial class BuildingToBuildingDtoMapper : MapperBase<Building, Building
 	public override partial void Map(Building source, BuildingDto destination);
 
 	private static List<global::ShikshaMitra.TenantSettings.RoomsManagement.Buildings.FloorDto> MapFloors(Building source) =>
-		(source.Floors)?.Select(new FloorToFloorDtoMapper().Map).ToList() ?? [];
+		source.Floors?.OrderBy(floor => floor.FloorNo)
+			.ThenBy(floor => floor.Id)
+			.Select(new FloorToFloorDtoMapper().Map)
+			.ToList() ?? [];
 }
 
 [Mapper(

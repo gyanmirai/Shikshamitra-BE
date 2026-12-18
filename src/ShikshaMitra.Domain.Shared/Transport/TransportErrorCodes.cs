@@ -49,6 +49,9 @@ public static class TransportErrorCodes
 	public const string ApplicationRouteStopInvalid = "TR:Application:080003";
 	public const string ApplicationCapacityExceeded = "TR:Application:080004";
 	public const string ApplicationFareDateInvalid = "TR:Application:080005";
+	public const string ApplicationDateInvalid = "TR:Application:080006";
+	public const string ApplicationHoldReasonRequired = "TR:Application:080007";
+	public const string ApplicationLocationInvalid = "TR:Application:080008";
 	public const string ZoneAreaAlreadyExists = "TR:Fee:090001";
 	public const string FeeConfigurationInvalid = "TR:Fee:090002";
 	public const string FeeConfigurationAlreadyExists = "TR:Fee:090003";
@@ -64,4 +67,8 @@ public static class TransportErrorCodes
 	public const string ReportAiPromptInvalid = "TR:Report:100002";
 	public const string ReportAiInvalidResponse = "TR:Report:100003";
 	public const string ReportAiInvalidCatalogToken = "TR:Report:100004";
+	public const string AttendanceInvalid = "TR:Attendance:110001";
+	public const string AttendanceIncomplete = "TR:Attendance:110002";
+	public const string AttendanceInvalidSetup = "TR:Attendance:110003";
+	public const string AttendanceScopeMismatch = "TR:Attendance:110004";
 }

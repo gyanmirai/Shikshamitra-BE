@@ -37,6 +37,9 @@ internal static partial class AnnouncementFormatRenderer
 			["due_at"] = FormatDate(values.DueAt, values.TimeZone, preview),
 			[ActionLink] = values.Link ?? string.Empty
 		};
+		// In-app document access is rendered as a separate action outside the plain-text body.
+		if (channel == CommunicationChannelType.InApp)
+			fields["document_link"] = string.Empty;
 		var errors = new List<string>();
 		if (channel == CommunicationChannelType.WhatsApp && format != null)
 			errors.Add("WhatsApp uses its approved provider layout.");

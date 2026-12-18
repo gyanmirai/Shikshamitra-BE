@@ -44,6 +44,11 @@ public class TransportStopsController(ITransportStopAppService stopAppService) :
 	public async Task<Result<TransportStopSchoolOriginDto?>> GetSchoolOrigin([FromQuery] Guid academicMediumId) =>
 		Result.Success(await stopAppService.GetSchoolOriginAsync(academicMediumId));
 
+	[HttpGet("pricing-context")]
+	[Authorize(ShikshaMitraSubModulePermissions.StopManagement)]
+	public async Task<Result<TransportStopPricingContextDto>> GetPricingContext([FromQuery] Guid academicMediumId,
+		[FromQuery] Guid? stopId) => Result.Success(await stopAppService.GetPricingContextAsync(academicMediumId, stopId));
+
 	[HttpPut("{stopId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.StopManagement)]
 	public async Task<Result<TransportStopDto>> UpdateStop(

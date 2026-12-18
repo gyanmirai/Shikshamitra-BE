@@ -9,7 +9,7 @@ public class EventTypeConfiguration : IEntityTypeConfiguration<EventType>
 {
     public void Configure(EntityTypeBuilder<EventType> builder)
     {
-        builder.ConfigureLifecycle("EventType");
+        builder.ConfigureLifecycle("EventType", defaultPartitions: [nameof(EventType.IsMeeting)]);
         builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "EventTypes", ShikshaMitraConsts.DbSchema);
         builder.ConfigureByConvention();
 

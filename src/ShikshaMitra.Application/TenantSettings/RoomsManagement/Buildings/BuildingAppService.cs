@@ -23,7 +23,8 @@ public class BuildingAppService(IRepository<Building, Guid> buildingRepository, 
 		var buildings = await buildingRepository
 			.WithDetailsAsync(b => b.Floors);
 
-		var buildingList = await AsyncExecuter.ToListAsync(buildings);
+		var buildingList = await AsyncExecuter.ToListAsync(
+			buildings.OrderBy(building => building.CreationTime).ThenBy(building => building.Id));
 
 		var result = ObjectMapper.Map<List<Building>, List<BuildingDto>>(buildingList);
 		await PopulateRoomCountsAsync(result);

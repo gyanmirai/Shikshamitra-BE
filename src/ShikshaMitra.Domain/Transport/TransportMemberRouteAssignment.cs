@@ -12,6 +12,9 @@ public class TransportMemberRouteAssignment : FullAuditedAggregateRoot<Guid>, IM
 	public Guid MemberId { get; private set; }
 	public Guid RouteId { get; private set; }
 	public Guid StopId { get; private set; }
+	public Guid? PickupStopId { get; private set; }
+	public Guid? DropStopId { get; private set; }
+	public Guid? PriorAssignmentId { get; private set; }
 	public Guid? ApplicationId { get; private set; }
 	public DateTime EffectiveFrom { get; private set; }
 	public DateTime? EffectiveTo { get; private set; }
@@ -46,6 +49,13 @@ public class TransportMemberRouteAssignment : FullAuditedAggregateRoot<Guid>, IM
 		Remarks = NormalizeNullable(remarks);
 	}
 
+	public void RecordServiceStops(Guid? pickupStopId, Guid? dropStopId, Guid? priorAssignmentId)
+	{
+		PickupStopId = pickupStopId;
+		DropStopId = dropStopId;
+		PriorAssignmentId = priorAssignmentId;
+	}
+
 	public bool IsCurrent => EffectiveTo == null;
 
 	public void ResolvePendingFare(decimal amount, DateTime effectiveFrom, Guid approvalApplicationId)
@@ -60,12 +70,14 @@ public class TransportMemberRouteAssignment : FullAuditedAggregateRoot<Guid>, IM
 		this.SetProperty("FareResolutionApplicationId", approvalApplicationId);
 	}
 
-	public void RecordPricingVersion(Guid pricingVersionId, string feePeriod, Guid? stopPriceVersionId)
+	public void RecordPricingVersion(Guid pricingVersionId, string feePeriod, Guid? stopPriceVersionId, Guid? secondStopPriceVersionId = null)
 	{
 		this.SetProperty("PricingModelVersionId", pricingVersionId);
 		this.SetProperty("PricingFeePeriod", feePeriod);
 		if (stopPriceVersionId.HasValue)
 			this.SetProperty("RouteStopPriceVersionId", stopPriceVersionId.Value);
+		if (secondStopPriceVersionId.HasValue)
+			this.SetProperty("SecondRouteStopPriceVersionId", secondStopPriceVersionId.Value);
 	}
 
 	public void Close(DateTime effectiveTo, string? remarks)

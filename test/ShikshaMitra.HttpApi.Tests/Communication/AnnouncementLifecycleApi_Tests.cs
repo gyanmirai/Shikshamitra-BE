@@ -4,9 +4,13 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.Communication;
@@ -16,6 +20,82 @@ namespace ShikshaMitra.Communication;
 public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private string ScopedUrl(string suffix = "") => $"/api/announcements{suffix}?academicYearId={Factory.SeededAcademicYearId}";
+
+	[Theory]
+	[InlineData(CommunicationDeliveryStatus.Sent, false, "Delivered")]
+	[InlineData(CommunicationDeliveryStatus.Sent, true, "Completed")]
+	[InlineData(CommunicationDeliveryStatus.Queued, false, "Scheduled")]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Mixed_Delivery_Uses_The_Sent_Attempt_To_Classify_An_Announcement(
+		CommunicationDeliveryStatus attemptStatus, bool pastDue, string expectedStatus)
+	{
+		var title = $"Mixed delivery {Guid.NewGuid():N}";
+		var id = Guid.NewGuid();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var now = DateTimeOffset.UtcNow;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IRepository<CommunicationCampaign, Guid>>()
+				.InsertAsync(new CommunicationCampaign(id, tenantId)
+				{
+					AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = title,
+					Status = CommunicationCampaignStatus.PartiallyFailed, FailedCount = 1,
+					ScheduledAt = now.AddMinutes(-10), PublishedAt = now.AddMinutes(-9),
+					DueAt = pastDue ? now.AddMinutes(-5) : now.AddMinutes(10)
+				});
+			var attempts = services.GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
+			await attempts.InsertAsync(new DeliveryAttempt(Guid.NewGuid(), tenantId)
+			{
+				CampaignId = id, Channel = CommunicationChannelType.Email, Status = attemptStatus
+			});
+			await attempts.InsertAsync(new DeliveryAttempt(Guid.NewGuid(), tenantId)
+			{
+				CampaignId = id, Channel = CommunicationChannelType.Email,
+				Status = CommunicationDeliveryStatus.Skipped, ErrorCode = "DESTINATION_MISSING"
+			});
+			await unit.CompleteAsync();
+		}
+
+		var detail = await GetAndReadAsync<CommunicationCampaignDto>(ScopedUrl($"/{id}"));
+		detail.AnnouncementStatus.ShouldBe(expectedStatus);
+		detail.Status.ShouldBe(CommunicationCampaignStatus.PartiallyFailed);
+		detail.FailedCount.ShouldBe(1);
+
+		var worklist = await GetAndReadAsync<AnnouncementWorklistResult>(
+			$"{ScopedUrl("/worklist")}&search={Uri.EscapeDataString(title)}&status={expectedStatus}");
+		worklist.Counts[expectedStatus].ShouldBe(1);
+		var row = worklist.Items.Single();
+		row.Id.ShouldBe(id);
+		row.AnnouncementStatus.ShouldBe(expectedStatus);
+	}
+
+	[Theory]
+	[InlineData("publish")]
+	[InlineData("schedule")]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Submitting_A_Title_Only_Draft_Returns_Field_Errors_And_Leaves_It_A_Draft(string action)
+	{
+		var draft = await PostAndReadAsync<JsonElement>(ScopedUrl(), new
+		{
+			Title = "Incomplete announcement",
+			Channels = Array.Empty<string>(),
+			ChannelFormats = Array.Empty<AnnouncementChannelFormatDto>()
+		});
+		var id = draft.GetProperty("id").GetGuid();
+		using var response = await Client.PutAsync(ScopedUrl($"/{id}/{action}"), null);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var problem = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
+		var errors = problem.GetProperty("errors");
+		errors.TryGetProperty("description", out _).ShouldBeTrue();
+		errors.TryGetProperty("startDate", out _).ShouldBeTrue();
+		errors.TryGetProperty("endDate", out _).ShouldBeTrue();
+		errors.TryGetProperty("notification_preferences", out _).ShouldBeTrue();
+		var stored = await GetAndReadAsync<JsonElement>(ScopedUrl($"/{id}"));
+		stored.GetProperty("announcementStatus").GetString().ShouldBe("Draft");
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
@@ -218,18 +298,19 @@ public class AnnouncementLifecycleApi_Tests(ShikshaMitraApiTestFactory factory) 
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Draft_Retains_Its_Formats_In_The_Announcement_Response()
 	{
+		const string inAppBody = "{{message}}\n{{action_link}}{{document_link}}";
 		var created = await PostAndReadAsync<JsonElement>(ScopedUrl(), new
 		{
 			Title = "Customized draft",
-			Channels = new[] { "In-App" },
+			Message = "<p>Read the announcement.</p>",
+			Channels = new[] { "In-App", "Email" },
 			ChannelFormats = new[]
 			{
-				new { Channel = CommunicationChannelType.InApp, Body = "Hello {{recipient_name}}\n{{message}}" }
+				new { Channel = CommunicationChannelType.InApp, Body = inAppBody }
 			}
 		});
 		var stored = await GetAndReadAsync<JsonElement>(ScopedUrl($"/{created.GetProperty("id").GetGuid()}"));
-		stored.GetProperty("channelFormats")[0].GetProperty("body").GetString()
-			.ShouldBe("Hello {{recipient_name}}\n{{message}}");
+		stored.GetProperty("channelFormats")[0].GetProperty("body").GetString().ShouldBe(inAppBody);
 		stored.GetProperty("announcementStatus").GetString().ShouldBe("Draft");
 	}
 }

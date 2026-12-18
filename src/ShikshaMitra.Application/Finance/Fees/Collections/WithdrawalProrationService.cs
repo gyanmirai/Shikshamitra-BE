@@ -195,16 +195,20 @@ public class WithdrawalProrationService(IRepository<StudentFeeStructure, Guid> a
 				var rule = saved.Policy.Rules.SingleOrDefault(rule => rule.FeeHeadId == head.FeeHeadId);
 				if (rule is not { ApplyOnEarlyWithdrawal: true } ||
 					(rule.EarlyWithdrawalRuleType ?? rule.RuleType) == ProrationRuleType.FullCharge) continue;
-				var explanation = $"{head.FeeHeadName}: withdrawal on {leavingDate:yyyy-MM-dd}. Recalculated each monthly installment using {saved.Version.PolicyName} v{saved.Version.VersionNumber}.";
+				var frequency = period.FeePeriod?.ToLowerInvariant() ?? "monthly";
+				var explanation = $"{head.FeeHeadName}: withdrawal on {leavingDate:yyyy-MM-dd}. Recalculated each {frequency} installment using {saved.Version.PolicyName} v{saved.Version.VersionNumber}.";
 				var lines = restarted[period.Id].ToList();
 				if (lines.Count == 0) continue;
 				if (lines.Any(row => row.GetWithdrawalProrationSource().HasValue))
 					throw new BusinessException(ProrationPolicyErrorCodes.AdjustmentConflict);
 				if (lines.Any(row => !row.CoverageStartDate.HasValue || !row.CoverageEndDate.HasValue || row.ScheduleSource != ScheduleSource.PaymentTerm))
 					throw new BusinessException(ProrationPolicyErrorCodes.WithdrawalEvidenceInvalid);
-				var revised = leavingDate < start ? 0m : lines.Sum(row => MonthlyFeePricing.Calculate(calculator, rule, period.MonthlyRate,
-					row.CoverageStartDate!.Value, row.CoverageEndDate!.Value, start, leavingDate).ProratedAmount);
-				// Monthly installments carry equal weight. Normalize after excluding the already-cancelled installments.
+				var revised = leavingDate < start ? 0m : lines.Sum(row => period.RatePerPeriod is decimal rate
+					? AssignmentAmountCalculator.Calculate(calculator, rule, WholeRupeeAmounts.RoundUp(rate),
+						row.CoverageStartDate!.Value, row.CoverageEndDate!.Value, start, leavingDate).ProratedAmount
+					: MonthlyFeePricing.Calculate(calculator, rule, period.MonthlyRate,
+						row.CoverageStartDate!.Value, row.CoverageEndDate!.Value, start, leavingDate).ProratedAmount);
+				// Service installments carry equal weight. Exclude the already-cancelled installments.
 				var share = decimal.Floor(100_000_000m / lines.Count) / 1_000_000m;
 				var weights = Enumerable.Repeat(share, lines.Count).ToArray();
 				weights[^1] += 100m - share * lines.Count;

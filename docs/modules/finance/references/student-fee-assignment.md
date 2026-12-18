@@ -89,6 +89,14 @@ The scoped assignment detail exposes which required or selected optional heads h
 
 The preview uses the existing payment term and proration calculator and binds the assignment and affected due evidence to the request. Confirmation checks this evidence again and supersedes only eligible affected dues in a serializable transaction. Collections reads the replacement dues from its existing ledger. History records the effective date, previous and new values, reason and actor. Retrying the successful request returns the original result. The evidence uses existing JSON and ExtraProperties storage.
 
+### Apply an approved transport fee
+
+An approved student Transport request with a known fare queues Finance synchronization. A held request, staff request, or approval with a pending fare creates no Finance charge. Finance verifies the approved student assignment and updates that student's existing Fee Structure for the same academic year and medium.
+
+The saved structure needs one active Transport fee head configured as optional, recurring and variable, with a published payment term matching the approved monthly, quarterly or yearly fee period. Finance applies the approved rate per installment, the published demand and due dates, and the student's saved proration policy or the Finance default when the assignment has no pinned policy. The assignment history records the effective date, rate, fee period and versions. Replaying the same Transport assignment creates no new charges.
+
+An approved stop change can keep the existing charge when the rate stays the same. A changed rate can replace future unbilled and unpaid installments from an installment boundary. Overlapping billing, existing financial activity, or missing setup requires Finance review. The school can retry the request after resolving that issue. Earlier already-approved service is capped at the day before the stop change.
+
 ### Re-enable a stopped optional service
 
 The student must have an accessible active enrollment and a saved structure containing the recurring optional fee. A service with a recorded stop can resume from the cancellation effective date. A previously unselected service can be added from the assignment charge start. Dates are inclusive and capped by the academic year. When one retained installment on the same assignment covers the selected days for that installment, it carries forward at its existing billed amount and outstanding balance. Conflicting or partial coverage that would create a duplicate obligation is rejected. The restart adds no charges for the gap between service periods. Initial activation uses the same permissions and monthly preview without replacing required dues.
@@ -174,6 +182,8 @@ Each `servicePeriods` item contains `feeHeadId`, `source`, and source-specific f
 | Hostel, Exit or unknown | Rejected as unavailable until an authoritative source adapter is implemented |
 
 The server normalizes service dates to UTC midnight. It stores the verification label, source reference/revision and reasons in the assignment snapshot. Finance uses one calendar month for one-time heads. It also uses a service month for required full-charge annual heads with a single installment and a verified admission joining date. The published installment still determines the due date.
+
+When an active student reached activation after deferring fee collection, staff with Fee Collections View and Add and Student Onboarding Edit can record a missing actual joining date from Structure Assignment. The existing Admission joining-date endpoint saves the date to the admission and student record. This recovery is available before fees have been prepared or assigned. After saving the date, the assignment refreshes and uses the saved date in the normal proration preview.
 
 The protected token expires after 20 minutes and binds tenant, user, command, exact prepared result and source/configuration revisions.
 Preview additionally returns optional UTC `previewExpiresAt` for client feedback; this field is absent from saved evidence and the prepared-result fingerprint.

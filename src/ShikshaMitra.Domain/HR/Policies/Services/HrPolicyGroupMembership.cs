@@ -8,7 +8,10 @@ namespace ShikshaMitra.HR.Policies;
 
 public static class HrPolicyGroupMembership
 {
-	public static bool MatchesEmployee(Group group, IEmployeeGroupCandidate employee)
+	public static bool MatchesEmployee(Group group, IEmployeeGroupCandidate employee) =>
+		!group.GetExcludedEmployeeIds().Contains(employee.Id) && MatchesIncludedEmployee(group, employee);
+
+	private static bool MatchesIncludedEmployee(Group group, IEmployeeGroupCandidate employee)
 	{
 		if (group.Members.Any(member =>
 			member.MemberType == GroupMemberType.Employee &&
@@ -34,11 +37,13 @@ public static class HrPolicyGroupMembership
 
 	public static List<Guid> ResolveEmployeeIds(Group group, IReadOnlyList<Employee> employees)
 	{
+		var excluded = group.GetExcludedEmployeeIds().ToHashSet();
 		var ids = new HashSet<Guid>(group.Members
-			.Where(member => member.MemberType == GroupMemberType.Employee)
+			.Where(member => member.MemberType == GroupMemberType.Employee && !excluded.Contains(member.MemberId))
 			.Select(member => member.MemberId));
 
-		foreach (var employee in employees.Where(employee => MatchesEmployee(group, employee)))
+		foreach (var employee in employees.Where(employee =>
+			!excluded.Contains(employee.Id) && MatchesIncludedEmployee(group, employee)))
 		{
 			ids.Add(employee.Id);
 		}

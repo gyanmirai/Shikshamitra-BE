@@ -25,7 +25,7 @@ namespace ShikshaMitra.Communication;
 public interface ICommunicationAudienceResolver
 {
 	Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience,
-		Guid? academicYearId = null, UserScopeContext? scope = null);
+		Guid? academicYearId = null, UserScopeContext? scope = null, bool includeEmailAudience = false);
 }
 
 public class CommunicationAudienceResolutionResult
@@ -66,10 +66,10 @@ public partial class CommunicationAudienceResolver(
 	private readonly IEmployeeRepository _employees = employeeRepository;
 	private readonly IAsyncQueryableExecuter _queries = asyncExecuter;
 	public async Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience,
-		Guid? academicYearId = null, UserScopeContext? scope = null)
+		Guid? academicYearId = null, UserScopeContext? scope = null, bool includeEmailAudience = false)
 	{
 		if (audience.AutoGroup is { } auto)
-			return await ResolveAnnouncementAutoGroupAsync(campaignId, auto, academicYearId, scope);
+			return await ResolveAnnouncementAutoGroupAsync(campaignId, auto, academicYearId, scope, includeEmailAudience);
 
 		var result = new CommunicationAudienceResolutionResult();
 		var recipients = new Dictionary<string, CommunicationRecipientSnapshot>(StringComparer.OrdinalIgnoreCase);
@@ -105,7 +105,7 @@ public partial class CommunicationAudienceResolver(
 		var groupStudents = new HashSet<Guid>();
 		foreach (var groupId in groupIds)
 		{
-			if (!audience.ParentsFirst && !audience.IncludeStudentsWhenEligible)
+			if (!includeEmailAudience && !audience.ParentsFirst && !audience.IncludeStudentsWhenEligible)
 			{
 				groupUsers.UnionWith(await groupAppService.GetGroupMembersAsync(groupId));
 				continue;
@@ -122,7 +122,7 @@ public partial class CommunicationAudienceResolver(
 		result.GroupRecipientCount = userIds.Count(groupUsers.Contains);
 		await AddIdentityUsersAsync(campaignId, recipients, userIds, result);
 		await AddEmployeesAsync(campaignId, recipients, audience.EmployeeIds.Distinct().ToList(), result);
-		await AddStudentAudienceAsync(campaignId, recipients, audience, result, groupStudents, academicYearId, scope);
+		await AddStudentAudienceAsync(campaignId, recipients, audience, result, groupStudents, academicYearId, scope, includeEmailAudience);
 
 		if (audience.ParentGuardianIds.Count > 0)
 		{
@@ -228,7 +228,7 @@ public partial class CommunicationAudienceResolver(
 		CommunicationAudienceDefinitionDto audience,
 		CommunicationAudienceResolutionResult result,
 		HashSet<Guid> groupStudents,
-		Guid? academicYearId, UserScopeContext? scope)
+		Guid? academicYearId, UserScopeContext? scope, bool includeEmailAudience)
 	{
 		var studentIds = audience.StudentIds.Concat(groupStudents).ToList();
 		if (audience.ClassIds.Count > 0 || audience.DivisionIds.Count > 0)
@@ -286,7 +286,8 @@ public partial class CommunicationAudienceResolver(
 		foreach (var student in students)
 		{
 			var before = recipients.Count;
-			AddStudentRecipients(campaignId, recipients, student, audience);
+			AddStudentRecipients(campaignId, recipients, student, audience, includeEmailAudience,
+				groupStudents.Contains(student.Id));
 			if (groupStudents.Contains(student.Id)) result.GroupRecipientCount += recipients.Count - before;
 		}
 
@@ -310,7 +311,7 @@ public partial class CommunicationAudienceResolver(
 		Guid campaignId,
 		Dictionary<string, CommunicationRecipientSnapshot> recipients,
 		StudentAudienceProjection student,
-		CommunicationAudienceDefinitionDto audience)
+		CommunicationAudienceDefinitionDto audience, bool includeEmailAudience, bool fromGroup)
 	{
 		var studentName = BuildStudentDisplayName(student);
 		var parentRecipients = new List<CommunicationRecipientSnapshot>();
@@ -334,7 +335,8 @@ public partial class CommunicationAudienceResolver(
 			}
 		}
 
-		if (audience.AutoGroup == null && parentRecipients.Count == 0 && (!audience.ParentsFirst || selected.IsNullOrWhiteSpace()) && (!student.ContactEmail.IsNullOrWhiteSpace() || !student.ContactMobileNumber.IsNullOrWhiteSpace()))
+		if (audience.AutoGroup == null && parentRecipients.Count == 0 && (!includeEmailAudience || !fromGroup || audience.ParentsFirst) &&
+			(!audience.ParentsFirst || selected.IsNullOrWhiteSpace()) && (!student.ContactEmail.IsNullOrWhiteSpace() || !student.ContactMobileNumber.IsNullOrWhiteSpace()))
 		{
 			parentRecipients.Add(CreateRecipient(
 				campaignId,
@@ -358,7 +360,8 @@ public partial class CommunicationAudienceResolver(
 				AddRecipient(recipients, parentRecipient);
 		}
 
-		if (audience.IncludeStudentsWhenEligible && (!student.ContactEmail.IsNullOrWhiteSpace() || !student.ContactMobileNumber.IsNullOrWhiteSpace()))
+		if ((audience.IncludeStudentsWhenEligible || includeEmailAudience && fromGroup) &&
+			(includeEmailAudience || !student.ContactEmail.IsNullOrWhiteSpace() || !student.ContactMobileNumber.IsNullOrWhiteSpace()))
 		{
 			AddRecipient(recipients, CreateRecipient(
 				campaignId,

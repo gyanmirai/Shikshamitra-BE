@@ -5,10 +5,12 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
@@ -22,6 +24,8 @@ public class TransportPricingModelAppService(
 	IReadOnlyRepository<AcademicYear, Guid> years,
 	StudentScopeAccessService studentScope,
 	TransportPricingModelReader pricing,
+	TransportPricingUsageReader usage,
+	AdminPermissionAccess adminAccess,
 	ITransportSettingsDependencyLock dependencyLock,
 	IUnitOfWorkManager units) : ApplicationService, ITransportPricingModelAppService
 {
@@ -32,7 +36,7 @@ public class TransportPricingModelAppService(
 		var year = await GetAcademicYearAsync(academicYearId, nameof(GetAsync));
 		var canManage = await AuthorizationService.IsGrantedAsync(AddPermission)
 			&& await studentScope.CurrentUserHasAcademicYearWideScopeAsync(academicYearId);
-		return BuildState(year, await pricing.FindAsync(year.Id), await pricing.GetSchoolDateAsync(DateTime.UtcNow), canManage);
+		return await BuildStateAsync(year, await pricing.FindAsync(year.Id), await pricing.GetSchoolDateAsync(DateTime.UtcNow), canManage);
 	}
 
 	[Authorize(AddPermission)]
@@ -47,13 +51,52 @@ public class TransportPricingModelAppService(
 		var today = await pricing.GetSchoolDateAsync(now);
 
 		await dependencyLock.AcquireAsync();
-		if (await pricing.FindAsync(year.Id) != null)
-			throw new BusinessException(TransportPricingModelErrorCodes.AlreadyLocked);
-		var model = new TransportPricingModel(GuidGenerator.Create(), CurrentTenant.GetId(), year.Id,
-			modelType, period, input.EffectiveFrom, input.Amount, input.RatePerKm, CurrentUser.Id, now);
-		await pricingModels.InsertAsync(model);
+		var model = await pricing.FindAsync(year.Id);
+		if (model == null)
+		{
+			if (input.EditId.HasValue)
+				throw new BusinessException(TransportPricingModelErrorCodes.PricingChanged);
+			model = new TransportPricingModel(GuidGenerator.Create(), CurrentTenant.GetId(), year.Id,
+				modelType, period, input.EffectiveFrom, input.Amount, input.RatePerKm, CurrentUser.Id, now);
+			await pricingModels.InsertAsync(model);
+		}
+		else
+		{
+			if (model.IsLocked)
+				throw new BusinessException(TransportPricingModelErrorCodes.AlreadyLocked);
+			await EnsureAdminAsync();
+			model.Relock(input.EditId, modelType, period, input.EffectiveFrom, today, input.Amount, input.RatePerKm, CurrentUser.Id, now);
+			await pricingModels.UpdateAsync(model);
+		}
+		var state = await BuildStateAsync(year, model, today, canManage: true);
 		await unit.CompleteAsync();
-		return BuildState(year, model, today, canManage: true);
+		return state;
+	}
+
+	[Authorize(AddPermission)]
+	public virtual async Task<TransportPricingModelStateDto> UnlockAsync(Guid academicYearId, UnlockTransportPricingModelDto input)
+	{
+		using var unit = BeginWrite();
+		await EnsureAdminAsync();
+		var year = await GetAcademicYearForWriteAsync(academicYearId, nameof(UnlockAsync));
+		await dependencyLock.AcquireAsync();
+		var model = await pricing.FindAsync(year.Id)
+			?? throw new BusinessException(TransportPricingModelErrorCodes.PricingChanged);
+		var latest = model.GetRates()[^1];
+		if (!model.IsLocked || latest.Id != input.ExpectedVersionId)
+			throw new BusinessException(TransportPricingModelErrorCodes.PricingChanged);
+		var now = DateTime.UtcNow;
+		var today = await pricing.GetSchoolDateAsync(now);
+		if (!HasRevisionDate(year, today, latest.EffectiveFrom))
+			throw new BusinessException(TransportPricingModelErrorCodes.RevisionDateRequired);
+		if (!input.AcknowledgeUsage && await usage.IsInUseAsync(year.Id))
+			throw new BusinessException(TransportPricingModelErrorCodes.UnlockAcknowledgementRequired);
+
+		model.Unlock(GuidGenerator.Create(), CurrentUser.Id!.Value, now);
+		await pricingModels.UpdateAsync(model);
+		var state = await BuildStateAsync(year, model, today, canManage: true);
+		await unit.CompleteAsync();
+		return state;
 	}
 
 	[Authorize(AddPermission)]
@@ -71,8 +114,9 @@ public class TransportPricingModelAppService(
 		var today = await pricing.GetSchoolDateAsync(now);
 		model.ScheduleRate(input.EffectiveFrom, today, input.Amount, input.RatePerKm, CurrentUser.Id, now);
 		await pricingModels.UpdateAsync(model);
+		var state = await BuildStateAsync(year, model, today, canManage: true);
 		await unit.CompleteAsync();
-		return BuildState(year, model, today, canManage: true);
+		return state;
 	}
 
 	private IUnitOfWork BeginWrite() => units.Begin(new AbpUnitOfWorkOptions
@@ -97,7 +141,7 @@ public class TransportPricingModelAppService(
 		return year;
 	}
 
-	private static TransportPricingModelStateDto BuildState(AcademicYear year, TransportPricingModel? model,
+	private async Task<TransportPricingModelStateDto> BuildStateAsync(AcademicYear year, TransportPricingModel? model,
 		DateOnly today, bool canManage)
 	{
 		var start = DateOnly.FromDateTime(year.StartDate);
@@ -106,8 +150,28 @@ public class TransportPricingModelAppService(
 			return new(canManage, false, start, end, today, null, []);
 
 		var versions = model.GetRates().Select(rate => TransportPricingModelReader.ToVersion(model, rate)).ToArray();
-		return new(canManage, true, start, end, today, versions.LastOrDefault(version => version.EffectiveFrom <= today),
-			versions.Where(version => version.EffectiveFrom > today).ToArray());
+		var canAdminister = canManage && await IsAdminAsync();
+		var canUnlock = canAdminister && model.IsLocked && HasRevisionDate(year, today, versions[^1].EffectiveFrom);
+		return new(canManage, model.IsLocked, start, end, today, versions.LastOrDefault(version => version.EffectiveFrom <= today),
+			versions.Where(version => version.EffectiveFrom > today).ToArray(), canUnlock,
+			canUnlock && await usage.IsInUseAsync(year.Id), canAdminister ? model.EditId : null);
+	}
+
+	private Task<bool> IsAdminAsync() =>
+		CurrentUser.Id is Guid actorId && CurrentTenant.Id is Guid tenantId && CurrentUser.TenantId == tenantId
+			? adminAccess.IsAdminAsync(actorId)
+			: Task.FromResult(false);
+
+	private async Task EnsureAdminAsync()
+	{
+		if (!await IsAdminAsync())
+			throw new AbpAuthorizationException();
+	}
+
+	private static bool HasRevisionDate(AcademicYear year, DateOnly today, DateOnly latest)
+	{
+		var end = DateOnly.FromDateTime(year.EndDate);
+		return today < end && latest < end;
 	}
 
 	private static void EnsureEffectiveDate(AcademicYear year, DateOnly date)

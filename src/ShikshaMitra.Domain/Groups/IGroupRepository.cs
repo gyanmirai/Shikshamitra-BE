@@ -24,7 +24,8 @@ public interface IGroupRepository : IRepository<Group, Guid>
         string? filter = null,
         int skipCount = 0,
         int maxResultCount = int.MaxValue,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        Guid[]? audienceGroupIds = null);
 
     /// <summary>
     /// Gets the total count of groups matching the filter
@@ -32,6 +33,16 @@ public interface IGroupRepository : IRepository<Group, Guid>
     Task<long> GetCountAsync(
         Guid academicYearId,
         string? filter = null,
+        CancellationToken cancellationToken = default,
+        Guid[]? audienceGroupIds = null);
+
+    /// <summary>
+    /// Gets schedule documents that may reference the requested groups.
+    /// </summary>
+    Task<List<string>> GetScheduleAudienceDocumentsAsync(
+        Guid? tenantId,
+        Guid academicYearId,
+        string[] groupKeys,
         CancellationToken cancellationToken = default);
 
     /// <summary>

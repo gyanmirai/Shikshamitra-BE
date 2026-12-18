@@ -256,7 +256,9 @@ The concurrency case synchronizes competing SQL writes and requires one success,
 The load case launches 100-person cycles, then searches and pages 2,300 reviews with four concurrent readers.
 It also measures deadline aggregation and the multi-year report.
 Apply the full chain including `20261217041441_CompletePerformanceManagement` before running these tests.
-Check the current migration on an empty school with an upgrade, downgrade to `AddFormalStaffAppraisals` and reapplication.
+Run `PerformanceMigration_Tests` with `PERFORMANCE_MIGRATION_TEST_POSTGRES` pointing to a fresh, empty loopback `teacher_pilot_tests_*` database.
+It upgrades from `AddFormalStaffAppraisals` with and without the old tenant-only index and verifies the unique school-year index after each path.
+A missing obsolete index is safe to ignore, but conflicting school-year records must still stop the upgrade.
 Each endpoint has a first call, two warmups and 20 measured requests, including HTTP response consumption.
 Use the printed command counts and latency percentiles to investigate p95 at or above 1,000 ms.
 The test host uses synthetic authentication and real database grants.

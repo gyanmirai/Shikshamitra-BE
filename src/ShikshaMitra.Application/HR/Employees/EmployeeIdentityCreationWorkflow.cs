@@ -30,8 +30,7 @@ public class EmployeeIdentityCreationWorkflow(
 				"Staff creation failed: Email '{Email}' is already in use by user {UserId}",
 				input.Email,
 				existingUserByEmail.Id);
-			throw new BusinessException(HRErrorCodes.EmployeeEmailAlreadyExists)
-				.WithData("email", input.Email!);
+			throw new BusinessException(HRErrorCodes.EmployeeEmailAlreadyExists);
 		}
 
 		var username = input.Email!;

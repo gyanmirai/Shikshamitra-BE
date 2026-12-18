@@ -614,6 +614,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
 		payload.GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.EmployeePanAlreadyExists);
+		payload.GetRawText().ShouldNotContain(request.PanNo!);
 	}
 
 	[Fact]
@@ -634,6 +635,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var payload = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
 		payload.GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.EmployeeAdharAlreadyExists);
+		payload.GetRawText().ShouldNotContain(request.AdharNo!);
 	}
 
 	#endregion

@@ -25,6 +25,16 @@ public interface IGroupAppService : IApplicationService
 
     Task<GroupAudiencePreviewDto> PreviewAudienceAsync(Guid academicYearId, GroupAudienceDto input);
 
+    Task<PagedResultDto<GroupAudienceRosterMemberDto>> PreviewAudienceRosterAsync(
+        Guid academicYearId, GroupAudienceDto input, GetGroupAudienceRosterDto page);
+
+    Task<List<Guid>> PreviewStudentIdsAsync(Guid academicYearId, GroupAudienceDto input);
+
+    Task<PagedResultDto<GroupAudienceRosterMemberDto>> SearchExtraMembersAsync(
+        Guid academicYearId, GetGroupAudienceRosterDto input);
+
+    Task<PagedResultDto<RuleFieldOptionDto>> GetRuleValuesAsync(GetGroupRuleValuesDto input);
+
     /// <summary>
     /// Creates a new group
     /// </summary>

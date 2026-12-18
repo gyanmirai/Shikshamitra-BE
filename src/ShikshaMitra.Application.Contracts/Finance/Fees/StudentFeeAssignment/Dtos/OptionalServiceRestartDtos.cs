@@ -28,4 +28,8 @@ public record OptionalServiceExistingInstallment(Guid DueFeeId, string Installme
 
 public record OptionalFeeServicePeriodDto(Guid Id, DateOnly StartDate, DateOnly EndDate,
 	DateOnly? CancellationEffectiveDate, decimal MonthlyRate, string ProrationPolicyName,
-	int ProrationPolicyVersion, decimal AssignedAmount);
+	int ProrationPolicyVersion, decimal AssignedAmount)
+{
+	public string? FeePeriod { get; init; }
+	public decimal? RatePerPeriod { get; init; }
+}

@@ -54,6 +54,10 @@ public class HrPolicyAssignmentEmployeePreviewResolver(
 			return AffectedEmployeePreview.Empty;
 		}
 
+		var excludedEmployeeIds = group.GetExcludedEmployeeIds();
+		if (excludedEmployeeIds.Length > 0)
+			employeeQuery = employeeQuery.Where(employee => !Enumerable.Contains(excludedEmployeeIds, employee.Id));
+
 		var directEmployeeIds = group.Members
 			.Where(member => member.MemberType == GroupMemberType.Employee)
 			.Select(member => member.MemberId)

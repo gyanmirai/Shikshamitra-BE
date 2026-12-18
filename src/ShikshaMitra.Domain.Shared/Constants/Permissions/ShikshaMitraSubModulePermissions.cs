@@ -130,6 +130,7 @@ public static class ShikshaMitraSubModulePermissions
 	public const string TransportStaffManagement = $"{ShikshaMitraModulePermissions.Transport}.TransportStaffManagement";
 	public const string ApplicationManagement = $"{ShikshaMitraModulePermissions.Transport}.ApplicationManagement";
 	public const string TransportReports = $"{ShikshaMitraModulePermissions.Transport}.Reports";
+	public const string TransportAttendance = $"{ShikshaMitraModulePermissions.Transport}.Attendance";
 	public const string TransportNotification = $"{ShikshaMitraModulePermissions.Transport}.Notification";
 	public const string TransportSettings = $"{ShikshaMitraModulePermissions.Transport}.Settings";
 
@@ -298,6 +299,7 @@ public static class ShikshaMitraSubModulePermissions
 		TransportStaffManagement,
 		ApplicationManagement,
 		TransportReports,
+		TransportAttendance,
 		TransportNotification,
 		TransportSettings,
 		ResourceManagementDashboard,
@@ -476,6 +478,7 @@ public static class ShikshaMitraSubModulePermissions
 		{ TransportStaffManagement, $"{DisplayNamePrefix}.TransportStaffManagement" },
 		{ ApplicationManagement, $"{DisplayNamePrefix}.ApplicationManagement" },
 		{ TransportReports, $"{DisplayNamePrefix}.TransportReports" },
+		{ TransportAttendance, "Permission:Transport.Attendance" },
 		{ TransportNotification, $"{DisplayNamePrefix}.TransportNotification" },
 		{ TransportSettings, $"{DisplayNamePrefix}.TransportSettings" },
 

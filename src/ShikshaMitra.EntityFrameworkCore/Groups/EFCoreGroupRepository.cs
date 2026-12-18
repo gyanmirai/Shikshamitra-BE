@@ -37,7 +37,8 @@ public class EFCoreGroupRepository : EfCoreRepository<ShikshaMitraDbContext, Gro
         string? filter = null,
         int skipCount = 0,
         int maxResultCount = int.MaxValue,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid[]? audienceGroupIds = null)
     {
         var dbContext = await GetDbContextAsync();
 
@@ -49,11 +50,7 @@ public class EFCoreGroupRepository : EfCoreRepository<ShikshaMitraDbContext, Gro
             .Include(x => x.Members)
             .Where(x => x.AcademicYearId == academicYearId);
 
-        if (!string.IsNullOrWhiteSpace(filter))
-        {
-            query = query.Where(x => x.Name.Contains(filter) ||
-                                     (x.Description != null && x.Description.Contains(filter)));
-        }
+        query = ApplyListFilters(query, filter, audienceGroupIds);
 
         return await query
             .OrderBy(x => x.Name)
@@ -65,20 +62,53 @@ public class EFCoreGroupRepository : EfCoreRepository<ShikshaMitraDbContext, Gro
     public async Task<long> GetCountAsync(
         Guid academicYearId,
         string? filter = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid[]? audienceGroupIds = null)
     {
         var dbContext = await GetDbContextAsync();
 
         var query = dbContext.Groups
             .Where(x => x.AcademicYearId == academicYearId);
 
+        return await ApplyListFilters(query, filter, audienceGroupIds).LongCountAsync(cancellationToken);
+    }
+
+    public async Task<List<string>> GetScheduleAudienceDocumentsAsync(
+        Guid? tenantId,
+        Guid academicYearId,
+        string[] groupKeys,
+        CancellationToken cancellationToken = default)
+    {
+        var dbContext = await GetDbContextAsync();
+        var schedules = dbContext.SchoolSchedules
+            .Where(schedule => schedule.TenantId == tenantId && schedule.AcademicYearId == academicYearId);
+
+        // PostgreSQL stores Details as jsonb. Cast it to text before applying string functions.
+        var details = dbContext.Database.IsNpgsql()
+            ? schedules.Select(schedule => Convert.ToString((object)schedule.Details)!)
+            : schedules.Select(schedule => schedule.Details);
+
+        return await details.Where(json => groupKeys.Any(key => json.ToLower().Contains(key)))
+            .ToListAsync(GetCancellationToken(cancellationToken));
+    }
+
+    private static IQueryable<Group> ApplyListFilters(
+        IQueryable<Group> query,
+        string? filter,
+        Guid[]? audienceGroupIds)
+    {
         if (!string.IsNullOrWhiteSpace(filter))
         {
             query = query.Where(x => x.Name.Contains(filter) ||
                                      (x.Description != null && x.Description.Contains(filter)));
         }
 
-        return await query.LongCountAsync(cancellationToken);
+        if (audienceGroupIds != null)
+        {
+            query = query.Where(x => Enumerable.Contains(audienceGroupIds, x.Id));
+        }
+
+        return query;
     }
 
     public async Task<bool> ExistsByNameAsync(

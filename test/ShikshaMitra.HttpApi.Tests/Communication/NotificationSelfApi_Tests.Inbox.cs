@@ -1,17 +1,26 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Communication.AnnouncementTypes;
 using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.Records;
+using ShikshaMitra.TenantSettings.AcademicYears;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -22,6 +31,276 @@ namespace ShikshaMitra.Communication;
 
 public partial class NotificationSelfApi_Tests
 {
+	[Theory]
+	[InlineData("Meeting")]
+	[InlineData("Event")]
+	public async Task InApp_School_Schedule_Reaches_Only_The_Selected_Account(string kind)
+	{
+		var recipient = await CreatePersonalUserAsync();
+		var outsider = await CreatePersonalUserAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var id = Guid.NewGuid();
+		var title = $"{kind} {id:N}";
+		var starts = DateTimeOffset.UtcNow.AddDays(1);
+		var slot = new SchoolScheduleSlot("first", starts, starts.AddHours(1));
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>()
+				.Begin(new AbpUnitOfWorkOptions { IsTransactional = true }, requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var yearId = await db.Set<AcademicYear>().Where(year => year.TenantId == tenantId)
+				.Select(year => year.Id).FirstAsync();
+			var entry = new SchoolSchedule(id, tenantId, yearId, outsider, DateTimeOffset.UtcNow);
+			var state = new SchoolScheduleState
+			{
+				Form = new SchoolScheduleInput
+				{
+					Id = id, AcademicYearId = yearId, Kind = kind, Title = title,
+					Description = "<p>Bring the programme.</p>", Channels = [CommunicationChannelType.InApp]
+				},
+				Invitees = [new SchoolScheduleInvitee(recipient, recipient, "Invitee", false)]
+			};
+			await services.GetRequiredService<SchoolScheduleNotifications>().QueueAsync(entry, state, state.Form,
+				state.Invitees, [slot], "Invited", DateTimeOffset.UtcNow);
+			state.Save(entry);
+			db.Add(entry);
+			await unit.CompleteAsync();
+		}
+
+		using var receiver = CreateClientAs(recipient);
+		using var unselected = CreateClientAs(outsider);
+		var own = await receiver.GetFromJsonAsync<JsonElement>($"{Route}/inbox?unreadOnly=true");
+		var notice = own.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("title").GetString() == title);
+		notice.GetProperty("relativeLink").GetString().ShouldBe($"/school-schedule?scheduleId={id:D}");
+		notice.GetProperty("body").GetString()!.ShouldEndWith("Bring the programme.");
+		var other = await unselected.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
+		other.GetProperty("items").EnumerateArray().ShouldNotContain(item => item.GetProperty("title").GetString() == title);
+		using var read = await receiver.PostAsync($"{Route}/inbox/{notice.GetProperty("id").GetGuid()}/read", null);
+		read.StatusCode.ShouldBe(HttpStatusCode.OK, await read.Content.ReadAsStringAsync());
+	}
+
+	[Fact]
+	public async Task InApp_Announcement_Reaches_Selected_Teacher_Without_A_Channel_Provider()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var teacher = await EmployeeTestHelper.CreateEmployeeAsync(Client, "Announcement", factory: Factory);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, teacher.Id);
+		var outsider = await CreatePersonalUserAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var marker = Guid.NewGuid().ToString("N")[..8];
+		var title = $"Teacher announcement {marker}";
+		var category = new AnnouncementType(Guid.NewGuid(), tenantId, null, $"Staff notices {marker}");
+		const string settingsUrl = "/api/communication/settings/notification-channels";
+		var previousChannels = await GetAndReadAsync<int[]>(settingsUrl);
+		Guid yearId;
+		Guid boardId;
+		Guid mediumId;
+		Guid stageId;
+		Guid[] disabledProviders;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var providers = await db.Set<ChannelProviderSetting>().Where(row => row.TenantId == tenantId &&
+				row.Channel == CommunicationChannelType.InApp && row.IsEnabled).ToListAsync();
+			disabledProviders = providers.Select(row => row.Id).ToArray();
+			foreach (var provider in providers) provider.IsEnabled = false;
+			var today = EmployeeTestHelper.SchoolToday.ToDateTime(TimeOnly.MinValue);
+			var audienceScope = await (
+				from year in db.Set<AcademicYear>()
+				join board in db.Set<EducationBoard>() on year.Id equals board.AcademicYearId
+				join medium in db.Set<EducationMedium>() on board.Id equals medium.EducationBoardId
+				join stage in db.Set<EducationMediumStage>() on medium.Id equals stage.EducationMediumId
+				where year.TenantId == tenantId && year.StartDate <= today && today <= year.EndDate
+				orderby stage.Id
+				select new { Year = year.Id, Board = board.Id, Medium = medium.Id, Stage = stage.Id }).FirstAsync();
+			(yearId, boardId, mediumId, stageId) = (audienceScope.Year, audienceScope.Board, audienceScope.Medium, audienceScope.Stage);
+			if (stageId != Factory.SeededMediumStageId)
+				db.Add(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: teacher.UserId,
+					academicYearId: yearId, educationBoardId: boardId, educationMediumId: mediumId, educationMediumStageId: stageId));
+			db.Add(category);
+			await unit.CompleteAsync();
+		}
+
+		try
+		{
+			using var configured = await Client.PutAsJsonAsync(settingsUrl, new[] { (int)CommunicationChannelType.InApp }, JsonOptions);
+			configured.EnsureSuccessStatusCode();
+			var autoGroup = new
+			{
+				Roles = new[] { "Staff" },
+				StaffType = "Teaching",
+				BoardIds = new[] { boardId },
+				MediumIds = new[] { mediumId },
+				OrganizationIds = new[] { stageId }
+			};
+			var preview = await PostAndReadAsync<AnnouncementComposePreviewDto>($"/api/announcements/audience/preview?academicYearId={yearId}",
+				new { AudienceMode = "AutoGroup", AutoGroup = autoGroup, Channels = new[] { CommunicationChannelType.InApp } });
+			preview.CanSchedule.ShouldBeTrue(string.Join(", ", preview.Issues));
+			preview.Channels.Single().Reachable.ShouldBeGreaterThan(0);
+
+			var now = DateTimeOffset.UtcNow;
+			var draft = await PostAndReadAsync<JsonElement>($"/api/announcements?academicYearId={yearId}", new
+			{
+				Title = title,
+				Body = "<p>Bring your teaching notes.</p>",
+				Type = new[] { new { Id = category.Id } },
+				importance_level = "Urgent",
+				AudienceMode = "AutoGroup",
+				AutoGroup = autoGroup,
+				Channels = new[] { "In-App" },
+				ChannelFormats = new[] { new { Channel = CommunicationChannelType.InApp, Body = "Hello {{recipient_name}}\n{{message}}" } },
+				StartDate = now.AddMinutes(-1),
+				EndDate = now.AddMinutes(30)
+			});
+			Enum.Parse<CommunicationImportanceLevel>(draft.GetProperty("importanceLevel").ToString(), ignoreCase: true)
+				.ShouldBe(CommunicationImportanceLevel.Urgent);
+			(draft.TryGetProperty("priorityId", out var catalogPriority) && catalogPriority.ValueKind != JsonValueKind.Null)
+				.ShouldBeFalse();
+			draft.GetProperty("creatorName").GetString().ShouldNotBeNullOrWhiteSpace();
+			using var receiver = CreateClientAs(teacher.UserId!.Value);
+			receiver.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+			receiver.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "none");
+			using var unselected = CreateClientAs(outsider);
+			var before = await receiver.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
+			before.GetProperty("items").EnumerateArray().ShouldNotContain(item => item.GetProperty("title").GetString() == title);
+
+			using var published = await Client.PutAsync($"/api/announcements/{draft.GetProperty("id").GetGuid()}/publish?academicYearId={yearId}", null);
+			published.StatusCode.ShouldBe(HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+			(await published.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("announcementStatus").GetString().ShouldBe("Delivered");
+
+			var own = await receiver.GetFromJsonAsync<JsonElement>($"{Route}/inbox?unreadOnly=true");
+			var notification = own.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("title").GetString() == title);
+			notification.GetProperty("body").GetString()!.ShouldEndWith("\nBring your teaching notes.");
+			var other = await unselected.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
+			other.GetProperty("items").EnumerateArray().ShouldNotContain(item => item.GetProperty("title").GetString() == title);
+		}
+		finally
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			var providers = await db.Set<ChannelProviderSetting>().Where(row => Enumerable.Contains(disabledProviders, row.Id)).ToListAsync();
+			foreach (var provider in providers) provider.IsEnabled = true;
+			await unit.CompleteAsync();
+			using var restored = await Client.PutAsJsonAsync(settingsUrl, previousChannels, JsonOptions);
+			restored.EnsureSuccessStatusCode();
+		}
+	}
+
+	[Fact]
+	public async Task Published_InApp_Announcement_Is_Acknowledgable_Only_In_The_Recipients_Inbox()
+	{
+		var owner = await CreatePersonalUserAsync();
+		var outsider = await CreatePersonalUserAsync();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			if (!await db.Set<ChannelProviderSetting>().AnyAsync(row => row.TenantId == tenantId &&
+				row.Channel == CommunicationChannelType.InApp && row.ProviderName == "Internal"))
+				db.Add(new ChannelProviderSetting(Guid.NewGuid(), tenantId)
+				{
+					Channel = CommunicationChannelType.InApp, ProviderName = "Internal", IsEnabled = true,
+					IsDefault = true, Status = CommunicationProviderStatus.Enabled
+				});
+			await unit.CompleteAsync();
+		}
+
+		const string title = "Personal school announcement";
+		const string settingsUrl = "/api/communication/settings/notification-channels";
+		var year = Factory.SeededAcademicYearId;
+		var previousChannels = await GetAndReadAsync<int[]>(settingsUrl);
+		using var configured = await Client.PutAsJsonAsync(settingsUrl, new[] { (int)CommunicationChannelType.InApp }, JsonOptions);
+		configured.EnsureSuccessStatusCode();
+		try
+		{
+			var files = new[] { "Guidelines.pdf", "Schedule.pdf" };
+			var attachments = new List<CommunicationAttachmentDto>();
+			foreach (var file in files)
+			{
+				using var upload = new MultipartFormDataContent();
+				upload.Add(new ByteArrayContent(Encoding.UTF8.GetBytes(file)), "file", file);
+				using var uploaded = await Client.PostAsync("/api/files", upload);
+				uploaded.EnsureSuccessStatusCode();
+				var storedName = (await uploaded.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetString();
+				attachments.Add(new CommunicationAttachmentDto { Name = file, Url = $"/api/files/{storedName}", ContentType = "application/pdf" });
+			}
+
+			var draft = await PostAndReadAsync<JsonElement>($"/api/announcements?academicYearId={year}", new
+			{
+				Title = title,
+				Body = "<p>Bring your notebook.</p>",
+				UserIds = new[] { owner },
+				Channels = new[] { "In-App" },
+				RequiresAcknowledgement = true,
+				Attachments = attachments
+			});
+			using var published = await Client.PutAsync($"/api/announcements/{draft.GetProperty("id").GetGuid()}/publish?academicYearId={year}", null);
+			published.StatusCode.ShouldBe(HttpStatusCode.OK, await published.Content.ReadAsStringAsync());
+			(await published.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("announcementStatus").GetString().ShouldBe("Delivered");
+
+			using var recipient = CreateClientAs(owner);
+			var row = (await recipient.GetFromJsonAsync<JsonElement>($"{Route}/inbox")).GetProperty("items").EnumerateArray()
+				.Single(item => item.GetProperty("title").GetString() == title);
+			row.GetProperty("body").GetString().ShouldBe("Bring your notebook.");
+			row.GetProperty("requiresAcknowledgement").GetBoolean().ShouldBeTrue();
+			var inboxId = row.GetProperty("id").GetGuid();
+			using var unrelated = CreateClientAs(outsider);
+			using var refused = await unrelated.PostAsync($"{Route}/inbox/{inboxId}/acknowledge", null);
+			refused.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+			using var acknowledgement = await recipient.PostAsync($"{Route}/inbox/{inboxId}/acknowledge", null);
+			acknowledgement.EnsureSuccessStatusCode();
+
+			row.GetProperty("hasAnnouncementDocuments").GetBoolean().ShouldBeTrue();
+			row.GetProperty("relativeLink").GetString().ShouldBe($"/dashboard?openNotifications=1&announcementDocuments={inboxId:D}");
+
+			var url = $"{Route}/inbox/{inboxId}/announcement-documents";
+			var documents = await recipient.GetFromJsonAsync<AnnouncementNotificationDocumentDto[]>(url);
+			documents!.Select(file => file.Name).ToArray().ShouldBe(files);
+			using var download = await recipient.GetAsync($"{url}/1");
+			download.EnsureSuccessStatusCode();
+			(await download.Content.ReadAsStringAsync()).ShouldBe(files[1]);
+
+			using var deniedList = await unrelated.GetAsync(url);
+			deniedList.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+			using var deniedDownload = await unrelated.GetAsync($"{url}/1");
+			deniedDownload.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+			using var missingDocument = await recipient.GetAsync($"{url}/2");
+			missingDocument.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+			var id = draft.GetProperty("id").GetGuid();
+			using var removal = await Client.PutAsJsonAsync($"/api/announcements/{id}/remove?academicYearId={year}",
+				new { Reason = "Test announcement is no longer needed." }, JsonOptions);
+			removal.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+			using var removedDocuments = await recipient.GetAsync(url);
+			removedDocuments.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+			var worklist = $"/api/announcements/worklist?academicYearId={year}&search={Uri.EscapeDataString(title)}";
+			var active = await GetAndReadAsync<AnnouncementWorklistResult>(worklist);
+			active.Items.ShouldBeEmpty();
+			active.Counts["All"].ShouldBe(0);
+			active.Counts["Deleted"].ShouldBe(1);
+			var deleted = await GetAndReadAsync<AnnouncementWorklistResult>($"{worklist}&status=Deleted");
+			deleted.Items.Single().Id.ShouldBe(id);
+			var recipientItems = (await recipient.GetFromJsonAsync<JsonElement>($"{Route}/inbox")).GetProperty("items");
+			recipientItems.EnumerateArray().Any(item => item.GetProperty("id").GetGuid() == inboxId).ShouldBeFalse();
+		}
+		finally
+		{
+			using var restored = await Client.PutAsJsonAsync(settingsUrl, previousChannels, JsonOptions);
+			restored.EnsureSuccessStatusCode();
+		}
+	}
+
 	[Fact]
 	public async Task Action_priority_uses_the_linked_campaign_and_survives_marking_it_read()
 	{

@@ -12,6 +12,33 @@ public class TransportPricingModel_Tests
 	private static readonly DateTime SavedAt = new(2026, 12, 12, 0, 0, 0, DateTimeKind.Utc);
 
 	[Fact]
+	public void Unlock_And_Relock_Preserve_Prior_Pricing_And_Validate_The_Edit()
+	{
+		var model = Create(TransportPricingModelType.SchoolFixed, amount: 800m);
+		var original = model.GetRateOn(InitialDate);
+		var adminId = Guid.NewGuid();
+		var editId = Guid.NewGuid();
+		model.Unlock(editId, adminId, SavedAt);
+		model.IsLocked.ShouldBeFalse();
+		model.GetRateOn(InitialDate).ShouldBe(original);
+		Should.Throw<BusinessException>(() => model.ScheduleRate(RevisedDate, InitialDate, 900m, null, adminId, SavedAt));
+		Should.Throw<BusinessException>(() => model.Relock(Guid.NewGuid(), TransportPricingModelType.StopBased,
+			TransportFeeFrequency.Monthly, RevisedDate, InitialDate, null, null, adminId, SavedAt));
+		Should.Throw<BusinessException>(() => model.Relock(editId, TransportPricingModelType.StopBased,
+			TransportFeeFrequency.Monthly, InitialDate, InitialDate, null, null, adminId, SavedAt));
+
+		model.Relock(editId, TransportPricingModelType.StopBased, TransportFeeFrequency.Monthly,
+			RevisedDate, InitialDate, null, null, adminId, SavedAt);
+
+		model.IsLocked.ShouldBeTrue();
+		model.GetRateOn(RevisedDate.AddDays(-1)).ShouldBe(original);
+		var revised = model.GetRateOn(RevisedDate)!;
+		revised.Model.ShouldBe(TransportPricingModelType.StopBased);
+		revised.FeePeriod.ShouldBe(TransportFeeFrequency.Monthly);
+		revised.EffectiveFrom.ShouldBe(RevisedDate);
+	}
+
+	[Fact]
 	public void Rate_Revisions_Preserve_Original_Amount_Model_And_Period()
 	{
 		var model = Create(TransportPricingModelType.SchoolFixed, amount: 800m);

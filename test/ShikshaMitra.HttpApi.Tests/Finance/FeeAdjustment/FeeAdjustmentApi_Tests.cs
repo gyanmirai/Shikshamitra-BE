@@ -26,6 +26,7 @@ using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
 using Shouldly;
+using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
@@ -62,6 +63,7 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
     private const string Add = ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Add;
     private const string View = ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.View;
     private const string Approve = ShikshaMitraSubmodulePermissions.Finance.Fees_Adjustment.Approve;
+    private const string AuditView = ShikshaMitraSubmodulePermissions.Finance.Auditing.View;
     private string CreateUrl => $"/api/fee-adjustments?academicYearId={Factory.SeededAcademicYearId}";
 
     [Theory]
@@ -75,7 +77,7 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
         using var client = CreateClientAs(actor);
         client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
         client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
-            canApprove ? $"{Add},{View},{Approve}" : $"{Add},{View}");
+            canApprove ? $"{Add},{View},{Approve},{AuditView}" : $"{Add},{View}");
         var input = new CreateFeeAdjustmentDto
         {
             IdempotencyKey = Guid.NewGuid().ToString("N"), StudentId = student,
@@ -101,6 +103,12 @@ public class FeeAdjustmentAdministratorCreationApi_Tests(FinanceRoutingApiTestFa
                 using var replay = await client.PostAsJsonAsync(CreateUrl, input, JsonOptions);
                 replay.StatusCode.ShouldBe(HttpStatusCode.Created);
                 (await replay.Content.ReadFromJsonAsync<FeeAdjustmentDetailDto>(JsonOptions))!.Id.ShouldBe(detail.Id);
+
+                var audit = await client.GetFromJsonAsync<PagedResultDto<FinanceAuditEventDto>>(
+                    $"/api/finance/students/{student}/audit-events?academicYearId={Factory.SeededAcademicYearId}", JsonOptions);
+                var adjustmentEvents = audit!.Items.Where(item => item.EntityId == detail.Id).ToList();
+                adjustmentEvents.Count.ShouldBe(2);
+                adjustmentEvents.ShouldAllBe(item => item.EntityType == FinanceAuditEntityTypes.FeeAdjustment);
             }
         }
 

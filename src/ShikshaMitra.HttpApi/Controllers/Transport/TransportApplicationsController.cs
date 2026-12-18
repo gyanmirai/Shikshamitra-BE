@@ -54,6 +54,15 @@ public class TransportApplicationsController(ITransportApplicationAppService app
 		return Result.Success(application);
 	}
 
+	[HttpGet("route-options")]
+	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
+	public async Task<Result<List<TransportSuggestedRouteDto>>> GetRouteOptions(
+		[FromQuery] TransportApplicationRouteOptionsRequestDto input)
+	{
+		var routes = await applicationAppService.GetRouteOptionsAsync(input);
+		return Result.Success(routes);
+	}
+
 	[HttpGet("{applicationId}/suggested-routes")]
 	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
 	public async Task<Result<List<TransportSuggestedRouteDto>>> GetSuggestedRoutes(
@@ -72,6 +81,14 @@ public class TransportApplicationsController(ITransportApplicationAppService app
 		[FromBody] AssignTransportApplicationRouteStopDto input)
 	{
 		var application = await applicationAppService.AssignRouteStopAsync(applicationId, academicMediumId, input);
+		return Result.Success(application);
+	}
+
+	[HttpPost("{applicationId}/retry-finance")]
+	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
+	public async Task<Result<TransportApplicationDto>> RetryFinance(Guid applicationId, [FromQuery] Guid academicMediumId)
+	{
+		var application = await applicationAppService.RetryFinanceAsync(applicationId, academicMediumId);
 		return Result.Success(application);
 	}
 

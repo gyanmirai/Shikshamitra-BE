@@ -1,6 +1,7 @@
 using System;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using ShikshaMitra.Communication;
 using ShikshaMitra.Finance.Fees.Charges;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
@@ -26,6 +27,23 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 		if (modelBuilder.Model.FindEntityType(typeof(ChargeRequest)) != null)
 			modelBuilder.Entity<ChargeRequest>().Property(request => request.DueDate)
 				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(CommunicationCampaign)) != null)
+		{
+			var campaigns = modelBuilder.Entity<CommunicationCampaign>();
+			campaigns.Property(campaign => campaign.DueAt)
+				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+			campaigns.Property(campaign => campaign.PublishedAt)
+				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+			campaigns.Property(campaign => campaign.ScheduledAt)
+				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		}
+		if (modelBuilder.Model.FindEntityType(typeof(SchoolSchedule)) != null)
+			modelBuilder.Entity<SchoolSchedule>().Property(schedule => schedule.CreatedAt)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 				.HasColumnType("INTEGER");
 		if (modelBuilder.Model.FindEntityType(typeof(StudentRecordReportJob)) != null)
 			modelBuilder.Entity<StudentRecordReportJob>().Property(job => job.ExpiresAt)

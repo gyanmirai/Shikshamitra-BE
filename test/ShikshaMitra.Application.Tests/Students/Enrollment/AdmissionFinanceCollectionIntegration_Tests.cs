@@ -397,6 +397,38 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
             var row = page.Items.Single(student => student.StudentId == finalized.StudentId);
             row.AssignmentState.ShouldBe("Selected");
             row.IsFeeStructureAssigned.ShouldBeFalse();
+
+            var joiningDates = GetRequiredService<IAdmissionPaymentJoiningDateAppService>();
+            var joiningDate = await joiningDates.GetAsync(fixture.Application.Id);
+            joiningDate.JoiningDate.ShouldBeNull();
+            joiningDate.CanEdit.ShouldBeTrue();
+            joiningDate.CanPreview.ShouldBeFalse();
+            var date = joiningDate.AcademicYearStartDate.AddDays(1);
+            var saved = await joiningDates.SaveAsync(fixture.Application.Id, new()
+            {
+                JoiningDate = date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                ConcurrencyStamp = joiningDate.ConcurrencyStamp
+            });
+            saved.JoiningDate.ShouldBe(date);
+            saved.CanEdit.ShouldBeFalse();
+
+            var assignments = GetRequiredService<IStudentFeeStructureAppService>();
+            var context = (await assignments.GetContextsAsync(new()
+            {
+                AcademicYearId = fixture.YearId, StudentIds = [finalized.StudentId]
+            })).Single();
+            context.JoiningDate.ShouldBe(date);
+            var request = new AssignStudentFeeStructureDto
+            {
+                StudentId = finalized.StudentId,
+                AcademicYearId = fixture.YearId,
+                StandardFeeStructureId = variable.Id,
+                VariableFeeHeads = [new() { FeeHeadId = variable.FeeStructureDetails.Single().FeeHeadId, Amount = 500m }]
+            };
+            var preview = await assignments.PreviewAsync(request);
+            preview.RegistrationJoiningDate.ShouldBe(date);
+            request.PreviewToken = preview.PreviewToken;
+            (await assignments.AssignAsync(request)).Assignment.RegistrationJoiningDate.ShouldBe(date);
         });
 
     [Fact]

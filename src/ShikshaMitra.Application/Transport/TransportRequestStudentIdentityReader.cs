@@ -47,6 +47,7 @@ public class TransportRequestStudentIdentityReader(
 				Board = student.AcademicMedium!.EducationBoard.Type,
 				Medium = student.AcademicMedium.Name,
 				Standard = student.Standard != null ? student.Standard.Name : null,
+				Division = student.Division != null ? student.Division.Name : null,
 				ApplicationNumber = !student.GrNo.HasValue && (student.GrNumber == null || student.GrNumber == "")
 					? (from candidate in admissionQuery
 					   where candidate.MediumId == student.AcademicMediumId &&
@@ -67,9 +68,12 @@ public class TransportRequestStudentIdentityReader(
 		return rows.ToDictionary(row => row.Id, row => new StudentIdentity(
 			row.GrNumber ?? row.GrNo?.ToString(CultureInfo.InvariantCulture), row.ApplicationNumber,
 			EducationBoardNames.DisplayName(row.Board), row.Medium, row.Standard ?? row.IntendedStandard,
-			row.Standard == null && row.IntendedStandard != null));
+			row.Standard == null && row.IntendedStandard != null, row.Division));
 	}
 
 	internal sealed record StudentIdentity(string? GrNumber, string? ApplicationNumber, string BoardName,
-		string MediumName, string? StandardName, bool StandardIsIntended);
+		string MediumName, string? StandardName, bool StandardIsIntended, string? DivisionName)
+	{
+		internal string? AssignedClassName => StandardIsIntended ? null : StandardName;
+	}
 }

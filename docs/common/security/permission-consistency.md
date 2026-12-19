@@ -20,6 +20,12 @@ The existing configured administrator data-scope exception remains server-contro
 
 ## Catalogue and editor
 
+Transport Attendance requires View for the day list and roster, and both View and Add for start, mark and close. The server resolves crew from the active tenant identity, linked HR employee and active school-year Driver or Conductor profile. Crew see their own scheduled trip in the corresponding role. A shared route or vehicle grants no additional trips. The attendance year selector can include active crew-profile years independently of general academic scope.
+
+Office attendance retains the existing manually assigned year-wide scope. Crew with office duties also need the separate Transport Attendance office scope View grant for year-wide access. Whole-school attendance counts and attendance reports require office attendance scope as well as their owning permissions.
+
+Open runs on the current school day follow the current crew assignment. Closed and prior-day runs use the recorded driver and conductor identities and require an active profile for that role and year. Historical runs without recorded crew remain available to authorized office users. Crew can update attendance only on the current school day. Reassignment preserves the original event actors.
+
 Student uses the user-approved three-action contract: View, Add (displayed as Add/Update), and supported Delete.
 Staff Student sensitive commands use the owning Add permission; action permission is always independent of teacher-assignment scope.
 Student has no Development authorization bypass or Academic assignment-to-action fallback.

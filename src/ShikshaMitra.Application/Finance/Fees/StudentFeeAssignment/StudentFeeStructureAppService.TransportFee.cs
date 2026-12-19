@@ -38,7 +38,10 @@ public partial class StudentFeeStructureAppService
 			application.Status != TransportApplicationStatus.Approved || application.MemberType != TransportMemberType.Student ||
 			application.StudentId != request.StudentId || application.MemberId != source.MemberId ||
 			application.ApprovedAssignmentId != source.Id || request.PriorAssignmentId != source.PriorAssignmentId ||
-			source.AcademicMediumId != application.AcademicMediumId ||
+			(source.AcademicYearId.HasValue && source.AcademicYearId != request.AcademicYearId) ||
+			(application.AcademicYearId.HasValue && application.AcademicYearId != request.AcademicYearId) ||
+			((!source.AcademicYearId.HasValue || !application.AcademicYearId.HasValue) &&
+				source.AcademicMediumId != application.AcademicMediumId) ||
 			(source.ApplicationId != application.Id && fareResolutionId != application.Id))
 			throw TransportFeeUnavailable("The approved student transport assignment could not be verified.");
 		var rate = source.FeeAmountSnapshot;

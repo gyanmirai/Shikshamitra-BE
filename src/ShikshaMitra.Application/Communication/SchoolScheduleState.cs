@@ -18,6 +18,8 @@ internal sealed class SchoolScheduleState
 	public Dictionary<string, SchoolScheduleNotice> Notices { get; set; } = new();
 	public DateTime? Cutoff { get; set; }
 	public bool Cancelled { get; set; }
+	public DateTime? CancelledFrom { get; set; }
+	public DateTime? CancelledBefore { get; set; }
 
 	internal static SchoolScheduleState Read(SchoolSchedule entry) => JsonSerializer.Deserialize<SchoolScheduleState>(entry.Details)!;
 
@@ -46,6 +48,61 @@ internal sealed class SchoolScheduleState
 		if (!DateTime.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) || date.Year is < 1900 or > 9900)
 			return null;
 		return Dates(date, date).FirstOrDefault();
+	}
+
+	internal IEnumerable<(SchoolScheduleSlot Slot, bool Cancelled)> CalendarDates(DateTimeOffset from, DateTimeOffset to,
+		bool includeCancelled, DateTime? latestDate = null)
+	{
+		if (Form.StartLocal is not { } start || Form.EndLocal is not { } end) yield break;
+		var zone = SchoolScheduleRecurrence.GetZone(Form.TimeZone);
+		// Include multi-day occurrences starting before the window, with one day of slack for zone changes.
+		var durationDays = Math.Max(0, (end.Date - start.Date).Days) + (Form.AllDay ? 1 : 0);
+		var earliest = TimeZoneInfo.ConvertTime(from, zone).Date;
+		earliest = earliest.AddDays(-Math.Min(durationDays + 1, Math.Max(0, (earliest - start.Date).Days)));
+		var through = TimeZoneInfo.ConvertTime(to, zone).Date;
+		if (latestDate is { } latest && through > latest.Date) through = latest.Date;
+		// Only widen the original-key range for moved occurrences that overlap the requested window.
+		foreach (var (key, exception) in Exceptions)
+		{
+			if (exception.Date is not { } slot || slot.End <= from || slot.Start >= to ||
+				!DateTime.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)) continue;
+			if (date < earliest) earliest = date;
+			if (date > through) through = date;
+		}
+		foreach (var original in SchoolScheduleRecurrence.Expand(Form, zone, through, earliest))
+		{
+			if (CalendarSlot(original) is { } item && (includeCancelled || !item.Cancelled) && item.Slot.End > from && item.Slot.Start < to)
+				yield return item;
+		}
+	}
+
+	internal (SchoolScheduleSlot Slot, bool Cancelled)? CalendarOccurrence(string key)
+	{
+		if (!DateTime.TryParseExact(key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) || date.Year is < 1900 or > 9900)
+			return null;
+		var zone = SchoolScheduleRecurrence.GetZone(Form.TimeZone);
+		var original = SchoolScheduleRecurrence.Expand(Form, zone, date, date).FirstOrDefault();
+		return original is null ? null : CalendarSlot(original);
+	}
+
+	private (SchoolScheduleSlot Slot, bool Cancelled)? CalendarSlot(SchoolScheduleSlot original)
+	{
+		Exceptions.TryGetValue(original.Key, out var exception);
+		var originalDate = DateTime.ParseExact(original.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+		var cancelled = exception?.Cancelled == true || Cancelled && Cutoff is null;
+		if (Cutoff is { } cutoff && originalDate >= cutoff)
+		{
+			// Older records share the cutoff for both series edits and cancellation. Only a known cancellation
+			// or a terminal cancelled series is displayed beyond its cutoff; a replaced series is not duplicated.
+			var terminalException = Cancelled &&
+				Exceptions.GetValueOrDefault(SchoolScheduleRecurrence.Key(cutoff))?.Cancelled == true;
+			var cancelledRange = CancelledFrom is { } from
+				? originalDate >= from && (CancelledBefore is null || originalDate < CancelledBefore)
+				: Cancelled && !terminalException;
+			if (!cancelledRange && !(terminalException && cancelled)) return null;
+			cancelled = true;
+		}
+		return (exception?.Date ?? original, cancelled);
 	}
 
 	internal List<SchoolScheduleInvitee> AudienceFor(string? key) => key is not null && Exceptions.TryGetValue(key, out var exception)

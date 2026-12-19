@@ -40,7 +40,7 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 				(!verified || !SchoolScheduleAccounts.Includes(person, userId, await accounts.GetCurrentLinksAsync(userId))))
 				continue;
 
-			var (title, body) = Render(notice, person.Name);
+			var (title, body) = Render(notice, person, Link(entry, notice));
 			await inbox.InsertAsync(NotificationInboxItem.ForSchoolSchedule(guids.Create(), tenantId, userId, entry.Id,
 				revision, title, body, Link(entry, notice), person.PortalStudentId, person.PortalAccountType));
 			delivered.Add(userId);
@@ -61,18 +61,36 @@ public sealed class SchoolScheduleInboxDelivery(SchoolScheduleAccounts accounts,
 	}
 
 	internal static AnnouncementFormatPreviewDto Preview(SchoolScheduleInput form, SchoolScheduleSlot? slot,
-		string? name = null, bool requireContent = false) =>
-		AnnouncementFormatRenderer.Render(CommunicationChannelType.InApp, form.InboxFormat,
-			new(form.Title, TemplateMessage(form), form.JoinLink, slot?.Start, slot?.End.AddDays(form.AllDay ? -1 : 0),
-				name, SchoolScheduleRecurrence.GetZone(form.TimeZone)), preview: !requireContent, requireContent);
+		string? name = null, bool requireContent = false, CommunicationChannelType channel = CommunicationChannelType.InApp) =>
+		AnnouncementFormatRenderer.Render(channel, channel == CommunicationChannelType.Email ? form.EmailFormat : form.InboxFormat,
+			new(form.Title, TemplateMessage(form), !string.IsNullOrWhiteSpace(form.JoinLink) ? form.JoinLink :
+				channel == CommunicationChannelType.InApp ? "/school-schedule" : null,
+				slot?.Start, slot?.End.AddDays(form.AllDay ? -1 : 0),
+				name, SchoolScheduleRecurrence.GetZone(form.TimeZone),
+				Personalization: AnnouncementFormatRenderer.ValidationFields), preview: !requireContent, requireContent);
 
-	internal static (string Title, string Body) Render(SchoolScheduleNotice notice, string? name)
+	internal static AnnouncementFormatValues FormatValues(SchoolScheduleNotice notice, SchoolScheduleInvitee person)
+	{
+		var recipientType = person.PortalAccountType switch
+		{
+			"student" => "Student",
+			"guardian" => "ParentGuardian",
+			_ => "Employee"
+		};
+		return new(notice.Title, notice.Message ?? string.Empty, notice.ActionLink, notice.Start, notice.End,
+			person.Name, SchoolScheduleRecurrence.GetZone(notice.TimeZone ?? "Asia/Kolkata"), recipientType,
+			person.PortalStudentId ?? person.Id, person.Personalization);
+	}
+
+	internal static (string Title, string Body) Render(SchoolScheduleNotice notice, SchoolScheduleInvitee person,
+		string? scheduleLink = null)
 	{
 		if (notice.InboxFormat is not null)
 		{
+			var values = FormatValues(notice, person);
+			if (string.IsNullOrWhiteSpace(values.Link)) values = values with { Link = scheduleLink };
 			var result = AnnouncementFormatRenderer.Render(CommunicationChannelType.InApp, notice.InboxFormat,
-				new(notice.Title, notice.Message ?? string.Empty, notice.ActionLink, notice.Start, notice.End,
-					name, SchoolScheduleRecurrence.GetZone(notice.TimeZone ?? "Asia/Kolkata")), false, true);
+				values, false, true);
 			if (result.Errors.Count == 0 && result.Subject is { } title) return (title, result.Body);
 		}
 		return (notice.Title, Body(notice));

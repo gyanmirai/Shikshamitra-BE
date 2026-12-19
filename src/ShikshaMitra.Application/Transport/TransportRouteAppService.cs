@@ -1,14 +1,13 @@
 using System;
-using ShikshaMitra.Transport.Notifications;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Communication.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
+using ShikshaMitra.Transport.Notifications;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -33,8 +32,7 @@ public class TransportRouteAppService(
 	IRepository<TransportStaff, Guid> staffRepository,
 	IRepository<TransportRouteAssignment, Guid> assignmentRepository,
 	IRepository<Employee, Guid> employeeRepository,
-	IRepository<EducationMedium, Guid> academicMediumRepository,
-	StudentScopeAccessService studentScopeAccessService,
+	TransportAcademicScope academicScope,
 	TransportRoutePricingScope pricingAccess,
 	TransportRouteStopPricingReader pricingReader,
 	TransportRouteStopPricingWriter pricingWriter,
@@ -47,10 +45,11 @@ public class TransportRouteAppService(
 
 	public async Task<PagedResultDto<TransportRouteDto>> GetListAsync(TransportRouteListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetListAsync));
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetListAsync));
 
 		var query = await routeRepository.GetQueryableAsync();
-		query = query.Where(route => route.AcademicMediumId == input.AcademicMediumId);
+		query = query.Where(route => route.AcademicYearId == input.AcademicYearId);
 
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
@@ -94,18 +93,18 @@ public class TransportRouteAppService(
 		return new PagedResultDto<TransportRouteDto>(totalCount, rows);
 	}
 
-	public async Task<TransportRouteDto> GetAsync(Guid routeId, Guid academicMediumId)
+	public async Task<TransportRouteDto> GetAsync(Guid routeId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetAsync));
-		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
-		var stops = await GetStopsAsync(routeId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetAsync));
+		var route = await GetRouteForYearAsync(routeId, academicYearId);
+		var stops = await GetStopsAsync(routeId, academicYearId);
 		var dto = MapRoute(route, stops);
 		if (dto.RouteEndpoints is { } endpoints)
 		{
 			dto.RouteEndpoints = await AddRouteMapPointsAsync(route, stops, endpoints);
 		}
 		dto.ScheduledTripCount = (await GetTripCountsAsync([route.Id])).GetValueOrDefault(route.Id);
-		dto.VehicleAssignment = await GetVehicleAssignmentAsync(routeId, academicMediumId);
+		dto.VehicleAssignment = await GetVehicleAssignmentAsync(routeId, academicYearId);
 		return dto;
 	}
 
@@ -119,7 +118,7 @@ public class TransportRouteAppService(
 		if (externalIds.Length > 0)
 		{
 			var externalStops = await stopRepository.GetListAsync(stop => stop.TenantId == route.TenantId
-				&& stop.AcademicMediumId == route.AcademicMediumId && Enumerable.Contains(externalIds, stop.Id));
+				&& stop.AcademicYearId == route.AcademicYearId && Enumerable.Contains(externalIds, stop.Id));
 			foreach (var stop in externalStops)
 			{
 				positions[stop.Id] = (stop.Latitude, stop.Longitude, stop.GetGooglePlaceId());
@@ -146,17 +145,17 @@ public class TransportRouteAppService(
 	}
 
 	[UnitOfWork(isTransactional: true)]
-	public virtual async Task<TransportRouteDto> CreateAsync(Guid academicMediumId, CreateUpdateTransportRouteDto input)
+	public virtual async Task<TransportRouteDto> CreateAsync(Guid academicYearId, CreateUpdateTransportRouteDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(CreateAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(CreateAsync), writing: true);
 		ValidateRouteInput(input);
 		await dependencyLock.AcquireAsync();
-		await EnsureRouteCodeIsUniqueAsync(academicMediumId, input.RouteCode);
+		await EnsureRouteCodeIsUniqueAsync(academicYearId, input.RouteCode);
 
 		var route = new TransportRoute(
 			GuidGenerator.Create(),
 			CurrentTenant.Id,
-			academicMediumId,
+			Guid.Empty,
 			input.RouteName,
 			input.RouteCode,
 			input.RouteType,
@@ -169,18 +168,23 @@ public class TransportRouteAppService(
 			input.PickupSchedule?.EndTime,
 			input.DropoffSchedule?.StartTime,
 			input.DropoffSchedule?.EndTime);
+		route.SetAcademicYear(academicYearId);
 
 		await routeRepository.InsertAsync(route, autoSave: true);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureAsync(TransportNotificationEventKeys.RouteCreated, route.Id);
 		return MapRoute(route, new List<TransportRouteStopDto>());
 	}
 
-	public async Task<TransportRouteDto> UpdateAsync(Guid routeId, Guid academicMediumId, CreateUpdateTransportRouteDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportRouteDto> UpdateAsync(Guid routeId, Guid academicYearId, CreateUpdateTransportRouteDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(UpdateAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(UpdateAsync), writing: true);
 		ValidateRouteInput(input);
+		await dependencyLock.AcquireAsync();
 
-		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
-		await EnsureRouteCodeIsUniqueAsync(academicMediumId, input.RouteCode, routeId);
+		var route = await GetRouteForYearAsync(routeId, academicYearId);
+		if (!string.Equals(route.RouteCode, input.RouteCode?.Trim(), StringComparison.OrdinalIgnoreCase))
+			await EnsureRouteCodeIsUniqueAsync(academicYearId, input.RouteCode, routeId);
 
 		route.UpdateDetails(
 			input.RouteName,
@@ -197,13 +201,13 @@ public class TransportRouteAppService(
 			input.DropoffSchedule?.EndTime);
 
 		await routeRepository.UpdateAsync(route, autoSave: true);
-		return MapRoute(route, await GetStopsAsync(routeId, academicMediumId));
+		return MapRoute(route, await GetStopsAsync(routeId, academicYearId));
 	}
 
-	public async Task<List<TransportRouteStopDto>> GetStopsAsync(Guid routeId, Guid academicMediumId)
+	public async Task<List<TransportRouteStopDto>> GetStopsAsync(Guid routeId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetStopsAsync));
-		await GetRouteForMediumAsync(routeId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetStopsAsync));
+		await GetRouteForYearAsync(routeId, academicYearId);
 
 		var routeStopQuery = await routeStopRepository.GetQueryableAsync();
 		var stopQuery = await stopRepository.GetQueryableAsync();
@@ -211,13 +215,12 @@ public class TransportRouteAppService(
 		var rows = await AsyncExecuter.ToListAsync(
 			from routeStop in routeStopQuery
 			join stop in stopQuery on routeStop.StopId equals stop.Id
-			where routeStop.RouteId == routeId && stop.AcademicMediumId == academicMediumId
+			where routeStop.RouteId == routeId && stop.AcademicYearId == academicYearId
 			orderby routeStop.StopSequence
 			select new { RouteStop = routeStop, Stop = stop });
 
 		var result = rows.Select(row => MapRouteStop(row.RouteStop, row.Stop)).ToList();
-		if (result.Count > 0 && await AuthorizationService.IsGrantedAsync(PricingView)
-			&& await pricingAccess.FindAcademicYearIdAsync(academicMediumId) is Guid academicYearId)
+		if (result.Count > 0 && await AuthorizationService.IsGrantedAsync(PricingView))
 		{
 			var prices = await pricingReader.GetLatestPricesAsync(academicYearId, routeId,
 				result.Select(stop => stop.StopId).ToArray());
@@ -236,10 +239,11 @@ public class TransportRouteAppService(
 	}
 
 	[UnitOfWork(isTransactional: true)]
-	public virtual async Task<List<TransportRouteStopDto>> AssignStopsAsync(Guid routeId, Guid academicMediumId, AssignTransportRouteStopsDto input)
+	public virtual async Task<List<TransportRouteStopDto>> AssignStopsAsync(Guid routeId, Guid academicYearId, AssignTransportRouteStopsDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(AssignStopsAsync));
-		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(AssignStopsAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var route = await GetRouteForYearAsync(routeId, academicYearId);
 		var hasPricing = input.Stops.Any(stop => stop.Pricing != null);
 		if (route.IsPlanningDraft || route.PublishedAt.HasValue || hasPricing)
 		{
@@ -249,7 +253,7 @@ public class TransportRouteAppService(
 
 		var stopIds = input.Stops.Select(stop => stop.StopId).Distinct().ToList();
 		var stops = await stopRepository.GetListAsync(stop =>
-			stop.AcademicMediumId == academicMediumId &&
+			stop.AcademicYearId == academicYearId &&
 			stopIds.Contains(stop.Id));
 
 		if (stops.Count != stopIds.Count)
@@ -262,7 +266,7 @@ public class TransportRouteAppService(
 		{
 			await AuthorizationService.CheckAsync(PricingView);
 			await AuthorizationService.CheckAsync(PricingEdit);
-			await pricingWriter.SaveStopPricesAsync(academicMediumId, routeId, input.Stops);
+			await pricingWriter.SaveStopPricesAsync(academicYearId, routeId, input.Stops);
 		}
 
 		var existing = await routeStopRepository.GetListAsync(routeStop => routeStop.RouteId == routeId);
@@ -270,12 +274,12 @@ public class TransportRouteAppService(
 		if (removedStopIds.Length > 0)
 		{
 			var protectedTrips = (await scheduledTripRepository.GetQueryableAsync())
-				.Where(trip => trip.RouteId == routeId && trip.AcademicMediumId == academicMediumId);
+				.Where(trip => trip.RouteId == routeId && trip.AcademicYearId == academicYearId);
 			if (route.IsPlanningDraft)
 			{
 				var links = await legacyTripLinkRepository.GetQueryableAsync();
 				protectedTrips = protectedTrips.Where(trip => trip.PublishedAt != null || trip.LegacyDirection != null
-					|| links.Any(link => link.AcademicMediumId == academicMediumId && link.ScheduledTripId == trip.Id));
+					|| links.Any(link => link.AcademicYearId == academicYearId && link.ScheduledTripId == trip.Id));
 			}
 
 			var scheduledStops = await scheduledStopRepository.GetQueryableAsync();
@@ -286,7 +290,7 @@ public class TransportRouteAppService(
 			var today = DateTime.UtcNow.Date;
 			if (await AsyncExecuter.AnyAsync(protectedStopReferences)
 				|| await memberAssignmentRepository.AnyAsync(assignment => assignment.RouteId == routeId
-					&& assignment.AcademicMediumId == academicMediumId
+					&& assignment.AcademicYearId == academicYearId
 					&& (assignment.EffectiveTo == null || assignment.EffectiveTo > today)
 					&& (Enumerable.Contains(removedStopIds, assignment.StopId) ||
 						assignment.PickupStopId.HasValue && Enumerable.Contains(removedStopIds, assignment.PickupStopId.Value) ||
@@ -308,11 +312,15 @@ public class TransportRouteAppService(
 		}
 		await CurrentUnitOfWork!.SaveChangesAsync();
 
+		var addedLinks = new List<Guid>();
+		var existingStopIds = existing.Select(x => x.StopId).ToHashSet();
 		foreach (var inputStop in input.Stops.OrderBy(stop => stop.Order))
 		{
+			var linkId = GuidGenerator.Create();
+			if (!existingStopIds.Contains(inputStop.StopId)) addedLinks.Add(linkId);
 			await routeStopRepository.InsertAsync(
 				new TransportRouteStop(
-					GuidGenerator.Create(),
+					linkId,
 					CurrentTenant.Id,
 					routeId,
 					inputStop.StopId,
@@ -324,15 +332,16 @@ public class TransportRouteAppService(
 		}
 
 		await CurrentUnitOfWork!.SaveChangesAsync();
-		return await GetStopsAsync(routeId, academicMediumId);
+		await LazyServiceProvider.LazyGetRequiredService<TransportWorkflowNotificationCapture>().CaptureRouteStopsAsync(routeId, addedLinks);
+		return await GetStopsAsync(routeId, academicYearId);
 	}
 
 	[Authorize(PricingView)]
 	public virtual async Task<TransportRouteStopDistanceDto?> GetPricingDistanceAsync(Guid routeId, Guid academicYearId,
-		Guid academicMediumId, Guid stopId)
+		Guid stopId)
 	{
-		await pricingAccess.EnsureScopeAsync(academicYearId, academicMediumId, nameof(GetPricingDistanceAsync));
-		await pricingAccess.EnsureAssignedStopAsync(academicMediumId, routeId, stopId);
+		await pricingAccess.EnsureScopeAsync(academicYearId, nameof(GetPricingDistanceAsync));
+		await pricingAccess.EnsureAssignedStopAsync(academicYearId, routeId, stopId);
 		var distance = await pricingReader.GetDistanceAsync(academicYearId, routeId, stopId);
 		return distance == null ? null : new TransportRouteStopDistanceDto(distance.DistanceKm, distance.Source.ToString());
 	}
@@ -341,102 +350,111 @@ public class TransportRouteAppService(
 	[Authorize(PricingEdit)]
 	[UnitOfWork(isTransactional: true)]
 	public virtual Task<TransportRouteStopDistanceDto> SavePricingDistanceAsync(Guid routeId, Guid academicYearId,
-		Guid academicMediumId, Guid stopId, TransportRouteStopDistanceInputDto input) =>
-		pricingWriter.SaveDistanceAsync(routeId, academicYearId, academicMediumId, stopId, input);
+		Guid stopId, TransportRouteStopDistanceInputDto input) =>
+		pricingWriter.SaveDistanceAsync(routeId, academicYearId, stopId, input);
 
-	public async Task<TransportRouteDto> ChangeStatusAsync(Guid routeId, Guid academicMediumId, ChangeTransportStatusDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportRouteDto> ChangeStatusAsync(Guid routeId, Guid academicYearId, ChangeTransportStatusDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(ChangeStatusAsync));
-		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(ChangeStatusAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		var route = await GetRouteForYearAsync(routeId, academicYearId);
 		if (input.Status == TransportRecordStatus.Active && route.IsManagedByPlanner && route.Status != TransportRecordStatus.Active)
 		{
 			throw new BusinessException(TransportErrorCodes.RoutePublishRequired);
 		}
 		if (input.Status != TransportRecordStatus.Active)
 		{
-			await CloseCurrentAssignmentAsync(routeId, academicMediumId, input.Remarks ?? "Route deactivated");
+			await CloseCurrentAssignmentAsync(routeId, academicYearId, input.Remarks ?? "Route deactivated");
 		}
 		route.ChangeStatus(input.Status);
 		await routeRepository.UpdateAsync(route, autoSave: true);
-		return MapRoute(route, await GetStopsAsync(routeId, academicMediumId));
+		return MapRoute(route, await GetStopsAsync(routeId, academicYearId));
 	}
 
-	public async Task<TransportRouteAssignmentDto?> GetVehicleAssignmentAsync(Guid routeId, Guid academicMediumId)
+	public async Task<TransportRouteAssignmentDto?> GetVehicleAssignmentAsync(Guid routeId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(GetVehicleAssignmentAsync));
-		await GetRouteForMediumAsync(routeId, academicMediumId);
-		var assignment = await FindCurrentAssignmentForRouteAsync(routeId, academicMediumId);
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetVehicleAssignmentAsync));
+		await GetRouteForYearAsync(routeId, academicYearId);
+		var assignment = await FindCurrentAssignmentForRouteAsync(routeId, academicYearId);
 		return assignment == null ? null : (await MapAssignmentsAsync([assignment])).Single();
 	}
 
-	public async Task<TransportRouteAssignmentDto> AssignVehicleAsync(Guid routeId, Guid academicMediumId, AssignTransportRouteVehicleDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportRouteAssignmentDto> AssignVehicleAsync(Guid routeId, Guid academicYearId, AssignTransportRouteVehicleDto input)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(AssignVehicleAsync));
+		await EnsureCanUseYearAsync(academicYearId, nameof(AssignVehicleAsync), writing: true);
+		await dependencyLock.AcquireAsync();
 		ValidateAssignmentInput(input);
-		var route = await GetRouteForMediumAsync(routeId, academicMediumId);
+		var route = await GetRouteForYearAsync(routeId, academicYearId);
 		if (route.Status != TransportRecordStatus.Active)
 		{
 			throw new BusinessException(TransportErrorCodes.RouteAssignmentInvalid).WithData("RouteId", routeId);
 		}
 
-		var vehicle = await GetVehicleForMediumAsync(input.VehicleId, academicMediumId);
+		var vehicle = await GetVehicleForYearAsync(input.VehicleId, academicYearId);
 		if (vehicle.Status != TransportVehicleStatus.Active)
 		{
 			throw new BusinessException(TransportErrorCodes.RouteAssignmentInvalid).WithData("VehicleId", input.VehicleId);
 		}
 
-		var driver = await GetStaffForAssignmentAsync(input.DriverStaffId, academicMediumId, TransportStaffRole.Driver);
+		var driver = await GetStaffForAssignmentAsync(input.DriverStaffId, academicYearId, TransportStaffRole.Driver);
 		TransportStaff? conductor = null;
 		if (input.ConductorStaffId.HasValue)
 		{
-			conductor = await GetStaffForAssignmentAsync(input.ConductorStaffId.Value, academicMediumId, TransportStaffRole.Conductor);
+			conductor = await GetStaffForAssignmentAsync(input.ConductorStaffId.Value, academicYearId, TransportStaffRole.Conductor);
 		}
 
-		await EnsureAssignmentResourcesAreAvailableAsync(routeId, academicMediumId, input.VehicleId, driver.Id, conductor?.Id);
-		await CloseCurrentAssignmentAsync(routeId, academicMediumId, "Reassigned");
+		await EnsureAssignmentResourcesAreAvailableAsync(routeId, academicYearId, vehicle, driver, conductor);
+		await CloseCurrentAssignmentAsync(routeId, academicYearId, "Reassigned");
 
 		var assignment = new TransportRouteAssignment(
 			GuidGenerator.Create(),
 			CurrentTenant.Id,
-			academicMediumId,
+			Guid.Empty,
 			routeId,
 			input.VehicleId,
 			driver.Id,
 			conductor?.Id,
 			input.EffectiveFrom ?? DateTime.UtcNow,
 			input.Remarks);
+		assignment.SetAcademicYear(academicYearId);
 
 		await assignmentRepository.InsertAsync(assignment, autoSave: true);
 		await LazyServiceProvider.LazyGetRequiredService<TransportStaffNotificationCapture>().CaptureAssignmentAsync(assignment.Id);
 		return (await MapAssignmentsAsync([assignment])).Single();
 	}
 
-	public async Task DeleteVehicleAssignmentAsync(Guid routeId, Guid academicMediumId)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task DeleteVehicleAssignmentAsync(Guid routeId, Guid academicYearId)
 	{
-		await EnsureCanUseMediumAsync(academicMediumId, nameof(DeleteVehicleAssignmentAsync));
-		await GetRouteForMediumAsync(routeId, academicMediumId);
-		await CloseCurrentAssignmentAsync(routeId, academicMediumId, "Unassigned");
+		await EnsureCanUseYearAsync(academicYearId, nameof(DeleteVehicleAssignmentAsync), writing: true);
+		await dependencyLock.AcquireAsync();
+		await GetRouteForYearAsync(routeId, academicYearId);
+		await CloseCurrentAssignmentAsync(routeId, academicYearId, "Unassigned");
 		await CurrentUnitOfWork!.SaveChangesAsync();
 	}
 
 	public async Task<PagedResultDto<TransportVehicleHistoryRowDto>> GetVehicleHistoryAsync(Guid routeId, TransportVehicleMaintenanceListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetVehicleHistoryAsync));
-		await GetRouteForMediumAsync(routeId, input.AcademicMediumId);
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetVehicleHistoryAsync));
+		await GetRouteForYearAsync(routeId, input.AcademicYearId);
 		return await GetRouteAssignmentHistoryAsync(routeId, input);
 	}
 
 	public async Task<PagedResultDto<TransportVehicleHistoryRowDto>> GetDriverConductorHistoryAsync(Guid routeId, TransportVehicleMaintenanceListRequestDto input)
 	{
-		await EnsureCanUseMediumAsync(input.AcademicMediumId, nameof(GetDriverConductorHistoryAsync));
-		await GetRouteForMediumAsync(routeId, input.AcademicMediumId);
+		input.AcademicYearId = await academicScope.ResolveYearIdAsync(input.AcademicYearId, input.AcademicMediumId);
+		await EnsureCanUseYearAsync(input.AcademicYearId, nameof(GetDriverConductorHistoryAsync));
+		await GetRouteForYearAsync(routeId, input.AcademicYearId);
 		return await GetRouteAssignmentHistoryAsync(routeId, input);
 	}
 
-	private async Task<TransportRoute> GetRouteForMediumAsync(Guid routeId, Guid academicMediumId)
+	private async Task<TransportRoute> GetRouteForYearAsync(Guid routeId, Guid academicYearId)
 	{
 		var route = await routeRepository.FindAsync(routeId);
-		if (route == null || route.AcademicMediumId != academicMediumId)
+		if (route == null || route.AcademicYearId != academicYearId)
 		{
 			throw new EntityNotFoundException(typeof(TransportRoute), routeId);
 		}
@@ -444,10 +462,10 @@ public class TransportRouteAppService(
 		return route;
 	}
 
-	private async Task<TransportVehicle> GetVehicleForMediumAsync(Guid vehicleId, Guid academicMediumId)
+	private async Task<TransportVehicle> GetVehicleForYearAsync(Guid vehicleId, Guid academicYearId)
 	{
 		var vehicle = await vehicleRepository.FindAsync(vehicleId);
-		if (vehicle == null || vehicle.AcademicMediumId != academicMediumId)
+		if (vehicle == null || vehicle.AcademicYearId != academicYearId)
 		{
 			throw new EntityNotFoundException(typeof(TransportVehicle), vehicleId);
 		}
@@ -455,10 +473,10 @@ public class TransportRouteAppService(
 		return vehicle;
 	}
 
-	private async Task<TransportStaff> GetStaffForAssignmentAsync(Guid staffId, Guid academicMediumId, TransportStaffRole role)
+	private async Task<TransportStaff> GetStaffForAssignmentAsync(Guid staffId, Guid academicYearId, TransportStaffRole role)
 	{
 		var staff = await staffRepository.FindAsync(staffId);
-		if (staff == null || staff.AcademicMediumId != academicMediumId)
+		if (staff == null || staff.AcademicYearId != academicYearId)
 		{
 			throw new EntityNotFoundException(typeof(TransportStaff), staffId);
 		}
@@ -473,24 +491,21 @@ public class TransportRouteAppService(
 		return staff;
 	}
 
-	private async Task EnsureCanUseMediumAsync(Guid academicMediumId, string operation)
-	{
-		await academicMediumRepository.GetAsync(academicMediumId);
-		await studentScopeAccessService.EnsureCanAccessMediumAsync(academicMediumId, operation);
-	}
+	private Task EnsureCanUseYearAsync(Guid academicYearId, string operation, bool writing = false) =>
+		academicScope.EnsureAsync(academicYearId, operation, writing);
 
-	private async Task<TransportRouteAssignment?> FindCurrentAssignmentForRouteAsync(Guid routeId, Guid academicMediumId)
+	private async Task<TransportRouteAssignment?> FindCurrentAssignmentForRouteAsync(Guid routeId, Guid academicYearId)
 	{
 		var query = await assignmentRepository.GetQueryableAsync();
 		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(assignment =>
-			assignment.AcademicMediumId == academicMediumId &&
+			assignment.AcademicYearId == academicYearId &&
 			assignment.RouteId == routeId &&
 			assignment.EffectiveTo == null));
 	}
 
-	private async Task CloseCurrentAssignmentAsync(Guid routeId, Guid academicMediumId, string? remarks)
+	private async Task CloseCurrentAssignmentAsync(Guid routeId, Guid academicYearId, string? remarks)
 	{
-		var existing = await FindCurrentAssignmentForRouteAsync(routeId, academicMediumId);
+		var existing = await FindCurrentAssignmentForRouteAsync(routeId, academicYearId);
 		if (existing == null)
 		{
 			return;
@@ -502,27 +517,32 @@ public class TransportRouteAppService(
 
 	private async Task EnsureAssignmentResourcesAreAvailableAsync(
 		Guid routeId,
-		Guid academicMediumId,
-		Guid vehicleId,
-		Guid driverStaffId,
-		Guid? conductorStaffId)
+		Guid academicYearId,
+		TransportVehicle vehicle,
+		TransportStaff driver,
+		TransportStaff? conductor)
 	{
-		if (conductorStaffId.HasValue && conductorStaffId.Value == driverStaffId)
+		if (conductor?.EmployeeId == driver.EmployeeId)
 		{
 			throw new BusinessException(TransportErrorCodes.RouteAssignmentConflict)
-				.WithData("StaffId", driverStaffId);
+				.WithData("StaffId", driver.Id);
 		}
 
-		var staffIds = new[] { driverStaffId, conductorStaffId ?? Guid.Empty }
-			.Where(id => id != Guid.Empty)
-			.ToHashSet();
+		var employeeIds = new[] { driver.EmployeeId, conductor?.EmployeeId ?? Guid.Empty };
+		var staffQuery = await staffRepository.GetQueryableAsync();
+		var staffIds = await AsyncExecuter.ToListAsync(staffQuery.Where(staff =>
+			staff.AcademicYearId == academicYearId && employeeIds.Contains(staff.EmployeeId)).Select(staff => staff.Id));
+		var vehicleQuery = await vehicleRepository.GetQueryableAsync();
+		var registration = vehicle.RegistrationNo.Trim().ToUpperInvariant();
+		var vehicleIds = await AsyncExecuter.ToListAsync(vehicleQuery.Where(candidate =>
+			candidate.AcademicYearId == academicYearId && candidate.RegistrationNo.Trim().ToUpper() == registration).Select(candidate => candidate.Id));
 
 		var query = await assignmentRepository.GetQueryableAsync();
 		var conflicts = await AsyncExecuter.ToListAsync(query.Where(assignment =>
-			assignment.AcademicMediumId == academicMediumId &&
+			assignment.AcademicYearId == academicYearId &&
 			assignment.RouteId != routeId &&
 			assignment.EffectiveTo == null &&
-			(assignment.VehicleId == vehicleId ||
+			(vehicleIds.Contains(assignment.VehicleId) ||
 				staffIds.Contains(assignment.DriverStaffId) ||
 				(assignment.ConductorStaffId.HasValue && staffIds.Contains(assignment.ConductorStaffId.Value)))));
 
@@ -530,7 +550,7 @@ public class TransportRouteAppService(
 		{
 			throw new BusinessException(TransportErrorCodes.RouteAssignmentConflict)
 				.WithData("RouteId", conflicts[0].RouteId)
-				.WithData("VehicleId", vehicleId);
+				.WithData("VehicleId", vehicle.Id);
 		}
 	}
 
@@ -538,7 +558,7 @@ public class TransportRouteAppService(
 	{
 		var query = await assignmentRepository.GetQueryableAsync();
 		query = query.Where(assignment =>
-			assignment.AcademicMediumId == input.AcademicMediumId &&
+			assignment.AcademicYearId == input.AcademicYearId &&
 			assignment.RouteId == routeId);
 
 		var totalCount = await AsyncExecuter.CountAsync(query);
@@ -553,18 +573,18 @@ public class TransportRouteAppService(
 			(await MapAssignmentsAsync(assignments)).Select(ToHistoryRow).ToList());
 	}
 
-	private async Task EnsureRouteCodeIsUniqueAsync(Guid academicMediumId, string routeCode, Guid? excludingRouteId = null)
+	private async Task EnsureRouteCodeIsUniqueAsync(Guid academicYearId, string routeCode, Guid? excludingRouteId = null)
 	{
 		var normalized = NormalizeRouteCode(routeCode);
 		var routes = await routeRepository.GetListAsync(route =>
-			route.AcademicMediumId == academicMediumId &&
+			route.AcademicYearId == academicYearId &&
 			(!excludingRouteId.HasValue || route.Id != excludingRouteId.Value));
 
 		if (routes.Any(route => NormalizeRouteCode(route.RouteCode) == normalized))
 		{
 			throw new BusinessException(TransportErrorCodes.RouteAlreadyExists)
 				.WithData("RouteCode", normalized)
-				.WithData("AcademicMediumId", academicMediumId);
+				.WithData("AcademicYearId", academicYearId);
 		}
 	}
 
@@ -720,6 +740,7 @@ public class TransportRouteAppService(
 			return new TransportRouteAssignmentDto
 			{
 				Id = assignment.Id,
+				AcademicYearId = assignment.AcademicYearId ?? Guid.Empty,
 				AcademicMediumId = assignment.AcademicMediumId,
 				RouteId = assignment.RouteId,
 				RouteName = route?.RouteName ?? string.Empty,
@@ -786,6 +807,7 @@ public class TransportRouteAppService(
 		return new TransportRouteDto
 		{
 			Id = route.Id,
+			AcademicYearId = route.AcademicYearId ?? Guid.Empty,
 			AcademicMediumId = route.AcademicMediumId,
 			RouteName = route.RouteName,
 			RouteCode = route.RouteCode,

@@ -71,7 +71,7 @@ public class TransportNotificationRuleAppService(TransportNotificationAccess acc
 		if (TransportNotificationEventKeys.IsStaffEvent(eventKey) && (scope.ClassId.HasValue || scope.DivisionId.HasValue))
 			throw new BusinessException(NotificationErrorCodes.RuleConfigurationInvalid);
 		var configuration = new NotificationRuleRuntimeConfiguration(1, NotificationGuardianMode.PrimaryOnly, [], false,
-			TransportNotificationEventKeys.IsStaffEvent(eventKey) ? [TransportNotificationEventKeys.Driver] : [],
+			TransportNotificationEventKeys.StaffSelector(eventKey) is { } selector ? [selector] : [],
 			[CommunicationChannelType.InApp], input.TemplateId is Guid id ? [id] : [],
 			NotificationRuleTimingConfiguration.Default with { QuietHoursEnabled = false }, "en");
 		var json = codec.Serialize(configuration, definition, allowNoTemplates: !input.Enabled);

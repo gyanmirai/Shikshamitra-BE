@@ -11,6 +11,7 @@ public class TransportVehicleConfiguration : IEntityTypeConfiguration<TransportV
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportVehicles", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportVehicle_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.RegistrationNo).IsRequired().HasMaxLength(30);
@@ -30,7 +31,7 @@ public class TransportVehicleConfiguration : IEntityTypeConfiguration<TransportV
 		builder.Property(x => x.Status).IsRequired();
 
 		builder.HasIndex(x => x.AcademicMediumId);
-		builder.HasIndex(x => new { x.AcademicMediumId, x.RegistrationNo }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.RegistrationNo }).HasDatabaseName("IX_TransportVehicle_YearNaturalKey").IsUnique();
 		builder.HasIndex(x => x.VehicleTypeId);
 		builder.HasIndex(x => x.FuelTypeId);
 		builder.HasOne<TransportProvider>().WithMany().HasForeignKey(x => x.TransportProviderId).OnDelete(DeleteBehavior.Restrict);

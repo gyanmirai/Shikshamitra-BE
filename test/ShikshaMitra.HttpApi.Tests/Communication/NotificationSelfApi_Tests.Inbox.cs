@@ -36,6 +36,23 @@ public partial class NotificationSelfApi_Tests
 	[InlineData("Event")]
 	public async Task InApp_School_Schedule_Reaches_Only_The_Selected_Account(string kind)
 	{
+		const string settingsUrl = "/api/communication/settings/notification-channels";
+		var previousChannels = await GetAndReadAsync<int[]>(settingsUrl);
+		try
+		{
+			using var configured = await Client.PutAsJsonAsync(settingsUrl, new[] { (int)CommunicationChannelType.InApp }, JsonOptions);
+			configured.EnsureSuccessStatusCode();
+			await VerifyInAppSchoolScheduleAsync(kind);
+		}
+		finally
+		{
+			using var restored = await Client.PutAsJsonAsync(settingsUrl, previousChannels, JsonOptions);
+			restored.EnsureSuccessStatusCode();
+		}
+	}
+
+	private async Task VerifyInAppSchoolScheduleAsync(string kind)
+	{
 		var recipient = await CreatePersonalUserAsync();
 		var outsider = await CreatePersonalUserAsync();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
@@ -73,6 +90,10 @@ public partial class NotificationSelfApi_Tests
 		using var unselected = CreateClientAs(outsider);
 		var own = await receiver.GetFromJsonAsync<JsonElement>($"{Route}/inbox?unreadOnly=true");
 		var notice = own.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("title").GetString() == title);
+		notice.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.SchoolScheduleSource);
+		notice.GetProperty("sourceType").ValueKind.ShouldBe(JsonValueKind.Null);
+		notice.GetProperty("sourceId").ValueKind.ShouldBe(JsonValueKind.Null);
+		notice.GetProperty("announcementPriority").ValueKind.ShouldBe(JsonValueKind.Null);
 		notice.GetProperty("relativeLink").GetString().ShouldBe($"/school-schedule?scheduleId={id:D}");
 		notice.GetProperty("body").GetString()!.ShouldEndWith("Bring the programme.");
 		var other = await unselected.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
@@ -153,7 +174,7 @@ public partial class NotificationSelfApi_Tests
 				AudienceMode = "AutoGroup",
 				AutoGroup = autoGroup,
 				Channels = new[] { "In-App" },
-				ChannelFormats = new[] { new { Channel = CommunicationChannelType.InApp, Body = "Hello {{recipient_name}}\n{{message}}" } },
+				ChannelFormats = new[] { new { Channel = CommunicationChannelType.InApp, Body = "Hello {{recipient_name}} ({{employee_code}})\n{{message}}" } },
 				StartDate = now.AddMinutes(-1),
 				EndDate = now.AddMinutes(30)
 			});
@@ -175,6 +196,11 @@ public partial class NotificationSelfApi_Tests
 
 			var own = await receiver.GetFromJsonAsync<JsonElement>($"{Route}/inbox?unreadOnly=true");
 			var notification = own.GetProperty("items").EnumerateArray().Single(item => item.GetProperty("title").GetString() == title);
+			notification.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.AnnouncementSource);
+			notification.GetProperty("sourceType").ValueKind.ShouldBe(JsonValueKind.Null);
+			notification.GetProperty("sourceId").ValueKind.ShouldBe(JsonValueKind.Null);
+			notification.GetProperty("announcementPriority").GetString().ShouldBe("Urgent");
+			notification.GetProperty("body").GetString()!.ShouldContain($"({teacher.EmployeeCode})");
 			notification.GetProperty("body").GetString()!.ShouldEndWith("\nBring your teaching notes.");
 			var other = await unselected.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
 			other.GetProperty("items").EnumerateArray().ShouldNotContain(item => item.GetProperty("title").GetString() == title);
@@ -192,6 +218,58 @@ public partial class NotificationSelfApi_Tests
 			using var restored = await Client.PutAsJsonAsync(settingsUrl, previousChannels, JsonOptions);
 			restored.EnsureSuccessStatusCode();
 		}
+	}
+
+	[Fact]
+	public async Task Direct_announcement_priorities_and_registered_categories_are_projected_for_owned_inbox_items()
+	{
+		var owner = await CreatePersonalUserAsync();
+		var reportId = await SeedInboxAsync(owner);
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var priorities = new Dictionary<Guid, CommunicationImportanceLevel>();
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			foreach (var priority in Enum.GetValues<CommunicationImportanceLevel>())
+			{
+				var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId)
+				{
+					AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = $"{priority} notice",
+					ImportanceLevel = priority, PublishedAt = DateTimeOffset.UtcNow, Status = CommunicationCampaignStatus.Sent
+				};
+				var item = NotificationInboxItem.ForAnnouncement(Guid.NewGuid(), tenantId, owner, campaign.Id,
+					campaign.Title, "Published announcement", null, null);
+				db.AddRange(campaign, item);
+				priorities.Add(item.Id, priority);
+			}
+			await uow.CompleteAsync();
+		}
+
+		using var client = CreateClientAs(owner);
+		var result = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox?unreadOnly=true");
+		result.GetProperty("totalCount").GetInt64().ShouldBe(4);
+		var rows = result.GetProperty("items").EnumerateArray().ToArray();
+		foreach (var (id, priority) in priorities)
+		{
+			var row = rows.Single(item => item.GetProperty("id").GetGuid() == id);
+			row.GetProperty("announcementPriority").GetString().ShouldBe(priority.ToString());
+			row.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.AnnouncementSource);
+			row.GetProperty("sourceId").ValueKind.ShouldBe(JsonValueKind.Null);
+			row.GetProperty("sourceType").ValueKind.ShouldBe(JsonValueKind.Null);
+		}
+		var report = rows.Single(item => item.GetProperty("id").GetGuid() == reportId);
+		report.GetProperty("category").GetString().ShouldBe("Academic.Report");
+		report.GetProperty("announcementPriority").ValueKind.ShouldBe(JsonValueKind.Null);
+
+		var criticalId = priorities.Single(pair => pair.Value == CommunicationImportanceLevel.Critical).Key;
+		using var read = await client.PostAsync($"{Route}/inbox/{criticalId}/read", null);
+		read.EnsureSuccessStatusCode();
+		var marked = await read.Content.ReadFromJsonAsync<JsonElement>();
+		marked.GetProperty("announcementPriority").GetString().ShouldBe("Critical");
+		marked.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.AnnouncementSource);
 	}
 
 	[Fact]
@@ -253,6 +331,7 @@ public partial class NotificationSelfApi_Tests
 			var row = (await recipient.GetFromJsonAsync<JsonElement>($"{Route}/inbox")).GetProperty("items").EnumerateArray()
 				.Single(item => item.GetProperty("title").GetString() == title);
 			row.GetProperty("body").GetString().ShouldBe("Bring your notebook.");
+			row.GetProperty("announcementPriority").GetString().ShouldBe("Normal");
 			row.GetProperty("requiresAcknowledgement").GetBoolean().ShouldBeTrue();
 			var inboxId = row.GetProperty("id").GetGuid();
 			using var unrelated = CreateClientAs(outsider);
@@ -260,6 +339,9 @@ public partial class NotificationSelfApi_Tests
 			refused.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 			using var acknowledgement = await recipient.PostAsync($"{Route}/inbox/{inboxId}/acknowledge", null);
 			acknowledgement.EnsureSuccessStatusCode();
+			var acknowledged = await acknowledgement.Content.ReadFromJsonAsync<JsonElement>();
+			acknowledged.GetProperty("announcementPriority").GetString().ShouldBe("Normal");
+			acknowledged.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.AnnouncementSource);
 
 			row.GetProperty("hasAnnouncementDocuments").GetBoolean().ShouldBeTrue();
 			row.GetProperty("relativeLink").GetString().ShouldBe($"/dashboard?openNotifications=1&announcementDocuments={inboxId:D}");
@@ -352,7 +434,12 @@ public partial class NotificationSelfApi_Tests
 		using var client = CreateClientAs(owner);
 		using var other = CreateClientAs(await CreatePersonalUserAsync());
 		var own = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
-		own.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(itemId);
+		var item = own.GetProperty("items").EnumerateArray().Single();
+		item.GetProperty("id").GetGuid().ShouldBe(itemId);
+		item.GetProperty("category").GetString().ShouldBe("Academic.Report");
+		item.GetProperty("sourceType").ValueKind.ShouldBe(JsonValueKind.Null);
+		item.GetProperty("eventKey").ValueKind.ShouldBe(JsonValueKind.Null);
+		item.GetProperty("announcementPriority").ValueKind.ShouldBe(JsonValueKind.Null);
 		var foreign = await other.GetFromJsonAsync<JsonElement>($"{Route}/inbox");
 		foreign.GetProperty("items").GetArrayLength().ShouldBe(0);
 		foreach (var action in new[] { "read", "acknowledge" })

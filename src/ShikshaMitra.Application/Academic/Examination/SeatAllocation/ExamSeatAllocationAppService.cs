@@ -161,9 +161,11 @@ public partial class ExamSeatAllocationAppService(
         return (total, allocated);
     }
 
-    private async Task<List<Student>> GetEligibleStudentsForPlanAsync(Exam exam, ExamSeatingPlan plan)
+    private async Task<List<Student>> GetEligibleStudentsForPlanAsync(
+        Exam exam, ExamSeatingPlan plan, List<ExamSeatingPlanSubject>? planSubjects = null)
     {
-        var planSubjectIds = (await GetPlanSubjectsAsync(plan.Id)).Select(s => s.ExamSubjectId).ToHashSet();
+        planSubjects ??= await GetPlanSubjectsAsync(plan.Id);
+        var planSubjectIds = planSubjects.Select(s => s.ExamSubjectId).ToHashSet();
         var divisionIds = exam.ExamSubjects
             .Where(s => planSubjectIds.Contains(s.Id))
             .SelectMany(s => s.RoomAssignments)
@@ -178,7 +180,7 @@ public partial class ExamSeatAllocationAppService(
             ? new List<Student>()
             : await studentRepository.GetListAsync(s =>
                 s.StandardId == exam.StandardId && s.DivisionId.HasValue && divisionIds.Contains(s.DivisionId.Value));
-        return await FilterSubjectWiseStudentsAsync(plan, students);
+        return await FilterSubjectWiseStudentsAsync(plan, students, planSubjects);
     }
 
     private async Task<List<Student>> GetEligibleStudentsForExamAsync(Exam exam)
@@ -192,11 +194,12 @@ public partial class ExamSeatAllocationAppService(
 
     private async Task<List<Student>> FilterSubjectWiseStudentsAsync(
         ExamSeatingPlan plan,
-        List<Student> candidates)
+        List<Student> candidates,
+        List<ExamSeatingPlanSubject> planSubjects)
     {
         var excludedIds = ParseGuidCsv(plan.ExcludedStudentIdsCsv).ToHashSet();
         candidates = candidates.Where(s => !excludedIds.Contains(s.Id)).ToList();
-        var subjectIds = (await GetPlanSubjectsAsync(plan.Id)).Select(s => s.SubjectId).Distinct().ToList();
+        var subjectIds = planSubjects.Select(s => s.SubjectId).Distinct().ToList();
         if (subjectIds.Count == 0)
             return candidates;
 
@@ -888,6 +891,7 @@ public partial class ExamSeatAllocationAppService(
                 .SelectMany(row => row.RoomIds)
                 .Distinct()
                 .ToList();
+            var assignedDivisionsByRoom = GetAssignedDivisionsByRoom(sessionSubjects);
             var capacityRoomIds = selectedRoomIds.Count > 0 ? selectedRoomIds : configuredRoomIds;
             var usableCapacity = capacityRoomIds
                 .Where(roomsById.ContainsKey)
@@ -979,10 +983,12 @@ public partial class ExamSeatAllocationAppService(
                         RoomName = room.RoomName,
                         Capacity = RoomSeatingLayout.GetCapacity(room),
                         UsableCapacity = UsableCapacity(room),
-                        DisabledSeats = ParseIntCsv(room.DisabledSeatNumbersCsv).Count
+                        DisabledSeats = ParseIntCsv(room.DisabledSeatNumbersCsv).Count,
+                        DivisionIds = assignedDivisionsByRoom[room.Id].Distinct().ToList()
                     })
                     .ToList(),
                 SelectedRoomIds = selectedRoomIds,
+                AllocationRulesJson = sessionPlan?.AllocationRulesJson,
                 SeatingPlanId = sessionPlan?.Id,
                 SeatingPlanName = sessionPlan?.Name,
                 Status = sessionPlan == null
@@ -1047,6 +1053,7 @@ public partial class ExamSeatAllocationAppService(
                 .Distinct()
                 .ToList();
             var availablePlanRoomIds = configuredRoomIds.Concat(selectedRoomIds).Distinct().ToList();
+            var assignedDivisionsByRoom = GetAssignedDivisionsByRoom(planExamSubjects);
             var capacityRoomIds = selectedRoomIds.Count > 0 ? selectedRoomIds : configuredRoomIds;
             var usableCapacity = capacityRoomIds
                 .Where(roomsById.ContainsKey)
@@ -1150,10 +1157,12 @@ public partial class ExamSeatAllocationAppService(
                         RoomName = room.RoomName,
                         Capacity = RoomSeatingLayout.GetCapacity(room),
                         UsableCapacity = UsableCapacity(room),
-                        DisabledSeats = ParseIntCsv(room.DisabledSeatNumbersCsv).Count
+                        DisabledSeats = ParseIntCsv(room.DisabledSeatNumbersCsv).Count,
+                        DivisionIds = assignedDivisionsByRoom[room.Id].Distinct().ToList()
                     })
                     .ToList(),
                 SelectedRoomIds = selectedRoomIds,
+                AllocationRulesJson = plan.AllocationRulesJson,
                 TotalStudents = totalStudents,
                 AllocatedStudents = allocatedStudents,
                 PendingStudents = Math.Max(0, totalStudents - allocatedStudents),
@@ -2006,7 +2015,11 @@ public partial class ExamSeatAllocationAppService(
         var exam = await GetScopedExamAsync(examId);
         await ThrowIfExaminationSeatingPublishedAsync(examId);
         var plan = await ResolvePlanAsync(exam, input.SeatingPlanId);
-        var eligibleStudents = await GetEligibleStudentsForPlanAsync(exam, plan);
+        var planSubjects = await GetPlanSubjectsAsync(plan.Id);
+        var planSubjectIds = planSubjects.Select(subject => subject.ExamSubjectId).ToHashSet();
+        var examSubjects = exam.ExamSubjects.Where(subject => planSubjectIds.Contains(subject.Id)).ToList();
+        var divisionRooms = GetAssignedRoomsByDivision(examSubjects);
+        var eligibleStudents = await GetEligibleStudentsForPlanAsync(exam, plan, planSubjects);
 
         var excluded = input.ExcludedStudentIds.ToHashSet();
         var pending = eligibleStudents
@@ -2035,9 +2048,14 @@ public partial class ExamSeatAllocationAppService(
             }
         }
 
-        var rooms = input.RoomIds.Count > 0
+        var roomRows = input.RoomIds.Count > 0
             ? await roomRepository.GetListAsync(r => input.RoomIds.Contains(r.Id))
             : new List<Room>();
+        var roomsById = roomRows.ToDictionary(room => room.Id);
+        var rooms = input.RoomIds.Distinct().Where(roomsById.ContainsKey).Select(id => roomsById[id]).ToList();
+        var configuredRooms = divisionRooms.Values.SelectMany(ids => ids).ToHashSet();
+        if (divisionRooms.Count > 0 && input.RoomIds.Any(id => !configuredRooms.Contains(id)))
+            throw new UserFriendlyException("One or more selected rooms are not assigned to this seating plan's subjects.");
         var divisionIds = ordered
             .Where(student => student.DivisionId.HasValue)
             .Select(student => student.DivisionId!.Value)
@@ -2060,27 +2078,24 @@ public partial class ExamSeatAllocationAppService(
             .GroupBy(a => a.RoomId)
             .ToDictionary(g => g.Key, g => g.Select(a => a.SeatNumber).ToHashSet());
 
-        var proposed = new List<AutoAllocateProposedAssignmentDto>();
-        var studentQueue = new Queue<Student>(ordered);
+        var usableSeatsByRoom = rooms.ToDictionary(room => room.Id, room =>
+            OrderSeats(BuildRoomSeats(room), input.FillDirection)
+                .Where(seat => !seat.IsDisabled &&
+                    !(occupiedSeatNumbersByRoom.GetValueOrDefault(room.Id)?.Contains(seat.SeatNumber) ?? false))
+                .ToList());
+        var totalUsable = usableSeatsByRoom.Values.Sum(seats => seats.Count);
+        var seatsByRoom = usableSeatsByRoom.ToDictionary(pair => pair.Key, pair =>
+            new Queue<AllocSeat>(pair.Value.Where((_, index) => !input.LeaveGap || index % 2 == 0)));
+        var studentsByRoom = AllocateStudentsToRooms(ordered,
+            seatsByRoom.ToDictionary(pair => pair.Key, pair => pair.Value.Count),
+            !input.MixDivisions && divisionRooms.Count > 0 ? divisionRooms : null);
 
+        var proposed = new List<AutoAllocateProposedAssignmentDto>();
         foreach (var room in rooms)
         {
-            occupiedSeatNumbersByRoom.TryGetValue(room.Id, out var occupied);
-            occupied ??= [];
-
-            var seatQueue = new Queue<AllocSeat>(
-                OrderSeats(BuildRoomSeats(room), input.FillDirection)
-                    .Where(s => !s.IsDisabled && !occupied.Contains(s.SeatNumber)));
-
-            while (studentQueue.Count > 0 && seatQueue.Count > 0)
+            foreach (var student in studentsByRoom[room.Id])
             {
-                var seat = seatQueue.Dequeue();
-                if (input.LeaveGap && seatQueue.Count > 0)
-                {
-                    // Skip the immediate next seat in the queue to leave one empty seat between students.
-                    seatQueue.Dequeue();
-                }
-                var student = studentQueue.Dequeue();
+                var seat = seatsByRoom[room.Id].Dequeue();
                 proposed.Add(new AutoAllocateProposedAssignmentDto
                 {
                     StudentId = student.Id,
@@ -2096,18 +2111,16 @@ public partial class ExamSeatAllocationAppService(
                     BenchId = null
                 });
             }
-
-            if (studentQueue.Count == 0) break;
         }
 
-        var totalUsable = rooms.Sum(room => BuildRoomSeats(room).Count(seat =>
-            !seat.IsDisabled && !(occupiedSeatNumbersByRoom.GetValueOrDefault(room.Id)?.Contains(seat.SeatNumber) ?? false)));
+        var proposedStudentIds = proposed.Select(assignment => assignment.StudentId).ToHashSet();
         var roomsUsed = proposed.Select(p => p.RoomId).Distinct().Count();
 
         return new AutoAllocateResponseDto
         {
             Assignments = proposed,
-            UnallocatedStudentIds = studentQueue.Select(s => s.Id).ToList(),
+            UnallocatedStudentIds = ordered.Where(student => !proposedStudentIds.Contains(student.Id))
+                .Select(student => student.Id).ToList(),
             TotalStudents = pending.Count,
             RoomsUsed = roomsUsed,
             EmptySeats = Math.Max(0, totalUsable - proposed.Count),
@@ -2125,14 +2138,13 @@ public partial class ExamSeatAllocationAppService(
         var plan = await ResolvePlanAsync(exam, input.SeatingPlanId);
         await ReopenLegacyPlanDraftAsync(plan);
 
-        var planSubjectIds = (await GetPlanSubjectsAsync(plan.Id))
+        var planSubjects = await GetPlanSubjectsAsync(plan.Id);
+        var planSubjectIds = planSubjects
             .Select(row => row.ExamSubjectId)
             .ToHashSet();
-        var allowedRoomIds = exam.ExamSubjects
-            .Where(subject => planSubjectIds.Contains(subject.Id))
-            .SelectMany(subject => subject.RoomAssignments)
-            .SelectMany(assignment => assignment.RoomIds)
-            .ToHashSet();
+        var divisionRooms = GetAssignedRoomsByDivision(exam.ExamSubjects
+            .Where(subject => planSubjectIds.Contains(subject.Id)));
+        var allowedRoomIds = divisionRooms.Values.SelectMany(roomIds => roomIds).ToHashSet();
         if (input.RoomIds.Any(roomId => !allowedRoomIds.Contains(roomId)) ||
             input.Assignments.Any(row => !input.RoomIds.Contains(row.RoomId)))
             throw new UserFriendlyException("The preview contains a room outside this session plan.");
@@ -2145,15 +2157,19 @@ public partial class ExamSeatAllocationAppService(
             room => BuildRoomSeats(room).ToDictionary(seat => seat.SeatNumber));
 
         var excludedStudentIds = input.ExcludedStudentIds.ToHashSet();
-        var eligibleStudentIds = (await GetEligibleStudentsForPlanAsync(exam, plan))
+        var eligibleStudents = (await GetEligibleStudentsForPlanAsync(exam, plan, planSubjects))
             .Where(student => !excludedStudentIds.Contains(student.Id))
-            .Select(student => student.Id)
-            .ToHashSet();
+            .ToDictionary(student => student.Id);
+        var eligibleStudentIds = eligibleStudents.Keys.ToHashSet();
         var proposedStudentIds = input.Assignments.Select(row => row.StudentId).ToHashSet();
         if (proposedStudentIds.Count != input.Assignments.Count)
             throw new UserFriendlyException("A student can appear only once in an allocation preview.");
         if (!proposedStudentIds.SetEquals(eligibleStudentIds))
             throw new UserFriendlyException("The automatic preview is incomplete or stale. Generate it again before applying.");
+        if (divisionRooms.Count > 0 && UsesAssignedDivisionRooms(input.AllocationRulesJson) &&
+            input.Assignments.Any(row => !(divisionRooms.GetValueOrDefault(
+                eligibleStudents[row.StudentId].DivisionId ?? Guid.Empty)?.Contains(row.RoomId) ?? false)))
+            throw new UserFriendlyException("The preview contains a room outside a student's assigned division. Generate it again before applying.");
 
         var proposedSeats = new HashSet<(Guid RoomId, int SeatNumber)>();
         foreach (var proposed in input.Assignments)

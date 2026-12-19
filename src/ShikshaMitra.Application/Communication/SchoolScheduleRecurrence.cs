@@ -119,8 +119,11 @@ internal static class SchoolScheduleRecurrence
 		var repeat = form.Repeat;
 		var lastDate = repeat is { EndMode: "OnDate" or "AcademicYear", Until: { } until } && until.Date < through.Date
 			? until.Date : through.Date;
+		// Count-limited rules must count from the beginning; other repeat patterns can jump to the requested date.
+		var firstDate = repeat is not null && repeat.EndMode != "After" && from is { } fromDate && fromDate.Date > start.Date
+			? fromDate.Date : start.Date;
 		var count = 0;
-		for (var date = start.Date; date <= lastDate; date = date.AddDays(1))
+		for (var date = firstDate; date <= lastDate; date = date.AddDays(1))
 		{
 			if (repeat is not null && !Matches(date, start.Date, repeat)) continue;
 			count++;

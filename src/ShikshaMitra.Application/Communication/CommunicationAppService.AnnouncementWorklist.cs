@@ -12,14 +12,18 @@ public partial class CommunicationAppService
 	{
 		var tenantId = CurrentTenant.Id;
 		return (await _deliveryAttemptRepository.GetQueryableAsync())
-			.Where(attempt => attempt.TenantId == tenantId && attempt.Status == CommunicationDeliveryStatus.Sent);
+			.Where(attempt => attempt.TenantId == tenantId &&
+				(attempt.Status == CommunicationDeliveryStatus.Sent || attempt.Status == CommunicationDeliveryStatus.Delivered ||
+				attempt.Status == CommunicationDeliveryStatus.Read || attempt.Status == CommunicationDeliveryStatus.Replied ||
+				attempt.Status == CommunicationDeliveryStatus.Acknowledged));
 	}
 
 	private async Task<HashSet<Guid>> FindPartiallySentAnnouncementIdsAsync(IReadOnlyList<CommunicationCampaign> campaigns)
 	{
-		// SMTP acceptance is recorded as Sent, even when a different recipient was skipped.
+		// One confirmed delivery is enough to classify a published announcement as delivered.
 		var ids = campaigns.Where(campaign => IsAnnouncementCampaign(campaign.CampaignType) &&
-			!campaign.IsDeleted && campaign.Status == CommunicationCampaignStatus.PartiallyFailed &&
+			!campaign.IsDeleted && campaign.Status is (CommunicationCampaignStatus.PartiallyFailed or
+				CommunicationCampaignStatus.Queued or CommunicationCampaignStatus.Sending or CommunicationCampaignStatus.Failed) &&
 			campaign.PublishedAt.HasValue && campaign.DeliveredCount == 0)
 			.Select(campaign => campaign.Id).ToArray();
 		if (ids.Length == 0) return [];

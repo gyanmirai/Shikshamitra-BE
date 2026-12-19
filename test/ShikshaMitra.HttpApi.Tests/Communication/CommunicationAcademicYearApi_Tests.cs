@@ -64,7 +64,7 @@ public class CommunicationAcademicYearApi_Tests(ShikshaMitraApiTestFactory facto
 			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var years = services.GetRequiredService<IAcademicYearRepository>();
 			var year = await services.GetRequiredService<AcademicYearManager>()
-				.CreateAsync("Announcement worklist " + marker, new DateTime(2090, 1, 1), new DateTime(2090, 12, 31));
+				.CreateAsync("Worklist " + marker, new DateTime(2090, 1, 1), new DateTime(2090, 12, 31));
 			yearId = (await years.InsertAsync(year, autoSave: true)).Id;
 			Task<T> SaveAsync<T>(T entity) where T : class, IEntity<Guid> =>
 				services.GetRequiredService<IRepository<T, Guid>>().InsertAsync(entity, autoSave: true);
@@ -138,6 +138,132 @@ public class CommunicationAcademicYearApi_Tests(ShikshaMitraApiTestFactory facto
 		var groups = await Client.GetFromJsonAsync<JsonElement>($"/api/groups?{scopeQuery}", JsonOptions);
 		groups.GetProperty("totalCount").GetInt32().ShouldBe(1);
 		groups.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(groupId);
+	}
+
+	[Fact]
+	public async Task Announcement_management_matches_the_current_users_board_and_medium_scope()
+	{
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var userId = Guid.NewGuid();
+		Guid yearId, boardId, englishId, otherMediumId, allowedId, deniedId, broadId, schoolWideId, mixedId, mixedGroupAnnouncementId, deniedGroupAnnouncementId, localGroupId;
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			Task<T> SaveAsync<T>(T entity) where T : class, IEntity<Guid> =>
+				services.GetRequiredService<IRepository<T, Guid>>().InsertAsync(entity, autoSave: true);
+			var year = await services.GetRequiredService<AcademicYearManager>()
+				.CreateAsync("Scoped " + userId.ToString("N"), new DateTime(2092, 1, 1), new DateTime(2092, 12, 31));
+			yearId = (await services.GetRequiredService<IAcademicYearRepository>().InsertAsync(year, autoSave: true)).Id;
+			boardId = (await SaveAsync(await services.GetRequiredService<EducationBoardManager>()
+				.CreateAsync(yearId, EducationBoardType.CBSE, new DateTime(2092, 1, 1), new DateTime(2092, 12, 31)))).Id;
+			var mediumManager = services.GetRequiredService<EducationMediumManager>();
+			englishId = (await SaveAsync(await mediumManager.CreateAsync(boardId, "English"))).Id;
+			otherMediumId = (await SaveAsync(await mediumManager.CreateAsync(boardId, "Hindi"))).Id;
+			var stageManager = services.GetRequiredService<EducationMediumStageManager>();
+			var englishStage = await SaveAsync(await stageManager.CreateAsync(englishId, "Primary"));
+			var hindiStage = await SaveAsync(await stageManager.CreateAsync(otherMediumId, "Primary"));
+			var standards = services.GetRequiredService<StandardManager>();
+			var englishClass = await SaveAsync(await standards.CreateAsync(englishStage.Id, "Class 1", 6, null));
+			var hindiClass = await SaveAsync(await standards.CreateAsync(hindiStage.Id, "Class 1", 6, null));
+			var divisions = services.GetRequiredService<DivisionManager>();
+			var englishDivision = await SaveAsync(await divisions.CreateAsync(englishClass.Id, "A", 30));
+			var hindiDivision = await SaveAsync(await divisions.CreateAsync(hindiClass.Id, "A", 30));
+			await SaveAsync(new IdentityUser(userId, userId.ToString("N"), userId.ToString("N") + "@example.test", tenantId));
+			await SaveAsync(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: userId,
+				academicYearId: yearId, educationBoardId: boardId, educationMediumId: englishId));
+
+			async Task<Guid> SaveAnnouncementAsync(Guid? mediumId, bool schoolWide = false, bool multiMedium = false)
+			{
+				var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId)
+				{
+					AcademicYearId = yearId,
+					CampaignType = "Announcement",
+					Title = "Scope regression",
+					Status = CommunicationCampaignStatus.Draft,
+					AudienceDefinitionJson = JsonSerializer.Serialize(new CommunicationAudienceDefinitionDto
+					{
+						AutoGroup = new AnnouncementAutoAudienceDto
+						{
+							Roles = ["Students"], BoardIds = schoolWide ? [] : [boardId],
+							MediumIds = multiMedium ? [englishId, otherMediumId] : mediumId is { } medium ? [medium] : []
+						}
+					}, JsonOptions)
+				};
+				return (await SaveAsync(campaign)).Id;
+			}
+			allowedId = await SaveAnnouncementAsync(englishId);
+			deniedId = await SaveAnnouncementAsync(otherMediumId);
+			broadId = await SaveAnnouncementAsync(null);
+			schoolWideId = await SaveAnnouncementAsync(null, schoolWide: true);
+			mixedId = await SaveAnnouncementAsync(null, multiMedium: true);
+
+			async Task<Guid> SaveGroupAsync(string name, params Guid[] targetDivisions)
+			{
+				var group = Group.Create(Guid.NewGuid(), tenantId, yearId, name, null);
+				group.SetRuleBasedDivisionIds(targetDivisions.ToList());
+				return (await SaveAsync(group)).Id;
+			}
+			async Task<Guid> SaveGroupAnnouncementAsync(Guid groupId)
+			{
+				var campaign = new CommunicationCampaign(Guid.NewGuid(), tenantId)
+				{
+					AcademicYearId = yearId, AcademicMediumId = englishId, CampaignType = "Announcement",
+					Title = "Saved group scope regression",
+					Status = CommunicationCampaignStatus.Draft,
+					AudienceDefinitionJson = JsonSerializer.Serialize(new CommunicationAudienceDefinitionDto
+					{
+						AnnouncementAudienceMode = "CustomGroup", GroupIds = [groupId]
+					}, JsonOptions)
+				};
+				return (await SaveAsync(campaign)).Id;
+			}
+			localGroupId = await SaveGroupAsync("English only", englishDivision.Id);
+			mixedGroupAnnouncementId = await SaveGroupAnnouncementAsync(
+				await SaveGroupAsync("Shared group", englishDivision.Id, hindiDivision.Id));
+			deniedGroupAnnouncementId = await SaveGroupAnnouncementAsync(
+				await SaveGroupAsync("Hindi only", hindiDivision.Id));
+			await uow.CompleteAsync();
+		}
+
+		using var restricted = CreateClientAs(userId);
+		restricted.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
+		var yearQuery = $"academicYearId={yearId}";
+		var worklist = await restricted.GetFromJsonAsync<AnnouncementWorklistResult>(
+			$"/api/announcements/worklist?{yearQuery}&status=Draft", JsonOptions);
+		worklist!.TotalCount.ShouldBe(5);
+		worklist.Counts["Draft"].ShouldBe(5);
+		worklist.Items.Select(item => item.Id).Order().ShouldBe(new[] { allowedId, broadId, schoolWideId, mixedId, mixedGroupAnnouncementId }.Order());
+		worklist.Items.Single(item => item.Id == allowedId).CanManageAnnouncement.ShouldBeTrue();
+		worklist.Items.Where(item => item.Id != allowedId).ShouldAllBe(item => !item.CanManageAnnouncement);
+		using var accessible = await restricted.GetAsync($"/api/announcements/{allowedId}?{yearQuery}");
+		accessible.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var denied = await restricted.GetAsync($"/api/announcements/{deniedId}?{yearQuery}");
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var broad = await restricted.GetAsync($"/api/announcements/{broadId}?{yearQuery}");
+		broad.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var broadDetails = await broad.Content.ReadFromJsonAsync<CommunicationCampaignDto>(JsonOptions);
+		broadDetails!.CanManageAnnouncement.ShouldBeFalse();
+		using var deniedGroup = await restricted.GetAsync($"/api/announcements/{deniedGroupAnnouncementId}?{yearQuery}");
+		deniedGroup.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var groupOptions = await restricted.GetFromJsonAsync<JsonElement>($"/api/communication/campaigns/audience/groups?{yearQuery}", JsonOptions);
+		groupOptions.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(localGroupId);
+		foreach (var id in new[] { deniedId, broadId, schoolWideId, mixedId, mixedGroupAnnouncementId, deniedGroupAnnouncementId })
+		{
+			using var deletion = await restricted.DeleteAsync($"/api/announcements/{id}?{yearQuery}");
+			deletion.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			using var publish = await restricted.PutAsync($"/api/announcements/{id}/publish?{yearQuery}", null);
+			publish.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		}
+
+		var outsideAudience = new AnnouncementAutoAudienceDto { Roles = ["Students"], BoardIds = [boardId], MediumIds = [otherMediumId] };
+		using var deniedCreate = await restricted.PostAsJsonAsync($"/api/announcements?{yearQuery}", new LegacyCampaignDraftDto
+		{ Title = "Outside scope", AudienceMode = "AutoGroup", AutoGroup = outsideAudience }, JsonOptions);
+		deniedCreate.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var deniedUpdate = await restricted.PutAsJsonAsync($"/api/announcements?{yearQuery}", new LegacyCampaignDraftDto
+		{ Id = allowedId, Title = "Outside scope", AudienceMode = "AutoGroup", AutoGroup = outsideAudience }, JsonOptions);
+		deniedUpdate.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
 	[Fact]

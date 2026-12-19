@@ -11,6 +11,7 @@ using ShikshaMitra.Security.Permissions;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.Records;
 using ShikshaMitra.Students.StudentRecords;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationBoards;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Entities;
 
@@ -140,6 +141,22 @@ public partial class GroupAppService
         IQueryable<GroupAudienceRosterMemberDto>? students, IQueryable<GroupAudienceRosterMemberDto>? employees,
         GetGroupAudienceRosterDto input)
     {
+        var filters = ReadAudienceColumnFilters(input.ColumnFilters);
+        students = students == null ? null : ApplyAudienceColumnFilters(students, filters);
+        employees = employees == null ? null : ApplyAudienceColumnFilters(employees, filters);
+
+        if (!string.IsNullOrWhiteSpace(input.Sorting))
+        {
+            var combined = students != null && employees != null ? students.Concat(employees) : students ?? employees;
+            if (combined == null)
+                return new PagedResultDto<GroupAudienceRosterMemberDto>(0, []);
+
+            var ordered = OrderAudienceRoster(combined, input.Sorting);
+            var total = await AsyncExecuter.LongCountAsync(combined);
+            var sortedPage = await AsyncExecuter.ToListAsync(ordered.Skip(input.SkipCount).Take(input.MaxResultCount));
+            return new PagedResultDto<GroupAudienceRosterMemberDto>(total, sortedPage);
+        }
+
         // The combined view lists students first, then employees, with stable ordering inside each type.
         var studentCount = students == null ? 0 : await AsyncExecuter.CountAsync(students);
         var employeeCount = employees == null ? 0 : await AsyncExecuter.CountAsync(employees);
@@ -174,10 +191,15 @@ public partial class GroupAppService
                     (string.IsNullOrEmpty(student.MiddleName) ? "" : " " + student.MiddleName) +
                     " " + (student.LastName ?? "")).Trim(),
                 Identifier = student.GrNo.HasValue ? student.GrNo.Value.ToString() : null,
+                AcademicBoardName = student.AcademicBoard == null ? null :
+                    student.AcademicBoard.Type == EducationBoardType.CBSE ? nameof(EducationBoardType.CBSE) :
+                    student.AcademicBoard.Type == EducationBoardType.GSEB ? nameof(EducationBoardType.GSEB) : null,
+                AcademicMediumName = student.AcademicMedium == null ? null : student.AcademicMedium.Name,
                 GrNumber = student.GrNumber,
                 RollNumber = student.RollNo.HasValue ? student.RollNo.Value.ToString() : null,
                 StandardName = student.Standard == null ? null : student.Standard.Name,
                 DivisionName = student.Division == null ? null : student.Division.Name,
+                Designation = null,
                 IsDirect = directIds.Length != 0 && Enumerable.Contains(directIds, student.Id)
             });
 
@@ -199,8 +221,12 @@ public partial class GroupAppService
                     (string.IsNullOrEmpty(employee.MiddleName) ? "" : " " + employee.MiddleName) +
                     " " + (employee.LastName ?? "")).Trim(),
                 Identifier = employee.EmployeeCode,
+                AcademicBoardName = null,
+                AcademicMediumName = null,
                 GrNumber = null,
                 RollNumber = null,
+                StandardName = null,
+                DivisionName = null,
                 Designation = employee.Designation,
                 IsDirect = directIds.Length != 0 && Enumerable.Contains(directIds, employee.Id)
             });

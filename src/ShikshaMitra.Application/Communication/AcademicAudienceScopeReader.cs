@@ -22,23 +22,9 @@ public sealed class AcademicAudienceScopeReader(
 {
 	internal async Task<AcademicAudienceScope> LoadAsync(Guid yearId, AcademicAudienceFilter filter)
 	{
-		var boardId = filter.BoardId;
-		var mediumId = filter.MediumId;
 		var classId = filter.ClassId;
 		var divisionId = filter.DivisionId;
-		var yearBoards = (await boards.GetQueryableAsync())
-			.Where(board => board.AcademicYearId == yearId && (!boardId.HasValue || board.Id == boardId));
-		var placements = await queries.ToListAsync(
-			from board in yearBoards
-			from medium in board.EducationMediums.DefaultIfEmpty()
-			from stage in medium.EducationMediumStages.DefaultIfEmpty()
-			from standard in stage.Standards.DefaultIfEmpty()
-			from division in standard.Divisions.DefaultIfEmpty()
-			where (!mediumId.HasValue || medium.Id == mediumId)
-				&& (!classId.HasValue || standard.Id == classId)
-				&& (!divisionId.HasValue || division.Id == divisionId)
-			select new AcademicAudiencePlacement(board.Id, (Guid?)medium.Id, (Guid?)stage.Id,
-				(Guid?)standard.Id, (Guid?)division.Id));
+		var placements = await LoadPlacementsAsync(yearId, filter);
 
 		if (placements.Count == 0)
 			return new AcademicAudienceScope(placements, [], [], []);
@@ -81,6 +67,27 @@ public sealed class AcademicAudienceScopeReader(
 		}
 
 		return new AcademicAudienceScope(placements, studentIds, userIds, groupIds);
+	}
+	internal async Task<List<AcademicAudiencePlacement>> LoadPlacementsAsync(Guid yearId, AcademicAudienceFilter filter)
+	{
+		var boardId = filter.BoardId;
+		var mediumId = filter.MediumId;
+		var classId = filter.ClassId;
+		var divisionId = filter.DivisionId;
+		var yearBoards = (await boards.GetQueryableAsync())
+			.Where(board => board.AcademicYearId == yearId && (!boardId.HasValue || board.Id == boardId));
+		return await queries.ToListAsync(
+			from board in yearBoards
+			from medium in board.EducationMediums.DefaultIfEmpty()
+			from stage in medium.EducationMediumStages.DefaultIfEmpty()
+			from standard in stage.Standards.DefaultIfEmpty()
+			from division in standard.Divisions.DefaultIfEmpty()
+			where (!mediumId.HasValue || medium.Id == mediumId)
+				&& (!classId.HasValue || standard.Id == classId)
+				&& (!divisionId.HasValue || division.Id == divisionId)
+			select new AcademicAudiencePlacement(board.Id, (Guid?)medium.Id, (Guid?)stage.Id,
+				(Guid?)standard.Id, (Guid?)division.Id));
+
 	}
 }
 

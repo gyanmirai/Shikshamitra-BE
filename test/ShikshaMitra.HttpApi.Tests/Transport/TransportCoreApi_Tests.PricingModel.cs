@@ -137,12 +137,15 @@ public partial class TransportCoreApi_Tests
 			using var unit = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var route = TransportRoute.CreatePlanningDraft(Guid.NewGuid(), tenantId, mediumId,
 				UniqueName("Draft route"), UniqueName("DRAFT"), null, "Start", "End");
+			route.SetAcademicYear(yearId);
 			await services.ServiceProvider.GetRequiredService<IRepository<TransportRoute, Guid>>().InsertAsync(route);
 			var member = new TransportMember(Guid.NewGuid(), tenantId, mediumId, TransportMemberType.Student,
 				Guid.NewGuid(), null, "Synthetic student", null, null, null, null, null, null, null);
+			member.SetAcademicYear(yearId);
 			await services.ServiceProvider.GetRequiredService<IRepository<TransportMember, Guid>>().InsertAsync(member);
 			var assignment = new TransportMemberRouteAssignment(Guid.NewGuid(), tenantId, mediumId, member.Id,
 				route.Id, Guid.NewGuid(), null, DateTime.UtcNow, 800m, null);
+			assignment.SetAcademicYear(yearId);
 			assignment.RecordPricingVersion(saved.Current!.Id, "Monthly", null);
 			await services.ServiceProvider.GetRequiredService<IRepository<TransportMemberRouteAssignment, Guid>>().InsertAsync(assignment);
 			await unit.CompleteAsync();

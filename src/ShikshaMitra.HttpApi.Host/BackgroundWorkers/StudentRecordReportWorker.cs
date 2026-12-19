@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using ShikshaMitra.Students.Records;
+using ShikshaMitra.Transport;
 using Volo.Abp.BackgroundWorkers;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
@@ -24,7 +25,7 @@ public class StudentRecordReportWorker : AsyncPeriodicBackgroundWorkerBase
 		var provider = context.ServiceProvider;
 		var repo = provider.GetRequiredService<IRepository<StudentRecordReportJob, Guid>>();
 		var uows = provider.GetRequiredService<IUnitOfWorkManager>();
-		List<(Guid Id, Guid? TenantId)> due;
+		List<(Guid Id, Guid? TenantId, string ReportType)> due;
 		try
 		{
 			using (var read = uows.Begin(requiresNew: true, isTransactional: false))
@@ -32,8 +33,8 @@ public class StudentRecordReportWorker : AsyncPeriodicBackgroundWorkerBase
 			{
 				var now = DateTimeOffset.UtcNow; var query = await repo.GetQueryableAsync();
 				var rows = await provider.GetRequiredService<IAsyncQueryableExecuter>().ToListAsync(query.Where(x => x.ExpiresAt > now &&
-					(x.Status == "Queued" || (x.Status == "Generating" && x.LeaseUntil <= now))).OrderBy(x => x.CreationTime).Select(x => new { x.Id, x.TenantId }).Take(10));
-				due = rows.Select(x => (x.Id, x.TenantId)).ToList(); await read.CompleteAsync();
+					(x.Status == "Queued" || (x.Status == "Generating" && x.LeaseUntil <= now))).OrderBy(x => x.CreationTime).Select(x => new { x.Id, x.TenantId, x.ReportType }).Take(10));
+				due = rows.Select(x => (x.Id, x.TenantId, x.ReportType)).ToList(); await read.CompleteAsync();
 			}
 		}
 		catch (Exception error) when (IsTransientDatabaseFailure(error))
@@ -48,7 +49,10 @@ public class StudentRecordReportWorker : AsyncPeriodicBackgroundWorkerBase
 			try
 			{
 				using var tenant = provider.GetRequiredService<ICurrentTenant>().Change(item.TenantId);
-				await provider.GetRequiredService<StudentRecordReportRunner>().RunAsync(item.Id);
+				if (item.ReportType.StartsWith(TransportReportWorkspaceConstants.JobPrefix, StringComparison.Ordinal))
+					await provider.GetRequiredService<TransportReportRunner>().RunAsync(item.Id);
+				else
+					await provider.GetRequiredService<StudentRecordReportRunner>().RunAsync(item.Id);
 			}
 			catch (Exception error) { provider.GetRequiredService<ILogger<StudentRecordReportWorker>>().LogError(error, "Report job {JobId} failed.", item.Id); }
 		}

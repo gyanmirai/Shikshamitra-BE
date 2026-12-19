@@ -22,8 +22,8 @@ public sealed record TransportAttendanceDetailDto(
 
 public sealed class MarkTransportAttendanceDto
 {
-	[Required, StringLength(40)]
-	public string Version { get; set; } = string.Empty;
+	[StringLength(40)]
+	public string? Version { get; set; }
 	public Guid MemberId { get; set; }
 	[Required]
 	public Guid? StopId { get; set; }
@@ -35,13 +35,14 @@ public sealed class MarkTransportAttendanceDto
 
 public sealed class CloseTransportAttendanceDto
 {
-	[Required, StringLength(40)]
-	public string Version { get; set; } = string.Empty;
+	[StringLength(40)]
+	public string? Version { get; set; }
 	public bool BusChecked { get; set; }
 }
 
 public interface ITransportAttendanceAppService
 {
+	Task<Guid[]> GetYearsAsync();
 	Task<TransportAttendanceDayDto> GetDayAsync(TransportAttendanceScope input);
 	Task<TransportAttendanceDetailDto> GetTripAsync(TransportAttendanceScope input, Guid tripId);
 	Task<TransportAttendanceDetailDto> StartAsync(TransportAttendanceScope input, Guid tripId);

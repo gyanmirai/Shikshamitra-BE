@@ -18,7 +18,7 @@ public partial class TransportCoreApi_Tests
 {
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Vehicle_Registration_Reuses_Providers_Only_Within_The_Academic_Medium()
+	public async Task Vehicle_Registration_Reuses_Providers_Within_The_Academic_Year()
 	{
 		var mediumId = Factory.SeededMediumId;
 		var anotherMediumId = await GetOtherMediumIdAsync(mediumId);
@@ -64,12 +64,12 @@ public partial class TransportCoreApi_Tests
 		pageOne.Data.Items.Single().Id.ShouldBe(created.TransportProviderId!.Value);
 		pageTwo.Data!.Items.Single().Name.ShouldBe(third.TransportProviderName);
 
-		var isolated = await GetAndReadAsync<Result<PagedResultDto<TransportProviderDto>>>(ProviderLookupPath(anotherMediumId, prefix));
-		isolated.Data!.TotalCount.ShouldBe(0);
+		var shared = await GetAndReadAsync<Result<PagedResultDto<TransportProviderDto>>>(ProviderLookupPath(anotherMediumId, prefix));
+		shared.Data!.TotalCount.ShouldBe(2);
 		var otherMediumInput = RegistrationInput(await GetVehicleSetupAsync(anotherMediumId));
 		otherMediumInput.TransportProviderName = input.TransportProviderName;
 		var separateProvider = (await PostAndReadAsync<Result<TransportVehicleDto>>(VehicleRegistrationPath(anotherMediumId), otherMediumInput)).Data!;
-		separateProvider.TransportProviderId.ShouldNotBe(created.TransportProviderId);
+		separateProvider.TransportProviderId.ShouldBe(created.TransportProviderId);
 		separateProvider.TransportProviderName.ShouldBe(created.TransportProviderName);
 
 		var list = await GetAndReadAsync<Result<PagedResultDto<TransportVehicleDto>>>(

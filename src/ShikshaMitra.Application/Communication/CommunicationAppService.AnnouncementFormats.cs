@@ -5,7 +5,9 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using ShikshaMitra.Common.Files;
 using ShikshaMitra.Communication;
+using Volo.Abp;
 using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Application.Communication;
@@ -17,12 +19,14 @@ public partial class CommunicationAppService
 	public async Task<List<AnnouncementFormatPreviewDto>> PreviewAnnouncementFormatsAsync(Guid academicYearId,
 		AnnouncementFormatPreviewInput input)
 	{
-		await RequireAcademicAudienceLookupAsync(academicYearId);
+		await CheckPolicyAsync(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
+		await RequireCampaignAcademicYearAsync(academicYearId);
 		ValidateAnnouncementFormatSelection(input.Channels, input.ChannelFormats);
 
 		var message = AnnouncementFormatRenderer.PlainMessage(input.Message ?? string.Empty);
 		var values = new AnnouncementFormatValues(input.Title ?? string.Empty, message, NormalizeAnnouncementLink(input.LinkUrl),
-			input.StartDate, input.EndDate, "Aarav Shah", AnnouncementSchoolTimeZone);
+			input.StartDate, input.EndDate, "Aarav Shah", AnnouncementSchoolTimeZone,
+			Personalization: AnnouncementFormatRenderer.StudentPreviewFields, HasDocuments: input.HasDocuments);
 
 		return input.Channels.Select(channel => AnnouncementFormatRenderer.Render(channel,
 			input.ChannelFormats.Find(format => format.Channel == channel), values, preview: true, requireContent: false)).ToList();
@@ -55,7 +59,8 @@ public partial class CommunicationAppService
 			return Serialize(input.AudienceDefinition);
 		ValidateAnnouncementFormatSelection(input.Channels, formats);
 		var values = new AnnouncementFormatValues(input.Title, AnnouncementFormatRenderer.PlainMessage(input.Body),
-			NormalizeAnnouncementLink(input.LinkUrl), input.ScheduledAt, input.DueAt, "Aarav Shah", AnnouncementSchoolTimeZone);
+			NormalizeAnnouncementLink(input.LinkUrl), input.ScheduledAt, input.DueAt, "Aarav Shah", AnnouncementSchoolTimeZone,
+			Personalization: AnnouncementFormatRenderer.ValidationFields, HasDocuments: input.Attachments.Count > 0);
 		ValidateRenderedAnnouncementFormats(input.Channels, formats, values, requireContent: false);
 
 		// The existing campaign JSON document stores announcement-specific composition options.
@@ -84,5 +89,29 @@ public partial class CommunicationAppService
 		return document.RootElement.ValueKind == JsonValueKind.Object &&
 			document.RootElement.TryGetProperty(AnnouncementFormatsKey, out var formats)
 			? formats.Deserialize<List<AnnouncementChannelFormatDto>>(JsonOptions) : null;
+	}
+
+	private async Task<IReadOnlyList<FileDownloadResult>> LoadAnnouncementEmailDocumentsAsync(
+		IReadOnlyList<CommunicationAttachmentDto> attachments)
+	{
+		if (attachments.Count == 0) return [];
+		const string storedFilePrefix = "/api/files/";
+		var files = LazyServiceProvider.LazyGetRequiredService<IFileStorageAppService>();
+		var documents = new List<FileDownloadResult>(attachments.Count);
+		foreach (var attachment in attachments)
+		{
+			if (attachment?.Url?.StartsWith(storedFilePrefix, StringComparison.Ordinal) != true ||
+				string.IsNullOrWhiteSpace(attachment.Name) || attachment.Name.Any(character => char.IsControl(character) || character is '/' or '\\'))
+				throw new BusinessException("Communication:AnnouncementAttachmentInvalid");
+			var fileName = Uri.UnescapeDataString(attachment.Url[storedFilePrefix.Length..]);
+			if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains("..", StringComparison.Ordinal) ||
+				fileName.Any(character => character is '/' or '\\' or '?' or '#' || char.IsControl(character)))
+				throw new BusinessException("Communication:AnnouncementAttachmentInvalid");
+			var file = await files.GetAsync(fileName);
+			if (file.Content.Length is 0 or > 5 * 1024 * 1024)
+				throw new BusinessException("Communication:AnnouncementAttachmentInvalid");
+			documents.Add(file with { FileName = attachment.Name });
+		}
+		return documents;
 	}
 }

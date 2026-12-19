@@ -116,10 +116,11 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		await CheckCreatePolicyAsync();
 		if (input.Features?.Count > 0) await FeatureQuery.LockCatalogueAsync(CurrentTenant.Id);
 		var rules = await LazyServiceProvider.LazyGetRequiredService<InstituteFieldFormattingStore>().GetAsync("rooms");
-		input.RoomName = InstituteFieldFormattingCatalog.Required(rules, "roomName", input.RoomName, RoomConsts.MaxRoomNameLength);
+		input.RoomName = InstituteFieldFormattingCatalog.Required(rules, "roomName", input.RoomName, RoomConsts.MaxRoomNameLength).Trim();
 		var building = await Capacity.LockBuildingAsync(input.BuildingId);
 		var floor = await ValidateFloorBelongsToBuildingAsync(input.FloorId, input.BuildingId);
 		var roomType = await _roomTypeRepository.GetAsync(input.RoomTypeId);
+		await EnsureRoomNameAvailableAsync(input.BuildingId, input.RoomName);
 		await Capacity.EnsureRoomSpaceAsync(floor);
 
 		var room = ObjectMapper.Map<CreateUpdateRoomDto, Room>(input);
@@ -149,6 +150,9 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		var previousCapacity = room.Capacity;
 		var floor = await ValidateFloorBelongsToBuildingAsync(input.FloorId, input.BuildingId);
 		var roomType = await _roomTypeRepository.GetAsync(input.RoomTypeId);
+		input.RoomName = input.RoomName.Trim();
+		if (room.BuildingId != input.BuildingId || !string.Equals(room.RoomName.Trim(), input.RoomName, StringComparison.OrdinalIgnoreCase))
+			await EnsureRoomNameAvailableAsync(input.BuildingId, input.RoomName, id);
 		await Capacity.EnsureRoomSpaceAsync(floor, id);
 		if (room.BuildingId != input.BuildingId || room.FloorId != input.FloorId)
 			room.SetFloorSortOrder(null);
@@ -169,6 +173,17 @@ public partial class RoomAppService : CrudAppService<Room, RoomDto, Guid, GetRoo
 		dto.RoomTypeName = roomType.RoomTypeName;
 
 		return dto;
+	}
+
+	private async Task EnsureRoomNameAvailableAsync(Guid buildingId, string name, Guid? excludedId = null)
+	{
+		var tenantId = CurrentTenant.Id;
+		var query = await Repository.GetQueryableAsync();
+		var names = await AsyncExecuter.ToListAsync(query
+			.Where(room => room.TenantId == tenantId && room.BuildingId == buildingId && room.Id != excludedId)
+			.Select(room => room.RoomName));
+		if (names.Any(existing => string.Equals(existing.Trim(), name, StringComparison.OrdinalIgnoreCase)))
+			throw new BusinessException(RoomsManagementErrorCodes.DuplicateRoomName).WithData("name", name);
 	}
 
 	public async Task<ListResultDto<RoomFeatureDto>> GetFeaturesAsync()

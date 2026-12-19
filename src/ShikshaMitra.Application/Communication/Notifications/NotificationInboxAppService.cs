@@ -31,12 +31,14 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 {
 	private const string StoredFilePrefix = "/api/files/";
 	private static readonly JsonSerializerOptions AttachmentJsonOptions = new(JsonSerializerDefaults.Web);
+	private Dictionary<string, string>? _categories;
 
 	private sealed class OwnedItem
 	{
 		public required NotificationInboxItem Item { get; init; }
 		public required string EventKey { get; init; }
 		public Guid? CampaignId { get; init; }
+		public CommunicationImportanceLevel? AnnouncementPriority { get; init; }
 	}
 
 	private sealed class InboxEntry
@@ -48,6 +50,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		public bool RequiresReview { get; init; }
 		public bool HasAnnouncementDocuments { get; init; }
 		public bool RequiresAcknowledgement { get; init; }
+		public CommunicationImportanceLevel? AnnouncementPriority { get; init; }
 	}
 
 	public virtual async Task<PagedResultDto<NotificationInboxItemDto>> GetListAsync(GetNotificationInboxInput input, CancellationToken cancellationToken = default)
@@ -155,7 +158,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		return Map(entry);
 	}
 
-	private static NotificationInboxItemDto Map(InboxEntry entry)
+	private NotificationInboxItemDto Map(InboxEntry entry)
 	{
 		var row = entry.Item;
 		var studentSource = row.StudentId.HasValue && StudentNotificationEventKeys.IsSource(row.SourceType);
@@ -167,6 +170,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		var isDigest = entry.EventKey == StudentNotificationEventKeys.LowAttendanceDigest &&
 			row.SourceType == StudentNotificationEventKeys.DigestSource;
 		var isLifecycle = StudentLifecycleNotificationRecords.SourceFor(entry.EventKey) == row.SourceType;
+		var isDirectNotice = !row.DispatchId.HasValue && row.SourceType is
+			NotificationInboxItem.AnnouncementSource or NotificationInboxItem.SchoolScheduleSource;
 		var link = entry.HasAnnouncementDocuments
 			? $"/dashboard?openNotifications=1&announcementDocuments={row.Id:D}"
 			: SafeLink(row.RelativeLink);
@@ -174,6 +179,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 			row.AcknowledgedAt, entry.RequiresReview, entry.RequiresAcknowledgement)
 		{
 			HasAnnouncementDocuments = entry.HasAnnouncementDocuments,
+			Category = isDirectNotice ? row.SourceType : GetCategory(entry.EventKey),
+			AnnouncementPriority = entry.AnnouncementPriority?.ToString(),
 			SourceType = studentSource || isLifecycle || financeSource ? row.SourceType : null,
 			SourceId = studentSource || isLifecycle || financeSource ? row.SourceId : null,
 			StudentId = studentSource || financeSource ? row.StudentId : null,
@@ -187,6 +194,17 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		};
 	}
 
+	private string? GetCategory(string eventKey)
+	{
+		_categories ??= LazyServiceProvider.LazyGetRequiredService<IEnumerable<INotificationEventDefinitionProvider>>()
+			.SelectMany(provider => provider.GetAll())
+			.GroupBy(definition => definition.EventKey, StringComparer.Ordinal)
+			.Select(group => new { group.Key, Categories = group.Select(NotificationPreferenceAppService.CategoryKey).Distinct(StringComparer.Ordinal).ToArray() })
+			.Where(group => group.Categories.Length == 1)
+			.ToDictionary(group => group.Key, group => group.Categories[0], StringComparer.Ordinal);
+		return _categories.GetValueOrDefault(eventKey);
+	}
+
 	private async Task<IQueryable<InboxEntry>> WithActionsAsync(IQueryable<OwnedItem> items)
 	{
 		var plans = await lessonPlans.GetQueryableAsync();
@@ -197,6 +215,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 		{
 			Item = x.Item,
 			EventKey = x.EventKey,
+			AnnouncementPriority = x.AnnouncementPriority,
 			AttendanceDate = x.Item.SourceType == StudentNotificationEventKeys.AttendanceSource && x.Item.StudentId.HasValue
 				? days.Where(day => day.Id == x.Item.SourceId && day.TenantId == x.Item.TenantId && day.IsSubmitted && !day.IsDeleted)
 					.Select(day => (DateTime?)day.Date).FirstOrDefault()
@@ -243,7 +262,8 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				!revision.IsDeleted &&
 				((item.SourceType != StudentNotificationEventKeys.AttendanceSource && item.SourceType != StudentNotificationEventKeys.LeaveSource &&
 					item.SourceType != FinanceNotificationEventKeys.PaymentSource && item.SourceType != FinanceNotificationEventKeys.FeeSource &&
-					item.SourceType != TransportNotificationEventKeys.Source) ||
+					item.SourceType != TransportNotificationEventKeys.Source && item.SourceType != TransportNotificationEventKeys.MemberSource &&
+					item.SourceType != TransportNotificationEventKeys.AttendanceSource && item.SourceType != TransportNotificationEventKeys.FeeSource) ||
 					(owner.IsVerifiedPortalAccount && revision.RecipientKind == "Guardian")) &&
 				(item.SourceType != FinanceNotificationEventKeys.PaymentSource ||
 					(revision.EventKey == FinanceNotificationEventKeys.ReceiptIssued ? canViewReceipts : canViewPayments)) &&
@@ -253,7 +273,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				(item.SourceType == NotificationCampaignTypes.AcademicTemplateTestSource ? !item.StudentId.HasValue :
 				 revision.IsPublished && (revision.RecipientKind == "Guardian" ? item.StudentId.HasValue && guardians.Contains(item.StudentId.Value) :
 				 revision.RecipientKind == "StudentAccount" ? item.StudentId.HasValue && self.Contains(item.StudentId.Value) : true))
-			select new OwnedItem { Item = item, EventKey = revision.EventKey, CampaignId = dispatch.CampaignId };
+			select new OwnedItem { Item = item, EventKey = revision.EventKey, CampaignId = dispatch.CampaignId, AnnouncementPriority = null };
 
 		var announcements = from item in ownerItems
 			join campaign in await campaigns.GetQueryableAsync() on item.SourceId equals campaign.Id
@@ -263,7 +283,11 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				(!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
 					(item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
 					 item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
-			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.AnnouncementSource, CampaignId = campaign.Id };
+			select new OwnedItem
+			{
+				Item = item, EventKey = NotificationInboxItem.AnnouncementSource, CampaignId = campaign.Id,
+				AnnouncementPriority = campaign.ImportanceLevel
+			};
 		var scheduleNotices = from item in ownerItems
 			join schedule in await schedules.GetQueryableAsync() on item.SourceId equals schedule.Id
 			where item.DispatchId == null && item.SourceType == NotificationInboxItem.SchoolScheduleSource &&
@@ -271,7 +295,7 @@ public class NotificationInboxAppService(NotificationSelfIdentity identity, Noti
 				(!item.StudentId.HasValue || owner.IsVerifiedPortalAccount &&
 					(item.ContextKey == "student" && self.Contains(item.StudentId.Value) ||
 					 item.ContextKey == "guardian" && guardians.Contains(item.StudentId.Value)))
-			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null };
+			select new OwnedItem { Item = item, EventKey = NotificationInboxItem.SchoolScheduleSource, CampaignId = null, AnnouncementPriority = null };
 
 		return dispatchedItems.Concat(announcements).Concat(scheduleNotices);
 	}

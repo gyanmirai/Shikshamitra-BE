@@ -13,6 +13,12 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 		CommunicationChannelType channel, string language)
 	{
 		if (!string.Equals(language, "en", StringComparison.OrdinalIgnoreCase)) throw new BusinessException(NotificationErrorCodes.TemplateInvalid);
+		if (definition.EventKey == SchoolScheduleNotificationSource.Event)
+		{
+			const string scheduleSubject = "School schedule notice";
+			const string scheduleBody = "{{schedule_title}}: {{schedule_action}}. Starts {{schedule_start}}.";
+			return new(scheduleSubject, channel == CommunicationChannelType.Email ? $"<p>{scheduleBody}</p>" : scheduleBody);
+		}
 		var action = definition.EventKey.Split('.')[^1];
 		var title = Words().Replace(action, "$1 $2");
 		var subject = definition.EventKey switch
@@ -31,6 +37,29 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 			StudentNotificationEventKeys.ParentRegistrationReadyForReview => "Registration ready for review",
 			StudentNotificationEventKeys.OnboardingCaseReady => "Student setup ready",
 			StudentNotificationEventKeys.OnboardingLoginDeliveryFailed => "Login email needs follow-up",
+			TransportNotificationEventKeys.Submitted => "Transport request received",
+			TransportNotificationEventKeys.ReviewRequested => "Transport request awaiting review",
+			TransportNotificationEventKeys.OnHold => "Transport request on hold",
+			TransportNotificationEventKeys.Cancelled => "Transport request cancelled",
+			TransportNotificationEventKeys.RouteAssigned => "Student route assigned",
+			TransportNotificationEventKeys.StopChanged => "Transport stop changed",
+			TransportNotificationEventKeys.MembershipActivated => "Transport membership activated",
+			TransportNotificationEventKeys.MembershipEnded => "Transport membership ended",
+			TransportNotificationEventKeys.RouteCreated => "New transport route created",
+			TransportNotificationEventKeys.RoutePublished => "Transport route published",
+			TransportNotificationEventKeys.StopCreated => "New transport stop created",
+			TransportNotificationEventKeys.RouteStopAdded => "Stop added to your route",
+			TransportNotificationEventKeys.ConductorAssigned => "Transport route assigned to conductor",
+			TransportNotificationEventKeys.StaffAdded => "Transport staff enrolled",
+			TransportNotificationEventKeys.VehicleRegistered => "Transport vehicle registered",
+			TransportNotificationEventKeys.ComplianceExpiring => "Vehicle compliance expires soon",
+			TransportNotificationEventKeys.ComplianceExpired => "Vehicle compliance expired",
+			TransportNotificationEventKeys.Boarded => "Student boarded transport",
+			TransportNotificationEventKeys.DroppedOff => "Student dropped off",
+			TransportNotificationEventKeys.DidNotRide => "Student did not ride",
+			TransportNotificationEventKeys.AttendanceCorrected => "Transport attendance corrected",
+			TransportNotificationEventKeys.FeeApplied => "Transport fee applied",
+			TransportNotificationEventKeys.FeeActionRequired => "Transport fee needs review",
 			TransportNotificationEventKeys.DriverAssigned => "Transport route assigned",
 			TransportNotificationEventKeys.MaintenanceRecorded => "Vehicle maintenance recorded",
 			TransportNotificationEventKeys.Approved => "Transport request approved",
@@ -44,6 +73,29 @@ public sealed partial class NotificationDefaultTemplateFactory : ITransientDepen
 		};
 		var message = (recipientKind, definition.EventKey) switch
 		{
+			(_, TransportNotificationEventKeys.Submitted) => "The school has received your child’s transport request.",
+			(_, TransportNotificationEventKeys.ReviewRequested) => "A transport request has been submitted and needs review.",
+			(_, TransportNotificationEventKeys.OnHold) => "Your child’s transport request is on hold. Contact the transport office for details.",
+			(_, TransportNotificationEventKeys.Cancelled) => "Your child’s transport request has been cancelled.",
+			(_, TransportNotificationEventKeys.RouteAssigned) => "Your child has been assigned to a transport route. Contact the school for pickup and drop-off details.",
+			(_, TransportNotificationEventKeys.StopChanged) => "Your child’s approved transport route or stop has changed. Contact the school for the updated arrangements.",
+			(_, TransportNotificationEventKeys.MembershipActivated) => "Your child’s transport membership has been activated.",
+			(_, TransportNotificationEventKeys.MembershipEnded) => "Your child’s transport membership has ended.",
+			(_, TransportNotificationEventKeys.RouteCreated) => "A transport route has been created. Review it in Transport.",
+			(_, TransportNotificationEventKeys.RoutePublished) => "A transport route and its schedules have been published.",
+			(_, TransportNotificationEventKeys.StopCreated) => "A new transport stop has been created.",
+			(_, TransportNotificationEventKeys.RouteStopAdded) => "A stop has been added to your assigned route. Review the updated schedule.",
+			(_, TransportNotificationEventKeys.ConductorAssigned) => "You have been assigned to a transport route as its conductor.",
+			(_, TransportNotificationEventKeys.StaffAdded) => "You have been enrolled in the school's transport staff. Contact the transport office for your responsibilities.",
+			(_, TransportNotificationEventKeys.VehicleRegistered) => "A new transport vehicle has been registered.",
+			(_, TransportNotificationEventKeys.ComplianceExpiring) => "The {{certificate_type}} certificate for vehicle {{vehicle_number}} expires on {{expiry_date}}. Review fleet compliance.",
+			(_, TransportNotificationEventKeys.ComplianceExpired) => "The {{certificate_type}} certificate for vehicle {{vehicle_number}} expired on {{expiry_date}}. Review fleet compliance.",
+			(_, TransportNotificationEventKeys.Boarded) => "Your child has boarded the scheduled transport trip.",
+			(_, TransportNotificationEventKeys.DroppedOff) => "Your child has been marked as dropped off from the scheduled transport trip.",
+			(_, TransportNotificationEventKeys.DidNotRide) => "Your child was marked as not riding the scheduled transport trip.",
+			(_, TransportNotificationEventKeys.AttendanceCorrected) => "A transport attendance entry for your child was corrected. Contact the school to confirm the updated status.",
+			(_, TransportNotificationEventKeys.FeeApplied) => "The approved transport fee has been added to your child’s Finance fee structure.",
+			(_, TransportNotificationEventKeys.FeeActionRequired) => "A transport fee could not be applied. Review the approved request and Finance fee configuration.",
 			(_, TransportNotificationEventKeys.DriverAssigned) => "You have been assigned to a transport route. Contact the transport office for your schedule.",
 			(_, TransportNotificationEventKeys.MaintenanceRecorded) => "A maintenance record has been added for your assigned vehicle. Contact the transport office for details.",
 			(_, TransportNotificationEventKeys.Approved) => "Your child’s transport request has been approved. Contact the school for route and pickup details.",

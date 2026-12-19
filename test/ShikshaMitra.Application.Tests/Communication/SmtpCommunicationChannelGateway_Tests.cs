@@ -3,6 +3,7 @@ using System.Net.Mail;
 using System.Threading.Tasks;
 using NSubstitute;
 using NSubstitute.ExceptionExtensions;
+using ShikshaMitra.Common.Files;
 using ShikshaMitra.Communication;
 using Shouldly;
 using Volo.Abp.Emailing;
@@ -66,6 +67,30 @@ public class SmtpCommunicationChannelGateway_Tests
 	}
 
 	[Fact]
+	public async Task Email_with_announcement_documents_sends_the_files_as_attachments()
+	{
+		var sender = Substitute.For<IEmailSender>();
+		var received = false;
+		sender.SendAsync(Arg.Do<MailMessage>(message =>
+		{
+			message.To[0].Address.ShouldBe("test@example.invalid");
+			message.Body.ShouldBe("See attached documents.");
+			message.Attachments.Count.ShouldBe(1);
+			message.Attachments[0].Name.ShouldBe("Circular.pdf");
+			message.Attachments[0].ContentType.MediaType.ShouldBe("application/pdf");
+			message.Attachments[0].ContentStream.Length.ShouldBe(3);
+			received = true;
+		})).Returns(Task.CompletedTask);
+		var result = await new SmtpCommunicationChannelGateway(sender).SendAsync(new()
+		{
+			Destination = "test@example.invalid", Subject = "School circular", Body = "See attached documents.",
+			Attachments = [new FileDownloadResult([1, 2, 3], "application/pdf", "Circular.pdf")]
+		});
+		received.ShouldBeTrue();
+		result.Status.ShouldBe(CommunicationDeliveryStatus.Sent);
+	}
+
+	[Fact]
 	public async Task Transport_failure_is_recorded_without_exposing_provider_details()
 	{
 		var sender = Substitute.For<IEmailSender>();
@@ -95,6 +120,7 @@ public class SmtpCommunicationChannelGateway_Tests
 		CommunicationCampaignDeliveryStatusResolver.Resolve([CommunicationDeliveryStatus.Sent]).ShouldBe(CommunicationCampaignStatus.Sent);
 		CommunicationCampaignDeliveryStatusResolver.Resolve([CommunicationDeliveryStatus.Queued]).ShouldBe(CommunicationCampaignStatus.Queued);
 		CommunicationCampaignDeliveryStatusResolver.Resolve([CommunicationDeliveryStatus.Failed]).ShouldBe(CommunicationCampaignStatus.Failed);
+		CommunicationCampaignDeliveryStatusResolver.Resolve([CommunicationDeliveryStatus.UnknownAcceptance]).ShouldBe(CommunicationCampaignStatus.Failed);
 		CommunicationCampaignDeliveryStatusResolver.Resolve([CommunicationDeliveryStatus.Sent, CommunicationDeliveryStatus.Failed]).ShouldBe(CommunicationCampaignStatus.PartiallyFailed);
 	}
 }

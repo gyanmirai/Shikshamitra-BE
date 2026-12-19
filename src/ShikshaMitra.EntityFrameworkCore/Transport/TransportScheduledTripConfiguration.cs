@@ -11,6 +11,7 @@ public class TransportScheduledTripConfiguration : IEntityTypeConfiguration<Tran
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportScheduledTrips", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportScheduledTrip_TenantYear");
 		builder.Property(trip => trip.Name).HasMaxLength(100).IsRequired();
 		builder.Property(trip => trip.Direction).HasMaxLength(6).IsRequired();
 		builder.Property(trip => trip.LegacyDirection).HasMaxLength(6);

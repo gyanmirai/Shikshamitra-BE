@@ -36,6 +36,7 @@ public class AnnouncementAutoAudienceDto
 {
 	public List<string> Roles { get; set; } = new();
 	public string StaffType { get; set; } = "All";
+	public List<Guid> StaffRoleIds { get; set; } = new();
 	public List<Guid> BoardIds { get; set; } = new();
 	public List<Guid> MediumIds { get; set; } = new();
 	public List<Guid> OrganizationIds { get; set; } = new();
@@ -152,6 +153,7 @@ public class CommunicationCampaignDto : EntityDto<Guid>
 	public string? AnnouncementTypeName { get; set; }
 	public Dictionary<Guid, string> GroupNames { get; set; } = [];
 	public bool CanEditAnnouncement { get; set; }
+	public bool CanManageAnnouncement { get; set; }
 
 	public Guid? AcademicMediumId { get; set; }
 	public Guid? AcademicYearId { get; set; }
@@ -188,7 +190,17 @@ public class CommunicationCampaignDto : EntityDto<Guid>
 	public int QueuedCount { get; set; }
 	public int DeliveredCount { get; set; }
 	public int FailedCount { get; set; }
+	public AnnouncementReceiptSummaryDto? AnnouncementReceiptSummary { get; set; }
 	public DateTime CreationTime { get; set; }
+}
+
+public sealed class AnnouncementReceiptSummaryDto
+{
+	public int RecipientCount { get; set; }
+	public int InAppSentCount { get; set; }
+	public int EmailSentCount { get; set; }
+	public int ReadCount { get; set; }
+	public int AcknowledgedCount { get; set; }
 }
 
 public class GetCommunicationCampaignListRequestDto : PagedAndSortedResultRequestDto
@@ -468,6 +480,7 @@ public class CommunicationRecipientSnapshotDto : EntityDto<Guid>
 public class DeliveryAttemptDto : EntityDto<Guid>
 {
 	public Guid CampaignId { get; set; }
+	public DateTime CreationTime { get; set; }
 	public Guid? RecipientSnapshotId { get; set; }
 	public CommunicationChannelType Channel { get; set; }
 	public string Destination { get; set; } = string.Empty;
@@ -489,8 +502,13 @@ public class GetDeliveryAttemptListRequestDto : PagedAndSortedResultRequestDto
 {
 	public Guid? AcademicYearId { get; set; }
 	public Guid? CampaignId { get; set; }
+	[StringLength(200)]
+	public string? Search { get; set; }
 	public CommunicationChannelType? Channel { get; set; }
 	public CommunicationDeliveryStatus? Status { get; set; }
+	public DateOnly? FromDate { get; set; }
+	public DateOnly? ToDate { get; set; }
+	public CommunicationDeliveryOutcome? Outcome { get; set; }
 }
 
 public class CommunicationReplyDto : EntityDto<Guid>

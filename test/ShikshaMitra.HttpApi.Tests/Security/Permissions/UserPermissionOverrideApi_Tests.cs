@@ -55,6 +55,29 @@ public partial class PermissionConsistencyApi_Tests
         await AssertRealCheckerAsync(user, role, derived, false);
     }
 
+    [Fact]
+    public async Task Announcement_add_grants_publish_without_granting_delete_and_send_denial_still_applies()
+    {
+        var (role, user) = await CreateTargetAsync();
+        const string add = "Communication.Announcements.Add";
+        const string send = "Communication.Announcements.Send";
+        const string delete = "Communication.Announcements.Delete";
+        await GrantActionVisibilityAsync(Url("R", role), add, send);
+        await SetAsync(Url("R", role), (add, true));
+
+        await AssertRealCheckerAsync(user, role, add, true);
+        await AssertRealCheckerAsync(user, role, send, true);
+        await AssertRealCheckerAsync(user, role, delete, false);
+
+        await SetOverridesAsync(user, (send, "deny"));
+        await AssertRealCheckerAsync(user, role, add, true);
+        await AssertRealCheckerAsync(user, role, send, false);
+        await SetOverridesAsync(user, (send, "inherit"), (add, "deny"));
+        await AssertRealCheckerAsync(user, role, send, false);
+        await SetOverridesAsync(user, (add, "inherit"));
+        await AssertRealCheckerAsync(user, role, send, true);
+    }
+
     [Theory]
     [InlineData("Unknown.Future.Permission", "deny")]
     [InlineData("HR.Employee.EmployeeList.View", "invalid")]

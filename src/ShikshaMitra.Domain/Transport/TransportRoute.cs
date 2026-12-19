@@ -14,6 +14,14 @@ public class TransportRoute : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	private const string PlanningEndpointsKey = "PlanningRouteEndpoints";
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
+	public Guid? AcademicYearId { get; private set; }
+
+	public void SetAcademicYear(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty || (AcademicYearId.HasValue && AcademicYearId != academicYearId))
+			throw new ArgumentException("The academic year is invalid or has already been assigned.", nameof(academicYearId));
+		AcademicYearId = academicYearId;
+	}
 	public string RouteName { get; private set; } = string.Empty;
 	public string RouteCode { get; private set; } = string.Empty;
 	public string RouteType { get; private set; } = string.Empty;

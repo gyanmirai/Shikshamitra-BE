@@ -19,6 +19,8 @@ using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Students;
 using ShikshaMitra.Students.StudentEnrollments.Admissions;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.TenantSettings.Standards;
@@ -63,7 +65,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Stops_Should_Create_List_Update_Status_And_Filter_By_Academic_Medium()
+	public async Task Stops_Should_Create_List_Update_Status_And_Share_Within_Academic_Year()
 	{
 		var mediumId = Factory.SeededMediumId;
 		var otherMediumId = await GetOtherMediumIdAsync(mediumId);
@@ -74,15 +76,20 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		created.Data!.Status.ShouldBe(TransportRecordStatus.Active);
 
 		var list = await GetAndReadAsync<Result<PagedResultDto<TransportStopDto>>>(
-			$"/api/transport/stops?academicMediumId={mediumId}&pageNumber=1&pageSize=10&search={Uri.EscapeDataString(stopName)}");
+			$"/api/transport/stops?academicYearId={Factory.SeededAcademicYearId}&pageNumber=1&pageSize=10&search={Uri.EscapeDataString(stopName)}");
 
 		list.Data.ShouldNotBeNull();
 		list.Data!.Items.Count(item => item.Id == created.Data.Id).ShouldBe(1);
 
-		var isolatedList = await GetAndReadAsync<Result<PagedResultDto<TransportStopDto>>>(
+		var sharedList = await GetAndReadAsync<Result<PagedResultDto<TransportStopDto>>>(
 			$"/api/transport/stops?academicMediumId={otherMediumId}&pageNumber=1&pageSize=10&search={Uri.EscapeDataString(stopName)}");
 
-		isolatedList.Data.ShouldNotBeNull();
+		sharedList.Data.ShouldNotBeNull();
+		sharedList.Data!.Items.ShouldContain(item => item.Id == created.Data.Id);
+		created.Data.AcademicYearId.ShouldBe(Factory.SeededAcademicYearId);
+		var otherYearId = await CreateOtherTransportYearAsync();
+		var isolatedList = await GetAndReadAsync<Result<PagedResultDto<TransportStopDto>>>(
+			$"/api/transport/stops?academicYearId={otherYearId}&pageNumber=1&pageSize=10&search={Uri.EscapeDataString(stopName)}");
 		isolatedList.Data!.Items.ShouldNotContain(item => item.Id == created.Data.Id);
 
 		var statusResponse = await Client.PutAsJsonAsync(
@@ -515,10 +522,11 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 		var otherMediumOptions = await GetAndReadAsync<Result<List<JsonElement>>>(
 			$"/api/transport/servicing-types/options?academicMediumId={otherMediumId}");
-		otherMediumOptions.Data!.ShouldNotContain(row => row.GetProperty("id").GetGuid() == id);
-		var wrongMedium = await Client.PutAsJsonAsync($"/api/transport/servicing-types/{id}?academicMediumId={otherMediumId}",
+		otherMediumOptions.Data!.ShouldContain(row => row.GetProperty("id").GetGuid() == id);
+		var otherYearId = await CreateOtherTransportYearAsync();
+		var wrongYear = await Client.PutAsJsonAsync($"/api/transport/servicing-types/{id}?academicYearId={otherYearId}",
 			new { name, defaultServiceIntervalDays = 60 }, JsonOptions);
-		wrongMedium.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		wrongYear.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 
 		var clear = await Client.PutAsJsonAsync(rowPath, new { name, defaultServiceIntervalDays = (int?)null }, JsonOptions);
 		clear.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -621,7 +629,9 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		using (currentTenant.Change(tenantId))
 		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{
-			await repository.InsertAsync(new TransportVehicleType(typeId, tenantId, mediumId, name, legacyRange, null));
+			var legacyType = new TransportVehicleType(typeId, tenantId, mediumId, name, legacyRange, null);
+			legacyType.SetAcademicYear(Factory.SeededAcademicYearId);
+			await repository.InsertAsync(legacyType);
 			await uow.CompleteAsync();
 		}
 
@@ -671,7 +681,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Vehicles_Should_Create_List_Detail_Update_Status_And_Filter_By_Academic_Medium()
+	public async Task Vehicles_Should_Create_List_Detail_Update_Status_And_Share_Within_Academic_Year()
 	{
 		var mediumId = Factory.SeededMediumId;
 		var otherMediumId = await GetOtherMediumIdAsync(mediumId);
@@ -688,10 +698,10 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		list.Data.ShouldNotBeNull();
 		list.Data!.Items.Count(row => row.Id == created.Data.Id).ShouldBe(1);
 
-		var isolated = await GetAndReadAsync<Result<PagedResultDto<TransportVehicleDto>>>(
+		var shared = await GetAndReadAsync<Result<PagedResultDto<TransportVehicleDto>>>(
 			$"/api/transport/vehicles?academicMediumId={otherMediumId}&pageNumber=1&pageSize=10&search={registrationNo}");
-		isolated.Data.ShouldNotBeNull();
-		isolated.Data!.Items.ShouldNotContain(row => row.Id == created.Data.Id);
+		shared.Data.ShouldNotBeNull();
+		shared.Data!.Items.ShouldContain(row => row.Id == created.Data.Id);
 
 		var detail = await GetAndReadAsync<Result<TransportVehicleDto>>(
 			$"/api/transport/vehicles/{created.Data.Id}?academicMediumId={mediumId}");
@@ -834,7 +844,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Staff_Should_Create_List_Update_Status_And_Filter_By_Academic_Medium()
+	public async Task Staff_Should_Create_List_Update_Status_And_Share_Within_Academic_Year()
 	{
 		var mediumId = Factory.SeededMediumId;
 		var otherMediumId = await GetOtherMediumIdAsync(mediumId);
@@ -869,10 +879,10 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		list.Data.ShouldNotBeNull();
 		list.Data!.Items.ShouldContain(row => row.Id == created.Data.Id);
 
-		var isolated = await GetAndReadAsync<Result<PagedResultDto<TransportStaffDto>>>(
+		var shared = await GetAndReadAsync<Result<PagedResultDto<TransportStaffDto>>>(
 			$"/api/transport/staff?academicMediumId={otherMediumId}&pageNumber=1&pageSize=10&search={Uri.EscapeDataString(employee.FirstName)}");
-		isolated.Data.ShouldNotBeNull();
-		isolated.Data!.Items.ShouldNotContain(row => row.Id == created.Data.Id);
+		shared.Data.ShouldNotBeNull();
+		shared.Data!.Items.ShouldContain(row => row.Id == created.Data.Id);
 
 		var detail = await GetAndReadAsync<Result<TransportStaffDto>>(
 			$"/api/transport/staff/{created.Data.Id}?academicMediumId={mediumId}");
@@ -1312,7 +1322,7 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Transport_Dashboard_Should_Return_Summary_Alerts_And_Filter_By_Academic_Medium()
+	public async Task Transport_Dashboard_Should_Return_Summary_Alerts_And_Share_Academic_Year()
 	{
 		var mediumId = Factory.SeededMediumId;
 		var otherMediumId = await GetOtherMediumIdAsync(mediumId);
@@ -1354,10 +1364,21 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		alerts.Data.ShouldNotBeNull();
 		alerts.Data!.Items.ShouldContain(row => row.EntityId == unassignedRoute.Id && row.Severity == "High");
 
-		var isolatedSummary = await GetAndReadAsync<Result<TransportDashboardSummaryDto>>(
+		var sharedSummary = await GetAndReadAsync<Result<TransportDashboardSummaryDto>>(
 			$"/api/transport/dashboard/summary?academicMediumId={otherMediumId}&academicYearId={Factory.SeededAcademicYearId}");
-		isolatedSummary.Data.ShouldNotBeNull();
-		isolatedSummary.Data!.RouteCapacityUsage.ShouldNotContain(row => row.RouteId == assignedRoute.Id);
+		sharedSummary.Data.ShouldNotBeNull();
+		sharedSummary.Data!.RouteCapacityUsage.ShouldContain(row => row.RouteId == assignedRoute.Id);
+
+		var overview = await GetAndReadAsync<Result<TransportDashboardOverviewDto>>(
+			$"/api/transport/dashboard/overview?academicMediumId={mediumId}&academicYearId={Factory.SeededAcademicYearId}");
+		overview.Data.ShouldNotBeNull();
+		overview.Data!.Totals.Routes.ShouldBeGreaterThanOrEqualTo(2);
+		overview.Data.Totals.ActiveVehicles.ShouldBeGreaterThanOrEqualTo(1);
+		overview.Data.RouteCapacity.ShouldContain(row => row.RouteId == assignedRoute.Id);
+		var sharedOverview = await GetAndReadAsync<Result<TransportDashboardOverviewDto>>(
+			$"/api/transport/dashboard/overview?academicMediumId={otherMediumId}&academicYearId={Factory.SeededAcademicYearId}");
+		sharedOverview.Data.ShouldNotBeNull();
+		sharedOverview.Data!.RouteCapacity.ShouldContain(row => row.RouteId == assignedRoute.Id);
 	}
 
 	[Fact]
@@ -1763,11 +1784,32 @@ public partial class TransportCoreApi_Tests : ShikshaMitraApiTestBase
 		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
 		{
 			var query = await repository.GetQueryableAsync();
-			var otherMedium = await query.AsNoTracking().FirstOrDefaultAsync(medium => medium.Id != currentMediumId);
-			otherMedium.ShouldNotBeNull("Transport academic-medium isolation test needs at least two seeded education mediums.");
+			var boards = await scope.ServiceProvider.GetRequiredService<IRepository<EducationBoard, Guid>>().GetQueryableAsync();
+			var otherMedium = await (from medium in query join board in boards on medium.EducationBoardId equals board.Id
+				where medium.Id != currentMediumId && board.AcademicYearId == Factory.SeededAcademicYearId select medium).FirstOrDefaultAsync();
+			if (otherMedium == null)
+			{
+				otherMedium = await scope.ServiceProvider.GetRequiredService<EducationMediumManager>()
+					.CreateAsync(Factory.SeededBoardId, UniqueName("Transport Medium"));
+				await repository.InsertAsync(otherMedium, autoSave: true);
+			}
 			await uow.CompleteAsync();
 			return otherMedium!.Id;
 		}
+	}
+
+	private async Task<Guid> CreateOtherTransportYearAsync()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var year = await services.GetRequiredService<AcademicYearManager>().CreateAsync(UniqueName("Transport Year"),
+			new DateTime(2035, 6, 1), new DateTime(2036, 5, 31));
+		await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year);
+		await uow.CompleteAsync();
+		return year.Id;
 	}
 
 	private static string UniqueName(string prefix)

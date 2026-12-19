@@ -76,7 +76,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		var operational = await GetGenericOperationalCountsAsync(academicYearId);
 		var providerQuery = await _providerSettingRepository.GetQueryableAsync();
 		var consentQuery = await _consentRecordRepository.GetQueryableAsync();
-		var usageQuery = await _usageLedgerRepository.GetQueryableAsync();
+		var usageQuery = await FilterAnnouncementUsageAsync(await _usageLedgerRepository.GetQueryableAsync());
 		if (academicYearId.HasValue)
 		{
 			var campaigns = await _campaignRepository.GetQueryableAsync();
@@ -155,6 +155,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			query = query.Where(x => x.AcademicMediumId == input.AcademicMediumId);
 		}
 
+		var readOnlyAnnouncements = new HashSet<Guid>();
+		query = await FilterAnnouncementScopeAsync(query, readOnlyAnnouncements);
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(
 			query
@@ -163,7 +165,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				.Take(input.MaxResultCount));
 
 		var sentAnnouncementIds = await FindPartiallySentAnnouncementIdsAsync(rows);
-		var mapped = rows.Select(campaign => MapCampaign(campaign, sentAnnouncementIds.Contains(campaign.Id))).ToList();
+		var mapped = rows.Select(campaign => MapCampaign(campaign, sentAnnouncementIds.Contains(campaign.Id), !readOnlyAnnouncements.Contains(campaign.Id))).ToList();
 		await EnrichCampaignSettingsAsync(mapped);
 		return new PagedResultDto<CommunicationCampaignDto>(totalCount, mapped);
 	}
@@ -199,6 +201,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		if (!string.IsNullOrEmpty(search))
 			campaigns = campaigns.Where(campaign => campaign.Title.Contains(search) ||
 				(campaign.Subject != null && campaign.Subject.Contains(search)));
+		var readOnlyAnnouncements = new HashSet<Guid>();
+		campaigns = await FilterAnnouncementScopeAsync(campaigns, readOnlyAnnouncements);
 		var academicScope = new AcademicAudienceFilter
 		{
 			BoardId = input.BoardId,
@@ -233,14 +237,22 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			Status = campaign.IsDeleted || campaign.Status == CommunicationCampaignStatus.Cancelled
 				? "Deleted"
 				: campaign.DeliveredCount > 0 || campaign.Status == CommunicationCampaignStatus.Sent ||
-					(campaign.Status == CommunicationCampaignStatus.PartiallyFailed && campaign.PublishedAt.HasValue &&
+					(campaign.PublishedAt.HasValue &&
 						sentAttempts.Any(attempt => attempt.CampaignId == campaign.Id))
 					? (campaign.DueAt <= now ? "Completed" : "Delivered")
+						: campaign.Status == CommunicationCampaignStatus.Failed ||
+							campaign.Status == CommunicationCampaignStatus.PartiallyFailed && campaign.QueuedCount == 0 ||
+							campaign.DueAt <= now && (campaign.Status == CommunicationCampaignStatus.Scheduled ||
+								campaign.Status == CommunicationCampaignStatus.Queued || campaign.Status == CommunicationCampaignStatus.Sending ||
+								campaign.Status == CommunicationCampaignStatus.PartiallyFailed)
+							? "Failed"
+							: campaign.PublishedAt.HasValue && (campaign.Status == CommunicationCampaignStatus.Queued ||
+								campaign.Status == CommunicationCampaignStatus.Sending || campaign.Status == CommunicationCampaignStatus.PartiallyFailed)
+								? "Sending"
 					: campaign.Status == CommunicationCampaignStatus.Scheduled ||
 						campaign.Status == CommunicationCampaignStatus.Queued ||
 						campaign.Status == CommunicationCampaignStatus.Sending ||
-						campaign.Status == CommunicationCampaignStatus.PartiallyFailed ||
-						campaign.Status == CommunicationCampaignStatus.Failed
+							campaign.Status == CommunicationCampaignStatus.PartiallyFailed
 						? "Scheduled"
 						: "Draft"
 		});
@@ -252,7 +264,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				.OrderByDescending(row => row.Campaign.CreationTime).ThenBy(row => row.Campaign.Id));
 			var filteredItems = candidates.Select(row =>
 			{
-				var dto = MapCampaign(row.Campaign);
+				var dto = MapCampaign(row.Campaign, canManageAnnouncement: !readOnlyAnnouncements.Contains(row.Campaign.Id));
 				dto.AnnouncementStatus = row.Status;
 				return dto;
 			}).ToList();
@@ -280,7 +292,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			.Take(input.MaxResultCount));
 		var items = page.Select(row =>
 		{
-			var dto = MapCampaign(row.Campaign);
+			var dto = MapCampaign(row.Campaign, canManageAnnouncement: !readOnlyAnnouncements.Contains(row.Campaign.Id));
 			dto.AnnouncementStatus = row.Status;
 			return dto;
 		}).ToList();
@@ -315,10 +327,13 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.View,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.View);
-		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
+		var canManageAnnouncement = await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId, requireFullAnnouncementScope: false);
 		if (NotificationCampaignTypes.IsWorkflowOwned(campaign.CampaignType)) throw new BusinessException(NotificationErrorCodes.UseWorkflow);
 		await RequireFamilyApplicationAsync(campaign);
-		return await MapCampaignWithSettingsAsync(campaign);
+		var result = await MapCampaignWithSettingsAsync(campaign, canManageAnnouncement);
+		if (IsAnnouncementCampaign(campaign.CampaignType))
+			result.AnnouncementReceiptSummary = await GetAnnouncementReceiptSummaryAsync(campaign);
+		return result;
 	}
 
 	public async Task<CommunicationCampaignDto> CreateCampaignAsync(CreateUpdateCommunicationCampaignDto input)
@@ -329,6 +344,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
 		RejectFamilyCampaignEditing(input.SourceEntityType);
 		await RequireStoredCampaignAcademicYearAsync(input.AcademicYearId);
+		await RequireAnnouncementInputScopeAsync(input);
 
 		return await CreateCampaignCoreAsync(input);
 	}
@@ -365,7 +381,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
-		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, null);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(input.CampaignType, input.TemplateId);
 		RejectFamilyCampaignEditing(campaign.SourceEntityType);
@@ -384,6 +400,9 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		}
 
 		RequireCampaignUpdateYear(campaign.AcademicYearId, input);
+		if (IsAnnouncementCampaign(campaign.CampaignType) != IsAnnouncementCampaign(input.CampaignType))
+			throw new Volo.Abp.Authorization.AbpAuthorizationException();
+		await RequireAnnouncementInputScopeAsync(input);
 		await ValidateAnnouncementDraftTimingAsync(input);
 		await ApplySettingReferencesAsync(campaign, input);
 		await LazyServiceProvider.LazyGetRequiredService<GroupAudienceReferences>()
@@ -446,7 +465,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
-		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, null);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType))
 			return await SubmitAdmissionFamilyCampaignForApprovalAsync(id);
@@ -464,7 +483,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Approve,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Approve);
-		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, null);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
 		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType) && campaign.Status != CommunicationCampaignStatus.PendingApproval)
@@ -485,7 +504,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Approve,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Approve);
-		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, null);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
 
@@ -520,6 +539,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		var channels = Deserialize(campaign.ChannelsJson, new List<CommunicationChannelType>()).Distinct().ToList();
 		var audience = Deserialize(campaign.AudienceDefinitionJson, new CommunicationAudienceDefinitionDto());
 		var manualAnnouncement = announcement && campaign.SourceModule == CommunicationSourceModule.Manual;
+		if (manualAnnouncement)
+			await RequireAnnouncementAudienceScopeAsync(campaign.AcademicYearId, audience, campaign.AcademicMediumId);
 		if (manualAnnouncement && campaign.Status == CommunicationCampaignStatus.Cancelled)
 			throw new UserFriendlyException("A removed announcement cannot be published.");
 		DateTimeOffset? futurePublishAt = null;
@@ -554,7 +575,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		}
 
 		var announcementEmail = manualAnnouncement && channels.Contains(CommunicationChannelType.Email);
-		var resolution = await ResolveAcademicAudienceAsync(campaign.Id, audience, campaign.AcademicYearId, announcementEmail);
+		var resolution = await ResolveAcademicAudienceAsync(campaign.Id, audience, campaign.AcademicYearId, announcementEmail,
+			manualAnnouncement && formats != null && !futurePublishAt.HasValue && AnnouncementFormatRenderer.UsesRecipientFields(formats));
 		if (resolution.BlockingIssues.Count > 0)
 		{
 			throw new BusinessException("Communication:AudienceResolverIncomplete")
@@ -596,9 +618,13 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await ValidateTemplateApprovalAsync(campaign, providers.Values);
 
 		var gateways = providerChannels.ToDictionary(channel => channel, channel => GetGateway(channel, providers[channel].ProviderName));
+		var emailDocuments = announcementEmail && AnnouncementFormatRenderer.UsesDocumentField(
+			formats?.Find(format => format.Channel == CommunicationChannelType.Email)?.Body)
+			? Deserialize(campaign.AttachmentsJson, new List<CommunicationAttachmentDto>()) : [];
 		var formatValues = formats == null && !useInbox ? null : new AnnouncementFormatValues(campaign.Title,
 			AnnouncementFormatRenderer.PlainMessage(campaign.Body), NormalizeAnnouncementLink(campaign.LinkUrl), campaign.ScheduledAt,
-			campaign.DueAt, "Aarav Shah", AnnouncementSchoolTimeZone);
+			campaign.DueAt, "Aarav Shah", AnnouncementSchoolTimeZone, Personalization: AnnouncementFormatRenderer.ValidationFields,
+			HasDocuments: emailDocuments.Count > 0);
 		if (formatValues != null || announcementEmail)
 		{
 			var configured = await ReadNotificationChannelsAsync();
@@ -621,13 +647,13 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				code: "Communication:AnnouncementAudienceUnreachable");
 		if (futurePublishAt > DateTimeOffset.UtcNow)
 			return await QueueAnnouncementAsync(campaign, futurePublishAt.Value);
-
 		foreach (var recipient in recipients)
 		{
 			await _recipientSnapshotRepository.InsertAsync(recipient);
 		}
 
 		var attempts = new List<DeliveryAttempt>();
+		var queuedAnnouncementEmails = new List<AnnouncementEmailDeliveryReference>();
 		var sentAnnouncementDestinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 		foreach (var recipient in recipients)
 		{
@@ -674,7 +700,13 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				else
 				{
 					var rendered = formatValues == null || formats == null && !deliverToInbox ? null : AnnouncementFormatRenderer.Render(channel,
-						formats?.Find(format => format.Channel == channel), formatValues with { RecipientName = recipient.DisplayName },
+						formats?.Find(format => format.Channel == channel), formatValues with
+						{
+							RecipientName = recipient.DisplayName,
+							RecipientType = recipient.RecipientType,
+							RecipientId = recipient.RecipientId,
+							Personalization = resolution.AnnouncementFields.GetValueOrDefault(recipient.Id)
+						},
 						preview: false, requireContent: true);
 					if (rendered?.Errors.Count > 0)
 					{
@@ -685,9 +717,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 					}
 					if (announcementEmail && channel == CommunicationChannelType.Email)
 						sentAnnouncementDestinations.Add(destinationKey);
-					var sendResult = inboxAccount != null
-						? await AnnouncementInbox.SendAsync(campaign, inboxAccount, rendered!)
-						: await gateways[channel].SendAsync(new CommunicationSendRequest
+					var request = new CommunicationSendRequest
 					{
 						CampaignId = campaign.Id,
 						RecipientSnapshotId = recipient.Id,
@@ -704,7 +734,12 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 						LinkUrl = rendered == null ? privateLink ?? campaign.LinkUrl : null,
 						LanguageCode = recipient.PreferredLanguageCode.IsNullOrWhiteSpace() ? campaign.LanguageCode : recipient.PreferredLanguageCode,
 						AttemptNumber = attempt.AttemptNumber
-					});
+					};
+					var sendResult = inboxAccount != null
+						? await AnnouncementInbox.SendAsync(campaign, inboxAccount, rendered!)
+						: announcementEmail && channel == CommunicationChannelType.Email
+							? AddQueuedAnnouncementEmail(queuedAnnouncementEmails, campaign, attempt, request, emailDocuments.Count > 0)
+							: await gateways[channel].SendAsync(request);
 
 					attempt.Status = sendResult.Status;
 					attempt.ProviderMessageId = sendResult.ProviderMessageId;
@@ -751,6 +786,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		campaign.Status = CommunicationCampaignDeliveryStatusResolver.Resolve(attempts.Select(attempt => attempt.Status));
 
 		await _campaignRepository.UpdateAsync(campaign, autoSave: true);
+		await EnqueueAnnouncementEmailBatchesAsync(queuedAnnouncementEmails);
 		return await MapCampaignWithSettingsAsync(campaign);
 	}
 
@@ -761,8 +797,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await CheckCampaignPolicyAsync(
 			campaign.CampaignType,
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Send,
-			ShikshaMitraSubmodulePermissions.Communication.Announcements.Send);
-		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
+			ShikshaMitraSubmodulePermissions.Communication.Announcements.Delete);
+		await RequireSelectedCampaignAcademicYearAsync(campaign, null);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
 
@@ -1163,11 +1199,21 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		{
 			query = query.Where(x => x.Status == input.Status);
 		}
+		var searchText = input.Search?.Trim();
+		if (!string.IsNullOrEmpty(searchText))
+		{
+			var search = searchText.ToLowerInvariant();
+			query = query.Where(x => x.CampaignId.ToString().Contains(search) ||
+				x.Destination.ToLower().Contains(search) ||
+				(x.ProviderName != null && x.ProviderName.ToLower().Contains(search)));
+		}
 
+		query = await ApplyDeliveryPerformanceFiltersAsync(query, input);
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var rows = await AsyncExecuter.ToListAsync(
 			query
 				.OrderByDescending(x => x.CreationTime)
+				.ThenByDescending(x => x.Id)
 				.Skip(input.SkipCount)
 				.Take(input.MaxResultCount));
 
@@ -1240,7 +1286,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 	{
 		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.UsageLedger.View);
 
-		var query = await _usageLedgerRepository.GetQueryableAsync();
+		var query = await FilterAnnouncementUsageAsync(await _usageLedgerRepository.GetQueryableAsync());
 
 		if (input.CampaignId.HasValue)
 		{
@@ -1375,7 +1421,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		rule.RequiresApproval = input.RequiresApproval;
 	}
 
-	private static CommunicationCampaignDto MapCampaign(CommunicationCampaign campaign, bool hasSentAttempt = false)
+	private static CommunicationCampaignDto MapCampaign(CommunicationCampaign campaign, bool hasSentAttempt = false,
+		bool canManageAnnouncement = true)
 	{
 		return new CommunicationCampaignDto
 		{
@@ -1388,7 +1435,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			SourceReference = campaign.SourceReference,
 			CampaignType = campaign.CampaignType,
 			Title = campaign.Title,
-			CanEditAnnouncement = IsAnnouncementCampaign(campaign.CampaignType) && !campaign.IsDeleted &&
+			CanManageAnnouncement = IsAnnouncementCampaign(campaign.CampaignType) && canManageAnnouncement,
+			CanEditAnnouncement = canManageAnnouncement && IsAnnouncementCampaign(campaign.CampaignType) && !campaign.IsDeleted &&
 				!campaign.PublishedAt.HasValue && campaign.Status is CommunicationCampaignStatus.Draft or
 				CommunicationCampaignStatus.PendingApproval or CommunicationCampaignStatus.Scheduled,
 			Subject = campaign.Subject,
@@ -1547,6 +1595,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		{
 			Id = attempt.Id,
 			CampaignId = attempt.CampaignId,
+			CreationTime = attempt.CreationTime,
 			RecipientSnapshotId = attempt.RecipientSnapshotId,
 			Channel = attempt.Channel,
 			Destination = attempt.Destination,
@@ -1792,7 +1841,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 
 	private static bool IsAnnouncementCampaign(string? campaignType)
 	{
-		return string.Equals(campaignType, "Announcement", StringComparison.OrdinalIgnoreCase);
+		return string.Equals(campaignType?.Trim(), "Announcement", StringComparison.OrdinalIgnoreCase);
 	}
 
 	private static List<CommunicationExplicitRecipientDto> NormalizeExplicitRecipients(List<CommunicationExplicitRecipientDto> recipients)

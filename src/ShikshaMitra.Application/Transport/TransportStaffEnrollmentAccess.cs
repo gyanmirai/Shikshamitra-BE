@@ -5,8 +5,6 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
-using ShikshaMitra.Students;
-using ShikshaMitra.TenantSettings.EducationMediums;
 using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
@@ -20,8 +18,7 @@ namespace ShikshaMitra.Transport;
 public class TransportStaffEnrollmentAccess(
 	IRepository<TransportStaff, Guid> staff,
 	IEmployeeRepository employees,
-	IRepository<EducationMedium, Guid> media,
-	StudentScopeAccessService studentScope,
+	TransportAcademicScope academicScope,
 	IUserScopeAccessService userScope,
 	HrEmployeeScopeQueryService hrEmployees,
 	ICurrentTenant currentTenant,
@@ -29,31 +26,26 @@ public class TransportStaffEnrollmentAccess(
 {
 	private static readonly string[] DriverRoleNames = ["DRIVER", "BUS DRIVER", "SCHOOL BUS DRIVER", "TRANSPORT DRIVER"];
 	private static readonly string[] ConductorRoleNames = ["CONDUCTOR", "BUS CONDUCTOR", "SCHOOL BUS CONDUCTOR", "TRANSPORT CONDUCTOR"];
-	private static readonly string[] DirectoryRoleNames = [.. DriverRoleNames, .. ConductorRoleNames];
+	internal static readonly string[] DirectoryRoleNames = [.. DriverRoleNames, .. ConductorRoleNames];
 
-	public async Task EnsureMediumAsync(Guid mediumId, string operation)
-	{
-		if (currentTenant.Id is not { } tenantId ||
-			!await media.AnyAsync(medium => medium.Id == mediumId && medium.TenantId == tenantId))
-			throw new EntityNotFoundException(typeof(EducationMedium), mediumId);
-		await studentScope.EnsureCanAccessMediumAsync(mediumId, operation);
-	}
+	public Task EnsureYearAsync(Guid yearId, string operation, bool writing = false) =>
+		academicScope.EnsureAsync(yearId, operation, writing);
 
-	public async Task<TransportStaff> RequireStaffAsync(Guid staffId, Guid mediumId)
+	public async Task<TransportStaff> RequireStaffAsync(Guid staffId, Guid yearId)
 	{
 		var tenantId = currentTenant.Id;
 		var query = await staff.GetQueryableAsync();
 		return await queries.FirstOrDefaultAsync(query.Where(item =>
-			item.Id == staffId && item.AcademicMediumId == mediumId && item.TenantId == tenantId))
+			item.Id == staffId && item.AcademicYearId == yearId && item.TenantId == tenantId))
 			?? throw new EntityNotFoundException(typeof(TransportStaff), staffId);
 	}
 
 	public async Task<IQueryable<Employee>> GetCandidatesAsync(
-		Guid mediumId, TransportStaffRole role, Guid? existingStaffId)
+		Guid yearId, TransportStaffRole role, Guid? existingStaffId)
 	{
 		var tenantId = currentTenant.Id;
 		var attached = (await staff.GetQueryableAsync()).Where(item => item.TenantId == tenantId &&
-			item.AcademicMediumId == mediumId && item.Role == role && item.Id != existingStaffId);
+			item.AcademicYearId == yearId && item.Role == role && item.Id != existingStaffId);
 		var hrRoleNames = role == TransportStaffRole.Driver ? DriverRoleNames : ConductorRoleNames;
 		return (await GetActiveEmployeesWithRolesAsync(hrRoleNames))
 			.Where(employee => !attached.Any(item => item.EmployeeId == employee.Id));
@@ -71,7 +63,7 @@ public class TransportStaffEnrollmentAccess(
 	public async Task<bool> CanAccessHrEmployeeAsync(Guid employeeId) =>
 		await queries.AnyAsync((await GetScopedEmployeesAsync()).Where(employee => employee.Id == employeeId));
 
-	public async Task EnsureCandidateAsync(Guid mediumId, Guid employeeId, TransportStaffRole role)
+	public async Task EnsureCandidateAsync(Guid yearId, Guid employeeId, TransportStaffRole role)
 	{
 		var tenantId = currentTenant.Id;
 		var candidate = (await GetScopedEmployeesAsync()).Where(employee => employee.Id == employeeId);
@@ -80,12 +72,12 @@ public class TransportStaffEnrollmentAccess(
 		if (!await queries.AnyAsync(candidate.Where(employee =>
 			employee.EmployeeStatusType == null || employee.EmployeeStatusType == EmployeeStatusType.Active)))
 			throw new BusinessException(TransportErrorCodes.StaffEmployeeInactive);
-		if (await staff.AnyAsync(item => item.TenantId == tenantId && item.AcademicMediumId == mediumId &&
+		if (await staff.AnyAsync(item => item.TenantId == tenantId && item.AcademicYearId == yearId &&
 			item.EmployeeId == employeeId && item.Role == role))
 			throw new BusinessException(TransportErrorCodes.StaffAlreadyExists);
 	}
 
-	private async Task<IQueryable<Employee>> GetScopedEmployeesAsync()
+	internal async Task<IQueryable<Employee>> GetScopedEmployeesAsync()
 	{
 		var tenantId = currentTenant.Id;
 		var scope = await userScope.GetCurrentUserScopeAsync();

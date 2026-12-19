@@ -11,6 +11,7 @@ public class TransportApplicationConfiguration : IEntityTypeConfiguration<Transp
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportApplications", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportApplication_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.ApplicationType).IsRequired();

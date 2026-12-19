@@ -23,6 +23,7 @@ using ShikshaMitra.Students;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.Transport.Notifications;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Data;
@@ -45,7 +46,7 @@ public sealed class TransportNotificationDeliveryApi_Tests
 	private static readonly Guid Actor = Guid.Parse(TestAuthHandler.TestUserId);
 
 	[AcademicPerformancePostgresFact]
-	public async Task Transport_workflows_deliver_four_notices_to_their_actual_recipients()
+	public async Task Transport_workflows_deliver_operational_notices_to_their_actual_recipients()
 	{
 		await using var factory = new TransportNotificationApiFactory();
 		using var admin = factory.CreateClient();
@@ -54,9 +55,16 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		var otherGuardianId = Guid.NewGuid();
 		var driverId = Guid.NewGuid();
 		var otherDriverId = Guid.NewGuid();
+		var conductorId = Guid.NewGuid();
 		Guid employeeId = Guid.Empty;
+		Guid conductorEmployeeId = Guid.Empty;
 		await InTenantAsync(factory, async services =>
 		{
+			var adminRole = await services.GetRequiredService<IIdentityRoleRepository>().FindByNormalizedNameAsync("ADMIN");
+			adminRole ??= await InsertAsync(services, new IdentityRole(Guid.NewGuid(), "admin", School));
+			var adminUser = await services.GetRequiredService<IRepository<IdentityUser, Guid>>().GetAsync(Actor);
+			adminUser.AddRole(adminRole.Id);
+			await services.GetRequiredService<IRepository<IdentityUser, Guid>>().UpdateAsync(adminUser, autoSave: true);
 			var student = new Student(studentId, School, "Transport", null, "Fixture",
 				factory.SeededAcademicYearId, factory.SeededBoardId, factory.SeededMediumId,
 				factory.SeededMediumStageId, factory.SeededStandardId, factory.SeededDivisionId,
@@ -90,7 +98,8 @@ public sealed class TransportNotificationDeliveryApi_Tests
 			foreach (var (id, suffix, pan, aadhaar) in new[]
 			{
 				(driverId, "assigned", "TRAAS1234F", "123456789012"),
-				(otherDriverId, "unassigned", "TRAUS1234F", "123456789013")
+				(otherDriverId, "unassigned", "TRAUS1234F", "123456789013"),
+				(conductorId, "conductor", "TRACS1234F", "123456789014")
 			})
 			{
 				await InsertAsync(services, new IdentityUser(id, $"driver-{suffix}", $"driver-{suffix}@example.invalid", School));
@@ -101,10 +110,14 @@ public sealed class TransportNotificationDeliveryApi_Tests
 				await InsertAsync(services, new UserScopeAssignment(Guid.NewGuid(), School, userId: id,
 					academicYearId: factory.SeededAcademicYearId));
 				if (id == driverId) employeeId = employee.Id;
+				if (id == conductorId) conductorEmployeeId = employee.Id;
 			}
 		});
 
-		foreach (var eventKey in new[] { Approved, Rejected, DriverAssigned, MaintenanceRecorded })
+		foreach (var eventKey in new[] { Approved, Rejected, DriverAssigned, MaintenanceRecorded, Submitted, RouteAssigned, StaffAdded,
+			RouteCreated, StopCreated, VehicleRegistered, Boarded, DroppedOff, DidNotRide, ComplianceExpiring, ComplianceExpired,
+			ReviewRequested, AttendanceCorrected, OnHold, Cancelled, MembershipEnded, MembershipActivated,
+			ConductorAssigned, RouteStopAdded, StopChanged })
 			await ConfigureAsync(admin, eventKey);
 
 		var medium = $"?academicMediumId={factory.SeededMediumId}";
@@ -138,8 +151,16 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		var driver = await PostResultAsync<TransportStaffDto>(admin, $"/api/transport/staff{medium}",
 			new CreateUpdateTransportStaffDto { EmployeeId = employeeId, Role = TransportStaffRole.Driver,
 				LicenseNo = "DL-QA-NOTICE", LicenseExpiryDate = DateTime.UtcNow.Date.AddYears(3), ExperienceYears = 5 });
+		var conductor = await PostResultAsync<TransportStaffDto>(admin, $"/api/transport/staff{medium}",
+			new CreateUpdateTransportStaffDto { EmployeeId = conductorEmployeeId, Role = TransportStaffRole.Conductor, ExperienceYears = 2 });
 		_ = await PostResultAsync<TransportRouteAssignmentDto>(admin, $"/api/transport/routes/{route.Id}/vehicle-assignment{medium}",
-			new AssignTransportRouteVehicleDto { VehicleId = vehicle.Id, DriverStaffId = driver.Id, EffectiveFrom = DateTime.UtcNow.Date });
+			new AssignTransportRouteVehicleDto { VehicleId = vehicle.Id, DriverStaffId = driver.Id, ConductorStaffId = conductor.Id, EffectiveFrom = DateTime.UtcNow.Date });
+		var newStop = await PostResultAsync<TransportStopDto>(admin, $"/api/transport/stops{medium}",
+			new CreateUpdateTransportStopDto { StopName = "Second notification stop", Landmark = "Second gate", ApproxKmFromSchool = 3 });
+		_ = await PostResultAsync<List<TransportRouteStopDto>>(admin, $"/api/transport/routes/{route.Id}/stops{medium}",
+			new AssignTransportRouteStopsDto { Stops = [
+				new() { StopId = stop.Id, Order = 1, ExpectedArrivalTime = DateTimeOffset.UtcNow.Date.AddHours(7).AddMinutes(10), ExpectedDepartureTime = DateTimeOffset.UtcNow.Date.AddHours(7).AddMinutes(15) },
+				new() { StopId = newStop.Id, Order = 2, ExpectedArrivalTime = DateTimeOffset.UtcNow.Date.AddHours(7).AddMinutes(20), ExpectedDepartureTime = DateTimeOffset.UtcNow.Date.AddHours(7).AddMinutes(25) }] });
 
 		using (var maintenance = new MultipartFormDataContent())
 		{
@@ -150,31 +171,129 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		}
 
 		var rejected = await NewRequestAsync();
+		await RunQueueAsync(factory);
 		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{rejected.Id}/status{medium}",
 			new ChangeTransportApplicationStatusDto { Status = TransportApplicationStatus.Rejected, Remarks = "QA rejection" });
+		var cancelled = await NewRequestAsync();
+		await RunQueueAsync(factory);
+		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{cancelled.Id}/status{medium}",
+			new ChangeTransportApplicationStatusDto { Status = TransportApplicationStatus.Hold, Remarks = "QA hold" });
+		await RunQueueAsync(factory);
+		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{cancelled.Id}/status{medium}",
+			new ChangeTransportApplicationStatusDto { Status = TransportApplicationStatus.Cancelled, Remarks = "QA cancellation" });
 		var approved = await NewRequestAsync();
+		await RunQueueAsync(factory);
 		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{approved.Id}/route-stop{medium}",
 			new AssignTransportApplicationRouteStopDto { RouteId = route.Id, StopId = stop.Id });
 		var approval = new ChangeTransportApplicationStatusDto { Status = TransportApplicationStatus.Approved, Remarks = "QA approval" };
-		(await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{approved.Id}/status{medium}", approval)).Status
-			.ShouldBe(TransportApplicationStatus.Approved);
+		var accepted = await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{approved.Id}/status{medium}", approval);
+		accepted.Status.ShouldBe(TransportApplicationStatus.Approved);
 		_ = await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{approved.Id}/status{medium}", approval);
 
 		await RunQueueAsync(factory);
+		var change = await PostResultAsync<TransportApplicationDto>(admin, $"/api/transport/applications{medium}",
+			new CreateUpdateTransportApplicationDto { ApplicationType = TransportApplicationType.StopChange, MemberType = TransportMemberType.Student,
+				MemberId = accepted.MemberId, StudentId = studentId, RequestedStopId = newStop.Id, PickupType = "Pickup" });
+		await RunQueueAsync(factory);
+		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{change.Id}/route-stop{medium}",
+			new AssignTransportApplicationRouteStopDto { RouteId = route.Id, StopId = newStop.Id });
+		await PutAsync<TransportApplicationDto>(admin, $"/api/transport/applications/{change.Id}/status{medium}", approval);
+		var tripIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+		var memberId = accepted.MemberId!.Value;
+		var serviceDate = DateOnly.FromDateTime(DateTime.UtcNow);
+		await InTenantAsync(factory, async services =>
+		{
+			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(factory.SeededAcademicYearId);
+			serviceDate = DateOnly.FromDateTime(year.StartDate);
+			foreach (var tripId in tripIds)
+			{
+				var trip = new TransportScheduledTrip(tripId, School, Guid.Empty, route.Id, "QA trip", "Pickup",
+					[1, 2, 3, 4, 5], new TimeOnly(7, 0), new TimeOnly(8, 0), 40, vehicle.Id, driver.Id, null, false);
+				trip.SetAcademicYear(factory.SeededAcademicYearId);
+				await InsertAsync(services, trip);
+				await InsertAsync(services, new TransportAttendanceRun(Guid.NewGuid(), School, factory.SeededAcademicYearId, trip,
+					serviceDate, "QA route", vehicle.VehicleNo, [new(stop.Id, "School gate", null, true)],
+					[new(memberId, "Test rider", null, null, stop.Id, stop.Id)], Actor, DateTimeOffset.UtcNow));
+			}
+			var compliance = new TransportVehicleCompliance(Guid.NewGuid(), School, Guid.Empty, vehicle.Id);
+			compliance.SetAcademicYear(factory.SeededAcademicYearId);
+			compliance.UpdateDetails("QA insurance", "QA-1", DateTime.UtcNow.Date.AddYears(-1), DateTime.UtcNow.Date.AddDays(5), null,
+				"QA-PUC", DateTime.UtcNow.Date.AddMonths(-6), DateTime.UtcNow.Date.AddDays(-2), null, null, null, null, null);
+			await InsertAsync(services, compliance);
+		});
+		var attendanceScope = $"?academicMediumId={factory.SeededMediumId}&academicYearId={factory.SeededAcademicYearId}&date={serviceDate:yyyy-MM-dd}";
+		async Task MarkAsync(Guid tripId, string action, string? reason = null)
+		{
+			var path = $"/api/transport/attendance/{tripId}";
+			var detail = (await admin.GetFromJsonAsync<Result<TransportAttendanceDetailDto>>(path + attendanceScope))!.Data!;
+			await PutAsync<TransportAttendanceDetailDto>(admin, path + "/mark" + attendanceScope,
+				new MarkTransportAttendanceDto { Version = detail.Version!, MemberId = memberId, StopId = stop.Id, Action = action, Reason = reason });
+		}
+		await MarkAsync(tripIds[0], TransportAttendanceActions.Board);
+		await MarkAsync(tripIds[0], TransportAttendanceActions.DropOff);
+		await MarkAsync(tripIds[1], TransportAttendanceActions.DidNotRide, "QA absence");
+
+		await InTenantAsync(factory, async services =>
+		{
+			var now = DateTimeOffset.UtcNow;
+			var source = services.GetServices<INotificationDueSource>().Single(x => x.SourceType == ComplianceSource);
+			var candidates = await source.ReadPageAsync(new(School, now, now, null, 20), CancellationToken.None);
+			candidates.Candidates.Select(x => x.EventKey).ShouldBe(new[] { ComplianceExpiring, ComplianceExpired }, ignoreOrder: true);
+			candidates.Candidates.ShouldAllBe(x => x.Scope.AcademicYearId == factory.SeededAcademicYearId &&
+				x.Scope.BoardId == null && x.Scope.MediumId == null);
+			foreach (var candidate in candidates.Candidates)
+			{
+				var rule = (await services.GetRequiredService<IRepository<NotificationRule, Guid>>().GetListAsync(x => x.EventKey == candidate.EventKey)).Single();
+				var writer = services.GetRequiredService<INotificationIntentWriter>();
+				await writer.WriteAsync(new(candidate.EventKey, ComplianceSource, candidate.SourceId, candidate.SourceRevision, now, [],
+					DueAt: candidate.OccurrenceAt, ExpiresAt: candidate.ExpiresAt,
+					DueOccurrence: new(candidate.Scope, candidate.OccurrenceAt, rule.Id, rule.Revision)), CancellationToken.None);
+			}
+		});
+		await RunQueueAsync(factory);
+		await RunQueueAsync(factory);
+		await MarkAsync(tripIds[1], TransportAttendanceActions.UndoDidNotRide, "Corrected QA absence");
+		await RunQueueAsync(factory);
+		await PutAsync<TransportMemberDto>(admin, $"/api/transport/members/{memberId}/status{medium}",
+			new ChangeTransportMemberStatusDto { Status = TransportMemberStatus.Inactive, Remarks = "QA deactivation" });
+		await RunQueueAsync(factory);
+		await PutAsync<TransportMemberDto>(admin, $"/api/transport/members/{memberId}/status{medium}",
+			new ChangeTransportMemberStatusDto { Status = TransportMemberStatus.Active, Remarks = "QA reactivation" });
 		await RunQueueAsync(factory);
 		using var guardian = Recipient(factory, guardianId, "Guardian");
 		using var otherGuardian = Recipient(factory, otherGuardianId, "Guardian");
 		using var assignedDriver = Recipient(factory, driverId, "transport-driver-test");
 		using var unassignedDriver = Recipient(factory, otherDriverId, "transport-driver-test");
-		var primaryNotices = (await guardian.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox))!.Items;
-		primaryNotices.Select(x => x.Title).ShouldBe(new[] { "Transport request approved", "Transport request rejected" }, ignoreOrder: true);
-		(await otherGuardian.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox))!.Items.ShouldBeEmpty();
-		var driverNotices = (await assignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox))!.Items;
-		driverNotices.Select(x => x.Title).ShouldBe(new[] { "Transport route assigned", "Vehicle maintenance recorded" }, ignoreOrder: true);
-		(await unassignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox))!.Items.ShouldBeEmpty();
+		var primaryNotices = (await guardian.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
+		primaryNotices.Select(x => x.Title).ShouldBe(new[] { "Transport request approved", "Transport request approved", "Transport request rejected",
+			"Transport request received", "Transport request received", "Transport request received", "Transport request received",
+			"Transport request on hold", "Transport request cancelled", "Student route assigned", "Transport stop changed",
+			"Student boarded transport", "Student dropped off", "Student did not ride", "Transport attendance corrected",
+			"Transport membership ended", "Transport membership activated" }, ignoreOrder: true);
+		(await otherGuardian.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items.ShouldBeEmpty();
+		var driverNotices = (await assignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
+		driverNotices.Select(x => x.Title).ShouldBe(new[] { "Transport route assigned", "Vehicle maintenance recorded", "Transport staff enrolled", "Stop added to your route" }, ignoreOrder: true);
+		(await unassignedDriver.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items.ShouldBeEmpty();
+		using var assignedConductor = Recipient(factory, conductorId, "transport-driver-test");
+		(await assignedConductor.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items
+			.Select(x => x.Title).ShouldBe(new[] { "Transport staff enrolled", "Transport route assigned to conductor" }, ignoreOrder: true);
+		var officeNotices = (await admin.GetFromJsonAsync<PagedResultDto<NotificationInboxItemDto>>(Inbox + "?maxResultCount=100"))!.Items;
+		officeNotices.Select(x => x.Title).ShouldBe(new[] { "New transport route created", "New transport stop created", "New transport stop created",
+			"Transport vehicle registered", "Vehicle compliance expires soon", "Vehicle compliance expired", "Transport request awaiting review",
+			"Transport request awaiting review", "Transport request awaiting review", "Transport request awaiting review" }, ignoreOrder: true);
+		officeNotices.Single(x => x.Title == "Vehicle compliance expires soon").Body.ShouldContain("insurance");
 		var history = (await admin.GetFromJsonAsync<PagedResultDto<TransportNotificationHistoryItemDto>>(
-			$"{Root}/history?academicYearId={factory.SeededAcademicYearId}"))!.Items;
-		history.Select(x => x.EventKey).ShouldBe(new[] { Approved, Rejected, DriverAssigned, MaintenanceRecorded }, ignoreOrder: true);
+			$"{Root}/history?academicYearId={factory.SeededAcademicYearId}&maxResultCount=100"))!.Items;
+		history.Where(x => StaffSelector(x.EventKey) != Office).Select(x => x.EventKey).ShouldBe(new[]
+		{
+			Approved, Approved, Rejected, Submitted, Submitted, Submitted, Submitted, OnHold, Cancelled, RouteAssigned, StopChanged,
+			DriverAssigned, ConductorAssigned, RouteStopAdded, MaintenanceRecorded, StaffAdded, StaffAdded,
+			Boarded, DroppedOff, DidNotRide, AttendanceCorrected, MembershipEnded, MembershipActivated
+		}, ignoreOrder: true);
+		history.Where(x => StaffSelector(x.EventKey) == Office).Select(x => x.EventKey).Distinct().ShouldBe(new[]
+		{
+			RouteCreated, StopCreated, VehicleRegistered, ComplianceExpiring, ComplianceExpired, ReviewRequested
+		}, ignoreOrder: true);
 		history.ShouldAllBe(x => x.DeliveryStatus == NotificationDispatchState.Delivered);
 
 		async Task<TransportApplicationDto> NewRequestAsync() => await PostResultAsync<TransportApplicationDto>(
@@ -232,7 +351,7 @@ public sealed class TransportNotificationDeliveryApi_Tests
 		using var scope = factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(School);
-		await services.GetRequiredService<NotificationTenantQueueRunner>().RunAsync(20, CancellationToken.None);
+		await services.GetRequiredService<NotificationTenantQueueRunner>().RunAsync(100, CancellationToken.None);
 	}
 
 	private static HttpClient Recipient(TransportNotificationApiFactory factory, Guid id, string role)

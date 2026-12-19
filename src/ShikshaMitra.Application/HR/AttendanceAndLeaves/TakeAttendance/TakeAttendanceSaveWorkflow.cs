@@ -28,12 +28,8 @@ public class TakeAttendanceSaveWorkflow(
 {
 	public async Task<TakeAttendanceSaveOutput> SaveDayAsync(TakeAttendanceSaveInput input)
 	{
-		var date = TakeAttendanceDateParser.ParseDate(input.AttendanceDate);
+		var date = TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, Clock.Now);
 		var dateOnly = DateOnly.FromDateTime(date);
-		if (date.Date > Clock.Now.Date)
-		{
-			throw new BusinessException(HRErrorCodes.TakeAttendanceFutureDateNotAllowed);
-		}
 
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		var holiday = await holidayReader.FindHolidayAsync(dateOnly);

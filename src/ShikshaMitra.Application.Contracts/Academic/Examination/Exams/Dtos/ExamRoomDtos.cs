@@ -39,6 +39,7 @@ public class ExamRoomDivisionDto
 
 public class ExamRoomAssignmentResponseDto : ExamRoomAssignmentRequestDto
 {
+    public Dictionary<Guid, string> RoomNames { get; set; } = new();
 }
 
 public class ExamRoomCapacityDto

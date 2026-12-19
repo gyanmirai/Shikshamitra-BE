@@ -6,6 +6,17 @@ namespace ShikshaMitra.Security.Permissions;
 
 public class NavigationVisibilityPrerequisiteContract_Tests
 {
+	[Fact]
+	public void Transport_report_actions_require_transport_and_reports_visibility()
+	{
+		foreach (var action in ShikshaMitraSubmodulePermissions.Transport.Reports.All)
+		{
+			var paths = NavigationVisibilityPrerequisites.GetPaths(action);
+			paths.Length.ShouldBe(1);
+			paths[0].ShouldBe(new[] { ShikshaMitraModulePermissions.Transport, ShikshaMitraSubModulePermissions.TransportReports });
+		}
+	}
+
 	[Theory]
 	[InlineData("View")]
 	[InlineData("Add")]
@@ -31,8 +42,7 @@ public class NavigationVisibilityPrerequisiteContract_Tests
 	[Theory]
 	[InlineData("AnnouncementType")]
 	[InlineData("EventType")]
-	[InlineData("HolidayType")]
-	[InlineData("Priority")]
+	[InlineData("MeetingType")]
 	public void Communication_settings_register_independent_actions_with_existing_visibility(string feature)
 	{
 		var prefix = $"Communication.Settings.{feature}";
@@ -48,6 +58,15 @@ public class NavigationVisibilityPrerequisiteContract_Tests
 			paths.Length.ShouldBe(1);
 			paths[0].ShouldBe(new[] { "ShikshaMitra.Module.Communication", "ShikshaMitra.Module.Communication.Settings" });
 		}
+	}
+
+	[Theory]
+	[InlineData("HolidayType")]
+	[InlineData("Priority")]
+	public void Retired_communication_settings_are_not_registered(string feature)
+	{
+		var prefix = $"Communication.Settings.{feature}";
+		ShikshaMitraSubmodulePermissions.Communication.Submodules.ShouldNotContainKey(prefix);
 	}
 
 	[Fact]

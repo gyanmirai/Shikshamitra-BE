@@ -11,6 +11,7 @@ public class TransportStaffConfiguration : IEntityTypeConfiguration<TransportSta
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "TransportStaff", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
+		builder.HasIndex(row => new { row.TenantId, row.AcademicYearId }).HasDatabaseName("IX_TransportStaff_TenantYear");
 
 		builder.Property(x => x.AcademicMediumId).IsRequired();
 		builder.Property(x => x.EmployeeId).IsRequired();
@@ -23,7 +24,7 @@ public class TransportStaffConfiguration : IEntityTypeConfiguration<TransportSta
 
 		builder.HasIndex(x => x.AcademicMediumId);
 		builder.HasIndex(x => x.EmployeeId);
-		builder.HasIndex(x => new { x.AcademicMediumId, x.EmployeeId, x.Role }).IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.EmployeeId, x.Role }).HasDatabaseName("IX_TransportStaff_YearNaturalKey").IsUnique();
 		builder.HasIndex(x => new { x.AcademicMediumId, x.Role, x.Status });
 	}
 }

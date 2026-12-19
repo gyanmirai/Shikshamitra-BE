@@ -7,6 +7,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Transport;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.AspNetCore.Mvc;
+using T = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Transport;
 
 namespace ShikshaMitra.Controllers.Transport;
 
@@ -18,8 +19,8 @@ public class TransportDashboardReportsController(ITransportDashboardReportAppSer
 	[HttpGet("dashboard/summary")]
 	[Authorize(ShikshaMitraSubModulePermissions.TransportDashboard)]
 	public async Task<Result<TransportDashboardSummaryDto>> GetDashboardSummary(
-		[FromQuery] Guid academicMediumId,
-		[FromQuery] Guid? academicYearId)
+		[FromQuery] Guid? academicYearId,
+		[FromQuery] Guid academicMediumId = default)
 	{
 		var summary = await dashboardReportAppService.GetDashboardSummaryAsync(academicMediumId, academicYearId);
 		return Result.Success(summary);
@@ -35,16 +36,16 @@ public class TransportDashboardReportsController(ITransportDashboardReportAppSer
 	}
 
 	[HttpGet("reports/catalog")]
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
+	[Authorize(T.Reports.View)]
 	public async Task<Result<System.Collections.Generic.List<TransportReportCatalogItemDto>>> GetReportCatalog(
-		[FromQuery] Guid academicMediumId)
+		[FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId = default)
 	{
-		var catalog = await dashboardReportAppService.GetReportCatalogAsync(academicMediumId);
+		var catalog = await dashboardReportAppService.GetReportCatalogAsync(academicMediumId, academicYearId);
 		return Result.Success(catalog);
 	}
 
 	[HttpPost("reports/ai/plan")]
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
+	[Authorize(T.Reports.View)]
 	public async Task<Result<TransportAiReportPlanResponseDto>> CreateAiReportPlan(
 		[FromBody] TransportAiReportPlanRequestDto input)
 	{
@@ -53,7 +54,7 @@ public class TransportDashboardReportsController(ITransportDashboardReportAppSer
 	}
 
 	[HttpGet("reports/{reportKey}")]
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
+	[Authorize(T.Reports.View)]
 	public async Task<Result<TransportReportResultDto>> GetReport(
 		string reportKey,
 		[FromQuery] TransportReportListRequestDto input)
@@ -63,7 +64,8 @@ public class TransportDashboardReportsController(ITransportDashboardReportAppSer
 	}
 
 	[HttpGet("reports/{reportKey}/export")]
-	[Authorize(ShikshaMitraSubModulePermissions.TransportReports)]
+	[Authorize(T.Reports.View)]
+	[Authorize(T.Reports.Add)]
 	public async Task<IActionResult> ExportReport(
 		string reportKey,
 		[FromQuery] TransportReportListRequestDto input,

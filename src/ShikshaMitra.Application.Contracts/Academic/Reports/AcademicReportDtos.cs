@@ -64,6 +64,7 @@ public class AcademicReportColumnDto
 {
     public string Id { get; set; } = string.Empty;
     public string Label { get; set; } = string.Empty;
+    [System.Text.Json.Serialization.JsonIgnore] public bool Numeric { get; set; }
 }
 
 public sealed record AcademicReportRecoveryDto(Guid Id, string ReportType, string Format, string Status,

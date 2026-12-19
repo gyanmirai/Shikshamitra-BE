@@ -8,7 +8,7 @@ public interface ITransportMemberAppService
 {
 	Task<PagedResultDto<TransportMemberCandidateDto>> GetCandidatesAsync(TransportMemberCandidateListRequestDto input);
 	Task<PagedResultDto<TransportMemberDto>> GetListAsync(TransportMemberListRequestDto input);
-	Task<TransportMemberDto> GetAsync(Guid memberId, Guid academicMediumId);
+	Task<TransportMemberDto> GetAsync(Guid memberId, Guid academicYearId);
 	Task<PagedResultDto<TransportMemberRouteAssignmentDto>> GetAssignmentsAsync(Guid memberId, TransportMemberAssignmentListRequestDto input);
-	Task<TransportMemberDto> ChangeStatusAsync(Guid memberId, Guid academicMediumId, ChangeTransportMemberStatusDto input);
+	Task<TransportMemberDto> ChangeStatusAsync(Guid memberId, Guid academicYearId, ChangeTransportMemberStatusDto input);
 }

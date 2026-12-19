@@ -100,6 +100,9 @@ public partial class ExamAppService_ScheduleStatus_Tests
 			await _examAppService.AssignRoomsAsync(exam.Id, input);
 			var saved = await _examAppService.GetRoomAssignmentsAsync(exam.Id);
 			saved.Subjects.ShouldAllBe(subject => subject.Divisions.Count == 2);
+			saved.RoomNames.Count.ShouldBe(2);
+			saved.RoomNames[shared.Id].ShouldBe(shared.RoomName);
+			saved.RoomNames[extra.Id].ShouldBe(extra.RoomName);
 		});
 	}
 

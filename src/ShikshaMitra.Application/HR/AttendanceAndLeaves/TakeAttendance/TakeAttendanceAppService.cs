@@ -28,7 +28,7 @@ public class TakeAttendanceAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Delete)]
 	public async Task LockDayAsync(string attendanceDate)
 	{
-		var date = TakeAttendanceDateParser.ParseDate(attendanceDate).Date;
+		var date = TakeAttendanceDateParser.ParseNonFutureDate(attendanceDate, Clock.Now);
 		var dateOnly = DateOnly.FromDateTime(date);
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		TakeAttendanceAccessService.EnsureTenantWideDayLockAllowed(scope);

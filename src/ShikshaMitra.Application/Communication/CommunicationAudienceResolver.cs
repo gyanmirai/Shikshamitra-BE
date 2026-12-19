@@ -7,6 +7,8 @@ using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Records.Settings;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
@@ -25,7 +27,8 @@ namespace ShikshaMitra.Communication;
 public interface ICommunicationAudienceResolver
 {
 	Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience,
-		Guid? academicYearId = null, UserScopeContext? scope = null, bool includeEmailAudience = false);
+		Guid? academicYearId = null, UserScopeContext? scope = null, bool includeEmailAudience = false,
+		bool includeAnnouncementFields = false);
 }
 
 public class CommunicationAudienceResolutionResult
@@ -37,6 +40,7 @@ public class CommunicationAudienceResolutionResult
 	public int ExplicitRecipientCount { get; set; }
 	public int FilterMatchedCount { get; set; }
 	public bool HasInvalidAcademicScope { get; set; }
+	internal Dictionary<Guid, IReadOnlyDictionary<string, string>> AnnouncementFields { get; } = new();
 }
 
 public partial class CommunicationAudienceResolver(
@@ -51,6 +55,9 @@ public partial class CommunicationAudienceResolver(
 	IRepository<EducationMedium, Guid> mediumRepository,
 	IRepository<Standard, Guid> standardRepository,
 	IRepository<Division, Guid> divisionRepository,
+	IRepository<StudentEnrollment, Guid> enrollmentRepository,
+	IRepository<HouseSettings, Guid> houseRepository,
+	IRepository<EmployeeOrganizationAssignment, Guid> employeeOrganizationAssignmentRepository,
 	IGuidGenerator guidGenerator,
 	ICurrentTenant currentTenant,
 	IDataFilter dataFilter,
@@ -65,11 +72,20 @@ public partial class CommunicationAudienceResolver(
 	private readonly IRepository<Division, Guid> _announcementDivisions = divisionRepository;
 	private readonly IEmployeeRepository _employees = employeeRepository;
 	private readonly IAsyncQueryableExecuter _queries = asyncExecuter;
+	private readonly IRepository<StudentEnrollment, Guid> _announcementEnrollments = enrollmentRepository;
+	private readonly IRepository<HouseSettings, Guid> _announcementHouses = houseRepository;
+	private readonly IRepository<EmployeeOrganizationAssignment, Guid> _announcementEmployeeOrganizations = employeeOrganizationAssignmentRepository;
 	public async Task<CommunicationAudienceResolutionResult> ResolveAsync(Guid campaignId, CommunicationAudienceDefinitionDto audience,
-		Guid? academicYearId = null, UserScopeContext? scope = null, bool includeEmailAudience = false)
+		Guid? academicYearId = null, UserScopeContext? scope = null, bool includeEmailAudience = false,
+		bool includeAnnouncementFields = false)
 	{
 		if (audience.AutoGroup is { } auto)
-			return await ResolveAnnouncementAutoGroupAsync(campaignId, auto, academicYearId, scope, includeEmailAudience);
+		{
+			var autoResult = await ResolveAnnouncementAutoGroupAsync(campaignId, auto, academicYearId, scope, includeEmailAudience);
+			if (includeAnnouncementFields && autoResult.BlockingIssues.Count == 0)
+				await PopulateAnnouncementFieldsAsync(autoResult, academicYearId, scope, autoResult.Recipients);
+			return autoResult;
+		}
 
 		var result = new CommunicationAudienceResolutionResult();
 		var recipients = new Dictionary<string, CommunicationRecipientSnapshot>(StringComparer.OrdinalIgnoreCase);
@@ -89,6 +105,7 @@ public partial class CommunicationAudienceResolver(
 		}
 
 		result.ExplicitRecipientCount = recipients.Count;
+		HashSet<Guid> explicitSnapshotIds = includeAnnouncementFields ? recipients.Values.Select(recipient => recipient.Id).ToHashSet() : [];
 
 		var groupIds = audience.GroupIds.Distinct().ToList();
 		if (academicYearId.HasValue && groupIds.Count > 0)
@@ -132,6 +149,9 @@ public partial class CommunicationAudienceResolver(
 		AddUnsupportedAudienceIssues(audience, result);
 
 		result.Recipients = recipients.Values.ToList();
+		if (includeAnnouncementFields && result.BlockingIssues.Count == 0)
+			await PopulateAnnouncementFieldsAsync(result, academicYearId, scope,
+				result.Recipients.Where(recipient => !explicitSnapshotIds.Contains(recipient.Id)).ToList());
 		return result;
 	}
 

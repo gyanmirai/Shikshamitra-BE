@@ -57,6 +57,7 @@ public class ChapterAttachmentApi_Tests : ShikshaMitraApiTestBase
 			$"/api/academic/curriculum/chapters?standardId={Factory.SeededStandardId}&subjectId={subjectId}",
 			JsonOptions);
 		var created = chapters.ShouldNotBeNull().Single();
+		created.Visibility.ShouldBe("All");
 		created.Documents.Count.ShouldBe(1);
 		created.Documents[0].ShouldEndWith(".pdf");
 
@@ -79,9 +80,53 @@ public class ChapterAttachmentApi_Tests : ShikshaMitraApiTestBase
 		var updated = await updateResponse.Content.ReadFromJsonAsync<ChapterDto>(JsonOptions);
 		updated.ShouldNotBeNull();
 		updated.ChapterName.ShouldBe("Multipart chapter updated");
+		updated.Visibility.ShouldBe("All");
 		updated.Documents.Count.ShouldBe(2);
 		updated.Documents.ShouldContain(created.Documents[0]);
 		updated.Documents.ShouldContain(document => document.EndsWith(".png", StringComparison.Ordinal));
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Default_Bulk_Chapter_Audience_And_Preserve_Explicit_Selections()
+	{
+		var (subjectId, assignedSubjectId) = await SeedSubjectAssignmentAsync();
+		var startDate = DateTimeOffset.UtcNow.Date.AddDays(7);
+		string?[] audiences = [null, "Teacher", "Parents", "Students", "All", " "];
+		var input = audiences.Select((audience, index) => new CreateChapterDto
+		{
+			AssignedSubjectId = assignedSubjectId,
+			ChapterNo = index + 1,
+			ChapterName = $"Audience chapter {index + 1}",
+			StartDate = startDate,
+			EndDate = startDate.AddDays(2),
+			Visibility = audience,
+			PublishStatus = "Draft"
+		}).ToList();
+
+		var route = $"/api/academic/curriculum/chapters?standardId={Factory.SeededStandardId}&subjectId={subjectId}";
+		var response = await Client.PostAsJsonAsync(route, input, JsonOptions);
+		response.EnsureSuccessStatusCode();
+
+		var chapters = await Client.GetFromJsonAsync<List<ChapterDto>>(route, JsonOptions);
+		chapters.ShouldNotBeNull().OrderBy(chapter => chapter.ChapterNumber)
+			.Select(chapter => chapter.Visibility).ShouldBe(["All", "Teacher", "Parents", "Students", "All", "All"]);
+
+		var restrictedChapter = chapters.Single(chapter => chapter.ChapterNumber == 2);
+		var update = new CreateUpdateChapterDto
+		{
+			AssignedSubjectId = assignedSubjectId,
+			ChapterNo = restrictedChapter.ChapterNumber,
+			ChapterName = "Updated restricted chapter",
+			StartDate = startDate,
+			EndDate = startDate.AddDays(2),
+			PublishStatus = "Draft"
+		};
+		var updatedResponse = await Client.PutAsJsonAsync(
+			$"/api/academic/curriculum/chapters/{restrictedChapter.Id}", update, JsonOptions);
+		updatedResponse.EnsureSuccessStatusCode();
+		var updatedChapter = await updatedResponse.Content.ReadFromJsonAsync<ChapterDto>(JsonOptions);
+		updatedChapter.ShouldNotBeNull().Visibility.ShouldBe("Teacher");
 	}
 
 	private async Task<(Guid SubjectId, Guid AssignedSubjectId)> SeedSubjectAssignmentAsync()

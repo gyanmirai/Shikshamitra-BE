@@ -29,7 +29,8 @@ public class CommunicationReportAppService(
 	public async Task<CommunicationReportPreview> PreviewAsync(CommunicationReportRequest request)
 	{
 		var (validated, year) = await access.ValidateAsync(request);
-		return await rows.BuildAsync(validated, year);
+		var (preview, _) = await rows.BuildAsync(validated, year);
+		return preview;
 	}
 
 	public async Task<CommunicationReportQueued> CreateExportAsync(CommunicationReportRequest request)

@@ -24,6 +24,8 @@ using ShikshaMitra.Students.Records.Settings;
 using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.EducationBoards;
+using ShikshaMitra.TenantSettings.EducationMediums;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -108,6 +110,8 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		var units = services.GetRequiredService<IUnitOfWorkManager>();
 		string firstName;
+		string boardName;
+		string mediumName;
 		var studentMobileNumber = TestDataHelper.UniquePhone();
 		var studentEmail = TestDataHelper.UniqueEmail("group-student");
 		var rollNumber = Random.Shared.Next(100_000_000, 999_999_999);
@@ -133,6 +137,10 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 			student.ApplyVerifiedRegistrationContact(studentMobileNumber, null, studentEmail, null,
 				null, null, null, null, null, null);
 			firstName = student.FirstName!;
+			boardName = (await services.GetRequiredService<IRepository<EducationBoard, Guid>>()
+				.GetAsync(Factory.SeededBoardId)).Name;
+			mediumName = (await services.GetRequiredService<IRepository<EducationMedium, Guid>>()
+				.GetAsync(Factory.SeededMediumId)).Name;
 			await students.UpdateAsync(student);
 			var house = new HouseSettings(Guid.NewGuid(), houseName, "#2468ab", Factory.SeededMediumId)
 				{ TenantId = tenantId };
@@ -214,11 +222,13 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 		{
 			var matches = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
 				$"{memberSearchUrl}&memberType=Student&search={Uri.EscapeDataString(term)}", JsonOptions);
-			matches!.Items.ShouldContain(member => member.Id == studentId && member.GrNumber == grNumber);
+			matches!.Items.ShouldContain(member => member.Id == studentId && member.GrNumber == grNumber &&
+				member.AcademicBoardName == boardName && member.AcademicMediumName == mediumName);
 		}
 		var employees = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
 			$"{memberSearchUrl}&memberType=Employee&search={Uri.EscapeDataString(employee.FirstName!)}", JsonOptions);
-		employees!.Items.ShouldContain(member => member.Id == employee.Id);
+		employees!.Items.ShouldContain(member => member.Id == employee.Id &&
+			member.AcademicBoardName == null && member.AcademicMediumName == null);
 
 		var ruleValuesUrl =
 			$"{BaseUrl}/rules/values?academicYearId={Factory.SeededAcademicYearId}&memberType=0&field={(int)StudentRuleField.Name}&search={Uri.EscapeDataString(firstName)}&maxResultCount=1";
@@ -274,6 +284,37 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 			$"{rosterUrl}?memberType=Employee&search={Uri.EscapeDataString(employee.EmployeeCode)}", JsonOptions);
 		filtered!.TotalCount.ShouldBe(1);
 		filtered.Items.Single().IsDirect.ShouldBeTrue();
+
+		// Explicit column sorting runs across students and employees before the page is selected.
+		var sortedFirst = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?maxResultCount=1&sorting=isDirect%20asc", JsonOptions);
+		sortedFirst!.TotalCount.ShouldBe(2);
+		sortedFirst.Items.Single().Id.ShouldBe(employee.Id);
+		var sortedSecond = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?maxResultCount=1&skipCount=1&sorting=isDirect%20asc", JsonOptions);
+		sortedSecond!.Items.Single().Id.ShouldBe(studentId);
+
+		var grFilter = Uri.EscapeDataString(JsonSerializer.Serialize(new[]
+		{
+			new { column = "displayName", type = "equals", value = grNumber },
+		}, JsonOptions));
+		var filteredByGr = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?maxResultCount=1&columnFilters={grFilter}&sorting=displayName%20asc", JsonOptions);
+		filteredByGr!.TotalCount.ShouldBe(1);
+		filteredByGr.Items.Single().Id.ShouldBe(studentId);
+
+		var includedBy = Uri.EscapeDataString(JsonSerializer.Serialize(new[]
+		{
+			new { column = "isDirect", type = "equals", value = false },
+		}, JsonOptions));
+		var filteredByRule = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?maxResultCount=1&columnFilters={includedBy}", JsonOptions);
+		filteredByRule!.TotalCount.ShouldBe(1);
+		filteredByRule.Items.Single().Id.ShouldBe(studentId);
+		var noDirectRule = await Client.GetFromJsonAsync<PagedResultDto<GroupAudienceRosterMemberDto>>(
+			$"{rosterUrl}?memberType=Employee&columnFilters={includedBy}", JsonOptions);
+		noDirectRule!.TotalCount.ShouldBe(0);
+		noDirectRule.Items.ShouldBeEmpty();
 
 		using (var unit = units.Begin(requiresNew: true))
 		{
@@ -529,7 +570,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Exclude_Inactive_Employees_From_Selection_Search()
 	{
 		var marker = $"InactiveCalendar{Guid.NewGuid():N}"[..24];
-		var inactiveEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker);
+		var inactiveEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker, factory: Factory);
 		await SetEmployeeInactiveAsync(inactiveEmployee.Id);
 
 		var response = await Client.PostAsJsonAsync(
@@ -555,7 +596,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 	{
 		var marker = $"RuleCalendar{Guid.NewGuid():N}"[..20];
 		var activeEmployee = await CreateActiveEmployeeAsync(marker);
-		var inactiveEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker);
+		var inactiveEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, marker, factory: Factory);
 		await SetEmployeeInactiveAsync(inactiveEmployee.Id);
 
 		var input = new CreateUpdateGroupDto
@@ -590,7 +631,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 
 	private async Task<PersonalInfoResponse> CreateActiveEmployeeAsync(string fixtureName)
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, fixtureName);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, fixtureName, factory: Factory);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		return employee;
 	}

@@ -94,7 +94,7 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 			}
 		}
 
-		if (TryGetAcademicOperationAddPermission(name, out var mappedAddPermissionName) &&
+		if (TryGetOperationAddPermission(name, out var mappedAddPermissionName) &&
 			await base.IsGrantedAsync(mappedAddPermissionName))
 		{
 			return true;
@@ -167,7 +167,7 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 			}
 		}
 
-		if (TryGetAcademicOperationAddPermission(name, out var mappedAddPermissionName) &&
+		if (TryGetOperationAddPermission(name, out var mappedAddPermissionName) &&
 			await base.IsGrantedAsync(claimsPrincipal, mappedAddPermissionName))
 		{
 			return true;
@@ -234,7 +234,7 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 			}
 			if (name.EndsWith(".Create", StringComparison.Ordinal)) candidates.Add(name[..^7] + ".Add");
 			if (name.EndsWith(".Add", StringComparison.Ordinal)) candidates.Add(name[..^4] + ".Create");
-			if (TryGetAcademicOperationAddPermission(name, out var academicAdd)) candidates.Add(academicAdd);
+			if (TryGetOperationAddPermission(name, out var operationAdd)) candidates.Add(operationAdd);
 			if (name.EndsWith(".View", StringComparison.Ordinal))
 			{
 				var parent = name[..^5];
@@ -326,8 +326,14 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 			!permissionName.Contains(".Settings.", StringComparison.Ordinal)));
 	}
 
-	private static bool TryGetAcademicOperationAddPermission(string permissionName, out string addPermissionName)
+	private static bool TryGetOperationAddPermission(string permissionName, out string addPermissionName)
 	{
+		if (permissionName == ShikshaMitraSubmodulePermissions.Communication.Announcements.Send)
+		{
+			addPermissionName = ShikshaMitraSubmodulePermissions.Communication.Announcements.Add;
+			return true;
+		}
+
 		addPermissionName = string.Empty;
 		if (!permissionName.StartsWith("Academics.", StringComparison.Ordinal) ||
 			permissionName.Contains(".Settings.", StringComparison.Ordinal) ||

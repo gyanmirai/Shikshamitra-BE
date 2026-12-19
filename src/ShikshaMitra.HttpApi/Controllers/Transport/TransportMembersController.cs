@@ -13,7 +13,7 @@ namespace ShikshaMitra.Controllers.Transport;
 [ApiController]
 [Authorize]
 [Route("api/transport")]
-public class TransportMembersController(ITransportMemberAppService memberAppService) : AbpController
+public class TransportMembersController(ITransportMemberAppService memberAppService, ITransportAcademicScope academicScope) : AbpController
 {
 	[HttpGet("member-candidates")]
 	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
@@ -35,9 +35,9 @@ public class TransportMembersController(ITransportMemberAppService memberAppServ
 
 	[HttpGet("members/{memberId}")]
 	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
-	public async Task<Result<TransportMemberDto>> GetMember(Guid memberId, [FromQuery] Guid academicMediumId)
+	public async Task<Result<TransportMemberDto>> GetMember(Guid memberId, [FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId)
 	{
-		var member = await memberAppService.GetAsync(memberId, academicMediumId);
+		var member = await memberAppService.GetAsync(memberId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
 		return Result.Success(member);
 	}
 
@@ -55,10 +55,10 @@ public class TransportMembersController(ITransportMemberAppService memberAppServ
 	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
 	public async Task<Result<TransportMemberDto>> ChangeMemberStatus(
 		Guid memberId,
-		[FromQuery] Guid academicMediumId,
+		[FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId,
 		[FromBody] ChangeTransportMemberStatusDto input)
 	{
-		var member = await memberAppService.ChangeStatusAsync(memberId, academicMediumId, input);
+		var member = await memberAppService.ChangeStatusAsync(memberId, await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId), input);
 		return Result.Success(member);
 	}
 }

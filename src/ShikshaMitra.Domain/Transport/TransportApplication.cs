@@ -12,6 +12,14 @@ public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public Guid? TenantId { get; private set; }
 	public Guid AcademicMediumId { get; private set; }
+	public Guid? AcademicYearId { get; private set; }
+
+	public void SetAcademicYear(Guid academicYearId)
+	{
+		if (academicYearId == Guid.Empty || (AcademicYearId.HasValue && AcademicYearId != academicYearId))
+			throw new ArgumentException("The academic year is invalid or has already been assigned.", nameof(academicYearId));
+		AcademicYearId = academicYearId;
+	}
 	public TransportApplicationType ApplicationType { get; private set; }
 	public TransportApplicationStatus Status { get; private set; }
 	public TransportMemberType MemberType { get; private set; }

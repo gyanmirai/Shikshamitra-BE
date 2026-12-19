@@ -78,6 +78,6 @@ public class NotificationPreferenceAppService(NotificationSelfIdentity identity,
 			configuration?.QuietHoursEnabled ?? false, configuration?.QuietHoursStart, configuration?.QuietHoursEnd, row.ConcurrencyStamp);
 	}
 
-	private static string CategoryKey(NotificationEventDefinition definition) =>
+	internal static string CategoryKey(NotificationEventDefinition definition) =>
 		definition.EventKey.Split('.')[0] + "." + definition.Category;
 }

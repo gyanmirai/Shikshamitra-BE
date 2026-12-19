@@ -3,7 +3,7 @@ module: academic
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-11
+updated_on: 2026-12-18
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -144,6 +144,11 @@ Rule changes, template publication, test sends, confirmation, approval, rejectio
 `GET /api/communication/notifications/me/inbox` returns notifications for the signed-in user and school, including any applicable linked-student restrictions. The optional `prioritizeActions` query parameter puts current lesson plan revision notices and items with outstanding required acknowledgement first. Each group is ordered newest first, with the inbox item ID breaking timestamp ties. The default ordering remains newest first.
 
 Inbox items expose `requiresReview` for current lesson plan changes and `requiresAcknowledgement` from the linked campaign. The latter accompanies `acknowledgedAt`, which indicates whether the action is outstanding. The `unreadOnly` filter uses the read timestamp. Marking an item read does not acknowledge it. Acknowledging an item also marks it read.
+
+The nullable `category` identifies the registered notification category for display, with `Communication.Announcement` and `Academic.SchoolSchedule` identifying direct announcements and school schedule notices.
+Direct announcements also return `announcementPriority` as `Normal`, `Urgent` or `Critical`, read from the published campaign.
+Other inbox items return null announcement priority, and existing source metadata visibility checks remain in force.
+The list and read or acknowledge responses return the same presentation metadata.
 
 ### Personal notification preferences
 

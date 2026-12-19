@@ -21,7 +21,8 @@ namespace ShikshaMitra.Academic.Reports;
 public class AcademicPdfService : ITransientDependency
 {
 	internal sealed record SummarySection(string Title, KeyValuePair<string, int>[] Counts, bool Inline = false);
-	private sealed record TablePresentation(string Subtitle, IReadOnlyList<SummarySection> Summaries, SummarySection? Totals);
+	private sealed record TablePresentation(string Subtitle, IReadOnlyList<SummarySection> Summaries, SummarySection? Totals,
+		IReadOnlyDictionary<string, decimal>? DecimalSummary = null, bool ShowFilters = false);
 	private const string AccentColor = "#1E3A5F";
 	private const string AccentLight = "#EEF2F7";
 	private const string AltRowBg = "#F8FAFC";
@@ -52,6 +53,10 @@ public class AcademicPdfService : ITransientDependency
 	internal byte[] GenerateTabularReportPdf(AcademicReportPreviewDto report, string subtitle,
 		IReadOnlyList<SummarySection> summaries, SummarySection? totals = null) =>
 		CreateDocument(report, presentation: new(subtitle, summaries, totals)).GeneratePdf();
+
+	internal byte[] GenerateScopedTabularReportPdf(AcademicReportPreviewDto report, string subtitle,
+		IReadOnlyDictionary<string, decimal> summary) =>
+		CreateDocument(report, presentation: new(subtitle, [], null, summary, ShowFilters: true)).GeneratePdf();
 
 	private static IDocument CreateDocument(AcademicReportPreviewDto report,
 		IEnumerable<Dictionary<string, string?>>? rows = null, int? rowCount = null, TablePresentation? presentation = null)
@@ -105,6 +110,8 @@ public class AcademicPdfService : ITransientDependency
 
 		container.Column(column =>
 		{
+			if (presentation.ShowFilters && !string.IsNullOrWhiteSpace(report.FilterSummary))
+				column.Item().PaddingBottom(8).Text(report.FilterSummary).FontSize(8).FontColor(AccentColor);
 			column.Item().Element(table => ComposeTable(table, report, rows, rowCount, compact: true, presentation.Totals));
 			foreach (var summary in presentation.Summaries)
 			{
@@ -130,6 +137,23 @@ public class AcademicPdfService : ITransientDependency
 						foreach (var count in summary.Counts)
 							metrics.Cell().PaddingRight(6).Text($"{count.Key}: {count.Value}");
 					});
+				});
+			}
+			if (presentation.DecimalSummary is { Count: > 0 } figures)
+			{
+				column.Item().PaddingTop(8).Text("Summary").Bold().FontColor(AccentColor);
+				column.Item().Table(metrics =>
+				{
+					metrics.ColumnsDefinition(columns =>
+					{
+						columns.RelativeColumn();
+						columns.RelativeColumn();
+					});
+					foreach (var figure in figures)
+					{
+						metrics.Cell().Padding(3).Text(figure.Key);
+						metrics.Cell().Padding(3).AlignRight().Text(figure.Value.ToString("#,##0.##", System.Globalization.CultureInfo.InvariantCulture));
+					}
 				});
 			}
 		});
@@ -209,11 +233,12 @@ public class AcademicPdfService : ITransientDependency
 						}
 					}
 
-					table.Cell()
+					var cell = table.Cell()
 						.Background(bg)
 						.BorderBottom(0.5f).BorderColor(BorderColor)
-						.PaddingHorizontal(compact ? 4 : 8).PaddingVertical(5)
-						.Text(value)
+						.PaddingHorizontal(compact ? 4 : 8).PaddingVertical(5);
+					if (col.Numeric) cell = cell.AlignRight();
+					cell.Text(value)
 						.FontSize(compact ? 7.5f : 8).BreakAnywhere(compact).FontColor(Colors.Grey.Darken4);
 				}
 				rowIndex++;

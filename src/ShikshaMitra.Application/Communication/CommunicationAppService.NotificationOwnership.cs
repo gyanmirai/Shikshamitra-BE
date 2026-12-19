@@ -22,11 +22,14 @@ public partial class CommunicationAppService
 				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.FinanceNormalized &&
 				x.CampaignType.Trim().ToLower() != NotificationCampaignTypes.TransportNormalized));
 
-	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync(Guid? academicYearId = null)
+	private async Task<GenericPayloadQueries> GetGenericPayloadQueriesAsync(Guid? academicYearId = null, bool requireYearWideScope = false)
 	{
 		var campaigns = await ApplyFamilyCampaignScopeAsync(GenericCampaigns(await _campaignRepository.GetQueryableAsync()));
-		campaigns = await FilterCampaignAcademicYearAsync(campaigns, academicYearId);
-		var campaignIds = campaigns.Select(x => x.Id);
+		campaigns = await FilterCampaignAcademicYearAsync(campaigns, academicYearId, requireYearWideScope);
+		var readOnlyAnnouncements = new System.Collections.Generic.HashSet<Guid>();
+		campaigns = await FilterAnnouncementScopeAsync(campaigns, readOnlyAnnouncements);
+		var sharedIds = readOnlyAnnouncements.ToArray();
+		var campaignIds = campaigns.Where(campaign => !Enumerable.Contains(sharedIds, campaign.Id)).Select(x => x.Id);
 		var recipientIds = (await _recipientSnapshotRepository.GetQueryableAsync()).Where(x => campaignIds.Contains(x.CampaignId)).Select(x => x.Id);
 		var attempts = (await _deliveryAttemptRepository.GetQueryableAsync()).Where(x => !x.IsDeleted && campaignIds.Contains(x.CampaignId) &&
 			(!x.RecipientSnapshotId.HasValue || recipientIds.Contains(x.RecipientSnapshotId.Value)));

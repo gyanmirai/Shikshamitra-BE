@@ -1232,6 +1232,7 @@ public class TransportMemberApplicationAppService(
 					.WithData("StudentId", studentId.Value);
 			}
 
+			var identity = (await studentIdentity.GetAsync(academicYearId, [student.Id])).GetValueOrDefault(student.Id);
 			return new MemberSourceSnapshot(
 				TransportMemberType.Student,
 				student.Id,
@@ -1239,8 +1240,8 @@ public class TransportMemberApplicationAppService(
 				GetStudentName(student),
 				student.GrNo?.ToString(),
 				"Student",
-				student.StandardId?.ToString(),
-				student.DivisionId?.ToString(),
+				identity?.AssignedClassName,
+				identity?.DivisionName,
 				student.ContactDetail?.PrimaryContactNo,
 				student.PhotoBlobName);
 		}
@@ -1317,8 +1318,6 @@ public class TransportMemberApplicationAppService(
 			Name = GetStudentName(student),
 			MemberCode = student.GrNo?.ToString(),
 			Role = "Student",
-			ClassName = student.StandardId?.ToString(),
-			DivisionName = student.DivisionId?.ToString(),
 			PhoneNo = phoneByStudentId.TryGetValue(student.Id, out var phoneNo) ? phoneNo : null,
 			PhotoUrl = student.PhotoBlobName,
 			HasActiveMembership = activeSourceIds.Contains(student.Id),
@@ -1342,6 +1341,8 @@ public class TransportMemberApplicationAppService(
 			row.MediumName = identity.MediumName;
 			row.StandardName = identity.StandardName;
 			row.StandardIsIntended = identity.StandardIsIntended;
+			row.ClassName = identity.AssignedClassName;
+			row.DivisionName = identity.DivisionName;
 		}
 	}
 
@@ -1710,8 +1711,8 @@ public class TransportMemberApplicationAppService(
 				StandardName = identity?.StandardName,
 				StandardIsIntended = identity?.StandardIsIntended,
 				Role = application.ApplicantRole,
-				ClassName = application.ApplicantClassName,
-				DivisionName = application.ApplicantDivisionName,
+				ClassName = identity?.AssignedClassName ?? ReadAcademicSnapshotName(application.ApplicantClassName),
+				DivisionName = identity?.DivisionName ?? ReadAcademicSnapshotName(application.ApplicantDivisionName),
 				PhoneNo = application.ApplicantPhoneNo,
 				PhotoUrl = application.ApplicantPhotoUrl,
 				StatusRemarks = application.StatusRemarks,
@@ -1818,6 +1819,10 @@ public class TransportMemberApplicationAppService(
 
 	private static string? NormalizeSearch(string? value) =>
 		string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
+
+	// Older request snapshots stored the academic IDs in the name fields.
+	private static string? ReadAcademicSnapshotName(string? value) =>
+		Guid.TryParse(value, out _) ? null : value;
 
 	private static string GetPrimarySearchTerm(string search) =>
 		search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? search;

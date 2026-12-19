@@ -18,7 +18,8 @@ public partial class NotificationTemplateRevisionService
 		await AuthorizeAsync(eventKey, null, NotificationTemplateAction.Write, cancellationToken);
 		await writeLock.AcquireAsync([$"notification-template-defaults:{eventKey}"], cancellationToken);
 		var variants = definition.RecipientSelectors.Select(x => x is "PrimaryGuardian" or "AdditionalGuardians" ? "Guardian" : x)
-			.Distinct(StringComparer.Ordinal).SelectMany(kind => definition.SupportedChannels.Select(channel => new {
+			.Distinct(StringComparer.Ordinal).SelectMany(kind => definition.SupportedChannels
+				.Where(channel => channel != CommunicationChannelType.Sms).Select(channel => new {
 				Kind = kind, Channel = channel, Id = DefaultId($"{tenantId:N}:{eventKey}:{kind}:{(int)channel}:en")
 			})).ToArray();
 		var ids = variants.Select(x => x.Id).ToArray();

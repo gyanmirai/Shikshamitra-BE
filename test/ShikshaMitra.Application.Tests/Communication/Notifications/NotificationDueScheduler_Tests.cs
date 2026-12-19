@@ -29,7 +29,7 @@ public class NotificationDueScheduler_Tests
 	private static readonly DateTimeOffset Now = new(2026, 11, 18, 10, 0, 0, TimeSpan.Zero);
 	private readonly Guid _tenantId = Guid.NewGuid();
 	private readonly NotificationSourceScopeDto _scope = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-	private readonly INotificationDueSource _source = Substitute.For<INotificationDueSource>();
+	private readonly INotificationDueSource _source = Substitute.For<DueSourceStub>();
 	private readonly INotificationIntentWriter _writer = Substitute.For<INotificationIntentWriter>();
 	private readonly List<NotificationScheduleCursor> _cursorRows = [];
 	private readonly List<INotificationDueSource> _sources;
@@ -105,7 +105,7 @@ public class NotificationDueScheduler_Tests
 				await Task.Delay(Timeout.Infinite, call.Arg<CancellationToken>());
 				return new NotificationDueSourcePage([], null);
 			});
-		var healthy = Substitute.For<INotificationDueSource>();
+		var healthy = Substitute.For<DueSourceStub>();
 		healthy.SourceType.Returns(SourceType);
 		healthy.ScanKey.Returns("HealthySource");
 		healthy.ReadPageAsync(Arg.Any<NotificationDueScanRequest>(), Arg.Any<CancellationToken>())
@@ -129,7 +129,7 @@ public class NotificationDueScheduler_Tests
 		await _scheduler.ScanAsync(Now, 2, default);
 		var blocked = _cursorRows.Single();
 		var originalPosition = blocked.CursorJson;
-		var healthy = Substitute.For<INotificationDueSource>();
+		var healthy = Substitute.For<DueSourceStub>();
 		healthy.SourceType.Returns(SourceType);
 		healthy.ScanKey.Returns("HealthySource");
 		var candidate = Candidate(Now.AddSeconds(45), Now.AddHours(1));
@@ -153,6 +153,14 @@ public class NotificationDueScheduler_Tests
 
 	private NotificationDueSourceCandidate Candidate(DateTimeOffset at, DateTimeOffset expires) =>
 		new(EventKey, Guid.NewGuid(), "source-1", _scope, at, expires, NotificationDueTimeMode.FixedOccurrence);
+
+	public abstract class DueSourceStub : INotificationDueSource
+	{
+		public abstract string SourceType { get; }
+		public abstract string? ScanKey { get; }
+		public IReadOnlyCollection<string> ScheduledEventKeys => Array.Empty<string>();
+		public abstract Task<NotificationDueSourcePage> ReadPageAsync(NotificationDueScanRequest request, CancellationToken cancellationToken);
+	}
 
 	private static IRepository<T, Guid> Repository<T>(IEnumerable<T> rows) where T : class, IEntity<Guid>
 	{

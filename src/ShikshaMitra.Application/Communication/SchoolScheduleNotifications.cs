@@ -22,7 +22,8 @@ internal sealed record SchoolScheduleNotice(string Action, string Title, string?
 	DateTimeOffset Due, DateTimeOffset Expires, List<SchoolScheduleInvitee>? People, CommunicationChannelType[] Channels,
 	bool DirectInbox = false, string? Kind = null, string? Message = null,
 	AnnouncementChannelFormatDto? InboxFormat = null, DateTimeOffset? End = null,
-	string? TimeZone = null, string? ActionLink = null, bool DirectEmail = false, bool EmailQueued = false)
+	string? TimeZone = null, string? ActionLink = null, bool DirectEmail = false, bool EmailQueued = false,
+	AnnouncementChannelFormatDto? EmailFormat = null)
 {
 	internal CommunicationChannelType[] RuleChannels => Channels.Where(channel =>
 		(!DirectInbox || channel != CommunicationChannelType.InApp) &&
@@ -51,10 +52,12 @@ public sealed class SchoolScheduleNotifications(IBackgroundJobManager jobs, Scho
 		var message = form.Private || action == "Cancelled" || string.IsNullOrWhiteSpace(form.Description)
 			? null : AnnouncementFormatRenderer.PlainMessage(form.Description);
 		var format = directInbox && !form.Private && action != "Cancelled" ? form.InboxFormat : null;
-		if (format is not null) message = SchoolScheduleInboxDelivery.TemplateMessage(form);
+		var emailFormat = directEmail && !form.Private && action != "Cancelled" ? form.EmailFormat : null;
+		if (format is not null || emailFormat is not null) message = SchoolScheduleInboxDelivery.TemplateMessage(form);
 		var immediate = new SchoolScheduleNotice(action, notificationTitle, occurrenceKey, primary.Start, now,
 			action == "Cancelled" ? now.AddDays(7) : dates[^1].End, people, channels, directInbox, form.Kind, message,
-			format, primary.End.AddDays(form.AllDay ? -1 : 0), form.TimeZone, form.Private ? null : form.JoinLink, directEmail);
+			format, primary.End.AddDays(form.AllDay ? -1 : 0), form.TimeZone, form.Private ? null : form.JoinLink, directEmail,
+			EmailFormat: emailFormat);
 		var revision = Add(immediate);
 		if (directInbox) await inbox.DeliverAsync(entry, state, immediate, revision);
 		if (directEmail || immediate.RuleChannels.Length > 0) revisions.Add(revision);

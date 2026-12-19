@@ -64,7 +64,8 @@ public class NotificationTemplateRevision_Tests
 	{
 		var definitions = new AcademicNotificationCatalogue([]).GetAll();
 		var expected = definitions.SelectMany(definition => definition.RecipientSelectors.Select(RecipientKind).Distinct()
-			.SelectMany(kind => definition.SupportedChannels.Select(channel => (definition.EventKey, kind, channel, definition.SchemaVersion))))
+			.SelectMany(kind => definition.SupportedChannels.Where(channel => channel != CommunicationChannelType.Sms)
+				.Select(channel => (definition.EventKey, kind, channel, definition.SchemaVersion))))
 			.ToHashSet();
 		foreach (var definition in definitions) await _service.InitializeDefaultsAsync(definition.EventKey);
 		_headerRows.Count.ShouldBe(expected.Count); _revisionRows.Count.ShouldBe(expected.Count);

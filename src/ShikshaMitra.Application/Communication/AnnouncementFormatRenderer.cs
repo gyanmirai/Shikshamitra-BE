@@ -11,13 +11,44 @@ using ShikshaMitra.Communication.Notifications;
 namespace ShikshaMitra.Application.Communication;
 
 internal sealed record AnnouncementFormatValues(string Title, string Message, string? Link,
-	DateTimeOffset? PublishAt, DateTimeOffset? DueAt, string? RecipientName, TimeZoneInfo TimeZone);
+	DateTimeOffset? PublishAt, DateTimeOffset? DueAt, string? RecipientName, TimeZoneInfo TimeZone,
+	string RecipientType = "Student", Guid? RecipientId = null,
+	IReadOnlyDictionary<string, string>? Personalization = null, bool HasDocuments = false);
 
 internal static partial class AnnouncementFormatRenderer
 {
 	private const string GsmBasic = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
 	private const string GsmExtended = "^{}\\[~]|€\f";
 	private const string ActionLink = "action_link";
+	internal static readonly IReadOnlyDictionary<string, string> StudentPreviewFields = new Dictionary<string, string>
+	{
+		["student_name"] = "Aarav Shah", ["student_id"] = "11111111-1111-4111-8111-111111111111",
+		["student_first_name"] = "Aarav", ["student_middle_name"] = "Raj", ["student_last_name"] = "Shah",
+		["student_class"] = "Class 8", ["student_division"] = "A", ["student_roll_number"] = "12",
+		["student_gr_number"] = "GR-1042", ["student_house"] = "Green", ["student_board"] = "CBSE",
+		["student_medium"] = "English", ["student_organization"] = "Secondary", ["student_academic_year"] = "2026-2027",
+		["student_admission_date"] = "01/06/2026"
+	};
+	internal static readonly IReadOnlyDictionary<string, string> ValidationFields = new Dictionary<string, string>(StudentPreviewFields)
+	{
+		["guardian_name"] = "Raj Shah", ["guardian_relationship"] = "Father",
+		["employee_name"] = "Riya Mehta", ["employee_id"] = "22222222-2222-4222-8222-222222222222",
+		["employee_code"] = "EMP-208", ["employee_first_name"] = "Riya", ["employee_middle_name"] = "Amit",
+		["employee_last_name"] = "Mehta", ["employee_short_name"] = "Riya", ["employee_department"] = "Academics",
+		["employee_designation"] = "Teacher", ["employee_group"] = "Teaching", ["employee_role"] = "Teacher",
+		["employee_shift"] = "Full day", ["employee_joining_date"] = "01/06/2022", ["employee_qualification"] = "B.Ed.",
+		["employee_status"] = "Active", ["employee_organization"] = "Secondary"
+	};
+
+	internal static bool UsesRecipientFields(IEnumerable<AnnouncementChannelFormatDto> formats) => formats.Any(format =>
+		Tokens().Matches((format.Subject ?? "") + "\n" + format.Body).Any(match => ValidationFields.ContainsKey(match.Groups[1].Value)));
+
+	internal static HashSet<string> ReferencedRecipientFields(IEnumerable<AnnouncementChannelFormatDto> formats) => formats
+		.SelectMany(format => Tokens().Matches((format.Subject ?? "") + "\n" + format.Body))
+		.Select(match => match.Groups[1].Value).Where(ValidationFields.ContainsKey).ToHashSet();
+
+	internal static bool UsesDocumentField(string? body) => body != null &&
+		Tokens().Matches(body).Any(match => match.Groups[1].Value == "document_link");
 
 	internal static AnnouncementFormatPreviewDto Render(CommunicationChannelType channel,
 		AnnouncementChannelFormatDto? format, AnnouncementFormatValues values, bool preview, bool requireContent)
@@ -33,13 +64,28 @@ internal static partial class AnnouncementFormatRenderer
 			["title"] = values.Title.Trim(),
 			["message"] = values.Message,
 			["recipient_name"] = string.IsNullOrWhiteSpace(values.RecipientName) ? "there" : values.RecipientName,
+			["student_name"] = string.Equals(values.RecipientType, "Student", StringComparison.OrdinalIgnoreCase)
+				? values.RecipientName ?? string.Empty : string.Empty,
+			["student_id"] = string.Equals(values.RecipientType, "Student", StringComparison.OrdinalIgnoreCase)
+				? values.RecipientId?.ToString("D") ?? string.Empty : string.Empty,
+			["employee_name"] = string.Equals(values.RecipientType, "Employee", StringComparison.OrdinalIgnoreCase)
+				? values.RecipientName ?? string.Empty : string.Empty,
+			["employee_id"] = string.Equals(values.RecipientType, "Employee", StringComparison.OrdinalIgnoreCase)
+				? values.RecipientId?.ToString("D") ?? string.Empty : string.Empty,
 			["publish_at"] = FormatDate(values.PublishAt, values.TimeZone, preview),
 			["due_at"] = FormatDate(values.DueAt, values.TimeZone, preview),
 			[ActionLink] = values.Link ?? string.Empty
 		};
+		foreach (var key in ValidationFields.Keys)
+			fields.TryAdd(key, string.Empty);
+		if (values.Personalization != null)
+			foreach (var (key, value) in values.Personalization)
+				if (ValidationFields.ContainsKey(key)) fields[key] = value;
 		// In-app document access is rendered as a separate action outside the plain-text body.
 		if (channel == CommunicationChannelType.InApp)
 			fields["document_link"] = string.Empty;
+		if (channel == CommunicationChannelType.Email)
+			fields["document_link"] = values.HasDocuments ? "See attached documents." : string.Empty;
 		var errors = new List<string>();
 		if (channel == CommunicationChannelType.WhatsApp && format != null)
 			errors.Add("WhatsApp uses its approved provider layout.");
@@ -48,6 +94,8 @@ internal static partial class AnnouncementFormatRenderer
 		var bodyPattern = format?.Body ?? defaults;
 		if (subjectPattern != null && (subjectPattern.Length > 256 || HasHeaderControl(subjectPattern)))
 			errors.Add("Use one line and at most 256 characters in the subject.");
+		if (channel == CommunicationChannelType.Email && UsesDocumentField(subjectPattern))
+			errors.Add("Insert the Document field in the message body.");
 		if (bodyPattern.Length > 12000)
 			errors.Add("Use at most 12,000 characters in the body format.");
 		if (format?.Subject != null && subjectPattern == null)
@@ -99,7 +147,7 @@ internal static partial class AnnouncementFormatRenderer
 	{
 		var remainder = Tokens().Replace(pattern, string.Empty);
 		if (remainder.Contains("{{") || remainder.Contains("}}"))
-			errors.Add("A field is incomplete. Use Insert field to add it again.");
+			errors.Add("A field is incomplete. Type @ to search and insert a field.");
 		return Tokens().Replace(pattern, match =>
 		{
 			var key = match.Groups[1].Value;

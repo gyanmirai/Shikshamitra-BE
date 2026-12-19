@@ -7,7 +7,7 @@ internal static class AnnouncementScopeValidation
 {
 	internal static string? GetIssue(AnnouncementAutoAudienceDto scope)
 	{
-		if (scope.Roles == null || scope.BoardIds == null || scope.MediumIds == null ||
+		if (scope.Roles == null || scope.StaffRoleIds == null || scope.BoardIds == null || scope.MediumIds == null ||
 			scope.OrganizationIds == null || scope.ClassIds == null || scope.DivisionIds == null)
 			return "Provide valid recipient types and academic filters.";
 
@@ -24,6 +24,12 @@ internal static class AnnouncementScopeValidation
 
 		if (!roles.Contains("Staff") && scope.StaffType != "All")
 			return "Select Staff before choosing a staff type.";
+
+		if (scope.StaffRoleIds.Contains(Guid.Empty))
+			return "Select valid staff roles.";
+
+		if (!roles.Contains("Staff") && scope.StaffRoleIds.Count > 0)
+			return "Select Staff before choosing staff roles.";
 
 		if (boards.Concat(mediums).Concat(organizations).Concat(classes).Concat(divisions).Contains(Guid.Empty))
 			return "Select valid academic filters.";

@@ -18,7 +18,10 @@ using ShikshaMitra.Groups;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Records.Settings;
+using ShikshaMitra.Students.StudentEnrollments;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
@@ -399,9 +402,50 @@ public class CommunicationCampaignApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Announcement_Personalization_Uses_The_Resolved_Students_Placement()
+	{
+		var (studentId, yearId) = await CreateStudentWithParentContactAsync("Personalization", DateTime.Today);
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var serviceScope = Factory.Services.CreateScope();
+		var services = serviceScope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var db = services.GetRequiredService<ShikshaMitraDbContext>();
+		var student = await db.Set<Student>().IgnoreAutoIncludes().SingleAsync(row => row.Id == studentId);
+		var grNumber = $"GR-{Guid.NewGuid():N}"[..15];
+		student.AssignGrNumber(grNumber);
+		var house = new HouseSettings(Guid.NewGuid(), "Personalization house", "#00AA00", student.AcademicMediumId) { TenantId = tenantId };
+		var enrollment = StudentEnrollment.Create(Guid.NewGuid(), tenantId, studentId, yearId, student.StandardId, student.DivisionId, rollNumber: 23);
+		enrollment.AssignHouse(house.Id);
+		db.Add(house);
+		db.Add(enrollment);
+		await db.SaveChangesAsync();
+		var className = await db.Set<Standard>().Where(row => row.Id == student.StandardId).Select(row => row.Name).SingleAsync();
+		var divisionName = await db.Set<Division>().Where(row => row.Id == student.DivisionId).Select(row => row.Name).SingleAsync();
+		var resolver = services.GetRequiredService<ICommunicationAudienceResolver>();
+		var result = await resolver.ResolveAsync(Guid.NewGuid(), new CommunicationAudienceDefinitionDto
+		{
+			StudentIds = [studentId], ParentsFirst = true,
+			ExplicitRecipients = [new() { RecipientId = studentId, RecipientType = "ParentGuardian", DisplayName = "Unverified contact", Email = "external@example.test" }]
+		}, yearId, new UserScopeContext { IsAdmin = true, TenantId = tenantId }, includeAnnouncementFields: true);
+		var resolved = result.Recipients.Single(row => row.DisplayName != "Unverified contact");
+		var fields = result.AnnouncementFields[resolved.Id];
+		fields["student_id"].ShouldBe(studentId.ToString("D"));
+		fields["student_name"].ShouldBe("Personalization Parent");
+		fields["student_class"].ShouldBe(className);
+		fields["student_division"].ShouldBe(divisionName);
+		fields["student_roll_number"].ShouldBe("23");
+		fields["student_gr_number"].ShouldBe(grNumber);
+		fields["student_house"].ShouldBe(house.Name);
+		result.AnnouncementFields.ShouldNotContainKey(result.Recipients.Single(row => row.DisplayName == "Unverified contact").Id);
+		await unit.CompleteAsync();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Group_Audience_Should_Resolve_User_Destinations()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CommGroup");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CommGroup", factory: Factory);
 		employee.UserId.ShouldNotBeNull();
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var group = await CreateEmployeeGroupAsync(employee.Id);

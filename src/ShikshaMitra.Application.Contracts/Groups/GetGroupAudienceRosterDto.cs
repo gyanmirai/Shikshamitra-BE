@@ -13,6 +13,12 @@ public sealed class GetGroupAudienceRosterDto : PagedResultRequestDto
     [EnumDataType(typeof(GroupMemberType))]
     public GroupMemberType? MemberType { get; set; }
 
+    [StringLength(8192)]
+    public string? ColumnFilters { get; set; }
+
+    [StringLength(64)]
+    public string? Sorting { get; set; }
+
     [Range(1, 100)]
     public override int MaxResultCount { get; set; } = 25;
 }
@@ -23,6 +29,8 @@ public sealed class GroupAudienceRosterMemberDto
     public GroupMemberType MemberType { get; init; }
     public string DisplayName { get; init; } = string.Empty;
     public string? Identifier { get; init; }
+    public string? AcademicBoardName { get; init; }
+    public string? AcademicMediumName { get; init; }
     public string? GrNumber { get; init; }
     public string? RollNumber { get; init; }
     public string? StandardName { get; init; }

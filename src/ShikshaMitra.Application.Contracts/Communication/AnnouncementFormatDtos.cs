@@ -27,6 +27,7 @@ public sealed class AnnouncementFormatPreviewInput
 	public string? LinkUrl { get; set; }
 	public DateTimeOffset? StartDate { get; set; }
 	public DateTimeOffset? EndDate { get; set; }
+	public bool HasDocuments { get; set; }
 }
 
 public sealed record AnnouncementFormatPreviewDto(CommunicationChannelType Channel, string? Subject,

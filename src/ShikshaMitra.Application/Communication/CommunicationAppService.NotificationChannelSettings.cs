@@ -41,7 +41,8 @@ public partial class CommunicationAppService
 
 	public async Task<List<CommunicationOptionDto>> GetNotificationChannelOptionsAsync(Guid academicYearId)
 	{
-		await RequireAcademicAudienceLookupAsync(academicYearId);
+		await CheckPolicyAsync(ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
+		await RequireCampaignAcademicYearAsync(academicYearId);
 		return (await ReadNotificationChannelsAsync())
 			.Select(channel => new CommunicationOptionDto
 			{

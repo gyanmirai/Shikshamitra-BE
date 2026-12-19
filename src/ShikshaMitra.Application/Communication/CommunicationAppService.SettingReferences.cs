@@ -122,10 +122,10 @@ public partial class CommunicationAppService
         rule.ImportanceLevel = priority is null ? input.ImportanceLevel : priority.LegacyLevel;
     }
 
-    private async Task<CommunicationCampaignDto> MapCampaignWithSettingsAsync(CommunicationCampaign campaign)
+    private async Task<CommunicationCampaignDto> MapCampaignWithSettingsAsync(CommunicationCampaign campaign, bool canManageAnnouncement = true)
     {
         var sentAnnouncementIds = await FindPartiallySentAnnouncementIdsAsync([campaign]);
-        var dto = MapCampaign(campaign, sentAnnouncementIds.Contains(campaign.Id));
+        var dto = MapCampaign(campaign, sentAnnouncementIds.Contains(campaign.Id), canManageAnnouncement);
         await EnrichCampaignSettingsAsync([dto]);
         return dto;
     }

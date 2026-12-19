@@ -83,13 +83,92 @@ public class CommunicationTableAndScheduleNotice_Tests
 				Subject = "{{title}} for {{recipient_name}}",
 				Body = "{{message}} Starts at {{publish_at}}.\n{{document_link}}"
 			}, start.AddHours(1), "Asia/Kolkata");
-		var rendered = SchoolScheduleInboxDelivery.Render(notice, "Aarav");
+		var person = new SchoolScheduleInvitee(Guid.NewGuid(), Guid.NewGuid(), "Aarav", false);
+		var rendered = SchoolScheduleInboxDelivery.Render(notice, person);
 		Assert.Equal("Parent meeting for Aarav", rendered.Title);
 		Assert.Equal("Review this term. Starts at 17/12/2026 14:30.", rendered.Body);
 
-		var fallback = SchoolScheduleInboxDelivery.Render(notice with { InboxFormat = null }, "Aarav");
+		var fallback = SchoolScheduleInboxDelivery.Render(notice with { InboxFormat = null }, person);
 		Assert.Equal("Parent meeting", fallback.Title);
 		Assert.Contains("You are invited", fallback.Body);
+	}
+
+	[Theory]
+	[InlineData("Meeting")]
+	[InlineData("Event")]
+	public void Schedule_email_uses_the_saved_format_and_actual_recipient(string kind)
+	{
+		var start = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);
+		var format = new AnnouncementChannelFormatDto
+		{
+			Channel = CommunicationChannelType.Email,
+			Subject = "{{title}} for {{recipient_name}}",
+			Body = "{{message}} Starts at {{publish_at}}."
+		};
+		var form = new SchoolScheduleInput { Kind = kind, Title = "School planning", Description = "<p>Review this term.</p>", EmailFormat = format };
+		var entry = new SchoolSchedule(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), start.AddDays(-1));
+		new SchoolScheduleState { Form = form }.Save(entry, scheduled: false);
+		form = SchoolScheduleState.Read(entry).Form;
+		Assert.Equal(format.Subject, form.EmailFormat?.Subject);
+		Assert.Equal(format.Body, form.EmailFormat?.Body);
+		var preview = SchoolScheduleInboxDelivery.Preview(form, new("first", start, start.AddHours(1)),
+			"Aarav", requireContent: true, channel: CommunicationChannelType.Email);
+		Assert.Empty(preview.Errors);
+		var notice = new SchoolScheduleNotice("Invited", form.Title, null, start, start.AddDays(-1),
+			start.AddHours(1), null, [CommunicationChannelType.Email], Kind: kind, Message: "Review this term.",
+			End: start.AddHours(1), TimeZone: form.TimeZone, DirectEmail: true, EmailFormat: form.EmailFormat);
+		var rendered = SchoolScheduleEmailDelivery.Render(notice, new(Guid.NewGuid(), null, "Aarav", false));
+		Assert.Equal(preview.Subject, rendered.Subject);
+		Assert.Equal(preview.Body, rendered.Body);
+		Assert.Equal("School planning for Aarav", rendered.Subject);
+		Assert.Contains("17/12/2026 14:30", rendered.Body);
+		Assert.StartsWith("Cancelled:", SchoolScheduleEmailDelivery.Render(notice with { Action = "Cancelled" },
+			new(Guid.NewGuid(), null, "Aarav", false)).Subject);
+	}
+
+	[Theory]
+	[InlineData("Meeting")]
+	[InlineData("Event")]
+	public void Schedule_formats_render_each_recipients_saved_class(string kind)
+	{
+		var start = new DateTimeOffset(2026, 12, 17, 9, 0, 0, TimeSpan.Zero);
+		var inboxFormat = new AnnouncementChannelFormatDto
+		{
+			Channel = CommunicationChannelType.InApp,
+			Subject = "{{student_class}}",
+			Body = "{{message}} {{student_class}} {{student_division}}"
+		};
+		var emailFormat = new AnnouncementChannelFormatDto
+		{
+			Channel = CommunicationChannelType.Email,
+			Subject = inboxFormat.Subject,
+			Body = inboxFormat.Body
+		};
+		var form = new SchoolScheduleInput { Kind = kind, Title = "Planning", Description = "<p>Attend the meeting.</p>",
+			InboxFormat = inboxFormat, EmailFormat = emailFormat };
+		var fields = AnnouncementFormatRenderer.ReferencedRecipientFields([inboxFormat, emailFormat]);
+		Assert.True(fields.SetEquals(["student_class", "student_division"]));
+		var students = new SchoolScheduleInvitee[]
+		{
+			new(Guid.NewGuid(), Guid.NewGuid(), "Student", false, Guid.NewGuid(), "student")
+				{ Personalization = new() { ["student_class"] = "Class 7", ["student_division"] = "A" } },
+			new(Guid.NewGuid(), Guid.NewGuid(), "Parent", false, Guid.NewGuid(), "guardian")
+				{ Personalization = new() { ["student_class"] = "Class 9", ["student_division"] = "B" } }
+		};
+		var entry = new SchoolSchedule(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), start.AddDays(-1));
+		new SchoolScheduleState { Form = form, Invitees = [..students] }.Save(entry);
+		var stored = SchoolScheduleState.Read(entry);
+		var notice = new SchoolScheduleNotice("Invited", form.Title, null, start, start.AddDays(-1), start.AddHours(1), null,
+			[CommunicationChannelType.InApp, CommunicationChannelType.Email], Kind: kind, Message: "Attend the meeting.",
+			InboxFormat: stored.Form.InboxFormat, EmailFormat: stored.Form.EmailFormat);
+		Assert.Empty(SchoolScheduleInboxDelivery.Preview(form, null, requireContent: true).Errors);
+		foreach (var person in stored.Invitees)
+		{
+			var expected = person.PortalAccountType == "student" ? ("Class 7", "Attend the meeting. Class 7 A")
+				: ("Class 9", "Attend the meeting. Class 9 B");
+			Assert.Equal(expected, SchoolScheduleInboxDelivery.Render(notice, person));
+			Assert.Equal(expected, SchoolScheduleEmailDelivery.Render(notice, person));
+		}
 	}
 
 	[Theory]
@@ -114,6 +193,20 @@ public class CommunicationTableAndScheduleNotice_Tests
 
 		Assert.Empty(result.Errors);
 		Assert.Equal("School planning", result.Subject);
-		Assert.Equal("Review this term.", result.Body);
+		Assert.Equal("Review this term.\n/school-schedule", result.Body);
+	}
+
+	[Fact]
+	public void In_person_schedule_action_field_uses_the_saved_schedule_link()
+	{
+		var start = DateTimeOffset.UtcNow;
+		var notice = new SchoolScheduleNotice("Invited", "Parent meeting", null, start, start, start.AddDays(1), null,
+			[CommunicationChannelType.InApp], Message: "Meet the teacher.", InboxFormat: new AnnouncementChannelFormatDto
+			{ Channel = CommunicationChannelType.InApp, Body = "{{message}}\n{{action_link}}" });
+		var person = new SchoolScheduleInvitee(Guid.NewGuid(), Guid.NewGuid(), "Parent", false);
+		const string scheduleLink = "/school-schedule?scheduleId=11111111-1111-4111-8111-111111111111";
+		Assert.Equal("Meet the teacher.\n" + scheduleLink, SchoolScheduleInboxDelivery.Render(notice, person, scheduleLink).Body);
+		Assert.Equal("Meet the teacher.\nhttps://example.test/join", SchoolScheduleInboxDelivery.Render(
+			notice with { ActionLink = "https://example.test/join" }, person, scheduleLink).Body);
 	}
 }

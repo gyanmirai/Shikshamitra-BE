@@ -46,17 +46,19 @@ public partial class CommunicationAppService
 			throw new AbpAuthorizationException();
 	}
 
-	private async Task RequireSelectedCampaignAcademicYearAsync(CommunicationCampaign campaign, Guid? selectedAcademicYearId)
+	private async Task<bool> RequireSelectedCampaignAcademicYearAsync(CommunicationCampaign campaign, Guid? selectedAcademicYearId,
+		bool requireFullAnnouncementScope = true)
 	{
 		await RequireStoredCampaignAcademicYearAsync(campaign.AcademicYearId);
 		if (selectedAcademicYearId.HasValue && campaign.AcademicYearId != selectedAcademicYearId)
 			throw new EntityNotFoundException(typeof(CommunicationCampaign), campaign.Id);
+		return await RequireAnnouncementScopeAsync(campaign, requireFullAnnouncementScope);
 	}
 
 	private async Task<bool> CanReadUnassignedCampaignYearAsync()
 	{
 		if (CurrentUser.Id is not { } userId)
-			return true;
+			return false;
 
 		var scopes = LazyServiceProvider.LazyGetRequiredService<IUserScopeService>();
 		return (await scopes.GetUserScopeAsync(userId)).HasTenantWideScope();
@@ -76,7 +78,7 @@ public partial class CommunicationAppService
 			throw new AbpAuthorizationException();
 
 		if (!CurrentUser.Id.HasValue)
-			return campaigns;
+			return campaigns.Where(_ => false);
 
 		var scopes = LazyServiceProvider.LazyGetRequiredService<IUserScopeService>();
 		var scope = await scopes.GetUserScopeAsync(CurrentUser.Id.Value);
@@ -100,6 +102,17 @@ public partial class CommunicationAppService
 		await RequireAcademicAudienceLookupAsync(input.AcademicYearId);
 		var groups = LazyServiceProvider.LazyGetRequiredService<IGroupRepository>();
 		var query = (await groups.GetQueryableAsync()).Where(group => group.AcademicYearId == input.AcademicYearId);
+		var scope = await GetAnnouncementUserScopeAsync();
+		if (!scope.HasAcademicYearWideScope(input.AcademicYearId))
+		{
+			var access = await AnnouncementScope.LoadAsync(input.AcademicYearId, scope);
+			var candidates = await AsyncExecuter.ToListAsync(query.Select(group => group.Id));
+			var allowed = new System.Collections.Generic.List<Guid>();
+			foreach (var id in candidates)
+				if (await access.MatchesGroupAsync(id)) allowed.Add(id);
+			var ids = allowed.ToArray();
+			query = query.Where(group => Enumerable.Contains(ids, group.Id));
+		}
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim().ToUpperInvariant();
@@ -138,12 +151,13 @@ public partial class CommunicationAppService
 	}
 
 	private async Task<CommunicationAudienceResolutionResult> ResolveAcademicAudienceAsync(Guid campaignId,
-		CommunicationAudienceDefinitionDto audience, Guid? academicYearId, bool includeEmailAudience = false)
+		CommunicationAudienceDefinitionDto audience, Guid? academicYearId, bool includeEmailAudience = false,
+		bool includeAnnouncementFields = false)
 	{
 		var hasStudentCriteria = audience.AutoGroup != null || audience.StudentIds.Count > 0 || audience.ClassIds.Count > 0
 			|| audience.DivisionIds.Count > 0 || audience.GroupIds.Count > 0 || audience.UserIds.Count > 0;
 		var scope = hasStudentCriteria ? await RequireCampaignAcademicYearAsync(academicYearId) : null;
-		return await _audienceResolver.ResolveAsync(campaignId, audience, academicYearId, scope, includeEmailAudience);
+		return await _audienceResolver.ResolveAsync(campaignId, audience, academicYearId, scope, includeEmailAudience, includeAnnouncementFields);
 	}
 
 	private static void RequireCampaignUpdateYear(Guid? existingYearId, CreateUpdateCommunicationCampaignDto input)

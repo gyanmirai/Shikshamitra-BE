@@ -16,13 +16,15 @@ public partial class CommunicationAppService
 
 	public async Task<AnnouncementComposePreviewDto> PreviewAnnouncementAsync(Guid academicYearId, AnnouncementComposePreviewInput input)
 	{
-		await RequireAcademicAudienceLookupAsync(academicYearId);
+		await CheckPolicyAsync(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
+		await RequireCampaignAcademicYearAsync(academicYearId);
 		var audience = input.AudienceMode switch
 		{
 			"AutoGroup" => new CommunicationAudienceDefinitionDto { AutoGroup = input.AutoGroup ?? new() },
 			"CustomGroup" => new CommunicationAudienceDefinitionDto { GroupIds = input.GroupIds },
 			_ => throw new BusinessException("Communication:AnnouncementAudienceModeRequired")
 		};
+		await RequireAnnouncementAudienceScopeAsync(academicYearId, audience, allowEmpty: true);
 		var channels = input.Channels.Intersect(SupportedNotificationChannels()).ToList();
 		var emailSelected = channels.Contains(CommunicationChannelType.Email);
 		var resolution = await ResolveAcademicAudienceAsync(Guid.Empty, audience, academicYearId, emailSelected);

@@ -17,6 +17,8 @@ public sealed record NotificationInboxItemDto(Guid Id, string Title, string Body
 	DateTime CreationTime, DateTimeOffset? ReadAt, DateTimeOffset? AcknowledgedAt,
 	bool RequiresReview = false, bool RequiresAcknowledgement = false)
 {
+	public string? Category { get; init; }
+	public string? AnnouncementPriority { get; init; }
 	public string? SourceType { get; init; }
 	public Guid? SourceId { get; init; }
 	public Guid? StudentId { get; init; }

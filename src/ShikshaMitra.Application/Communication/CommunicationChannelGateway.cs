@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
+using ShikshaMitra.Common.Files;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.Communication;
@@ -15,6 +17,8 @@ public class CommunicationSendRequest
 	public string Body { get; set; } = string.Empty;
 	public string? HtmlBody { get; set; }
 	public string? LinkUrl { get; set; }
+	public IReadOnlyList<FileDownloadResult> Attachments { get; set; } = [];
+	public DateTimeOffset? AnnouncementDueAt { get; set; }
 	public string LanguageCode { get; set; } = "en";
 	public int AttemptNumber { get; set; } = 1;
 }

@@ -8,9 +8,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
-/// <summary>
-/// End-to-End tests for Provident Fund App Service
-/// </summary>
 public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
     private readonly IProvidentFundAppService _providentFundAppService;
@@ -25,7 +22,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Create_Provident_Fund_Rule()
     {
-        // Arrange
         var input = new CreateUpdateProvidentFundDto
         {
             Name = "Standard PF",
@@ -34,10 +30,8 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 12
         };
 
-        // Act
         var result = await _providentFundAppService.CreateAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldNotBe(Guid.Empty);
         result.Name.ShouldBe("Standard PF");
@@ -49,7 +43,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Not_Create_Duplicate_PF_Code()
     {
-        // Arrange
         const string code = "PF_DUPLICATE";
         await _providentFundAppService.CreateAsync(new CreateUpdateProvidentFundDto
         {
@@ -59,7 +52,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 10
         });
 
-        // Act + Assert
         var exception = await Should.ThrowAsync<BusinessException>(async () =>
         {
             await _providentFundAppService.CreateAsync(new CreateUpdateProvidentFundDto
@@ -77,7 +69,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Create_With_Different_Percentages()
     {
-        // Arrange — employer may contribute more than employee
         var input = new CreateUpdateProvidentFundDto
         {
             Name = "Enhanced PF",
@@ -86,10 +77,8 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 15
         };
 
-        // Act
         var result = await _providentFundAppService.CreateAsync(input);
 
-        // Assert
         result.EmployeePercentage.ShouldBe(12);
         result.EmployerPercentage.ShouldBe(15);
     }
@@ -97,7 +86,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Create_With_Zero_Percentages()
     {
-        // Arrange
         var input = new CreateUpdateProvidentFundDto
         {
             Name = "No Contribution PF",
@@ -106,10 +94,8 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 0
         };
 
-        // Act
         var result = await _providentFundAppService.CreateAsync(input);
 
-        // Assert
         result.EmployeePercentage.ShouldBe(0);
         result.EmployerPercentage.ShouldBe(0);
     }
@@ -121,13 +107,10 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Get_Provident_Fund_By_Id()
     {
-        // Arrange
         var created = await CreateTestProvidentFundAsync("Get By ID PF", "GET_PF");
 
-        // Act
         var result = await _providentFundAppService.GetAsync(created.Id);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldBe(created.Id);
         result.Name.ShouldBe("Get By ID PF");
@@ -137,7 +120,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Throw_When_PF_Not_Found()
     {
-        // Act & Assert
         await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(async () =>
         {
             await _providentFundAppService.GetAsync(Guid.NewGuid());
@@ -147,7 +129,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Get_Paginated_List()
     {
-        // Arrange
         var suffixes = new[] { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O" };
         for (int i = 0; i < 15; i++)
         {
@@ -160,10 +141,8 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             MaxResultCount = 10
         };
 
-        // Act
         var result = await _providentFundAppService.GetListAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Items.Count.ShouldBeLessThanOrEqualTo(10);
         result.TotalCount.ShouldBeGreaterThanOrEqualTo(15);
@@ -172,14 +151,11 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Search_By_Name()
     {
-        // Arrange
         await CreateTestProvidentFundAsync("Searchable PF Rule", "SEARCH_PF");
         await CreateTestProvidentFundAsync("Other Rule", "OTHER_PF");
 
-        // Act
         var result = await _providentFundAppService.GetFilteredListAsync(0, 50, "Searchable");
 
-        // Assert
         result.Items.ShouldContain(x => x.Name.Contains("Searchable"));
         result.Items.ShouldNotContain(x => x.Name == "Other Rule");
     }
@@ -187,28 +163,22 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Search_By_Code()
     {
-        // Arrange
         await CreateTestProvidentFundAsync("PF By Code", "UNIQUE_CODE");
         await CreateTestProvidentFundAsync("Another PF", "DIFF_CODE");
 
-        // Act
         var result = await _providentFundAppService.GetFilteredListAsync(0, 50, "UNIQUE");
 
-        // Assert
         result.Items.ShouldContain(x => x.Code == "UNIQUE_CODE");
     }
 
     [Fact]
     public async Task Should_Return_All_When_Search_Is_Null()
     {
-        // Arrange
         await CreateTestProvidentFundAsync("Null Search PF A", "NS_PF_A");
         await CreateTestProvidentFundAsync("Null Search PF B", "NS_PF_B");
 
-        // Act
         var result = await _providentFundAppService.GetFilteredListAsync(0, 100, null);
 
-        // Assert
         result.Items.Count.ShouldBeGreaterThanOrEqualTo(2);
     }
 
@@ -219,7 +189,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Update_Provident_Fund()
     {
-        // Arrange
         var created = await CreateTestProvidentFundAsync("Original PF", "ORIG_PF");
 
         var updateInput = new CreateUpdateProvidentFundDto
@@ -230,10 +199,8 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 18
         };
 
-        // Act
         var result = await _providentFundAppService.UpdateAsync(created.Id, updateInput);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Name.ShouldBe("Updated PF");
         result.Code.ShouldBe("UPD_PF");
@@ -249,13 +216,10 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Delete_Provident_Fund()
     {
-        // Arrange
         var created = await CreateTestProvidentFundAsync("PF to Delete", "DEL_PF");
 
-        // Act
         await _providentFundAppService.DeleteAsync(created.Id);
 
-        // Assert
         await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(async () =>
         {
             await _providentFundAppService.GetAsync(created.Id);
@@ -269,7 +233,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Not_Create_Duplicate_PF_Name()
     {
-        // Arrange
         const string name = "Duplicate Name PF";
         await _providentFundAppService.CreateAsync(new CreateUpdateProvidentFundDto
         {
@@ -279,7 +242,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 12
         });
 
-        // Act + Assert — same name, different code should be rejected
         var exception = await Should.ThrowAsync<BusinessException>(async () =>
         {
             await _providentFundAppService.CreateAsync(new CreateUpdateProvidentFundDto
@@ -297,7 +259,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Not_Create_Duplicate_PF_Name_Case_Insensitive()
     {
-        // Arrange
         await _providentFundAppService.CreateAsync(new CreateUpdateProvidentFundDto
         {
             Name = "Basic PF Rule",
@@ -306,7 +267,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 12
         });
 
-        // Act + Assert — different casing of the same name should still be rejected
         var exception = await Should.ThrowAsync<BusinessException>(async () =>
         {
             await _providentFundAppService.CreateAsync(new CreateUpdateProvidentFundDto
@@ -324,11 +284,9 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Not_Update_To_Duplicate_Name()
     {
-        // Arrange
         await CreateTestProvidentFundAsync("Existing PF Name", "EXIST_NM");
         var second = await CreateTestProvidentFundAsync("Second PF Name", "SECOND_NM");
 
-        // Act + Assert — renaming second to the first's name should fail
         var exception = await Should.ThrowAsync<BusinessException>(async () =>
         {
             await _providentFundAppService.UpdateAsync(second.Id, new CreateUpdateProvidentFundDto
@@ -346,10 +304,8 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Allow_Update_With_Same_Name()
     {
-        // Arrange
         var created = await CreateTestProvidentFundAsync("Same Name PF", "SAME_NM");
 
-        // Act — updating with the same name should succeed
         var result = await _providentFundAppService.UpdateAsync(created.Id, new CreateUpdateProvidentFundDto
         {
             Name = "Same Name PF",
@@ -358,7 +314,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 15
         });
 
-        // Assert
         result.Name.ShouldBe("Same Name PF");
         result.EmployeePercentage.ShouldBe(15);
     }
@@ -366,11 +321,9 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Allow_Reuse_Name_After_Delete()
     {
-        // Arrange — create and delete
         var created = await CreateTestProvidentFundAsync("Reusable PF Name", "REUSE_NM");
         await _providentFundAppService.DeleteAsync(created.Id);
 
-        // Act — same name should be allowed after soft-delete
         var recreated = await _providentFundAppService.CreateAsync(new CreateUpdateProvidentFundDto
         {
             Name = "Reusable PF Name",
@@ -379,7 +332,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 12
         });
 
-        // Assert
         recreated.ShouldNotBeNull();
         recreated.Name.ShouldBe("Reusable PF Name");
     }
@@ -387,7 +339,6 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
     [Fact]
     public async Task Should_Handle_Special_Characters_In_Name()
     {
-        // Arrange
         var input = new CreateUpdateProvidentFundDto
         {
             Name = "PF Rule & Contribution (12%) - Standard",
@@ -396,17 +347,14 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 12
         };
 
-        // Act
         var result = await _providentFundAppService.CreateAsync(input);
 
-        // Assert
         result.Name.ShouldBe(input.Name);
     }
 
     [Fact]
     public async Task Should_Handle_Decimal_Percentages()
     {
-        // Arrange
         var input = new CreateUpdateProvidentFundDto
         {
             Name = "Fractional PF",
@@ -415,10 +363,8 @@ public class ProvidentFundAppService_Tests : ShikshaMitraApplicationTestBase<Shi
             EmployerPercentage = 13.67m
         };
 
-        // Act
         var result = await _providentFundAppService.CreateAsync(input);
 
-        // Assert
         result.EmployeePercentage.ShouldBe(12.5m);
         result.EmployerPercentage.ShouldBe(13.67m);
     }

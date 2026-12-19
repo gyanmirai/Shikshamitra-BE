@@ -24,8 +24,6 @@ public class LeavePolicyMutationWorkflow(
 	public async Task<LeavePolicyResponse> CreateLeavePolicyAsync(Guid academicYearId, LeavePolicyCreateRequest input)
 	{
 		var lifecycleContext = await lifecycle.BeginAsync(null, academicYearId, changesDefault: input.IsDefault);
-		// Initial unreferenced creation must remain possible when a year has no default.
-		// Replacing an existing default is a reviewed mutation, including creation.
 		if (lifecycleContext.Policies.Count > 0) await review.EnsureAsync(academicYearId, null, "create", input);
 		var status = LeavePolicyProjection.ParseStatus(input.Status);
 		HrPolicyStatusGuard.EnsureArchiveUsesArchiveWorkflow(status);

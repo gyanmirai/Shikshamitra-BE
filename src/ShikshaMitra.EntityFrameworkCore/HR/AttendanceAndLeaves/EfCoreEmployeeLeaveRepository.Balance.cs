@@ -97,7 +97,6 @@ public partial class EfCoreEmployeeLeaveRepository
 		}
 
 		var ruleIds = leavePolicyRuleIds.ToList();
-		// Deleted audited records still pin immutable rule identities. Keep tenant filtering enabled.
 		using var history = historyFilter.Disable<ISoftDelete>();
 		var dbSet = await GetDbSetAsync();
 		var referenced = await dbSet
@@ -107,7 +106,6 @@ public partial class EfCoreEmployeeLeaveRepository
 			.Select(x => x.LeavePolicyRuleId)
 			.Distinct()
 			.ToListAsync(cancellationToken);
-		// Settlements pin both ends of a transfer, including rules without requests.
 		var db = await GetDbContextAsync();
 		var settlements = await db.Set<ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements.LeaveYearEndSettlementItem>()
 			.AsNoTracking()

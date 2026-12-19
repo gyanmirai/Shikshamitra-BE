@@ -88,7 +88,22 @@ public class CreateUpdatePayrollPolicyDtoValidator : AbstractValidator<CreateUpd
 	}
 }
 
-public class CreateUpdateHrPolicyAssignmentDtoValidator : AbstractValidator<CreateUpdateHrPolicyAssignmentDto>
+public abstract class PolicyAssignmentValidator<T> : AbstractValidator<T> where T : PolicyAssignmentInput
+{
+	protected void AddPolicyRules()
+	{
+		RuleFor(x => x.AttendancePolicyId).NotEmpty();
+		RuleFor(x => x.PayrollPolicyId).NotEmpty();
+		RuleFor(x => x.LeavePolicyId).NotEmpty();
+		RuleFor(x => x.EffectiveFrom).Must(date => date != default).WithMessage("Effective from is required.");
+		RuleFor(x => x)
+			.Must(x => !x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= x.EffectiveFrom.Date)
+			.WithMessage("Effective to must be on or after effective from.");
+		RuleFor(x => x.AssignmentReason).MaximumLength(256);
+	}
+}
+
+public class CreateUpdateHrPolicyAssignmentDtoValidator : PolicyAssignmentValidator<CreateUpdateHrPolicyAssignmentDto>
 {
 	public CreateUpdateHrPolicyAssignmentDtoValidator()
 	{
@@ -99,19 +114,12 @@ public class CreateUpdateHrPolicyAssignmentDtoValidator : AbstractValidator<Crea
 			.WithMessage("Target type must be staff or group.");
 		RuleFor(x => x.TargetKey).NotEmpty().MaximumLength(100);
 		RuleFor(x => x.TargetDisplayName).MaximumLength(256);
-		RuleFor(x => x.AttendancePolicyId).NotEmpty();
-		RuleFor(x => x.PayrollPolicyId).NotEmpty();
-		RuleFor(x => x.LeavePolicyId).NotEmpty();
-		RuleFor(x => x.EffectiveFrom).Must(date => date != default).WithMessage("Effective from is required.");
-		RuleFor(x => x)
-			.Must(x => !x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= x.EffectiveFrom.Date)
-			.WithMessage("Effective to must be on or after effective from.");
+		AddPolicyRules();
 		RuleFor(x => x.Priority).InclusiveBetween(-1000, 1000);
-		RuleFor(x => x.AssignmentReason).MaximumLength(256);
 	}
 }
 
-public class UpsertEmployeePolicyOverrideDtoValidator : AbstractValidator<UpsertEmployeePolicyOverrideDto>
+public class UpsertEmployeePolicyOverrideDtoValidator : PolicyAssignmentValidator<UpsertEmployeePolicyOverrideDto>
 {
 	public UpsertEmployeePolicyOverrideDtoValidator()
 	{
@@ -120,14 +128,7 @@ public class UpsertEmployeePolicyOverrideDtoValidator : AbstractValidator<Upsert
 		RuleFor(x => x.AssignmentId)
 			.Must(id => !id.HasValue || id.Value != Guid.Empty)
 			.WithMessage("Assignment id must not be empty when provided.");
-		RuleFor(x => x.AttendancePolicyId).NotEmpty();
-		RuleFor(x => x.PayrollPolicyId).NotEmpty();
-		RuleFor(x => x.LeavePolicyId).NotEmpty();
-		RuleFor(x => x.EffectiveFrom).Must(date => date != default).WithMessage("Effective from is required.");
-		RuleFor(x => x)
-			.Must(x => !x.EffectiveTo.HasValue || x.EffectiveTo.Value.Date >= x.EffectiveFrom.Date)
-			.WithMessage("Effective to must be on or after effective from.");
-		RuleFor(x => x.AssignmentReason).MaximumLength(256);
+		AddPolicyRules();
 	}
 }
 

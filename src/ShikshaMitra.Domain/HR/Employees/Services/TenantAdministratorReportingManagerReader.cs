@@ -28,11 +28,8 @@ public class TenantAdministratorReportingManagerReader(
 		var query = (await users.GetQueryableAsync()).Where(user => user.TenantId == tenantId &&
 			user.IsActive &&
 			user.Roles.Any(membership => roleQuery.Select(role => role.Id).Contains(membership.RoleId)) &&
-			// Linked profiles, including inactive ones, retain employee eligibility rules.
 			!employeeQuery.Any(employee => employee.TenantId == tenantId && employee.UserId == user.Id));
 		var administrators = await AsyncExecuter.ToListAsync(query.OrderBy(user => user.UserName));
-		// SQLite test fixtures cannot translate DateTimeOffset comparisons. Apply this
-		// final account-state check only to the tenant-filtered administrator population.
 		return administrators.Where(user => !user.LockoutEnabled || !user.LockoutEnd.HasValue || user.LockoutEnd <= Clock.Now).ToList();
 	}
 }

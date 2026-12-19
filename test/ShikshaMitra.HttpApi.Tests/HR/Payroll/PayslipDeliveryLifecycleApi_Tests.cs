@@ -177,8 +177,6 @@ public class PayslipDeliveryLifecycleApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(await client.PostAsJsonAsync("/api/payroll/payslip-documents/payment", payment, json));
 		Convert.ToHexString(SHA256.HashData(await client.GetByteArrayAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf"))).ShouldBe(issued.Sha256);
 
-		// Exercise the real issuance/outbox service in a transaction that fails after artifact insertion.
-		// Disposal rolls back the document and its queued job together; the original remains current.
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (scope.ServiceProvider.GetRequiredService<ICurrentPrincipalAccessor>().Change(TestPrincipal()))
@@ -209,7 +207,6 @@ public class PayslipDeliveryLifecycleApi_Tests
 		(await client.GetFromJsonAsync<List<PayslipDeliveryDto>>(historyUrl, json))!
 			.Single(x => x.Id == initialAttempt.Id).Status.ShouldBe("SUPERSEDED");
 
-		// New service scopes read committed intent; neither the HTTP scope nor a live job object is needed.
 		await Task.WhenAll(ExecuteAsync(factory, currentAttempt.Id), ExecuteAsync(factory, currentAttempt.Id));
 		await ExecuteAsync(factory, currentAttempt.Id);
 		factory.Messages.Count.ShouldBe(1);
@@ -218,7 +215,6 @@ public class PayslipDeliveryLifecycleApi_Tests
 		Convert.ToHexString(SHA256.HashData(captured.Pdf)).ShouldBe(replacement.Sha256);
 		captured.FileName.ShouldContain("R2.pdf");
 
-		// Simulate a process that persisted its claim then died before recording the SMTP outcome.
 		var resendResponse = await client.PostAsJsonAsync("/api/payroll/payslip-deliveries",
 			new SendPayslipDto { DocumentId = replacement.Id, IdempotencyKey = Guid.NewGuid() }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(resendResponse);
@@ -249,7 +245,6 @@ public class PayslipDeliveryLifecycleApi_Tests
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
 		{
-			// Simulate a previously recorded employee whose contact address is now unavailable.
 			var storedEmployee = await scope.ServiceProvider.GetRequiredService<IEmployeeRepository>().GetAsync(employee.Id);
 			var context = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			context.Entry(storedEmployee).Property(x => x.Email).CurrentValue = null;
@@ -262,7 +257,6 @@ public class PayslipDeliveryLifecycleApi_Tests
 		(await client.GetFromJsonAsync<List<PayslipDocumentDto>>(documentsUrl, json))!.Single(x => x.IsCurrent).PaymentStatus.ShouldBe("Paid");
 		factory.Messages.Count.ShouldBe(1);
 
-		// Invalid persisted contact data also blocks delivery without changing finalized payroll.
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
@@ -282,7 +276,6 @@ public class PayslipDeliveryLifecycleApi_Tests
 		invalidEmailResult.ErrorCategory.ShouldBe("EMPLOYEE_EMAIL_REQUIRED");
 		factory.Messages.Count.ShouldBe(1);
 
-		// HR repairs the address through the controlled Identity-managed employee workflow.
 		var personalInfoUrl = $"/api/employees/{employee.Id}/personal-info";
 		var accountUrl = $"/api/employees/{employee.Id}/account-email";
 		var account = (await client.GetFromJsonAsync<EmployeeAccountEmailDto>(accountUrl, json))!;

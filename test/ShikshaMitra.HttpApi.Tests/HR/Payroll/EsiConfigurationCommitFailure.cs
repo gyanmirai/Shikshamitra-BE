@@ -6,8 +6,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace ShikshaMitra.HR.Payroll;
 
-// Fail only an explicitly armed transaction in the isolated historical-configuration fixture.
-// Inspect the transaction itself to prove both deletes executed before inducing rollback.
 public sealed class EsiConfigurationCommitFailure : DbTransactionInterceptor
 {
 	private int _armed;

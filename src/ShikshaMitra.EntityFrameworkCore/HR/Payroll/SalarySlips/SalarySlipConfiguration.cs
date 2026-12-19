@@ -6,22 +6,16 @@ using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-/// <summary>
-/// EF Core configuration for SalarySlip entity
-/// Includes proper indexing for performance optimization
-/// </summary>
 public class SalarySlipConfiguration : IEntityTypeConfiguration<SalarySlip>
 {
 	public void Configure(EntityTypeBuilder<SalarySlip> builder)
 	{
 		builder.ToTable("HR_SalarySlips");
 
-		builder.ConfigureByConvention(); // ABP convention configuration
+		builder.ConfigureByConvention();
 
-		// Primary Key
 		builder.HasKey(x => x.Id);
 
-		// Indexes for query optimization
 		builder.HasIndex(x => x.EmployeeId)
 			.HasDatabaseName("IX_HR_SalarySlips_EmployeeId");
 
@@ -38,10 +32,9 @@ public class SalarySlipConfiguration : IEntityTypeConfiguration<SalarySlip>
 		builder.HasIndex(x => new { x.TenantId, x.MonthYear, x.EmployeeId, x.Status })
 			.HasDatabaseName("IX_HR_SalarySlips_Tenant_Month_Employee_Status");
 
-		// Properties
 		builder.Property(x => x.MonthYear)
 			.IsRequired()
-			.HasMaxLength(7); // YYYY-MM format
+			.HasMaxLength(7);
 
 		builder.Property(x => x.Year)
 			.IsRequired();
@@ -100,8 +93,6 @@ public class SalarySlipConfiguration : IEntityTypeConfiguration<SalarySlip>
 		builder.Property(x => x.AttendancePolicyVersion);
 		builder.Property(x => x.WorkCalendarPolicyVersion);
 
-		// JSON columns for line items (EF Core 8+ feature)
-		// PostgreSQL uses jsonb for efficient JSON storage
 		builder.Property(x => x.Earnings)
 			.HasConversion(
 				v => JsonSerializer.Serialize(v, JsonSerializerOptions.Default),
@@ -129,7 +120,6 @@ public class SalarySlipConfiguration : IEntityTypeConfiguration<SalarySlip>
 						?? new System.Collections.Generic.List<SalarySlipLineItem>())
 			.HasColumnType("jsonb");
 
-		// Multi-tenancy
 		builder.HasIndex(x => x.TenantId)
 			.HasDatabaseName("IX_HR_SalarySlips_TenantId");
 	}

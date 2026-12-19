@@ -27,7 +27,6 @@ public class EmployeeShiftAssignmentManager(
 		var tenantId = CurrentTenant.Id;
 		var shift = await shifts.GetAsync(x => x.Id == shiftId && x.TenantId == tenantId);
 		if (!shift.IsActive) throw new BusinessException(HRErrorCodes.WorkShiftInvalid, "Select an active work shift.");
-		// Serialize catalogue changes with assignment creation.
 		await shifts.UpdateAsync(shift, autoSave: true);
 		var rows = await assignments.GetListAsync(x => x.EmployeeId == employee.Id && x.TenantId == tenantId);
 		var next = rows.Where(x => x.EffectiveFrom > from).OrderBy(x => x.EffectiveFrom).FirstOrDefault();

@@ -22,6 +22,8 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 	IRepository<Employee, Guid> employees, IRepository<AppraisalCycle, Guid> cycles,
 	IRepository<StaffAppraisal, Guid> reviews) : ApplicationService, IAppraisalAppService
 {
+	private DateTimeOffset UtcNow => new(Clock.Now.ToUniversalTime());
+
 	public async Task<IReadOnlyList<AppraisalYearDto>> GetYearsAsync()
 	{
 		var actor = await access.GetActorAsync();
@@ -68,12 +70,12 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 		var users = await access.RequirePairsAsync(actor, year.Id, pairs);
 		if (await cycles.AnyAsync(c => c.TenantId == actor.TenantId && c.AcademicYearId == year.Id && c.Name == cycle.Name))
 			throw new BusinessException(AppraisalErrors.Conflict);
+		var launchedAt = UtcNow;
 		var rows = input.Assignments.Select(a => new StaffAppraisal(GuidGenerator.Create(), cycle, a.EmployeeId,
-			a.ReviewerId, users[a.EmployeeId], users[a.ReviewerId], actor.UserId, input.ApprovalLevels,
+			a.ReviewerId, users[a.EmployeeId], users[a.ReviewerId], actor.UserId, launchedAt, input.ApprovalLevels,
 			a.Contributors?.Select(c => new AppraisalInvitation(c.EmployeeId, users[c.EmployeeId], c.Relationship)).ToArray())).ToList();
 		try
 		{
-			// Flush inside the unit of work so concurrent launches receive the same conflict as the pre-check.
 			await cycles.InsertAsync(cycle, autoSave: true);
 		}
 		catch (Exception ex) when (ex.GetBaseException() is DbException { SqlState: "23505" })
@@ -91,22 +93,22 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 		var row = await LoadAsync(actor, id);
 		if (!row.IsManager) throw new AbpAuthorizationException();
 		var users = await access.RequirePairsAsync(actor, row.Cycle.AcademicYearId, [new(row.Review.EmployeeId, input.ReviewerId)]);
-		row.Review.Reassign(actor.UserId, input.ExpectedRevision, input.ReviewerId, users[input.ReviewerId], input.Reason);
+		row.Review.Reassign(UtcNow, actor.UserId, input.ExpectedRevision, input.ReviewerId, users[input.ReviewerId], input.Reason);
 		await reviews.UpdateAsync(row.Review);
 		return new(id);
 	}
 
 	public Task<AppraisalResultDto> ReflectAsync(Guid id, AppraisalReflectionInput input) =>
 		ApplyAsync(id, Permissions.Self, row => row.IsSubject,
-			(row, userId) => row.Review.Reflect(userId, input.ExpectedRevision, input.Reflection));
+			(row, userId) => row.Review.Reflect(UtcNow, userId, input.ExpectedRevision, input.Reflection));
 
 	public Task<AppraisalResultDto> ReviewAsync(Guid id, AppraisalReviewInput input) =>
 		ApplyAsync(id, Permissions.Review, row => row.IsReviewer,
-			(row, userId) => row.Review.Review(userId, input.ExpectedRevision, row.Cycle, input.Ratings, input.Feedback, input.DevelopmentPlan, input.ImprovementPlan));
+			(row, userId) => row.Review.Review(UtcNow, userId, input.ExpectedRevision, row.Cycle, input.Ratings, input.Feedback, input.DevelopmentPlan, input.ImprovementPlan));
 
 	public Task<AppraisalResultDto> ApproveAsync(Guid id, AppraisalApprovalInput input) =>
 		ApplyAsync(id, Permissions.Manage, row => row.IsManager && !row.HasApproved,
-			(row, userId) => row.Review.Approve(userId, input.ExpectedRevision, input.Note));
+			(row, userId) => row.Review.Approve(UtcNow, userId, input.ExpectedRevision, input.Note));
 
 	public async Task<AppraisalResultDto> ContributeAsync(Guid id, AppraisalContributionInput input)
 	{
@@ -114,7 +116,7 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 		actor.Require(Permissions.Review);
 		var row = await LoadAsync(actor, id);
 		if (!row.IsContributor) throw new AbpAuthorizationException();
-		row.Review.Contribute(actor.UserId, actor.EmployeeId, input.ExpectedRevision, input.Strengths, input.Suggestions);
+		row.Review.Contribute(UtcNow, actor.UserId, actor.EmployeeId, input.ExpectedRevision, input.Strengths, input.Suggestions);
 		await reviews.UpdateAsync(row.Review);
 		return new(id);
 	}
@@ -124,7 +126,7 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 		var actor = await access.GetActorAsync();
 		var row = await LoadAsync(actor, id);
 		if (!row.IsManager && !row.IsReviewer) throw new AbpAuthorizationException();
-		row.Review.FollowUp(actor.UserId, input.ExpectedRevision, input.Note,
+		row.Review.FollowUp(UtcNow, actor.UserId, input.ExpectedRevision, input.Note,
 			input.Completed ?? throw new BusinessException(AppraisalErrors.InvalidInput), input.NextDate);
 		await reviews.UpdateAsync(row.Review);
 		return new(id);
@@ -132,16 +134,16 @@ public partial class AppraisalAppService(AppraisalAccess access, IRepository<Aca
 
 	public Task<AppraisalResultDto> PublishAsync(Guid id, AppraisalCommand input) =>
 		ApplyAsync(id, Permissions.Manage, row => row.IsManager && !row.HasApproved,
-			(row, userId) => row.Review.Publish(userId, input.ExpectedRevision));
+			(row, userId) => row.Review.Publish(UtcNow, userId, input.ExpectedRevision));
 
 	public Task<AppraisalResultDto> RespondAsync(Guid id, AppraisalResponseInput input) =>
 		ApplyAsync(id, Permissions.Self, row => row.IsSubject,
-			(row, userId) => row.Review.Respond(userId, input.ExpectedRevision,
+			(row, userId) => row.Review.Respond(UtcNow, userId, input.ExpectedRevision,
 				input.Dispute ?? throw new BusinessException(AppraisalErrors.InvalidInput), input.Response));
 
 	public Task<AppraisalResultDto> ResolveAsync(Guid id, AppraisalResolutionInput input) =>
 		ApplyAsync(id, Permissions.Resolve, row => row.IsResolver,
-			(row, userId) => row.Review.Resolve(userId, input.ExpectedRevision, row.Cycle, input.Resolution, input.Ratings));
+			(row, userId) => row.Review.Resolve(UtcNow, userId, input.ExpectedRevision, row.Cycle, input.Resolution, input.Ratings));
 
 	private async Task<AppraisalResultDto> ApplyAsync(Guid id, string grant, Func<ReviewRow, bool> allowed,
 		Action<ReviewRow, Guid> apply)

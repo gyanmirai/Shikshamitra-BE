@@ -2,14 +2,10 @@
 
 namespace ShikshaMitra.Constants.Permissions;
 
-/// <summary>
-/// HR module - Employee related permissions
-/// </summary>
 public static partial class ShikshaMitraSubmodulePermissions
 {
 	public static partial class HR
 	{
-		// Employee - Employee List
 		public static class Employee_EmployeeList
 		{
 			private const string SubmoduleName = $"{ModuleName}.Employee.EmployeeList";
@@ -31,7 +27,6 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
-		// Employee - Onboarding
 		public static class Employee_EmployeeOnboarding
 		{
 			private const string SubmoduleName = $"{ModuleName}.Employee.EmployeeOnboarding";
@@ -55,7 +50,6 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
-		// Employee - ICard
 		public static class Employee_ICard
 		{
 			private const string SubmoduleName = $"{ModuleName}.Employee.ICard";
@@ -75,7 +69,6 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
-		// Employee - Setting - Document Types
 		public static class Employee_SettingDocumentTypes
 		{
 			private const string SubmoduleName = $"{ModuleName}.Employee.Setting.DocumentTypes";

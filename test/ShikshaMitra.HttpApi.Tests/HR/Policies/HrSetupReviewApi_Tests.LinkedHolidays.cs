@@ -28,7 +28,6 @@ public partial class HrSetupReviewApi_Tests
 		var added = await GetAsync(client, school, "calendar");
 		added.ReviewState.ShouldBe(linked ? "stale" : "reviewed");
 		(added.Fingerprint == reviewed.Fingerprint).ShouldBe(!linked);
-		// The owning reader creates random temporary IDs. Identical reads must still hash identically.
 		(await GetAsync(client, school, "calendar")).Fingerprint.ShouldBe(added.Fingerprint);
 		if (linked) {
 			(await client.PostAsJsonAsync(Url(school.YearId, "calendar"), Record(reviewed))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);

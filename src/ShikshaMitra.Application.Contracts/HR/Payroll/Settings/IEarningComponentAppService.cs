@@ -5,9 +5,6 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Payroll.Settings;
 
-/// <summary>
-/// Application service interface for managing earning components
-/// </summary>
 public interface IEarningComponentAppService : ICrudAppService<
 	EarningComponentDto,
 	Guid,
@@ -17,9 +14,6 @@ public interface IEarningComponentAppService : ICrudAppService<
 {
 	Task<PagedResultDto<EarningComponentDto>> GetFilteredListAsync(int skipCount, int maxResultCount, string? search);
 
-	/// <summary>
-	/// Get all active earning components with pagination support
-	/// </summary>
 	Task<PagedResultDto<EarningComponentDto>> GetAllActiveAsync(PagedResultRequestDto input);
 
 	Task<PayrollComponentUpdateImpactPreviewDto> PreviewUpdateImpactAsync(
@@ -37,13 +31,7 @@ public interface IEarningComponentAppService : ICrudAppService<
 
 	Task DeleteConfirmedAsync(Guid id, string previewHash);
 
-	/// <summary>
-	/// Activate an earning component
-	/// </summary>
 	Task ActivateAsync(Guid id);
 
-	/// <summary>
-	/// Deactivate an earning component
-	/// </summary>
 	Task DeactivateAsync(Guid id);
 }

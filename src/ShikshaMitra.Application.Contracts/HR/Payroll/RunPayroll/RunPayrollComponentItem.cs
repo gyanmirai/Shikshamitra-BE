@@ -4,9 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-/// <summary>
-/// Lightweight earning/deduction component line item in a payroll preview
-/// </summary>
 public class RunPayrollComponentItem
 {
 	public Guid? ComponentId { get; set; }

@@ -11,9 +11,6 @@ using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.HR.Calendar;
 
-/// <summary>
-/// Shared helper for creating calendar-related test entities via the API.
-/// </summary>
 public static class CalendarTestHelper
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

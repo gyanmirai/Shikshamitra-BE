@@ -9,7 +9,6 @@ public class UpdateSalaryStructureDtoValidator : AbstractValidator<UpdateSalaryS
 {
 	public UpdateSalaryStructureDtoValidator()
 	{
-		// Recurring salary lives in compensation revisions; one-time additions may be empty.
 		RuleFor(x => x.EarningComponents).NotNull();
 		RuleFor(x => x.DeductionComponents).NotNull();
 

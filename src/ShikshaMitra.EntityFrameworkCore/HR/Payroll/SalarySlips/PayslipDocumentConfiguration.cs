@@ -10,7 +10,6 @@ public class PayslipDocumentConfiguration : IEntityTypeConfiguration<PayslipDocu
 	{
 		builder.ToTable("HR_PayslipDocuments");
 		builder.ConfigureByConvention();
-		// Match the issued schema independently of the unchanged legacy timestamp convention.
 		builder.Property(x => x.IssuedAt).HasColumnType("timestamp with time zone");
 		builder.Property(x => x.CreationTime).HasColumnType("timestamp with time zone");
 		builder.Property(x => x.MonthYear).IsRequired().HasMaxLength(7);

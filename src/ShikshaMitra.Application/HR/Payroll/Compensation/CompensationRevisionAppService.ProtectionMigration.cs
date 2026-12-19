@@ -83,7 +83,6 @@ public partial class CompensationRevisionAppService
 			saved.Earnings.Sum(x => x.Amount) != source.GrossSalary ||
 			saved.EmployerCost != saved.GrossSalary + saved.EmployerContributionTotal)
 			throw MissingSnapshot();
-		// The approved employer cost is the only source for the new CTC quote.
 		List<SalaryRuleOverrideDto> overrides;
 		try { overrides = JsonSerializer.Deserialize<System.Collections.Generic.List<SalaryRuleOverrideDto>>(source.OverridesJson) ?? []; }
 		catch (JsonException) { throw MissingSnapshot(); }

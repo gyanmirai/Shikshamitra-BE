@@ -6,7 +6,6 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-/// <summary>Issued employee document. Its facts and artifact are append-only.</summary>
 public class PayslipDocument : CreationAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }

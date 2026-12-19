@@ -43,7 +43,6 @@ public static class PayrollSalaryProtection
 					catch (BusinessException error) when (error.Code is HRErrorCodes.SalaryTemplateAllocationMismatch or "HR:Payroll:SalaryTemplateEarningsExceedGross") { return null; }
 				}
 				var boundaries = new List<decimal>();
-				// Locate the first valid allocation, then the ESI coverage transition.
 				var upperEvaluation = minimum < upper ? Evaluate(upper, true) : null;
 				if (upperEvaluation != null)
 				{

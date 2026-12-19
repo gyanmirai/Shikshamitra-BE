@@ -34,7 +34,6 @@ public partial class SalarySlip
 	public void RecordPayment(DateTimeOffset paidAt, string reference, Guid actor, Guid requestId)
 	{
 		if (string.IsNullOrWhiteSpace(reference)) throw new Volo.Abp.BusinessException(HRErrorCodes.PayslipConflict);
-		// PostgreSQL stores microseconds; normalize before both persisting and comparing a retry.
 		var utc = paidAt.ToUniversalTime();
 		paidAt = new DateTimeOffset(utc.Ticks - utc.Ticks % 10, TimeSpan.Zero);
 		if (Status == SalarySlipStatus.Paid && PaymentRequestId == requestId && PaidAt == paidAt && PaymentReference == reference.Trim())

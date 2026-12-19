@@ -15,10 +15,6 @@ using Volo.Abp.Domain.Entities;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employees Controller (OpenAPI contract compliant)
-/// Provides read-only access to employee data
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -44,9 +40,6 @@ public class EmployeesController : AbpControllerBase
 		_employeeDashboardAppService = employeeDashboardAppService;
 	}
 
-	/// <summary>
-	/// Get all employees with pagination and filtering (OpenAPI contract)
-	/// </summary>
 	[HttpGet]
 	[ProducesResponseType(typeof(EmployeeListResponse), StatusCodes.Status200OK)]
 	public virtual async Task<EmployeeListResponse> GetAllEmployeesAsync(
@@ -95,9 +88,6 @@ public class EmployeesController : AbpControllerBase
 		});
 	}
 
-	/// <summary>
-	/// Get current signed-in employee (OpenAPI contract)
-	/// </summary>
 	[HttpGet("me")]
 	[ProducesResponseType(typeof(EmployeeDetails), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -112,9 +102,6 @@ public class EmployeesController : AbpControllerBase
 		return MapToEmployeeDetails(employee);
 	}
 
-	/// <summary>
-	/// Get the real attendance, leave, and holiday overview for an accessible employee.
-	/// </summary>
 	[HttpGet("{employeeId}/dashboard")]
 	[ProducesResponseType(typeof(EmployeeDashboardDto), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -126,9 +113,6 @@ public class EmployeesController : AbpControllerBase
 		return await _employeeDashboardAppService.GetAsync(employeeId, date);
 	}
 
-	/// <summary>
-	/// Get employee by ID (OpenAPI contract)
-	/// </summary>
 	[HttpGet("{employeeId}")]
 	[ProducesResponseType(typeof(EmployeeDetails), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

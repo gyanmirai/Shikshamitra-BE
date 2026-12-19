@@ -3,9 +3,6 @@ using Volo.Abp.Domain.Entities;
 
 namespace ShikshaMitra.HR.Employees.Payroll;
 
-/// <summary>
-/// Represents detailed payroll configuration for an employee.
-/// </summary>
 public class EmployeePayrollDetails : Entity<Guid>
 {
 	public Guid EmployeeId { get; set; }
@@ -37,7 +34,6 @@ public class EmployeePayrollDetails : Entity<Guid>
 	public DateTime? SalaryGeneratedAt { get; private set; }
 	public bool WasModifiedAfterGeneration { get; private set; }
 
-	// Navigation property
 	public Employee Employee { get; set; } = null!;
 
 	protected EmployeePayrollDetails()

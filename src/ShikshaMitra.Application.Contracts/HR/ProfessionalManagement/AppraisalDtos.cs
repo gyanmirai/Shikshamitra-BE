@@ -33,9 +33,19 @@ public class AppraisalListInput
 	[Range(1, 100)] public int MaxResultCount { get; set; } = 25;
 }
 
+public class AppraisalColumnFilter
+{
+	[Required, StringLength(32)] public string Column { get; set; } = "";
+	[Required, StringLength(16)] public string Type { get; set; } = "";
+	[Required, StringLength(160)] public string Value { get; set; } = "";
+}
+
 public class AppraisalReviewListInput : AppraisalListInput
 {
 	public Guid? CycleId { get; set; }
+	[StringLength(32)] public string? SortBy { get; set; }
+	public bool Descending { get; set; }
+	[MaxLength(20)] public AppraisalColumnFilter[] Filters { get; set; } = [];
 	[StringLength(32)] public string? Status { get; set; }
 }
 

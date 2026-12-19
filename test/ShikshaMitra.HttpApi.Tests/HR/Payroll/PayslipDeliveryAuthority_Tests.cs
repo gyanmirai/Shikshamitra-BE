@@ -73,7 +73,6 @@ public class PayslipDeliveryAuthority_Tests
 		var historyUrl = $"/api/payroll/payslip-deliveries?salarySlipId={document.SalarySlipId}";
 		factory.Messages.ShouldBeEmpty();
 
-		// New identities and custom roles belong only to this fresh owned synthetic fixture.
 		var roleName = "payslip-authority-" + Guid.NewGuid().ToString("N");
 		var actorId = await CreateActorAsync(factory, roleName);
 		using var actorApi = ActorClient(factory, actorId, roleName);
@@ -81,7 +80,7 @@ public class PayslipDeliveryAuthority_Tests
 		await GrantNavigationAsync(api, "U", actorId.ToString());
 		await GrantNavigationAsync(api, "R", roleName);
 		await SetGrantAsync(api, "U", actorId.ToString(), true);
-		await AssertRealPermissionAsync(factory, actorId, roleName, true); // Warm the real permission cache.
+		await AssertRealPermissionAsync(factory, actorId, roleName, true);
 		var control = await QueueAsync(actorApi, document.Id);
 		await ExecuteWithRealCheckerAsync(factory, control.Id);
 		(await ResultAsync(api, historyUrl, control.Id)).Status.ShouldBe("PROVIDER_ACCEPTED");
@@ -249,8 +248,6 @@ public class PayslipDeliveryAuthority_Tests
 		await worker.ExecuteAsync(new() { TenantId = EsiPayrollWorkflowScenario.Tenant, DeliveryId = delivery });
 	}
 
-	// The first real fence and claim commit run normally. The test changes persisted authority
-	// before acquiring the second real fence, so scope edits cannot deadlock behind the send lock.
 	private sealed class SendPhaseFence(IPayrollInputRevisionStore inner, Func<Task> beforeSend) : IPayrollInputRevisionStore
 	{
 		private int _locks;

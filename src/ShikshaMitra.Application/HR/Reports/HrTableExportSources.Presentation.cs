@@ -53,7 +53,6 @@ public partial class HrTableExportSources
 		var key = JsonSerializer.Serialize(input, Json);
 		if (_esiQuery != key)
 		{
-			// Calculate one authorized model per capture, not once for every source page.
 			_esiPopulation = await Service<IEsiStatutoryAppService>().GetTablePopulationAsync(input);
 			_esiQuery = key;
 		}

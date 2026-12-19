@@ -42,11 +42,8 @@ public class HrReportingHistoryPerformanceApi_Tests(HrOperationalTableApiTestFac
 		granted.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(',',
 			ShikshaMitraSubmodulePermissions.HR.Reports.View, ShikshaMitraSubmodulePermissions.HR.Reports.Export,
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View));
-		// Exercise the actual merged queue path, rather than setting every marker in the fixture.
 		var queuedResponse = await granted.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto {
 			TemplateId = source == HrReportDataSources.PayrollRegister ? "builtin:salary-register" : "builtin:salary-statement", Revision = 1,
-			// Queue validation requires one selected ID for statements. Worker execution and
-			// employee/payroll generation belong to the separate issuance acceptance fixtures.
 			Parameters = new() { Period = "month", Month = "2026-10", EmployeeIds = source == HrReportDataSources.PayrollStatement ? [Guid.NewGuid()] : [] } }, JsonOptions);
 		queuedResponse.EnsureSuccessStatusCode();
 		var queued = (await queuedResponse.Content.ReadFromJsonAsync<HrReportRunDto>(JsonOptions))!;
@@ -71,8 +68,6 @@ public class HrReportingHistoryPerformanceApi_Tests(HrOperationalTableApiTestFac
 					JsonSerializer.Serialize(new HrReportParametersDto { IncludeDrafts = index is 0 or 1 }),
 					JsonSerializer.Serialize(new HrReportExportScopeSnapshot { TenantId = tenantId, HasTenantWideAccess = true }), time)
 				{ CreationTime = time.UtcDateTime };
-				// 0 models an issued-only server capture; 1 is an unsafe legacy draft capture;
-				// 2 has unsafe retained metadata despite its marker; 4 is a safe legacy issued capture.
 				if (index is 0 or 2 or 3) run.ExtraProperties["issuedSalaryDocumentsOnly"] = true;
 				run.Start(run.AttemptId, time);
 				run.Complete(run.AttemptId, 1, JsonSerializer.Serialize(new HrReportingResult {
@@ -174,10 +169,8 @@ public class HrReportingHistoryPerformanceApi_Tests(HrOperationalTableApiTestFac
 		response.EnsureSuccessStatusCode();
 		var page = (await response.Content.ReadFromJsonAsync<HrReportRunHistoryDto>(JsonOptions))!;
 		page.Items.Select(x => x.Id).ShouldBe(new[] { ids[4], ids[2] });
-		// Criteria mapping precedes the existing interrupted-work recovery, as before.
 		page.Items.Single(x => x.Id == ids[2]).Status.ShouldBe("Running");
 		page.HasMore.ShouldBeTrue();
-		// A single batch SELECT; current source and captured-scope checks still run per candidate.
 		sql.Selects.Count.ShouldBe(1, string.Join("\n", sql.Selects));
 		sql.Selects.Clear();
 		input.Skip = 2;

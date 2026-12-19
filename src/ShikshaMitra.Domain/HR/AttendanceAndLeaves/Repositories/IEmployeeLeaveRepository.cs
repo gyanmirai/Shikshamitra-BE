@@ -54,9 +54,6 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 {
 	Task<EmployeeLeave?> FindWithoutDetailsAsync(Guid id, CancellationToken cancellationToken = default);
 
-    /// <summary>
-    /// Check if employee has overlapping leave requests
-    /// </summary>
     Task<bool> HasOverlappingLeaveAsync(
         Guid employeeId,
         DateTimeOffset startDate,
@@ -89,9 +86,6 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 		DateOnly attendanceDate,
 		CancellationToken cancellationToken = default);
 
-	/// <summary>
-	/// Paged leave ids for management list: start date in [rangeStart, rangeEnd] (date inclusive), policy academic year, optional filters.
-	/// </summary>
 	Task<(int TotalCount, List<Guid> PageIds)> GetPagedIdsForManagementListAsync(
 		DateTime rangeStart,
 		DateTime rangeEnd,
@@ -103,9 +97,6 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 		IReadOnlyCollection<Guid>? employeeIds = null,
 		CancellationToken cancellationToken = default);
 
-	/// <summary>
-	/// Paged leave ids overlapping the inclusive business-date range for calendar views.
-	/// </summary>
 	Task<(int TotalCount, List<Guid> PageIds)> GetPagedIdsForCalendarAsync(
 		DateOnly rangeStart,
 		DateOnly rangeEnd,

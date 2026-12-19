@@ -104,7 +104,6 @@ public class PayrollSubmissionEvidence(
 	private static bool MatchesSnapshot(RunPayrollItem item, PayrollRunItemSnapshot snapshot)
 	{
 		var current = PayrollRunProjection.ToItem(snapshot);
-		// JSONB changes whitespace and ordering. Compare the typed row components.
 		return !PayrollRunProjection.SnapshotValuesChanged(snapshot, item,
 				snapshot.IssueCodesJson, snapshot.AttendancePolicyWarningsJson,
 				snapshot.EarningComponentsJson, snapshot.DeductionComponentsJson,

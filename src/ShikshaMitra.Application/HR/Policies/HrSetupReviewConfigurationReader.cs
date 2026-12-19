@@ -44,8 +44,6 @@ public class HrSetupReviewConfigurationReader(
 			foreach (var calendar in calendarRows.Where(x => x.Status == HrPolicyStatus.Active && x.HolidaySyncMode == WorkCalendarHolidaySyncMode.LinkedWithOverrides).OrderBy(x => x.Id))
 			{
 				var rows = await finalizedHolidays.GetAsync(year.Id, calendar);
-				// The owning preview synthesizes new row IDs for unmaterialized central holidays on
-				// every read. Hash its stable visible configuration, including its override semantics.
 				linkedPreviewDependencies.Add(new { CalendarId = calendar.Id, Holidays = CanonicalLinkedHolidayValues(rows) });
 			}
 			configuration = new { Calendars = calendarRows.OrderBy(x => x.Id).Select(HrPolicyMapping.ToDto),

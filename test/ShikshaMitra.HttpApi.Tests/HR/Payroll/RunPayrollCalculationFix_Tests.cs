@@ -232,7 +232,6 @@ public partial class RunPayrollApi_Tests
 
 	private async Task<SalarySlip> EnsureCalculationDraftAsync(Guid id, string month)
 	{
-		// Internal owned fixture: public payslips remain unavailable until payroll issuance.
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
@@ -268,7 +267,6 @@ public partial class RunPayrollApi_Tests
 
 	private async Task ActivateCalculationFixtureAsync(Guid id)
 	{
-		// Owned historical fixture only: onboarding defaults new staff to inactive today.
 		using var scope = Factory.Services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);

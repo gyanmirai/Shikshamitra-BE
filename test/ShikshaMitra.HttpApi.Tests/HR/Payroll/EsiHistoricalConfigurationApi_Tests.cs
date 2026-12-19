@@ -46,7 +46,6 @@ public class EsiHistoricalTestFactory : ShikshaMitraApiTestFactory
 	}
 }
 
-// The fixture owns an isolated synthetic database; every case calls the real HTTP save endpoint.
 [Collection(ApiTestCollection.Name)]
 public class EsiHistoricalConfigurationApi_Tests : ShikshaMitraApiTestBase, IClassFixture<EsiHistoricalTestFactory>, IDisposable
 {
@@ -196,7 +195,7 @@ public class EsiHistoricalConfigurationApi_Tests : ShikshaMitraApiTestBase, ICla
 		var clock = ((EsiHistoricalTestFactory)Factory).TestClock;
 		clock.Now = new DateTime(2026, 10, 31, 18, 29, 0, DateTimeKind.Utc);
 		var draft = await DraftAsync("2026-10");
-		clock.Now = clock.Now.AddMinutes(2); // November in India, still October in UTC.
+		clock.Now = clock.Now.AddMinutes(2);
 		using var denied = Factory.CreateClient();
 		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
 		(await denied.PutAsJsonAsync(Url, draft)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
@@ -223,7 +222,6 @@ public class EsiHistoricalConfigurationApi_Tests : ShikshaMitraApiTestBase, ICla
 			(await request.WaitAsync(TimeSpan.FromSeconds(20))).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 		}
 		await InitializeAsync();
-		// Inject failure after same-month cancellation/new-version insertion, during invalidation.
 		(await Client.PutAsJsonAsync(Url, await DraftAsync("2026-06"))).StatusCode.ShouldBe(HttpStatusCode.OK);
 		draft = await DraftAsync("2026-06");
 		var before = await GetAndReadAsync<EsiConfigurationSettingsDto>(Url);
@@ -241,7 +239,6 @@ public class EsiHistoricalConfigurationApi_Tests : ShikshaMitraApiTestBase, ICla
 		var payrollBefore = await StoredPayrollAsync();
 		var failure = ((EsiHistoricalPostgresFactory)Factory).CommitFailure;
 		failure.Arm(rollbackEmployee);
-		// ABP commits after response generation; the injected commit failure aborts the response stream.
 		var aborted = await Should.ThrowAsync<System.Net.Http.HttpRequestException>(() => Client.PutAsJsonAsync(Url, draft));
 		aborted.GetBaseException().Message.ShouldBe("Synthetic ESIC failure after snapshot/review writes and before commit.");
 		failure.ObservedDeletedSnapshot.ShouldBeTrue("Snapshot deletion executed inside the failing transaction.");

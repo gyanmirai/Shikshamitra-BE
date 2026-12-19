@@ -17,7 +17,6 @@ public class SalarySlipPdfWorkflow(SalarySlipIssuedReader issuedReader, PayslipI
 		return (await issuance.GetCurrentAsync(salarySlip.Id)).Pdf;
 	}
 
-	// Retain existing URLs while enforcing the same issued-only boundary as official downloads.
 	public Task<byte[]> GenerateSalarySlipPreviewPdfAsync(Guid employeeId, string monthYear) =>
 		GenerateSalarySlipPdfAsync(employeeId, monthYear);
 }

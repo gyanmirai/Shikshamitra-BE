@@ -9,21 +9,12 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 
-/// <summary>
-/// Represents a leave policy configuration
-/// </summary>
 public class LeavePolicy : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; protected set; }
 
-	/// <summary>
-	/// Academic year identifier this policy belongs to.
-	/// </summary>
 	public Guid AcademicYearId { get; protected set; }
 
-	/// <summary>
-	/// Name of the policy (e.g., "Sick Leave Policy")
-	/// </summary>
 	public string PolicyName { get; protected set; } = string.Empty;
 	public string NormalizedPolicyName { get; protected set; } = string.Empty;
 
@@ -35,7 +26,6 @@ public class LeavePolicy : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public bool IsDefault { get; protected set; }
 	public int Version { get; private set; } = 1;
 
-	// The application lifecycle advances once after a successful logical mutation.
 	public void AdvanceVersion() => Version = checked(Version + 1);
 
 	public virtual AcademicYear? AcademicYear { get; protected set; }

@@ -11,9 +11,6 @@ using Volo.Abp.Domain.Entities;
 
 namespace ShikshaMitra.Controllers.HR.Payroll.SalaryStructure;
 
-/// <summary>
-/// Controller for managing employee salary structure.
-/// </summary>
 [RemoteService(Name = "Default")]
 [Area("app")]
 [Route("api/payroll/employees/{employeeId}/salary-structure")]
@@ -31,12 +28,6 @@ public class EmployeeSalaryStructureController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
-	/// <summary>
-	/// GET /api/payroll/employees/{employeeId}/salary-structure
-	/// Gets the salary structure for an employee.
-	/// </summary>
-	/// <param name="employeeId">The ID of the employee</param>
-	/// <returns>The employee's salary structure</returns>
 	[HttpGet]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<ActionResult<SalaryStructureResponseDto>> GetAsync(Guid employeeId)
@@ -53,13 +44,6 @@ public class EmployeeSalaryStructureController : AbpControllerBase
 		}
 	}
 
-	/// <summary>
-	/// PUT /api/payroll/employees/{employeeId}/salary-structure
-	/// Updates the salary structure for an employee.
-	/// </summary>
-	/// <param name="employeeId">The ID of the employee</param>
-	/// <param name="input">The salary structure to set</param>
-	/// <returns>Success response</returns>
 	[HttpPut]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
 	public async Task<IActionResult> UpdateAsync(

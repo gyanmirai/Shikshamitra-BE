@@ -13,9 +13,6 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Calendar.HolidayTypes;
 
-/// <summary>
-/// Application service for managing HolidayType
-/// </summary>
 [RemoteService(false)]
 public class HolidayTypeAppService : CrudAppService<HolidayType, HolidayTypeDto, Guid, GetHolidayTypeListRequestDto, CreateUpdateHolidayTypeDto>,
     IHolidayTypeAppService
@@ -38,9 +35,6 @@ public class HolidayTypeAppService : CrudAppService<HolidayType, HolidayTypeDto,
         DeletePolicyName = ShikshaMitraSubmodulePermissions.HR.Calendar.Delete;
     }
 
-    /// <summary>
-    /// Get paginated list of holiday types with optional filtering
-    /// </summary>
     public override async Task<PagedResultDto<HolidayTypeDto>> GetListAsync(GetHolidayTypeListRequestDto input)
     {
         await CheckGetListPolicyAsync();
@@ -53,7 +47,6 @@ public class HolidayTypeAppService : CrudAppService<HolidayType, HolidayTypeDto,
 
         var totalCount = await AsyncExecuter.CountAsync(query);
 
-        // Apply dynamic ordering
         var sortingProperty = input.Sorting ?? nameof(HolidayType.Name);
         var queryWithSort = sortingProperty switch
         {

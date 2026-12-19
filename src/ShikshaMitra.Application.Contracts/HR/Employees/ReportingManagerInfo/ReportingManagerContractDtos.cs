@@ -6,9 +6,6 @@ using FluentValidation;
 
 namespace ShikshaMitra.HR.Employees.ReportingManagerInfo;
 
-/// <summary>
-/// Request DTO for assigning/updating reporting manager
-/// </summary>
 public class ReportingManagerRequest
 {
 	public string? ReportingManagerId { get; set; }
@@ -27,9 +24,6 @@ public class ReportingManagerRequestValidator : FluentValidation.AbstractValidat
 	}
 }
 
-/// <summary>
-/// Response DTO for reporting manager information
-/// </summary>
 public class ReportingManagerResponse
 {
 	[Required]
@@ -38,9 +32,6 @@ public class ReportingManagerResponse
 	public ManagerInfo? ReportingManager { get; set; }
 }
 
-/// <summary>
-/// Response DTO for employees under a manager
-/// </summary>
 public class EmployeesUnderManagerResponse
 {
 	[Required]
@@ -50,9 +41,6 @@ public class EmployeesUnderManagerResponse
 	public List<ManagerEmployeeInfo> Employees { get; set; } = new();
 }
 
-/// <summary>
-/// Manager information
-/// </summary>
 public class ManagerInfo
 {
 	public string Kind { get; set; } = "Employee";
@@ -71,9 +59,6 @@ public class ManagerInfo
 	public string Designation { get; set; } = string.Empty;
 }
 
-/// <summary>
-/// Employee information under manager
-/// </summary>
 public class ManagerEmployeeInfo
 {
 	[Required]

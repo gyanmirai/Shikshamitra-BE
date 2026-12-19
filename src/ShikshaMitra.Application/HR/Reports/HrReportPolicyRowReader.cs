@@ -75,7 +75,6 @@ public class HrReportPolicyRowReader(
 		var allowed = await auditAccess.AllowedTypesAsync(wide);
 		var auditQuery = ApplyAuditDateFilters(await auditRepository.GetQueryableAsync(), input)
 			.Where(x => x.TenantId == scope.TenantId && Enumerable.Contains(allowed, x.EntityType))
-			// Payroll review activity has its own permission and scope checks.
 			.Where(x => x.EntityType != "payroll_run" || x.Action == HrAuditTrailQuery.PayrollLockedAction ||
 				x.Action == HrAuditTrailQuery.PayrollPartiallyLockedAction);
 

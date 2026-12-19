@@ -111,8 +111,6 @@ public class PayslipCorrectionApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(reviewedResponse);
 		var reviewed = (await reviewedResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		var apply = new PayslipCorrectionActionDto { ConcurrencyStamp = reviewed.ConcurrencyStamp };
-		// Fail at the actual PDF INSERT save, after the correction has updated payroll inside its transaction.
-		// The same reviewed draft must remain retryable and no replacement or changed wages may escape rollback.
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (scope.ServiceProvider.GetRequiredService<ICurrentPrincipalAccessor>().Change(new ClaimsPrincipal(new ClaimsIdentity(new[] {

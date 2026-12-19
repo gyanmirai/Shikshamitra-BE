@@ -4,14 +4,8 @@ using System.Linq;
 
 namespace ShikshaMitra.HR.Employees.ReportingManagerInfo;
 
-/// <summary>
-/// Maps between API contract DTOs and internal application DTOs
-/// </summary>
 public static class ReportingManagerContractMapper
 {
-	/// <summary>
-	/// Converts API request to internal DTO
-	/// </summary>
 	public static AssignReportingManagerDto ToAssignDto(ReportingManagerRequest request)
 	{
 		return new AssignReportingManagerDto
@@ -21,9 +15,6 @@ public static class ReportingManagerContractMapper
 		};
 	}
 
-	/// <summary>
-	/// Converts internal DTO to API response
-	/// </summary>
 	public static ReportingManagerResponse ToResponse(EmployeeReportingResponseDto dto)
 	{
 		return new ReportingManagerResponse
@@ -35,9 +26,6 @@ public static class ReportingManagerContractMapper
 		};
 	}
 
-	/// <summary>
-	/// Converts internal DTO to employees under manager response
-	/// </summary>
 	public static EmployeesUnderManagerResponse ToEmployeesUnderManagerResponse(EmployeesByManagerResponseDto dto)
 	{
 		return new EmployeesUnderManagerResponse

@@ -71,7 +71,6 @@ public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTest
 			AddReviewer(noRoleUserId, stageId, member: false);
 			if (!await db.Set<EmployeeOrganizationAssignment>().AnyAsync(x => x.EmployeeId == employees[0] && x.EducationMediumStageId == stageId))
 				db.Add(new EmployeeOrganizationAssignment(Guid.NewGuid(), TenantId, employees[0], stageId));
-			// The second employee needs exactly one configured route for this test.
 			var oldRoute = await db.Set<EmployeeOrganizationAssignment>()
 				.SingleOrDefaultAsync(x => x.EmployeeId == employees[1] && x.EducationMediumStageId == stageId);
 			if (oldRoute != null) db.Remove(oldRoute);

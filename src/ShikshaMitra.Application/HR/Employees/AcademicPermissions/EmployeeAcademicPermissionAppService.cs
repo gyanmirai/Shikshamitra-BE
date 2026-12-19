@@ -82,7 +82,6 @@ public class EmployeeAcademicPermissionAppService(
 	{
 		if (!yearId.HasValue) return false;
 		if (scope.HasAcademicYearWideScope(yearId)) return true;
-		// Ancestor IDs also occur in narrow scopes; only a wildcard grants its whole subtree.
 		return (row.EducationBoardId.HasValue && scope.WildcardMediumBoardIds.Contains(row.EducationBoardId.Value)) ||
 			(row.EducationMediumId.HasValue && scope.WildcardMediumStageMediumIds.Contains(row.EducationMediumId.Value)) ||
 			(row.EducationMediumStageId.HasValue && scope.WildcardStandardMediumStageIds.Contains(row.EducationMediumStageId.Value)) ||

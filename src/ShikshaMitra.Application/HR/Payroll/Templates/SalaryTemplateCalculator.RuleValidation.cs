@@ -111,7 +111,6 @@ internal static partial class SalaryTemplateCalculator
 				throw new BusinessException("HR:Payroll:SalaryTemplateInvalidBasis").WithData("code", rule.Code);
 			}
 
-			// Remainder already depends on every other earning, so this edge closes a cycle.
 			if (rule.LineKind == SalaryTemplateLineKind.Earning &&
 				rule.FormulaType == SalaryTemplateFormulaType.PercentageOfComponent &&
 				rulesByCode[rule.BasisCode!.Trim()].FormulaType == SalaryTemplateFormulaType.RemainderOfGross)

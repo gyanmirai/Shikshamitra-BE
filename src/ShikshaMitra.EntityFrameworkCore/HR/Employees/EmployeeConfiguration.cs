@@ -12,15 +12,10 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 	public void Configure(EntityTypeBuilder<Employee> builder)
 	{
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "Employees", ShikshaMitraConsts.DbSchema);
-		// Apply default configurations based on ABP conventions.
 		builder.ConfigureByConvention();
 
-		// Configure value objects as complex properties
 		builder.ComplexProperty(e => e.BankDetails);
-		// Note: AdditionalDetails is now a separate entity with its own table (see EmployeeAdditionalDetailsConfiguration)
-		// Note: FamilyMembers (Father/Mother/Spouse) are now in separate table (see EmployeeFamilyMemberConfiguration)
 
-		// Configure owned collections (stored as JSON)
 		builder.OwnsMany(e => e.WorkExperiences, ew => ew.ToJson());
 		builder.OwnsMany(e => e.Documents, doc =>
 		{
@@ -34,7 +29,6 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 				.HasDatabaseName("IX_EmployeeDocuments_EmployeeId_DocumentNameId");
 		});
 
-		// Configure owned value objects (stored in same table)
 		builder.OwnsOne(e => e.Country, cb =>
 		{
 			cb.Property(c => c.Name).HasColumnName("CountryName").HasMaxLength(128);
@@ -47,7 +41,6 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 			sb.Property(s => s.IsoCode).HasColumnName("StateIsoCode").HasMaxLength(3);
 		});
 
-		// Configure navigation properties with foreign keys
 		builder.HasOne<IdentityUser>()
 			.WithMany()
 			.HasForeignKey(e => e.UserId)
@@ -66,7 +59,6 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 			.OnDelete(DeleteBehavior.Restrict)
 			.IsRequired(false);
 
-		// Self-referencing relationship for reporting manager
 		builder.HasOne(e => e.ReportingManagerUser)
 			.WithMany()
 			.HasForeignKey(e => e.ReportingManagerUserId)
@@ -79,7 +71,6 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 			.OnDelete(DeleteBehavior.Restrict)
 			.IsRequired(false);
 
-		// Configure property constraints
 		builder.Property(e => e.EmployeeCode)
 			.IsRequired()
 			.HasMaxLength(50);
@@ -107,7 +98,6 @@ public class EmployeeConfiguration : IEntityTypeConfiguration<Employee>
 		builder.Property(e => e.ProfilePictureBlobName)
 			.HasMaxLength(512);
 
-		// Configure indexes for frequently queried fields
 		builder.HasIndex(e => e.UserId)
 			.HasDatabaseName("IX_Employees_UserId");
 

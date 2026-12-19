@@ -12,7 +12,6 @@ internal static class LeavePolicyImpactFingerprintBuilder
 		LeavePolicyImpactRequest input, LeavePolicyImpactDto result, IReadOnlyList<LeavePolicy> policies,
 		LeaveImpactPopulation population, LeaveImpactReferences references, bool complete)
 	{
-		// Every set is canonicalized here, independently of database enumeration order.
 		var json = JsonSerializer.Serialize(new
 		{
 			AssessmentSchemaVersion = 1,

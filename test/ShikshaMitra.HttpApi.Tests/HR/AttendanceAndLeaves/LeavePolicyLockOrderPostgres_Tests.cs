@@ -39,7 +39,6 @@ public class LeavePolicyLockOrderPostgres_Tests
 				EffectiveFrom = DateTime.UtcNow.Date,
 				Rules = [new() { PaidType = "Paid", LeaveCount = 0 }, new() { PaidType = "Unpaid", LeaveCount = 0 }]
 			};
-			// Ensure the target starts non-default even when the seeded school has no leave default.
 			(await Client.PostAsJsonAsync($"/api/leave-policies?academicYearId={Factory.SeededAcademicYearId}", input)).EnsureSuccessStatusCode();
 			input.PolicyTitle = $"Synthetic competing default {Guid.NewGuid():N}";
 			var response = await Client.PostAsJsonAsync($"/api/leave-policies?academicYearId={Factory.SeededAcademicYearId}", input);
@@ -48,8 +47,6 @@ public class LeavePolicyLockOrderPostgres_Tests
 			using var scope = Factory.Services.CreateScope();
 			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
-			// Explicitly await successful acquisition, not an interceptor's pre-execution
-			// signal. This transaction definitely owns the tenant fence before the other starts.
 			await scope.ServiceProvider.GetRequiredService<IPayrollInputRevisionStore>().LockAsync();
 			factory.Barrier.Observe("HR_PayrollInputRevisions");
 			var acquired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -72,17 +69,15 @@ public class LeavePolicyLockOrderPostgres_Tests
 			try
 			{
 				await Task.WhenAny(factory.Barrier.Observed, acquired.Task).WaitAsync(TimeSpan.FromSeconds(15));
-				// A row-first implementation acquires P here despite the other transaction
-				// owning the fence, so fails deterministically before a deadlock can hang the test.
 				acquired.Task.IsCompleted.ShouldBeFalse("A reference writer must wait for the owned tenant fence before acquiring a policy row.");
-				await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(15)); // Requested, not acquired.
+				await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(15));
 				var stored = await scope.ServiceProvider.GetRequiredService<IRepository<LeavePolicy, Guid>>().GetAsync(policy.Id);
 				stored.IsDefault.ShouldBeFalse();
 				await scope.ServiceProvider.GetRequiredService<LeavePolicyManager>().SetDefaultAsync(stored);
 				await (await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync()).SaveChangesAsync();
 				await unit.CompleteAsync();
 				unit.Dispose();
-				await acquired.Task.WaitAsync(TimeSpan.FromSeconds(15)); // Now actually acquired.
+				await acquired.Task.WaitAsync(TimeSpan.FromSeconds(15));
 			}
 			finally
 			{

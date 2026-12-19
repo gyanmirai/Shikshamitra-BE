@@ -12,10 +12,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employee reporting manager management controller
-/// Handles operations for managing employee reporting hierarchy in the school ERP system
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -33,9 +29,6 @@ public class ReportingManagerController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
-	/// <summary>
-	/// Get employee reporting manager
-	/// </summary>
 	[HttpGet("{employeeId}/reporting-manager")]
 	[ProducesResponseType(typeof(ReportingManagerResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -52,9 +45,6 @@ public class ReportingManagerController : AbpControllerBase
 		return await _reportingManagerAppService.GetManagerOptionsAsync(search);
 	}
 
-	/// <summary>
-	/// Update employee reporting manager
-	/// </summary>
 	[HttpPut("{employeeId}/reporting-manager")]
 	[ProducesResponseType(StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -77,9 +67,6 @@ public class ReportingManagerController : AbpControllerBase
 		return Ok();
 	}
 
-	/// <summary>
-	/// Get employees under reporting manager
-	/// </summary>
 	[HttpGet("reporting-manager/{managerId}/employees")]
 	[ProducesResponseType(typeof(EmployeesUnderManagerResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -90,9 +77,6 @@ public class ReportingManagerController : AbpControllerBase
 		return ReportingManagerContractMapper.ToEmployeesUnderManagerResponse(result);
 	}
 
-	/// <summary>
-	/// Get employees under the signed-in manager (full hierarchy).
-	/// </summary>
 	[HttpGet("reporting-manager/my/employees")]
 	[ProducesResponseType(typeof(EmployeesUnderManagerResponse), StatusCodes.Status200OK)]
 	public virtual async Task<EmployeesUnderManagerResponse> GetMyEmployeesUnderManagerAsync()

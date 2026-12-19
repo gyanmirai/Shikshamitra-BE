@@ -75,7 +75,6 @@ public class PayslipSettlementBoundary_Tests
 				Reference = "Synthetic contribution-boundary payment evidence"
 			}, json));
 
-		// Optimistic revision checks are scoped to the exact effective month; this is that month's first salary revision.
 		await workflow.SaveCompensationAsync(employee.Id, targetMonth, "GROSS", 23000m);
 		await workflow.SeedAttendanceAsync(employee.Id, targetMonth);
 		var target = await workflow.CalculateAsync(targetMonth);
@@ -156,8 +155,6 @@ public class PayslipSettlementBoundary_Tests
 	internal static async Task ConfigureHistoricalFixtureAsync(PayslipPostgresTestFactory factory,
 		Guid tenantId, DateTime sourceMonth, DateTime targetMonth)
 	{
-		// The full-demo fixture deliberately disables ESIC in September and starts enabled configuration in October.
-		// Configure these owned historical test months explicitly; the settings API correctly changes only the current month.
 		using var scope = factory.Services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId);
 		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);

@@ -96,7 +96,6 @@ public class EmployeeAuthorizationService(
 
 	private void EnsureSameTenant(Employee employee, string message)
 	{
-		// Employee lookups are ABP-filtered, but this explicit check protects reused IDOR paths.
 		var currentTenantId = NormalizeTenantId(currentTenant.Id);
 		if (currentTenantId.HasValue && NormalizeTenantId(employee.TenantId) != currentTenantId)
 		{
@@ -138,7 +137,6 @@ public class EmployeeAuthorizationService(
 		var stageLookup = await employeeScopeQueryService.BuildEmployeeStageLookupAsync([employeeId]);
 		if (!stageLookup.TryGetValue(employeeId, out var stageIds) || stageIds.Count == 0)
 		{
-			// Academic assignment happens after profile entry; only its creator may complete an unassigned draft.
 			if (allowCreationDraft &&
 				employee.CreatorId == userId &&
 				employee.EmployeeStatusType == EmployeeStatusType.Inactive &&

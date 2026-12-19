@@ -6,6 +6,5 @@ public class AssignEmployeesRequestValidator : AbstractValidator<AssignEmployees
 {
 	public AssignEmployeesRequestValidator()
 	{
-		// Existing professional-management workflow owns eligibility and assignment errors.
 	}
 }

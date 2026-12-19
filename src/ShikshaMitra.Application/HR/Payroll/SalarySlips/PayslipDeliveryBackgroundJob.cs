@@ -80,8 +80,6 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 			await claim.CompleteAsync();
 		}
 
-		// Persisted PROCESSING survives a crash. Hold the fence while checking currency and sending,
-		// so a replacement cannot commit between that check and the provider call.
 		using var send = units.Begin(requiresNew: true, isTransactional: true);
 		await fence.LockAsync();
 		var attempt = await deliveries.GetAsync(args.DeliveryId);
@@ -129,7 +127,6 @@ public class PayslipDeliveryBackgroundJob(ICurrentTenant tenant, IUnitOfWorkMana
 		await deliveries.UpdateAsync(delivery);
 		await unit.CompleteAsync();
 
-		// A replay or an uncommitted provider result is not a terminal transition.
 		logger.LogInformation(
 			"Payslip delivery completed with {DeliveryStatus} ({DeliveryCategory}), automatic {Automatic}, worker duration {ElapsedMs} ms.",
 			delivery.Status, delivery.ErrorCategory ?? "NONE", delivery.Automatic, Stopwatch.GetElapsedTime(started).TotalMilliseconds);

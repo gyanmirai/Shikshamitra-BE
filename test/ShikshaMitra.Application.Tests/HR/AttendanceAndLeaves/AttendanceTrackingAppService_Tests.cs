@@ -35,124 +35,51 @@ public class AttendanceTrackingAppService_Tests : ShikshaMitraApplicationTestBas
 		ex.Code.ShouldBe(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
 	}
 
-	[Fact]
-	public async Task GetDateWiseAsync_Should_Throw_Validation_For_Empty_MediumStage()
+	[Theory]
+	[InlineData("15-05-2026", true)]
+	[InlineData("not-a-date", false)]
+	public async Task GetDateWiseAsync_Rejects_Invalid_Date_Or_Stage(string date, bool missingStage)
 	{
 		var input = new GetAttendanceDateWiseInput
 		{
-			AttendanceDate = DateTime.UtcNow.ToString("dd-MM-yyyy"),
+			AttendanceDate = date,
 			Status = AttendanceTrackingStatus.Present,
-			EducationMediumStageId = Guid.Empty,
+			EducationMediumStageId = missingStage ? Guid.Empty : Guid.NewGuid(),
 			Page = 1,
 			PageSize = 10
 		};
 
-		await Should.ThrowAsync<AbpValidationException>(async () =>
-			await _attendanceTracking.GetDateWiseAsync(input));
+		await Should.ThrowAsync<AbpValidationException>(() => _attendanceTracking.GetDateWiseAsync(input));
 	}
 
-	[Fact]
-	public async Task GetDateWiseAsync_Should_Throw_Validation_For_Invalid_Date()
+	[Theory]
+	[InlineData("08-05-2026")]
+	[InlineData("13-05-2026")]
+	public async Task GetEmployeeWiseAsync_Should_Deny_When_UserScope_Has_No_MediumStages(string start)
 	{
-		var input = new GetAttendanceDateWiseInput
-		{
-			AttendanceDate = "not-a-date",
-			Status = AttendanceTrackingStatus.Present,
-			EducationMediumStageId = Guid.NewGuid(),
-			Page = 1,
-			PageSize = 10
-		};
-
-		await Should.ThrowAsync<AbpValidationException>(async () =>
-			await _attendanceTracking.GetDateWiseAsync(input));
-	}
-
-	[Fact]
-	public async Task GetEmployeeWiseAsync_Should_Deny_When_UserScope_Has_No_MediumStages()
-	{
-		var input = new GetAttendanceEmployeeWiseInput
-		{
-			EmployeeId = Guid.NewGuid(),
-			StartDate = DateTime.UtcNow.AddDays(-7).ToString("dd-MM-yyyy"),
-			EndDate = DateTime.UtcNow.ToString("dd-MM-yyyy"),
-			EducationMediumStageId = Guid.NewGuid(),
-			Page = 1,
-			PageSize = 10
-		};
-
-		var ex = await Should.ThrowAsync<BusinessException>(async () =>
-			await _attendanceTracking.GetEmployeeWiseAsync(input));
+		var input = EmployeeRange(start, "15-05-2026");
+		var ex = await Should.ThrowAsync<BusinessException>(() => _attendanceTracking.GetEmployeeWiseAsync(input));
 
 		ex.Code.ShouldBe(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
 	}
 
-	[Fact]
-	public async Task GetEmployeeWiseAsync_Should_Throw_Validation_For_EndDate_Before_StartDate()
+	[Theory]
+	[InlineData("15-05-2026", "05-05-2026")]
+	[InlineData("04-02-2026", "15-05-2026")]
+	[InlineData("garbage", "15-05-2026")]
+	public async Task GetEmployeeWiseAsync_Rejects_Invalid_Date_Range(string start, string end)
 	{
-		var input = new GetAttendanceEmployeeWiseInput
-		{
-			EmployeeId = Guid.NewGuid(),
-			StartDate = DateTime.UtcNow.ToString("dd-MM-yyyy"),
-			EndDate = DateTime.UtcNow.AddDays(-10).ToString("dd-MM-yyyy"),
-			EducationMediumStageId = Guid.NewGuid(),
-			Page = 1,
-			PageSize = 10
-		};
-
-		await Should.ThrowAsync<AbpValidationException>(async () =>
-			await _attendanceTracking.GetEmployeeWiseAsync(input));
+		var input = EmployeeRange(start, end);
+		await Should.ThrowAsync<AbpValidationException>(() => _attendanceTracking.GetEmployeeWiseAsync(input));
 	}
 
-	[Fact]
-	public async Task GetEmployeeWiseAsync_Should_Throw_Validation_For_Range_Exceeding_90_Days()
+	private static GetAttendanceEmployeeWiseInput EmployeeRange(string start, string end) => new()
 	{
-		var input = new GetAttendanceEmployeeWiseInput
-		{
-			EmployeeId = Guid.NewGuid(),
-			StartDate = DateTime.UtcNow.AddDays(-100).ToString("dd-MM-yyyy"),
-			EndDate = DateTime.UtcNow.ToString("dd-MM-yyyy"),
-			EducationMediumStageId = Guid.NewGuid(),
-			Page = 1,
-			PageSize = 10
-		};
-
-		await Should.ThrowAsync<AbpValidationException>(async () =>
-			await _attendanceTracking.GetEmployeeWiseAsync(input));
-	}
-
-	[Fact]
-	public async Task GetEmployeeWiseAsync_Should_Throw_Validation_For_Invalid_Date_Format()
-	{
-		var input = new GetAttendanceEmployeeWiseInput
-		{
-			EmployeeId = Guid.NewGuid(),
-			StartDate = "garbage",
-			EndDate = DateTime.UtcNow.ToString("dd-MM-yyyy"),
-			EducationMediumStageId = Guid.NewGuid(),
-			Page = 1,
-			PageSize = 10
-		};
-
-		await Should.ThrowAsync<AbpValidationException>(async () =>
-			await _attendanceTracking.GetEmployeeWiseAsync(input));
-	}
-
-	[Fact]
-	public async Task GetEmployeeWiseAsync_Should_Deny_When_UserScope_Has_No_MediumStages_Even_With_Valid_Dates()
-	{
-		var input = new GetAttendanceEmployeeWiseInput
-		{
-			EmployeeId = Guid.NewGuid(),
-			StartDate = DateTime.UtcNow.AddDays(-2).ToString("dd-MM-yyyy"),
-			EndDate = DateTime.UtcNow.ToString("dd-MM-yyyy"),
-			EducationMediumStageId = Guid.NewGuid(),
-			Page = 1,
-			PageSize = 10
-		};
-
-		var ex = await Should.ThrowAsync<BusinessException>(async () =>
-			await _attendanceTracking.GetEmployeeWiseAsync(input));
-
-		ex.Code.ShouldBe(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
-	}
+		EmployeeId = Guid.NewGuid(),
+		StartDate = start,
+		EndDate = end,
+		EducationMediumStageId = Guid.NewGuid(),
+		Page = 1,
+		PageSize = 10
+	};
 }

@@ -11,26 +11,16 @@ public class EmployeeAttendance : FullAuditedEntity<Guid>, IMultiTenant, IUserSc
 	public Guid? TenantId { get; set; }
 	public Guid EmployeeId { get; set; }
 
-	/// <summary>
-	/// The date of attendance (no time component).
-	/// Used for unique constraint (TenantId, EmployeeId, AttendanceDate) and date-based queries.
-	/// </summary>
 	public DateOnly AttendanceDate { get; set; }
 
-	// Store only TimeIn and TimeOut as DateTimeOffset values (nullable for ABSENT/PENDING days)
 	public DateTimeOffset? TimeIn { get; set; }
 	public DateTimeOffset? TimeOut { get; set; }
 
 	public EmployeeAttendanceStatusType StatusType { get; set; }
 	public AttendanceRecordSource Source { get; set; } = AttendanceRecordSource.Manual;
 
-	// Concrete FK for scope filtering - denormalized from Employee
-	// This ensures EF Core can apply scope filters without relying on navigation properties
 	public Guid? EducationMediumStageId { get; set; }
 
-	/// <summary>
-	/// Optional remarks from manual entry or confirmed import rows.
-	/// </summary>
 	public string? Remarks { get; set; }
 
 	public double? TotalHoursWorked
@@ -61,7 +51,6 @@ public class EmployeeAttendance : FullAuditedEntity<Guid>, IMultiTenant, IUserSc
 	public virtual Employee? Employee { get; set; }
 
 	#region IUserScopedEntity Explicit Implementation
-	// Use concrete FK properties instead of navigating through nullable Employee
 	Guid? IUserScopedEntity.AcademicYearId => null;
 	Guid? IUserScopedEntity.EducationBoardId => null;
 	Guid? IUserScopedEntity.EducationMediumId => null;

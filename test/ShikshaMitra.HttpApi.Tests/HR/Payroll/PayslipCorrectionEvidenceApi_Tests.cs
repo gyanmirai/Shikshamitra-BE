@@ -67,7 +67,6 @@ public class PayslipCorrectionEvidenceApi_Tests
 		var documentsUrl = $"/api/payroll/payslip-documents?employeeId={employee.Id}&monthYear={sourceMonth:yyyy-MM}";
 		var original = (await api.GetFromJsonAsync<List<PayslipDocumentDto>>(documentsUrl, json))!.Single();
 
-		// This tests the existing approved exception contract, not legal entitlement to an exception.
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync(
 			$"/api/payroll/statutory-schemes/esi/employees/{employee.Id}/overrides", new CreateStatutoryOverrideDto
 			{
@@ -101,7 +100,6 @@ public class PayslipCorrectionEvidenceApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(response);
 		var reviewed = (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 
-		// Generate these after all ordinary input changes, while the reviewed correction is still unapplied.
 		var later = await workflow.CalculateAsync(laterMonth);
 		(await workflow.EmployeeAsync(later.Id, employee.Id)).EmployeeStateInsuranceCoverageDecision.ShouldBe("ABOVE_WAGE_CEILING");
 		EmployeeEsi(await workflow.EmployeeAsync(later.Id, employee.Id)).ShouldBe(0);

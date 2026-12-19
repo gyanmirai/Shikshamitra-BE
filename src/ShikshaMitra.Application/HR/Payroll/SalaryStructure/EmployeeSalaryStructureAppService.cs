@@ -10,9 +10,6 @@ using H = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR
 
 namespace ShikshaMitra.HR.Payroll.SalaryStructure;
 
-/// <summary>
-/// Application service for managing employee salary structure.
-/// </summary>
 [RemoteService(false)]
 public class EmployeeSalaryStructureAppService(
 	IEmployeeRepository employeeRepository,
@@ -21,7 +18,6 @@ public class EmployeeSalaryStructureAppService(
 	IEmployeeAuthorizationService access)
 	: ApplicationService, IEmployeeSalaryStructureAppService
 {
-	/// <inheritdoc />
 	public async Task<SalaryStructureResponseDto> GetAsync(Guid employeeId)
 	{
 		await AuthorizationService.CheckAsync(H.Employee_EmployeeList.View);
@@ -30,7 +26,6 @@ public class EmployeeSalaryStructureAppService(
 		return await readService.GetAsync(employeeId);
 	}
 
-	/// <inheritdoc />
 	public async Task UpdateAsync(Guid employeeId, UpdateSalaryStructureDto input)
 	{
 		await AuthorizationService.CheckAsync(H.PayrollManagement_PayrollStructure.Add);

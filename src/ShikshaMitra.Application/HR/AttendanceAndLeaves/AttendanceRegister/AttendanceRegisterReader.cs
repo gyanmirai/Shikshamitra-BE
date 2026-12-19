@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
@@ -107,8 +106,8 @@ public partial class AttendanceRegisterReader(
 
 	private static (DateOnly Start, DateOnly End) ParseDateRange(string start, string end)
 	{
-		var startDate = DateOnly.FromDateTime(ParseDate(start));
-		var endDate = DateOnly.FromDateTime(ParseDate(end));
+		var startDate = DateOnly.FromDateTime(AttendanceTrackingFormatting.ParseDate(start));
+		var endDate = DateOnly.FromDateTime(AttendanceTrackingFormatting.ParseDate(end));
 		if (endDate < startDate)
 		{
 			throw new BusinessException(HRErrorCodes.AttendanceEndDateBeforeStartDate);
@@ -118,19 +117,5 @@ public partial class AttendanceRegisterReader(
 			throw new BusinessException(HRErrorCodes.AttendanceDateRangeTooLarge);
 		}
 		return (startDate, endDate);
-	}
-
-	private static DateTime ParseDate(string dateString)
-	{
-		if (DateTime.TryParseExact(
-			    dateString,
-			    ["dd-MM-yyyy", "d-M-yyyy", "yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy"],
-			    CultureInfo.InvariantCulture,
-			    DateTimeStyles.None,
-			    out var exact))
-		{
-			return exact;
-		}
-		throw new BusinessException(HRErrorCodes.AttendanceInvalidDateFormat);
 	}
 }

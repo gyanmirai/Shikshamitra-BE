@@ -20,7 +20,6 @@ public class EfCoreTeacherPilotWriteLock(IDbContextProvider<ShikshaMitraDbContex
 		if (currentTenant.Id != tenantId)
 			throw new InvalidOperationException("Pilot writes require the current school tenant.");
 		var db = await contexts.GetDbContextAsync();
-		// The in-memory HTTP fixture exercises writes serially. PostgreSQL owns concurrent-write validation.
 		if (db.Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite") return;
 		if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction is null)
 			throw new InvalidOperationException("Teacher performance writes require a PostgreSQL transaction.");

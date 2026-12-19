@@ -38,10 +38,6 @@ public class LeaveBalanceReader(
 		return await GetBalancesForAuthorizedEmployeeAsync(academicYearId, targetId.Value);
 	}
 
-	/// <summary>
-	/// Calculates balances after the calling workflow has authorized access to the employee.
-	/// Keep public leave endpoints on <see cref="GetBalancesAsync"/> so their actor hierarchy rules remain enforced.
-	/// </summary>
 	internal async Task<LeaveBalanceListDto> GetBalancesForAuthorizedEmployeeAsync(
 		Guid academicYearId,
 		Guid employeeId)

@@ -85,7 +85,6 @@ public class EsiStatutoryCalculator_Tests
 		result.NetPay.ShouldBe(salary + overtimeAmount - employeeShare);
 		result.StatutoryIssueCodes.ShouldBeEmpty();
 
-		// A user-created row with the same display name must still be classified.
 		var custom = PayrollComputation.Calculate(26, 0, 26m, 26m, [basic, overtime],
 			new(null, [], EmployeeStateInsurance: context with { SystemOvertimeComponentId = null }));
 		custom.StatutoryIssueCodes.ShouldContain(EsiStatutoryCalculator.WageClassificationIssue);

@@ -39,7 +39,6 @@ namespace ShikshaMitra.HR.Reports;
 
 public partial class HrTableExportSources
 {
-	// Directory capture uses the owning paged reader, including its authorization and validation limits.
 	internal static int CapturePageSize(string table) =>
 		table == "employee-table" ? Math.Min(1000, LimitedResultRequestDto.MaxMaxResultCount) : 100;
 

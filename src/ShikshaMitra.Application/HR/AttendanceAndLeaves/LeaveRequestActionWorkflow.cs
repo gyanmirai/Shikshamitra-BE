@@ -155,8 +155,6 @@ public class LeaveRequestActionWorkflow(
 
 	private async Task<EmployeeLeave> GetForActionAsync(Guid leaveRequestId)
 	{
-		// Two different requests can draw from the same balance. Locking just one leave row
-		// would still let both approvals validate against the same available days.
 		await payrollFence.LockAsync();
 		return await employeeLeaveRepository.FindWithoutDetailsAsync(leaveRequestId)
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);

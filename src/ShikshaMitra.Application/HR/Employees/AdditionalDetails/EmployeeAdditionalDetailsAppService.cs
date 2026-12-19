@@ -16,7 +16,6 @@ public class EmployeeAdditionalDetailsAppService(
 	IEmployeeAuthorizationService employeeAuthorizationService)
 	: ApplicationService, IEmployeeAdditionalDetailsAppService
 {
-	/// <inheritdoc />
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<EmployeeAdditionalDetailsDto> GetAsync(Guid employeeId)
 	{
@@ -37,7 +36,6 @@ public class EmployeeAdditionalDetailsAppService(
 		return ObjectMapper.Map<EmployeeAdditionalDetails, EmployeeAdditionalDetailsDto>(additionalDetails);
 	}
 
-	/// <inheritdoc />
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task<(EmployeeAdditionalDetailsDto Result, bool IsCreated)> UpsertAsync(
 		Guid employeeId,
@@ -88,7 +86,6 @@ public class EmployeeAdditionalDetailsAppService(
 		return (ObjectMapper.Map<EmployeeAdditionalDetails, EmployeeAdditionalDetailsDto>(additionalDetails), isCreated);
 	}
 
-	/// <inheritdoc />
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task<EmployeeAdditionalDetailsDto> PatchAsync(
 		Guid employeeId,

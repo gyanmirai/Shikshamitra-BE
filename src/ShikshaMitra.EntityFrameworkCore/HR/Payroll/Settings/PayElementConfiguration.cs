@@ -11,7 +11,6 @@ public class PayElementConfiguration : IEntityTypeConfiguration<PayElement>
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "PayElements", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 
-		// Configure the DependentProperties as an owned type
 		builder.OwnsOne(e => e.Dependent, dp =>
 		{
 			dp.Property(p => p.ElementId)

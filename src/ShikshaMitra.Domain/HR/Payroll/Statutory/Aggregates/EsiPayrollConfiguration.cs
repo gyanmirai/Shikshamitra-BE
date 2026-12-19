@@ -52,7 +52,6 @@ public class EsiPayrollConfiguration : FullAuditedAggregateRoot<Guid>, IMultiTen
 	public EsiCalculationSettings GetCalculationSettings()
 	{
 		var stored = JsonNode.Parse(CalculationSettingsJson)?.AsObject() ?? new JsonObject();
-		// Read older immutable versions as their original coupled policy without rewriting their JSON.
 		if (stored.TryGetPropertyValue("WageBasis", out var legacyBasis) &&
 			!stored.ContainsKey(nameof(EsiCalculationSettings.EligibilityBasis)) &&
 			!stored.ContainsKey(nameof(EsiCalculationSettings.CalculationBasis)))
@@ -79,7 +78,6 @@ public class EsiPayrollConfiguration : FullAuditedAggregateRoot<Guid>, IMultiTen
 		if (!Enabled || IsCancelled) return null;
 		var establishment = new StatutoryEstablishment(Id, TenantId, StatutorySchemeCodes.EmployeeStateInsurance, "IN-GJ");
 		establishment.Configure("IN-GJ", RegistrationNumber, 0, CoveredSince, EffectiveMonth, null);
-		// Transient calculation state does not assert legal registration.
 		establishment.EnablePlatformCalculation();
 		return establishment;
 	}

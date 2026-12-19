@@ -5,9 +5,6 @@ using FluentValidation;
 
 namespace ShikshaMitra.HR.Employees.DocumentConfigInfo;
 
-/// <summary>
-/// Request DTO for creating/updating document configuration
-/// </summary>
 public class DocumentRequest
 {
 	public string Title { get; set; } = string.Empty;
@@ -27,9 +24,6 @@ public class DocumentRequestValidator : AbstractValidator<DocumentRequest>
 	}
 }
 
-/// <summary>
-/// Response DTO for document item
-/// </summary>
 public class DocumentItemResponse
 {
 	[Required]
@@ -45,18 +39,12 @@ public class DocumentItemResponse
 	public List<int> DocumentTypes { get; set; } = new();
 }
 
-/// <summary>
-/// Response DTO for paginated document list
-/// </summary>
 public class DocumentListResponse
 {
 	[Required]
 	public List<DocumentItemResponse> Items { get; set; } = new();
 }
 
-/// <summary>
-/// Response DTO for create operation
-/// </summary>
 public class DocumentCreateResponse
 {
 	[Required]

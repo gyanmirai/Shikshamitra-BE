@@ -59,8 +59,6 @@ public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Gui
 		}
 		var month = input.EffectiveMonth == null ? CurrentMonth() :
 			DateTime.ParseExact(input.EffectiveMonth, "yyyy-MM", CultureInfo.InvariantCulture);
-		// Earlier configuration can affect later contribution-period continuity too.
-		// Check the full horizon under the same transaction fence as payroll finalization.
 		if (month < CurrentMonth()) await periodGuard.EnsureEditableAsync(month);
 		var current = await resolver.ResolveAsync(month);
 		if ((input.CalculationSettings.EligibilityComponentId is { } eligibilityId && !await earnings.AnyAsync(x => x.Id == eligibilityId && x.IsActive)) ||
@@ -105,7 +103,6 @@ public class EsiConfigurationAppService(IRepository<EsiPayrollConfiguration, Gui
 	};
 	private DateTime CurrentMonth()
 	{
-		// Gujarat-only payroll uses Indian local month boundaries, not the host timezone.
 		var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(Clock.Now, DateTimeKind.Utc),
 			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
 		return new DateTime(local.Year, local.Month, 1);

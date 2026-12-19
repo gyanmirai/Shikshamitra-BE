@@ -15,7 +15,6 @@ public class PayElementAppService(IPayElementRepository payElementRepository, Pa
 {
 	public override async Task<PayElementDto> CreateAsync(CreateUpdatePayElementDto input)
 	{
-		// Use the manager to handle business rules
 		var payElement = await payElementManager.CreateAsync(
 			input.Code,
 			input.Name,
@@ -32,7 +31,6 @@ public class PayElementAppService(IPayElementRepository payElementRepository, Pa
 				},
 			input.IsVisibleInPaySlip);
 
-		// Save the entity
 		await payElementRepository.InsertAsync(payElement);
 
 		return ObjectMapper.Map<PayElement, PayElementDto>(payElement);
@@ -58,7 +56,6 @@ public class PayElementAppService(IPayElementRepository payElementRepository, Pa
 				},
 			input.IsVisibleInPaySlip);
 
-		// Save changes
 		await payElementRepository.UpdateAsync(payElement);
 
 		return ObjectMapper.Map<PayElement, PayElementDto>(payElement);

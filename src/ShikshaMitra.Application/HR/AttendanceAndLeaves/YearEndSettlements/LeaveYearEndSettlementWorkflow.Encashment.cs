@@ -81,7 +81,6 @@ public partial class LeaveYearEndSettlementWorkflow
 		var issues = new List<string>();
 		var basis = payrollBasisPreviewResolver.Resolve(
 			resolved.PayrollPolicy, year, month, workingUnitsByDate, issues);
-		// A fallback can illustrate a payroll preview, but cannot authorize an encashment amount.
 		return issues.Count == 0 ? basis.BasisDays : 0m;
 	}
 

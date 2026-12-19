@@ -33,11 +33,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
+public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/hr/attendance/take-attendance";
-
-	public TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
 	[Theory]
 	[InlineData(true)]
@@ -65,7 +63,6 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 			(persisted.FirstName ?? string.Empty).ShouldContain(marker);
 			await unit.CompleteAsync();
 		}
-		// The API fixture persists Department = Science. Partial, mixed-case input must still match.
 		var query = $"{BaseUrl}/day?attendanceDate=2026-04-11&department=%20cIeN%20&isTeaching={isTeaching.ToString().ToLowerInvariant()}&search={marker}&maxResultCount=1";
 		var controlResponse = await Client.GetAsync(query.Replace("%20cIeN%20", "Science"));
 		controlResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -961,8 +958,6 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
-		// The employee catalogue rejects this schedule before it can become an
-		// assignment. A school-shift ID cannot be inserted into an employee FK.
 		var response = await Client.PostAsJsonAsync("/api/hr/work-shifts", new SaveWorkShiftInput
 		{
 			ShiftName = $"Overnight Manual Test {Guid.NewGuid():N}",
@@ -1154,29 +1149,6 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 
 			var availability = rows.ShouldHaveSingleItem();
 			availability.AffectedLectureCount.ShouldBe(0);
-			await uow.CompleteAsync();
-		}
-	}
-
-	private async Task ClearEmployeeOrganizationAssignmentsAsync(Guid employeeId)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var assignmentRepository =
-			scope.ServiceProvider.GetRequiredService<IRepository<EmployeeOrganizationAssignment, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var query = await assignmentRepository.GetQueryableAsync();
-			var assignments = query.Where(x => x.EmployeeId == employeeId).ToList();
-			foreach (var assignment in assignments)
-			{
-				await assignmentRepository.DeleteAsync(assignment, autoSave: false);
-			}
-
 			await uow.CompleteAsync();
 		}
 	}
@@ -1581,24 +1553,6 @@ public class TakeAttendanceApi_Tests : ShikshaMitraApiTestBase
 				Remarks = remarks
 			}, autoSave: false);
 			await uow.CompleteAsync();
-		}
-	}
-
-	private async Task<EmployeeAttendance> GetAttendanceAsync(Guid employeeId, DateOnly attendanceDate)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var attendanceRepository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var query = await attendanceRepository.GetQueryableAsync();
-			var attendance = query.Single(x => x.EmployeeId == employeeId && x.AttendanceDate == attendanceDate);
-			await uow.CompleteAsync();
-			return attendance;
 		}
 	}
 }

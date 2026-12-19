@@ -4,9 +4,6 @@ using FluentValidation;
 
 namespace ShikshaMitra.HR.Employees.Payroll;
 
-/// <summary>
-/// Validates the top-level PayrollContract used by PUT /api/employees/{id}/payroll.
-/// </summary>
 public class PayrollContractValidator : AbstractValidator<PayrollContract>
 {
 	public PayrollContractValidator()

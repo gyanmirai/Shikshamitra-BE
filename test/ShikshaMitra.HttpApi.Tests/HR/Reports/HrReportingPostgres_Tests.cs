@@ -170,7 +170,6 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 			{
 				workbook.Worksheet("Report").LastRowUsed()!.RowNumber().ShouldBe(expected.TotalCount + 5);
 				workbook.Worksheet("Report").Column(2).CellsUsed().ShouldContain(x => x.DataType == XLDataType.DateTime);
-				// All synthetic names tie, so paging must preserve the owning directory's stable Id tiebreaker.
 				using var check = uows.Begin(requiresNew: true);
 				var context = await services.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 				var expectedCodes = await context.Set<Employee>().Where(x => x.Department == "Reporting bulk acceptance")
@@ -312,7 +311,6 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		}
 		(await Client.GetStringAsync(Root + "/" + run.Id + "/rows")).ShouldBe(before);
 		foreach (var (format, bytes) in files) (await Client.GetByteArrayAsync(Root + "/" + run.Id + "/download?format=" + format)).ShouldBe(bytes);
-		// Duplicate deliveries must preserve the already published bytes, including concurrent formats.
 		await Task.WhenAll(RenderAgainAsync(run.Id, tenantId, "excel"), RenderAgainAsync(run.Id, tenantId, "excel"), RenderAgainAsync(run.Id, tenantId, "pdf"));
 		foreach (var (format, bytes) in files) (await Client.GetByteArrayAsync(Root + "/" + run.Id + "/download?format=" + format)).ShouldBe(bytes);
 		var crossing = (await Client.GetFromJsonAsync<HrReportResultPageDto>(Root + "/" + chunkedRunId + "/rows?page=2&pageSize=125", JsonOptions))!;

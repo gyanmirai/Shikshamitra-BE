@@ -53,7 +53,6 @@ public sealed class SalaryTemplatePreviewProofService(
 	private static string Hash(object value) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(value)));
 	private static string ResultHash(SalaryTemplateCalculationDto calculation)
 	{
-		// Generation time is presentation metadata, not part of the calculation result.
 		var copy = JsonSerializer.SerializeToNode(calculation)!;
 		copy.AsObject().Remove(nameof(SalaryTemplateCalculationDto.GeneratedAt));
 		return Hash(copy);

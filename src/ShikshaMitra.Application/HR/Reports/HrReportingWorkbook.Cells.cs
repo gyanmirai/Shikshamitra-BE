@@ -33,7 +33,6 @@ internal sealed partial class HrReportingWorkbook
 
 	private void Date(DateTime date, string style)
 	{
-		// Excel counts a fictitious leap day after 28 February 1900.
 		var serial = date.ToOADate();
 		Value((serial < 61 ? serial - 1 : serial).ToString("R", Invariant), style);
 	}
@@ -57,8 +56,6 @@ internal sealed partial class HrReportingWorkbook
 	private void Text(string value, string style = "0")
 	{
 		if (value.Length > 32_767) throw HrReportingEngine.Invalid("An Excel cell exceeds 32,767 characters. Narrow the report.");
-		// Readers differ in their support for SpreadsheetML escapes in inline strings.
-		// Reserve the shared string table for values that actually require escaping.
 		if (EscapeSequence().IsMatch(value))
 		{
 			Value(escapedStrings.Count.ToString(Invariant), style, "s");

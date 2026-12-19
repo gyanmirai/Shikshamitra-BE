@@ -3,14 +3,16 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-15
+updated_on: 2026-12-18
 owner: backend-team
 audience: humans-and-agents
 ---
 
 # Locate HR backend code
 
-TL;DR: HR follows the backend layered architecture.
+Start with `EmployeeBasicInfoInput` and `EmployeeBasicInfoValidator` for shared employee fields.
+`EmployeeManager.Creation.cs` and `EmployeeManager.Update.cs` own the distinct write paths.
+`PayrollComponentMapping` handles calculation bases and apply modes for earnings and deductions.
 Contracts define data transfer objects, application services orchestrate workflows, domain objects enforce business rules, and EF Core owns persistence.
 
 Employee directory reads apply visibility and filters, count and page in the database, then project display scalars through `EmployeeSearchProjection.Summary` before materialization.

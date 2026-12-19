@@ -6,9 +6,6 @@ using Volo.Abp.EventBus.Distributed;
 
 namespace ShikshaMitra.HR.EventHandlers;
 
-/// <summary>
-/// Handles leave status change events (e.g., email notification to employee).
-/// </summary>
 public class LeaveStatusChangedEventHandler(
 	ILogger<LeaveStatusChangedEventHandler> logger)
 	: IDistributedEventHandler<LeaveStatusChangedEto>, ITransientDependency

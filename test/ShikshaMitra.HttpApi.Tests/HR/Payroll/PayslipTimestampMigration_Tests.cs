@@ -45,7 +45,6 @@ public sealed class PayslipTimestampMigrationFactory : PayslipPostgresTestFactor
 		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
 			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
 			throw new InvalidOperationException("Migration tests require a disposable loopback payroll_tests_* database.");
-		// Ensure the session and process offsets differ even on a UTC test host.
 		connection.Timezone = TimeZoneInfo.Local.GetUtcOffset(DateTime.Now) == TimeSpan.Zero ? "America/New_York" : "UTC";
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
 			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(Barrier)));
@@ -108,12 +107,10 @@ public class PayslipTimestampMigration_Tests
 			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);
 			var saved = await scope.ServiceProvider.GetRequiredService<IRepository<PayslipDocument, Guid>>().GetAsync(document.Id);
 			var frozen = JsonSerializer.Deserialize<SalarySlipDto>(saved.FactsJson)!;
-			// PostgreSQL stores microseconds; JSON retains the original 100-nanosecond ticks.
 			(Utc(saved.IssuedAt).Ticks / 10).ShouldBe(Utc(frozen.ProcessedDate).Ticks / 10);
 			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			(await db.Database.GetAppliedMigrationsAsync()).Count().ShouldBeGreaterThan(100);
 			(await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
-			// The unrelated global mismatch must remain visible, not be suppressed by this scoped fix.
 			db.Database.HasPendingModelChanges().ShouldBeTrue();
 		}
 
@@ -174,7 +171,6 @@ public class PayslipTimestampMigration_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(repeatedResponse);
 		var repeated = (await repeatedResponse.Content.ReadFromJsonAsync<PayslipDocumentDto>(Json))!;
 		repeated.Id.ShouldBe(replacement.Id);
-		// Compare at the same PostgreSQL microsecond precision used for frozen facts below.
 		(Utc(repeated.IssuedAt).Ticks / 10).ShouldBe(Utc(replacement.IssuedAt).Ticks / 10);
 		using (var scope = factory.Services.CreateScope())
 		{

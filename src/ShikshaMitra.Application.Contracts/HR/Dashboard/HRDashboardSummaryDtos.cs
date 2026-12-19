@@ -3,20 +3,6 @@ using System.Collections.Generic;
 
 namespace ShikshaMitra.HR.Dashboard;
 
-public class HRDashboardSummaryDto
-{
-	public DateTime Date { get; set; }
-	public string Month { get; set; } = string.Empty;
-	public int Range { get; set; }
-	public HRDashboardWorkforceDto Workforce { get; set; } = new();
-	public HRDashboardAttendanceTodayDto AttendanceToday { get; set; } = new();
-	public List<HRDashboardAttendanceTrendPointDto> AttendanceTrend { get; set; } = [];
-	public HRDashboardLeaveDto Leave { get; set; } = new();
-	public HRDashboardPayrollDto Payroll { get; set; } = new();
-	public HRDashboardCelebrationsDto Celebrations { get; set; } = new();
-	public List<HRDashboardInsightDto> Insights { get; set; } = [];
-}
-
 public class HRDashboardWorkforceDto
 {
 	public int TotalActiveStaff { get; set; }

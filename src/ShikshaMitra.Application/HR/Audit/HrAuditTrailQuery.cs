@@ -25,8 +25,6 @@ public static class HrAuditTrailQuery
 		if (!string.IsNullOrWhiteSpace(input.PayrollMonth))
 		{
 			var (year, month, canonicalMonth) = PayrollRunRules.ParseMonth(input.PayrollMonth);
-			// Legacy lock names preserve the submitted format. The audit writer stores these
-			// numeric fields in compact JSON before the counts, so the comma matches a whole value.
 			var yearField = FormattableString.Invariant($"\"year\":{year},");
 			var monthField = FormattableString.Invariant($"\"monthNumber\":{month},");
 			query = query.Where(x => x.EntityType == "payroll_run" &&

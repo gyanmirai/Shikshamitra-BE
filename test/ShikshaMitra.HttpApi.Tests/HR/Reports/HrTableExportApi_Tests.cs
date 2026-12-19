@@ -78,7 +78,6 @@ public class HrTableExportApi_Tests(ShikshaMitraApiTestFactory factory) : Shiksh
 		using (services.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
 		using (var unit = services.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
 		{
-			// Simulate the old generic export metadata that omitted EmployeeSummary.id.
 			var run = new HrReportRun(runId, tenantId, userId, "Legacy I-card selection", "table-export", 1, "table:" + request.Table, "{}", "{}", JsonSerializer.Serialize(new HrReportExportScopeSnapshot { TenantId = tenantId, MediumStageIds = [stageId] }), DateTimeOffset.UtcNow);
 			run.ExtraProperties["tableExportRequest"] = JsonSerializer.Serialize(request, HrReportingEngine.Json);
 			run.Start(run.AttemptId, DateTimeOffset.UtcNow).ShouldBeTrue();

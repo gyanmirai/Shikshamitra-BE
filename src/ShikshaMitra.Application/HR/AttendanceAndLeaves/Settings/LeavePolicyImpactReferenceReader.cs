@@ -35,7 +35,6 @@ public class LeavePolicyImpactReferenceReader(
 			.Where(x => x.TenantId == tenantId && ((x.SourceAcademicYearId == year && x.SourceLeavePolicyId == policyId) ||
 				(x.TargetAcademicYearId == year && x.TargetLeavePolicyRuleId.HasValue && Enumerable.Contains(ruleArray, x.TargetLeavePolicyRuleId.Value))))
 			.OrderBy(x => x.Id)) : [];
-		// Snapshots have no leave-policy lineage. Exposure requires a real pinned request or settlement.
 		var employeeIds = requestRows.Select(x => x.EmployeeId).Concat(settlementRows.Select(x => x.EmployeeId)).Distinct().ToArray();
 		var payrollRows = employeeIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync((await snapshots.GetQueryableAsync())
 			.Where(x => x.TenantId == tenantId && Enumerable.Contains(employeeIds, x.EmployeeId)).OrderBy(x => x.Id));

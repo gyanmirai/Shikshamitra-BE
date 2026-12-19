@@ -12,8 +12,6 @@ internal static class PayslipPdfFormatting
 	private const string Border = "#E5E7EB";
 	private const string HeaderBackground = "#F9FAFB";
 
-	// Keep the recorded logical text within one page's corresponding glyph content.
-	// A spanning replacement repeats in PDF.js's page-specific structure trees.
 	public static TextBlockDescriptor LogicalText(this IContainer container, string value) =>
 		container.ShowEntire().SemanticParagraph().SemanticSpan(value).Text(value);
 

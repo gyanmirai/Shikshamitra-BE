@@ -8,8 +8,6 @@ namespace ShikshaMitra.HR.Employees.Search;
 
 public static class EmployeeSearchProjection
 {
-	// Project scalars before materialization so EF does not load owned documents,
-	// work experience, bank details, or auto-included entity graphs for a list row.
 	public static Expression<Func<Employee, EmployeeSummary>> Summary => employee => new EmployeeSummary
 		{
 			Id = employee.Id,

@@ -5,9 +5,6 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Employees.WorkExperienceContracts;
 
-/// <summary>
-/// Application service for managing employee work experience.
-/// </summary>
 public interface IEmployeeWorkExperienceAppService : IApplicationService
 {
 	/// <summary>

@@ -3,15 +3,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Calendar.EventTypes;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Validation;
 using Xunit;
 
 namespace ShikshaMitra.HR.Calendar;
 
-/// <summary>
-/// End-to-End tests for Event Type App Service
-/// </summary>
 public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
     private readonly IEventTypeAppService _eventTypeAppService;
@@ -26,7 +24,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Create_Event_Type()
     {
-        // Arrange
         var input = new CreateUpdateEventTypeDto
         {
             Name = "Meeting",
@@ -34,10 +31,8 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
             Description = "Internal team meetings"
         };
 
-        // Act
         var result = await _eventTypeAppService.CreateAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldNotBe(Guid.Empty);
         result.Name.ShouldBe("Meeting");
@@ -48,7 +43,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Create_Event_Type_Without_Description()
     {
-        // Arrange
         var input = new CreateUpdateEventTypeDto
         {
             Name = "Conference",
@@ -56,10 +50,8 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
             Description = null
         };
 
-        // Act
         var result = await _eventTypeAppService.CreateAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Name.ShouldBe("Conference");
         result.Description.ShouldBeNull();
@@ -68,7 +60,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Reject_Null_Name()
     {
-        // Arrange
         var input = new CreateUpdateEventTypeDto
         {
             Name = null!,
@@ -84,7 +75,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Reject_Null_Color()
     {
-        // Arrange
         var input = new CreateUpdateEventTypeDto
         {
             Name = "Test Event",
@@ -104,13 +94,10 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Get_Event_Type_By_Id()
     {
-        // Arrange
         var created = await CreateTestEventTypeAsync("Get By ID Event Type");
 
-        // Act
         var result = await _eventTypeAppService.GetAsync(created.Id);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldBe(created.Id);
         result.Name.ShouldBe("Get By ID Event Type");
@@ -119,10 +106,8 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Throw_When_Event_Type_Not_Found()
     {
-        // Arrange
         var nonExistentId = Guid.NewGuid();
 
-        // Act & Assert
         await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(async () =>
         {
             await _eventTypeAppService.GetAsync(nonExistentId);
@@ -132,7 +117,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Get_Paginated_List()
     {
-        // Arrange
         for (int i = 1; i <= 15; i++)
         {
             await CreateTestEventTypeAsync($"Paginated Event Type {i}");
@@ -144,10 +128,8 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
             MaxResultCount = 10
         };
 
-        // Act
         var result = await _eventTypeAppService.GetListAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Items.Count.ShouldBeLessThanOrEqualTo(10);
         result.TotalCount.ShouldBeGreaterThanOrEqualTo(15);
@@ -156,15 +138,12 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Get_All_Event_Types()
     {
-        // Arrange
         await CreateTestEventTypeAsync("All Types 1");
         await CreateTestEventTypeAsync("All Types 2");
         await CreateTestEventTypeAsync("All Types 3");
 
-        // Act
         var result = await _eventTypeAppService.GetAllEventTypesAsync();
 
-        // Assert
         result.ShouldNotBeNull();
         result.Count.ShouldBeGreaterThanOrEqualTo(3);
     }
@@ -172,7 +151,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Search_Event_Types_By_Name()
     {
-        // Arrange
         await CreateTestEventTypeAsync("SearchableHoliday");
         await CreateTestEventTypeAsync("Regular Meeting");
 
@@ -183,10 +161,8 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
             MaxResultCount = 50
         };
 
-        // Act
         var result = await _eventTypeAppService.GetListByNameAsync(input);
 
-        // Assert
         result.Items.ShouldContain(x => x.Name.Contains("Searchable"));
         result.Items.ShouldNotContain(x => x.Name == "Regular Meeting");
     }
@@ -198,7 +174,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Update_Event_Type()
     {
-        // Arrange
         var created = await CreateTestEventTypeAsync("Original Event Type");
 
         var updateInput = new CreateUpdateEventTypeDto
@@ -208,10 +183,8 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
             Description = "Updated description"
         };
 
-        // Act
         var result = await _eventTypeAppService.UpdateAsync(created.Id, updateInput);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Name.ShouldBe("Updated Event Type");
         result.Color.ShouldBe("#00FF00");
@@ -221,7 +194,6 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Reject_Empty_Name_On_Update()
     {
-        // Arrange
         var created = await CreateTestEventTypeAsync("Preserved Name");
 
         var updateInput = new CreateUpdateEventTypeDto
@@ -244,13 +216,10 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     [Fact]
     public async Task Should_Delete_Event_Type()
     {
-        // Arrange
         var created = await CreateTestEventTypeAsync("Event Type to Delete");
 
-        // Act
         await _eventTypeAppService.DeleteAsync(created.Id);
 
-        // Assert
         await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(async () =>
         {
             await _eventTypeAppService.GetAsync(created.Id);
@@ -262,53 +231,39 @@ public class EventTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiksha
     #region Edge Cases
 
     [Fact]
-    public async Task Should_Handle_Special_Characters_In_Name()
+    public async Task Should_Reject_Punctuation_In_Event_Type_Name()
     {
-        // Arrange
-        var input = new CreateUpdateEventTypeDto
-        {
-            Name = "Event & Holiday (2024) - Special",
-            Color = "#FF0000"
-        };
+        var error = await Should.ThrowAsync<BusinessException>(() =>
+            CreateTestEventTypeAsync("Event & Holiday (2024) - Special"));
 
-        // Act
-        var result = await _eventTypeAppService.CreateAsync(input);
-
-        // Assert
-        result.Name.ShouldBe(input.Name);
+        error.Code.ShouldBe("CommunicationSettings:InvalidName");
     }
 
     [Fact]
     public async Task Should_Accept_Short_Hex_Color()
     {
-        // Arrange — HexColorAttribute accepts #RGB format
         var input = new CreateUpdateEventTypeDto
         {
             Name = "Short Color Event",
             Color = "#F00"
         };
 
-        // Act
         var result = await _eventTypeAppService.CreateAsync(input);
 
-        // Assert
         result.Color.ShouldBe("#F00");
     }
 
     [Fact]
     public async Task Should_Accept_Lowercase_Hex_Color()
     {
-        // Arrange
         var input = new CreateUpdateEventTypeDto
         {
             Name = "Lowercase Color Event",
             Color = "#ff5733"
         };
 
-        // Act
         var result = await _eventTypeAppService.CreateAsync(input);
 
-        // Assert
         result.Color.ShouldBe("#ff5733");
     }
 

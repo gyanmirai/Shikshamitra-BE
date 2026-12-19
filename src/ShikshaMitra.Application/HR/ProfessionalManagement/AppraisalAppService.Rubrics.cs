@@ -28,7 +28,6 @@ public partial class AppraisalAppService
 		var actor = await access.GetActorAsync();
 		actor.Require(Permissions.Manage);
 		var rubric = new AppraisalRubric(GuidGenerator.Create(), actor.TenantId, input.Name, input.Criteria);
-		// Serialize the library limit check with other school-level settings writes.
 		await LazyServiceProvider.LazyGetRequiredService<ITeacherPilotWriteLock>().AcquireAsync(actor.TenantId);
 		if (await Rubrics.AnyAsync(x => x.TenantId == actor.TenantId && x.NameKey == rubric.NameKey) ||
 			await Rubrics.CountAsync(x => x.TenantId == actor.TenantId) >= 100)

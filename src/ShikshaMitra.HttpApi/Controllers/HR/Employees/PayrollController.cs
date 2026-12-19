@@ -12,9 +12,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employee payroll information management controller
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -43,9 +40,6 @@ public class PayrollController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
-	/// <summary>
-	/// Get employee payroll information (matches OpenAPI Payroll contract)
-	/// </summary>
 	[HttpGet("{employeeId}/payroll")]
 	[ProducesResponseType(typeof(EmployeePayrollResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -56,9 +50,6 @@ public class PayrollController : AbpControllerBase
 		return await _payrollAppService.GetPayrollContractAsync(employeeId);
 	}
 
-	/// <summary>
-	/// Update employee payroll information (matches OpenAPI Payroll contract)
-	/// </summary>
 	[HttpPut("{employeeId}/payroll")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add)]
 	[ProducesResponseType(StatusCodes.Status200OK)]

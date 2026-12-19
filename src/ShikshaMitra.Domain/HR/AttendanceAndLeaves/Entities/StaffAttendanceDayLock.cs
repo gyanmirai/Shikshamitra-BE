@@ -5,9 +5,6 @@ using ShikshaMitra.Security.UserScope;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-/// <summary>
-/// Prevents further manual edits for staff attendance on a given calendar date.
-/// </summary>
 public class StaffAttendanceDayLock : AuditedAggregateRoot<Guid>, IMultiTenant, IUserScopedEntity
 {
 	public Guid? TenantId { get; private set; }

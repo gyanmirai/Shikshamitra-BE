@@ -124,8 +124,6 @@ public partial class LeaveManagementReader(
 			return [];
 		}
 
-		// Project the authorized page without loading attachments or policy aggregates.
-		// Dynamic group rules still need the employee for dated policy resolution.
 		using var tracking = employeeLeaveRepository.DisableTracking();
 		var query = await employeeLeaveRepository.GetQueryableAsync();
 		var rows = await asyncExecuter.ToListAsync(

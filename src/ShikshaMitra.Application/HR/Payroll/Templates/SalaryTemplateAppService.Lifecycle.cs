@@ -42,7 +42,6 @@ public partial class SalaryTemplateAppService
 			}
 
 			template.SetDefault(false);
-			// Release the filtered unique default key before assigning its replacement.
 			await templateRepository.UpdateAsync(template, autoSave: true);
 			replacement.SetDefault(true);
 			await templateRepository.UpdateAsync(replacement, autoSave: false);
@@ -71,8 +70,6 @@ public partial class SalaryTemplateAppService
 			currentDefault.SetDefault(false);
 			await templateRepository.UpdateAsync(currentDefault, autoSave: false);
 		}
-		// Both saves remain in the request transaction; EF batch ordering cannot
-		// assign the new default before the previous unique key has been released.
 		await UnitOfWorkManager.Current!.SaveChangesAsync();
 		template.SetDefault(true);
 		await templateRepository.UpdateAsync(template, autoSave: true);

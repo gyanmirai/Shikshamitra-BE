@@ -4,9 +4,6 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Employees.AdditionalDetails;
 
-/// <summary>
-/// Application service for managing employee additional details.
-/// </summary>
 public interface IEmployeeAdditionalDetailsAppService : IApplicationService
 {
 	/// <summary>

@@ -17,8 +17,6 @@ public class EfCoreLeavePolicyReferenceLock(IDbContextProvider<ShikshaMitraDbCon
 	{
 		if (tenantId != currentTenant.Id)
 			throw new InvalidOperationException("Leave policy reference locking requires the current tenant.");
-		// SaveChanges and onboarding already take this tenant fence. Always acquire it
-		// before a policy row so archive/default/assignment writes cannot invert order.
 		await payrollFence.LockAsync();
 		var db = await contexts.GetDbContextAsync();
 		if (db.Database.IsNpgsql())

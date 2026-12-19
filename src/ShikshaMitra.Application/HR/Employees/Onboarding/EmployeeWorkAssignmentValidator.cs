@@ -35,7 +35,6 @@ public class EmployeeWorkAssignmentValidator(
 		var year = await academicYears.FindAsync(input.AcademicYearId.Value);
 		if (year == null || year.TenantId != CurrentTenant.Id)
 			throw new AbpValidationException("The work assignment academic year is no longer available.");
-		// Reuse the same tenant/year/actor-scoped catalogue as the picker. No access is assigned here.
 		var options = await organizationOptions.GetListAsync(new AcademicOrganizationOptionsInput
 		{
 			AcademicYearId = year.Id

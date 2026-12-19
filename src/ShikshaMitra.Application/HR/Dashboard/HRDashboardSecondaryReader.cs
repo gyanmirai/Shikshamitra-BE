@@ -23,7 +23,6 @@ public class HRDashboardSecondaryReader(
 {
 	internal async Task<int> CountPendingLeavesAsync(List<Guid> scopedIds, UserScopeContext scope)
 	{
-		// Preserve the Leave Center's own/reporting hierarchy boundary as well as UserScope.
 		if (!HrUserScopeAccess.CanReadAllLeaveRequests(scope))
 		{
 			var employeeQuery = await employeeRepository.GetQueryableAsync();

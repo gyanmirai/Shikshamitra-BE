@@ -34,7 +34,6 @@ public class HRDashboardPayrollReader(
 			return ToPreview(PayrollReadinessProjector.BuildSummary(month, [], true, total, issued.Count));
 		}
 
-		// The dashboard has no year selector. Validate the latest successful run's year against the school month.
 		var fingerprint = PayrollPreviewRunAppService.ScopeFingerprint(eligible);
 		var run = await queries.FirstOrDefaultAsync((await runs.GetQueryableAsync())
 			.Where(x => x.Month == month && x.ScopeFingerprint == fingerprint && x.Status == "SUCCEEDED")

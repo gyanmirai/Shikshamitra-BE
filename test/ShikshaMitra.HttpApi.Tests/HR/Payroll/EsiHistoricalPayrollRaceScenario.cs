@@ -19,8 +19,6 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll;
 
-// The public payroll lock endpoint performs issuance and finalization in its real transaction.
-// No locked snapshot or finalized slip is manually inserted in these race cases.
 internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFactory factory) : EsiPayrollWorkflowScenario(factory)
 {
 	private const string Configuration = "/api/payroll/statutory-schemes/esi/configuration";
@@ -40,7 +38,6 @@ internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFact
 	{
 		factory.TestClock.Now = Month.AddDays(2);
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		// Only this test factory's disposable database is reset between the two orderings.
 		await InTenantAsync(async services => {
 			var tenants = services.GetRequiredService<ITenantRepository>();
 			var school = await tenants.GetAsync(Tenant);
@@ -52,8 +49,6 @@ internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFact
 			await services.GetRequiredService<IRepository<SalarySlip, Guid>>().DeleteAsync(x => true);
 			var configurations = services.GetRequiredService<IRepository<EsiPayrollConfiguration, Guid>>();
 			foreach (var configuration in await configurations.GetListAsync()) await configurations.HardDeleteAsync(configuration);
-			// Exclude unrelated FullDemo/actor compensation from this payroll population.
-			// Only synthetic fixture employees are changed, before creating the race employee.
 			var employees = services.GetRequiredService<IEmployeeRepository>();
 			foreach (var employee in await employees.GetListAsync()) {
 				var inactive = await services.GetRequiredService<EmployeeManager>().UpdateEmployeeStatusAsync(employee.Id,
@@ -118,7 +113,6 @@ internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFact
 	internal async Task Historical_save_wins_stales_real_lock_and_retry_after_protection_is_read_only()
 	{
 		var prepared = await PrepareAsync();
-		// Historical period validation reaches this query only after acquiring the revision fence.
 		factory.Barrier.Arm("HR_SalarySlips");
 		var saving = Api.PutAsJsonAsync(Configuration, prepared.Draft, JsonOptions);
 		System.Net.Http.HttpResponseMessage stale;

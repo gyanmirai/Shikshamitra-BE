@@ -3,7 +3,6 @@ using System.Text.Json.Serialization;
 
 namespace ShikshaMitra.HR.Employees.Payroll;
 
-/// <summary>Updates supplied profile groups only. Salary and policy writes have separate contracts.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public class EmployeePayrollProfileDetailsPatch
 {

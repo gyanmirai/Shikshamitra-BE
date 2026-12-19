@@ -85,7 +85,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		var strict = await Should.ThrowAsync<BusinessException>(() =>
 			reader.BuildEmployeeHolidayLookupAsync([employees[0].Id], dates, includeWeeklyOffs: true));
 		strict.Code.ShouldBe(HRErrorCodes.DefaultAttendancePolicyRequired);
-		await attendancePolicies.Received(2).GetQueryableAsync(); // A second request can see configuration changes.
+		await attendancePolicies.Received(2).GetQueryableAsync();
 	}
 
 	[Theory]
@@ -116,7 +116,6 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		var reader = CreateReader(repository, Substitute.For<IRepository<Holiday, Guid>>());
 		var withDuplicates = dates.Concat(dates.Take(2)).ToArray();
 
-		// Reproduce the previous method's exact query pattern on the same fixture.
 		recorder.Commands.Clear();
 		var baseline = new HashSet<DateOnly>();
 		foreach (var date in withDuplicates.Distinct())
@@ -124,7 +123,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		recorder.Commands.Count.ShouldBe(days);
 		var pageDates = dates.Take(Math.Min(7, days)).ToArray();
 		foreach (var date in pageDates)
-			await repository.FindAsync(date); // Former ungrouped page lookup.
+			await repository.FindAsync(date);
 		recorder.Commands.Count.ShouldBe(days + pageDates.Length);
 
 		recorder.Commands.Clear();

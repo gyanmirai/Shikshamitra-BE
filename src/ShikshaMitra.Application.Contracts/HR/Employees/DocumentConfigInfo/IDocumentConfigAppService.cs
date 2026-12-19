@@ -4,9 +4,6 @@ using System.Threading.Tasks;
 
 namespace ShikshaMitra.HR.Employees.DocumentConfigInfo;
 
-/// <summary>
-/// Application service interface for managing document configurations
-/// </summary>
 public interface IDocumentConfigAppService
 {
 	Task<IEnumerable<DocumentConfigDto>> GetListAsync(int page, int pageSize);

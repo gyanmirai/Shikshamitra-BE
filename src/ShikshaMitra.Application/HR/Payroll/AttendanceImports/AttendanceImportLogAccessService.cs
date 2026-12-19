@@ -17,7 +17,7 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 public class AttendanceImportLogAccessService(
 	IRepository<AttendanceImportBatch, Guid> batches,
 	IRepository<AttendanceImportRow, Guid> rows,
-	IUserScopeService scopes,
+	HrUserScopeAccessService scopes,
 	HrEmployeeScopeQueryService staffScopes,
 	IPayrollInputRevisionStore payrollFence)
 	: ApplicationService, ITransientDependency
@@ -63,7 +63,6 @@ public class AttendanceImportLogAccessService(
 
 	internal async Task<AttendanceImportBatch> GetBatchForUpdateAsync(Guid importId, bool requireWholeBatch)
 	{
-		// Serialize lock changes, confirmation and row edits before reading mutable batch state.
 		await payrollFence.LockAsync();
 		return requireWholeBatch
 			? await GetWholeBatchAsync(importId)
@@ -105,6 +104,5 @@ internal sealed class ScopedImportBatch
 	public bool HasFullBatchScope { get; init; }
 	public bool SchoolWide { get; init; }
 
-	// A raw upload can include columns or worksheets not represented by imported rows.
 	public bool CanDownloadFile => HasFullBatchScope && (SchoolWide || Batch.OriginalFileBlobName == null);
 }

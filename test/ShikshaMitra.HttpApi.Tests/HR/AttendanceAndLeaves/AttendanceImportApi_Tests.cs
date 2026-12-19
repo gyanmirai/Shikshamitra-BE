@@ -29,12 +29,10 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class AttendanceImportApi_Tests : ShikshaMitraApiTestBase
+public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/attendance-import";
 	private const string IntegrationRunsUrl = "/api/hr/attendance/integration-runs";
-
-	public AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
 	[Theory]
 	[InlineData(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View)]
@@ -248,7 +246,7 @@ public class AttendanceImportApi_Tests : ShikshaMitraApiTestBase
 		var attendanceDate = new DateOnly(2026, 4, 11);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ManualCsv{Guid.NewGuid():N}");
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
-		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
+		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 		using var previewContent = BuildCsvUpload($"11-04-2026,{employee.EmployeeCode},09:00 AM,09:30 AM,,Short raw punch,{employee.FullName},{employee.MobileNo}");
 
 		var previewResponse = await Client.PostAsync($"{BaseUrl}/preview", previewContent);
@@ -279,7 +277,7 @@ public class AttendanceImportApi_Tests : ShikshaMitraApiTestBase
 
 		var attendanceDate = new DateOnly(2026, 4, 12);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ManualIntegration{Guid.NewGuid():N}");
-		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
+		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 
 		var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
 		{
@@ -499,98 +497,5 @@ public class AttendanceImportApi_Tests : ShikshaMitraApiTestBase
 		file.Headers.ContentType = new MediaTypeHeaderValue("text/csv");
 		content.Add(file, "File", $"attendance-{Guid.NewGuid():N}.csv");
 		return content;
-	}
-
-	private async Task AssignCaptureModePolicyAsync(
-		Guid employeeId,
-		DateOnly effectiveDate,
-		AttendanceCaptureMode captureMode)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var academicYearRepository = scope.ServiceProvider.GetRequiredService<IAcademicYearRepository>();
-		var attendancePolicyRepository = scope.ServiceProvider.GetRequiredService<IRepository<AttendancePolicy, Guid>>();
-		var payrollPolicyRepository = scope.ServiceProvider.GetRequiredService<IRepository<PayrollPolicy, Guid>>();
-		var assignmentRepository = scope.ServiceProvider.GetRequiredService<IRepository<HrPolicyAssignment, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var targetDate = effectiveDate.ToDateTime(TimeOnly.MinValue);
-			var academicYearQuery = await academicYearRepository.GetQueryableAsync();
-			var academicYear = academicYearQuery.Single(x => x.StartDate <= targetDate && x.EndDate >= targetDate);
-			var attendanceQuery = await attendancePolicyRepository.GetQueryableAsync();
-			var defaultAttendance = attendanceQuery.Single(x =>
-				x.AcademicYearId == academicYear.Id &&
-				x.IsDefault &&
-				x.Status == HrPolicyStatus.Active);
-			var payrollQuery = await payrollPolicyRepository.GetQueryableAsync();
-			var defaultPayroll = payrollQuery.Single(x =>
-				x.AcademicYearId == academicYear.Id &&
-				x.IsDefault &&
-				x.Status == HrPolicyStatus.Active);
-			var policy = new AttendancePolicy(
-				Guid.NewGuid(),
-				tenantId,
-				academicYear.Id,
-				defaultAttendance.WorkCalendarPolicyId,
-				$"Test {captureMode} {Guid.NewGuid():N}",
-				HrPolicyStatus.Active,
-				false,
-				captureMode,
-				75,
-				50,
-				0,
-				AttendanceMissingPunchBehavior.RequiresReview,
-				true,
-				0,
-				0,
-				AttendancePenaltyType.None,
-				0,
-				false,
-				0,
-				false,
-				null,
-				null,
-				AttendanceHolidayWorkBehavior.CompOff,
-				true);
-			await attendancePolicyRepository.InsertAsync(policy, autoSave: false);
-			await assignmentRepository.InsertAsync(new HrPolicyAssignment(
-				Guid.NewGuid(),
-				tenantId,
-				academicYear.Id,
-				HrPolicyAssignmentTargetType.Employee,
-				employeeId.ToString("D"),
-				null,
-				policy.Id,
-				defaultPayroll.Id,
-				null,
-				targetDate.Date,
-				null,
-				true,
-				priority: 100,
-				assignmentReason: "Capture mode regression test"), autoSave: false);
-			await uow.CompleteAsync();
-		}
-	}
-
-	private async Task<EmployeeAttendance> GetAttendanceAsync(Guid employeeId, DateOnly attendanceDate)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var attendanceRepository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var query = await attendanceRepository.GetQueryableAsync();
-			var attendance = query.Single(x => x.EmployeeId == employeeId && x.AttendanceDate == attendanceDate);
-			await uow.CompleteAsync();
-			return attendance;
-		}
 	}
 }

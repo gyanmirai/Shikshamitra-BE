@@ -46,8 +46,6 @@ internal static class PayslipPdfTextAssertions
 				missingByFont[fontName] = (font.Elements.GetName("/Subtype") == "/Type0" ? 2 : 1, missing);
 			}
 			var source = Encoding.Latin1.GetString(page.Contents.CreateSingleContent().Stream.UnfilteredValue);
-			// PDFsharp deliberately omits inline BDC dictionaries from its operator operands.
-			// Preserve Skia's MCID as a name for the parser; reject any unsupported text-marking syntax below.
 			var parsedSource = Regex.Replace(source, @"/Span\s*<<\s*/MCID\s+(?<id>\d+)\s*>>\s*BDC",
 				x => $"/Span /RecordedMcid{x.Groups["id"].Value} BDC");
 			parsedSource = Regex.Replace(parsedSource, @"/Span\s*<<\s*/ActualText\s*<[0-9a-fA-F]+>\s*>>\s*BDC", "/Span /ShapedText BDC");
@@ -119,7 +117,6 @@ internal static class PayslipPdfTextAssertions
 				pageReference.ShouldNotBeNull("Logical text must have one explicit page association.");
 				var pageNumber = Enumerable.Range(0, pdf.PageCount)
 					.Single(i => pdf.Pages[i].Reference!.ObjectID == pageReference.ObjectID);
-				// One original value per single-page MCID; no continued-span duplication.
 				node.Elements["/K"].ShouldBeOfType<PdfInteger>();
 				var mcid = node.Elements.GetInteger("/K");
 				spans.TryAdd((pageNumber, mcid), text).ShouldBeTrue("Conflicting logical text must not be accepted.");

@@ -61,7 +61,7 @@ public partial class HrSetupReviewApi_Tests(ShikshaMitraApiTestFactory factory) 
 		var school = await SeedAsync(); using var client = As(school);
 		var before = await GetAsync(client, school, section);
 		before.ConfigurationState.ShouldBe("valid"); before.ReviewState.ShouldBe("record_not_present");
-		before.StarterInitialized.ShouldBeFalse(); // Starter-like names alone are not provenance.
+		before.StarterInitialized.ShouldBeFalse();
 		var started = DateTimeOffset.UtcNow;
 		var response = await client.PostAsJsonAsync(Url(school.YearId, section), new {
 			before.Fingerprint, before.ConcurrencyStamp, ActorId = Guid.NewGuid(), ReviewedAt = "1990-01-01T00:00:00Z", TenantId = Guid.NewGuid() });

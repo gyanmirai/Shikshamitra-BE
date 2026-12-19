@@ -20,8 +20,6 @@ public class LeavePolicyMutationReview(LeavePolicyImpactPreviewReader reader,
 	public const string ScopeHeader = "X-HR-Leave-Impact-Scope";
 	public async Task EnsureAsync(Guid yearId, LeavePolicy? policy, string action, LeavePolicyCreateRequest? proposal = null)
 	{
-		// Draft maintenance does not alter an operational configuration. Activation,
-		// active edits and default changes retain the reviewed mutation requirement.
 		if (policy?.Status != HrPolicyStatus.Active && action != "set-default" &&
 			proposal?.Status != "Active" && proposal?.IsDefault != true) return;
 		var year = await years.GetAsync(yearId);

@@ -31,7 +31,6 @@ public partial class HrPolicyAssignmentResolver
 			page.KeysByYear.Add(year, keys);
 		}
 
-		// A caller resolving an extra employee must still see that employee's own assignments.
 		if (!keys.IsSupersetOf(targetKeys))
 		{
 			var scopedQuery = await GetDatedQueryAsync(year, date);

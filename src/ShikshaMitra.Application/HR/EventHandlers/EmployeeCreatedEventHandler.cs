@@ -6,10 +6,6 @@ using Volo.Abp.EventBus.Distributed;
 
 namespace ShikshaMitra.HR.EventHandlers;
 
-/// <summary>
-/// Handles employee creation events for cross-cutting concerns
-/// (e.g., audit logging, notification to admins, onboarding workflows).
-/// </summary>
 public class EmployeeCreatedEventHandler(
 	ILogger<EmployeeCreatedEventHandler> logger)
 	: IDistributedEventHandler<EmployeeCreatedEto>, ITransientDependency

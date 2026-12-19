@@ -35,8 +35,6 @@ public partial class PayrollSnapshotRefresher
 		var attendanceByEmployee = await lookupReader.GetAttendanceRecordsAsync(employeeIds, startDate, endDate);
 		if (correctionEmployeeId.HasValue)
 			attendanceByEmployee[correctionEmployeeId.Value] = correctionAttendance!.ToList();
-		// A retroactive exit can leave recorded attendance after employment eligibility ends.
-		// Filter calculation inputs while retaining source records and immutable issued payroll.
 		foreach (var employee in scopedEmployees)
 		{
 			if (attendanceByEmployee.TryGetValue(employee.Id, out var attendance))

@@ -56,8 +56,6 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
 		var candidate = JsonSerializer.Deserialize<RunPayrollItem>(correction.CandidateJson ?? "null")
 			?? throw new BusinessException(HRErrorCodes.PayslipConflict);
-		// Coverage evidence can change without bumping the ordinary input revision.
-		// Re-run under the tenant fence before accepting a review of saved evidence.
 		EnsureSameCalculation(candidate, await RecalculateAsync(correction));
 		var snapshot = new PayrollRunItemSnapshot(GuidGenerator.Create(), correction.TenantId,
 			correction.SourceMonth, correction.EmployeeId);

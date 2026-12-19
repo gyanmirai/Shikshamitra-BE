@@ -108,10 +108,8 @@ public partial class PayrollPreviewBackgroundJob(
 					if (PayrollPreviewRunAppService.ScopeFingerprint(eligibleEmployees.Select(x => x.Id)) != run.ScopeFingerprint)
 						throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 					await ineligibleRowCleaner.CleanupAsync(cleanupMonthKey, allScopedEmployees, eligibleEmployees);
-					// A first-time ESIC baseline holds the tenant fence until commit, so create it before calculation reports progress in another transaction.
 					if (eligibleEmployees.Count > 0)
 						await esiConfigurations.EnsureDefaultAsync();
-					// Capture the revision after both cleanup and baseline initialization change payroll inputs.
 					run.Start(await revisions.ReadAsync(), clock.Now);
 					ownedAttempt = run.Attempts;
 					await runs.UpdateAsync(run, autoSave: true);
@@ -136,7 +134,6 @@ public partial class PayrollPreviewBackgroundJob(
 							throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 					});
 				var ids = scoped.Select(x => x.Id).ToHashSet();
-				// Compare approvals against the same numeric precision and JSON representation that PostgreSQL persisted.
 				var items = (await snapshots.GetByMonthAsync(internalMonth, trackChanges: false))
 					.Where(x => ids.Contains(x.EmployeeId)).Select(PayrollRunProjection.ToItem).ToList();
 				if (items.Count != ids.Count) throw new BusinessException(HRErrorCodes.PayrollPreviewFailed);

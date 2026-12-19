@@ -16,6 +16,5 @@ public class PayrollInputRevision : Entity<Guid>, IMultiTenant
 public interface IPayrollInputRevisionStore
 {
 	Task<Guid> ReadAsync();
-	// Held until the owning transaction commits. Source writes acquire the same fence.
 	Task<Guid> LockAsync();
 }

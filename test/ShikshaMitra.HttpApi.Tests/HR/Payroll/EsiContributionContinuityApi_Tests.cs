@@ -30,7 +30,6 @@ public class EsiContributionContinuityApi_Tests(ShikshaMitraApiTestFactory facto
 	public async Task Above_ceiling_salary_keeps_contributions_after_finalized_unlocked_payroll(SalarySlipStatus status)
 	{
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
-		// Use the next complete period, after all current development-fixture configuration changes.
 		var (_, currentPeriodEnd) = EsiStatutoryCalculator.GetContributionPeriod(DateTime.UtcNow);
 		var periodStart = currentPeriodEnd.AddDays(1);
 		var priorMonth = periodStart.ToString("yyyy-MM", CultureInfo.InvariantCulture);

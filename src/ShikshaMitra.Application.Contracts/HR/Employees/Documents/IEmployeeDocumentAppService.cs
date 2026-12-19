@@ -6,9 +6,6 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Employees.Documents;
 
-/// <summary>
-/// Application service for managing employee documents and profile pictures.
-/// </summary>
 public interface IEmployeeDocumentAppService : IApplicationService
 {
 	Task<Volo.Abp.Application.Dtos.PagedResultDto<EmployeeDocumentChecklistItemDto>> GetChecklistAsync(Guid employeeId, int page = 1, int pageSize = 20, string? search = null);

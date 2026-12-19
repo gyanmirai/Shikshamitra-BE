@@ -41,7 +41,6 @@ public class HrMediumStageScopeReader(
 			return [];
 		}
 
-		// Entity materialization auto-includes the academic hierarchy. Scope resolution only needs its parent keys.
 		var stages = await asyncExecuter.ToListAsync(
 			(await stageRepository.GetQueryableAsync()).Where(x => stageIds.Contains(x.Id))
 				.Select(x => new { x.Id, x.EducationMediumId }));

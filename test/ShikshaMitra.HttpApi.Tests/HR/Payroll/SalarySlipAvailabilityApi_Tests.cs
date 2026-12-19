@@ -25,7 +25,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
-/// <summary>Synthetic SQLite HTTP/read-boundary proof; does not run payroll or certify PostgreSQL locking.</summary>
 [Collection(ApiTestCollection.Name)]
 public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
@@ -56,7 +55,6 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 				snapshot, [new("Synthetic Basic", 12345.67m)], [], [], DayCalculationType.TotalMonthDays);
 			draftId = draft.Id;
 			await services.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>().InsertAsync(snapshot);
-			// Defend direct document IDs as well, even if legacy storage contains inconsistent draft artifacts.
 			await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().InsertAsync(new(invalidDocument, Tenant,
 				draftId, employee.Id, Month, 1, DateTime.UtcNow, Actor, "{}", [1]));
 		});

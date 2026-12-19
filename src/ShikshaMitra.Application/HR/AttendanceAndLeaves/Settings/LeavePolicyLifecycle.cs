@@ -24,8 +24,6 @@ public class LeavePolicyLifecycle(
 {
 	public async Task<LeavePolicyLifecycleContext> BeginAsync(Guid? policyId, Guid? academicYearId = null, bool changesDefault = false)
 	{
-		// Existing payroll SaveChanges and assignment paths use this same tenant fence.
-		// Acquire it first; row locks are limited to the target and defaults being replaced.
 		await fence.LockAsync();
 		if (policyId.HasValue) await referenceLock.AcquireAsync(policyId.Value, CurrentTenant.Id);
 		var policy = policyId.HasValue ? await policies.GetWithRulesAsync(policyId.Value) : null;

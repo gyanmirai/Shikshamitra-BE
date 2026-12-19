@@ -542,8 +542,6 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 				}));
 
 		_welcomeEmailService.Sent.ShouldBeEmpty();
-		// This shared SQLite fixture disables database transactions, so use its
-		// retained employee only to prove the post-commit profile effect did not run.
 		var testFixtureEmployee = (await _employeeRepository.GetListAsync(
 			employee => employee.Email == employeeEmail)).Single();
 		testFixtureEmployee.ProfilePictureBlobName.ShouldBeNull();
@@ -791,7 +789,6 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		(await templates.CalculateAsync(input.Salary.TemplateVersionId, preview)).TargetResult.IsExact.ShouldBeTrue();
 		preview.EmployeeId = Guid.NewGuid();
 		await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(() => templates.CalculateAsync(input.Salary.TemplateVersionId, preview));
-		// Existing employee salary editing stays on the canonical revision service.
 		input.Salary.ExpectedRevision = 1;
 		input.Salary.IdempotencyKey = Guid.NewGuid().ToString("N");
 		input.Salary.MonthlyAmount = 55000m;
@@ -812,8 +809,6 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		(await _applicationRepository.GetAsync(submitted.Id)).FinalizedEmployeeId.ShouldBeNull();
 	}
 
-	// The ordinary application harness deliberately disables transactions. Use its
-	// isolated PostgreSQL mode to exercise the real finalization rollback boundary.
 	[FamilyFinancePostgresFact]
 	public async Task Bug6564_failed_salary_save_rolls_back_staff_and_leaves_application_retryable()
 	{

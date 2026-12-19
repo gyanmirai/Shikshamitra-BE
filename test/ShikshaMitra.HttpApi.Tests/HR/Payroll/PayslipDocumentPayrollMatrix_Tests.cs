@@ -113,8 +113,6 @@ public class PayslipDocumentPayrollMatrix_Tests
 			if (scenario is "partial" or "zero") await ApplyOwnedAttendanceFixtureAsync(factory, employee.Id, month, scenario == "zero");
 			if (scenario == "leaving")
 			{
-				// Attendance already exists for the month when HR records a retroactive exit.
-				// Keep those source facts to prove the payroll pipeline respects the lifecycle boundary.
 				await ConfigureOwnedOvertimeAsync(factory, employee.Id, month, true, DateOnly.FromDateTime(month.AddDays(14)));
 				await SeedOwnedPostExitPaidLeaveAsync(factory, employee.Id, month);
 				await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync($"/api/employees/{employee.Id}/status",
@@ -205,7 +203,6 @@ public class PayslipDocumentPayrollMatrix_Tests
 				item.EmployeeStateInsuranceCoverageDecision.ShouldBe("ABOVE_WAGE_CEILING");
 				item.EmployerContributionTotal.ShouldBe(0);
 				item.DeductionComponents.ShouldNotContain(x => x.Name.Contains("ESI", StringComparison.OrdinalIgnoreCase));
-				// The existing Gujarat profile still charges professional tax above its threshold.
 				Money(item.TotalDeduction).ShouldBe(200m);
 				Money(item.NetPay).ShouldBe(22800m);
 			}
@@ -241,9 +238,7 @@ public class PayslipDocumentPayrollMatrix_Tests
 			Money(slip.NetPay).ShouldBe(Money(item.NetPay));
 			Money(slip.Earnings.Sum(x => x.Amount) - slip.Deductions.Sum(x => x.Amount)).ShouldBe(Money(slip.NetPay));
 			slip.PayableDays.ShouldBe(item.PayableDays);
-			// This aggregate includes both unpaid attendance and days outside the employment period.
 			Convert.ToDecimal(slip.LopDays!.Value).ShouldBe(Math.Max(0m, slip.PayrollBasisDays!.Value - Convert.ToDecimal(item.PayableDays)));
-			// The authoritative persisted factor has four decimal places; currency reconciliation stays exact.
 			slip.ProrationFactor.ShouldBe(Math.Round(item.ProrationFactor, 4, MidpointRounding.AwayFromZero));
 			slip.PayrollBasisDays.ShouldBe(Money(item.TotalWorkingDays));
 			if (scenario is "off" or "off-bank")

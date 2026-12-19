@@ -14,7 +14,6 @@ public class LeavePolicyDeploymentModel_Tests
 	[Trait("Category", "OfflineMigrationModel")]
 	public void Leave_target_preserves_current_cash_schema_and_explicit_zero_configuration()
 	{
-		// Metadata only: no host, database connection, migration execution or credentials.
 		var migration = new AddLeavePolicyVersion();
 		var model = migration.TargetModel;
 		var leave = model.GetEntityTypes().Single(x => x.GetTableName() == "AppEmployeeLeavePolicies");

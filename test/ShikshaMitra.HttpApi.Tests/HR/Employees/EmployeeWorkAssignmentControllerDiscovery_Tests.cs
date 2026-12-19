@@ -17,7 +17,6 @@ public class EmployeeWorkAssignmentControllerDiscovery_Tests
 		using var factory = new DiscoveryFactory();
 		var actions = factory.Services.GetRequiredService<IActionDescriptorCollectionProvider>()
 			.ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToList();
-		// Prove discovery is populated, then reject every action on the internal helper.
 		Assert.Contains(actions, action => action.ControllerName == "EmployeeApplication");
 		Assert.DoesNotContain(actions,
 			action => action.ControllerTypeInfo.AsType() == typeof(EmployeeWorkAssignmentValidator));

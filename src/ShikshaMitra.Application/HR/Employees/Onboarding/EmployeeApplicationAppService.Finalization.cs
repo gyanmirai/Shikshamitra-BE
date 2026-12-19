@@ -21,7 +21,6 @@ public partial class EmployeeApplicationAppService
 		using var finalizationUnitOfWork = unitOfWorkManager.Begin(
 			new AbpUnitOfWorkOptions { IsTransactional = true },
 			requiresNew: true);
-		// Serialize with salary saves before reading application state. A lost response may be retried safely.
 		await payrollFence.LockAsync();
 		var application = await GetApplicationAsync(id);
 		var salaryRequestKey = $"onboarding:{id:D}";

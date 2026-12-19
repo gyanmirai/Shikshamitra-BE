@@ -12,9 +12,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employee work experience management controller
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -32,9 +29,6 @@ public class WorkExperienceController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
-	/// <summary>
-	/// Get employee work experience
-	/// </summary>
 	[HttpGet("{employeeId}/work-experience")]
 	[ProducesResponseType(typeof(List<WorkExperienceContract>), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -44,9 +38,6 @@ public class WorkExperienceController : AbpControllerBase
 		return await _workExperienceAppService.GetAsync(employeeId);
 	}
 
-	/// <summary>
-	/// Update employee work experience
-	/// </summary>
 	[HttpPut("{employeeId}/work-experience")]
 	[ProducesResponseType(StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

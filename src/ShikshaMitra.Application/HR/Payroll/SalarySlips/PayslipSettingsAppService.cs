@@ -16,7 +16,6 @@ public class PayslipSettingsAppService(IRepository<PayslipSettings, Guid> settin
 	: ApplicationService, IPayslipSettingsAppService
 {
 	public Task<string> UploadLogoAsync(string contentType, byte[] bytes) => logos.UploadAsync(contentType, bytes);
-	// Read-only: no employee lookup, settings write, issuance or delivery side effects.
 	public async Task<byte[]> PreviewAsync(SalaryDocumentPresentation input)
 	{
 		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View);

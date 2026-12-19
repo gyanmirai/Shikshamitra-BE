@@ -62,9 +62,6 @@ public class DocumentSettingAppService
 		}
 	}
 
-	/// <summary>
-	/// Get all document configurations (matches OpenAPI contract)
-	/// </summary>
 	public async Task<DocumentListResponse> GetDocumentListAsync(int page, int pageSize)
 	{
 		var queryable = await Repository.GetQueryableAsync();
@@ -81,9 +78,6 @@ public class DocumentSettingAppService
 		return DocumentSettingProjection.ToListResponse(items, totalCount, page, pageSize);
 	}
 
-	/// <summary>
-	/// Get document configuration by ID (matches OpenAPI contract)
-	/// </summary>
 	public async Task<DocumentItem> GetDocumentByIdAsync(Guid documentId)
 	{
 		var doc = await Repository.GetAsync(documentId);
@@ -91,9 +85,6 @@ public class DocumentSettingAppService
 		return DocumentSettingProjection.ToItem(doc);
 	}
 
-	/// <summary>
-	/// Create document configuration (matches OpenAPI contract)
-	/// </summary>
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Add)]
 	public async Task<DocumentCreateResponse> CreateDocumentAsync(DocumentRequest input)
 	{
@@ -118,9 +109,6 @@ public class DocumentSettingAppService
 		return DocumentSettingProjection.ToCreateResponse(doc);
 	}
 
-	/// <summary>
-	/// Update document configuration (matches OpenAPI contract)
-	/// </summary>
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Add)]
 	public async Task UpdateDocumentAsync(Guid documentId, DocumentRequest input)
 	{
@@ -142,9 +130,6 @@ public class DocumentSettingAppService
 		await Repository.UpdateAsync(doc, autoSave: true);
 	}
 
-	/// <summary>
-	/// Delete document configuration (matches OpenAPI contract)
-	/// </summary>
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Delete)]
 	public async Task DeleteDocumentAsync(Guid documentId)
 	{

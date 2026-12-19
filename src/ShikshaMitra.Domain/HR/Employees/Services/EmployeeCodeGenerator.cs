@@ -30,9 +30,6 @@ public class EmployeeCodeGenerator(
 {
 	private static readonly ConcurrentDictionary<string, int> SequenceByScope = new();
 
-	/// <summary>
-	/// Generates a unique employee code for the given joining date and role.
-	/// </summary>
 	public async Task<string> GenerateAsync(DateOnly dateOfJoining, IdentityRole role)
 	{
 		var year = dateOfJoining.Year;
@@ -74,9 +71,6 @@ public class EmployeeCodeGenerator(
 		return sequenceCode.PadLeft(4, '0')[^4..].ToUpperInvariant();
 	}
 
-	/// <summary>
-	/// Converts an integer to base-36 representation (0–9, A–Z).
-	/// </summary>
 	private static string ToBase36(int value)
 	{
 		const string chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -122,11 +116,6 @@ public class EmployeeCodeGenerator(
 		return value;
 	}
 
-	/// <summary>
-	/// Resolves a 3-character role code from the role's <c>Code</c> extra property,
-	/// falling back to the first 3 uppercase letters of the role name.
-	/// Set the explicit code via: <code>role.SetProperty("Code", "TEA")</code>
-	/// </summary>
 	private static string GetRoleCode(IdentityRole role)
 	{
 		role.ExtraProperties.TryGetValue("Code", out var codeObj);

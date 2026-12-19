@@ -43,7 +43,6 @@ public class HrReportingAccess(IPermissionChecker permissions, IIdentityUserRepo
 	internal async Task EnsureAuditScopeAsync(HrReportRun run, HrReportExportScopeSnapshot snapshot, bool generating = false)
 	{
 		if (run.DataSource != "policies") return;
-		// Older policy results did not record their audit grants and must be regenerated.
 		var captured = snapshot.AuditEntityTypes ?? throw new AbpAuthorizationException();
 		var current = await ReportAuditTypesAsync(run.OwnerUserId, snapshot.HasTenantWideAccess);
 		if (captured.Except(current).Any() || (generating && current.Except(captured).Any()))

@@ -74,7 +74,6 @@ public class PayrollCompensationRevisionResolver(
 		return result;
 	}
 
-	// Year-end settlements need the agreed recurring gross only, without temporary earnings or template JSON.
 	internal async Task<IReadOnlyDictionary<Guid, decimal>> ResolveGrossAsync(
 		IReadOnlyCollection<Guid> employeeIds, int year, int month)
 	{
@@ -92,8 +91,6 @@ public class PayrollCompensationRevisionResolver(
 		var approved = revisions.Where(x =>
 			x.Status == CompensationRevisionStatus.Approved && x.EffectiveMonth <= effectiveMonth);
 
-		// The employee equality lets PostgreSQL seek the latest revision in the tenant/employee index.
-		// Comparing two copies of the whole roster can produce a quadratic anti join on fresh data.
 		return approved.Where(x => Enumerable.Contains(ids, x.EmployeeId) &&
 			x.Id == approved.Where(other => other.EmployeeId == x.EmployeeId)
 				.OrderByDescending(other => other.EffectiveMonth)

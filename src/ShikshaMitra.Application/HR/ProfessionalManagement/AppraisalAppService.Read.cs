@@ -83,9 +83,7 @@ public partial class AppraisalAppService
 		if (input.CycleId.HasValue) query = query.Where(x => x.Cycle.Id == input.CycleId);
 		if (!string.IsNullOrWhiteSpace(input.Status))
 		{
-			if (!Enum.TryParse<AppraisalStatus>(input.Status, out var status) || !Enum.IsDefined(status) ||
-				status.ToString() != input.Status)
-				throw new BusinessException(AppraisalErrors.InvalidInput);
+			var status = ParseStatus(input.Status);
 			query = query.Where(x => x.Review.Status == status);
 		}
 		if (!string.IsNullOrWhiteSpace(input.Search))
@@ -94,9 +92,10 @@ public partial class AppraisalAppService
 			query = query.Where(x => x.Cycle.Name.ToUpper().Contains(term) || x.EmployeeName.ToUpper().Contains(term) ||
 				x.EmployeeCode.ToUpper().Contains(term) || x.ReviewerName.ToUpper().Contains(term));
 		}
+		foreach (var filter in input.Filters) query = FilterReviews(query, filter);
+		var ordered = SortReviews(query, input);
 		var count = await AsyncExecuter.CountAsync(query);
-		var items = await AsyncExecuter.ToListAsync(query.OrderByDescending(x => x.Cycle.StartsOn)
-			.ThenBy(x => x.Cycle.Id).ThenBy(x => x.EmployeeName).ThenBy(x => x.Review.Id)
+		var items = await AsyncExecuter.ToListAsync(ordered.ThenBy(x => x.Review.Id)
 			.Skip(input.SkipCount).Take(input.MaxResultCount)
 			.Select(x => Summary<AppraisalSummaryDto>(x.Review.Id, x.Cycle.Id, x.Cycle.Name,
 				x.Review.EmployeeId, x.Review.ReviewerId, x.EmployeeName, x.ReviewerName, x.Cycle.StartsOn, x.Cycle.EndsOn,

@@ -58,7 +58,6 @@ public class EfCoreEmployeeAttendanceRepository(
 			var insertedCount = 0;
 			foreach (var attendance in attendances)
 			{
-				// Duplicate detection mirrors the database uniqueness boundary for attendance imports.
 				var exists = await dbContext.Set<EmployeeAttendance>().AnyAsync(x =>
 					x.TenantId == attendance.TenantId &&
 					x.EmployeeId == attendance.EmployeeId &&

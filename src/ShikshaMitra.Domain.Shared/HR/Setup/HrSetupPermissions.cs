@@ -2,7 +2,6 @@ using ShikshaMitra.Constants.Permissions;
 
 namespace ShikshaMitra.HR.Setup;
 
-/// <summary>Existing operator actions, deliberately excluding employee self-service.</summary>
 public static class HrSetupPermissions
 {
 	public static readonly string[] Operators =

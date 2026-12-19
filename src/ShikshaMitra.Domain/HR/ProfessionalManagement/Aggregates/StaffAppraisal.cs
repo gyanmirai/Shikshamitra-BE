@@ -8,9 +8,6 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.ProfessionalManagement;
 
-public record AppraisalEvent(string Action, Guid UserId, DateTimeOffset At,
-	Guid? ReviewerId = null, Guid? ReviewerUserId = null, string? Reason = null);
-
 public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
@@ -35,7 +32,7 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 	private StaffAppraisal() { }
 
 	public StaffAppraisal(Guid id, AppraisalCycle cycle, Guid employeeId, Guid reviewerId, Guid employeeUserId,
-		Guid reviewerUserId, Guid userId, int approvalLevels = 1, AppraisalInvitation[]? invitations = null) : base(id)
+		Guid reviewerUserId, Guid userId, DateTimeOffset now, int approvalLevels = 1, AppraisalInvitation[]? invitations = null) : base(id)
 	{
 		if (employeeId == reviewerId || employeeId == Guid.Empty || reviewerId == Guid.Empty ||
 			employeeUserId == reviewerUserId || employeeUserId == Guid.Empty || reviewerUserId == Guid.Empty)
@@ -47,10 +44,10 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 		EmployeeUserId = employeeUserId;
 		ReviewerUserId = reviewerUserId;
 		ConfigureWorkflow(approvalLevels, invitations ?? []);
-		Advance(userId, AppraisalStatus.AwaitingReflection);
+		Advance(now, userId, AppraisalStatus.AwaitingReflection);
 	}
 
-	public void Reassign(Guid userId, int expectedRevision, Guid reviewerId, Guid reviewerUserId, string reason)
+	public void Reassign(DateTimeOffset now, Guid userId, int expectedRevision, Guid reviewerId, Guid reviewerUserId, string reason)
 	{
 		if (Status is not (AppraisalStatus.AwaitingReflection or AppraisalStatus.AwaitingReview) || Revision != expectedRevision)
 			throw new BusinessException(AppraisalErrors.Conflict);
@@ -58,21 +55,21 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 			reviewerId == EmployeeId || reviewerId == ReviewerId || reviewerUserId == EmployeeUserId ||
 			reviewerId == Guid.Empty || reviewerUserId == Guid.Empty)
 			throw new BusinessException(AppraisalErrors.InvalidInput);
-		var change = new AppraisalEvent("Reassigned", userId, DateTimeOffset.UtcNow, reviewerId, reviewerUserId, Required(reason));
+		var change = new AppraisalEvent("Reassigned", userId, now, reviewerId, reviewerUserId, Required(reason));
 		HistoryJson = JsonSerializer.Serialize(History().Append(change));
 		ReviewerId = reviewerId;
 		ReviewerUserId = reviewerUserId;
 		Revision++;
 	}
 
-	public void Reflect(Guid userId, int expectedRevision, string reflection)
+	public void Reflect(DateTimeOffset now, Guid userId, int expectedRevision, string reflection)
 	{
 		Expect(expectedRevision, AppraisalStatus.AwaitingReflection);
 		Reflection = Required(reflection);
-		Advance(userId, AppraisalStatus.AwaitingReview);
+		Advance(now, userId, AppraisalStatus.AwaitingReview);
 	}
 
-	public void Review(Guid userId, int expectedRevision, AppraisalCycle cycle, IReadOnlyList<AppraisalRating> ratings,
+	public void Review(DateTimeOffset now, Guid userId, int expectedRevision, AppraisalCycle cycle, IReadOnlyList<AppraisalRating> ratings,
 		string feedback, string developmentPlan, AppraisalImprovementPlan? improvementPlan = null)
 	{
 		Expect(expectedRevision, AppraisalStatus.AwaitingReview);
@@ -84,25 +81,25 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 		RatingsJson = JsonSerializer.Serialize(ratings);
 		Feedback = summary;
 		DevelopmentPlan = plan;
-		Advance(userId, ApprovalLevels > 1 ? AppraisalStatus.AwaitingApproval : AppraisalStatus.AwaitingPublication);
+		Advance(now, userId, ApprovalLevels > 1 ? AppraisalStatus.AwaitingApproval : AppraisalStatus.AwaitingPublication);
 	}
 
-	public void Publish(Guid userId, int expectedRevision)
+	public void Publish(DateTimeOffset now, Guid userId, int expectedRevision)
 	{
 		Expect(expectedRevision, AppraisalStatus.AwaitingPublication);
 		RequireIndependent(userId);
 		PublisherUserId = userId;
-		Advance(userId, AppraisalStatus.Published);
+		Advance(now, userId, AppraisalStatus.Published);
 	}
 
-	public void Respond(Guid userId, int expectedRevision, bool dispute, string? response)
+	public void Respond(DateTimeOffset now, Guid userId, int expectedRevision, bool dispute, string? response)
 	{
 		Expect(expectedRevision, AppraisalStatus.Published);
 		Response = dispute || !string.IsNullOrWhiteSpace(response) ? Required(response) : null;
-		Advance(userId, dispute ? AppraisalStatus.Disputed : AppraisalStatus.Acknowledged);
+		Advance(now, userId, dispute ? AppraisalStatus.Disputed : AppraisalStatus.Acknowledged);
 	}
 
-	public void Resolve(Guid userId, int expectedRevision, AppraisalCycle cycle, string resolution,
+	public void Resolve(DateTimeOffset now, Guid userId, int expectedRevision, AppraisalCycle cycle, string resolution,
 		IReadOnlyList<AppraisalRating>? ratings)
 	{
 		Expect(expectedRevision, AppraisalStatus.Disputed);
@@ -114,7 +111,7 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 			CorrectedRatingsJson = JsonSerializer.Serialize(ratings);
 		}
 		Resolution = reason;
-		Advance(userId, AppraisalStatus.Resolved);
+		Advance(now, userId, AppraisalStatus.Resolved);
 	}
 
 	public AppraisalEvent[] History() => JsonSerializer.Deserialize<AppraisalEvent[]>(HistoryJson)!;
@@ -136,11 +133,11 @@ public partial class StaffAppraisal : FullAuditedAggregateRoot<Guid>, IMultiTena
 		if (Revision != expectedRevision || Status != status) throw new BusinessException(AppraisalErrors.Conflict);
 	}
 
-	private void Advance(Guid userId, AppraisalStatus status)
+	private void Advance(DateTimeOffset now, Guid userId, AppraisalStatus status)
 	{
 		Status = status;
 		Revision++;
 		HistoryJson = JsonSerializer.Serialize(History().Append(
-			new AppraisalEvent(status.ToString(), userId, DateTimeOffset.UtcNow, ReviewerId, ReviewerUserId)));
+			new AppraisalEvent(status.ToString(), userId, now, ReviewerId, ReviewerUserId)));
 	}
 }

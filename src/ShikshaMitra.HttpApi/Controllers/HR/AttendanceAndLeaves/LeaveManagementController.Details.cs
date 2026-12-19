@@ -9,9 +9,6 @@ namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
 public partial class LeaveManagementController
 {
-	/// <summary>
-	/// Get leave request by ID
-	/// </summary>
 	[HttpGet("{id:guid}")]
 	[ProducesResponseType(typeof(LeaveRequestDetailsResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -21,9 +18,6 @@ public partial class LeaveManagementController
 		return LeaveManagementContractMapper.ToDetailsResponse(details);
 	}
 
-	/// <summary>
-	/// Get own leave request by ID.
-	/// </summary>
 	[HttpGet("my/{id:guid}")]
 	[ProducesResponseType(typeof(LeaveRequestDetailsResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

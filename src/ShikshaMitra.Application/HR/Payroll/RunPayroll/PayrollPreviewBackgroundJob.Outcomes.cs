@@ -45,7 +45,6 @@ public partial class PayrollPreviewBackgroundJob
 	{
 		await unit.CompleteAsync();
 
-		// Only count committed transitions. Terminal replays and lost attempts leave no outcome.
 		var level = run.Status switch
 		{
 			"FAILED" => LogLevel.Error,

@@ -23,8 +23,6 @@ internal static class HrPolicyImpactFingerprintBuilder
 			Version = existing?.ConcurrencyStamp,
 			From = DateOnly.FromDateTime(proposal.EffectiveFrom),
 			Reason = upsert ? reason ?? "Staff payroll step override" : reason,
-			// Removal uses the stored policy references. Legacy previews can contain a default
-			// leave policy in place of a missing reference on the selected assignment.
 			Changes = removing ? null : new
 			{
 				DisplayName = upsert ? null : proposal.TargetDisplayName?.Trim() ?? "",

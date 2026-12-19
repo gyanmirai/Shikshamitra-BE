@@ -121,18 +121,26 @@ public partial class EmployeeApplication : FullAuditedAggregateRoot<Guid>, IMult
 		SetToken(tokenHash, encryptedToken, tokenExpiresAt, issuedAt);
 	}
 
-	public string FullName => string.Join(" ", new[] { FirstName, MiddleName, LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
-	public string WorkAssignmentDisplay => WorkAssignmentDescription +
-		(WorkAssignmentMode != null && !string.IsNullOrWhiteSpace(DepartmentAppliedFor)
-			? $"; Legacy department: {DepartmentAppliedFor}" : string.Empty);
-	private string WorkAssignmentDescription => WorkAssignmentMode switch
+	public string FullName => FormatName(FirstName, MiddleName, LastName);
+
+	public static string FormatName(string? first, string? middle, string? last) =>
+		string.Join(" ", new[] { first, middle, last }.Where(x => !string.IsNullOrWhiteSpace(x)));
+
+	public string WorkAssignmentDisplay => FormatWorkAssignment(WorkAssignmentMode, WorkAssignmentAcademicYearName,
+		WorkAssignmentOrganizationLabels, DepartmentAppliedFor);
+
+	public static string FormatWorkAssignment(string? mode, string? yearName, string[] labels, string? department)
 	{
-		EmployeeWorkAssignmentModes.SpecificOrganizations =>
-			$"{string.Join("; ", WorkAssignmentOrganizationLabels)} ({WorkAssignmentAcademicYearName})",
-		EmployeeWorkAssignmentModes.SchoolWide => "School-wide / not tied to an academic organization",
-		EmployeeWorkAssignmentModes.DecideLater => "Decide later",
-		_ => string.IsNullOrWhiteSpace(DepartmentAppliedFor) ? "Not recorded" : $"Legacy department: {DepartmentAppliedFor}"
-	};
+		var description = mode switch
+		{
+			EmployeeWorkAssignmentModes.SpecificOrganizations => $"{string.Join("; ", labels)} ({yearName})",
+			EmployeeWorkAssignmentModes.SchoolWide => "School-wide / not tied to an academic organization",
+			EmployeeWorkAssignmentModes.DecideLater => "Decide later",
+			_ => string.IsNullOrWhiteSpace(department) ? "Not recorded" : $"Legacy department: {department}"
+		};
+		return description + (mode != null && !string.IsNullOrWhiteSpace(department) ? $"; Legacy department: {department}" : string.Empty);
+	}
+
 	public bool HasResume => !string.IsNullOrWhiteSpace(ResumeBlobName);
 	public bool HasPhoto => !string.IsNullOrWhiteSpace(PhotoBlobName);
 

@@ -60,7 +60,6 @@ public partial class AttendanceRegisterRowReader
 				stages.Where(displayStageIds.Contains).Select(stageId => (Guid?)stageId).FirstOrDefault();
 		}
 
-		// Filter the complete scoped population before generating days, totals and pagination.
 		return input.EducationMediumStageIds.Count == 0
 			? employees
 			: employees.Where(x => x.AssignedStageIds.Count > 0).ToList();

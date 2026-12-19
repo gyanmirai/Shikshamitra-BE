@@ -75,7 +75,6 @@ public class EmployeeWorkAssignmentValidator_Tests
 		var input = new EmployeeWorkAssignmentDto { Mode = EmployeeWorkAssignmentModes.SpecificOrganizations, AcademicYearId = yearId, OrganizationIds = [first, second] };
 		var result = await validator.ValidateAsync(input);
 		result.OrganizationLabels.ShouldBe(["CBSE - English - Primary", "GSEB - Gujarati - Secondary"]);
-		// A deleted, foreign-year, foreign-tenant or out-of-scope stage is absent from this catalogue.
 		catalogue.GetListAsync(Arg.Any<AcademicOrganizationOptionsInput>()).Returns(new ListResultDto<AcademicOrganizationOptionDto>([]));
 		await Should.ThrowAsync<AbpValidationException>(() => validator.ValidateAsync(input));
 		await catalogue.Received(2).GetListAsync(Arg.Any<AcademicOrganizationOptionsInput>());

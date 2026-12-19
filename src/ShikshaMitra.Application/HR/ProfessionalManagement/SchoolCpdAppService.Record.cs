@@ -77,7 +77,6 @@ public partial class SchoolCpdAppService
 		var selectedPeriods = (await periods.GetQueryableAsync()).Where(x => x.TenantId == actor.Tenant &&
 			Enumerable.Contains(periodIds, x.Id));
 		var contexts = (await AsyncExecuter.ToListAsync(selectedPeriods)).ToDictionary(x => x.Id);
-		// Reject an unowned period instead of turning it into an employee-matching probe.
 		if (contexts.Count != periodIds.Length) throw new EntityNotFoundException(typeof(SchoolCpdPeriod));
 		var eligible = from row in await participants.GetQueryableAsync()
 			join employee in await employees.GetQueryableAsync() on row.EmployeeId equals employee.Id

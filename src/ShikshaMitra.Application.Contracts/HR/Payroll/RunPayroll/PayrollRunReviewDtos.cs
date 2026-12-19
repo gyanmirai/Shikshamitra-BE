@@ -4,9 +4,6 @@ using FluentValidation;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-/// <summary>
-/// Request to mark or unmark monthly payroll review rows.
-/// </summary>
 public class PayrollRunReviewRequest
 {
 	public Guid PreviewRunId { get; set; }

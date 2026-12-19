@@ -105,10 +105,9 @@ public class HrTableExportJob(IRepository<HrReportRun, Guid> runs, IRepository<H
 			var renderStarted = Stopwatch.GetTimestamp();
 			var bytes = request.Format == "pdf" ? HrReportingDocumentWriter.Pdf(current, result) : HrReportingDocumentWriter.Excel(current, result);
 			var rendered = Stopwatch.GetTimestamp();
-			foreach (var (chunk, index) in result.Rows.Chunk(200).Select((chunk, index) => (chunk, index)))
-				await pages.InsertAsync(new HrReportRunPage(Guid.NewGuid(), current.TenantId, current.Id, index, JsonSerializer.Serialize(chunk, HrReportingEngine.Json), current.ExpiresAt));
+			foreach (var page in HrReportingEngine.CreatePages(current, result))
+				await pages.InsertAsync(page);
 			result.Rows = [];
-			// Complete metadata and bytes publish atomically through the same database unit of work.
 			await blobs.SaveAsync(HrReportingWorkspaceAppService.BlobName(current, request.Format), bytes, overrideExisting: false);
 			current.AttachExport(request.Format);
 			await runs.UpdateAsync(current, true); await capture.CompleteAsync();

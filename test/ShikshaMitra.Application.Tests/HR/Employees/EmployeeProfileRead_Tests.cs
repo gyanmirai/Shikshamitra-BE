@@ -73,14 +73,12 @@ public class EmployeeProfileRead_Tests(ITestOutputHelper output)
 	{
 		var tenantId = Guid.NewGuid();
 		using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
-		// Isolate the post-authorization cost: the unchanged authorization service itself
-		// still loads an employee graph and is deliberately excluded from this budget.
 		var id = await FixtureAsync(tenantId, null, true);
 		await WithUnitOfWorkAsync(async () =>
 		{
 			var repository = GetRequiredService<IEmployeeRepository>();
 			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-			await repository.GetWithDetailsAsync(id); // Warm the existing employee cache equally.
+			await repository.GetWithDetailsAsync(id);
 			db.ChangeTracker.Clear();
 			string[] beforeSql;
 			using (var before = new AcademicQueryCounter(db.Database.GetDbConnection()))
@@ -228,8 +226,6 @@ public class EmployeeProfileRead_Tests(ITestOutputHelper output)
 			sql.ShouldNotContain(column);
 	}
 
-	// Frozen controller mapping used before this change; compare the entire serialized
-	// contract so scalar/null/display/role/shift/organization parity is not inferred.
 	private static EmployeeDetails PreviousContract(EmployeeDto employee) => new()
 	{
 		Id = employee.Id,

@@ -11,7 +11,6 @@ public partial class AppraisalAppService
 {
 	private DateOnly Today => HRDashboardOperationalReader.SchoolDate(new DateTimeOffset(Clock.Now.ToUniversalTime()));
 
-	// Scope varies by academic year. Only resolve years with outstanding work.
 	private async Task<List<AppraisalYearDto>> ActiveYearsAsync(AppraisalActor actor, bool includePlans)
 	{
 		var pending = (await reviews.GetQueryableAsync()).Where(r => r.TenantId == actor.TenantId &&

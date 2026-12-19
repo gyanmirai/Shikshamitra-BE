@@ -106,7 +106,6 @@ public partial class HrReportExportService(
 		}
 		catch (JsonException)
 		{
-			// Fall back to the earlier filter payload so retry/regenerate still has a usable request.
 		}
 
 		var filters = JsonSerializer.Deserialize<HrReportFilterDto>(job.FilterJson, JsonOptions) ?? new HrReportFilterDto();

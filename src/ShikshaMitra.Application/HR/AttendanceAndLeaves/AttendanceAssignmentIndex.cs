@@ -5,7 +5,6 @@ using ShikshaMitra.HR.Policies;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-// Request-local index over the already scoped, effective-window candidates.
 internal sealed class AttendanceAssignmentIndex(
 	IEnumerable<HrPolicyAssignment> assignments,
 	Dictionary<(Guid EmployeeId, Guid AcademicYearId), HashSet<string>> groupKeys)
@@ -18,7 +17,6 @@ internal sealed class AttendanceAssignmentIndex(
 		var day = date.ToDateTime(TimeOnly.MinValue);
 		HrPolicyAssignment? best = null;
 		Consider(employeeId.ToString("D"), HrPolicyAssignmentTargetType.Employee);
-		// Direct assignments always outrank groups, regardless of priority.
 		if (best == null && groupKeys.TryGetValue((employeeId, yearId), out var groups))
 		{
 			foreach (var group in groups) Consider(group, HrPolicyAssignmentTargetType.Group);

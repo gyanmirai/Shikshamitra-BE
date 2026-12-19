@@ -17,10 +17,9 @@ public class EmployeeDocument : IMultiTenant, IHasCreationTime
 	public DateTime? LastModificationTime { get; private set; }
 	public Guid? CurrentVersionId { get; private set; }
 
-	// Stores the Blob name if using Blob Storage
 	public string BlobName { get; private set; } = string.Empty;
 
-	private EmployeeDocument() { } // For ORM
+	private EmployeeDocument() { }
 
 	public EmployeeDocument(
 		Guid id,

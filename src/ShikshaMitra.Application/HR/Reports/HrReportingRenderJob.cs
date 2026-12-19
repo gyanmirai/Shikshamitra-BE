@@ -35,7 +35,6 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 		try
 		{
 			using var uow = uows.Begin(requiresNew: true, isTransactional: true);
-			// Serialize writers before reading Ready, so duplicate deliveries cannot overwrite published bytes.
 			await runLock.LockAsync(args.RunId, args.TenantId);
 			var run = await runs.FindAsync(args.RunId);
 			if (run == null || run.Status != "Completed" || run.ExpiresAt <= clock.Now || args.Format is not ("excel" or "pdf")) return;
@@ -54,7 +53,6 @@ public class HrReportingRenderJob(IRepository<HrReportRun, Guid> runs, IReposito
 		}
 		catch (Volo.Abp.Data.AbpDbConcurrencyException)
 		{
-			// Independent Excel/PDF jobs may finish together. ABP retries from the same captured rows.
 			throw;
 		}
 		catch (Exception exception)

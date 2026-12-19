@@ -5,16 +5,10 @@ namespace ShikshaMitra.HR.Policies;
 
 internal static class HrPolicyRequestValidation
 {
-	public static bool BeKnownPolicyStatus(string? value) =>
-		IsOneOf(value, "draft", "active", "archived");
-
 	public static bool BeEditablePolicyStatus(string? value) =>
 		IsOneOf(value, "draft", "active");
 
 	public static bool BeKnownPolicyType(string? value) =>
-		IsKnownImpactPreviewPolicyType(value);
-
-	public static bool IsKnownImpactPreviewPolicyType(string? value) =>
 		IsOneOf(value, "workcalendar", "work_calendar", "payroll", "attendance");
 
 	public static bool BeKnownTargetType(string? value) =>

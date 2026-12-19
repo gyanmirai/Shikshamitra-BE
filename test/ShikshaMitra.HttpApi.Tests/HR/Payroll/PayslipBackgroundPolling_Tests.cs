@@ -32,8 +32,6 @@ public sealed class PayslipBackgroundPollingTestFactory : PayslipPostgresTestFac
 	protected override void ConfigureWebHost(IWebHostBuilder builder)
 	{
 		base.ConfigureWebHost(builder);
-		// Keep unrelated periodic workers disabled by the shared fixture.
-		// Start only the real framework job poller explicitly after commit assertions.
 		builder.ConfigureTestServices(services => services.PostConfigure<AbpBackgroundJobOptions>(
 			options => options.IsJobExecutionEnabled = true));
 	}

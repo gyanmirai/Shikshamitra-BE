@@ -6,7 +6,6 @@ namespace ShikshaMitra.HR.Employees;
 
 public class CreateUpdateEmployeeDto
 {
-	// Basic Details
 	public string? EmployeeCode { get; set; }
 	public string? LastName { get; set; }
 	public string? FirstName { get; set; }
@@ -39,7 +38,6 @@ public class CreateUpdateEmployeeDto
 	public Country? Country { get; set; }
 
 
-	// Value Objects
 	public ContactDetailsDto? FatherDetails { get; set; }
 	public ContactDetailsDto? MotherDetails { get; set; }
 	public ContactDetailsDto? SpouseDetails { get; set; }
@@ -47,6 +45,5 @@ public class CreateUpdateEmployeeDto
 
 	public List<CreateUpdateWorkExperienceDto> WorkExperiences { get; set; } = [];
 
-	// Profile Picture
 	public byte[]? ProfilePicture { get; set; }
 }

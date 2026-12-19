@@ -37,8 +37,6 @@ public partial class HrPolicyAppService_Tests
 			new DateTime(2027, 3, 31), HrPolicyStatus.Active, isDefault: !useEmployeeAssignment);
 		var paid = CreateNoticePreviewRule(policy.Id, LeavePaidType.Paid, paidNoticeDays);
 		var unpaid = CreateNoticePreviewRule(policy.Id, LeavePaidType.Unpaid, unpaidNoticeDays);
-		// Reverse insertion order and retain a historical rule to catch bucket mixing
-		// or accidentally projecting inactive rules instead of the selected active one.
 		policy.ReplaceRules([unpaid, paid]);
 		var retiredPaid = CreateNoticePreviewRule(policy.Id, LeavePaidType.Paid, 99);
 		retiredPaid.Deactivate();
@@ -74,8 +72,6 @@ public partial class HrPolicyAppService_Tests
 		unpaidPreview.RuleId.ShouldBe(unpaid.Id);
 		unpaidPreview.MinNoticeDays.ShouldBe(unpaidNoticeDays);
 
-		// Exercise the actual projected response contract, including an explicit
-		// zero value rather than a missing property that clients could default.
 		using var json = JsonDocument.Parse(JsonSerializer.Serialize(preview, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
 		var rules = json.RootElement.GetProperty("leavePolicy").GetProperty("rules").EnumerateArray().ToArray();
 		rules.Single(rule => rule.GetProperty("paidType").GetString() == "Paid")

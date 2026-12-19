@@ -18,7 +18,6 @@ public class PayrollLockReceipts(
 {
 	private const string LockCommand = "DIRECT_LOCK";
 
-	// Called inside the lock transaction. The tenant fence also serializes key reuse across months.
 	internal async Task<(string Fingerprint, PayrollLockResponse? Saved)> PrepareAsync(
 		Guid operationId,
 		RunPayrollRequest request,

@@ -30,7 +30,6 @@ public class ProfessionalTaxAppService(
 	{
 		await CheckCreatePolicyAsync();
 		ArgumentNullException.ThrowIfNull(input);
-		// Hold the same tenant fence used by SaveChanges before checking the candidate range.
 		await inputRevisions.LockAsync();
 		await EnsureNoOverlapAsync(input);
 		var entity = new ProfessionalTax(

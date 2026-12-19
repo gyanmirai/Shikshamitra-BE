@@ -17,9 +17,6 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll;
 
-/// <summary>
-/// Shared helper for creating payroll-related test entities via the API.
-/// </summary>
 public static class PayrollTestHelper
 {
 	public static async Task SetSchoolProfileForTestAsync(

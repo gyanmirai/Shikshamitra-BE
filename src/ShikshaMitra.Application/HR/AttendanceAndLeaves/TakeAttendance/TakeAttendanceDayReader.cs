@@ -79,7 +79,6 @@ public class TakeAttendanceDayReader(
 				(e.MobileNo ?? "").ToLower().Contains(s));
 		}
 
-		// The scoped employee query already requires an accessible assignment for narrow scopes.
 		var employeeIds = empQuery.Select(e => e.Id);
 		var totalCount = await asyncExecuter.CountAsync(employeeIds);
 		var attendanceQuery = (await employeeAttendanceRepository.GetQueryableAsync())

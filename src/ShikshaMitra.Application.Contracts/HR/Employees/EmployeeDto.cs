@@ -10,7 +10,6 @@ namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeDto : EntityDto<Guid>
 {
-	// Basic Details
 	public string? EmployeeCode { get; set; }
 
 	public Guid? UserId { get; set; }
@@ -58,17 +57,14 @@ public class EmployeeDto : EntityDto<Guid>
 	public Country? Country { get; set; }
 	public string? PinCode { get; set; }
 
-	// Value Objects
 	public BankDetailsDto BankDetails { get; set; } = new();
 
 	public List<WorkExperienceDto> WorkExperiences { get; set; } = [];
 
-	// Family Members - loaded separately from new table
 	public ContactDetailsDto? FatherDetails { get; set; }
 	public ContactDetailsDto? MotherDetails { get; set; }
 	public ContactDetailsDto? SpouseDetails { get; set; }
 
-	// Profile Picture stored in blob storage
 	public string? ProfilePictureBlobName { get; set; }
 
 	public EmployeeWorkShiftDto? Shift { get; set; }

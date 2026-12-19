@@ -5,10 +5,6 @@ using ShikshaMitra.Communication.Settings;
 
 namespace ShikshaMitra.HR.Calendar.EventTypes;
 
-/// <summary>
-/// Represents an event type for calendar management.
-/// Tenant-specific, supporting different event types per tenant.
-/// </summary>
 public class EventType : FullAuditedAggregateRoot<Guid>, ICommunicationSetting
 {
     public string NormalizedName { get; set; } = string.Empty;
@@ -18,19 +14,10 @@ public class EventType : FullAuditedAggregateRoot<Guid>, ICommunicationSetting
 
     public Guid? TenantId { get; private set; }
 
-    /// <summary>
-    /// Name of the event type (e.g., "Meeting", "Holiday", "Conference")
-    /// </summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Hex color code for UI representation (#RRGGBB format)
-    /// </summary>
     public string Color { get; set; } = string.Empty;
 
-    /// <summary>
-    /// Optional description of the event type
-    /// </summary>
     public string? Description { get; set; }
 
     public bool IsMeeting { get; private set; }
@@ -47,17 +34,11 @@ public class EventType : FullAuditedAggregateRoot<Guid>, ICommunicationSetting
         Description = description;
     }
 
-    /// <summary>
-    /// Factory method to create new EventType instance
-    /// </summary>
     public static EventType Create(Guid? tenantId, string name, string color, string? description = null, bool? isMeeting = null)
     {
         return new EventType(Guid.NewGuid(), tenantId, name, color, description, isMeeting);
     }
 
-    /// <summary>
-    /// Update event type details
-    /// </summary>
     public void Update(string? name = null, string? color = null, string? description = null)
     {
         if (!string.IsNullOrWhiteSpace(name))

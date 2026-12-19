@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using Volo.Abp;
@@ -23,13 +22,6 @@ public class EmployeeFamilyInfoManager(
 		await UpsertFamilyMemberAsync(employeeId, FamilyRelationType.Father, fatherDetails);
 		await UpsertFamilyMemberAsync(employeeId, FamilyRelationType.Mother, motherDetails);
 		await UpsertFamilyMemberAsync(employeeId, FamilyRelationType.Spouse, spouseDetails);
-	}
-
-	public async Task<List<EmployeeFamilyMember>> GetFamilyMembersByEmployeeIdAsync(Guid employeeId)
-	{
-		await EnsureEmployeeExistsAsync(employeeId);
-
-		return await familyMemberRepository.GetByEmployeeIdAsync(employeeId);
 	}
 
 	private async Task EnsureEmployeeExistsAsync(Guid employeeId)

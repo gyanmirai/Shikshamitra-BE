@@ -10,9 +10,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
-/// <summary>
-/// API Controller for viewing attendance notification history (read-only).
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/attendance/notifications")]
@@ -26,9 +23,6 @@ public class NotificationInfoController : AbpControllerBase
         _notificationInfoAppService = notificationInfoAppService;
     }
 
-    /// <summary>
-    /// Get paginated list of notification records.
-    /// </summary>
     [HttpGet]
     [ProducesResponseType(typeof(PagedResultDto<NotificationInfoDto>), StatusCodes.Status200OK)]
     public virtual async Task<PagedResultDto<NotificationInfoDto>> GetListAsync([FromQuery] PagedAndSortedResultRequestDto input)
@@ -36,9 +30,6 @@ public class NotificationInfoController : AbpControllerBase
         return await _notificationInfoAppService.GetListAsync(input);
     }
 
-    /// <summary>
-    /// Get a notification record by ID.
-    /// </summary>
     [HttpGet("{id}")]
     [ProducesResponseType(typeof(NotificationInfoDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

@@ -37,7 +37,6 @@ public class EsiEnrollmentResolver(IRepository<EmployeeStatutoryEnrollment, Guid
 			(x.EmployeeStateInsuranceCoverageDecision == "WITHIN_WAGE_CEILING" ||
 			 x.EmployeeStateInsuranceCoverageDecision == "CONTRIBUTION_PERIOD_CONTINUATION" ||
 			 x.EmployeeStateInsuranceCoverageDecision == "FORCE_COVERED_OVERRIDE"));
-		// An immutable payslip owns that employee-month's evidence, even if its snapshot differs.
 		var history = finalized.Where(x => !settledMonths.Contains((x.EmployeeId, x.MonthYear)) && x.EmployeeStateInsuranceRuleId != null &&
 				x.EmployeeStateInsuranceCoverageDecision is "WITHIN_WAGE_CEILING" or
 					"CONTRIBUTION_PERIOD_CONTINUATION" or "FORCE_COVERED_OVERRIDE")

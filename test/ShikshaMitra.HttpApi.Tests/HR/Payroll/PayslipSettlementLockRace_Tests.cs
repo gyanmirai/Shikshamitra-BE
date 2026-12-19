@@ -161,7 +161,6 @@ public class PayslipSettlementLockRace_Tests
 		Task<System.Net.Http.HttpResponseMessage> locking;
 		if (settlementFirst.HasValue)
 		{
-			// Each matching read happens after the winning transaction has acquired the tenant revision fence.
 			factory.Barrier.Arm(settlementFirst.Value ? "HR_PayslipCorrections" : "HR_PayrollRunItems");
 			var first = settlementFirst.Value ? SettleAsync() : LockAsync();
 			Task<System.Net.Http.HttpResponseMessage>? second = null;

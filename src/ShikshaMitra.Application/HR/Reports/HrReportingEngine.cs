@@ -23,8 +23,16 @@ public class HrReportingResult
 
 public static partial class HrReportingEngine
 {
+	internal const int StoredPageSize = 200;
 	public const int MaximumPopulation = 500000;
 	public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+	internal static IEnumerable<HrReportRunPage> CreatePages(HrReportRun run, HrReportingResult result) =>
+		result.Rows.Chunk(StoredPageSize).Select((rows, index) =>
+			new HrReportRunPage(Guid.NewGuid(), run.TenantId, run.Id, index, JsonSerializer.Serialize(rows, Json), run.ExpiresAt));
+
+	internal static List<Dictionary<string, object?>> ReadPage(HrReportRunPage page) =>
+		JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(page.RowsJson, Json)!;
+
 	public static BusinessException Invalid(string message) => new BusinessException(HRErrorCodes.ReportDesignInvalid).WithData("errors", message);
 
 	public static HrReportParametersDto ResolveParameters(HrReportDesignDto d, HrReportParametersDto p, DateTimeOffset now, string timezone)

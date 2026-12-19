@@ -9,9 +9,6 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 public partial class SalarySlip
 {
-	/// <summary>
-	/// Stores payroll day basis snapshot for audit (draft only).
-	/// </summary>
 	internal void SetPayrollComputationSnapshot(
 		decimal basisDays,
 		decimal payableDays,

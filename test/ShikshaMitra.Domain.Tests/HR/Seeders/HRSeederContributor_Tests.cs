@@ -98,9 +98,6 @@ public class HRSeederContributor_Tests
 		testLoginEmails.Distinct(StringComparer.OrdinalIgnoreCase).Count().ShouldBe(testLoginEmails.Count);
 		portalLoginEmails.SetEquals(["student-demo@ddvs.com", "parent-demo@ddvs.com"]).ShouldBeTrue();
 
-		// Portal identities belong to Student/Parent. The CRM-denied login is an
-		// identity-only authorization fixture, despite its HR Manager role; it has
-		// no HR profile or legacy employee aliases. All other logins require HR data.
 		const string crmDeniedLoginEmail = "student-crm-denied@ddvs.com";
 		var staffLoginEmails = baselineLoginEmails
 			.Concat(testLoginEmails)

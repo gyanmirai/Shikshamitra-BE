@@ -6,7 +6,7 @@ namespace ShikshaMitra.HR.Employees;
 
 public partial class EmployeeManager
 {
-	public async Task<Employee> CreateEmployeeAsync(
+	public Task<Employee> CreateEmployeeAsync(
 		Guid userId,
 		Guid roleId,
 		string firstName,
@@ -41,7 +41,7 @@ public partial class EmployeeManager
 		string? pinCode = null,
 		Guid? shiftId = null)
 	{
-		return await _creationManager.CreateEmployeeAsync(
+		return creationManager.CreateEmployeeAsync(
 			userId,
 			roleId,
 			firstName,

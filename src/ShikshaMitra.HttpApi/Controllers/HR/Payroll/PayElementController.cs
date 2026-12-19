@@ -10,9 +10,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Payroll;
 
-/// <summary>
-/// API Controller for managing payroll pay elements.
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/payroll/pay-elements")]
@@ -26,9 +23,6 @@ public class PayElementController : AbpControllerBase
         _payElementAppService = payElementAppService;
     }
 
-    /// <summary>
-    /// Get paginated list of pay elements.
-    /// </summary>
     [HttpGet]
     [ProducesResponseType(typeof(PagedResultDto<PayElementDto>), StatusCodes.Status200OK)]
     public virtual async Task<PagedResultDto<PayElementDto>> GetListAsync([FromQuery] PagedAndSortedResultRequestDto input)
@@ -36,9 +30,6 @@ public class PayElementController : AbpControllerBase
         return await _payElementAppService.GetListAsync(input);
     }
 
-    /// <summary>
-    /// Get a pay element by ID.
-    /// </summary>
     [HttpGet("{id}")]
     [ProducesResponseType(typeof(PayElementDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -47,9 +38,6 @@ public class PayElementController : AbpControllerBase
         return await _payElementAppService.GetAsync(id);
     }
 
-    /// <summary>
-    /// Create a new pay element.
-    /// </summary>
     [HttpPost]
     [ProducesResponseType(typeof(PayElementDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -59,9 +47,6 @@ public class PayElementController : AbpControllerBase
         return StatusCode(StatusCodes.Status201Created, result);
     }
 
-    /// <summary>
-    /// Update an existing pay element.
-    /// </summary>
     [HttpPut("{id}")]
     [ProducesResponseType(typeof(PayElementDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -71,9 +56,6 @@ public class PayElementController : AbpControllerBase
         return await _payElementAppService.UpdateAsync(id, input);
     }
 
-    /// <summary>
-    /// Delete a pay element.
-    /// </summary>
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

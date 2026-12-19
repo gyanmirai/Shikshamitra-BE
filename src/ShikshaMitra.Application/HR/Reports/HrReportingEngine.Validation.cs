@@ -70,8 +70,6 @@ public static partial class HrReportingEngine
 
 	private static void ValidateParameters(HrReportDesignDto d, HrReportDatasetDto dataset)
 	{
-		// Existing saved salary definitions may still declare this retired option. Remove only one
-		// exact legacy declaration; actual IncludeDrafts=true run requests remain rejected below.
 		if (PayrollIssuedReportBoundary.IsSalaryDocument(d.DataSource) && d.Parameters.Count(x => x == "includeDrafts") == 1)
 			d.Parameters.Remove("includeDrafts");
 		if (d.Parameters.Distinct().Count() != d.Parameters.Count || d.Parameters.Any(x => !dataset.Parameters.Contains(x)))

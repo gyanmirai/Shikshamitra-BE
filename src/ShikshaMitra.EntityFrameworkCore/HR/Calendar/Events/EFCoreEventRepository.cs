@@ -9,9 +9,6 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.EntityFrameworkCore.HR.Calendar.Events;
 
-/// <summary>
-/// EF Core implementation of IEventRepository
-/// </summary>
 public class EFCoreEventRepository : EfCoreRepository<ShikshaMitraDbContext, Event, Guid>, IEventRepository
 {
     private readonly IAsyncQueryableExecuter _asyncExecuter;

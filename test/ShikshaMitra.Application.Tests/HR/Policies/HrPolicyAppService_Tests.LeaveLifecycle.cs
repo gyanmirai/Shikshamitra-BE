@@ -81,7 +81,7 @@ public partial class HrPolicyAppService_Tests
 			await unit.CompleteAsync();
 		}
 		update.ExpectedVersion = 2;
-		(await ReviewedLeaveUpdateAsync(context, update)).Version.ShouldBe(2); // Exact no-op adds no fake event.
+		(await ReviewedLeaveUpdateAsync(context, update)).Version.ShouldBe(2);
 		(await _policyVersions.GetListAsync("leave", context.LeavePolicy.Id, new())).Items.Count.ShouldBe(2);
 	}
 
@@ -90,7 +90,7 @@ public partial class HrPolicyAppService_Tests
 	{
 		var context = await CreatePolicyContextAsync();
 		var body = LeavePolicySnapshots.Capture(context.LeavePolicy);
-		body.IsDefault = true; // A duplicate name must fail without changing the current default or enrolling history.
+		body.IsDefault = true;
 		body.ImpactScope = new() { AsOfDate = new DateTime(2026, 8, 15) };
 		var preview = await GetRequiredService<ILeavePolicyImpactAppService>().PreviewAsync(new()
 			{ AcademicYearId = context.AcademicYearId, Action = "create", AsOfDate = body.ImpactScope.AsOfDate, Proposal = body });

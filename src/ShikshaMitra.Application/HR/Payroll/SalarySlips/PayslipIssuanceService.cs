@@ -11,7 +11,6 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-/// <summary>Called within the fenced payroll transaction, before finalization is committed.</summary>
 [RemoteService(false)]
 public class PayslipIssuanceService(
 	IRepository<PayslipDocument, Guid> documents,
@@ -109,7 +108,6 @@ public class PayslipIssuanceService(
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);
 		var school = await EnsureSchoolConfiguredAsync();
-		// Start from the issued monetary/attendance evidence. Only document identity facts change.
 		var dto = ReadFacts(previous, SalarySlipStatus.Finalized);
 		dto.NetPayInWords = IndianCurrencyWords.Format(dto.NetSalary);
 		dto.EmployeeName = employee.EmployeeName;
@@ -165,7 +163,6 @@ public class PayslipIssuanceService(
 	{
 		var facts = JsonSerializer.Deserialize<SalarySlipDto>(document.FactsJson)
 			?? throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
-		// Payment status changes independently; none of the document's frozen facts change.
 		facts.Status = status;
 		return facts;
 	}

@@ -9,13 +9,6 @@ using Xunit;
 
 namespace ShikshaMitra.Smoke.HR;
 
-/// <summary>
-/// Hosted smoke tests that run against a real server with real OpenIddict tokens.
-/// Requires the target host to be running. These validate the full auth + network pipeline.
-///
-/// Run with: dotnet test --filter "Tier=Smoke"
-/// Set APITEST_BASE_URL environment variable to target a different host.
-/// </summary>
 [TestModule(TestTraits.Modules.HR)]
 [TestTier(TestTraits.Tiers.Smoke)]
 public class HRPayrollSmokeTests : ShikshaMitraSmokeTestBase

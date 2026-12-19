@@ -59,7 +59,6 @@ public class HrIssuedSalaryTemplateCompatibilityApi_Tests(ShikshaMitraApiTestFac
 		if (starter == "salary-register") preview.TotalCount.ShouldBe(0);
 		else preview.Rows.Single()["status"]!.ToString().ShouldBe("Unavailable");
 
-		// Resolve the actual published legacy JSON again, independently of the preview request's normalization.
 		var run = await ReadSuccessAsync<HrReportRunDto>(Root + "/runs", new HrReportCreateRunDto
 		{ TemplateId = existing.Id, Revision = existing.Revision, Parameters = Parameters() });
 		run.Status.ShouldBe("Queued");

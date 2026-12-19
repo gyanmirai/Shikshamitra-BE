@@ -95,10 +95,6 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
-	/// <summary>
-	/// Mirrors staging client payloads: camelCase, nested geo, DateTime with timezone offset.
-	/// Regression: PUT appeared to succeed but GET returned [] when JSON owned collection was not persisted.
-	/// </summary>
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Persist_Work_Experience_When_Json_Uses_CamelCase_And_Offset_Dates()

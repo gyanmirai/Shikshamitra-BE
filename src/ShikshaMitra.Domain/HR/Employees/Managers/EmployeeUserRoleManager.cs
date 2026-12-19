@@ -67,7 +67,6 @@ public class EmployeeUserRoleManager(
 		var oldRole = await GetRoleAsync(currentRoleId);
 		var newRole = await EnsureRoleIsAssignableAsync(newRoleId, employeeGroup);
 
-		// Preserve the historical fail-fast role swap behavior used by employee updates.
 		var removeResult = await userManager.RemoveFromRoleAsync(user, GetRoleName(oldRole));
 		if (!removeResult.Succeeded)
 		{

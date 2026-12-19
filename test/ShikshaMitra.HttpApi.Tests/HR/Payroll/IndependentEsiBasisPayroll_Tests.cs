@@ -119,7 +119,6 @@ public class IndependentEsiBasisPayroll_Tests
 		change = new SaveEmployeeStatutoryProfileDto { Profile = changedProfile.Profile with { ApplyEsic = true, EsicInsuranceNumber = "0", EsicDisabledReason = null },
 			EffectiveMonth = month.ToString("yyyy-MM"), ConcurrencyStamp = changedProfile.ConcurrencyStamp, IdempotencyKey = Guid.NewGuid(), UpdatePf = false };
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(profileUrl, change, json));
-		// The coverage endpoint cannot overwrite canonical identifiers using a stale legacy payload.
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(
 			$"/api/payroll/statutory-schemes/esi/employees/{openEmployee}/enrollment",
 			new { Status = "PendingReview", WageCeilingCategory = "Standard", InsuranceNumber = "STALE123456" }, json));

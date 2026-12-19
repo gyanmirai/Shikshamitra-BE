@@ -11,9 +11,6 @@ namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
 public partial class LeaveManagementController
 {
-	/// <summary>
-	/// Create leave request (multipart: paidType, dates, reason, optional employeeId for on-behalf, optional attachment).
-	/// </summary>
 	[HttpPost]
 	[Consumes("multipart/form-data")]
 	[ProducesResponseType(typeof(LeaveRequestCreatedResponse), StatusCodes.Status201Created)]
@@ -47,9 +44,6 @@ public partial class LeaveManagementController
 		return StatusCode(StatusCodes.Status201Created, LeaveManagementContractMapper.ToCreatedResponse(created));
 	}
 
-	/// <summary>
-	/// Create leave request for the signed-in employee only (no on-behalf support).
-	/// </summary>
 	[HttpPost("my")]
 	[Consumes("multipart/form-data")]
 	[ProducesResponseType(typeof(LeaveRequestCreatedResponse), StatusCodes.Status201Created)]

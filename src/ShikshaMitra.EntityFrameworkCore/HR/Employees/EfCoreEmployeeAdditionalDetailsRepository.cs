@@ -10,15 +10,11 @@ using Volo.Abp.EntityFrameworkCore;
 
 namespace ShikshaMitra.Employees;
 
-/// <summary>
-/// Entity Framework Core repository implementation for EmployeeAdditionalDetails.
-/// </summary>
 public class EfCoreEmployeeAdditionalDetailsRepository(
 	IDbContextProvider<ShikshaMitraDbContext> dbContextProvider)
 	: EfCoreRepository<ShikshaMitraDbContext, EmployeeAdditionalDetails, Guid>(dbContextProvider),
 		IEmployeeAdditionalDetailsRepository
 {
-	/// <inheritdoc />
 	public async Task<EmployeeAdditionalDetails?> GetByEmployeeIdAsync(
 		Guid employeeId,
 		CancellationToken cancellationToken = default)
@@ -28,7 +24,6 @@ public class EfCoreEmployeeAdditionalDetailsRepository(
 			.FirstOrDefaultAsync(e => e.EmployeeId == employeeId, cancellationToken);
 	}
 
-	/// <inheritdoc />
 	public async Task<bool> ExistsForEmployeeAsync(
 		Guid employeeId,
 		CancellationToken cancellationToken = default)

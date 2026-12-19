@@ -123,7 +123,6 @@ public class EmployeeWorkShiftApi_Tests(ShiftTenantTestFactory factory) : IClass
 		var cancelled = await client.DeleteAsync(url + "/" + schedule.Upcoming.First().Id + "?concurrencyStamp=" + schedule.ConcurrencyStamp); cancelled.EnsureSuccessStatusCode();
 		schedule = await Read(); schedule.Current!.EffectiveTo.ShouldBe(today.AddDays(20)); schedule.Upcoming.Count.ShouldBe(1);
 		(await client.PostAsJsonAsync(url, new ScheduleEmployeeShiftInput { WorkShiftId = shift.Id, EffectiveFrom = today.AddDays(-1), ConcurrencyStamp = schedule.ConcurrencyStamp })).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		// A request cannot reuse an old schedule token after a successful change.
 		(await client.PostAsJsonAsync(url, new ScheduleEmployeeShiftInput { WorkShiftId = shift.Id, EffectiveFrom = today.AddDays(3), ConcurrencyStamp = "stale" })).StatusCode.ShouldBe(HttpStatusCode.Conflict);
 		using (var scope = factory.Services.CreateScope())
 		using (var t = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenant))

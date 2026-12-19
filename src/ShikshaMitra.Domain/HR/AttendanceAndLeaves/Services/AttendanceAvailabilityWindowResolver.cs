@@ -10,10 +10,6 @@ using Volo.Abp.Domain.Services;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-/// <summary>
-/// Resolves daytime attendance unavailability from the employee's HR shift.
-/// Half-day attendance retains the existing first-half absence convention.
-/// </summary>
 public class AttendanceAvailabilityWindowResolver(EmployeeShiftResolver shiftResolver)
 	: DomainService
 {
@@ -27,10 +23,8 @@ public class AttendanceAvailabilityWindowResolver(EmployeeShiftResolver shiftRes
 		return Resolve(shift, isFullDay, fallbackStart, fallbackEnd);
 	}
 
-	/// <summary>Loads configured shifts once for a collection of employees.</summary>
 	public Task<List<EmployeeShiftAssignment>> LoadShiftsAsync(IEnumerable<Employee> employees, DateOnly from, DateOnly to) => shiftResolver.LoadAsync(employees.Select(x => x.Id), from, to);
 
-	/// <summary>Resolves a window from an already loaded shift.</summary>
 	public static (TimeOnly Start, TimeOnly End) Resolve(
 		EmployeeWorkShift? shift,
 		bool isFullDay,
@@ -38,8 +32,6 @@ public class AttendanceAvailabilityWindowResolver(EmployeeShiftResolver shiftRes
 		TimeOnly fallbackEnd)
 	{
 
-		// Availability records currently represent a single date with End > Start.
-		// Keep the existing window when a shift is absent or cannot fit that contract.
 		if (shift == null || shift.EndTime <= shift.StartTime)
 		{
 			return (fallbackStart, fallbackEnd);

@@ -34,7 +34,6 @@ public class SalarySlipAvailabilityReader(SalarySlipIssuedReader issuedReader,
 		}
 		var academicYear = await academicYears.ResolveAsync(academicYearId, year, monthNumber);
 
-		// Only inspect a generation for the caller's exact current employee scope and academic context.
 		var scoped = await scopeResolver.GetScopedPayrollEmployeesAsync(year, monthNumber, false);
 		if (!scoped.Any(x => x.Id == employeeId)) return Describe(employeeId, month, "UNAVAILABLE");
 		var fingerprint = PayrollPreviewRunAppService.ScopeFingerprint(scoped.Select(employee => employee.Id));

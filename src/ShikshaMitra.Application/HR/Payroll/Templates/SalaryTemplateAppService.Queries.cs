@@ -42,7 +42,6 @@ public partial class SalaryTemplateAppService
 		if (activeOnly)
 			templates = templates.Where(x => x.Status == SalaryTemplateStatus.Published && x.PublishedVersion.HasValue);
 
-		// Count history in SQL and select the editable version in the same statement.
 		var rows = await asyncExecuter.ToListAsync(
 			from template in templates
 			join published in versions.Where(x => x.Status == SalaryTemplateStatus.Published)

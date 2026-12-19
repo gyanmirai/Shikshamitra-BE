@@ -65,7 +65,6 @@ public partial class HrPolicyAppService_Tests
 		var locked = new PayrollRunItemSnapshot(Guid.NewGuid(), _currentTenant.Id, "2026-08", employee.Id);
 		locked.MarkLocked();
 		await snapshots.InsertAsync(locked, true);
-		// These snapshots have no request/settlement overlap in their own employee/month.
 		await snapshots.InsertAsync(new PayrollRunItemSnapshot(Guid.NewGuid(), _currentTenant.Id, "2026-09", employee.Id), true);
 		await snapshots.InsertAsync(new PayrollRunItemSnapshot(Guid.NewGuid(), _currentTenant.Id, "2026-08", settlementEmployee.Id), true);
 		var settlement = new LeaveYearEndSettlementItem(Guid.NewGuid(), _currentTenant.Id, Guid.NewGuid(), context.AcademicYearId,
@@ -82,7 +81,7 @@ public partial class HrPolicyAppService_Tests
 		periods.Single(x => x.Month == "2026-08").LockedSnapshotEmployeeCount.ShouldBe(1);
 		periods.Single(x => x.Month == "2026-09").LockState.ShouldBe("no_snapshot");
 		periods.Single(x => x.Month == "2026-09").SettlementEmployeeCount.ShouldBe(1);
-		assessment.Preview.LockedPayrollMonths.ShouldBeEmpty(); // Mere pinned exposure is not changed payroll input.
+		assessment.Preview.LockedPayrollMonths.ShouldBeEmpty();
 		assessment.Preview.LeaveImpact.Measures["salaryDifferences"].Count.ShouldBeNull();
 		await unit.CompleteAsync();
 	}
@@ -113,7 +112,7 @@ public partial class HrPolicyAppService_Tests
 		assessment.Preview.LeaveImpact.Measures["payrollExposure"].Count.ShouldBeNull();
 		assessment.Preview.LeaveImpact.Measures["payrollExposure"].Status.ShouldBe("unavailable");
 		assessment.Preview.LeaveImpact.Measures["payrollExposure"].AvailabilityReason.ShouldNotBeNull().ShouldContain("invalid month");
-		assessment.Preview.LeaveImpact.PayrollPeriods.Count.ShouldBe(1); // Explicitly partial known periods.
+		assessment.Preview.LeaveImpact.PayrollPeriods.Count.ShouldBe(1);
 		assessment.Preview.LeaveImpact.Measures["effectiveStaff"].Status.ShouldBe("calculated");
 		assessment.Preview.ConfirmationToken.ShouldBeNull();
 		await unit.CompleteAsync();
@@ -126,7 +125,7 @@ public partial class HrPolicyAppService_Tests
 		await CreateActiveLeaveImpactEmployeeAsync();
 		using var unit = _unitOfWorkManager.Begin(requiresNew: true);
 		var policy = await _leavePolicyRepository.GetAsync(context.LeavePolicy.Id);
-		policy.SetDefault(false); // Deliberately incomplete disposable fixture.
+		policy.SetDefault(false);
 		await _leavePolicyRepository.UpdateAsync(policy, true);
 		var request = ImpactScope(context);
 		request.Proposal!.IsDefault = false;

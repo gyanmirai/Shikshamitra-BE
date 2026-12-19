@@ -28,8 +28,6 @@ public class EmployeeSearchReader(
 		queryable = await ApplyStandardFilterAsync(queryable, input.StandardId);
 		var pageSize = Math.Clamp(input.MaxResultCount, 1, 50);
 
-		// Scalar projection avoids loading employee graphs and organization enrichment.
-		// One extra row determines pagination without a separate count query.
 		var rows = await AsyncExecuter.ToListAsync(queryable
 			.OrderBy(e => e.FirstName)
 			.ThenBy(e => e.LastName)

@@ -103,8 +103,6 @@ public class LeaveEncashmentPayroll_Tests
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Tenant);
 		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
-		// The disposable demo school includes unrelated unsettled staff with incomplete year-end calendars.
-		// Limit settlement eligibility to the test assignment while keeping all paid and unpaid rules active.
 		var policyIds = (await services.GetRequiredService<IRepository<LeavePolicy, Guid>>()
 			.GetListAsync(x => x.AcademicYearId == year.Id)).Select(x => x.Id).ToArray();
 		var rules = services.GetRequiredService<IRepository<LeavePolicyRule, Guid>>();

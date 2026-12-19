@@ -49,8 +49,6 @@ public class HrStarterPolicyInitializer(
 			}
 
 			var calendar = HrStarterPolicyDefaults.Calendar(HrStarterPolicyDefaults.RecordId(year, "calendar"), year);
-			// Tenant/year/kind IDs are stable retry keys, even before a marker has been saved.
-			// Database PKs reject concurrent duplicate delivery; the entire creation UOW rolls back.
 			await calendars.InsertAsync(calendar);
 			await payroll.InsertAsync(HrStarterPolicyDefaults.Payroll(HrStarterPolicyDefaults.RecordId(year, "payroll"), year, calendar.Id));
 			await attendance.InsertAsync(HrStarterPolicyDefaults.Attendance(HrStarterPolicyDefaults.RecordId(year, "attendance"), year, calendar.Id));

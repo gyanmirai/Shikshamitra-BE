@@ -8,7 +8,6 @@ using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
 
-// Historical versions and archived templates remain immutable payroll evidence.
 public class EsiPolicyArchiveDependencyReader(
 	IRepository<SalaryStructureTemplate, Guid> templates,
 	IRepository<SalaryStructureTemplateVersion, Guid> versions) : ITransientDependency

@@ -4,9 +4,6 @@ using ShikshaMitra.HR.Payroll.Templates;
 
 namespace ShikshaMitra.HR.Employees.Payroll;
 
-/// <summary>
-/// PUT body for /api/employees/{employeeId}/payroll (OpenAPI Payroll schema).
-/// </summary>
 public class PayrollContract
 {
 	public BankDetailsContract? BankDetails { get; set; }
@@ -17,17 +14,11 @@ public class PayrollContract
 	public EmployeePayrollPolicyOverrideContract? PolicyOverride { get; set; }
 }
 
-/// <summary>
-/// GET response: employee id plus payroll payload (OpenAPI GET payroll schema).
-/// </summary>
 public class EmployeePayrollResponse : PayrollContract
 {
 	public Guid Id { get; set; }
 }
 
-/// <summary>
-/// Bank details (OpenAPI BankDetails schema).
-/// </summary>
 public class BankDetailsContract
 {
 	public string? BankName { get; set; }
@@ -76,9 +67,6 @@ public class EmployeePayrollPolicyOverrideContract
 	public string? ConfirmationToken { get; set; }
 }
 
-/// <summary>
-/// Earning or deduction line (OpenAPI SalaryComponent schema).
-/// </summary>
 public class SalaryComponentContract
 {
 	public Guid? Id { get; set; }

@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
 
@@ -75,6 +76,9 @@ public class PayrollRunItemSnapshot : FullAuditedAggregateRoot<Guid>, IMultiTena
 	public DateTime? EmployeeStateInsuranceContributionPeriodStart { get; set; }
 	public DateTime? EmployeeStateInsuranceContributionPeriodEnd { get; set; }
 	public string PayrollAdjustmentsJson { get; set; } = "[]";
+	[JsonIgnore] public int? CorrectionBasisVersion { get; set; }
+	[JsonIgnore] public string? CorrectionBasisJson { get; set; }
+	[JsonIgnore] public Guid? CorrectionBasisInputRevision { get; set; }
 
 	private PayrollRunItemSnapshot()
 	{

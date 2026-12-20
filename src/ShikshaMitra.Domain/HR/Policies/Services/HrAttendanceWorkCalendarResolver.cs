@@ -58,6 +58,13 @@ public class HrAttendanceWorkCalendarResolver(
 		DateTime date,
 		Guid? academicYearId = null,
 		CancellationToken cancellationToken = default)
+		=> (await ResolveAttendanceAsync(employeeId, date, academicYearId, cancellationToken)).Calendar;
+
+	public async Task<(AttendancePolicy Policy, WorkCalendarPolicy Calendar)> ResolveAttendanceAsync(
+		Guid employeeId,
+		DateTime date,
+		Guid? academicYearId = null,
+		CancellationToken cancellationToken = default)
 	{
 		var resolvedAcademicYearId = academicYearId ??
 			await ReadAsync("year:" + date.Date.ToString("yyyy-MM-dd"), () => ResolveAcademicYearIdAsync(date, cancellationToken));
@@ -75,7 +82,7 @@ public class HrAttendanceWorkCalendarResolver(
 		EnsureAttendancePolicyUsable(attendancePolicy, resolvedAcademicYearId);
 		var workCalendar = await ReadAsync("calendar:" + attendancePolicy.WorkCalendarPolicyId, () => workCalendarPolicyRepository.GetAsync(attendancePolicy.WorkCalendarPolicyId, cancellationToken: cancellationToken));
 		EnsureWorkCalendarUsable(workCalendar, resolvedAcademicYearId);
-		return workCalendar;
+		return (attendancePolicy, workCalendar);
 	}
 
 	private async Task<Guid> ResolveAcademicYearIdAsync(

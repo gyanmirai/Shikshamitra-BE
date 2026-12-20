@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Authorization;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -24,6 +26,16 @@ public class TakeAttendanceAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Add)]
 	public Task<TakeAttendanceSaveOutput> SaveDayAsync(TakeAttendanceSaveInput input) =>
 		saveWorkflow.SaveDayAsync(input);
+
+	internal async Task<List<PreparedTakeAttendanceEntry>> PrepareImportWritesAsync(
+		IReadOnlyCollection<(DateOnly Date, ParsedTakeAttendanceEntry Entry)> entries)
+	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Add);
+		return await saveWorkflow.PrepareWritesAsync(entries);
+	}
+
+	internal Task ApplyImportWritesAsync(IReadOnlyList<PreparedTakeAttendanceEntry> prepared) =>
+		saveWorkflow.ApplyWritesAsync(prepared);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Delete)]
 	public async Task LockDayAsync(string attendanceDate)

@@ -2,7 +2,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
+using ShikshaMitra.Academic.Timetable.Substitutions;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings;
 using Volo.Abp.Domain.Repositories;
@@ -13,6 +15,18 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class AttendanceAvailabilityWindowResolver(EmployeeShiftResolver shiftResolver)
 	: DomainService
 {
+	public static readonly Expression<Func<TeacherAvailability, bool>> HasReadableWindow =
+		row => row.SourceType != TeacherAvailabilitySource.Attendance || row.AttendanceWindowBasis == null ||
+			(row.AttendanceWindowBasis == TeacherAvailability.RecordedAttendanceWindowBasis && row.SourceEntityId.HasValue &&
+			 row.SourceEntityId != Guid.Empty && row.EndTime > row.StartTime);
+
+	public static bool UsesRecordedWindow(TeacherAvailability row) =>
+		row.SourceType == TeacherAvailabilitySource.Attendance && row.AttendanceWindowBasis.HasValue;
+
+	public static (TimeOnly Start, TimeOnly End)? GetRecordedWindow(TeacherAvailability row) =>
+		row.AttendanceWindowBasis == TeacherAvailability.RecordedAttendanceWindowBasis && row.SourceEntityId is Guid sourceId &&
+		sourceId != Guid.Empty && row.EndTime > row.StartTime ? (row.StartTime, row.EndTime) : null;
+
 	public async Task<(TimeOnly Start, TimeOnly End)> ResolveAsync(
 		Employee employee,
 		bool isFullDay,

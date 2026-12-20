@@ -6,11 +6,17 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.HR.Payroll.Statutory;
+using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Settings;
 using Shouldly;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.SettingManagement;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
@@ -32,6 +38,100 @@ public sealed class PayslipCorrectionEvidenceTestFactory : PayslipPostgresTestFa
 [Collection(ApiTestCollection.Name)]
 public class PayslipCorrectionEvidenceApi_Tests
 {
+	[PayslipCorrectionEvidenceFact]
+	public async Task Issued_correction_restores_frozen_school_clock_after_the_tenant_zone_changes()
+	{
+		using var factory = new PayslipCorrectionEvidenceTestFactory();
+		var workflow = new EsiPayrollWorkflowScenario(factory);
+		var api = workflow.Api;
+		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
+		await PayrollTestHelper.SetSchoolProfileForTestAsync(factory, "Synthetic Replay School", "Synthetic Road, Ahmedabad");
+		await workflow.ConfigureAsync(true);
+		var now = DateTime.UtcNow;
+		var month = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(-1);
+		var day = Enumerable.Range(0, 7).Select(offset => month.AddDays(offset)).First(date => date.DayOfWeek == DayOfWeek.Monday);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(api, "SyntheticFrozenClock", dateOfJoining: month);
+		await workflow.EnrollAsync(employee.Id, "1234567890");
+		await workflow.SaveCompensationAsync(employee.Id, month, "GROSS", 19999m);
+		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.ActivateAsync(employee.Id));
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(factory, employee.Id, factory.SeededShiftId, DateOnly.FromDateTime(month));
+		await workflow.SeedAttendanceAsync(employee.Id, month);
+		await SetZoneAsync("Asia/Kolkata");
+		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync("/api/hr/attendance/take-attendance/day/save", new
+		{
+			attendanceDate = day.ToString("yyyy-MM-dd"),
+			entries = new[] { new { employeeId = employee.Id, statusWire = "PRESENT",
+				inPunchEdit = new { operation = "replace", value = "09:07:30.123456" },
+				outPunchEdit = new { operation = "replace", value = "17:00:00" } } }
+		}, json));
+		var preview = await workflow.CalculateAsync(month);
+		await workflow.ReviewAsync(preview.Id, employee.Id, month);
+		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(preview.Id, employee.Id, month));
+		var issued = (await api.GetFromJsonAsync<List<PayslipDocumentDto>>(
+			$"/api/payroll/payslip-documents?employeeId={employee.Id}&monthYear={month:yyyy-MM}", json))!.Single();
+
+		await SetZoneAsync("Asia/Dubai");
+		var command = new StartPayslipCorrectionDto
+		{
+			DocumentId = issued.Id, IdempotencyKey = Guid.NewGuid(), Reason = "Restore synthetic original punch"
+		};
+		var open = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", command, json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(open);
+		var opened = await open.Content.ReadAsStringAsync();
+		var draft = JsonSerializer.Deserialize<PayslipCorrectionDto>(opened, json)!;
+		draft.AttendanceEvidenceVersion.ShouldBe(2);
+		var original = draft.Attendance.Single(row => row.Date == DateOnly.FromDateTime(day));
+		original.SchoolLocalTimeIn.ShouldBe("09:07:30.123456");
+		original.CanRestoreOriginalPunches.ShouldBeTrue();
+		var corrected = await EditAsync(draft, "replace", "09:02:11");
+		corrected.Attendance.Single(row => row.Date == original.Date).SchoolLocalTimeIn.ShouldBe("09:02:11");
+		var restored = await EditAsync(corrected, "restoreOriginal", null);
+		var restoredDay = restored.Attendance.Single(row => row.Date == original.Date);
+		restoredDay.SchoolLocalTimeIn.ShouldBe(original.SchoolLocalTimeIn);
+		restoredDay.TimeIn.ShouldBe(original.TimeIn);
+		restoredDay.TimeOut.ShouldBe(original.TimeOut);
+
+		var retry = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", command, json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(retry);
+		(await retry.Content.ReadAsStringAsync()).ShouldBe(opened);
+		var review = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/review",
+			new PayslipCorrectionActionDto { ConcurrencyStamp = restored.ConcurrencyStamp }, json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(review);
+		var reviewed = (await review.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
+		var apply = new PayslipCorrectionActionDto { ConcurrencyStamp = reviewed.ConcurrencyStamp };
+		var result = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/apply", apply, json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(result);
+		var applied = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/apply", apply, json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(applied);
+		(await applied.Content.ReadAsStringAsync()).ShouldBe(await result.Content.ReadAsStringAsync());
+
+		async Task<PayslipCorrectionDto> EditAsync(PayslipCorrectionDto current, string op, string? clock)
+		{
+			var input = clock is null ? (object)new { operation = op } : new { operation = op, value = clock };
+			var response = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{current.Id}/calculate", new
+			{
+				concurrencyStamp = current.ConcurrencyStamp,
+				attendanceEdits = new[] { new { date = original.Date, inPunchEdit = input, outPunchEdit = new { operation = "keep" } } }
+			}, json);
+			await EsiPayrollWorkflowScenario.RequireSuccess(response);
+			return (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
+		}
+
+		async Task SetZoneAsync(string zone)
+		{
+			using var scope = factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var settings = services.GetRequiredService<ISettingManager>();
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, "true", forceToSet: true);
+			await unit.CompleteAsync();
+		}
+	}
+
 	[PayslipCorrectionEvidenceFact]
 	public async Task Reissued_coverage_evidence_invalidates_later_payroll_and_preserves_other_contribution_periods()
 	{

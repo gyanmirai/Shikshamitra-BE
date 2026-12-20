@@ -21,6 +21,7 @@ public class PayslipCorrectionConfiguration : IEntityTypeConfiguration<PayslipCo
 		builder.Property(x => x.SettlementMonth).HasMaxLength(7);
 		builder.Property(x => x.Status).IsRequired().HasMaxLength(20);
 		builder.Property(x => x.OriginalSnapshotJson).IsRequired().HasColumnType("jsonb");
+		builder.Property(x => x.OriginalAttendanceEvidenceJson).HasColumnType("jsonb");
 		builder.Property(x => x.AttendanceJson).IsRequired().HasColumnType("jsonb");
 		builder.Property(x => x.CandidateJson).HasColumnType("jsonb");
 		builder.HasOne<PayslipDocument>().WithMany().HasForeignKey(x => x.SourceDocumentId).OnDelete(DeleteBehavior.Restrict);

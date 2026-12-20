@@ -17,7 +17,8 @@ public class LeaveManagementAppService(
 	LeaveRequestCreationWorkflow creationWorkflow,
 	LeaveRequestActionWorkflow actionWorkflow,
 	LeaveAttachmentReader attachmentReader,
-	LeaveManagementExportService exportService)
+	LeaveManagementExportService exportService,
+	LeaveShiftCoverageService shiftCoverage)
 	: ApplicationService, ILeaveManagementAppService
 {
 	public Task<PagedLeaveManagementResultDto> GetListAsync(LeaveManagementGetListInput input) =>
@@ -29,13 +30,18 @@ public class LeaveManagementAppService(
 	public Task<LeaveRequestDetailsDto> GetAsync(Guid leaveRequestId) =>
 		leaveManagementReader.GetAsync(leaveRequestId);
 
-	public async Task<LeaveRequestDetailsDto> GetMyAsync(Guid leaveRequestId)
-	{
-		var actorEmployeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
-		var details = await leaveManagementReader.GetAsync(leaveRequestId);
-		LeaveActorAccessService.EnsureLeaveBelongsToActor(details.EmployeeId, actorEmployeeId);
-		return details;
-	}
+	public Task<LeaveRequestDetailsDto> GetMyAsync(Guid leaveRequestId) =>
+		leaveManagementReader.GetAsync(leaveRequestId, selfService: true);
+
+	public Task<LeaveHalfDayCapabilityDto> GetHalfDayCapabilityAsync(Guid? employeeId, bool selfService) =>
+		shiftCoverage.GetCapabilityAsync(employeeId, selfService);
+
+	public Task<LeaveHalfDayPreviewDto> GetHalfDayPreviewAsync(
+		Guid academicYearId, DateOnly date, string shiftHalf, Guid? employeeId, bool selfService) =>
+		shiftCoverage.GetCreatePreviewAsync(academicYearId, date, shiftHalf, employeeId, selfService);
+
+	public Task<LeaveHalfDayPreviewDto> GetApprovalHalfDayPreviewAsync(Guid leaveRequestId) =>
+		shiftCoverage.GetApprovalPreviewAsync(leaveRequestId);
 
 	public Task<LeaveRequestCreatedDto> CreateAsync(Guid academicYearId, LeaveRequestCreateDto input) =>
 		CreateAsync(academicYearId, input, attachment: null);
@@ -43,24 +49,11 @@ public class LeaveManagementAppService(
 	public Task<LeaveRequestCreatedDto> CreateMyAsync(Guid academicYearId, LeaveRequestCreateDto input) =>
 		CreateMyAsync(academicYearId, input, attachment: null);
 
-	public async Task<LeaveRequestCreatedDto> CreateMyAsync(
+	public Task<LeaveRequestCreatedDto> CreateMyAsync(
 		Guid academicYearId,
 		LeaveRequestCreateDto input,
-		object? attachment)
-	{
-		var actorEmployeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
-		var selfRequest = new LeaveRequestCreateDto
-		{
-			ForEmployeeId = actorEmployeeId,
-			PaidType = input.PaidType,
-			StartDate = input.StartDate,
-			EndDate = input.EndDate,
-			HalfDay = input.HalfDay,
-			HalfDaySession = input.HalfDaySession,
-			Reason = input.Reason
-		};
-		return await CreateAsync(academicYearId, selfRequest, attachment);
-	}
+		object? attachment) =>
+		creationWorkflow.CreateAsync(academicYearId, input, attachment, selfService: true);
 
 	public Task<LeaveRequestCreatedDto> CreateAsync(
 		Guid academicYearId,
@@ -69,7 +62,7 @@ public class LeaveManagementAppService(
 		creationWorkflow.CreateAsync(academicYearId, input, attachment);
 
 	public Task<LeaveActionResultDto> ApproveAsync(Guid leaveRequestId, LeaveApprovalRequestDto? input) =>
-		actionWorkflow.ApproveAsync(leaveRequestId);
+		actionWorkflow.ApproveAsync(leaveRequestId, input);
 
 	public Task<LeaveActionResultDto> RejectAsync(Guid leaveRequestId, LeaveRejectionRequestDto input) =>
 		actionWorkflow.RejectAsync(leaveRequestId, input);

@@ -134,12 +134,15 @@ public partial class PayrollPreviewBackgroundJob(
 							throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 					});
 				var ids = scoped.Select(x => x.Id).ToHashSet();
-				var items = (await snapshots.GetByMonthAsync(internalMonth, trackChanges: false))
-					.Where(x => ids.Contains(x.EmployeeId)).Select(PayrollRunProjection.ToItem).ToList();
+				var persisted = (await snapshots.GetByMonthAsync(internalMonth, trackChanges: false))
+					.Where(x => ids.Contains(x.EmployeeId)).ToDictionary(row => row.EmployeeId);
+				var items = persisted.Values.Select(PayrollRunProjection.ToItem).ToList();
 				if (items.Count != ids.Count) throw new BusinessException(HRErrorCodes.PayrollPreviewFailed);
 				await results.InsertManyAsync(items.Select(item => new PayrollPreviewEmployee(Guid.NewGuid(), tenant.Id,
 					run.Id, item.EmployeeId, item.EmployeeName, item.EmployeeIdentifier, JsonSerializer.Serialize(item),
-					(decimal) item.PayableDays, (decimal) item.NetPay, (decimal?) item.NetPayDelta, item.IssueCodes.ToArray())), autoSave: true);
+					(decimal) item.PayableDays, (decimal) item.NetPay, (decimal?) item.NetPayDelta, item.IssueCodes.ToArray(),
+					persisted[item.EmployeeId].CorrectionBasisVersion,
+					FrozenPayrollAttendanceBasis.SnapshotDigest(persisted[item.EmployeeId]))), autoSave: true);
 				if (await revisions.LockAsync() != run.InputRevision) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 				await checkLease();
 				var current = await runs.GetAsync(run.Id);

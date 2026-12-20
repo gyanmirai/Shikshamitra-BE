@@ -36,18 +36,22 @@ internal static class PayrollLateArrivalDeductionCalculator
 			return null;
 		}
 
-		var effectiveTrigger = Math.Max(
-			policy.MaxLateAllowedPerMonth + 1,
-			policy.PenaltyCountThreshold > 0 ? policy.PenaltyCountThreshold : 1);
 		var lateDates = attendanceRecords
 			.Where(x =>
 				x.AttendanceDate.Year == year &&
 				x.AttendanceDate.Month == month &&
-				x.TimeIn.HasValue &&
-				IsLateArrival(x.TimeIn.Value, shift.Require(x.AttendanceDate), policy.GraceTime))
+				IsLateArrival(x, shift, policy.GraceTime))
 			.OrderBy(x => x.AttendanceDate)
 			.Select(x => x.AttendanceDate)
 			.ToList();
+		return CalculateFromDates(internalMonthYear, employee.Id, lateDates, policy.PenaltyDeductionAmount.Value,
+			policy.MaxLateAllowedPerMonth, policy.PenaltyCountThreshold);
+	}
+
+	internal static PayrollLateArrivalDeductionCalculation? CalculateFromDates(string month, Guid employeeId,
+		IReadOnlyList<DateOnly> lateDates, decimal deductionAmount, int allowed, int threshold)
+	{
+		var effectiveTrigger = Math.Max(allowed + 1, Math.Max(1, threshold));
 		var chargedCount = Math.Max(0, lateDates.Count - effectiveTrigger + 1);
 		if (chargedCount == 0)
 		{
@@ -55,7 +59,7 @@ internal static class PayrollLateArrivalDeductionCalculator
 		}
 
 		var amountPerLate = Math.Round(
-			policy.PenaltyDeductionAmount.Value,
+			deductionAmount,
 			2,
 			MidpointRounding.AwayFromZero);
 		var amount = Math.Round(chargedCount * amountPerLate, 2, MidpointRounding.AwayFromZero);
@@ -75,16 +79,26 @@ internal static class PayrollLateArrivalDeductionCalculator
 			string.Join(", ", chargedDates));
 
 		return new PayrollLateArrivalDeductionCalculation(
-			employee.Id,
+			employeeId,
 			amount,
 			description,
-			CreateSourceId(internalMonthYear, employee.Id));
+			CreateSourceId(month, employeeId));
 	}
 
 	internal static bool IsLateArrival(DateTimeOffset timeIn, EmployeeShiftAssignment shift, int graceTime) =>
 		// Attendance's HH:mm contract stores clock values at offset zero. Npgsql's legacy reader
 		// can return the same instant in the server's local offset; that must not add a late penalty.
 		(timeIn.UtcDateTime.TimeOfDay - shift.StartTime.ToTimeSpan()).TotalMinutes > graceTime;
+
+	internal static bool IsLateArrival(EmployeeAttendance row, EmployeeWorkSchedule shift, int graceTime)
+	{
+		if (row.AcceptedHalfDayLeaveId.HasValue || row.AcceptedHalfDayCaptureMode.HasValue)
+			return row.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.Timed &&
+				row.SchoolLocalTimeIn is TimeOnly arrival && row.SchoolLocalTimeOut is TimeOnly departure &&
+				row.ResolvedPunchInUtc is DateTimeOffset instant && row.ResolvedPunchOutUtc > instant && departure > arrival &&
+				row.AcceptedExpectedWorkStart is TimeOnly start && (arrival - start).TotalMinutes > graceTime;
+		return row.TimeIn is DateTimeOffset timeIn && IsLateArrival(timeIn, shift.Require(row.AttendanceDate), graceTime);
+	}
 
 	private static Guid CreateSourceId(string internalMonthYear, Guid employeeId)
 	{

@@ -26,6 +26,12 @@ internal sealed class LeaveManagementPageRow
 	public required DateOnly EndDateOnly { get; init; }
 	public required bool HalfDay { get; init; }
 	public required LeaveHalfDaySession? HalfDaySession { get; init; }
+	public LeaveShiftHalf? ShiftHalf { get; init; }
+	public TimeOnly? ApprovedLeaveStart { get; init; }
+	public TimeOnly? ApprovedLeaveEnd { get; init; }
+	public TimeOnly? ApprovedExpectedWorkStart { get; init; }
+	public TimeOnly? ApprovedExpectedWorkEnd { get; init; }
+	public string? ApprovedSchoolTimeZoneId { get; init; }
 	public required decimal ApprovedLeaveUnits { get; init; }
 	public required string? Description { get; init; }
 	public required string? RejectionReason { get; init; }
@@ -54,6 +60,12 @@ internal static class LeaveManagementProjection
 			EndDateOnly = x.EndDateOnly,
 			HalfDay = x.HalfDay,
 			HalfDaySession = x.HalfDaySession,
+			ShiftHalf = x.ShiftHalf,
+			ApprovedLeaveStart = x.ApprovedLeaveStart,
+			ApprovedLeaveEnd = x.ApprovedLeaveEnd,
+			ApprovedExpectedWorkStart = x.ApprovedExpectedWorkStart,
+			ApprovedExpectedWorkEnd = x.ApprovedExpectedWorkEnd,
+			ApprovedSchoolTimeZoneId = x.ApprovedSchoolTimeZoneId,
 			ApprovedLeaveUnits = x.ApprovedLeaveUnits,
 			Description = x.Description,
 			RejectionReason = x.RejectionReason,
@@ -65,7 +77,7 @@ internal static class LeaveManagementProjection
 		LeaveManagementPageRow leave,
 		(string Name, string? EmployeeCode) submitter,
 		LeaveManagementUnits units) =>
-		new()
+		WithShiftCoverage(new LeaveManagementDto
 		{
 			Id = leave.Id,
 			PublicId = leave.PublicId,
@@ -86,7 +98,7 @@ internal static class LeaveManagementProjection
 			Description = leave.Description ?? "",
 			Remarks = leave.RejectionReason,
 			Status = ToApiStatus(leave.Status)
-		};
+		}, leave);
 
 	public static LeaveManagementCalendarItemDto ToCalendarItemDto(
 		LeaveManagementPageRow leave,
@@ -100,7 +112,7 @@ internal static class LeaveManagementProjection
 			mediumStage = resolvedMediumStage;
 		}
 
-		return new LeaveManagementCalendarItemDto
+		return WithShiftCoverage(new LeaveManagementCalendarItemDto
 		{
 			MediumStageId = mediumStage?.MediumStageId,
 			Id = leave.Id,
@@ -117,14 +129,14 @@ internal static class LeaveManagementProjection
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
 			Status = ToApiStatus(leave.Status),
 			MediumStageName = mediumStage?.MediumStageName ?? string.Empty
-		};
+		}, leave);
 	}
 
 	public static LeaveRequestDetailsDto ToDetailsDto(
 		LeaveManagementPageRow leave,
 		(string Name, string? EmployeeCode) submitter,
 		LeaveManagementUnits units) =>
-		new()
+		WithShiftCoverage(new LeaveRequestDetailsDto
 		{
 			Id = leave.Id,
 			PublicId = leave.PublicId,
@@ -147,7 +159,18 @@ internal static class LeaveManagementProjection
 			AttachmentUrl = leave.HasAttachment ? $"/api/leave-management/{leave.Id}/attachment" : null,
 			Remarks = leave.RejectionReason,
 			Status = ToApiStatus(leave.Status)
-		};
+		}, leave);
+
+	private static T WithShiftCoverage<T>(T result, LeaveManagementPageRow leave) where T : LeaveShiftCoverageDto
+	{
+		result.ShiftHalf = LeaveShiftCoverageService.FormatHalf(leave.ShiftHalf);
+		result.ApprovedLeaveStart = LeaveShiftCoverageService.FormatClock(leave.ApprovedLeaveStart);
+		result.ApprovedLeaveEnd = LeaveShiftCoverageService.FormatClock(leave.ApprovedLeaveEnd);
+		result.ApprovedExpectedWorkStart = LeaveShiftCoverageService.FormatClock(leave.ApprovedExpectedWorkStart);
+		result.ApprovedExpectedWorkEnd = LeaveShiftCoverageService.FormatClock(leave.ApprovedExpectedWorkEnd);
+		result.ApprovedSchoolTimeZoneId = leave.ApprovedSchoolTimeZoneId;
+		return result;
+	}
 
 	private static string ToApiStatus(EmployeeLeaveStatusType status) => status.ToString().ToUpperInvariant();
 

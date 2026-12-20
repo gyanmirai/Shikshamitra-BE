@@ -42,6 +42,7 @@ public class TeacherAvailabilityConfiguration : IEntityTypeConfiguration<Teacher
         builder.Property(x => x.TeacherName).HasMaxLength(256);
         builder.Property(x => x.DepartmentName).HasMaxLength(256);
         builder.Property(x => x.Reason).HasMaxLength(1000);
+        builder.Property(x => x.AttendanceWindowBasis).IsRequired(false);
         builder.Property(x => x.AttachmentName).HasMaxLength(512);
         builder.Property(x => x.Remarks).HasMaxLength(2000);
     }

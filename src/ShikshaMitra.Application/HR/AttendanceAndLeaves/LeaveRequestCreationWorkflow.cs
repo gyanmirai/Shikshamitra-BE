@@ -3,6 +3,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using System;
 using System.Threading.Tasks;
@@ -20,13 +21,16 @@ public class LeaveRequestCreationWorkflow(
 	LeaveValidationService leaveValidationService,
 	IAcademicYearRepository academicYearRepository,
 	IPayrollInputRevisionStore payrollFence,
-	LeaveActorAccessService leaveActorAccessService)
+	LeaveActorAccessService leaveActorAccessService,
+	IEmployeeShiftWriteFence shiftFence,
+	LeaveShiftCoverageService shiftCoverage)
 	: ApplicationService
 {
 	public async Task<LeaveRequestCreatedDto> CreateAsync(
 		Guid academicYearId,
 		LeaveRequestCreateDto input,
-		object? attachment)
+		object? attachment,
+		bool selfService = false)
 	{
 		var academicYear = await academicYearRepository.FindAsync(academicYearId)
 			?? throw new EntityNotFoundException(typeof(AcademicYear), academicYearId);
@@ -38,17 +42,41 @@ public class LeaveRequestCreationWorkflow(
 			throw new BusinessException(HRErrorCodes.LeaveDatesOutsideAcademicYear);
 		}
 
-		var actorContext = await leaveActorAccessService.ResolveContextAsync();
+		await payrollFence.LockAsync();
+		var enabled = input.HalfDay && CurrentTenant.Id.HasValue && await shiftCoverage.IsEnabledAsync();
+		var marked = enabled || input.ShiftHalf is not null || input.ConfirmedSchoolTimeZoneId is not null ||
+			input.ConfirmedLeaveStart is not null || input.ConfirmedLeaveEnd is not null ||
+			input.ConfirmedExpectedWorkStart is not null || input.ConfirmedExpectedWorkEnd is not null;
+		Guid targetEmployeeId;
+		bool enforceEmployeeTimingRules;
+		HalfDayLeaveWindowResolver.Window? approvedWindow = null;
+		LeaveShiftHalf? shiftHalf = null;
+		if (marked)
+		{
+			targetEmployeeId = await leaveActorAccessService.ResolveMarkedCreateTargetAsync(input.ForEmployeeId, selfService);
+			if (!input.HalfDay || input.HalfDaySession.HasValue && input.ShiftHalf is not null || start != end)
+				throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
+			if (!enabled)
+				throw new BusinessException(HRErrorCodes.LeaveHalfDayWritesDisabled);
+			if (string.IsNullOrWhiteSpace(input.ShiftHalf))
+				throw new BusinessException(HRErrorCodes.LeaveHalfDayClientRefreshRequired);
 
-		var targetEmployeeId = input.ForEmployeeId
-			?? actorContext.ActorEmployeeId
-			?? throw new BusinessException(HRErrorCodes.LeaveTargetEmployeeRequired);
-
-		await leaveActorAccessService.EnsureMayCreateLeaveOnBehalfAsync(targetEmployeeId, actorContext);
-		var isExplicitOnBehalfRequest = input.ForEmployeeId.HasValue &&
-			(!actorContext.ActorEmployeeId.HasValue ||
-			input.ForEmployeeId.Value != actorContext.ActorEmployeeId.Value);
-		var enforceEmployeeTimingRules = !isExplicitOnBehalfRequest;
+			shiftHalf = LeaveShiftCoverageService.ParseHalf(input.ShiftHalf);
+			await shiftFence.LockAsync(targetEmployeeId);
+			var date = DateOnly.FromDateTime(start);
+			LeaveShiftCoverageService.EnsureConfirmationFields(input, date);
+			approvedWindow = await shiftCoverage.ResolveAsync(targetEmployeeId, date, shiftHalf.Value);
+			LeaveShiftCoverageService.Confirm(approvedWindow, input, date);
+			enforceEmployeeTimingRules = selfService || targetEmployeeId == await leaveActorAccessService.FindMarkedSelfEmployeeIdAsync();
+		}
+		else
+		{
+			var actorContext = await leaveActorAccessService.ResolveContextAsync();
+			targetEmployeeId = (selfService ? actorContext.ActorEmployeeId : input.ForEmployeeId ?? actorContext.ActorEmployeeId)
+				?? throw new BusinessException(selfService ? HRErrorCodes.LeaveEmployeeNotFound : HRErrorCodes.LeaveTargetEmployeeRequired);
+			await leaveActorAccessService.EnsureMayCreateLeaveOnBehalfAsync(targetEmployeeId, actorContext);
+			enforceEmployeeTimingRules = selfService || !input.ForEmployeeId.HasValue || input.ForEmployeeId == actorContext.ActorEmployeeId;
+		}
 
 		var targetEmployee = await employeeRepository.FindAsync(targetEmployeeId)
 			?? throw new EntityNotFoundException(typeof(Employee), targetEmployeeId);
@@ -66,8 +94,6 @@ public class LeaveRequestCreationWorkflow(
 		var paidType = LeavePolicyProjection.ParsePaidType(input.PaidType!);
 
 		var attachmentBytes = await LeaveAttachmentProcessor.ExtractAttachmentBytesAsync(attachment);
-
-		await payrollFence.LockAsync();
 		var resolved = await leaveValidationService.ValidateLeaveRequestAsync(
 			targetEmployee.Id,
 			paidType,
@@ -89,7 +115,9 @@ public class LeaveRequestCreationWorkflow(
 			input.HalfDay,
 			autoApprove: !resolved.Rule.RequiresApproval,
 			approvedLeaveUnits: resolved.RequestedUnits,
-			halfDaySession: input.HalfDaySession);
+			halfDaySession: input.HalfDaySession,
+			shiftHalf: shiftHalf,
+			approvedWindow: approvedWindow);
 
 		if (attachmentBytes is { Length: > 0 })
 		{

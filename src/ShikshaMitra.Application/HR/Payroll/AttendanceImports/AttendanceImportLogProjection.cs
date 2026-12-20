@@ -11,6 +11,8 @@ internal static class AttendanceImportLogProjection
 		IReadOnlySet<string> finalizedMonthLookup)
 	{
 		var entity = access.Batch;
+		var visible = access.VisibleCounts;
+		int? valid = visible is null ? null : visible.Created + visible.Replaced;
 		var isPayrollLocked = entity.Status == AttendanceImportBatchStatus.Confirmed &&
 			!string.IsNullOrWhiteSpace(entity.PayrollMonthYear) &&
 			finalizedMonthLookup.Contains(entity.PayrollMonthYear!);
@@ -33,17 +35,17 @@ internal static class AttendanceImportLogProjection
 			ImportedAt = entity.ImportedAt,
 			Status = status,
 			PayrollMonth = entity.PayrollMonth ?? PayrollMonthNormalizer.ToApiMonthYear(entity.PayrollMonthYear),
-			TotalRows = entity.TotalRows,
-			ValidRows = entity.ValidRows,
-			InvalidRows = entity.InvalidRows,
-			CreateCount = entity.CreateCount,
-			ReplaceCount = entity.ReplaceCount,
-			ProcessedRows = entity.ProcessedRows,
-			CreatedCount = entity.CreatedCount,
-			ReplacedCount = entity.ReplacedCount,
+			TotalRows = visible?.Total ?? entity.TotalRows,
+			ValidRows = valid ?? entity.ValidRows,
+			InvalidRows = visible?.Total - valid ?? entity.InvalidRows,
+			CreateCount = visible?.Created ?? entity.CreateCount,
+			ReplaceCount = visible?.Replaced ?? entity.ReplaceCount,
+			ProcessedRows = valid ?? entity.ProcessedRows,
+			CreatedCount = visible?.Created ?? entity.CreatedCount,
+			ReplacedCount = visible?.Replaced ?? entity.ReplacedCount,
 			HasFullBatchScope = access.HasFullBatchScope,
 			CanDownloadFile = access.CanDownloadFile,
-			CanOpen = entity.TotalRows > 0,
+			CanOpen = (visible?.Total ?? entity.TotalRows) > 0,
 			RunSource = entity.RunSource,
 			ExternalCorrelationId = entity.ExternalCorrelationId,
 			IntegrationProvider = entity.IntegrationProvider,
@@ -88,12 +90,12 @@ internal static class AttendanceImportLogProjection
 		};
 	}
 
-	public static AttendanceImportRowDto ToRowDto(AttendanceImportRow row, Dictionary<string, Guid> employeeLookup)
+	public static AttendanceImportRowDto ToRowDto(AttendanceImportRow row, Guid? resolvedEmployeeId, AttendanceImportBatch batch)
 	{
-		var resolvedEmployeeId = TryResolveEmployeeId(row.EmployeeCode, employeeLookup);
 		var statusCode = TryNormalizeStatusCode(row.Status, out var normalizedWarning);
 		var warnings = row.Warnings.ToList();
-		if (!resolvedEmployeeId.HasValue && !string.IsNullOrWhiteSpace(row.EmployeeCode))
+		if (!resolvedEmployeeId.HasValue && batch.RunSource != AttendanceImportRunSource.Integration &&
+			!string.IsNullOrWhiteSpace(row.EmployeeCode))
 		{
 			warnings.Add($"Unable to resolve employeeId for staff code '{row.EmployeeCode}'.");
 		}
@@ -107,6 +109,9 @@ internal static class AttendanceImportLogProjection
 		{
 			Id = row.Id,
 			EmployeeId = resolvedEmployeeId,
+			CanEditAttendance = resolvedEmployeeId.HasValue && batch.Status == AttendanceImportBatchStatus.Confirmed && !batch.IsBatchLocked,
+			EditUnavailableReason = batch.RunSource == AttendanceImportRunSource.Integration && !resolvedEmployeeId.HasValue
+				? "employeeIdentityUnavailable" : null,
 			RowNumber = row.RowNumber,
 			Action = row.Action,
 			AttendanceDate = row.AttendanceDate,

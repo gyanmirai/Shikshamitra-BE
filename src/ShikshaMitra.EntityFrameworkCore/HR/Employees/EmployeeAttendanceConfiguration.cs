@@ -39,6 +39,14 @@ public class EmployeeAttendanceConfiguration : IEntityTypeConfiguration<Employee
 			.IsRequired(false)
 			.HasColumnType("timestamptz");
 
+		builder.Property(e => e.SchoolLocalTimeIn).HasColumnType("time without time zone");
+		builder.Property(e => e.SchoolLocalTimeOut).HasColumnType("time without time zone");
+		builder.Property(e => e.ResolvedPunchInUtc).HasColumnType("timestamptz");
+		builder.Property(e => e.ResolvedPunchOutUtc).HasColumnType("timestamptz");
+		builder.Property(e => e.AcceptedExpectedWorkStart).HasColumnType("time without time zone");
+		builder.Property(e => e.AcceptedExpectedWorkEnd).HasColumnType("time without time zone");
+		builder.Property(e => e.PayrollFactsChangedAt).HasColumnType("timestamptz");
+
 		builder.Property(e => e.Remarks)
 			.HasMaxLength(512);
 

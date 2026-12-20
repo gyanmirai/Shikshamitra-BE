@@ -9,7 +9,8 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPayrollInputRevisionStore revisions,
-	IRepository<PayrollRunReview, Guid> reviews, IRepository<PayrollPreviewEmployee, Guid> employees) : ITransientDependency
+	IRepository<PayrollRunReview, Guid> reviews, IRepository<PayrollPreviewEmployee, Guid> employees,
+	PayrollRunSnapshotStore snapshots) : ITransientDependency
 {
 	public async Task EnsureCurrentAsync(Guid previewRunId, string month, Guid? academicYearId, IReadOnlyCollection<Guid>? employeeIds)
 	{
@@ -23,8 +24,13 @@ public class PayrollPreviewReviewGuard(PayrollPreviewRunAppService previews, IPa
 			!await previews.IsLatestCompletedRunAsync(run))
 			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var ids = employeeIds.Distinct().ToList();
-		if (await employees.CountAsync(x => x.RunId == previewRunId && ids.Contains(x.EmployeeId)) != ids.Count)
+		var saved = await employees.GetListAsync(x => x.RunId == previewRunId && ids.Contains(x.EmployeeId));
+		if (saved.Count != ids.Count)
 			throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
+		var active = (await snapshots.GetForEmployeesAsync(run.Month, ids.ToArray())).ToDictionary(row => row.EmployeeId);
+		if (saved.Any(row => !active.TryGetValue(row.EmployeeId, out var snapshot) ||
+			!FrozenPayrollAttendanceBasis.MatchesPreview(row, snapshot, revision)))
+			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 	}
 
 	public async Task EnsureReviewedAsync(Guid previewRunId, IReadOnlyCollection<Guid> employeeIds)

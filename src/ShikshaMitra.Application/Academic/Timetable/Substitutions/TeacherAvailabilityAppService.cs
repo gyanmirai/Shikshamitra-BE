@@ -46,7 +46,8 @@ public partial class TeacherAvailabilityAppService(
             ? null
             : await GetVisibleTeachersAsync();
 
-        var filtered = (await availabilityRepository.GetQueryableAsync()).Where(x => !x.IsCancelled);
+        var filtered = (await availabilityRepository.GetQueryableAsync()).Where(x => !x.IsCancelled)
+            .Where(AttendanceAvailabilityWindowResolver.HasReadableWindow);
 
         if (visibility != null)
         {
@@ -86,9 +87,10 @@ public partial class TeacherAvailabilityAppService(
         var max = input.MaxResultCount <= 0 ? 50 : input.MaxResultCount;
 
         var pageRows = await AsyncExecuter.ToListAsync(filtered.OrderBy(x => x.AvailabilityDate)
-            .ThenBy(x => x.StartTime).Skip(input.SkipCount).Take(max));
+            .ThenBy(x => x.StartTime).ThenBy(x => x.Id).Skip(input.SkipCount).Take(max));
         var employees = await LoadPageCoverageEmployeesAsync(pageRows);
-        var attendanceRows = pageRows.Where(row => row.SourceType == TeacherAvailabilitySource.Attendance).ToList();
+        var attendanceRows = pageRows.Where(row => row.SourceType == TeacherAvailabilitySource.Attendance &&
+            row.AttendanceWindowBasis == null).ToList();
         var attendanceIds = attendanceRows.Where(row => row.TeacherId.HasValue).Select(row => row.TeacherId!.Value).ToHashSet();
         var attendanceNames = attendanceRows.Where(row => !row.TeacherId.HasValue).Select(row => row.TeacherName)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -103,12 +105,17 @@ public partial class TeacherAvailabilityAppService(
             var employee = ResolveEmployeeByTeacherReference(attendanceEmployees, row.TeacherId, row.TeacherName);
             var assignment = shifts.SingleOrDefault(x => x.EmployeeId == employee?.Id && x.Covers(DateOnly.FromDateTime(row.AvailabilityDate)));
             var shift = assignment == null ? null : EmployeeShiftResolver.Snapshot(assignment);
-            var window = row.SourceType == TeacherAvailabilitySource.Attendance
-                ? AttendanceAvailabilityWindowResolver.Resolve(shift, row.IsFullDay, row.StartTime, row.EndTime)
-                : (row.StartTime, row.EndTime);
+            var isRecorded = AttendanceAvailabilityWindowResolver.UsesRecordedWindow(row);
+            var window = isRecorded
+                ? AttendanceAvailabilityWindowResolver.GetRecordedWindow(row)!.Value
+                : row.SourceType == TeacherAvailabilitySource.Attendance
+                    ? AttendanceAvailabilityWindowResolver.Resolve(shift, row.IsFullDay, row.StartTime, row.EndTime)
+                    : (row.StartTime, row.EndTime);
             var dto = Map(row);
-            dto.StartTime = window.Item1.ToString("HH:mm");
-            dto.EndTime = window.Item2.ToString("HH:mm");
+            dto.StartTime = window.Item1.ToString(isRecorded ? "HH:mm:ss" : "HH:mm");
+            dto.EndTime = window.Item2.ToString(isRecorded ? "HH:mm:ss" : "HH:mm");
+            if (isRecorded)
+                dto.IsFullDay = false;
             dtoRows.Add(dto);
         }
         await ApplyPageCoverageAsync(pageRows, dtoRows, employees);

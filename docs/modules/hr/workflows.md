@@ -59,6 +59,17 @@ Employee workflows create and maintain staff records:
 
 ## Attendance workflows
 
+The HR attendance register resolves the employee's continuous assigned shift for each date.
+On reopening the register, it reads the latest scoped punches and approved leave to calculate expected work, scheduled overlap and full missed time above the applicable grace.
+A missing or unverifiable punch leaves the total unknown.
+The register preserves accepted school-local clocks separately from historical timestamps.
+The single, bulk and confirmed import-log correction paths accept independent Keep, Replace and Clear operations for accepted punches.
+An existing remarks-only change preserves payroll facts and the accepted attendance evidence.
+
+Keep new canonical punches and shift-relative half-day writes off during deployment.
+Only an authorized host operator can change the tenant settings, with a recorded reason and current-value check.
+Existing accepted records continue to use their saved evidence when new writes are off.
+
 Attendance workflows create payroll-relevant facts:
 
 | Workflow | Main steps | Validation focus |
@@ -83,6 +94,11 @@ An abandoned preview leaves the filename available for a new upload.
 Confirmation rechecks uniqueness under the payroll write fence and rejects the entire import if an affected attendance record, capture mode, or staff eligibility changed after preview.
 
 ## Leave workflows
+
+Shift-relative half-day requests use one choice of First half or Second half.
+HR reviews the exact leave hours and remaining work hours before approving, and Academic uses those saved hours.
+A later shift change preserves the approved interval and can require attendance review before payroll lock.
+Pending legacy half-day requests retain their existing approval flow.
 
 Leave workflows use policy rules and affect payroll:
 
@@ -117,6 +133,11 @@ Draft previews and refreshes preserve the active payroll input revision.
 Finalizing settlement items advances the revision so payroll recalculates with the posted outcomes.
 
 ## Payroll workflows
+
+Payroll lock blocks affected selected employees when the register reports an approved leave coverage conflict.
+Issuance uses the reviewed snapshot and preserves required version 2 attendance evidence with the original document.
+Version 2 correction can restore either original punch independently and recalculates from the frozen source-month attendance inputs.
+Command receipts retain the originally committed result for exact authorized retries.
 
 ### Payroll review activity
 

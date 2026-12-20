@@ -1,114 +1,96 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR;
-using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
+using Microsoft.AspNetCore.Authorization;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
-using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Authorization;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 [RemoteService(false)]
 public class AttendanceImportRowsSaveWorkflow(
-	IRepository<AttendanceImportRow, Guid> attendanceImportRowRepository,
 	ISalarySlipRepository salarySlipRepository,
-	ITakeAttendanceAppService takeAttendanceAppService,
+	TakeAttendanceAppService takeAttendanceAppService,
 	AttendanceImportEmployeeResolver employeeResolver,
-	AttendanceImportSaveEntryNormalizer saveEntryNormalizer,
 	AttendanceImportLogAccessService accessService)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<AttendanceImportRowsSaveOutput> SaveRowsAsync(Guid importId, AttendanceImportRowsSaveInput input)
 	{
 		if (input.Entries == null || input.Entries.Count == 0)
-		{
 			throw new BusinessException(HRErrorCodes.TakeAttendanceEmptyEntries);
-		}
-
-		if (input.Entries.Select(x => x.RowId).Distinct().Count() != input.Entries.Count)
-		{
+		var requested = input.Entries.Select(entry => entry.RowId).Distinct().ToList();
+		if (requested.Count != input.Entries.Count)
 			throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch)
 				.WithData("reason", "Duplicate import row ids are not allowed.");
-		}
 
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.Add);
+		var visibleBatch = (await accessService.GetVisibleBatchAsync(importId)).Batch;
+		await ResolveRowsAsync(visibleBatch);
 		var batch = await accessService.GetBatchForUpdateAsync(importId, requireWholeBatch: false);
 		if (batch.RunSource == AttendanceImportRunSource.FileUpload && batch.Status != AttendanceImportBatchStatus.Confirmed)
 			throw new BusinessException(HRErrorCodes.AttendanceImportConfirmationRequired);
-
 		if (batch.IsBatchLocked)
-		{
 			throw new BusinessException(HRErrorCodes.AttendanceImportBatchLocked);
-		}
-
 		if (!string.IsNullOrWhiteSpace(batch.PayrollMonthYear) &&
-		    await salarySlipRepository.HasFinalizedSlipsForMonthAsync(batch.PayrollMonthYear!))
-		{
+			await salarySlipRepository.HasFinalizedSlipsForMonthAsync(batch.PayrollMonthYear))
 			throw new BusinessException(HRErrorCodes.AttendanceImportPayrollLocked);
-		}
 
-		var requestedRowIds = input.Entries.Select(x => x.RowId).ToList();
-		var rowsQuery = await accessService.GetVisibleRowsAsync(importId);
-		rowsQuery = rowsQuery.Where(x => requestedRowIds.Contains(x.Id));
-
-		var importRows = await AsyncExecuter.ToListAsync(rowsQuery);
-		if (importRows.Count != requestedRowIds.Count)
-		{
-			throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch);
-		}
-
-		var employeeLookup = await employeeResolver.BuildLookupByCodeAsync(importRows);
-		var rowLookup = importRows.ToDictionary(x => x.Id);
-		var normalizedEntries = await saveEntryNormalizer.NormalizeAsync(input.Entries, rowLookup, employeeLookup);
-
-		if (normalizedEntries
-		    .Select(x => $"{x.EmployeeId:N}|{x.AttendanceDate:yyyy-MM-dd}")
-		    .Distinct(StringComparer.OrdinalIgnoreCase)
-		    .Count() != normalizedEntries.Count)
-		{
+		var (entries, _) = await ResolveRowsAsync(batch);
+		if (entries.Select(item => (item.Entry.EmployeeId, item.AttendanceDate)).Distinct().Count() != entries.Count)
 			throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch)
 				.WithData("reason", "Duplicate staff/date entries are not allowed.");
-		}
-
-		var upsertedCount = await SaveAttendanceByDateAsync(normalizedEntries);
-		foreach (var entry in normalizedEntries)
+		var prepared = await takeAttendanceAppService.PrepareImportWritesAsync(
+			entries.Select(item => (item.AttendanceDate, item.Entry)).ToList());
+		var (verified, rows) = await ResolveRowsAsync(batch);
+		if (!entries.Select(item => (item.RowId, item.Entry.EmployeeId, item.AttendanceDate))
+			.SequenceEqual(verified.Select(item => (item.RowId, item.Entry.EmployeeId, item.AttendanceDate))))
+			throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch);
+		await takeAttendanceAppService.ApplyImportWritesAsync(prepared);
+		var updates = prepared.ToDictionary(item => (item.Desired.EmployeeId, item.Desired.AttendanceDate));
+		foreach (var entry in entries)
 		{
-			rowLookup[entry.RowId].UpdateEditableValues(
-				entry.InTimeForImportRow,
-				entry.OutTimeForImportRow,
-				entry.ImportRowStatus,
-				entry.Remarks,
-				entry.Warnings);
-		}
-
-		await attendanceImportRowRepository.UpdateManyAsync(importRows, autoSave: true);
-		return new AttendanceImportRowsSaveOutput { UpsertedCount = upsertedCount };
-	}
-
-	private async Task<int> SaveAttendanceByDateAsync(System.Collections.Generic.List<NormalizedAttendanceImportSaveEntry> normalizedEntries)
-	{
-		var entriesByDate = normalizedEntries.GroupBy(x => x.AttendanceDate).ToList();
-		var upsertedCount = 0;
-		foreach (var dateGroup in entriesByDate)
-		{
-			var saveOutput = await takeAttendanceAppService.SaveDayAsync(new TakeAttendanceSaveInput
+			var update = updates[(entry.Entry.EmployeeId, entry.AttendanceDate)];
+			var row = rows[entry.RowId];
+			var command = entry.Entry.Entry;
+			if (update.MetadataOnly)
 			{
-				AttendanceDate = dateGroup.Key.ToString("dd-MM-yyyy", CultureInfo.InvariantCulture),
-				Entries = dateGroup.Select(entry => new TakeAttendanceSaveEntryDto
-				{
-					EmployeeId = entry.EmployeeId,
-					StatusWire = entry.SaveStatusWire,
-					InTime = entry.InTimeForSave,
-					OutTime = entry.OutTimeForSave,
-					Remarks = entry.Remarks
-				}).ToList()
-			});
-			upsertedCount += saveOutput.UpsertedCount;
-		}
+				if (command.HasRemarks) row.UpdateLinkedAttendanceRemarks(update.Desired.Remarks);
+				continue;
+			}
 
-		return upsertedCount;
+			var attendance = update.Desired;
+			row.UpdateEditableValues(
+				FormatPunch(attendance.SchoolLocalTimeIn, attendance.TimeIn, command.HasPunchEdit),
+				FormatPunch(attendance.SchoolLocalTimeOut, attendance.TimeOut, command.HasPunchEdit),
+				attendance.StatusType.ToString(), attendance.Remarks, update.Warnings);
+		}
+		if (UnitOfWorkManager.Current != null)
+			await UnitOfWorkManager.Current.SaveChangesAsync();
+		return new AttendanceImportRowsSaveOutput { UpsertedCount = prepared.Count };
+
+		async Task<(List<NormalizedAttendanceImportSaveEntry> Entries, Dictionary<Guid, AttendanceImportRow> Rows)>
+			ResolveRowsAsync(AttendanceImportBatch candidate)
+		{
+			var visible = await accessService.GetVisibleRowsAsync(candidate);
+			var matches = await AsyncExecuter.ToListAsync(visible.Where(row => requested.Contains(row.Id)));
+			if (matches.Count != requested.Count) throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch);
+			var employees = await employeeResolver.ResolveRowEmployeesAsync(candidate, matches);
+			var byId = matches.ToDictionary(row => row.Id);
+			var normalized = AttendanceImportSaveEntryNormalizer.Normalize(input.Entries, byId, employees,
+				candidate.RunSource == AttendanceImportRunSource.Integration);
+			return (normalized, byId);
+		}
 	}
+
+	private static string? FormatPunch(TimeOnly? schoolClock, DateTimeOffset? legacy, bool explicitEdit) =>
+		schoolClock?.ToString("HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture) ??
+		legacy?.ToString(explicitEdit ? "HH:mm:ss.FFFFFF" : "HH:mm", CultureInfo.InvariantCulture);
 }

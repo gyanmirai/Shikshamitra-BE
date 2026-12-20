@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.Employees;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -26,6 +27,9 @@ internal sealed class EmployeeProjection
 
 internal sealed class RegisterProjection
 {
+	public EmployeeAttendance? Attendance { get; set; }
+	public AttendanceRegisterTimingDto? Timing { get; set; }
+	public bool RequiresExplicitPunchEdit { get; set; }
 	public Guid? AttendanceId { get; set; }
 	public Guid EmployeeId { get; set; }
 	public DateOnly AttendanceDate { get; set; }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
+using System.Text.Json.Serialization;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp.Application.Services;
@@ -13,6 +14,7 @@ public record PayslipCorrectionDto(Guid Id, Guid SourceDocumentId, string Reason
 	Guid? ResultDocumentId, string? SettlementMonth)
 {
 	public string SourceMonth { get; init; } = string.Empty;
+	public int? AttendanceEvidenceVersion { get; init; }
 	public List<PayslipCorrectionAttendanceDto> Attendance { get; init; } = [];
 	public decimal OriginalEarnings { get; init; }
 	public decimal OriginalDeductions { get; init; }
@@ -36,13 +38,39 @@ public class PayslipCorrectionAttendanceDto
 {
 	public DateOnly Date { get; set; }
 	public EmployeeAttendanceStatusType Status { get; set; }
+	public bool? RecordPresent { get; set; }
 	public DateTimeOffset? TimeIn { get; set; }
 	public DateTimeOffset? TimeOut { get; set; }
+	public string? SchoolLocalTimeIn { get; set; }
+	public string? SchoolLocalTimeOut { get; set; }
+	public bool RequiresExplicitPunchEdit { get; set; }
+	public bool AttendanceReadOnly { get; set; }
+	public bool CanRestoreOriginalPunches { get; set; }
+	public bool HasApprovedHalfDay { get; set; }
+	public bool CanEditPunches { get; set; }
+}
+
+public class PayslipCorrectionAttendanceEditDto
+{
+	private DateTimeOffset? timeIn;
+	private DateTimeOffset? timeOut;
+	private AttendancePunchEditDto? inPunchEdit;
+	private AttendancePunchEditDto? outPunchEdit;
+	public DateOnly Date { get; set; }
+	public EmployeeAttendanceStatusType? Status { get; set; }
+	public bool? RecordPresent { get; set; }
+	public DateTimeOffset? TimeIn { get => timeIn; set { timeIn = value; HasLegacyPunch = true; } }
+	public DateTimeOffset? TimeOut { get => timeOut; set { timeOut = value; HasLegacyPunch = true; } }
+	public AttendancePunchEditDto? InPunchEdit { get => inPunchEdit; set { inPunchEdit = value; HasPunchEdit = true; } }
+	public AttendancePunchEditDto? OutPunchEdit { get => outPunchEdit; set { outPunchEdit = value; HasPunchEdit = true; } }
+	[JsonIgnore] public bool HasLegacyPunch { get; private set; }
+	[JsonIgnore] public bool HasPunchEdit { get; private set; }
 }
 
 public class CalculatePayslipCorrectionDto : PayslipCorrectionActionDto
 {
 	[Required] public List<PayslipCorrectionAttendanceDto> Attendance { get; set; } = [];
+	public List<PayslipCorrectionAttendanceEditDto>? AttendanceEdits { get; set; }
 }
 
 public class SettlePayslipCorrectionDto : PayslipCorrectionActionDto

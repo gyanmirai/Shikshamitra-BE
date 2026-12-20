@@ -14,13 +14,19 @@ using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.WorkShifts;
+using ShikshaMitra.Settings;
+using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.HR;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.SettingManagement;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
@@ -470,9 +476,11 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.Status.ShouldBe("CANCELLED");
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(null)]
+	[InlineData(LeaveShiftHalf.First)]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Admin_Should_Create_Employee_Leave_And_Reject_It()
+	public async Task Admin_Should_Create_Employee_Leave_And_Reject_It(LeaveShiftHalf? shiftHalf)
 	{
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"AdminRejectLeave{Guid.NewGuid():N}");
 		var policy = await CreateLeavePolicyFixtureAsync("AdminReject");
@@ -489,9 +497,11 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			paidRule.Id,
 			LeavePaidType.Paid,
 			leaveDate,
-			"Admin created leave for rejection");
+			"Admin created leave for rejection",
+			shiftHalf);
 
-		var response = await Client.PatchAsJsonAsync(
+		using var verifiedAdmin = shiftHalf.HasValue ? CreateClientAs(await SeedVerifiedLeaveAdminAsync()) : null;
+		var response = await (verifiedAdmin ?? Client).PatchAsJsonAsync(
 			$"{BaseUrl}/{created}/reject",
 			new LeaveRejectionRequestDto { Remarks = "Coverage unavailable" },
 			JsonOptions);
@@ -501,6 +511,17 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		var rejected = await response.Content.ReadFromJsonAsync<LeaveActionResponse>(JsonOptions);
 		rejected.ShouldNotBeNull();
 		rejected.Status.ShouldBe("REJECTED");
+
+		if (shiftHalf.HasValue)
+		{
+			using var unrelatedClient = CreateClientAs(Guid.NewGuid());
+			unrelatedClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "admin");
+			var denied = await unrelatedClient.PatchAsJsonAsync(
+				$"{BaseUrl}/{created}/reject",
+				new LeaveRejectionRequestDto { Remarks = "Synthetic attempt outside scope" },
+				JsonOptions);
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
+		}
 	}
 
 	[Fact]
@@ -807,13 +828,195 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		}
 	}
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Marked_leave_is_filtered_before_staff_paging_and_attachment_access()
+	{
+		var search = $"ScopedLeave{Guid.NewGuid():N}";
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, search);
+		var policy = await CreateLeavePolicyFixtureAsync("MarkedRead");
+		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
+		var (start, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var date = FirstNonSunday(start);
+		var legacy = await SeedPendingLeaveRequestAsync(employee.Id, policy.Id, paidRule.Id,
+			LeavePaidType.Paid, date, search);
+		var marked = await SeedPendingLeaveRequestAsync(employee.Id, policy.Id, paidRule.Id,
+			LeavePaidType.Paid, date, search, LeaveShiftHalf.First, "%PDF-1.7"u8.ToArray());
+		var query = $"academicYearId={AcademicYearId}&search={search}&pageSize=10";
+
+		var list = await Client.GetFromJsonAsync<JsonElement>($"{BaseUrl}?{query}", JsonOptions);
+		list.GetProperty("totalCount").GetInt32().ShouldBe(1);
+		list.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(legacy);
+		var calendar = await Client.GetFromJsonAsync<JsonElement>(
+			$"{BaseUrl}/calendar?{query}&rangeStart={date:yyyy-MM-dd}&rangeEnd={date:yyyy-MM-dd}", JsonOptions);
+		calendar.GetProperty("totalCount").GetInt32().ShouldBe(1);
+		foreach (var route in new[] { "", "/attachment", "/attachment/download" })
+		{
+			(await Client.GetAsync($"{BaseUrl}/{marked}{route}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			(await Client.GetAsync($"{BaseUrl}/my/{marked}{route}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		}
+
+		using var verifiedAdmin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		var adminList = await verifiedAdmin.GetFromJsonAsync<JsonElement>($"{BaseUrl}?{query}", JsonOptions);
+		adminList.GetProperty("totalCount").GetInt32().ShouldBe(2);
+		(await verifiedAdmin.GetAsync($"{BaseUrl}/{marked}/attachment/download")).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		verifiedAdmin.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "staff");
+		verifiedAdmin.DefaultRequestHeaders.Add(TestAuthHandler.TestEmailHeader, "scoped-reader@example.test");
+		var scopedList = await verifiedAdmin.GetFromJsonAsync<JsonElement>($"{BaseUrl}?{query}", JsonOptions);
+		scopedList.GetProperty("totalCount").GetInt32().ShouldBe(1);
+		scopedList.GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(marked);
+
+		using var self = CreateClientAs(employee.UserId!.Value);
+		var ownList = await self.GetFromJsonAsync<JsonElement>($"{BaseUrl}/my?{query}", JsonOptions);
+		ownList.GetProperty("totalCount").GetInt32().ShouldBe(2);
+		var detail = await self.GetFromJsonAsync<JsonElement>($"{BaseUrl}/my/{marked}", JsonOptions);
+		detail.GetProperty("attachmentUrl").GetString().ShouldBe($"{BaseUrl}/my/{marked}/attachment");
+		(await self.GetAsync($"{BaseUrl}/my/{marked}/attachment/download")).StatusCode.ShouldBe(HttpStatusCode.OK);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Shift_relative_leave_requires_review_again_when_the_school_zone_changes()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var (start, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"ShiftLeave{Guid.NewGuid():N}",
+			dateOfJoining: start.AddDays(-1));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		var policy = await CreateLeavePolicyFixtureAsync("ShiftLeave");
+		await AssignLeavePolicyOverrideAsync(employee.Id, policy.Id, start);
+		var date = DateOnly.FromDateTime(FirstNonSunday(start));
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		await SetShiftFixtureAsync("Asia/Kolkata", seedShift: true);
+		try
+		{
+			using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+			var preview = (await admin.GetFromJsonAsync<LeaveHalfDayPreviewDto>(
+				$"{BaseUrl}/half-day-preview?academicYearId={AcademicYearId}&date={date:yyyy-MM-dd}&shiftHalf=second&employeeId={employee.Id}", JsonOptions))!;
+			preview.LeaveStart.ShouldBe("12:00:00");
+			preview.ExpectedWorkEnd.ShouldBe("12:00:00");
+			preview.SchoolTimeZoneId.ShouldBe("Asia/Kolkata");
+
+			using var form = new MultipartFormDataContent();
+			form.Add(new StringContent(employee.Id.ToString()), "forEmployeeId");
+			form.Add(new StringContent("Unpaid"), "paidType");
+			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "startDate");
+			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "endDate");
+			form.Add(new StringContent("true"), "halfDay");
+			form.Add(new StringContent("Synthetic shift-relative leave"), "reason");
+			form.Add(new StringContent(preview.ShiftHalf), "shiftHalf");
+			form.Add(new StringContent(preview.LeaveStart), "confirmedLeaveStart");
+			form.Add(new StringContent(preview.LeaveEnd), "confirmedLeaveEnd");
+			form.Add(new StringContent(preview.ExpectedWorkStart), "confirmedExpectedWorkStart");
+			form.Add(new StringContent(preview.ExpectedWorkEnd), "confirmedExpectedWorkEnd");
+			form.Add(new StringContent(preview.SchoolTimeZoneId), "confirmedSchoolTimeZoneId");
+			var create = await admin.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
+			create.StatusCode.ShouldBe(HttpStatusCode.Created, await create.Content.ReadAsStringAsync());
+			var id = (await create.Content.ReadFromJsonAsync<LeaveRequestCreatedResponse>(JsonOptions))!.Id;
+
+			await SetShiftFixtureAsync("Asia/Dubai");
+			var oldConfirmation = ToConfirmation(preview);
+			var stale = await admin.PatchAsJsonAsync($"{BaseUrl}/{id}/approve", oldConfirmation, JsonOptions);
+			stale.StatusCode.ShouldBe(HttpStatusCode.Conflict, await stale.Content.ReadAsStringAsync());
+			(await stale.Content.ReadAsStringAsync()).ShouldContain("HR:Leave:HalfDayPreviewStale");
+
+			var refreshed = (await admin.GetFromJsonAsync<LeaveHalfDayPreviewDto>($"{BaseUrl}/{id}/half-day-preview", JsonOptions))!;
+			refreshed.LeaveStart.ShouldBe(preview.LeaveStart);
+			refreshed.SchoolTimeZoneId.ShouldBe("Asia/Dubai");
+			var saved = await admin.PatchAsJsonAsync($"{BaseUrl}/{id}/approve", ToConfirmation(refreshed), JsonOptions);
+			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+			var details = (await admin.GetFromJsonAsync<LeaveRequestDetailsResponse>($"{BaseUrl}/{id}", JsonOptions))!;
+			details.ApprovedLeaveStart.ShouldBe("12:00:00");
+			details.ApprovedExpectedWorkStart.ShouldBe("07:00:00");
+			details.ApprovedSchoolTimeZoneId.ShouldBe("Asia/Dubai");
+			details.CanApprove.ShouldBeFalse();
+
+			var attendance = await Client.PostAsJsonAsync("/api/hr/attendance/take-attendance/day/save", new
+			{
+				attendanceDate = date.ToString("yyyy-MM-dd"),
+				entries = new[] { new { employeeId = employee.Id, statusWire = "ABSENT",
+					inPunchEdit = new { operation = "clear" }, outPunchEdit = new { operation = "clear" } } }
+			});
+			attendance.StatusCode.ShouldBe(HttpStatusCode.OK, await attendance.Content.ReadAsStringAsync());
+			await CheckRecordedAbsenceAsync();
+			var cancelled = await admin.DeleteAsync($"{BaseUrl}/{id}");
+			cancelled.StatusCode.ShouldBe(HttpStatusCode.OK, await cancelled.Content.ReadAsStringAsync());
+			await CheckRecordedAbsenceAsync();
+
+			async Task CheckRecordedAbsenceAsync()
+			{
+				var availability = await Client.GetFromJsonAsync<JsonElement>(
+					$"/api/academics/timetable/teacher-availability?teacherId={employee.Id}&date={date:yyyy-MM-dd}&sourceType=Attendance", JsonOptions);
+				var row = availability.GetProperty("items").EnumerateArray().Single();
+				row.GetProperty("startTime").GetString().ShouldBe("07:00:00");
+				row.GetProperty("endTime").GetString().ShouldBe("12:00:00");
+				row.GetProperty("isFullDay").GetBoolean().ShouldBeFalse();
+			}
+		}
+		finally
+		{
+			await SetShiftFixtureAsync(ShikshaMitraSettingDefinitionProvider.DefaultHrReportingTimeZone, enable: false);
+		}
+
+		async Task SetShiftFixtureAsync(string zone, bool seedShift = false, bool enable = true)
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var settings = services.GetRequiredService<ISettingManager>();
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, enable ? "true" : "false", forceToSet: true);
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.ShiftRelativeHalfDayWritesEnabled, enable ? "true" : "false", forceToSet: true);
+			if (seedShift)
+			{
+				var shift = new EmployeeWorkShift(Guid.NewGuid(), tenantId, $"Synthetic shift {Guid.NewGuid():N}", new(7, 0), new(17, 0));
+				await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().InsertAsync(shift);
+				await services.GetRequiredService<IRepository<EmployeeShiftAssignment, Guid>>()
+					.InsertAsync(new EmployeeShiftAssignment(Guid.NewGuid(), employee.Id, shift, date));
+			}
+			await unit.CompleteAsync();
+		}
+
+		static LeaveApprovalRequestDto ToConfirmation(LeaveHalfDayPreviewDto preview) => new()
+		{
+			ShiftHalf = preview.ShiftHalf, ConfirmedDate = preview.Date, ConfirmedSchoolTimeZoneId = preview.SchoolTimeZoneId,
+			ConfirmedLeaveStart = preview.LeaveStart, ConfirmedLeaveEnd = preview.LeaveEnd,
+			ConfirmedExpectedWorkStart = preview.ExpectedWorkStart, ConfirmedExpectedWorkEnd = preview.ExpectedWorkEnd
+		};
+	}
+
+	private async Task<Guid> SeedVerifiedLeaveAdminAsync()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var users = services.GetRequiredService<IdentityUserManager>();
+		var roles = services.GetRequiredService<IdentityRoleManager>();
+		var id = Guid.NewGuid();
+		var user = new IdentityUser(id, $"leave-admin-{id:N}", $"leave-admin-{id:N}@example.test", tenantId);
+		(await users.CreateAsync(user)).Succeeded.ShouldBeTrue();
+		if (await roles.FindByNameAsync("admin") is null)
+			(await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "admin", tenantId))).Succeeded.ShouldBeTrue();
+		(await users.AddToRoleAsync(user, "admin")).Succeeded.ShouldBeTrue();
+		await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+			new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: id, description: "Synthetic leave administrator"));
+		await unit.CompleteAsync();
+		return id;
+	}
+
 	private async Task<Guid> SeedPendingLeaveRequestAsync(
 		Guid employeeId,
 		Guid leavePolicyId,
 		Guid leavePolicyRuleId,
 		LeavePaidType paidType,
 		DateTime leaveDate,
-		string reason)
+		string reason,
+		LeaveShiftHalf? shiftHalf = null,
+		byte[]? attachment = null)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -831,7 +1034,10 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 				paidType,
 				new DateTimeOffset(leaveDate.Date),
 				new DateTimeOffset(leaveDate.Date),
-				reason);
+				reason,
+				halfDay: shiftHalf.HasValue,
+				shiftHalf: shiftHalf);
+			leave.Attachment = attachment;
 
 			var existingLeaves = await leaveRepository.GetListAsync();
 			var nextPublicId = (existingLeaves.Select(x => (int?)x.PublicId).Max() ?? 0) + 1;

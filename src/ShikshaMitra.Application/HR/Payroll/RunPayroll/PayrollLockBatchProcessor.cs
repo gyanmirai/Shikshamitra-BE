@@ -85,16 +85,16 @@ public class PayrollLockBatchProcessor(
 			if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			{
 				if (requireAll) throw new BusinessException(HRErrorCodes.PayrollAlreadyLocked);
-				result.RecordSkipped();
+				result.RecordSkipped(employee.Id);
 				snapshot.MarkLocked();
 				await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
 				return;
 			}
 
-			await issuance.IssueAsync(salarySlip, fromPayrollLock: true, snapshotEvidence: snapshot);
+			var document = await issuance.IssueAsync(salarySlip, fromPayrollLock: true, snapshotEvidence: snapshot);
 			salarySlip.FinalizeSlip();
 			await salarySlipRepository.UpdateAsync(salarySlip, autoSave: false);
-			result.RecordGenerated();
+			result.RecordGenerated(employee.Id, PayrollReceiptDocument.From(document));
 			snapshot.MarkLocked();
 			await payrollRunItemSnapshotRepository.UpdateAsync(snapshot, autoSave: false);
 		}
@@ -105,14 +105,14 @@ public class PayrollLockBatchProcessor(
 			if (requireAll || persistenceStarted) throw;
 			logger.LogWarning(bex, "Pre-issuance validation failed: {ErrorCode}", bex.Code);
 
-			result.RecordFailure(employee.EmployeeCode, employee.EmployeeName, "Review the payroll row and refresh its preview.");
+			result.RecordFailure(employee.Id, employee.EmployeeCode, employee.EmployeeName, "Review the payroll row and refresh its preview.");
 		}
 		catch (Exception ex)
 		{
 			if (requireAll || persistenceStarted) throw;
 			logger.LogError(ex, "Pre-issuance preparation failed");
 
-			result.RecordFailure(employee.EmployeeCode, employee.EmployeeName, "Payroll preparation failed. Contact support if it persists.");
+			result.RecordFailure(employee.Id, employee.EmployeeCode, employee.EmployeeName, "Payroll preparation failed. Contact support if it persists.");
 		}
 	}
 

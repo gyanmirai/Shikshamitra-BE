@@ -1,19 +1,9 @@
 using System;
-using System.Collections.Generic;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
-public sealed record NormalizedAttendanceImportSaveEntry(
+internal sealed record NormalizedAttendanceImportSaveEntry(
 	Guid RowId,
-	Guid EmployeeId,
 	DateOnly AttendanceDate,
-	string SaveStatusWire,
-	string ImportRowStatus,
-	string? InTimeForSave,
-	string? OutTimeForSave,
-	string? InTimeForImportRow,
-	string? OutTimeForImportRow,
-	string? Remarks,
-	IReadOnlyList<string>? Warnings = null);
-
-internal sealed record NormalizedAttendanceImportTime(string? SaveValue, string? ImportRowValue);
+	ParsedTakeAttendanceEntry Entry);

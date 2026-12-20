@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Configuration;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Auditing;
@@ -12,8 +13,13 @@ using Volo.Abp.Domain.Entities;
 using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.SettingManagement;
 using ShikshaMitra.TenantSettings.InitialSetup;
+using ShikshaMitra.HR;
 using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.AttendanceAndLeaves;
+using ShikshaMitra.HR.Payroll.RunPayroll;
+using static ShikshaMitra.Settings.ShikshaMitraSettingDefinitionProvider;
 
 namespace ShikshaMitra.HostTenants;
 
@@ -21,7 +27,8 @@ namespace ShikshaMitra.HostTenants;
 public class HostTenantAppService(
 	HostIdentityGuard guard, ITenantRepository tenants, ITenantManager tenantManager,
 	IHostTenantQueryRepository query, TenantIdentityInitializer initializer, TenantStatusManager statusManager,
-	IRepository<InstituteSetupProgress, Guid> setupProgress)
+	IRepository<InstituteSetupProgress, Guid> setupProgress, ISettingManager settings, IConfiguration configuration,
+	IPayrollInputRevisionStore payrollFence, HrAttendanceRolloutSettingsReader attendanceRollout, HrAttendanceTimeZoneStore attendanceTimeZone)
 	: ShikshaMitraAppService, IHostTenantAppService
 {
 	public async Task<PagedResultDto<HostTenantDto>> GetListAsync(GetHostTenantsInput input)
@@ -79,6 +86,57 @@ public class HostTenantAppService(
 		await statusManager.ChangeAsync(tenant, input.IsActive, input.Reason, input.ConcurrencyStamp);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return Map(tenant);
+	}
+
+	[Audited, UnitOfWork(isTransactional: true)]
+	public async Task<HrAttendanceRolloutPair> UpdateHrAttendanceRolloutAsync(Guid id, UpdateHrAttendanceRolloutInput input)
+	{
+		await AuthorizeAsync(TenantManagementPermissions.Tenants.Update);
+		Validate(input);
+		await tenants.GetAsync(id);
+		if (input.Target.ShiftRelativeHalfDayWritesEnabled && !input.Target.CanonicalPunchWritesEnabled)
+			throw new BusinessException(HRErrorCodes.AttendanceRolloutSettingsInvalid, "Enable canonical punches before enabling shift-relative half days.");
+
+		using var scope = CurrentTenant.Change(id);
+		await payrollFence.LockAsync();
+		var saved = await attendanceRollout.ReadAsync();
+		var current = new HrAttendanceRolloutPair
+		{
+			CanonicalPunchWritesEnabled = saved.CanonicalPunchWritesEnabled,
+			ShiftRelativeHalfDayWritesEnabled = saved.ShiftRelativeHalfDayWritesEnabled
+		};
+		if (current != input.Expected)
+			throw new BusinessException(HRErrorCodes.AttendanceRolloutSettingsChanged).WithData("current", current);
+
+		var enablesWrites = (!current.CanonicalPunchWritesEnabled && input.Target.CanonicalPunchWritesEnabled) ||
+			(!current.ShiftRelativeHalfDayWritesEnabled && input.Target.ShiftRelativeHalfDayWritesEnabled);
+		if (enablesWrites && !configuration.GetValue<bool>("HR:AttendanceRollout:AllowEnablement"))
+			throw new BusinessException(HRErrorCodes.AttendanceRolloutEnablementDisabled);
+
+		await settings.SetForTenantAsync(id, CanonicalPunchWritesEnabled, input.Target.CanonicalPunchWritesEnabled ? "true" : "false", forceToSet: true);
+		await settings.SetForTenantAsync(id, ShiftRelativeHalfDayWritesEnabled, input.Target.ShiftRelativeHalfDayWritesEnabled ? "true" : "false", forceToSet: true);
+		return input.Target;
+	}
+
+	[Audited, UnitOfWork(isTransactional: true)]
+	public async Task<HrAttendanceTimeZoneResponse> UpdateHrAttendanceTimeZoneAsync(Guid id, UpdateHrAttendanceTimeZoneInput input)
+	{
+		await AuthorizeAsync(TenantManagementPermissions.Tenants.Update);
+		Validate(input);
+		await tenants.GetAsync(id);
+		if (HrAttendanceTimeZoneStore.TryResolve(input.SchoolTimeZoneId) is null)
+			throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable, "Select a valid school time zone.");
+
+		using var scope = CurrentTenant.Change(id);
+		await payrollFence.LockAsync();
+		var current = await attendanceTimeZone.ReadAsync();
+		if (!string.Equals(current.Key, input.ExpectedSchoolTimeZoneId, StringComparison.Ordinal))
+			throw new BusinessException(HRErrorCodes.AttendanceTimeZoneSettingChanged)
+				.WithData("currentSchoolTimeZoneId", current.Key)
+				.WithData("isInvalid", current.Zone is null);
+
+		await settings.SetForTenantAsync(id, HrReportingTimeZone, input.SchoolTimeZoneId, forceToSet: true);
+		return new HrAttendanceTimeZoneResponse(input.SchoolTimeZoneId, false);
 	}
 
 	private async Task AuthorizeAsync(string permission)

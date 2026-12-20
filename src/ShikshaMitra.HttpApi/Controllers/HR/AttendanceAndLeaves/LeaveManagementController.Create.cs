@@ -23,6 +23,7 @@ public partial class LeaveManagementController
 		[FromForm, Required] DateTime endDate,
 		[FromForm] bool halfDay,
 		[FromForm] LeaveHalfDaySession? halfDaySession,
+		[FromForm] LeaveHalfDayConfirmationDto confirmation,
 		[FromForm, Required, MinLength(5), MaxLength(500)] string reason,
 		IFormFile? file,
 		[ModelBinder(Name = "attachment.File")] IFormFile? attachmentFile)
@@ -35,7 +36,13 @@ public partial class LeaveManagementController
 			EndDate = endDate,
 			HalfDay = halfDay,
 			HalfDaySession = halfDaySession,
-			Reason = reason
+			Reason = reason,
+			ShiftHalf = confirmation.ShiftHalf,
+			ConfirmedLeaveStart = confirmation.ConfirmedLeaveStart,
+			ConfirmedLeaveEnd = confirmation.ConfirmedLeaveEnd,
+			ConfirmedExpectedWorkStart = confirmation.ConfirmedExpectedWorkStart,
+			ConfirmedExpectedWorkEnd = confirmation.ConfirmedExpectedWorkEnd,
+			ConfirmedSchoolTimeZoneId = confirmation.ConfirmedSchoolTimeZoneId
 		};
 		var uploadedFile = file ?? attachmentFile;
 		var created = uploadedFile is null
@@ -54,6 +61,7 @@ public partial class LeaveManagementController
 		[FromForm, Required] DateTime endDate,
 		[FromForm] bool halfDay,
 		[FromForm] LeaveHalfDaySession? halfDaySession,
+		[FromForm] LeaveHalfDayConfirmationDto confirmation,
 		[FromForm, Required, MinLength(5), MaxLength(500)] string reason,
 		IFormFile? file,
 		[ModelBinder(Name = "attachment.File")] IFormFile? attachmentFile)
@@ -65,7 +73,13 @@ public partial class LeaveManagementController
 			EndDate = endDate,
 			HalfDay = halfDay,
 			HalfDaySession = halfDaySession,
-			Reason = reason
+			Reason = reason,
+			ShiftHalf = confirmation.ShiftHalf,
+			ConfirmedLeaveStart = confirmation.ConfirmedLeaveStart,
+			ConfirmedLeaveEnd = confirmation.ConfirmedLeaveEnd,
+			ConfirmedExpectedWorkStart = confirmation.ConfirmedExpectedWorkStart,
+			ConfirmedExpectedWorkEnd = confirmation.ConfirmedExpectedWorkEnd,
+			ConfirmedSchoolTimeZoneId = confirmation.ConfirmedSchoolTimeZoneId
 		};
 
 		var uploadedFile = file ?? attachmentFile;

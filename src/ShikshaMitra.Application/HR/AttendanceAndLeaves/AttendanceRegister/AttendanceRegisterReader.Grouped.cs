@@ -15,17 +15,21 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public partial class AttendanceRegisterReader
 {
-	public async Task<GroupedAttendanceRegisterResponse> GetGroupedAsync(GetGroupedAttendanceRegisterInput input)
+	public Task<GroupedAttendanceRegisterResponse> GetGroupedAsync(GetGroupedAttendanceRegisterInput input) =>
+		GetGroupedCoreAsync(input, includeTiming: true);
+
+	internal async Task<GroupedAttendanceRegisterResponse> GetGroupedCoreAsync(GetGroupedAttendanceRegisterInput input, bool includeTiming)
 	{
 		var register = await ReadGroupedRegisterAsync(input);
 		var size = NormalizeMaxResultCount(input.MaxResultCount);
 		var offset = Math.Max(input.SkipCount, 0);
 		var page = register.Groups.Skip(offset).Take(size).ToList();
 		var stageNames = await lookupReader.BuildStageNameLookupAsync(StageIds(page));
-		return BuildGroupedPage(register, page, stageNames, offset, size);
+		if (includeTiming) await timingReader.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
+		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: true);
 	}
 
-	internal async Task<Func<int, int, GroupedAttendanceRegisterResponse>> CaptureGroupedPagesAsync(
+	internal async Task<CapturedRegisterPages> CaptureGroupedPagesAsync(
 		GetGroupedAttendanceRegisterInput input, int populationLimit)
 	{
 		var register = await ReadGroupedRegisterAsync(input);
@@ -33,13 +37,23 @@ public partial class AttendanceRegisterReader
 			throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 
 		var allStageNames = await lookupReader.BuildStageNameLookupAsync(StageIds(register.Groups));
-		return (offset, size) =>
+		return new CapturedRegisterPages(Page, Enrich);
+
+		GroupedAttendanceRegisterResponse Page(int offset, int size)
 		{
 			var page = register.Groups.Skip(offset).Take(size).ToList();
 			var stageNames = StageIds(page).Distinct().Where(allStageNames.ContainsKey)
 				.ToDictionary(id => id, id => allStageNames[id]);
-			return BuildGroupedPage(register, page, stageNames, offset, size);
-		};
+			return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: false);
+		}
+
+		async Task<Dictionary<Guid, List<AttendanceRegisterRowDto>>> Enrich(IReadOnlySet<Guid> employeeIds)
+		{
+			var selected = register.Groups.Where(group => employeeIds.Contains(group.EmployeeId)).ToList();
+			await timingReader.EnrichAsync(selected.SelectMany(group => group.RawDays).ToList());
+			return selected.ToDictionary(group => group.EmployeeId,
+				group => group.RawDays.Select(row => MapRow(row, register.PayrollLocks, allStageNames, register.DayLocks)).ToList());
+		}
 	}
 
 	private async Task<GroupedRegister> ReadGroupedRegisterAsync(GetGroupedAttendanceRegisterInput input)
@@ -67,7 +81,7 @@ public partial class AttendanceRegisterReader
 		groups.Select(group => group.EducationMediumStageId).OfType<Guid>();
 
 	private static GroupedAttendanceRegisterResponse BuildGroupedPage(GroupedRegister register,
-		List<GroupedRegisterProjection> page, Dictionary<Guid, string> stageNames, int offset, int size) =>
+		List<GroupedRegisterProjection> page, Dictionary<Guid, string> stageNames, int offset, int size, bool includeDays) =>
 		new()
 		{
 			TotalCount = register.Groups.Count,
@@ -75,10 +89,14 @@ public partial class AttendanceRegisterReader
 			PageSize = size,
 			TotalPages = (int)Math.Ceiling((double)register.Groups.Count / size),
 			Summary = register.Summary,
-			Items = page.Select(group => MapGroupedEmployee(group, register.PayrollLocks, stageNames, register.DayLocks)).ToList()
+			Items = page.Select(group => MapGroupedEmployee(group, register.PayrollLocks, stageNames, register.DayLocks, includeDays)).ToList()
 		};
 
 	private sealed record GroupedRegister(List<GroupedRegisterProjection> Groups,
 		Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> PayrollLocks,
 		HashSet<DateOnly> DayLocks, AttendanceRegisterSummaryDto Summary);
 }
+
+internal sealed record CapturedRegisterPages(
+	Func<int, int, GroupedAttendanceRegisterResponse> Page,
+	Func<IReadOnlySet<Guid>, Task<Dictionary<Guid, List<AttendanceRegisterRowDto>>>> Enrich);

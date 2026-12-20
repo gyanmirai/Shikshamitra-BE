@@ -26,6 +26,11 @@ public partial class PayslipCorrectionAppService
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
+		var basis = await ReadDocumentBasisAsync(document);
+		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = input.Reason?.Trim() });
+		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Start,
+			input.IdempotencyKey, document, fingerprint);
+		if (replay is not null) return replay;
 		var slip = await slips.GetAsync(document.SalarySlipId);
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -41,8 +46,9 @@ public partial class PayslipCorrectionAppService
 				(x.Status == "DRAFT" || x.Status == "CALCULATED" || x.Status == "REVIEWED")))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var source = await snapshots.GetAsync(x => x.EmployeeId == document.EmployeeId && x.MonthYear == document.MonthYear);
-		if (!source.WorkCalendarPolicyId.HasValue) throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var calendar = await calendars.GetAsync(source.WorkCalendarPolicyId.Value);
+		var academicYearId = basis?.AcademicYearId ?? (source.WorkCalendarPolicyId.HasValue
+			? (await calendars.GetAsync(source.WorkCalendarPolicyId.Value)).AcademicYearId
+			: throw new BusinessException(HRErrorCodes.PayslipConflict));
 		var previousCorrection = (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId &&
 			x.Status == "APPLIED")).OrderByDescending(x => x.CompletedAt).FirstOrDefault();
 		var baseline = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(source))!;
@@ -56,10 +62,18 @@ public partial class PayslipCorrectionAppService
 			baseline["DeductionComponentsJson"] = JsonSerializer.Serialize(prior.DeductionComponents);
 			baseline["EmployerContributionsJson"] = JsonSerializer.Serialize(prior.EmployerContributions);
 		}
-		var correction = new PayslipCorrection(GuidGenerator.Create(), document, calendar.AcademicYearId,
-			input.Reason, input.IdempotencyKey, baseline.ToJsonString());
+		var correction = new PayslipCorrection(GuidGenerator.Create(), document, academicYearId,
+			input.Reason, input.IdempotencyKey, baseline.ToJsonString(), basis?.RootSourceDocumentId);
 		var date = DateOnly.ParseExact(document.MonthYear + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-		if (previousCorrection != null)
+		if (basis is not null)
+		{
+			if (previousCorrection is not null && !SameBasis(ReadCorrectionBasis(previousCorrection), basis))
+				throw new BusinessException(HRErrorCodes.PayslipConflict);
+			var attendance = previousCorrection is not null
+				? FrozenPayslipAttendanceReplay.Read(basis, previousCorrection.AttendanceJson) : FrozenPayslipAttendanceReplay.Initial(basis);
+			correction.InitializeAttendance(JsonSerializer.Serialize(attendance));
+		}
+		else if (previousCorrection != null)
 			correction.InitializeAttendance(previousCorrection.AttendanceJson);
 		else
 		{
@@ -75,7 +89,9 @@ public partial class PayslipCorrectionAppService
 				})));
 		}
 		await corrections.InsertAsync(correction, autoSave: true);
-		return ToDto(correction);
+		var result = ToDto(correction);
+		await commandReceipts.RecordAsync(PayslipCommandReceipts.Start, input.IdempotencyKey, document, fingerprint, correction.Id, result);
+		return result;
 	}
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> CalculateAsync(Guid id, CalculatePayslipCorrectionDto input)
@@ -83,6 +99,19 @@ public partial class PayslipCorrectionAppService
 		await EnsureEditAsync();
 		var revision = await fence.LockAsync();
 		var correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
+		if (correction.CorrectionBasisVersion.HasValue)
+		{
+			if (input.AttendanceEdits is null || input.Attendance is { Count: > 0 })
+				throw new BusinessException(HRErrorCodes.PayslipConflict);
+			var basis = ReadCorrectionBasis(correction);
+			var current = FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson);
+			var edited = FrozenPayslipAttendanceReplay.Edit(basis, current, input.AttendanceEdits);
+			var computed = await CalculateFrozenAsync(correction, basis, edited);
+			correction.Calculate(JsonSerializer.Serialize(edited), JsonSerializer.Serialize(computed), revision);
+			await corrections.UpdateAsync(correction, autoSave: true);
+			return ToDto(correction);
+		}
+		if (input.AttendanceEdits is not null) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (input.Attendance == null || input.Attendance.Count > 31 || input.Attendance.Any(x => x == null))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var attendance = input.Attendance.Select(x => new EmployeeAttendance
@@ -103,6 +132,11 @@ public partial class PayslipCorrectionAppService
 
 	private async Task<RunPayrollItem> RecalculateAsync(PayslipCorrection correction)
 	{
+		if (correction.CorrectionBasisVersion.HasValue)
+		{
+			var basis = ReadCorrectionBasis(correction);
+			return await CalculateFrozenAsync(correction, basis, FrozenPayslipAttendanceReplay.Read(basis, correction.AttendanceJson));
+		}
 		var attendance = JsonSerializer.Deserialize<List<PayslipCorrectionAttendanceDto>>(correction.AttendanceJson)!;
 		return await calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth,
 			correction.AcademicYearId, attendance.Select(x => new EmployeeAttendance
@@ -114,6 +148,20 @@ public partial class PayslipCorrectionAppService
 				TimeIn = x.TimeIn,
 				TimeOut = x.TimeOut
 			}).ToList());
+	}
+
+	private Task<RunPayrollItem> CalculateFrozenAsync(PayslipCorrection correction, FrozenPayrollAttendanceBasis basis,
+		FrozenAttendanceCandidate attendance)
+	{
+		var rows = basis.Days.Zip(attendance.Days).Zip(attendance.Results)
+			.Where(item => item.First.First.EmploymentEligible && item.First.Second.RecordPresent)
+			.Select(item => FrozenPayslipAttendanceReplay.AsAttendance(basis, item.First.First, item.First.Second, item.Second.Classified))
+			.ToList();
+		using var original = JsonDocument.Parse(correction.OriginalSnapshotJson);
+		var holidayImpact = original.RootElement.TryGetProperty("HolidayImpactJson", out var holiday) &&
+			holiday.ValueKind == JsonValueKind.String ? holiday.GetString() : null;
+		return calculator.CalculateCorrectionAsync(correction.EmployeeId, correction.SourceMonth, correction.AcademicYearId,
+			rows, new FrozenCorrectionCalculation(basis, attendance, holidayImpact));
 	}
 	internal static void EnsureSameCalculation(RunPayrollItem expected, RunPayrollItem actual)
 	{

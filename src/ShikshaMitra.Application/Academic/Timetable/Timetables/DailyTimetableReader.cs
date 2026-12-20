@@ -303,7 +303,7 @@ public class DailyTimetableReader(
             record.TeacherId.HasValue && Enumerable.Contains(references, record.TeacherId.Value));
         var staffByReference = staff.SelectMany(employee => new Guid?[] { employee.Id, employee.UserId }
             .Where(id => id.HasValue).Select(id => (Id: id!.Value, Employee: employee))).ToLookup(item => item.Id, item => item.Employee);
-        var shifts = records.Any(record => record.SourceType == TeacherAvailabilitySource.Attendance)
+        var shifts = records.Any(record => record.SourceType == TeacherAvailabilitySource.Attendance && record.AttendanceWindowBasis == null)
             ? await attendanceWindows.LoadShiftsAsync(staff, input.Date, input.Date) : [];
         var shiftsByEmployee = shifts.ToLookup(shift => shift.EmployeeId);
         return records.SelectMany(record =>
@@ -312,10 +312,17 @@ public class DailyTimetableReader(
             var employee = ResolveEmployee(staffByReference, teacherId);
             var shift = record.SourceType == TeacherAvailabilitySource.Attendance && employee != null
                 ? shiftsByEmployee[employee.Id].SingleOrDefault(item => item.Covers(input.Date)) : null;
+            var refs = new Guid?[] { teacherId, employee?.Id, employee?.UserId }.OfType<Guid>().Distinct();
+            if (AttendanceAvailabilityWindowResolver.UsesRecordedWindow(record))
+            {
+                return AttendanceAvailabilityWindowResolver.GetRecordedWindow(record) is { } recorded
+                    ? refs.Select(reference => new UnavailableWindow(reference, recorded.Start, recorded.End, false))
+                    : [];
+            }
+
             var snapshot = shift == null ? null : EmployeeShiftResolver.Snapshot(shift);
             var (start, end) = AttendanceAvailabilityWindowResolver.Resolve(snapshot, record.IsFullDay, record.StartTime, record.EndTime);
             var fullDay = record.IsFullDay && (snapshot == null || snapshot.EndTime <= snapshot.StartTime);
-            var refs = new Guid?[] { teacherId, employee?.Id, employee?.UserId }.OfType<Guid>().Distinct();
             return refs.Select(reference => new UnavailableWindow(reference, start, end, fullDay));
         }).ToLookup(window => window.TeacherId);
     }

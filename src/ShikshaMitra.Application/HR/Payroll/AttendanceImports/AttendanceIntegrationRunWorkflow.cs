@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
+using ShikshaMitra.HR.WorkShifts;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -17,6 +18,7 @@ public class AttendanceIntegrationRunWorkflow(
 	IRepository<AttendanceImportRow, Guid> attendanceImportRowRepository,
 	TakeAttendanceAccessService accessService,
 	AttendancePayrollWriteGuard payrollWriteGuard,
+	IEmployeeShiftWriteFence shiftFence,
 	AttendanceIntegrationRunAttendanceWriter attendanceWriter)
 	: ApplicationService, ITransientDependency
 {
@@ -38,7 +40,12 @@ public class AttendanceIntegrationRunWorkflow(
 			.Select(x => new ParsedIntegrationRow(x, AttendanceIntegrationRunParsing.ParseRowDate(x.AttendanceDate)))
 			.ToList();
 		var monthYear = ResolvePayrollMonth(parsedRows);
+		if (parsedRows.Select(row => (row.Row.EmployeeId, row.AttendanceDate)).Distinct().Count() != parsedRows.Count)
+			throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch)
+				.WithData("reason", "Duplicate staff/date rows are not allowed.");
 		await payrollWriteGuard.EnsureEditableAsync(parsedRows.Select(x => (x.Row.EmployeeId, x.AttendanceDate)));
+		foreach (var employeeId in parsedRows.Select(row => row.Row.EmployeeId).Distinct().OrderBy(id => id))
+			await shiftFence.LockAsync(employeeId);
 		var batch = CreateBatch(input, batchId, monthYear);
 
 		await attendanceImportBatchRepository.InsertAsync(batch, autoSave: true);

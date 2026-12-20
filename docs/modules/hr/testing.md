@@ -99,6 +99,12 @@ git grep -n -E 'TEST_POSTGRES|GetEnvironmentVariable' -- 'test/*/HR/**/*.cs'
 | Settlement and lock ordering | Run each `PAYROLL_SETTLEMENT_*` and lock-first fixture on an independent database |
 | Appraisals | `TEACHER_PILOT_TEST_POSTGRES` and `PERFORMANCE_MIGRATION_TEST_POSTGRES` |
 
+### Attendance register capacity
+
+Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `AttendanceRegisterPostgresCapacity_Tests` with the detailed console logger.
+The test exercises direct and filtered generic register responses with synthetic staff, records first-request and warm timings and PostgreSQL command counts, and checks all requested day details are present.
+The measured timing matrix covers sequential in-process requests and needs separate browser and mixed-operation checks for rollout.
+
 ### Durable payroll PostgreSQL tests
 
 Use two separate, empty PostgreSQL databases on loopback, each with a name beginning `payroll_tests_`.

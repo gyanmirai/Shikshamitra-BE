@@ -19,6 +19,16 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public LeavePaidType PaidType { get; private set; }
 	public bool HalfDay { get; private set; }
 	public LeaveHalfDaySession? HalfDaySession { get; private set; }
+	public LeaveShiftHalf? ShiftHalf { get; private set; }
+	public TimeOnly? ApprovedLeaveStart { get; private set; }
+	public TimeOnly? ApprovedLeaveEnd { get; private set; }
+	public TimeOnly? ApprovedExpectedWorkStart { get; private set; }
+	public TimeOnly? ApprovedExpectedWorkEnd { get; private set; }
+	public string? ApprovedSchoolTimeZoneId { get; private set; }
+	public Guid? ApprovedShiftAssignmentId { get; private set; }
+	public bool HasShiftRelativeEvidence => ShiftHalf.HasValue || ApprovedLeaveStart.HasValue ||
+		ApprovedLeaveEnd.HasValue || ApprovedExpectedWorkStart.HasValue || ApprovedExpectedWorkEnd.HasValue ||
+		ApprovedSchoolTimeZoneId != null || ApprovedShiftAssignmentId.HasValue;
 	public DateTimeOffset StartDate { get; private set; }
 	public DateTimeOffset EndDate { get; private set; }
 	public DateOnly StartDateOnly { get; private set; }
@@ -46,11 +56,14 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		bool halfDay,
 		DateTimeOffset startDate,
 		DateTimeOffset endDate,
-		string description, string rejectionReason, LeaveHalfDaySession? halfDaySession = null) : base(id)
+		string description, string rejectionReason, LeaveHalfDaySession? halfDaySession = null,
+		LeaveShiftHalf? shiftHalf = null) : base(id)
 	{
 		if (halfDaySession is { } session && (!halfDay || !Enum.IsDefined(session)))
 			throw new BusinessException(HRErrorCodes.LeaveHalfDaySessionInvalid);
-		if (halfDaySession.HasValue && startDate.Date != endDate.Date)
+		if (shiftHalf is { } selectedHalf && (!halfDay || !Enum.IsDefined(selectedHalf) || halfDaySession.HasValue))
+			throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
+		if ((halfDaySession.HasValue || shiftHalf.HasValue) && startDate.Date != endDate.Date)
 			throw new BusinessException(HRErrorCodes.LeaveHalfDayMustBeSingleDate);
 
 		TenantId = tenantId;
@@ -60,6 +73,7 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		PaidType = paidType;
 		HalfDay = halfDay;
 		HalfDaySession = halfDaySession;
+		ShiftHalf = shiftHalf;
 		StartDate = startDate;
 		EndDate = endDate;
 		StartDateOnly = DateOnly.FromDateTime(startDate.Date);
@@ -86,6 +100,35 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		ApprovedPaidType = paidType;
 		ApprovedLeaveUnits = approvedLeaveUnits;
 		return this;
+	}
+
+	internal void RecordApproval(LeavePaidType paidType, decimal approvedLeaveUnits, HalfDayLeaveWindowResolver.Window? window)
+	{
+		if (ShiftHalf.HasValue != (window is not null))
+			throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
+		if (approvedLeaveUnits < 0)
+			throw new BusinessException(HRErrorCodes.LeaveNoBusinessDaysInRange);
+		if (window is not null)
+			SetApprovedShiftWindow(window);
+
+		SetApprovalPayrollSnapshot(paidType, approvedLeaveUnits);
+		UpdateLeaveStatus(EmployeeLeaveStatusType.Approved, null);
+	}
+
+	private void SetApprovedShiftWindow(HalfDayLeaveWindowResolver.Window window)
+	{
+		if (!HalfDay || ShiftHalf != window.Half || EmployeeId != window.EmployeeId || TenantId != window.TenantId ||
+			StartDateOnly != window.Date || EndDateOnly != window.Date || ApprovedShiftAssignmentId.HasValue)
+		{
+			throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
+		}
+
+		ApprovedLeaveStart = window.LeaveStart;
+		ApprovedLeaveEnd = window.LeaveEnd;
+		ApprovedExpectedWorkStart = window.ExpectedWorkStart;
+		ApprovedExpectedWorkEnd = window.ExpectedWorkEnd;
+		ApprovedSchoolTimeZoneId = window.SchoolTimeZoneId;
+		ApprovedShiftAssignmentId = window.AssignmentId;
 	}
 
 	internal EmployeeLeave Cancel(bool allowApproved = false)
@@ -116,9 +159,10 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		DateTimeOffset endDate,
 		string description,
 		bool halfDay = false,
-		LeaveHalfDaySession? halfDaySession = null)
+		LeaveHalfDaySession? halfDaySession = null,
+		LeaveShiftHalf? shiftHalf = null)
 	{
 		return new EmployeeLeave(id, tenantId, employeeId, leavePolicyId, leavePolicyRuleId, paidType, halfDay,
-			startDate, endDate, description, null!, halfDaySession);
+			startDate, endDate, description, null!, halfDaySession, shiftHalf);
 	}
 }

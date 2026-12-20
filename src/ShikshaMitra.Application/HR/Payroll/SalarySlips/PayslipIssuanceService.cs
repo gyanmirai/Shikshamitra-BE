@@ -3,8 +3,10 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
@@ -18,6 +20,8 @@ public class PayslipIssuanceService(
 	IEmployeeRepository employees,
 	IEmployeePayrollDetailsRepository payrollDetails,
 	SalarySlipSnapshotReader snapshots,
+	HrAttendanceTimeZoneStore timeZones,
+	IPayrollInputRevisionStore revisions,
 	PayslipDeliveryQueue deliveryQueue,
 	PayslipPdfService pdfService, PayrollDocumentSchoolService identity) : ApplicationService
 {
@@ -34,16 +38,27 @@ public class PayslipIssuanceService(
 		bankBatch = (await AsyncExecuter.ToListAsync((await payrollDetails.GetQueryableAsync()).Where(x => ids.Contains(x.EmployeeId)))).ToDictionary(x => x.EmployeeId);
 		return new Volo.Abp.DisposeAction(() => { employeeBatch = previousEmployees; bankBatch = previousBank; });
 	}
-	public async Task<PayslipDocument> IssueAsync(SalarySlip slip, bool fromPayrollLock = false, ShikshaMitra.HR.Payroll.RunPayroll.PayrollRunItemSnapshot? snapshotEvidence = null)
+	public async Task<PayslipDocument> IssueAsync(SalarySlip slip,
+		ShikshaMitra.HR.Payroll.RunPayroll.PayrollRunItemSnapshot snapshotEvidence, bool fromPayrollLock = false)
 	{
 		var existing = await documents.FindAsync(x => x.SalarySlipId == slip.Id && x.Revision == 1);
 		if (existing != null) return existing;
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);
-		if (snapshotEvidence != null && (snapshotEvidence.EmployeeId != slip.EmployeeId || snapshotEvidence.MonthYear != slip.MonthYear || snapshotEvidence.TenantId != slip.TenantId))
+		if (snapshotEvidence.EmployeeId != slip.EmployeeId || snapshotEvidence.MonthYear != slip.MonthYear || snapshotEvidence.TenantId != slip.TenantId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var snapshot = snapshotEvidence ?? await snapshots.GetAsync(slip.EmployeeId, slip.MonthYear);
-		var dto = SalarySlipProjection.ToDto(slip, employee, snapshot, details);
+		var basis = FrozenPayrollAttendanceBasis.Read(snapshotEvidence.CorrectionBasisVersion, snapshotEvidence.CorrectionBasisJson);
+		if (basis is not null)
+		{
+			await ValidateIssuanceBasisAsync(snapshotEvidence, basis);
+			var earnings = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EarningComponentsJson);
+			var deductions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.DeductionComponentsJson);
+			var contributions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EmployerContributionsJson);
+			PayrollSnapshotTotalGuard.EnsureMatchesLineItems(snapshotEvidence, earnings, deductions);
+			if (!SalarySlipSnapshotMatcher.SalarySlipMatchesSnapshot(slip, snapshotEvidence, earnings, deductions, contributions))
+				throw new BusinessException(HRErrorCodes.PayslipConflict);
+		}
+		var dto = SalarySlipProjection.ToDto(slip, employee, snapshotEvidence, details);
 		var documentId = GuidGenerator.Create();
 		dto.DocumentId = documentId;
 		dto.DocumentRevision = 1;
@@ -54,12 +69,34 @@ public class PayslipIssuanceService(
 		var model = await PrepareModelAsync(dto, school);
 		var bytes = pdfService.Generate(model);
 		var document = new PayslipDocument(documentId, slip.TenantId, slip.Id, slip.EmployeeId,
-			slip.MonthYear, 1, dto.ProcessedDate, CurrentUser.Id, JsonSerializer.Serialize(dto), bytes);
+			slip.MonthYear, 1, dto.ProcessedDate, CurrentUser.Id, JsonSerializer.Serialize(dto), bytes,
+			correctionBasisVersion: basis?.Version,
+			correctionBasisJson: basis is null ? null : JsonSerializer.Serialize(basis with { RootSourceDocumentId = documentId }));
 		await documents.InsertAsync(document, autoSave: false);
 		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true,
 			fromPayrollLock ? ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock
 			: ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.Add);
 		return document;
+	}
+
+	private async Task ValidateIssuanceBasisAsync(PayrollRunItemSnapshot snapshot, FrozenPayrollAttendanceBasis basis)
+	{
+		if (basis.EmployeeId != snapshot.EmployeeId || basis.TenantId != snapshot.TenantId || basis.Month != snapshot.MonthYear ||
+			basis.BasisDays != snapshot.BasisDays || basis.RootSourceDocumentId.HasValue ||
+			snapshot.CorrectionBasisInputRevision != basis.InputRevision)
+			throw FrozenPayrollAttendanceBasis.Invalid();
+		var reviewedFallbackZones = basis.Days.Where(day => day.UsesCurrentZone).Select(day => day.SchoolTimeZoneId)
+			.Distinct(StringComparer.Ordinal).ToList();
+		if (basis.Days.Any(day => day.Mode.HasValue && HrAttendanceTimeZoneStore.TryResolve(day.SchoolTimeZoneId) is null))
+			throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
+		if (reviewedFallbackZones.Count > 0)
+		{
+			var current = await timeZones.ReadAsync();
+			if (current.Zone is null) throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
+			if (reviewedFallbackZones.Count != 1 || !string.Equals(reviewedFallbackZones[0], current.Key, StringComparison.Ordinal))
+				throw FrozenPayrollAttendanceBasis.Invalid();
+		}
+		if (await revisions.ReadAsync() != basis.InputRevision) throw FrozenPayrollAttendanceBasis.Invalid();
 	}
 
 	public async Task<PayslipDocument> GetCurrentAsync(Guid slipId)
@@ -86,7 +123,8 @@ public class PayslipIssuanceService(
 		var model = await PrepareModelAsync(dto, school);
 		var document = new PayslipDocument(dto.DocumentId.Value, slip.TenantId, slip.Id, slip.EmployeeId,
 			slip.MonthYear, dto.DocumentRevision.Value, dto.ProcessedDate, CurrentUser.Id,
-			JsonSerializer.Serialize(dto), pdfService.Generate(model), previous.Id, reason, requestId);
+			JsonSerializer.Serialize(dto), pdfService.Generate(model), previous.Id, reason, requestId,
+			previous.CorrectionBasisVersion, previous.CorrectionBasisJson);
 		await documents.InsertAsync(document);
 		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true);
 		return document;
@@ -97,6 +135,7 @@ public class PayslipIssuanceService(
 		if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000 || requestId == Guid.Empty ||
 			slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		ValidateDocumentBasis(previous);
 		var repeated = await documents.FindAsync(x => x.SalarySlipId == slip.Id && x.RequestId == requestId);
 		if (repeated != null)
 		{
@@ -126,10 +165,20 @@ public class PayslipIssuanceService(
 		var model = await PrepareModelAsync(dto, school);
 		var document = new PayslipDocument(dto.DocumentId.Value, slip.TenantId, slip.Id, slip.EmployeeId, slip.MonthYear,
 			dto.DocumentRevision.Value, dto.ProcessedDate, CurrentUser.Id, JsonSerializer.Serialize(dto), pdfService.Generate(model),
-			previous.Id, reason, requestId);
+			previous.Id, reason, requestId, previous.CorrectionBasisVersion, previous.CorrectionBasisJson);
 		await documents.InsertAsync(document);
 		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true);
 		return document;
+	}
+
+	internal static FrozenPayrollAttendanceBasis? ValidateDocumentBasis(PayslipDocument document)
+	{
+		var basis = FrozenPayrollAttendanceBasis.Read(document.CorrectionBasisVersion, document.CorrectionBasisJson);
+		if (basis is not null && (basis.EmployeeId != document.EmployeeId || basis.TenantId != document.TenantId ||
+			basis.Month != document.MonthYear || basis.RootSourceDocumentId is null ||
+			document.Revision == 1 && basis.RootSourceDocumentId != document.Id))
+			throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
+		return basis;
 	}
 
 	internal async Task<PayslipPdfModel> PrepareModelAsync(SalarySlipDto dto, PayslipSettings school)

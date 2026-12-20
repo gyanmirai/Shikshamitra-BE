@@ -74,6 +74,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		AttendanceCaptureMode captureMode) =>
 		new()
 		{
+			Attendance = attendance,
 			AttendanceId = attendance?.Id,
 			EmployeeId = employee.EmployeeId,
 			AttendanceDate = date,

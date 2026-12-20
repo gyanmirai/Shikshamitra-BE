@@ -8,7 +8,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 public static class TakeAttendanceSaveEntryParser
 {
 	public static ParsedTakeAttendanceEntry Parse(TakeAttendanceSaveEntryDto entry) =>
-		new(entry, ParseWireStatus(entry.StatusWire));
+		new(entry.EmployeeId, entry, entry.HasPunchEdit && !entry.HasStatusWire
+			? null
+			: ParseWireStatus(entry.HasStatusWire ? entry.StatusWire : "PRESENT"));
 
 	public static DateTimeOffset? TryParseTime(string? value, DateOnly attendanceDate)
 	{
@@ -46,7 +48,7 @@ public static class TakeAttendanceSaveEntryParser
 		return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
 	}
 
-	private static EmployeeAttendanceStatusType ParseWireStatus(string wire) =>
+	internal static EmployeeAttendanceStatusType ParseWireStatus(string? wire) =>
 		(wire ?? "").Trim().ToUpperInvariant() switch
 		{
 			"PRESENT" => EmployeeAttendanceStatusType.Present,

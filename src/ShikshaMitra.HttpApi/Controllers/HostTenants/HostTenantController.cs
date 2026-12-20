@@ -27,6 +27,14 @@ public class HostTenantController(IHostTenantAppService service) : AbpController
 
 	[HttpPut("{id:guid}/status")]
 	public Task<HostTenantDto> ChangeStatusAsync(Guid id, [FromBody] ChangeHostTenantStatusInput input) => service.ChangeStatusAsync(id, input);
+
+	[HttpPut("{id:guid}/hr-attendance-rollout")]
+	public Task<HrAttendanceRolloutPair> UpdateHrAttendanceRolloutAsync(Guid id, [FromBody] UpdateHrAttendanceRolloutInput input) =>
+		service.UpdateHrAttendanceRolloutAsync(id, input);
+
+	[HttpPut("{id:guid}/hr-attendance-time-zone")]
+	public Task<HrAttendanceTimeZoneResponse> UpdateHrAttendanceTimeZoneAsync(Guid id, [FromBody] UpdateHrAttendanceTimeZoneInput input) =>
+		service.UpdateHrAttendanceTimeZoneAsync(id, input);
 }
 
 [Authorize]

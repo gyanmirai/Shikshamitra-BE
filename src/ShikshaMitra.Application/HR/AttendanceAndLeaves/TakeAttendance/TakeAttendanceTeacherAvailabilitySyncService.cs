@@ -59,14 +59,18 @@ public class TakeAttendanceTeacherAvailabilitySyncService(
 			DateTimeKind.Utc);
 
 		var activeAttendanceRows = await availabilityRepository.GetListAsync(x =>
+			x.TenantId == attendance.TenantId && x.TeacherId == attendance.EmployeeId &&
+			x.AvailabilityDate == availabilityDate &&
 			!x.IsCancelled &&
 			x.SourceType == TeacherAvailabilitySource.Attendance &&
-			(
-				x.SourceEntityId == attendance.Id ||
-				(x.TeacherId == attendance.EmployeeId && x.AvailabilityDate == availabilityDate)
-			));
+			(x.SourceEntityId == attendance.Id || !x.SourceEntityId.HasValue));
 
-		if (attendance.StatusType == EmployeeAttendanceStatusType.Present)
+		var recorded = attendance.AcceptedHalfDayLeaveId.HasValue || attendance.AcceptedHalfDayCaptureMode.HasValue ||
+			attendance.AcceptedHalfDayOutcome.HasValue;
+		if (recorded && (attendance.AcceptedHalfDayOutcome != ApprovedHalfDayAttendanceOutcome.ConfirmedAbsent ||
+			!attendance.AcceptedExpectedWorkStart.HasValue || !attendance.AcceptedExpectedWorkEnd.HasValue ||
+			attendance.AcceptedExpectedWorkEnd <= attendance.AcceptedExpectedWorkStart) ||
+		    !recorded && attendance.StatusType == EmployeeAttendanceStatusType.Present)
 		{
 			foreach (var row in activeAttendanceRows)
 			{
@@ -77,34 +81,42 @@ public class TakeAttendanceTeacherAvailabilitySyncService(
 			return;
 		}
 
-		var isFullDay = attendance.StatusType == EmployeeAttendanceStatusType.FullDayLeave;
-		var window = await windowResolver.ResolveAsync(
+		var isFullDay = !recorded && attendance.StatusType == EmployeeAttendanceStatusType.FullDayLeave;
+		var window = recorded
+			? (Start: attendance.AcceptedExpectedWorkStart!.Value, End: attendance.AcceptedExpectedWorkEnd!.Value)
+			: await windowResolver.ResolveAsync(
 			employee,
 			isFullDay,
 			new TimeOnly(9, 0),
 			isFullDay ? new TimeOnly(14, 15) : new TimeOnly(12, 0), attendance.AttendanceDate);
 		var startTime = window.Start.ToString("HH:mm");
 		var endTime = window.End.ToString("HH:mm");
-		var reason = isFullDay
+		var reason = recorded ? "Marked absent during expected half-day work hours in HR attendance." : isFullDay
 			? "Marked absent in HR attendance."
 			: "Marked half-day unavailable in HR attendance.";
 
-		var existingEquivalent = activeAttendanceRows.Any(x =>
-			x.StartTime.ToString("HH:mm") == startTime &&
-			x.EndTime.ToString("HH:mm") == endTime &&
+		var equivalent = activeAttendanceRows
+			.Where(x => (recorded
+				? x.SourceEntityId == attendance.Id && x.AttendanceWindowBasis == TeacherAvailability.RecordedAttendanceWindowBasis &&
+				  x.StartTime == window.Start && x.EndTime == window.End
+				: x.AttendanceWindowBasis == null && x.StartTime.ToString("HH:mm") == startTime && x.EndTime.ToString("HH:mm") == endTime) &&
 			x.IsFullDay == isFullDay &&
-			x.AvailabilityStatus == TeacherAvailabilityStatus.Unavailable);
+			x.AvailabilityStatus == TeacherAvailabilityStatus.Unavailable)
+			.OrderBy(x => x.CreationTime).ThenBy(x => x.Id).FirstOrDefault();
 
-		if (existingEquivalent)
+		if (equivalent is not null && !recorded && !savedEntry.HadAcceptedHalfDay &&
+			activeAttendanceRows.All(row => row.AttendanceWindowBasis is null))
 		{
 			return;
 		}
 
 		foreach (var row in activeAttendanceRows)
 		{
+			if (equivalent?.Id == row.Id) continue;
 			row.Cancel();
 			await availabilityRepository.UpdateAsync(row, autoSave: false);
 		}
+		if (equivalent is not null) return;
 
 		// This is a derived attendance fact, inside the already authorized/scoped
 		// save workflow. It must not invoke the administrator-only manual API.
@@ -114,12 +126,14 @@ public class TakeAttendanceTeacherAvailabilitySyncService(
 			.Where(year => year.StartDate.Date <= availabilityDate.Date && year.EndDate.Date >= availabilityDate.Date)
 			.OrderByDescending(year => year.StartDate)
 			.Select(year => (Guid?) year.Id));
-		await availabilityRepository.InsertAsync(new TeacherAvailability(
+		var availability = new TeacherAvailability(
 			GuidGenerator.Create(), CurrentTenant.Id,
 			string.IsNullOrWhiteSpace(employee.EmployeeName) ? employee.EmployeeCode : employee.EmployeeName,
 			availabilityDate, window.Start, window.End,
 			TeacherAvailabilityStatus.Unavailable, TeacherAvailabilitySource.Attendance,
 			reason, isFullDay, true, academicYearId, employee.Id,
-			employee.Department ?? "Academic", attendance.Id, remarks: attendance.Remarks), autoSave: true);
+			employee.Department ?? "Academic", attendance.Id, remarks: attendance.Remarks);
+		if (recorded) availability.MarkRecordedAttendanceWindow();
+		await availabilityRepository.InsertAsync(availability, autoSave: true);
 	}
 }

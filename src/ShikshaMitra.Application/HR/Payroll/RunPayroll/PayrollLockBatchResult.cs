@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Volo.Abp;
@@ -7,21 +8,32 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 internal sealed class PayrollLockBatchResult
 {
 	private readonly List<(string EmployeeCode, string EmployeeName, string Error)> errors = [];
+	private readonly List<PayrollReceiptOutcome> outcomes = [];
 
 	public int GeneratedCount { get; private set; }
 	public int SkippedCount { get; private set; }
 	public int FailedCount { get; private set; }
 	public int TotalProcessed => GeneratedCount + SkippedCount + FailedCount;
 	public IReadOnlyList<(string EmployeeCode, string EmployeeName, string Error)> Errors => errors;
+	public IReadOnlyList<PayrollReceiptOutcome> Outcomes => outcomes;
 
-	public void RecordGenerated() => GeneratedCount++;
+	public void RecordGenerated(Guid employeeId, PayrollReceiptDocument document)
+	{
+		GeneratedCount++;
+		outcomes.Add(new(employeeId, PayrollReceiptOutcomeKind.Issued, document));
+	}
 
-	public void RecordSkipped() => SkippedCount++;
+	public void RecordSkipped(Guid employeeId)
+	{
+		SkippedCount++;
+		outcomes.Add(new(employeeId, PayrollReceiptOutcomeKind.Skipped, null));
+	}
 
-	public void RecordFailure(string? employeeCode, string? employeeName, string error)
+	public void RecordFailure(Guid employeeId, string? employeeCode, string? employeeName, string error)
 	{
 		FailedCount++;
 		errors.Add((employeeCode ?? "UNKNOWN", employeeName ?? "Unknown", error));
+		outcomes.Add(new(employeeId, PayrollReceiptOutcomeKind.Failed, null));
 	}
 
 	public void ThrowIfCompleteFailure(int employeeCount, string month)

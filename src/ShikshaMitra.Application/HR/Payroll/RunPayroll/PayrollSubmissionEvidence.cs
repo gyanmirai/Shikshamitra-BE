@@ -71,11 +71,12 @@ public class PayrollSubmissionEvidence(
 				!staff.TryGetValue(row.EmployeeId, out var employee) ||
 				!EmployeeLifecycleEligibility.IsEligibleForPayrollMonth(employee, firstDay, lastDay) ||
 				PayrollLockPreconditionGuard.HasBlockingLockIssue(snapshot.IssueCodesJson) ||
+				!FrozenPayrollAttendanceBasis.MatchesPreview(row, snapshot, revision) ||
 				!MatchesSnapshot(item, snapshot))
 				return null;
 
 			var account = bank.GetValueOrDefault(row.EmployeeId);
-			var digest = Fingerprint(new
+			var projection = new
 			{
 				tenantId, month, runId, revision, row.Id, row.EmployeeId, row.ItemJson,
 				Snapshot = PayrollRunProjection.ToItem(snapshot),
@@ -85,7 +86,10 @@ public class PayrollSubmissionEvidence(
 					employee.EmployeeName, employee.EmployeeCode, employee.Department, employee.Designation, employee.DateOfJoining,
 					account?.BankName, MaskedAccount = SalarySlipProjectionFormatting.MaskAccountNumber(account?.AccountNumber), account?.IfscCode
 				}
-			});
+			};
+			var digest = row.CorrectionBasisVersion.HasValue
+				? Fingerprint(new { projection, row.CorrectionBasisVersion, row.CorrectionBasisDigest })
+				: Fingerprint(projection);
 			result.Add(new(row, item, snapshot, digest));
 		}
 		return result;

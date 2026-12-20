@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR;
+using ShikshaMitra.HR.AttendanceAndLeaves;
+using ShikshaMitra.HR.AttendanceAndLeaves.Import;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
@@ -18,6 +20,8 @@ public class AttendanceImportLogReader(
 	IRepository<AttendanceImportBatch, Guid> attendanceImportBatchRepository,
 	ISalarySlipRepository salarySlipRepository,
 	AttendanceImportEmployeeResolver employeeResolver,
+	AttendanceImportScopeReader targetReader,
+	IEmployeeLeaveRepository leaves,
 	AttendanceImportLogAccessService access)
 	: ApplicationService, ITransientDependency
 {
@@ -58,6 +62,7 @@ public class AttendanceImportLogReader(
 				.Take(maxResultCount));
 
 		var finalizedMonthLookup = await BuildFinalizedMonthLookupAsync(items);
+		await access.PopulateScopedIntegrationCountsAsync(items);
 		return new PagedResultDto<AttendanceImportLogListItemDto>(
 			totalCount,
 			items.Select(x => AttendanceImportLogProjection.ToListItemDto(x, finalizedMonthLookup)).ToList());
@@ -68,6 +73,7 @@ public class AttendanceImportLogReader(
 		var entity = await access.GetVisibleBatchAsync(importId);
 
 		var finalizedMonthLookup = await BuildFinalizedMonthLookupAsync([entity]);
+		await access.PopulateScopedIntegrationCountsAsync([entity]);
 		return AttendanceImportLogProjection.ToDetailDto(entity, finalizedMonthLookup);
 	}
 
@@ -75,10 +81,12 @@ public class AttendanceImportLogReader(
 	{
 		AttendanceImportLogPaging.Validate(input.SkipCount, input.MaxResultCount, maxUpperBound: 500);
 
-		_ = await attendanceImportBatchRepository.FindAsync(importId)
+		var batch = await attendanceImportBatchRepository.FindAsync(importId)
 			?? throw new EntityNotFoundException(typeof(AttendanceImportBatch), importId);
+		if (batch.RunSource == AttendanceImportRunSource.Integration)
+			await access.GetVisibleBatchAsync(importId);
 
-		var query = await access.GetVisibleRowsAsync(importId);
+		var query = await access.GetVisibleRowsAsync(batch);
 		var totalCount = await AsyncExecuter.CountAsync(query);
 		var skipCount = Math.Max(0, input.SkipCount);
 		var maxResultCount = input.MaxResultCount <= 0 ? 50 : input.MaxResultCount;
@@ -88,11 +96,40 @@ public class AttendanceImportLogReader(
 				.ThenBy(x => x.Id)
 				.Skip(skipCount)
 				.Take(maxResultCount));
-		var employeeLookup = await employeeResolver.BuildLookupByCodeAsync(items);
-
-		return new PagedResultDto<AttendanceImportRowDto>(
-			totalCount,
-			items.Select(row => AttendanceImportLogProjection.ToRowDto(row, employeeLookup)).ToList());
+		var employeeLookup = await employeeResolver.ResolveRowEmployeesAsync(batch, items);
+		var result = items.Select(row => AttendanceImportLogProjection.ToRowDto(row, employeeLookup[row.Id], batch)).ToList();
+		if (batch.Status == AttendanceImportBatchStatus.Confirmed)
+		{
+			var dated = new Dictionary<Guid, (Guid EmployeeId, DateOnly Date)>();
+			foreach (var row in result.Where(row => row.EmployeeId.HasValue))
+				if (AttendanceImportSaveEntryParsing.TryParseImportRowDate(row.AttendanceDate, out var date))
+					dated[row.Id] = (row.EmployeeId!.Value, date);
+			var targets = await targetReader.ResolveAsync(await targetReader.GetScopeAsync(), dated.Values.Distinct().ToList());
+			var approved = new HashSet<(Guid EmployeeId, DateOnly Date)>();
+			foreach (var group in targets.Keys.GroupBy(key => key.Date))
+			{
+				var coverage = await leaves.GetApprovedAttendanceLeaveRowsForDateAsync(group.Select(key => key.EmployeeId).ToList(), group.Key);
+				foreach (var leave in coverage.Where(leave => leave.HasShiftRelativeEvidence))
+					approved.Add((leave.EmployeeId, group.Key));
+			}
+			foreach (var row in result)
+			{
+				if (!dated.TryGetValue(row.Id, out var key) || !targets.TryGetValue(key, out var target))
+				{
+					row.CanEditAttendance = false;
+					continue;
+				}
+				var attendance = target.Attendance;
+				row.CanEditAttendance = row.CanEditAttendance && target.IsEligible;
+				row.RequiresExplicitPunchEdit = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(attendance) || approved.Contains(key);
+				row.HasSavedAttendance = attendance is not null;
+				row.SavedAttendanceStatus = attendance?.StatusType.ToString();
+				row.AcceptedSchoolTimeZoneId = attendance?.AcceptedSchoolTimeZoneId;
+				row.SchoolLocalTimeIn = attendance?.SchoolLocalTimeIn?.ToString("HH:mm:ss.FFFFFF", System.Globalization.CultureInfo.InvariantCulture);
+				row.SchoolLocalTimeOut = attendance?.SchoolLocalTimeOut?.ToString("HH:mm:ss.FFFFFF", System.Globalization.CultureInfo.InvariantCulture);
+			}
+		}
+		return new PagedResultDto<AttendanceImportRowDto>(totalCount, result);
 	}
 
 	private async Task<HashSet<string>> BuildFinalizedMonthLookupAsync(IEnumerable<ScopedImportBatch> items)

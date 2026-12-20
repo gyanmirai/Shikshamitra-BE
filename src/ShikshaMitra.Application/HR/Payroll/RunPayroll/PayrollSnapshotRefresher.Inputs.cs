@@ -17,7 +17,7 @@ public partial class PayrollSnapshotRefresher
 {
 	private async Task<PayrollComputationInputs> LoadComputationInputsAsync(
 		string internalMonthYear, int year, int month, Guid? academicYearId, List<Employee> scopedEmployees,
-		Guid? correctionEmployeeId, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance)
+		Guid? correctionEmployeeId, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance, FrozenCorrectionCalculation? frozen)
 	{
 		var calendar = await payrollCalendarResolver.ResolveAsync(year, month, academicYearId);
 		var payrollMonth = new DateTime(year, month, 1);
@@ -37,13 +37,20 @@ public partial class PayrollSnapshotRefresher
 			attendanceByEmployee[correctionEmployeeId.Value] = correctionAttendance!.ToList();
 		foreach (var employee in scopedEmployees)
 		{
-			if (attendanceByEmployee.TryGetValue(employee.Id, out var attendance))
+			if (frozen is null && attendanceByEmployee.TryGetValue(employee.Id, out var attendance))
 				attendance.RemoveAll(day => !EmployeeLifecycleEligibility.IsAttendanceEligibleOnDate(
 					employee.EmployeeStatusType, employee.StatusEffectiveDate, employee.StatusLastChangedAt, day.AttendanceDate));
 		}
 		var payrollDetailsByEmployee = await payrollDetailsRepository.GetByEmployeeIdsAsync(employeeIds);
 		var componentsByEmployee = await payrollComponentRepository.GetByEmployeeIdsAsync(employeeIds);
-		var shiftsById = await GetShiftsByIdAsync(scopedEmployees, year, month);
+		var shiftsById = frozen is null ? await GetShiftsByIdAsync(scopedEmployees, year, month) : new()
+		{
+			[frozen.Basis.EmployeeId] = new EmployeeWorkSchedule(frozen.Basis.Days
+				.Where(day => day.ShiftStart.HasValue && day.ShiftEnd > day.ShiftStart)
+				.Select(day => new EmployeeShiftAssignment(frozen.Basis.EmployeeId, frozen.Basis.EmployeeId,
+					new EmployeeWorkShift(frozen.Basis.EmployeeId, frozen.Basis.TenantId, "Recorded shift", day.ShiftStart!.Value, day.ShiftEnd!.Value),
+					day.Date, day.Date.AddDays(1))).ToList())
+		};
 		var resolvedComponentsByEmployee = await componentVersionResolver.ResolveByEmployeeAsync(
 			componentsByEmployee,
 			internalMonthYear);

@@ -18,14 +18,7 @@ public partial class HrPolicyAssignmentResolver
 
 		if (batchPeriod is { } period && batchAssignmentsByTarget != null)
 		{
-			if (!batchAssignmentsByTarget.TryGetValue(year, out var byTarget))
-			{
-				var query = await assignmentRepository.GetQueryableAsync();
-				var assignments = await AsyncExecuter.ToListAsync(query.Where(x =>
-					x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= period.End &&
-					(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= period.Start)), cancellationToken);
-				batchAssignmentsByTarget[year] = byTarget = assignments.ToLookup(x => x.TargetKey);
-			}
+			var byTarget = await ReadBatchCandidatesAsync(year, period, cancellationToken);
 			return targetKeys.SelectMany(key => byTarget[key])
 				.Where(x => x.EffectiveFrom <= date && (!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= date))
 				.ToList();
@@ -45,6 +38,20 @@ public partial class HrPolicyAssignmentResolver
 		var all = await AsyncExecuter.ToListAsync(datedQuery, cancellationToken);
 		batchAssignments[(year, date)] = all;
 		return all.Where(x => targetKeys.Contains(x.TargetKey)).ToList();
+	}
+
+	private async Task<ILookup<string, HrPolicyAssignment>> ReadBatchCandidatesAsync(
+		Guid year, (DateTime Start, DateTime End) period, CancellationToken cancellationToken)
+	{
+		if (!batchAssignmentsByTarget!.TryGetValue(year, out var byTarget))
+		{
+			var query = await assignmentRepository.GetQueryableAsync();
+			var assignments = await AsyncExecuter.ToListAsync(query.Where(x =>
+				x.AcademicYearId == year && x.IsActive && x.EffectiveFrom <= period.End &&
+				(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= period.Start)), cancellationToken);
+			batchAssignmentsByTarget[year] = byTarget = assignments.ToLookup(x => x.TargetKey);
+		}
+		return byTarget;
 	}
 
 	private async Task<IQueryable<HrPolicyAssignment>> GetDatedQueryAsync(Guid year, DateTime date) =>

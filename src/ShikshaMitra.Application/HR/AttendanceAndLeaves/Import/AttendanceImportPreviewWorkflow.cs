@@ -16,6 +16,7 @@ public class AttendanceImportPreviewWorkflow(
 	IDistributedCache<AttendanceImportPreviewCacheItem> previewCache,
 	AttendanceImportPreviewRowEnricher rowEnricher,
 	AttendanceImportScopeReader scopeReader,
+	HrAttendanceRolloutSettingsReader rolloutSettings,
 	AttendanceImportBatchRecorder batchRecorder)
 	: ApplicationService, ITransientDependency
 {
@@ -31,7 +32,8 @@ public class AttendanceImportPreviewWorkflow(
 		await batchRecorder.EnsureFileNameIsUniqueForPayrollMonthAsync(fileName, monthYear);
 
 		AttendanceImportPreviewMapper.MarkDuplicateRows(previewRows);
-		await rowEnricher.EnrichAsync(previewRows, scope);
+		var rollout = await rolloutSettings.ReadAsync();
+		await rowEnricher.EnrichAsync(previewRows, scope, rollout);
 
 		var validRows = previewRows.Where(x => x.Errors.Count == 0).ToList();
 
@@ -46,7 +48,7 @@ public class AttendanceImportPreviewWorkflow(
 
 		if (validRows.Count > 0)
 		{
-			previewToken = await CachePreviewAsync(validRows, batchId);
+			previewToken = await CachePreviewAsync(validRows, batchId, rollout);
 			previewTokenExpiresAt = Clock.Now.AddMinutes(30);
 		}
 
@@ -92,7 +94,7 @@ public class AttendanceImportPreviewWorkflow(
 		};
 	}
 
-	private async Task<string> CachePreviewAsync(List<AttendanceImportPreviewRow> validRows, Guid importBatchId)
+	private async Task<string> CachePreviewAsync(List<AttendanceImportPreviewRow> validRows, Guid importBatchId, AttendanceRolloutSettings rollout)
 	{
 		var userId = CurrentUser.Id
 			?? throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
@@ -106,6 +108,8 @@ public class AttendanceImportPreviewWorkflow(
 				TenantId = CurrentTenant.Id,
 				UserId = userId,
 				ImportBatchId = importBatchId,
+				Version = AttendanceImportPreviewCacheItem.CurrentVersion,
+				RolloutSettings = rollout,
 				Rows = validRows.Select(x => new AttendanceImportPreviewCacheRow
 				{
 					EmployeeId = x.EmployeeId,
@@ -117,6 +121,9 @@ public class AttendanceImportPreviewWorkflow(
 					TimeIn = x.TimeInValue,
 					TimeOut = x.TimeOutValue,
 					StatusType = x.StatusValue,
+					RequestedStatus = x.RequestedStatus,
+					PunchFacts = x.PunchFacts,
+					ReviewBasis = x.ReviewBasis,
 					Remarks = AttendanceImportPreviewMapper.TruncateForStorage(x.Remarks, AttendanceImportPreviewMapper.RowRemarksMaxLength)
 				}).ToList()
 			},

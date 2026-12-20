@@ -4,6 +4,28 @@ using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.HostTenants;
 
+public sealed record HrAttendanceRolloutPair
+{
+	public required bool CanonicalPunchWritesEnabled { get; init; }
+	public required bool ShiftRelativeHalfDayWritesEnabled { get; init; }
+}
+
+public sealed class UpdateHrAttendanceRolloutInput
+{
+	[Required] public required HrAttendanceRolloutPair Expected { get; init; }
+	[Required] public required HrAttendanceRolloutPair Target { get; init; }
+	[Required, StringLength(512)] public required string Reason { get; init; }
+}
+
+public sealed class UpdateHrAttendanceTimeZoneInput
+{
+	[Required(AllowEmptyStrings = true), StringLength(512)] public required string ExpectedSchoolTimeZoneId { get; init; }
+	[Required, StringLength(128)] public required string SchoolTimeZoneId { get; init; }
+	[Required, StringLength(512)] public required string Reason { get; init; }
+}
+
+public sealed record HrAttendanceTimeZoneResponse(string? SchoolTimeZoneId, bool IsInvalid);
+
 public class HostTenantDetailsInput
 {
 	[Required, StringLength(HostTenantConsts.MaxInstituteNameLength)]

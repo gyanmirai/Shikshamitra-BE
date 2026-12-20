@@ -25,9 +25,12 @@ public class AttendancePolicyLateArrivalEvaluator(
 		EmployeeAttendanceStatusType evaluatedStatus,
 		List<string> warnings,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		TimeOnly? schoolLocalArrival = null,
+		TimeOnly? expectedWorkStart = null)
 	{
-		var lateMinutes = (timeIn.UtcDateTime.TimeOfDay - shift.StartTime.ToTimeSpan()).TotalMinutes;
+		var comparisonClock = schoolLocalArrival?.ToTimeSpan() ?? timeIn.UtcDateTime.TimeOfDay;
+		var lateMinutes = (comparisonClock - (expectedWorkStart ?? shift.StartTime).ToTimeSpan()).TotalMinutes;
 		if (lateMinutes <= policy.GraceTime)
 		{
 			return evaluatedStatus;
@@ -36,7 +39,6 @@ public class AttendancePolicyLateArrivalEvaluator(
 		var monthlyLateCount = await CountMonthlyLateArrivalsAsync(
 			employeeId,
 			attendanceDate,
-			shift,
 			policy.GraceTime,
 			currentMonthPunchContext,
 			cancellationToken) + 1;
@@ -110,17 +112,25 @@ public class AttendancePolicyLateArrivalEvaluator(
 	private async Task<int> CountMonthlyLateArrivalsAsync(
 		Guid employeeId,
 		DateOnly attendanceDate,
-		EmployeeWorkShift shift,
 		int graceTime,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext,
 		CancellationToken cancellationToken)
+	{
+		var history = await ReadPriorEvidenceAsync(employeeId, attendanceDate, currentMonthPunchContext, cancellationToken);
+		return history.Count(day => day.Clock is TimeOnly arrival && day.Expected is TimeOnly start &&
+			(arrival - start).TotalMinutes > graceTime);
+	}
+
+	internal async Task<IReadOnlyList<AttendancePriorLateEvidence>> ReadPriorEvidenceAsync(
+		Guid employeeId, DateOnly attendanceDate, IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext,
+		CancellationToken cancellationToken = default)
 	{
 		var monthStart = new DateOnly(attendanceDate.Year, attendanceDate.Month, 1);
 		var rows = await employeeAttendanceRepository.GetListAsync(
 			x => x.EmployeeId == employeeId &&
 				 x.AttendanceDate >= monthStart &&
 				 x.AttendanceDate < attendanceDate &&
-				 x.TimeIn.HasValue,
+				 (x.TimeIn.HasValue || x.SchoolLocalTimeIn.HasValue),
 			cancellationToken: cancellationToken);
 
 		var currentBatchPunches = currentMonthPunchContext?
@@ -130,21 +140,19 @@ public class AttendancePolicyLateArrivalEvaluator(
 			.Select(x => x.AttendanceDate)
 			.ToHashSet();
 		var assignments = await shiftResolver.LoadAsync([employeeId], monthStart, attendanceDate);
-		bool IsLateOn(DateOnly date, DateTimeOffset punch)
+		AttendancePriorLateEvidence ToEvidence(AttendancePolicyEvaluationPunchContext punch)
 		{
-			var assignment = assignments.SingleOrDefault(x => x.Covers(date)) ?? throw new Volo.Abp.BusinessException(HRErrorCodes.ShiftAssignmentMissing, "An earlier attendance date has no work shift assignment.");
-			return IsLateArrival(punch, EmployeeShiftResolver.Snapshot(assignment), graceTime);
+			if (punch.AcceptedHalfArrival is TimeOnly arrival && punch.AcceptedExpectedStart is TimeOnly start)
+				return new(punch.AttendanceDate, arrival, start);
+			if (punch.TimeIn is not DateTimeOffset timestamp) return new(punch.AttendanceDate, null, null);
+			var assignment = assignments.SingleOrDefault(x => x.Covers(punch.AttendanceDate))
+				?? throw new Volo.Abp.BusinessException(HRErrorCodes.ShiftAssignmentMissing, "An earlier attendance date has no work shift assignment.");
+			return new(punch.AttendanceDate, TimeOnly.FromTimeSpan(timestamp.TimeOfDay), assignment.StartTime);
 		}
-		var persistedLateCount = rows.Count(x =>
-				  !currentBatchDates.Contains(x.AttendanceDate) &&
-				  IsLateOn(x.AttendanceDate, x.TimeIn!.Value));
-		var currentBatchLateCount = currentBatchPunches.Count(x => IsLateOn(x.AttendanceDate, x.TimeIn));
-
-		return persistedLateCount + currentBatchLateCount;
+		return rows.Where(row => !currentBatchDates.Contains(row.AttendanceDate))
+			.Select(AttendancePolicyEvaluationPunchContext.From).Concat(currentBatchPunches)
+			.OrderBy(punch => punch.AttendanceDate).Select(ToEvidence).ToList();
 	}
-
-	private static bool IsLateArrival(DateTimeOffset timeIn, EmployeeWorkShift shift, int graceTime) =>
-		(timeIn.TimeOfDay - shift.StartTime.ToTimeSpan()).TotalMinutes > graceTime;
 
 	private static int GetStatusSeverity(EmployeeAttendanceStatusType status) => status switch
 	{
@@ -154,3 +162,5 @@ public class AttendancePolicyLateArrivalEvaluator(
 		_ => 0
 	};
 }
+
+internal sealed record AttendancePriorLateEvidence(DateOnly Date, TimeOnly? Clock, TimeOnly? Expected);

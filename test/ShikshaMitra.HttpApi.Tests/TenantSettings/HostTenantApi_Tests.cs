@@ -213,6 +213,45 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 	}
 
 	[Fact]
+	public async Task Attendance_settings_require_host_update_and_compare_saved_values()
+	{
+		using var host = await HostAsync();
+		var school = await CreateAsync(host);
+		var zoneUrl = $"{Url}/{school.Id}/hr-attendance-time-zone";
+		var zone = new UpdateHrAttendanceTimeZoneInput
+		{
+			ExpectedSchoolTimeZoneId = "Asia/Kolkata",
+			SchoolTimeZoneId = "Asia/Dubai",
+			Reason = "Verify synthetic school time zone"
+		};
+		using var tenantClient = Factory.CreateClient();
+		(await tenantClient.PutAsJsonAsync(zoneUrl, zone)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		var update = await host.PutAsJsonAsync(zoneUrl, zone);
+		update.StatusCode.ShouldBe(HttpStatusCode.OK, await update.Content.ReadAsStringAsync());
+		(await update.Content.ReadFromJsonAsync<HrAttendanceTimeZoneResponse>())!.SchoolTimeZoneId.ShouldBe("Asia/Dubai");
+		var stale = await host.PutAsJsonAsync(zoneUrl, zone);
+		stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await stale.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:AttendanceTimeZoneSettingChanged");
+
+		var rolloutUrl = $"{Url}/{school.Id}/hr-attendance-rollout";
+		var off = new HrAttendanceRolloutPair { CanonicalPunchWritesEnabled = false, ShiftRelativeHalfDayWritesEnabled = false };
+		var blocked = await host.PutAsJsonAsync(rolloutUrl, new UpdateHrAttendanceRolloutInput
+		{
+			Expected = off,
+			Target = off with { CanonicalPunchWritesEnabled = true, ShiftRelativeHalfDayWritesEnabled = true },
+			Reason = "Verify the deployment gate with a synthetic school"
+		});
+		blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await blocked.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:RolloutEnablementDisabled");
+		(await host.PutAsJsonAsync(rolloutUrl, new UpdateHrAttendanceRolloutInput
+		{
+			Expected = off,
+			Target = off,
+			Reason = "Verify switch-off remains available"
+		})).StatusCode.ShouldBe(HttpStatusCode.OK);
+	}
+
+	[Fact]
 	public async Task Status_is_audited_concurrency_protected_and_enforced_after_cache_warmup()
 	{
 		using var host = await HostAsync(); var created = await CreateAsync(host);

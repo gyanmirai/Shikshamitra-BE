@@ -66,6 +66,10 @@ public class PayrollApprovalConfiguration :
 		builder.Property(x => x.Command).IsRequired().HasMaxLength(32);
 		builder.Property(x => x.Fingerprint).IsRequired().HasMaxLength(64);
 		builder.Property(x => x.ResultJson).IsRequired();
+		builder.Property(x => x.BindingVersion)
+			.HasDefaultValue(PayrollCommandReceipt.LegacyBindingVersion)
+			.ValueGeneratedNever();
+		builder.Property(x => x.BindingJson).HasColumnType("jsonb");
 		builder.HasIndex(x => new { x.TenantId, x.ActorId, x.Command, x.Key }).IsUnique();
 	}
 }

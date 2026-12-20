@@ -96,8 +96,8 @@ public partial class AttendanceRegisterLookupReader(
 		}
 
 		var query = await mediumStageRepository.GetQueryableAsync();
-		return (await asyncExecuter.ToListAsync(query.Where(x => ids.Contains(x.Id))))
-			.ToDictionary(x => x.Id, x => x.Name);
+		return (await asyncExecuter.ToListAsync(query.Where(stage => ids.Contains(stage.Id))
+			.Select(stage => new { stage.Id, stage.Name }))).ToDictionary(stage => stage.Id, stage => stage.Name);
 	}
 
 	internal async Task<HashSet<DateOnly>> BuildDayLockLookupAsync(IEnumerable<DateOnly> dates)

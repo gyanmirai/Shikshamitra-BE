@@ -10,9 +10,11 @@ using ShikshaMitra.Academic.Timetable.Substitutions;
 using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.PersonalInfo;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Reports;
 using ShikshaMitra.HR.WorkShifts;
@@ -20,12 +22,14 @@ using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.Settings;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.SettingManagement;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -36,6 +40,124 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/hr/attendance/take-attendance";
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Canonical_punches_survive_a_remarks_edit_and_register_recalculates_after_correction()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveEmployeeAsync($"CanonicalTiming{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		await AssignCaptureModePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime);
+		await ConfigureAsync(enabled: true, zone: "Asia/Kolkata", seedShift: true);
+		try
+		{
+			var day = await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(
+				$"{BaseUrl}/day?attendanceDate={date:yyyy-MM-dd}&search={employee.EmployeeCode}", JsonOptions);
+			day!.CanonicalPunchWritesEnabled.ShouldBeTrue();
+			day.Items.Single().RequiresExplicitPunchEdit.ShouldBeFalse();
+			var saved = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new
+			{
+				attendanceDate = date.ToString("yyyy-MM-dd"),
+				entries = new[] { new { employeeId = employee.Id, statusWire = "PRESENT",
+					inPunchEdit = new { operation = "replace", value = "09:07:30.123456" },
+					outPunchEdit = new { operation = "replace", value = "17:00:00" } } }
+			});
+			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+			var initial = await ReadTimingAsync();
+			initial.Timing!.CountedMissedSeconds.ShouldBe(450.123456m);
+			initial.Timing.SchoolLocalTimeIn.ShouldBe("09:07:30.123456");
+			var table = await Client.PostAsJsonAsync("/api/hr/table-query", new
+			{
+				table = "hr-attendance-register", offset = 0, size = 10,
+				query = new { startDate = date.ToString("yyyy-MM-dd"), endDate = date.ToString("yyyy-MM-dd"), employeeId = employee.Id },
+				criteria = new { filters = new[] { new { column = "employeeName", type = "contains", value = employee.EmployeeCode } } }
+			}, JsonOptions);
+			table.StatusCode.ShouldBe(HttpStatusCode.OK, await table.Content.ReadAsStringAsync());
+			var displayed = (await table.Content.ReadFromJsonAsync<GroupedAttendanceRegisterResponse>(JsonOptions))!.Items.Single().Days.Single();
+			displayed.Timing!.CountedMissedSeconds.ShouldBe(450.123456m);
+			var original = await GetAttendanceAsync(employee.Id, date);
+			var revision = await ReadRevisionAsync();
+
+			var stale = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new
+			{
+				attendanceDate = date.ToString("yyyy-MM-dd"),
+				entries = new[] { new { employeeId = employee.Id, statusWire = "PRESENT", inTime = "09:07", outTime = "17:00" } }
+			});
+			stale.StatusCode.ShouldBe(HttpStatusCode.Conflict, await stale.Content.ReadAsStringAsync());
+
+			var note = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new
+			{
+				attendanceDate = date.ToString("yyyy-MM-dd"),
+				entries = new[] { new { employeeId = employee.Id, remarks = "Verified in clock",
+					inPunchEdit = new { operation = "keep" }, outPunchEdit = new { operation = "keep" } } }
+			});
+			note.StatusCode.ShouldBe(HttpStatusCode.OK, await note.Content.ReadAsStringAsync());
+			var annotated = await GetAttendanceAsync(employee.Id, date);
+			annotated.Remarks.ShouldBe("Verified in clock");
+			annotated.ResolvedPunchInUtc.ShouldBe(original.ResolvedPunchInUtc);
+			annotated.PayrollFactsChangedAt.ShouldBe(original.PayrollFactsChangedAt);
+			(await ReadRevisionAsync()).ShouldBe(revision);
+
+			await ConfigureAsync(enabled: true, zone: "Asia/Dubai");
+			var correction = await Client.PostAsJsonAsync("/api/hr/attendance/register/adjust", new
+			{
+				attendanceId = initial.AttendanceId, statusWire = "PRESENT", reason = "Synthetic punch correction",
+				inPunchEdit = new { operation = "replace", value = "09:04:45" },
+				outPunchEdit = new { operation = "keep" }
+			});
+			correction.StatusCode.ShouldBe(HttpStatusCode.OK, await correction.Content.ReadAsStringAsync());
+			(await correction.Content.ReadFromJsonAsync<AttendanceRegisterAdjustmentResult>(JsonOptions))!.UpdatedCount.ShouldBe(1);
+			var updated = await GetAttendanceAsync(employee.Id, date);
+			updated.AcceptedSchoolTimeZoneId.ShouldBe("Asia/Kolkata");
+			updated.ResolvedPunchOutUtc.ShouldBe(original.ResolvedPunchOutUtc);
+			updated.ResolvedPunchInUtc.ShouldBe(new DateTimeOffset(date.ToDateTime(new TimeOnly(3, 34, 45)), TimeSpan.Zero));
+			(await ReadRevisionAsync()).ShouldNotBe(revision);
+			(await ReadTimingAsync()).Timing!.CountedMissedSeconds.ShouldBe(285m);
+		}
+		finally
+		{
+			await ConfigureAsync(enabled: false, zone: ShikshaMitraSettingDefinitionProvider.DefaultHrReportingTimeZone);
+		}
+
+		async Task<AttendanceRegisterRowDto> ReadTimingAsync()
+		{
+			var response = await Client.GetAsync($"/api/hr/attendance/register?startDate={date:yyyy-MM-dd}&endDate={date:yyyy-MM-dd}&employeeId={employee.Id}");
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			return (await response.Content.ReadFromJsonAsync<AttendanceRegisterResponse>(JsonOptions))!.Items.Single();
+		}
+
+		async Task<Guid> ReadRevisionAsync()
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			return (await services.GetRequiredService<IRepository<PayrollInputRevision, Guid>>().GetAsync(tenantId)).Revision;
+		}
+
+		async Task ConfigureAsync(bool enabled, string zone, bool seedShift = false)
+		{
+			using var scope = Factory.Services.CreateScope();
+			var services = scope.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var settings = services.GetRequiredService<ISettingManager>();
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, enabled ? "true" : "false", forceToSet: true);
+			if (seedShift)
+			{
+				var shift = new EmployeeWorkShift(Guid.NewGuid(), tenantId, $"Synthetic timing {Guid.NewGuid():N}", new(9, 0), new(17, 0));
+				await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().InsertAsync(shift);
+				await services.GetRequiredService<IRepository<EmployeeShiftAssignment, Guid>>()
+					.InsertAsync(new EmployeeShiftAssignment(Guid.NewGuid(), employee.Id, shift, date));
+			}
+			await unit.CompleteAsync();
+		}
+	}
 
 	[Theory]
 	[InlineData(true)]

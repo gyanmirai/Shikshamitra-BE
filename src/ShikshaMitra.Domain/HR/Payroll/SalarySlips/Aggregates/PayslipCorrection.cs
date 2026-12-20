@@ -1,4 +1,5 @@
 using System;
+using System.Text.Json.Serialization;
 using Volo.Abp;
 using Volo.Abp.Domain.Entities.Auditing;
 using Volo.Abp.MultiTenancy;
@@ -19,6 +20,9 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public string OriginalSnapshotJson { get; private set; } = string.Empty;
 	public string AttendanceJson { get; private set; } = "[]";
 	public string? CandidateJson { get; private set; }
+	[JsonIgnore] public int? CorrectionBasisVersion { get; private set; }
+	[JsonIgnore] public Guid? RootSourceDocumentId { get; private set; }
+	[JsonIgnore] public string? OriginalAttendanceEvidenceJson { get; private set; }
 	public Guid? InputRevision { get; private set; }
 	public string Status { get; private set; } = "DRAFT";
 	public Guid? ReviewedBy { get; private set; }
@@ -31,7 +35,7 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	private PayslipCorrection() { }
 	public PayslipCorrection(Guid id, PayslipDocument source, Guid academicYearId, string reason,
-		Guid requestId, string originalSnapshotJson) : base(id)
+		Guid requestId, string originalSnapshotJson, Guid? rootSourceDocumentId = null) : base(id)
 	{
 		if (id == Guid.Empty || academicYearId == Guid.Empty || requestId == Guid.Empty ||
 			string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000 || string.IsNullOrWhiteSpace(originalSnapshotJson))
@@ -45,6 +49,12 @@ public class PayslipCorrection : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Reason = reason.Trim();
 		RequestId = requestId;
 		OriginalSnapshotJson = originalSnapshotJson;
+		if (source.CorrectionBasisVersion.HasValue != rootSourceDocumentId.HasValue ||
+			(source.CorrectionBasisVersion.HasValue && string.IsNullOrWhiteSpace(source.CorrectionBasisJson)))
+			throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
+		CorrectionBasisVersion = source.CorrectionBasisVersion;
+		RootSourceDocumentId = rootSourceDocumentId;
+		OriginalAttendanceEvidenceJson = source.CorrectionBasisJson;
 	}
 
 	public void Calculate(string attendanceJson, string candidateJson, Guid inputRevision)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using FluentValidation;
 using Volo.Abp.Application.Dtos;
 
@@ -28,6 +29,7 @@ public class TakeAttendanceDayResponse
 	public int TotalCount { get; set; }
 	public DateOnly Date { get; set; }
 	public bool IsDayLocked { get; set; }
+	public bool CanonicalPunchWritesEnabled { get; set; }
 	public bool IsHoliday { get; set; }
 	public string CaptureMode { get; set; } = "integrated";
 	public string? HolidayName { get; set; }
@@ -57,6 +59,8 @@ public class TakeAttendanceEmployeeRowDto
 	public string DateIso { get; set; } = string.Empty;
 	public string? InTime { get; set; }
 	public string? OutTime { get; set; }
+	public string? SchoolLocalTimeIn { get; set; }
+	public string? SchoolLocalTimeOut { get; set; }
 	public string? ShiftName { get; set; }
 	public string? ShiftStartTime { get; set; }
 	public string? ShiftEndTime { get; set; }
@@ -72,6 +76,11 @@ public class TakeAttendanceEmployeeRowDto
 	public Guid? ApprovedLeaveId { get; set; }
 	public string? ApprovedLeaveKind { get; set; }
 	public string? ApprovedLeaveLabel { get; set; }
+	public string? ApprovedExpectedWorkStart { get; set; }
+	public string? ApprovedExpectedWorkEnd { get; set; }
+	public bool HasApprovedShiftRelativeHalfDay { get; set; }
+	public bool HasSavedAttendance { get; set; }
+	public bool RequiresExplicitPunchEdit { get; set; }
 	public TakeAttendanceStatus Status { get; set; } = TakeAttendanceStatus.NotMarked;
 }
 
@@ -81,13 +90,37 @@ public class TakeAttendanceSaveInput
 	public List<TakeAttendanceSaveEntryDto> Entries { get; set; } = [];
 }
 
-public class TakeAttendanceSaveEntryDto
+public class TakeAttendanceSaveEntryDto : AttendancePunchCommandDto
 {
 	public Guid EmployeeId { get; set; }
-	public string StatusWire { get; set; } = "PRESENT";
-	public string? InTime { get; set; }
-	public string? OutTime { get; set; }
-	public string? Remarks { get; set; }
+}
+
+public abstract class AttendancePunchCommandDto
+{
+	private string? statusWire;
+	private string? inTime;
+	private string? outTime;
+	private string? remarks;
+	private AttendancePunchEditDto? inPunchEdit;
+	private AttendancePunchEditDto? outPunchEdit;
+
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? StatusWire { get => statusWire; set { statusWire = value; HasStatusWire = true; } }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? InTime { get => inTime; set { inTime = value; HasLegacyPunch = true; } }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? OutTime { get => outTime; set { outTime = value; HasLegacyPunch = true; } }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public AttendancePunchEditDto? InPunchEdit { get => inPunchEdit; set { inPunchEdit = value; HasPunchEdit = true; } }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public AttendancePunchEditDto? OutPunchEdit { get => outPunchEdit; set { outPunchEdit = value; HasPunchEdit = true; } }
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? Remarks { get => remarks; set { remarks = value; HasRemarks = true; } }
+
+	[JsonIgnore] public bool HasStatusWire { get; private set; }
+	[JsonIgnore] public bool HasLegacyPunch { get; private set; }
+	[JsonIgnore] public bool HasPunchEdit { get; private set; }
+	[JsonIgnore] public bool HasRemarks { get; private set; }
 }
 
 public class TakeAttendanceSaveOutput
@@ -110,7 +143,7 @@ public class TakeAttendanceSaveEntryDtoValidator : AbstractValidator<TakeAttenda
 	public TakeAttendanceSaveEntryDtoValidator()
 	{
 		RuleFor(x => x.EmployeeId).NotEmpty();
-		RuleFor(x => x.StatusWire).NotEmpty().MaximumLength(20);
+		RuleFor(x => x.StatusWire).NotEmpty().MaximumLength(20).When(x => x.HasStatusWire);
 		RuleFor(x => x.InTime).MaximumLength(40);
 		RuleFor(x => x.OutTime).MaximumLength(40);
 		RuleFor(x => x.Remarks).MaximumLength(500);

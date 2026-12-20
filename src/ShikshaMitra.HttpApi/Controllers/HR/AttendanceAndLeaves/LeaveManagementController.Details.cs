@@ -9,6 +9,10 @@ namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
 public partial class LeaveManagementController
 {
+	[HttpGet("{id:guid}/half-day-preview")]
+	public Task<LeaveHalfDayPreviewDto> GetApprovalHalfDayPreviewAsync([FromRoute, Required] Guid id) =>
+		_leaveManagementAppService.GetApprovalHalfDayPreviewAsync(id);
+
 	[HttpGet("{id:guid}")]
 	[ProducesResponseType(typeof(LeaveRequestDetailsResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

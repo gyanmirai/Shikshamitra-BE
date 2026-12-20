@@ -18,8 +18,6 @@ internal static class EmployeeLeaveSqlitePageQuery
 		string? search,
 		int skip,
 		int take,
-		Guid? employeeId,
-		IReadOnlyCollection<Guid>? employeeIds,
 		CancellationToken cancellationToken)
 	{
 		var rows = await ReadRowsAsync(dbSet, cancellationToken);
@@ -29,7 +27,7 @@ internal static class EmployeeLeaveSqlitePageQuery
 			return r.AcademicYearId == filters.AcademicYearId && date >= rs && date <= re;
 		});
 
-		return PageRows(ApplyFilters(filtered, filters, search, employeeId, employeeIds), skip, take);
+		return PageRows(ApplyFilters(filtered, filters, search), skip, take);
 	}
 
 	private static async Task<List<EmployeeLeavePageRow>> ReadRowsAsync(
@@ -57,9 +55,7 @@ internal static class EmployeeLeaveSqlitePageQuery
 	private static IEnumerable<EmployeeLeavePageRow> ApplyFilters(
 		IEnumerable<EmployeeLeavePageRow> rows,
 		LeaveManagementListFilters filters,
-		string? search,
-		Guid? employeeId,
-		IReadOnlyCollection<Guid>? employeeIds)
+		string? search)
 	{
 		if (filters.Status.HasValue)
 		{
@@ -74,15 +70,6 @@ internal static class EmployeeLeaveSqlitePageQuery
 		if (filters.PaidType.HasValue)
 		{
 			rows = rows.Where(r => r.PaidType == filters.PaidType.Value);
-		}
-
-		if (employeeId.HasValue)
-		{
-			rows = rows.Where(r => r.EmployeeId == employeeId.Value);
-		}
-		else if (employeeIds is { Count: > 0 })
-		{
-			rows = rows.Where(r => employeeIds.Contains(r.EmployeeId));
 		}
 
 		return ApplySearch(rows, search);

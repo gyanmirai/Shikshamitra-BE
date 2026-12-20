@@ -26,6 +26,7 @@ public class PayrollPreviewEmployeeConfiguration : IEntityTypeConfiguration<Payr
 		b.Property(x => x.EmployeeName).HasMaxLength(256).IsRequired();
 		b.Property(x => x.EmployeeCode).HasMaxLength(64).IsRequired();
 		b.Property(x => x.ItemJson).IsRequired();
+		b.Property(x => x.CorrectionBasisDigest).HasMaxLength(64);
 		b.Property(x => x.PayableDays).HasPrecision(18, 2);
 		b.Property(x => x.NetPay).HasPrecision(18, 2);
 		b.Property(x => x.NetPayDelta).HasPrecision(18, 2);

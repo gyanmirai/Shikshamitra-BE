@@ -18,6 +18,7 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> documents,
 	ISalarySlipRepository slips, SalarySlipAccessService access, IPayrollInputRevisionStore fence,
 	PayslipIssuanceService issuance, IEmployeeRepository employees,
+	PayslipCommandReceipts commandReceipts,
 	IRepository<PayslipCorrection, Guid> corrections) : ApplicationService, IPayslipDocumentAppService
 {
 	public async Task<PagedResultDto<IssuedPayslipListItem>> GetIssuedAsync(IssuedPayslipListInput input)
@@ -120,12 +121,27 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
+		var basis = PayslipIssuanceService.ValidateDocumentBasis(document);
+		if (basis?.RootSourceDocumentId is Guid rootId && rootId != document.Id)
+		{
+			var root = await documents.GetAsync(rootId);
+			if (root.SalarySlipId != document.SalarySlipId || PayslipIssuanceService.ValidateDocumentBasis(root) is not { } original ||
+				PayrollSubmissionEvidence.Fingerprint(original) != PayrollSubmissionEvidence.Fingerprint(basis))
+				throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
+		}
+		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = input.Reason?.Trim() });
+		var replay = await commandReceipts.ReplayAsync<PayslipDocumentDto>(PayslipCommandReceipts.Replace,
+			input.IdempotencyKey, document, fingerprint);
+		if (replay is not null) return replay;
 		var slip = await slips.GetAsync(document.SalarySlipId);
 		await EnsureNoPendingCorrectionAsync(slip.Id);
 		var replacement = await issuance.ReplaceFactsAsync(slip, document, input.IdempotencyKey, input.Reason);
-		await CurrentUnitOfWork!.SaveChangesAsync();
-		return new PayslipDocumentDto(replacement.Id, slip.Id, replacement.Revision, replacement.IssuedAt,
+		var result = new PayslipDocumentDto(replacement.Id, slip.Id, replacement.Revision, replacement.IssuedAt,
 			replacement.IssuedBy, replacement.Sha256, true, replacement.ReplacesDocumentId, replacement.ReplacementReason);
+		await commandReceipts.RecordAsync(PayslipCommandReceipts.Replace, input.IdempotencyKey, document,
+			fingerprint, replacement.Id, result, replacement);
+		await CurrentUnitOfWork!.SaveChangesAsync();
+		return result;
 	}
 
 	private async Task EnsureNoPendingCorrectionAsync(Guid slipId)

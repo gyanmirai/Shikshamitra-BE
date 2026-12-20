@@ -7,6 +7,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Authorization;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
@@ -21,38 +22,49 @@ public partial class LeaveManagementReader(
 	LeaveSubmitterResolver leaveSubmitterResolver,
 	LeaveMediumStageResolver leaveMediumStageResolver,
 	ReadSafeLeaveUnitResolver readSafeLeaveUnitResolver,
-	IAsyncQueryableExecuter asyncExecuter)
+	IAsyncQueryableExecuter asyncExecuter,
+	LeaveShiftCoverageService shiftCoverage)
 	: ITransientDependency
 {
 	public async Task<PagedLeaveManagementResultDto> GetListAsync(LeaveManagementGetListInput input)
 	{
-		var actorContext = await leaveActorAccessService.ResolveContextAsync();
-		if (input.EmployeeId.HasValue)
-		{
-			await leaveActorAccessService.EnsureActorCanAccessEmployeeAsync(input.EmployeeId.Value);
-			return await GetListInternalAsync(input, input.EmployeeId.Value, scopedEmployeeIds: null);
-		}
+		var (scopedEmployeeIds, markedEmployeeIds) = await leaveActorAccessService.ResolveStaffReadScopesAsync(input.EmployeeId);
+		if (input.EmployeeId is Guid employeeId &&
+			scopedEmployeeIds is not null && !scopedEmployeeIds.Contains(employeeId) &&
+			markedEmployeeIds is not null && !markedEmployeeIds.Contains(employeeId))
+			throw new AbpAuthorizationException();
 
-		var scopedEmployeeIds = await leaveActorAccessService.ResolveScopedEmployeeIdsAsync(actorContext);
-		return await GetListInternalAsync(input, scopedEmployeeId: null, scopedEmployeeIds);
+		return await GetListInternalAsync(input, input.EmployeeId, scopedEmployeeIds, markedEmployeeIds);
 	}
 
 	public async Task<PagedLeaveManagementResultDto> GetMyListAsync(LeaveManagementGetListInput input)
 	{
 		var actorEmployeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
-		return await GetListInternalAsync(input, actorEmployeeId, scopedEmployeeIds: null);
+		var markedEmployeeId = await leaveActorAccessService.FindMarkedSelfEmployeeIdAsync();
+		return await GetListInternalAsync(input, scopedEmployeeId: null, [actorEmployeeId],
+			markedEmployeeId.HasValue ? [markedEmployeeId.Value] : []);
 	}
 
-	public async Task<LeaveRequestDetailsDto> GetAsync(Guid leaveRequestId)
+	public async Task<LeaveRequestDetailsDto> GetAsync(Guid leaveRequestId, bool selfService = false)
 	{
 		using var tracking = employeeLeaveRepository.DisableTracking();
+		var target = await employeeLeaveRepository.FindReadTargetAsync(leaveRequestId)
+			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
+		await leaveActorAccessService.EnsureCanReadLeaveAsync(target, selfService);
 		var query = await employeeLeaveRepository.GetQueryableAsync();
 		var leave = await asyncExecuter.FirstOrDefaultAsync(
 			query.Where(x => x.Id == leaveRequestId).Select(LeaveManagementProjection.Row))
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
-		await leaveActorAccessService.EnsureActorCanAccessEmployeeAsync(leave.EmployeeId);
-
 		var details = await MapToDetailsDtoAsync(leave);
+		if (target.IsMarked)
+		{
+			details.ShiftRelativeHalfDayWritesEnabled = await shiftCoverage.IsEnabledAsync();
+			details.CanApprove = !selfService &&
+				leave.Status is EmployeeLeaveStatusType.Pending or EmployeeLeaveStatusType.Reviewed &&
+				await leaveActorAccessService.CanApproveMarkedAsync(leave.EmployeeId);
+			if (selfService && details.AttachmentUrl is not null)
+				details.AttachmentUrl = $"/api/leave-management/my/{leave.Id}/attachment";
+		}
 		var academicYearId = leave.AcademicYearId;
 		if (academicYearId.HasValue)
 		{
@@ -75,7 +87,8 @@ public partial class LeaveManagementReader(
 	private async Task<PagedLeaveManagementResultDto> GetListInternalAsync(
 		LeaveManagementGetListInput input,
 		Guid? scopedEmployeeId,
-		IReadOnlyCollection<Guid>? scopedEmployeeIds)
+		IReadOnlyCollection<Guid>? scopedEmployeeIds,
+		IReadOnlyCollection<Guid>? markedEmployeeIds)
 	{
 		ValidateListPaging(input);
 		var academicYear = await academicYearRepository.FindAsync(input.AcademicYearId)
@@ -98,7 +111,8 @@ public partial class LeaveManagementReader(
 			skipCount,
 			input.PageSize,
 			scopedEmployeeId,
-			scopedEmployeeIds);
+			scopedEmployeeIds,
+			markedEmployeeIds);
 
 		var leaveRequests = await ReadPageAsync(pageIds);
 		var submitterLookup = await leaveSubmitterResolver.ResolveForLeavesAsync(leaveRequests);

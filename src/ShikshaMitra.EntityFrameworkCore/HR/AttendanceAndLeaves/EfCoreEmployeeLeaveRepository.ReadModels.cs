@@ -74,9 +74,18 @@ public partial class EfCoreEmployeeLeaveRepository
 				x.EmployeeId,
 				x.HalfDay,
 				x.StartDate,
-				x.EndDate))
+				x.EndDate,
+				x.ShiftHalf.HasValue || x.ApprovedLeaveStart.HasValue || x.ApprovedLeaveEnd.HasValue ||
+				x.ApprovedExpectedWorkStart.HasValue || x.ApprovedExpectedWorkEnd.HasValue ||
+				x.ApprovedSchoolTimeZoneId != null || x.ApprovedShiftAssignmentId.HasValue,
+				x.ApprovedSchoolTimeZoneId, x.ApprovedLeaveStart, x.ApprovedLeaveEnd,
+				x.ApprovedExpectedWorkStart, x.ApprovedExpectedWorkEnd, x.ShiftHalf))
 			.ToListAsync(cancellationToken);
 	}
+
+	public async Task<LeaveReadTarget?> FindReadTargetAsync(Guid id, CancellationToken cancellationToken = default) =>
+		await (await GetDbSetAsync()).Where(leave => leave.Id == id)
+			.Select(LeaveReadTarget.Projection).FirstOrDefaultAsync(cancellationToken);
 
 	public async Task<(int TotalCount, List<Guid> PageIds)> GetPagedIdsForManagementListAsync(
 		DateTime rangeStart,
@@ -87,6 +96,7 @@ public partial class EfCoreEmployeeLeaveRepository
 		int take,
 		Guid? employeeId = null,
 		IReadOnlyCollection<Guid>? employeeIds = null,
+		IReadOnlyCollection<Guid>? markedEmployeeIds = null,
 		CancellationToken cancellationToken = default)
 	{
 		return await EmployeeLeavePageQuery.GetManagementListPageAsync(
@@ -100,6 +110,7 @@ public partial class EfCoreEmployeeLeaveRepository
 			take,
 			employeeId,
 			employeeIds,
+			markedEmployeeIds,
 			cancellationToken);
 	}
 
@@ -112,6 +123,7 @@ public partial class EfCoreEmployeeLeaveRepository
 		int take,
 		Guid? employeeId = null,
 		IReadOnlyCollection<Guid>? employeeIds = null,
+		IReadOnlyCollection<Guid>? markedEmployeeIds = null,
 		CancellationToken cancellationToken = default)
 	{
 		return await EmployeeLeavePageQuery.GetCalendarPageAsync(
@@ -125,6 +137,7 @@ public partial class EfCoreEmployeeLeaveRepository
 			take,
 			employeeId,
 			employeeIds,
+			markedEmployeeIds,
 			cancellationToken);
 	}
 

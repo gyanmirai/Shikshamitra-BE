@@ -15,6 +15,18 @@ public class EmployeeAttendance : FullAuditedEntity<Guid>, IMultiTenant, IUserSc
 
 	public DateTimeOffset? TimeIn { get; set; }
 	public DateTimeOffset? TimeOut { get; set; }
+	public TimeOnly? SchoolLocalTimeIn { get; set; }
+	public TimeOnly? SchoolLocalTimeOut { get; set; }
+	public DateTimeOffset? ResolvedPunchInUtc { get; set; }
+	public DateTimeOffset? ResolvedPunchOutUtc { get; set; }
+	public bool? CanonicalPunchAdopted { get; set; }
+	public string? AcceptedSchoolTimeZoneId { get; set; }
+	public Guid? AcceptedHalfDayLeaveId { get; set; }
+	public TimeOnly? AcceptedExpectedWorkStart { get; set; }
+	public TimeOnly? AcceptedExpectedWorkEnd { get; set; }
+	public ApprovedHalfDayAttendanceOutcome? AcceptedHalfDayOutcome { get; set; }
+	public AcceptedHalfDayCaptureMode? AcceptedHalfDayCaptureMode { get; set; }
+	public DateTime? PayrollFactsChangedAt { get; set; }
 
 	public EmployeeAttendanceStatusType StatusType { get; set; }
 	public AttendanceRecordSource Source { get; set; } = AttendanceRecordSource.Manual;

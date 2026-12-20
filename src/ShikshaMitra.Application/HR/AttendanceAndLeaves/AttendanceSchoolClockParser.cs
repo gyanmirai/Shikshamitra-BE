@@ -15,7 +15,7 @@ internal static partial class AttendanceSchoolClockParser
 			  local.Ticks % TimeSpan.TicksPerMicrosecond == 0);
 
 	internal static AttendancePunchEvidence ResolveSource(DateOnly date, string? original,
-		DateTimeOffset? legacy, TimeZoneInfo zone, bool retainSourceInstant = false)
+		DateTimeOffset? legacy, TimeZoneInfo zone)
 	{
 		if (string.IsNullOrWhiteSpace(original)) return default;
 		var value = original.Trim();
@@ -29,13 +29,12 @@ internal static partial class AttendanceSchoolClockParser
 				throw Invalid();
 			var local = TimeZoneInfo.ConvertTime(timestamp, zone);
 			if (DateOnly.FromDateTime(local.DateTime) != date) throw Invalid();
-			return new AttendancePunchEvidence(retainSourceInstant ? timestamp : legacy, TimeOnly.FromDateTime(local.DateTime), timestamp.ToUniversalTime());
+			return new AttendancePunchEvidence(legacy, TimeOnly.FromDateTime(local.DateTime), timestamp.ToUniversalTime());
 		}
 		if (!DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dated) ||
 			DateOnly.FromDateTime(dated) != date)
 			throw Invalid();
-		var resolved = ResolveReplacement(date, TimeOnly.FromDateTime(dated), zone, acceptCanonical: true);
-		return retainSourceInstant ? resolved : resolved with { LegacyValue = legacy };
+		return ResolveReplacement(date, TimeOnly.FromDateTime(dated), zone, acceptCanonical: true) with { LegacyValue = legacy };
 	}
 
 	internal static AttendancePunchEvidence ResolveCorrectionReplacement(DateOnly date, string value, TimeZoneInfo zone)

@@ -17,6 +17,15 @@ public class AttendanceRegisterPunchCorrection(
 	TakeAttendanceEntryWriter writer,
 	TakeAttendanceTeacherAvailabilitySyncService availability) : ITransientDependency
 {
+	internal static string? ReasonCode(BusinessException error) => error.Code switch
+	{
+		HRErrorCodes.AttendanceRegisterEditorRefreshRequired => "attendanceEditorRefreshRequired",
+		HRErrorCodes.AttendanceTimeZoneUnavailable => "attendanceTimeZoneUnavailable",
+		HRErrorCodes.AttendanceTimeZoneConflict => "attendanceTimeZoneConflict",
+		HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed when error.Data["reason"] is string reason => reason,
+		_ => error.Code
+	};
+
 	internal static string Explain(BusinessException error) => error.Code switch
 	{
 		HRErrorCodes.AttendanceRegisterEditorRefreshRequired => "Refresh attendance before editing the punches or remarks.",

@@ -61,7 +61,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			{
 				attendanceDate = date.ToString("yyyy-MM-dd"),
 				entries = new[] { new { employeeId = employee.Id, statusWire = "PRESENT",
-					inPunchEdit = new { operation = "replace", value = $"{date.AddDays(-1):yyyy-MM-dd}T15:37:30.123456-12:00" },
+					inPunchEdit = new { operation = "replace", value = "09:07:30.123456" },
 					outPunchEdit = new { operation = "replace", value = "17:00:00" } } }
 			});
 			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
@@ -100,11 +100,19 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			annotated.PayrollFactsChangedAt.ShouldBe(original.PayrollFactsChangedAt);
 			(await ReadRevisionAsync()).ShouldBe(revision);
 
+			using var oldRegisterEditor = await Client.PostAsJsonAsync("/api/hr/attendance/register/adjust", new
+			{
+				attendanceId = initial.AttendanceId, statusWire = "PRESENT", inTime = "09:07", outTime = "17:00"
+			});
+			oldRegisterEditor.StatusCode.ShouldBe(HttpStatusCode.OK);
+			var skipped = await oldRegisterEditor.Content.ReadFromJsonAsync<AttendanceRegisterAdjustmentResult>(JsonOptions);
+			skipped!.Rows.Single().ReasonCode.ShouldBe("attendanceEditorRefreshRequired");
+
 			await ConfigureAsync(enabled: true, zone: "Asia/Dubai");
 			var correction = await Client.PostAsJsonAsync("/api/hr/attendance/register/adjust", new
 			{
 				attendanceId = initial.AttendanceId, statusWire = "PRESENT", reason = "Synthetic punch correction",
-				inPunchEdit = new { operation = "replace", value = "09:04:45" },
+				inPunchEdit = new { operation = "replace", value = $"{date.AddDays(-1):yyyy-MM-dd}T15:34:45-12:00" },
 				outPunchEdit = new { operation = "keep" }
 			});
 			correction.StatusCode.ShouldBe(HttpStatusCode.OK, await correction.Content.ReadAsStringAsync());
@@ -112,6 +120,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			var updated = await GetAttendanceAsync(employee.Id, date);
 			updated.AcceptedSchoolTimeZoneId.ShouldBe("Asia/Kolkata");
 			updated.ResolvedPunchOutUtc.ShouldBe(original.ResolvedPunchOutUtc);
+			updated.TimeIn.ShouldBe(new DateTimeOffset(date.ToDateTime(new TimeOnly(9, 4, 45)), TimeSpan.Zero));
 			updated.ResolvedPunchInUtc.ShouldBe(new DateTimeOffset(date.ToDateTime(new TimeOnly(3, 34, 45)), TimeSpan.Zero));
 			(await ReadRevisionAsync()).ShouldNotBe(revision);
 			(await ReadTimingAsync()).Timing!.CountedMissedSeconds.ShouldBe(285m);

@@ -64,7 +64,7 @@ public class PayrollDocumentIdentity_Tests
             var evidence = new PayrollRunItemSnapshot(Guid.NewGuid(), tenantId, "2026-10", employee.Id)
             {
                 BasisDays = 31m, TotalWorkingDays = 31m, PayableDays = 31m, ProrationFactor = 1m,
-                DayCalculationMode = "total-month-days", NetPay = 10000m,
+                DayCalculationMode = "total-month-days", GrossSalary = 10000m, NetPay = 10000m,
                 EarningComponentsJson = JsonSerializer.Serialize(new[] { new RunPayrollComponentItem { Name = "Basic", Amount = 10000 } })
             };
             var slip = await services.GetRequiredService<SalarySlipSnapshotWriter>()

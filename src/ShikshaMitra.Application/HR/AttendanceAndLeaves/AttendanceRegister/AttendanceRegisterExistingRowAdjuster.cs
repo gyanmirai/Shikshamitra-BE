@@ -78,7 +78,7 @@ public class AttendanceRegisterExistingRowAdjuster(
 		catch (BusinessException error)
 		{
 			var skipped = ToSkipped(row, AttendanceRegisterPunchCorrection.Explain(error));
-			skipped.ReasonCode = error.Code;
+			skipped.ReasonCode = AttendanceRegisterPunchCorrection.ReasonCode(error);
 			results.Add(skipped);
 			return;
 		}

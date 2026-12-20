@@ -90,7 +90,7 @@ public class AttendanceRegisterMissingRowCreator(
 		catch (BusinessException error)
 		{
 			var skipped = ToSkipped(employeeId, attendanceDate, AttendanceRegisterPunchCorrection.Explain(error));
-			skipped.ReasonCode = error.Code;
+			skipped.ReasonCode = AttendanceRegisterPunchCorrection.ReasonCode(error);
 			results.Add(skipped);
 			return;
 		}

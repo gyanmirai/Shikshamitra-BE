@@ -124,10 +124,10 @@ public class TakeAttendanceEntryWriter(
 				desired.AcceptedHalfDayOutcome = evaluation.Outcome;
 				desired.AcceptedHalfDayCaptureMode = statusOnly ? AcceptedHalfDayCaptureMode.StatusOnly : AcceptedHalfDayCaptureMode.Timed;
 			}
-			else if (!statusOnly)
+			else if (!statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
 			{
 				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly, desired.TimeIn, desired.TimeOut,
-					status, parsedEntry.MonthContext, elapsedPunchTime: punchOut.UtcInstant - punchIn.UtcInstant);
+					status, parsedEntry.MonthContext);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;
 			}
@@ -142,9 +142,11 @@ public class TakeAttendanceEntryWriter(
 
 			AttendancePunchEvidence ResolveDatedSide(string value)
 			{
-				var resolved = AttendanceSchoolClockParser.ResolveSource(dateOnly, value, null, zone.Zone!, retainSourceInstant: true);
-				return acceptsCanonical ? resolved : new AttendancePunchEvidence(
-					TakeAttendanceSaveEntryParser.TryParseTime(value, dateOnly), null, null);
+				var resolved = AttendanceSchoolClockParser.ResolveSource(dateOnly, value, null, zone.Zone!);
+				var legacy = parsedEntry.FromImportLog
+					? TakeAttendanceSaveEntryParser.TryParseTime(value, dateOnly)
+					: new DateTimeOffset(dateOnly.ToDateTime(resolved.SchoolClock!.Value), TimeSpan.Zero);
+				return acceptsCanonical ? resolved with { LegacyValue = legacy } : new AttendancePunchEvidence(legacy, null, null);
 			}
 		}
 

@@ -43,13 +43,16 @@ public class AttendanceRegisterTimingReader(
 		var leaveByEmployee = leaveRows.ToLookup(row => row.Leave.EmployeeId);
 		var assignmentByEmployee = (await shifts.LoadAsync(ids, from, until)).ToLookup(row => row.EmployeeId);
 		var defaultZone = await timeZones.ReadAsync();
+		var weeklyOffsByCalendar = new Dictionary<Guid, IReadOnlyList<int>>();
 		using var batch = await policies.BeginReadBatchAsync(employeeRows, from, until);
 		foreach (var row in rows)
 		{
-			var assignments = assignmentByEmployee[row.EmployeeId].Where(assignment => assignment.Covers(row.AttendanceDate)).Take(2).ToList();
-			var approved = leaveByEmployee[row.EmployeeId]
-				.Where(leave => leave.Start <= row.AttendanceDate && leave.End >= row.AttendanceDate)
-				.Select(leave => leave.Leave).ToList();
+			var shift = GetSingleAssignment(assignmentByEmployee[row.EmployeeId], row.AttendanceDate);
+			var approved = leaveByEmployee.Contains(row.EmployeeId)
+				? leaveByEmployee[row.EmployeeId]
+					.Where(leave => leave.Start <= row.AttendanceDate && leave.End >= row.AttendanceDate)
+					.Select(leave => leave.Leave).ToArray()
+				: Array.Empty<ApprovedAttendanceLeaveRow>();
 			row.RequiresExplicitPunchEdit = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(row.Attendance) ||
 				approved.Any(leave => leave.HasShiftRelativeEvidence);
 			var noWork = row.IsHoliday;
@@ -61,8 +64,13 @@ public class AttendanceRegisterTimingReader(
 				{
 					var resolved = await policies.ResolveAttendanceAsync(row.EmployeeId, row.AttendanceDate.ToDateTime(TimeOnly.MinValue));
 					policy = resolved.Policy;
+					if (!weeklyOffsByCalendar.TryGetValue(resolved.Calendar.Id, out var customWeeklyOffs))
+					{
+						customWeeklyOffs = resolved.Calendar.GetCustomWeeklyOffs();
+						weeklyOffsByCalendar.Add(resolved.Calendar.Id, customWeeklyOffs);
+					}
 					noWork = PayrollMonthCalendar.IsWeeklyOff(row.AttendanceDate.DayOfWeek,
-						resolved.Calendar.WeeklyOffPattern, resolved.Calendar.GetCustomWeeklyOffs());
+						resolved.Calendar.WeeklyOffPattern, customWeeklyOffs);
 				}
 				catch (BusinessException error)
 				{
@@ -74,9 +82,21 @@ public class AttendanceRegisterTimingReader(
 					policyIssue = error.EntityType == typeof(WorkCalendarPolicy) ? "calendarUnavailable" : "attendancePolicyUnavailable";
 				}
 			}
-			row.Timing = AttendanceRegisterTimingCalculator.Calculate(row, assignments.Count == 1 ? assignments[0] : null,
+			row.Timing = AttendanceRegisterTimingCalculator.Calculate(row, shift,
 				approved, defaultZone, policy, noWork, policyIssue);
 		}
+	}
+
+	private static EmployeeShiftAssignment? GetSingleAssignment(IEnumerable<EmployeeShiftAssignment> assignments, DateOnly date)
+	{
+		EmployeeShiftAssignment? matched = null;
+		foreach (var assignment in assignments)
+		{
+			if (!assignment.Covers(date)) continue;
+			if (matched is not null) return null;
+			matched = assignment;
+		}
+		return matched;
 	}
 
 	private sealed record DatedApprovedLeave(DateOnly Start, DateOnly End, ApprovedAttendanceLeaveRow Leave);

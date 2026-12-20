@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
@@ -25,9 +26,11 @@ public class PayslipFinalizationGuard(IRepository<PayrollRunReview, Guid> review
 		await ValidateAcceptedZoneKeysAsync(slip, tenantId);
 		var reviewedBasis = await snapshots.FindAsync(item => item.TenantId == tenantId &&
 			item.EmployeeId == slip.EmployeeId && item.MonthYear == slip.MonthYear);
-		if (reviewedBasis?.CorrectionBasisJson is not null &&
+		var requiresFallback = reviewedBasis?.GetProperty<bool>(PayrollRunSnapshotStore.CurrentZoneUnavailableProperty) == true ||
+			reviewedBasis?.CorrectionBasisJson is not null &&
 			FrozenPayrollAttendanceBasis.Read(reviewedBasis.CorrectionBasisVersion, reviewedBasis.CorrectionBasisJson) is { } frozen &&
-			frozen.Days.Any(day => day.UsesCurrentZone) && (await timeZones.ReadAsync()).Zone is null)
+			frozen.Days.Any(day => day.UsesCurrentZone);
+		if (requiresFallback && (await timeZones.ReadAsync()).Zone is null)
 			throw new BusinessException(HRErrorCodes.AttendanceTimeZoneUnavailable);
 		var review = await reviews.FindAsync(x => x.EmployeeId == slip.EmployeeId && x.MonthYear == slip.MonthYear);
 		if (review?.PreviewRunId == null) throw new BusinessException(HRErrorCodes.PayrollReviewRequiredBeforeLock);

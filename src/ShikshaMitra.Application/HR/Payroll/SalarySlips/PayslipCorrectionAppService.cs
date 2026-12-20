@@ -173,6 +173,8 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			AttendanceReadOnly = !item.First.First.EmploymentEligible || item.First.First.UnresolvedHalfDayContext ||
 				item.First.First.Mode == FrozenAttendanceMode.ApprovedHalfNoAttendance,
 			HasApprovedHalfDay = item.First.First.ApprovedLeaveId.HasValue,
+			ApprovedPaidUnits = item.First.First.ApprovedLeaveId.HasValue ? item.First.First.LeaveUnits?.PaidUnits : null,
+			ApprovedUnpaidUnits = item.First.First.ApprovedLeaveId.HasValue ? item.First.First.LeaveUnits?.UnpaidUnits : null,
 			CanEditPunches = item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfStatusOnly &&
 				item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfNoAttendance,
 			CanReplacePunches = item.First.First.SchoolTimeZoneId != null,

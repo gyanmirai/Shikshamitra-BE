@@ -47,6 +47,8 @@ public class PayslipCorrectionAttendanceDto
 	public bool AttendanceReadOnly { get; set; }
 	public bool CanRestoreOriginalPunches { get; set; }
 	public bool HasApprovedHalfDay { get; set; }
+	public decimal? ApprovedPaidUnits { get; set; }
+	public decimal? ApprovedUnpaidUnits { get; set; }
 	public bool CanEditPunches { get; set; }
 	public bool? CanReplacePunches { get; set; }
 }

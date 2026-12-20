@@ -61,7 +61,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			{
 				attendanceDate = date.ToString("yyyy-MM-dd"),
 				entries = new[] { new { employeeId = employee.Id, statusWire = "PRESENT",
-					inPunchEdit = new { operation = "replace", value = "09:07:30.123456" },
+					inPunchEdit = new { operation = "replace", value = $"{date.AddDays(-1):yyyy-MM-dd}T15:37:30.123456-12:00" },
 					outPunchEdit = new { operation = "replace", value = "17:00:00" } } }
 			});
 			saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());

@@ -49,6 +49,7 @@ public class PayrollAttendanceBasisCapture(
 		var defaultZone = await zones.ReadAsync();
 		using var batch = await policies.BeginReadBatchAsync([employee], first, last);
 		var flags = false;
+		var currentZoneUnavailable = false;
 		var days = new List<FrozenPayrollDay>(last.Day);
 		for (var date = first; date <= last; date = date.AddDays(1))
 		{
@@ -107,7 +108,11 @@ public class PayrollAttendanceBasisCapture(
 				basis.WorkingUnitsByDate?.GetValueOrDefault(date) > 0m &&
 				(units is null || units.PaidUnits + units.UnpaidUnits < 1m) &&
 				dailyPolicy is { CaptureMode: not AttendanceCaptureMode.ManualStatus };
-			if (fallback && defaultZone.Zone is null) flags = true;
+			if (fallback && defaultZone.Zone is null)
+			{
+				currentZoneUnavailable = true;
+				flags = true;
+			}
 			var arrival = new AttendancePunchEvidence(row?.TimeIn, row?.SchoolLocalTimeIn, row?.ResolvedPunchInUtc);
 			var departure = new AttendancePunchEvidence(row?.TimeOut, row?.SchoolLocalTimeOut, row?.ResolvedPunchOutUtc);
 			var start = approvedMode ? leave?.WorkStart : assignment?.StartTime;
@@ -135,7 +140,7 @@ public class PayrollAttendanceBasisCapture(
 			revision, null, basis.BasisDays, basis.EffectiveMode, basis.UsedTenantDefault, FrozenAttendancePolicy.From(monthlyPolicy), days);
 		try { frozen.Validate(); }
 		catch (BusinessException) { flags = true; }
-		return new(FrozenPayrollAttendanceBasis.CurrentVersion, flags ? null : frozen, flags);
+		return new(FrozenPayrollAttendanceBasis.CurrentVersion, flags ? null : frozen, flags, currentZoneUnavailable);
 
 		IEnumerable<DateOnly> DaysOf(PayrollCoverageFact fact)
 		{
@@ -169,4 +174,5 @@ internal sealed record PayrollCoverageFact(Guid EmployeeId, Guid Id, DateOnly St
 		WorkStart.HasValue || WorkEnd.HasValue || ShiftAssignmentId.HasValue;
 }
 
-internal sealed record PayrollBasisCaptureResult(int? RequiredVersion, FrozenPayrollAttendanceBasis? Basis, bool RequiresCoverageReview);
+internal sealed record PayrollBasisCaptureResult(int? RequiredVersion, FrozenPayrollAttendanceBasis? Basis, bool RequiresCoverageReview,
+	bool CurrentZoneUnavailable = false);

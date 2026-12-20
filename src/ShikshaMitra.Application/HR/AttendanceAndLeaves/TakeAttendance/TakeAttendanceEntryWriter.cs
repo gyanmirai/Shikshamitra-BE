@@ -127,7 +127,7 @@ public class TakeAttendanceEntryWriter(
 			else if (!statusOnly)
 			{
 				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly, desired.TimeIn, desired.TimeOut,
-					status, parsedEntry.MonthContext);
+					status, parsedEntry.MonthContext, elapsedPunchTime: punchOut.UtcInstant - punchIn.UtcInstant);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;
 			}
@@ -142,9 +142,9 @@ public class TakeAttendanceEntryWriter(
 
 			AttendancePunchEvidence ResolveDatedSide(string value)
 			{
-				var resolved = AttendanceSchoolClockParser.ResolveSource(dateOnly, value, null, zone.Zone!);
-				var legacy = TakeAttendanceSaveEntryParser.TryParseTime(value, dateOnly);
-				return acceptsCanonical ? resolved with { LegacyValue = legacy } : new AttendancePunchEvidence(legacy, null, null);
+				var resolved = AttendanceSchoolClockParser.ResolveSource(dateOnly, value, null, zone.Zone!, retainSourceInstant: true);
+				return acceptsCanonical ? resolved : new AttendancePunchEvidence(
+					TakeAttendanceSaveEntryParser.TryParseTime(value, dateOnly), null, null);
 			}
 		}
 

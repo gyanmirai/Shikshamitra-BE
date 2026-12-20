@@ -57,7 +57,8 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		DateTimeOffset? timeOut,
 		EmployeeAttendanceStatusType requestedStatus,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default,
+		TimeSpan? elapsedPunchTime = null)
 	{
 		await payrollFence.LockAsync();
 		await shiftFence.LockAsync(employee.Id);
@@ -77,7 +78,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		}
 
 		if (
-			requestedStatus == EmployeeAttendanceStatusType.FullDayLeave &&
+			elapsedPunchTime is null && requestedStatus == EmployeeAttendanceStatusType.FullDayLeave &&
 			hasTimeIn &&
 			hasTimeOut &&
 			timeIn!.Value.TimeOfDay == TimeSpan.Zero &&
@@ -97,7 +98,8 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			return EvaluateMissingPunch(policy);
 		}
 
-		if (timeOut!.Value <= timeIn!.Value)
+		var elapsed = elapsedPunchTime ?? (timeOut!.Value - timeIn!.Value);
+		if (elapsed <= TimeSpan.Zero)
 		{
 			throw new BusinessException(
 				HRErrorCodes.AttendancePolicyEvaluationInvalidPunches,
@@ -122,7 +124,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 				"Attendance policy thresholds are invalid. Please review full-day, half-day, and absent thresholds.");
 		}
 
-		var workedMinutes = (timeOut.Value - timeIn.Value).TotalMinutes;
+		var workedMinutes = elapsed.TotalMinutes;
 		var workedPercentage = workedMinutes / shiftMinutes * 100d;
 		var evaluatedStatus = workedPercentage >= policy.FullDayThresholdPercentage
 			? EmployeeAttendanceStatusType.Present
@@ -146,13 +148,13 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			attendanceDate,
 			policy,
 			shift,
-			timeIn.Value,
+			timeIn!.Value,
 			evaluatedStatus,
 			warnings,
 			currentMonthPunchContext,
 			cancellationToken);
 
-		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, timeOut.Value, warnings);
+		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, timeOut!.Value, warnings);
 		return new AttendanceWorkedTimeEvaluation(evaluatedStatus, warnings);
 	}
 

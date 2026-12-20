@@ -201,6 +201,15 @@ public sealed class AnnouncementReceiptSummaryDto
 	public int EmailSentCount { get; set; }
 	public int ReadCount { get; set; }
 	public int AcknowledgedCount { get; set; }
+	public List<AnnouncementChannelDeliveryCountDto> ChannelDeliveryCounts { get; set; } = [];
+}
+
+public sealed class AnnouncementChannelDeliveryCountDto
+{
+	public CommunicationChannelType Channel { get; set; }
+	public int SentCount { get; set; }
+	public int FailedCount { get; set; }
+	public int QueuedCount { get; set; }
 }
 
 public class GetCommunicationCampaignListRequestDto : PagedAndSortedResultRequestDto

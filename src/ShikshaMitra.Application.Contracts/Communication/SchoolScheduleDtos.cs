@@ -92,5 +92,8 @@ public sealed record SchoolScheduleDetail(SchoolScheduleInput Form, string State
 	int Accepted, int Tentative, int Declined, int Registered, bool CanRespond, string? Resources,
 	SchoolScheduleInput? SeriesForm, List<SchoolScheduleAttachment> ResourceFiles,
 	int? RemainingFromOccurrence, int? RemainingUpcoming);
+public sealed record SchoolScheduleDeliverySummary(int RecipientCount, int ReadCount, int AcknowledgedCount,
+	List<SchoolScheduleChannelDeliveryCount> ChannelDeliveryCounts);
+public sealed record SchoolScheduleChannelDeliveryCount(CommunicationChannelType Channel, int SentCount, int FailedCount, int QueuedCount);
 public sealed record SchoolScheduleResponse(string OccurrenceKey, string Response, int Guests = 0, bool EntireSeries = false);
 public sealed record SchoolScheduleResources(string Version, string OccurrenceKey, string? Text, List<SchoolScheduleAttachment>? Files = null);

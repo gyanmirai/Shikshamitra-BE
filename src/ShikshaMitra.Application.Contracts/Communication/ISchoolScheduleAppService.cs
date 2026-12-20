@@ -23,6 +23,7 @@ public interface ISchoolScheduleAppService : IApplicationService
 	Task<List<SchoolScheduleRoom>> GetRoomsAsync(Guid academicYearId, DateTime localDate);
 	Task<List<SchoolScheduleSuggestion>> SuggestAsync(SchoolScheduleInput input);
 	Task<SchoolScheduleDetail> GetAsync(Guid id, string? occurrenceKey = null);
+	Task<SchoolScheduleDeliverySummary> GetDeliverySummaryAsync(Guid id);
 	Task<SchoolSchedulePreview> PreviewAsync(SchoolScheduleInput input);
 	Task<SchoolScheduleDetail> SaveAsync(SchoolScheduleSave input);
 	Task CancelAsync(Guid id, SchoolScheduleCancel input);

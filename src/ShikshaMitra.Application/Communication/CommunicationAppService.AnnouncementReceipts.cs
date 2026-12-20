@@ -27,11 +27,26 @@ public partial class CommunicationAppService
 		summary.ReadCount = receipts?.Read ?? 0;
 		summary.AcknowledgedCount = receipts?.Acknowledged ?? 0;
 
-		var sentAttempts = await GetSentCommunicationAttemptsAsync();
-		summary.EmailSentCount = await AsyncExecuter.CountAsync(sentAttempts
-			.Where(attempt => attempt.CampaignId == campaign.Id && attempt.Channel == CommunicationChannelType.Email &&
-				attempt.Destination.Trim() != string.Empty)
-			.Select(attempt => attempt.Destination.Trim().ToLower()).Distinct());
+		var attempts = await _deliveryAttemptRepository.GetQueryableAsync();
+		var channelCounts = await AsyncExecuter.ToListAsync(attempts.Where(attempt =>
+			attempt.TenantId == tenantId && attempt.CampaignId == campaign.Id)
+			.GroupBy(attempt => attempt.Channel)
+			.Select(group => new AnnouncementChannelDeliveryCountDto
+			{
+				Channel = group.Key,
+				SentCount = group.Where(attempt => attempt.Status == CommunicationDeliveryStatus.Sent ||
+					attempt.Status == CommunicationDeliveryStatus.Delivered || attempt.Status == CommunicationDeliveryStatus.Read ||
+					attempt.Status == CommunicationDeliveryStatus.Replied || attempt.Status == CommunicationDeliveryStatus.Acknowledged)
+					.Select(attempt => attempt.Destination.Trim().ToLower()).Distinct().Count(),
+				FailedCount = group.Where(attempt => attempt.Status == CommunicationDeliveryStatus.Failed ||
+					attempt.Status == CommunicationDeliveryStatus.Bounced || attempt.Status == CommunicationDeliveryStatus.Skipped ||
+					attempt.Status == CommunicationDeliveryStatus.UnknownAcceptance)
+					.Select(attempt => attempt.Destination.Trim().ToLower()).Distinct().Count(),
+				QueuedCount = group.Where(attempt => attempt.Status == CommunicationDeliveryStatus.Queued)
+					.Select(attempt => attempt.Destination.Trim().ToLower()).Distinct().Count()
+			}));
+		summary.ChannelDeliveryCounts = channelCounts;
+		summary.EmailSentCount = channelCounts.FirstOrDefault(row => row.Channel == CommunicationChannelType.Email)?.SentCount ?? 0;
 		return summary;
 	}
 }

@@ -13,9 +13,6 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Calendar.EventTypes;
 
-/// <summary>
-/// Application service for managing event types with CRUD operations
-/// </summary>
 [RemoteService(false)]
 public class EventTypeAppService :
 	CrudAppService<EventType, EventTypeDto, Guid, PagedAndSortedResultRequestDto, CreateUpdateEventTypeDto>,

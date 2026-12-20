@@ -621,6 +621,12 @@ See [approval, feedback and plan options](references/appraisal-workflow.md).
 | POST `/reviews/{id}/reassign`, `/publish` | Manage independently of both participants |
 | POST `/reviews/{id}/resolve` | Resolve independently of both participants and the publisher |
 
+For `GET /reviews`, set `sortBy` to `employeeName`, `cycleName`, `reviewerName`, `endsOn` or `status` and optionally set `descending=true`.
+Indexed `filters[0].column`, `.type` and `.value` predicates combine with search and status before pagination.
+Names support `contains`, `equals`, `startsWith` and `endsWith`.
+End dates use `dd-MM-yyyy` with `before`, `after` or `equals`.
+Status uses `equals` with the enum name.
+
 Staff and review lists accept `academicYearId`, `search`, `skipCount` and `maxResultCount` up to 100 per page.
 Reviews also accept `cycleId` and the exact status name.
 Send date-only ISO values for the period and the current `expectedRevision` on each transition.

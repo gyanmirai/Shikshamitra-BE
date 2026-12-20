@@ -5,9 +5,6 @@ using System;
 
 namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
-/// <summary>
-/// DTO for creating a new employee with personal information.
-/// </summary>
 public class CreateEmployeePersonalInfoDto
 {
 	public string FirstName { get; set; } = string.Empty;

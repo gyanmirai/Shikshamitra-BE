@@ -47,10 +47,7 @@ public class PayrollCloseReconciliation_Tests
 		await workflow.SaveCompensationAsync(employee.Id, second, "GROSS", 20001m);
 		await RequireSuccess(await workflow.ActivateAsync(employee.Id));
 
-		// With PF disabled, Gujarat PT is 200. Round 0.75% employee and 3.25% employer ESI up separately.
-		// 19999 - ceil(149.9925) - 200 = 19649. Employer ESI = ceil(649.9675) = 650.
 		var original = await CloseAsync(first, 19999, 150, 650, 19649, isRetry: true);
-		// 20001 - ceil(150.0075) - 200 - 123 = 19527. Employer ESI = ceil(650.0325) = 651.
 		await CloseAsync(second, 20001, 151, 651, 19527, isRetry: false);
 		var preserved = await api.GetByteArrayAsync($"/api/payroll/payslip-documents/{original.Id}/pdf");
 		Convert.ToHexString(SHA256.HashData(preserved)).ShouldBe(original.Sha256);
@@ -108,7 +105,6 @@ public class PayrollCloseReconciliation_Tests
 			month = month.ToString("yyyy-MM"), operationId, previewRunId, employeeIds = new[] { employeeId }
 		});
 
-		// Pause inside issuance with the first lease held. Require another request to hit the lease twice.
 		factory.Barrier.Arm("INSERT INTO \"HR_PayslipDocuments\"");
 		var first = Close(key);
 		Task<HttpResponseMessage> overlapping;

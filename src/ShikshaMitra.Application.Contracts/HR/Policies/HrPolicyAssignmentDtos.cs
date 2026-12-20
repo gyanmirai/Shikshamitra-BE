@@ -28,35 +28,31 @@ public class HrPolicyAssignmentDto : EntityDto<Guid>
 	public Guid? LastModifierId { get; set; }
 }
 
-public class CreateUpdateHrPolicyAssignmentDto
+public abstract class PolicyAssignmentInput
 {
 	public Guid AcademicYearId { get; set; }
-	public string TargetType { get; set; } = "employee";
-	public string TargetKey { get; set; } = string.Empty;
-	public string? TargetDisplayName { get; set; }
 	public Guid AttendancePolicyId { get; set; }
 	public Guid PayrollPolicyId { get; set; }
 	public Guid LeavePolicyId { get; set; }
 	public DateTime EffectiveFrom { get; set; }
 	public DateTime? EffectiveTo { get; set; }
-	public bool IsActive { get; set; } = true;
-	public int Priority { get; set; }
 	public string? AssignmentReason { get; set; }
 	public string? ConfirmationToken { get; set; }
 }
 
-public class UpsertEmployeePolicyOverrideDto
+public class CreateUpdateHrPolicyAssignmentDto : PolicyAssignmentInput
+{
+	public string TargetType { get; set; } = "employee";
+	public string TargetKey { get; set; } = string.Empty;
+	public string? TargetDisplayName { get; set; }
+	public bool IsActive { get; set; } = true;
+	public int Priority { get; set; }
+}
+
+public class UpsertEmployeePolicyOverrideDto : PolicyAssignmentInput
 {
 	public Guid EmployeeId { get; set; }
-	public Guid AcademicYearId { get; set; }
 	public Guid? AssignmentId { get; set; }
-	public Guid AttendancePolicyId { get; set; }
-	public Guid PayrollPolicyId { get; set; }
-	public Guid LeavePolicyId { get; set; }
-	public DateTime EffectiveFrom { get; set; }
-	public DateTime? EffectiveTo { get; set; }
-	public string? AssignmentReason { get; set; }
-	public string? ConfirmationToken { get; set; }
 }
 
 public class DisableEmployeePolicyOverrideDto

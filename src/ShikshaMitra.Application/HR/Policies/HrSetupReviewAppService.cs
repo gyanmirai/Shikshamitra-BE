@@ -71,7 +71,6 @@ public class HrSetupReviewAppService(
 	{
 		var document = AcademicYearHrSetupReview.Read(year);
 		document.Sections.TryGetValue(section, out var entry);
-		// Reopen the recorded sample so another reader does not silently substitute a different check.
 		var recordedSample = section == HrSetupReviewSections.Sample && !input.NewSample && !input.EmployeeId.HasValue && !input.Date.HasValue && entry != null;
 		if (recordedSample)
 			input = new() { EmployeeId = entry!.EmployeeId, Date = entry.Date };

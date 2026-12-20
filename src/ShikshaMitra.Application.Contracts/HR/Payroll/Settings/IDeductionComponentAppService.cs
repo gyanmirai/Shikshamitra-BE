@@ -5,9 +5,6 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Payroll.Settings;
 
-/// <summary>
-/// Application service interface for managing deduction components
-/// </summary>
 public interface IDeductionComponentAppService : ICrudAppService<
 	DeductionComponentDto,
 	Guid,
@@ -17,9 +14,6 @@ public interface IDeductionComponentAppService : ICrudAppService<
 {
 	Task<PagedResultDto<DeductionComponentDto>> GetFilteredListAsync(int skipCount, int maxResultCount, string? search);
 
-	/// <summary>
-	/// Get all active deduction components with pagination support
-	/// </summary>
 	Task<PagedResultDto<DeductionComponentDto>> GetAllActiveAsync(PagedResultRequestDto input);
 
 	Task<PayrollComponentUpdateImpactPreviewDto> PreviewUpdateImpactAsync(
@@ -37,13 +31,7 @@ public interface IDeductionComponentAppService : ICrudAppService<
 
 	Task DeleteConfirmedAsync(Guid id, string previewHash);
 
-	/// <summary>
-	/// Activate a deduction component
-	/// </summary>
 	Task ActivateAsync(Guid id);
 
-	/// <summary>
-	/// Deactivate a deduction component
-	/// </summary>
 	Task DeactivateAsync(Guid id);
 }

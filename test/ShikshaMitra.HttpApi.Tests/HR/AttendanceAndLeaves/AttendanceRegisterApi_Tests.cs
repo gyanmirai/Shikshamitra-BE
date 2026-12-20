@@ -35,11 +35,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
+public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string RegisterUrl = "/api/hr/attendance/register";
-
-	public AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
@@ -50,7 +48,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		var attendanceDate = new DateOnly(2026, 4, 17);
 		var employee = await CreateActiveRegisterEmployeeAsync($"RegUnmarkedBulk{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
-		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
+		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 
 		var response = await Client.PostAsJsonAsync($"{RegisterUrl}/bulk-adjust", new AttendanceRegisterBulkAdjustRequest
 		{
@@ -275,7 +273,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
-		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
+		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 		await SeedAttendanceAsync(employee.Id, attendanceDate, EmployeeTestHelper.DefaultMediumStageId);
 
 		var response = await Client.GetAsync(
@@ -312,8 +310,8 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		var integrationEmployee = await CreateActiveRegisterEmployeeAsync($"{marker}Integration",
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
-		await AssignCaptureModePolicyAsync(csvEmployee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
-		await AssignCaptureModePolicyAsync(integrationEmployee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
+		await AssignCapturePolicyAsync(csvEmployee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
+		await AssignCapturePolicyAsync(integrationEmployee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 		await SeedAttendanceAsync(
 			csvEmployee.Id,
 			attendanceDate,
@@ -366,7 +364,7 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
 		var employee = await CreateActiveRegisterEmployeeAsync(marker,
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
-		await AssignCaptureModePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
+		await AssignCapturePolicyAsync(employee.Id, attendanceDate, AttendanceCaptureMode.ManualStatus);
 
 		var adjustResponse = await Client.PostAsJsonAsync($"{RegisterUrl}/adjust", new AttendanceRegisterAdjustRequest
 		{
@@ -434,8 +432,8 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
 		var integratedEmployee = await CreateActiveRegisterEmployeeAsync($"{marker}Integrated",
 			dateOfJoining: attendanceDate.ToDateTime(TimeOnly.MinValue).AddDays(-10));
-		await AssignCaptureModePolicyAsync(manualTimeEmployee.Id, attendanceDate, AttendanceCaptureMode.ManualWithTime);
-		await AssignCaptureModePolicyAsync(integratedEmployee.Id, attendanceDate, AttendanceCaptureMode.Integrated);
+		await AssignCapturePolicyAsync(manualTimeEmployee.Id, attendanceDate, AttendanceCaptureMode.ManualWithTime);
+		await AssignCapturePolicyAsync(integratedEmployee.Id, attendanceDate, AttendanceCaptureMode.Integrated);
 		await SeedAttendanceAsync(manualTimeEmployee.Id, attendanceDate, EmployeeTestHelper.DefaultMediumStageId);
 		await SeedAttendanceAsync(integratedEmployee.Id, attendanceDate, EmployeeTestHelper.DefaultMediumStageId);
 
@@ -944,81 +942,6 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		}
 	}
 
-	private async Task AssignCaptureModePolicyAsync(
-		Guid employeeId,
-		DateOnly effectiveDate,
-		AttendanceCaptureMode captureMode)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var academicYearRepository = scope.ServiceProvider.GetRequiredService<IAcademicYearRepository>();
-		var attendancePolicyRepository = scope.ServiceProvider.GetRequiredService<IRepository<AttendancePolicy, Guid>>();
-		var payrollPolicyRepository = scope.ServiceProvider.GetRequiredService<IRepository<PayrollPolicy, Guid>>();
-		var assignmentRepository = scope.ServiceProvider.GetRequiredService<IRepository<HrPolicyAssignment, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var targetDate = effectiveDate.ToDateTime(TimeOnly.MinValue);
-			var academicYearQuery = await academicYearRepository.GetQueryableAsync();
-			var academicYear = academicYearQuery.Single(x => x.StartDate <= targetDate && x.EndDate >= targetDate);
-			var attendanceQuery = await attendancePolicyRepository.GetQueryableAsync();
-			var defaultAttendance = attendanceQuery.Single(x =>
-				x.AcademicYearId == academicYear.Id &&
-				x.IsDefault &&
-				x.Status == HrPolicyStatus.Active);
-			var payrollQuery = await payrollPolicyRepository.GetQueryableAsync();
-			var defaultPayroll = payrollQuery.Single(x =>
-				x.AcademicYearId == academicYear.Id &&
-				x.IsDefault &&
-				x.Status == HrPolicyStatus.Active);
-			var policy = new AttendancePolicy(
-				Guid.NewGuid(),
-				tenantId,
-				academicYear.Id,
-				defaultAttendance.WorkCalendarPolicyId,
-				$"Test {captureMode} {Guid.NewGuid():N}",
-				HrPolicyStatus.Active,
-				false,
-				captureMode,
-				75,
-				50,
-				0,
-				AttendanceMissingPunchBehavior.RequiresReview,
-				true,
-				0,
-				0,
-				AttendancePenaltyType.None,
-				0,
-				false,
-				0,
-				false,
-				null,
-				null,
-				AttendanceHolidayWorkBehavior.CompOff,
-				true);
-			await attendancePolicyRepository.InsertAsync(policy, autoSave: false);
-			await assignmentRepository.InsertAsync(new HrPolicyAssignment(
-				Guid.NewGuid(),
-				tenantId,
-				academicYear.Id,
-				HrPolicyAssignmentTargetType.Employee,
-				employeeId.ToString("D"),
-				null,
-				policy.Id,
-				defaultPayroll.Id,
-				null,
-				targetDate.Date,
-				null,
-				true,
-				priority: 100,
-				assignmentReason: "Capture mode regression test"), autoSave: false);
-			await uow.CompleteAsync();
-		}
-	}
-
 	private async Task AssignBrokenEmployeePolicyAsync(Guid employeeId, DateOnly effectiveDate)
 	{
 		using var scope = Factory.Services.CreateScope();
@@ -1050,54 +973,6 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 				true,
 				priority: 500,
 				assignmentReason: "Broken assignment regression test"), autoSave: false);
-			await uow.CompleteAsync();
-		}
-	}
-
-	private async Task AssignEmployeeToStageAsync(Guid employeeId, Guid stageId)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var assignmentRepository =
-			scope.ServiceProvider.GetRequiredService<IRepository<EmployeeOrganizationAssignment, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var exists = await assignmentRepository.AnyAsync(x =>
-				x.EmployeeId == employeeId &&
-				x.EducationMediumStageId == stageId);
-			if (!exists)
-			{
-				await assignmentRepository.InsertAsync(
-					new EmployeeOrganizationAssignment(Guid.NewGuid(), tenantId, employeeId, stageId),
-					autoSave: false);
-			}
-			await uow.CompleteAsync();
-		}
-	}
-
-	private async Task ClearEmployeeOrganizationAssignmentsAsync(Guid employeeId)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var assignmentRepository =
-			scope.ServiceProvider.GetRequiredService<IRepository<EmployeeOrganizationAssignment, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var query = await assignmentRepository.GetQueryableAsync();
-			var assignments = query.Where(x => x.EmployeeId == employeeId).ToList();
-			foreach (var assignment in assignments)
-			{
-				await assignmentRepository.DeleteAsync(assignment, autoSave: false);
-			}
-
 			await uow.CompleteAsync();
 		}
 	}
@@ -1159,24 +1034,6 @@ public class AttendanceRegisterApi_Tests : ShikshaMitraApiTestBase
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, name, dateOfJoining: dateOfJoining);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		return employee;
-	}
-
-	private async Task<EmployeeAttendance> GetAttendanceAsync(Guid employeeId, DateOnly attendanceDate)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var attendanceRepository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var query = await attendanceRepository.GetQueryableAsync();
-			var attendance = query.Single(x => x.EmployeeId == employeeId && x.AttendanceDate == attendanceDate);
-			await uow.CompleteAsync();
-			return attendance;
-		}
 	}
 
 	private async Task EnsureUserHasStageScopeAsync(Guid userId, Guid stageId)

@@ -27,7 +27,6 @@ public enum PayrollReadCheckpoint
 	ActionCompleted
 }
 
-/// <summary>Emits fixed checkpoints without request, employee, or financial data.</summary>
 public static class PayrollReadDiagnostics
 {
 	public const string SourceName = "ShikshaMitra.PayrollRead";

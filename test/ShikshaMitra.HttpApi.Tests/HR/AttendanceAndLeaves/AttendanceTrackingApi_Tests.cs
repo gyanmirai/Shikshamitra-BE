@@ -27,11 +27,9 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class AttendanceTrackingApi_Tests : ShikshaMitraApiTestBase
+public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/attendance-tracking";
-
-	public AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
 	#region Tier 0 — Critical
 
@@ -477,31 +475,6 @@ public class AttendanceTrackingApi_Tests : ShikshaMitraApiTestBase
 				TimeOut = new DateTimeOffset(attendanceDate.ToDateTime(new TimeOnly(17, 0)), TimeSpan.Zero),
 				Remarks = "Attendance tracking test"
 			}, autoSave: false);
-			await uow.CompleteAsync();
-		}
-	}
-
-	private async Task AssignEmployeeToStageAsync(Guid employeeId, Guid stageId)
-	{
-		using var scope = Factory.Services.CreateScope();
-		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
-		var uowManager = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>();
-		var assignmentRepository =
-			scope.ServiceProvider.GetRequiredService<IRepository<EmployeeOrganizationAssignment, Guid>>();
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-
-		using (currentTenant.Change(tenantId))
-		using (var uow = uowManager.Begin(new AbpUnitOfWorkOptions(), requiresNew: true))
-		{
-			var exists = await assignmentRepository.AnyAsync(x =>
-				x.EmployeeId == employeeId &&
-				x.EducationMediumStageId == stageId);
-			if (!exists)
-			{
-				await assignmentRepository.InsertAsync(
-					new EmployeeOrganizationAssignment(Guid.NewGuid(), tenantId, employeeId, stageId),
-					autoSave: false);
-			}
 			await uow.CompleteAsync();
 		}
 	}

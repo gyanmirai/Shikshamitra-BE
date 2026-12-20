@@ -40,7 +40,6 @@ public sealed record PayrollEsiStatutoryContext(
 	IReadOnlyList<StatutoryOverride> Overrides,
 	EmployeePayrollComponent DeductionSource)
 {
-	// Set only by the attendance calculator for this calculation's generated overtime row.
 	public EsiCalculationSettings CalculationSettings { get; init; } = new();
 	public Guid? SystemOvertimeComponentId { get; init; }
 }

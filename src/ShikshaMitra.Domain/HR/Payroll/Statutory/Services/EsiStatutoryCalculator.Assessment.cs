@@ -67,8 +67,6 @@ public static partial class EsiStatutoryCalculator
 			return Empty("FORCE_NOT_COVERED_OVERRIDE", wageCeiling, periodStart, periodEnd, issueCodes, canCalculate: true);
 		}
 
-		// Monthly-rated coverage uses agreed monthly remuneration, not pay reduced by unpaid days.
-		// Contributions use the separately selected payable basis. ESIC Revenue Manual, L.6.8.
 		var coverageWages = CalculateWages(rule, eligibilityWageLines).StatutoryWages;
 
 		var forcedCovered = coverageOverride?.OverrideType == StatutoryOverrideType.ForceCovered;
@@ -138,8 +136,6 @@ public static partial class EsiStatutoryCalculator
 			issueCodes.Add(InsuranceNumberIssue);
 		}
 
-		// Monthly-rated average daily wages use full contractual wages divided by 26,
-		// so unpaid days cannot create an employee-share exemption.
 		var employeeShareExempt = fullMonthCalculationWages / 26m <= rule.EmployeeShareDailyWageExemption;
 		var employeeContribution = employeeShareExempt
 			? 0m : ApplyRounding(statutoryWages * employeePercentage / 100m, rule.RoundingPolicy);

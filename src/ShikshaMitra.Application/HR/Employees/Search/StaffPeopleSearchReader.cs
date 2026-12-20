@@ -16,7 +16,6 @@ public class StaffPeopleSearchReader(IEmployeeRepository employees, EmployeeSear
 {
 	public async Task<List<StaffPeopleSearchMatch>> SearchAsync(string term, int rowLimit, CancellationToken cancellationToken)
 	{
-		// A caller running with filters disabled must still see only the current school's staff.
 		using var tenantFilter = DataFilter.Enable<IMultiTenant>();
 		var query = await visibility.ApplyVisibilityScopeAsync(await employees.GetQueryableAsync());
 		var rows = await AsyncExecuter.ToListAsync(

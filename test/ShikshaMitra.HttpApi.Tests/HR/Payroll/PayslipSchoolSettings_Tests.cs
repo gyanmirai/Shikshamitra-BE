@@ -40,7 +40,6 @@ public class PayslipSchoolSettingsTestFactory : PayslipPostgresTestFactory
 	protected override string ConnectionVariable => "PAYROLL_PAYSLIP_SCHOOL_SETTINGS_TEST_POSTGRES";
 }
 
-// Reopen persisted application state without recreating tables or reseeding any identities or grants.
 public sealed class PayslipSchoolSettingsAttachFactory : PayslipSchoolSettingsTestFactory
 {
 	protected override bool InitializeTestData => false;
@@ -141,7 +140,6 @@ public class PayslipSchoolSettings_Tests
 			}
 			(await SettingsCountAsync(factory, tenantId)).ShouldBe(0);
 
-			// Assign scope through the supported API only for this newly created synthetic administrator.
 			var assignment = await api.PostAsJsonAsync("/api/app/user-scope/assign-scope", new CreateUserScopeAssignmentDto
 			{
 				UserId = adminId,
@@ -159,7 +157,6 @@ public class PayslipSchoolSettings_Tests
 			foreach (var header in api.DefaultRequestHeaders)
 				interruptedApi.DefaultRequestHeaders.TryAddWithoutValidation(header.Key, header.Value);
 			await Should.ThrowAsync<HttpRequestException>(() => interruptedApi.PutAsJsonAsync(SettingsUrl, input, Json));
-			// Read the actual committed state after the response was consumed and lost at transport.
 			saved = (await api.GetFromJsonAsync<PayslipSettingsDto>(SettingsUrl, Json))!;
 			saved.ConcurrencyStamp.ShouldNotBeNullOrWhiteSpace();
 			saved.SchoolName.ShouldBe(schoolName);
@@ -190,7 +187,6 @@ public class PayslipSchoolSettings_Tests
 			(await staleSave.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
 			AssertSettings((await api.GetFromJsonAsync<PayslipSettingsDto>(SettingsUrl, Json))!, saved);
 
-			// Settings are tenant-wide; exercise actual academic-year records rather than an ignored settings query parameter.
 			using var academicSetup = CreateSchoolClient(factory, tenantId, adminId);
 			academicSetup.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
 			academicSetup.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,

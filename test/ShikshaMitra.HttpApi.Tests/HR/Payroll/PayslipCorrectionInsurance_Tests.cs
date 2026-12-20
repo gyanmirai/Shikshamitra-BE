@@ -69,8 +69,6 @@ public class PayslipCorrectionInsurance_Tests
 			}, json);
 			await EsiPayrollWorkflowScenario.RequireSuccess(started);
 			var draft = (await started.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
-			// The original was issued with registration pending. Keep its effective profile unchanged.
-			// Pending registration still permits ordinary salary preparation in an unlocked future month.
 			await workflow.SaveCompensationAsync(employee.Id, month.AddMonths(1), basis, amount);
 			var attendance = scenario == "zero"
 				? draft.Attendance.Select(x => new PayslipCorrectionAttendanceDto { Date = x.Date, Status = EmployeeAttendanceStatusType.FullDayLeave }).ToList()
@@ -104,7 +102,6 @@ public class PayslipCorrectionInsurance_Tests
 					if (scenario == "exempt") employeeShare.ShouldBe(0);
 					else employeeShare.ShouldBeGreaterThan(0);
 				}
-				// Registration is follow-up data. The normal review/reissue below must succeed without it.
 				(await api.GetFromJsonAsync<List<PayslipDocumentDto>>(documentsUrl, json))!.Count.ShouldBe(1);
 				(await api.GetFromJsonAsync<SalarySlipResponse>(slipUrl, json))!.NetSalary.ShouldBe(originalSlip.NetSalary);
 				Convert.ToHexString(SHA256.HashData(await api.GetByteArrayAsync($"/api/payroll/payslip-documents/{original.Id}/pdf"))).ShouldBe(original.Sha256);

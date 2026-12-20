@@ -117,9 +117,6 @@ public class EfCoreHrReportExportJobRepository(
 			.Take(take)
 			.ToListAsync(cancellationToken);
 
-		// Provider fallback is used by SQLite/InMemory-style test runs where PostgreSQL JSONB
-		// containment is unavailable. Keep exact filtering before the final limit so malformed
-		// or false-positive JSON candidates cannot hide a legitimately shared newer job.
 		var sharedQuery = ApplyRequestedDateFilter(
 			query.Where(x => x.RequestedByUserId != userId && x.SharedUserIdsJson.Contains(sharedNeedle)),
 			requestedFrom,

@@ -7,9 +7,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Calendar;
 
-/// <summary>
-/// End-to-End tests for Holiday Type App Service
-/// </summary>
 public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
     private readonly IHolidayTypeAppService _holidayTypeAppService;
@@ -24,7 +21,6 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Create_Holiday_Type()
     {
-        // Arrange
         var input = new CreateUpdateHolidayTypeDto
         {
             Name = "National Holiday",
@@ -32,10 +28,8 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
             Description = "Government declared national holidays"
         };
 
-        // Act
         var result = await _holidayTypeAppService.CreateAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldNotBe(Guid.Empty);
         result.Name.ShouldBe("National Holiday");
@@ -46,7 +40,6 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Create_Holiday_Type_Without_Description()
     {
-        // Arrange
         var input = new CreateUpdateHolidayTypeDto
         {
             Name = "Festival",
@@ -54,10 +47,8 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
             Description = null
         };
 
-        // Act
         var result = await _holidayTypeAppService.CreateAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Name.ShouldBe("Festival");
         result.Description.ShouldBeNull();
@@ -70,13 +61,10 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Get_Holiday_Type_By_Id()
     {
-        // Arrange
         var created = await CreateTestHolidayTypeAsync("Get By ID Holiday");
 
-        // Act
         var result = await _holidayTypeAppService.GetAsync(created.Id);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldBe(created.Id);
         result.Name.ShouldBe("Get By ID Holiday");
@@ -85,10 +73,8 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Throw_When_Holiday_Type_Not_Found()
     {
-        // Arrange
         var nonExistentId = Guid.NewGuid();
 
-        // Act & Assert
         await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(async () =>
         {
             await _holidayTypeAppService.GetAsync(nonExistentId);
@@ -98,7 +84,6 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Get_Paginated_List()
     {
-        // Arrange
         for (int i = 1; i <= 15; i++)
         {
             await CreateTestHolidayTypeAsync($"Paginated Holiday Type {i}");
@@ -110,10 +95,8 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
             PageSize = 10
         };
 
-        // Act
         var result = await _holidayTypeAppService.GetListAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Items.Count.ShouldBeLessThanOrEqualTo(10);
         result.TotalCount.ShouldBeGreaterThanOrEqualTo(15);
@@ -122,7 +105,6 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Filter_By_Keyword()
     {
-        // Arrange
         await CreateTestHolidayTypeAsync("Independence Day");
         await CreateTestHolidayTypeAsync("Republic Day");
         await CreateTestHolidayTypeAsync("Christmas Holiday");
@@ -135,10 +117,8 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
             PageSize = 50
         };
 
-        // Act
         var result = await _holidayTypeAppService.GetListAsync(input);
 
-        // Assert
         result.Items.ShouldAllBe(x => x.Name.Contains("Day", StringComparison.OrdinalIgnoreCase));
         result.Items.ShouldContain(x => x.Name == "Independence Day");
         result.Items.ShouldContain(x => x.Name == "Republic Day");
@@ -153,7 +133,6 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Update_Holiday_Type()
     {
-        // Arrange
         var created = await CreateTestHolidayTypeAsync("Original Holiday");
 
         var updateInput = new CreateUpdateHolidayTypeDto
@@ -163,10 +142,8 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
             Description = "Updated description"
         };
 
-        // Act
         var result = await _holidayTypeAppService.UpdateAsync(created.Id, updateInput);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Name.ShouldBe("Updated Holiday");
         result.Color.ShouldBe("#0000FF");
@@ -180,13 +157,10 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Delete_Holiday_Type()
     {
-        // Arrange
         var created = await CreateTestHolidayTypeAsync("Holiday to Delete");
 
-        // Act
         await _holidayTypeAppService.DeleteAsync(created.Id);
 
-        // Assert
         await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(async () =>
         {
             await _holidayTypeAppService.GetAsync(created.Id);
@@ -221,7 +195,6 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
     [Fact]
     public async Task Should_Return_Empty_For_Non_Matching_Keyword()
     {
-        // Arrange
         await CreateTestHolidayTypeAsync("Test Holiday");
 
         var input = new GetHolidayTypeListRequestDto
@@ -231,10 +204,8 @@ public class HolidayTypeAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
             PageSize = 50
         };
 
-        // Act
         var result = await _holidayTypeAppService.GetListAsync(input);
 
-        // Assert
         result.Items.Count.ShouldBe(0);
     }
 

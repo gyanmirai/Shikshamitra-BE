@@ -92,7 +92,6 @@ public partial class PayslipCorrectionAppService
 		var row = await previewEmployees.GetAsync(x => x.RunId == run.Id && x.EmployeeId == correction.EmployeeId);
 		var targetItem = JsonSerializer.Deserialize<RunPayrollItem>(row.ItemJson)!;
 		EnsureSameCalculation(JsonSerializer.Deserialize<RunPayrollItem>(correction.CandidateJson!)!, await RecalculateAsync(correction));
-		// Validate the full cash reconciliation and recovery limits before committing the immutable source delta.
 		PayslipSettlementProjection.Apply(targetItem, correction);
 		correction.Complete(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now, null, input.TargetMonth);
 		await corrections.UpdateAsync(correction);

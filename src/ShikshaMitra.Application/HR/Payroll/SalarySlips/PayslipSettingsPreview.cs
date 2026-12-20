@@ -2,7 +2,6 @@ using System;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-// Deliberately synthetic, deterministic and independent of employee/payroll repositories.
 internal static class PayslipSettingsPreview
 {
 	public static PayslipPdfModel Create(string schoolName, string schoolAddress, SalaryDocumentPresentation presentation) => new(

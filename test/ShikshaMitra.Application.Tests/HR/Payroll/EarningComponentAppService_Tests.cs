@@ -21,9 +21,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
-/// <summary>
-/// End-to-End tests for Earning Component App Service
-/// </summary>
 public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
 {
     private readonly IEarningComponentAppService _earningComponentAppService;
@@ -56,7 +53,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Create_Fixed_Earning_Component()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "Test Basic Salary",
@@ -69,10 +65,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             DisplayOrder = 1
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldNotBe(Guid.Empty);
         result.Name.ShouldBe(input.Name);
@@ -88,7 +82,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Create_Variable_Earning_Component()
     {
-        // Arrange - create a base component first to reference
         var baseComponent = await CreateTestEarningComponentAsync("Base Salary For Variable");
 
         var input = new CreateEarningComponentDto
@@ -105,10 +98,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             DisplayOrder = 5
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.ComponentType.ShouldBe(EarningComponentType.Variable);
         result.DependOn.ShouldBe(ComponentDependency.Basic);
@@ -121,7 +112,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Not_Create_Duplicate_Name()
     {
-        // Arrange
         var componentName = "Duplicate Component Test";
         var input1 = new CreateEarningComponentDto
         {
@@ -143,7 +133,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 5000m
         };
 
-        // Act & Assert
         await Should.ThrowAsync<BusinessException>(async () =>
         {
             await _earningComponentAppService.CreateAsync(input2);
@@ -153,7 +142,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Retire_Component_After_Delete()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "Reusable Deleted Name",
@@ -166,7 +154,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
         var created = await _earningComponentAppService.CreateAsync(input);
         await DeleteEarningComponentWithPreviewAsync(created.Id);
 
-        // Assert
         var retired = await _earningComponentAppService.GetAsync(created.Id);
         retired.IsActive.ShouldBeFalse();
         var active = await _earningComponentAppService.GetAllActiveAsync(new PagedResultRequestDto
@@ -180,7 +167,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Allow_Same_Name_As_Deduction_Component()
     {
-        // Arrange
         const string sharedName = "Shared Name Across Modules";
 
         await _deductionComponentAppService.CreateAsync(new CreateDeductionComponentDto
@@ -192,7 +178,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 250m
         });
 
-        // Act
         var createdEarning = await _earningComponentAppService.CreateAsync(new CreateEarningComponentDto
         {
             Name = sharedName,
@@ -202,17 +187,15 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 1250m
         });
 
-        // Assert
         createdEarning.Name.ShouldBe(sharedName);
     }
 
     [Fact]
     public async Task Should_Not_Create_Without_Required_Fields()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
-            Name = "", // Empty name
+            Name = "",
             ComponentType = EarningComponentType.Fixed,
             CalculationType = CalculationType.Amount,
             DependOn = ComponentDependency.None,
@@ -228,7 +211,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Trim_Whitespace_From_Name()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "  Test Component With Spaces  ",
@@ -238,10 +220,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 10000m
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.Name.ShouldBe("Test Component With Spaces");
     }
 
@@ -252,13 +232,10 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Get_Earning_Component_By_Id()
     {
-        // Arrange
         var created = await CreateTestEarningComponentAsync("Get By ID Test");
 
-        // Act
         var result = await _earningComponentAppService.GetAsync(created.Id);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldBe(created.Id);
         result.Name.ShouldBe(created.Name);
@@ -267,10 +244,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Throw_Exception_When_Component_Not_Found()
     {
-        // Arrange
         var nonExistentId = Guid.NewGuid();
 
-        // Act & Assert
         await Should.ThrowAsync<Volo.Abp.Domain.Entities.EntityNotFoundException>(async () =>
         {
             await _earningComponentAppService.GetAsync(nonExistentId);
@@ -280,19 +255,16 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Get_All_Active_Components()
     {
-        // Arrange
         await CreateTestEarningComponentAsync("Active Component 1");
         await CreateTestEarningComponentAsync("Active Component 2");
         await CreateTestEarningComponentAsync("Active Component 3");
 
-        // Act
         var result = await _earningComponentAppService.GetAllActiveAsync(new PagedResultRequestDto
         {
             SkipCount = 0,
             MaxResultCount = 100
         });
 
-        // Assert
         result.ShouldNotBeNull();
         result.Items.Count.ShouldBeGreaterThanOrEqualTo(3);
         result.Items.ShouldAllBe(x => x.IsActive);
@@ -301,7 +273,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Get_Paginated_List()
     {
-        // Arrange
         for (int i = 1; i <= 15; i++)
         {
             await CreateTestEarningComponentAsync($"Paginated Component {i}");
@@ -313,10 +284,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             MaxResultCount = 10
         };
 
-        // Act
         var result = await _earningComponentAppService.GetListAsync(input);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Items.Count.ShouldBeLessThanOrEqualTo(10);
         result.TotalCount.ShouldBeGreaterThanOrEqualTo(15);
@@ -325,19 +294,16 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Sort_By_DisplayOrder()
     {
-        // Arrange
         await CreateTestEarningComponentAsync("Component A", displayOrder: 3);
         await CreateTestEarningComponentAsync("Component B", displayOrder: 1);
         await CreateTestEarningComponentAsync("Component C", displayOrder: 2);
 
-        // Act
         var result = await _earningComponentAppService.GetAllActiveAsync(new PagedResultRequestDto
         {
             SkipCount = 0,
             MaxResultCount = 100
         });
 
-        // Assert
         var orderedComponents = result.Items.OrderBy(x => x.DisplayOrder).ToList();
         for (int i = 0; i < orderedComponents.Count - 1; i++)
         {
@@ -352,7 +318,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Update_Earning_Component()
     {
-        // Arrange
         var created = await CreateTestEarningComponentAsync("Original Name");
 
         var updateInput = new UpdateEarningComponentDto
@@ -369,10 +334,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             DisplayOrder = 10
         };
 
-        // Act
         var result = await UpdateEarningComponentWithPreviewAsync(created.Id, updateInput);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldBe(created.Id);
         result.Name.ShouldBe("Updated Name");
@@ -593,20 +556,18 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Not_Update_To_Duplicate_Name()
     {
-        // Arrange
         var component1 = await CreateTestEarningComponentAsync("Component 1");
         var component2 = await CreateTestEarningComponentAsync("Component 2");
 
         var updateInput = new UpdateEarningComponentDto
         {
-            Name = "Component 1", // Trying to use existing name
+            Name = "Component 1",
             ComponentType = EarningComponentType.Fixed,
             CalculationType = CalculationType.Amount,
             DependOn = ComponentDependency.None,
             Amount = 10000m
         };
 
-        // Act & Assert
         await Should.ThrowAsync<BusinessException>(async () =>
         {
             await UpdateEarningComponentWithPreviewAsync(component2.Id, updateInput);
@@ -616,12 +577,11 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Allow_Update_With_Same_Name()
     {
-        // Arrange
         var created = await CreateTestEarningComponentAsync("Same Name Component");
 
         var updateInput = new UpdateEarningComponentDto
         {
-            Name = "Same Name Component", // Same name
+            Name = "Same Name Component",
             Description = "Updated description only",
             ComponentType = created.ComponentType,
             CalculationType = created.CalculationType,
@@ -631,10 +591,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             SelectedEarningComponentId = created.SelectedEarningComponentId
         };
 
-        // Act
         var result = await UpdateEarningComponentWithPreviewAsync(created.Id, updateInput);
 
-        // Assert
         result.ShouldNotBeNull();
         result.Name.ShouldBe("Same Name Component");
         result.Description.ShouldBe("Updated description only");
@@ -966,14 +924,11 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Deactivate_Component()
     {
-        // Arrange
         var created = await CreateTestEarningComponentAsync("Component to Deactivate");
         created.IsActive.ShouldBeTrue();
 
-        // Act
         await _earningComponentAppService.DeactivateAsync(created.Id);
 
-        // Assert
         var result = await _earningComponentAppService.GetAsync(created.Id);
         result.IsActive.ShouldBeFalse();
     }
@@ -981,17 +936,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Activate_Component()
     {
-        // Arrange
         var created = await CreateTestEarningComponentAsync("Component to Activate");
         await _earningComponentAppService.DeactivateAsync(created.Id);
 
         var deactivated = await _earningComponentAppService.GetAsync(created.Id);
         deactivated.IsActive.ShouldBeFalse();
 
-        // Act
         await _earningComponentAppService.ActivateAsync(created.Id);
 
-        // Assert
         var result = await _earningComponentAppService.GetAsync(created.Id);
         result.IsActive.ShouldBeTrue();
     }
@@ -1075,20 +1027,17 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Deactivated_Components_Should_Not_Appear_In_Active_List()
     {
-        // Arrange
         var component1 = await CreateTestEarningComponentAsync("Active Component");
         var component2 = await CreateTestEarningComponentAsync("Will Be Deactivated");
 
         await _earningComponentAppService.DeactivateAsync(component2.Id);
 
-        // Act
         var activeList = await _earningComponentAppService.GetAllActiveAsync(new PagedResultRequestDto
         {
             SkipCount = 0,
             MaxResultCount = 100
         });
 
-        // Assert
         activeList.Items.ShouldContain(x => x.Id == component1.Id);
         activeList.Items.ShouldNotContain(x => x.Id == component2.Id);
     }
@@ -1100,13 +1049,10 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Delete_Earning_Component()
     {
-        // Arrange
         var created = await CreateTestEarningComponentAsync("Component to Delete");
 
-        // Act
         await DeleteEarningComponentWithPreviewAsync(created.Id);
 
-        // Assert
         var retired = await _earningComponentAppService.GetAsync(created.Id);
         retired.IsActive.ShouldBeFalse();
     }
@@ -1408,7 +1354,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Handle_Special_Characters_In_Name()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "Component & Bonus (50%) - Test",
@@ -1418,17 +1363,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 5000m
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.Name.ShouldBe(input.Name);
     }
 
     [Fact]
     public async Task Should_Handle_Percentage_Amount()
     {
-        // Arrange - create a base component first to reference
         var baseComponent = await CreateTestEarningComponentAsync("Base For Percentage Test");
 
         var input = new CreateEarningComponentDto
@@ -1442,10 +1384,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             SelectedEarningComponentId = baseComponent.Id
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.CalculationType.ShouldBe(CalculationType.Percentage);
         result.Percentage.ShouldBe(10.5m);
         result.Amount.ShouldBeNull();
@@ -1454,7 +1394,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Handle_Large_Amount()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "Large Amount Component",
@@ -1464,17 +1403,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 999999999m
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.Amount.ShouldBe(999999999m);
     }
 
     [Fact]
     public async Task Should_Handle_Empty_Description()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = $"No Description Component {Guid.NewGuid():N}",
@@ -1485,10 +1421,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 10000m
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.Description.ShouldBeNull();
     }
 
@@ -1499,7 +1433,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Reject_Negative_Amount()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "Negative Amount Component",
@@ -1518,7 +1451,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Accept_Zero_Amount()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "Zero Amount Component",
@@ -1528,17 +1460,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 0m
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.Amount.ShouldBe(0m);
     }
 
     [Fact]
     public async Task Should_Reject_Null_Amount_In_Amount_Mode()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "Null Amount Component",
@@ -1557,7 +1486,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Reject_Percentage_Over_100()
     {
-        // Arrange
         var baseComponent = await CreateTestEarningComponentAsync("Base For Over 100");
 
         var input = new CreateEarningComponentDto
@@ -1579,7 +1507,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Accept_Percentage_At_Zero_Boundary()
     {
-        // Arrange
         var baseComponent = await CreateTestEarningComponentAsync("Base For Zero Pct");
 
         var input = new CreateEarningComponentDto
@@ -1592,17 +1519,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             SelectedEarningComponentId = baseComponent.Id
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.Percentage.ShouldBe(0m);
     }
 
     [Fact]
     public async Task Should_Accept_Percentage_At_100_Boundary()
     {
-        // Arrange
         var baseComponent = await CreateTestEarningComponentAsync("Base For 100 Pct");
 
         var input = new CreateEarningComponentDto
@@ -1615,17 +1539,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             SelectedEarningComponentId = baseComponent.Id
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.Percentage.ShouldBe(100m);
     }
 
     [Fact]
     public async Task Should_Reject_Negative_Percentage()
     {
-        // Arrange
         var baseComponent = await CreateTestEarningComponentAsync("Base For Neg Pct");
 
         var input = new CreateEarningComponentDto
@@ -1647,7 +1568,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Reject_Percentage_Without_SelectedComponentId()
     {
-        // Arrange
         var input = new CreateEarningComponentDto
         {
             Name = "No Selected Component",
@@ -1667,7 +1587,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Reject_Null_Percentage_In_Percentage_Mode()
     {
-        // Arrange
         var baseComponent = await CreateTestEarningComponentAsync("Base For Null Pct");
 
         var input = new CreateEarningComponentDto
@@ -1689,7 +1608,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Clear_Amount_When_Switching_To_Percentage_On_Update()
     {
-        // Arrange — create with Amount mode
         var created = await CreateTestEarningComponentAsync("Switch To Pct");
         created.Amount.ShouldBe(10000m);
 
@@ -1705,10 +1623,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             SelectedEarningComponentId = baseComponent.Id
         };
 
-        // Act
         var result = await UpdateEarningComponentWithPreviewAsync(created.Id, updateInput);
 
-        // Assert — Amount should be cleared, Percentage should be set
         result.CalculationType.ShouldBe(CalculationType.Percentage);
         result.Percentage.ShouldBe(25m);
         result.Amount.ShouldBeNull();
@@ -1717,7 +1633,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Clear_Percentage_When_Switching_To_Amount_On_Update()
     {
-        // Arrange — create with Percentage mode
         var baseComponent = await CreateTestEarningComponentAsync("Base For Reverse Switch");
 
         var createInput = new CreateEarningComponentDto
@@ -1741,10 +1656,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             Amount = 50000m
         };
 
-        // Act
         var result = await UpdateEarningComponentWithPreviewAsync(created.Id, updateInput);
 
-        // Assert — Percentage should be cleared, Amount should be set
         result.CalculationType.ShouldBe(CalculationType.Amount);
         result.Amount.ShouldBe(50000m);
         result.Percentage.ShouldBeNull();
@@ -1754,7 +1667,6 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Create_With_Gross_Dependency()
     {
-        // Arrange
 
         var input = new CreateEarningComponentDto
         {
@@ -1766,17 +1678,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             SelectedEarningComponentId = null
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.DependOn.ShouldBe(ComponentDependency.Gross);
     }
 
     [Fact]
     public async Task Should_Create_With_CustomComponent_Dependency()
     {
-        // Arrange
         var baseComponent = await CreateTestEarningComponentAsync("Base For Custom Dep");
 
         var input = new CreateEarningComponentDto
@@ -1789,17 +1698,14 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             SelectedEarningComponentId = baseComponent.Id
         };
 
-        // Act
         var result = await _earningComponentAppService.CreateAsync(input);
 
-        // Assert
         result.DependOn.ShouldBe(ComponentDependency.CustomComponent);
     }
 
     [Fact]
     public async Task Should_Toggle_VisibleInPayslip()
     {
-        // Arrange — create with VisibleInPayslip = true
         var created = await CreateTestEarningComponentAsync("Payslip Toggle");
         created.VisibleInPayslip.ShouldBeTrue();
 
@@ -1813,10 +1719,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             VisibleInPayslip = false
         };
 
-        // Act
         var result = await UpdateEarningComponentWithPreviewAsync(created.Id, updateInput);
 
-        // Assert
         result.VisibleInPayslip.ShouldBeFalse();
     }
 
@@ -1827,14 +1731,11 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Deactivate_And_Exclude_From_Active_List()
     {
-        // Arrange
         var component = await CreateTestEarningComponentAsync("Deactivate Active List");
         component.IsActive.ShouldBeTrue();
 
-        // Act — deactivate
         await _earningComponentAppService.DeactivateAsync(component.Id);
 
-        // Assert — should not appear in active list
         var activeList = await _earningComponentAppService.GetAllActiveAsync(new PagedResultRequestDto
         {
             SkipCount = 0,
@@ -1846,11 +1747,9 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Reactivate_And_Include_In_Active_List()
     {
-        // Arrange — create and deactivate
         var component = await CreateTestEarningComponentAsync("Reactivate Lifecycle");
         await _earningComponentAppService.DeactivateAsync(component.Id);
 
-        // Verify excluded from active list
         var beforeReactivation = await _earningComponentAppService.GetAllActiveAsync(new PagedResultRequestDto
         {
             SkipCount = 0,
@@ -1858,10 +1757,8 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
         });
         beforeReactivation.Items.ShouldNotContain(x => x.Id == component.Id);
 
-        // Act — reactivate
         await _earningComponentAppService.ActivateAsync(component.Id);
 
-        // Assert — should appear in active list again
         var afterReactivation = await _earningComponentAppService.GetAllActiveAsync(new PagedResultRequestDto
         {
             SkipCount = 0,
@@ -1873,14 +1770,11 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Retain_Data_After_Deactivate_Reactivate_Cycle()
     {
-        // Arrange
         var component = await CreateTestEarningComponentAsync("Data Retention");
 
-        // Act — deactivate then reactivate
         await _earningComponentAppService.DeactivateAsync(component.Id);
         await _earningComponentAppService.ActivateAsync(component.Id);
 
-        // Assert — all original data should be preserved
         var retrieved = await _earningComponentAppService.GetAsync(component.Id);
         retrieved.Name.ShouldBe("Data Retention");
         retrieved.Amount.ShouldBe(10000m);
@@ -1890,11 +1784,9 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Handle_Full_Component_Lifecycle()
     {
-        // Step 1: Create
         var created = await CreateTestEarningComponentAsync("Full Lifecycle Earning", EarningComponentType.Fixed, 1);
         created.IsActive.ShouldBeTrue();
 
-        // Step 2: Update
         var updateInput = new UpdateEarningComponentDto
         {
             Name = "Full Lifecycle Earning Updated",
@@ -1911,18 +1803,15 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
         updated.Amount.ShouldBe(25000m);
         updated.VisibleInPayslip.ShouldBeFalse();
 
-        // Step 3: Deactivate
         await _earningComponentAppService.DeactivateAsync(created.Id);
         var deactivated = await _earningComponentAppService.GetAsync(created.Id);
         deactivated.IsActive.ShouldBeFalse();
 
-        // Step 4: Reactivate
         await _earningComponentAppService.ActivateAsync(created.Id);
         var reactivated = await _earningComponentAppService.GetAsync(created.Id);
         reactivated.IsActive.ShouldBeTrue();
-        reactivated.Name.ShouldBe("Full Lifecycle Earning Updated"); // Data preserved
+        reactivated.Name.ShouldBe("Full Lifecycle Earning Updated");
 
-        // Step 5: Delete
         await DeleteEarningComponentWithPreviewAsync(created.Id);
         var deleted = await _earningComponentAppService.GetAsync(created.Id);
         deleted.IsActive.ShouldBeFalse();
@@ -1931,15 +1820,12 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Search_Only_Returns_Matching_Components()
     {
-        // Arrange — create components with distinct names
         await CreateTestEarningComponentAsync("SearchAlpha Earning One");
         await CreateTestEarningComponentAsync("SearchAlpha Earning Two");
         await CreateTestEarningComponentAsync("SearchBeta Earning Three");
 
-        // Act — search for "SearchAlpha"
         var result = await _earningComponentAppService.GetFilteredListAsync(0, 100, "SearchAlpha");
 
-        // Assert — should only return the two Alpha matches
         result.Items.Count.ShouldBeGreaterThanOrEqualTo(2);
         result.Items.ShouldAllBe(x => x.Name.Contains("SearchAlpha"));
         result.Items.ShouldNotContain(x => x.Name.Contains("SearchBeta"));
@@ -1948,18 +1834,15 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
     [Fact]
     public async Task Should_Exclude_Deactivated_Components_In_GetListAsync()
     {
-        // Arrange — create and deactivate a component
         var component = await CreateTestEarningComponentAsync("Deactivated In Full List");
         await _earningComponentAppService.DeactivateAsync(component.Id);
 
-        // Act — normal lists should hide inactive components
         var allList = await _earningComponentAppService.GetListAsync(new PagedAndSortedResultRequestDto
         {
             SkipCount = 0,
             MaxResultCount = 100
         });
 
-        // Assert
         allList.Items.ShouldNotContain(x => x.Id == component.Id);
     }
 

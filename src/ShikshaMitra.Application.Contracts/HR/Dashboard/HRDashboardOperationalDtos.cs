@@ -100,7 +100,6 @@ public class HRDashboardOverviewDto
 	public HRDashboardDailyCountsDto? Summary { get; set; }
 	public List<HRDashboardDailyCountsDto>? Trend { get; set; }
 	public HRDashboardPayrollCycleDto? Payroll { get; set; }
-	/// <summary>Current saved school setup result. Null when a check is needed or access is unavailable.</summary>
 	public bool? HrSetupReady { get; set; }
 }
 
@@ -159,14 +158,6 @@ public class HRDashboardOptionDto
 {
 	public Guid Id { get; set; }
 	public string Name { get; set; } = "";
-}
-
-public class HRDashboardAttentionDto
-{
-	public string Kind { get; set; } = "";
-	public string Title { get; set; } = "";
-	public int Count { get; set; }
-	public string Action { get; set; } = "";
 }
 
 public class HRDashboardPayrollCycleDto

@@ -47,7 +47,6 @@ internal static class HrPolicyVersionDiffBuilder
 		if (root.ValueKind != JsonValueKind.Object)
 			throw new Volo.Abp.BusinessException(HRErrorCodes.HrPolicyInvalidVersionSnapshot);
 		var fields = root.EnumerateObject().ToDictionary(x => x.Name, x => x.Value.Clone());
-		// Leave snapshots use the existing Paid/Unpaid bucket as the stable comparison key.
 		if (!fields.TryGetValue("rules", out var rules) || rules.ValueKind != JsonValueKind.Array) return fields;
 		fields.Remove("rules");
 		foreach (var rule in rules.EnumerateArray())

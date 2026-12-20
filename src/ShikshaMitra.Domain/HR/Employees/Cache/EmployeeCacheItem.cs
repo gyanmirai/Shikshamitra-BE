@@ -3,9 +3,6 @@ using ShikshaMitra.Common;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Cache item for employee data with all auto-included navigations.
-/// </summary>
 [Serializable]
 public class EmployeeCacheItem
 {

@@ -956,7 +956,6 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 			var unique = Guid.NewGuid().ToString("N")[..6];
 			var joiningDate = new DateOnly(2024, 1, 1);
 			var mobileNo = BuildPhoneNumber();
-			// The import tests start with active staff and historical work schedules.
 			var employee = new Employee(_guidGenerator.Create(), _currentTenant.Id, userId: null,
 				employeeCode: $"ATT{unique}", basicInfo: new EmployeeBasicInfo(
 					ProfilePictureBlobName: null, LastName: "Import", FirstName: $"Emp{suffix}{unique}", MiddleName: null, ShortName: null,

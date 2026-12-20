@@ -31,19 +31,15 @@ public class AttendanceImportBatch : FullAuditedAggregateRoot<Guid>, IMultiTenan
 	public List<string> ErrorsSummary { get; private set; } = [];
 	public List<string> WarningsSummary { get; private set; } = [];
 
-	/// <summary>How this batch was produced (file vs integration job vs internal DB load).</summary>
 	public AttendanceImportRunSource RunSource { get; private set; }
 
-	/// <summary>Optional id from an external system or job run for correlation.</summary>
 	public string? ExternalCorrelationId { get; private set; }
 
-	/// <summary>Optional provider or integration name.</summary>
 	public string? IntegrationProvider { get; private set; }
 
 	public DateTime? RunStartedAt { get; private set; }
 	public DateTime? RunFinishedAt { get; private set; }
 
-	/// <summary>When true, this batch should not be edited or reprocessed (separate from payroll finalization).</summary>
 	public bool IsBatchLocked { get; private set; }
 
 	private AttendanceImportBatch() { }

@@ -96,7 +96,6 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 			profile.Profile.ApplyPf.ShouldBeFalse();
 			profile.Profile.ApplyEsic.ShouldBeFalse();
 
-			// The existing edit endpoint still creates a later revision without activating staff.
 			input.Salary.ExpectedRevision = 1;
 			input.Salary.IdempotencyKey = Guid.NewGuid().ToString("N");
 			input.Salary.MonthlyAmount = 55000m;

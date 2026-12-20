@@ -122,8 +122,6 @@ public class LeaveRequestConcurrencyPostgres_Tests
 		private async Task<(HttpResponseMessage First, HttpResponseMessage Second)> RaceAsync(
 			string write, Func<Task<HttpResponseMessage>> first, Func<Task<HttpResponseMessage>> second)
 		{
-			// Pause at the first actual leave write, after SaveChanges has taken the tenant payroll lock.
-			// Start the second request and wait until it attempts the same lock before letting the first commit.
 			var barrier = factory.Barrier;
 			barrier.Arm(write);
 			var firstTask = first();

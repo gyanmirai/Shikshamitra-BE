@@ -110,7 +110,6 @@ public class EsiPolicyArchiveApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 			await services.GetRequiredService<IRepository<SalaryStructureTemplate, Guid>>().InsertAsync(template);
 			await services.GetRequiredService<IRepository<SalaryStructureTemplateVersion, Guid>>().InsertAsync(version);
 		});
-		// An earlier clear review and a direct API call cannot bypass a new dependency.
 		var blocked = await Client.PostAsJsonAsync($"{Url}/{policy.Id}/archive", new { policy.ConcurrencyStamp, confirmed = true });
 		blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 		(await blocked.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EsiPolicyInUse);

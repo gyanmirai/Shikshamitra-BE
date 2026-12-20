@@ -16,8 +16,6 @@ public class EmployeeSearchVisibilityService(IUserScopeService scopes, HrEmploye
         if (!CurrentUser.Id.HasValue) return query.Where(_ => false);
         var userId = CurrentUser.Id.Value;
         var scope = await scopes.GetUserScopeAsync(userId);
-        // Personal records retain the existing ownership exception; other records use
-        // the same current database scope as employee details and report datasets.
         if (!HrUserScopeAccess.HasAnyConcreteHrStageAccess(scope))
             return query.Where(employee => employee.UserId == userId);
         var authorized = await employees.BuildScopedEmployeeQueryAsync(scope);

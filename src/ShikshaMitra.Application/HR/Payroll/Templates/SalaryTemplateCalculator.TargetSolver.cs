@@ -92,8 +92,6 @@ internal static partial class SalaryTemplateCalculator
 				}
 			}
 
-			// Next-higher-rupee ESI creates small downward steps in take-home pay.
-			// Check both sides rather than assuming a globally monotone cent-level function.
 			var roundingWindow = esiContext == null ? 2 : 200;
 			for (var paise = Math.Max(ToPaise(low), highPaise - roundingWindow); paise <= Math.Min(ToPaise(high), lowPaise + roundingWindow); paise++)
 			{

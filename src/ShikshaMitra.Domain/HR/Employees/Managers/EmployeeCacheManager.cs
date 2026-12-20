@@ -8,9 +8,6 @@ using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Implementation of employee cache manager using ABP's distributed cache.
-/// </summary>
 public class EmployeeCacheManager : IEmployeeCacheManager, ITransientDependency
 {
 	private readonly IDistributedCache<EmployeeCacheItem> _cache;

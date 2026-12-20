@@ -59,7 +59,6 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 	public virtual ICollection<EmployeeFamilyMember> FamilyMembers { get; private set; } = new List<EmployeeFamilyMember>();
 	public virtual ICollection<EmployeeOrganizationAssignment> OrganizationAssignments { get; private set; } = new List<EmployeeOrganizationAssignment>();
 	public Guid? ReportingManagerId { get; private set; }
-	// Tenant administrators can have a login without a staff profile.
 	public Guid? ReportingManagerUserId { get; private set; }
 	public virtual IdentityRole? Role { get; private set; }
 	public virtual EmployeeWorkShift? Shift { get; private set; }

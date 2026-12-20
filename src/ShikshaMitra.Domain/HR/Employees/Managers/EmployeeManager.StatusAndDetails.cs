@@ -13,7 +13,7 @@ public partial class EmployeeManager
 		string? changeReason,
 		DateOnly? statusEffectiveDate = null)
 	{
-		var employee = await _employeeLookupReader.GetRequiredAsync(employeeId);
+		var employee = await employeeLookupReader.GetRequiredAsync(employeeId);
 
 		employee = employee.UpdateEmployeeStatus(
 			employeeStatusType,
@@ -23,25 +23,20 @@ public partial class EmployeeManager
 		return employee;
 	}
 
-	public async Task UpdateFamilyInfoByEmployeeIdAsync(
+	public Task UpdateFamilyInfoByEmployeeIdAsync(
 		Guid employeeId,
 		ContactDetails? fatherDetails,
 		ContactDetails? motherDetails,
 		ContactDetails? spouseDetails)
 	{
-		await _familyInfoManager.UpdateFamilyInfoByEmployeeIdAsync(employeeId, fatherDetails, motherDetails, spouseDetails);
-	}
-
-	public async Task<List<EmployeeFamilyMember>> GetFamilyMembersByEmployeeIdAsync(Guid employeeId)
-	{
-		return await _familyInfoManager.GetFamilyMembersByEmployeeIdAsync(employeeId);
+		return familyInfoManager.UpdateFamilyInfoByEmployeeIdAsync(employeeId, fatherDetails, motherDetails, spouseDetails);
 	}
 
 	public async Task<Employee> UpdateExperienceInfoByEmployeeIdAsync(
 		Guid employeeId,
 		List<WorkExperience> workExperiences)
 	{
-		var employee = await _employeeLookupReader.GetRequiredAsync(employeeId);
+		var employee = await employeeLookupReader.GetRequiredAsync(employeeId);
 
 		employee.UpdateWorkExperiences(workExperiences);
 		return employee;
@@ -51,7 +46,7 @@ public partial class EmployeeManager
 		Guid employeeId,
 		BankDetails bankDetails)
 	{
-		var employee = await _employeeLookupReader.GetRequiredAsync(employeeId);
+		var employee = await employeeLookupReader.GetRequiredAsync(employeeId);
 
 		employee.UpdateBankDetails(bankDetails);
 		return employee;

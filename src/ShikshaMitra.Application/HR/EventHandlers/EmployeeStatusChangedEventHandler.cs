@@ -6,9 +6,6 @@ using Volo.Abp.EventBus.Distributed;
 
 namespace ShikshaMitra.HR.EventHandlers;
 
-/// <summary>
-/// Handles employee status change events (e.g., audit trail, notifications).
-/// </summary>
 public class EmployeeStatusChangedEventHandler(
 	ILogger<EmployeeStatusChangedEventHandler> logger)
 	: IDistributedEventHandler<EmployeeStatusChangedEto>, ITransientDependency

@@ -4,9 +4,6 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Employees.Payroll;
 
-/// <summary>
-/// Application service for managing employee-level payroll details and contract.
-/// </summary>
 public interface IEmployeePayrollAppService : IApplicationService
 {
 	Task UpdateProfileDetailsAsync(Guid employeeId, EmployeePayrollProfileDetailsPatch input);

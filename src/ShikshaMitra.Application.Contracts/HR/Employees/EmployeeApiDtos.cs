@@ -4,9 +4,6 @@ using System.ComponentModel.DataAnnotations;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Employee list response with pagination (OpenAPI contract)
-/// </summary>
 public class EmployeeListResponse
 {
     [Required]
@@ -25,14 +22,8 @@ public class EmployeeListResponse
     public List<EmployeeSummary> Items { get; set; } = new();
 }
 
-/// <summary>
-/// Employee summary for list view (OpenAPI contract)
-/// </summary>
 public class EmployeeSummary
 {
-    /// <summary>
-    /// Unique identifier for the employee
-    /// </summary>
     [Required]
     public Guid Id { get; set; }
 
@@ -87,17 +78,10 @@ public class EmployeeOrganizationDto
     public string Name { get; set; } = string.Empty;
 }
 
-/// <summary>
-/// Employee details (OpenAPI contract)
-/// </summary>
 public class EmployeeDetails : EmployeeSummary
 {
-    // Additional fields can be added here if needed
 }
 
-/// <summary>
-/// Shift information (OpenAPI contract)
-/// </summary>
 public class ShiftInfo
 {
     [Required]

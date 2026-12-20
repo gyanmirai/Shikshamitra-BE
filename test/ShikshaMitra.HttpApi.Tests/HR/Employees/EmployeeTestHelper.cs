@@ -19,13 +19,8 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Shared helper that creates a fully valid employee via the API.
-/// Used as the foundation dependency for Payroll, Leaves, Attendance, and Reports tests.
-/// </summary>
 public static class EmployeeTestHelper
 {
-	// Arrange persisted status for operation fixtures that start after onboarding.
 	public static async Task SetActiveStatusForTestAsync(ShikshaMitraApiTestFactory factory, Guid employeeId)
 	{
 		using var scope = factory.Services.CreateScope();
@@ -68,10 +63,6 @@ public static class EmployeeTestHelper
 	public static DateOnly SchoolToday => DateOnly.FromDateTime(
 		TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
 
-	/// <summary>
-	/// Creates an employee via POST /api/employees/personal-info (multipart/form-data)
-	/// and returns the response containing the employee ID.
-	/// </summary>
 	public static async Task<PersonalInfoResponse> CreateEmployeeAsync(
 		HttpClient client,
 		string? firstNameSuffix = null,
@@ -172,10 +163,6 @@ public static class EmployeeTestHelper
 		element.TryGetProperty(propertyName, out var property) &&
 		property.ValueKind is JsonValueKind.True;
 
-	/// <summary>
-	/// Creates an employee with a profile picture attached as multipart/form-data.
-	/// Sends both the JSON data field and a synthetic JPEG image.
-	/// </summary>
 	public static async Task<PersonalInfoResponse> CreateEmployeeWithPictureAsync(
 		HttpClient client,
 		string? firstNameSuffix = null)
@@ -207,9 +194,6 @@ public static class EmployeeTestHelper
 		return employee;
 	}
 
-	/// <summary>
-	/// Creates an employee and returns just the ID -- convenience shorthand.
-	/// </summary>
 	public static async Task<Guid> CreateEmployeeAndGetIdAsync(
 		HttpClient client,
 		string? firstNameSuffix = null,
@@ -219,13 +203,8 @@ public static class EmployeeTestHelper
 		return result.Id;
 	}
 
-	/// <summary>
-	/// Creates a document configuration via POST /api/employees/documents
-	/// and returns the response containing the config ID.
-	/// </summary>
 	public static async Task<DocumentCreateResponse> CreateDocumentConfigAsync(HttpClient client)
 	{
-		// Title must match ^[A-Za-z ]+; suffix must stay alphabetic (shared in-memory DB across tests).
 		var suffix = Guid.NewGuid().ToString("N")[..6]
 			.Aggregate("", (s, c) => s + (char.IsDigit(c) ? (char) ('a' + (c - '0')) : c));
 		var request = new DocumentRequest
@@ -296,9 +275,6 @@ public static class EmployeeTestHelper
 		};
 	}
 
-	/// <summary>
-	/// Builds a minimal synthetic JPEG byte array (valid JPEG header + minimal data).
-	/// </summary>
 	public static byte[] BuildSyntheticJpeg()
 	{
 		return

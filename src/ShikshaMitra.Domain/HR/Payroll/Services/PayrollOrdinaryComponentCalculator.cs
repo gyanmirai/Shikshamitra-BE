@@ -12,7 +12,6 @@ public sealed record PayrollComponentFormula(
 	decimal? Value,
 	Guid? BasisComponentId = null);
 
-/// <summary>Resolves ordinary payroll formulas against earned regular gross, once.</summary>
 internal sealed class PayrollOrdinaryComponentCalculator(
 	IReadOnlyList<EmployeePayrollComponent> components,
 	decimal gross,

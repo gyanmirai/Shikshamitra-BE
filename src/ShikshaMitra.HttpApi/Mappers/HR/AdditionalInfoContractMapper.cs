@@ -2,14 +2,8 @@ using ShikshaMitra.HR.Employees.AdditionalDetails;
 
 namespace ShikshaMitra.HR.Employees.AdditionalInfo;
 
-/// <summary>
-/// Maps between API contract DTOs and internal application DTOs
-/// </summary>
 public static class AdditionalInfoContractMapper
 {
-	/// <summary>
-	/// Converts API request to internal update DTO
-	/// </summary>
 	public static UpdateEmployeeAdditionalDetailsDto ToUpdateDto(AdditionalInfoContract request)
 	{
 		return new UpdateEmployeeAdditionalDetailsDto
@@ -22,9 +16,6 @@ public static class AdditionalInfoContractMapper
 		};
 	}
 
-	/// <summary>
-	/// Converts internal DTO to API response
-	/// </summary>
 	public static AdditionalInfoContract ToResponse(EmployeeAdditionalDetailsDto dto)
 	{
 		return new AdditionalInfoContract

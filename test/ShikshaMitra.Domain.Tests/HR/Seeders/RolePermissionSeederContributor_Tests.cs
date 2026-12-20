@@ -218,7 +218,6 @@ public class RolePermissionSeederContributor_Tests
 	[Fact]
 	public void Question_Bank_And_Question_Papers_Should_Include_Standard_Permissions_And_Be_Granted_To_Admin()
 	{
-		// Verify QuestionBank standard permissions
 		ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionBank.All
 			.ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionBank.View);
 		ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionBank.All
@@ -226,7 +225,6 @@ public class RolePermissionSeederContributor_Tests
 		ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionBank.All
 			.ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionBank.Delete);
 
-		// Verify QuestionPapers standard permissions
 		ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionPapers.All
 			.ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionPapers.View);
 		ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionPapers.All
@@ -234,7 +232,6 @@ public class RolePermissionSeederContributor_Tests
 		ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionPapers.All
 			.ShouldContain(ShikshaMitraSubmodulePermissions.Academics.Examination_QuestionPapers.Delete);
 
-		// Verify Admin role receives all of them
 		var rolePermissions = RolePermissionSeederContributor.BuildRolePermissions();
 		var adminPermissions = rolePermissions["admin"];
 

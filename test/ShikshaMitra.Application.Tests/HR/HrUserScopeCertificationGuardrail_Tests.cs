@@ -28,7 +28,6 @@ public class HrUserScopeCertificationGuardrail_Tests
 		"Employees/ReportingManager/ReportingManagerAppService.cs",
 		"Employees/Search/EmployeeSearchVisibilityService.cs",
 		"HrUserScopeAccessService.cs",
-		"Payroll/AttendanceImports/AttendanceImportLogReader.cs",
 		"Payroll/RunPayroll/PayrollApprovalAccess.cs",
 		"Payroll/RunPayroll/PayrollScopedEmployeeResolver.cs",
 		"Payroll/RunPayroll/PayrollSectionScope.cs",

@@ -15,7 +15,7 @@ public class WorkExperience : ValueObject
 	public string? Responsibilities { get; private set; }
 	public string? References { get; private set; }
 
-	private WorkExperience() { } // For ORM
+	private WorkExperience() { }
 
 	public WorkExperience(
 		string? organizationName,

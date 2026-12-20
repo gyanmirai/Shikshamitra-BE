@@ -51,7 +51,6 @@ public class EmployeeWelcomePostCommit_Tests
 		var effects = new EmployeePersonalInfoPostCommitEffects(null!, email,
 			Substitute.For<IDistributedEventBus>(), tenant, manager, Substitute.For<IClock>(),
 			NullLogger<EmployeePersonalInfoPostCommitEffects>.Instance);
-		// Register only reads identity fields; no persistence or real staff is involved.
 		var employee = (Employee)Activator.CreateInstance(typeof(Employee), nonPublic: true)!;
 		effects.Register(employee, new EmployeePersonalInfoDto(),
 			new CreateEmployeePersonalInfoDto { FirstName = "Synthetic", LastName = "Teacher", Email = "teacher@example.invalid" },

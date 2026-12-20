@@ -44,7 +44,6 @@ public class SalaryTemplateCalculator_Tests
 		error.Data["field"].ShouldBe("monthlyAmount");
 		error.Data["relatedField"].ShouldBe("rules");
 		error.Data["message"].ShouldNotBeNull().ToString()!.ShouldContain("INR 2000.00");
-		// A synthetic 12% PF on Basic adds 240; this is not the live DM PF rule.
 		var correctedCost = applyPf ? 52240m : 52000m;
 		var result = SalaryTemplateCalculator.Calculate(SalaryInputBasis.EmployerCost, correctedCost,
 			rules, fixture.Components, pf, [], esi);
@@ -165,7 +164,6 @@ public class SalaryTemplateCalculator_Tests
 		};
 		Should.Throw<BusinessException>(() => SalaryTemplateCalculator.ValidateDraftRules(rules))
 			.Code.ShouldBe("HR:Payroll:SalaryTemplateDependencyCycle");
-		// A deduction does not allocate gross, so it may legitimately reference the remainder.
 		rules[2] = rules[2] with { LineKind = SalaryTemplateLineKind.Deduction };
 		var result = SalaryTemplateCalculator.Calculate(SalaryInputBasis.Gross, 20000m, rules,
 			new Dictionary<Guid, SalaryTemplateComponent>

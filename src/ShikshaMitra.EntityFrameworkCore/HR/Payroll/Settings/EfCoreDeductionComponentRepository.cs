@@ -8,9 +8,6 @@ using Volo.Abp.EntityFrameworkCore;
 
 namespace ShikshaMitra.HR.Payroll.Settings;
 
-/// <summary>
-/// EF Core repository implementation for DeductionComponent
-/// </summary>
 public class EfCoreDeductionComponentRepository : EfCoreRepository<ShikshaMitraDbContext, DeductionComponent, Guid>, IDeductionComponentRepository
 {
 	public EfCoreDeductionComponentRepository(IDbContextProvider<ShikshaMitraDbContext> dbContextProvider)

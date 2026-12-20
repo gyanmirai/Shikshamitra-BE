@@ -16,7 +16,6 @@ public class EmployeeFamilyInfoAppService(
 	IEmployeeAuthorizationService employeeAuthorizationService)
 	: ApplicationService, IEmployeeFamilyInfoAppService
 {
-	/// <inheritdoc />
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<FamilyInfoResponse> GetAsync(Guid employeeId)
 	{
@@ -28,7 +27,6 @@ public class EmployeeFamilyInfoAppService(
 		return EmployeeFamilyInfoProjection.ToResponse(employee.Id, familyMembers);
 	}
 
-	/// <inheritdoc />
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task UpsertAsync(Guid employeeId, FamilyInfoRequest input)
 	{

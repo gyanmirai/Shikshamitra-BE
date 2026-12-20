@@ -14,9 +14,6 @@ using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
-/// <summary>
-/// API Controller for attendance tracking (date-wise and employee-wise reports)
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/attendance-tracking")]
@@ -30,16 +27,6 @@ public class AttendanceTrackingController : AbpControllerBase
 		_attendanceTrackingAppService = attendanceTrackingAppService;
 	}
 
-	/// <summary>
-	/// Get attendance (date-wise) - Fetch attendance records for a specific date
-	/// </summary>
-	/// <param name="attendanceDate">Attendance date (DD-MM-YYYY format or ISO date-time)</param>
-	/// <param name="status">Attendance status filter (PRESENT, ABSENT, HALF_DAY, REJECTED_LEAVE)</param>
-	/// <param name="page">Page number (1-based)</param>
-	/// <param name="pageSize">Page size (1-500)</param>
-	/// <param name="educationMediumStageId">Education medium stage id</param>
-	/// <param name="search">Search text for employee fields</param>
-	/// <returns>Paginated attendance records with summary</returns>
 	[HttpGet("date-wise")]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Dashboard.View)]
 [ProducesResponseType(typeof(AttendanceDateWiseResponse), StatusCodes.Status200OK)]
@@ -72,19 +59,6 @@ public class AttendanceTrackingController : AbpControllerBase
 		return Ok(result);
 	}
 
-	/// <summary>
-	/// Get attendance (employee-wise) - Fetch attendance records for a specific employee and date range
-	/// </summary>
-	/// <param name="employeeId">Employee ID (UUID)</param>
-	/// <param name="startDate">Start date (DD-MM-YYYY format)</param>
-	/// <param name="endDate">End date (DD-MM-YYYY format)</param>
-	/// <param name="status">Optional attendance status filter</param>
-	/// <param name="page">Page number (1-based)</param>
-	/// <param name="pageSize">Page size (1-500)</param>
-	/// <param name="academicYearId">Optional academic year id used to infer employee stages</param>
-	/// <param name="educationMediumStageId">Education medium stage id</param>
-	/// <param name="search">Search text</param>
-	/// <returns>Employee attendance records with summary</returns>
 	[HttpGet("employee-wise")]
 [Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Dashboard.View)]
 [ProducesResponseType(typeof(AttendanceEmployeeWiseResponse), StatusCodes.Status200OK)]

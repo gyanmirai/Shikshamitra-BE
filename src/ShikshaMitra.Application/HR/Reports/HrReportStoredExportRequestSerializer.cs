@@ -29,67 +29,33 @@ internal static class HrReportStoredExportRequestSerializer
 			GenerationId = generationId
 		}, JsonOptions);
 
-	public static HrReportRequestDto? DeserializeRequest(string requestJson)
-	{
-		try
-		{
-			var storedRequest = JsonSerializer.Deserialize<HrReportStoredExportRequest>(requestJson, JsonOptions);
-			if (storedRequest?.Request != null && storedRequest.Scope != null)
-			{
-				return storedRequest.Request;
-			}
-		}
-		catch (JsonException)
-		{
-			// Fall through to the earlier direct-request payload.
-		}
-
-		try
-		{
-			return JsonSerializer.Deserialize<HrReportRequestDto>(requestJson, JsonOptions);
-		}
-		catch (JsonException)
-		{
-			return null;
-		}
-	}
+	public static HrReportRequestDto? DeserializeRequest(string requestJson) =>
+		ReadEnvelope(requestJson)?.Request ?? TryRead<HrReportRequestDto>(requestJson);
 
 	public static HrReportExportScopeSnapshot? DeserializeScope(string requestJson)
 	{
-		try
-		{
-			var storedRequest = JsonSerializer.Deserialize<HrReportStoredExportRequest>(requestJson, JsonOptions);
-			var storedScope = storedRequest?.Scope;
-			if (storedRequest?.Request == null ||
-				storedScope?.Version != HrReportExportScopeSnapshot.CurrentVersion ||
-				storedScope.MediumStageIds == null)
-			{
-				return null;
-			}
-
-			storedScope.MediumStageIds = storedScope.MediumStageIds
-				.Where(x => x != Guid.Empty)
-				.Distinct()
-				.OrderBy(x => x)
-				.ToList();
-			return storedScope;
-		}
-		catch (JsonException)
-		{
+		var storedScope = ReadEnvelope(requestJson)?.Scope;
+		if (storedScope?.Version != HrReportExportScopeSnapshot.CurrentVersion || storedScope.MediumStageIds == null)
 			return null;
-		}
+
+		storedScope.MediumStageIds = storedScope.MediumStageIds.Where(id => id != Guid.Empty).Distinct().Order().ToList();
+		return storedScope;
 	}
 
 	public static Guid? DeserializeGenerationId(string requestJson)
 	{
+		var id = ReadEnvelope(requestJson)?.GenerationId;
+		return id == Guid.Empty ? null : id;
+	}
+
+	private static HrReportStoredExportRequest? ReadEnvelope(string json) =>
+		TryRead<HrReportStoredExportRequest>(json) is { Request: not null, Scope: not null } stored ? stored : null;
+
+	private static T? TryRead<T>(string json) where T : class
+	{
 		try
 		{
-			var storedRequest = JsonSerializer.Deserialize<HrReportStoredExportRequest>(requestJson, JsonOptions);
-			return storedRequest?.Request != null &&
-				storedRequest.Scope != null &&
-				storedRequest.GenerationId != Guid.Empty
-					? storedRequest.GenerationId
-					: null;
+			return JsonSerializer.Deserialize<T>(json, JsonOptions);
 		}
 		catch (JsonException)
 		{

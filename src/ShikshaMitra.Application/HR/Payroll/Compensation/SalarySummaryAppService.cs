@@ -70,7 +70,6 @@ public class SalarySummaryAppService(
 		if (esiContext != null)
 			await esiCompensation.RecalculateAsync(resolved, new Dictionary<Guid, PayrollEsiStatutoryContext> { [employeeId] = esiContext },
 				new Dictionary<Guid, PayrollStatutoryProfile> { [employeeId] = profile }, date, pfHandledExternally);
-		// Full-month estimate: no attendance, adjustments, snapshots, reviews, or payroll-run writes.
 		var cessationMonth = EmployeeLifecycleEligibility.IsEmploymentCessationMonth(await employees.GetAsync(employeeId), date.Year, date.Month);
 		var result = PayrollComputation.Calculate(0, 0, 1m, 1m, components,
 			new PayrollStatutoryRuleSet(pfRule, slabs, cessationMonth, EmployeeStateInsurance: esiContext, EsiConfigurationId: configuration?.Id)

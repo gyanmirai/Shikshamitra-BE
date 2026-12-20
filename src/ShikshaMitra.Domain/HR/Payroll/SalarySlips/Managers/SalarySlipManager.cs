@@ -16,9 +16,6 @@ using Volo.Abp.Domain.Services;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-/// <summary>
-/// Domain service for managing salary slip generation and business logic
-/// </summary>
 public partial class SalarySlipManager : DomainService
 {
 	private readonly ISalarySlipRepository _salarySlipRepository;

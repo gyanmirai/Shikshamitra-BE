@@ -6,9 +6,6 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-/// <summary>
-/// Auditable review marker for one employee in one monthly payroll run.
-/// </summary>
 public class PayrollRunReview : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }

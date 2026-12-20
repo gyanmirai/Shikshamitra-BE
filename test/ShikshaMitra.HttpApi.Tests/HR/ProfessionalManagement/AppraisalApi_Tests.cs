@@ -122,6 +122,49 @@ public partial class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factor
 		(await ListAsync(manager, school)).TotalCount.ShouldBe(1);
 	}
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Review_columns_apply_to_visible_records_before_paging()
+	{
+		var (school, resolverId) = await SetupAsync();
+		using var manager = AppraisalClient(school, school.Successor.User);
+		using var resolver = AppraisalClient(school, resolverId);
+		var cycle = Cycle(school);
+		await PostAsync(manager, "/cycles", cycle);
+		cycle.Name = "Annual review";
+		cycle.EndsOn = cycle.EndsOn.AddDays(1);
+		await PostAsync(manager, "/cycles", cycle);
+		var url = $"{Root}/reviews?academicYearId={school.Year}&maxResultCount=1";
+		async Task<PagedResultDto<AppraisalSummaryDto>> Read(string criteria) =>
+			(await manager.GetFromJsonAsync<PagedResultDto<AppraisalSummaryDto>>(url + criteria))!;
+
+		var first = await Read("&sortBy=cycleName");
+		first.TotalCount.ShouldBe(2);
+		var row = first.Items.Single();
+		row.CycleName.ShouldBe(cycle.Name);
+		(await Read("&sortBy=cycleName&descending=true")).Items.Single().CycleName.ShouldBe("Term review");
+		(await Read("&sortBy=endsOn&skipCount=1")).Items.Single().Id.ShouldBe(row.Id);
+		static string Filter(string column, string type, string value) =>
+			$"&filters[0].column={column}&filters[0].type={type}&filters[0].value={Uri.EscapeDataString(value)}";
+		foreach (var (column, type, value) in new[]
+		{
+			("employeeName", "contains", row.EmployeeName), ("reviewerName", "contains", row.ReviewerName),
+			("cycleName", "contains", "annual"), ("endsOn", "equals", $"{cycle.EndsOn:dd-MM-yyyy}"),
+			("status", "equals", row.Status)
+		})
+		{
+			var criteria = $"&sortBy={column}" + Filter(column, type, value);
+			(await Read(criteria)).TotalCount.ShouldBe(column is "cycleName" or "endsOn" ? 1 : 2);
+			(await resolver.GetFromJsonAsync<PagedResultDto<AppraisalSummaryDto>>(url + criteria))!.TotalCount.ShouldBe(0);
+		}
+		foreach (var column in new[] { "employeeName", "cycleName", "reviewerName" })
+			(await Read(Filter(column, "contains", "nonexistent"))).TotalCount.ShouldBe(0);
+		(await Read(Filter("status", "equals", "Resolved"))).TotalCount.ShouldBe(0);
+		(await Read(Filter("endsOn", "before", $"{cycle.EndsOn:dd-MM-yyyy}"))).TotalCount.ShouldBe(1);
+		(await manager.GetAsync(url + "&sortBy=unknown")).IsSuccessStatusCode.ShouldBeFalse();
+		(await manager.GetAsync(url + Filter("endsOn", "equals", "invalid"))).IsSuccessStatusCode.ShouldBeFalse();
+	}
+
 	private static AppraisalCycleInput Cycle(School school) => new()
 	{
 		Name = "Term review", AcademicYearId = school.Year, StartsOn = school.Today.AddDays(-10), EndsOn = school.Today.AddDays(10),

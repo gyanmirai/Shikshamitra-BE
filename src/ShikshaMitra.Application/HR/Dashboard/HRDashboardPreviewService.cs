@@ -154,7 +154,6 @@ public class HRDashboardPreviewService(
 		!IsCoolingDown(preview, now) &&
 		(preview.Status == HrDashboardPreviewStatus.Empty || HRDashboardPreviewProjectionService.IsStale(preview, now));
 
-	// The persisted failure time is shared across workers, but isolated by tenant, dashboard and staff scope.
 	internal static bool IsCoolingDown(HrDashboardPreview preview, DateTime now) =>
 		preview.Status == HrDashboardPreviewStatus.Failed && preview.LastModificationTime.HasValue
 		&& now - preview.LastModificationTime.Value < FailureCooldown;

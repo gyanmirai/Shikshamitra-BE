@@ -5,7 +5,6 @@ using System.Text.Json.Serialization;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
 
-// Historical payroll/configuration JSON remains readable without rewriting immutable evidence.
 public sealed class EsiCalculationSettingsJsonConverter : JsonConverter<EsiCalculationSettings>
 {
 	public override EsiCalculationSettings Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)

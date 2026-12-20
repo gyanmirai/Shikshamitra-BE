@@ -3,94 +3,46 @@ module: hr
 domain: overview
 content_type: Landing
 status: canonical
-updated_on: 2026-11-02
+updated_on: 2026-12-18
 owner: backend-team
 audience: humans-and-agents
 ---
 
 # Understand the HR backend module
 
-TL;DR: use this page as the entrypoint for backend HR behavior, API contracts, architecture, workflows, and validation.
-The active docs are the six canonical files in this folder.
-Use source code when a document and implementation disagree.
+TL;DR: Backend HR owns product rules, permissions, contracts and persistence.
+[Frontend HR](../../../../Shikshamitra-FE/docs/hr/README.md) owns routes, screens, clients and browser flows.
 
 ## Read order
 
-Follow this order when you need to change or review HR:
-
-| Step | File | Use it to |
+| Task | Guide | Repository path |
 |---|---|---|
-| 1 | [product.md](./product.md) | Understand business behavior, shipped areas, and partial surfaces |
-| 2 | [api.md](./api.md) | Find endpoint families, permissions, request formats, and contract caveats |
-| 3 | [architecture.md](./architecture.md) | Locate source paths, domain boundaries, and implementation ownership |
-| 4 | [workflows.md](./workflows.md) | Trace end-to-end employee, attendance, leave, payroll, policy, and report flows |
-| 5 | [testing.md](./testing.md) | Pick validation commands and review known coverage gaps |
-
-## Ownership boundary
-
-Backend HR docs own canonical product behavior, API contracts, permissions, errors, domain rules, and data integrity notes.
-Frontend HR docs own routes, screens, React state, RTK Query clients, and browser workflow coverage.
-Start frontend work at [HR frontend docs](../../../../Shikshamitra-FE/docs/hr/README.md).
+| Verify business rules | [Product](./product.md) | `src/ShikshaMitra.Domain/HR/` |
+| Check payloads and errors | [API](./api.md) | `src/ShikshaMitra.Application.Contracts/HR/` |
+| Locate persistence | [Architecture](./architecture.md) | `src/ShikshaMitra.EntityFrameworkCore/HR/` |
+| Trace operations | [Workflows](./workflows.md) | `src/ShikshaMitra.Application/HR/` |
+| Select regression tests | [Testing](./testing.md) | See `test/ShikshaMitra.HttpApi.Tests/HR/` |
 
 ## Source of truth
 
-Use source code when a document and implementation disagree:
-
-| Need | Source |
-|---|---|
-| Backend contracts | `src/ShikshaMitra.Application.Contracts/HR/**` |
-| Backend application logic | `src/ShikshaMitra.Application/HR/**` |
-| Backend domain rules | `src/ShikshaMitra.Domain/HR/**` |
-| Backend persistence | `src/ShikshaMitra.EntityFrameworkCore/HR/**` |
-| Backend permissions | `src/ShikshaMitra.Domain.Shared/Constants/Permissions/SubmodulePermissions/HR/**` |
-| Backend API tests | `test/ShikshaMitra.HttpApi.Tests/HR/**` |
-| Frontend integration docs | [HR frontend docs](../../../../Shikshamitra-FE/docs/hr/README.md) |
+Check [permission mappings](./references/permissions.md) against `src/ShikshaMitra.Domain.Shared/Constants/Permissions/SubmodulePermissions/HR/`.
+Related DTOs, validators and enums may share a feature file.
+Search by type name.
 
 ## For agents
 
-Use this table before searching code:
-
-| Question | First file |
-|---|---|
-| What does HR own? | [product.md](./product.md) |
-| Which endpoint or permission should I use? | [api.md](./api.md) |
-| Where is the code? | [architecture.md](./architecture.md) |
-| How does the workflow run end to end? | [workflows.md](./workflows.md) |
-| Which tests should I run? | [testing.md](./testing.md) |
-| How do FE permissions map to BE permissions? | [references/permissions.md](./references/permissions.md) |
-| How do work calendar, attendance policy, and payroll policy interact? | [references/policy-architecture.md](./references/policy-architecture.md) |
-
-## Supporting material
-
-Use this folder only after the six canonical files:
-
-| Folder | Purpose |
-|---|---|
-| [references](./references/) | Deep supporting notes that are still active |
-| [ESIC compensation design](./references/esic-compensation-design.md) | Agreed salary bases, compact ESIC configuration, documentation handoff, and acceptance criteria; pending behaviour is marked explicitly |
-| [Payslip design](./references/payslip-design.md) | Active requirements and implementation acceptance for immutable payslips, corrections and employee email distribution |
+- Check [policy interactions](./references/policy-architecture.md) and [export authorization](./references/hr-table-exports.md) before changing shared behavior.
+- Consult [ESIC](./references/esic-compensation-design.md) and [payslip requirements](./references/payslip-design.md) for payroll design and pending work.
+- HR owns [employee shifts](product.md#employee-work-shifts), [shift APIs](api.md#employee-work-shift-apis) and [cutover](workflows.md#employee-work-shift-cutover).
+  Institute Setup owns school shifts.
 
 ## Validation
 
-Run these from the `Shikshamitra-BE` repo root:
+Run from the repository root after restoring the solution.
+The quality check flags unused private members, unnecessary assignments and repeated blocks of 30 substantive production lines, excluding comma-separated lists.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/docs/validate-docs.ps1 -Module hr
+python scripts/hr/check-quality.py
+pwsh -NoProfile -File scripts/docs/validate-docs.ps1 -Module hr
 git diff --check
 ```
-
-Run the frontend HR docs check from `../../../../Shikshamitra-FE`:
-
-```bash
-npm run docs:hr:check
-```
-
-## Shared table export reference
-
-Use [complete HR table exports](./references/hr-table-exports.md) for the current capture and authorization contract.
-
-## Employee work shifts
-
-HR owns employee work shifts and effective-dated assignments.
-School shifts remain in Institute Setup.
-Start with [product behavior](product.md#employee-work-shifts), then [API contracts](api.md#employee-work-shift-apis) and [migration and cutover](workflows.md#employee-work-shift-cutover).

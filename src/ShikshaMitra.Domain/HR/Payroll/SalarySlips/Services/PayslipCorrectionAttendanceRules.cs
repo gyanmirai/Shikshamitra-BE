@@ -9,12 +9,9 @@ public static class PayslipCorrectionAttendanceRules
 {
 	public static void EnsureValidPunches(EmployeeAttendance attendance)
 	{
-		// Attendance clock values are encoded at offset zero. Compare the same clock
-		// used by payroll, including when a database reader supplies another offset.
 		EnsureDate(attendance.TimeIn, "timeIn", "Time in");
 		EnsureDate(attendance.TimeOut, "timeOut", "Time out");
 		if (!attendance.TimeIn.HasValue || !attendance.TimeOut.HasValue) return;
-		// Preserve the supported explicit absent-day midnight representation.
 		if (attendance.StatusType == EmployeeAttendanceStatusType.FullDayLeave &&
 			attendance.TimeIn.Value.UtcDateTime.TimeOfDay == TimeSpan.Zero &&
 			attendance.TimeOut.Value.UtcDateTime.TimeOfDay == TimeSpan.Zero) return;

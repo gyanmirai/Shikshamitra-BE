@@ -517,7 +517,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		var payload = JsonSerializer.Deserialize<JsonElement>(rawPayload);
 		payload.GetProperty("errorCode").GetString().ShouldBe(HRErrorCodes.LeaveTargetEmployeeRequired);
 		payload.GetProperty("detail").GetString()
-			.ShouldBe("Target staff member is required for this leave operation.");
+			.ShouldBe("Select the staff member for this leave request.");
 	}
 
 	[Fact]

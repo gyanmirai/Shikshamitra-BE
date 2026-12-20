@@ -6,9 +6,6 @@ using ShikshaMitra.HR.Calendar.Holidays;
 
 namespace ShikshaMitra.EntityFrameworkCore.HR.Calendar.Holidays;
 
-/// <summary>
-/// EF Core configuration for Holiday entity
-/// </summary>
 public class HolidayConfiguration : IEntityTypeConfiguration<Holiday>
 {
     public void Configure(EntityTypeBuilder<Holiday> builder)
@@ -17,7 +14,6 @@ public class HolidayConfiguration : IEntityTypeConfiguration<Holiday>
 
         builder.HasKey(x => x.Id);
 
-        // Required properties
         builder.Property(x => x.AcademicYearId)
             .IsRequired();
 
@@ -34,7 +30,6 @@ public class HolidayConfiguration : IEntityTypeConfiguration<Holiday>
         builder.Property(x => x.EndDate)
             .IsRequired();
 
-        // Optional properties
         builder.Property(x => x.Description)
             .HasMaxLength(500);
 
@@ -49,13 +44,11 @@ public class HolidayConfiguration : IEntityTypeConfiguration<Holiday>
 
         builder.Property(x => x.TenantId);
 
-        // Foreign key relationships
         builder.HasOne<ShikshaMitra.TenantSettings.AcademicYears.AcademicYear>()
             .WithMany()
             .HasForeignKey(x => x.AcademicYearId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Indices for performance
         builder.HasIndex(x => new { x.AcademicYearId, x.TenantId })
             .HasDatabaseName($"{ShikshaMitraConsts.DbTablePrefix}Holidays_AcademicYearId_Tenant");
 

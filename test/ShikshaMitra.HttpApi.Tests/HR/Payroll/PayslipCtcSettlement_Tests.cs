@@ -119,7 +119,6 @@ public class PayslipCtcSettlement_Tests
 		(await workflow.EmployeeAsync(zeroTarget.Id, employee.Id)).NetPay.ShouldBe(0);
 		await AssertOriginalAsync();
 
-		// Change only owned fixture attendance; the production revision tracker must invalidate authority.
 		await SetTargetAttendanceFixtureAsync(factory, employee.Id, targetMonth, EmployeeAttendanceStatusType.Present);
 		response = await api.PostAsJsonAsync(settleUrl, Request(zeroTarget.Id), json);
 		response.IsSuccessStatusCode.ShouldBeFalse();

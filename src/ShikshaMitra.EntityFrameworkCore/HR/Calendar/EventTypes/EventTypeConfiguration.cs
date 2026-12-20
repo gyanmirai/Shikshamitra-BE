@@ -13,7 +13,6 @@ public class EventTypeConfiguration : IEntityTypeConfiguration<EventType>
         builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "EventTypes", ShikshaMitraConsts.DbSchema);
         builder.ConfigureByConvention();
 
-        // Configure properties
         builder.Property(x => x.Name)
             .IsRequired()
             .HasMaxLength(256)
@@ -21,7 +20,7 @@ public class EventTypeConfiguration : IEntityTypeConfiguration<EventType>
 
         builder.Property(x => x.Color)
             .IsRequired()
-            .HasMaxLength(7) // Hex color max length
+            .HasMaxLength(7)
             .HasComment("Hex color code for UI representation");
 
         builder.Property(x => x.Description)
@@ -31,10 +30,8 @@ public class EventTypeConfiguration : IEntityTypeConfiguration<EventType>
         builder.Property(x => x.TenantId)
             .HasComment("Tenant ID for multi-tenancy");
 
-        // Add index for Name search (performance optimization)
         builder.HasIndex(x => new { x.Name, x.TenantId });
 
-        // Add index for TenantId (automatic filtering in multi-tenant scenarios)
         builder.HasIndex(x => x.TenantId);
     }
 }

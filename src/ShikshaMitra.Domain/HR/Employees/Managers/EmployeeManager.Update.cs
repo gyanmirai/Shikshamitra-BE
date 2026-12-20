@@ -41,39 +41,64 @@ public partial class EmployeeManager
 		string? pinCode = null,
 		Guid? shiftId = null)
 	{
-		return await _updateManager.UpdateEmployeeAsync(
-			employeeId,
-			firstName,
-			lastName,
-			middleName,
-			shortName,
-			employeeStatusType,
-			dateOfBirth,
-			familyCast,
-			castType,
-			genderType,
-			religion,
-			maritalStatus,
-			bloodGroup,
-			mobileNo,
-			secondaryMobileNo,
-			email,
-			panNo,
-			adharNo,
-			address1,
-			address2,
-			address3,
-			department,
-			designation,
-			dateOfJoining,
-			employeeGroup,
-			qualification,
-			roleId,
-			identificationMark1,
-			city,
-			state,
-			country,
-			pinCode,
-			shiftId);
+		Employee employee = await employeeLookupReader.GetRequiredAsync(employeeId);
+		var targetRoleId = roleId ?? employee.RoleId;
+		var targetEmployeeGroup = employeeGroup ?? employee.EmployeeGroup;
+		var roleChanged = employee.RoleId != targetRoleId;
+
+		if (roleChanged && employee.UserId != null)
+		{
+			await userRoleManager.SwapRoleAsync(
+				employee.UserId.Value,
+				employee.RoleId,
+				targetRoleId,
+				targetEmployeeGroup);
+		}
+		else if (roleChanged)
+		{
+			await userRoleManager.EnsureRoleIsAssignableAsync(targetRoleId, targetEmployeeGroup);
+		}
+		else
+		{
+			await userRoleManager.EnsureExistingRoleIsCompatibleAsync(targetRoleId, targetEmployeeGroup);
+		}
+
+		employee.UpdateBasicInfo(new EmployeeBasicInfo(
+			ProfilePictureBlobName: employee.ProfilePictureBlobName,
+			LastName: lastName,
+			FirstName: firstName,
+			MiddleName: middleName,
+			ShortName: shortName,
+			EmployeeStatusType: employeeStatusType,
+			DateOfBirth: dateOfBirth,
+			FamilyCast: familyCast,
+			CastType: castType,
+			GenderType: genderType,
+			Religion: religion,
+			MaritalStatus: maritalStatus,
+			BloodGroup: bloodGroup,
+			MobileNo: mobileNo,
+			SecondaryMobileNo: secondaryMobileNo,
+			Email: email,
+			PanNo: panNo,
+			AdharNo: adharNo,
+			Address1: address1,
+			Address2: address2,
+			Address3: address3,
+			Department: department,
+			Designation: designation,
+			DateOfJoining: dateOfJoining,
+			EmployeeGroup: targetEmployeeGroup,
+			Qualification: qualification,
+			RoleId: targetRoleId,
+			IdentificationMark1: identificationMark1,
+			City: city,
+			State: state,
+			Country: country,
+			PinCode: pinCode,
+			ShiftId: shiftId));
+		EmployeeRuleValidator.Validate(employee, DateOnly.FromDateTime(Clock.Now));
+
+		return employee;
 	}
 }

@@ -47,7 +47,6 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 	{
 		await EnsurePermissionsAsync();
 		Validate(input);
-		// Delivery checks and recipient selection use this same tenant transaction fence.
 		await fence.LockAsync();
 		await access.CheckEmployeeModifyAccessAsync(employeeId);
 		var employee = await employees.GetAsync(employeeId);
@@ -69,7 +68,6 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 			using var context = JsonDocument.Parse(previous.ContextJson!);
 			if (!string.Equals(context.RootElement.GetProperty("requestFingerprint").GetString(), fingerprint, StringComparison.Ordinal))
 				throw new BusinessException(HRErrorCodes.EmployeeAccountEmailConflict);
-			// A replay acknowledges the original write without undoing any later account change.
 			return Map(employee, user);
 		}
 		if (!string.Equals(Map(employee, user).ConcurrencyToken, input.ConcurrencyToken, StringComparison.Ordinal))
@@ -82,14 +80,11 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 			await AsyncExecuter.AnyAsync(employeeQuery.Where(x => x.Id != employeeId && x.Email != null && x.Email.ToUpper() == normalizedEmail)))
 			throw new BusinessException(HRErrorCodes.EmployeeAccountEmailInUse).WithData("field", nameof(input.Email));
 		var before = new { employee.Email, AccountEmail = user.Email, user.UserName };
-		// Identity's linked-employee invariant reads this transaction's persisted address.
-		// Any subsequent Identity/audit failure rolls this write back with the account change.
 		employee.ChangeAccountEmail(email);
 		await employees.UpdateAsync(employee, autoSave: true);
 		if (!(await users.SetEmailAsync(user, email)).Succeeded ||
 			usesEmailAsUserName && !(await users.SetUserNameAsync(user, email)).Succeeded)
 			throw new BusinessException(HRErrorCodes.EmployeeAccountEmailRejected).WithData("field", nameof(input.Email));
-		// This privileged workflow requires HR's explicit verification, like the existing managed account creation path.
 		user.SetEmailConfirmed(true);
 		if (!(await users.UpdateSecurityStampAsync(user)).Succeeded)
 			throw new BusinessException(HRErrorCodes.EmployeeAccountEmailRejected);
@@ -127,8 +122,6 @@ public class EmployeeAccountEmailAppService(IEmployeeRepository employees, Ident
 		{
 			if (await tokens.GetStatusAsync(token) != OpenIddictConstants.Statuses.Valid) continue;
 			var model = (OpenIddictTokenModel) token;
-			// The manager caches mutable models before the owning transaction commits.
-			// Evict now so rollback cannot retain revoked state, then after commit to discard concurrent old reads.
 			CurrentUnitOfWork!.OnCompleted(async () => await tokenCache.RemoveAsync(model, CancellationToken.None));
 			try
 			{

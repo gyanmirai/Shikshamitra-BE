@@ -68,7 +68,7 @@ public partial class CompensationRevisionApi_Tests
 		using (var history = new SelectCommandCapture("HR_EmployeeCompensationRevisions"))
 		{
 			(await Calculate(0)).GrossSalary.ShouldBe(42000m);
-			history.Commands.Count.ShouldBe(2); // Latest approved quote and historical PF membership evidence.
+			history.Commands.Count.ShouldBe(2);
 			var read = history.Commands.Where(sql => sql.Contains("QuotedMonthlyAmount", StringComparison.Ordinal)).ShouldHaveSingleItem();
 			read.ShouldContain("ORDER BY");
 			read.ShouldContain("LIMIT 1");

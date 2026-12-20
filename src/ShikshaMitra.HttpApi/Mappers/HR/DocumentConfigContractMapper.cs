@@ -3,9 +3,6 @@ using System.Linq;
 
 namespace ShikshaMitra.HR.Employees.DocumentConfigInfo;
 
-/// <summary>
-/// Maps between API contract DTOs and internal application DTOs
-/// </summary>
 public static class DocumentConfigContractMapper
 {
 	public static CreateDocumentConfigDto ToCreateDto(DocumentRequest request)

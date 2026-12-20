@@ -256,7 +256,6 @@ public partial class CompensationRevisionApi_Tests : ShikshaMitraApiTestBase
 
 	private async Task EnsureEsiOnlySchoolAsync()
 	{
-		// This scenario isolates ESIC onboarding at a school that is not PF-covered.
 		using (var scope = Factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))

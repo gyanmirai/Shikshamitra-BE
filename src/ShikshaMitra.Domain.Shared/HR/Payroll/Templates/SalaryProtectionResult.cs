@@ -1,6 +1,5 @@
 namespace ShikshaMitra.HR.Payroll.Templates;
 
-/// <summary>Period-specific calculation evidence persisted with payroll and the salary slip.</summary>
 public sealed record SalaryProtectionResult(
 	string Policy,
 	decimal MonthlyTarget,

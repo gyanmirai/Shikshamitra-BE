@@ -7,10 +7,6 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-/// <summary>
-/// Represents a monthly salary slip for an employee with earnings and deductions.
-/// Immutable once generated to maintain payroll history integrity.
-/// </summary>
 public partial class SalarySlip : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
@@ -72,24 +68,12 @@ public partial class SalarySlip : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public decimal? CompensationNormalizedProtectedAmount { get; private set; }
 	public decimal? CompensationTargetDifference { get; private set; }
 
-	/// <summary>
-	/// Payroll day basis used for LOP proration (denominator days).
-	/// </summary>
 	public decimal? PayrollBasisDays { get; private set; }
 
-	/// <summary>
-	/// Payable days from attendance (present + half-days as 0.5).
-	/// </summary>
 	public decimal? PayableDays { get; private set; }
 
-	/// <summary>
-	/// Applied LOP factor (capped at 1).
-	/// </summary>
 	public decimal? ProrationFactor { get; private set; }
 
-	/// <summary>
-	/// Day calculation mode active when the slip was computed.
-	/// </summary>
 	public DayCalculationType? PayrollDayCalculationMode { get; private set; }
 
 	public Guid? PayrollPolicyId { get; private set; }
@@ -99,7 +83,7 @@ public partial class SalarySlip : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid? WorkCalendarPolicyId { get; private set; }
 	public int? WorkCalendarPolicyVersion { get; private set; }
 
-	private SalarySlip() { } // For ORM
+	private SalarySlip() { }
 
 	internal SalarySlip(
 		Guid id,

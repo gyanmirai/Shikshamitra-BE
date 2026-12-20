@@ -55,7 +55,6 @@ internal class EsiPayrollWorkflowScenario(ShikshaMitraApiTestFactory factory) : 
 		{
 			await RequireSuccess(await ActivateAsync(id));
 			await ConfigureAsync(true);
-			// Resolve changed employer cost through compensation without shrinking agreed wages.
 			compensation = await SaveCompensationAsync(id, month, basis, basis == "EMPLOYER_COST" ? 10325m : 10000m, compensation.RevisionNumber);
 		}
 		else await RequireSuccess(await ActivateAsync(id));

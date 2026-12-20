@@ -40,7 +40,6 @@ public class EmployeeApplicationListQuery_Tests(ITestOutputHelper output)
 		{
 			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			var query = await GetRequiredService<IRepository<EmployeeApplication, Guid>>().GetQueryableAsync();
-			// Reproduce the previous list read for directly comparable local SQL evidence.
 			using var before = new AcademicQueryCounter(db.Database.GetDbConnection());
 			var baselineCount = await query.CountAsync();
 			var baseline = await query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Take(20).ToListAsync();
@@ -70,7 +69,6 @@ public class EmployeeApplicationListQuery_Tests(ITestOutputHelper output)
 			output.WriteLine("BEFORE SQL: " + beforeSql);
 			output.WriteLine("AFTER SQL: " + afterSql);
 			output.WriteLine($"Distinct selected database columns {ColumnCount(beforeSql)}->{ColumnCount(afterSql)}.");
-			// Alternating warm local materialization samples, not deployed request timings.
 			var oldSamples = new List<double>();
 			var newSamples = new List<double>();
 			var page = query.OrderByDescending(x => x.CreationTime).ThenBy(x => x.Id).Take(20);
@@ -131,7 +129,6 @@ public class EmployeeApplicationListQuery_Tests(ITestOutputHelper output)
 	[Fact]
 	public void PostgreSql_translation_uses_scalar_projection_without_owned_snapshots()
 	{
-		// SQL compilation only: no connection, database service, migrations or tenant data.
 		using var db = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>()
 			.UseNpgsql("Host=localhost;Database=unused;Username=unused;Password=unused").Options);
 		var sql = db.Set<EmployeeApplication>().IgnoreQueryFilters().Where(x => x.TenantId == Guid.Empty && !x.IsDeleted)
@@ -148,7 +145,6 @@ public class EmployeeApplicationListQuery_Tests(ITestOutputHelper output)
 		var entity = new EmployeeApplication(Guid.NewGuid(), tenantId, $"SYNTHETIC-{index:D4}", Guid.NewGuid().ToString(), "synthetic-encrypted-token",
 			now.AddDays(30), now, " Synthetic ", index % 2 == 0 ? " " : "Middle", "Applicant", $"synthetic{index}@example.test", "1234567890", "Teacher", index % 2 == 0 ? "Legacy" : null);
 		typeof(EmployeeApplication).GetProperty(nameof(EmployeeApplication.CreationTime))!.SetValue(entity, now.AddMinutes(index / 2));
-		// Include legacy Unicode whitespace as well as present uploads without reading blobs.
 		typeof(EmployeeApplication).GetProperty(nameof(EmployeeApplication.ResumeBlobName))!.SetValue(entity, index % 2 == 0 ? "synthetic-resume" : "\u2003");
 		typeof(EmployeeApplication).GetProperty(nameof(EmployeeApplication.PhotoBlobName))!.SetValue(entity, index % 3 == 0 ? "synthetic-photo" : null);
 		if (index % 4 == 0) entity.SetWorkAssignment(EmployeeWorkAssignmentModes.SchoolWide, null, null, [], []);

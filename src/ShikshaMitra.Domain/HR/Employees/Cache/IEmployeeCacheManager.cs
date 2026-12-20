@@ -4,9 +4,6 @@ using System.Threading.Tasks;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Manager for employee cache operations.
-/// </summary>
 public interface IEmployeeCacheManager
 {
 	Task<EmployeeCacheItem?> GetOrAddAsync(

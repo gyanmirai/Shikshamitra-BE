@@ -1,7 +1,6 @@
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceTracking;
 using ShikshaMitra.HR.Employees;
 using System;
-using System.Globalization;
 using System.Linq;
 using Volo.Abp;
 
@@ -11,12 +10,7 @@ internal static class AttendanceTrackingFormatting
 {
 	public static DateTime ParseDate(string dateString)
 	{
-		if (DateTime.TryParseExact(
-			    dateString,
-			    ["dd-MM-yyyy", "d-M-yyyy", "yyyy-MM-dd", "dd/MM/yyyy", "d/M/yyyy"],
-			    CultureInfo.InvariantCulture,
-			    DateTimeStyles.None,
-			    out var result))
+		if (AttendanceTrackingDate.TryParse(dateString, out var result))
 		{
 			return result;
 		}

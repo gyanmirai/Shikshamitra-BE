@@ -15,7 +15,6 @@ public partial class LeaveYearEndSettlementWorkflow
 		var runs = await runRepository.GetQueryableAsync();
 		var items = await GetSortedItemsQueryAsync(input);
 
-		// Read summary, revision and rows in a single statement so a refresh cannot mix drafts.
 		var page = await asyncExecuter.FirstOrDefaultAsync(runs.Where(x => x.AcademicYearId == input.AcademicYearId)
 			.Select(run => new
 			{
@@ -81,8 +80,6 @@ public partial class LeaveYearEndSettlementWorkflow
 			(input.Descending ? items.OrderByDescending(key) : items.OrderBy(key)).ThenBy(item => item.Id);
 	}
 
-	// Paged review identifies the saved revision. Finalization still compares all recomputed
-	// amounts and blockers to all saved rows before it writes any payroll adjustments.
 	private static string CreatePageReviewToken(LeaveYearEndSettlementRun run) =>
 		Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"settlement:{run.Id}:{run.ConcurrencyStamp}")));
 }

@@ -1,8 +1,5 @@
 namespace ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 
-/// <summary>
-/// Constants for LeavePolicy entity
-/// </summary>
 public static class LeavePolicyConsts
 {
 	public const int MaxPolicyNameLength = 200;

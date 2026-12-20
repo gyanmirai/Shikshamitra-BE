@@ -19,10 +19,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// API-level tests for the employee personal info endpoints.
-/// Validates HTTP pipeline, auth, and response contracts.
-/// </summary>
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
 public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
@@ -213,7 +209,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 
 		var payload = JsonSerializer.SerializeToNode(input, JsonOptions)!.AsObject();
 		payload["lastName"] = "RevisedSurname";
-		payload["address3"] = null; // Other optional fields retain their replacement semantics.
+		payload["address3"] = null;
 		foreach (var field in new[] { "designation", "qualification", "identificationMark1" })
 		{
 			payload.Remove(field);

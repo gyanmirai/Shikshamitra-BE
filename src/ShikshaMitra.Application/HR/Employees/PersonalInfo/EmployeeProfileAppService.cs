@@ -20,7 +20,6 @@ public class EmployeeProfileAppService(
 {
 	public async Task<EmployeeDetails> GetAsync(Guid employeeId)
 	{
-		// Keep the existing IDOR and current-scope check before reading profile data.
 		await authorizationService.CheckEmployeeAccessAsync(employeeId);
 		var employee = await AsyncExecuter.FirstOrDefaultAsync(
 			(await employeeRepository.GetQueryableAsync())

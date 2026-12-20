@@ -13,7 +13,6 @@ using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Dashboard;
 
-// Reuses the established effective assignment precedence, with bounded batch reads.
 public class HRDashboardCalendarReader(
 	IRepository<AcademicYear, Guid> yearRepository,
 	IRepository<HrPolicyAssignment, Guid> assignmentRepository,

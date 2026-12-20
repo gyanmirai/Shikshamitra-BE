@@ -79,7 +79,6 @@ public class EmployeeWorkShiftAppService(IRepository<EmployeeWorkShift, Guid> sh
 		var tenantId = CurrentTenant.Id;
 		var shift = await shifts.GetAsync(x => x.Id == id && x.TenantId == tenantId);
 		CheckStamp(shift, concurrencyStamp);
-		// Take the same write lock as scheduling before checking dependencies.
 		await shifts.UpdateAsync(shift, autoSave: true);
 		if (await IsReferencedAsync(id, tenantId)) throw new BusinessException(HRErrorCodes.WorkShiftReferenced, "This work shift has assignment history and cannot be deleted.");
 		await shifts.DeleteAsync(shift, autoSave: true);

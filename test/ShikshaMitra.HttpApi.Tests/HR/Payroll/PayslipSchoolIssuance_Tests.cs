@@ -46,8 +46,6 @@ public class PayslipSchoolIssuance_Tests
 		var api = workflow.Api;
 		var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(factory);
-		// This factory owns a fresh empty database; omit only its synthetic school's configured fixture row.
-		// No issued evidence, existing school data or permission grants are changed.
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))

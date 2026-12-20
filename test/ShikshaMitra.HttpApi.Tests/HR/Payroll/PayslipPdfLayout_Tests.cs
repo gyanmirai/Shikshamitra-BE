@@ -226,7 +226,6 @@ public class PayslipPdfLayout_Tests
 		foreach (Match stream in Regex.Matches(binary, @"stream\r?\n(?<data>[\s\S]*?)\r?\nendstream"))
 		{
 			var data = Encoding.Latin1.GetBytes(stream.Groups["data"].Value);
-			// QuestPDF compresses font Unicode maps with zlib, independently of page content.
 			if (data.Length < 2 || data[0] != 0x78) continue;
 			using var compressed = new MemoryStream(data);
 			using var decompressed = new ZLibStream(compressed, CompressionMode.Decompress);

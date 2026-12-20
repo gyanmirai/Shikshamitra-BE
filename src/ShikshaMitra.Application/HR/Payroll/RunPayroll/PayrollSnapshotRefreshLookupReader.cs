@@ -21,7 +21,6 @@ public class PayrollSnapshotRefreshLookupReader(
 		DateOnly startDate,
 		DateOnly endDate)
 	{
-		// Keep a month of read-only attendance out of every later payroll change detection pass.
 		using var tracking = attendanceRepository.DisableTracking();
 		var attendanceQuery = await attendanceRepository.GetQueryableAsync();
 

@@ -2,9 +2,6 @@ using System;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Cache key provider for employee-related cache items.
-/// </summary>
 public static class EmployeeCacheKeyProvider
 {
 	public static string GetEmployeeByIdKey(Guid employeeId) =>

@@ -24,17 +24,13 @@ public class EmployeeAttendanceConfiguration : IEntityTypeConfiguration<Employee
 			.IsRequired()
 			.HasConversion<int>();
 
-		// Configure EducationMediumStageId for scope filtering
-		// Nullable to support existing records created before this column was added
 		builder.Property(e => e.EducationMediumStageId)
 			.IsRequired(false);
 
-		// AttendanceDate for unique constraint and date-based queries
 		builder.Property(e => e.AttendanceDate)
 			.IsRequired()
 			.HasColumnType("date");
 
-		// TimeIn and TimeOut are nullable (for ABSENT/PENDING days without actual clock-in)
 		builder.Property(e => e.TimeIn)
 			.IsRequired(false)
 			.HasColumnType("timestamptz");
@@ -46,35 +42,24 @@ public class EmployeeAttendanceConfiguration : IEntityTypeConfiguration<Employee
 		builder.Property(e => e.Remarks)
 			.HasMaxLength(512);
 
-		// Indexes
 		builder.HasIndex(e => new { e.EmployeeId });
-		builder.HasIndex(e => e.EducationMediumStageId); // Index for scope filtering
+		builder.HasIndex(e => e.EducationMediumStageId);
 
-		// Unique constraint: one attendance record per employee per day per tenant
 		builder.HasIndex(e => new { e.TenantId, e.EmployeeId, e.AttendanceDate })
 			.IsUnique()
 			.HasDatabaseName("IX_EmployeeAttendances_Tenant_Employee_Date");
 
-		// Index for date-wise queries (e.g., get all attendance for a specific date)
 		builder.HasIndex(e => new { e.TenantId, e.AttendanceDate })
 			.HasDatabaseName("IX_EmployeeAttendances_Tenant_Date");
 
 		builder.HasIndex(e => new { e.TenantId, e.AttendanceDate, e.EducationMediumStageId, e.StatusType })
 			.HasDatabaseName("IX_EmployeeAttendances_Tenant_Date_Stage_Status");
 
-		// Relationships
 		builder.HasOne(e => e.Employee)
 			.WithMany()
 			.HasForeignKey(e => e.EmployeeId)
 			.IsRequired();
 
-		// Note: EducationMediumStageId is denormalized from Employee for performance
-		// This allows scope filtering without joining through Employee
-		// The relationship is maintained through application logic
 
-		// Note: PostgreSQL CHECK constraints cannot reference other tables via subqueries.
-		// EducationMediumStageId consistency is enforced in the application layer
-		// via EmployeeAttendanceAppService.ValidateAndNormalizeEducationMediumStageIdAsync()
-		// which validates and auto-populates the value from the Employee record.
 	}
 }

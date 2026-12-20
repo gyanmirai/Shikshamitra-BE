@@ -11,9 +11,6 @@ using Volo.Abp.Domain.Entities;
 
 namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
-/// <summary>
-/// Single owner of employee lifecycle: create, read, update basic info.
-/// </summary>
 [RemoteService(false)]
 [Authorize]
 public class EmployeePersonalInfoAppService(
@@ -66,7 +63,7 @@ public class EmployeePersonalInfoAppService(
 			shortName: input.ShortName!,
 			employeeStatusType: existingEmployee.EmployeeStatusType ?? EmployeeStatusType.Active,
 			dateOfBirth: input.DateOfBirth,
-			familyCast: input.FamilyCaste, // DTO uses correct spelling, entity uses FamilyCast
+			familyCast: input.FamilyCaste,
 			castType: input.CastType,
 			genderType: input.GenderType,
 			religion: input.Religion,

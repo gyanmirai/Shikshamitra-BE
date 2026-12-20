@@ -6,7 +6,6 @@ using System.Text.Json;
 
 namespace ShikshaMitra.HR.Reports;
 
-// A view over immutable captured data. Field types always come from server metadata.
 public sealed class HrReportingTableQuery
 {
 	private readonly HrReportTableQueryDto _query;
@@ -23,7 +22,6 @@ public sealed class HrReportingTableQuery
 		if (_query.Sorts.Any(x => x == null || string.IsNullOrWhiteSpace(x.Column) || !_fields.ContainsKey(x.Column) || x.Direction is not ("asc" or "desc")) || _query.Sorts.Select(x => x.Column).Distinct().Count() != _query.Sorts.Count)
 			throw HrReportingEngine.Invalid("Choose distinct columns present in this report and ascending or descending order.");
 		if (_query.Filters.Any(x => x == null || !_fields.ContainsKey(x.Column))) throw HrReportingEngine.Invalid("Choose filter columns present in this report.");
-		// Shared table semantics: alternatives in one column, intersection across columns.
 		_filters = _query.Filters.GroupBy(x => x.Column).Select(group => group.Select(Compile).ToList()).ToList();
 	}
 	public IEnumerable<T> Apply<T>(IEnumerable<T> rows, Func<T, Dictionary<string, object?>> values) =>
@@ -39,7 +37,6 @@ public sealed class HrReportingTableQuery
 				? sort.Direction == "asc" ? matching.OrderBy(key, ValueComparer.Instance) : matching.OrderByDescending(key, ValueComparer.Instance)
 				: sort.Direction == "asc" ? sorted.ThenBy(key, ValueComparer.Instance) : sorted.ThenByDescending(key, ValueComparer.Instance);
 		}
-		// LINQ ordering is stable, preserving capture order (or the history ID tie-breaker).
 		return sorted ?? matching;
 	}
 	internal bool Matches(Dictionary<string, object?> row) =>
@@ -112,7 +109,6 @@ public sealed class HrReportingTableQuery
 	{
 		if (value is HrOperationalTextValue textValue) value = textValue.Order;
 		var text = Convert.ToString(value, CultureInfo.InvariantCulture);
-		// Unlimited is ordered above finite amounts, while remaining excluded from finite filters.
 		if (type is "money" or "number" && text is "No ceiling" or "No upper limit" or "Unlimited") return decimal.MaxValue;
 		return type == "datetime" && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var timestamp)
 			? timestamp.UtcDateTime : Typed(value, type);

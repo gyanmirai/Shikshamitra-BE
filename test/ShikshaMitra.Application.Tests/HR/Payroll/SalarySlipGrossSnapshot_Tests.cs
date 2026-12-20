@@ -39,7 +39,6 @@ public class SalarySlipGrossSnapshot_Tests
 		var restored = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(persisted);
 		SalarySlipSnapshotMatcher.SalarySlipFinancialLinesMatchSnapshot(slip, snapshot, restored, [])
 			.ShouldBeFalse();
-		// Replacing the draft's lines must make the same persisted snapshot current.
 		slip.UpdateLineItems(restored, [], DateTime.UtcNow);
 		SalarySlipSnapshotMatcher.SalarySlipFinancialLinesMatchSnapshot(slip, snapshot, restored, [])
 			.ShouldBeTrue();

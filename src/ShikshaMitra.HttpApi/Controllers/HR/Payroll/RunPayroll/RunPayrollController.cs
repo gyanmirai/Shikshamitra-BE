@@ -13,9 +13,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Payroll.RunPayroll;
 
-/// <summary>
-/// API Controller for running payroll (OpenAPI contract compliant)
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/payroll/run")]
@@ -29,16 +26,6 @@ public class RunPayrollController : AbpControllerBase
 		_runPayrollAppService = runPayrollAppService;
 	}
 
-	/// <summary>
-	/// Get payroll preview for a specific month (paginated)
-	/// Returns employee payroll breakdown before locking
-	/// </summary>
-	/// <param name="month">Payroll month (supports YYYY-MM, MMMM-YYYY, and common date-like formats)</param>
-	/// <param name="page">Page index (0-based), defaults to 0</param>
-	/// <param name="pageSize">Number of items per page (1-100), defaults to 50</param>
-	/// <returns>Payroll preview with employee payroll items</returns>
-	/// <response code="200">Payroll preview retrieved successfully</response>
-	/// <response code="400">Invalid month format or other validation errors</response>
 	[NonAction]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View)]
 	[ProducesResponseType(typeof(RunPayrollReadinessSummary), StatusCodes.Status200OK)]
@@ -71,14 +58,6 @@ public class RunPayrollController : AbpControllerBase
 		});
 	}
 
-	/// <summary>
-	/// Generate and lock payroll for a specific month
-	/// Creates finalized salary slips for all active employees
-	/// </summary>
-	/// <param name="request">Request containing month to lock</param>
-	/// <returns>Lock confirmation with success message</returns>
-	/// <response code="200">Payroll locked successfully</response>
-	/// <response code="400">Payroll already locked or validation errors</response>
 	[HttpPost]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Lock)]
 	[ProducesResponseType(typeof(PayrollLockResponse), StatusCodes.Status200OK)]
@@ -100,9 +79,6 @@ public class RunPayrollController : AbpControllerBase
 		return Ok(result);
 	}
 
-	/// <summary>
-	/// Marks selected payroll rows as reviewed before lock.
-	/// </summary>
 	[HttpPost("reviews")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Add)]
 	[ProducesResponseType(typeof(PayrollLockResponse), StatusCodes.Status200OK)]
@@ -113,9 +89,6 @@ public class RunPayrollController : AbpControllerBase
 		return await _runPayrollAppService.MarkReviewedAsync(request);
 	}
 
-	/// <summary>
-	/// Removes review markers from selected payroll rows before lock.
-	/// </summary>
 	[HttpDelete("reviews")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Add)]
 	[ProducesResponseType(typeof(PayrollLockResponse), StatusCodes.Status200OK)]

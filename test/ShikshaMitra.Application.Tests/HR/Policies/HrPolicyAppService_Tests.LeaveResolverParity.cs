@@ -22,8 +22,6 @@ public partial class HrPolicyAppService_Tests
 		using var unit = _unitOfWorkManager.Begin(requiresNew: true);
 		var policies = GetRequiredService<ILeavePolicyRepository>();
 		var policy = (await policies.GetWithRulesAsync(context.LeavePolicy.Id))!;
-		// Model an inconsistent stored row explicitly. This does not establish that
-		// normal production mutations can produce Status=Active, IsActive=false.
 		typeof(LeavePolicy).GetProperty(nameof(LeavePolicy.IsActive))!.SetValue(policy, isActive);
 		await policies.UpdateAsync(policy, true);
 		await GetRequiredService<IRepository<HrPolicyAssignment, Guid>>().InsertAsync(new HrPolicyAssignment(

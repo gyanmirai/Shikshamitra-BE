@@ -76,7 +76,6 @@ public class PayslipDirectGuard_Tests
 		var document = (await api.GetFromJsonAsync<List<PayslipDocumentDto>>(
 			$"/api/payroll/payslip-documents?employeeId={employee.Id}&monthYear={month:yyyy-MM}", Json))!.Single();
 
-		// Both actors are new, active non-administrators in this fresh fixture only.
 		var role = "payslip-direct-" + Guid.NewGuid().ToString("N");
 		var (actor, outside) = await CreateActorsAsync(factory, role);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync("/api/app/user-scope/assign-scope",
@@ -147,7 +146,6 @@ public class PayslipDirectGuard_Tests
 			var units = services.GetRequiredService<IUnitOfWorkManager>();
 			async Task<int> QueuedJobsAsync(Guid deliveryId)
 			{
-				// ABP's job repository can use a different DbContext from tenant payroll.
 				var jobs = await services.GetRequiredService<IBackgroundJobRepository>().GetListAsync();
 				var matches = jobs.Where(job => job.JobName == typeof(PayslipDeliveryJobArgs).FullName)
 					.Select(job => JsonSerializer.Deserialize<PayslipDeliveryJobArgs>(job.JobArgs, Json)!)
@@ -195,7 +193,6 @@ public class PayslipDirectGuard_Tests
 				foreach (var action in protectedReads.Concat(protectedWrites)) await ScopeDeniedAsync(action);
 				await ScopeDeniedAsync(async () => { await settings.SaveAsync(new() { SchoolName = "Synthetic denied school", SchoolAddress = "Synthetic denied address", IdempotencyKey = Guid.NewGuid() }); });
 			}
-			// Settings read the school's actual Institute Setup profile, even before the first settings save.
 			Guid otherTenantId;
 			const string otherSchool = "Synthetic Other Guard School";
 			using (services.GetRequiredService<ICurrentTenant>().Change(null))
@@ -271,7 +268,6 @@ public class PayslipDirectGuard_Tests
 					AutomaticEmail = false
 				};
 				await settings.SaveAsync(alteredSettings);
-				// No CompleteAsync: every successful direct mutation is rolled back deliberately.
 			}
 			using (var read = units.Begin(requiresNew: true, isTransactional: false))
 			{

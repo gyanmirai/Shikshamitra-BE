@@ -15,7 +15,6 @@ public class DocumentSetting : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public bool IsRequired { get; private set; }
 	public List<DocumentType> DocumentTypes { get; private set; } = new();
 
-	// For EF Core
 	protected DocumentSetting()
 	{
 	}

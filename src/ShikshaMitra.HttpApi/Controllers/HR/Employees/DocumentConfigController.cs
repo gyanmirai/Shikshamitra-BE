@@ -11,10 +11,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Document configuration management controller
-/// Handles CRUD operations for employee document configurations (matches OpenAPI contract)
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees/documents")]
@@ -28,9 +24,6 @@ public class DocumentConfigController : AbpControllerBase
 		_documentSettingAppService = documentSettingAppService;
 	}
 
-	/// <summary>
-	/// Get all document configurations (paginated)
-	/// </summary>
 	[HttpGet]
 	[ProducesResponseType(typeof(DocumentListResponse), StatusCodes.Status200OK)]
 	public virtual async Task<DocumentListResponse> GetListAsync(
@@ -40,9 +33,6 @@ public class DocumentConfigController : AbpControllerBase
 		return await _documentSettingAppService.GetDocumentListAsync(page, pageSize);
 	}
 
-	/// <summary>
-	/// Get document configuration by ID
-	/// </summary>
 	[HttpGet("{documentId}")]
 	[ProducesResponseType(typeof(DocumentItem), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -51,9 +41,6 @@ public class DocumentConfigController : AbpControllerBase
 		return await _documentSettingAppService.GetDocumentByIdAsync(documentId);
 	}
 
-	/// <summary>
-	/// Create document configuration
-	/// </summary>
 	[HttpPost]
 	[ProducesResponseType(typeof(DocumentCreateResponse), StatusCodes.Status201Created)]
 	public virtual async Task<ActionResult<DocumentCreateResponse>> CreateAsync(
@@ -63,9 +50,6 @@ public class DocumentConfigController : AbpControllerBase
 		return StatusCode(StatusCodes.Status201Created, response);
 	}
 
-	/// <summary>
-	/// Update document configuration
-	/// </summary>
 	[HttpPut("{documentId}")]
 	[ProducesResponseType(StatusCodes.Status204NoContent)]
 	public virtual async Task<IActionResult> UpdateAsync(
@@ -76,9 +60,6 @@ public class DocumentConfigController : AbpControllerBase
 		return NoContent();
 	}
 
-	/// <summary>
-	/// Delete document configuration
-	/// </summary>
 	[HttpDelete("{documentId}")]
 	[ProducesResponseType(StatusCodes.Status204NoContent)]
 	public virtual async Task<IActionResult> DeleteAsync([FromRoute, Required] Guid documentId)

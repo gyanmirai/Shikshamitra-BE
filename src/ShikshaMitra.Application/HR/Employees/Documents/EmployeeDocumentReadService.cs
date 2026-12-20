@@ -118,8 +118,6 @@ public class EmployeeDocumentReadService(
 	private async Task EnsureEmployeeExistsAsync(Guid employeeId)
 	{
 		var employees = await employeeRepository.GetQueryableAsync();
-		// Keep employee-not-found behavior and the parent's tenant/soft-delete filters;
-		// mutation methods continue loading their aggregate through the domain manager.
 		if (!await AsyncExecuter.AnyAsync(employees.Where(employee => employee.Id == employeeId)))
 			throw new EntityNotFoundException(typeof(Employee), employeeId);
 	}

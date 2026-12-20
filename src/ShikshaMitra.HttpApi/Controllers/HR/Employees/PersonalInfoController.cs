@@ -18,9 +18,6 @@ using Volo.Abp.Validation;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employee personal information management controller
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -43,11 +40,6 @@ public class PersonalInfoController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
-	/// <summary>
-	/// Create employee personal information with an optional profile picture.
-	/// Send as multipart/form-data. The <c>data</c> field must contain a JSON string
-	/// matching the PersonalInfoRequest schema. The <c>profilePicture</c> field is optional.
-	/// </summary>
 	[HttpPost("personal-info")]
 	[Consumes("multipart/form-data")]
 	[ProducesResponseType(typeof(PersonalInfoResponse), StatusCodes.Status201Created)]
@@ -112,9 +104,6 @@ public class PersonalInfoController : AbpControllerBase
 		return PersonalInfoContractMapper.ToResponse(result);
 	}
 
-	/// <summary>
-	/// Get employee personal information
-	/// </summary>
 	[HttpGet("{employeeId}/personal-info")]
 	[ProducesResponseType(typeof(PersonalInfoResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(typeof(Result), StatusCodes.Status403Forbidden)]
@@ -126,9 +115,6 @@ public class PersonalInfoController : AbpControllerBase
 		return PersonalInfoContractMapper.ToResponse(result);
 	}
 
-	/// <summary>
-	/// Update employee personal information
-	/// </summary>
 	[HttpPut("{employeeId}/personal-info")]
 	[ProducesResponseType(typeof(PersonalInfoResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(typeof(Result), StatusCodes.Status400BadRequest)]
@@ -144,9 +130,6 @@ public class PersonalInfoController : AbpControllerBase
 		return PersonalInfoContractMapper.ToResponse(result);
 	}
 
-	/// <summary>
-	/// Download employee profile picture
-	/// </summary>
 	[HttpGet("{employeeId}/profile-picture")]
 	[ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

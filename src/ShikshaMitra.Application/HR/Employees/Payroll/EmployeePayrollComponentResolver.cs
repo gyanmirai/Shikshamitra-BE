@@ -66,7 +66,6 @@ public class EmployeePayrollComponentResolver(
 					}
 					catch (EntityNotFoundException)
 					{
-						// Preserve the current forged-id error path for the submitted component id.
 					}
 				}
 
@@ -124,7 +123,6 @@ public class EmployeePayrollComponentResolver(
 					}
 					catch (EntityNotFoundException)
 					{
-						// Preserve the current forged-id error path for the submitted component id.
 					}
 				}
 

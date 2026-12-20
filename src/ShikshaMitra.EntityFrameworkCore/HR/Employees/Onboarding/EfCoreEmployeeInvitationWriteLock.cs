@@ -20,7 +20,6 @@ public sealed class EfCoreEmployeeInvitationWriteLock(
 	public async Task AcquireAsync(string normalizedEmail)
 	{
 		var db = await contexts.GetDbContextAsync();
-		// SQLite fixtures exercise serial requests. The PostgreSQL fixture covers competing writers.
 		if (db.Database.ProviderName == "Microsoft.EntityFrameworkCore.Sqlite") return;
 		if (!db.Database.IsNpgsql() || db.Database.CurrentTransaction == null)
 			throw new InvalidOperationException("Employee invitations require a PostgreSQL transaction.");

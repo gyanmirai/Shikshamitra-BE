@@ -22,7 +22,7 @@ public class ProvidentFund : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		IsActive && (EmployeePercentage > 0m || EmployerPercentage > 0m) &&
 		EffectiveFrom <= date && (!EffectiveTo.HasValue || EffectiveTo.Value >= date);
 
-	protected ProvidentFund() { } // For ORM
+	protected ProvidentFund() { }
 
 	public ProvidentFund(
 		Guid id,

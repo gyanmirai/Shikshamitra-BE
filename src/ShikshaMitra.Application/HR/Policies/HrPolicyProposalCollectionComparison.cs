@@ -18,8 +18,6 @@ internal static class HrPolicyProposalCollectionComparison
 			if (value.ValueKind != JsonValueKind.Array) continue;
 			if (key == "customWeeklyOffs")
 			{
-				// The shared version formatter consumes numeric weekdays. Canonicalize
-				// their order without replacing their JSON type with display text.
 				properties[key] = JsonSerializer.SerializeToElement(value.EnumerateArray().Select(row => row.GetInt32()).OrderBy(day => day).ToArray());
 				continue;
 			}

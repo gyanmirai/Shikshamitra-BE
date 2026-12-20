@@ -4,61 +4,28 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Entity for employee additional details.
-/// Stores supplementary information like BPL card, disability status, language preferences, and memberships.
-/// Has a 1:1 relationship with Employee.
-/// </summary>
 public class EmployeeAdditionalDetails : FullAuditedEntity<Guid>, IMultiTenant
 {
-	/// <summary>
-	/// Tenant ID for multi-tenancy support.
-	/// </summary>
 	public Guid? TenantId { get; private set; }
 
-	/// <summary>
-	/// Foreign key to the Employee entity.
-	/// </summary>
 	public Guid EmployeeId { get; private set; }
 
-	/// <summary>
-	/// Below Poverty Line card number.
-	/// </summary>
 	public string? BplCardNo { get; private set; }
 
-	/// <summary>
-	/// Indicates if the employee is a person with disability.
-	/// </summary>
 	public bool PersonWithDisability { get; private set; }
 
-	/// <summary>
-	/// Second language known by employee.
-	/// </summary>
 	public string? SecondLanguage { get; private set; }
 
-	/// <summary>
-	/// Library membership status.
-	/// </summary>
 	public bool LibraryMember { get; private set; }
 
-	/// <summary>
-	/// Transport facility membership status.
-	/// </summary>
 	public bool TransportMember { get; private set; }
 
-	/// <summary>
-	/// Navigation property to the Employee.
-	/// </summary>
 	public virtual Employee? Employee { get; private set; }
 
-	// For ORM
 	private EmployeeAdditionalDetails()
 	{
 	}
 
-	/// <summary>
-	/// Creates a new EmployeeAdditionalDetails entity.
-	/// </summary>
 	public EmployeeAdditionalDetails(
 		Guid id,
 		Guid? tenantId,
@@ -79,9 +46,6 @@ public class EmployeeAdditionalDetails : FullAuditedEntity<Guid>, IMultiTenant
 		TransportMember = transportMember;
 	}
 
-	/// <summary>
-	/// Updates the additional details.
-	/// </summary>
 	public void Update(
 		string? bplCardNo,
 		bool personWithDisability,
@@ -96,9 +60,6 @@ public class EmployeeAdditionalDetails : FullAuditedEntity<Guid>, IMultiTenant
 		TransportMember = transportMember;
 	}
 
-	/// <summary>
-	/// Partially updates the additional details. Only non-null values are applied.
-	/// </summary>
 	public void Patch(
 		string? bplCardNo,
 		bool? personWithDisability,

@@ -4,10 +4,6 @@ using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
-/// <summary>
-/// Persisted monthly payroll preview row for one employee.
-/// Used as the source-of-truth for run-payroll screen continuity.
-/// </summary>
 public class PayrollRunItemSnapshot : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }

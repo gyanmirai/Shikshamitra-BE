@@ -2,24 +2,12 @@ using System.Collections.Generic;
 
 namespace ShikshaMitra.Constants.Permissions;
 
-/// <summary>
-/// HR module permissions and submodules
-/// </summary>
 public static partial class ShikshaMitraSubmodulePermissions
 {
-	/// <summary>
-	/// HR module permissions
-	/// </summary>
 	public static partial class HR
 	{
-		/// <summary>
-		/// Permission group name for HR module
-		/// </summary>
 		public const string GroupName = "HR";
 
-		/// <summary>
-		/// Display name for HR module permission group
-		/// </summary>
 		public const string GroupDisplayName = "Permission:HRModule";
 
 		private const string ModuleName = GroupName;
@@ -32,7 +20,6 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ Default, DisplayName }
 		};
 
-		// Dashboard
 		public static class Dashboard
 		{
 			private const string SubmoduleName = $"{ModuleName}.Dashboard";
@@ -48,7 +35,6 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
-		// Reports
 		public static class Reports
 		{
 			private const string SubmoduleName = $"{ModuleName}.Reports";
@@ -135,7 +121,6 @@ public static partial class ShikshaMitraSubmodulePermissions
 			};
 		}
 
-		// Notification
 		public static class Notification
 		{
 			private const string SubmoduleName = $"{ModuleName}.Notification";

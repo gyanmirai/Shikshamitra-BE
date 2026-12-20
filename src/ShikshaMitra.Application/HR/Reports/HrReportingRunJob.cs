@@ -64,10 +64,10 @@ public class HrReportingRunJob(IRepository<HrReportRun, Guid> runs, IRepository<
 			result.SchoolName = presentation?.SchoolName ?? (current.TenantId.HasValue ? (await tenants.GetAsync(current.TenantId.Value)).Name : "School");
 			result.SchoolAddress = presentation?.SchoolAddress ?? "";
 			var count = result.Rows.Count;
-			foreach (var (chunk, index) in result.Rows.Chunk(200).Select((chunk, index) => (chunk, index)))
+			foreach (var page in HrReportingEngine.CreatePages(current, result))
 			{
-				if (index % 25 == 0) await cancellation.EnsureActiveAsync(current);
-				await pages.InsertAsync(new HrReportRunPage(Guid.NewGuid(), current.TenantId, current.Id, index, JsonSerializer.Serialize(chunk, HrReportingEngine.Json), current.ExpiresAt));
+				if (page.PageNumber % 25 == 0) await cancellation.EnsureActiveAsync(current);
+				await pages.InsertAsync(page);
 			}
 			result.Rows = [];
 			current.Complete(args.AttemptId, count, JsonSerializer.Serialize(result, HrReportingEngine.Json));

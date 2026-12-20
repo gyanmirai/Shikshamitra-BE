@@ -27,7 +27,6 @@ public class HRDashboardOperationalStaffReader(
 	internal async Task<DashboardStaffPopulation> LoadPopulationAsync(
 		HRDashboardOverviewInput input, UserScopeContext scope, DateOnly start, DateOnly end)
 	{
-		// Filter choices come from the authorized population, before user-selected filters.
 		var all = await LoadEmployeesAsync(scope, start, end, stageId: input.EducationMediumStageId);
 		var stageIdsByEmployee = await scopeQuery.BuildEmployeeStageLookupAsync(all.Select(x => x.Id));
 		var allowedStages = HrUserScopeAccess.HasHrWideAccess(scope)

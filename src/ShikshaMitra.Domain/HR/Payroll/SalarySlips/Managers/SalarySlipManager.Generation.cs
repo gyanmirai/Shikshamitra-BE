@@ -18,9 +18,6 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 public partial class SalarySlipManager
 {
-	/// <summary>
-	/// Generates or retrieves a salary slip for an employee for a specific month.
-	/// </summary>
 	public async Task<SalarySlip> GenerateOrGetSalarySlipAsync(
 		Guid employeeId,
 		string monthYear,

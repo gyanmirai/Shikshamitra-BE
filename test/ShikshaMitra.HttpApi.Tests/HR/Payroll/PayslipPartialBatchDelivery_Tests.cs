@@ -177,7 +177,6 @@ public class PayslipPartialBatchDelivery_Tests
 		}, json);
 		repeatedLock.IsSuccessStatusCode.ShouldBeFalse();
 
-		// Regeneration restores the failed draft through the pipeline; new issuance respects auto-off.
 		var recalculated = await workflow.CalculateAsync(month);
 		await workflow.ReviewAsync(recalculated.Id, failed.Id, month);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(recalculated.Id, failed.Id, month));

@@ -11,7 +11,6 @@ using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Payroll.Statutory;
 
-// Invoked inside the evidence writer's transaction, under the tenant payroll fence.
 public class EsiContinuityInvalidator(
 	IPayrollInputRevisionStore revisions,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots,
@@ -32,7 +31,6 @@ public class EsiContinuityInvalidator(
 			.Select(x => x.ToString("yyyy-MM", CultureInfo.InvariantCulture)).ToList();
 		if (months.Count == 0) return;
 		var ids = employeeIds.Distinct().ToList();
-		// Finalized payslips supersede locked snapshots, including non-covered evidence.
 		var sourceSlips = await slips.GetListAsync(x => x.MonthYear == sourceMonth &&
 			Enumerable.Contains(ids, x.EmployeeId) &&
 			(x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid));

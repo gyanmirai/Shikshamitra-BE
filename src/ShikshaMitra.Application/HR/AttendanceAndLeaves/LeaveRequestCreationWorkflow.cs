@@ -67,8 +67,6 @@ public class LeaveRequestCreationWorkflow(
 
 		var attachmentBytes = await LeaveAttachmentProcessor.ExtractAttachmentBytesAsync(attachment);
 
-		// SaveChanges takes this same tenant lock. Acquire it before the overlap and balance reads
-		// so another committed request cannot invalidate the checks before the insert.
 		await payrollFence.LockAsync();
 		var resolved = await leaveValidationService.ValidateLeaveRequestAsync(
 			targetEmployee.Id,

@@ -5,7 +5,6 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 
 namespace ShikshaMitra.HR.Dashboard;
 
-// This read model does not change the stored attendance or payroll interpretation.
 internal static class HRDashboardDailyStatusProjection
 {
 	internal static readonly string[] Statuses =
@@ -28,7 +27,6 @@ internal static class HRDashboardDailyStatusProjection
 		if (isWorkingDay == false && recordedStatus is EmployeeAttendanceStatusType.Present or EmployeeAttendanceStatusType.HalfDayLeave)
 			flags.Add(new(HRDashboardReviewFlagCode.AttendanceOnNonWorkingDay, "Attendance recorded on a non-working day."));
 
-		// Incomplete integration data cannot establish absence or a completed half day.
 		if (incompleteIntegratedPunch && recordedStatus != EmployeeAttendanceStatusType.Present)
 			return (isWorkingDay == false ? HRDashboardDailyStatus.NotScheduled : fullDayLeave ? HRDashboardDailyStatus.OnLeave :
 				isWorkingDay.HasValue ? HRDashboardDailyStatus.NotMarked : HRDashboardDailyStatus.NeedsSetup, flags);

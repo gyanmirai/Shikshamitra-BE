@@ -38,7 +38,6 @@ public class EfCoreEmployeePayrollDetailsRepository
 
 		var dbContext = await GetDbContextAsync();
 
-		// Payroll detail rows are not tenant-scoped; preserve schema by isolating through the parent employee.
 		var query = from payrollDetail in dbContext.EmployeePayrollDetails
 					join employee in dbContext.Set<Employee>() on payrollDetail.EmployeeId equals employee.Id
 					where idList.Contains(payrollDetail.EmployeeId)
@@ -104,7 +103,6 @@ public class EfCoreEmployeePayrollComponentRepository
 		CancellationToken cancellationToken = default)
 	{
 		var dbContext = await GetDbContextAsync();
-		// Payroll component rows are not tenant-scoped; preserve schema by isolating through the parent employee.
 		var query = from component in dbContext.EmployeePayrollComponents
 					join employee in dbContext.Set<Employee>() on component.EmployeeId equals employee.Id
 					where component.ComponentId == componentId && component.IsEarning == isEarning
@@ -127,7 +125,6 @@ public class EfCoreEmployeePayrollComponentRepository
 		CancellationToken cancellationToken = default)
 	{
 		var dbContext = await GetDbContextAsync();
-		// Payroll component rows are not tenant-scoped; preserve schema by isolating through the parent employee.
 		var query = from component in dbContext.EmployeePayrollComponents
 					join employee in dbContext.Set<Employee>() on component.EmployeeId equals employee.Id
 					where component.ComponentId == componentId && component.IsEarning == isEarning
@@ -169,7 +166,6 @@ public class EfCoreEmployeePayrollComponentRepository
 
 		var dbContext = await GetDbContextAsync();
 
-		// Payroll component rows are not tenant-scoped; preserve schema by isolating through the parent employee.
 		var query = from component in dbContext.EmployeePayrollComponents
 					join employee in dbContext.Set<Employee>() on component.EmployeeId equals employee.Id
 					where idList.Contains(component.EmployeeId)

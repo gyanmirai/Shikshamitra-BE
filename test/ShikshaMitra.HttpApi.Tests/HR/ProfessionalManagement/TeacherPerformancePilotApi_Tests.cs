@@ -76,7 +76,6 @@ public partial class TeacherPerformancePilotApi_Tests(TeacherPerformancePilotApi
 		{
 			var duplicate = await services.GetRequiredService<IEmployeeRepository>().GetAsync(school.Successor.Staff);
 			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-			// A legacy employee can have a separate primary key and Identity link.
 			db.Entry(duplicate).Property(x => x.UserId).CurrentValue = school.Teacher.User;
 			await db.SaveChangesAsync();
 		});

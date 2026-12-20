@@ -7,7 +7,6 @@ namespace ShikshaMitra.HR.Policies;
 
 internal static class HrSetupReviewValidity
 {
-	// Validate persisted legacy configuration with the owning domain invariants, without saving it.
 	public static bool Calendar(WorkCalendarPolicy x) => Valid(() => new WorkCalendarPolicy(x.Id, x.TenantId,
 		x.AcademicYearId, x.Name, x.Status, x.EffectiveFrom, x.EffectiveTo, x.WeeklyOffPattern,
 		x.GetCustomWeeklyOffs(), x.HolidaySyncMode));

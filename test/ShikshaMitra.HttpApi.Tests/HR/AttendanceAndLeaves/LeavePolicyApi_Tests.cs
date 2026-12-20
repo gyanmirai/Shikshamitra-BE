@@ -163,7 +163,6 @@ public class LeavePolicyApi_Tests : ShikshaMitraApiTestBase
 			await unit.CompleteAsync();
 		}
 		var date = Factory.Services.GetRequiredService<Volo.Abp.Timing.IClock>().Now.Date;
-		// Seeded test years may be historical; bind the review to a date in that exact year.
 		if (year != null) date = date < year.StartDate.Date ? year.StartDate.Date : date > year.EndDate.Date ? year.EndDate.Date : date;
 		var scope = new LeavePolicyReviewScope { AsOfDate = date };
 		if (proposal != null) proposal.ImpactScope = scope;

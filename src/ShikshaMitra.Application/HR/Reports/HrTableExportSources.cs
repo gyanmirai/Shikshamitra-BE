@@ -37,12 +37,9 @@ namespace ShikshaMitra.HR.Reports;
 
 public record HrTableExportPage(List<JsonElement> Rows, long Total, int? NextOffset = null)
 {
-	// Preserve the owning reader's wire contract (including numeric enums and editing metadata).
 	public JsonElement Envelope { get; init; }
 }
 
-// Each entry calls the owning read service, including its permission, actor and scope rules.
-// Client input can select only fields already exposed by that table; it cannot select a service or join.
 public partial class HrTableExportSources(IAbpLazyServiceProvider services) : ITransientDependency
 {
 	private List<Dictionary<string, object?>>? _capturedRows;
@@ -118,7 +115,6 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 			_ = new HrReportingTableQuery(ReportingCriteria(request), run.Columns, run.Parameters.TimeZone);
 			return;
 		}
-		// Authorize with the owning reader, but leave population capture to the export job.
 		await ReadUnfilteredAsync(request, 0, 1);
 		if (ReportingCriteria(request).HasCriteria)
 			_ = new HrReportingTableQuery(ReportingCriteria(request), await OperationalColumnsAsync(request), await Service<HrReportingTimeZone>().GetAsync());
@@ -135,7 +131,6 @@ public partial class HrTableExportSources(IAbpLazyServiceProvider services) : IT
 
 	public async Task<List<HrReportFieldDto>> OperationalColumnsAsync(HrTableExportRequest request)
 	{
-		// Keep the existing async exception/cancellation contract for callers.
 		return await Task.FromResult(OperationalColumns(request));
 	}
 

@@ -507,8 +507,6 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 
 		var refreshedSlip = await RefreshDraftAsync(employee.Id, monthYear);
 
-		// Drafts are projections of the authoritative snapshot regardless of period.
-		// Finalized and paid slips are the immutable accounting boundary.
 		refreshedSlip.PayrollDayCalculationMode.ShouldBe("working-days");
 		refreshedSlip.PayrollBasisDays.ShouldBe((decimal) payrollRow.BasisDays);
 		refreshedSlip.PayableDays.ShouldBe((decimal) payrollRow.PayableDays);
@@ -658,7 +656,6 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 			overtimeMinutes: 90m,
 			multiplier: 2m);
 		overtime.Amount.ShouldBe((double) expectedOvertime);
-		// Overtime is additional earned income, not part of the regular gross calculation base.
 		payrollRow.GrossSalary.ShouldBe((double) regularSalary);
 		payrollRow.NetPay.ShouldBe((double) (regularSalary + expectedOvertime));
 
@@ -1022,12 +1019,10 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 		var employee = await GetRequiredService<IEmployeeRepository>().GetAsync(employeeId);
 		var joining = employee.DateOfJoining ?? new DateOnly(2026, 1, 1);
 		var month = new DateTime(joining.Year, joining.Month, 1);
-		// These legacy salary fixtures deliberately have no PF formula or registration.
 		var profiles = GetRequiredService<IRepository<EmployeeStatutoryProfileVersion, Guid>>();
 		if (await profiles.FindAsync(x => x.EmployeeId == employeeId) == null)
 			await profiles.InsertAsync(new EmployeeStatutoryProfileVersion(Guid.NewGuid(), employee.TenantId, employeeId, month,
 				new PayrollStatutoryProfile { ApplyPf = false, PfDisabledReason = "Non-PF payslip fixture" }, Guid.NewGuid(), "FIXTURE"), autoSave: true);
-		// A later salary revision must respect existing immutable payroll.
 		var locked = await _payrollRunItemSnapshotRepository.GetListAsync(x => x.EmployeeId == employeeId && x.IsLocked);
 		if (locked.Count > 0)
 			month = DateTime.ParseExact(locked.Max(x => x.MonthYear)!, "yyyy-MM", System.Globalization.CultureInfo.InvariantCulture).AddMonths(1);

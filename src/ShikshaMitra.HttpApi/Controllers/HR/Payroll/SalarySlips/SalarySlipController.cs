@@ -14,9 +14,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Payroll.SalarySlips;
 
-/// <summary>
-/// API Controller for salary slip operations (OpenAPI contract compliant)
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/payroll/salary-slips")]
@@ -37,9 +34,6 @@ public class SalarySlipController : AbpControllerBase
 		[FromQuery, Required] string monthYear, [FromQuery] Guid? academicYearId = null) =>
 		_salarySlipAppService.GetAvailabilityAsync(employeeId, monthYear, academicYearId);
 
-	/// <summary>
-	/// Retrieves employee salary slip for a specific month (OpenAPI contract)
-	/// </summary>
 	[HttpGet]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_GenerateSalarySlip.View)]
 	[ProducesResponseType(typeof(SalarySlipResponse), StatusCodes.Status200OK)]

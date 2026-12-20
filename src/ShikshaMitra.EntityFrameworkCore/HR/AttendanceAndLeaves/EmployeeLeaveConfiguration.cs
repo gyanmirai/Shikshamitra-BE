@@ -12,8 +12,6 @@ public class EmployeeLeaveConfiguration : IEntityTypeConfiguration<EmployeeLeave
 		builder.ToTable(ShikshaMitraConsts.DbTablePrefix + "EmployeeLeaves", ShikshaMitraConsts.DbSchema);
 		builder.ConfigureByConvention();
 
-		// PublicId: Stable, auto-increment ID for API routes and display
-		// Uses DB identity generation for scalability
 		builder.Property(e => e.PublicId)
 			.UseIdentityAlwaysColumn()
 			.ValueGeneratedOnAdd();
@@ -22,12 +20,10 @@ public class EmployeeLeaveConfiguration : IEntityTypeConfiguration<EmployeeLeave
 			.HasPrecision(18, 2)
 			.HasDefaultValue(0m);
 
-		// Unique index on PublicId per tenant for fast lookups
 		builder.HasIndex(e => new { e.TenantId, e.PublicId })
 			.IsUnique()
 			.HasDatabaseName("IX_EmployeeLeaves_Tenant_PublicId");
 
-		// Composite index for overlap & balance queries (employee + status + date range)
 		builder.HasIndex(e => new { e.TenantId, e.EmployeeId, e.Status, e.StartDate, e.EndDate })
 			.HasDatabaseName("IX_EmployeeLeaves_Overlap");
 
@@ -45,10 +41,8 @@ public class EmployeeLeaveConfiguration : IEntityTypeConfiguration<EmployeeLeave
 			.HasForeignKey(e => e.EmployeeId)
 			.OnDelete(DeleteBehavior.Restrict);
 
-		// Auto Include
 		builder.Navigation(e => e.Employee).AutoInclude();
 
-		// reference to the leavePolicy
 		builder.HasOne(e => e.LeavePolicy)
 			.WithMany()
 			.HasForeignKey(e => e.LeavePolicyId)
@@ -68,7 +62,6 @@ public class EmployeeLeaveConfiguration : IEntityTypeConfiguration<EmployeeLeave
 		builder.HasIndex(e => new { e.EmployeeId, e.LeavePolicyId, e.PaidType, e.Status })
 			.HasDatabaseName("IX_EmployeeLeaves_PaidType_Balance");
 
-		// Auto Include
 		builder.Navigation(e => e.LeavePolicy).AutoInclude();
 		builder.Navigation(e => e.LeavePolicyRule).AutoInclude();
 	}

@@ -21,7 +21,6 @@ using H = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR
 
 namespace ShikshaMitra.HR.Payroll;
 
-/// <summary>Unproxied calls enforce existing controller authority before reading or changing payroll data.</summary>
 public class PayrollSettingsActionAuthorization_Tests
 {
 	[Theory]

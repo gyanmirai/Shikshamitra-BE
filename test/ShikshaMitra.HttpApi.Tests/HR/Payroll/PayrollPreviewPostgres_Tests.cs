@@ -202,8 +202,6 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 	[PayrollPostgresFact]
 	public async Task Performance_gates_for_50_and_1000_approved_compensation_employees()
 	{
-		// The fixture is confined to the disposable PostgreSQL database required by the factory.
-		// Copies only seeded synthetic employee/compensation data, not user or login credentials.
 		foreach (var size in new[] { 50, 1000 })
 		{
 			var month = size == 50 ? "2026-08" : "2026-09";
@@ -592,7 +590,6 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			stored.Attempts.ShouldBe(1);
 			(await db.PayrollPreviewEmployees.CountAsync(x => x.RunId == run.Id)).ShouldBe(0);
 		});
-		// A retry is a new attempt and must calculate against the new input revision.
 		await ExecuteAsync(run.Id);
 		var status = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
 		status.Status.ShouldBe("SUCCEEDED", status.ErrorMessage);

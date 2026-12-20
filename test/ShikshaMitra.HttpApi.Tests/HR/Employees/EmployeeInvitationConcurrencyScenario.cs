@@ -25,7 +25,6 @@ internal sealed class EmployeeInvitationConcurrencyScenario(PayrollPostgresTestF
 		using var other = Factory.CreateClient();
 		other.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, otherTenant.ToString());
 
-		// Pause the first write with its transaction open. A second school must still make progress.
 		factory.Barrier.Arm("INSERT INTO \"AppEmployeeApplications\"");
 		var first = InviteAsync(Client, email);
 		Task<HttpResponseMessage> competing;

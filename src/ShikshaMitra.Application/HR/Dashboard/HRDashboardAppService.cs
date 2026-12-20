@@ -12,7 +12,6 @@ public class HRDashboardAppService(
 	HRDashboardOperationalReader operationalReader)
 	: ApplicationService, IHRDashboardAppService
 {
-	// Preview generation has separate attendance and payroll dependencies.
 	private HRDashboardPreviewService PreviewService => LazyServiceProvider.LazyGetRequiredService<HRDashboardPreviewService>();
 
 	public Task<HRDashboardOverviewDto> GetOverviewAsync(HRDashboardOverviewInput input) =>

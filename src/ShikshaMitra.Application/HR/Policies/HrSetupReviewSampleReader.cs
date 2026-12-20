@@ -36,7 +36,6 @@ public class HrSetupReviewSampleReader(
 			return result;
 		}
 		var tenantId = CurrentTenant.Id;
-		// An empty school is different from an empty authorized staff scope.
 		if (!await employees.AnyAsync(x => x.TenantId == tenantId))
 		{
 			if (input.EmployeeId.HasValue && !recordedSample) throw new AbpAuthorizationException();

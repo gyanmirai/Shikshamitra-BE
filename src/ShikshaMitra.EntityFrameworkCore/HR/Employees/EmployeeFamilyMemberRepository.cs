@@ -9,9 +9,6 @@ using Volo.Abp.EntityFrameworkCore;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Repository implementation for EmployeeFamilyMember entity
-/// </summary>
 public class EmployeeFamilyMemberRepository : EfCoreRepository<ShikshaMitraDbContext, EmployeeFamilyMember, Guid>, IEmployeeFamilyMemberRepository
 {
 	public EmployeeFamilyMemberRepository(IDbContextProvider<ShikshaMitraDbContext> dbContextProvider)
@@ -23,7 +20,6 @@ public class EmployeeFamilyMemberRepository : EfCoreRepository<ShikshaMitraDbCon
 	{
 		var dbSet = await GetDbSetAsync();
 
-		// ABP applies the IMultiTenant filter; this query only scopes the employee aggregate child records.
 		return await dbSet
 			.Where(fm => fm.EmployeeId == employeeId)
 			.OrderBy(fm => fm.RelationType)

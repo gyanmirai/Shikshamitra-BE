@@ -4,9 +4,6 @@ using System;
 
 namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
-/// <summary>
-/// DTO for updating an existing employee's personal information.
-/// </summary>
 public class UpdateEmployeePersonalInfoDto
 {
 	#region Required Fields for Update
@@ -56,7 +53,6 @@ public class UpdateEmployeePersonalInfoDto
 	public string? Department { get; set; }
 
 	private string? _designation;
-	/// <summary>Omission preserves the stored value on update; explicit null or empty clears it.</summary>
 	public string? Designation
 	{
 		get => _designation;
@@ -73,7 +69,6 @@ public class UpdateEmployeePersonalInfoDto
 	public EmployeeGroupType? EmployeeGroup { get; set; }
 
 	private string? _qualification;
-	/// <summary>Omission preserves the stored value on update; explicit null or empty clears it.</summary>
 	public string? Qualification
 	{
 		get => _qualification;
@@ -88,7 +83,6 @@ public class UpdateEmployeePersonalInfoDto
 	public bool QualificationSpecified { get; private set; }
 
 	private string? _identificationMark1;
-	/// <summary>Omission preserves the stored value on update; explicit null or empty clears it.</summary>
 	public string? IdentificationMark1
 	{
 		get => _identificationMark1;

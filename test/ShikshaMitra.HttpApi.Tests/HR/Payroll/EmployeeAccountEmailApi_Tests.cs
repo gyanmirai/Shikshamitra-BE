@@ -49,7 +49,6 @@ public class EmployeeAccountEmailApi_Tests
 			ConcurrencyToken = before.GetProperty("concurrencyToken").GetString(),
 			IdempotencyKey = Guid.NewGuid()
 		};
-		// Lose the HTTP acknowledgement only after the real PostgreSQL-backed write completes.
 		using var interruptedApi = factory.CreateDefaultClient(new CommittedAccountEmailResponseLoss(url));
 		foreach (var header in api.DefaultRequestHeaders)
 			interruptedApi.DefaultRequestHeaders.TryAddWithoutValidation(header.Key, header.Value);
@@ -60,7 +59,7 @@ public class EmployeeAccountEmailApi_Tests
 		committed.ConcurrencyToken.ShouldNotBe(input.ConcurrencyToken);
 		var committedStamp = await InDatabaseAsync(factory, async services =>
 			(await services.GetRequiredService<IdentityUserManager>().FindByIdAsync(committed.UserId.ToString()))!.SecurityStamp);
-		var saved = await api.PutAsJsonAsync(url, input); // The retained payload/key acknowledge the existing write.
+		var saved = await api.PutAsJsonAsync(url, input);
 		await EsiPayrollWorkflowScenario.RequireSuccess(saved);
 		var after = await saved.Content.ReadFromJsonAsync<JsonElement>();
 		after.GetProperty("employeeEmail").GetString().ShouldBe(email);
@@ -114,7 +113,6 @@ public class EmployeeAccountEmailApi_Tests
 			});
 			return (await manager.GetIdAsync(authorization))!;
 		});
-		// A retry and simultaneous duplicate request produce one account change and one audit record.
 		var concurrent = await Task.WhenAll(api.PutAsJsonAsync(url, request), api.PutAsJsonAsync(url, request));
 		foreach (var response in concurrent) await EsiPayrollWorkflowScenario.RequireSuccess(response);
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(url, request));
@@ -147,7 +145,7 @@ public class EmployeeAccountEmailApi_Tests
 			IdempotencyKey = request.IdempotencyKey
 		};
 		(await api.PutAsJsonAsync(url, changedPayload)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		request.IdempotencyKey = Guid.NewGuid(); // An old read cannot authorize a new write.
+		request.IdempotencyKey = Guid.NewGuid();
 		(await api.PutAsJsonAsync(url, request)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var other = await EmployeeTestHelper.CreateEmployeeAsync(api, "EmailDuplicate");
 		request.ConcurrencyToken = changed.ConcurrencyToken; request.Email = other.Email!;
@@ -158,7 +156,6 @@ public class EmployeeAccountEmailApi_Tests
 		(await api.PutAsJsonAsync(url, request)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		request.Reason = "HR verified this address"; request.Email = "Name <bad@example.test>";
 		(await api.PutAsJsonAsync(url, request)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		// Generic profile editing still cannot bypass the account-change controls.
 		var personal = (await api.GetFromJsonAsync<PersonalInfoResponse>($"/api/employees/{employee.Id}/personal-info"))!;
 		personal.Email = other.Email;
 		var ordinary = await api.PutAsJsonAsync($"/api/employees/{employee.Id}/personal-info", personal);
@@ -179,7 +176,6 @@ public class EmployeeAccountEmailApi_Tests
 		genericIdentityResult.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await genericIdentityResult.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("detail").GetString()
 			.ShouldStartWith("Access denied for Identity User: Update.");
-		// The HTTP layer generalizes Identity failures. Check the registered validator's specific reason too.
 		await InDatabaseAsync(factory, async services =>
 		{
 			var validator = services.GetServices<Microsoft.AspNetCore.Identity.IUserValidator<IdentityUser>>()
@@ -192,13 +188,11 @@ public class EmployeeAccountEmailApi_Tests
 			return true;
 		});
 		(await api.GetFromJsonAsync<EmployeeAccountEmailDto>(url))!.AccountEmail.ShouldBe(changed.AccountEmail);
-		// A normal Identity edit that retains the email is still supported.
 		genericIdentityUpdate.Email = changed.AccountEmail;
 		genericIdentityUpdate.Name = "Controlled workflow test display name";
 		genericIdentityUpdate.ConcurrencyStamp = (await api.GetFromJsonAsync<IdentityUserDto>($"/api/identity/users/{savedAccount.UserId}"))!.ConcurrencyStamp;
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync($"/api/identity/users/{savedAccount.UserId}", genericIdentityUpdate));
 
-		// Both HTTP and unproxied application calls require each exact permission.
 		foreach (var permission in new[] { "HR.Employee.EmployeeList.Edit", "AbpIdentity.Users.Update" })
 		{
 			using var deniedApi = factory.CreateClient();
@@ -211,7 +205,7 @@ public class EmployeeAccountEmailApi_Tests
 		{
 			outsideApi.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
 			(await outsideApi.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-			(await outsideApi.PutAsJsonAsync(url, request)).StatusCode.ShouldBe(HttpStatusCode.BadRequest); // Invalid address is rejected without a write.
+			(await outsideApi.PutAsJsonAsync(url, request)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 			request.Email = "outside@example.test";
 			(await outsideApi.PutAsJsonAsync(url, request)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		}
@@ -222,7 +216,6 @@ public class EmployeeAccountEmailApi_Tests
 			(await foreignApi.PutAsJsonAsync(url, request)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		}
 
-		// Failure after Identity persistence rolls back both records, credentials and the audit.
 		var beforeRollback = (await api.GetFromJsonAsync<EmployeeAccountEmailDto>(url))!;
 		var rollbackTokenId = await InDatabaseAsync(factory, async services =>
 		{
@@ -264,7 +257,6 @@ public class EmployeeAccountEmailApi_Tests
 		});
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(url, request));
 
-		// Preserve a distinct established username rather than renaming an alias.
 		var alias = "employee-alias-" + Guid.NewGuid().ToString("N");
 		await InDatabaseAsync(factory, async services =>
 		{
@@ -278,7 +270,6 @@ public class EmployeeAccountEmailApi_Tests
 		request.Email = "alias-address-" + Guid.NewGuid().ToString("N") + "@test.shikshamitra.local";
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(url, request));
 		(await api.GetFromJsonAsync<EmployeeAccountEmailDto>(url))!.UserName.ShouldBe(alias);
-		// Different requests from the same read serialize: one wins and the other remains stale.
 		var raceBaseline = (await api.GetFromJsonAsync<EmployeeAccountEmailDto>(url))!;
 		var first = new ChangeEmployeeAccountEmailDto
 		{
@@ -301,7 +292,6 @@ public class EmployeeAccountEmailApi_Tests
 		competing.Count(x => x.StatusCode == HttpStatusCode.BadRequest).ShouldBe(1);
 		var winner = (await api.GetFromJsonAsync<EmployeeAccountEmailDto>(url))!;
 		winner.EmployeeEmail.ShouldBe(winner.AccountEmail); winner.UserName.ShouldBe(alias);
-		// A delayed replay of the first acknowledged change cannot restore its older address.
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PutAsJsonAsync(url, input));
 		(await api.GetFromJsonAsync<EmployeeAccountEmailDto>(url))!.AccountEmail.ShouldBe(winner.AccountEmail);
 		await InDatabaseAsync(factory, async services =>

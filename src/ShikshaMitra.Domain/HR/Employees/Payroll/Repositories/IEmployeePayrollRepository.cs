@@ -11,9 +11,6 @@ public interface IEmployeePayrollDetailsRepository : IRepository<EmployeePayroll
 {
 	Task<EmployeePayrollDetails?> GetByEmployeeIdAsync(Guid employeeId, CancellationToken cancellationToken = default);
 
-	/// <summary>
-	/// Gets payroll details for multiple employees in a single query (batch operation)
-	/// </summary>
 	Task<Dictionary<Guid, EmployeePayrollDetails>> GetByEmployeeIdsAsync(
 		IEnumerable<Guid> employeeIds,
 		CancellationToken cancellationToken = default);
@@ -33,9 +30,6 @@ public interface IEmployeePayrollComponentRepository : IRepository<EmployeePayro
 
 	Task DeleteByEmployeeIdAsync(Guid employeeId, bool isEarning, CancellationToken cancellationToken = default);
 
-	/// <summary>
-	/// Gets all payroll components for multiple employees in a single query (batch operation)
-	/// </summary>
 	Task<ILookup<Guid, EmployeePayrollComponent>> GetByEmployeeIdsAsync(
 		IEnumerable<Guid> employeeIds,
 		CancellationToken cancellationToken = default);

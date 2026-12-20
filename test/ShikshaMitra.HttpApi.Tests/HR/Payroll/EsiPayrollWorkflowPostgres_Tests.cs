@@ -72,7 +72,6 @@ public class EsiPayrollWorkflowPostgres_Tests
 			(await EmployeeAsync(earlier.Id, employee.Id)).EmployeeStateInsuranceCoverageDecision.ShouldBe("WITHIN_WAGE_CEILING");
 			await ReviewAsync(earlier.Id, employee.Id, EarlierMonth);
 
-			// Compatibility finalization acts on an existing draft. Public reads only return issued slips.
 			using var draftScope = Factory.Services.CreateScope();
 			var services = draftScope.ServiceProvider;
 			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Tenant);
@@ -133,14 +132,12 @@ public class EsiPayrollWorkflowPostgres_Tests
 			await ReviewAsync(reviewed.Id, employee, LaterMonth);
 			var profileUrl = $"/api/employees/{employee}/payroll/statutory-profile";
 			var profile = (await Api.GetFromJsonAsync<EmployeeStatutoryProfileDto>(profileUrl, JsonOptions))!;
-			// Stop the actual LaterMonth lock while it owns the tenant fence, before inserting its slip.
 			factory.Barrier.Arm("INSERT INTO \"HR_SalarySlips\"");
 			var locking = LockAsync(reviewed.Id, employee, LaterMonth);
 			try
 			{
 				await factory.Barrier.Reached.WaitAsync(TimeSpan.FromSeconds(30));
 				factory.Barrier.Observe("INSERT INTO \"HR_PayrollInputRevisions\"", count: 2);
-				// Both reads and writes that need the fence must wait for the winning lock.
 				var start = StartAsync(LaterMonth);
 				var registrationChange = Api.PutAsJsonAsync(profileUrl, new SaveEmployeeStatutoryProfileDto
 				{
@@ -155,13 +152,11 @@ public class EsiPayrollWorkflowPostgres_Tests
 				await RequireSuccess(registrationResponse);
 				(await registrationResponse.Content.ReadFromJsonAsync<EmployeeStatutoryProfileDto>(JsonOptions))!.EffectiveMonth
 					.ShouldBe(LaterMonth.AddMonths(1).ToString("yyyy-MM"));
-				// The registration write advances the input revision; validate finalization after it commits.
 				var stale = await Should.ThrowAsync<BusinessException>(() => FinalizeDraftAsync(earlierDraftId).WaitAsync(TimeSpan.FromSeconds(45)));
 				stale.Code.ShouldBe(HRErrorCodes.PayrollPreviewStale);
 				var running = await start.WaitAsync(TimeSpan.FromSeconds(45));
 				await ExecuteAsync(running.Id);
 
-				// Recalculate and review before issuing the earlier slip against the new revision.
 				var earlier = await CalculateAsync(EarlierMonth);
 				await ReviewAsync(earlier.Id, employee, EarlierMonth);
 				(await FinalizeDraftAsync(earlierDraftId)).Status.ShouldBe(SalarySlipStatus.Finalized);
@@ -203,7 +198,7 @@ public class EsiPayrollWorkflowPostgres_Tests
 				var application = JsonSerializer.Deserialize<PayrollStatutoryApplication>(row.StatutoryApplicationJson!, JsonOptions)!;
 				application.EmployeeStateInsurance.AppliedEmployeeAmount.ShouldBe(0);
 				application.EmployeeStateInsurance.AppliedEmployerAmount.ShouldBe(0);
-				row.TotalDeduction.ShouldBe(200); // Professional tax remains independently applied.
+				row.TotalDeduction.ShouldBe(200);
 				row.GrossSalary.ShouldBe(20000);
 				row.IsLocked.ShouldBeFalse();
 			}

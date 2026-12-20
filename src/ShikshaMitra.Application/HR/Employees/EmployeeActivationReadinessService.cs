@@ -57,8 +57,6 @@ public class EmployeeActivationReadinessService(
 		if (resolution.Context is not { } context)
 			return resolution.Warnings.ToList();
 
-		// Re-evaluate coverage from agreed earnings and current registration facts.
-		// The salary snapshot may have been saved while registration was pending or ESIC was off.
 		var earnings = await lineRepository.GetListAsync(x => x.RevisionId == revision.Id && x.IsEarning);
 		var wages = earnings.Select(line => new StatutoryWageLine(line.ComponentId ?? line.Id, line.Name, line.Amount,
 			context.ComponentTreatments.GetValueOrDefault(line.ComponentId ?? line.Id, StatutoryWageTreatment.Unclassified))).ToList();

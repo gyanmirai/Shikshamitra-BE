@@ -9,10 +9,8 @@ namespace ShikshaMitra.HR.Payroll.Services;
 public sealed record GrossEarningRule(Guid ComponentId, bool IsBasic,
 	SalaryTemplateFormulaType FormulaType, decimal? Value, Guid? BasisComponentId = null);
 
-/// <summary>Evaluates earning dependencies before assigning whole paise, preserving regular gross.</summary>
 public static class GrossEarningAllocation
 {
-	// Decimal arithmetic can leave a residue below financial precision in long dependency chains.
 	private const decimal ArithmeticTolerance = 0.000000000000000001m;
 	public static decimal Money(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 
@@ -65,7 +63,6 @@ public static class GrossEarningAllocation
 		var allocated = values.Values.Sum();
 		if (Math.Abs(gross - allocated) > ArithmeticTolerance)
 		{
-			// Solver probes explore the target function; only a strict allocation can become a result.
 			if (allowUnallocatedProbe) return values.ToDictionary(x => x.Key, x => Money(x.Value));
 			throw AllocationError(gross, allocated, HRErrorCodes.SalaryTemplateAllocationMismatch);
 		}

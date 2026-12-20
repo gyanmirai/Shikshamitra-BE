@@ -11,10 +11,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// API-level tests for the employee additional details endpoints.
-/// Validates HTTP pipeline, auth, and response contracts for GET/PUT /api/employees/{id}/additional-info.
-/// </summary>
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
 public class AdditionalInfoApi_Tests : ShikshaMitraApiTestBase

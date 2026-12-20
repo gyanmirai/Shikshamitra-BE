@@ -112,7 +112,6 @@ public partial class PayrollSnapshotRefresher(
 			preserveReviewedSnapshots, reportProgress, beforePersist);
 	}
 
-	/// <summary>Reuses payroll computation without modifying the issued snapshot or system adjustments.</summary>
 	internal async Task<RunPayrollItem> CalculateCorrectionAsync(Guid employeeId, string monthYear,
 		Guid? academicYearId, IReadOnlyCollection<EmployeeAttendance> attendance)
 	{

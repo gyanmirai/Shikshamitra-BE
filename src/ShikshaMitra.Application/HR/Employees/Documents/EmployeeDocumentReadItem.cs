@@ -3,7 +3,6 @@ using System.Linq;
 
 namespace ShikshaMitra.HR.Employees.Documents;
 
-/// <summary>Read-only metadata. Selecting scalar columns avoids materializing the employee aggregate.</summary>
 public sealed class EmployeeDocumentReadItem
 {
 	public Guid Id { get; init; }

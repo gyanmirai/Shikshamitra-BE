@@ -38,7 +38,6 @@ public sealed class EfCoreHrSetupReadinessStore(
 	public async Task RecordAsync(Guid academicYearId, Guid revision, bool isReady, DateTime checkedAtUtc, DateTime validUntilUtc)
 	{
 		var tenantId = TenantId;
-		// Acquire the same tenant lock as configuration writes, after all expensive checks have finished.
 		using var unit = unitOfWork.Begin(requiresNew: true, isTransactional: true);
 		var db = await provider.GetDbContextAsync();
 		await db.Database.ExecuteSqlInterpolatedAsync($"""

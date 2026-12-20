@@ -5,7 +5,6 @@ namespace ShikshaMitra.HR.Reports;
 
 internal sealed partial class HrReportingWorkbook
 {
-	// Static SpreadsheetML relationships and formatting only. All user data goes through XmlWriter.
 	private static void WritePackage(ZipArchive archive)
 	{
 		Write("[Content_Types].xml", """

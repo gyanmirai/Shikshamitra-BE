@@ -11,7 +11,6 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
 public sealed record PayrollDocumentSchool(string Name, string Address);
 
-// Document callers enforce payroll permission and employee scope before resolving school details.
 [RemoteService(false)]
 public class PayrollDocumentSchoolService(ITenantRepository tenants, SchoolIdentityDocumentService identity) : ApplicationService
 {

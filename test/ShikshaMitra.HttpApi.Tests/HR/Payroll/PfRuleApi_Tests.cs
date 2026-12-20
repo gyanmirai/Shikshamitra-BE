@@ -256,7 +256,6 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 		var secondCreated = await secondResponse.Content.ReadFromJsonAsync<PfRuleCreateResponseDto>(JsonOptions);
 		secondCreated.ShouldNotBeNull();
 
-		// Try to rename the second to the first's name
 		var updateDto = new CreateUpdateProvidentFundDto
 		{
 			Name = existingName,

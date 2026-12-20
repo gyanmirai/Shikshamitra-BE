@@ -77,7 +77,6 @@ internal static class PayslipSettlementProjection
 		target.TotalDeduction = (double)target.DeductionComponents.Sum(x => Money(x.Amount));
 		target.NetPay = (double)(target.EarningComponents.Sum(x => Money(x.Amount)) - Money(target.TotalDeduction));
 		target.EmployerContributionTotal = (double)target.EmployerContributions.Sum(x => Money(x.Amount));
-		// Recoveries/refunds are cash settlements, not new earned wages or new employer costs.
 		target.EmployerCost = (double)(beforeCost + sourceEarnings + differences.Where(x => x.Kind == "EMPLOYER").Sum(x => x.Amount));
 		if (Money(target.NetPay) != beforeNet + sourceEarnings - sourceDeductions || target.NetPay < 0)
 			throw new BusinessException(HRErrorCodes.PayslipSettlementInvalid).WithData("reason", "Settlement cannot reconcile within the selected payroll.");
@@ -104,7 +103,6 @@ internal static class PayslipSettlementProjection
 					throw new BusinessException(HRErrorCodes.PayslipSettlementInvalid).WithData("reason", "The selected payroll has earnings without a verified wage-recovery classification. Resolve wage classifications before recovery.");
 			}
 		}
-		// Code on Wages s2(y): the listed exclusions cannot reduce wages below half these regular payments.
 		return Math.Max(included, (included + excluded) / 2m);
 	}
 	private static decimal Money(double amount) => Math.Round((decimal)amount, 2, MidpointRounding.AwayFromZero);

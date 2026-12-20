@@ -89,7 +89,6 @@ public partial class HrPolicyAssignmentResolver(
 		var targetKeys = targets.Select(x => x.TargetKey).Distinct().ToList();
 		var candidates = await ReadCandidatesAsync(academicYearId, date, targetKeys, cancellationToken);
 
-		// Overlay a detached draft without changing the persisted candidates or the resolution algorithm.
 		if (replacedAssignmentId.HasValue)
 			candidates = candidates.Where(x => x.Id != replacedAssignmentId.Value).ToList();
 		if (proposedAssignment != null)

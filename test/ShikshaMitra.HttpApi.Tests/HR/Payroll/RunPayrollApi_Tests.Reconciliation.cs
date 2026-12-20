@@ -39,7 +39,6 @@ public partial class RunPayrollApi_Tests
 			item.PayableDays.ShouldBe(1d);
 			item.BasisDays.ShouldBeGreaterThan(0);
 
-			// One paid day under the school calendar. The adjustment is outside the PF wage base.
 			var regular = Math.Round(monthlyGross / (decimal)item.BasisDays, 2, MidpointRounding.AwayFromZero);
 			var staffPf = Math.Round(regular * 0.12m, 0, MidpointRounding.AwayFromZero);
 			var takeHome = (double)(regular + credit - staffPf);
@@ -47,7 +46,6 @@ public partial class RunPayrollApi_Tests
 			item.TotalDeduction.ShouldBe((double)staffPf);
 			item.NetPay.ShouldBe(takeHome);
 
-			// Includes receipt lookup, identical retry and rejection of conflicting key reuse.
 			await ReviewAndLockPayrollAsync(staff.Id, month);
 			var issued = await GetSalarySlipResponseAsync(staff.Id, slipMonth);
 			issued.AdditionalEarnings.ShouldBe(credit);

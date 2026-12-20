@@ -57,7 +57,6 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 		var mode = RequireEnabledMode(setting, tenantId);
 		if (writing)
 		{
-			// Check current availability, identity, and scope after waiting for any preceding write.
 			await writeLock.AcquireAsync(tenantId);
 			mode = RequireEnabledMode(setting, tenantId);
 		}
@@ -76,7 +75,6 @@ public class TeacherPerformancePilotAccess(IConfiguration configuration, IHostEn
 			(await employees.GetQueryableAsync()).Where(x => x.TenantId == tenantId &&
 				x.UserId == userId && x.EmployeeStatusType == EmployeeStatusType.Active)
 				.Select(x => (Guid?)x.Id).Take(2));
-		// Deny ambiguous links before deriving operator or self-service access.
 		if (activeEmployeeIds.Count > 1) throw new AbpAuthorizationException();
 		return new TeacherPilotActor(tenantId, userId, activeEmployeeIds.FirstOrDefault(), mode, setting.GetValue("Coaching", true),
 			setting.GetValue("Cpd", true), grants, scope);

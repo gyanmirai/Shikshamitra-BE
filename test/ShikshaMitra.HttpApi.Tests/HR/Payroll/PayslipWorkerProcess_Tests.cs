@@ -46,7 +46,6 @@ public class PayslipWorkerProcessSeedFactory : PayslipPostgresTestFactory
 {
 	protected override string ConnectionVariable => "PAYROLL_PROCESS_TEST_POSTGRES";
 }
-// A worker restart must attach to persisted state without recreating tables or reseeding grants.
 public class PayslipWorkerAttachFactory : PayslipPostgresTestFactory
 {
 	protected override bool InitializeTestData => false;
@@ -71,7 +70,7 @@ public class PayslipWorkerAttachFactory : PayslipPostgresTestFactory
 			var directory = Environment.GetEnvironmentVariable("PAYSLIP_WORKER_CHILD_ARTIFACTS")!;
 			await File.WriteAllTextAsync(Path.Combine(directory, "smtp-entered"), Environment.ProcessId.ToString());
 			if (Environment.GetEnvironmentVariable("PAYSLIP_WORKER_CHILD_MODE") == "interrupt")
-				await Task.Delay(TimeSpan.FromMinutes(5)); // Parent terminates this process after the persisted claim.
+				await Task.Delay(TimeSpan.FromMinutes(5));
 			using var bytes = new MemoryStream();
 			await message.Attachments[0].ContentStream.CopyToAsync(bytes);
 			await File.WriteAllBytesAsync(Path.Combine(directory, "captured.pdf"), bytes.ToArray());
@@ -142,7 +141,6 @@ public class PayslipWorkerProcess_Tests
 		File.Exists(Path.Combine(interrupted, "captured.pdf")).ShouldBeFalse();
 		var historyUrl = $"/api/payroll/payslip-deliveries?salarySlipId={document.SalarySlipId}";
 		(await api.GetFromJsonAsync<List<PayslipDeliveryDto>>(historyUrl, json))!.Single().Status.ShouldBe("PROCESSING");
-		// Simulate expiry of the 30-minute lease; this is not a substitute for process termination.
 		await using (var connection = new NpgsqlConnection(Environment.GetEnvironmentVariable("PAYROLL_PROCESS_TEST_POSTGRES")))
 		{
 			await connection.OpenAsync();
@@ -157,7 +155,7 @@ public class PayslipWorkerProcess_Tests
 		File.Exists(Path.Combine(recovered, "smtp-entered")).ShouldBeFalse();
 		(await File.ReadAllTextAsync(Path.Combine(interrupted, "worker-pid"))).ShouldNotBe(
 			await File.ReadAllTextAsync(Path.Combine(recovered, "worker-pid")));
-		var retry = await QueueAsync(); // Deliberate new request after the uncertain result.
+		var retry = await QueueAsync();
 		var accepted = Path.Combine(root, "accepted");
 		await FinishChildAsync(StartChild(retry.Id, "capture", accepted));
 		Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(accepted, "captured.pdf")))).ShouldBe(document.Sha256);

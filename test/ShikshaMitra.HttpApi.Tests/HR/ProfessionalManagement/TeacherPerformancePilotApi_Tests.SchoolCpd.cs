@@ -109,8 +109,6 @@ public partial class TeacherPerformancePilotApi_Tests
 		using var forbiddenExport = await teacher.GetAsync($"{SchoolCpdRoot}/periods/{cbse.Id}/inspection.xlsx");
 		forbiddenExport.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using var foreignExport = await foreign.GetAsync($"{SchoolCpdRoot}/periods/{cbse.Id}/inspection.xlsx");
-		// This operator has worksheet access in a different school.
-		// A foreign period is indistinguishable from an absent period.
 		foreignExport.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		using var missing = await foreign.GetAsync($"{SchoolCpdRoot}/periods/{Guid.NewGuid()}/inspection.xlsx");
 		missing.StatusCode.ShouldBe(foreignExport.StatusCode);

@@ -59,7 +59,6 @@ public class HRDashboardOperationalReader(
 		{
 			var state = await ReadSectionAsync("attendance", async () =>
 			{
-				// The overview needs classified counts, so staff-table stages, shifts, and rows can stay in the staff endpoint.
 				var daysBeforeDate = Math.Min(6, date.DayNumber);
 				var firstDay = date.AddDays(-daysBeforeDate);
 				var employeesInWindow = employees?.Where(x => x.IsEligible(firstDay, date)).ToList()

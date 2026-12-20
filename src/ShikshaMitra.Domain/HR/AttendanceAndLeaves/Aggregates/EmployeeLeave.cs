@@ -11,10 +11,6 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
 	public Guid? TenantId { get; private set; }
 
-	/// <summary>
-	/// Stable, auto-increment public ID used for API routes and display.
-	/// DB-generated identity to ensure uniqueness and scalability.
-	/// </summary>
 	public int PublicId { get; private set; }
 
 	public Guid EmployeeId { get; private set; }
@@ -33,13 +29,12 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public string? Description { get; private set; }
 	public string? RejectionReason { get; private set; }
 	public Employee? Employee { get; private set; }
-	public LeavePolicy? LeavePolicy { get; private set; } // Navigation property
+	public LeavePolicy? LeavePolicy { get; private set; }
 	public LeavePolicyRule? LeavePolicyRule { get; private set; }
 
-	// Attachment
 	public byte[]? Attachment { get; set; }
 
-	private EmployeeLeave() { } // For ORM
+	private EmployeeLeave() { }
 
 	internal EmployeeLeave(
 		Guid id,
@@ -93,11 +88,6 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		return this;
 	}
 
-	/// <summary>
-	/// Soft-cancel: transitions to Cancelled status with audit retention.
-	/// Only allowed from Pending or Reviewed states unless the application workflow
-	/// explicitly permits approved-leave cancellation.
-	/// </summary>
 	internal EmployeeLeave Cancel(bool allowApproved = false)
 	{
 		if (Status == EmployeeLeaveStatusType.Approved && allowApproved)
@@ -115,7 +105,6 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		return this;
 	}
 
-	/// <summary>Factory method to create EmployeeLeave with proper initialization.</summary>
 	public static EmployeeLeave Create(
 		Guid id,
 		Guid? tenantId,

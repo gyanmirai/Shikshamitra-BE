@@ -2,9 +2,6 @@ using System;
 
 namespace ShikshaMitra.HR.Events;
 
-/// <summary>
-/// Distributed event raised when payroll is locked for a period.
-/// </summary>
 public class PayrollLockedEto
 {
 	public int Month { get; set; }

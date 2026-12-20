@@ -42,7 +42,6 @@ public static partial class HrTableExportProjection
 			_ => Get(field)
 		};
 
-		// Resolve nested fields without creating a string array for every exported cell.
 		private object? Get(ReadOnlySpan<char> path)
 		{
 			var value = _row;

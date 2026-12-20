@@ -1,8 +1,5 @@
 ﻿namespace ShikshaMitra.HR.Payroll.SalarySlips;
 
-/// <summary>
-/// DTO for salary slip line item (earning or deduction).
-/// </summary>
 public class SalarySlipLineItemDto
 {
 	public System.Guid? ComponentId { get; set; }

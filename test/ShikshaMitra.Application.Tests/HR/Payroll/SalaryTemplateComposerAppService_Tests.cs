@@ -103,7 +103,7 @@ public class SalaryTemplateComposerAppService_Tests
 				var earning = data.RootElement.EnumerateArray().ShouldHaveSingleItem();
 				earning.GetProperty("componentId").GetGuid().ShouldBe(hra.Id);
 				earning.GetProperty("name").GetString().ShouldBe("Synthetic HRA");
-				earning.EnumerateObject().Count().ShouldBe(2); // No salary amounts or raw diagnostic text.
+				earning.EnumerateObject().Count().ShouldBe(2);
 			}
 			input.EffectiveMonth = new(2026, 11, 1);
 			(await _appService.PreviewAsync(input)).Calculation.EmployeeStateInsurance.CanCalculate.ShouldBeTrue();
@@ -242,7 +242,6 @@ public class SalaryTemplateComposerAppService_Tests
 				.Code.ShouldBe("HR:Payroll:SalaryTemplateRequiresOneBasic");
 			(await _appService.GetListAsync()).Items.ShouldBeEmpty();
 
-			// Payroll purpose is explicit metadata on the template rule, independent of its display name.
 			input.Rules[0].SemanticType = "BASIC";
 			var preview = await AttachPreviewAsync(input, sampleMonthlyAmount: 50000m);
 			preview.Calculation.BasicSalary.ShouldBe(50000m);

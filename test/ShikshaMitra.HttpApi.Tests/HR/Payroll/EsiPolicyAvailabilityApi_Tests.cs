@@ -20,7 +20,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
-// Each scenario owns its synthetic database. No tenant connection is used.
 [Collection(ApiTestCollection.Name)]
 public class EsiPolicyAvailabilityApi_Tests
 {
@@ -96,7 +95,6 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 					10000m, 10000m, 10000m, 9900m, 10400m, null, null, null, null, "IN-GJ", "{}");
 				if (external) revision.SetEsiAssignment(EsiManagement.External, null, "External provider");
 				else if (policy.HasValue) revision.SetEsiAssignment(EsiManagement.InPlatform, policy, null);
-				// A null in-platform ID represents a legacy unassigned revision.
 				revision.MakeEffective(Guid.Parse(TestAuthHandler.TestUserId), DateTime.UtcNow);
 				await revisions.InsertAsync(revision);
 				await services.GetRequiredService<IRepository<EmployeeCompensationRevisionLine, Guid>>().InsertAsync(
@@ -129,7 +127,6 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 			EffectiveMonth = "2026-12", Enabled = true, ConcurrencyStamp = settings.Current!.ConcurrencyStamp,
 			IdempotencyKey = Guid.NewGuid() });
 		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
-		// The school rule endpoint still requires the actual default.
 		var school = await Client.GetAsync(Url + "/rule?effectiveOn=2026-12-01");
 		school.IsSuccessStatusCode.ShouldBeFalse();
 		(await school.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EsiPolicyNotEffective);

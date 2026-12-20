@@ -9,9 +9,6 @@ namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
 public partial class LeaveManagementController
 {
-	/// <summary>
-	/// Approve a pending (or reviewed) leave request
-	/// </summary>
 	[HttpPatch("{id:guid}/approve")]
 	[ProducesResponseType(typeof(LeaveActionResponse), StatusCodes.Status200OK)]
 	public virtual async Task<LeaveActionResponse> ApproveAsync(
@@ -22,9 +19,6 @@ public partial class LeaveManagementController
 		return LeaveManagementContractMapper.ToActionResponse(result);
 	}
 
-	/// <summary>
-	/// Reject a pending (or reviewed) leave request
-	/// </summary>
 	[HttpPatch("{id:guid}/reject")]
 	[ProducesResponseType(typeof(LeaveActionResponse), StatusCodes.Status200OK)]
 	public virtual async Task<LeaveActionResponse> RejectAsync(
@@ -35,9 +29,6 @@ public partial class LeaveManagementController
 		return LeaveManagementContractMapper.ToActionResponse(result);
 	}
 
-	/// <summary>
-	/// Cancel leave request (soft delete)
-	/// </summary>
 	[HttpDelete("{id:guid}")]
 	[ProducesResponseType(typeof(LeaveRequestDeleteResponse), StatusCodes.Status200OK)]
 	public virtual async Task<LeaveRequestDeleteResponse> DeleteAsync([FromRoute, Required] Guid id)
@@ -46,9 +37,6 @@ public partial class LeaveManagementController
 		return LeaveManagementContractMapper.ToDeleteResponse(deleted);
 	}
 
-	/// <summary>
-	/// Cancel own leave request.
-	/// </summary>
 	[HttpDelete("my/{id:guid}")]
 	[ProducesResponseType(typeof(LeaveRequestDeleteResponse), StatusCodes.Status200OK)]
 	public virtual async Task<LeaveRequestDeleteResponse> DeleteMyAsync([FromRoute, Required] Guid id)

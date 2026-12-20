@@ -5,9 +5,6 @@ using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace ShikshaMitra.Employees;
 
-/// <summary>
-/// EF Core configuration for EmployeeFamilyMember entity
-/// </summary>
 public class EmployeeFamilyMemberConfiguration : IEntityTypeConfiguration<EmployeeFamilyMember>
 {
 	public void Configure(EntityTypeBuilder<EmployeeFamilyMember> builder)
@@ -20,10 +17,9 @@ public class EmployeeFamilyMemberConfiguration : IEntityTypeConfiguration<Employ
 		builder.HasOne(fm => fm.Employee)
 			.WithMany(e => e.FamilyMembers)
 			.HasForeignKey(fm => fm.EmployeeId)
-			.OnDelete(DeleteBehavior.Cascade) // When employee is deleted, family members are deleted
+			.OnDelete(DeleteBehavior.Cascade)
 			.IsRequired();
 
-		// Configure property constraints
 		builder.Property(fm => fm.RelationType)
 			.IsRequired();
 
@@ -63,12 +59,10 @@ public class EmployeeFamilyMemberConfiguration : IEntityTypeConfiguration<Employ
 		builder.Property(fm => fm.PinCode)
 			.HasMaxLength(10);
 
-		// Create composite unique index to ensure one record per employee per relation type
 		builder.HasIndex(fm => new { fm.EmployeeId, fm.RelationType })
 			.IsUnique()
 			.HasDatabaseName("IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique");
 
-		// Index for querying by employee
 		builder.HasIndex(fm => fm.EmployeeId)
 			.HasDatabaseName("IX_EmployeeFamilyMembers_EmployeeId");
 	}

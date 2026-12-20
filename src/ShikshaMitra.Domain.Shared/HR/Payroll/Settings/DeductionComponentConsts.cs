@@ -1,8 +1,5 @@
 namespace ShikshaMitra.HR.Payroll.Settings;
 
-/// <summary>
-/// Constants for DeductionComponent entity
-/// </summary>
 public static class DeductionComponentConsts
 {
 	public const int MaxNameLength = 200;

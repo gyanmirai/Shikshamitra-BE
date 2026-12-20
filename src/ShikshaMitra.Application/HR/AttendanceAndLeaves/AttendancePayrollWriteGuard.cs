@@ -13,7 +13,6 @@ public class AttendancePayrollWriteGuard(
 {
 	public async Task EnsureEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance)
 	{
-		// Serialize the check with payroll issuance and the attendance write in this unit of work.
 		await payrollFence.LockAsync();
 		await EnsureEditableUnderFenceAsync(attendance);
 	}

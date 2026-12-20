@@ -97,7 +97,6 @@ public class PayslipDeliveryActor_Tests
 			using (tenant.Change(EsiPayrollWorkflowScenario.Tenant))
 			using (var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
 			{
-				// Deliberately inconsistent audit IDs exercise fail-closed name resolution only.
 				var attempts = services.GetRequiredService<IRepository<PayslipDelivery, Guid>>();
 				foreach (var (id, requester) in new[] { (namedAttempt, namedActor), (foreignAttempt, foreignActor), (missingAttempt, missingActor) })
 					await attempts.InsertAsync(new PayslipDelivery(id, tenant.Id, document.Id, employee.Id,
@@ -106,7 +105,6 @@ public class PayslipDeliveryActor_Tests
 			}
 		}
 
-		// Assert the real HTTP response before any production change, not a DTO with a manufactured name.
 		automatic.TryGetProperty("requestedByDisplayName", out var initialName).ShouldBeTrue("Delivery history must expose a readable same-tenant requester.");
 		initialName.GetString().ShouldBe(expectedName);
 		var request = new SendPayslipDto { DocumentId = document.Id, IdempotencyKey = Guid.NewGuid() };

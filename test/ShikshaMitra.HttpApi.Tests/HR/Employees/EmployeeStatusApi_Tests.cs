@@ -22,7 +22,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
 
-// Employee activation tests depend on seeded payroll configuration that other suites change.
 public sealed class EmployeeStatusApiTestFactory : ShikshaMitraApiTestFactory
 {
 }

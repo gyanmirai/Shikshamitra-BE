@@ -36,7 +36,6 @@ public partial class AppraisalAppService
 			var totals = new Dictionary<string, (int Count, long Sum)>(StringComparer.OrdinalIgnoreCase);
 			var summaries = new List<ReportRow>();
 			int plans = 0, completedPlans = 0;
-			// Bound the lifetime of evidence and feedback text. Neither crosses the reporting boundary.
 			const int batch = 250;
 			while (true)
 			{

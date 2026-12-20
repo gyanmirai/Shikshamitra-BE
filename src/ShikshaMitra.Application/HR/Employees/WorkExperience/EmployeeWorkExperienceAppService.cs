@@ -19,7 +19,6 @@ public class EmployeeWorkExperienceAppService(
 	IEmployeeAuthorizationService employeeAuthorizationService)
 	: ApplicationService, IEmployeeWorkExperienceAppService
 {
-	/// <inheritdoc />
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
 	public async Task<List<WorkExperienceContract>> GetAsync(Guid employeeId)
 	{
@@ -33,7 +32,6 @@ public class EmployeeWorkExperienceAppService(
 			.ToList();
 	}
 
-	/// <inheritdoc />
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
 	public async Task UpsertAsync(Guid employeeId, List<WorkExperienceContract> input)
 	{

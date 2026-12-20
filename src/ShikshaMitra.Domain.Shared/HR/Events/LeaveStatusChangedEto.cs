@@ -2,9 +2,6 @@ using System;
 
 namespace ShikshaMitra.HR.Events;
 
-/// <summary>
-/// Distributed event raised when a leave request status changes.
-/// </summary>
 public class LeaveStatusChangedEto
 {
 	public Guid LeaveId { get; set; }

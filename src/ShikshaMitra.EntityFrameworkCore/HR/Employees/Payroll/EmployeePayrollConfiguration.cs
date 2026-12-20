@@ -15,16 +15,13 @@ public class EmployeePayrollDetailsConfiguration : IEntityTypeConfiguration<Empl
 
 		builder.HasKey(x => x.Id);
 
-		// Foreign key to Employee
 		builder.HasOne(x => x.Employee)
 			.WithOne()
 			.HasForeignKey<EmployeePayrollDetails>(x => x.EmployeeId)
 			.OnDelete(DeleteBehavior.Cascade);
 
-		// Index for fast lookup by EmployeeId
 		builder.HasIndex(x => x.EmployeeId).IsUnique();
 
-		// Column configurations
 		builder.Property(x => x.BankName).HasMaxLength(200);
 		builder.Property(x => x.BranchName).HasMaxLength(200);
 		builder.Property(x => x.AccountHolderName).HasMaxLength(200);
@@ -50,17 +47,14 @@ public class EmployeePayrollComponentConfiguration : IEntityTypeConfiguration<Em
 
 		builder.HasKey(x => x.Id);
 
-		// Foreign key to Employee
 		builder.HasOne(x => x.Employee)
 			.WithMany()
 			.HasForeignKey(x => x.EmployeeId)
 			.OnDelete(DeleteBehavior.Cascade);
 
-		// Indexes for fast queries
 		builder.HasIndex(x => x.EmployeeId);
 		builder.HasIndex(x => new { x.EmployeeId, x.IsEarning });
 
-		// Column configurations
 		builder.Property(x => x.Name).IsRequired().HasMaxLength(100);
 		builder.Property(x => x.ComponentId);
 		builder.Property(x => x.Description).HasMaxLength(255);

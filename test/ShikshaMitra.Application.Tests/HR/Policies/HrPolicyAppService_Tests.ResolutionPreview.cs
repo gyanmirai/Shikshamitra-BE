@@ -60,7 +60,6 @@ public partial class HrPolicyAppService_Tests
 		var id = Guid.NewGuid();
 		var user = new IdentityUser(id, $"synthetic-policy-preview-{id:N}", $"policy-preview-{id:N}@example.invalid", _currentTenant.Id);
 		var manager = GetRequiredService<IdentityUserManager>();
-		// Synthetic test identity only: no password, token, email or usable login is created.
 		(await manager.CreateAsync(user)).Succeeded.ShouldBeTrue();
 		if (isAdministrator)
 		{

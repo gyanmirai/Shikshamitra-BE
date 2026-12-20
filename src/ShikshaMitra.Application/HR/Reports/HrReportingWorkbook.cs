@@ -10,8 +10,6 @@ using ClosedXML.Excel;
 
 namespace ShikshaMitra.HR.Reports;
 
-// Write worksheet XML directly into the compressed package. Only the captured rows and
-// final file need to be retained, without a second workbook-sized object graph.
 internal sealed partial class HrReportingWorkbook(XmlWriter sheet, List<string> escapedStrings)
 {
 	private const string Ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";

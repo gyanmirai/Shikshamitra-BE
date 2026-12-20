@@ -126,7 +126,6 @@ public class CalendarItemDetailsService(
 			}
 			catch
 			{
-				// Missing groups should not block the calendar-detail response.
 			}
 		}
 

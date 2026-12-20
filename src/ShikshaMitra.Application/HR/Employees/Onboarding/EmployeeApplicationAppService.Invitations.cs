@@ -59,7 +59,6 @@ public partial class EmployeeApplicationAppService
 				using var insertionUnitOfWork = unitOfWorkManager.Begin(
 					new AbpUnitOfWorkOptions { IsTransactional = true },
 					requiresNew: true);
-				// Check after acquiring the lock, in the transaction that commits this invitation.
 				using var tenantFilter = dataFilter.Enable<IMultiTenant>();
 				await invitationWriteLock.AcquireAsync(normalizedEmail);
 				await EnsureInviteEmailAvailableAsync(normalizedEmail);

@@ -30,7 +30,6 @@ public class AttendanceImportConfirmWorkflow(
 {
 	public async Task<AttendanceImportConfirmResponseDto> ConfirmAsync(AttendanceImportConfirmRequestDto input)
 	{
-		// Keep all confirmation reads tenant-filtered even inside a broader background unit of work.
 		using var tenantFilter = DataFilter.Enable<IMultiTenant>();
 		var userId = CurrentUser.Id
 			?? throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
@@ -42,7 +41,6 @@ public class AttendanceImportConfirmWorkflow(
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewExpired);
 		}
 
-		// Preview payloads live in distributed cache, so ABP query filters cannot enforce this ownership boundary.
 		if (cached.UserId != userId || cached.TenantId != CurrentTenant.Id)
 		{
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);

@@ -11,9 +11,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employee employment status (Active / Inactive / Left / Retired).
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -31,9 +28,6 @@ public class EmployeeStatusController(IEmployeeStatusAppService employeeStatusAp
 		return EmployeeStatusContractMapper.ToResponse(result);
 	}
 
-	/// <summary>
-	/// Check whether an employee can be moved to a non-active status.
-	/// </summary>
 	[HttpGet("{employeeId}/status-deactivation-check")]
 	[ProducesResponseType(typeof(EmployeeStatusDeactivationCheckResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -45,9 +39,6 @@ public class EmployeeStatusController(IEmployeeStatusAppService employeeStatusAp
 		return EmployeeStatusContractMapper.ToResponse(result);
 	}
 
-	/// <summary>
-	/// Change employee status. Idempotent: same status returns 200 without persisting or publishing an event.
-	/// </summary>
 	[HttpPut("{employeeId}/status")]
 	[ProducesResponseType(typeof(EmployeeStatusUpdateResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status400BadRequest)]

@@ -28,13 +28,11 @@ public class HrOperationalTableQueryAppService(HrTableExportSources sources, IUn
 		{
 			var source = query["dataSource"]?.ToString();
 			if (source is not ("payroll_statement" or "payroll_register")) throw HrReportingEngine.Invalid("Choose a salary statement or payroll register.");
-			// Keep exactly the selected report fields, validated against its source catalog by the reader.
 			ids = query["columns"]?.Deserialize<string[]>() ?? [];
 		}
 		var input = new HrTableExportRequest { Table = request.Table, Query = JsonSerializer.SerializeToElement(query),
 			Columns = ids.Select(id => new HrTableExportColumn { Id = id, Label = id }).ToList() };
 		HrTableExportSources.Validate(input);
-		// All pages use a single snapshot; filters/count/sort precede response pagination.
 		using var snapshot = uows.Begin(new AbpUnitOfWorkOptions { IsTransactional = true, IsolationLevel = IsolationLevel.Serializable }, requiresNew: true);
 		var page = await sources.ReadAsync(input, request.Offset, request.Size, capturePopulation: true);
 		await snapshot.CompleteAsync();

@@ -1,24 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
-using ShikshaMitra.Constants.Permissions;
-using ShikshaMitra.Common;
-using ShikshaMitra.HR.Audit;
-using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.ProfessionalManagement;
-using ShikshaMitra.Security.UserScope;
-using ShikshaMitra.TenantSettings.AcademicYears;
-using ShikshaMitra.TenantSettings.EducationBoards;
 using Volo.Abp;
-using Volo.Abp.Application.Services;
 using Volo.Abp.Authorization;
-using Volo.Abp.BackgroundJobs;
-using Volo.Abp.BlobStoring;
-using Volo.Abp.Domain.Repositories;
-using Volo.Abp.SettingManagement;
 
 namespace ShikshaMitra.HR.Reports;
 
@@ -32,16 +17,17 @@ public partial class HrReportingWorkspaceAppService
 		var query = (await runs.GetQueryableAsync()).Where(x => x.OwnerUserId == user && !x.DataSource.StartsWith("table:") && x.TemplateId != "preview-export").OrderByDescending(x => x.CreationTime).ThenByDescending(x => x.Id);
 		if (criteria?.HasCriteria != true)
 		{
-			var visible = new List<HrReportRunDto>(); var seen = 0;
+			var visible = new List<HrReportRunDto>();
+			var seen = 0;
 			for (var offset = 0; ; offset += 100)
 			{
 				var batch = await AsyncExecuter.ToListAsync(query.Skip(offset).Take(100));
 				foreach (var run in batch)
-					if (await CanReadRunAsync(run)) {
-						if (seen++ < skip) continue;
-						visible.Add(Map(run));
-						if (visible.Count > take) return new() { Items = visible.Take(take).ToList(), HasMore = true };
-					}
+				{
+					if (!await CanReadRunAsync(run) || seen++ < skip) continue;
+					visible.Add(Map(run));
+					if (visible.Count > take) return new() { Items = visible.Take(take).ToList(), HasMore = true };
+				}
 				if (batch.Count < 100) return new() { Items = visible, HasMore = false };
 			}
 		}
@@ -51,12 +37,11 @@ public partial class HrReportingWorkspaceAppService
 		var result = new List<HrReportRunDto>();
 		var accessible = 0;
 		foreach (var item in table.Apply(mapped, item => HrReportingHistoryTable.Values(item.Dto)))
-			if (await CanReadRunAsync(item.Run))
-			{
-				if (accessible++ < skip) continue;
-				result.Add(item.Dto);
-				if (result.Count > take) break;
-			}
+		{
+			if (!await CanReadRunAsync(item.Run) || accessible++ < skip) continue;
+			result.Add(item.Dto);
+			if (result.Count > take) break;
+		}
 		return new() { Items = result.Take(take).ToList(), HasMore = result.Count > take };
 	}
 	private async Task<bool> CanReadRunAsync(HrReportRun run)
@@ -80,9 +65,12 @@ public partial class HrReportingWorkspaceAppService
 			var matching = table.Apply(await ReadCapturedRowsAsync(id), row => row).ToList();
 			return new() { TotalCount = matching.Count, Page = page, PageSize = pageSize, Rows = matching.Skip((int)start).Take(pageSize).ToList() };
 		}
-		var firstPage = (int)start / 200; var lastPage = ((int)start + pageSize - 1) / 200;
+		var firstPage = (int)start / HrReportingEngine.StoredPageSize;
+		var lastPage = ((int)start + pageSize - 1) / HrReportingEngine.StoredPageSize;
 		var stored = await AsyncExecuter.ToListAsync((await pages.GetQueryableAsync()).Where(x => x.RunId == id && x.PageNumber >= firstPage && x.PageNumber <= lastPage).OrderBy(x => x.PageNumber));
-		return new() { TotalCount = run.RowCount, Page = page, PageSize = pageSize, Rows = stored.SelectMany(x => JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(x.RowsJson, HrReportingEngine.Json)!).Skip((int)start % 200).Take(pageSize).ToList() };
+		var rows = stored.SelectMany(HrReportingEngine.ReadPage)
+			.Skip((int)start % HrReportingEngine.StoredPageSize).Take(pageSize).ToList();
+		return new() { TotalCount = run.RowCount, Page = page, PageSize = pageSize, Rows = rows };
 	}
 	// Internal application-service contract only. The HTTP controller never exposes this bulk reader.
 	public async Task<List<Dictionary<string, object?>>> GetExportRowsAsync(Guid id, HrReportTableQueryDto criteria)
@@ -96,11 +84,10 @@ public partial class HrReportingWorkspaceAppService
 	{
 		var result = new List<Dictionary<string, object?>>();
 		var query = (await pages.GetQueryableAsync()).Where(x => x.RunId == id);
-		// Bound stored JSON residency while assembling the same maximum population as generation.
 		for (var offset = 0; ; offset += 25)
 		{
 			var chunk = await AsyncExecuter.ToListAsync(query.OrderBy(x => x.PageNumber).Skip(offset).Take(25));
-			foreach (var stored in chunk) result.AddRange(JsonSerializer.Deserialize<List<Dictionary<string, object?>>>(stored.RowsJson, HrReportingEngine.Json)!);
+			foreach (var stored in chunk) result.AddRange(HrReportingEngine.ReadPage(stored));
 			if (result.Count > HrReportingEngine.MaximumPopulation) throw new BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 			if (chunk.Count < 25) break;
 		}

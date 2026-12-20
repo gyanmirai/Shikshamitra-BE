@@ -4,9 +4,6 @@ using Volo.Abp.Application.Services;
 
 namespace ShikshaMitra.HR.Employees.FamilyInfo;
 
-/// <summary>
-/// Application service for managing employee family information.
-/// </summary>
 public interface IEmployeeFamilyInfoAppService : IApplicationService
 {
 	/// <summary>

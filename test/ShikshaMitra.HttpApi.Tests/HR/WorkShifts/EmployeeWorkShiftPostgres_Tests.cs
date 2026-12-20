@@ -52,11 +52,9 @@ public class EmployeeWorkShiftPostgres_Tests
 				await using var reader = await command.ExecuteReaderAsync();
 				var counts = new Dictionary<string, long>();
 				while (await reader.ReadAsync()) counts.Add(reader.GetString(0), reader.GetInt64(1));
-				// Consume detailed reports and the final ROLLBACK before using the connection again.
 				while (await reader.NextResultAsync()) while (await reader.ReadAsync()) { }
 				return counts;
 			}
-			// Reject foreign ownership before any schema or record change is committed.
 			await new NpgsqlCommand("INSERT INTO \"AppEmployees\" VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd','eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee','11111111-1111-1111-1111-111111111111','2026-04-01')", migrationConnection).ExecuteNonQueryAsync();
 			(await ReadSummary())["FOREIGN_TENANT"].ShouldBe(1);
 			var invalid = await Should.ThrowAsync<PostgresException>(() => new NpgsqlCommand(script, migrationConnection).ExecuteNonQueryAsync());
@@ -102,7 +100,6 @@ public class EmployeeWorkShiftPostgres_Tests
     INSERT INTO "HR_EmployeeShiftAssignments" SELECT md5(random()::text)::uuid,"TenantId","EmployeeId","WorkShiftId","EffectiveFrom","EffectiveTo","ShiftName","StartTime","EndTime","Provenance","ExtraProperties","ConcurrencyStamp","CreationTime","CreatorId","LastModificationTime","LastModifierId","IsDeleted","DeleterId","DeletionTime" FROM "HR_EmployeeShiftAssignments";
     """;
 			var error = await Should.ThrowAsync<PostgresException>(() => new NpgsqlCommand(duplicate, sql).ExecuteNonQueryAsync()); error.SqlState.ShouldBe("23P01");
-   // Exercise two writers against the exclusion constraint, including an uncommitted range.
    await new NpgsqlCommand("UPDATE \"HR_EmployeeShiftAssignments\" SET \"EffectiveTo\"=DATE '2026-12-01'",sql).ExecuteNonQueryAsync();
    var concurrentInsert=duplicate.Replace("\"EffectiveFrom\",\"EffectiveTo\"", "DATE '2026-12-01',NULL");
    await using var first=await sql.BeginTransactionAsync();

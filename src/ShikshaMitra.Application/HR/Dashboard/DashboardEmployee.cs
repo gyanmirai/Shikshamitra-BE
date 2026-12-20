@@ -12,7 +12,6 @@ internal sealed record DashboardEmployee(
 	DateOnly? DateOfJoining, DateTime CreationTime, EmployeeStatusType? EmployeeStatusType,
 	DateOnly? StatusEffectiveDate) : IEmployeeGroupCandidate
 {
-	// Group name rules use first and last names, while dashboard display includes the middle name.
 	public string EmployeeName => string.Join(" ", new[] { FirstName, LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
 
 	internal static readonly Expression<Func<Employee, DashboardEmployee>> Projection = employee => new(

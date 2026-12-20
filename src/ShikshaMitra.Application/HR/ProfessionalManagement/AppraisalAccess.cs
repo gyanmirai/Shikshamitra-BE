@@ -70,7 +70,6 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 		if (links.Count != ids.Length) throw new AbpAuthorizationException();
 		var users = links.ToDictionary(e => e.Id, e => e.UserId);
 		var userIds = users.Values.ToArray();
-		// Ambiguous active links anywhere in this school make a named assignment unsafe.
 		if (userIds.Distinct().Count() != ids.Length ||
 			await queryer.CountAsync((await employees.GetQueryableAsync()).Where(e => e.TenantId == actor.TenantId &&
 				e.EmployeeStatusType == EmployeeStatusType.Active && e.UserId.HasValue &&
@@ -80,7 +79,6 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 		if (assignments.Any(a => a.EmployeeId == a.ReviewerId))
 			throw new BusinessException(AppraisalErrors.InvalidInput);
 
-		// Load current active accounts, roles and denials once, while retaining the normal grant providers.
 		var names = (await queryer.ToListAsync((await accounts.GetQueryableAsync())
 			.Where(u => u.TenantId == actor.TenantId && u.IsActive && Enumerable.Contains(userIds, u.Id))
 			.Select(u => new { u.Id, u.UserName }))).ToDictionary(u => u.Id, u => u.UserName);
@@ -101,7 +99,6 @@ public class AppraisalAccess(ICurrentUser currentUser, ICurrentTenant currentTen
 			foreach (var employeeId in assignments.Select(a => a.EmployeeId).Distinct())
 				await RequireGrantAsync(users[employeeId], Permissions.Self);
 
-			// Check the reviewer's own scope once per group, independent of the manager's wider access.
 			foreach (var group in assignments.GroupBy(a => a.ReviewerId))
 			{
 				var reviewer = users[group.Key];

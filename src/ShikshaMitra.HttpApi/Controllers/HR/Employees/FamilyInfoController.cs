@@ -11,9 +11,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employee family information management controller
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -31,9 +28,6 @@ public class FamilyInfoController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
-	/// <summary>
-	/// Create or update employee family information
-	/// </summary>
 	[HttpPut("{employeeId}/family-info")]
 	[ProducesResponseType(StatusCodes.Status204NoContent)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -47,9 +41,6 @@ public class FamilyInfoController : AbpControllerBase
 		return NoContent();
 	}
 
-	/// <summary>
-	/// Get employee family information
-	/// </summary>
 	[HttpGet("{employeeId}/family-info")]
 	[ProducesResponseType(typeof(FamilyInfoResponse), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]

@@ -35,7 +35,7 @@ public class ProfessionalTaxSavePostgres_Tests(ITestOutputHelper output)
 	{
 		private const string Url = "/api/payroll/professional-taxes";
 		private const string OverlapCode = "HR:Payroll:ProfessionalTaxSlabOverlap";
-		private const int FixtureYear = 2020; // The shared test tenant's seed slabs start in 2022.
+		private const int FixtureYear = 2020;
 
 		public async Task RunAsync()
 		{
@@ -67,7 +67,6 @@ public class ProfessionalTaxSavePostgres_Tests(ITestOutputHelper output)
 			using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 			using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 			await scope.ServiceProvider.GetRequiredService<IPayrollInputRevisionStore>().LockAsync();
-			// Both real HTTP requests reach the held fence before either may commit a slab.
 			factory.Barrier.Observe("INSERT INTO \"HR_PayrollInputRevisions\"", count: 2);
 			var stopwatch = Stopwatch.StartNew();
 			var first = firstSave();

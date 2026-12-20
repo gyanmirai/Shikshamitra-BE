@@ -13,7 +13,6 @@ public class HrReportingRunCancellation(IServiceScopeFactory services) : ITransi
 {
 	public async Task EnsureActiveAsync(HrReportRun run)
 	{
-		// A separate read must observe cancellation outside the materialization snapshot.
 		using var scope = services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(run.TenantId);
 		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: false);

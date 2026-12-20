@@ -18,7 +18,6 @@ using H = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR
 
 namespace ShikshaMitra.HR.Payroll;
 
-/// <summary>Real template writes against the existing SQLite fixture retain independent action grants.</summary>
 public class PayrollSettingsActionWorkflow_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
 {
 	[Fact]

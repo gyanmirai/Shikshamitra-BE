@@ -11,9 +11,6 @@ using Volo.Abp.Domain.Services;
 
 namespace ShikshaMitra.HR.Policies;
 
-/// <summary>
-/// Resolves the attendance work calendar without requiring unrelated payroll or leave policies.
-/// </summary>
 public class HrAttendanceWorkCalendarResolver(
 	IRepository<Employee, Guid> employeeRepository,
 	IRepository<AcademicYear, Guid> academicYearRepository,
@@ -49,8 +46,6 @@ public class HrAttendanceWorkCalendarResolver(
 	private Task<T> ReadAsync<T>(string key, Func<Task<T>> load) where T : notnull
 	{
 		if (readBatch == null) return load();
-		// Cache failed configuration reads for this request too. The register can use
-		// its existing holiday fallback without repeating the same database query.
 		if (!readBatch.TryGetValue(key, out var value))
 		{
 			value = load();

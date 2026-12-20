@@ -10,9 +10,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
-/// <summary>
-/// API Controller for managing automated notification settings for attendance.
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/attendance/automated-notifications")]
@@ -26,9 +23,6 @@ public class AutomatedNotificationsController : AbpControllerBase
         _automatedNotificationsAppService = automatedNotificationsAppService;
     }
 
-    /// <summary>
-    /// Get paginated list of automated notification settings.
-    /// </summary>
     [HttpGet]
     [ProducesResponseType(typeof(PagedResultDto<AutomatedNotificationsSettingsDto>), StatusCodes.Status200OK)]
     public virtual async Task<PagedResultDto<AutomatedNotificationsSettingsDto>> GetListAsync([FromQuery] PagedAndSortedResultRequestDto input)
@@ -36,9 +30,6 @@ public class AutomatedNotificationsController : AbpControllerBase
         return await _automatedNotificationsAppService.GetListAsync(input);
     }
 
-    /// <summary>
-    /// Get an automated notification setting by ID.
-    /// </summary>
     [HttpGet("{id}")]
     [ProducesResponseType(typeof(AutomatedNotificationsSettingsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -47,9 +38,6 @@ public class AutomatedNotificationsController : AbpControllerBase
         return await _automatedNotificationsAppService.GetAsync(id);
     }
 
-    /// <summary>
-    /// Create a new automated notification setting.
-    /// </summary>
     [HttpPost]
     [ProducesResponseType(typeof(AutomatedNotificationsSettingsDto), StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -59,9 +47,6 @@ public class AutomatedNotificationsController : AbpControllerBase
         return StatusCode(StatusCodes.Status201Created, result);
     }
 
-    /// <summary>
-    /// Update an existing automated notification setting.
-    /// </summary>
     [HttpPut("{id}")]
     [ProducesResponseType(typeof(AutomatedNotificationsSettingsDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -71,9 +56,6 @@ public class AutomatedNotificationsController : AbpControllerBase
         return await _automatedNotificationsAppService.UpdateAsync(id, input);
     }
 
-    /// <summary>
-    /// Delete an automated notification setting.
-    /// </summary>
     [HttpDelete("{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

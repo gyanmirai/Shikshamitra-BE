@@ -129,7 +129,6 @@ public class PayslipDocumentApi_Tests
 		var historyUrl = $"/api/payroll/payslip-deliveries?salarySlipId={issued.SalarySlipId}";
 		(await client.GetFromJsonAsync<List<PayslipDeliveryDto>>(historyUrl, json))!.Single().Status.ShouldBe("PROVIDER_ACCEPTED");
 
-		// Compare payment instants, regardless of the client offset or server clock kind.
 		var future = DateTimeOffset.UtcNow.AddMinutes(10);
 		foreach (var paidAt in new[] { future, future.ToOffset(TimeSpan.FromHours(5.5)) })
 		{
@@ -188,7 +187,6 @@ public class PayslipDocumentApi_Tests
 		var logs = factory.DeliveryLogger.ReceivedCalls()
 			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
 			.Select(call => call.GetArguments()).ToList();
-		// One committed result per delivery, despite concurrent execution and replay after SMTP failure.
 		var outcomes = logs.Where(args => Equals(args[0], LogLevel.Information)).Select(args => {
 			args[3].ShouldBeNull();
 			return ((IEnumerable<KeyValuePair<string, object?>>)args[2]!).ToDictionary(pair => pair.Key, pair => pair.Value);

@@ -120,8 +120,6 @@ public class PayslipAutomaticDeliveryPermission_Tests
 		var contexts = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
 		var previous = contexts.HttpContext;
 		var context = new DefaultHttpContext();
-		// The established test checker models the actor's current grants through this header.
-		// Production IsAuthorizedAsync still reloads the persisted actor and employee scope.
 		context.Request.Headers[AlwaysGrantPermissionChecker.TestPermissionsHeader] = string.Join(',', permissions);
 		contexts.HttpContext = context;
 		try

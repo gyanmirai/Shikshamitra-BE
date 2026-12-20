@@ -26,8 +26,6 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Reports;
 
-// Keep the real HTTP pipeline, EF tenant filters, authorization and owning services, with a
-// disposable database containing only the fixtures this read-only contract needs.
 public class HrOperationalTableApiTestFactory : ShikshaMitraApiTestFactory
 {
 	protected override bool InitializeTestData => false;
@@ -74,7 +72,6 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 			var repository = scope.ServiceProvider.GetRequiredService<IRepository<DocumentSetting, Guid>>();
 			await repository.InsertManyAsync(Enumerable.Range(0, 125).Select(index => new DocumentSetting(Guid.NewGuid(), Guid.Parse(TestAuthHandler.TestTenantId),
 				prefix + index.ToString("000"), index % 20 + 1, false, [DocumentType.Pdf])), true);
-			// Tenant filter must also hold while the source population is scanned.
 			await repository.InsertAsync(new DocumentSetting(Guid.NewGuid(), Guid.NewGuid(), prefix + "other-tenant", 20, false, [DocumentType.Pdf]), true);
 			await unit.CompleteAsync();
 		}
@@ -163,7 +160,6 @@ public class HrOperationalTableQueryApi_Tests(HrOperationalTableApiTestFactory f
 		var filtered = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions);
 		filtered.GetProperty("items").EnumerateArray().Select(row => row.GetProperty("id").GetGuid()).ShouldBe(expected);
 		filtered.GetProperty("totalCount").GetInt32().ShouldBe(native.TotalCount);
-		// The contract permits a response size larger than a source reader's 100-row page.
 		input.Criteria = new(); input.Size = 500;
 		response = await client.PostAsJsonAsync(Root, input, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());

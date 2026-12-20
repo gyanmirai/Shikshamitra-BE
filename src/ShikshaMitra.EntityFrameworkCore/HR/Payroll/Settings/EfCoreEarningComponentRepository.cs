@@ -15,9 +15,6 @@ using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.Payroll.Settings;
 
-/// <summary>
-/// EF Core repository implementation for EarningComponent
-/// </summary>
 public class EfCoreEarningComponentRepository : EfCoreRepository<ShikshaMitraDbContext, EarningComponent, Guid>, IEarningComponentRepository
 {
 	private const string DependencyGraphLockNamespace = "ShikshaMitra:HR:Payroll:EarningComponentDependencyGraph:";
@@ -36,7 +33,6 @@ public class EfCoreEarningComponentRepository : EfCoreRepository<ShikshaMitraDbC
 
 	public async Task<bool> IsNameExistsAsync(string name, Guid? excludeId = null)
 	{
-		// Must match aggregate SetName trimming; otherwise availability check can miss a DB collision.
 		var normalized = (name ?? string.Empty).Trim().ToLowerInvariant();
 		var dbSet = await GetDbSetAsync();
 		var query = dbSet.Where(x => x.Name.ToLower() == normalized);

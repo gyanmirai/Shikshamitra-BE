@@ -12,10 +12,6 @@ using Volo.Abp.Domain.Services;
 
 namespace ShikshaMitra.HR.Employees;
 
-/// <summary>
-/// Domain service for managing employee documents and profile pictures.
-/// Owns all blob storage interactions related to employees.
-/// </summary>
 public class EmployeeDocumentManager(
 	IEmployeeRepository employeeRepository,
 	IBlobContainer blobContainer,
@@ -160,7 +156,6 @@ public class EmployeeDocumentManager(
 
 		var employee = await employeeRepository.GetAsync(employeeId);
 
-		// Delete old profile picture if it exists
 		if (!string.IsNullOrEmpty(employee.ProfilePictureBlobName))
 		{
 			await blobContainer.DeleteAsync(employee.ProfilePictureBlobName);

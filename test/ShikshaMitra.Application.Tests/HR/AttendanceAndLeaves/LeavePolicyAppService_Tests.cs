@@ -436,7 +436,6 @@ public class LeavePolicyAppService_Tests : ShikshaMitraApplicationTestBase<Shiks
 	public async Task Archive_Should_Block_Only_Current_Or_Future_Active_Assignments(
 		int startOffset, int endOffset, bool active, bool shouldBlock, bool foreignTenant)
 	{
-		// Use the same configured clock as archive validation, including across UTC/local midnight.
 		var today = GetRequiredService<IClock>().Now.Date;
 		var academicYearId = await GetAcademicYearIdAsync();
 		await _leavePolicyAppService.CreateLeavePolicyAsync(academicYearId, new LeavePolicyCreateRequest

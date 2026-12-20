@@ -22,7 +22,6 @@ public class HrPolicyResolutionPreviewPermissionApi_Tests(HrOperationalTableApiT
 		using var client = Factory.CreateClient();
 		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, grant);
 		client.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
-		// An authorized caller reaches normal DTO validation; other grants cannot reach the reader.
 		var response = await client.PostAsJsonAsync("/api/hr/policy-assignments/resolution-preview", new PolicyAssignmentResolutionPreviewRequestDto());
 		response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
 	}

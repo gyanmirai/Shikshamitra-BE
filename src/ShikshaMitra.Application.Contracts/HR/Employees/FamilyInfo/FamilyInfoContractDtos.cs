@@ -3,9 +3,6 @@ using FluentValidation;
 
 namespace ShikshaMitra.HR.Employees.FamilyInfo;
 
-/// <summary>
-/// Request DTO for creating or updating employee family information
-/// </summary>
 public class FamilyInfoRequest
 {
 	public Guid? Id { get; set; }
@@ -17,9 +14,6 @@ public class FamilyInfoRequest
 	public FamilyMemberInfo? SpouseDetails { get; set; }
 }
 
-/// <summary>
-/// Response DTO for employee family information
-/// </summary>
 public class FamilyInfoResponse
 {
 	public Guid Id { get; set; }
@@ -31,9 +25,6 @@ public class FamilyInfoResponse
 	public FamilyMemberInfo? SpouseDetails { get; set; }
 }
 
-/// <summary>
-/// Family member details
-/// </summary>
 public class FamilyMemberInfo
 {
 	public string? Name { get; set; }
@@ -57,9 +48,6 @@ public class FamilyMemberInfo
 	public string? Pincode { get; set; }
 }
 
-/// <summary>
-/// Country information
-/// </summary>
 public class CountryInfo
 {
 	public string? Name { get; set; }
@@ -67,9 +55,6 @@ public class CountryInfo
 	public string? IsoCode { get; set; }
 }
 
-/// <summary>
-/// State information
-/// </summary>
 public class StateInfo
 {
 	public string? Name { get; set; }

@@ -3,7 +3,6 @@ using ShikshaMitra.HR.Employees;
 
 namespace ShikshaMitra.HR.Policies;
 
-/// <summary>Pure synthetic employee construction shared with the in-memory API tests.</summary>
 public static class HrSetupReviewTestData
 {
 	public static Employee Employee(Guid id, Guid tenantId, Guid roleId) => new(id, tenantId, id, "SYNTHETIC-REVIEW",

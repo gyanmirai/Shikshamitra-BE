@@ -75,8 +75,6 @@ public class PayslipBrowserFixture_Tests
 				x.EmployeeId == employeeId && x.AttendanceDate >= DateOnly.FromDateTime(month) &&
 				x.AttendanceDate < DateOnly.FromDateTime(month.AddMonths(1)))).ShouldBeEmpty("Never replace existing attendance.");
 		}
-		// Explicit disposable-fixture preparation through EF keeps normal payroll input revision tracking.
-		// The product's future-date attendance guard remains unchanged.
 		await workflow.SeedAttendanceAsync(employeeId, month);
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
@@ -238,7 +236,6 @@ public class PayslipBrowserFixture_Tests
 		await db.Database.MigrateAsync();
 		(await db.Database.GetAppliedMigrationsAsync()).ShouldBe(expectedMigrations);
 		(await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
-		// Applying authoritative migrations does not resolve the unchanged runtime/design-time model mismatch.
 		db.Database.HasPendingModelChanges().ShouldBeTrue();
 	}
 
@@ -350,7 +347,6 @@ public class PayslipBrowserFixture_Tests
 	[PayslipBrowserFixtureFact]
 	public async Task Create_dedicated_browser_identity_without_reseeding_or_changing_existing_grants()
 	{
-		// Attach factory validates a loopback payroll_tests_* database and skips all seeding.
 		using var factory = new PayslipWorkerAttachFactory();
 		using var scope = factory.Services.CreateScope();
 		var services = scope.ServiceProvider;

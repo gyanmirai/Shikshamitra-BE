@@ -7,9 +7,6 @@ using Volo.Abp.EntityFrameworkCore.Modeling;
 
 namespace ShikshaMitra.EntityFrameworkCore.HR.Calendar.Events;
 
-/// <summary>
-/// EF Core configuration for Event entity
-/// </summary>
 public class EventConfiguration : IEntityTypeConfiguration<Event>
 {
     public void Configure(EntityTypeBuilder<Event> builder)
@@ -18,7 +15,6 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
 
         builder.ConfigureByConvention();
 
-        // Property configuration
         builder.Property(x => x.AcademicYearId)
             .IsRequired();
 
@@ -65,13 +61,11 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
                 v => string.IsNullOrEmpty(v) ? new() : System.Text.Json.JsonSerializer.Deserialize<List<Guid>>(v, System.Text.Json.JsonSerializerOptions.Default) ?? new())
                         .HasColumnType("jsonb");
 
-        // Foreign key relationships
         builder.HasOne<ShikshaMitra.TenantSettings.AcademicYears.AcademicYear>()
             .WithMany()
             .HasForeignKey(x => x.AcademicYearId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        // Indices for performance
         builder.HasIndex(x => new { x.AcademicYearId, x.TenantId })
             .HasDatabaseName("IX_AppEvents_AcademicYearId_TenantId");
 

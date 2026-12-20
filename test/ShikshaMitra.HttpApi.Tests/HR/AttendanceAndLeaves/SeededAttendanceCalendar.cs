@@ -8,8 +8,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public static class SeededAttendanceCalendar
 {
-	// In the June to May demo calendars, early October has no seeded holiday.
-	// Use a past Wednesday so correction tests also work on weekends and during vacation.
 	internal static DateOnly WorkingDay
 	{
 		get
@@ -21,8 +19,6 @@ public static class SeededAttendanceCalendar
 		}
 	}
 
-	// The earliest seeded year starts last June. Until May 10 has passed,
-	// the previous May is outside the seed window, so use last December's break.
 	internal static (DateOnly Date, string Name) LongHoliday(DateOnly today)
 	{
 		var summer = new DateOnly(today.Year, 5, 10);
@@ -35,7 +31,6 @@ public static class SeededAttendanceCalendar
 	internal static IEnumerable<(DateOnly Date, string Name)> HolidayCases(DateOnly today)
 	{
 		var year = today > new DateOnly(today.Year, 12, 15) ? today.Year : today.Year - 1;
-		// Match the demo seeder. If the break misses a weekend day, use a single-day school holiday.
 		var dates = new List<(DateOnly Date, string Name)> { LongHoliday(today) };
 		for (var day = 15; day >= 11; day--) dates.Add((new DateOnly(year, 12, day), "Diwali Break"));
 		dates.Add((new DateOnly(year, 7, 15), "Founders Day"));

@@ -57,7 +57,6 @@ public partial class HrTableExportSources
 		var root = JsonSerializer.SerializeToElement(response, Json);
 		var items = root.TryGetProperty("items", out var found) ? found : root.TryGetProperty("employees", out found) ? found : root.TryGetProperty("rows", out found) ? found : default;
 		if (items.ValueKind != JsonValueKind.Array) throw HrReportingEngine.Invalid("This table source did not return a complete page contract.");
-		// SerializeToElement owns its backing document. Keep the rows on the same page buffer.
 		var rows = items.EnumerateArray().ToList();
 		if (request.Table is "hr-policy-payroll" or "hr-policy-attendance" or "hr-icard-templates")
 			await PopulateLabelsAsync(request.Table, rows);

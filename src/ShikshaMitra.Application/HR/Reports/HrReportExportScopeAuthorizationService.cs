@@ -92,8 +92,6 @@ public class HrReportExportScopeAuthorizationService(
 			return DoesScopeCover(recipientScope, requiredScope);
 		}
 
-		// Older exports have no immutable generation-scope snapshot.
-		// Only a tenant-wide recipient can safely receive an arbitrary older artifact.
 		return recipientScope.HasTenantWideAccess;
 	}
 

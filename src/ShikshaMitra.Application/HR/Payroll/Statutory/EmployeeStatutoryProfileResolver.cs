@@ -17,7 +17,6 @@ public class EmployeeStatutoryProfileResolver(IRepository<EmployeeStatutoryProfi
 	public Task<Dictionary<Guid, PayrollStatutoryProfile>> ResolveAsync(DateTime month, IReadOnlyCollection<Guid> employeeIds) =>
 		ResolveAsync(month, employeeIds, null);
 
-	// The preview already selected this employee's approved revision for the same school and month.
 	internal async Task<PayrollStatutoryProfile> ResolveForPreviewAsync(Guid employeeId, DateTime month, bool legacyApplyPf) =>
 		(await ResolveAsync(month, [employeeId], new Dictionary<Guid, bool> { [employeeId] = legacyApplyPf }))[employeeId];
 
@@ -30,7 +29,6 @@ public class EmployeeStatutoryProfileResolver(IRepository<EmployeeStatutoryProfi
 		var result = rows.GroupBy(x => x.EmployeeId).ToDictionary(x => x.Key, x => x.OrderByDescending(y => y.EffectiveMonth).First().ToProfile());
 		var missing = ids.Where(x => !result.ContainsKey(x)).ToArray();
 		if (missing.Length == 0) return result;
-		// Read legacy facts until the migration backfill, without inventing registration numbers.
 		var legacyDetails = (await details.GetListAsync(x => Enumerable.Contains(missing, x.EmployeeId))).ToDictionary(x => x.EmployeeId);
 		var legacyEnrollment = (await enrollments.GetListAsync(x => x.TenantId == tenant.Id && x.SchemeCode == "ESI" && Enumerable.Contains(missing, x.EmployeeId))).ToDictionary(x => x.EmployeeId);
 		legacyPf ??= (await compensation.GetListAsync(x => x.TenantId == tenant.Id && Enumerable.Contains(missing, x.EmployeeId) &&

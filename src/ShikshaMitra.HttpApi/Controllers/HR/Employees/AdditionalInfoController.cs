@@ -12,9 +12,6 @@ using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
 
-/// <summary>
-/// Employee additional information management controller
-/// </summary>
 [Area("app")]
 [RemoteService(Name = "Default")]
 [Route("api/employees")]
@@ -32,9 +29,6 @@ public class AdditionalInfoController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
-	/// <summary>
-	/// Get employee additional information
-	/// </summary>
 	[HttpGet("{employeeId}/additional-info")]
 	[ProducesResponseType(typeof(AdditionalInfoContract), StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -52,9 +46,6 @@ public class AdditionalInfoController : AbpControllerBase
 		};
 	}
 
-	/// <summary>
-	/// Update employee additional information
-	/// </summary>
 	[HttpPut("{employeeId}/additional-info")]
 	[ProducesResponseType(StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]

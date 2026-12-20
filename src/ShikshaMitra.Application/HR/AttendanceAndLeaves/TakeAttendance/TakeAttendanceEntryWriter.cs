@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
@@ -101,8 +102,8 @@ public class TakeAttendanceEntryWriter(
 				edits.Value.Out.Operation == AttendancePunchOperation.Replace;
 			var zone = protectedTarget || hasReplacement
 				? await timeZones.ResolveAsync(existing, currentLeave) : default;
-			var punchIn = ResolveSide(edits.Value.In, new(existing?.TimeIn, existing?.SchoolLocalTimeIn, existing?.ResolvedPunchInUtc));
-			var punchOut = ResolveSide(edits.Value.Out, new(existing?.TimeOut, existing?.SchoolLocalTimeOut, existing?.ResolvedPunchOutUtc));
+			var punchIn = ResolveSide(edits.Value.In, new(existing?.TimeIn, existing?.SchoolLocalTimeIn, existing?.ResolvedPunchInUtc), entry.InPunchEdit?.Value);
+			var punchOut = ResolveSide(edits.Value.Out, new(existing?.TimeOut, existing?.SchoolLocalTimeOut, existing?.ResolvedPunchOutUtc), entry.OutPunchEdit?.Value);
 			AttendancePunchEvidenceRules.Validate(punchIn, punchOut, employee.Id, dateOnly, currentLeave is not null);
 			desired.TimeIn = punchIn.LegacyValue;
 			desired.TimeOut = punchOut.LegacyValue;
@@ -132,20 +133,27 @@ public class TakeAttendanceEntryWriter(
 				warnings = evaluation.Warnings;
 			}
 
-			AttendancePunchEvidence ResolveSide(AttendancePunchSideEdit edit, AttendancePunchEvidence current) => edit.Operation switch
+			AttendancePunchEvidence ResolveSide(AttendancePunchSideEdit edit, AttendancePunchEvidence current, string? originalValue) => edit.Operation switch
 			{
 				AttendancePunchOperation.Keep => current,
 				AttendancePunchOperation.Clear => default,
-				_ when edit.Clock is TimeOnly clock => AttendanceSchoolClockParser.ResolveReplacement(dateOnly, clock, zone.Zone!, acceptsCanonical),
-				_ => ResolveDatedSide(edit.DatedValue!)
+				_ => ResolveReplacement(edit, originalValue)
 			};
+
+			AttendancePunchEvidence ResolveReplacement(AttendancePunchSideEdit edit, string? originalValue)
+			{
+				var resolved = edit.Clock is TimeOnly clock
+					? AttendanceSchoolClockParser.ResolveReplacement(dateOnly, clock, zone.Zone!, acceptsCanonical)
+					: ResolveDatedSide(edit.DatedValue!);
+				return parsedEntry.FromImportLog
+					? resolved with { LegacyValue = AttendanceImportSaveEntryParsing.NormalizeTimeForSave(originalValue, dateOnly) }
+					: resolved;
+			}
 
 			AttendancePunchEvidence ResolveDatedSide(string value)
 			{
 				var resolved = AttendanceSchoolClockParser.ResolveSource(dateOnly, value, null, zone.Zone!);
-				var legacy = parsedEntry.FromImportLog
-					? TakeAttendanceSaveEntryParser.TryParseTime(value, dateOnly)
-					: new DateTimeOffset(dateOnly.ToDateTime(resolved.SchoolClock!.Value), TimeSpan.Zero);
+				var legacy = new DateTimeOffset(dateOnly.ToDateTime(resolved.SchoolClock!.Value), TimeSpan.Zero);
 				return acceptsCanonical ? resolved with { LegacyValue = legacy } : new AttendancePunchEvidence(legacy, null, null);
 			}
 		}

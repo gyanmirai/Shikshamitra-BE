@@ -128,23 +128,31 @@ public class PayslipIssuanceService(
 		return document;
 	}
 
-	public Task<PayslipDocument> ReplaceFactsAsync(SalarySlip slip, PayslipDocument previous, Guid requestId, string reason) =>
-		ReplaceFactsAsync(slip, previous, requestId, reason, ensureNoPendingCorrectionAsync: null);
+	public async Task<PayslipDocument> ReplaceFactsAsync(SalarySlip slip, PayslipDocument previous, Guid requestId, string reason)
+	{
+		var historical = await FindHistoricalReplacementAsync(previous, requestId, reason);
+		return await ReplaceFactsAsync(slip, previous, requestId, reason, historical, ensureNoPendingCorrectionAsync: null);
+	}
+
+	internal async Task<PayslipDocument?> FindHistoricalReplacementAsync(PayslipDocument previous, Guid requestId, string? reason)
+	{
+		var repeated = await documents.FindAsync(x => x.SalarySlipId == previous.SalarySlipId && x.RequestId == requestId);
+		if (repeated is not null && (repeated.ReplacesDocumentId != previous.Id || repeated.ReplacementReason != reason?.Trim() ||
+			previous.CorrectionBasisVersion.HasValue || previous.CorrectionBasisJson is not null || repeated.CorrectionBasisVersion.HasValue ||
+			repeated.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty)))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		return repeated;
+	}
 
 	internal async Task<PayslipDocument> ReplaceFactsAsync(SalarySlip slip, PayslipDocument previous, Guid requestId, string reason,
-		Func<Task>? ensureNoPendingCorrectionAsync)
+		PayslipDocument? historical, Func<Task>? ensureNoPendingCorrectionAsync)
 	{
 		if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000 || requestId == Guid.Empty ||
 			slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		ValidateDocumentBasis(previous);
-		var repeated = await documents.FindAsync(x => x.SalarySlipId == slip.Id && x.RequestId == requestId);
-		if (repeated != null && (repeated.ReplacesDocumentId != previous.Id || repeated.ReplacementReason != reason.Trim() ||
-			previous.CorrectionBasisVersion.HasValue || repeated.CorrectionBasisVersion.HasValue ||
-			repeated.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty)))
-			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		if (ensureNoPendingCorrectionAsync is not null) await ensureNoPendingCorrectionAsync();
-		if (repeated is not null) return repeated;
+		if (historical is not null) return historical;
 		if ((await GetCurrentAsync(slip.Id)).Id != previous.Id) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);

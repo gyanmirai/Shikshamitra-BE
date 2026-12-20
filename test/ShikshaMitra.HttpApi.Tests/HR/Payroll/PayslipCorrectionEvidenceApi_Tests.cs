@@ -218,7 +218,7 @@ public class PayslipCorrectionEvidenceApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(replacementRetry);
 		(await replacementRetry.Content.ReadAsStringAsync()).ShouldBe(await replacement.Content.ReadAsStringAsync());
 
-		var basisJson = await ReplaceRootBasisAsync("{}");
+		var basisJson = await ReplaceBasisAsync(issued.Id, "{}");
 		try
 		{
 			var malformedStart = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", command, json);
@@ -228,7 +228,7 @@ public class PayslipCorrectionEvidenceApi_Tests
 			malformedReplacement.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 			(await malformedReplacement.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
 		}
-		finally { await ReplaceRootBasisAsync(basisJson); }
+		finally { await ReplaceBasisAsync(issued.Id, basisJson); }
 
 		var replacementDocument = (await replacement.Content.ReadFromJsonAsync<PayslipDocumentDto>(json))!;
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync("/api/payroll/payslip-corrections",
@@ -249,13 +249,30 @@ public class PayslipCorrectionEvidenceApi_Tests
 		lostReplacement.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await lostReplacement.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
 
-		async Task<string> ReplaceRootBasisAsync(string value)
+		var originalStartBasis = await ReplaceBasisAsync(issued.Id, "{}");
+		var originalReplacementBasis = await ReplaceBasisAsync(replaceCommand.DocumentId, "{}");
+		try
+		{
+			var corruptLostStart = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", command, json);
+			corruptLostStart.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			(await corruptLostStart.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+			var corruptLostReplacement = await api.PostAsJsonAsync(replaceUrl, replaceCommand, json);
+			corruptLostReplacement.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			(await corruptLostReplacement.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+		}
+		finally
+		{
+			await ReplaceBasisAsync(replaceCommand.DocumentId, originalReplacementBasis);
+			await ReplaceBasisAsync(issued.Id, originalStartBasis);
+		}
+
+		async Task<string> ReplaceBasisAsync(Guid documentId, string value)
 		{
 			string? saved = null;
 			await InTenantAsync(async services =>
 			{
 				var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-				var document = await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().GetAsync(issued.Id);
+				var document = await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().GetAsync(documentId);
 				var property = db.Entry(document).Property(row => row.CorrectionBasisJson);
 				saved = property.CurrentValue;
 				property.CurrentValue = value;

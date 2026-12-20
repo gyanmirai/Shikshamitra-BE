@@ -30,20 +30,21 @@ public partial class PayslipCorrectionAppService
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = input.Reason?.Trim() });
 		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Start,
 			input.IdempotencyKey, document, fingerprint);
-		var basis = await ReadDocumentBasisAsync(document, exactReplay: replay is not null);
-		if (replay is not null) return replay;
+		if (replay is not null)
+		{
+			await ReadDocumentBasisAsync(document, exactReplay: true);
+			return replay;
+		}
+		var repeated = await corrections.FindAsync(x => x.SalarySlipId == document.SalarySlipId && x.RequestId == input.IdempotencyKey);
+		if (repeated is not null && (repeated.SourceDocumentId != document.Id || repeated.Reason != input.Reason?.Trim() ||
+			document.CorrectionBasisVersion.HasValue || document.CorrectionBasisJson is not null ||
+			repeated.CorrectionBasisVersion.HasValue || repeated.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty)))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		var basis = await ReadDocumentBasisAsync(document);
 		var slip = await slips.GetAsync(document.SalarySlipId);
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var repeated = await corrections.FindAsync(x => x.SalarySlipId == document.SalarySlipId && x.RequestId == input.IdempotencyKey);
-		if (repeated != null)
-		{
-			if (repeated.SourceDocumentId != document.Id || repeated.Reason != input.Reason?.Trim() ||
-				basis is not null || repeated.CorrectionBasisVersion.HasValue ||
-				repeated.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty))
-				throw new BusinessException(HRErrorCodes.PayslipConflict);
-			return ToDto(repeated);
-		}
+		if (repeated is not null) return ToDto(repeated);
 		if ((await issuance.GetCurrentAsync(document.SalarySlipId)).Id != document.Id ||
 			await corrections.AnyAsync(x => x.SalarySlipId == document.SalarySlipId &&
 				(x.Status == "DRAFT" || x.Status == "CALCULATED" || x.Status == "REVIEWED")))

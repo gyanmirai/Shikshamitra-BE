@@ -31,18 +31,14 @@ public class PayrollComponentImpactPreviewReader(
 		var linkedRows = await employeePayrollComponentRepository.GetByComponentIdAsync(componentId, isEarning);
 		var employeeIds = linkedRows.Select(x => x.EmployeeId).Distinct().ToList();
 		var effectiveMonth = PayrollComponentImpactProjection.ResolveEffectiveMonth(requestedEffectiveMonth, clock.Now);
-		var slips = await salarySlipRepository.GetByMonthAsync(effectiveMonth);
-		var linkedSlipRows = slips.Where(x => employeeIds.Contains(x.EmployeeId)).ToList();
-		var finalizedSlipCount = linkedSlipRows.Count(
-			x => x.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid);
-		var draftSlipCount = linkedSlipRows.Count(x => x.Status == SalarySlipStatus.Draft);
+		var slipCounts = await salarySlipRepository.GetStatusCountsByEmployeeIdsAsync(employeeIds, effectiveMonth);
 
 		return await BuildPreviewAsync(
 			linkedRows,
 			employeeIds,
 			effectiveMonth,
-			finalizedSlipCount,
-			draftSlipCount,
+			slipCounts.FinalizedSlipCount,
+			slipCounts.DraftSlipCount,
 			buildPreviewHash,
 			includeEmployees,
 			skipCount,

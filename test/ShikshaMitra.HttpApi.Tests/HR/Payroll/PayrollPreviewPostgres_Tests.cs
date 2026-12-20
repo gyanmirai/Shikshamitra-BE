@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -215,7 +216,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			var status = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
 			status.Status.ShouldBe("SUCCEEDED", status.ErrorMessage);
 			status.IsCurrent.ShouldBeTrue();
-			output.WriteLine($"PERFORMANCE: {size} employees, cold worker {duration.TotalSeconds:F3}s");
+			output.WriteLine($"PERFORMANCE: {size} employees, worker {duration.TotalSeconds:F3}s");
 			duration.ShouldBeLessThan(TimeSpan.FromSeconds(size == 50 ? 15 : 60));
 			var rows = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=50&search=PayrollPerf");
 			rows.Items.ShouldNotBeEmpty();
@@ -229,25 +230,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			firstRows.RegisterRows.Count.ShouldBe(25);
 			var fullPage = await GetAndReadAsync<RunPayrollResponse>(register);
 			firstRows.RegisterRows.Select(x => x.EmployeeId).ShouldBe(fullPage.Items.Select(x => x.EmployeeId));
-			foreach (var endpoint in new[] { "start", "status", "page" })
-			{
-				var measurements = new List<double>();
-				for (var request = 0; request < 20; request++)
-				{
-					watch.Restart();
-					if (endpoint == "start") (await StartAsync(month)).Id.ShouldBe(run.Id);
-					else
-					{
-						var response = await Client.GetAsync(endpoint == "status" ? $"{Previews}/{run.Id}" : $"{Previews}/{run.Id}/employees?pageSize=25");
-						response.EnsureSuccessStatusCode();
-						await response.Content.ReadAsByteArrayAsync();
-					}
-					measurements.Add(watch.Elapsed.TotalMilliseconds);
-				}
-				var p95 = measurements.Order().ElementAt(18);
-				output.WriteLine($"PERFORMANCE: {size} employees, {endpoint} p95 {p95:F1}ms (20 requests)");
-				p95.ShouldBeLessThan(2000);
-			}
+			await MeasureInteractiveAsync(month, run);
 		}
 	}
 
@@ -271,17 +254,19 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		await uow.CompleteAsync();
 	}
 
-	private Task ExpandSyntheticPopulationAsync(int count, int batch) => WithDatabaseAsync(async db =>
+	private Task ExpandSyntheticPopulationAsync(int count, int batch, Guid? targetTenant = null, Guid? roleId = null, Guid? policyId = null) => WithDatabaseAsync(async db =>
 	{
 		count.ShouldBeGreaterThan(0);
+		var school = targetTenant ?? TenantId;
 		var source = await db.Set<EmployeeCompensationRevision>()
 			.Where(x => x.Status == CompensationRevisionStatus.Approved && !x.EmployeeId.Equals(Guid.Empty))
 			.OrderBy(x => x.GrossSalary).FirstAsync();
 		await db.Database.ExecuteSqlInterpolatedAsync($"""
 			INSERT INTO "AppEmployees"
 			SELECT (jsonb_populate_record(NULL::"AppEmployees", to_jsonb(e) || jsonb_build_object(
-			  'Id', gen_random_uuid(), 'UserId', NULL, 'EmployeeCode', 'PERF-' || {batch} || '-' || n,
-			  'FirstName', 'PayrollPerf', 'LastName', {batch} || '-' || n,
+			  'Id', gen_random_uuid(), 'TenantId', {school}, 'UserId', NULL, 'EmployeeCode', 'PERF-' || {batch} || '-' || n,
+			  'RoleId', COALESCE({roleId}::uuid, e."RoleId"), 'ShiftId', CASE WHEN {school} = e."TenantId" THEN e."ShiftId" END,
+			  'ReportingManagerUserId', NULL, 'FirstName', 'PayrollPerf', 'LastName', {batch} || '-' || n,
 			  'Email', 'payroll-perf-' || {batch} || '-' || n || '@example.invalid',
 			  'PanNo', 'TEST' || lpad(({batch} + n)::text, 6, '0'),
 			  'AdharNo', 'TEST' || lpad(({batch} + n)::text, 8, '0'),
@@ -289,19 +274,20 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			FROM "AppEmployees" e CROSS JOIN generate_series(1, {count}) n WHERE e."Id" = {source.EmployeeId};
 			INSERT INTO "HR_EmployeeCompensationRevisions"
 			SELECT (jsonb_populate_record(NULL::"HR_EmployeeCompensationRevisions", to_jsonb(r) || jsonb_build_object(
-			  'Id', gen_random_uuid(), 'EmployeeId', e."Id", 'ConcurrencyStamp', gen_random_uuid()::text))).*
+			  'Id', gen_random_uuid(), 'TenantId', {school}, 'EmployeeId', e."Id",
+			  'EsiPolicyId', COALESCE({policyId}::uuid, r."EsiPolicyId"), 'ConcurrencyStamp', gen_random_uuid()::text))).*
 			FROM "HR_EmployeeCompensationRevisions" r CROSS JOIN "AppEmployees" e
-			WHERE r."Id" = {source.Id} AND e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
+			WHERE r."Id" = {source.Id} AND e."TenantId" = {school} AND e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
 			INSERT INTO "HR_EmployeeCompensationRevisionLines"
 			SELECT (jsonb_populate_record(NULL::"HR_EmployeeCompensationRevisionLines", to_jsonb(l) || jsonb_build_object(
-			  'Id', gen_random_uuid(), 'RevisionId', r."Id", 'EmployeeId', r."EmployeeId"))).*
+			  'Id', gen_random_uuid(), 'TenantId', {school}, 'RevisionId', r."Id", 'EmployeeId', r."EmployeeId"))).*
 			FROM "HR_EmployeeCompensationRevisionLines" l CROSS JOIN "HR_EmployeeCompensationRevisions" r
 			JOIN "AppEmployees" e ON e."Id" = r."EmployeeId"
-			WHERE l."RevisionId" = {source.Id} AND e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
+			WHERE l."RevisionId" = {source.Id} AND e."TenantId" = {school} AND e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
 			INSERT INTO "AppEmployeeAttendances" ("Id", "TenantId", "EmployeeId", "AttendanceDate", "StatusType", "Source", "Remarks", "CreationTime", "IsDeleted")
 			SELECT gen_random_uuid(), e."TenantId", e."Id", d::date, 'Present', 0, 'Synthetic performance fixture', NOW(), false
 			FROM "AppEmployees" e CROSS JOIN generate_series('2026-08-01'::date, '2026-09-30'::date, '1 day') d
-			WHERE e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
+			WHERE e."TenantId" = {school} AND e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
 			""");
 	});
 
@@ -364,6 +350,20 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 	[PayrollPostgresFact]
 	public async Task Abandoned_attempt_recovers_and_retry_budget_is_bounded()
 	{
+		var measurements = new List<Dictionary<string, object?>>();
+		var durations = new List<double>();
+		using var listener = new MeterListener();
+		listener.InstrumentPublished = (instrument, source) =>
+		{
+			if (instrument.Meter.Name == "ShikshaMitra.HR.Payroll" && instrument.Name == "payroll.preview.worker.duration")
+				source.EnableMeasurementEvents(instrument);
+		};
+		listener.SetMeasurementEventCallback<double>((_, seconds, tags, _) =>
+		{
+			durations.Add(seconds);
+			measurements.Add(tags.ToArray().ToDictionary(tag => tag.Key, tag => tag.Value));
+		});
+		listener.Start();
 		var recoverable = await StartAsync("2026-10");
 		await WithDatabaseAsync(async db =>
 		{
@@ -372,7 +372,9 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			await db.SaveChangesAsync();
 		});
 		factory.PreviewLogger.ClearReceivedCalls();
+		var before = factory.Barrier.UnscopedPayrollReads;
 		await ExecuteAsync(recoverable.Id);
+		factory.Barrier.UnscopedPayrollReads.ShouldBe(before);
 		await ExecuteAsync(recoverable.Id);
 		AssertCommittedOutcome("SUCCEEDED", "NONE", 2, LogLevel.Information);
 		var recovered = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{recoverable.Id}");
@@ -389,6 +391,10 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		await ExecuteAsync(exhausted.Id);
 		await ExecuteAsync(exhausted.Id);
 		AssertCommittedOutcome("FAILED", "PROCESSING", 3, LogLevel.Error);
+		durations.ShouldAllBe(seconds => seconds >= 0);
+		measurements.Select(m => (string)m["status"]!).ShouldBe(new[] { "SUCCEEDED", "FAILED" });
+		foreach (var measurement in measurements)
+			measurement.Keys.Order().ShouldBe(new[] { "category", "roster_band", "status" });
 		var failed = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{exhausted.Id}");
 		failed.Status.ShouldBe("FAILED");
 		failed.IsCurrent.ShouldBeFalse();
@@ -717,11 +723,11 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		return (await response.Content.ReadFromJsonAsync<PayrollPreviewStatusDto>(JsonOptions))!;
 	}
 
-	private async Task ExecuteAsync(Guid runId)
+	private async Task ExecuteAsync(Guid runId, Guid? school = null)
 	{
 		using var scope = Factory.Services.CreateScope();
 		await scope.ServiceProvider.GetRequiredService<PayrollPreviewBackgroundJob>().ExecuteAsync(
-			new PayrollPreviewJobArgs { TenantId = TenantId, RunId = runId });
+			new PayrollPreviewJobArgs { TenantId = school ?? TenantId, RunId = runId });
 	}
 
 	private Task ChangeAttendanceAsync(DateOnly date) => WithDatabaseAsync(async db =>
@@ -740,10 +746,10 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		await db.SaveChangesAsync();
 	});
 
-	private async Task WithDatabaseAsync(Func<ShikshaMitraDbContext, Task> action)
+	private async Task WithDatabaseAsync(Func<ShikshaMitraDbContext, Task> action, Guid? school = null)
 	{
 		using var scope = Factory.Services.CreateScope();
-		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(TenantId);
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(school ?? TenantId);
 		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
 		var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 		await action(db);

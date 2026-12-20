@@ -509,7 +509,19 @@ public class EarningComponentAppService_Tests : EmployeeWorkShiftTestBase
             VisibleInPayslip = master.VisibleInPayslip,
             EffectiveMonth = effectiveMonth
         };
-        updateInput.PreviewHash = (await _earningComponentAppService.PreviewUpdateImpactAsync(master.Id, updateInput)).PreviewHash;
+        var previousSlip = new SalarySlip(
+            _guidGenerator.Create(), _currentTenant.Id, employee.Id, "2024-01", new(), new(), DateTime.UtcNow);
+        previousSlip.FinalizeSlip();
+        await _salarySlipRepository.InsertAsync(previousSlip, autoSave: true);
+
+        var updatePreview = await _earningComponentAppService.PreviewUpdateImpactAsync(master.Id, updateInput);
+        updatePreview.DraftSlipCount.ShouldBe(1);
+        updatePreview.FinalizedSlipCount.ShouldBe(0);
+        updateInput.PreviewHash = updatePreview.PreviewHash;
+
+        var deletePreview = await _earningComponentAppService.PreviewDeleteImpactAsync(master.Id);
+        deletePreview.DraftSlipCount.ShouldBe(1);
+        deletePreview.FinalizedSlipCount.ShouldBe(1);
 
         draftSlip.FinalizeSlip();
         await _salarySlipRepository.UpdateAsync(draftSlip, autoSave: true);

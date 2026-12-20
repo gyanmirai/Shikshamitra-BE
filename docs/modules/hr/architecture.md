@@ -3,7 +3,7 @@ module: hr
 domain: architecture
 content_type: Reference
 status: canonical
-updated_on: 2026-12-18
+updated_on: 2026-12-20
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -46,6 +46,19 @@ This mode uses the same scope, criteria, and pagination and skips the detailed e
 Issued history and salary documents do not recompute payroll.
 A staff salary estimate is a live read of effective compensation and statutory setup, not an issued result.
 
+
+## Trace changes across workflows
+
+| Change | Start here | Check before release |
+| --- | --- | --- |
+| Staff visibility | `EmployeeSearchReader` applies visibility and filters before projection and paging. | Compare directory, import and payroll membership for the same actor and date. |
+| Attendance import | `AttendanceImportConfirmWorkflow` checks preview ownership, scope and payroll locks before writing. | Revoke an assignment after preview and confirm the write fails. |
+| Leave approval | `LeaveRequestActionWorkflow` checks the actor, working days and remaining balance before invalidating unlocked payroll reviews. | Recalculate the affected employees and reject the stale review. |
+| Monthly payroll | `PayrollPreviewRunAppService` reads the register and starts work for `PayrollPreviewBackgroundJob`. | Check the input revision, employee scope and month lease before publication. |
+| Direct lock | `PayrollLockReceipts` binds the operation to tenant, actor and request fingerprint. | Retry the identical request and reject reuse with different evidence. |
+| Staff development | `ProfessionalManagementAppService` owns template and cycle entry points, with reviews and contributions together in `.Reviews.cs`. | Check review access before reading observations, adding evidence or saving an outcome. |
+
+See [workflow rules](./workflows.md) for user actions and [release checks](./testing.md#hr-release-checks) for executable coverage.
 
 ## Layer map
 

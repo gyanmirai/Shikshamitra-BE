@@ -23,13 +23,12 @@ public partial class PayrollSnapshotRefresher
 			return [];
 		}
 
-		var existingSlips = await salarySlipRepository.GetByMonthAsync(internalMonthYear);
+		var scopedIds = scopedEmployees.Select(x => x.Id).ToArray();
+		var existingSlips = await salarySlipRepository.GetIssuedSummariesAsync(internalMonthYear, scopedIds);
 		var finalizedEmployeeIds = existingSlips
-			.Where(x => x.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			.Select(x => x.EmployeeId)
 			.ToHashSet();
-		var lockedIds = (await snapshotStore.GetByMonthAsync(internalMonthYear)).Where(x => x.IsLocked)
-			.Select(x => x.EmployeeId).ToHashSet();
+		var lockedIds = (await snapshotStore.GetLockedEmployeeIdsAsync(internalMonthYear, scopedIds)).ToHashSet();
 		var originalCount = scopedEmployees.Count;
 		scopedEmployees = scopedEmployees.Where(x => x.Id == correctionEmployeeId ||
 			(!finalizedEmployeeIds.Contains(x.Id) && !lockedIds.Contains(x.Id))).ToList();

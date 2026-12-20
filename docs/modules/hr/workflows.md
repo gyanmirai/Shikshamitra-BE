@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-15
+updated_on: 2026-12-20
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -117,6 +117,15 @@ Draft previews and refreshes preserve the active payroll input revision.
 Finalizing settlement items advances the revision so payroll recalculates with the posted outcomes.
 
 ## Payroll workflows
+
+### Staff scope for monthly reads
+
+The payroll worker resolves eligible staff before querying locked snapshots, prior net pay and current issued slips.
+The database filters these reads by employee ID within the tenant and month.
+Review and unreview load tracked snapshots and review markers for the authorized targets only.
+Submission reconciles finalized slip counts and net pay for the submitted staff before it invalidates the next month.
+The preview's month-wide generation flag still checks whether any finalized or paid slip exists in the tenant for that month.
+This existence check does not change the staff visible in scoped results.
 
 ### Payroll review activity
 
@@ -290,6 +299,12 @@ Attempt counts started calculations and may be zero when setup fails before calc
 The event omits identifiers, payroll values, exception details and exact roster size.
 Terminal replays, workers that lost ownership and uncommitted writes produce no new outcome.
 Use the authorized school workspace to confirm individual run state.
+
+Subscribe a .NET metrics collector to the meter `ShikshaMitra.HR.Payroll` for the histogram `payroll.preview.worker.duration` in seconds.
+Its sample count tracks committed outcomes by `status`, `category` and `roster_band`.
+Compare successful duration percentiles within a band and track queued retries separately from terminal failures.
+Use the structured logs to distinguish first attempts from retries.
+The histogram does not measure the time a user waits for the register to open.
 
 An unexpected processing exception produces a separate diagnostic containing only `ExceptionType` and the worker's W3C `TraceId`.
 Use that trace to find related database or runtime diagnostics in the authorized log sink.

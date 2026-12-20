@@ -118,8 +118,11 @@ public class AttendancePolicyLateArrivalEvaluator(
 	{
 		var history = await ReadPriorEvidenceAsync(employeeId, attendanceDate, currentMonthPunchContext, cancellationToken);
 		return history.Count(day => day.Clock is TimeOnly arrival && day.Expected is TimeOnly start &&
-			(arrival - start).TotalMinutes > graceTime);
+			ExceedsGrace(arrival, start, graceTime));
 	}
+
+	internal static bool ExceedsGrace(TimeOnly arrival, TimeOnly start, int graceMinutes) =>
+		(arrival.ToTimeSpan() - start.ToTimeSpan()).TotalMinutes > graceMinutes;
 
 	internal async Task<IReadOnlyList<AttendancePriorLateEvidence>> ReadPriorEvidenceAsync(
 		Guid employeeId, DateOnly attendanceDate, IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext,

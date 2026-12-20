@@ -41,7 +41,8 @@ internal static class AttendanceRegisterTimingCalculator
 			SchoolLocalTimeIn = ClockText(arrival.SchoolClock),
 			SchoolLocalTimeOut = ClockText(departure.SchoolClock),
 			ElapsedPunchSeconds = validElapsed ? Seconds((departure.UtcInstant!.Value - arrival.UtcInstant!.Value).Ticks) : null,
-			AttendanceCoverageReviewRequired = NeedsCoverageReview(row, leave)
+			AttendanceCoverageReviewRequired = NeedsCoverageReview(row, leave) ||
+				attendance is not null && zoneIssue is not null && (savedAttendanceZone || savedLeaveZone)
 		};
 		if (approved.Any(item => !item.HalfDay) || noWork)
 		{
@@ -57,18 +58,21 @@ internal static class AttendanceRegisterTimingCalculator
 		if (approved.Count > 0 && !savedLeaveZone)
 			return Reason("legacyHalfDayUnresolved");
 		if (shift is null || shift.EndTime <= shift.StartTime)
+		{
+			result.AttendanceCoverageReviewRequired |= attendance is not null && savedLeaveZone;
 			return Reason(savedLeaveZone ? "shiftLeaveConflict" : "shiftUnavailable");
+		}
 
 		var start = shift.StartTime;
 		var end = shift.EndTime;
 		if (savedLeaveZone)
 		{
-			if (zone is null) return Reason("attendanceTimeZoneUnavailable");
+			if (zoneIssue is not null) return Reason(zoneIssue);
 			if (leave?.ShiftHalf is null) return Reason("shiftLeaveConflict");
 			HalfDayLeaveWindowResolver.Window current;
 			try
 			{
-				current = HalfDayLeaveWindowResolver.Resolve(shift, row.AttendanceDate, leave.ShiftHalf.Value, zone);
+				current = HalfDayLeaveWindowResolver.Resolve(shift, row.AttendanceDate, leave.ShiftHalf.Value, zone!);
 			}
 			catch (BusinessException)
 			{
@@ -96,7 +100,8 @@ internal static class AttendanceRegisterTimingCalculator
 			return Reason("punchInvalid");
 		if (result.ExpectedStart is null || hasCompletePair && departure.SchoolClock <= arrival.SchoolClock) return Reason("scheduledClockUnavailable");
 		if (row.Attendance?.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.StatusOnly ||
-			row.CaptureMode == AttendanceCaptureMode.ManualStatus && !arrival.IsPresent && !departure.IsPresent)
+			row.Attendance?.AcceptedHalfDayCaptureMode is null && row.CaptureMode == AttendanceCaptureMode.ManualStatus &&
+			!arrival.IsPresent && !departure.IsPresent)
 			return Reason("statusOnlyTimingUnavailable");
 		if (!arrival.IsPresent && !departure.IsPresent)
 			return Reason("punchMissing");
@@ -136,9 +141,7 @@ internal static class AttendanceRegisterTimingCalculator
 			? attendance.AcceptedHalfDayLeaveId != leave.LeaveId || attendance.AcceptedExpectedWorkStart != leave.ApprovedExpectedWorkStart ||
 				attendance.AcceptedExpectedWorkEnd != leave.ApprovedExpectedWorkEnd || attendance.AcceptedHalfDayOutcome is null ||
 				attendance.AcceptedHalfDayCaptureMode is null
-			: attendance.AcceptedHalfDayLeaveId.HasValue || attendance.AcceptedExpectedWorkStart.HasValue ||
-				attendance.AcceptedExpectedWorkEnd.HasValue || attendance.AcceptedHalfDayOutcome.HasValue ||
-				attendance.AcceptedHalfDayCaptureMode.HasValue;
+			: AttendancePunchEditProtection.HasAcceptedHalfDayContext(attendance);
 	}
 
 	private static bool BoundariesUsable(TimeZoneInfo zone, DateOnly date, TimeOnly start, TimeOnly end)

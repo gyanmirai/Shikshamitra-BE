@@ -15,7 +15,10 @@ public static partial class AttendancePunchEditProtection
 		(attendance.AcceptedSchoolTimeZoneId is not null || attendance.CanonicalPunchAdopted == true ||
 		 attendance.SchoolLocalTimeIn.HasValue || attendance.SchoolLocalTimeOut.HasValue ||
 		 attendance.ResolvedPunchInUtc.HasValue || attendance.ResolvedPunchOutUtc.HasValue ||
-		 attendance.AcceptedHalfDayLeaveId.HasValue || attendance.AcceptedExpectedWorkStart.HasValue ||
+		 HasAcceptedHalfDayContext(attendance));
+
+	internal static bool HasAcceptedHalfDayContext(EmployeeAttendance? attendance) => attendance is not null &&
+		(attendance.AcceptedHalfDayLeaveId.HasValue || attendance.AcceptedExpectedWorkStart.HasValue ||
 		 attendance.AcceptedExpectedWorkEnd.HasValue || attendance.AcceptedHalfDayCaptureMode.HasValue ||
 		 attendance.AcceptedHalfDayOutcome.HasValue);
 
@@ -34,8 +37,8 @@ public static partial class AttendancePunchEditProtection
 		"clear" when !edit.HasValue => new(AttendancePunchOperation.Clear, null),
 		"replace" when edit.Value is string value && TryParsePlainClock(value, out var clock) =>
 			new(AttendancePunchOperation.Replace, clock),
-		"replace" when allowDatedClock && edit.Value is { Length: > 0 and <= 64 } =>
-			new(AttendancePunchOperation.Replace, null, edit.Value),
+		"replace" when allowDatedClock && edit.Value is { Length: > 0 and <= 64 } dated &&
+			AttendanceSchoolClockParser.IsDatedInput(dated) => new(AttendancePunchOperation.Replace, null, dated),
 		_ => throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid)
 	};
 

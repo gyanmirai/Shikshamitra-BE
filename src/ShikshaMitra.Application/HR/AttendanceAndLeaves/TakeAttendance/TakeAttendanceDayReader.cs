@@ -149,7 +149,8 @@ public class TakeAttendanceDayReader(
 				.Where(l => ids.Contains(l.EmployeeId))
 				.Select(l => new ApprovedAttendanceLeaveRow(l.Id, l.EmployeeId, l.HalfDay, l.StartDate, l.EndDate,
 					l.ShiftHalf != null || l.ApprovedLeaveStart != null || l.ApprovedLeaveEnd != null ||
-					l.ApprovedExpectedWorkStart != null || l.ApprovedExpectedWorkEnd != null || l.ApprovedSchoolTimeZoneId != null,
+					l.ApprovedExpectedWorkStart != null || l.ApprovedExpectedWorkEnd != null ||
+					l.ApprovedSchoolTimeZoneId != null || l.ApprovedShiftAssignmentId != null,
 					l.ApprovedSchoolTimeZoneId, l.ApprovedLeaveStart, l.ApprovedLeaveEnd, l.ApprovedExpectedWorkStart,
 					l.ApprovedExpectedWorkEnd, l.ShiftHalf)));
 			var leaveByEmployee = approvedLeaves.GroupBy(l => l.EmployeeId)

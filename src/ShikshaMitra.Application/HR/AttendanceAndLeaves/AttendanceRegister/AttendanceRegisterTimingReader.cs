@@ -36,7 +36,8 @@ public class AttendanceRegisterTimingReader(
 			.Select(row => new DatedApprovedLeave(row.StartDateOnly, row.EndDateOnly, new ApprovedAttendanceLeaveRow(
 				row.Id, row.EmployeeId, row.HalfDay, row.StartDate, row.EndDate,
 				row.ShiftHalf != null || row.ApprovedLeaveStart != null || row.ApprovedLeaveEnd != null ||
-				row.ApprovedExpectedWorkStart != null || row.ApprovedExpectedWorkEnd != null || row.ApprovedSchoolTimeZoneId != null,
+				row.ApprovedExpectedWorkStart != null || row.ApprovedExpectedWorkEnd != null ||
+				row.ApprovedSchoolTimeZoneId != null || row.ApprovedShiftAssignmentId != null,
 				row.ApprovedSchoolTimeZoneId, row.ApprovedLeaveStart, row.ApprovedLeaveEnd,
 				row.ApprovedExpectedWorkStart, row.ApprovedExpectedWorkEnd, row.ShiftHalf))));
 		var leaveByEmployee = leaveRows.ToLookup(row => row.Leave.EmployeeId);
@@ -50,7 +51,7 @@ public class AttendanceRegisterTimingReader(
 				.Where(leave => leave.Start <= row.AttendanceDate && leave.End >= row.AttendanceDate)
 				.Select(leave => leave.Leave).ToList();
 			row.RequiresExplicitPunchEdit = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(row.Attendance) ||
-				approved.Any(leave => leave.HalfDay);
+				approved.Any(leave => leave.HasShiftRelativeEvidence);
 			var noWork = row.IsHoliday;
 			string? policyIssue = null;
 			AttendancePolicy? policy = null;

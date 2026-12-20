@@ -48,16 +48,18 @@ public class PayslipCorrectionAttendanceDto
 	public bool CanRestoreOriginalPunches { get; set; }
 	public bool HasApprovedHalfDay { get; set; }
 	public bool CanEditPunches { get; set; }
+	public bool? CanReplacePunches { get; set; }
 }
 
 public class PayslipCorrectionAttendanceEditDto
 {
+	private EmployeeAttendanceStatusType? status;
 	private DateTimeOffset? timeIn;
 	private DateTimeOffset? timeOut;
 	private AttendancePunchEditDto? inPunchEdit;
 	private AttendancePunchEditDto? outPunchEdit;
 	public DateOnly Date { get; set; }
-	public EmployeeAttendanceStatusType? Status { get; set; }
+	public EmployeeAttendanceStatusType? Status { get => status; set { status = value; HasStatus = true; } }
 	public bool? RecordPresent { get; set; }
 	public DateTimeOffset? TimeIn { get => timeIn; set { timeIn = value; HasLegacyPunch = true; } }
 	public DateTimeOffset? TimeOut { get => timeOut; set { timeOut = value; HasLegacyPunch = true; } }
@@ -65,6 +67,7 @@ public class PayslipCorrectionAttendanceEditDto
 	public AttendancePunchEditDto? OutPunchEdit { get => outPunchEdit; set { outPunchEdit = value; HasPunchEdit = true; } }
 	[JsonIgnore] public bool HasLegacyPunch { get; private set; }
 	[JsonIgnore] public bool HasPunchEdit { get; private set; }
+	[JsonIgnore] public bool HasStatus { get; private set; }
 }
 
 public class CalculatePayslipCorrectionDto : PayslipCorrectionActionDto

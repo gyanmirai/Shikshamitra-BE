@@ -48,16 +48,13 @@ public class PayslipIssuanceService(
 		if (snapshotEvidence.EmployeeId != slip.EmployeeId || snapshotEvidence.MonthYear != slip.MonthYear || snapshotEvidence.TenantId != slip.TenantId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var basis = FrozenPayrollAttendanceBasis.Read(snapshotEvidence.CorrectionBasisVersion, snapshotEvidence.CorrectionBasisJson);
-		if (basis is not null)
-		{
-			await ValidateIssuanceBasisAsync(snapshotEvidence, basis);
-			var earnings = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EarningComponentsJson);
-			var deductions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.DeductionComponentsJson);
-			var contributions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EmployerContributionsJson);
-			PayrollSnapshotTotalGuard.EnsureMatchesLineItems(snapshotEvidence, earnings, deductions);
-			if (!SalarySlipSnapshotMatcher.SalarySlipMatchesSnapshot(slip, snapshotEvidence, earnings, deductions, contributions))
-				throw new BusinessException(HRErrorCodes.PayslipConflict);
-		}
+		if (basis is not null) await ValidateIssuanceBasisAsync(snapshotEvidence, basis);
+		var earnings = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EarningComponentsJson);
+		var deductions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.DeductionComponentsJson);
+		var contributions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshotEvidence.EmployerContributionsJson);
+		PayrollSnapshotTotalGuard.EnsureMatchesLineItems(snapshotEvidence, earnings, deductions);
+		if (!SalarySlipSnapshotMatcher.SalarySlipMatchesSnapshot(slip, snapshotEvidence, earnings, deductions, contributions))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var dto = SalarySlipProjection.ToDto(slip, employee, snapshotEvidence, details);
 		var documentId = GuidGenerator.Create();
 		dto.DocumentId = documentId;

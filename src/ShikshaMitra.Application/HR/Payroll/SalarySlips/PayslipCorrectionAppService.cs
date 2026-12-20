@@ -90,10 +90,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var basis = await ReadDocumentBasisAsync(source);
-		if (source.EmployeeId != correction.EmployeeId || source.SalarySlipId != correction.SalarySlipId ||
-			source.MonthYear != correction.SourceMonth || source.CorrectionBasisVersion != correction.CorrectionBasisVersion ||
-			basis is not null && !SameBasis(basis, ReadCorrectionBasis(correction)))
-			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		EnsureCorrectionSource(correction, source, basis);
 		if (string.IsNullOrWhiteSpace(stamp) || correction.ConcurrencyStamp != stamp || !correction.IsActive ||
 			(await issuance.GetCurrentAsync(correction.SalarySlipId)).Id != correction.SourceDocumentId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -101,6 +98,16 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		return correction;
+	}
+
+	private static void EnsureCorrectionSource(PayslipCorrection correction, PayslipDocument source, FrozenPayrollAttendanceBasis? basis)
+	{
+		if (source.Id != correction.SourceDocumentId || source.TenantId != correction.TenantId)
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		if (source.EmployeeId != correction.EmployeeId || source.SalarySlipId != correction.SalarySlipId ||
+			source.MonthYear != correction.SourceMonth || source.CorrectionBasisVersion != correction.CorrectionBasisVersion ||
+			basis is not null && !SameBasis(basis, ReadCorrectionBasis(correction)))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
 	}
 
 	private async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document)
@@ -168,6 +175,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			HasApprovedHalfDay = item.First.First.ApprovedLeaveId.HasValue,
 			CanEditPunches = item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfStatusOnly &&
 				item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfNoAttendance,
+			CanReplacePunches = item.First.First.SchoolTimeZoneId != null,
 			CanRestoreOriginalPunches = value.IsActive && item.First.First.EmploymentEligible && FrozenPayslipAttendanceReplay.CanRestore(item.First.First)
 		}).ToList();
 	}

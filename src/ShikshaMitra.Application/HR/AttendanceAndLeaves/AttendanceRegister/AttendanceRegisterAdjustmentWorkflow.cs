@@ -51,6 +51,9 @@ public class AttendanceRegisterAdjustmentWorkflow(
 		var timeOut = ParseOptionalTime(input.OutTime);
 		var remarks = Truncate(input.Remarks, RemarksMaxLength);
 		var scope = await registerReader.EnsureCanUseRegisterAsync();
+		if (input.HasPunchEdit)
+			AttendancePunchEditProtection.ParsePair(input.InPunchEdit, input.OutPunchEdit, input.HasLegacyPunch, allowDatedClock: true);
+
 		var results = new List<AttendanceRegisterAdjustmentRowResult>();
 		var changedEmployeeMonths = new HashSet<(Guid EmployeeId, string MonthYear)>();
 		var attendanceQuery = await employeeAttendanceRepository.GetQueryableAsync();

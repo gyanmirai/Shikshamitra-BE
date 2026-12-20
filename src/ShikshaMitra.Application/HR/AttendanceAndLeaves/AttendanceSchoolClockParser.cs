@@ -7,6 +7,13 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 internal static partial class AttendanceSchoolClockParser
 {
+	internal static bool IsDatedInput(string value) =>
+		DatePrefix().IsMatch(value) && (OffsetSuffix().IsMatch(value)
+			? DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant) &&
+			  instant.Ticks % TimeSpan.TicksPerMicrosecond == 0
+			: DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local) &&
+			  local.Ticks % TimeSpan.TicksPerMicrosecond == 0);
+
 	internal static AttendancePunchEvidence ResolveSource(DateOnly date, string? original,
 		DateTimeOffset? legacy, TimeZoneInfo zone)
 	{

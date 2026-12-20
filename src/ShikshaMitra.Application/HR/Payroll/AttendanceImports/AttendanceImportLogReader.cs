@@ -6,6 +6,7 @@ using ShikshaMitra.HR;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.AttendanceAndLeaves.Import;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Policies;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
@@ -22,6 +23,7 @@ public class AttendanceImportLogReader(
 	AttendanceImportEmployeeResolver employeeResolver,
 	AttendanceImportScopeReader targetReader,
 	IEmployeeLeaveRepository leaves,
+	AttendanceCaptureModeLookupResolver captureModes,
 	AttendanceImportLogAccessService access)
 	: ApplicationService, ITransientDependency
 {
@@ -112,6 +114,8 @@ public class AttendanceImportLogReader(
 				foreach (var leave in coverage.Where(leave => leave.HasShiftRelativeEvidence))
 					approved.Add((leave.EmployeeId, group.Key));
 			}
+			var modes = await captureModes.ResolveForDatesOrDefaultAsync(
+				targets.Keys.Select(key => key.EmployeeId), targets.Keys.Select(key => key.Date));
 			foreach (var row in result)
 			{
 				if (!dated.TryGetValue(row.Id, out var key) || !targets.TryGetValue(key, out var target))
@@ -122,6 +126,7 @@ public class AttendanceImportLogReader(
 				var attendance = target.Attendance;
 				row.CanEditAttendance = row.CanEditAttendance && target.IsEligible;
 				row.RequiresExplicitPunchEdit = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(attendance) || approved.Contains(key);
+				row.IsStatusOnly = modes.GetValueOrDefault(key, AttendanceCaptureMode.Integrated) == AttendanceCaptureMode.ManualStatus;
 				row.HasSavedAttendance = attendance is not null;
 				row.SavedAttendanceStatus = attendance?.StatusType.ToString();
 				row.AcceptedSchoolTimeZoneId = attendance?.AcceptedSchoolTimeZoneId;

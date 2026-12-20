@@ -96,7 +96,7 @@ internal static class PayrollLateArrivalDeductionCalculator
 			return row.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.Timed &&
 				row.SchoolLocalTimeIn is TimeOnly arrival && row.SchoolLocalTimeOut is TimeOnly departure &&
 				row.ResolvedPunchInUtc is DateTimeOffset instant && row.ResolvedPunchOutUtc > instant && departure > arrival &&
-				row.AcceptedExpectedWorkStart is TimeOnly start && (arrival - start).TotalMinutes > graceTime;
+				row.AcceptedExpectedWorkStart is TimeOnly start && AttendancePolicyLateArrivalEvaluator.ExceedsGrace(arrival, start, graceTime);
 		return row.TimeIn is DateTimeOffset timeIn && IsLateArrival(timeIn, shift.Require(row.AttendanceDate), graceTime);
 	}
 

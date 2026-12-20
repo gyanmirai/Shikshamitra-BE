@@ -29,6 +29,7 @@ public partial class PayslipCorrectionAppService
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var basis = await ReadDocumentBasisAsync(source);
+		EnsureCorrectionSource(correction, source, basis);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp });
 		if (basis is not null)
 		{
@@ -84,10 +85,11 @@ public partial class PayslipCorrectionAppService
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var basis = await ReadDocumentBasisAsync(source);
+		EnsureCorrectionSource(correction, source, basis);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp, input.TargetMonth, input.PreviewRunId });
 		if (basis is not null)
 		{
-			var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Settle, id, source, fingerprint, correction);
+			var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Settle, id, source, fingerprint, correction, input.PreviewRunId);
 			if (replay is not null) return replay;
 		}
 		if (correction.Status == "APPLIED")
@@ -132,7 +134,7 @@ public partial class PayslipCorrectionAppService
 		await continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId], [correction.EmployeeId]);
 		var response = ToDto(correction);
 		if (basis is not null)
-			await commandReceipts.RecordAsync(PayslipCommandReceipts.Settle, id, source, fingerprint, id, response, correction: correction);
+			await commandReceipts.RecordAsync(PayslipCommandReceipts.Settle, id, source, fingerprint, id, response, correction: correction, settlementPreviewId: run.Id);
 		await CurrentUnitOfWork!.SaveChangesAsync();
 		return response;
 	}

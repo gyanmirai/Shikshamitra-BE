@@ -127,7 +127,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 			warnings = evaluation.Warnings;
 		}
 
-		var hadAcceptedHalf = existing?.AcceptedHalfDayLeaveId != null || existing?.AcceptedHalfDayOutcome != null;
+		var hadAcceptedHalf = AttendancePunchEditProtection.HasAcceptedHalfDayContext(existing);
 		var attendance = existing ?? new EmployeeAttendance
 		{
 			TenantId = CurrentTenant.Id, EmployeeId = row.EmployeeId, AttendanceDate = dateOnly

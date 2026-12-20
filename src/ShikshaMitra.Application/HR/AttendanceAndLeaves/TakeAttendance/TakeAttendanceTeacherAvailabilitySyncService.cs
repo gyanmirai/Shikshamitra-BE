@@ -65,8 +65,7 @@ public class TakeAttendanceTeacherAvailabilitySyncService(
 			x.SourceType == TeacherAvailabilitySource.Attendance &&
 			(x.SourceEntityId == attendance.Id || !x.SourceEntityId.HasValue));
 
-		var recorded = attendance.AcceptedHalfDayLeaveId.HasValue || attendance.AcceptedHalfDayCaptureMode.HasValue ||
-			attendance.AcceptedHalfDayOutcome.HasValue;
+		var recorded = AttendancePunchEditProtection.HasAcceptedHalfDayContext(attendance);
 		if (recorded && (attendance.AcceptedHalfDayOutcome != ApprovedHalfDayAttendanceOutcome.ConfirmedAbsent ||
 			!attendance.AcceptedExpectedWorkStart.HasValue || !attendance.AcceptedExpectedWorkEnd.HasValue ||
 			attendance.AcceptedExpectedWorkEnd <= attendance.AcceptedExpectedWorkStart) ||

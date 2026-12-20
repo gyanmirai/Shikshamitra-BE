@@ -7,13 +7,16 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Payroll.Statutory;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Settings;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.SettingManagement;
 using Volo.Abp.Uow;
@@ -38,6 +41,58 @@ public sealed class PayslipCorrectionEvidenceTestFactory : PayslipPostgresTestFa
 [Collection(ApiTestCollection.Name)]
 public class PayslipCorrectionEvidenceApi_Tests
 {
+	[Fact]
+	public void Protected_dates_require_explicit_keep_and_equal_replacement_keeps_the_root_boundary()
+	{
+		var date = new DateOnly(2026, 10, 1);
+		var workStart = new TimeOnly(9, 0);
+		var arrival = new AttendancePunchEvidence(
+			new DateTimeOffset(date.ToDateTime(workStart), TimeSpan.Zero), workStart,
+			new DateTimeOffset(2026, 10, 1, 3, 30, 0, TimeSpan.Zero));
+		var arrivalRole = FrozenLateRole.Create(workStart, workStart);
+		var emptyRole = FrozenLateRole.Create(null, null);
+		var attendance = new FrozenPayrollDay(date, FrozenAttendanceMode.CanonicalOrdinary, true,
+			EmployeeAttendanceStatusType.Present, arrival, default, "Asia/Kolkata", false, false, true, 1m,
+			null, null, null, null, null, null, null, workStart, new TimeOnly(17, 0), null, arrivalRole, arrivalRole, arrivalRole);
+		var approvedOnly = attendance with
+		{
+			Date = date.AddDays(1), Mode = FrozenAttendanceMode.ApprovedHalfNoAttendance, RecordPresent = false,
+			Status = null, In = default, MonthlyLateDeduction = emptyRole, PriorDayLateHistory = emptyRole,
+			CurrentDayLate = emptyRole, ApprovedLeaveId = Guid.NewGuid(), LeaveUnits = new PayrollLeaveUnits(0.5m, 0m),
+			WorkStart = workStart, WorkEnd = new TimeOnly(13, 0), LeaveStart = new TimeOnly(13, 0), LeaveEnd = new TimeOnly(17, 0)
+		};
+		var policy = new FrozenAttendancePolicy(Guid.NewGuid(), 1, default, 100, 50, default, 5, 0, default, 1, null, false, null, null);
+		attendance = attendance with { DailyPolicy = policy };
+		var basis = new FrozenPayrollAttendanceBasis(2, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "2026-10",
+			Guid.NewGuid(), Guid.NewGuid(), 31m, default, false, policy with { Grace = 15 }, [attendance, approvedOnly]);
+		var original = FrozenPayslipAttendanceReplay.Initial(basis);
+		var edit = new PayslipCorrectionAttendanceEditDto
+		{
+			Date = date, RecordPresent = true, Status = EmployeeAttendanceStatusType.Present,
+			InPunchEdit = new() { Operation = "replace", Value = "09:00" }, OutPunchEdit = new() { Operation = "keep" }
+		};
+		var keep = new PayslipCorrectionAttendanceEditDto
+		{
+			Date = approvedOnly.Date, RecordPresent = false, Status = null,
+			InPunchEdit = new() { Operation = "keep" }, OutPunchEdit = new() { Operation = "keep" }
+		};
+
+		Should.Throw<BusinessException>(() => FrozenPayslipAttendanceReplay.Edit(basis, original, [edit]))
+			.Code.ShouldBe(HRErrorCodes.AttendancePunchEditInvalid);
+		FrozenPayslipAttendanceReplay.Edit(basis, original, [edit, keep]).ShouldBeSameAs(original);
+		edit.InPunchEdit = new() { Operation = "replace", Value = "08:59" };
+		var early = FrozenPayslipAttendanceReplay.Edit(basis, original, [edit, keep]);
+		early.Results[0].CurrentDayLate.ShouldBeFalse();
+		early.Results[0].MonthlyLate.ShouldBeFalse();
+		edit.InPunchEdit = new() { Operation = "replace", Value = "09:06" };
+		var late = FrozenPayslipAttendanceReplay.Edit(basis, original, [edit, keep]);
+		late.Results[0].CurrentDayLate.ShouldBeTrue();
+		late.Results[0].MonthlyLate.ShouldBeFalse();
+		keep.InPunchEdit = new() { Operation = "clear" };
+		Should.Throw<BusinessException>(() => FrozenPayslipAttendanceReplay.Edit(basis, original, [edit, keep]))
+			.Code.ShouldBe(HRErrorCodes.AttendancePunchEditInvalid);
+	}
+
 	[PayslipCorrectionEvidenceFact]
 	public async Task Issued_correction_restores_frozen_school_clock_after_the_tenant_zone_changes()
 	{
@@ -84,6 +139,11 @@ public class PayslipCorrectionEvidenceApi_Tests
 		var original = draft.Attendance.Single(row => row.Date == DateOnly.FromDateTime(day));
 		original.SchoolLocalTimeIn.ShouldBe("09:07:30.123456");
 		original.CanRestoreOriginalPunches.ShouldBeTrue();
+		var omitted = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/calculate", new
+		{
+			concurrencyStamp = draft.ConcurrencyStamp, attendanceEdits = Array.Empty<object>()
+		}, json);
+		omitted.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var corrected = await EditAsync(draft, "replace", "09:02:11");
 		corrected.Attendance.Single(row => row.Date == original.Date).SchoolLocalTimeIn.ShouldBe("09:02:11");
 		var restored = await EditAsync(corrected, "restoreOriginal", null);
@@ -112,7 +172,8 @@ public class PayslipCorrectionEvidenceApi_Tests
 			var response = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{current.Id}/calculate", new
 			{
 				concurrencyStamp = current.ConcurrencyStamp,
-				attendanceEdits = new[] { new { date = original.Date, inPunchEdit = input, outPunchEdit = new { operation = "keep" } } }
+				attendanceEdits = new[] { new { date = original.Date, recordPresent = true, status = original.Status,
+					inPunchEdit = input, outPunchEdit = new { operation = "keep" } } }
 			}, json);
 			await EsiPayrollWorkflowScenario.RequireSuccess(response);
 			return (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;

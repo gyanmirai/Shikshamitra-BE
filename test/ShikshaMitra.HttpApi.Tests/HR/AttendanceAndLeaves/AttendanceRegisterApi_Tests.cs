@@ -15,6 +15,7 @@ using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Reports;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.Security.UserScope;
@@ -38,6 +39,66 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string RegisterUrl = "/api/hr/attendance/register";
+
+	[Theory]
+	[InlineData("adjust", """{"inPunchEdit":{"operation":"replace","value":"not a punch"},"outPunchEdit":{"operation":"keep"}}""")]
+	[InlineData("bulk-adjust", """{"inPunchEdit":{"operation":"clear"}}""")]
+	[InlineData("bulk-adjust", """{"inTime":null,"inPunchEdit":{"operation":"clear"},"outPunchEdit":{"operation":"keep"}}""")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Explicit_Adjust_Should_Reject_Invalid_Wire_Shape_Before_Processing_Targets(string route, string punchPayload)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var id = Guid.NewGuid();
+		var request = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(punchPayload)!;
+		request[route == "adjust" ? "attendanceId" : "attendanceIds"] = route == "adjust"
+			? JsonSerializer.SerializeToElement(id) : JsonSerializer.SerializeToElement(new[] { id });
+
+		using var response = await Client.PostAsJsonAsync($"{RegisterUrl}/{route}", request, JsonOptions);
+
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendancePunchEditInvalid);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Explicit_Adjust_Should_Skip_Wrong_School_Date_Without_Canonical_Adoption()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveRegisterEmployeeAsync($"RegDatedReplace{Guid.NewGuid():N}",
+			dateOfJoining: date.ToDateTime(TimeOnly.MinValue).AddDays(-10));
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var shift = await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().GetAsync(Factory.SeededShiftId);
+			await services.GetRequiredService<IRepository<EmployeeShiftAssignment, Guid>>()
+				.InsertAsync(new EmployeeShiftAssignment(Guid.NewGuid(), employee.Id, shift, date));
+			await unit.CompleteAsync();
+		}
+		await SeedAttendanceAsync(employee.Id, date, EmployeeTestHelper.DefaultMediumStageId,
+			timeIn: new TimeOnly(8, 0), timeOut: new TimeOnly(17, 0));
+		var before = await GetAttendanceAsync(employee.Id, date);
+		before.CanonicalPunchAdopted.ShouldBeNull();
+
+		using var response = await Client.PostAsJsonAsync($"{RegisterUrl}/adjust", new
+		{
+			employeeId = employee.Id,
+			attendanceDate = date.ToString("yyyy-MM-dd"),
+			statusWire = "PRESENT",
+			inPunchEdit = new { operation = "replace", value = $"{date.AddDays(1):yyyy-MM-dd}T09:00:00+05:30" },
+			outPunchEdit = new { operation = "keep" }
+		}, JsonOptions);
+
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var result = (await response.Content.ReadFromJsonAsync<AttendanceRegisterAdjustmentResult>(JsonOptions))!;
+		result.SkippedCount.ShouldBe(1);
+		result.Rows.Single().ReasonCode.ShouldBe(HRErrorCodes.AttendancePunchEditInvalid);
+		(await GetAttendanceAsync(employee.Id, date)).TimeIn.ShouldBe(before.TimeIn);
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]

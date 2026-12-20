@@ -138,7 +138,7 @@ public class AttendanceImportConfirmWorkflow(
 			var target = targets[key];
 			var facts = confirmedFacts[key];
 			var existing = target.Attendance;
-			var hadAcceptedHalf = existing?.AcceptedHalfDayLeaveId != null || existing?.AcceptedHalfDayOutcome != null;
+			var hadAcceptedHalf = AttendancePunchEditProtection.HasAcceptedHalfDayContext(existing);
 			var attendance = existing ?? new EmployeeAttendance
 			{
 				TenantId = CurrentTenant.Id, EmployeeId = row.EmployeeId, AttendanceDate = row.AttendanceDate

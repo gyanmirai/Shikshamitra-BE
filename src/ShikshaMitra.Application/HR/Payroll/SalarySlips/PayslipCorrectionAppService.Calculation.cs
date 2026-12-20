@@ -39,7 +39,7 @@ public partial class PayslipCorrectionAppService
 		{
 			if (repeated.SourceDocumentId != document.Id || repeated.Reason != input.Reason?.Trim())
 				throw new BusinessException(HRErrorCodes.PayslipConflict);
-			return ToDto(repeated);
+			throw PayrollLockReceipts.Invalid();
 		}
 		if ((await issuance.GetCurrentAsync(document.SalarySlipId)).Id != document.Id ||
 			await corrections.AnyAsync(x => x.SalarySlipId == document.SalarySlipId &&

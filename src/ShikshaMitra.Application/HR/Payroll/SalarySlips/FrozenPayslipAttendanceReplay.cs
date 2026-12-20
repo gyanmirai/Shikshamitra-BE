@@ -75,20 +75,39 @@ internal static class FrozenPayslipAttendanceReplay
 		if (edits.Count > basis.Days.Count || edits.Any(edit => edit is null) ||
 			edits.Select(edit => edit.Date).Distinct().Count() != edits.Count)
 			throw Conflict();
+		var submitted = edits.Select(edit => edit.Date).ToHashSet();
+		if (basis.Days.Any(day => day.Mode.HasValue && !submitted.Contains(day.Date)))
+			throw InvalidEdit();
 		var rootByDate = basis.Days.ToDictionary(day => day.Date);
 		var byDate = current.Days.ToDictionary(day => day.Date);
+		var results = current.Results.ToDictionary(day => day.Date);
 		foreach (var edit in edits)
 		{
-			if (!rootByDate.TryGetValue(edit.Date, out var root) || root.Mode == FrozenAttendanceMode.ApprovedHalfNoAttendance ||
-				root.UnresolvedHalfDayContext || !root.EmploymentEligible)
+			if (!rootByDate.TryGetValue(edit.Date, out var root))
 				throw Conflict();
 			var prior = byDate[edit.Date];
+			if (root.Mode.HasValue && !edit.HasPunchEdit ||
+				edit.HasPunchEdit && (edit.HasLegacyPunch || edit.InPunchEdit is null || edit.OutPunchEdit is null ||
+					edit.RecordPresent is null || !edit.HasStatus || edit.RecordPresent.Value != edit.Status.HasValue))
+				throw InvalidEdit();
+			var keepIn = edit.InPunchEdit is { Operation: "keep", HasValue: false };
+			var keepOut = edit.OutPunchEdit is { Operation: "keep", HasValue: false };
+			var classifiedStatus = results[edit.Date].Classified;
+			if (root.Mode == FrozenAttendanceMode.ApprovedHalfNoAttendance || root.UnresolvedHalfDayContext || !root.EmploymentEligible)
+			{
+				if (!root.Mode.HasValue || !keepIn || !keepOut || edit.RecordPresent != prior.RecordPresent ||
+					edit.Status != classifiedStatus)
+					throw InvalidEdit();
+				continue;
+			}
 			var present = edit.RecordPresent ?? (prior.RecordPresent || edit.Status.HasValue);
-			var status = present ? edit.Status ?? prior.Intent ?? throw Conflict() : (EmployeeAttendanceStatusType?)null;
+			if (root.Mode.HasValue && !present)
+				throw InvalidEdit();
+			var status = !present ? null : edit.Status == classifiedStatus && prior.RecordPresent
+				? prior.Intent : edit.Status ?? prior.Intent ?? throw Conflict();
 			if (status.HasValue && !Enum.IsDefined(status.Value)) throw Conflict();
-			if (!edit.HasPunchEdit && root.Mode.HasValue) throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid);
-			if (edit.HasPunchEdit && (edit.HasLegacyPunch || edit.InPunchEdit is null || edit.OutPunchEdit is null))
-				throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid);
+			if (root.Mode == FrozenAttendanceMode.ApprovedHalfStatusOnly && (!keepIn || !keepOut))
+				throw InvalidEdit();
 			var arrival = edit.HasPunchEdit ? Resolve(root, prior.In, root.In, edit.InPunchEdit!) :
 				edit.HasLegacyPunch ? Legacy(edit.TimeIn) : prior.In;
 			var departure = edit.HasPunchEdit ? Resolve(root, prior.Out, root.Out, edit.OutPunchEdit!) :
@@ -128,6 +147,10 @@ internal static class FrozenPayslipAttendanceReplay
 				input.MonthlyLateDeduction is not { IsValid: true })
 				throw Conflict();
 			input = WithLateRoles(root, input);
+			if (!input.UseOriginalArrivalRoles && SameEvidence(input.In, root.In) &&
+				input.CurrentDayLate == original.CurrentDayLate && input.PriorDayLateHistory == original.PriorDayLateHistory &&
+				input.MonthlyLateDeduction == original.MonthlyLateDeduction)
+				input = input with { UseOriginalArrivalRoles = true };
 			var changed = input != original;
 			if (changed && (root.Mode == FrozenAttendanceMode.ApprovedHalfNoAttendance || root.UnresolvedHalfDayContext || !root.EmploymentEligible))
 				throw Conflict();
@@ -139,7 +162,9 @@ internal static class FrozenPayslipAttendanceReplay
 					PayslipCorrectionAttendanceRules.EnsureValidPunches(AsAttendance(basis, root, input, input.Intent));
 				boundary ??= input.Date;
 			}
-			var (classified, outcome) = boundary.HasValue && (changed || !root.UnresolvedHalfDayContext)
+			var canReplayDependentDay = !root.UnresolvedHalfDayContext && root.EmploymentEligible &&
+				(root.Mode != FrozenAttendanceMode.ApprovedHalfTimed || input.In.IsPresent && input.Out.IsPresent);
+			var (classified, outcome) = boundary.HasValue && (changed || canReplayDependentDay)
 				? Classify(root, input, normalized) : (root.Status, root.Outcome);
 			var work = Payroll.Services.PayrollAttendanceCalculator.GetPayableUnitsForStatus(
 				classified ?? EmployeeAttendanceStatusType.FullDayLeave, root.MaximumPayableUnits);
@@ -198,7 +223,7 @@ internal static class FrozenPayslipAttendanceReplay
 				: (EmployeeAttendanceStatusType.HalfDayLeave, ApprovedHalfDayAttendanceOutcome.Worked);
 		}
 		if (root.Mode != FrozenAttendanceMode.ApprovedHalfTimed)
-			return (ApplyLate(intent, input, root.DailyPolicy, earlier), null);
+			return (intent, null);
 		if (!input.In.IsPresent && !input.Out.IsPresent && intent == EmployeeAttendanceStatusType.FullDayLeave)
 			return (EmployeeAttendanceStatusType.FullDayLeave, ApprovedHalfDayAttendanceOutcome.ConfirmedAbsent);
 		var policy = root.DailyPolicy ?? throw Conflict();
@@ -273,7 +298,7 @@ internal static class FrozenPayslipAttendanceReplay
 	private static TimeOnly? AsUtcClock(DateTimeOffset? stamp) => stamp is { } accepted ? TimeOnly.FromDateTime(accepted.UtcDateTime) : null;
 	private static TimeOnly? AsSourceClock(DateTimeOffset? stamp) => stamp is { } accepted ? TimeOnly.FromTimeSpan(accepted.TimeOfDay) : null;
 	private static bool IsLate(FrozenLateRole role, int grace) => role.Eligible &&
-		(role.ComparisonClock!.Value - role.ExpectedStart!.Value).TotalMinutes > grace;
+		AttendancePolicyLateArrivalEvaluator.ExceedsGrace(role.ComparisonClock!.Value, role.ExpectedStart!.Value, grace);
 	private static bool IsSentinel(FrozenAttendanceInputs day) => day.Intent == EmployeeAttendanceStatusType.FullDayLeave &&
 		!day.In.IsCanonical && !day.Out.IsCanonical && AsSourceClock(day.In.LegacyValue) == TimeOnly.MinValue &&
 		AsSourceClock(day.Out.LegacyValue) == TimeOnly.MinValue;
@@ -282,4 +307,5 @@ internal static class FrozenPayslipAttendanceReplay
 		CurrentDayLate = new(false, null, null), PriorDayLateHistory = new(false, null, null), MonthlyLateDeduction = new(false, null, null)
 	};
 	private static BusinessException Conflict() => new(HRErrorCodes.PayslipConflict);
+	private static BusinessException InvalidEdit() => new(HRErrorCodes.AttendancePunchEditInvalid);
 }

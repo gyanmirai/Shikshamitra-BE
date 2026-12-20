@@ -30,7 +30,7 @@ public class PayrollAttendanceBasisCapture(
 			leave.StartDateOnly <= last && leave.EndDateOnly >= first)
 			.Select(leave => new PayrollCoverageFact(leave.EmployeeId, leave.Id, leave.StartDateOnly, leave.EndDateOnly,
 				leave.ShiftHalf, leave.ApprovedSchoolTimeZoneId, leave.ApprovedLeaveStart, leave.ApprovedLeaveEnd,
-				leave.ApprovedExpectedWorkStart, leave.ApprovedExpectedWorkEnd)))).ToLookup(leave => leave.EmployeeId);
+				leave.ApprovedExpectedWorkStart, leave.ApprovedExpectedWorkEnd, leave.ApprovedShiftAssignmentId)))).ToLookup(leave => leave.EmployeeId);
 	}
 
 	internal async Task<PayrollBasisCaptureResult> CaptureAsync(Employee employee, string month, DateOnly first,
@@ -67,7 +67,6 @@ public class PayrollAttendanceBasisCapture(
 			var acceptedHalf = ClaimsAcceptedHalf(row);
 			var protectedRow = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(row);
 			var zone = protectedRow ? row!.AcceptedSchoolTimeZoneId : marked ? leave!.Zone : defaultZone.Key;
-			var fallback = !protectedRow && !marked && defaultZone.Zone != null && assignment != null;
 			var unresolved = active.Count > 0 && !marked;
 			if (active.Count > 1 && active.Any(item => item.HasEvidence)) flags = true;
 			if (marked && row is null && units is not null) mode = FrozenAttendanceMode.ApprovedHalfNoAttendance;
@@ -103,6 +102,12 @@ public class PayrollAttendanceBasisCapture(
 					if (mode == FrozenAttendanceMode.ApprovedHalfTimed) flags = true;
 				}
 			}
+			var fallback = !protectedRow && !marked && !unresolved && employment &&
+				assignment is not null && assignment.EndTime > assignment.StartTime &&
+				basis.WorkingUnitsByDate?.GetValueOrDefault(date) > 0m &&
+				(units is null || units.PaidUnits + units.UnpaidUnits < 1m) &&
+				dailyPolicy is { CaptureMode: not AttendanceCaptureMode.ManualStatus };
+			if (fallback && defaultZone.Zone is null) flags = true;
 			var arrival = new AttendancePunchEvidence(row?.TimeIn, row?.SchoolLocalTimeIn, row?.ResolvedPunchInUtc);
 			var departure = new AttendancePunchEvidence(row?.TimeOut, row?.SchoolLocalTimeOut, row?.ResolvedPunchOutUtc);
 			var start = approvedMode ? leave?.WorkStart : assignment?.StartTime;
@@ -158,10 +163,10 @@ public class PayrollAttendanceBasisCapture(
 }
 
 internal sealed record PayrollCoverageFact(Guid EmployeeId, Guid Id, DateOnly Start, DateOnly End, LeaveShiftHalf? Half,
-	string? Zone, TimeOnly? LeaveStart, TimeOnly? LeaveEnd, TimeOnly? WorkStart, TimeOnly? WorkEnd)
+	string? Zone, TimeOnly? LeaveStart, TimeOnly? LeaveEnd, TimeOnly? WorkStart, TimeOnly? WorkEnd, Guid? ShiftAssignmentId)
 {
 	public bool HasEvidence => Half.HasValue || Zone is not null || LeaveStart.HasValue || LeaveEnd.HasValue ||
-		WorkStart.HasValue || WorkEnd.HasValue;
+		WorkStart.HasValue || WorkEnd.HasValue || ShiftAssignmentId.HasValue;
 }
 
 internal sealed record PayrollBasisCaptureResult(int? RequiredVersion, FrozenPayrollAttendanceBasis? Basis, bool RequiresCoverageReview);

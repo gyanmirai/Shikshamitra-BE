@@ -142,9 +142,9 @@ public class TakeAttendanceEntryWriter(
 
 			AttendancePunchEvidence ResolveDatedSide(string value)
 			{
+				var resolved = AttendanceSchoolClockParser.ResolveSource(dateOnly, value, null, zone.Zone!);
 				var legacy = TakeAttendanceSaveEntryParser.TryParseTime(value, dateOnly);
-				if (!acceptsCanonical) return new AttendancePunchEvidence(legacy, null, null);
-				return AttendanceSchoolClockParser.ResolveSource(dateOnly, value, legacy, zone.Zone!);
+				return acceptsCanonical ? resolved with { LegacyValue = legacy } : new AttendancePunchEvidence(legacy, null, null);
 			}
 		}
 
@@ -168,8 +168,7 @@ public class TakeAttendanceEntryWriter(
 			return new TakeAttendanceSavedEntry(entry.Employee, existing, AttendanceFactsChanged: false);
 		}
 
-		var hadAcceptedHalfDay = existing.AcceptedHalfDayLeaveId.HasValue || existing.AcceptedHalfDayOutcome.HasValue ||
-			existing.AcceptedHalfDayCaptureMode.HasValue;
+		var hadAcceptedHalfDay = AttendancePunchEditProtection.HasAcceptedHalfDayContext(existing);
 		existing.StatusType = desired.StatusType;
 		existing.Source = desired.Source;
 		existing.TimeIn = desired.TimeIn;

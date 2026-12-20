@@ -72,6 +72,7 @@ public class AttendanceImportRowDto
 	public Guid? EmployeeId { get; set; }
 	public bool CanEditAttendance { get; set; }
 	public bool RequiresExplicitPunchEdit { get; set; }
+	public bool IsStatusOnly { get; set; }
 	public string? SchoolLocalTimeIn { get; set; }
 	public string? SchoolLocalTimeOut { get; set; }
 	public string? AcceptedSchoolTimeZoneId { get; set; }

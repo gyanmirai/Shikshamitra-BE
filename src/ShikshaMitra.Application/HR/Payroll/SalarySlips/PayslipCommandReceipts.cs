@@ -25,7 +25,7 @@ public class PayslipCommandReceipts(
 	internal const string Settle = "PAYSLIP_CORRECTION_SETTLE";
 
 	internal async Task<T?> ReplayAsync<T>(string command, Guid key, PayslipDocument source, string fingerprint,
-		PayslipCorrection? correction = null) where T : class
+		PayslipCorrection? correction = null, Guid? settlementPreviewId = null) where T : class
 	{
 		var tenantId = tenant.GetId();
 		var actorId = actor.GetId();
@@ -39,7 +39,8 @@ public class PayslipCommandReceipts(
 		if (binding.Command != command || binding.CommandFingerprint != row.Fingerprint ||
 			binding.ResultId != row.ResultId || binding.ResultDigest != PayrollSubmissionEvidence.Fingerprint(row.ResultJson) ||
 			binding.EmployeeId != source.EmployeeId || binding.SlipId != source.SalarySlipId || binding.Month != source.MonthYear ||
-			source.TenantId != tenantId || binding.SourceDocument != PayrollReceiptDocument.From(source))
+			source.TenantId != tenantId || binding.SourceDocument != PayrollReceiptDocument.From(source) ||
+			binding.SettlementPreviewId != settlementPreviewId || command == Settle && settlementPreviewId is null)
 			throw PayrollLockReceipts.Invalid();
 		if (command == Start)
 		{
@@ -66,13 +67,13 @@ public class PayslipCommandReceipts(
 	}
 
 	internal Task RecordAsync<T>(string command, Guid key, PayslipDocument source, string fingerprint, Guid resultId,
-		T result, PayslipDocument? resultDocument = null, PayslipCorrection? correction = null)
+		T result, PayslipDocument? resultDocument = null, PayslipCorrection? correction = null, Guid? settlementPreviewId = null)
 	{
 		var response = JsonSerializer.Serialize(result);
 		var binding = new Binding(command, fingerprint, source.MonthYear, source.SalarySlipId, source.EmployeeId,
 			PayrollReceiptDocument.From(source), resultId, PayrollSubmissionEvidence.Fingerprint(response),
 			resultDocument is null ? null : PayrollReceiptDocument.From(resultDocument),
-			correction?.SettlementMonth, correction?.CorrectionBasisVersion is null ? null : CandidateDigest(correction));
+			correction?.SettlementMonth, correction?.CorrectionBasisVersion is null ? null : CandidateDigest(correction), settlementPreviewId);
 		return receipts.InsertAsync(new PayrollCommandReceipt(ids.Create(), tenant.GetId(), actor.GetId(), command, key,
 			fingerprint, resultId, response, PayrollCommandReceipt.ScopedBindingVersion, JsonSerializer.Serialize(binding)));
 	}
@@ -92,5 +93,5 @@ public class PayslipCommandReceipts(
 
 	private sealed record Binding(string Command, string CommandFingerprint, string Month, Guid SlipId, Guid EmployeeId,
 		PayrollReceiptDocument SourceDocument, Guid ResultId, string ResultDigest, PayrollReceiptDocument? ResultDocument,
-		string? SettlementMonth, string? CandidateDigest);
+		string? SettlementMonth, string? CandidateDigest, Guid? SettlementPreviewId);
 }

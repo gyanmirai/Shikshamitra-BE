@@ -90,8 +90,8 @@ public sealed record PayrollPaidLeaveDay(
 	decimal PayableUnits);
 
 public sealed record PayrollLeaveUnits(
-	decimal PaidUnits,
-	decimal UnpaidUnits)
+	[property: System.Text.Json.Serialization.JsonRequired] decimal PaidUnits,
+	[property: System.Text.Json.Serialization.JsonRequired] decimal UnpaidUnits)
 {
 	public IReadOnlyDictionary<string, decimal> ByType { get; init; } = new Dictionary<string, decimal>();
 }

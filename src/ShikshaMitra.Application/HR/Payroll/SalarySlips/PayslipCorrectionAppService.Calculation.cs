@@ -12,6 +12,7 @@ using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.Payroll.Statutory;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 
@@ -26,10 +27,10 @@ public partial class PayslipCorrectionAppService
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
-		var basis = await ReadDocumentBasisAsync(document);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = input.Reason?.Trim() });
 		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Start,
 			input.IdempotencyKey, document, fingerprint);
+		var basis = await ReadDocumentBasisAsync(document, exactReplay: replay is not null);
 		if (replay is not null) return replay;
 		var slip = await slips.GetAsync(document.SalarySlipId);
 		if (slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
@@ -37,9 +38,11 @@ public partial class PayslipCorrectionAppService
 		var repeated = await corrections.FindAsync(x => x.SalarySlipId == document.SalarySlipId && x.RequestId == input.IdempotencyKey);
 		if (repeated != null)
 		{
-			if (repeated.SourceDocumentId != document.Id || repeated.Reason != input.Reason?.Trim())
+			if (repeated.SourceDocumentId != document.Id || repeated.Reason != input.Reason?.Trim() ||
+				basis is not null || repeated.CorrectionBasisVersion.HasValue ||
+				repeated.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty))
 				throw new BusinessException(HRErrorCodes.PayslipConflict);
-			throw PayrollLockReceipts.Invalid();
+			return ToDto(repeated);
 		}
 		if ((await issuance.GetCurrentAsync(document.SalarySlipId)).Id != document.Id ||
 			await corrections.AnyAsync(x => x.SalarySlipId == document.SalarySlipId &&
@@ -88,6 +91,7 @@ public partial class PayslipCorrectionAppService
 					TimeOut = x.TimeOut
 				})));
 		}
+		correction.SetProperty(PayslipCommandReceipts.RequiredReceiptProperty, true);
 		await corrections.InsertAsync(correction, autoSave: true);
 		var result = ToDto(correction);
 		await commandReceipts.RecordAsync(PayslipCommandReceipts.Start, input.IdempotencyKey, document, fingerprint, correction.Id, result);

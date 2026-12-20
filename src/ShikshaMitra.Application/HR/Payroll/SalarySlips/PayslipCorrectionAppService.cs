@@ -110,7 +110,13 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 	}
 
-	private async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document)
+	private async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document, bool exactReplay = false)
+	{
+		try { return await ReadIssuedBasisAsync(document); }
+		catch (BusinessException) when (exactReplay) { throw new BusinessException(HRErrorCodes.PayslipConflict); }
+	}
+
+	private async Task<FrozenPayrollAttendanceBasis?> ReadIssuedBasisAsync(PayslipDocument document)
 	{
 		var basis = PayslipIssuanceService.ValidateDocumentBasis(document);
 		if (basis?.RootSourceDocumentId is Guid rootId && document.Id != rootId)

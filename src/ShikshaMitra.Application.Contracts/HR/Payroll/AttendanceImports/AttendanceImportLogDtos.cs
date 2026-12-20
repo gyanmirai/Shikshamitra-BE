@@ -78,6 +78,8 @@ public class AttendanceImportRowDto
 	public string? AcceptedSchoolTimeZoneId { get; set; }
 	public bool HasSavedAttendance { get; set; }
 	public string? SavedAttendanceStatus { get; set; }
+	public DateTimeOffset? SavedAttendanceTimeIn { get; set; }
+	public DateTimeOffset? SavedAttendanceTimeOut { get; set; }
 	public string? EditUnavailableReason { get; set; }
 	public int RowNumber { get; set; }
 	public string Action { get; set; } = "invalid";

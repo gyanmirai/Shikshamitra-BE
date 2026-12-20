@@ -28,14 +28,10 @@ public partial class PayslipCorrectionAppService
 		var correction = await corrections.GetAsync(id);
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
-		var basis = await ReadDocumentBasisAsync(source);
-		EnsureCorrectionSource(correction, source, basis);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp });
-		if (basis is not null)
-		{
-			var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Apply, id, source, fingerprint, correction);
-			if (replay is not null) return replay;
-		}
+		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Apply, id, source, fingerprint, correction);
+		var basis = await ValidateReplaySourceAsync(correction, source, exactReplay: replay is not null);
+		if (replay is not null) return replay;
 		if (correction.Status == "APPLIED")
 		{
 			if (basis is not null || !correction.ResultDocumentId.HasValue) throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -75,6 +71,17 @@ public partial class PayslipCorrectionAppService
 			await commandReceipts.RecordAsync(PayslipCommandReceipts.Apply, id, source, fingerprint, id, response, result, correction);
 		return response;
 	}
+	private async Task<FrozenPayrollAttendanceBasis?> ValidateReplaySourceAsync(PayslipCorrection correction,
+		PayslipDocument source, bool exactReplay)
+	{
+		if (!exactReplay && correction.Status == "APPLIED" &&
+			(correction.CorrectionBasisVersion.HasValue || source.CorrectionBasisVersion.HasValue))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		var basis = await ReadDocumentBasisAsync(source, exactReplay);
+		EnsureCorrectionSource(correction, source, basis);
+		return basis;
+	}
+
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> SettleAsync(Guid id, SettlePayslipCorrectionDto input)
 	{
@@ -84,14 +91,10 @@ public partial class PayslipCorrectionAppService
 		var correction = await corrections.GetAsync(id);
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
 		var source = await documents.GetAsync(correction.SourceDocumentId);
-		var basis = await ReadDocumentBasisAsync(source);
-		EnsureCorrectionSource(correction, source, basis);
 		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp, input.TargetMonth, input.PreviewRunId });
-		if (basis is not null)
-		{
-			var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Settle, id, source, fingerprint, correction, input.PreviewRunId);
-			if (replay is not null) return replay;
-		}
+		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Settle, id, source, fingerprint, correction, input.PreviewRunId);
+		var basis = await ValidateReplaySourceAsync(correction, source, exactReplay: replay is not null);
+		if (replay is not null) return replay;
 		if (correction.Status == "APPLIED")
 		{
 			if (basis is not null || correction.ResultDocumentId.HasValue || correction.SettlementMonth != input.TargetMonth)

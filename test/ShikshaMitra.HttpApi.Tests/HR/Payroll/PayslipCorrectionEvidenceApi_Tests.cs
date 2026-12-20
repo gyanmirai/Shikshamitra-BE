@@ -1,12 +1,14 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -17,6 +19,8 @@ using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Settings;
 using Shouldly;
 using Volo.Abp;
+using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.SettingManagement;
 using Volo.Abp.Uow;
@@ -126,6 +130,33 @@ public class PayslipCorrectionEvidenceApi_Tests
 		var issued = (await api.GetFromJsonAsync<List<PayslipDocumentDto>>(
 			$"/api/payroll/payslip-documents?employeeId={employee.Id}&monthYear={month:yyyy-MM}", json))!.Single();
 
+		await InTenantAsync(async services =>
+		{
+			var document = await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().GetAsync(issued.Id);
+			var evidence = JsonNode.Parse(document.CorrectionBasisJson!)!.AsObject();
+			var descendantId = Guid.NewGuid();
+			evidence["rootSourceDocumentId"] = descendantId;
+			var selfRootedDescendant = new PayslipDocument(descendantId, document.TenantId, document.SalarySlipId,
+				document.EmployeeId, document.MonthYear, 2, document.IssuedAt, document.IssuedBy, document.FactsJson,
+				[1], document.Id, "Synthetic replacement", Guid.NewGuid(), document.CorrectionBasisVersion, evidence.ToJsonString());
+			Should.Throw<BusinessException>(() => PayslipIssuanceService.ValidateDocumentBasis(selfRootedDescendant))
+				.Code.ShouldBe(HRErrorCodes.PayslipDocumentInvalid);
+			evidence["rootSourceDocumentId"] = document.Id;
+
+			var monthly = evidence["MonthlyPolicy"]!.AsObject();
+			var grace = monthly["Grace"]!.DeepClone();
+			monthly.Remove("Grace").ShouldBeTrue();
+			Should.Throw<BusinessException>(() =>
+				FrozenPayrollAttendanceBasis.Read(document.CorrectionBasisVersion, evidence.ToJsonString()))
+				.Code.ShouldBe(HRErrorCodes.PayrollPreviewStale);
+			monthly["Grace"] = grace;
+			var dayEvidence = evidence["Days"]!.AsArray()[day.Day - 1]!.AsObject();
+			dayEvidence["In"]!.AsObject().Remove("LegacyValue").ShouldBeTrue();
+			Should.Throw<BusinessException>(() =>
+				FrozenPayrollAttendanceBasis.Read(document.CorrectionBasisVersion, evidence.ToJsonString()))
+				.Code.ShouldBe(HRErrorCodes.PayrollPreviewStale);
+		});
+
 		await SetZoneAsync("Asia/Dubai");
 		var command = new StartPayslipCorrectionDto
 		{
@@ -152,6 +183,13 @@ public class PayslipCorrectionEvidenceApi_Tests
 		restoredDay.TimeIn.ShouldBe(original.TimeIn);
 		restoredDay.TimeOut.ShouldBe(original.TimeOut);
 
+		var changed = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", new StartPayslipCorrectionDto
+		{
+			DocumentId = command.DocumentId, IdempotencyKey = command.IdempotencyKey, Reason = "Changed retry reason"
+		}, json);
+		changed.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await changed.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+
 		var retry = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", command, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(retry);
 		(await retry.Content.ReadAsStringAsync()).ShouldBe(opened);
@@ -166,6 +204,65 @@ public class PayslipCorrectionEvidenceApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(applied);
 		(await applied.Content.ReadAsStringAsync()).ShouldBe(await result.Content.ReadAsStringAsync());
 
+		var appliedCorrection = (await result.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
+		var replaceCommand = new ReplacePayslipFactsDto
+		{
+			DocumentId = appliedCorrection.ResultDocumentId!.Value,
+			IdempotencyKey = Guid.NewGuid(),
+			Reason = "Refresh synthetic employee facts"
+		};
+		const string replaceUrl = "/api/payroll/payslip-documents/replace-facts";
+		var replacement = await api.PostAsJsonAsync(replaceUrl, replaceCommand, json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(replacement);
+		var replacementRetry = await api.PostAsJsonAsync(replaceUrl, replaceCommand, json);
+		await EsiPayrollWorkflowScenario.RequireSuccess(replacementRetry);
+		(await replacementRetry.Content.ReadAsStringAsync()).ShouldBe(await replacement.Content.ReadAsStringAsync());
+
+		var basisJson = await ReplaceRootBasisAsync("{}");
+		try
+		{
+			var malformedStart = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", command, json);
+			malformedStart.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			(await malformedStart.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+			var malformedReplacement = await api.PostAsJsonAsync(replaceUrl, replaceCommand, json);
+			malformedReplacement.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			(await malformedReplacement.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+		}
+		finally { await ReplaceRootBasisAsync(basisJson); }
+
+		var replacementDocument = (await replacement.Content.ReadFromJsonAsync<PayslipDocumentDto>(json))!;
+		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync("/api/payroll/payslip-corrections",
+			new StartPayslipCorrectionDto
+			{
+				DocumentId = replacementDocument.Id, IdempotencyKey = Guid.NewGuid(), Reason = "Later pending synthetic correction"
+			}, json));
+
+		await InTenantAsync(async services =>
+		{
+			var receipts = services.GetRequiredService<IRepository<PayrollCommandReceipt, Guid>>();
+			await receipts.DeleteAsync(row => row.Key == command.IdempotencyKey || row.Key == replaceCommand.IdempotencyKey);
+		});
+		var lostStart = await api.PostAsJsonAsync("/api/payroll/payslip-corrections", command, json);
+		lostStart.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await lostStart.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+		var lostReplacement = await api.PostAsJsonAsync(replaceUrl, replaceCommand, json);
+		lostReplacement.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await lostReplacement.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+
+		async Task<string> ReplaceRootBasisAsync(string value)
+		{
+			string? saved = null;
+			await InTenantAsync(async services =>
+			{
+				var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+				var document = await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().GetAsync(issued.Id);
+				var property = db.Entry(document).Property(row => row.CorrectionBasisJson);
+				saved = property.CurrentValue;
+				property.CurrentValue = value;
+			});
+			return saved!;
+		}
+
 		async Task<PayslipCorrectionDto> EditAsync(PayslipCorrectionDto current, string op, string? clock)
 		{
 			var input = clock is null ? (object)new { operation = op } : new { operation = op, value = clock };
@@ -179,16 +276,22 @@ public class PayslipCorrectionEvidenceApi_Tests
 			return (await response.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
 		}
 
-		async Task SetZoneAsync(string zone)
+		Task SetZoneAsync(string zone) => InTenantAsync(async services =>
+		{
+			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			var settings = services.GetRequiredService<ISettingManager>();
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
+			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, "true", forceToSet: true);
+		});
+
+		async Task InTenantAsync(Func<IServiceProvider, Task> operation)
 		{
 			using var scope = factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
 			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-			var settings = services.GetRequiredService<ISettingManager>();
-			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
-			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, "true", forceToSet: true);
+			await operation(services);
 			await unit.CompleteAsync();
 		}
 	}

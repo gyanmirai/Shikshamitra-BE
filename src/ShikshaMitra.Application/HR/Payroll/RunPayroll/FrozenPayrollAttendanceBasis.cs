@@ -24,11 +24,26 @@ internal sealed record FrozenLateRole(
 	public bool IsValid => Eligible ? ComparisonClock.HasValue && ExpectedStart.HasValue : ComparisonClock is null && ExpectedStart is null;
 }
 
-internal sealed record FrozenAttendancePolicy(Guid Id, int Version, AttendanceCaptureMode CaptureMode,
-	double FullThreshold, double AbsentThreshold, AttendanceMissingPunchBehavior MissingPunch, int Grace,
-	int AllowedLate, AttendancePenaltyType Penalty, int PenaltyThreshold, decimal? PenaltyDeduction, bool OvertimeEnabled,
-	AttendanceOvertimeRate? OvertimeRate, int? MinimumOvertimeMinutes)
+internal sealed record FrozenAttendancePolicy(
+	[property: JsonRequired] Guid Id,
+	[property: JsonRequired] int Version,
+	[property: JsonRequired] AttendanceCaptureMode CaptureMode,
+	[property: JsonRequired] double FullThreshold,
+	[property: JsonRequired] double AbsentThreshold,
+	[property: JsonRequired] AttendanceMissingPunchBehavior MissingPunch,
+	[property: JsonRequired] int Grace,
+	[property: JsonRequired] int AllowedLate,
+	[property: JsonRequired] AttendancePenaltyType Penalty,
+	[property: JsonRequired] int PenaltyThreshold,
+	[property: JsonRequired] decimal? PenaltyDeduction,
+	[property: JsonRequired] bool OvertimeEnabled,
+	[property: JsonRequired] AttendanceOvertimeRate? OvertimeRate,
+	[property: JsonRequired] int? MinimumOvertimeMinutes)
 {
+	[JsonIgnore]
+	public bool HasValidEnums => Enum.IsDefined(CaptureMode) && Enum.IsDefined(MissingPunch) && Enum.IsDefined(Penalty) &&
+		(OvertimeRate is null || Enum.IsDefined(OvertimeRate.Value));
+
 	public static FrozenAttendancePolicy From(AttendancePolicy policy) => new(policy.Id, policy.Version, policy.CaptureMode,
 		policy.FullDayThresholdPercentage, policy.AbsentThresholdPercentage, policy.MissingPunchBehavior, policy.GraceTime,
 		policy.MaxLateAllowedPerMonth, policy.PenaltyType, policy.PenaltyCountThreshold, policy.PenaltyDeductionAmount,
@@ -124,7 +139,7 @@ internal sealed record FrozenPayrollAttendanceBasis(
 	public void Validate()
 	{
 		if (Version != CurrentVersion || TenantId == Guid.Empty || EmployeeId == Guid.Empty || AcademicYearId == Guid.Empty || InputRevision == Guid.Empty ||
-			RootSourceDocumentId == Guid.Empty || MonthlyPolicy is null || !Enum.IsDefined(DayCalculationMode) || BasisDays < 0m ||
+			RootSourceDocumentId == Guid.Empty || MonthlyPolicy is not { HasValidEnums: true } || !Enum.IsDefined(DayCalculationMode) || BasisDays < 0m ||
 			!DateOnly.TryParseExact(Month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var first) ||
 			Days is null || Days.Count != DateTime.DaysInMonth(first.Year, first.Month))
 			throw Invalid();
@@ -133,8 +148,9 @@ internal sealed record FrozenPayrollAttendanceBasis(
 			var day = Days[index];
 			if (day is null || day.Date != first.AddDays(index) || day.RecordPresent != day.Status.HasValue ||
 				day.Mode is { } mode && !Enum.IsDefined(mode) ||
-				day.Status is { } status && !Enum.IsDefined(status) || day.MaximumPayableUnits is < 0m or > 1m ||
-				day.In.IsPartial || day.Out.IsPartial ||
+				day.Status is { } status && !Enum.IsDefined(status) || day.Outcome is { } outcome && !Enum.IsDefined(outcome) ||
+				day.MaximumPayableUnits is < 0m or > 1m ||
+				day.In.IsPartial || day.Out.IsPartial || day.DailyPolicy is { HasValidEnums: false } ||
 				day.In.IsCanonical && day.Out.IsCanonical && day.Out.UtcInstant <= day.In.UtcInstant ||
 				day.CurrentDayLate is not { IsValid: true } || day.PriorDayLateHistory is not { IsValid: true } ||
 				day.MonthlyLateDeduction is not { IsValid: true })
@@ -143,7 +159,8 @@ internal sealed record FrozenPayrollAttendanceBasis(
 			var approved = day.Mode is FrozenAttendanceMode.ApprovedHalfTimed or FrozenAttendanceMode.ApprovedHalfStatusOnly or
 				FrozenAttendanceMode.ApprovedHalfNoAttendance;
 			var hasPunch = day.In.IsPresent || day.Out.IsPresent;
-			if (day.Mode.HasValue && (string.IsNullOrWhiteSpace(day.SchoolTimeZoneId) || day.UsesCurrentZone) ||
+			if ((day.Mode.HasValue || day.UsesCurrentZone) && string.IsNullOrWhiteSpace(day.SchoolTimeZoneId) ||
+				day.Mode.HasValue && day.UsesCurrentZone ||
 				!day.RecordPresent && hasPunch || (day.Mode is FrozenAttendanceMode.CanonicalOrdinary && !day.RecordPresent) ||
 				day.Mode is null && (day.In.IsCanonical || day.Out.IsCanonical))
 				throw Invalid();

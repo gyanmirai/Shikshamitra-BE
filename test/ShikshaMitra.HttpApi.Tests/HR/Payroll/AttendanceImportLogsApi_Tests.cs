@@ -466,6 +466,42 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Return_Current_Saved_Punches_Separately_From_Confirmed_Import_Values()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await CreateImportEmployeeAsync("ImportCurrentPunches");
+		var fileName = $"row-current-punches-{Guid.NewGuid():N}.csv";
+		using var upload = BuildCsvUploadWithFileName(
+			fileName,
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
+		var auditRow = (await GetRowsAsync(importId)).Items.Single();
+		var currentIn = new DateTimeOffset(ImportDate.ToDateTime(new TimeOnly(8, 22, 43)), TimeSpan.FromHours(5.5))
+			.AddTicks(1_234_560);
+
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>()
+			.Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>()
+			.Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
+		var repository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
+		var query = await repository.GetQueryableAsync();
+		var attendance = query.Single(row => row.EmployeeId == employee.Id && row.AttendanceDate == ImportDate);
+		attendance.TimeIn = currentIn;
+		attendance.TimeOut = null;
+		await repository.UpdateAsync(attendance);
+		await uow.CompleteAsync();
+
+		var row = (await GetRowsAsync(importId)).Items.Single();
+		row.HasSavedAttendance.ShouldBeTrue();
+		row.SavedAttendanceTimeIn.ShouldBe(currentIn);
+		row.SavedAttendanceTimeOut.ShouldBeNull();
+		row.TimeIn.ShouldBe(auditRow.TimeIn);
+		row.TimeOut.ShouldBe(auditRow.TimeOut);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Normalize_Import_Row_Save_DateTime_Punches_To_Row_Attendance_Date()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

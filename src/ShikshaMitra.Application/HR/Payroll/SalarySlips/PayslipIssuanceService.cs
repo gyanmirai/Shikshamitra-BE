@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text.Json;
@@ -9,6 +9,7 @@ using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
@@ -127,19 +128,23 @@ public class PayslipIssuanceService(
 		return document;
 	}
 
-	public async Task<PayslipDocument> ReplaceFactsAsync(SalarySlip slip, PayslipDocument previous, Guid requestId, string reason)
+	public Task<PayslipDocument> ReplaceFactsAsync(SalarySlip slip, PayslipDocument previous, Guid requestId, string reason) =>
+		ReplaceFactsAsync(slip, previous, requestId, reason, ensureNoPendingCorrectionAsync: null);
+
+	internal async Task<PayslipDocument> ReplaceFactsAsync(SalarySlip slip, PayslipDocument previous, Guid requestId, string reason,
+		Func<Task>? ensureNoPendingCorrectionAsync)
 	{
 		if (string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 1000 || requestId == Guid.Empty ||
 			slip.Status is not (SalarySlipStatus.Finalized or SalarySlipStatus.Paid))
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		ValidateDocumentBasis(previous);
 		var repeated = await documents.FindAsync(x => x.SalarySlipId == slip.Id && x.RequestId == requestId);
-		if (repeated != null)
-		{
-			if (repeated.ReplacesDocumentId != previous.Id || repeated.ReplacementReason != reason.Trim())
-				throw new BusinessException(HRErrorCodes.PayslipConflict);
-			return repeated;
-		}
+		if (repeated != null && (repeated.ReplacesDocumentId != previous.Id || repeated.ReplacementReason != reason.Trim() ||
+			previous.CorrectionBasisVersion.HasValue || repeated.CorrectionBasisVersion.HasValue ||
+			repeated.GetProperty<bool>(PayslipCommandReceipts.RequiredReceiptProperty)))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		if (ensureNoPendingCorrectionAsync is not null) await ensureNoPendingCorrectionAsync();
+		if (repeated is not null) return repeated;
 		if ((await GetCurrentAsync(slip.Id)).Id != previous.Id) throw new BusinessException(HRErrorCodes.PayslipConflict);
 		var employee = employeeBatch?.GetValueOrDefault(slip.EmployeeId) ?? await employees.GetAsync(slip.EmployeeId, includeDetails: false);
 		var details = bankBatch == null ? await payrollDetails.GetByEmployeeIdAsync(slip.EmployeeId) : bankBatch.GetValueOrDefault(slip.EmployeeId);
@@ -163,6 +168,7 @@ public class PayslipIssuanceService(
 		var document = new PayslipDocument(dto.DocumentId.Value, slip.TenantId, slip.Id, slip.EmployeeId, slip.MonthYear,
 			dto.DocumentRevision.Value, dto.ProcessedDate, CurrentUser.Id, JsonSerializer.Serialize(dto), pdfService.Generate(model),
 			previous.Id, reason, requestId, previous.CorrectionBasisVersion, previous.CorrectionBasisJson);
+		document.SetProperty(PayslipCommandReceipts.RequiredReceiptProperty, true);
 		await documents.InsertAsync(document);
 		if (school.AutomaticEmail) await deliveryQueue.QueueAsync(document, document.Id, automatic: true);
 		return document;
@@ -173,7 +179,7 @@ public class PayslipIssuanceService(
 		var basis = FrozenPayrollAttendanceBasis.Read(document.CorrectionBasisVersion, document.CorrectionBasisJson);
 		if (basis is not null && (basis.EmployeeId != document.EmployeeId || basis.TenantId != document.TenantId ||
 			basis.Month != document.MonthYear || basis.RootSourceDocumentId is null ||
-			document.Revision == 1 && basis.RootSourceDocumentId != document.Id))
+			(document.Revision == 1) != (basis.RootSourceDocumentId == document.Id)))
 			throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
 		return basis;
 	}

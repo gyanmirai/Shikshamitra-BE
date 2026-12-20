@@ -1,9 +1,13 @@
 using System;
+using System.Text.Json.Serialization;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public readonly record struct AttendancePunchEvidence(DateTimeOffset? LegacyValue, TimeOnly? SchoolClock, DateTimeOffset? UtcInstant)
+public readonly record struct AttendancePunchEvidence(
+	[property: JsonRequired] DateTimeOffset? LegacyValue,
+	[property: JsonRequired] TimeOnly? SchoolClock,
+	[property: JsonRequired] DateTimeOffset? UtcInstant)
 {
 	public bool IsPresent => LegacyValue.HasValue || SchoolClock.HasValue || UtcInstant.HasValue;
 	public bool IsCanonical => SchoolClock.HasValue && UtcInstant.HasValue;

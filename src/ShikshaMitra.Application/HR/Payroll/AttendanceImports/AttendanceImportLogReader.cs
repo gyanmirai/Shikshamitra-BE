@@ -129,6 +129,8 @@ public class AttendanceImportLogReader(
 				row.IsStatusOnly = modes.GetValueOrDefault(key, AttendanceCaptureMode.Integrated) == AttendanceCaptureMode.ManualStatus;
 				row.HasSavedAttendance = attendance is not null;
 				row.SavedAttendanceStatus = attendance?.StatusType.ToString();
+				row.SavedAttendanceTimeIn = attendance?.TimeIn;
+				row.SavedAttendanceTimeOut = attendance?.TimeOut;
 				row.AcceptedSchoolTimeZoneId = attendance?.AcceptedSchoolTimeZoneId;
 				row.SchoolLocalTimeIn = attendance?.SchoolLocalTimeIn?.ToString("HH:mm:ss.FFFFFF", System.Globalization.CultureInfo.InvariantCulture);
 				row.SchoolLocalTimeOut = attendance?.SchoolLocalTimeOut?.ToString("HH:mm:ss.FFFFFF", System.Globalization.CultureInfo.InvariantCulture);

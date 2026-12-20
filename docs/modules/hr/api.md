@@ -248,6 +248,8 @@ These flags supplement the endpoint action grants.
 Only school-wide operators can download an original upload because it may contain unparsed columns or worksheets.
 Generated files, error reports and lock changes require visibility of every row, including unresolved codes, which are visible only school-wide.
 Confirmation, row edits and lock changes acquire the tenant payroll lock before reading batch state.
+Confirmed import rows keep the logged `timeIn` and `timeOut` values for audit and expose `savedAttendanceTimeIn` and `savedAttendanceTimeOut` for the scoped daily attendance record.
+When `hasSavedAttendance` is true, each null saved timestamp means that the current daily punch is empty.
 
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
@@ -855,7 +857,10 @@ Settle accepts paid source payroll only and retains its issued artifact and mone
 The target preview must be successful, current, contain the employee and belong to the selected later month.
 The employee must still belong to that payroll, and the target employee-month must not be locked, finalized or paid.
 The target must be recalculated and reviewed before locking after settlement.
-Repeated settlement of the same correction in the same month returns its existing outcome; retargeting an applied correction is rejected.
+Exact Correction Start and facts-only replacement retries return their committed responses after current employee scope and receipt evidence are checked.
+The same rule applies to version 2 Apply and Settle, including the original settlement month and preview ID.
+A changed command or a missing or invalid required payslip receipt returns HTTP 400 with HR:Payroll:030047.
+Historical unmarked Start and facts-only replacement results retain their existing retry behavior.
 Signed component differences retain source document, correction and source-period evidence in the calculated target components.
 Payment and document-detail replacement return HR:Payroll:030048 while a correction is pending.
 

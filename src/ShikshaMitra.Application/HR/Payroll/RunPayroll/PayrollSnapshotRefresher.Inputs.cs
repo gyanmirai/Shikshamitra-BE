@@ -25,11 +25,11 @@ public partial class PayrollSnapshotRefresher
 		var pfHandledExternally = pfCoverage?.IsHandledExternally == true;
 		var employeeIds = scopedEmployees.Select(e => e.Id).ToList();
 		var applicationProfiles = (await statutoryProfiles.ResolveAsync(new DateTime(year, month, 1), employeeIds)).ToDictionary(x => x.Key, x => x.Value);
-		var previousMonthNetPayByEmployee = (await salarySlipRepository.GetByMonthAsync(PayrollRunRules.GetPreviousMonth(internalMonthYear)))
-			.Where(x => x.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
+		var previousMonthNetPayByEmployee = (await salarySlipRepository.GetIssuedSummariesAsync(
+			PayrollRunRules.GetPreviousMonth(internalMonthYear), employeeIds))
 			.GroupBy(x => x.EmployeeId)
 			.ToDictionary(g => g.Key, g => (decimal?) g.OrderByDescending(x => x.ProcessedDate).First().NetSalary);
-		var reviewByEmployee = await lookupReader.GetReviewsByEmployeeAsync(internalMonthYear);
+		var reviewByEmployee = await lookupReader.GetReviewsByEmployeeAsync(internalMonthYear, employeeIds);
 		var startDate = DateOnly.FromDateTime(new DateTime(year, month, 1));
 		var endDate = DateOnly.FromDateTime(new DateTime(year, month, DateTime.DaysInMonth(year, month)));
 		var attendanceByEmployee = await lookupReader.GetAttendanceRecordsAsync(employeeIds, startDate, endDate);

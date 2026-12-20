@@ -20,9 +20,42 @@ jobs:
     security:
         if: github.ref == 'refs/heads/main'
         uses: ./.github/workflows/security-regression.yml
+    hr-release:
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        permissions:
+            contents: read
+        env:
+            ASPNETCORE_ENVIRONMENT: Testing
+            DOTNET_ENVIRONMENT: Testing
+            PGHOST: 127.0.0.1
+            PGUSER: hr_test
+            PGPASSWORD: ephemeral-ci-only
+        services:
+            postgres:
+                image: postgres:17
+                env:
+                    POSTGRES_USER: hr_test
+                    POSTGRES_PASSWORD: ephemeral-ci-only
+                ports: ['127.0.0.1:5432:5432']
+                options: >-
+                    --health-cmd "pg_isready -U hr_test"
+                    --health-interval 5s --health-timeout 5s --health-retries 12
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-dotnet@v4
+              with:
+                  global-json-file: global.json
+            - name: Build HR test projects
+              run: |
+                  dotnet build test/ShikshaMitra.Application.Tests -c Release
+                  dotnet build test/ShikshaMitra.HttpApi.Tests -c Release
+            - name: Verify HR authorization and payroll on isolated databases
+              run: bash scripts/deployment/check-hr-release.sh
     build-and-deploy:
         if: github.ref == 'refs/heads/main'
-        needs: security
+        needs: [security, hr-release]
         runs-on: ubuntu-latest
 
         steps:

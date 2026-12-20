@@ -37,12 +37,13 @@ public class PayrollSnapshotRefreshLookupReader(
 			.ToDictionary(g => g.Key, g => g.ToList());
 	}
 
-	public async Task<Dictionary<Guid, PayrollRunReview>> GetReviewsByEmployeeAsync(string monthYear)
+	public async Task<Dictionary<Guid, PayrollRunReview>> GetReviewsByEmployeeAsync(string monthYear, List<Guid> employeeIds)
 	{
 		using var tracking = payrollRunReviewRepository.DisableTracking();
 		var query = await payrollRunReviewRepository.GetQueryableAsync();
 
-		return (await asyncExecuter.ToListAsync(query.Where(x => x.MonthYear == monthYear)))
+		return (await asyncExecuter.ToListAsync(query.Where(x =>
+			x.MonthYear == monthYear && employeeIds.Contains(x.EmployeeId))))
 			.GroupBy(x => x.EmployeeId)
 			.ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.ReviewedAt).First());
 	}

@@ -102,8 +102,8 @@ public partial class PayrollSubmissionWorkflow(
 		var result = await processor.ProcessAsync(selected, verified.ToDictionary(x => x.Preview.EmployeeId, x => x.Snapshot),
 			batch.Month, requireAll: true);
 		var ids = selected.Select(x => x.Id).ToList();
-		var issued = (await salarySlips.GetByMonthAsync(batch.Month))
-			.Where(x => ids.Contains(x.EmployeeId) && x.Status == SalarySlipStatus.Finalized).ToList();
+		var issued = (await salarySlips.GetIssuedSummariesAsync(batch.Month, ids))
+			.Where(x => x.Status == SalarySlipStatus.Finalized).ToList();
 		if (result.GeneratedCount != batch.StaffCount || issued.Count != batch.StaffCount ||
 			issued.Sum(x => x.NetSalary) != batch.NetPay)
 			throw new BusinessException("PAYROLL_SUBMISSION_ISSUANCE_MISMATCH");

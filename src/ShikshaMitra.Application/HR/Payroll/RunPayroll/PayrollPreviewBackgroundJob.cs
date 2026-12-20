@@ -133,10 +133,10 @@ public partial class PayrollPreviewBackgroundJob(
 						if (state?.Status != "RUNNING" || state.Attempts != run.Attempts)
 							throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 					});
-				var ids = scoped.Select(x => x.Id).ToHashSet();
-				var items = (await snapshots.GetByMonthAsync(internalMonth, trackChanges: false))
-					.Where(x => ids.Contains(x.EmployeeId)).Select(PayrollRunProjection.ToItem).ToList();
-				if (items.Count != ids.Count) throw new BusinessException(HRErrorCodes.PayrollPreviewFailed);
+				var ids = scoped.Select(x => x.Id).Distinct().ToArray();
+				var items = (await snapshots.GetForEmployeesAsync(internalMonth, ids, trackChanges: false))
+					.Select(PayrollRunProjection.ToItem).ToList();
+				if (items.Count != ids.Length) throw new BusinessException(HRErrorCodes.PayrollPreviewFailed);
 				await results.InsertManyAsync(items.Select(item => new PayrollPreviewEmployee(Guid.NewGuid(), tenant.Id,
 					run.Id, item.EmployeeId, item.EmployeeName, item.EmployeeIdentifier, JsonSerializer.Serialize(item),
 					(decimal) item.PayableDays, (decimal) item.NetPay, (decimal?) item.NetPayDelta, item.IssueCodes.ToArray())), autoSave: true);

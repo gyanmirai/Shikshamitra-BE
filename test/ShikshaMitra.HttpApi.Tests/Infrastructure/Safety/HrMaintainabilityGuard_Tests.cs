@@ -300,19 +300,19 @@ public class HrMaintainabilityGuard_Tests
 				"SaveFinalOutcomeAsync",
 				"EnsureCanManageOutcomeAsync"),
 			new ProfessionalManagementAuthorizationExpectation(
-				"ProfessionalManagementAppService.Contributions.cs",
+				"ProfessionalManagementAppService.Reviews.cs",
 				"AddEvidenceAsync",
 				"EnsureCanUploadEvidenceAsync"),
 			new ProfessionalManagementAuthorizationExpectation(
-				"ProfessionalManagementAppService.Contributions.cs",
+				"ProfessionalManagementAppService.Reviews.cs",
 				"DeleteEvidenceAsync",
 				"EnsureCanDeleteEvidenceAsync"),
 			new ProfessionalManagementAuthorizationExpectation(
-				"ProfessionalManagementAppService.Contributions.cs",
+				"ProfessionalManagementAppService.Reviews.cs",
 				"AddObservationAsync",
 				"ResolveObservationObserverEmployeeIdAsync"),
 			new ProfessionalManagementAuthorizationExpectation(
-				"ProfessionalManagementAppService.Contributions.cs",
+				"ProfessionalManagementAppService.Reviews.cs",
 				"GetObservationsAsync",
 				"EnsureCanViewReviewAsync"),
 			new ProfessionalManagementAuthorizationExpectation(

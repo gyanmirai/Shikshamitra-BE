@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Volo.Abp.BackgroundJobs;
@@ -9,6 +10,10 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public partial class PayrollPreviewBackgroundJob
 {
+	private static readonly Meter PreviewMeter = new("ShikshaMitra.HR.Payroll");
+	private static readonly Histogram<double> WorkerDuration = PreviewMeter.CreateHistogram<double>(
+		"payroll.preview.worker.duration", "s", "Worker time per committed payroll preview outcome, including requeues.");
+
 	private async Task ReportProgressAsync(Guid id, int attempt, int completed)
 	{
 		using var progress = uows.Begin(requiresNew: true, isTransactional: true);
@@ -65,9 +70,12 @@ public partial class PayrollPreviewBackgroundJob
 			<= 1000 => "251-1000",
 			_ => "1001+"
 		};
+		var elapsed = Stopwatch.GetElapsedTime(started);
+		TryLog(() => WorkerDuration.Record(elapsed.TotalSeconds,
+			new("status", run.Status), new("category", category), new("roster_band", band)));
 		TryLog(() => logger.Log(level,
 			"Payroll preview committed {PreviewStatus} ({PreviewCategory}), roster {RosterBand}, attempt {Attempt}, worker duration {ElapsedMs} ms.",
-			run.Status, category, band, run.Attempts, Stopwatch.GetElapsedTime(started).TotalMilliseconds));
+			run.Status, category, band, run.Attempts, elapsed.TotalMilliseconds));
 	}
 
 	private static void TryLog(Action write)

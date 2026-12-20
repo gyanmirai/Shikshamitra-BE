@@ -104,8 +104,20 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 		_observedFragment = commandFragment;
 		Interlocked.Exchange(ref _observationsRemaining, count);
 	}
+	private int _unscopedPayrollReads;
+	public int UnscopedPayrollReads => Volatile.Read(ref _unscopedPayrollReads);
+
 	private void ObserveCommand(DbCommand command)
 	{
+		var sql = command.CommandText;
+		var predicate = sql.IndexOf("WHERE", StringComparison.Ordinal);
+		if (sql.StartsWith("SELECT", StringComparison.Ordinal)
+			&& (sql.Contains("FROM \"HR_PayrollRunItems\"", StringComparison.Ordinal)
+				|| sql.Contains("FROM \"HR_PayrollRunReviews\"", StringComparison.Ordinal)
+				|| sql.Contains("FROM \"HR_SalarySlips\"", StringComparison.Ordinal))
+			&& (predicate < 0 || !sql[predicate..].Contains("\"EmployeeId\"", StringComparison.Ordinal)))
+			Interlocked.Increment(ref _unscopedPayrollReads);
+
 		if (_observedFragment != null && command.CommandText.Contains(_observedFragment, StringComparison.Ordinal) &&
 			Interlocked.Decrement(ref _observationsRemaining) == 0)
 			_observed.TrySetResult();

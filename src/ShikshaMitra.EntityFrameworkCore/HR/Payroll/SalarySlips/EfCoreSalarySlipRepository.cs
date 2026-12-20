@@ -47,19 +47,23 @@ public class EfCoreSalarySlipRepository
 			.AnyAsync(cancellationToken);
 	}
 
-	public async Task<List<SalarySlip>> GetByMonthAsync(
+	public async Task<List<IssuedSalarySummary>> GetIssuedSummariesAsync(
 		string monthYear,
+		IReadOnlyCollection<Guid> employeeIds,
 		CancellationToken cancellationToken = default)
 	{
-		var dbSet = await GetDbSetAsync();
-
-		return await dbSet
-			.Where(x => x.MonthYear == monthYear)
+		if (employeeIds.Count == 0) return [];
+		var ids = employeeIds.ToArray();
+		return await (await GetDbSetAsync())
+			.Where(x => x.MonthYear == monthYear && Enumerable.Contains(ids, x.EmployeeId)
+				&& (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid))
+			.Select(x => new IssuedSalarySummary(x.EmployeeId, x.Status, x.NetSalary, x.ProcessedDate))
 			.ToListAsync(cancellationToken);
 	}
 
 	public async Task<(int FinalizedSlipCount, int DraftSlipCount)> GetStatusCountsByEmployeeIdsAsync(
 		IReadOnlyCollection<Guid> employeeIds,
+		string? monthYear = null,
 		CancellationToken cancellationToken = default)
 	{
 		if (employeeIds.Count == 0)
@@ -68,9 +72,11 @@ public class EfCoreSalarySlipRepository
 		}
 
 		var dbSet = await GetDbSetAsync();
-		var statusCounts = await dbSet
-			.AsNoTracking()
-			.Where(x => employeeIds.Contains(x.EmployeeId))
+		var ids = employeeIds.ToArray();
+		var query = dbSet.Where(x => Enumerable.Contains(ids, x.EmployeeId));
+		if (monthYear != null) query = query.Where(x => x.MonthYear == monthYear);
+
+		var statusCounts = await query
 			.GroupBy(x => x.Status)
 			.Select(x => new { Status = x.Key, Count = x.Count() })
 			.ToListAsync(cancellationToken);

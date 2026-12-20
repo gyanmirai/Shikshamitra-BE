@@ -66,10 +66,8 @@ public class PayrollPolicySetupFallbackBuilder(
 		var allScopedEmployees = await scopedEmployeeResolver.GetScopedEmployeesAsync(includeUnknownStageEmployees: false);
 		var scopedEmployees = await scopedEmployeeResolver.GetScopedPayrollEmployeesAsync(year, month, includeUnknownStageEmployees: false);
 		await ineligibleRowCleaner.CleanupAsync(internalMonthYear, allScopedEmployees, scopedEmployees);
-		var scopedEmployeeIds = scopedEmployees.Select(e => e.Id).ToHashSet();
-		var snapshots = (await snapshotStore.GetByMonthAsync(internalMonthYear))
-			.Where(x => scopedEmployeeIds.Contains(x.EmployeeId))
-			.ToList();
+		var scopedEmployeeIds = scopedEmployees.Select(e => e.Id).ToArray();
+		var snapshots = await snapshotStore.GetForEmployeesAsync(internalMonthYear, scopedEmployeeIds, trackChanges: false);
 		var itemsByEmployee = snapshots
 			.Select(snapshot =>
 			{
@@ -87,14 +85,11 @@ public class PayrollPolicySetupFallbackBuilder(
 			itemsByEmployee[employee.Id] = BuildFallbackItem(employee, year, month);
 		}
 
-		var existingSlips = await salarySlipRepository.GetByMonthAsync(internalMonthYear);
-		var lockedCount = existingSlips.Count(x =>
-			(x.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid) &&
-			scopedEmployeeIds.Contains(x.EmployeeId));
+		var lockedCount = (await salarySlipRepository.GetIssuedSummariesAsync(internalMonthYear, scopedEmployeeIds)).Count;
 
 		return new PolicySetupFallbackItems(
 			itemsByEmployee.Values.OrderBy(x => x.EmployeeName).ToList(),
-			scopedEmployeeIds.Count,
+			scopedEmployeeIds.Length,
 			lockedCount,
 			lockedCount > 0);
 	}

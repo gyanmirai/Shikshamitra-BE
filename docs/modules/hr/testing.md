@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-18
+updated_on: 2026-12-20
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -99,6 +99,16 @@ git grep -n -E 'TEST_POSTGRES|GetEnvironmentVariable' -- 'test/*/HR/**/*.cs'
 | Settlement and lock ordering | Run each `PAYROLL_SETTLEMENT_*` and lock-first fixture on an independent database |
 | Appraisals | `TEACHER_PILOT_TEST_POSTGRES` and `PERFORMANCE_MIGRATION_TEST_POSTGRES` |
 
+### HR release checks
+
+The backend [deployment workflow](../../../.github/workflows/deploy.yml) requires both the security job and the HR release job on main.
+The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
+Missing results, skipped tests and failures block deployment.
+For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
+Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
+Every run creates five new databases and leaves disposal to the owner of the instance.
+Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
+
 ### Durable payroll PostgreSQL tests
 
 Use two separate, empty PostgreSQL databases on loopback, each with a name beginning `payroll_tests_`.
@@ -116,12 +126,14 @@ The first-preview regression verifies that a stale staff scope cannot create the
 The abandoned-attempt and first-preview cases also check the [worker outcome fields](workflows.md#payroll-preview-worker-timings) for successful, stale, retry and exhausted attempts.
 Replaying a terminal success or failure must leave the number of committed outcomes unchanged.
 An injected database failure with a throwing log provider checks the retry, the restricted diagnostic fields and W3C trace continuity.
-Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, supplies attendance, executes the real worker, and measures 20 requests per endpoint for p95.
+Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, supplies attendance, executes the real worker, and measures 100 requests per endpoint with four concurrent requests after warmup.
 It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
 For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
 The worker timing excludes fixture setup and request measurements.
 The 1,000-employee month follows the 50-employee month in the same test process, so only the first month includes initial worker startup.
-Require 50 employees within 15 seconds, 1,000 within 60 seconds, and start/status/page p95 below two seconds.
+Require 50 employees within 15 seconds, 1,000 within 60 seconds, and p95 below one second for preview reuse, status, employee pages, opening register rows and the full register.
+The concurrent school test exercises duplicate starts, separate workers and cross-school access to the same payroll month.
+TestServer exercises PostgreSQL with synthetic authentication and does not measure deployed network or sign-in latency.
 Local timings are diagnostic evidence; repeat these gates on the documented staging infrastructure before release.
 
 `RunPayrollApi_Tests` uses `PAYROLL_WORKFLOW_TEST_POSTGRES` and the start/status/result-page contracts, with the reviewed generation explicitly supplied for mutations.

@@ -45,8 +45,9 @@ public partial class PayrollReviewWorkflow(
 			return BuildResponse(internalMonthYear, action, recorded);
 		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
 
-		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear);
-		var snapshotByEmployee = (await snapshotStore.GetByMonthAsync(internalMonthYear))
+		var targetIds = targetEmployees.Select(e => e.Id).ToArray();
+		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear, targetIds);
+		var snapshotByEmployee = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, targetIds))
 			.ToDictionary(x => x.EmployeeId, x => x);
 		var missingSnapshotEmployeeIds = targetEmployees
 			.Where(e => !snapshotByEmployee.ContainsKey(e.Id))
@@ -121,8 +122,9 @@ public partial class PayrollReviewWorkflow(
 			return BuildResponse(internalMonthYear, action, recorded);
 		await EnsureReviewCanChangeAsync(internalMonthYear, request.Month, targetEmployees);
 
-		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear);
-		var snapshotByEmployee = (await snapshotStore.GetByMonthAsync(internalMonthYear))
+		var targetIds = targetEmployees.Select(e => e.Id).ToArray();
+		var existingByEmployee = await GetReviewsByEmployeeAsync(internalMonthYear, targetIds);
+		var snapshotByEmployee = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, targetIds))
 			.ToDictionary(x => x.EmployeeId, x => x);
 		var adjustmentEmployeeIds = (await adjustmentReader.GetByEmployeeAsync(
 				internalMonthYear,
@@ -162,9 +164,9 @@ public partial class PayrollReviewWorkflow(
 		string requestMonth,
 		List<PayrollTargetEmployee> targetEmployees)
 	{
-		var existingSlips = await salarySlipRepository.GetByMonthAsync(internalMonthYear);
+		var existingSlips = await salarySlipRepository.GetIssuedSummariesAsync(
+			internalMonthYear, targetEmployees.Select(e => e.Id).ToArray());
 		var lockedIds = existingSlips
-			.Where(x => x.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			.Select(x => x.EmployeeId)
 			.ToHashSet();
 		var lockedRequestedIds = targetEmployees
@@ -179,11 +181,12 @@ public partial class PayrollReviewWorkflow(
 		}
 	}
 
-	private async Task<Dictionary<Guid, PayrollRunReview>> GetReviewsByEmployeeAsync(string monthYear)
+	private async Task<Dictionary<Guid, PayrollRunReview>> GetReviewsByEmployeeAsync(string monthYear, Guid[] targetIds)
 	{
 		var query = await payrollRunReviewRepository.GetQueryableAsync();
 
-		return (await AsyncExecuter.ToListAsync(query.Where(x => x.MonthYear == monthYear)))
+		return (await AsyncExecuter.ToListAsync(query.Where(x =>
+			x.MonthYear == monthYear && Enumerable.Contains(targetIds, x.EmployeeId))))
 			.GroupBy(x => x.EmployeeId)
 			.ToDictionary(g => g.Key, g => g.OrderByDescending(x => x.ReviewedAt).First());
 	}

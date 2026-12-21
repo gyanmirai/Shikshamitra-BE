@@ -343,6 +343,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Add,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Add);
 		RejectFamilyCampaignEditing(input.SourceEntityType);
+		RejectInquiryAcknowledgementEditing(input.SourceEntityType);
 		await RequireStoredCampaignAcademicYearAsync(input.AcademicYearId);
 		await RequireAnnouncementInputScopeAsync(input);
 
@@ -386,6 +387,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(input.CampaignType, input.TemplateId);
 		RejectFamilyCampaignEditing(campaign.SourceEntityType);
 		RejectFamilyCampaignEditing(input.SourceEntityType);
+		RejectInquiryAcknowledgementEditing(campaign.SourceEntityType);
+		RejectInquiryAcknowledgementEditing(input.SourceEntityType);
 		if (campaign.SourceEntityType == ParentRegistrationSource) throw new BusinessException("Communication:IntegrationCampaignReadOnly");
 
 		if (campaign.PublishedAt.HasValue
@@ -436,6 +439,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
+		RejectInquiryAcknowledgementEditing(campaign.SourceEntityType);
 
 		if (campaign.PublishedAt.HasValue || await HasCampaignHistoryAsync(id))
 		{
@@ -469,6 +473,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType))
 			return await SubmitAdmissionFamilyCampaignForApprovalAsync(id);
+		RejectInquiryAcknowledgementEditing(campaign.SourceEntityType);
 
 		campaign.Status = CommunicationCampaignStatus.PendingApproval;
 		campaign.RejectionReason = null;
@@ -486,7 +491,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await RequireSelectedCampaignAcademicYearAsync(campaign, null);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
-		if (IsAdmissionFamilyCampaign(campaign.SourceEntityType) && campaign.Status != CommunicationCampaignStatus.PendingApproval)
+		if ((IsAdmissionFamilyCampaign(campaign.SourceEntityType) || campaign.SourceEntityType == InquiryAcknowledgementSource) &&
+			campaign.Status != CommunicationCampaignStatus.PendingApproval)
 			throw new BusinessException("Communication:ApprovalRequired");
 
 		campaign.Status = CommunicationCampaignStatus.Approved;
@@ -507,6 +513,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await RequireSelectedCampaignAcademicYearAsync(campaign, null);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		await RequireFamilyApplicationAsync(campaign, write: true);
+		if (campaign.SourceEntityType == InquiryAcknowledgementSource && campaign.Status != CommunicationCampaignStatus.PendingApproval)
+			throw new BusinessException("Communication:ApprovalRequired");
 
 		campaign.Status = CommunicationCampaignStatus.Draft;
 		campaign.ApprovedByUserId = null;
@@ -525,13 +533,14 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			ShikshaMitraSubmodulePermissions.Communication.Campaigns.Send,
 			ShikshaMitraSubmodulePermissions.Communication.Announcements.Send);
 		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
+		RejectInquiryAcknowledgementEditing(campaign.SourceEntityType);
 
 		return IsAdmissionFamilyCampaign(campaign.SourceEntityType)
 			? await PublishAdmissionFamilyCampaignAsync(id) : await PublishCampaignCoreAsync(campaign);
 	}
 
 	private async Task<CommunicationCampaignDto> PublishCampaignCoreAsync(CommunicationCampaign campaign, string? privateLink = null,
-		Guid? relatedInquiryId = null, bool scheduleFuture = false)
+		Guid? relatedInquiryId = null, bool scheduleFuture = false, DeliveryAttempt? acknowledgementRetry = null)
 	{
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		var announcement = IsAnnouncementCampaign(campaign.CampaignType);
@@ -564,7 +573,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 
 		if (campaign.SourceEntityType == ParentRegistrationSource && privateLink == null)
 			throw new BusinessException("Communication:UseParentRegistrationDelivery");
-		if (campaign.PublishedAt.HasValue || await HasCampaignHistoryAsync(campaign.Id))
+		if (acknowledgementRetry == null && (campaign.PublishedAt.HasValue || await HasCampaignHistoryAsync(campaign.Id)))
 		{
 			throw new BusinessException("Communication:CampaignAlreadyPublished");
 		}
@@ -583,7 +592,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				.WithData("Issues", string.Join("; ", resolution.BlockingIssues));
 		}
 
-		if ((campaign.SourceEntityType == ParentRegistrationSource || IsAdmissionFamilyCampaign(campaign.SourceEntityType)) &&
+		if ((campaign.SourceEntityType is ParentRegistrationSource or InquiryAcknowledgementSource || IsAdmissionFamilyCampaign(campaign.SourceEntityType)) &&
 			(resolution.Recipients.Count != 1 || resolution.Recipients[0].Email != audience.ExplicitRecipients.Single().Email ||
 			resolution.Recipients[0].RecipientId != audience.ExplicitRecipients.Single().RecipientId)) throw new BusinessException("Communication:RecipientChanged");
 		if (resolution.Recipients.Count == 0)
@@ -593,6 +602,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 
 		if ((campaign.ApprovalRequired || await RequiresApprovalAsync(campaign, resolution.Recipients.Count(x => x.IsEligible)))
 			&& campaign.Status != CommunicationCampaignStatus.Approved
+			&& !(acknowledgementRetry != null && campaign.ApprovedAt.HasValue)
 			&& !(manualAnnouncement && campaign.Status == CommunicationCampaignStatus.Scheduled && campaign.ApprovedAt.HasValue))
 		{
 			throw new BusinessException("Communication:ApprovalRequired");
@@ -603,7 +613,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		var providers = announcementEmail
 			? await GetAnnouncementProvidersAsync(providerChannels)
 			: await GetEnabledProvidersAsync(providerChannels);
-		if (campaign.SourceEntityType == ParentRegistrationSource && !providers.ContainsKey(CommunicationChannelType.Email))
+		if ((campaign.SourceEntityType is ParentRegistrationSource or InquiryAcknowledgementSource) && !providers.ContainsKey(CommunicationChannelType.Email))
 		{
 			var schoolEmail = await ParentRegistrationEmailProviderAsync();
 			if (schoolEmail != null) providers[CommunicationChannelType.Email] = schoolEmail;
@@ -618,6 +628,8 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await ValidateTemplateApprovalAsync(campaign, providers.Values);
 
 		var gateways = providerChannels.ToDictionary(channel => channel, channel => GetGateway(channel, providers[channel].ProviderName));
+		if (campaign.SourceEntityType == InquiryAcknowledgementSource && gateways[CommunicationChannelType.Email] is QueueOnlyCommunicationChannelGateway)
+			throw new BusinessException("Communication:ProviderMissing");
 		var emailDocuments = announcementEmail && AnnouncementFormatRenderer.UsesDocumentField(
 			formats?.Find(format => format.Channel == CommunicationChannelType.Email)?.Body)
 			? Deserialize(campaign.AttachmentsJson, new List<CommunicationAttachmentDto>()) : [];
@@ -647,9 +659,19 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				code: "Communication:AnnouncementAudienceUnreachable");
 		if (futurePublishAt > DateTimeOffset.UtcNow)
 			return await QueueAnnouncementAsync(campaign, futurePublishAt.Value);
-		foreach (var recipient in recipients)
+		if (acknowledgementRetry != null)
 		{
-			await _recipientSnapshotRepository.InsertAsync(recipient);
+			var original = await _recipientSnapshotRepository.GetAsync(acknowledgementRetry.RecipientSnapshotId!.Value);
+			var resolved = recipients.Single();
+			if (original.CampaignId != campaign.Id || original.RecipientId != resolved.RecipientId ||
+				!string.Equals(original.Email, resolved.Email, StringComparison.OrdinalIgnoreCase))
+				throw new BusinessException("Communication:RecipientChanged");
+			recipients = [original];
+		}
+		else
+		{
+			foreach (var recipient in recipients)
+				await _recipientSnapshotRepository.InsertAsync(recipient);
 		}
 
 		var attempts = new List<DeliveryAttempt>();
@@ -675,6 +697,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 							? ResolveAnnouncementDestination(recipient, channel)
 							: ResolveDestination(recipient, channel),
 					QueuedAt = DateTimeOffset.UtcNow,
+					AttemptNumber = acknowledgementRetry == null ? 1 : acknowledgementRetry.AttemptNumber + 1,
 					CurrencyCode = "INR"
 				};
 
@@ -688,7 +711,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 				{
 					MarkAttemptSkipped(attempt, "DESTINATION_MISSING", "Recipient does not have a usable destination for this channel.");
 				}
-				else if ((campaign.SourceEntityType is InquiryQualificationSource or ParentRegistrationSource || IsAdmissionFamilyCampaign(campaign.SourceEntityType)) &&
+				else if ((campaign.SourceEntityType is InquiryQualificationSource or InquiryAcknowledgementSource or ParentRegistrationSource || IsAdmissionFamilyCampaign(campaign.SourceEntityType)) &&
 					await HasWithdrawnInquiryConsentAsync(recipient, channel, attempt.Destination, relatedInquiryId))
 				{
 					MarkAttemptSkipped(attempt, "CONSENT_WITHDRAWN", "Recipient withdrew consent for inquiry notifications.");
@@ -776,7 +799,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 			});
 		}
 
-		campaign.PublishedAt = DateTimeOffset.UtcNow;
+		campaign.PublishedAt ??= DateTimeOffset.UtcNow;
 		campaign.RecipientCount = recipients.Count;
 		campaign.EligibleRecipientCount = recipients.Count(x => x.IsEligible);
 		campaign.BlockedRecipientCount = recipients.Count(x => !x.IsEligible);
@@ -817,6 +840,7 @@ public partial class CommunicationAppService : ApplicationService, ICommunicatio
 		await RequireSelectedCampaignAcademicYearAsync(campaign, academicYearId);
 		await _notificationCompatibility.EnsureGenericWorkflowAsync(campaign.CampaignType, campaign.TemplateId);
 		RejectFamilyCampaignEditing(campaign.SourceEntityType);
+		RejectInquiryAcknowledgementEditing(campaign.SourceEntityType);
 
 		var clone = new CommunicationCampaign(GuidGenerator.Create(), CurrentTenant.Id)
 		{

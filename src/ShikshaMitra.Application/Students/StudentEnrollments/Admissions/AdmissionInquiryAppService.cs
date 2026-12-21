@@ -626,6 +626,9 @@ public class AdmissionInquiryAppService : ApplicationService, IAdmissionInquiryA
 			if (matches.Count > 0 && string.IsNullOrWhiteSpace(input.DuplicateOverrideReason))
 				throw new BusinessException(AdmissionInquiryManagementErrorCodes.DuplicateReasonRequired);
 		}
+		if (isPublic)
+			await LazyServiceProvider.LazyGetRequiredService<AdmissionInquiryStudentDuplicateGuard>()
+				.EnsureDistinctPublicAsync(cycle.Id, existingFamily?.Id, input.ApplicantName, phone, input.GuardianEmail, input.ApplicantDateOfBirth);
 		var referenceYear = Clock.Now.ToUniversalTime().Year;
 		var inquiryNumber = AdmissionReferenceNumber.Format(
 			AdmissionReferenceKind.Inquiry,

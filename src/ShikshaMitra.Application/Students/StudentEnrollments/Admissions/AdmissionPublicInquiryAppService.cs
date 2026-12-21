@@ -322,9 +322,9 @@ public partial class AdmissionPublicInquiryAppService(
 	}
 
 	[AllowAnonymous]
-	public Task SubmitPublicAsync(string token, SubmitPublicAdmissionInquiryDto input) => SubmitCoreAsync(token, input);
+	public Task<PublicAdmissionInquiryReceiptDto> SubmitPublicAsync(string token, SubmitPublicAdmissionInquiryDto input) => SubmitCoreAsync(token, input);
 
-	private async Task SubmitCoreAsync(string token, SubmitPublicAdmissionInquiryDto input, Guid? siblingStudentId = null)
+	private async Task<PublicAdmissionInquiryReceiptDto> SubmitCoreAsync(string token, SubmitPublicAdmissionInquiryDto input, Guid? siblingStudentId = null)
 	{
 		var units = LazyServiceProvider.LazyGetRequiredService<IUnitOfWorkManager>();
 		using var submission = units.Begin(requiresNew: units.Current?.Options.IsTransactional != true, isTransactional: true);
@@ -369,7 +369,10 @@ public partial class AdmissionPublicInquiryAppService(
 			var fingerprint = AdmissionPublicInquirySubmissionStore.Fingerprint(input, projected);
 			if (verifiedChild != null)
 				fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"verified-parent:v1:{CurrentUser.Id:N}:{verifiedChild.StudentId:N}:{verifiedChild.FamilyId:N}:{verifiedChild.ApplicantId:N}:{verifiedChild.LinkId:N}:{verifiedChild.Relationship}:{fingerprint}")));
-			await LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>().AcquireAsync(link.TenantId, link.Id);
+			var submissionLock = LazyServiceProvider.LazyGetRequiredService<IAdmissionPublicInquirySubmissionLock>();
+			// Separate public links can submit the same student during the same period.
+			await submissionLock.AcquireCycleAsync(link.TenantId, cycle.Id);
+			await submissionLock.AcquireAsync(link.TenantId, link.Id);
 			// Re-read scalar eligibility after waiting, including whether this token is still current.
 			var now = Clock.Now;
 			var tokenHash = Hash(token);
@@ -385,10 +388,12 @@ public partial class AdmissionPublicInquiryAppService(
 				throw new BusinessException(LinkUnavailable);
 			await availabilityService.EnsureAvailableForPublicAsync(offering);
 			if (verifiedChild != null) await parentService!.ValidateSourceAsync(verifiedChild, input.GuardianPhone, input.GuardianEmail);
-			if (await LazyServiceProvider.LazyGetRequiredService<AdmissionPublicInquirySubmissionStore>().IsReplayAsync(link, input.RequestId, fingerprint))
+			var previousReceipt = await LazyServiceProvider.LazyGetRequiredService<AdmissionPublicInquirySubmissionStore>()
+				.FindReceiptAsync(link, input.RequestId, fingerprint);
+			if (previousReceipt != null)
 			{
 				await submission.CompleteAsync();
-				return;
+				return previousReceipt;
 			}
 			if (staleForm) throw StalePublicForm();
 			var details = link.SourceDetail ?? link.Name;
@@ -421,13 +426,15 @@ public partial class AdmissionPublicInquiryAppService(
 				var inquiryRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionInquiry, Guid>>();
 				var captured = await inquiryRepository.GetAsync(inquiry.Id);
 				AdmissionPublicInquirySubmissionStore.Capture(captured, link.Id, input.RequestId, fingerprint);
+				AdmissionInquiryAcknowledgementEmailDispatcher.Request(captured);
 				await inquiryRepository.UpdateAsync(captured, autoSave: false);
 				await communications.RecordPublicInquiryConsentAsync(captured, link.Id);
 				await activities.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>().CreateActivity("PublicInquiryConsent", "Guardian consented to admission inquiry contact.",
 					inquiry.ApplicantId, null, inquiry.Id,
 					JsonSerializer.Serialize(new { LinkId = link.Id, ConsentToContact = true })), autoSave: true);
+				await submission.CompleteAsync();
+				return new PublicAdmissionInquiryReceiptDto(captured.InquiryNumber);
 			}
-			await submission.CompleteAsync();
 		}
 	}
 

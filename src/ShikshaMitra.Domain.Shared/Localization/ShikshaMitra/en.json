@@ -527,6 +527,7 @@
         "Finance:Routing:AllocationMismatch": "Category allocations and payment instruments must balance exactly.",
         "Finance:AutomaticEntryImmutable": "Manage this automatic entry through its original collection or refund.",
         "Admissions.PublicInquiry.ExpiryInvalid": "Cannot create an inquiry link: the expiry date and time must be in the future. Choose a future link expiry or leave it blank for no expiry.",
+        "Admissions.PublicInquiry.DuplicateStudent": "An inquiry for this student already exists for this admission period. Please contact the school if you need to update it.",
         "Admissions.PublicInquiryLinkNameExists": "An inquiry link with this name already exists. Enter a different name.",
         "Admissions.PublicInquiry.OfferingRequired": "Cannot create an inquiry link: {PeriodName} has no active admission offering that accepts inquiries. Configure and activate an offering with Inquiry or Both entry mode, or choose another admission period.",
         "Admissions.PublicInquiry.CounsellorUnavailable": "Cannot create an inquiry link: no active counsellor in {SetupName} can access an inquiry offering in {PeriodName}. Review the counsellor pool and its academic access, or choose another intake setup.",

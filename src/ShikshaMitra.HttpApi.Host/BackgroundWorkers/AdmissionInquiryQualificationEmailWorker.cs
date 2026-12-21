@@ -36,18 +36,37 @@ public class AdmissionInquiryQualificationEmailWorker : AsyncPeriodicBackgroundW
 					query.OrderBy(item => item.Id).Skip(skip).Take(200))).ToArray();
 				await read.CompleteAsync();
 			}
-			foreach (var row in rows.Where(item => AdmissionInquiryQualificationEmailDispatcher.IsDue(item, DateTime.UtcNow)))
+			foreach (var row in rows)
 			{
 				if (!row.TenantId.HasValue) continue;
-				try
+				var now = DateTime.UtcNow;
+				var qualificationDue = AdmissionInquiryQualificationEmailDispatcher.IsDue(row, now);
+				var acknowledgementDue = AdmissionInquiryAcknowledgementEmailDispatcher.IsDue(row, now);
+				if (!qualificationDue && !acknowledgementDue) continue;
+				using var tenant = provider.GetRequiredService<ICurrentTenant>().Change(row.TenantId);
+				if (acknowledgementDue)
 				{
-					using var tenant = provider.GetRequiredService<ICurrentTenant>().Change(row.TenantId);
-					await provider.GetRequiredService<AdmissionInquiryQualificationEmailDispatcher>().DispatchAsync(row.Id);
+					try
+					{
+						await provider.GetRequiredService<AdmissionInquiryAcknowledgementEmailDispatcher>().DispatchAsync(row.Id);
+					}
+					catch (Exception)
+					{
+						provider.GetRequiredService<ILogger<AdmissionInquiryQualificationEmailWorker>>()
+							.LogWarning("Acknowledgement email for inquiry {InquiryId} could not complete; its saved state will be checked again.", row.Id);
+					}
 				}
-				catch (Exception)
+				if (qualificationDue)
 				{
-					provider.GetRequiredService<ILogger<AdmissionInquiryQualificationEmailWorker>>()
-						.LogWarning("Qualification email for inquiry {InquiryId} could not complete; its saved state will be checked again.", row.Id);
+					try
+					{
+						await provider.GetRequiredService<AdmissionInquiryQualificationEmailDispatcher>().DispatchAsync(row.Id);
+					}
+					catch (Exception)
+					{
+						provider.GetRequiredService<ILogger<AdmissionInquiryQualificationEmailWorker>>()
+							.LogWarning("Qualification email for inquiry {InquiryId} could not complete; its saved state will be checked again.", row.Id);
+					}
 				}
 			}
 			if (rows.Length < 200) break;

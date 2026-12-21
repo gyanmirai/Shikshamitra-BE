@@ -296,6 +296,8 @@ Registration's legacy System-bound `Guardian.Relationship` question can prefill 
 
 `POST /api/student/enrollment/admissions/public-inquiry-links/{id}/regenerate` applies the same permission and lifecycle checks. It accepts the current `concurrencyStamp` and replaces the token in place. The previous URL stops accepting inquiries when regeneration commits. Regeneration preserves the link record, configuration and expiry, and returns metadata without the token.
 
+`POST /api/public/admission-inquiries/{token}` and authenticated `POST /api/public/admission-inquiries/{token}/verified-parent-submissions` return HTTP 202 with `{ "inquiryNumber": "INQ-2026-000001" }` and no-store caching. A replay of the same request returns the same number, without another inquiry or email. New public submissions with a matching student identity within the same tenant and period return `Admissions.PublicInquiry.DuplicateStudent`. This check applies across links and allows different children sharing parent details. The response never returns family or applicant identifiers. Acknowledgement email intent is saved with the inquiry and processed through Communication; provider availability, approval, consent and safe retry rules govern delivery independently of submission.
+
 Activity and timeline DTOs return `actorName`; completed workflow and Onboarding steps return `completedByName`, and Onboarding events return `actorName`. New activities/events/transitions snapshot the authenticated server actor. Historical rows resolve retained creator IDs in the current tenant where possible; missing attribution is not replaced by a former case owner.
 
 ## Admission student field contracts

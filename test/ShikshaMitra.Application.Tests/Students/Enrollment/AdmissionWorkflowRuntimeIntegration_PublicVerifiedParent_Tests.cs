@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.Students.Portal;
 using ShikshaMitra.Students.ValueObjects;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Authorization;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
@@ -42,8 +43,11 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			{ AdmissionOfferingId = fixture.Offering.Id, GuardianPhone = "9876543210", ParentRelationship = "mother" })).Children.ShouldBeEmpty();
 			(await service.GetVerifiedParentContextAsync(fixture.Token, new()
 			{ AdmissionOfferingId = fixture.Offering.Id, GuardianPhone = "9876543210", ParentRelationship = "guardian" })).Children.ShouldBeEmpty();
-			await service.SubmitVerifiedParentAsync(fixture.Token, input);
-			await service.SubmitVerifiedParentAsync(fixture.Token, input);
+			var receipt = await service.SubmitVerifiedParentAsync(fixture.Token, input);
+			(await service.SubmitVerifiedParentAsync(fixture.Token, input)).InquiryNumber.ShouldBe(receipt.InquiryNumber);
+			input.RequestId = Guid.NewGuid();
+			(await Should.ThrowAsync<BusinessException>(() => service.SubmitVerifiedParentAsync(fixture.Token, input)))
+				.Code.ShouldBe(AdmissionErrorCodes.PublicInquiryDuplicateStudent);
 		}
 		await WithUnitOfWorkAsync(async () =>
 		{

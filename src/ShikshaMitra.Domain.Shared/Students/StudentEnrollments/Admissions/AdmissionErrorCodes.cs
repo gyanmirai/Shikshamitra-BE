@@ -31,6 +31,7 @@ public static class AdmissionErrorCodes
 	public const string InquiryCounsellorCandidatesRequired = "Admissions.InquiryCounsellorCandidatesRequired";
 	public const string InquiryCounsellorInvalid = "Admissions.InquiryCounsellorInvalid";
 	public const string PublicInquiryOfferingRequired = "Admissions.PublicInquiry.OfferingRequired";
+	public const string PublicInquiryDuplicateStudent = "Admissions.PublicInquiry.DuplicateStudent";
 	public const string PublicInquiryCounsellorUnavailable = "Admissions.PublicInquiry.CounsellorUnavailable";
 	public const string PublicInquiryFallbackUnavailable = "Admissions.PublicInquiry.FallbackUnavailable";
 	public const string PublicInquiryExpiryInvalid = "Admissions.PublicInquiry.ExpiryInvalid";

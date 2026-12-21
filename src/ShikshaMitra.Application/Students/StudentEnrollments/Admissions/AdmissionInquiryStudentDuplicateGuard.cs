@@ -14,12 +14,23 @@ public class AdmissionInquiryStudentDuplicateGuard(
 	IRepository<AdmissionInquiry, Guid> inquiries,
 	IRepository<AdmissionApplicant, Guid> applicants) : ApplicationService, ITransientDependency
 {
-	internal async Task EnsureDistinctAsync(AdmissionInquiry inquiry, string name, string phone, DateTime? birthDate)
+	internal Task EnsureDistinctAsync(AdmissionInquiry inquiry, string name, string phone, DateTime? birthDate) =>
+		EnsureDistinctCoreAsync(inquiry.Id, inquiry.AdmissionCycleId, inquiry.FamilyId, name, phone, null, birthDate,
+			AdmissionErrorCodes.InquiryDuplicateStudent);
+
+	internal Task EnsureDistinctPublicAsync(Guid cycleId, Guid? familyId, string name, string phone, string? email, DateTime? birthDate) =>
+		EnsureDistinctCoreAsync(null, cycleId, familyId, name, phone, email?.Trim().ToLowerInvariant(), birthDate,
+			AdmissionErrorCodes.PublicInquiryDuplicateStudent);
+
+	private async Task EnsureDistinctCoreAsync(Guid? excludedId, Guid cycleId, Guid? familyId, string name, string phone,
+		string? email, DateTime? birthDate, string errorCode)
 	{
 		var applicantQuery = await applicants.GetQueryableAsync();
 		var candidates = await AsyncExecuter.ToListAsync((await inquiries.GetQueryableAsync())
-			.Where(candidate => candidate.Id != inquiry.Id && candidate.AdmissionCycleId == inquiry.AdmissionCycleId &&
-				(candidate.NormalizedPhone == phone || inquiry.FamilyId.HasValue && candidate.FamilyId == inquiry.FamilyId))
+			.Where(candidate => candidate.TenantId == CurrentTenant.Id && (!excludedId.HasValue || candidate.Id != excludedId.Value) &&
+				candidate.AdmissionCycleId == cycleId &&
+				(candidate.NormalizedPhone == phone || familyId.HasValue && candidate.FamilyId == familyId ||
+				 !string.IsNullOrEmpty(email) && candidate.Email != null && candidate.Email.ToLower() == email))
 			.Select(candidate => new
 			{
 				candidate.ApplicantName,
@@ -29,7 +40,7 @@ public class AdmissionInquiryStudentDuplicateGuard(
 		// Match the existing inquiry review rule: a missing DOB cannot clear a same-name match.
 		// No candidate identifiers or contact details are exposed outside the caller's scope.
 		if (candidates.Any(candidate => IsSameIdentity(name, birthDate, candidate.ApplicantName, candidate.DateOfBirth)))
-			throw new BusinessException(AdmissionErrorCodes.InquiryDuplicateStudent);
+			throw new BusinessException(errorCode);
 		// Family membership and parent access still require the existing explicit sibling confirmation.
 	}
 

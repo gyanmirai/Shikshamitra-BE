@@ -22,6 +22,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var offering = await CreateConfiguredInquiryOfferingAsync();
 		var service = GetRequiredService<IAdmissionPublicInquiryAppService>();
 		var link = await CreatePublicSiblingLinkAsync(service, offering);
+		var anotherLink = await CreatePublicSiblingLinkAsync(service, offering);
 		var key = Guid.NewGuid();
 		SubmitPublicAdmissionInquiryDto Keyed(string child, Guid requestId)
 		{
@@ -32,18 +33,24 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		using (_currentTenant.Change(null))
 		using (_principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity())))
 		{
-			await service.SubmitPublicAsync(link.Token, Keyed("First child", key));
+			var first = await service.SubmitPublicAsync(link.Token, Keyed("First child", key));
+			first.InquiryNumber.ShouldStartWith("INQ-");
 			var retry = Keyed("First child", key);
 			retry.FormValues.Reverse();
 			retry.FormValues.Single(value => value.FieldCode == "EMAIL").ValueJson = "\" AMIT@EXAMPLE.COM \"";
-			await service.SubmitPublicAsync(link.Token, retry);
+			(await service.SubmitPublicAsync(link.Token, retry)).InquiryNumber.ShouldBe(first.InquiryNumber);
 			var conflict = await Should.ThrowAsync<BusinessException>(() => service.SubmitPublicAsync(link.Token, Keyed("Changed child", key)));
 			conflict.Code.ShouldBe(AdmissionInquiryManagementErrorCodes.InvalidInput);
-			await service.SubmitPublicAsync(link.Token, Keyed("Second child", Guid.NewGuid()));
-			// A new explicit request key is distinct intent, even for coincidentally identical details.
-			await service.SubmitPublicAsync(link.Token, Keyed("Second child", Guid.NewGuid()));
+			var second = await service.SubmitPublicAsync(link.Token, Keyed("Second child", Guid.NewGuid()));
+			second.InquiryNumber.ShouldNotBe(first.InquiryNumber);
+			(await Should.ThrowAsync<BusinessException>(() => service.SubmitPublicAsync(link.Token,
+				Keyed("Second child", Guid.NewGuid())))).Code.ShouldBe(AdmissionErrorCodes.PublicInquiryDuplicateStudent);
+			var changedPhone = Keyed(" SECOND   CHILD ", Guid.NewGuid());
+			changedPhone.FormValues.Single(value => value.FieldCode == "PHONE").ValueJson = "\"9876543219\"";
+			(await Should.ThrowAsync<BusinessException>(() => service.SubmitPublicAsync(anotherLink.Token,
+				changedPhone))).Code.ShouldBe(AdmissionErrorCodes.PublicInquiryDuplicateStudent);
 		}
-		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionInquiry, Guid>>().CountAsync(item => item.AdmissionOfferingId == offering.Id))).ShouldBe(3);
+		(await WithUnitOfWorkAsync(() => GetRequiredService<IRepository<AdmissionInquiry, Guid>>().CountAsync(item => item.AdmissionOfferingId == offering.Id))).ShouldBe(2);
 	});
 
 	[Fact]
@@ -82,8 +89,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		using (_currentTenant.Change(null))
 		using (_principalAccessor.Change(new ClaimsPrincipal(new ClaimsIdentity())))
 		{
-			await service.SubmitPublicAsync(link.Token, PublicSiblingInput(offering, "First child"));
-			await service.SubmitPublicAsync(link.Token, PublicSiblingInput(offering, "First child"));
+			var receipt = await service.SubmitPublicAsync(link.Token, PublicSiblingInput(offering, "First child"));
+			(await service.SubmitPublicAsync(link.Token, PublicSiblingInput(offering, "First child"))).InquiryNumber.ShouldBe(receipt.InquiryNumber);
 			await service.SubmitPublicAsync(link.Token, PublicSiblingInput(offering, "Second child"));
 		}
 		var inquiries = await GetRequiredService<IRepository<AdmissionInquiry, Guid>>().GetListAsync(item => item.AdmissionOfferingId == offering.Id);

@@ -39,7 +39,7 @@ public class VerifiedParentInquiryApiContract_Tests
 	}
 
 	[Fact]
-	public async Task Verified_parent_controller_forwards_context_and_returns_only_generic_accepted_submission()
+	public async Task Verified_parent_controller_forwards_context_and_returns_only_inquiry_receipt()
 	{
 		var service = Substitute.For<IAdmissionPublicInquiryAppService>();
 		var controller = new VerifiedParentAdmissionInquiriesController(service);
@@ -47,8 +47,22 @@ public class VerifiedParentInquiryApiContract_Tests
 		service.GetVerifiedParentContextAsync("public-token", contextInput).Returns(new VerifiedParentAdmissionInquiryContextDto());
 		(await controller.ContextAsync("public-token", contextInput)).Children.ShouldBeEmpty();
 		var input = new SubmitVerifiedParentAdmissionInquiryDto { RequestId = Guid.NewGuid(), SiblingStudentId = Guid.NewGuid(), GuardianPhone = "9876543210" };
-		(await controller.SubmitAsync("public-token", input)).ShouldBeOfType<AcceptedResult>().Value.ShouldBeNull();
+		service.SubmitVerifiedParentAsync("public-token", input).Returns(new PublicAdmissionInquiryReceiptDto("INQ-2026-000001"));
+		(await controller.SubmitAsync("public-token", input)).ShouldBeOfType<AcceptedResult>().Value
+			.ShouldBeOfType<PublicAdmissionInquiryReceiptDto>().InquiryNumber.ShouldBe("INQ-2026-000001");
 		await service.Received(1).SubmitVerifiedParentAsync("public-token", input);
 		await service.DidNotReceiveWithAnyArgs().SubmitPublicAsync(default!, default!);
+	}
+
+	[Fact]
+	public async Task Anonymous_controller_returns_only_the_new_inquiry_receipt()
+	{
+		var service = Substitute.For<IAdmissionPublicInquiryAppService>();
+		var controller = new PublicAdmissionInquiriesController(service);
+		var input = new SubmitPublicAdmissionInquiryDto { RequestId = Guid.NewGuid() };
+		service.SubmitPublicAsync("public-token", input).Returns(new PublicAdmissionInquiryReceiptDto("INQ-2026-000002"));
+		(await controller.SubmitAsync("public-token", input)).ShouldBeOfType<AcceptedResult>().Value
+			.ShouldBeOfType<PublicAdmissionInquiryReceiptDto>().InquiryNumber.ShouldBe("INQ-2026-000002");
+		typeof(PublicAdmissionInquiryReceiptDto).GetProperties().Select(property => property.Name).ShouldBe(new[] { "InquiryNumber" });
 	}
 }

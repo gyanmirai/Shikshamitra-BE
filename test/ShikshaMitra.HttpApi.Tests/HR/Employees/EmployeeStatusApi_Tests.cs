@@ -31,7 +31,7 @@ public sealed class EmployeeStatusApiTestFactory : ShikshaMitraApiTestFactory
 public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<EmployeeStatusApiTestFactory>
 {
 	private const string BaseUrl = "/api/employees";
-	private static readonly DateOnly TestEffectiveDate = new(2026, 5, 31);
+	private static readonly DateOnly TestEffectiveDate = EmployeeTestHelper.SchoolToday.AddDays(-1);
 
 	public EmployeeStatusApi_Tests(EmployeeStatusApiTestFactory factory) : base(factory) { }
 
@@ -90,6 +90,23 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 		}, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeStatusFutureEffectiveDate);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Exit_Effective_Date_Before_Joining()
+	{
+		var joiningDate = EmployeeTestHelper.SchoolToday;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "StatusExitBeforeJoining",
+			dateOfJoining: joiningDate.ToDateTime(TimeOnly.MinValue));
+		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{employee.Id}/status", new EmployeeStatusUpdateRequest
+		{
+			EmployeeStatusType = 2,
+			Remarks = "Invalid pre-employment exit",
+			EffectiveDate = joiningDate.AddDays(-1)
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeStatusEffectiveDateBeforeJoining);
 	}
 
 	[Fact]

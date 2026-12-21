@@ -122,6 +122,8 @@ to other fields may keep the same driver, licence number and historical expiry d
 
 The deactivation check returns reporting-manager eligibility and advisory `libraryClearanceStatus` and `libraryOutstandingLoanCount`. Library totals require exact `Library.LibraryMembers.View` and school-wide scope. Narrow assignments receive Limited with their permitted count. Restricted returns a null count. HR's existing `canDeactivate` decision continues to enforce the direct-report rule. Library staff process physical returns through the original loan.
 
+An employee status change to a non-active status requires an effective date from the employee's employment start through the current school date. `HR:Employee:010045` identifies an effective date before joining.
+
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
 
 Staff Academic Permission reads use `academicYearId` and return the existing scope hierarchy shape.
@@ -237,7 +239,7 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 
 `GET /api/leave-management/my/effective-policy?academicYearId={id}&date={date}` resolves the authenticated staff member's effective leave policy using the self-service employee identity. The response contains only the applicable leave policy and its active rules. It does not grant policy administration access or accept another employee ID.
 Leave list and detail responses include `appliedDate` and the organization resolved for the employee. Approval remarks and rejection reasons are persisted independently.
-Employee-wise attendance uses the confirmed attendance facts, approved leave, applicable holidays and unmarked dates. A school-wide reader may read an authorized tenant employee's attendance without requiring an academic-stage assignment. Explicit stage filters and restricted-reader scope checks still apply.
+Employee-wise attendance uses the confirmed attendance facts, approved leave, applicable holidays and unmarked dates. Dates outside the recorded employment period are classified as `OutsideEmployment` (8) and excluded from attendance totals. Approved half-day leave without recorded punches is classified as `ApprovedHalfDayLeave` (7), including future approved leave; the approved-leave total counts half-day units as 0.5. A school-wide reader may read an authorized tenant employee's attendance without requiring an academic-stage assignment. Explicit stage filters and restricted-reader scope checks still apply.
 
 Manual attendance reads require `HR.AttendanceAndLeave.MarkAttendance.View`, saves require `.Add`, and day lock or unlock requires `.Delete`.
 Tenant and user-scope checks remain mandatory in addition to these endpoint permissions.

@@ -11,6 +11,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceTracking;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.PersonalInfo;
@@ -40,6 +41,23 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : AttendanceApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/hr/attendance/take-attendance";
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task History_Should_Show_Approved_Future_Half_Day_Leave_And_Count_Half_A_Day()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = EmployeeTestHelper.SchoolToday.AddDays(2);
+		var employee = await CreateActiveEmployeeAsync($"FutureHalfDay{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		await InsertLeaveForAttendanceAsync(employee.Id, date, date, EmployeeLeaveStatusType.Approved, halfDay: true);
+		var result = await Client.GetFromJsonAsync<AttendanceEmployeeWiseResponse>(
+			$"/api/attendance-tracking/employee-wise?employeeId={employee.Id:D}&startDate={date:dd-MM-yyyy}&endDate={date:dd-MM-yyyy}&page=1&pageSize=10", JsonOptions);
+		result.ShouldNotBeNull();
+		result.Items.Single().Status.ShouldBe(AttendanceTrackingStatus.ApprovedHalfDayLeave);
+		result.AttendanceSummary.ApprovedLeave.ShouldBe(0.5m);
+		result.AttendanceSummary.Absent.ShouldBe(0);
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

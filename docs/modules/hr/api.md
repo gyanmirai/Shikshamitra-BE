@@ -1035,7 +1035,7 @@ Manual attendance day reads trim the optional department substring and match it 
 The grouped register (`GET /api/hr/attendance/register/grouped`) accepts indexed `educationMediumStageIds[0]`, `educationMediumStageIds[1]` query parameters. These identify academic organization assignments, not student/class divisions. Empty selection retains the existing all-authorized behavior. Selected IDs use OR; staff ID, group, department substring, date, attendance status, payroll state, exceptions and search combine using AND. The legacy single `educationMediumStageId` remains supported and intersects a supplied list. Every requested stage is checked against the actor's current scope before reading; year-specific assignment lookup still applies. Filtering occurs before day projection, summary and pagination.
 
 For staff summaries, pass `includeDays=false` on the grouped route or in `query.includeDays` on the filtered operational table route.
-Both return the same employee counts, summary and ordering with empty `days` lists.
+Each route preserves its employee counts, summary and ordering while returning empty `days` lists.
 An employee expansion requests the grouped route with that employee's ID and the same date and domain filters.
 Omitting the flag keeps detailed reads and exports compatible.
 Each detail request rechecks current view permission, tenant and staff scope.

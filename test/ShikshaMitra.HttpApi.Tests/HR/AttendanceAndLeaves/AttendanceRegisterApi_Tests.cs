@@ -525,16 +525,23 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		filtered.TotalCount.ShouldBe(2);
 		filtered.Items.Select(x => x.EmployeeId).ShouldBe([manualTimeEmployee.Id, integratedEmployee.Id], ignoreOrder: true);
 
-		using var summaryResponse = await Client.PostAsJsonAsync("/api/hr/table-query", new
-		{
-			table = "hr-attendance-register", offset = 0, size = 50,
-			query = new { startDate = attendanceDate.ToString("yyyy-MM-dd"), endDate = attendanceDate.ToString("yyyy-MM-dd"), includeDays = false },
-			criteria = new { filters = new[] { new { column = "employeeName", type = "contains", value = marker } } }
-		}, JsonOptions);
-		summaryResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var summary = (await summaryResponse.Content.ReadFromJsonAsync<GroupedAttendanceRegisterResponse>(JsonOptions))!;
-		summary.Summary.MissingPunch.ShouldBe(2);
+		var summary = await ReadFilteredRegisterAsync(includeDays: false);
+		var detailed = await ReadFilteredRegisterAsync(includeDays: true);
+		summary.Summary.MissingPunch.ShouldBe(detailed.Summary.MissingPunch);
+		summary.Items.Count.ShouldBe(2);
 		summary.Items.ShouldAllBe(row => row.MissingPunch == 1 && row.Days.Count == 0);
+
+		async Task<GroupedAttendanceRegisterResponse> ReadFilteredRegisterAsync(bool includeDays)
+		{
+			using var response = await Client.PostAsJsonAsync("/api/hr/table-query", new
+			{
+				table = "hr-attendance-register", offset = 0, size = 50,
+				query = new { startDate = attendanceDate.ToString("yyyy-MM-dd"), endDate = attendanceDate.ToString("yyyy-MM-dd"), includeDays },
+				criteria = new { filters = new[] { new { column = "employeeName", type = "contains", value = marker } } }
+			}, JsonOptions);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK);
+			return (await response.Content.ReadFromJsonAsync<GroupedAttendanceRegisterResponse>(JsonOptions))!;
+		}
 	}
 
 	[Fact]

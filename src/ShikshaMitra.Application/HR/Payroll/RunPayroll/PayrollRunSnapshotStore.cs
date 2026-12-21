@@ -25,16 +25,18 @@ public class PayrollRunSnapshotStore(
 {
 	internal const string CurrentZoneUnavailableProperty = "HrAttendanceCurrentZoneUnavailable";
 
-	public async Task<List<PayrollRunItemSnapshot>> GetByMonthAsync(string monthYear, bool trackChanges = true)
+	public async Task<List<Guid>> GetLockedEmployeeIdsAsync(string monthYear, Guid[] employeeIds)
 	{
-		using var tracking = trackChanges ? null : payrollRunItemSnapshotRepository.DisableTracking();
 		var query = await payrollRunItemSnapshotRepository.GetQueryableAsync();
-
-		return await asyncExecuter.ToListAsync(query.Where(x => x.MonthYear == monthYear));
+		return await asyncExecuter.ToListAsync(query.Where(x =>
+			x.MonthYear == monthYear && x.IsLocked && Enumerable.Contains(employeeIds, x.EmployeeId))
+			.Select(x => x.EmployeeId));
 	}
 
-	public async Task<List<PayrollRunItemSnapshot>> GetForEmployeesAsync(string monthYear, Guid[] employeeIds)
+	public async Task<List<PayrollRunItemSnapshot>> GetForEmployeesAsync(string monthYear, Guid[] employeeIds, bool trackChanges = true)
 	{
+		if (employeeIds.Length == 0) return [];
+		using var tracking = trackChanges ? null : payrollRunItemSnapshotRepository.DisableTracking();
 		var query = await payrollRunItemSnapshotRepository.GetQueryableAsync();
 		return await asyncExecuter.ToListAsync(query.Where(x =>
 			x.MonthYear == monthYear && Enumerable.Contains(employeeIds, x.EmployeeId)));
@@ -50,7 +52,7 @@ public class PayrollRunSnapshotStore(
 	internal async Task UpsertWithAttendanceBasisAsync(string monthYear, IReadOnlyCollection<RunPayrollItem> items,
 		bool preserveReviewedSnapshots, Guid inputRevision, IReadOnlyDictionary<Guid, PayrollBasisCaptureResult> attendanceEvidence)
 	{
-		var existingByEmployee = (await GetByMonthAsync(monthYear))
+		var existingByEmployee = (await GetForEmployeesAsync(monthYear, items.Select(x => x.EmployeeId).ToArray()))
 			.ToDictionary(x => x.EmployeeId, x => x);
 		var newSnapshots = new List<PayrollRunItemSnapshot>();
 

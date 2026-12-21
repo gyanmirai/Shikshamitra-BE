@@ -116,10 +116,7 @@ public class PayrollPreviewWorkflow(
 					resolvedAcademicYearId,
 					forceRefresh: false);
 				var items = preview.Snapshots.Select(PayrollRunProjection.ToItem).ToList();
-				var existingSlips = await salarySlipRepository.GetByMonthAsync(internalMonthYear);
-				var lockedCount = existingSlips.Count(x =>
-					(x.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid) &&
-					preview.ScopedEmployeeIds.Contains(x.EmployeeId));
+				var lockedCount = (await salarySlipRepository.GetIssuedSummariesAsync(internalMonthYear, preview.ScopedEmployeeIds)).Count;
 
 				return PayrollReadinessProjector.BuildSummary(
 					internalMonthYear,
@@ -152,15 +149,9 @@ public class PayrollPreviewWorkflow(
 		await ineligibleRowCleaner.CleanupAsync(internalMonthYear, allScopedEmployees, scopedEmployees);
 		var scopedEmployeeIds = scopedEmployees.Select(e => e.Id).ToHashSet();
 
-		var existingSlips = await salarySlipRepository.GetByMonthAsync(internalMonthYear);
-		var finalizedEmployeeIds = existingSlips
-			.Where(x => x.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
-			.Select(x => x.EmployeeId)
-			.ToHashSet();
-
-		var persistedSnapshots = await snapshotStore.GetByMonthAsync(internalMonthYear);
-		var inScopeSnapshots = persistedSnapshots
-			.Where(x => scopedEmployeeIds.Contains(x.EmployeeId))
+		var isGenerated = await salarySlipRepository.HasFinalizedSlipsForMonthAsync(internalMonthYear);
+		var ids = scopedEmployeeIds.ToArray();
+		var inScopeSnapshots = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, ids, trackChanges: false))
 			.OrderBy(x => x.EmployeeName)
 			.ToList();
 		if (forceRefresh ||
@@ -168,14 +159,12 @@ public class PayrollPreviewWorkflow(
 		    await snapshotInvalidationChecker.HasInvalidationsAsync(internalMonthYear, year, month, academicYearId, scopedEmployeeIds, inScopeSnapshots))
 		{
 			await snapshotRefresher.RefreshAsync(internalMonthYear, year, month, academicYearId, scopedEmployees, preserveReviewedSnapshots: false);
-			persistedSnapshots = await snapshotStore.GetByMonthAsync(internalMonthYear);
-			inScopeSnapshots = persistedSnapshots
-				.Where(x => scopedEmployeeIds.Contains(x.EmployeeId))
+			inScopeSnapshots = (await snapshotStore.GetForEmployeesAsync(internalMonthYear, ids, trackChanges: false))
 				.OrderBy(x => x.EmployeeName)
 				.ToList();
 		}
 
-		return new PayrollPreviewRows(inScopeSnapshots, scopedEmployeeIds, finalizedEmployeeIds.Count > 0);
+		return new PayrollPreviewRows(inScopeSnapshots, scopedEmployeeIds, isGenerated);
 	}
 
 	private Task<T> WithPayrollSnapshotLockAsync<T>(string monthYear, Func<Task<T>> action) =>

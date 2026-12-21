@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Security.Claims;
@@ -133,11 +133,11 @@ public partial class PayrollPreviewBackgroundJob(
 						if (state?.Status != "RUNNING" || state.Attempts != run.Attempts)
 							throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 					});
-				var ids = scoped.Select(x => x.Id).ToHashSet();
-				var persisted = (await snapshots.GetByMonthAsync(internalMonth, trackChanges: false))
-					.Where(x => ids.Contains(x.EmployeeId)).ToDictionary(row => row.EmployeeId);
+				var ids = scoped.Select(x => x.Id).Distinct().ToArray();
+				var persisted = (await snapshots.GetForEmployeesAsync(internalMonth, ids, trackChanges: false))
+					.ToDictionary(row => row.EmployeeId);
 				var items = persisted.Values.Select(PayrollRunProjection.ToItem).ToList();
-				if (items.Count != ids.Count) throw new BusinessException(HRErrorCodes.PayrollPreviewFailed);
+				if (items.Count != ids.Length) throw new BusinessException(HRErrorCodes.PayrollPreviewFailed);
 				await results.InsertManyAsync(items.Select(item => new PayrollPreviewEmployee(Guid.NewGuid(), tenant.Id,
 					run.Id, item.EmployeeId, item.EmployeeName, item.EmployeeIdentifier, JsonSerializer.Serialize(item),
 					(decimal) item.PayableDays, (decimal) item.NetPay, (decimal?) item.NetPayDelta, item.IssueCodes.ToArray(),

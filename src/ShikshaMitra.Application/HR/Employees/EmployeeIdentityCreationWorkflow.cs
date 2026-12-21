@@ -38,7 +38,7 @@ public class EmployeeIdentityCreationWorkflow(
 			"Using email as username '{Username}' for staff identity account",
 			username);
 
-		var password = BuildInitialPassword(username, input.MobileNo!);
+		var password = PersonalInfo.EmployeePersonalInfoUserAccountCreator.BuildInitialPassword();
 		var userId = guidGenerator.Create();
 		var user = new IdentityUser(
 			userId,
@@ -50,6 +50,7 @@ public class EmployeeIdentityCreationWorkflow(
 		user.Surname = input.LastName;
 		user.SetEmailConfirmed(true);
 		user.SetPhoneNumber(input.MobileNo, false);
+		user.SetShouldChangePasswordOnNextLogin(true);
 
 		logger.LogInformation(
 			"Attempting to create user: UserId={UserId}, Username={Username}, Email={Email}, TenantId={TenantId}",
@@ -90,12 +91,6 @@ public class EmployeeIdentityCreationWorkflow(
 		return new EmployeeIdentityCreationResult(createdUser.Id, username, password);
 	}
 
-	private static string BuildInitialPassword(string username, string mobileNo)
-	{
-		var last4Digits = mobileNo.Substring(mobileNo.Length - 4);
-		var capitalizedUsername = char.ToUpper(username[0]) + username.Substring(1);
-		return $"{capitalizedUsername}@{last4Digits}";
-	}
 }
 
 public sealed record EmployeeIdentityCreationResult(Guid UserId, string Username, string Password);

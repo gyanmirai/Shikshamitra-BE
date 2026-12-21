@@ -7,6 +7,9 @@ namespace ShikshaMitra.Application.Tests.Dashboard;
 
 public class DashboardPresentationPolicy_Tests
 {
+	[Fact]
+	public void Office_Assistant_Uses_Staff_Presentation() =>
+		DashboardPresentationPolicy.ResolveStaff("principalAdmin", null, ["Office Assistant"], false, false).ShouldBe("staff");
 	[Theory]
 	[InlineData("leadership", "teacher")]
 	[InlineData("teacher", "parent")]

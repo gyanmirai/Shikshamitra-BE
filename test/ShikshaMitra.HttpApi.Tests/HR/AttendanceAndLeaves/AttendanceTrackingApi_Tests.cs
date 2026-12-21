@@ -280,6 +280,23 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public async Task School_Wide_Employee_History_Includes_Unassigned_Attendance()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-1));
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TrackUnassignedAttendance",
+			dateOfJoining: date.ToDateTime(TimeOnly.MinValue).AddDays(-10));
+		await SeedAttendanceAsync(employee.Id, date, null);
+		var response = await Client.GetAsync($"{BaseUrl}/employee-wise?employeeId={employee.Id:D}&startDate={date:dd-MM-yyyy}&endDate={date:dd-MM-yyyy}&page=1&pageSize=10");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var result = await response.Content.ReadFromJsonAsync<AttendanceEmployeeWiseResponse>();
+		result.ShouldNotBeNull();
+		result.Items.Single().Status.ShouldBe(AttendanceTrackingStatus.Present);
+		result.AttendanceSummary.Present.ShouldBe(1);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Employee_Wise_When_Provided_EducationMediumStageId_Is_Outside_AcademicYear()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

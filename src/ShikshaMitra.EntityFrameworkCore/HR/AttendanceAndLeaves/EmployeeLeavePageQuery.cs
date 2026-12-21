@@ -134,6 +134,8 @@ internal static class EmployeeLeavePageQuery
 		var matchingEmployeeIds = dbContext.Set<Employee>()
 			.Where(e =>
 				e.EmployeeCode.Contains(s) ||
+				((e.FirstName ?? "") + " " + (e.LastName ?? "")).Contains(s) ||
+				((e.FirstName ?? "") + " " + (e.MiddleName ?? "") + " " + (e.LastName ?? "")).Contains(s) ||
 				(e.FirstName != null && e.FirstName.Contains(s)) ||
 				(e.LastName != null && e.LastName.Contains(s)) ||
 				(e.MiddleName != null && e.MiddleName.Contains(s)))

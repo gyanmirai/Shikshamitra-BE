@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Text.Json;
+using ShikshaMitra.HR.Payroll.SalarySlips;
 using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
@@ -192,6 +193,7 @@ public partial class PayrollPreviewRunAppService
 		summary.ReviewedCount = workingRun == null ? 0 :
 			await AsyncExecuter.CountAsync(reviewQuery.Where(x => allWorking.Any(row => row.EmployeeId == x.EmployeeId)));
 		summary.CanLock = isCurrent && summary.BlockingIssues.Count == 0 && summary.ReviewedCount > 0;
+		await LazyServiceProvider.LazyGetRequiredService<PayrollDocumentSchoolService>().ApplyReadinessAsync(summary);
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StatusRead);
 		return FullRegisterPage(input, summary, count, pageRows.Select(x => x.EmployeeId)
 			.Where(items.ContainsKey).Select(id => items[id]).ToList(), workingRun?.Id, isCurrent);

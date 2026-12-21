@@ -19,6 +19,7 @@ public class EmployeeLeaveConfiguration : IEntityTypeConfiguration<EmployeeLeave
 		builder.Property(e => e.ApprovedLeaveUnits)
 			.HasPrecision(18, 2)
 			.HasDefaultValue(0m);
+		builder.Property(e => e.ApprovalRemarks).HasMaxLength(2000);
 
 		builder.HasIndex(e => new { e.TenantId, e.PublicId })
 			.IsUnique()

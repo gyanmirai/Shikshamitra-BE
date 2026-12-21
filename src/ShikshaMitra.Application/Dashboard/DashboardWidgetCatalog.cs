@@ -93,7 +93,7 @@ internal static class DashboardWidgetCatalog
 			["principal-leave-approvals"] = new(
 				Actions,
 				"/hr/leave-approvals",
-				[ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View],
+				[ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View, ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.Add],
 				"HR"),
 			["principal-weak-classes"] = new(
 				Risks,
@@ -158,7 +158,7 @@ internal static class DashboardWidgetCatalog
 			["hr-leave-approvals"] = new(
 				Actions,
 				"/hr/leave-approvals",
-				[ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View],
+				[ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.View, ShikshaMitraSubmodulePermissions.HR.LeaveManagement_LeaveCenter.Add],
 				"HR"),
 			["finance-concession-impact"] = new(
 				Risks,

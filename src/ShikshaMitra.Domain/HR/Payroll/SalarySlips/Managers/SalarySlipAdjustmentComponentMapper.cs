@@ -11,7 +11,7 @@ public static class SalarySlipAdjustmentComponentMapper
 			adjustment.Id,
 			adjustment.EmployeeId,
 			adjustment.Name,
-			componentId: null,
+			componentId: adjustment.EarningComponentId,
 			adjustment.Description ?? adjustment.Reason,
 			adjustment.Amount,
 			isFixed: true,

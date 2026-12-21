@@ -46,6 +46,7 @@ public static partial class HRErrorCodes
 	public const string EmployeeAccountEmailInUse = "HR:Employee:010041";
 	public const string EmployeeAccountEmailRejected = "HR:Employee:010042";
 	public const string EmployeePolicyAccessRequired = "HR:Employee:010043";
+	public const string EmployeeStatusFutureEffectiveDate = "HR:Employee:010044";
 	public const string ReportingManagerMustBeActive = "ShikshaMitra:ReportingManagerMustBeActive";
 	public const string EmployeeDocumentNotFound = "HR:Employee:010101";
 	public const string EmployeeDocumentConfigurationNotFound = "HR:Employee:010102";

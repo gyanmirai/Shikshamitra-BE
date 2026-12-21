@@ -11,7 +11,7 @@ public static class DashboardPresentationPolicy
 	private static readonly Dictionary<string, string[]> Families = new(StringComparer.Ordinal)
 	{
 		["leadership"] = ["leadership"],
-		["principalAdmin"] = ["principal", "admissions"],
+		["principalAdmin"] = ["principal", "admissions", "staff"],
 		["teacher"] = ["teacher"],
 		["financeHr"] = ["finance", "hr", "financeHr"],
 		["studentParent"] = ["student", "parent"]
@@ -30,7 +30,7 @@ public static class DashboardPresentationPolicy
 		var roles = currentRoles.Select(x => x.Replace("_", " ").Replace("-", " ").ToLowerInvariant()).ToArray();
 		return template switch
 		{
-			"principalAdmin" => roles.Any(x => x.Contains("admission", StringComparison.Ordinal) || x.Contains("counsellor", StringComparison.Ordinal)) ? "admissions" : "principal",
+			"principalAdmin" => roles.Any(x => x.Contains("admission", StringComparison.Ordinal) || x.Contains("counsellor", StringComparison.Ordinal)) ? "admissions" : roles.Any(x => x is "principal" or "vice principal" or "admin" or "super admin" or "administrative manager") ? "principal" : "staff",
 			"financeHr" => finance && hr ? "financeHr" : hr ? "hr" : "finance",
 			_ => Families[template][0]
 		};

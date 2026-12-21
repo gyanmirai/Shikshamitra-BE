@@ -17,6 +17,8 @@ public class PayrollAdjustmentAppWorkflow(
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
 	PayrollReviewWorkflow reviewWorkflow) : ApplicationService, ITransientDependency
 {
+	public Task<List<PayrollAdjustmentEarningOption>> GetEarningOptionsAsync() => adjustmentWorkflow.GetEarningOptionsAsync();
+
 	public async Task<List<PayrollAdjustmentDto>> GetAdjustmentsAsync(
 		string month,
 		Guid? employeeId = null,

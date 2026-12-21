@@ -79,6 +79,21 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Future_Exit_Effective_Date()
+	{
+		var employeeId = await CreateActiveEmployeeAsync("StatusFutureExit");
+		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{employeeId}/status", new EmployeeStatusUpdateRequest
+		{
+			EmployeeStatusType = 2,
+			Remarks = "Future exit",
+			EffectiveDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(10))
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeStatusFutureEffectiveDate);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Block_Activating_Employee_Without_Salary_Structure()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "StatusActiveNoPayroll");

@@ -46,6 +46,9 @@ public class RunPayrollAppService(
 		adjustmentWorkflow.GetAdjustmentsAsync(month, employeeId, academicYearId);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	public Task<List<PayrollAdjustmentEarningOption>> GetAdjustmentEarningOptionsAsync() => adjustmentWorkflow.GetEarningOptionsAsync();
+
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	public Task<PayrollAdjustmentDto> CreateAdjustmentAsync(PayrollAdjustmentRequest request) =>
 		adjustmentWorkflow.CreateAdjustmentAsync(request);
 

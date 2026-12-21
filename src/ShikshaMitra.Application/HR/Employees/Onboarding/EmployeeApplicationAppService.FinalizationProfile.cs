@@ -105,7 +105,7 @@ public partial class EmployeeApplicationAppService
 		input == null ||
 		(string.IsNullOrWhiteSpace(input.Name) && string.IsNullOrWhiteSpace(input.IsoCode));
 
-	private async Task EnsureFinalizationPolicyOverrideAsync(CreateEmployeePersonalInfoDto personalInfo)
+	private async Task EnsureFinalizationPolicyOverrideAsync(CreateEmployeePersonalInfoDto personalInfo, Guid employeeId)
 	{
 		if (personalInfo.PolicyOverride != null)
 		{
@@ -123,13 +123,14 @@ public partial class EmployeeApplicationAppService
 			throw new BusinessException(HRErrorCodes.AcademicYearRequiredForPolicyResolution);
 		}
 
-		var resolved = await policyResolver.ResolvePreviewAsync(
-			null,
-			null,
+		var resolved = await policyResolver.ResolveAsync(
+			employeeId,
 			dateOfJoining,
 			academicYear.Id);
+		if (resolved.Assignment != null)
+			return;
 
-		personalInfo.PolicyOverride = new CreateEmployeePolicyOverrideDto
+		var policyOverride = new CreateEmployeePolicyOverrideDto
 		{
 			AcademicYearId = resolved.AcademicYearId,
 			AttendancePolicyId = resolved.AttendancePolicy.Id,
@@ -140,5 +141,8 @@ public partial class EmployeeApplicationAppService
 			AssignmentReason = DefaultPolicyAssignmentReason,
 			ConfirmationToken = DefaultPolicyConfirmationTokenMarker
 		};
+		var writer = LazyServiceProvider.LazyGetRequiredService<EmployeePersonalInfoPolicyOverrideWriter>();
+		await writer.CheckAccessAsync(policyOverride);
+		await writer.ApplyAsync(await employeeRepository.GetAsync(employeeId), policyOverride);
 	}
 }

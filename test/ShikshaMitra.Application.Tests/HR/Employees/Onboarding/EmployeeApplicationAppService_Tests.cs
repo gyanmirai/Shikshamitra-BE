@@ -509,6 +509,10 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		var documents = await _employeeDocumentManager.GetDocumentsAsync(result.Employee.Id);
 		documents.Single().DocumentName.ShouldBe("resume.pdf");
 		documents.Single().ContentType.ShouldBe("application/pdf");
+		var checklist = await GetRequiredService<Documents.IEmployeeDocumentAppService>().GetChecklistAsync(result.Employee.Id, 1, 20, "resume.pdf");
+		var resume = checklist.Items.Single();
+		resume.IsUnclassified.ShouldBeTrue();
+		resume.UploadedDoc!.DocumentId.ShouldBe(documents.Single().Id);
 		_welcomeEmailService.Sent.Single().Email.ShouldBe(result.Employee.Email);
 		result.Employee.ProfilePictureBlobName.ShouldNotBeNullOrWhiteSpace();
 		(await _blobContainer.ExistsAsync(result.Employee.ProfilePictureBlobName!))

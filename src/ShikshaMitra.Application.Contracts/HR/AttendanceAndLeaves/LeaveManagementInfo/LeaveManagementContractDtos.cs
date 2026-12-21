@@ -6,6 +6,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 
 public class LeaveManagementItemResponse : LeaveShiftCoverageDto
 {
+	public DateTime AppliedDate { get; set; }
 	[Required]
 	public Guid Id { get; set; }
 	[Required]
@@ -65,6 +66,7 @@ public class LeaveRequestCreatedResponse
 
 public class LeaveRequestDetailsResponse : LeaveShiftCoverageDto
 {
+	public DateTime AppliedDate { get; set; }
 	public bool CanApprove { get; set; }
 	public bool ShiftRelativeHalfDayWritesEnabled { get; set; }
 	[Required]

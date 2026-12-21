@@ -117,6 +117,7 @@ public partial class LeaveManagementReader(
 		var leaveRequests = await ReadPageAsync(pageIds);
 		var submitterLookup = await leaveSubmitterResolver.ResolveForLeavesAsync(leaveRequests);
 		var unitsByLeaveId = await BuildUnitLookupAsync(leaveRequests);
+		var mediumStages = await leaveMediumStageResolver.ResolveAsync(leaveRequests.Select(leave => leave.Employee?.UserId), input.AcademicYearId);
 
 		var items = leaveRequests
 			.Select(leave =>
@@ -124,7 +125,10 @@ public partial class LeaveManagementReader(
 				var submitter = submitterLookup.TryGetValue(leave.Id, out var resolvedSubmitter)
 					? resolvedSubmitter
 					: ("System", (string?)null);
-				return LeaveManagementProjection.ToManagementDto(leave, submitter, unitsByLeaveId[leave.Id]);
+				var dto = LeaveManagementProjection.ToManagementDto(leave, submitter, unitsByLeaveId[leave.Id]);
+				if (leave.Employee?.UserId is Guid userId && mediumStages.TryGetValue(userId, out var stage))
+					dto.MediumStageName = stage.MediumStageName;
+				return dto;
 			})
 			.ToList();
 

@@ -23,6 +23,7 @@ public class PayrollPreviewWorkflow(
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
 	PayrollSnapshotLockProvider snapshotLockProvider,
 	PayrollPolicySetupFallbackBuilder policySetupFallbackBuilder,
+	PayrollDocumentSchoolService schoolDetails,
 	ILogger<PayrollPreviewWorkflow> logger) : ITransientDependency
 {
 	public async Task<RunPayrollResponse> GetPreviewAsync(GetRunPayrollInput input)
@@ -59,6 +60,8 @@ public class PayrollPreviewWorkflow(
 					.Select(PayrollRunProjection.ToItem)
 					.ToList();
 				var readinessItems = preview.Snapshots.Select(PayrollRunProjection.ToItem).ToList();
+				var readiness = PayrollReadinessProjector.BuildSummary(internalMonthYear, readinessItems, preview.IsGenerated);
+				await schoolDetails.ApplyReadinessAsync(readiness);
 
 				return new RunPayrollResponse
 				{
@@ -68,7 +71,7 @@ public class PayrollPreviewWorkflow(
 					PageSize = input.PageSize,
 					TotalPages = (int)Math.Ceiling((double)totalCount / input.PageSize),
 					Items = items,
-					Readiness = PayrollReadinessProjector.BuildSummary(internalMonthYear, readinessItems, preview.IsGenerated)
+					Readiness = readiness
 				};
 			});
 		}
@@ -118,12 +121,14 @@ public class PayrollPreviewWorkflow(
 				var items = preview.Snapshots.Select(PayrollRunProjection.ToItem).ToList();
 				var lockedCount = (await salarySlipRepository.GetIssuedSummariesAsync(internalMonthYear, preview.ScopedEmployeeIds)).Count;
 
-				return PayrollReadinessProjector.BuildSummary(
+				var readiness = PayrollReadinessProjector.BuildSummary(
 					internalMonthYear,
 					items,
 					isGenerated: lockedCount > 0,
 					employeeCountOverride: preview.ScopedEmployeeIds.Count,
 					lockedCountOverride: lockedCount);
+				await schoolDetails.ApplyReadinessAsync(readiness);
+				return readiness;
 			});
 		}
 		catch (BusinessException ex) when (PayrollRunRules.IsPayrollPolicySetupException(ex))

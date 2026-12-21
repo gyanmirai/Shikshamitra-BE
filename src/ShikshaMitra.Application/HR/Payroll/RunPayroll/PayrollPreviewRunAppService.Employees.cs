@@ -60,6 +60,7 @@ public partial class PayrollPreviewRunAppService
 		var isCurrent = run.HasCurrentCalculationVersion && run.Status == "SUCCEEDED"
 			&& run.InputRevision == await revisions.ReadAsync() && await IsLatestCompletedRunAsync(run);
 		summary.CanLock = isCurrent && summary.BlockingIssues.Count == 0 && summary.ReviewedCount > 0;
+		await LazyServiceProvider.LazyGetRequiredService<PayrollDocumentSchoolService>().ApplyReadinessAsync(summary);
 		return new RunPayrollResponse
 		{
 			PreviewRunId = id,

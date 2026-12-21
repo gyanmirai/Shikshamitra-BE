@@ -52,6 +52,17 @@ public class AttendanceTrackingAccessService(
 		Guid? educationMediumStageId,
 		Guid? academicYearId)
 	{
+		if (!educationMediumStageId.HasValue && HrUserScopeAccess.HasHrWideAccess(scope))
+		{
+			var employees = await employeeScopeQueryService.BuildScopedEmployeeQueryAsync(scope);
+			if (!await AsyncExecuter.AnyAsync(employees.Where(employee => employee.Id == employeeId)))
+				throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
+			return academicYearId.HasValue
+				? (await stageScopeReader.GetAllAsync()).Where(stage => stage.AcademicYearId == academicYearId.Value)
+					.Select(stage => stage.StageId).Distinct().ToList()
+				: [];
+		}
+
 		var employeeStageLookup = await employeeScopeQueryService.BuildEmployeeStageLookupAsync([employeeId]);
 		if (!employeeStageLookup.TryGetValue(employeeId, out var employeeStageIds) || employeeStageIds.Count == 0)
 		{

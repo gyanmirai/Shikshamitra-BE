@@ -7,6 +7,17 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class LeaveManagementProjection_Tests
 {
+	[Fact]
+	public void Approved_Remarks_Are_Preserved_In_List_And_Detail()
+	{
+		var leave = CreateApprovedLeave(approvedUnits: 7m);
+		leave.RecordApproval(LeavePaidType.Paid, 7m, null, "Approved after review");
+		var row = LeaveManagementProjection.Row.Compile()(leave);
+		var units = new LeaveManagementUnits(7m, 7m);
+		LeaveManagementProjection.ToManagementDto(row, ("System", null), units).Remarks.ShouldBe("Approved after review");
+		LeaveManagementProjection.ToDetailsDto(row, ("System", null), units).Remarks.ShouldBe("Approved after review");
+		leave.RejectionReason.ShouldBeNull();
+	}
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]

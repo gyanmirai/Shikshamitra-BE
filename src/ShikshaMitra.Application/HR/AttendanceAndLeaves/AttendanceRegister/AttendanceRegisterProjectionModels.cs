@@ -34,6 +34,7 @@ internal sealed class RegisterProjection
 	public Guid? AttendanceId { get; set; }
 	public Guid EmployeeId { get; set; }
 	public DateOnly AttendanceDate { get; set; }
+	public string? PayrollMonth { get; init; }
 	public AttendanceRegisterStatus Status { get; set; }
 	public bool IsMarked { get; set; }
 	public Guid? EducationMediumStageId { get; set; }

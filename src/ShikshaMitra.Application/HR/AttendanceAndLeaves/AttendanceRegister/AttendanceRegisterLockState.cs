@@ -9,7 +9,7 @@ internal static class AttendanceRegisterLockState
 	public static bool IsPayrollLocked(
 		RegisterProjection row,
 		Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> lockLookup) =>
-		lockLookup.TryGetValue((row.EmployeeId, AttendanceRegisterProjection.ToMonthYear(row.AttendanceDate)), out var info) && info.IsLocked;
+		lockLookup.TryGetValue((row.EmployeeId, row.PayrollMonth ?? AttendanceRegisterProjection.ToMonthYear(row.AttendanceDate)), out var info) && info.IsLocked;
 
 	public static bool IsLocked(
 		RegisterProjection row,

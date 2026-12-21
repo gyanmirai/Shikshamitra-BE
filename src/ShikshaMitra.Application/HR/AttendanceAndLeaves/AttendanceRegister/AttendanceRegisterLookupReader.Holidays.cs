@@ -52,7 +52,7 @@ public partial class AttendanceRegisterLookupReader
 	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>> BuildEmployeeCalendarLookupAsync(
 		IEnumerable<Guid> employeeIds,
 		IEnumerable<DateOnly> dates,
-		bool includeWeeklyOffs = false)
+		bool includeWeeklyOffs = false, bool holidaysOnly = false)
 	{
 		var distinctEmployeeIds = employeeIds.Distinct().ToList();
 		var dateList = dates.Distinct().OrderBy(x => x).ToList();
@@ -66,6 +66,23 @@ public partial class AttendanceRegisterLookupReader
 		var end = dateList.Last();
 		var centralHolidayLookup = await BuildHolidayLookupAsync(dateList);
 		var query = await workCalendarHolidayRepository.GetQueryableAsync();
+		if (holidaysOnly && !includeWeeklyOffs)
+		{
+			// Summary rows only need the calendar on dates that can produce a holiday.
+			var intervals = await asyncExecuter.ToListAsync(query
+				.Where(holiday => holiday.IsIncluded && holiday.ToDate >= start && holiday.FromDate <= end)
+				.Select(holiday => new { holiday.FromDate, holiday.ToDate }).Distinct());
+			var possibleHolidays = centralHolidayLookup.Keys.ToHashSet();
+			foreach (var interval in intervals)
+			{
+				var first = Math.Max(start.DayNumber, interval.FromDate.DayNumber);
+				var last = Math.Min(end.DayNumber, interval.ToDate.DayNumber);
+				for (var day = first; day <= last; day++)
+					possibleHolidays.Add(DateOnly.FromDayNumber(day));
+			}
+			dateList.RemoveAll(date => !possibleHolidays.Contains(date));
+			if (dateList.Count == 0) return result;
+		}
 		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)));
 		using var batch = await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end);
 		var weeklyOffsByCalendar = new Dictionary<Guid, IReadOnlyList<int>>();

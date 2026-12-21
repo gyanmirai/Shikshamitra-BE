@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -41,12 +41,16 @@ public partial class AttendanceRegisterLookupReader(
 
 	internal Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
 		List<RegisterProjection> rows) =>
-		BuildLockLookupAsync(rows.Select(x => (x.EmployeeId, x.AttendanceDate)));
+		BuildMonthlyLocksAsync(rows.Select(x => (x.EmployeeId, x.PayrollMonth ?? AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))));
 
-	internal async Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
-		IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance)
+	internal Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildLockLookupAsync(
+		IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance) =>
+		BuildMonthlyLocksAsync(attendance.Select(x => (x.EmployeeId, AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))));
+
+	private async Task<Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo>> BuildMonthlyLocksAsync(
+		IEnumerable<(Guid EmployeeId, string MonthYear)> attendance)
 	{
-		var keys = attendance.Select(x => (x.EmployeeId, MonthYear: AttendanceRegisterProjection.ToMonthYear(x.AttendanceDate))).Distinct().ToList();
+		var keys = attendance.Distinct().ToList();
 		var result = keys.ToDictionary(x => x, _ => new PayrollLockInfo(false, null));
 		if (keys.Count == 0)
 		{

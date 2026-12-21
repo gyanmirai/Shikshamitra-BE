@@ -20,11 +20,14 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay> calendarLookup,
 		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup)
 	{
+		var months = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
+			.Select(startDate.AddDays).ToDictionary(date => date, ToMonthYear);
 		var rows = new List<RegisterProjection>();
 		foreach (var employee in employees)
 		{
 			AddEmployeeRows(
 				rows,
+				months,
 				input,
 				startDate,
 				endDate,
@@ -39,6 +42,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 
 	private static void AddEmployeeRows(
 		List<RegisterProjection> rows,
+		Dictionary<DateOnly, string> months,
 		GetAttendanceRegisterInput input,
 		DateOnly startDate,
 		DateOnly endDate,
@@ -62,13 +66,14 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 
 			calendarLookup.TryGetValue((employee.EmployeeId, date), out var calendar);
 			var captureMode = captureModeLookup.GetValueOrDefault((employee.EmployeeId, date), AttendanceCaptureMode.Integrated);
-			rows.Add(BuildRow(employee, date, attendance, calendar, captureMode));
+			rows.Add(BuildRow(employee, date, months[date], attendance, calendar, captureMode));
 		}
 	}
 
 	private static RegisterProjection BuildRow(
 		EmployeeProjection employee,
 		DateOnly date,
+		string payrollMonth,
 		EmployeeAttendance? attendance,
 		RegisterCalendarDay calendar,
 		AttendanceCaptureMode captureMode) =>
@@ -78,6 +83,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 			AttendanceId = attendance?.Id,
 			EmployeeId = employee.EmployeeId,
 			AttendanceDate = date,
+			PayrollMonth = payrollMonth,
 			Status = attendance == null
 				? AttendanceRegisterStatus.NotMarked
 				: MapRegisterStatus(attendance.StatusType),

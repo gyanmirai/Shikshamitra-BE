@@ -61,8 +61,11 @@ public partial class AttendanceRegisterRowReader(
 		var dates = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(offset => startDate.AddDays(offset))
 			.ToList();
-		var calendarLookup = await lookupReader.BuildEmployeeCalendarLookupAsync(employeeIds, dates, includeWeeklyOffs);
-		var captureModeLookup = await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
+		var summaryOnly = input is GetGroupedAttendanceRegisterInput { IncludeDays: false };
+		var calendarLookup = await lookupReader.BuildEmployeeCalendarLookupAsync(employeeIds, dates, includeWeeklyOffs, holidaysOnly: summaryOnly);
+		var captureModeLookup = summaryOnly
+			? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
+			: await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
 
 		return rowProjectionBuilder.Build(
 			input,
@@ -72,5 +75,14 @@ public partial class AttendanceRegisterRowReader(
 			attendanceByEmployeeDate,
 			calendarLookup,
 			captureModeLookup);
+	}
+
+	private Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveMissingPunchCaptureModesAsync(
+		IEnumerable<EmployeeAttendance> attendance)
+	{
+		var candidates = attendance.Where(row => row.StatusType == EmployeeAttendanceStatusType.Present &&
+			(!row.TimeIn.HasValue || !row.TimeOut.HasValue)).ToList();
+		return captureModeLookupResolver.ResolveForDatesOrDefaultAsync(
+			candidates.Select(row => row.EmployeeId), candidates.Select(row => row.AttendanceDate));
 	}
 }

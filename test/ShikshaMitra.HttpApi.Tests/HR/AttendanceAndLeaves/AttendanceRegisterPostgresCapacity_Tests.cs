@@ -53,16 +53,21 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 			{
 				var last = first.AddDays(dayCount - 1);
 				await MeasureAsync("direct grouped register", dayCount, size, () => Client.GetAsync(
-					$"/api/hr/attendance/register/grouped?startDate={first:yyyy-MM-dd}&endDate={last:yyyy-MM-dd}&search={Uri.EscapeDataString(StaffPrefix)}&maxResultCount={size}"));
+					$"/api/hr/attendance/register/grouped?startDate={first:yyyy-MM-dd}&endDate={last:yyyy-MM-dd}&search={Uri.EscapeDataString(StaffPrefix)}&maxResultCount={size}&includeDays=false"));
 				await MeasureAsync("generic filtered register", dayCount, size, () => Client.PostAsJsonAsync("/api/hr/table-query", new
 				{
 					table = "hr-attendance-register", offset = 0, size,
-					query = new { startDate = first.ToString("yyyy-MM-dd"), endDate = last.ToString("yyyy-MM-dd") },
+					query = new { startDate = first.ToString("yyyy-MM-dd"), endDate = last.ToString("yyyy-MM-dd"), includeDays = false },
 					criteria = new { filters = new[] { new { column = "employeeName", type = "contains", value = StaffPrefix } } }
 				}, JsonOptions));
 			}
 
-			async Task MeasureAsync(string route, int dayCount, int size, Func<Task<HttpResponseMessage>> send)
+			var employeeId = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(
+				$"/api/hr/attendance/register/grouped?startDate={first:yyyy-MM-dd}&endDate={first:yyyy-MM-dd}&search={Uri.EscapeDataString(StaffPrefix)}&maxResultCount=1&includeDays=false", JsonOptions))!.Items.Single().EmployeeId;
+			await MeasureAsync("expanded employee days", DateCount, 1, () => Client.GetAsync(
+				$"/api/hr/attendance/register/grouped?startDate={first:yyyy-MM-dd}&endDate={first.AddDays(DateCount - 1):yyyy-MM-dd}&employeeId={employeeId}&maxResultCount=1"), includeDays: true);
+
+			async Task MeasureAsync(string route, int dayCount, int size, Func<Task<HttpResponseMessage>> send, bool includeDays = false)
 			{
 				var cold = await SampleAsync(checkPayload: true);
 				var warm = new List<(double Milliseconds, int Queries)>(Samples);
@@ -85,10 +90,10 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 						if (body.CanSeek)
 							output.WriteLine($"{route}, {dayCount} days, page {size}, response bytes {body.Length}.");
 						var page = (await response.Content.ReadFromJsonAsync<GroupedAttendanceRegisterResponse>(JsonOptions))!;
-						page.TotalCount.ShouldBe(StaffCount);
+						page.TotalCount.ShouldBe(includeDays ? 1 : StaffCount);
 						page.Items.Count.ShouldBe(size);
-						page.Items.ShouldAllBe(row => row.Days.Count == dayCount);
-						page.Items.SelectMany(row => row.Days).ShouldContain(day => day.Timing != null);
+						page.Items.ShouldAllBe(row => row.Days.Count == (includeDays ? dayCount : 0));
+						if (includeDays) page.Items.SelectMany(row => row.Days).ShouldContain(day => day.Timing != null);
 					}
 					return (elapsed, commands.Count - before);
 				}

@@ -25,8 +25,8 @@ public partial class AttendanceRegisterReader
 		var offset = Math.Max(input.SkipCount, 0);
 		var page = register.Groups.Skip(offset).Take(size).ToList();
 		var stageNames = await lookupReader.BuildStageNameLookupAsync(StageIds(page));
-		if (includeTiming) await timingReader.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
-		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: true);
+		if (input.IncludeDays && includeTiming) await timingReader.EnrichAsync(page.SelectMany(group => group.RawDays).ToList());
+		return BuildGroupedPage(register, page, stageNames, offset, size, includeDays: input.IncludeDays);
 	}
 
 	internal async Task<CapturedRegisterPages> CaptureGroupedPagesAsync(

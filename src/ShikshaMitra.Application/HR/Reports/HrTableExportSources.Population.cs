@@ -127,7 +127,8 @@ public partial class HrTableExportSources
 		var selected = _operationalRows!.Skip(offset).Take(size).ToList();
 		var response = HrOperationalTableQuery.Envelope(request.Table, _operationalEnvelope, selected, _operationalRows, offset, size,
 			await OperationalColumnsAsync(request), includeSalaryTotals: capturePopulation);
-		if (capturePopulation && request.Table == "hr-attendance-register" && _capturedAttendanceRegister is { } register)
+		if (capturePopulation && request.Table == "hr-attendance-register" && _capturedAttendanceRegister is { } register &&
+			(!request.Query.TryGetProperty("includeDays", out var includeDays) || includeDays.ValueKind != JsonValueKind.False))
 		{
 			var envelope = JsonNode.Parse(response.GetRawText())!.AsObject();
 			var items = envelope["items"]!.AsArray();

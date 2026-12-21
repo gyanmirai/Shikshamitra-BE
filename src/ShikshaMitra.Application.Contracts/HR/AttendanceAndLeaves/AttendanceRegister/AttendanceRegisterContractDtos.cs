@@ -50,6 +50,7 @@ public class GetAttendanceRegisterInput : PagedAndSortedResultRequestDto
 
 public class GetGroupedAttendanceRegisterInput : GetAttendanceRegisterInput
 {
+	public bool IncludeDays { get; set; } = true;
 	public AttendanceRegisterExceptionFilter ExceptionFilter { get; set; } = AttendanceRegisterExceptionFilter.All;
 }
 

@@ -13,7 +13,7 @@ public class SecurityReleaseWorkflow_Tests
 	{
 		var root = FindRepositoryRoot();
 		var workflow = ReadWorkflow(root, "deploy.yml");
-		Assert.Matches(@"\A\s*push:\s*branches:\s*\[['""]main['""]\]\s*\z", ReadTopLevelBlock(workflow, "on"));
+		Assert.Matches(@"\A\s*push:\s*branches:\s*\[['""]main['""]\]\s*workflow_dispatch:\s*\z", ReadTopLevelBlock(workflow, "on"));
 		AssertEveryJobRequiresMain(workflow);
 		Assert.Matches(@"(?m)^    security:\r?\n        if: github\.ref == 'refs/heads/main'\r?\n        uses: \./\.github/workflows/security-regression\.yml\s*$", workflow);
 		Assert.Matches(@"(?m)^    hr-release:\r?\n        if: github\.ref == 'refs/heads/main'\s*$", workflow);
@@ -31,7 +31,7 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("DOTNET_USELAUNCHSETTINGS: '0'", workflow);
 		Assert.Contains("SeedTestLogins: 'true'", workflow);
 		Assert.Single(Regex.Matches(workflow, "ShikshaMitra__Seeders__"));
-		Assert.Matches(@"(?m)Run DbMigrator\r?\n\s+env:\r?\n\s+ConnectionStrings__Default:[^\r\n]+\r?\n\s+ShikshaMitra__Seeders__Enabled: 'false'\r?$", workflow);
+		Assert.Matches(@"(?m)Run DbMigrator\r?\n\s+if: github\.event_name == 'workflow_dispatch'\r?\n\s+env:\r?\n\s+ConnectionStrings__Default:[^\r\n]+\r?\n\s+ShikshaMitra__Seeders__Enabled: 'false'\r?$", workflow);
 		Assert.Contains("dotnet tool install -g Volo.Abp.Cli --version 10.7.1", workflow);
 		Assert.Contains("abp install-libs", workflow);
 		Assert.Contains("dotnet build --configuration Release", workflow);
@@ -45,7 +45,15 @@ public class SecurityReleaseWorkflow_Tests
 		Assert.Contains("package: ./publish", workflow);
 		Assert.Contains("https://stage-api.gyanmirai.in/.well-known/openid-configuration", workflow);
 		Assert.Contains("./scripts/deployment/Get-AzureStartupDiagnostics.ps1", workflow);
-		Assert.Contains("if: failure() && steps.deploy.outcome == 'success'", workflow);
+		Assert.Contains("if: failure() && github.event_name == 'workflow_dispatch' && steps.deploy.outcome == 'success'", workflow);
+		foreach (var step in new[]
+		{
+			"Validate Azure publish profile", "Diagnose an existing production startup failure", "Run DbMigrator",
+			"Deploy to Azure Web App", "Verify deployed API startup"
+		})
+		{
+			Assert.Matches($@"(?m)^\s+- name: {Regex.Escape(step)}\r?\n\s+if: github\.event_name == 'workflow_dispatch'\s*$", workflow);
+		}
 		AssertStepsInOrder(workflow,
 			"Validate Azure publish profile", "Diagnose an existing production startup failure", "Setup .NET",
 			"Verify selected .NET SDK", "Restore", "Install ABP CLI", "Download ABP libraries", "Build",

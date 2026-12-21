@@ -30,7 +30,7 @@ using Volo.Abp.Uow;
 namespace ShikshaMitra.Communication;
 
 [Authorize, RemoteService(false)]
-public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedules, IRepository<EventType, Guid> eventTypes,
+public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedules, IRepository<CommunicationCampaign, Guid> campaigns, IRepository<EventType, Guid> eventTypes,
 	IAcademicYearRepository academicYears, IUserScopeService scopes, ICommunicationAudienceResolver audience,
 	SchoolScheduleRooms roomBookings, SchoolScheduleNotifications notices, SchoolScheduleAccounts accounts,
 	SchoolScheduleFiles files, ICommunicationSettingsLock settingsLock) : ApplicationService, ISchoolScheduleAppService
@@ -79,13 +79,17 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 		var canManage = await CanManageAsync(academicYearId);
 		var query = (await schedules.GetQueryableAsync()).Where(entry => entry.TenantId == CurrentTenant.Id && entry.AcademicYearId == academicYearId &&
 			((canManage && (entry.OrganizerId == user || entry.CoOrganizerIds.Contains(user))) || (entry.Scheduled && entry.InviteeUserIds.Contains(user))));
-		if (status is not (null or "All" or "Draft" or "Scheduled" or "Ongoing" or "Completed" or "Cancelled") || search?.Length > 120)
+		if (status is not (null or "All" or "Draft" or "Scheduled" or "Sending" or "Ongoing" or "Failed" or "Completed" or "Cancelled") || search?.Length > 120)
 			throw SchoolScheduleRecurrence.Invalid("Choose a valid status or shorten the search.");
 		var audienceScope = academicScope is { IsActive: true }
 			? await LazyServiceProvider.LazyGetRequiredService<AcademicAudienceScopeReader>()
 				.LoadAsync(academicYearId, academicScope)
 			: null;
 		var entries = await AsyncExecuter.ToListAsync(query.OrderByDescending(item => item.CreatedAt).ThenBy(item => item.Id));
+		var scheduleIds = entries.Select(item => item.Id).ToArray();
+		var deliveries = scheduleIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync((await campaigns.GetQueryableAsync())
+			.Where(item => item.TenantId == CurrentTenant.Id && item.CampaignType == NotificationCampaignTypes.Academic &&
+				item.SourceEntityType == "Academic.SchoolSchedule" && item.SourceEntityId.HasValue && Enumerable.Contains(scheduleIds, item.SourceEntityId.Value)));
 		var portalLinks = entries.Any(entry => !canManage || !IsOrganizer(entry, user)) ? await accounts.GetCurrentLinksAsync(user) : [];
 		var now = Now;
 		var audienceGroups = new Dictionary<Guid, List<Guid>>();
@@ -100,7 +104,8 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 			var form = FormFor(state, date?.Key);
 			if (!MatchesAcademicScope(audienceScope, form, state.AudienceFor(date?.Key), managed, user, portalLinks)) return null;
 			if (managed && form.GroupIds.Count > 0) audienceGroups[entry.Id] = form.GroupIds;
-			return new SchoolScheduleListItem(entry.Id, form.Kind, form.Title, GetStatus(entry, cancelled, date, now), date,
+			var delivery = deliveries.Where(item => item.SourceEntityId == entry.Id).ToList();
+			return new SchoolScheduleListItem(entry.Id, form.Kind, form.Title, GetStatus(entry, cancelled, date, now, delivery), date,
 				state.Form.Repeat is not null, managed, managed ? entry.Version : string.Empty,
 				managed && entry.Scheduled ? state.AudienceFor(date?.Key).Count : null,
 				form.LocationMode == "Online" ? "Online" : form.Venue, form.TimeZone, form.AllDay);
@@ -149,12 +154,39 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 		return ToDetail(entry, SchoolScheduleState.Read(entry), managed, occurrenceKey, managed ? [] : await accounts.GetCurrentLinksAsync(UserId));
 	}
 
+	public async Task<SchoolScheduleDeliverySummary> GetDeliverySummaryAsync(Guid id)
+	{
+		var entry = await GetEntryAsync(id);
+		if (!await CanManageAsync(entry.AcademicYearId) || !IsOrganizer(entry, UserId)) throw new AbpAuthorizationException();
+		var operations = await AsyncExecuter.ToListAsync((await campaigns.GetQueryableAsync()).Where(item =>
+			item.TenantId == CurrentTenant.Id && item.CampaignType == NotificationCampaignTypes.Academic &&
+			item.SourceEntityType == "Academic.SchoolSchedule" && item.SourceEntityId == id).Select(item => item.Id));
+		var dispatches = operations.Count == 0 ? [] : await AsyncExecuter.ToListAsync(
+			(await LazyServiceProvider.LazyGetRequiredService<IRepository<NotificationDispatch, Guid>>().GetQueryableAsync())
+			.Where(item => item.TenantId == CurrentTenant.Id && item.CampaignId.HasValue && Enumerable.Contains(operations, item.CampaignId.Value)));
+		var channelCounts = dispatches.GroupBy(item => item.Channel).Select(group => new SchoolScheduleChannelDeliveryCount(
+			group.Key,
+			group.Where(item => item.Status is NotificationDispatchState.ProviderAccepted or NotificationDispatchState.Delivered or NotificationDispatchState.Read)
+				.Select(item => item.DestinationFingerprint).Distinct().Count(),
+			group.Where(item => item.Status is NotificationDispatchState.Failed or NotificationDispatchState.Skipped or NotificationDispatchState.UnknownAcceptance)
+				.Select(item => item.DestinationFingerprint).Distinct().Count(),
+			group.Where(item => item.Status is NotificationDispatchState.Pending or NotificationDispatchState.Processing)
+				.Select(item => item.DestinationFingerprint).Distinct().Count())).ToList();
+		var inbox = LazyServiceProvider.LazyGetRequiredService<IRepository<NotificationInboxItem, Guid>>();
+		var inboxRows = await AsyncExecuter.ToListAsync((await inbox.GetQueryableAsync()).Where(item =>
+			item.TenantId == CurrentTenant.Id && item.SourceType == NotificationInboxItem.SchoolScheduleSource && item.SourceId == id)
+			.Select(item => new { item.UserId, item.ReadAt, item.AcknowledgedAt }));
+		return new SchoolScheduleDeliverySummary(SchoolScheduleState.Read(entry).Invitees.Count,
+			inboxRows.Where(item => item.ReadAt.HasValue).Select(item => item.UserId).Distinct().Count(),
+			inboxRows.Where(item => item.AcknowledgedAt.HasValue).Select(item => item.UserId).Distinct().Count(), channelCounts);
+	}
+
 	public async Task<List<SchoolScheduleCalendarItem>> GetCalendarAsync(Guid academicYearId, DateTimeOffset from, DateTimeOffset to,
 		string? status = null, AcademicAudienceFilter? academicScope = null)
 	{
 		if (from.Year < 1900 || to.Year > 9900 || to <= from || to - from > TimeSpan.FromDays(93))
 			throw SchoolScheduleRecurrence.Invalid("Select a calendar date range of up to 93 days.");
-		if (status is not (null or "All" or "Draft" or "Scheduled" or "Ongoing" or "Completed" or "Cancelled"))
+		if (status is not (null or "All" or "Draft" or "Scheduled" or "Sending" or "Ongoing" or "Failed" or "Completed" or "Cancelled"))
 			throw SchoolScheduleRecurrence.Invalid("Choose a valid status.");
 		var canManage = await CanManageAsync(academicYearId);
 		var user = UserId;
@@ -165,6 +197,10 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 			entry.TenantId == CurrentTenant.Id && entry.AcademicYearId == academicYearId &&
 			((includeScheduled && entry.Scheduled) || (includeDrafts && !entry.Scheduled)) &&
 			((canManage && (entry.OrganizerId == user || entry.CoOrganizerIds.Contains(user))) || (entry.Scheduled && entry.InviteeUserIds.Contains(user)))));
+		var scheduleIds = entries.Select(item => item.Id).ToArray();
+		var deliveries = scheduleIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync((await campaigns.GetQueryableAsync())
+			.Where(item => item.TenantId == CurrentTenant.Id && item.CampaignType == NotificationCampaignTypes.Academic &&
+				item.SourceEntityType == "Academic.SchoolSchedule" && item.SourceEntityId.HasValue && Enumerable.Contains(scheduleIds, item.SourceEntityId.Value)));
 		var audienceScope = academicScope is { IsActive: true }
 			? await LazyServiceProvider.LazyGetRequiredService<AcademicAudienceScopeReader>().LoadAsync(academicYearId, academicScope)
 			: null;
@@ -180,7 +216,7 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 			var managed = canManage && IsOrganizer(entry, user);
 			foreach (var (slot, cancelled) in state.CalendarDates(from, to, includeCancelled, entry.Scheduled ? null : year?.EndDate))
 			{
-				var occurrenceState = GetStatus(entry, cancelled, slot, now);
+				var occurrenceState = GetStatus(entry, cancelled, slot, now, deliveries.Where(item => item.SourceEntityId == entry.Id).ToList());
 				if (status is not (null or "All") && occurrenceState != status) continue;
 				var invitees = state.AudienceFor(slot.Key);
 				if (!managed && !invitees.Any(item => SchoolScheduleAccounts.Includes(item, user, portalLinks))) continue;
@@ -428,7 +464,10 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 		var entry = await GetManagedAsync(id, input.Version);
 		if (!entry.Scheduled)
 		{
-			await schedules.DeleteAsync(entry, autoSave: true);
+			var draft = SchoolScheduleState.Read(entry);
+			draft.Cancelled = true;
+			draft.Save(entry, scheduled: true);
+			await schedules.UpdateAsync(entry, autoSave: true);
 			return;
 		}
 		var state = SchoolScheduleState.Read(entry);
@@ -833,6 +872,18 @@ public class SchoolScheduleAppService(IRepository<SchoolSchedule, Guid> schedule
 	private static SchoolScheduleInput FormFor(SchoolScheduleState state, string? key) =>
 		key is not null && state.Exceptions.TryGetValue(key, out var exception) && exception.Form is not null ? exception.Form : state.Form;
 
-	private static string GetStatus(SchoolSchedule entry, bool cancelled, SchoolScheduleSlot? date, DateTimeOffset now) =>
-		!entry.Scheduled ? "Draft" : cancelled ? "Cancelled" : date is null || date.End <= now ? "Completed" : date.Start <= now ? "Ongoing" : "Scheduled";
+	private static string GetStatus(SchoolSchedule entry, bool cancelled, SchoolScheduleSlot? date, DateTimeOffset now,
+		IReadOnlyCollection<CommunicationCampaign>? delivery = null)
+	{
+		if (!entry.Scheduled) return "Draft";
+		if (cancelled) return "Cancelled";
+		if (date is null || date.End <= now) return "Completed";
+		if (date.Start <= now) return "Ongoing";
+		if (delivery is { Count: > 0 })
+		{
+			if (delivery.Any(item => item.Status == CommunicationCampaignStatus.Queued || item.Status == CommunicationCampaignStatus.Sending)) return "Sending";
+			if (delivery.All(item => item.Status == CommunicationCampaignStatus.Failed)) return "Failed";
+		}
+		return "Scheduled";
+	}
 }

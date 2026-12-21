@@ -24,7 +24,6 @@ public class TakeAttendanceDayReader(
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	EmployeeShiftResolver shiftResolver,
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
-	HrAttendanceRolloutSettingsReader rolloutSettings,
 	IClock clock,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
@@ -41,7 +40,6 @@ public class TakeAttendanceDayReader(
 		var dateOnly = DateOnly.FromDateTime(date);
 
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
-		var rollout = await rolloutSettings.ReadAsync();
 		var locked = await staffAttendanceDayLockRepository.FindAsync(dateOnly);
 		var holiday = await holidayReader.FindHolidayAsync(dateOnly);
 		var holidayReason = holiday == null ? null : $"Holiday: {holiday.HolidayName}";
@@ -114,7 +112,6 @@ public class TakeAttendanceDayReader(
 				TotalCount = totalCount,
 				Date = dateOnly,
 				IsDayLocked = locked != null,
-				CanonicalPunchWritesEnabled = rollout.CanonicalPunchWritesEnabled,
 				IsHoliday = holiday != null,
 				HolidayName = holiday?.HolidayName,
 				HolidayReason = holidayReason,

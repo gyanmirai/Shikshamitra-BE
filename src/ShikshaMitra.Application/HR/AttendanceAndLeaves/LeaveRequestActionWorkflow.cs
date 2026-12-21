@@ -1,4 +1,5 @@
 using ShikshaMitra.Common;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -24,7 +25,9 @@ public partial class LeaveRequestActionWorkflow(
 	IPayrollInputRevisionStore payrollFence,
 	IEmployeeShiftWriteFence shiftFence,
 	PayrollSnapshotReviewInvalidator payrollSnapshotReviewInvalidator,
-	LeaveShiftCoverageService shiftCoverage)
+	LeaveShiftCoverageService shiftCoverage,
+	HrAvailabilityWriteGuard availability,
+	IHostTenantHrAvailabilityStore availabilityStore)
 	: ApplicationService
 {
 	public async Task<LeaveActionResultDto> ApproveAsync(Guid leaveRequestId, LeaveApprovalRequestDto? input = null)
@@ -32,6 +35,9 @@ public partial class LeaveRequestActionWorkflow(
 		var leave = await GetForMarkedAwareActionAsync(leaveRequestId);
 		if (leave.HasShiftRelativeEvidence)
 			await leaveActorAccessService.EnsureMarkedApproverAsync(leave.EmployeeId);
+		else
+			await EnsureLegacyApproverAsync(leave.EmployeeId);
+		await availability.EnsureAvailableUnderFenceAsync();
 
 		var leavePolicy = await leavePolicyRepository.GetWithRulesAsync(leave.LeavePolicyId)
 			?? throw new EntityNotFoundException(typeof(LeavePolicy), leave.LeavePolicyId);
@@ -47,14 +53,11 @@ public partial class LeaveRequestActionWorkflow(
 		HalfDayLeaveWindowResolver.Window? approvedWindow = null;
 		if (leave.HasShiftRelativeEvidence)
 		{
-			await shiftCoverage.EnsureEnabledAsync();
 			var half = leave.ShiftHalf ?? throw new BusinessException(HRErrorCodes.LeaveHalfDayConfirmationRequired);
 			LeaveShiftCoverageService.EnsureConfirmationFields(input, input?.ConfirmedDate);
 			approvedWindow = await shiftCoverage.ResolveAsync(leave.EmployeeId, leave.StartDateOnly, half);
 			LeaveShiftCoverageService.Confirm(approvedWindow, input!, input?.ConfirmedDate);
 		}
-		else
-			await EnsureLegacyApproverAsync(leave.EmployeeId);
 
 		var approvedLeaveUnits = await leaveWorkCalendarUnitService.CalculateUnitsAsync(
 			leave.EmployeeId,
@@ -90,15 +93,15 @@ public partial class LeaveRequestActionWorkflow(
 		var leave = await GetForMarkedAwareActionAsync(leaveRequestId);
 		if (leave.HasShiftRelativeEvidence)
 			await leaveActorAccessService.EnsureMarkedApproverAsync(leave.EmployeeId);
+		else
+			await EnsureLegacyApproverAsync(leave.EmployeeId);
+		await availability.EnsureAvailableUnderFenceAsync();
 
 		EnsureNotTerminalForApproverAction(leave.Status);
 		if (!IsValidStatusTransition(leave.Status, EmployeeLeaveStatusType.Rejected))
 		{
 			throw new BusinessException(HRErrorCodes.LeaveCannotActOnLeaveState);
 		}
-
-		if (!leave.HasShiftRelativeEvidence)
-			await EnsureLegacyApproverAsync(leave.EmployeeId);
 
 		await employeeLeaveManager.UpdateLeaveRequestStatusAsync(
 			leave,
@@ -116,6 +119,7 @@ public partial class LeaveRequestActionWorkflow(
 
 	private async Task<EmployeeLeave> GetForMarkedAwareActionAsync(Guid leaveRequestId)
 	{
+		await availabilityStore.EnsureSharedDatabaseAsync();
 		await payrollFence.LockAsync();
 		var target = await employeeLeaveRepository.FindReadTargetAsync(leaveRequestId)
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);

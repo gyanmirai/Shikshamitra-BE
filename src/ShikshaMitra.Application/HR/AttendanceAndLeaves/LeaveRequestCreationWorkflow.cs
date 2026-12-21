@@ -2,7 +2,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using System;
@@ -20,7 +20,7 @@ public class LeaveRequestCreationWorkflow(
 	EmployeeLeaveManager employeeLeaveManager,
 	LeaveValidationService leaveValidationService,
 	IAcademicYearRepository academicYearRepository,
-	IPayrollInputRevisionStore payrollFence,
+	HrAvailabilityWriteGuard availability,
 	LeaveActorAccessService leaveActorAccessService,
 	IEmployeeShiftWriteFence shiftFence,
 	LeaveShiftCoverageService shiftCoverage)
@@ -42,9 +42,7 @@ public class LeaveRequestCreationWorkflow(
 			throw new BusinessException(HRErrorCodes.LeaveDatesOutsideAcademicYear);
 		}
 
-		await payrollFence.LockAsync();
-		var enabled = input.HalfDay && CurrentTenant.Id.HasValue && await shiftCoverage.IsEnabledAsync();
-		var marked = enabled || input.ShiftHalf is not null || input.ConfirmedSchoolTimeZoneId is not null ||
+		var marked = input.HalfDay || input.ShiftHalf is not null || input.ConfirmedSchoolTimeZoneId is not null ||
 			input.ConfirmedLeaveStart is not null || input.ConfirmedLeaveEnd is not null ||
 			input.ConfirmedExpectedWorkStart is not null || input.ConfirmedExpectedWorkEnd is not null;
 		Guid targetEmployeeId;
@@ -54,10 +52,9 @@ public class LeaveRequestCreationWorkflow(
 		if (marked)
 		{
 			targetEmployeeId = await leaveActorAccessService.ResolveMarkedCreateTargetAsync(input.ForEmployeeId, selfService);
-			if (!input.HalfDay || input.HalfDaySession.HasValue && input.ShiftHalf is not null || start != end)
+			await availability.LockAndEnsureAvailableAsync();
+			if (!input.HalfDay || input.HalfDaySession.HasValue || start != end)
 				throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
-			if (!enabled)
-				throw new BusinessException(HRErrorCodes.LeaveHalfDayWritesDisabled);
 			if (string.IsNullOrWhiteSpace(input.ShiftHalf))
 				throw new BusinessException(HRErrorCodes.LeaveHalfDayClientRefreshRequired);
 
@@ -75,6 +72,7 @@ public class LeaveRequestCreationWorkflow(
 			targetEmployeeId = (selfService ? actorContext.ActorEmployeeId : input.ForEmployeeId ?? actorContext.ActorEmployeeId)
 				?? throw new BusinessException(selfService ? HRErrorCodes.LeaveEmployeeNotFound : HRErrorCodes.LeaveTargetEmployeeRequired);
 			await leaveActorAccessService.EnsureMayCreateLeaveOnBehalfAsync(targetEmployeeId, actorContext);
+			await availability.LockAndEnsureAvailableAsync();
 			enforceEmployeeTimingRules = selfService || !input.ForEmployeeId.HasValue || input.ForEmployeeId == actorContext.ActorEmployeeId;
 		}
 

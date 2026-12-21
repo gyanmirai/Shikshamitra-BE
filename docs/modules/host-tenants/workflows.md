@@ -50,3 +50,14 @@ Sign in with an empty School code and verify the host's exact tenant grants.
 4. Persist status and history in the same transaction.
 5. Subsequent tenant resolution and token checks observe persisted status, including warmed caches.
 6. Reactivation restores login and request access without deleting or reseeding data.
+
+## Pause or resume HR writes
+
+1. Open **HR availability** for the school in Host Tenant Management.
+2. Review the effective state and whether it comes from the product default or a school override.
+3. Enter a reason and choose **Pause attendance and leave writes** or **Resume attendance and leave writes**.
+4. If another operator changed availability, reload the saved state before submitting again.
+
+An admitted write can finish before the pause takes effect.
+After the pause commits, the school can continue using setup, authorized record reads, Academic coverage and payroll.
+Re-create any CSV preview made before a pause or resume.

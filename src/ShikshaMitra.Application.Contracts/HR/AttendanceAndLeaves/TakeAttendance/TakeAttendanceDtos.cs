@@ -29,7 +29,6 @@ public class TakeAttendanceDayResponse
 	public int TotalCount { get; set; }
 	public DateOnly Date { get; set; }
 	public bool IsDayLocked { get; set; }
-	public bool CanonicalPunchWritesEnabled { get; set; }
 	public bool IsHoliday { get; set; }
 	public string CaptureMode { get; set; } = "integrated";
 	public string? HolidayName { get; set; }

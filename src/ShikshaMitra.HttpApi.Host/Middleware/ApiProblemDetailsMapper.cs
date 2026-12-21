@@ -125,10 +125,11 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.LeaveInsufficientBalance => StatusCodes.Status400BadRequest,
 			HRErrorCodes.LeaveAlreadyCancelled => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveConflictTerminalState => StatusCodes.Status409Conflict,
-			HRErrorCodes.AttendanceRolloutSettingsChanged or HRErrorCodes.AttendanceRolloutEnablementDisabled or
-				HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or
+			HRErrorCodes.AttendanceAvailabilityUnavailable => StatusCodes.Status503ServiceUnavailable,
+			HRErrorCodes.AttendanceWritesPaused or HRErrorCodes.AttendanceAvailabilityChanged => StatusCodes.Status409Conflict,
+			HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or
 				HRErrorCodes.AttendanceTimeZoneSettingChanged or HRErrorCodes.LeaveHalfDayPreviewStale or
-				HRErrorCodes.LeaveHalfDayWritesDisabled or HRErrorCodes.AttendanceImportEmployeeIdentityUnavailable or
+				HRErrorCodes.AttendanceImportEmployeeIdentityUnavailable or
 				HRErrorCodes.TakeAttendanceEditorRefreshRequired or HRErrorCodes.AttendanceImportEditorRefreshRequired => StatusCodes.Status409Conflict,
 			HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendancePayrollLocked => StatusCodes.Status409Conflict,

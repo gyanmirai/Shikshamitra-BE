@@ -185,6 +185,9 @@ public class MultiTenancyAppService : TenantAppService
 	{
 		if (input.ExtraProperties.ContainsKey(HostTenantConsts.IsActiveProperty))
 			throw new BusinessException(HostTenantConsts.StatusReadOnly);
+		if (input.ExtraProperties.ContainsKey(HostTenantConsts.HrAvailabilityStateProperty) ||
+			input.ExtraProperties.ContainsKey(HostTenantConsts.HrAvailabilityRevisionProperty))
+			throw new BusinessException(HostTenantConsts.HrAvailabilityReadOnly);
 	}
 
 	private Guid? GetEffectiveTenantId()

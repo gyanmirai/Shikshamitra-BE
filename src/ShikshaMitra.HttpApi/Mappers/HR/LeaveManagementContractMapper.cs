@@ -78,7 +78,6 @@ public static class LeaveManagementContractMapper
 			ApprovedExpectedWorkEnd = dto.ApprovedExpectedWorkEnd,
 			ApprovedSchoolTimeZoneId = dto.ApprovedSchoolTimeZoneId,
 			CanApprove = dto.CanApprove,
-			ShiftRelativeHalfDayWritesEnabled = dto.ShiftRelativeHalfDayWritesEnabled,
 			ApprovedLeaveUnits = dto.ApprovedLeaveUnits,
 			Description = dto.Description,
 			AttachmentUrl = dto.AttachmentUrl,

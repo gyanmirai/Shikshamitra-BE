@@ -22,8 +22,7 @@ public partial class LeaveManagementReader(
 	LeaveSubmitterResolver leaveSubmitterResolver,
 	LeaveMediumStageResolver leaveMediumStageResolver,
 	ReadSafeLeaveUnitResolver readSafeLeaveUnitResolver,
-	IAsyncQueryableExecuter asyncExecuter,
-	LeaveShiftCoverageService shiftCoverage)
+	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
 	public async Task<PagedLeaveManagementResultDto> GetListAsync(LeaveManagementGetListInput input)
@@ -58,7 +57,6 @@ public partial class LeaveManagementReader(
 		var details = await MapToDetailsDtoAsync(leave);
 		if (target.IsMarked)
 		{
-			details.ShiftRelativeHalfDayWritesEnabled = await shiftCoverage.IsEnabledAsync();
 			details.CanApprove = !selfService &&
 				leave.Status is EmployeeLeaveStatusType.Pending or EmployeeLeaveStatusType.Reviewed &&
 				await leaveActorAccessService.CanApproveMarkedAsync(leave.EmployeeId);

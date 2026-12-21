@@ -18,7 +18,9 @@ public abstract class AttendanceApiTestBase(ShikshaMitraApiTestFactory factory) 
 	protected async Task AssignCapturePolicyAsync(
 		Guid employeeId,
 		DateOnly effectiveDate,
-		AttendanceCaptureMode captureMode)
+		AttendanceCaptureMode captureMode,
+		bool earlyExitEnabled = false,
+		bool penalizeLateArrival = false)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -59,11 +61,11 @@ public abstract class AttendanceApiTestBase(ShikshaMitraApiTestFactory factory) 
 				0,
 				AttendanceMissingPunchBehavior.RequiresReview,
 				true,
+				penalizeLateArrival ? 5 : 0,
 				0,
-				0,
-				AttendancePenaltyType.None,
-				0,
-				false,
+				penalizeLateArrival ? AttendancePenaltyType.DeductFullDay : AttendancePenaltyType.None,
+				penalizeLateArrival ? 1 : 0,
+				earlyExitEnabled,
 				0,
 				false,
 				null,

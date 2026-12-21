@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
@@ -20,7 +21,8 @@ public class AttendanceImportLogAccessService(
 	IRepository<AttendanceImportRow, Guid> rows,
 	HrUserScopeAccessService scopes,
 	HrEmployeeScopeQueryService staffScopes,
-	IPayrollInputRevisionStore payrollFence)
+	IPayrollInputRevisionStore payrollFence,
+	IHostTenantHrAvailabilityStore availabilityStore)
 	: ApplicationService, ITransientDependency
 {
 	internal async Task<IQueryable<ScopedImportBatch>> GetVisibleBatchesAsync()
@@ -69,6 +71,7 @@ public class AttendanceImportLogAccessService(
 
 	internal async Task<AttendanceImportBatch> GetBatchForUpdateAsync(Guid importId, bool requireWholeBatch)
 	{
+		await availabilityStore.EnsureSharedDatabaseAsync();
 		await payrollFence.LockAsync();
 		return requireWholeBatch
 			? await GetWholeBatchAsync(importId)

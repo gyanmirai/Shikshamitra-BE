@@ -19,7 +19,6 @@ public class AttendanceIntegrationRunAttendanceWriter(
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
 	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
 	IEmployeeLeaveRepository leaveRepository,
-	HrAttendanceRolloutSettingsReader rolloutSettings,
 	AttendanceImportPunchClassifier punchClassifier,
 	TakeAttendanceTeacherAvailabilitySyncService availability)
 	: ApplicationService, ITransientDependency
@@ -41,7 +40,6 @@ public class AttendanceIntegrationRunAttendanceWriter(
 			approved.AddRange((await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(
 				group.Select(row => row.Row.EmployeeId).Distinct().ToList(), group.Key)).Select(leave => (group.Key, leave)));
 		var approveLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
-		var rollout = await rolloutSettings.ReadAsync();
 		var outcome = new AttendanceIntegrationRunOutcome();
 		foreach (var (parsedRow, index) in parsedRows.Select((row, index) => (row, index))
 			.OrderBy(item => item.row.AttendanceDate).ThenBy(item => item.row.Row.EmployeeId))
@@ -56,7 +54,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 				existingLookup,
 				earlier,
 				captureMode,
-				approveLookup[(parsedRow.Row.EmployeeId, parsedRow.AttendanceDate)].ToList(), rollout);
+				approveLookup[(parsedRow.Row.EmployeeId, parsedRow.AttendanceDate)].ToList());
 			outcome.ImportRows.Add(importRow.Row);
 			outcome.Created += importRow.Created ? 1 : 0;
 			outcome.Replaced += importRow.Replaced ? 1 : 0;
@@ -98,7 +96,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		Dictionary<string, EmployeeAttendance> existingLookup,
 		List<AttendancePolicyEvaluationPunchContext> punchContext,
 		AttendanceCaptureMode captureMode,
-		IReadOnlyList<ApprovedAttendanceLeaveRow> approved, AttendanceRolloutSettings rollout)
+		IReadOnlyList<ApprovedAttendanceLeaveRow> approved)
 	{
 		var row = parsedRow.Row;
 		var dateOnly = parsedRow.AttendanceDate;
@@ -116,13 +114,16 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		var status = row.Status;
 		IReadOnlyList<string> warnings = [];
 		var replaced = existingLookup.TryGetValue(key, out var existing);
-		var facts = await punchClassifier.ResolveAsync(row.EmployeeId, dateOnly, existing, approved, rollout, captureMode,
+		var facts = await punchClassifier.ResolveAsync(row.EmployeeId, dateOnly, existing, approved, captureMode,
 			status, new AttendanceSourcePunch(tIn, row.TimeIn), new AttendanceSourcePunch(tOut, row.TimeOut), punchContext);
 		if (facts.HalfDayStatus.HasValue)
 			status = facts.HalfDayStatus.Value;
 		else if (captureMode != AttendanceCaptureMode.ManualStatus)
 		{
-			var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly, tIn, tOut, status, punchContext);
+			var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
+				tIn, tOut, status, punchContext,
+				schoolLocalDeparture: facts.Out.SchoolClock,
+				canonicalElapsed: facts.Out.UtcInstant - facts.In.UtcInstant);
 			status = evaluation.Status;
 			warnings = evaluation.Warnings;
 		}

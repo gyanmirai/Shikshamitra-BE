@@ -35,9 +35,6 @@ public class LeaveManagementAppService(
 	public Task<LeaveRequestDetailsDto> GetMyAsync(Guid leaveRequestId) =>
 		leaveManagementReader.GetAsync(leaveRequestId, selfService: true);
 
-	public Task<LeaveHalfDayCapabilityDto> GetHalfDayCapabilityAsync(Guid? employeeId, bool selfService) =>
-		shiftCoverage.GetCapabilityAsync(employeeId, selfService);
-
 	public Task<LeaveHalfDayPreviewDto> GetHalfDayPreviewAsync(
 		Guid academicYearId, DateOnly date, string shiftHalf, Guid? employeeId, bool selfService) =>
 		shiftCoverage.GetCreatePreviewAsync(academicYearId, date, shiftHalf, employeeId, selfService);

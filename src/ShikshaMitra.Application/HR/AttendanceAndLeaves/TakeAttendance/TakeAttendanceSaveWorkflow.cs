@@ -24,8 +24,7 @@ public class TakeAttendanceSaveWorkflow(
 	TakeAttendanceTeacherAvailabilitySyncService teacherAvailabilitySyncService,
 	TakeAttendancePayrollSnapshotInvalidator payrollSnapshotInvalidator,
 	AttendancePayrollWriteGuard payrollWriteGuard,
-	IEmployeeShiftWriteFence shiftFence,
-	HrAttendanceRolloutSettingsReader rolloutSettings
+	IEmployeeShiftWriteFence shiftFence
 	)
 	: ApplicationService, ITransientDependency
 {
@@ -52,14 +51,12 @@ public class TakeAttendanceSaveWorkflow(
 		foreach (var group in datedEntries)
 		{
 			TakeAttendanceDateParser.ParseNonFutureDate(group.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), Clock.Now);
-			await EnsureDayEditableAsync(group.Key);
 			await EnsureRequestedEmployeesAreInScopeAsync(group.Select(item => item.Entry.EmployeeId).ToList(), group.Key, scope, stages);
 		}
 		await payrollWriteGuard.EnsureEditableAsync(targets);
 		foreach (var employeeId in employees)
 			await shiftFence.LockAsync(employeeId);
 		stages = await employeeStageResolver.ResolveEmployeeStagesAsync(employees, scope);
-		var rollout = await rolloutSettings.ReadAsync();
 		var existingQuery = await employeeAttendanceRepository.GetQueryableAsync();
 		var prepared = new List<PreparedTakeAttendanceEntry>();
 		var history = employees.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
@@ -76,7 +73,7 @@ public class TakeAttendanceSaveWorkflow(
 				var employeeId = item.Entry.EmployeeId;
 				var previous = existing.GetValueOrDefault(employeeId);
 				var accepted = await entryWriter.PrepareAsync(item.Entry with { MonthContext = history[employeeId] }, date, scope, stages,
-					previous, approved[employeeId].ToList(), rollout);
+					previous, approved[employeeId].ToList());
 				prepared.Add(accepted);
 				if (!accepted.MetadataOnly)
 					history[employeeId].Add(AttendancePolicyEvaluationPunchContext.From(accepted.Desired));

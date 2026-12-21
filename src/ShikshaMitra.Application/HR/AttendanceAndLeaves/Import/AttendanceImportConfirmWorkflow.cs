@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Caching.Distributed;
 using ShikshaMitra.Common;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
@@ -29,7 +30,8 @@ public class AttendanceImportConfirmWorkflow(
 	IPayrollInputRevisionStore payrollFence,
 	AttendancePayrollWriteGuard payrollWriteGuard,
 	IEmployeeShiftWriteFence shiftFence,
-	HrAttendanceRolloutSettingsReader rolloutSettings,
+	HrAvailabilityWriteGuard availabilityGuard,
+	IHostTenantHrAvailabilityStore availabilityStore,
 	IEmployeeLeaveRepository leaveRepository,
 	IEmployeeRepository employeeRepository,
 	AttendanceImportPunchClassifier punchClassifier,
@@ -61,6 +63,7 @@ public class AttendanceImportConfirmWorkflow(
 		}
 
 		var requested = cached.Rows.Select(x => (x.EmployeeId, x.AttendanceDate)).Distinct().ToList();
+		await availabilityStore.EnsureSharedDatabaseAsync();
 		await payrollFence.LockAsync();
 		var importBatch = await attendanceImportBatchRepository.FindAsync(cached.ImportBatchId);
 		if (importBatch == null || importBatch.ImportedByUserId != userId
@@ -79,10 +82,10 @@ public class AttendanceImportConfirmWorkflow(
 		if (targets.Count != requested.Count)
 			throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
 
-		await payrollWriteGuard.EnsureEditableUnderFenceAsync(requested);
-		var rollout = await rolloutSettings.ReadAsync();
-		if (cached.Version != AttendanceImportPreviewCacheItem.CurrentVersion || cached.RolloutSettings != rollout)
+		var availabilityRevision = await availabilityGuard.EnsureAvailableUnderFenceAsync();
+		if (cached.Version != AttendanceImportPreviewCacheItem.CurrentVersion || cached.AvailabilityRevision != availabilityRevision)
 			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+		await payrollWriteGuard.EnsureEditableUnderFenceAsync(requested);
 		var captureModeLookup = await captureModeLookupResolver.ResolveForPairsAsync(requested);
 		var employees = (await AsyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync())
 			.Where(employee => staffIds.Contains(employee.Id)))).ToDictionary(employee => employee.Id);
@@ -105,7 +108,7 @@ public class AttendanceImportConfirmWorkflow(
 			try
 			{
 				var facts = await punchClassifier.ResolveAsync(row.EmployeeId, row.AttendanceDate, target.Attendance,
-					approvalLookup[key].ToList(), rollout, row.CaptureMode,
+					approvalLookup[key].ToList(), row.CaptureMode,
 					row.PunchFacts is null ? row.StatusType : row.RequestedStatus,
 					AttendanceImportPreviewRowEnricher.FilePunch(row.TimeIn), AttendanceImportPreviewRowEnricher.FilePunch(row.TimeOut),
 					context[row.EmployeeId]);
@@ -116,8 +119,10 @@ public class AttendanceImportConfirmWorkflow(
 					throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
 				if (row.PunchFacts is not null && facts.HalfDayStatus is null && row.CaptureMode != AttendanceCaptureMode.ManualStatus)
 				{
-					var rerun = await workedTimeEvaluator.EvaluateAsync(employees[row.EmployeeId], row.AttendanceDate, row.TimeIn,
-						row.TimeOut, row.RequestedStatus, context[row.EmployeeId]);
+					var rerun = await workedTimeEvaluator.EvaluateAsync(employees[row.EmployeeId], row.AttendanceDate,
+						row.TimeIn, row.TimeOut,
+						row.RequestedStatus, context[row.EmployeeId], schoolLocalDeparture: facts.Out.SchoolClock,
+						canonicalElapsed: facts.Out.UtcInstant - facts.In.UtcInstant);
 					if (rerun.Status != row.StatusType) throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
 				}
 				confirmedFacts.Add(key, facts);

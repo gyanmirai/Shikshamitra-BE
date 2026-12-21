@@ -66,9 +66,10 @@ The register preserves accepted school-local clocks separately from historical t
 The single, bulk and confirmed import-log correction paths accept independent Keep, Replace and Clear operations for accepted punches.
 An existing remarks-only change preserves payroll facts and the accepted attendance evidence.
 
-Keep new canonical punches and shift-relative half-day writes off during deployment.
-Only an authorized host operator can change the tenant settings, with a recorded reason and current-value check.
-Existing accepted records continue to use their saved evidence when new writes are off.
+New schools use canonical timed punches and shift-relative half days as standard HR behavior.
+Set up the school's effective time zone and dated employee shifts before recording shift-dependent attendance or leave.
+Authorized hosts can pause attendance and employee leave writes per school through [Host Tenant Management](../host-tenants/workflows.md#pause-or-resume-hr-writes).
+Approved leave hours, accepted punches and issued payroll evidence stay available under the existing permissions.
 
 Attendance workflows create payroll-relevant facts:
 

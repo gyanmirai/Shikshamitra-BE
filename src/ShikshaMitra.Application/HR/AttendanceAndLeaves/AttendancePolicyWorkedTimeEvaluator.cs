@@ -57,7 +57,9 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		DateTimeOffset? timeOut,
 		EmployeeAttendanceStatusType requestedStatus,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default,
+		TimeOnly? schoolLocalDeparture = null,
+		TimeSpan? canonicalElapsed = null)
 	{
 		await payrollFence.LockAsync();
 		await shiftFence.LockAsync(employee.Id);
@@ -80,6 +82,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			requestedStatus == EmployeeAttendanceStatusType.FullDayLeave &&
 			hasTimeIn &&
 			hasTimeOut &&
+			!schoolLocalDeparture.HasValue &&
 			timeIn!.Value.TimeOfDay == TimeSpan.Zero &&
 			timeOut!.Value.TimeOfDay == TimeSpan.Zero)
 		{
@@ -97,7 +100,9 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			return EvaluateMissingPunch(policy);
 		}
 
-		if (timeOut!.Value <= timeIn!.Value)
+		// Canonical instants measure work. Ordinary lateness still uses the source arrival.
+		var elapsed = canonicalElapsed ?? (timeOut!.Value - timeIn!.Value);
+		if (elapsed <= TimeSpan.Zero)
 		{
 			throw new BusinessException(
 				HRErrorCodes.AttendancePolicyEvaluationInvalidPunches,
@@ -122,7 +127,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 				"Attendance policy thresholds are invalid. Please review full-day, half-day, and absent thresholds.");
 		}
 
-		var workedMinutes = (timeOut.Value - timeIn.Value).TotalMinutes;
+		var workedMinutes = elapsed.TotalMinutes;
 		var workedPercentage = workedMinutes / shiftMinutes * 100d;
 		var evaluatedStatus = workedPercentage >= policy.FullDayThresholdPercentage
 			? EmployeeAttendanceStatusType.Present
@@ -146,13 +151,13 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			attendanceDate,
 			policy,
 			shift,
-			timeIn.Value,
+			timeIn!.Value,
 			evaluatedStatus,
 			warnings,
 			currentMonthPunchContext,
 			cancellationToken);
 
-		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, timeOut.Value, warnings);
+		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, schoolLocalDeparture?.ToTimeSpan() ?? timeOut!.Value.TimeOfDay, warnings);
 		return new AttendanceWorkedTimeEvaluation(evaluatedStatus, warnings);
 	}
 

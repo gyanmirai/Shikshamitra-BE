@@ -243,6 +243,9 @@ Employee-wise attendance uses the confirmed attendance facts, approved leave, ap
 
 Manual attendance reads require `HR.AttendanceAndLeave.MarkAttendance.View`, saves require `.Add`, and day lock or unlock requires `.Delete`.
 Tenant and user-scope checks remain mandatory in addition to these endpoint permissions.
+An authorized attendance or employee leave write returns HTTP 409 with `HR:Attendance:WritesPaused` when the host has paused writes for that school.
+Read-only leave interval previews remain available, and persisted CSV previews require refresh after an availability revision changes.
+New timed records keep the school-local clock and resolved instant, and dated input must resolve to the selected school attendance date.
 Manual attendance saves, CSV confirmation, and automated attendance ingestion return HTTP 409 with `HR:Attendance:020316` if any requested staff member has a locked payroll snapshot or an issued payslip for the attendance month.
 Confirming a CSV preview rechecks this protection even if the preview was created before payroll was locked.
 CSV preview and confirm require Biometric Attendance Add and current employee scope.

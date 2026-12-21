@@ -34,6 +34,70 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 	private const string BaseUrl = "/api/attendance-import";
 	private const string IntegrationRunsUrl = "/api/hr/attendance/integration-runs";
 
+	[Fact]
+	public async Task Csv_preview_uses_school_checkout_for_ordinary_early_exit_warning()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"EarlyExitClock{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, Factory.SeededShiftId, date);
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime, earlyExitEnabled: true);
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var shift = await scope.ServiceProvider.GetRequiredService<IRepository<WorkShifts.EmployeeWorkShift, Guid>>()
+			.GetAsync(Factory.SeededShiftId);
+		await unit.CompleteAsync();
+		unit.Dispose();
+
+		var checkout = shift.EndTime.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+		var arrival = shift.StartTime.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+		var preview = await PreviewCsvAsync(Client, $"{date:dd-MM-yyyy},{employee.EmployeeCode},{arrival},{checkout},,Exact shift,,");
+		preview.CanConfirm.ShouldBeTrue();
+		preview.Rows.Single().Warnings.ShouldNotContain(warning => warning.Contains("Early exit", StringComparison.OrdinalIgnoreCase));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Integration_ordinary_policy_uses_source_arrival_and_canonical_elapsed_time(bool offsetlessArrival)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"LateOffsetClock{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, Factory.SeededShiftId, date);
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime, penalizeLateArrival: true);
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var shift = await scope.ServiceProvider.GetRequiredService<IRepository<WorkShifts.EmployeeWorkShift, Guid>>()
+			.GetAsync(Factory.SeededShiftId);
+		await unit.CompleteAsync();
+		unit.Dispose();
+
+		var arrival = offsetlessArrival ? shift.StartTime : shift.StartTime.AddMinutes(10);
+		using var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
+		{
+			FileName = $"offset-late-policy-{Guid.NewGuid():N}.json",
+			Rows = [new AttendanceIntegrationRunRowDto
+			{
+				EmployeeId = employee.Id,
+				AttendanceDate = $"{date:yyyy-MM-dd}",
+				TimeIn = $"{date:yyyy-MM-dd}T{arrival:HH:mm:ss}{(offsetlessArrival ? "" : "+05:30")}",
+				TimeOut = $"{date:yyyy-MM-dd}T{shift.EndTime:HH:mm:ss}+05:30",
+				Status = EmployeeAttendanceStatusType.Present
+			}]
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var row = await GetAttendanceAsync(employee.Id, date);
+		row.SchoolLocalTimeIn.ShouldBe(arrival);
+		row.StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+	}
+
 	[Theory]
 	[InlineData(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View)]
 	[InlineData(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.Add)]
@@ -342,9 +406,11 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		attendance.TimeOut.Value.TimeOfDay.ShouldBe(new TimeSpan(17, 30, 0));
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Integration_Run_Should_Normalize_DateTime_Punches_To_Selected_Attendance_Date()
+	public async Task Integration_Run_Should_Require_DateTime_Punches_To_Match_School_Date(bool matchesDate)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
@@ -363,20 +429,26 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 				{
 					EmployeeId = employee.Id,
 					AttendanceDate = "2026-04-14",
-					TimeIn = "2026-04-20T09:15:00-07:00",
-					TimeOut = "2026-04-20T17:45:00-07:00",
+					TimeIn = matchesDate ? "2026-04-14T03:45:00Z" : "2026-04-20T03:45:00Z",
+					TimeOut = matchesDate ? "2026-04-14T12:15:00Z" : "2026-04-20T12:15:00Z",
 					Status = EmployeeAttendanceStatusType.Present,
-					Remarks = "Integration mismatched punch date"
+					Remarks = "Verify integration school date"
 				}
 			]
 		}, JsonOptions);
 
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		if (!matchesDate)
+		{
+			response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendancePunchEditInvalid);
+			return;
+		}
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var attendance = await GetAttendanceAsync(employee.Id, attendanceDate);
-		DateOnly.FromDateTime(attendance.TimeIn!.Value.DateTime).ShouldBe(attendanceDate);
-		DateOnly.FromDateTime(attendance.TimeOut!.Value.DateTime).ShouldBe(attendanceDate);
-		attendance.TimeIn.Value.TimeOfDay.ShouldBe(new TimeSpan(9, 15, 0));
-		attendance.TimeOut.Value.TimeOfDay.ShouldBe(new TimeSpan(17, 45, 0));
+		attendance.SchoolLocalTimeIn.ShouldBe(new TimeOnly(9, 15));
+		attendance.SchoolLocalTimeOut.ShouldBe(new TimeOnly(17, 45));
+		attendance.ResolvedPunchInUtc.ShouldBe(new DateTimeOffset(2026, 4, 14, 3, 45, 0, TimeSpan.Zero));
+		attendance.ResolvedPunchOutUtc.ShouldBe(new DateTimeOffset(2026, 4, 14, 12, 15, 0, TimeSpan.Zero));
 	}
 
 	[Fact]

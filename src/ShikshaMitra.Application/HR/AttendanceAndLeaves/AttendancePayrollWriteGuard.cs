@@ -1,19 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HostTenants;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class AttendancePayrollWriteGuard(
-	IPayrollInputRevisionStore payrollFence,
+	HrAvailabilityWriteGuard availability,
 	AttendanceRegisterLookupReader lookupReader) : ITransientDependency
 {
 	public async Task EnsureEditableAsync(IEnumerable<(Guid EmployeeId, DateOnly AttendanceDate)> attendance)
 	{
-		await payrollFence.LockAsync();
+		await availability.LockAndEnsureAvailableAsync();
 		await EnsureEditableUnderFenceAsync(attendance);
 	}
 

@@ -13,7 +13,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 
 public class AttendanceRegisterPunchCorrection(
 	IEmployeeLeaveRepository leaveRepository,
-	HrAttendanceRolloutSettingsReader rollout,
 	TakeAttendanceEntryWriter writer,
 	TakeAttendanceTeacherAvailabilitySyncService availability) : ITransientDependency
 {
@@ -52,12 +51,14 @@ public class AttendanceRegisterPunchCorrection(
 			if (approved.Count > 0)
 				throw new BusinessException(HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed)
 					.WithData("reason", "legacyHalfDayUnresolved");
-			return null;
+			if (string.IsNullOrWhiteSpace(input.InTime) && string.IsNullOrWhiteSpace(input.OutTime))
+				return null;
 		}
 		EmployeeAttendanceStatusType? status = input.HasStatusWire
-			? AttendanceRegisterAdjustmentMapper.ParseWireStatus(input.StatusWire!) : null;
+			? AttendanceRegisterAdjustmentMapper.ParseWireStatus(input.StatusWire!)
+			: input.HasPunchEdit ? null : EmployeeAttendanceStatusType.Present;
 		return await writer.PrepareAsync(new ParsedTakeAttendanceEntry(employeeId, input, status), date, scope,
-			new Dictionary<Guid, Guid?> { [employeeId] = stageId }, existing, approved, await rollout.ReadAsync(),
+			new Dictionary<Guid, Guid?> { [employeeId] = stageId }, existing, approved,
 			AttendanceRecordSource.Correction);
 	}
 

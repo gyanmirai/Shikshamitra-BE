@@ -4,17 +4,13 @@ using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.HostTenants;
 
-public sealed record HrAttendanceRolloutPair
-{
-	public required bool CanonicalPunchWritesEnabled { get; init; }
-	public required bool ShiftRelativeHalfDayWritesEnabled { get; init; }
-}
+public sealed record HrAvailabilityDto(bool IsAvailable, string Source, Guid Revision);
 
-public sealed class UpdateHrAttendanceRolloutInput
+public sealed class UpdateHrAvailabilityInput
 {
-	[Required] public required HrAttendanceRolloutPair Expected { get; init; }
-	[Required] public required HrAttendanceRolloutPair Target { get; init; }
-	[Required, StringLength(512)] public required string Reason { get; init; }
+	public required bool IsAvailable { get; init; }
+	public required Guid ExpectedRevision { get; init; }
+	[Required, StringLength(HostTenantConsts.MaxReasonLength)] public required string Reason { get; init; }
 }
 
 public sealed class UpdateHrAttendanceTimeZoneInput

@@ -68,13 +68,12 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		var employee = await CreateActiveEmployeeAsync($"CanonicalTiming{Guid.NewGuid():N}",
 			dateOfJoining: date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
 		await AssignCaptureModePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime);
-		await ConfigureAsync(enabled: true, zone: "Asia/Kolkata", seedShift: true);
+		await ConfigureAsync("Asia/Kolkata", seedShift: true);
 		try
 		{
 			var day = await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(
 				$"{BaseUrl}/day?attendanceDate={date:yyyy-MM-dd}&search={employee.EmployeeCode}", JsonOptions);
-			day!.CanonicalPunchWritesEnabled.ShouldBeTrue();
-			day.Items.Single().RequiresExplicitPunchEdit.ShouldBeFalse();
+			day!.Items.Single().RequiresExplicitPunchEdit.ShouldBeFalse();
 			var saved = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new
 			{
 				attendanceDate = date.ToString("yyyy-MM-dd"),
@@ -126,7 +125,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			var skipped = await oldRegisterEditor.Content.ReadFromJsonAsync<AttendanceRegisterAdjustmentResult>(JsonOptions);
 			skipped!.Rows.Single().ReasonCode.ShouldBe("attendanceEditorRefreshRequired");
 
-			await ConfigureAsync(enabled: true, zone: "Asia/Dubai");
+			await ConfigureAsync("Asia/Dubai");
 			var correction = await Client.PostAsJsonAsync("/api/hr/attendance/register/adjust", new
 			{
 				attendanceId = initial.AttendanceId, statusWire = "PRESENT", reason = "Synthetic punch correction",
@@ -145,7 +144,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		}
 		finally
 		{
-			await ConfigureAsync(enabled: false, zone: ShikshaMitraSettingDefinitionProvider.DefaultHrReportingTimeZone);
+			await ConfigureAsync(ShikshaMitraSettingDefinitionProvider.DefaultHrReportingTimeZone);
 		}
 
 		async Task<AttendanceRegisterRowDto> ReadTimingAsync()
@@ -165,7 +164,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			return (await services.GetRequiredService<IRepository<PayrollInputRevision, Guid>>().GetAsync(tenantId)).Revision;
 		}
 
-		async Task ConfigureAsync(bool enabled, string zone, bool seedShift = false)
+		async Task ConfigureAsync(string zone, bool seedShift = false)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -174,7 +173,6 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var settings = services.GetRequiredService<ISettingManager>();
 			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
-			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, enabled ? "true" : "false", forceToSet: true);
 			if (seedShift)
 			{
 				var shift = new EmployeeWorkShift(Guid.NewGuid(), tenantId, $"Synthetic timing {Guid.NewGuid():N}", new(9, 0), new(17, 0));
@@ -808,6 +806,8 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 				{
 					EmployeeId = created.Id,
 					StatusWire = "ABSENT",
+					InPunchEdit = new() { Operation = "clear" },
+					OutPunchEdit = new() { Operation = "clear" },
 					Remarks = "Historical correction after employee left"
 				}
 			]
@@ -949,7 +949,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task SaveDay_Should_Accept_Absent_With_Zero_Times_For_Manual_With_Time_Policy()
+	public async Task SaveDay_Should_Accept_Absent_Without_Punches_For_Manual_With_Time_Policy()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
@@ -969,8 +969,8 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 				{
 					EmployeeId = employee.Id,
 					StatusWire = "ABSENT",
-					InTime = "00:00:00",
-					OutTime = "00:00:00"
+					InPunchEdit = new() { Operation = "clear" },
+					OutPunchEdit = new() { Operation = "clear" }
 				}
 			]
 		}, JsonOptions);
@@ -979,21 +979,23 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 
 		var attendance = await GetAttendanceAsync(employee.Id, attendanceDateOnly);
 		attendance.StatusType.ShouldBe(EmployeeAttendanceStatusType.FullDayLeave);
-		attendance.TimeIn.ShouldNotBeNull();
-		attendance.TimeOut.ShouldNotBeNull();
-		attendance.TimeIn.Value.TimeOfDay.ShouldBe(TimeSpan.Zero);
-		attendance.TimeOut.Value.TimeOfDay.ShouldBe(TimeSpan.Zero);
+		attendance.TimeIn.ShouldBeNull();
+		attendance.TimeOut.ShouldBeNull();
+		attendance.ResolvedPunchInUtc.ShouldBeNull();
+		attendance.ResolvedPunchOutUtc.ShouldBeNull();
 		await AssertAttendanceAvailabilityAsync(employee.Id, attendanceDateOnly);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task SaveDay_Should_Normalize_DateTime_Punches_To_Selected_Attendance_Date()
+	public async Task SaveDay_Should_Require_DateTime_Punches_To_Match_School_Date(bool matchesDate)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
 		var attendanceDate = SeededAttendanceCalendar.WorkingDay;
-		var mismatchedPunchDate = attendanceDate.AddMonths(-1);
+		var punchDate = matchesDate ? attendanceDate : attendanceDate.AddMonths(-1);
 		var employee = await CreateActiveEmployeeAsync(
 			$"ManualDateTimePunch{Guid.NewGuid():N}",
 			dateOfJoining: attendanceDate.AddDays(-10).ToDateTime(TimeOnly.MinValue));
@@ -1009,14 +1011,22 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 				{
 					EmployeeId = employee.Id,
 					StatusWire = "PRESENT",
-					InTime = $"{mismatchedPunchDate:yyyy-MM-dd}T09:15:00+05:30",
-					OutTime = $"{mismatchedPunchDate:yyyy-MM-dd}T17:45:00+05:30"
+					InTime = $"{punchDate:yyyy-MM-dd}T09:15:00+05:30",
+					OutTime = $"{punchDate:yyyy-MM-dd}T17:45:00+05:30"
 				}
 			]
 		}, JsonOptions);
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		if (!matchesDate)
+		{
+			response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendancePunchEditInvalid);
+			return;
+		}
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 
 		var attendance = await GetAttendanceAsync(employee.Id, attendanceDate);
+		attendance.SchoolLocalTimeIn.ShouldBe(new TimeOnly(9, 15));
+		attendance.SchoolLocalTimeOut.ShouldBe(new TimeOnly(17, 45));
 		attendance.TimeIn.ShouldNotBeNull();
 		attendance.TimeOut.ShouldNotBeNull();
 		DateOnly.FromDateTime(attendance.TimeIn.Value.Date).ShouldBe(attendanceDate);

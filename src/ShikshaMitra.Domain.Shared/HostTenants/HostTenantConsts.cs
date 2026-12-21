@@ -2,6 +2,9 @@ namespace ShikshaMitra.HostTenants;
 
 public static class HostTenantConsts
 {
+	public const string HrAvailabilityReadOnly = "Host:Tenant:HrAvailabilityReadOnly";
+	public const string HrAvailabilityStateProperty = "HrAvailability.IsAvailable";
+	public const string HrAvailabilityRevisionProperty = "HrAvailability.Revision";
 	public const string IsActiveProperty = "IsActive";
 	public const string InstituteNameProperty = "InstituteName";
 	public const string ManageStatusPermission = "AbpTenantManagement.Tenants.ManageStatus";

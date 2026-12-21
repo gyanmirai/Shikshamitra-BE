@@ -57,13 +57,12 @@ public static partial class HRErrorCodes
 	public const string LeaveHalfDayConfirmationRequired = "HR:Leave:HalfDayConfirmationRequired";
 	public const string LeaveHalfDayPreviewStale = "HR:Leave:HalfDayPreviewStale";
 	public const string LeaveHalfDayClientRefreshRequired = "HR:Leave:HalfDayClientRefreshRequired";
-	public const string LeaveHalfDayWritesDisabled = "HR:Leave:HalfDayWritesDisabled";
 	public const string AttendanceTimeZoneUnavailable = "HR:Attendance:AttendanceTimeZoneUnavailable";
 	public const string AttendanceTimeZoneConflict = "HR:Attendance:AttendanceTimeZoneConflict";
 	public const string AttendanceTimeZoneSettingChanged = "HR:Attendance:AttendanceTimeZoneSettingChanged";
-	public const string AttendanceRolloutSettingsChanged = "HR:Attendance:RolloutSettingsChanged";
-	public const string AttendanceRolloutSettingsInvalid = "HR:Attendance:RolloutSettingsInvalid";
-	public const string AttendanceRolloutEnablementDisabled = "HR:Attendance:RolloutEnablementDisabled";
+	public const string AttendanceWritesPaused = "HR:Attendance:WritesPaused";
+	public const string AttendanceAvailabilityChanged = "HR:Attendance:AvailabilityChanged";
+	public const string AttendanceAvailabilityUnavailable = "HR:Attendance:AvailabilityUnavailable";
 	public const string AttendanceImportEmployeeIdentityUnavailable = "HR:Attendance:ImportEmployeeIdentityUnavailable";
 	public const string AttendancePunchEditInvalid = "HR:Attendance:PunchEditInvalid";
 	public const string AttendancePunchEvidenceIncompatible = "HR:Attendance:PunchEvidenceIncompatible";

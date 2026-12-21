@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -16,7 +17,8 @@ public class TakeAttendanceAppService(
 	TakeAttendanceDayReader dayReader,
 	TakeAttendanceSaveWorkflow saveWorkflow,
 	TakeAttendanceAccessService accessService,
-	TakeAttendanceHolidayReader holidayReader)
+	TakeAttendanceHolidayReader holidayReader,
+	HrAvailabilityWriteGuard availability)
 	: ApplicationService, ITakeAttendanceAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_MarkAttendance.View)]
@@ -44,6 +46,7 @@ public class TakeAttendanceAppService(
 		var dateOnly = DateOnly.FromDateTime(date);
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		TakeAttendanceAccessService.EnsureTenantWideDayLockAllowed(scope);
+		await availability.LockAndEnsureAvailableAsync();
 		var holiday = await holidayReader.FindHolidayAsync(dateOnly);
 		if (holiday != null)
 		{
@@ -74,6 +77,7 @@ public class TakeAttendanceAppService(
 		var dateOnly = DateOnly.FromDateTime(date);
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
 		TakeAttendanceAccessService.EnsureTenantWideDayLockAllowed(scope);
+		await availability.LockAndEnsureAvailableAsync();
 		var existing = await staffAttendanceDayLockRepository.FindAsync(dateOnly);
 		if (existing != null)
 		{

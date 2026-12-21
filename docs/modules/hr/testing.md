@@ -108,7 +108,8 @@ The measured timing matrix covers sequential in-process requests and needs separ
 
 ### HR release checks
 
-The backend [deployment workflow](../../../.github/workflows/deploy.yml) requires both the security job and the HR release job on main.
+The backend [workflow](../../../.github/workflows/deploy.yml) runs the security and HR release checks on each push to main.
+Staging migration and deployment require a separately authorized manual run on main after the checks pass.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
 Missing results, skipped tests and failures block deployment.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.

@@ -34,6 +34,70 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 	private const string BaseUrl = "/api/attendance-import";
 	private const string IntegrationRunsUrl = "/api/hr/attendance/integration-runs";
 
+	[Fact]
+	public async Task Csv_preview_uses_school_checkout_for_ordinary_early_exit_warning()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"EarlyExitClock{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, Factory.SeededShiftId, date);
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime, earlyExitEnabled: true);
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var shift = await scope.ServiceProvider.GetRequiredService<IRepository<WorkShifts.EmployeeWorkShift, Guid>>()
+			.GetAsync(Factory.SeededShiftId);
+		await unit.CompleteAsync();
+		unit.Dispose();
+
+		var checkout = shift.EndTime.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+		var arrival = shift.StartTime.ToString("HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+		var preview = await PreviewCsvAsync(Client, $"{date:dd-MM-yyyy},{employee.EmployeeCode},{arrival},{checkout},,Exact shift,,");
+		preview.CanConfirm.ShouldBeTrue();
+		preview.Rows.Single().Warnings.ShouldNotContain(warning => warning.Contains("Early exit", StringComparison.OrdinalIgnoreCase));
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Integration_ordinary_policy_uses_source_arrival_and_canonical_elapsed_time(bool offsetlessArrival)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"LateOffsetClock{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-1).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, Factory.SeededShiftId, date);
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualWithTime, penalizeLateArrival: true);
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var shift = await scope.ServiceProvider.GetRequiredService<IRepository<WorkShifts.EmployeeWorkShift, Guid>>()
+			.GetAsync(Factory.SeededShiftId);
+		await unit.CompleteAsync();
+		unit.Dispose();
+
+		var arrival = offsetlessArrival ? shift.StartTime : shift.StartTime.AddMinutes(10);
+		using var response = await Client.PostAsJsonAsync(IntegrationRunsUrl, new AttendanceIntegrationRunRequestDto
+		{
+			FileName = $"offset-late-policy-{Guid.NewGuid():N}.json",
+			Rows = [new AttendanceIntegrationRunRowDto
+			{
+				EmployeeId = employee.Id,
+				AttendanceDate = $"{date:yyyy-MM-dd}",
+				TimeIn = $"{date:yyyy-MM-dd}T{arrival:HH:mm:ss}{(offsetlessArrival ? "" : "+05:30")}",
+				TimeOut = $"{date:yyyy-MM-dd}T{shift.EndTime:HH:mm:ss}+05:30",
+				Status = EmployeeAttendanceStatusType.Present
+			}]
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var row = await GetAttendanceAsync(employee.Id, date);
+		row.SchoolLocalTimeIn.ShouldBe(arrival);
+		row.StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+	}
+
 	[Theory]
 	[InlineData(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.View)]
 	[InlineData(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.Add)]

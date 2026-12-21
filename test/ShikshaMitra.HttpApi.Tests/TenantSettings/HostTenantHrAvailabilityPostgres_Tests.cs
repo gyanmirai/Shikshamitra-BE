@@ -10,9 +10,11 @@ using ShikshaMitra.HR;
 using ShikshaMitra.HR.Payroll;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -79,17 +81,32 @@ public class HostTenantHrAvailabilityPostgres_Tests
 			}
 			using var paused = await pause.WaitAsync(Timeout);
 			paused.StatusCode.ShouldBe(HttpStatusCode.OK, await paused.Content.ReadAsStringAsync());
+			var pausedState = (await paused.Content.ReadFromJsonAsync<HrAvailabilityDto>())!;
 			using var blocked = await firstSchool.PostAsync(dayLock, null);
 			blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 			(await blocked.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendanceWritesPaused);
 			(await secondSchool.DeleteAsync(dayLock)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+			factory.Barrier.FailNextCommand("INSERT INTO \"TenantHrAvailabilityChanges\"");
+			using var failedResume = await host.PutAsJsonAsync(firstAvailability, new UpdateHrAvailabilityInput
+			{
+				IsAvailable = true, ExpectedRevision = pausedState.Revision, Reason = "Synthetic audit failure"
+			});
+			failedResume.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+			(await host.GetFromJsonAsync<HrAvailabilityDto>(firstAvailability)).ShouldBe(pausedState);
 			await InSchoolAsync(null, async services =>
 			{
 				var audit = await services.GetRequiredService<IRepository<TenantHrAvailabilityChange, Guid>>()
 					.GetListAsync(change => change.TargetTenantId == first.Id);
 				audit.Count.ShouldBe(1);
 				audit[0].CreatorId.ShouldBe(actorId);
+				var tenants = services.GetRequiredService<ITenantRepository>();
+				var corrupted = await tenants.GetAsync(second.Id);
+				corrupted.SetProperty(HostTenantConsts.HrAvailabilityStateProperty, false);
+				await tenants.UpdateAsync(corrupted);
 			});
+			using var unavailable = await secondSchool.PostAsync(dayLock, null);
+			unavailable.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+			(await unavailable.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendanceAvailabilityUnavailable);
 		}
 
 		private HttpClient ClientFor(Guid? schoolId, Guid userId)

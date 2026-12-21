@@ -137,11 +137,12 @@ public class AttendanceImportPreviewRowEnricher(
 			var evaluation = await workedTimeEvaluator.EvaluateAsync(
 				employee,
 				row.AttendanceDateValue.Value,
-				row.PunchFacts.In.UtcInstant ?? row.TimeInValue,
-				row.PunchFacts.Out.UtcInstant ?? row.TimeOutValue,
+				row.TimeInValue,
+				row.TimeOutValue,
 				row.StatusValue,
 				punchContext,
-				schoolLocalArrival: row.PunchFacts.In.SchoolClock);
+				schoolLocalDeparture: row.PunchFacts.Out.SchoolClock,
+				canonicalElapsed: row.PunchFacts.Out.UtcInstant - row.PunchFacts.In.UtcInstant);
 			row.StatusValue = evaluation.Status;
 			row.Status = evaluation.Status.ToString();
 			row.Warnings.AddRange(evaluation.Warnings);

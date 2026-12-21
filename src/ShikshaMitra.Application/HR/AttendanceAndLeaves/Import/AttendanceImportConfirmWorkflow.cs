@@ -120,8 +120,9 @@ public class AttendanceImportConfirmWorkflow(
 				if (row.PunchFacts is not null && facts.HalfDayStatus is null && row.CaptureMode != AttendanceCaptureMode.ManualStatus)
 				{
 					var rerun = await workedTimeEvaluator.EvaluateAsync(employees[row.EmployeeId], row.AttendanceDate,
-						facts.In.UtcInstant ?? row.TimeIn, facts.Out.UtcInstant ?? row.TimeOut,
-						row.RequestedStatus, context[row.EmployeeId], schoolLocalArrival: facts.In.SchoolClock);
+						row.TimeIn, row.TimeOut,
+						row.RequestedStatus, context[row.EmployeeId], schoolLocalDeparture: facts.Out.SchoolClock,
+						canonicalElapsed: facts.Out.UtcInstant - facts.In.UtcInstant);
 					if (rerun.Status != row.StatusType) throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
 				}
 				confirmedFacts.Add(key, facts);

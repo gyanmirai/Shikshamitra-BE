@@ -11,6 +11,7 @@ using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.TenantManagement;
 using Volo.Abp.Users;
 using ShikshaMitra.HR.AttendanceAndLeaves.Import;
 using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
@@ -33,7 +34,7 @@ using Xunit;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>
+public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<ShikshaMitraApplicationTestModule>, IAsyncLifetime
 {
 	private static readonly Guid TestTenantId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 	private readonly IAttendanceImportAppService _attendanceImportAppService;
@@ -88,6 +89,19 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 		_tenantScope.Dispose();
 		base.Dispose();
 	}
+
+	public Task InitializeAsync() => WithUnitOfWorkAsync(async () =>
+	{
+		using var host = _currentTenant.Change(null);
+		var tenants = GetRequiredService<ITenantRepository>();
+		if (await tenants.FindAsync(TestTenantId) is not null)
+			return;
+		var school = await GetRequiredService<ITenantManager>().CreateAsync("Attendance Import Test School");
+		typeof(Tenant).GetProperty(nameof(Tenant.Id))!.SetValue(school, TestTenantId);
+		await tenants.InsertAsync(school, autoSave: true);
+	});
+
+	public Task DisposeAsync() => Task.CompletedTask;
 
 	[Fact]
 	public async Task Should_Preview_And_Confirm_Csv_Import()

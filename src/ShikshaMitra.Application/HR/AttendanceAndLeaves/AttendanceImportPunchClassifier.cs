@@ -24,7 +24,8 @@ public class AttendanceImportPunchClassifier(
 		var policy = (await policies.ResolveAsync(employeeId, date.ToDateTime(TimeOnly.MinValue))).AttendancePolicy;
 		var shift = await shifts.FindAsync(employeeId, date);
 		string? history = null;
-		var clock = facts.In.SchoolClock?.ToTimeSpan() ?? facts.In.LegacyValue?.UtcDateTime.TimeOfDay;
+		var clock = facts.Mode == AcceptedHalfDayCaptureMode.Timed ? facts.In.SchoolClock?.ToTimeSpan()
+			: facts.In.LegacyValue?.UtcDateTime.TimeOfDay;
 		var start = facts.WorkStart ?? shift?.StartTime;
 		if (mode != AttendanceCaptureMode.ManualStatus && facts.In.IsPresent && facts.Out.IsPresent && start.HasValue &&
 			clock.HasValue && (clock.Value - start.Value.ToTimeSpan()).TotalMinutes > policy.GraceTime)

@@ -54,8 +54,6 @@ public class TakeAttendanceSaveWorkflow(
 			await EnsureRequestedEmployeesAreInScopeAsync(group.Select(item => item.Entry.EmployeeId).ToList(), group.Key, scope, stages);
 		}
 		await payrollWriteGuard.EnsureEditableAsync(targets);
-		foreach (var group in datedEntries)
-			await EnsureDayEditableAsync(group.Key);
 		foreach (var employeeId in employees)
 			await shiftFence.LockAsync(employeeId);
 		stages = await employeeStageResolver.ResolveEmployeeStagesAsync(employees, scope);

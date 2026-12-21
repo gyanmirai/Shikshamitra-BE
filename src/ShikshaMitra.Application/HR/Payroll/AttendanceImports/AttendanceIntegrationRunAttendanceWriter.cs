@@ -121,8 +121,9 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		else if (captureMode != AttendanceCaptureMode.ManualStatus)
 		{
 			var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
-				facts.In.UtcInstant ?? tIn, facts.Out.UtcInstant ?? tOut, status, punchContext,
-				schoolLocalArrival: facts.In.SchoolClock);
+				tIn, tOut, status, punchContext,
+				schoolLocalDeparture: facts.Out.SchoolClock,
+				canonicalElapsed: facts.Out.UtcInstant - facts.In.UtcInstant);
 			status = evaluation.Status;
 			warnings = evaluation.Warnings;
 		}

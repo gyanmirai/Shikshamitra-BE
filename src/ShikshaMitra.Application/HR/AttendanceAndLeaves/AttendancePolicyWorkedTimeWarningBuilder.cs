@@ -13,7 +13,7 @@ public static class AttendancePolicyWorkedTimeWarningBuilder
 	public static void AddEarlyExitWarning(
 		AttendancePolicy policy,
 		EmployeeWorkShift shift,
-		DateTimeOffset timeOut,
+		TimeSpan departureClock,
 		List<string> warnings)
 	{
 		if (!policy.EarlyExitEnabled)
@@ -21,7 +21,7 @@ public static class AttendancePolicyWorkedTimeWarningBuilder
 			return;
 		}
 
-		var earlyExitMinutes = (shift.EndTime.ToTimeSpan() - timeOut.TimeOfDay).TotalMinutes;
+		var earlyExitMinutes = (shift.EndTime.ToTimeSpan() - departureClock).TotalMinutes;
 		if (earlyExitMinutes <= policy.EarlyExitGraceTime)
 		{
 			return;

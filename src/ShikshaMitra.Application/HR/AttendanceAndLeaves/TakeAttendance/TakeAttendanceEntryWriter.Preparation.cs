@@ -87,8 +87,9 @@ public partial class TakeAttendanceEntryWriter
 					desired.AcceptedSchoolTimeZoneId = zone.Key;
 				}
 				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
-					desired.ResolvedPunchInUtc ?? desired.TimeIn, desired.ResolvedPunchOutUtc ?? desired.TimeOut,
-					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn);
+					desired.TimeIn, desired.TimeOut,
+					status, parsedEntry.MonthContext, schoolLocalDeparture: desired.SchoolLocalTimeOut,
+					canonicalElapsed: desired.ResolvedPunchOutUtc - desired.ResolvedPunchInUtc);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;
 			}
@@ -129,8 +130,9 @@ public partial class TakeAttendanceEntryWriter
 			else if (!statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
 			{
 				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
-					desired.ResolvedPunchInUtc ?? desired.TimeIn, desired.ResolvedPunchOutUtc ?? desired.TimeOut,
-					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn);
+					desired.TimeIn, desired.TimeOut,
+					status, parsedEntry.MonthContext, schoolLocalDeparture: desired.SchoolLocalTimeOut,
+					canonicalElapsed: desired.ResolvedPunchOutUtc - desired.ResolvedPunchInUtc);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;
 			}

@@ -1,9 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR;
-using ShikshaMitra.HR.Payroll.Settings;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -19,8 +17,7 @@ public class PayrollAdjustmentWorkflow(
 	PayrollAdjustmentReader adjustmentReader,
 	IGuidGenerator guidGenerator,
 	ICurrentTenant currentTenant,
-	IAsyncQueryableExecuter asyncExecuter,
-	IEarningComponentRepository earningComponents)
+	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
 	public async Task<PayrollAdjustmentDto> CreateAsync(
@@ -28,7 +25,7 @@ public class PayrollAdjustmentWorkflow(
 		string internalMonthYear)
 	{
 		await EnsureCanCreateAsync(internalMonthYear, request.Month, request.EmployeeId);
-		await ValidateEarningComponentAsync(request);
+		await adjustmentReader.ValidateEarningComponentAsync(request);
 
 		var adjustment = new PayrollAdjustment(
 			guidGenerator.Create(),
@@ -58,7 +55,7 @@ public class PayrollAdjustmentWorkflow(
 		}
 
 		await EnsureCanModifyExistingAsync(internalMonthYear, request.Month, request.EmployeeId);
-		await ValidateEarningComponentAsync(request);
+		await adjustmentReader.ValidateEarningComponentAsync(request);
 
 		adjustment.Update(
 			request.Name,
@@ -70,19 +67,6 @@ public class PayrollAdjustmentWorkflow(
 		await payrollAdjustmentRepository.UpdateAsync(adjustment, autoSave: true);
 		return PayrollRunProjection.ToAdjustmentDto(adjustment);
 	}
-
-	private async Task ValidateEarningComponentAsync(PayrollAdjustmentRequest request)
-	{
-		if (request.EarningComponentId is not Guid componentId) return;
-		if (!request.IsEarning || !await earningComponents.AnyAsync(component => component.Id == componentId && component.IsActive && component.TenantId == currentTenant.Id))
-			throw new BusinessException(HRErrorCodes.EmployeePayrollInvalidEarningComponent);
-	}
-
-	public async Task<List<PayrollAdjustmentEarningOption>> GetEarningOptionsAsync() =>
-		await asyncExecuter.ToListAsync((await earningComponents.GetQueryableAsync())
-			.Where(component => component.IsActive && component.TenantId == currentTenant.Id)
-			.OrderBy(component => component.Name).ThenBy(component => component.Id)
-			.Select(component => new PayrollAdjustmentEarningOption(component.Id, component.Name)));
 
 	public async Task<PayrollAdjustment> DeleteAsync(Guid id)
 	{

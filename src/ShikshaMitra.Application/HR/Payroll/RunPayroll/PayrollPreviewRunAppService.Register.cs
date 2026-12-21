@@ -4,7 +4,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Text.Json;
 using ShikshaMitra.HR.Payroll.SalarySlips;
-using Volo.Abp;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -13,11 +12,7 @@ public partial class PayrollPreviewRunAppService
 	public virtual async Task<RunPayrollResponse> GetRegisterAsync(PayrollRegisterInput input)
 	{
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.ServiceStarted);
-		ValidatePage(input);
-		if (input.Sort is not (null or "employeeName" or "payableDays" or "netPay" or "netPayDelta") ||
-			input.ReviewState is not (null or "PENDING" or "REVIEWED" or "SUBMITTED" or "LOCKED") ||
-			input.IssueClass is not (null or "CLEAN" or "CRITICAL" or "HAS_ISSUES"))
-			throw new BusinessException("PAYROLL_REGISTER_CRITERIA_INVALID");
+		ValidateRegisterCriteria(input);
 		var (year, month, internalMonth) = PayrollRunRules.ParseMonth(input.Month);
 		var canonicalMonth = $"{year:0000}-{month:00}";
 		var academicYear = await academicYearResolver.ResolveAsync(input.AcademicYearId, year, month);

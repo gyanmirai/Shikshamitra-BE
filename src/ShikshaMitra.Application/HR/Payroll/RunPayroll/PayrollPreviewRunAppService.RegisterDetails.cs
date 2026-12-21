@@ -4,12 +4,22 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public partial class PayrollPreviewRunAppService
 {
+	private static void ValidateRegisterCriteria(PayrollRegisterInput input)
+	{
+		ValidatePage(input);
+		if (input.Sort is not (null or "employeeName" or "payableDays" or "netPay" or "netPayDelta") ||
+			input.ReviewState is not (null or "PENDING" or "REVIEWED" or "SUBMITTED" or "LOCKED") ||
+			input.IssueClass is not (null or "CLEAN" or "CRITICAL" or "HAS_ISSUES"))
+			throw new BusinessException("PAYROLL_REGISTER_CRITERIA_INVALID");
+	}
+
 	private static RunPayrollResponse FullRegisterPage(PayrollRegisterInput input, RunPayrollReadinessSummary summary,
 		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent)
 	{

@@ -2,23 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Payroll.Services;
-using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.WorkShifts;
-using Volo.Abp;
+using ShikshaMitra.HR.Policies;
+using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using Volo.Abp.DependencyInjection;
-using Volo.Abp.Domain.Entities;
-using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class AttendanceRegisterTimingReader(
-	IRepository<Employee, Guid> employees,
 	IEmployeeLeaveRepository leaves,
 	EmployeeShiftResolver shifts,
-	HrAttendanceWorkCalendarResolver policies,
 	HrAttendanceTimeZoneStore timeZones,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
@@ -29,7 +23,6 @@ public class AttendanceRegisterTimingReader(
 		var ids = rows.Select(row => row.EmployeeId).Distinct().ToList();
 		var from = rows.Min(row => row.AttendanceDate);
 		var until = rows.Max(row => row.AttendanceDate);
-		var employeeRows = await queries.ToListAsync((await employees.GetQueryableAsync()).Where(row => ids.Contains(row.Id)));
 		var leaveRows = await queries.ToListAsync((await leaves.GetQueryableAsync())
 			.Where(row => ids.Contains(row.EmployeeId) && row.Status == EmployeeLeaveStatusType.Approved &&
 				row.StartDateOnly <= until && row.EndDateOnly >= from)
@@ -43,8 +36,7 @@ public class AttendanceRegisterTimingReader(
 		var leaveByEmployee = leaveRows.ToLookup(row => row.Leave.EmployeeId);
 		var assignmentByEmployee = (await shifts.LoadAsync(ids, from, until)).ToLookup(row => row.EmployeeId);
 		var defaultZone = await timeZones.ReadAsync();
-		var weeklyOffsByCalendar = new Dictionary<Guid, IReadOnlyList<int>>();
-		using var batch = await policies.BeginReadBatchAsync(employeeRows, from, until);
+		var emptyDayTimings = new Dictionary<EmptyDayTimingKey, AttendanceRegisterTimingDto>();
 		foreach (var row in rows)
 		{
 			var shift = GetSingleAssignment(assignmentByEmployee[row.EmployeeId], row.AttendanceDate);
@@ -55,37 +47,30 @@ public class AttendanceRegisterTimingReader(
 				: Array.Empty<ApprovedAttendanceLeaveRow>();
 			row.RequiresExplicitPunchEdit = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(row.Attendance) ||
 				approved.Any(leave => leave.HasShiftRelativeEvidence);
-			var noWork = row.IsHoliday;
-			string? policyIssue = null;
-			AttendancePolicy? policy = null;
-			if (!noWork && !approved.Any(leave => !leave.HalfDay))
+			var noWork = row.IsHoliday || row.Calendar.IsWeeklyOff;
+			if (row.Attendance is null && approved.Length == 0)
 			{
-				try
+				// These rows have no saved school zone or punch evidence and share the request's default zone.
+				var key = new EmptyDayTimingKey(row.AttendanceDate, shift?.StartTime, shift?.EndTime,
+					row.CaptureMode == AttendanceCaptureMode.ManualStatus, row.Calendar.Policy?.EarlyExitEnabled, noWork, row.Calendar.Issue);
+				if (!emptyDayTimings.TryGetValue(key, out var timing))
 				{
-					var resolved = await policies.ResolveAttendanceAsync(row.EmployeeId, row.AttendanceDate.ToDateTime(TimeOnly.MinValue));
-					policy = resolved.Policy;
-					if (!weeklyOffsByCalendar.TryGetValue(resolved.Calendar.Id, out var customWeeklyOffs))
-					{
-						customWeeklyOffs = resolved.Calendar.GetCustomWeeklyOffs();
-						weeklyOffsByCalendar.Add(resolved.Calendar.Id, customWeeklyOffs);
-					}
-					noWork = PayrollMonthCalendar.IsWeeklyOff(row.AttendanceDate.DayOfWeek,
-						resolved.Calendar.WeeklyOffPattern, customWeeklyOffs);
+					timing = AttendanceRegisterTimingCalculator.Calculate(row, shift,
+						approved, defaultZone, row.Calendar.Policy, noWork, row.Calendar.Issue);
+					emptyDayTimings.Add(key, timing);
 				}
-				catch (BusinessException error)
-				{
-					policyIssue = error.Code is HRErrorCodes.HrPolicyInvalidWorkCalendar or HRErrorCodes.WorkCalendarPolicyMustBeActive
-						? "calendarUnavailable" : "attendancePolicyUnavailable";
-				}
-				catch (EntityNotFoundException error)
-				{
-					policyIssue = error.EntityType == typeof(WorkCalendarPolicy) ? "calendarUnavailable" : "attendancePolicyUnavailable";
-				}
+				row.Timing = timing;
 			}
-			row.Timing = AttendanceRegisterTimingCalculator.Calculate(row, shift,
-				approved, defaultZone, policy, noWork, policyIssue);
+			else
+			{
+				row.Timing = AttendanceRegisterTimingCalculator.Calculate(row, shift,
+					approved, defaultZone, row.Calendar.Policy, noWork, row.Calendar.Issue);
+			}
 		}
 	}
+
+	private readonly record struct EmptyDayTimingKey(DateOnly Date, TimeOnly? Start, TimeOnly? End,
+		bool StatusOnly, bool? EarlyExitEnabled, bool NoWork, string? PolicyIssue);
 
 	private static EmployeeShiftAssignment? GetSingleAssignment(IEnumerable<EmployeeShiftAssignment> assignments, DateOnly date)
 	{

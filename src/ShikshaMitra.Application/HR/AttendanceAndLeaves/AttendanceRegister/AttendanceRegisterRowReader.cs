@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -61,7 +61,7 @@ public partial class AttendanceRegisterRowReader(
 		var dates = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(offset => startDate.AddDays(offset))
 			.ToList();
-		var holidayLookup = await lookupReader.BuildEmployeeHolidayLookupAsync(employeeIds, dates, includeWeeklyOffs);
+		var calendarLookup = await lookupReader.BuildEmployeeCalendarLookupAsync(employeeIds, dates, includeWeeklyOffs);
 		var captureModeLookup = await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
 
 		return rowProjectionBuilder.Build(
@@ -70,7 +70,7 @@ public partial class AttendanceRegisterRowReader(
 			endDate,
 			employees,
 			attendanceByEmployeeDate,
-			holidayLookup,
+			calendarLookup,
 			captureModeLookup);
 	}
 }

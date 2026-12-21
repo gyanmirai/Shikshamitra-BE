@@ -49,7 +49,7 @@ public partial class AttendanceRegisterLookupReader
 		return lookup;
 	}
 
-	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), HolidayInfo>> BuildEmployeeHolidayLookupAsync(
+	internal async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>> BuildEmployeeCalendarLookupAsync(
 		IEnumerable<Guid> employeeIds,
 		IEnumerable<DateOnly> dates,
 		bool includeWeeklyOffs = false)
@@ -58,42 +58,49 @@ public partial class AttendanceRegisterLookupReader
 		var dateList = dates.Distinct().OrderBy(x => x).ToList();
 		if (distinctEmployeeIds.Count == 0 || dateList.Count == 0)
 		{
-			return new Dictionary<(Guid EmployeeId, DateOnly Date), HolidayInfo>();
+			return new Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>();
 		}
 
-		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), HolidayInfo>();
+		var result = new Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay>();
 		var start = dateList.First();
 		var end = dateList.Last();
 		var centralHolidayLookup = await BuildHolidayLookupAsync(dateList);
 		var query = await workCalendarHolidayRepository.GetQueryableAsync();
 		var staff = await asyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync()).Where(x => distinctEmployeeIds.Contains(x.Id)));
 		using var batch = await attendanceWorkCalendarResolver.BeginReadBatchAsync(staff, start, end);
+		var weeklyOffsByCalendar = new Dictionary<Guid, IReadOnlyList<int>>();
 		var holidaysByCalendar = new Dictionary<Guid, Dictionary<DateOnly, HolidayInfo>>();
 
 		foreach (var employeeId in distinctEmployeeIds)
 		{
 			foreach (var date in dateList)
 			{
-				WorkCalendarPolicy workCalendar;
+				(AttendancePolicy Policy, WorkCalendarPolicy Calendar) resolved;
 				try
 				{
-					workCalendar = await attendanceWorkCalendarResolver.ResolveAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
+					resolved = await attendanceWorkCalendarResolver.ResolveAttendanceAsync(employeeId, date.ToDateTime(TimeOnly.MinValue));
 				}
 				catch (Exception exception) when (exception is BusinessException or Volo.Abp.Domain.Entities.EntityNotFoundException)
 				{
 					if (includeWeeklyOffs) throw;
-					if (centralHolidayLookup.TryGetValue(date, out var fallbackHoliday))
+					var issue = exception switch
 					{
-						result.TryAdd((employeeId, date), fallbackHoliday);
-					}
+						BusinessException error when error.Code is HRErrorCodes.HrPolicyInvalidWorkCalendar or HRErrorCodes.WorkCalendarPolicyMustBeActive => "calendarUnavailable",
+						Volo.Abp.Domain.Entities.EntityNotFoundException error when error.EntityType == typeof(WorkCalendarPolicy) => "calendarUnavailable",
+						_ => "attendancePolicyUnavailable"
+					};
+					result.Add((employeeId, date), new(centralHolidayLookup.GetValueOrDefault(date), null, false, issue));
 					continue;
 				}
 
-				var calendarId = workCalendar.Id;
-				if (includeWeeklyOffs && ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(date.DayOfWeek, workCalendar.WeeklyOffPattern, workCalendar.GetCustomWeeklyOffs()))
+				var calendarId = resolved.Calendar.Id;
+				if (!weeklyOffsByCalendar.TryGetValue(calendarId, out var customWeeklyOffs))
 				{
-					result.TryAdd((employeeId, date), new HolidayInfo("Weekly off"));
+					customWeeklyOffs = resolved.Calendar.GetCustomWeeklyOffs();
+					weeklyOffsByCalendar.Add(calendarId, customWeeklyOffs);
 				}
+				var weeklyOff = ShikshaMitra.HR.Payroll.Services.PayrollMonthCalendar.IsWeeklyOff(
+					date.DayOfWeek, resolved.Calendar.WeeklyOffPattern, customWeeklyOffs);
 				if (!holidaysByCalendar.TryGetValue(calendarId, out var holidays))
 				{
 					var calendarHolidays = await asyncExecuter.ToListAsync(query.Where(x =>
@@ -112,8 +119,8 @@ public partial class AttendanceRegisterLookupReader
 					}
 					holidaysByCalendar[calendarId] = holidays;
 				}
-				if (holidays.TryGetValue(date, out var calendarHoliday))
-					result.TryAdd((employeeId, date), calendarHoliday);
+				var dayHoliday = includeWeeklyOffs && weeklyOff ? new HolidayInfo("Weekly off") : holidays.GetValueOrDefault(date);
+				result.Add((employeeId, date), new(dayHoliday, resolved.Policy, weeklyOff, null));
 			}
 		}
 

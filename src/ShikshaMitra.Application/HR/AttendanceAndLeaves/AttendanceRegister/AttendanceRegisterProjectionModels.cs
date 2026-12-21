@@ -4,6 +4,7 @@ using ShikshaMitra.Common;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Policies;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -47,6 +48,7 @@ internal sealed class RegisterProjection
 	public string? Remarks { get; set; }
 	public AttendanceCaptureMode CaptureMode { get; set; } = AttendanceCaptureMode.Integrated;
 	public AttendanceRecordSource Source { get; set; } = AttendanceRecordSource.Manual;
+	public RegisterCalendarDay Calendar { get; set; }
 	public bool IsHoliday { get; set; }
 	public string? HolidayName { get; set; }
 }
@@ -71,6 +73,8 @@ internal sealed class GroupedRegisterProjection
 	public bool HasExceptions { get; set; }
 	public List<RegisterProjection> RawDays { get; set; } = [];
 }
+
+internal readonly record struct RegisterCalendarDay(HolidayInfo? Holiday, AttendancePolicy? Policy, bool IsWeeklyOff, string? Issue);
 
 internal sealed record HolidayInfo(string Name);
 

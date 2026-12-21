@@ -71,11 +71,14 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		var reader = new AttendanceRegisterLookupReader(null!, null!, null!, null!, holidays, calendarHolidays,
 			resolver, employeeRepository, executer);
 
-		var lookup = await reader.BuildEmployeeHolidayLookupAsync(employees.Select(employee => employee.Id), dates);
+		var lookup = await reader.BuildEmployeeCalendarLookupAsync(employees.Select(employee => employee.Id), dates);
 
-		lookup.Count.ShouldBe(130);
-		lookup.Keys.ShouldAllBe(key => key.Date == dates[10] || key.Date == dates[11]);
-		lookup.Values.ShouldAllBe(info => info.Name == "Central holiday");
+		lookup.Count.ShouldBe(employees.Length * dates.Length);
+		var holidaysOnly = lookup.Where(entry => entry.Value.Holiday is not null).ToList();
+		holidaysOnly.Count.ShouldBe(130);
+		holidaysOnly.ShouldAllBe(entry => (entry.Key.Date == dates[10] || entry.Key.Date == dates[11]) &&
+			entry.Value.Holiday!.Name == "Central holiday");
+		lookup.Values.ShouldAllBe(day => day.Policy == null && day.Issue == "attendancePolicyUnavailable");
 		await years.Received(1).GetQueryableAsync();
 		await assignments.Received(1).GetQueryableAsync();
 		await attendancePolicies.Received(1).GetQueryableAsync();
@@ -83,7 +86,7 @@ public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 		output.WriteLine("65 staff x 31 dates: one year lookup, one assignment lookup, one missing-policy lookup.");
 
 		var strict = await Should.ThrowAsync<BusinessException>(() =>
-			reader.BuildEmployeeHolidayLookupAsync([employees[0].Id], dates, includeWeeklyOffs: true));
+			reader.BuildEmployeeCalendarLookupAsync([employees[0].Id], dates, includeWeeklyOffs: true));
 		strict.Code.ShouldBe(HRErrorCodes.DefaultAttendancePolicyRequired);
 		await attendancePolicies.Received(2).GetQueryableAsync();
 	}

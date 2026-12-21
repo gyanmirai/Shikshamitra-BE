@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Search;
@@ -132,8 +133,9 @@ public partial class HrTableExportSources
 			var items = envelope["items"]!.AsArray();
 			var employeeIds = items.Select(item => item!["employeeId"]!.GetValue<Guid>()).ToHashSet();
 			var dates = await register.Enrich(employeeIds);
+			var dayListType = (JsonTypeInfo<List<AttendanceRegisterRowDto>>)JsonSerializerOptions.Web.GetTypeInfo(typeof(List<AttendanceRegisterRowDto>));
 			foreach (var item in items)
-				item!["days"] = JsonSerializer.SerializeToNode(dates[item["employeeId"]!.GetValue<Guid>()], JsonSerializerOptions.Web);
+				item!["days"] = JsonValue.Create(dates[item["employeeId"]!.GetValue<Guid>()], dayListType);
 			response = JsonSerializer.SerializeToElement(envelope);
 		}
 		return new(selected.Select(row => row.Export).ToList(), _operationalRows!.Count)

@@ -81,6 +81,9 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 					response.EnsureSuccessStatusCode();
 					if (checkPayload)
 					{
+						var body = await response.Content.ReadAsStreamAsync();
+						if (body.CanSeek)
+							output.WriteLine($"{route}, {dayCount} days, page {size}, response bytes {body.Length}.");
 						var page = (await response.Content.ReadFromJsonAsync<GroupedAttendanceRegisterResponse>(JsonOptions))!;
 						page.TotalCount.ShouldBe(StaffCount);
 						page.Items.Count.ShouldBe(size);

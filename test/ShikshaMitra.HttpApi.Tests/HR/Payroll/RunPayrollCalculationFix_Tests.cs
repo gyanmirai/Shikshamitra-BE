@@ -34,10 +34,9 @@ public partial class RunPayrollApi_Tests
 		await SeedAttendanceOnDateAsync(id, new DateOnly(2026, 6, 10));
 		await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&forceRefresh=true&pageSize=100");
 		await EnsureCalculationDraftAsync(id, "2026-06");
-		var review = await Client.PostAsJsonAsync(ReviewUrl,
+		using var review = await Client.PostAsJsonAsync(ReviewUrl,
 			new { month = "2026-06", previewRunId = LastPreviewId("2026-06"), employeeIds = new[] { id } });
 		review.EnsureSuccessStatusCode();
-		await MarkPayrollSnapshotReviewedAsync(id, "2026-06");
 		using var scope = Factory.Services.CreateScope();
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
@@ -61,9 +60,16 @@ public partial class RunPayrollApi_Tests
 			await tenants.UpdateAsync(institute, autoSave: true);
 			var snapshots = services.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>();
 			var snapshot = await snapshots.GetAsync(x => x.EmployeeId == id && x.MonthYear == "2026-06");
-			snapshot.EmployerContributionTotal = 321m;
-			snapshot.EmployerContributionsJson = JsonSerializer.Serialize(new[] { new { Name = "Employer PF", Amount = 321m } });
-			await snapshots.UpdateAsync(snapshot, autoSave: true);
+			var reviewedEmployerTotal = snapshot.EmployerContributionTotal;
+			var staleEmployerTotal = reviewedEmployerTotal + 321m;
+			var slip = await services.GetRequiredService<SalarySlipManager>().GenerateOrGetSalarySlipFromSnapshotAsync(
+				snapshot,
+				PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.EarningComponentsJson),
+				PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.DeductionComponentsJson),
+				[new SalarySlipLineItem("Stale employer PF", staleEmployerTotal)],
+				SalarySlipSnapshotMatcher.ParseDayCalculationMode(snapshot.DayCalculationMode));
+			slip.EmployerContributionTotal.ShouldBe(staleEmployerTotal);
+			await uow.SaveChangesAsync();
 			var settings = services.GetRequiredService<IRepository<PayslipSettings, Guid>>();
 			var school = await settings.FindAsync(Guid.Parse(TestAuthHandler.TestTenantId));
 			if (school == null)
@@ -72,11 +78,10 @@ public partial class RunPayrollApi_Tests
 				school.Configure("Synthetic payroll school", "Synthetic local test address", false, Guid.NewGuid());
 				await settings.InsertAsync(school, autoSave: true);
 			}
-			var slip = (await services.GetRequiredService<ISalarySlipRepository>().GetByEmployeeAndMonthAsync(id, "2026-06"))!;
 			var finalized = await services.GetRequiredService<ISalarySlipAppService>().FinalizeAsync(slip.Id);
 			finalized.Id.ShouldBe(slip.Id);
 			finalized.Status.ShouldBe(SalarySlipStatus.Finalized);
-			finalized.EmployerContributionTotal.ShouldBe(321m);
+			finalized.EmployerContributionTotal.ShouldBe(reviewedEmployerTotal);
 			finalized.DocumentId.ShouldNotBeNull();
 			await uow.CompleteAsync();
 		}

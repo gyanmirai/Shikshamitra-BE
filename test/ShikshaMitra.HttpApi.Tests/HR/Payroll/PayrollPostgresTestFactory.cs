@@ -1,11 +1,14 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Data.Common;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -32,13 +35,20 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 	public PayrollCalculationBarrier Barrier { get; } = new();
 	public ILogger<PayrollPreviewBackgroundJob> PreviewLogger { get; } = Substitute.For<ILogger<PayrollPreviewBackgroundJob>>();
 
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		var connectionString = ResolveDisposableConnection().ConnectionString;
+		base.ConfigureWebHost(builder);
+
+		// The host catalog and tenant data must resolve to the same disposable database.
+		builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
+			new Dictionary<string, string?> { ["ConnectionStrings:Default"] = connectionString }));
+	}
+
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
 		services.AddSingleton(PreviewLogger);
-		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
-		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
-			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
-			throw new InvalidOperationException("Payroll tests require a disposable loopback payroll_tests_* database.");
+		var connection = ResolveDisposableConnection();
 		services.Configure<AbpDbContextOptions>(options => options.Configure(context =>
 			context.DbContextOptions.UseNpgsql(connection.ConnectionString).AddInterceptors(Barrier)));
 		var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>()
@@ -46,6 +56,16 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 		using var database = new ShikshaMitraDbContext(options);
 		// Intentionally fails when tables already exist. Never reset or delete an existing database.
 		database.GetService<IRelationalDatabaseCreator>().CreateTables();
+	}
+
+	private NpgsqlConnectionStringBuilder ResolveDisposableConnection()
+	{
+		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
+		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
+			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
+			throw new InvalidOperationException("Payroll tests require a disposable loopback payroll_tests_* database.");
+
+		return connection;
 	}
 }
 

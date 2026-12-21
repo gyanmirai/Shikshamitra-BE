@@ -65,7 +65,10 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 		_reportingManagerAccessService = reportingManagerAccessService;
 	}
 
-	public override async Task<bool> IsGrantedAsync(string name)
+	public override Task<bool> IsGrantedAsync(string name) =>
+		_admins.WithPermissionRolesAsync(_currentUser.Id, () => CheckCurrentAsync(name));
+
+	private async Task<bool> CheckCurrentAsync(string name)
 	{
 		if (_currentUser.Id.HasValue && !await _admins.IsAdminAsync(_currentUser.Id.Value) && (await _denies.GetDeniedAsync(_currentUser.Id.Value)).Contains(name)) return false;
 		// Student actions require their exact role/user grant. Teacher assignments only scope data.
@@ -131,10 +134,16 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 			 await IsDerivedReportingManagerPermissionAsync(_currentUser.Id.Value, name));
 	}
 
-	public override async Task<bool> IsGrantedAsync(ClaimsPrincipal? claimsPrincipal, string name)
+	public override Task<bool> IsGrantedAsync(ClaimsPrincipal? claimsPrincipal, string name)
 	{
 		var payrollRead = name == ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.View;
 		if (payrollRead) PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PermissionCheckStarted);
+		return _admins.WithPermissionRolesAsync(TryGetUserId(claimsPrincipal, out var id) ? id : null,
+			() => CheckPrincipalAsync(claimsPrincipal, name, payrollRead));
+	}
+
+	private async Task<bool> CheckPrincipalAsync(ClaimsPrincipal? claimsPrincipal, string name, bool payrollRead)
+	{
 		var denied = TryGetUserId(claimsPrincipal, out var deniedUser) &&
 			!await _admins.IsAdminAsync(deniedUser) &&
 			(await _denies.GetDeniedAsync(deniedUser)).Contains(name);
@@ -214,7 +223,13 @@ public class ShikshaMitraPermissionChecker : PermissionChecker, IPermissionCheck
 		IsGrantedInBatchAsync(names, permissionNames => base.IsGrantedAsync(claimsPrincipal, permissionNames),
 			TryGetUserId(claimsPrincipal, out var userId) ? userId : null);
 
-	private async Task<MultiplePermissionGrantResult> IsGrantedInBatchAsync(
+	private Task<MultiplePermissionGrantResult> IsGrantedInBatchAsync(
+		string[] names,
+		Func<string[], Task<MultiplePermissionGrantResult>> checkBasePermissions,
+		Guid? userId) =>
+		_admins.WithPermissionRolesAsync(userId, () => CheckBatchAsync(names, checkBasePermissions, userId));
+
+	private async Task<MultiplePermissionGrantResult> CheckBatchAsync(
 		string[] names,
 		Func<string[], Task<MultiplePermissionGrantResult>> checkBasePermissions,
 		Guid? userId)

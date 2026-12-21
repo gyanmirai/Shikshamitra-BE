@@ -32,16 +32,19 @@ public class StudentPortalTokenController : TokenController
 
 	protected override async Task<IActionResult> HandleShouldChangePasswordOnNextLoginAsync(OpenIddictRequest request, IdentityUser user, string currentPassword)
 	{
-		if (!await PortalLogin.IsPortalUserAsync(user)) return await base.HandleShouldChangePasswordOnNextLoginAsync(request, user, currentPassword);
-		// The stock handler returns a password-change token on a NotAllowed result.
-		// Require proof of the mailed temporary secret before issuing that token.
-		if (await UserManager.IsLockedOutAsync(user) || !await PortalLogin.CanAccessAsync(user)) return Deny();
+		var isPortalUser = await PortalLogin.IsPortalUserAsync(user);
+		if (await UserManager.IsLockedOutAsync(user) || (isPortalUser && !await PortalLogin.CanAccessAsync(user))) return Deny();
 		if (!await UserManager.CheckPasswordAsync(user, currentPassword))
 		{
 			await UserManager.AccessFailedAsync(user);
 			return Deny();
 		}
 		await UserManager.ResetAccessFailedCountAsync(user);
+		if (!isPortalUser) return Forbid(new AuthenticationProperties(new Dictionary<string, string?>
+		{
+			[OpenIddictServerAspNetCoreConstants.Properties.Error] = OpenIddictConstants.Errors.InvalidGrant,
+			[OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = "PASSWORD_CHANGE_REQUIRED"
+		}), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 		verifiedTemporaryUserId = user.Id;
 		return await base.HandleShouldChangePasswordOnNextLoginAsync(request, user, currentPassword);
 	}

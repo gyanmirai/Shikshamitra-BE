@@ -123,7 +123,7 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 
 					<div class='credentials'>
 						<p><span class='label'>Username:</span> <span class='value'>{encodedUsername}</span></p>
-						<p><span class='label'>Password:</span> <span class='value'>{encodedPassword}</span></p>
+						<p><span class='label'>Temporary password:</span> <span class='value'>{encodedPassword}</span></p>
 						{schoolDetails}
 					</div>
 					<p><a href='{encodedLoginUrl}' style='display:inline-block;padding:12px 18px;background-color:#2c3e50;color:#ffffff;border-radius:4px;font-weight:bold;'>Login to ShikshaMitra</a></p>
@@ -132,13 +132,13 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 
 					<div class='warning'>
 						<strong>⚠️ Important Security Notice:</strong>
-						<p>Please keep your credentials secure and confidential. We recommend that you change your password on your first login. Never share your credentials with anyone.</p>
+						<p>Keep your credentials confidential. You must set your own password before accessing your account. Use Forgot password on the login page to receive a secure reset link.</p>
 					</div>
 
 					<p><strong>Next Steps:</strong></p>
 					<ol>
-						<li>Log in to ShikshaMitra with your credentials</li>
-						<li>Update your password immediately</li>
+						<li>Open ShikshaMitra and choose Forgot password</li>
+						<li>Set your new password using the reset link, then sign in</li>
 						<li>Contact HR if you need any assistance</li>
 					</ol>
 

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -31,13 +32,14 @@ public class EmployeePersonalInfoUserAccountCreator(
 		}
 
 		var username = input.Email!;
-		var password = BuildInitialPassword(username, input.MobileNo);
+		var password = BuildInitialPassword();
 
 		var user = new IdentityUser(guidGenerator.Create(), username, input.Email, currentTenant.Id);
 		user.Name = input.FirstName;
 		user.Surname = input.LastName;
 		user.SetEmailConfirmed(true);
 		user.SetPhoneNumber(input.MobileNo, false);
+		user.SetShouldChangePasswordOnNextLogin(true);
 
 		var userCreateResult = await userManager.CreateAsync(user, password);
 		if (!userCreateResult.Succeeded)
@@ -50,11 +52,9 @@ public class EmployeePersonalInfoUserAccountCreator(
 		return new EmployeePersonalInfoUserAccount(user, username, password);
 	}
 
-	private static string BuildInitialPassword(string username, string mobileNo)
+	internal static string BuildInitialPassword()
 	{
-		var last4Digits = mobileNo[^4..];
-		var capitalizedUsername = char.ToUpper(username[0]) + username[1..];
-		return $"{capitalizedUsername}@{last4Digits}";
+		return $"Aa1!{Convert.ToHexString(RandomNumberGenerator.GetBytes(16))}";
 	}
 
 	public async Task DeleteAfterEmployeeCreationFailureAsync(IdentityUser user, string email)

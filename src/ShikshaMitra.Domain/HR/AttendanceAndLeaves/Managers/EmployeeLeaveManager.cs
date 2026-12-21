@@ -72,9 +72,9 @@ public class EmployeeLeaveManager(IEmployeeLeaveRepository employeeLeaveReposito
 		EmployeeLeave employeeLeave,
 		LeavePaidType paidType,
 		decimal approvedLeaveUnits,
-		HalfDayLeaveWindowResolver.Window? approvedWindow = null)
+		HalfDayLeaveWindowResolver.Window? approvedWindow = null, string? remarks = null)
 	{
-		employeeLeave.RecordApproval(paidType, approvedLeaveUnits, approvedWindow);
+		employeeLeave.RecordApproval(paidType, approvedLeaveUnits, approvedWindow, remarks);
 		return await employeeLeaveRepository.UpdateAsync(employeeLeave);
 	}
 

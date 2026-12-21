@@ -39,7 +39,7 @@ public partial class HrReportingDataReader(
 			ActiveOnOrAfter = dataset == "attendance" ? p.FromDate : null,
 			JoinedOnOrBefore = dataset == "attendance" ? p.ToDate : null,
 			TreatNullStatusAsActive = true,
-			IncludeUnassignedEmployeesWhenAcademicYearScoped = dataset == "attendance" && p.AcademicYearId.HasValue && !p.EducationMediumStageId.HasValue
+			IncludeUnassignedEmployeesWhenAcademicYearScoped = (dataset is "attendance" or "leave" or "leave_balances") && p.AcademicYearId.HasValue && !p.EducationMediumStageId.HasValue
 		});
 		if (p.EmployeeIds.Count > 0) { var ids = p.EmployeeIds.ToArray(); employees = employees.Where(x => Enumerable.Contains(ids, x.Id)); }
 		if (p.Departments.Count > 0) { var departments = p.Departments.ToArray(); employees = employees.Where(x => x.Department != null && Enumerable.Contains(departments, x.Department)); }

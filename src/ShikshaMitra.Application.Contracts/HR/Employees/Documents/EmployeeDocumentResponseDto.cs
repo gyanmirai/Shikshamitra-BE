@@ -12,6 +12,7 @@ public class EmployeeDocumentChecklistItemDto
 	public List<int> DocumentTypes { get; set; } = [];
 	public string DocType { get; set; } = "";
 	public string StatusVal { get; set; } = "Not Uploaded";
+	public bool IsUnclassified { get; set; }
 	public EmployeeDocumentResponseDto? UploadedDoc { get; set; }
 }
 

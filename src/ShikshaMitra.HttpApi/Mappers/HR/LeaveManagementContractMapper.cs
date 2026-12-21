@@ -9,6 +9,7 @@ public static class LeaveManagementContractMapper
 	{
 		return new LeaveManagementItemResponse
 		{
+			AppliedDate = dto.AppliedDate,
 			Id = dto.Id,
 			PublicId = dto.PublicId,
 			EmployeeId = dto.EmployeeId,
@@ -53,6 +54,7 @@ public static class LeaveManagementContractMapper
 	{
 		return new LeaveRequestDetailsResponse
 		{
+			AppliedDate = dto.AppliedDate,
 			Id = dto.Id,
 			PublicId = dto.PublicId,
 			MediumStageId = dto.MediumStageId,

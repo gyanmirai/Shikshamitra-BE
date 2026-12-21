@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Policies;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 
@@ -32,6 +33,7 @@ public interface ILeaveManagementAppService
 
 	Task<LeaveBalanceListDto> GetBalancesAsync(Guid academicYearId, Guid? forEmployeeId);
 	Task<LeaveBalanceListDto> GetMyBalancesAsync(Guid academicYearId);
+	Task<EffectiveLeavePolicyDto?> GetMyEffectiveLeavePolicyAsync(Guid academicYearId, DateTime date);
 
 	Task<LeaveManagementCalendarResultDto> GetCalendarAsync(LeaveManagementCalendarInput input);
 

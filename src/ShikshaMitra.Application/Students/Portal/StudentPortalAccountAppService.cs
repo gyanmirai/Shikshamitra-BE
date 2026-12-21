@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 using ShikshaMitra.Students.StudentEnrollments.Onboarding;
+using ShikshaMitra.HR.Employees;
 using Volo.Abp;
 using Volo.Abp.Account;
 using Volo.Abp.Account.Emailing;
@@ -39,7 +40,16 @@ public class StudentPortalAccountAppService(
 		// ABP validates the protected, expiring reset token and password policy first.
 		// A failed or replayed token never confirms a mailbox or grants access.
 		await base.ResetPasswordAsync(input);
-		if (!firstPortalSetup) return;
+		if (!firstPortalSetup)
+		{
+			if (user != null && user.ShouldChangePasswordOnNextLogin && user.IsActive && user.TenantId == CurrentTenant.Id &&
+				await LazyServiceProvider.LazyGetRequiredService<IEmployeeRepository>().AnyAsync(employee => employee.UserId == user.Id))
+			{
+				user.SetShouldChangePasswordOnNextLogin(false);
+				(await UserManager.UpdateAsync(user)).CheckErrors();
+			}
+			return;
+		}
 		var roles = await UserManager.GetRolesAsync(user!);
 		if (roles.Count != 1 || roles[0] is not ("Student" or "Parent")) return;
 		user!.SetEmailConfirmed(true);

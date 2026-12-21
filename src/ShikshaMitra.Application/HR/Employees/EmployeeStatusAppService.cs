@@ -59,6 +59,10 @@ public class EmployeeStatusAppService(
 			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
 
 		var effectiveDate = NormalizeStatusEffectiveDate(input.EmployeeStatusType, input.EffectiveDate);
+		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
+			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+		if (effectiveDate > today)
+			throw new BusinessException(HRErrorCodes.EmployeeStatusFutureEffectiveDate);
 
 		if (employee.EmployeeStatusType == input.EmployeeStatusType &&
 		    employee.StatusEffectiveDate == effectiveDate)

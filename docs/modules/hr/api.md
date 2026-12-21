@@ -235,6 +235,10 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Leave policies | `/api/leave-policies`, `/api/hr-leave-types` | `HR.AttendanceAndLeave.Setting.LeavePolicy.*` |
 | Leave management | `/api/leave-management*` | `HR.AttendanceAndLeave.LeaveManagement.*` |
 
+`GET /api/leave-management/my/effective-policy?academicYearId={id}&date={date}` resolves the authenticated staff member's effective leave policy using the self-service employee identity. The response contains only the applicable leave policy and its active rules. It does not grant policy administration access or accept another employee ID.
+Leave list and detail responses include `appliedDate` and the organization resolved for the employee. Approval remarks and rejection reasons are persisted independently.
+Employee-wise attendance uses the confirmed attendance facts, approved leave, applicable holidays and unmarked dates. A school-wide reader may read an authorized tenant employee's attendance without requiring an academic-stage assignment. Explicit stage filters and restricted-reader scope checks still apply.
+
 Manual attendance reads require `HR.AttendanceAndLeave.MarkAttendance.View`, saves require `.Add`, and day lock or unlock requires `.Delete`.
 Tenant and user-scope checks remain mandatory in addition to these endpoint permissions.
 Manual attendance saves, CSV confirmation, and automated attendance ingestion return HTTP 409 with `HR:Attendance:020316` if any requested staff member has a locked payroll snapshot or an issued payslip for the attendance month.
@@ -324,6 +328,9 @@ Payroll APIs manage setup, preview, review, lock, and salary slips:
 | Durable payroll previews | `/api/payroll/run/previews*` | `HR.PayrollManagement.RunPayroll.View` | Additive migration and integration verification pending |
 | Salary slips | `/api/payroll/salary-slips` | `HR.PayrollManagement.GenerateSalarySlip.*` | Implemented |
 | Payroll attendance imports | `/api/payroll/attendance-imports*` | `HR.PayrollManagement.RunPayroll.View` | Implemented |
+
+`GET /api/payroll/run/adjustments/earning-options` requires Run Payroll Adjustments permission and returns active tenant earning-component IDs and names. Manual adjustment requests can provide the optional `earningComponentId` to use that configured component's statutory treatment. The server validates the active same-tenant component before storing the adjustment, and preview and issuance use the same ID.
+The full payroll register returns `readiness.payslipSchoolDetailsReady` and blocks lock readiness when the required payslip settings or institute address are missing. Finalization independently revalidates school details.
 
 PF and professional-tax application services enforce their existing View, Add and Delete actions for direct calls as well as HTTP requests; Add does not require View.
 Salary-structure application calls retain the same employee ownership/scope and modification checks as their controllers.

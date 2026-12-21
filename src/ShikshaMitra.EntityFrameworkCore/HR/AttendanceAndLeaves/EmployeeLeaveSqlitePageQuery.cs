@@ -88,6 +88,8 @@ internal static class EmployeeLeaveSqlitePageQuery
 		return rows.Where(r =>
 			(r.Description != null && r.Description.Contains(s)) ||
 			r.EmployeeCode.Contains(s) ||
+			($"{r.FirstName} {r.LastName}").Contains(s) ||
+			($"{r.FirstName} {r.MiddleName} {r.LastName}").Contains(s) ||
 			(r.FirstName != null && r.FirstName.Contains(s)) ||
 			(r.LastName != null && r.LastName.Contains(s)) ||
 			(r.MiddleName != null && r.MiddleName.Contains(s)));

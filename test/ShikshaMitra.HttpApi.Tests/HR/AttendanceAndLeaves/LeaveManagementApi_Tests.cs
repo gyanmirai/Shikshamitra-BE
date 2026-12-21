@@ -437,6 +437,8 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.ShouldNotBeNull();
 		detail.Status.ShouldBe("APPROVED");
 		detail.PaidType.ShouldBe("Paid");
+		detail.Remarks.ShouldBe("Approved by admin");
+		detail.AppliedDate.ShouldNotBe(default);
 		detail.ApprovedLeaveUnits.ShouldBeGreaterThan(0m);
 	}
 

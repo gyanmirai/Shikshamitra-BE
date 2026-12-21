@@ -3,8 +3,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.TenantSettings.InitialSetup;
 using ShikshaMitra.TenantSettings.SchoolIdentity;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.TenantManagement;
 
 namespace ShikshaMitra.HR.Payroll.SalarySlips;
@@ -12,8 +14,21 @@ namespace ShikshaMitra.HR.Payroll.SalarySlips;
 public sealed record PayrollDocumentSchool(string Name, string Address);
 
 [RemoteService(false)]
-public class PayrollDocumentSchoolService(ITenantRepository tenants, SchoolIdentityDocumentService identity) : ApplicationService
+public class PayrollDocumentSchoolService(ITenantRepository tenants, SchoolIdentityDocumentService identity,
+	IRepository<PayslipSettings, Guid> settings) : ApplicationService
 {
+	public async Task ApplyReadinessAsync(RunPayrollReadinessSummary summary)
+	{
+		var tenantId = CurrentTenant.Id;
+		var details = tenantId.HasValue ? await ReadAsync() : null;
+		summary.PayslipSchoolDetailsReady = details != null && !string.IsNullOrWhiteSpace(details.Name) &&
+			!string.IsNullOrWhiteSpace(details.Address) && await settings.AnyAsync(x => x.TenantId == tenantId);
+		if (summary.PayslipSchoolDetailsReady == false)
+		{
+			summary.CanLock = false;
+			summary.BlockingIssues.Add("Complete the school identity and payslip settings before finalizing payroll.");
+		}
+	}
 	public async Task<PayrollDocumentSchool> ReadAsync()
 	{
 		var tenantId = CurrentTenant.Id ?? throw new BusinessException(HRErrorCodes.PayslipSchoolDetailsRequired);

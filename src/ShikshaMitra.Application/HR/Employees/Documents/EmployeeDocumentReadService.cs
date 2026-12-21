@@ -36,14 +36,34 @@ public class EmployeeDocumentReadService(
 			.Where(document => document.DocumentNameId.HasValue && Enumerable.Contains(definitionIds, document.DocumentNameId.Value)));
 		var names = definitions.ToDictionary(x => x.Id, x => x.DocumentName);
 		var latest = documents.Where(x => x.DocumentNameId.HasValue).GroupBy(x => x.DocumentNameId!.Value).ToDictionary(x => x.Key, x => x.OrderByDescending(item => item.CreationTime).First());
-		return new(count, definitions.Select(definition => {
+		var items = definitions.Select(definition => {
 			var uploaded = latest.GetValueOrDefault(definition.Id);
 			return new EmployeeDocumentChecklistItemDto {
 				Id = definition.Id, EmployeeId = employeeId, Title = definition.DocumentName, DocumentSize = definition.DocumentSize,
 				DocumentTypes = definition.DocumentTypes.Select(x => (int)x).ToList(), DocType = string.Join(", ", definition.DocumentTypes),
 				StatusVal = uploaded == null ? "Not Uploaded" : "Uploaded", UploadedDoc = uploaded == null ? null : EmployeeDocumentProjection.ToListItem(uploaded, names)
 			};
-		}).ToList());
+		}).ToList();
+		var unclassified = documentQuery.Where(document => !document.DocumentNameId.HasValue);
+		if (!string.IsNullOrWhiteSpace(search))
+		{
+			var term = search.Trim().ToLowerInvariant();
+			unclassified = unclassified.Where(document => document.DocumentName.ToLower().Contains(term));
+		}
+		var unclassifiedCount = await AsyncExecuter.CountAsync(unclassified);
+		if (items.Count < pageSize)
+		{
+			var offset = Math.Max(0, (page - 1) * pageSize - count);
+			var uploads = await AsyncExecuter.ToListAsync(unclassified.OrderBy(document => document.DocumentName)
+				.ThenBy(document => document.Id).Skip(offset).Take(pageSize - items.Count));
+			items.AddRange(uploads.Select(upload => new EmployeeDocumentChecklistItemDto
+			{
+				Id = upload.Id, EmployeeId = employeeId, Title = upload.DocumentName,
+				DocType = upload.ContentType, StatusVal = "Uploaded", IsUnclassified = true,
+				UploadedDoc = EmployeeDocumentProjection.ToListItem(upload, names)
+			}));
+		}
+		return new(count + unclassifiedCount, items);
 	}
 	public async Task<EmployeeDocumentListResponse> GetDocumentListAsync(Guid employeeId, int page, int pageSize, string? search)
 	{

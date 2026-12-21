@@ -13,12 +13,14 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 [RemoteService(false)]
 public class AttendanceTrackingEmployeeWiseReader(
 	IEmployeeAttendanceRepository attendanceRepository,
-	IEmployeeLeaveRepository leaveRepository)
+	IEmployeeLeaveRepository leaveRepository,
+	AttendanceRegisterLookupReader calendarReader)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<AttendanceEmployeeWiseResponse> GetEmployeeWiseAsync(
 		GetAttendanceEmployeeWiseInput input,
-		IReadOnlyCollection<Guid> educationMediumStageIds)
+		IReadOnlyCollection<Guid> educationMediumStageIds,
+		bool includeUnassigned = false)
 	{
 		var startDate = AttendanceTrackingFormatting.ParseDate(input.StartDate);
 		var endDate = AttendanceTrackingFormatting.ParseDate(input.EndDate);
@@ -44,38 +46,46 @@ public class AttendanceTrackingEmployeeWiseReader(
 			.Where(a => a.EmployeeId == input.EmployeeId &&
 			            a.AttendanceDate >= startDateOnly &&
 			            a.AttendanceDate <= endDateOnly);
-		if (educationMediumStageIds.Count > 0)
+		if (educationMediumStageIds.Count > 0 || input.AcademicYearId.HasValue)
 		{
 			scopedAttendanceQuery = scopedAttendanceQuery.Where(a =>
-				a.EducationMediumStageId.HasValue &&
-				educationMediumStageIds.Contains(a.EducationMediumStageId.Value));
+				(includeUnassigned && !a.EducationMediumStageId.HasValue) ||
+				(a.EducationMediumStageId.HasValue && educationMediumStageIds.Contains(a.EducationMediumStageId.Value)));
 		}
 
 		var attendanceRecords = await AsyncExecuter.ToListAsync(
 			scopedAttendanceQuery.OrderBy(a => a.AttendanceDate));
 
-		var startDateTime = new DateTimeOffset(startDate.Date, TimeSpan.Zero);
-		var endDateTime = new DateTimeOffset(endDate.Date.AddDays(1).AddTicks(-1), TimeSpan.Zero);
-
-		var rejectedLeaves = (await AsyncExecuter.ToListAsync(
+		var leaves = await AsyncExecuter.ToListAsync(
 			leaveQuery
 				.Where(l =>
 					l.EmployeeId == input.EmployeeId &&
-					l.Status == EmployeeLeaveStatusType.Rejected)))
-			.Where(l => l.StartDate <= endDateTime && l.EndDate >= startDateTime)
-			.ToList();
+					(l.Status == EmployeeLeaveStatusType.Rejected || l.Status == EmployeeLeaveStatusType.Approved) &&
+					l.StartDateOnly <= endDateOnly && l.EndDateOnly >= startDateOnly));
 
 		var items = new List<AttendanceEmployeeWiseItem>();
 		var summary = new AttendanceSummary();
+		var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Clock.Now.ToUniversalTime(),
+			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
+		var dates = Enumerable.Range(0, (endDate - startDate).Days + 1).Select(i => startDateOnly.AddDays(i));
+		var calendar = await calendarReader.BuildEmployeeCalendarLookupAsync([input.EmployeeId], dates, holidaysOnly: true);
 
 		for (var date = startDate; date <= endDate; date = date.AddDays(1))
 		{
 			var dateOnly = DateOnly.FromDateTime(date);
 			var attendance = attendanceRecords.FirstOrDefault(a => a.AttendanceDate == dateOnly);
-			var hasRejectedLeave = rejectedLeaves.Any(l =>
-				l.StartDate.Date <= date.Date && l.EndDate.Date >= date.Date);
-
-			var status = AttendanceTrackingFormatting.ResolveEmployeeWiseStatus(attendance, hasRejectedLeave, summary);
+			var hasRejectedLeave = leaves.Any(l => l.Status == EmployeeLeaveStatusType.Rejected &&
+				l.StartDateOnly <= dateOnly && l.EndDateOnly >= dateOnly);
+			var approvedLeave = leaves.FirstOrDefault(l => l.Status == EmployeeLeaveStatusType.Approved &&
+				l.StartDateOnly <= dateOnly && l.EndDateOnly >= dateOnly);
+			var calendarDay = calendar.GetValueOrDefault((input.EmployeeId, dateOnly));
+			var status = calendarDay.Holiday != null ? AttendanceTrackingStatus.Holiday
+				: approvedLeave is { HalfDay: false } ? AttendanceTrackingStatus.ApprovedLeave
+				: dateOnly > today ? AttendanceTrackingStatus.NotMarked
+				: attendance != null ? AttendanceTrackingFormatting.ResolveEmployeeWiseStatus(attendance, false, summary)
+				: approvedLeave != null ? AttendanceTrackingStatus.ApprovedLeave
+				: AttendanceTrackingFormatting.ResolveEmployeeWiseStatus(null, hasRejectedLeave, summary);
+			if (status == AttendanceTrackingStatus.ApprovedLeave) summary.ApprovedLeave++;
 			var isoDate = AttendanceTrackingFormatting.BuildDateIsoString(date, attendance?.TimeIn?.Offset);
 			if (input.Status.HasValue && status != input.Status.Value)
 			{
@@ -89,7 +99,7 @@ public class AttendanceTrackingEmployeeWiseReader(
 				InTime = attendance?.TimeIn?.ToString("o"),
 				OutTime = attendance?.TimeOut?.ToString("o"),
 				HoursWorked = AttendanceTrackingFormatting.CalculateHoursWorked(attendance?.TimeIn, attendance?.TimeOut),
-				Description = hasRejectedLeave ? "Leave Rejected" : null,
+				Description = calendarDay.Holiday?.Name ?? (status == AttendanceTrackingStatus.ApprovedLeave ? "Leave Approved" : status == AttendanceTrackingStatus.RejectedLeave ? "Leave Rejected" : attendance?.Remarks),
 				Status = status
 			};
 

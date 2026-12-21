@@ -1087,6 +1087,7 @@
         "HR:Employee:010031": "This Aadhaar number is already assigned to another staff member. Check the number and the existing staff record.",
         "HR:Employee:010032": "This staff member is a reporting manager for {ActiveDirectReportCount} active staff members. Reassign them before changing status.",
         "HR:Employee:010033": "Effective date is required when changing a staff member to inactive, left, or retired.",
+        "HR:Employee:010044": "Effective date must be today or earlier.",
         "HR:Employee:010034": "Use the controlled account email change to update a staff member's email.",
         "HR:Employee:010409": "A staff member or open onboarding application already uses this email address.",
         "HR:Leave:020001": "Invalid month value.",

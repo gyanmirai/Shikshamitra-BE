@@ -3,8 +3,11 @@ using FluentValidation;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
+public sealed record PayrollAdjustmentEarningOption(Guid Id, string Name);
+
 public class PayrollAdjustmentDto
 {
+	public Guid? EarningComponentId { get; set; }
 	public Guid Id { get; set; }
 	public string MonthYear { get; set; } = string.Empty;
 	public Guid EmployeeId { get; set; }
@@ -22,6 +25,7 @@ public class PayrollAdjustmentDto
 
 public class PayrollAdjustmentRequest
 {
+	public Guid? EarningComponentId { get; set; }
 	public string Month { get; set; } = string.Empty;
 	public Guid? AcademicYearId { get; set; }
 	public Guid EmployeeId { get; set; }

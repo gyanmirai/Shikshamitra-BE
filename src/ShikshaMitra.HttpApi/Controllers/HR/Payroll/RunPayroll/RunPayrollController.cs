@@ -120,6 +120,11 @@ public class RunPayrollController : AbpControllerBase
 		return await _runPayrollAppService.CreateAdjustmentAsync(request);
 	}
 
+	[HttpGet("adjustments/earning-options")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
+	public Task<List<PayrollAdjustmentEarningOption>> GetAdjustmentEarningOptionsAsync() =>
+		_runPayrollAppService.GetAdjustmentEarningOptionsAsync();
+
 	[HttpPut("adjustments/{id:guid}")]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_RunPayroll.Adjustments)]
 	[ProducesResponseType(typeof(PayrollAdjustmentDto), StatusCodes.Status200OK)]

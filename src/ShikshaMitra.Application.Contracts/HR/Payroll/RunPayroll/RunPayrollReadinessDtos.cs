@@ -8,6 +8,7 @@ public class RunPayrollReadinessSummary
 	public string Month { get; set; } = string.Empty;
 	public bool CanPreview { get; set; }
 	public bool CanLock { get; set; }
+	public bool? PayslipSchoolDetailsReady { get; set; }
 	public int EmployeeCount { get; set; }
 	public int SnapshotCount { get; set; }
 	public int ReviewedCount { get; set; }

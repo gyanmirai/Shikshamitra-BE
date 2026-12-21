@@ -59,7 +59,6 @@ public partial class EmployeeApplicationAppService
 			ApplyWorkAssignment(application, await workAssignmentValidator.ValidateAsync(assignment));
 		}
 
-		await EnsureFinalizationPolicyOverrideAsync(input.PersonalInfo);
 
 		var isTeachingEmployee = input.PersonalInfo.EmployeeGroup == EmployeeGroupType.Teaching;
 		if (isTeachingEmployee)
@@ -82,6 +81,7 @@ public partial class EmployeeApplicationAppService
 			input.PersonalInfo,
 			photoFileName,
 			photoContent);
+		await EnsureFinalizationPolicyOverrideAsync(input.PersonalInfo, employee.Id);
 
 		if (isTeachingEmployee)
 		{

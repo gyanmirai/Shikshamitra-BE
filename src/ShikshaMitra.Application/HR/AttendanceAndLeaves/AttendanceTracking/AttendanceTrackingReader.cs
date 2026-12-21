@@ -1,4 +1,5 @@
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceTracking;
+using ShikshaMitra.HR.Employees;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -28,6 +29,7 @@ public class AttendanceTrackingReader(
 			input.EmployeeId,
 			input.EducationMediumStageId,
 			input.AcademicYearId);
-		return await employeeWiseReader.GetEmployeeWiseAsync(input, stageIds);
+		var includeUnassigned = !input.EducationMediumStageId.HasValue && HrUserScopeAccess.HasHrWideAccess(scope);
+		return await employeeWiseReader.GetEmployeeWiseAsync(input, stageIds, includeUnassigned);
 	}
 }

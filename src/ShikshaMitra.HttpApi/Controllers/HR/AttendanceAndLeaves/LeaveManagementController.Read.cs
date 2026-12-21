@@ -4,11 +4,17 @@ using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using System;
 using System.ComponentModel.DataAnnotations;
 using System.Threading.Tasks;
+using ShikshaMitra.HR.Policies;
 
 namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
 public partial class LeaveManagementController
 {
+	[HttpGet("my/effective-policy")]
+	public Task<EffectiveLeavePolicyDto?> GetMyEffectiveLeavePolicyAsync(
+		[FromQuery, Required] Guid academicYearId, [FromQuery, Required] DateTime date) =>
+		_leaveManagementAppService.GetMyEffectiveLeavePolicyAsync(academicYearId, date);
+
 	[HttpGet("half-day-capability")]
 	public Task<LeaveHalfDayCapabilityDto> GetHalfDayCapabilityAsync([FromQuery, Required] Guid employeeId) =>
 		_leaveManagementAppService.GetHalfDayCapabilityAsync(employeeId, selfService: false);

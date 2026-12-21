@@ -19,6 +19,7 @@ public interface IRunPayrollAppService : IApplicationService
 	Task<PayrollLockResponse> UnmarkReviewedAsync(PayrollRunReviewRequest request);
 
 	Task<List<PayrollAdjustmentDto>> GetAdjustmentsAsync(string month, Guid? employeeId = null, Guid? academicYearId = null);
+	Task<List<PayrollAdjustmentEarningOption>> GetAdjustmentEarningOptionsAsync();
 
 	Task<PayrollAdjustmentDto> CreateAdjustmentAsync(PayrollAdjustmentRequest request);
 

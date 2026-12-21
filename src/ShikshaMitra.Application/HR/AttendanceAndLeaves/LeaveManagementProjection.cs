@@ -35,6 +35,7 @@ internal sealed class LeaveManagementPageRow
 	public required decimal ApprovedLeaveUnits { get; init; }
 	public required string? Description { get; init; }
 	public required string? RejectionReason { get; init; }
+	public string? ApprovalRemarks { get; init; }
 	public required EmployeeLeaveStatusType Status { get; init; }
 	public required bool HasAttachment { get; init; }
 }
@@ -69,6 +70,7 @@ internal static class LeaveManagementProjection
 			ApprovedLeaveUnits = x.ApprovedLeaveUnits,
 			Description = x.Description,
 			RejectionReason = x.RejectionReason,
+			ApprovalRemarks = x.ApprovalRemarks,
 			Status = x.Status,
 			HasAttachment = x.Attachment != null
 		};
@@ -94,9 +96,9 @@ internal static class LeaveManagementProjection
 			HalfDay = leave.HalfDay,
 			HalfDaySession = leave.HalfDaySession,
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
-			MediumStageName = leave.AcademicYearName ?? "",
+			MediumStageName = string.Empty,
 			Description = leave.Description ?? "",
-			Remarks = leave.RejectionReason,
+			Remarks = leave.RejectionReason ?? leave.ApprovalRemarks,
 			Status = ToApiStatus(leave.Status)
 		}, leave);
 
@@ -138,10 +140,11 @@ internal static class LeaveManagementProjection
 		LeaveManagementUnits units) =>
 		WithShiftCoverage(new LeaveRequestDetailsDto
 		{
+			AppliedDate = leave.CreationTime,
 			Id = leave.Id,
 			PublicId = leave.PublicId,
-			MediumStageId = leave.AcademicYearId ?? Guid.Empty,
-			MediumStageName = leave.AcademicYearName ?? "",
+			MediumStageId = Guid.Empty,
+			MediumStageName = string.Empty,
 			EmployeeId = leave.EmployeeId,
 			EmployeeName = leave.Employee?.EmployeeNameWithFather ?? "Unknown",
 			EmployeeCode = leave.Employee?.EmployeeCode ?? "Unknown",
@@ -157,7 +160,7 @@ internal static class LeaveManagementProjection
 			ApprovedLeaveUnits = units.ApprovedLeaveUnits,
 			Description = leave.Description ?? "",
 			AttachmentUrl = leave.HasAttachment ? $"/api/leave-management/{leave.Id}/attachment" : null,
-			Remarks = leave.RejectionReason,
+			Remarks = leave.RejectionReason ?? leave.ApprovalRemarks,
 			Status = ToApiStatus(leave.Status)
 		}, leave);
 

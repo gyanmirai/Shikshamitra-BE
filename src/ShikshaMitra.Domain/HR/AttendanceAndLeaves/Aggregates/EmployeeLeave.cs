@@ -38,6 +38,7 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public decimal ApprovedLeaveUnits { get; private set; }
 	public string? Description { get; private set; }
 	public string? RejectionReason { get; private set; }
+	public string? ApprovalRemarks { get; private set; }
 	public Employee? Employee { get; private set; }
 	public LeavePolicy? LeavePolicy { get; private set; }
 	public LeavePolicyRule? LeavePolicyRule { get; private set; }
@@ -102,7 +103,7 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		return this;
 	}
 
-	internal void RecordApproval(LeavePaidType paidType, decimal approvedLeaveUnits, HalfDayLeaveWindowResolver.Window? window)
+	internal void RecordApproval(LeavePaidType paidType, decimal approvedLeaveUnits, HalfDayLeaveWindowResolver.Window? window, string? remarks = null)
 	{
 		if (ShiftHalf.HasValue != (window is not null))
 			throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
@@ -113,6 +114,7 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 		SetApprovalPayrollSnapshot(paidType, approvedLeaveUnits);
 		UpdateLeaveStatus(EmployeeLeaveStatusType.Approved, null);
+		ApprovalRemarks = string.IsNullOrWhiteSpace(remarks) ? null : remarks.Trim();
 	}
 
 	private void SetApprovedShiftWindow(HalfDayLeaveWindowResolver.Window window)

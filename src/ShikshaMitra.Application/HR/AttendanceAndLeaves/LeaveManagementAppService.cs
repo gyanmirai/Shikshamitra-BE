@@ -5,6 +5,7 @@ using System;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using ShikshaMitra.HR.Policies;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -18,7 +19,8 @@ public class LeaveManagementAppService(
 	LeaveRequestActionWorkflow actionWorkflow,
 	LeaveAttachmentReader attachmentReader,
 	LeaveManagementExportService exportService,
-	LeaveShiftCoverageService shiftCoverage)
+	LeaveShiftCoverageService shiftCoverage,
+	HrPolicyResolver policyResolver)
 	: ApplicationService, ILeaveManagementAppService
 {
 	public Task<PagedLeaveManagementResultDto> GetListAsync(LeaveManagementGetListInput input) =>
@@ -86,6 +88,13 @@ public class LeaveManagementAppService(
 	{
 		var actorEmployeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
 		return await leaveBalanceReader.GetBalancesAsync(academicYearId, actorEmployeeId);
+	}
+
+	public async Task<EffectiveLeavePolicyDto?> GetMyEffectiveLeavePolicyAsync(Guid academicYearId, DateTime date)
+	{
+		var employeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
+		var resolved = await policyResolver.ResolveAsync(employeeId, date.Date, academicYearId);
+		return HrPolicyAssignmentProjection.ToEffectivePoliciesDto(resolved).LeavePolicy;
 	}
 
 	public Task<LeaveManagementCalendarResultDto> GetCalendarAsync(LeaveManagementCalendarInput input) =>

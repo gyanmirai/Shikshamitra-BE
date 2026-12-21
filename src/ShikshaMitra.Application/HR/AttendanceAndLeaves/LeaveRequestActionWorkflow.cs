@@ -73,7 +73,8 @@ public partial class LeaveRequestActionWorkflow(
 			leave,
 			leaveRule.PaidType,
 			approvedLeaveUnits,
-			approvedWindow);
+			approvedWindow,
+			input?.Remarks);
 		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
 
 		return new LeaveActionResultDto

@@ -10,6 +10,7 @@ public class PayrollAdjustment : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	public Guid? TenantId { get; private set; }
 	public string MonthYear { get; private set; } = string.Empty;
 	public Guid EmployeeId { get; private set; }
+	public Guid? EarningComponentId { get; private set; }
 	public string Name { get; private set; } = string.Empty;
 	public decimal Amount { get; private set; }
 	public bool IsEarning { get; private set; }
@@ -35,13 +36,14 @@ public class PayrollAdjustment : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		string? description = null,
 		string? sourceType = null,
 		Guid? sourceId = null,
-		bool isSystemGenerated = false) : base(id)
+		bool isSystemGenerated = false,
+		Guid? earningComponentId = null) : base(id)
 	{
 		TenantId = tenantId;
 		MonthYear = monthYear;
 		EmployeeId = employeeId;
 		SetSource(sourceType, sourceId, isSystemGenerated);
-		Update(name, amount, isEarning, reason, description);
+		Update(name, amount, isEarning, reason, description, earningComponentId);
 	}
 
 	public void Update(
@@ -49,7 +51,8 @@ public class PayrollAdjustment : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		decimal amount,
 		bool isEarning,
 		string reason,
-		string? description = null)
+		string? description = null,
+		Guid? earningComponentId = null)
 	{
 		if (string.IsNullOrWhiteSpace(name))
 		{
@@ -69,6 +72,7 @@ public class PayrollAdjustment : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		Name = name.Trim();
 		Amount = amount;
 		IsEarning = isEarning;
+		EarningComponentId = isEarning ? earningComponentId : null;
 		Reason = reason.Trim();
 		Description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
 	}

@@ -143,6 +143,10 @@ It must not overwrite manual scope assignments or treat default seeding as autho
 ## Scope, caching, and failures
 
 Resolve current identity, membership, reporting relationships, and assignments from the database.
+The permission checker reuses active database role membership for denial precedence and role-provider checks within one permission evaluation.
+An enclosing explicit batch may supply its existing membership snapshot for the same tenant and unit of work.
+Snapshots follow the evaluating asynchronous flow and expire when its callback exits, including on failure.
+Independent decisions read current membership again, even within one request.
 Reuse resolved scope only within the current request/unit of work.
 Invalidate that local reuse after relevant scope, identity, role, or reporting changes, including inherited reporting results.
 Legacy distributed scope-cache settings are not authorization authority.

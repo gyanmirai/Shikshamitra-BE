@@ -57,7 +57,6 @@ public class EmployeeSearchReader(
 			DateOnly.FromDateTime(Clock.Now.ToUniversalTime()));
 		queryable = await ApplyStandardFilterAsync(queryable, input.StandardId);
 
-		var totalCount = await AsyncExecuter.CountAsync(queryable);
 		var employees = await AsyncExecuter.ToListAsync(queryable
 			.OrderBy(e => e.FirstName)
 			.ThenBy(e => e.LastName)
@@ -65,6 +64,10 @@ public class EmployeeSearchReader(
 			.Skip(input.SkipCount)
 			.Take(input.MaxResultCount)
 			.Select(EmployeeSearchProjection.Summary));
+
+		var totalCount = employees.Count < input.MaxResultCount && (input.SkipCount == 0 || employees.Count > 0)
+			? input.SkipCount + employees.Count
+			: await AsyncExecuter.CountAsync(queryable);
 
 		var effectiveShifts = await shiftResolver.ForDateAsync(employees.Select(x => x.Id), await shiftResolver.TodayAsync());
 		foreach (var employee in employees)

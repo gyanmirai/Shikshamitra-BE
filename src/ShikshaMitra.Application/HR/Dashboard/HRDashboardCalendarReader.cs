@@ -32,22 +32,26 @@ public class HRDashboardCalendarReader(
 		var yearQuery = await yearRepository.GetQueryableAsync();
 		var years = await executer.ToListAsync(yearQuery.Where(x => x.StartDate <= end && x.EndDate >= start));
 		var yearIds = years.Select(x => x.Id).ToList();
-		var groups = new Dictionary<Guid, List<Group>>();
-		foreach (var id in yearIds)
-			groups[id] = await groupRepository.GetListWithDetailsAsync(id);
-		var groupKeys = AttendanceCaptureModeReadLookup.BuildGroupKeysByEmployeeYear(employees, groups);
-		var targets = AttendanceCaptureModeReadLookup.BuildTargetKeys(employees.Select(x => x.Id).ToList(), groupKeys);
+		if (yearIds.Count == 0) return result;
+		var policyQuery = await policyRepository.GetQueryableAsync();
+		var policies = await executer.ToListAsync(policyQuery.Where(x => yearIds.Contains(x.AcademicYearId) && x.Status == HrPolicyStatus.Active));
+		if (policies.Count == 0) return result;
+
+		var employeeKeys = employees.Select(x => x.Id.ToString("D")).ToList();
 		using var tracking = assignmentRepository.DisableTracking();
 		var assignmentQuery = await assignmentRepository.GetQueryableAsync();
 		var assignments = await executer.ToListAsync(assignmentQuery.Where(x =>
-			yearIds.Contains(x.AcademicYearId) && x.IsActive && targets.Contains(x.TargetKey) &&
+			yearIds.Contains(x.AcademicYearId) && x.IsActive &&
+			(x.TargetType == HrPolicyAssignmentTargetType.Group || employeeKeys.Contains(x.TargetKey)) &&
 			x.EffectiveFrom <= end && (!x.EffectiveTo.HasValue || x.EffectiveTo >= start)));
+		var groups = await LoadAssignedGroupsAsync(assignments);
+		var groupKeys = AttendanceCaptureModeReadLookup.BuildGroupKeysByEmployeeYear(employees, groups);
 		var index = new AttendanceAssignmentIndex(assignments, groupKeys);
-		var policyQuery = await policyRepository.GetQueryableAsync();
-		var policies = await executer.ToListAsync(policyQuery.Where(x => yearIds.Contains(x.AcademicYearId) && x.Status == HrPolicyStatus.Active));
+		var activeCalendarIds = policies.Select(x => x.WorkCalendarPolicyId).Distinct().ToList();
 		var calendarsQuery = await calendarRepository.GetQueryableAsync();
 		var calendars = (await executer.ToListAsync(calendarsQuery.Where(x =>
-			yearIds.Contains(x.AcademicYearId) && x.Status == HrPolicyStatus.Active))).ToDictionary(x => x.Id);
+			yearIds.Contains(x.AcademicYearId) && activeCalendarIds.Contains(x.Id) && x.Status == HrPolicyStatus.Active))).ToDictionary(x => x.Id);
+		if (calendars.Count == 0) return result;
 		var calendarIds = calendars.Keys.ToList();
 		var holidayQuery = await holidayRepository.GetQueryableAsync();
 		var holidays = await executer.ToListAsync(holidayQuery.Where(x =>
@@ -83,6 +87,20 @@ public class HRDashboardCalendarReader(
 			}
 		}
 		return result;
+	}
+
+	private async Task<Dictionary<Guid, List<Group>>> LoadAssignedGroupsAsync(List<HrPolicyAssignment> assignments)
+	{
+		var groups = new Dictionary<Guid, List<Group>>();
+		foreach (var year in assignments.Where(x => x.TargetType == HrPolicyAssignmentTargetType.Group)
+			.GroupBy(x => x.AcademicYearId))
+		{
+			var ids = year.Select(x => Guid.TryParseExact(x.TargetKey, "D", out var id) ? id : (Guid?) null)
+				.OfType<Guid>().Distinct().ToArray();
+			if (ids.Length > 0)
+				groups[year.Key] = await groupRepository.GetListWithDetailsAsync(year.Key, audienceGroupIds: ids);
+		}
+		return groups;
 	}
 }
 

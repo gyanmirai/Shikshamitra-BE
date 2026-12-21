@@ -34,9 +34,10 @@ public class EmployeeDirectoryProjection_Tests(ITestOutputHelper output) : Shiks
 		}
 		directorySql.ShouldContain("LIMIT");
 		directorySql.ShouldContain("OFFSET");
-		directorySql.ShouldContain("ShiftName");
-		directorySql.ShouldContain("StartTime");
-		directorySql.ShouldContain("EndTime");
+		// Effective shifts are resolved for the school date after paging.
+		directorySql.ShouldNotContain("HR_WorkShifts");
+		directorySql.ShouldNotContain("StartTime");
+		directorySql.ShouldNotContain("EndTime");
 		directorySql.ShouldContain("Roles");
 		directorySql.ShouldContain("TenantId");
 		directorySql.ShouldContain("IsDeleted");

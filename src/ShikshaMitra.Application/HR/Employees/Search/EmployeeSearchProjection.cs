@@ -29,13 +29,6 @@ public static class EmployeeSearchProjection
 			BloodGroup = employee.BloodGroup,
 			Address = JoinAddressParts(employee.Address1, employee.Address2, employee.Address3),
 			IsTeaching = employee.EmployeeGroup == EmployeeGroupType.Teaching,
-			Shift = employee.Shift != null ? new ShiftInfo
-			{
-				Id = employee.Shift.Id,
-				Name = employee.Shift.ShiftName ?? string.Empty,
-				StartTime = employee.Shift.StartTime.ToString("HH:mm:ss"),
-				EndTime = employee.Shift.EndTime.ToString("HH:mm:ss")
-			} : null,
 			Status = (int)(employee.EmployeeStatusType ?? EmployeeStatusType.Active)
 		};
 

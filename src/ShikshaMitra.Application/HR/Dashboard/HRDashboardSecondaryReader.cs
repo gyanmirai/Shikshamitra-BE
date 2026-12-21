@@ -44,17 +44,26 @@ public class HRDashboardSecondaryReader(
 
 	internal async Task<HRDashboardPayrollCycleDto> ReadPayrollAsync(string month, List<Guid> employeeIds)
 	{
+		if (employeeIds.Count == 0) return new() { Month = month };
 		var query = await payrollRepository.GetQueryableAsync();
-		var rows = await executer.ToListAsync(query.Where(x => x.MonthYear == month && employeeIds.Contains(x.EmployeeId))
-			.Select(x => new { x.IsLocked, x.ReviewStatus, x.CreationTime, x.LastModificationTime }));
+		var summary = await executer.FirstOrDefaultAsync(query
+			.Where(x => x.MonthYear == month && employeeIds.Contains(x.EmployeeId))
+			.GroupBy(x => x.MonthYear)
+			.Select(rows => new
+			{
+				Total = rows.Count(),
+				Reviewed = rows.Count(x => !x.IsLocked && x.ReviewStatus == "REVIEWED"),
+				Locked = rows.Count(x => x.IsLocked),
+				Updated = rows.Max(x => x.LastModificationTime ?? x.CreationTime)
+			}));
+		if (summary == null) return new() { Month = month };
 		return new HRDashboardPayrollCycleDto
 		{
-			Month = month, SavedStaffCount = rows.Count,
-			ReviewedCount = rows.Count(x => !x.IsLocked && x.ReviewStatus == "REVIEWED"),
-			LockedCount = rows.Count(x => x.IsLocked),
-			PendingCount = rows.Count(x => !x.IsLocked && x.ReviewStatus != "REVIEWED"),
-			LastUpdatedAt = rows.Count == 0 ? null :
-				new DateTimeOffset(rows.Max(x => x.LastModificationTime ?? x.CreationTime))
+			Month = month, SavedStaffCount = summary.Total,
+			ReviewedCount = summary.Reviewed,
+			LockedCount = summary.Locked,
+			PendingCount = summary.Total - summary.Locked - summary.Reviewed,
+			LastUpdatedAt = new DateTimeOffset(summary.Updated)
 		};
 	}
 }

@@ -4,10 +4,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.EntityFrameworkCore;
@@ -21,6 +23,65 @@ namespace ShikshaMitra.Security.Permissions;
 
 public partial class PermissionConsistencyApi_Tests
 {
+	[Fact]
+	public async Task Overlapping_role_evaluations_do_not_restore_stale_membership_when_completed_out_of_order()
+	{
+		var (tenantId, userId) = await CreateAdminTargetAsync();
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var admins = services.GetRequiredService<AdminPermissionAccess>();
+		var first = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+		var second = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+		// Start the callbacks in order without parallel operations on one DbContext.
+		var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var a = admins.WithActiveRoleSnapshotAsync([userId], _ => { entered.SetResult(); return first.Task; });
+		await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+		var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		var b = admins.WithActiveRoleSnapshotAsync([userId], _ => { ready.SetResult(); return second.Task; });
+		await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+		first.SetResult(true);
+		await a;
+		second.SetResult(true);
+		await b;
+		var users = services.GetRequiredService<IIdentityUserRepository>();
+		var user = await users.GetAsync(userId);
+		user.Roles.Clear();
+		await users.UpdateAsync(user, autoSave: true);
+		(await admins.IsAdminAsync(userId)).ShouldBeFalse();
+		await uow.CompleteAsync();
+	}
+
+	[Fact]
+	public async Task Role_membership_is_read_once_per_permission_decision_and_refreshed_after_revocation()
+	{
+		var (tenantId, userId) = await CreateAdminTargetAsync();
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(AbpClaimTypes.UserId, userId.ToString())], "test"));
+		using var current = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(principal);
+		IPermissionChecker checker = ActivatorUtilities.CreateInstance<ShikshaMitraPermissionChecker>(services);
+		using (var reads = new SelectCommandCapture("AbpUserRoles", connection: db.Database.GetDbConnection()))
+		{
+			(await checker.IsGrantedAsync(View)).ShouldBeTrue();
+			reads.Commands.Count.ShouldBe(1);
+			(await checker.IsGrantedAsync(principal, View)).ShouldBeTrue();
+			reads.Commands.Count.ShouldBe(2);
+			(await checker.IsGrantedAsync(principal, new[] { View, Edit })).Result[Edit].ShouldBe(PermissionGrantResult.Granted);
+			reads.Commands.Count.ShouldBe(3);
+		}
+		var users = services.GetRequiredService<IIdentityUserRepository>();
+		var user = await users.GetAsync(userId);
+		user.Roles.Clear();
+		await users.UpdateAsync(user, autoSave: true);
+		(await checker.IsGrantedAsync(principal, View)).ShouldBeFalse();
+		await uow.CompleteAsync();
+	}
+
 	[Fact]
 	public async Task Admin_catalogues_are_fully_granted_and_all_write_routes_are_locked()
 	{

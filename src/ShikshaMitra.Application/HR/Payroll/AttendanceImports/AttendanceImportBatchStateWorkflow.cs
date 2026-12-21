@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using ShikshaMitra.HostTenants;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -10,12 +11,14 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 [RemoteService(false)]
 public class AttendanceImportBatchStateWorkflow(
 	IRepository<AttendanceImportBatch, Guid> attendanceImportBatchRepository,
-	AttendanceImportLogAccessService accessService)
+	AttendanceImportLogAccessService accessService,
+	HrAvailabilityWriteGuard availability)
 	: ApplicationService, ITransientDependency
 {
 	public async Task LockBatchAsync(Guid importId)
 	{
 		var batch = await accessService.GetBatchForUpdateAsync(importId, requireWholeBatch: true);
+		await availability.EnsureAvailableUnderFenceAsync();
 		if (batch.IsBatchLocked)
 		{
 			return;
@@ -28,6 +31,7 @@ public class AttendanceImportBatchStateWorkflow(
 	public async Task UnlockBatchAsync(Guid importId)
 	{
 		var batch = await accessService.GetBatchForUpdateAsync(importId, requireWholeBatch: true);
+		await availability.EnsureAvailableUnderFenceAsync();
 		if (!batch.IsBatchLocked)
 		{
 			return;

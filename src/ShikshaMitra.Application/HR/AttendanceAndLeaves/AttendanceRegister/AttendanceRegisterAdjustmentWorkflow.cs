@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
-using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HostTenants;
 using ShikshaMitra.HR.WorkShifts;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -20,7 +20,7 @@ public class AttendanceRegisterAdjustmentWorkflow(
 	AttendanceRegisterSnapshotInvalidator snapshotInvalidator,
 	AttendanceRegisterExistingRowAdjuster existingRowAdjuster,
 	AttendanceRegisterMissingRowCreator missingRowCreator,
-	IPayrollInputRevisionStore payrollFence,
+	HrAvailabilityWriteGuard availability,
 	IEmployeeShiftWriteFence shiftFence)
 	: ApplicationService, ITransientDependency
 {
@@ -58,7 +58,7 @@ public class AttendanceRegisterAdjustmentWorkflow(
 		var changedEmployeeMonths = new HashSet<(Guid EmployeeId, string MonthYear)>();
 		var attendanceQuery = await employeeAttendanceRepository.GetQueryableAsync();
 		var uniqueIds = attendanceIds.Distinct().ToList();
-		await payrollFence.LockAsync();
+		await availability.LockAndEnsureAvailableAsync();
 		var targetIds = await AsyncExecuter.ToListAsync(attendanceQuery.Where(row => uniqueIds.Contains(row.Id)).Select(row => row.EmployeeId));
 		foreach (var employeeId in employeeDates.Select(date => date.EmployeeId).Concat(targetIds).Distinct().OrderBy(id => id))
 			await shiftFence.LockAsync(employeeId);

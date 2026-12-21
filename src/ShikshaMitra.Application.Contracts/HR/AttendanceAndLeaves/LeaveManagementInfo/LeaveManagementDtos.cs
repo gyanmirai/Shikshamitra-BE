@@ -112,7 +112,6 @@ public class LeaveRequestDetailsDto : LeaveShiftCoverageDto
 {
 	public DateTime AppliedDate { get; set; }
 	public bool CanApprove { get; set; }
-	public bool ShiftRelativeHalfDayWritesEnabled { get; set; }
 	public Guid Id { get; set; }
 	public int PublicId { get; set; }
 	public Guid MediumStageId { get; set; }

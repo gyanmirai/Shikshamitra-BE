@@ -23,7 +23,6 @@ public partial class TakeAttendanceEntryWriter
 		IReadOnlyDictionary<Guid, Guid?> employeeStageMap,
 		EmployeeAttendance? existing,
 		IReadOnlyList<ApprovedAttendanceLeaveRow> approvedLeaves,
-		AttendanceRolloutSettings rollout,
 		AttendanceRecordSource? source = null)
 	{
 		var entry = parsedEntry.Entry;
@@ -74,8 +73,22 @@ public partial class TakeAttendanceEntryWriter
 			{
 				desired.TimeIn = parsedEntry.FromImportLog ? parsedEntry.LegacyIn : TakeAttendanceSaveEntryParser.TryParseTime(entry.InTime, dateOnly);
 				desired.TimeOut = parsedEntry.FromImportLog ? parsedEntry.LegacyOut : TakeAttendanceSaveEntryParser.TryParseTime(entry.OutTime, dateOnly);
-				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly, desired.TimeIn, desired.TimeOut,
-					status, parsedEntry.MonthContext);
+				if (!string.IsNullOrWhiteSpace(entry.InTime) || !string.IsNullOrWhiteSpace(entry.OutTime))
+				{
+					var zone = await timeZones.ResolveAsync(existing, null);
+					var arrival = AttendanceSchoolClockParser.ResolveSource(dateOnly, entry.InTime, desired.TimeIn, zone.Zone!);
+					var departure = AttendanceSchoolClockParser.ResolveSource(dateOnly, entry.OutTime, desired.TimeOut, zone.Zone!);
+					AttendancePunchEvidenceRules.Validate(arrival, departure, employee.Id, dateOnly, approvedHalfDay: false);
+					desired.SchoolLocalTimeIn = arrival.SchoolClock;
+					desired.SchoolLocalTimeOut = departure.SchoolClock;
+					desired.ResolvedPunchInUtc = arrival.UtcInstant;
+					desired.ResolvedPunchOutUtc = departure.UtcInstant;
+					desired.CanonicalPunchAdopted = true;
+					desired.AcceptedSchoolTimeZoneId = zone.Key;
+				}
+				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
+					desired.ResolvedPunchInUtc ?? desired.TimeIn, desired.ResolvedPunchOutUtc ?? desired.TimeOut,
+					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;
 			}
@@ -86,7 +99,6 @@ public partial class TakeAttendanceEntryWriter
 			if (statusOnly && !edits.Value.ClearsBoth)
 				throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid);
 
-			var acceptsCanonical = protectedTarget || rollout.CanonicalPunchWritesEnabled;
 			var hasReplacement = edits.Value.In.Operation == AttendancePunchOperation.Replace ||
 				edits.Value.Out.Operation == AttendancePunchOperation.Replace;
 			var zone = protectedTarget || hasReplacement
@@ -116,8 +128,9 @@ public partial class TakeAttendanceEntryWriter
 			}
 			else if (!statusOnly && !(punchIn.IsCanonical && punchOut.IsCanonical && punchOut.SchoolClock <= punchIn.SchoolClock))
 			{
-				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly, desired.TimeIn, desired.TimeOut,
-					status, parsedEntry.MonthContext);
+				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
+					desired.ResolvedPunchInUtc ?? desired.TimeIn, desired.ResolvedPunchOutUtc ?? desired.TimeOut,
+					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;
 			}
@@ -132,7 +145,7 @@ public partial class TakeAttendanceEntryWriter
 			AttendancePunchEvidence ResolveReplacement(AttendancePunchSideEdit edit, string? originalValue)
 			{
 				var resolved = edit.Clock is TimeOnly clock
-					? AttendanceSchoolClockParser.ResolveReplacement(dateOnly, clock, zone.Zone!, acceptsCanonical)
+					? AttendanceSchoolClockParser.ResolveReplacement(dateOnly, clock, zone.Zone!, acceptCanonical: true)
 					: ResolveDatedSide(edit.DatedValue!);
 				return parsedEntry.FromImportLog
 					? resolved with { LegacyValue = AttendanceImportSaveEntryParsing.NormalizeTimeForSave(originalValue, dateOnly) }
@@ -143,7 +156,7 @@ public partial class TakeAttendanceEntryWriter
 			{
 				var resolved = AttendanceSchoolClockParser.ResolveSource(dateOnly, value, null, zone.Zone!);
 				var legacy = new DateTimeOffset(dateOnly.ToDateTime(resolved.SchoolClock!.Value), TimeSpan.Zero);
-				return acceptsCanonical ? resolved with { LegacyValue = legacy } : new AttendancePunchEvidence(legacy, null, null);
+				return resolved with { LegacyValue = legacy };
 			}
 		}
 

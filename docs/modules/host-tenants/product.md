@@ -26,6 +26,9 @@ TL;DR: genuine host identities manage tenants; school users retain their tenant 
 - Updates and status actions require the current concurrency stamp.
 - Login, refresh and subsequent tenant API requests check persisted active status.
 - Repeated requests for the same current status do not create duplicate history.
+- Newly provisioned schools have attendance and employee leave writes available by default.
+- Hosts with tenant view and update grants can pause or resume those writes per school.
+- Availability changes record the previous and new state, revisions, actor, reason and time in the same database transaction.
 
 ## Account bootstrap and upgrades
 

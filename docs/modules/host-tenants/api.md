@@ -22,6 +22,8 @@ TL;DR: these endpoints accept typed details and enforce host identity in the app
 | POST /api/host/tenants | AbpTenantManagement.Tenants.Create |
 | PUT /api/host/tenants/{id} | AbpTenantManagement.Tenants.Update |
 | PUT /api/host/tenants/{id}/status | AbpTenantManagement.Tenants.ManageStatus |
+| GET /api/host/tenants/{id}/hr-availability | AbpTenantManagement.Tenants |
+| PUT /api/host/tenants/{id}/hr-availability | AbpTenantManagement.Tenants and AbpTenantManagement.Tenants.Update |
 
 ## Contracts
 
@@ -32,6 +34,15 @@ Updates include concurrencyStamp and exclude code, credentials and status.
 Status uses isActive, reason and concurrencyStamp.
 Responses exclude credentials and image blobs.
 Creation action auditing is disabled to prevent password parameter logging.
+
+HR availability returns `isAvailable`, `source` and `revision`.
+New schools use `productDefault` with the empty GUID revision.
+Send `isAvailable`, `expectedRevision` and a reason of up to 1,024 characters to change availability.
+Each transition stores a `schoolOverride` and a new revision.
+A same-state update with the current revision returns the existing state.
+Stale availability updates and paused attendance or leave writes return 409.
+A stored state or school database route that prevents resolving availability returns 503.
+Generic tenant creation and updates reject the two reserved storage keys.
 
 List requests use filter, optional isActive, skipCount, maxResultCount and sorting.
 Search filters all matching names/institutes before counting and paging.

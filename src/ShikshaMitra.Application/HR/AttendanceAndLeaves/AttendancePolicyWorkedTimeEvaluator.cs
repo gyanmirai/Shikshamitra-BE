@@ -22,12 +22,13 @@ public sealed record AttendancePolicyEvaluationPunchContext(
 	DateOnly AttendanceDate,
 	DateTimeOffset? TimeIn,
 	TimeOnly? AcceptedHalfArrival = null,
-	TimeOnly? AcceptedExpectedStart = null)
+	TimeOnly? AcceptedExpectedStart = null,
+	TimeOnly? SchoolLocalArrival = null)
 {
 	internal static AttendancePolicyEvaluationPunchContext From(EmployeeAttendance row)
 	{
 		if (row.AcceptedHalfDayLeaveId is null && row.AcceptedHalfDayCaptureMode is null)
-			return new(row.AttendanceDate, row.TimeIn);
+			return new(row.AttendanceDate, row.TimeIn, SchoolLocalArrival: row.SchoolLocalTimeIn);
 		return row.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.Timed &&
 			row.SchoolLocalTimeIn is TimeOnly arrival && row.SchoolLocalTimeOut > arrival &&
 			row.ResolvedPunchInUtc is DateTimeOffset instant && row.ResolvedPunchOutUtc > instant
@@ -37,7 +38,7 @@ public sealed record AttendancePolicyEvaluationPunchContext(
 
 	internal static AttendancePolicyEvaluationPunchContext From(DateOnly date, AttendanceImportedPunchFacts facts)
 	{
-		if (facts.LeaveId is null) return new(date, facts.In.LegacyValue);
+		if (facts.LeaveId is null) return new(date, facts.In.LegacyValue, SchoolLocalArrival: facts.In.SchoolClock);
 		return facts.Mode == AcceptedHalfDayCaptureMode.Timed && facts.In.IsCanonical && facts.Out.IsCanonical
 			? new(date, null, facts.In.SchoolClock, facts.WorkStart)
 			: new(date, null);
@@ -57,7 +58,8 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		DateTimeOffset? timeOut,
 		EmployeeAttendanceStatusType requestedStatus,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? currentMonthPunchContext = null,
-		CancellationToken cancellationToken = default)
+		CancellationToken cancellationToken = default,
+		TimeOnly? schoolLocalArrival = null)
 	{
 		await payrollFence.LockAsync();
 		await shiftFence.LockAsync(employee.Id);
@@ -150,7 +152,8 @@ public class AttendancePolicyWorkedTimeEvaluator(
 			evaluatedStatus,
 			warnings,
 			currentMonthPunchContext,
-			cancellationToken);
+			cancellationToken,
+			schoolLocalArrival);
 
 		AttendancePolicyWorkedTimeWarningBuilder.AddEarlyExitWarning(policy, shift, timeOut.Value, warnings);
 		return new AttendanceWorkedTimeEvaluation(evaluatedStatus, warnings);

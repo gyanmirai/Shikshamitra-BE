@@ -298,7 +298,6 @@ public class PayslipCorrectionEvidenceApi_Tests
 			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
 			var settings = services.GetRequiredService<ISettingManager>();
 			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
-			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, "true", forceToSet: true);
 		});
 
 		async Task InTenantAsync(Func<IServiceProvider, Task> operation)

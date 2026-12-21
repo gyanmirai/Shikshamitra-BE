@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Distributed;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
+using ShikshaMitra.HostTenants;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Caching;
@@ -16,7 +17,7 @@ public class AttendanceImportPreviewWorkflow(
 	IDistributedCache<AttendanceImportPreviewCacheItem> previewCache,
 	AttendanceImportPreviewRowEnricher rowEnricher,
 	AttendanceImportScopeReader scopeReader,
-	HrAttendanceRolloutSettingsReader rolloutSettings,
+	HrAvailabilityWriteGuard availability,
 	AttendanceImportBatchRecorder batchRecorder)
 	: ApplicationService, ITransientDependency
 {
@@ -29,11 +30,11 @@ public class AttendanceImportPreviewWorkflow(
 		var previewRows = rawRows.Select(AttendanceImportPreviewMapper.MapRawToPreviewRow).ToList();
 		AttendanceImportPreviewMapper.EnsureSinglePayrollMonth(previewRows);
 		var monthYear = AttendanceImportPreviewMapper.ResolveInternalPayrollMonthYear(previewRows);
+		var availabilityRevision = await availability.LockAndEnsureAvailableAsync();
 		await batchRecorder.EnsureFileNameIsUniqueForPayrollMonthAsync(fileName, monthYear);
 
 		AttendanceImportPreviewMapper.MarkDuplicateRows(previewRows);
-		var rollout = await rolloutSettings.ReadAsync();
-		await rowEnricher.EnrichAsync(previewRows, scope, rollout);
+		await rowEnricher.EnrichAsync(previewRows, scope);
 
 		var validRows = previewRows.Where(x => x.Errors.Count == 0).ToList();
 
@@ -48,7 +49,7 @@ public class AttendanceImportPreviewWorkflow(
 
 		if (validRows.Count > 0)
 		{
-			previewToken = await CachePreviewAsync(validRows, batchId, rollout);
+			previewToken = await CachePreviewAsync(validRows, batchId, availabilityRevision);
 			previewTokenExpiresAt = Clock.Now.AddMinutes(30);
 		}
 
@@ -94,7 +95,7 @@ public class AttendanceImportPreviewWorkflow(
 		};
 	}
 
-	private async Task<string> CachePreviewAsync(List<AttendanceImportPreviewRow> validRows, Guid importBatchId, AttendanceRolloutSettings rollout)
+	private async Task<string> CachePreviewAsync(List<AttendanceImportPreviewRow> validRows, Guid importBatchId, Guid availabilityRevision)
 	{
 		var userId = CurrentUser.Id
 			?? throw new BusinessException(HRErrorCodes.AttendanceImportPreviewInvalid);
@@ -109,7 +110,7 @@ public class AttendanceImportPreviewWorkflow(
 				UserId = userId,
 				ImportBatchId = importBatchId,
 				Version = AttendanceImportPreviewCacheItem.CurrentVersion,
-				RolloutSettings = rollout,
+				AvailabilityRevision = availabilityRevision,
 				Rows = validRows.Select(x => new AttendanceImportPreviewCacheRow
 				{
 					EmployeeId = x.EmployeeId,

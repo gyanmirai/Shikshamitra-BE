@@ -233,22 +233,78 @@ public class HostTenantApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMi
 		stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 		(await stale.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:AttendanceTimeZoneSettingChanged");
 
-		var rolloutUrl = $"{Url}/{school.Id}/hr-attendance-rollout";
-		var off = new HrAttendanceRolloutPair { CanonicalPunchWritesEnabled = false, ShiftRelativeHalfDayWritesEnabled = false };
-		var blocked = await host.PutAsJsonAsync(rolloutUrl, new UpdateHrAttendanceRolloutInput
+	}
+
+	[Fact]
+	public async Task New_schools_default_to_available_and_only_host_editors_can_pause_one_school()
+	{
+		using var host = await HostAsync();
+		var first = await CreateAsync(host);
+		var second = await CreateAsync(host);
+		var firstUrl = $"{Url}/{first.Id}/hr-availability";
+		var secondUrl = $"{Url}/{second.Id}/hr-availability";
+		var productDefault = new HrAvailabilityDto(true, "productDefault", Guid.Empty);
+		var pause = new UpdateHrAvailabilityInput
 		{
-			Expected = off,
-			Target = off with { CanonicalPunchWritesEnabled = true, ShiftRelativeHalfDayWritesEnabled = true },
-			Reason = "Verify the deployment gate with a synthetic school"
+			IsAvailable = false, ExpectedRevision = Guid.Empty, Reason = "Synthetic launch pause"
+		};
+		using var viewer = HostClient(TenantManagementPermissions.Tenants.Default);
+		(await viewer.GetFromJsonAsync<HrAvailabilityDto>(firstUrl)).ShouldBe(productDefault);
+		(await viewer.PutAsJsonAsync(firstUrl, pause)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var updateOnly = HostClient(TenantManagementPermissions.Tenants.Update);
+		(await updateOnly.GetAsync(firstUrl)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await updateOnly.PutAsJsonAsync(firstUrl, pause)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		using var school = Factory.CreateClient();
+		(await school.GetAsync(firstUrl)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await host.PutAsJsonAsync(firstUrl, new { isAvailable = false, reason = "Missing revision" }))
+			.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+		var generic = new TenantUpdateDto { Name = first.Name, ConcurrencyStamp = first.ConcurrencyStamp };
+		generic.ExtraProperties["InstituteName"] = first.InstituteName;
+		generic.ExtraProperties["Email"] = first.Email;
+		generic.ExtraProperties["ContactNumber"] = first.ContactNumber;
+		generic.ExtraProperties["Address1"] = first.Address1;
+		generic.ExtraProperties["City"] = first.City;
+		generic.ExtraProperties["State"] = first.State;
+		generic.ExtraProperties["Country"] = first.Country;
+		generic.ExtraProperties["PostalCode"] = first.PostalCode;
+		foreach (var key in new[] { HostTenantConsts.HrAvailabilityStateProperty, HostTenantConsts.HrAvailabilityRevisionProperty })
+		{
+			generic.ExtraProperties[key] = false;
+			var rejected = await host.PutAsJsonAsync($"{LegacyUrl}/{first.Id}", generic);
+			(await rejected.Content.ReadAsStringAsync()).ShouldContain(HostTenantConsts.HrAvailabilityReadOnly);
+			generic.ExtraProperties.Remove(key);
+		}
+
+		var update = await host.PutAsJsonAsync(firstUrl, pause);
+		update.StatusCode.ShouldBe(HttpStatusCode.OK, await update.Content.ReadAsStringAsync());
+		var paused = (await update.Content.ReadFromJsonAsync<HrAvailabilityDto>())!;
+		paused.IsAvailable.ShouldBeFalse();
+		paused.Source.ShouldBe("schoolOverride");
+		paused.Revision.ShouldNotBe(Guid.Empty);
+		(await host.GetFromJsonAsync<HrAvailabilityDto>(secondUrl)).ShouldBe(productDefault);
+		(await host.PutAsJsonAsync(firstUrl, pause)).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+		var resume = await host.PutAsJsonAsync(firstUrl, new UpdateHrAvailabilityInput
+		{
+			IsAvailable = true, ExpectedRevision = paused.Revision, Reason = "Synthetic launch resume"
 		});
-		blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-		(await blocked.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:RolloutEnablementDisabled");
-		(await host.PutAsJsonAsync(rolloutUrl, new UpdateHrAttendanceRolloutInput
+		resume.StatusCode.ShouldBe(HttpStatusCode.OK, await resume.Content.ReadAsStringAsync());
+		var resumed = (await resume.Content.ReadFromJsonAsync<HrAvailabilityDto>())!;
+		resumed.IsAvailable.ShouldBeTrue();
+		resumed.Revision.ShouldNotBe(paused.Revision);
+		await InTenantAsync(null, async services =>
 		{
-			Expected = off,
-			Target = off,
-			Reason = "Verify switch-off remains available"
-		})).StatusCode.ShouldBe(HttpStatusCode.OK);
+			var history = await services.GetRequiredService<IRepository<TenantHrAvailabilityChange, Guid>>()
+				.GetListAsync(change => change.TargetTenantId == first.Id);
+			history.Count.ShouldBe(2);
+			var firstChange = history.Single(change => change.Revision == paused.Revision);
+			firstChange.CreatorId.ShouldBe(hostUserId);
+			firstChange.PreviousIsOverride.ShouldBeFalse();
+			firstChange.IsOverride.ShouldBeTrue();
+			firstChange.Reason.ShouldBe(pause.Reason);
+			history.Single(change => change.Revision == resumed.Revision).PreviousRevision.ShouldBe(paused.Revision);
+		});
 	}
 
 	[Fact]

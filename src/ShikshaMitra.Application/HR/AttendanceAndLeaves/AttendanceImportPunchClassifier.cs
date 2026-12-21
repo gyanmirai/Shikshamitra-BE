@@ -24,8 +24,7 @@ public class AttendanceImportPunchClassifier(
 		var policy = (await policies.ResolveAsync(employeeId, date.ToDateTime(TimeOnly.MinValue))).AttendancePolicy;
 		var shift = await shifts.FindAsync(employeeId, date);
 		string? history = null;
-		var clock = facts.Mode == AcceptedHalfDayCaptureMode.Timed ? facts.In.SchoolClock?.ToTimeSpan()
-			: facts.In.LegacyValue?.UtcDateTime.TimeOfDay;
+		var clock = facts.In.SchoolClock?.ToTimeSpan() ?? facts.In.LegacyValue?.UtcDateTime.TimeOfDay;
 		var start = facts.WorkStart ?? shift?.StartTime;
 		if (mode != AttendanceCaptureMode.ManualStatus && facts.In.IsPresent && facts.Out.IsPresent && start.HasValue &&
 			clock.HasValue && (clock.Value - start.Value.ToTimeSpan()).TotalMinutes > policy.GraceTime)
@@ -35,19 +34,18 @@ public class AttendanceImportPunchClassifier(
 
 	internal async Task<AttendanceImportedPunchFacts> ResolveAsync(Guid employeeId, DateOnly date,
 		EmployeeAttendance? previous, IReadOnlyList<ApprovedAttendanceLeaveRow> approved,
-		AttendanceRolloutSettings rollout, AttendanceCaptureMode mode, EmployeeAttendanceStatusType requested,
+		AttendanceCaptureMode mode, EmployeeAttendanceStatusType requested,
 		AttendanceSourcePunch inPunch, AttendanceSourcePunch outPunch,
 		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? context = null)
 	{
 		var marked = approved.Any(leave => leave.HasShiftRelativeEvidence);
 		var protectedAttendance = AttendancePunchEditProtection.HasAcceptedAttendanceEvidence(previous);
 		if (approved.Any(leave => !leave.HalfDay) || marked && approved.Count != 1 ||
-			(rollout.ShiftRelativeHalfDayWritesEnabled || protectedAttendance) && approved.Count > 0 && !marked)
+			approved.Count > 0 && !marked)
 			throw new BusinessException(HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed);
 
 		var statusOnly = mode == AttendanceCaptureMode.ManualStatus;
-		var canonical = protectedAttendance || marked || rollout.CanonicalPunchWritesEnabled;
-		var zone = protectedAttendance || marked || canonical && !statusOnly && (inPunch.IsPresent || outPunch.IsPresent)
+		var zone = protectedAttendance || marked || !statusOnly && (inPunch.IsPresent || outPunch.IsPresent)
 			? await zones.ResolveAsync(previous, marked ? approved[0] : null)
 			: default;
 
@@ -69,7 +67,6 @@ public class AttendanceImportPunchClassifier(
 		AttendancePunchEvidence ReadSide(AttendanceSourcePunch punch)
 		{
 			if (statusOnly || !punch.IsPresent) return default;
-			if (!canonical) return new AttendancePunchEvidence(punch.LegacyValue, null, null);
 			if (punch.FileClock is TimeOnly clock)
 				return AttendanceSchoolClockParser.ResolveReplacement(date, clock, zone.Zone!, acceptCanonical: true)
 					with { LegacyValue = punch.LegacyValue };

@@ -19,15 +19,8 @@ public class LeaveShiftCoverageService(
 	IEmployeeLeaveRepository leaves,
 	IRepository<EmployeeAttendance, Guid> attendance,
 	HrAttendanceTimeZoneStore timeZones,
-	HrAttendanceRolloutSettingsReader rollout,
 	LeaveActorAccessService actors) : ITransientDependency
 {
-	public async Task<LeaveHalfDayCapabilityDto> GetCapabilityAsync(Guid? employeeId, bool selfService)
-	{
-		await actors.ResolveMarkedCreateTargetAsync(employeeId, selfService);
-		return new LeaveHalfDayCapabilityDto(await IsEnabledAsync());
-	}
-
 	public async Task<LeaveHalfDayPreviewDto> GetCreatePreviewAsync(
 		Guid academicYearId, DateOnly date, string selection, Guid? employeeId, bool selfService)
 	{
@@ -37,7 +30,6 @@ public class LeaveShiftCoverageService(
 		if (date < DateOnly.FromDateTime(year.StartDate) || date > DateOnly.FromDateTime(year.EndDate))
 			throw new BusinessException(HRErrorCodes.LeaveDatesOutsideAcademicYear);
 
-		await EnsureEnabledAsync();
 		return ToPreview(await ResolveAsync(targetId, date, ParseHalf(selection)));
 	}
 
@@ -50,7 +42,6 @@ public class LeaveShiftCoverageService(
 		if (leave.Status is not (EmployeeLeaveStatusType.Pending or EmployeeLeaveStatusType.Reviewed))
 			throw new BusinessException(HRErrorCodes.LeaveConflictTerminalState);
 
-		await EnsureEnabledAsync();
 		return ToPreview(await ResolveAsync(leave.EmployeeId, leave.StartDateOnly,
 			leave.ShiftHalf ?? throw new BusinessException(HRErrorCodes.LeaveHalfDayConfirmationRequired)));
 	}
@@ -65,14 +56,6 @@ public class LeaveShiftCoverageService(
 		var approvedHalfDay = approvedLeaves.SingleOrDefault(leave => leave.HasShiftRelativeEvidence);
 		var zone = await timeZones.ResolveAsync(attendanceRow, approvedHalfDay);
 		return HalfDayLeaveWindowResolver.Resolve(assignment, date, half, zone.Zone!, zone.Key);
-	}
-
-	internal async Task<bool> IsEnabledAsync() => (await rollout.ReadAsync()).CanWriteShiftRelativeHalfDays;
-
-	internal async Task EnsureEnabledAsync()
-	{
-		if (!await IsEnabledAsync())
-			throw new BusinessException(HRErrorCodes.LeaveHalfDayWritesDisabled);
 	}
 
 	internal static LeaveShiftHalf ParseHalf(string? selection) => selection switch
@@ -115,5 +98,5 @@ public class LeaveShiftCoverageService(
 		FormatClock(window.Half == LeaveShiftHalf.First ? window.LeaveStart : window.ExpectedWorkStart)!,
 		FormatClock(window.Half == LeaveShiftHalf.Second ? window.LeaveEnd : window.ExpectedWorkEnd)!,
 		FormatClock(window.LeaveStart)!, FormatClock(window.LeaveEnd)!,
-		FormatClock(window.ExpectedWorkStart)!, FormatClock(window.ExpectedWorkEnd)!, true);
+		FormatClock(window.ExpectedWorkStart)!, FormatClock(window.ExpectedWorkEnd)!);
 }

@@ -26,8 +26,6 @@ public class LeaveShiftCoverageDto
 	public string? ApprovedSchoolTimeZoneId { get; set; }
 }
 
-public sealed record LeaveHalfDayCapabilityDto(bool ShiftRelativeHalfDayWritesEnabled);
-
 public sealed record LeaveHalfDayPreviewDto(
 	DateOnly Date,
 	string ShiftHalf,
@@ -37,5 +35,4 @@ public sealed record LeaveHalfDayPreviewDto(
 	string LeaveStart,
 	string LeaveEnd,
 	string ExpectedWorkStart,
-	string ExpectedWorkEnd,
-	bool ShiftRelativeHalfDayWritesEnabled);
+	string ExpectedWorkEnd);

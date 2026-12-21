@@ -3,7 +3,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.Extensions.Configuration;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Auditing;
@@ -27,8 +26,9 @@ namespace ShikshaMitra.HostTenants;
 public class HostTenantAppService(
 	HostIdentityGuard guard, ITenantRepository tenants, ITenantManager tenantManager,
 	IHostTenantQueryRepository query, TenantIdentityInitializer initializer, TenantStatusManager statusManager,
-	IRepository<InstituteSetupProgress, Guid> setupProgress, ISettingManager settings, IConfiguration configuration,
-	IPayrollInputRevisionStore payrollFence, HrAttendanceRolloutSettingsReader attendanceRollout, HrAttendanceTimeZoneStore attendanceTimeZone)
+	IRepository<InstituteSetupProgress, Guid> setupProgress, ISettingManager settings,
+	IPayrollInputRevisionStore payrollFence, HrAttendanceTimeZoneStore attendanceTimeZone,
+	HostTenantHrAvailabilityService hrAvailability)
 	: ShikshaMitraAppService, IHostTenantAppService
 {
 	public async Task<PagedResultDto<HostTenantDto>> GetListAsync(GetHostTenantsInput input)
@@ -88,34 +88,19 @@ public class HostTenantAppService(
 		return Map(tenant);
 	}
 
-	[Audited, UnitOfWork(isTransactional: true)]
-	public async Task<HrAttendanceRolloutPair> UpdateHrAttendanceRolloutAsync(Guid id, UpdateHrAttendanceRolloutInput input)
+	public async Task<HrAvailabilityDto> GetHrAvailabilityAsync(Guid id)
 	{
-		await AuthorizeAsync(TenantManagementPermissions.Tenants.Update);
+		await AuthorizeAsync(TenantManagementPermissions.Tenants.Default);
+		return await hrAvailability.GetAsync(id);
+	}
+
+	[Audited, UnitOfWork(isTransactional: true)]
+	public async Task<HrAvailabilityDto> UpdateHrAvailabilityAsync(Guid id, UpdateHrAvailabilityInput input)
+	{
+		await AuthorizeAsync(TenantManagementPermissions.Tenants.Default);
+		await AuthorizationService.CheckAsync(TenantManagementPermissions.Tenants.Update);
 		Validate(input);
-		await tenants.GetAsync(id);
-		if (input.Target.ShiftRelativeHalfDayWritesEnabled && !input.Target.CanonicalPunchWritesEnabled)
-			throw new BusinessException(HRErrorCodes.AttendanceRolloutSettingsInvalid, "Enable canonical punches before enabling shift-relative half days.");
-
-		using var scope = CurrentTenant.Change(id);
-		await payrollFence.LockAsync();
-		var saved = await attendanceRollout.ReadAsync();
-		var current = new HrAttendanceRolloutPair
-		{
-			CanonicalPunchWritesEnabled = saved.CanonicalPunchWritesEnabled,
-			ShiftRelativeHalfDayWritesEnabled = saved.ShiftRelativeHalfDayWritesEnabled
-		};
-		if (current != input.Expected)
-			throw new BusinessException(HRErrorCodes.AttendanceRolloutSettingsChanged).WithData("current", current);
-
-		var enablesWrites = (!current.CanonicalPunchWritesEnabled && input.Target.CanonicalPunchWritesEnabled) ||
-			(!current.ShiftRelativeHalfDayWritesEnabled && input.Target.ShiftRelativeHalfDayWritesEnabled);
-		if (enablesWrites && !configuration.GetValue<bool>("HR:AttendanceRollout:AllowEnablement"))
-			throw new BusinessException(HRErrorCodes.AttendanceRolloutEnablementDisabled);
-
-		await settings.SetForTenantAsync(id, CanonicalPunchWritesEnabled, input.Target.CanonicalPunchWritesEnabled ? "true" : "false", forceToSet: true);
-		await settings.SetForTenantAsync(id, ShiftRelativeHalfDayWritesEnabled, input.Target.ShiftRelativeHalfDayWritesEnabled ? "true" : "false", forceToSet: true);
-		return input.Target;
+		return await hrAvailability.UpdateAsync(id, input);
 	}
 
 	[Audited, UnitOfWork(isTransactional: true)]

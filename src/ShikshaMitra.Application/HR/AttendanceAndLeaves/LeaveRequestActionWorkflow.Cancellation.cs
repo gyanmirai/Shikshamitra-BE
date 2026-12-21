@@ -39,6 +39,7 @@ public partial class LeaveRequestActionWorkflow
 			}
 		}
 
+		await availability.EnsureAvailableUnderFenceAsync();
 		await employeeLeaveManager.CancelAsync(leave, allowApproved: isApprovedLeaveCancellation);
 		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
 
@@ -58,6 +59,7 @@ public partial class LeaveRequestActionWorkflow
 			throw new BusinessException(HRErrorCodes.LeaveAlreadyCancelled);
 		}
 
+		await availability.EnsureAvailableUnderFenceAsync();
 		await employeeLeaveManager.CancelAsync(leave);
 		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
 		return new LeaveRequestDeleteDto { Id = leave.Id };

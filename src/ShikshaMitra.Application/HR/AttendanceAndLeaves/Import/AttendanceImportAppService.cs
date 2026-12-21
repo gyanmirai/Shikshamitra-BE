@@ -4,6 +4,7 @@ using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.AttendanceAndLeaves.Import;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -15,6 +16,7 @@ public class AttendanceImportAppService(
 	: ApplicationService, IAttendanceImportAppService
 {
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_BiometricAttendance.Add)]
+	[UnitOfWork(isTransactional: true)]
 	public Task<AttendanceImportPreviewResponseDto> PreviewAsync(string fileName, string? contentType, byte[] fileContent) =>
 		previewWorkflow.PreviewAsync(fileName, contentType, fileContent);
 

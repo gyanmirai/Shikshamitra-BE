@@ -147,10 +147,12 @@ public class AttendancePolicyLateArrivalEvaluator(
 		{
 			if (punch.AcceptedHalfArrival is TimeOnly arrival && punch.AcceptedExpectedStart is TimeOnly start)
 				return new(punch.AttendanceDate, arrival, start);
-			if (punch.TimeIn is not DateTimeOffset timestamp) return new(punch.AttendanceDate, null, null);
+			var clock = punch.SchoolLocalArrival ?? (punch.TimeIn is DateTimeOffset timestamp
+				? TimeOnly.FromTimeSpan(timestamp.TimeOfDay) : (TimeOnly?)null);
+			if (clock is null) return new(punch.AttendanceDate, null, null);
 			var assignment = assignments.SingleOrDefault(x => x.Covers(punch.AttendanceDate))
 				?? throw new Volo.Abp.BusinessException(HRErrorCodes.ShiftAssignmentMissing, "An earlier attendance date has no work shift assignment.");
-			return new(punch.AttendanceDate, TimeOnly.FromTimeSpan(timestamp.TimeOfDay), assignment.StartTime);
+			return new(punch.AttendanceDate, clock, assignment.StartTime);
 		}
 		return rows.Where(row => !currentBatchDates.Contains(row.AttendanceDate))
 			.Select(AttendancePolicyEvaluationPunchContext.From).Concat(currentBatchPunches)

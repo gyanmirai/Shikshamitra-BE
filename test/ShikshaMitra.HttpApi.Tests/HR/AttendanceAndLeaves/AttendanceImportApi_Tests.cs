@@ -342,9 +342,11 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		attendance.TimeOut.Value.TimeOfDay.ShouldBe(new TimeSpan(17, 30, 0));
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Integration_Run_Should_Normalize_DateTime_Punches_To_Selected_Attendance_Date()
+	public async Task Integration_Run_Should_Require_DateTime_Punches_To_Match_School_Date(bool matchesDate)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 
@@ -363,20 +365,26 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 				{
 					EmployeeId = employee.Id,
 					AttendanceDate = "2026-04-14",
-					TimeIn = "2026-04-20T09:15:00-07:00",
-					TimeOut = "2026-04-20T17:45:00-07:00",
+					TimeIn = matchesDate ? "2026-04-14T03:45:00Z" : "2026-04-20T03:45:00Z",
+					TimeOut = matchesDate ? "2026-04-14T12:15:00Z" : "2026-04-20T12:15:00Z",
 					Status = EmployeeAttendanceStatusType.Present,
-					Remarks = "Integration mismatched punch date"
+					Remarks = "Verify integration school date"
 				}
 			]
 		}, JsonOptions);
 
-		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		if (!matchesDate)
+		{
+			response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendancePunchEditInvalid);
+			return;
+		}
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var attendance = await GetAttendanceAsync(employee.Id, attendanceDate);
-		DateOnly.FromDateTime(attendance.TimeIn!.Value.DateTime).ShouldBe(attendanceDate);
-		DateOnly.FromDateTime(attendance.TimeOut!.Value.DateTime).ShouldBe(attendanceDate);
-		attendance.TimeIn.Value.TimeOfDay.ShouldBe(new TimeSpan(9, 15, 0));
-		attendance.TimeOut.Value.TimeOfDay.ShouldBe(new TimeSpan(17, 45, 0));
+		attendance.SchoolLocalTimeIn.ShouldBe(new TimeOnly(9, 15));
+		attendance.SchoolLocalTimeOut.ShouldBe(new TimeOnly(17, 45));
+		attendance.ResolvedPunchInUtc.ShouldBe(new DateTimeOffset(2026, 4, 14, 3, 45, 0, TimeSpan.Zero));
+		attendance.ResolvedPunchOutUtc.ShouldBe(new DateTimeOffset(2026, 4, 14, 12, 15, 0, TimeSpan.Zero));
 	}
 
 	[Fact]

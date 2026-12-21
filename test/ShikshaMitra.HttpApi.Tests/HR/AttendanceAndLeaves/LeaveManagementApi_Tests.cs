@@ -278,10 +278,10 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 
 	[Theory]
 	[InlineData(null)]
-	[InlineData(LeaveHalfDaySession.Morning)]
-	[InlineData(LeaveHalfDaySession.Afternoon)]
+	[InlineData("first")]
+	[InlineData("second")]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Admin_Should_Create_Auto_Approved_Leave_When_Resolved_Rule_Does_Not_Require_Approval(LeaveHalfDaySession? session)
+	public async Task Admin_Should_Create_Auto_Approved_Leave_When_Resolved_Rule_Does_Not_Require_Approval(string? half)
 	{
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var leaveDate = FirstNonSunday(startDate);
@@ -293,26 +293,37 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		var policy = await CreateLeavePolicyFixtureAsync("AutoApprove", unpaidRequiresApproval: false);
 		await AssignLeavePolicyOverrideAsync(employee.Id, policy.Id, leaveDate);
 
+		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
 		using var form = new MultipartFormDataContent();
 		form.Add(new StringContent(employee.Id.ToString()), "forEmployeeId");
 		form.Add(new StringContent("Unpaid"), "paidType");
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "startDate");
 		form.Add(new StringContent(leaveDate.ToString("yyyy-MM-dd")), "endDate");
 		form.Add(new StringContent("Auto-approval leave request"), "reason");
-		if (session.HasValue)
+		LeaveHalfDayPreviewDto? preview = null;
+		if (half is not null)
 		{
+			await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId);
+			preview = await admin.GetFromJsonAsync<LeaveHalfDayPreviewDto>(
+				$"{BaseUrl}/half-day-preview?academicYearId={AcademicYearId}&date={leaveDate:yyyy-MM-dd}&shiftHalf={half}&employeeId={employee.Id}", JsonOptions);
+			preview.ShouldNotBeNull();
 			form.Add(new StringContent("true"), "halfDay");
-			form.Add(new StringContent(((int)session.Value).ToString(System.Globalization.CultureInfo.InvariantCulture)), "halfDaySession");
+			form.Add(new StringContent(half), "shiftHalf");
+			form.Add(new StringContent(preview.LeaveStart), "confirmedLeaveStart");
+			form.Add(new StringContent(preview.LeaveEnd), "confirmedLeaveEnd");
+			form.Add(new StringContent(preview.ExpectedWorkStart), "confirmedExpectedWorkStart");
+			form.Add(new StringContent(preview.ExpectedWorkEnd), "confirmedExpectedWorkEnd");
+			form.Add(new StringContent(preview.SchoolTimeZoneId), "confirmedSchoolTimeZoneId");
 		}
 
-		var response = await Client.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
+		var response = await admin.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
 		var rawPayload = await response.Content.ReadAsStringAsync();
 		response.StatusCode.ShouldBe(HttpStatusCode.Created, rawPayload);
 		var created = JsonSerializer.Deserialize<LeaveRequestCreatedResponse>(rawPayload, JsonOptions);
 		created.ShouldNotBeNull();
 		created.Status.ShouldBe("APPROVED");
 
-		var detailResponse = await Client.GetAsync($"{BaseUrl}/{created.Id}");
+		var detailResponse = await admin.GetAsync($"{BaseUrl}/{created.Id}");
 		var detailPayload = await detailResponse.Content.ReadAsStringAsync();
 		detailResponse.StatusCode.ShouldBe(HttpStatusCode.OK, detailPayload);
 		var detail = JsonSerializer.Deserialize<LeaveRequestDetailsResponse>(detailPayload, JsonOptions);
@@ -320,9 +331,12 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.Status.ShouldBe("APPROVED");
 		detail.PaidType.ShouldBe("Unpaid");
 		detail.LeavePolicyId.ShouldBe(policy.Id);
-		detail.HalfDay.ShouldBe(session.HasValue);
-		detail.HalfDaySession.ShouldBe(session);
-		detail.ApprovedLeaveUnits.ShouldBe(session.HasValue ? 0.5m : 1m);
+		detail.HalfDay.ShouldBe(half is not null);
+		detail.HalfDaySession.ShouldBeNull();
+		detail.ShiftHalf.ShouldBe(half);
+		detail.ApprovedLeaveStart.ShouldBe(preview?.LeaveStart);
+		detail.ApprovedLeaveEnd.ShouldBe(preview?.LeaveEnd);
+		detail.ApprovedLeaveUnits.ShouldBe(half is not null ? 0.5m : 1m);
 	}
 
 	[Fact]
@@ -958,10 +972,10 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		}
 		finally
 		{
-			await SetShiftFixtureAsync(ShikshaMitraSettingDefinitionProvider.DefaultHrReportingTimeZone, enable: false);
+			await SetShiftFixtureAsync(ShikshaMitraSettingDefinitionProvider.DefaultHrReportingTimeZone);
 		}
 
-		async Task SetShiftFixtureAsync(string zone, bool seedShift = false, bool enable = true)
+		async Task SetShiftFixtureAsync(string zone, bool seedShift = false)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -969,8 +983,6 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 			var settings = services.GetRequiredService<ISettingManager>();
 			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.HrReportingTimeZone, zone, forceToSet: true);
-			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.CanonicalPunchWritesEnabled, enable ? "true" : "false", forceToSet: true);
-			await settings.SetForTenantAsync(tenantId, ShikshaMitraSettingDefinitionProvider.ShiftRelativeHalfDayWritesEnabled, enable ? "true" : "false", forceToSet: true);
 			if (seedShift)
 			{
 				var shift = new EmployeeWorkShift(Guid.NewGuid(), tenantId, $"Synthetic shift {Guid.NewGuid():N}", new(7, 0), new(17, 0));

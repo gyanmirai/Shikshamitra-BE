@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.ProfessionalManagement;
+using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -30,6 +31,11 @@ public partial class HRDashboardApi_Tests
 		await SeedDashboardModulesAsync(employee.Id, today);
 		var current = (await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview", JsonOptions))!;
 		var historical = (await Client.GetFromJsonAsync<HRDashboardOverviewDto>($"{BaseUrl}/overview?date=2026-01-01", JsonOptions))!;
+		current.Payroll!.SavedStaffCount.ShouldBe(before.Payroll!.SavedStaffCount + 1);
+		current.Payroll.ReviewedCount.ShouldBe(before.Payroll.ReviewedCount + 1);
+		current.Payroll.LockedCount.ShouldBe(before.Payroll.LockedCount);
+		current.Payroll.PendingCount.ShouldBe(before.Payroll.PendingCount);
+		current.Payroll.LastUpdatedAt.ShouldNotBeNull();
 		current.Workforce!.ActiveStaff.ShouldBe(current.Workforce.Teaching + current.Workforce.NonTeaching);
 		current.Workforce.JoinedThisMonth.ShouldBeGreaterThanOrEqualTo(1);
 		current.Onboarding!.ReadyCount.ShouldBe(before.Onboarding!.ReadyCount + 120);
@@ -65,6 +71,11 @@ public partial class HRDashboardApi_Tests
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var snapshots = services.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>();
+		await snapshots.InsertAsync(new PayrollRunItemSnapshot(Guid.NewGuid(), tenantId, today.ToString("yyyy-MM"), employeeId)
+		{
+			ReviewStatus = "REVIEWED"
+		});
 		var applications = services.GetRequiredService<IRepository<EmployeeApplication, Guid>>();
 		for (var i = 0; i < 122; i++)
 		{

@@ -15,7 +15,10 @@ Start with `EmployeeBasicInfoInput` and `EmployeeBasicInfoValidator` for shared 
 `PayrollComponentMapping` handles calculation bases and apply modes for earnings and deductions.
 Contracts define data transfer objects, application services orchestrate workflows, domain objects enforce business rules, and EF Core owns persistence.
 
-Employee directory reads apply visibility and filters, count and page in the database, then project display scalars through `EmployeeSearchProjection.Summary` before materialization.
+Employee directory reads apply visibility and filters, page in the database, then project display scalars through `EmployeeSearchProjection.Summary` before materialization.
+A short first page or a nonempty short final page determines the exact total without a separate count.
+Full pages and empty pages past the first still query the total.
+The reader resolves effective shifts for the returned staff on the school date without joining the static shift reference.
 This avoids loading employee documents, work experience, bank details, and complete role or shift entities for directory rows.
 Organization names are enriched in a batch for the returned page, with the existing tenant and UserScope filters preserved.
 
@@ -96,6 +99,8 @@ Dashboard requests take one timestamp from the application clock for the selecte
 Operational dashboards project only the employee fields needed for workforce counts, group rules, eligibility and staff display.
 The overview can reuse that authorized population for its seven-day window, applying joining and exit dates separately from today's workforce count.
 Attendance-only requests still obtain their own scoped population.
+The dashboard calendar loads group details only for active group assignments that overlap the requested dates, then applies employee membership rules.
+The overview aggregates scoped monthly payroll counts and last-update time in the database.
 The request-local attendance assignment index checks direct assignments before eligible groups and resolves ties by priority, latest effective date and then ascending ID.
 The daily staff page reuses the same shift snapshot for filtering and display.
 Slow overview section warnings record the section name and elapsed milliseconds without staff details or filters.

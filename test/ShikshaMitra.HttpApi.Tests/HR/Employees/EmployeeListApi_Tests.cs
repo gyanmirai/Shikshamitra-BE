@@ -350,6 +350,13 @@ public class EmployeeListApi_Tests : ShikshaMitraApiTestBase
 		body.TotalCount.ShouldBeGreaterThanOrEqualTo(employeeCount);
 		body.Items.Count.ShouldBe(employeeCount);
 		body.Items.ShouldAllBe(e => e.FullName != null && e.FullName.Contains(marker));
+
+		var last = await Client.GetFromJsonAsync<EmployeeListResponse>($"{BaseUrl}?search={marker}&page=3&pageSize=10", JsonOptions);
+		last!.Items.Count.ShouldBe(1);
+		last.TotalCount.ShouldBe(employeeCount);
+		var pastEnd = await Client.GetFromJsonAsync<EmployeeListResponse>($"{BaseUrl}?search={marker}&page=4&pageSize=10", JsonOptions);
+		pastEnd!.Items.ShouldBeEmpty();
+		pastEnd.TotalCount.ShouldBe(employeeCount);
 	}
 
 	[Fact]

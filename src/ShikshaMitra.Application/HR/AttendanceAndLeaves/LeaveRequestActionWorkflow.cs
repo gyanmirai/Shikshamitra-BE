@@ -14,7 +14,7 @@ using Volo.Abp.Domain.Repositories;
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [RemoteService(false)]
-public class LeaveRequestActionWorkflow(
+public partial class LeaveRequestActionWorkflow(
 	IEmployeeLeaveRepository employeeLeaveRepository,
 	EmployeeLeaveManager employeeLeaveManager,
 	ILeavePolicyRepository leavePolicyRepository,
@@ -111,54 +111,6 @@ public class LeaveRequestActionWorkflow(
 			Status = EmployeeLeaveStatusType.Rejected.ToString().ToUpperInvariant(),
 			Message = "Leave request rejected successfully"
 		};
-	}
-
-	public async Task<LeaveRequestDeleteDto> DeleteAsync(Guid leaveRequestId)
-	{
-		var leave = await GetForMarkedAwareActionAsync(leaveRequestId);
-		if (leave.HasShiftRelativeEvidence)
-			await leaveActorAccessService.EnsureMarkedApproverAsync(leave.EmployeeId);
-
-		if (leave.Status == EmployeeLeaveStatusType.Cancelled)
-		{
-			throw new BusinessException(HRErrorCodes.LeaveAlreadyCancelled);
-		}
-
-		var isApprovedLeaveCancellation = leave.Status == EmployeeLeaveStatusType.Approved;
-		if (!leave.HasShiftRelativeEvidence)
-		{
-			if (isApprovedLeaveCancellation)
-				await EnsureLegacyApproverAsync(leave.EmployeeId);
-			else
-			{
-				var actorContext = await leaveActorAccessService.ResolveContextAsync();
-				if (!actorContext.IsAdminBypass && leave.EmployeeId != actorContext.ActorEmployeeId)
-					throw new BusinessException(HRErrorCodes.LeaveDeleteOwnOnly);
-			}
-		}
-
-		await employeeLeaveManager.CancelAsync(leave, allowApproved: isApprovedLeaveCancellation);
-		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
-
-		return new LeaveRequestDeleteDto { Id = leave.Id };
-	}
-
-	public async Task<LeaveRequestDeleteDto> DeleteMyAsync(Guid leaveRequestId)
-	{
-		var leave = await GetForMarkedAwareActionAsync(leaveRequestId);
-		await leaveActorAccessService.EnsureCanReadLeaveAsync(new LeaveReadTarget
-		{
-			Id = leave.Id, EmployeeId = leave.EmployeeId, IsMarked = leave.HasShiftRelativeEvidence
-		}, selfService: true);
-
-		if (leave.Status == EmployeeLeaveStatusType.Cancelled)
-		{
-			throw new BusinessException(HRErrorCodes.LeaveAlreadyCancelled);
-		}
-
-		await employeeLeaveManager.CancelAsync(leave);
-		await payrollSnapshotReviewInvalidator.InvalidateUnlockedForEmployeesAsync(new[] { leave.EmployeeId });
-		return new LeaveRequestDeleteDto { Id = leave.Id };
 	}
 
 	private async Task<EmployeeLeave> GetForMarkedAwareActionAsync(Guid leaveRequestId)

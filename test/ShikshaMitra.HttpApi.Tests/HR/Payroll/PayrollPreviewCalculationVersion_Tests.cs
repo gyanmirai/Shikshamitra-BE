@@ -21,12 +21,16 @@ public partial class PayrollPreviewPostgres_Tests
 	[PayrollPostgresFact]
 	public async Task Legacy_completed_preview_cannot_be_reviewed_or_locked_and_fresh_preview_resets_review()
 	{
+		var employeeId = await RecordAttendanceAsync(new DateOnly(2026, 6, 4));
 		var run = await StartAsync("2026-06", refresh: true);
 		await ExecuteAsync(run.Id);
 		var rows = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=100");
-		var employeeId = rows.Items.First().EmployeeId;
+		rows.Items.Single(x => x.EmployeeId == employeeId).IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
 		var request = new { month = run.Month, run.AcademicYearId, previewRunId = run.Id, employeeIds = new[] { employeeId } };
-		(await Client.PostAsJsonAsync("/api/payroll/run/reviews", request)).EnsureSuccessStatusCode();
+		using var review = await Client.PostAsJsonAsync("/api/payroll/run/reviews", request);
+		review.StatusCode.ShouldBe(HttpStatusCode.OK, await review.Content.ReadAsStringAsync());
+		var reviewed = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=100");
+		reviewed.Items.Single(x => x.EmployeeId == employeeId).ReviewStatus.ShouldBe(ReviewStatuses.Reviewed);
 		await WithDatabaseAsync(async db =>
 		{
 			var stored = await db.PayrollPreviewRuns.SingleAsync(x => x.Id == run.Id);

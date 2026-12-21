@@ -37,9 +37,10 @@ public class AdmissionPublicInquirySubmissionLockPostgres_Tests
 		await using (var create = new NpgsqlCommand($"CREATE DATABASE \"{connection.Database}\"", admin)) await create.ExecuteNonQueryAsync();
 		try
 		{
-			// Scheduling locks execute raw provider SQL and need no school/identity tables or seeding.
+			// Raw SQL and replay projections need a provider-initialized runtime model, without school/identity tables or seeding.
+			await using var emptyContext = new DbContext(new DbContextOptionsBuilder().UseNpgsql(connection.ConnectionString).Options);
 			var options = new DbContextOptionsBuilder<ShikshaMitraDbContext>().UseNpgsql(connection.ConnectionString)
-				.UseModel(new ModelBuilder().FinalizeModel()).Options;
+				.UseModel(emptyContext.Model).Options;
 			await using var first = new ShikshaMitraDbContext(options);
 			await using var second = new ShikshaMitraDbContext(options);
 			await using var otherTenant = new ShikshaMitraDbContext(options);
@@ -65,6 +66,20 @@ public class AdmissionPublicInquirySubmissionLockPostgres_Tests
 			await firstTransaction.CommitAsync();
 			await waiting.WaitAsync(TimeSpan.FromSeconds(5));
 			await secondTransaction.CommitAsync(); await isolatedTransaction.CommitAsync();
+			var cycle = Guid.NewGuid();
+			await using (var cycleTransaction = await first.Database.BeginTransactionAsync())
+			await using (var waitingTransaction = await second.Database.BeginTransactionAsync())
+			await using (var otherTransaction = await otherTenant.Database.BeginTransactionAsync())
+			{
+				await Lock(first).AcquireCycleAsync(tenant, cycle);
+				await Lock(otherTenant).AcquireCycleAsync(Guid.NewGuid(), cycle).WaitAsync(TimeSpan.FromSeconds(5));
+				await Lock(otherTenant).AcquireAsync(tenant, cycle).WaitAsync(TimeSpan.FromSeconds(5));
+				var cycleWait = Lock(second).AcquireCycleAsync(tenant, cycle);
+				(await Task.WhenAny(cycleWait, Task.Delay(150))).ShouldNotBe(cycleWait);
+				await cycleTransaction.CommitAsync();
+				await cycleWait.WaitAsync(TimeSpan.FromSeconds(5));
+				await waitingTransaction.CommitAsync(); await otherTransaction.CommitAsync();
+			}
 			await VerifyBoundedReplayLookupAsync(options, first);
 		}
 		finally
@@ -79,7 +94,8 @@ public class AdmissionPublicInquirySubmissionLockPostgres_Tests
 	{
 		await setup.Database.ExecuteSqlRawAsync("""
 			CREATE TABLE "AppAdmissionInquiries" ("Id" uuid PRIMARY KEY, "TenantId" uuid NULL,
-			"AdmissionCycleId" uuid NOT NULL, "IsDeleted" boolean NOT NULL, "ExtraProperties" jsonb NOT NULL)
+			"AdmissionCycleId" uuid NOT NULL, "IsDeleted" boolean NOT NULL, "ExtraProperties" jsonb NOT NULL,
+			"InquiryNumber" text NOT NULL)
 			""");
 		var tenant = Guid.NewGuid(); var cycle = Guid.NewGuid(); var link = Guid.NewGuid(); var key = Guid.NewGuid();
 		static string Metadata(Guid linkId, Guid requestId, string hash) => JsonSerializer.Serialize(new Dictionary<string, string>
@@ -91,15 +107,15 @@ public class AdmissionPublicInquirySubmissionLockPostgres_Tests
 		});
 		var unrelated = Metadata(Guid.NewGuid(), Guid.NewGuid(), "UNRELATED");
 		await setup.Database.ExecuteSqlInterpolatedAsync($"""
-			INSERT INTO "AppAdmissionInquiries" ("Id", "TenantId", "AdmissionCycleId", "IsDeleted", "ExtraProperties")
-			SELECT md5(number::text)::uuid, {tenant}, {cycle}, false, CAST({unrelated} AS jsonb) FROM generate_series(1, 1000) AS number
+			INSERT INTO "AppAdmissionInquiries" ("Id", "TenantId", "AdmissionCycleId", "IsDeleted", "ExtraProperties", "InquiryNumber")
+			SELECT md5(number::text)::uuid, {tenant}, {cycle}, false, CAST({unrelated} AS jsonb), 'INQ-' || number FROM generate_series(1, 1000) AS number
 			""");
 		async Task Add(Guid? rowTenant, Guid rowCycle, Guid rowLink, Guid rowKey, string hash, bool deleted = false)
 		{
 			var id = Guid.NewGuid(); var json = Metadata(rowLink, rowKey, hash);
 			await setup.Database.ExecuteSqlInterpolatedAsync($"""
-				INSERT INTO "AppAdmissionInquiries" ("Id", "TenantId", "AdmissionCycleId", "IsDeleted", "ExtraProperties")
-				VALUES ({id}, {rowTenant}, {rowCycle}, {deleted}, CAST({json} AS jsonb))
+				INSERT INTO "AppAdmissionInquiries" ("Id", "TenantId", "AdmissionCycleId", "IsDeleted", "ExtraProperties", "InquiryNumber")
+				VALUES ({id}, {rowTenant}, {rowCycle}, {deleted}, CAST({json} AS jsonb), {'I' + hash})
 				""");
 		}
 		await Add(Guid.NewGuid(), cycle, link, key, "FOREIGN_TENANT");
@@ -111,15 +127,14 @@ public class AdmissionPublicInquirySubmissionLockPostgres_Tests
 		var commands = new ReplayCommandRecorder();
 		await using var lookupDb = new ShikshaMitraDbContext(new DbContextOptionsBuilder<ShikshaMitraDbContext>(options).AddInterceptors(commands).Options);
 		var provider = Substitute.For<IDbContextProvider<ShikshaMitraDbContext>>(); provider.GetDbContextAsync().Returns(lookupDb);
-		// Reflection keeps independent Task1 test compilation compatible while this new EF owner is built separately.
-		var type = typeof(EfCoreAdmissionPublicInquirySubmissionLock).Assembly.GetType("ShikshaMitra.EntityFrameworkCore.Students.StudentEnrollments.Admissions.EfCoreAdmissionPublicInquirySubmissionRepository");
-		type.ShouldNotBeNull(); var repository = Activator.CreateInstance(type, provider)!;
+		var repository = new EfCoreAdmissionPublicInquirySubmissionRepository(provider);
 		async Task<string?> Find(Guid? lookupTenant, Guid lookupLink, Guid? requestId, string hash)
 		{
 			var count = commands.Reads.Count;
-			var result = await (Task<string?>)type.GetMethod("FindFingerprintAsync")!.Invoke(repository, [lookupTenant, cycle, lookupLink, requestId, hash])!;
-			commands.Reads.Count.ShouldBe(count + 1, "A replay lookup must issue one bounded scalar read regardless of unrelated inquiry count.");
-			return result;
+			var result = await repository.FindReplayAsync(lookupTenant, cycle, lookupLink, requestId, hash);
+			commands.Reads.Count.ShouldBe(count + 1, "A replay lookup must issue one bounded read regardless of unrelated inquiry count.");
+			if (result != null) result.InquiryNumber.ShouldBe("I" + result.Fingerprint);
+			return result?.Fingerprint;
 		}
 		(await Find(tenant, link, key, "CHANGED")).ShouldBe("EXPECTED");
 		(await Find(tenant, link, null, "EXPECTED")).ShouldBe("EXPECTED");

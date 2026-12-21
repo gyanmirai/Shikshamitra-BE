@@ -22,6 +22,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 			var inquiries = GetRequiredService<IAdmissionInquiryAppService>();
 			var input = ManagedInquiryInput(offering);
 			input.ApplicantLastName = "Patel";
+			input.FormValues.Single(value => value.FieldCode == "APPLICANT_DOB").ValueJson = "\"2016-03-12T00:00:00+05:30\"";
 			var inquiry = await inquiries.CreateAsync(input);
 			inquiry = await inquiries.UpdateAsync(inquiry.Id, InquiryStatusUpdate(inquiry, AdmissionInquiryStatus.Interested));
 			var application = await _applicationAppService.StartAsync(inquiry.ApplicantId!.Value, offering.Id, inquiry.Id);

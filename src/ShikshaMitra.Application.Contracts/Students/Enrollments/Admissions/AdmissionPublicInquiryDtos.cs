@@ -145,6 +145,8 @@ public class PublicAdmissionInquiryFieldDto
 	public bool IsIdentityFallback { get; set; }
 }
 
+public sealed record PublicAdmissionInquiryReceiptDto(string InquiryNumber);
+
 public class SubmitPublicAdmissionInquiryDto
 {
 	public Guid? ExpectedInquiryFormId { get; set; }

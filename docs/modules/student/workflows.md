@@ -251,7 +251,8 @@ when every row is valid for the requested inactive or active state.
 ## Configure intake and assignment for new Offerings
 
 1. Publish the Inquiry form and Admission Stage workflow, then configure an Offering with its existing academic path and dates. Intake setup and counsellor profiles are no longer part of readiness.
-2. Create a public inquiry link for a published period and a published Inquiry form used by an accessible active Inquiry/Both Offering. Source, optional campaign detail, expiry, consent, hash-only token persistence and repeat-submit acknowledgement remain unchanged.
+2. Create a public inquiry link for a published period and a published Inquiry form used by an accessible active Inquiry/Both Offering. Source, optional campaign detail, expiry, consent and token protection remain unchanged. Each accepted submission returns its inquiry number. A receipt email is queued independently through Communication when the submitted contact has a valid email address. The same public link remains available for additional children while the period and offering remain eligible.
+   Public capture checks the resolved student name and date of birth against inquiries in the same period with a matching parent mobile, email or verified family. A missing date of birth cannot clear a same-name match. Repeated submissions with the same request ID return the original receipt, and new requests for the same student are rejected without returning existing record details. Different children may use the same parent contact.
 3. Staff create and handle inquiries, follow-ups, applications and Onboarding through their existing action grants and academic scope, without assignment or a case owner.
 4. Review the actual handler on completed steps and the activity/event history. Old assignments remain historical data and cannot reactivate routing.
 

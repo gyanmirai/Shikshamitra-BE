@@ -18,10 +18,10 @@ public class VerifiedParentAdmissionInquiriesController(IAdmissionPublicInquiryA
 		service.GetVerifiedParentContextAsync(token, input);
 
 	[HttpPost("{token}/verified-parent-submissions"), EnableRateLimiting("public-admission-inquiry")]
-	[ProducesResponseType(StatusCodes.Status202Accepted)]
+	[ProducesResponseType(typeof(PublicAdmissionInquiryReceiptDto), StatusCodes.Status202Accepted)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> SubmitAsync(string token, [FromBody] SubmitVerifiedParentAdmissionInquiryDto input)
 	{
-		await service.SubmitVerifiedParentAsync(token, input);
-		return Accepted();
+		return Accepted(await service.SubmitVerifiedParentAsync(token, input));
 	}
 }

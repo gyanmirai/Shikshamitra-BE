@@ -25,7 +25,7 @@ public partial class AdmissionPublicInquiryAppService
 	}
 
 	[Authorize]
-	public Task SubmitVerifiedParentAsync(string token, SubmitVerifiedParentAdmissionInquiryDto input)
+	public Task<PublicAdmissionInquiryReceiptDto> SubmitVerifiedParentAsync(string token, SubmitVerifiedParentAdmissionInquiryDto input)
 	{
 		if (input.RequestId == null || input.RequestId == Guid.Empty || input.SiblingStudentId == Guid.Empty)
 			throw new BusinessException(AdmissionInquiryManagementErrorCodes.InvalidInput);

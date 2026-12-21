@@ -54,12 +54,12 @@ internal sealed class AdmissionPublicInquirySubmissionStore(IAdmissionPublicInqu
 		return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
 	}
 
-	public async Task<bool> IsReplayAsync(AdmissionPublicInquiryLink link, Guid? requestId, string fingerprint)
+	public async Task<PublicAdmissionInquiryReceiptDto?> FindReceiptAsync(AdmissionPublicInquiryLink link, Guid? requestId, string fingerprint)
 	{
-		var saved = await submissions.FindFingerprintAsync(link.TenantId, link.AdmissionCycleId, link.Id, requestId, fingerprint);
-		if (saved == null) return false;
-		if (requestId.HasValue && saved != fingerprint) throw Conflict();
-		return true;
+		var saved = await submissions.FindReplayAsync(link.TenantId, link.AdmissionCycleId, link.Id, requestId, fingerprint);
+		if (saved == null) return null;
+		if (requestId.HasValue && saved.Fingerprint != fingerprint) throw Conflict();
+		return new PublicAdmissionInquiryReceiptDto(saved.InquiryNumber);
 	}
 
 	public static void Capture(AdmissionInquiry inquiry, Guid linkId, Guid? requestId, string fingerprint)

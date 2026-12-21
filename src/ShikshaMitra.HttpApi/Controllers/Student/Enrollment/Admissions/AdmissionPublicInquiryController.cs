@@ -85,10 +85,10 @@ public class PublicAdmissionInquiriesController(IAdmissionPublicInquiryAppServic
 
 	[HttpPost("{token}")]
 	[EnableRateLimiting("public-admission-inquiry")]
-	[ProducesResponseType(StatusCodes.Status202Accepted)]
+	[ProducesResponseType(typeof(PublicAdmissionInquiryReceiptDto), StatusCodes.Status202Accepted)]
+	[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 	public async Task<IActionResult> SubmitAsync(string token, [FromBody] SubmitPublicAdmissionInquiryDto input)
 	{
-		await service.SubmitPublicAsync(token, input);
-		return Accepted();
+		return Accepted(await service.SubmitPublicAsync(token, input));
 	}
 }

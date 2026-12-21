@@ -115,6 +115,39 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		body.AdharNo.ShouldBe(personalInfo.AdharNo);
 	}
 
+	[Theory]
+	[InlineData("1974-06-12", "2024-06-01")]
+	[InlineData("1974-06-12T00:00:00+05:30", "2024-06-01T00:00:00+05:30")]
+	[InlineData("1974-06-12T23:30:00-07:00", "2024-06-01T23:30:00-07:00")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_RoundTrip_Staff_Calendar_Dates(string dob, string doj)
+	{
+		var input = EmployeeTestHelper.BuildFullPersonalInfoRequest("CalendarDates");
+		var request = JsonNode.Parse(JsonSerializer.Serialize(input, JsonOptions))!.AsObject();
+		request["dob"] = dob;
+		request["doj"] = doj;
+		using var content = new MultipartFormDataContent();
+		content.Add(new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json"), "data");
+
+		var create = await Client.PostAsync($"{BaseUrl}/personal-info", content);
+		create.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Created);
+		var created = (await create.Content.ReadFromJsonAsync<PersonalInfoResponse>(JsonOptions))!;
+		created.Dob.ShouldBe(new DateTime(1974, 6, 12));
+		created.Doj.ShouldBe(new DateTime(2024, 6, 1));
+
+		var profileUrl = $"{BaseUrl}/{created.Id}/personal-info";
+		var update = await Client.PutAsJsonAsync(profileUrl, request, JsonOptions);
+		update.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		var profile = await Client.GetFromJsonAsync<JsonObject>(profileUrl, JsonOptions);
+		profile!["dob"]!.GetValue<string>().ShouldBe("1974-06-12");
+		profile["doj"]!.GetValue<string>().ShouldBe("2024-06-01");
+
+		var summary = await Client.GetFromJsonAsync<JsonObject>($"{BaseUrl}/{created.Id}", JsonOptions);
+		summary!["dob"]!.GetValue<string>().ShouldBe("1974-06-12");
+		summary["doj"]!.GetValue<string>().ShouldBe("2024-06-01");
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Reject_EmployeeGroup_Null_Payload_For_A_Restricted_Role()

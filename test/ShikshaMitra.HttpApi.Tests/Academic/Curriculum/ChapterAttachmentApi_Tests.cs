@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -88,6 +89,60 @@ public class ChapterAttachmentApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Publish_An_Elapsed_Chapter_And_Reject_New_Past_Dates()
+	{
+		var startDate = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(-7)).AddHours(19);
+		var endDate = startDate.AddDays(2);
+		var (subjectId, assignedSubjectId) = await SeedSubjectAssignmentAsync(startDate, endDate);
+		var listRoute = $"/api/academic/curriculum/chapters?standardId={Factory.SeededStandardId}&subjectId={subjectId}";
+		var chapters = await Client.GetFromJsonAsync<List<ChapterDto>>(listRoute, JsonOptions);
+		var chapter = chapters.ShouldNotBeNull().Single();
+		var route = $"/api/academic/curriculum/chapters/{chapter.Id}";
+		var update = new CreateUpdateChapterDto
+		{
+			AssignedSubjectId = assignedSubjectId,
+			ChapterNo = chapter.ChapterNumber,
+			ChapterName = chapter.ChapterName,
+			StartDate = startDate.ToOffset(TimeSpan.FromHours(5.5)).AddMinutes(-30),
+			EndDate = endDate.ToOffset(TimeSpan.FromHours(5.5)).AddMinutes(-30),
+			PublishStatus = "Published",
+			Visibility = "All"
+		};
+		using (var content = BuildMultipartContent(update, "chapter-notes.pdf", "published attachment"))
+		{
+			var response = await Client.PutAsync($"{route}/with-attachments", content);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			var published = await response.Content.ReadFromJsonAsync<ChapterDto>(JsonOptions);
+			published.ShouldNotBeNull().PublishStatus.ShouldBe("Published");
+			published.ChapterStartTime.ShouldBe(startDate);
+			published.ChapterEndTime.ShouldBe(endDate);
+			published.Documents.Count.ShouldBe(1);
+			update.Documents = published.Documents;
+		}
+
+		var originalStart = update.StartDate;
+		update.StartDate = originalStart.AddDays(-1);
+		var invalidStart = await Client.PutAsJsonAsync(route, update, JsonOptions);
+		invalidStart.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await invalidStart.Content.ReadAsStringAsync()).ShouldContain("Start Date cannot be in the past");
+
+		update.StartDate = originalStart;
+		update.EndDate = update.EndDate.AddDays(1);
+		var invalidEnd = await Client.PutAsJsonAsync(route, update, JsonOptions);
+		invalidEnd.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await invalidEnd.Content.ReadAsStringAsync()).ShouldContain("End Date cannot be in the past");
+
+		update.EndDate = DateTimeOffset.UtcNow.AddDays(2);
+		var extended = await Client.PutAsJsonAsync(route, update, JsonOptions);
+		extended.StatusCode.ShouldBe(HttpStatusCode.OK, await extended.Content.ReadAsStringAsync());
+		var saved = (await Client.GetFromJsonAsync<List<ChapterDto>>(listRoute, JsonOptions)).ShouldNotBeNull().Single();
+		saved.ChapterStartTime.ShouldBe(startDate);
+		saved.ChapterEndTime.ShouldBe(update.EndDate, TimeSpan.FromMilliseconds(1));
+		saved.PublishStatus.ShouldBe("Published");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Default_Bulk_Chapter_Audience_And_Preserve_Explicit_Selections()
 	{
 		var (subjectId, assignedSubjectId) = await SeedSubjectAssignmentAsync();
@@ -129,7 +184,9 @@ public class ChapterAttachmentApi_Tests : ShikshaMitraApiTestBase
 		updatedChapter.ShouldNotBeNull().Visibility.ShouldBe("Teacher");
 	}
 
-	private async Task<(Guid SubjectId, Guid AssignedSubjectId)> SeedSubjectAssignmentAsync()
+	private async Task<(Guid SubjectId, Guid AssignedSubjectId)> SeedSubjectAssignmentAsync(
+		DateTimeOffset? startDate = null,
+		DateTimeOffset? endDate = null)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -152,6 +209,12 @@ public class ChapterAttachmentApi_Tests : ShikshaMitraApiTestBase
 				Factory.SeededStandardId,
 				subject.Id,
 				"MPART");
+			if (startDate.HasValue && endDate.HasValue)
+			{
+				var chapter = assignedSubject.AddChapter(Guid.NewGuid(), 1, "Elapsed chapter", startDate.Value, endDate.Value, []);
+				chapter.TenantId = tenantId;
+				chapter.PublishStatus = "Draft";
+			}
 
 			dbContext.Add(subject);
 			dbContext.Add(assignedSubject);

@@ -228,6 +228,27 @@ public class ApiRequestTiming_Tests
 	}
 
 	[Fact]
+	public async Task Should_Record_Fast_Authentication_Challenges_Without_Header_Values_Or_Request_Data()
+	{
+		var logger = new RecordingLogger();
+		using var server = CreateServer(logger, context =>
+		{
+			context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+			return Task.CompletedTask;
+		}, threshold: "60000");
+		using var client = server.CreateClient();
+		client.DefaultRequestHeaders.Add("Authorization", "Bearer synthetic-secret");
+		using var response = await client.GetAsync("/api/private-record-id?email=private-value");
+		response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+		var message = logger.Messages.ShouldHaveSingleItem();
+		message.ShouldContain("ApiAuthenticationChallenge TraceId=");
+		message.ShouldContain("AuthenticatedPrincipal=False HasAuthorizationHeader=True");
+		message.ShouldNotContain("synthetic-secret");
+		message.ShouldNotContain("private-value");
+		message.ShouldNotContain("private-record-id");
+	}
+
+	[Fact]
 	public async Task Concurrent_Request_Counters_Should_Remain_Isolated_And_Restore_Outer_Scope()
 	{
 		using var outer = ApiRequestTimingScope.Start();

@@ -34,7 +34,7 @@ public class ChapterValidation_Tests
 	[Fact]
 	public void Update_Validator_Should_Reject_A_Whitespace_Only_Chapter_Name()
 	{
-		var result = new CreateUpdateChapterDtoValidator(_clock).Validate(new CreateUpdateChapterDto
+		var result = new CreateUpdateChapterDtoValidator().Validate(new CreateUpdateChapterDto
 		{
 			ChapterNo = 1,
 			ChapterName = "   "
@@ -55,7 +55,7 @@ public class ChapterValidation_Tests
 		{
 			BuildCreateChapterDto(chapterNumber)
 		});
-		var updateResult = new CreateUpdateChapterDtoValidator(_clock).Validate(
+		var updateResult = new CreateUpdateChapterDtoValidator().Validate(
 			BuildUpdateChapterDto(chapterNumber));
 
 		createResult.Errors.ShouldContain(error =>
@@ -86,10 +86,10 @@ public class ChapterValidation_Tests
 	}
 
 	[Fact]
-	public void Update_Validator_Should_Reject_Past_Chapter_Dates()
+	public void Update_Validator_Should_Leave_Past_Date_Decision_To_The_Persisted_Chapter()
 	{
 		var pastDate = new DateTimeOffset(Today.AddDays(-1));
-		var result = new CreateUpdateChapterDtoValidator(_clock).Validate(new CreateUpdateChapterDto
+		var result = new CreateUpdateChapterDtoValidator().Validate(new CreateUpdateChapterDto
 		{
 			ChapterNo = 1,
 			ChapterName = "Linear Algebra",
@@ -97,13 +97,24 @@ public class ChapterValidation_Tests
 			EndDate = pastDate
 		});
 
+		result.IsValid.ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Update_Validator_Should_Reject_Reversed_Dates()
+	{
+		var result = new CreateUpdateChapterDtoValidator().Validate(new CreateUpdateChapterDto
+		{
+			ChapterNo = 1,
+			ChapterName = "Linear Algebra",
+			StartDate = new DateTimeOffset(Today),
+			EndDate = new DateTimeOffset(Today.AddDays(-1))
+		});
+
 		result.IsValid.ShouldBeFalse();
 		result.Errors.ShouldContain(error =>
-			error.PropertyName == nameof(CreateUpdateChapterDto.StartDate) &&
-			error.ErrorMessage == "Start Date cannot be in the past");
-		result.Errors.ShouldContain(error =>
 			error.PropertyName == nameof(CreateUpdateChapterDto.EndDate) &&
-			error.ErrorMessage == "End Date cannot be in the past");
+			error.ErrorMessage == "End Date cannot be before Start Date");
 	}
 
 	[Fact]
@@ -120,7 +131,7 @@ public class ChapterValidation_Tests
 				EndDate = today
 			}
 		});
-		var updateResult = new CreateUpdateChapterDtoValidator(_clock).Validate(new CreateUpdateChapterDto
+		var updateResult = new CreateUpdateChapterDtoValidator().Validate(new CreateUpdateChapterDto
 		{
 			ChapterNo = 1,
 			ChapterName = "Linear Algebra",

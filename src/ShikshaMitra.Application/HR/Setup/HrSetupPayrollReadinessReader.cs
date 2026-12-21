@@ -43,14 +43,17 @@ public class HrSetupPayrollReadinessReader(
 		var month = new DateTime(now.Year, now.Month, 1);
 		var schoolNow = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(now, DateTimeKind.Utc), TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata"));
 		var coverageMonth = new DateTime(schoolNow.Year, schoolNow.Month, 1);
-		var coverageConfigured = await pfCoverage.AnyAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= coverageMonth);
+		var currentCoverage = (await pfCoverage.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= coverageMonth))
+			.OrderByDescending(x => x.EffectiveMonth).FirstOrDefault();
+		var coverageConfigured = currentCoverage != null;
 		result.Add(new() { Code = "pf-coverage", Step = "salary", State = coverageConfigured ? "ready" : "missing",
 			Reason = coverageConfigured ? "School PF coverage is recorded for the current month." : "Record whether the school is covered under PF, with an effective month and evidence reference.",
 			CanConfigure = await permissions.IsGrantedAsync(H.PayrollManagement_SettingsPfRule.View) &&
 				await permissions.IsGrantedAsync(H.PayrollManagement_SettingsPfRule.Add) && currentUser.Id.HasValue &&
 				HrUserScopeAccess.HasHrWideAccess(await scope.GetUserScopeAsync(currentUser.Id.Value)) });
-		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= month &&
-			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= month) && (x.EmployeePercentage > 0 || x.EmployerPercentage > 0));
+		var pfRules = await pf.GetListAsync(x => x.TenantId == tenantId && x.IsActive && x.EffectiveFrom <= coverageMonth &&
+			(!x.EffectiveTo.HasValue || x.EffectiveTo.Value >= coverageMonth) && (x.EmployeePercentage > 0 || x.EmployerPercentage > 0));
+		var coverageRequiresRule = currentCoverage?.IsCovered == true;
 		var taxRules = await professionalTax.GetForPayrollMonthAsync(month, "IN-GJ", tenantId);
 		var esiRules = await esiPolicies.ResolveAllAsync(month);
 		var configurations = await esiConfigurations.GetListAsync(x => x.TenantId == tenantId && !x.IsCancelled && x.EffectiveMonth <= month);
@@ -82,8 +85,15 @@ public class HrSetupPayrollReadinessReader(
 		result.Add(new() { Code = "salary-template", Step = "salary", State = usable ? "ready" : templateRows.Count == 0 ? "missing" : templateRows.All(x => x.Status == SalaryTemplateStatus.Archived) ? "inactive" : "invalid",
 			Reason = usable ? "An active salary template and its required dependencies are usable." : "Create or repair an active salary template, preview it, and resolve its required dependencies.",
 			CanConfigure = await permissions.IsGrantedAsync(H.PayrollManagement_SettingsSalaryTemplates.View) && (await permissions.IsGrantedAsync(H.PayrollManagement_SettingsSalaryTemplates.Add) || await permissions.IsGrantedAsync(H.PayrollManagement_SettingsSalaryTemplates.Edit)) });
+		if (coverageRequiresRule)
+		{
+			var ruleReady = pfRules.Count > 0 && (usable || !dependencies.Contains("pf"));
+			result.Add(new() { Code = "pf", Step = "salary", State = ruleReady ? "ready" : "missing",
+				Reason = ruleReady ? "An effective PF rule is available." : "The school is covered under PF. Create an active contribution rule effective for the current payroll month and resolve template dependencies.",
+				CanConfigure = await CanConfigureDependencyAsync("pf") });
+		}
 		if (!usable)
-			foreach (var dependency in dependencies.Where(x => x != "earnings").OrderBy(x => x))
+			foreach (var dependency in dependencies.Where(x => x != "earnings" && (x != "pf" || !coverageRequiresRule)).OrderBy(x => x))
 				result.Add(new() { Code = dependency, Step = "salary", State = "missing", Reason = $"Resolve {dependency} configuration required by the salary template, then preview and save the template again.",
 					CanConfigure = await CanConfigureDependencyAsync(dependency) });
 		return result;

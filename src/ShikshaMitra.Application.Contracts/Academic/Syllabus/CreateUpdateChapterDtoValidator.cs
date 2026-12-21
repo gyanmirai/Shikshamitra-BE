@@ -1,13 +1,11 @@
 using FluentValidation;
-using System;
 using ShikshaMitra.Academic.Curriculum;
-using Volo.Abp.Timing;
 
 namespace ShikshaMitra.Academic.Syllabus;
 
 public class CreateUpdateChapterDtoValidator : AbstractValidator<CreateUpdateChapterDto>
 {
-	public CreateUpdateChapterDtoValidator(IClock clock)
+	public CreateUpdateChapterDtoValidator()
 	{
 		RuleFor(x => x.ChapterNo)
 			.InclusiveBetween(ChapterConsts.MinChapterNumber, ChapterConsts.MaxChapterNumber)
@@ -24,13 +22,7 @@ public class CreateUpdateChapterDtoValidator : AbstractValidator<CreateUpdateCha
 			.Must(chapterName => chapterName.Trim().Length <= ChapterConsts.MaxChapterNameLength)
 			.WithMessage($"Chapter name cannot exceed {ChapterConsts.MaxChapterNameLength} characters");
 
-		RuleFor(x => x.StartDate)
-			.Must(startDate => DateOnly.FromDateTime(startDate.DateTime) >= DateOnly.FromDateTime(clock.Now))
-			.WithMessage("Start Date cannot be in the past");
-
 		RuleFor(x => x.EndDate)
-			.Must(endDate => DateOnly.FromDateTime(endDate.DateTime) >= DateOnly.FromDateTime(clock.Now))
-			.WithMessage("End Date cannot be in the past")
 			.GreaterThanOrEqualTo(x => x.StartDate)
 			.WithMessage("End Date cannot be before Start Date");
 	}

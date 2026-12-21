@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Employees;
 
@@ -43,10 +45,12 @@ public class EmployeeSummary
 
     public string? EmployeeIdentifier { get; set; }
 
+    [DisableDateTimeNormalization, JsonConverter(typeof(EmployeeNullableCalendarDateJsonConverter))]
     public DateTime? Dob { get; set; }
 
     public string? Gender { get; set; }
 
+    [DisableDateTimeNormalization, JsonConverter(typeof(EmployeeNullableCalendarDateJsonConverter))]
     public DateTime? Doj { get; set; }
 
     public string? Email { get; set; }

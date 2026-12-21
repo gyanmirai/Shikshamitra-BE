@@ -55,6 +55,13 @@ public sealed class ApiRequestTimingMiddleware(RequestDelegate next,
 		}
 		finally
 		{
+			if (context.Response.StatusCode == StatusCodes.Status401Unauthorized)
+			{
+				var route = (context.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "/api (unmatched)";
+				logger.LogWarning("ApiAuthenticationChallenge TraceId={TraceId} Method={Method} Route={Route} AuthenticatedPrincipal={AuthenticatedPrincipal} HasAuthorizationHeader={HasAuthorizationHeader}",
+					context.TraceIdentifier, context.Request.Method, route,
+					context.User.Identity?.IsAuthenticated == true, context.Request.Headers.ContainsKey("Authorization"));
+			}
 			if (timing.ElapsedMilliseconds >= _slowRequestMilliseconds)
 			{
 				// Route templates exclude query strings and applicant/document identifiers.

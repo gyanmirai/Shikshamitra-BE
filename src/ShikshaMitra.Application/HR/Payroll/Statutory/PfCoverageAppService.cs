@@ -32,7 +32,7 @@ public class PfCoverageAppService(IRepository<PfCoverageConfiguration, Guid> con
 		if (effectiveMonth.Year is < 2000 or >= 9999 || effectiveMonth.Day != 1)
 			throw new BusinessException("HR:Payroll:PfCoverageConfigurationInvalid");
 		var coverage = await eligibility.GetCoverageAsync(effectiveMonth.Date);
-		return new(coverage?.IsHandledExternally == true);
+		return new(coverage?.IsHandledExternally == true, coverage?.IsCovered);
 	}
 	[Authorize(Permissions.Add), UnitOfWork(isTransactional: true)]
 	public async Task<PfCoverageSettingsDto> SaveAsync(SavePfCoverageDto input)

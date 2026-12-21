@@ -44,6 +44,7 @@ Omitting the academic year reports year-specific checks as unknown and offers ex
 Checks cover usable shifts, explicitly approved employee roles for both staff groups, unique active default policies and referenced calendars, valid active earnings, and at least one usable active salary template with its required dependencies.
 The `pf-coverage` check in the `salary` step also requires a non-cancelled current-tenant PF coverage record effective by the current school month in Asia/Kolkata.
 Either Covered or Not covered satisfies this configuration check; it does not require PF enrollment or change PF calculations.
+If the school is covered, the salary step also requires an active PF rule effective on the first day of the current school month.
 Missing coverage keeps `isReady=false`, even when the salary template is usable.
 Its `canConfigure` requires the existing PF Rule View and Add grants and backend-confirmed school-wide scope, matching the coverage editor and save endpoint.
 The read does not seed defaults, record review acknowledgements, enable schemes, or persist progress.
@@ -149,6 +150,9 @@ For `PUT /api/employees/{id}/personal-info`, omitted `designation`, `qualificati
 An explicit `null` or empty string clears only the supplied field; a supplied nonempty value replaces it.
 Presence is tracked independently per field through JSON binding, contract mapping, and the application service; all other personal-info field semantics and create behavior stay unchanged.
 Generic personal-information updates still reject email changes with HR:Employee:010034.
+
+Employee personal-info (`dob`, `doj`), directory responses and work-experience (`startDate`, `endDate`) use calendar-date strings in `YYYY-MM-DD` format.
+The personal-info and work-experience write contracts also accept legacy ISO date-time input and preserve its written calendar date regardless of offset.
 A generic Identity update that would disconnect the linked staff email returns HTTP 403.
 The controlled account-email endpoint is required for this change.
 The controlled account-email GET returns userId, employeeEmail, accountEmail, userName and a concurrencyToken covering both records.
@@ -917,7 +921,7 @@ Apply the additive `AddExternalSchoolPfManagement` migration before deploying th
 Existing coverage versions start with external management disabled.
 Identical retries reuse the saved outcome; stale version IDs and changed retry payloads return 409.
 
-`GET /api/payroll/pf-rules/coverage/management?effectiveMonth=yyyy-MM-01` requires Compensation Revisions Manage and returns only the tenant's effective external-management flag.
+`GET /api/payroll/pf-rules/coverage/management?effectiveMonth=yyyy-MM-01` requires Compensation Revisions Manage and returns the tenant's effective external-management flag and `isCovered` (null when no effective coverage decision exists).
 Salary saves can send `expectedPfHandledExternally` from their preview and receive 409 `HR:Payroll:PfManagementChanged` if the school's PF setting changed.
 
 ESIC configuration save accepts `effectiveMonth` (`yyyy-MM`) and `calculationSettings` in addition to the existing configuration fields.

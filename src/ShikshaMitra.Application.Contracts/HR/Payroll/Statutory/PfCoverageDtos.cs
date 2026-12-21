@@ -47,4 +47,4 @@ public interface IPfCoverageAppService : IApplicationService
 	Task<PfCoverageSettingsDto> SaveAsync(SavePfCoverageDto input);
 }
 
-public sealed record PfManagementDto(bool IsHandledExternally);
+public sealed record PfManagementDto(bool IsHandledExternally, bool? IsCovered = null);

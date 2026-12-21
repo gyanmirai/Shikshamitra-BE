@@ -1,5 +1,8 @@
 using FluentValidation;
 using System;
+using System.Text.Json.Serialization;
+using ShikshaMitra.HR.Employees;
+using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Employees.WorkExperienceContracts;
 
@@ -19,8 +22,10 @@ public class WorkExperienceContract
 
 	public string? City { get; set; }
 
+	[DisableDateTimeNormalization, JsonConverter(typeof(EmployeeNullableCalendarDateJsonConverter))]
 	public DateTime? StartDate { get; set; }
 
+	[DisableDateTimeNormalization, JsonConverter(typeof(EmployeeNullableCalendarDateJsonConverter))]
 	public DateTime? EndDate { get; set; }
 }
 

@@ -4,13 +4,16 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Common;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.HR.Dashboard;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.HR.Payroll.Statutory;
@@ -56,6 +59,53 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 			(await services.GetRequiredService<IRepository<EarningComponent, Guid>>().GetCountAsync()).ShouldBe(0);
 			(await services.GetRequiredService<IRepository<Employee, Guid>>().GetCountAsync()).ShouldBe(0);
 			(await services.GetRequiredService<IRepository<PfCoverageConfiguration, Guid>>().GetCountAsync()).ShouldBe(0);
+		});
+	}
+
+	[Fact]
+	public async Task Personal_info_requires_a_valid_staff_shift_but_does_not_require_payroll_setup()
+	{
+		var school = await SeedAsync();
+		Guid roleId = default, shiftId = default;
+		await InAsync(school.Tenant, async services =>
+		{
+			var role = new IdentityRole(Guid.NewGuid(), "Teacher", school.Tenant);
+			role.SetProperty(EmployeeRoleAudience.ExtraPropertyName, EmployeeRoleAudience.Employee);
+			role.SetProperty(EmployeeOnboardingRoleAssignment.ExtraPropertyName, true);
+			await services.GetRequiredService<IIdentityRoleRepository>().InsertAsync(role, true);
+			roleId = role.Id;
+			var shift = HrStarterPolicyDefaults.Shift(school.Tenant);
+			await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().InsertAsync(shift, true);
+			shiftId = shift.Id;
+		});
+		using var client = As(school);
+		var readiness = await GetAsync(client, school.Year);
+		readiness.IsReady.ShouldBeFalse();
+		foreach (var code in new[] { "earnings", "pf-coverage", "salary-template" })
+			readiness.Checks.Single(x => x.Code == code).State.ShouldBe("missing");
+		var input = EmployeeTestHelper.BuildPersonalInfoRequest("MissingPayrollSetup");
+		input.RoleId = roleId;
+		input.InitialWorkShiftAssignment!.WorkShiftId = Guid.NewGuid();
+		async Task<HttpResponseMessage> SubmitAsync()
+		{
+			using var content = new MultipartFormDataContent();
+			content.Add(new StringContent(JsonSerializer.Serialize(input, JsonOptions)), "data");
+			return await client.PostAsync("/api/employees/personal-info", content);
+		}
+		using var missingShift = await SubmitAsync();
+		missingShift.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await missingShift.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.WorkShiftInvalid);
+		await InAsync(school.Tenant, async services =>
+			(await services.GetRequiredService<IEmployeeRepository>().GetCountAsync()).ShouldBe(0));
+		input.InitialWorkShiftAssignment.WorkShiftId = shiftId;
+		using var saved = await SubmitAsync();
+		saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
+		var employee = (await saved.Content.ReadFromJsonAsync<PersonalInfoResponse>(JsonOptions))!;
+		await InAsync(school.Tenant, async services =>
+		{
+			var repository = services.GetRequiredService<IEmployeeRepository>();
+			(await repository.GetCountAsync()).ShouldBe(1);
+			(await repository.GetAsync(employee.Id)).EmployeeStatusType.ShouldBe(EmployeeStatusType.Inactive);
 		});
 	}
 
@@ -144,7 +194,7 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 	[InlineData(true, false)]
 	[InlineData(false, false)]
 	[InlineData(false, true)]
-	public async Task Saving_a_coverage_decision_completes_setup(bool covered, bool handledExternally)
+	public async Task Covered_school_requires_effective_pf_rule_to_complete_setup(bool covered, bool handledExternally)
 	{
 		var school = await SeedAsync(complete: true, coverage: false);
 		using var client = As(school);
@@ -162,11 +212,32 @@ public class HrSetupReadinessApi_Tests(HrSetupReadinessTestFactory factory) : Sh
 		saved.History.Single().IsHandledExternally.ShouldBe(handledExternally);
 		if (!covered)
 			(await client.PutAsJsonAsync(coverageUrl, input)).StatusCode.ShouldBe(HttpStatusCode.OK);
-		(await GetAsync(client, school.Year)).IsReady.ShouldBeTrue();
+		var readiness = await GetAsync(client, school.Year);
+		readiness.IsReady.ShouldBe(!covered);
+		if (covered)
+		{
+			readiness.Checks.Single(x => x.Code == "pf").State.ShouldBe("missing");
+			await InAsync(school.Tenant, async services =>
+			{
+				var rules = services.GetRequiredService<IRepository<ProvidentFund, Guid>>();
+				await rules.InsertAsync(new ProvidentFund(Guid.NewGuid(), school.Tenant, "FUTURE", "Future rule", 12m, 12m,
+					effectiveFrom: month.AddMonths(1)), true);
+			});
+			(await GetAsync(client, school.Year)).Checks.Single(x => x.Code == "pf").State.ShouldBe("missing");
+			await InAsync(school.Tenant, async services =>
+			{
+				var rules = services.GetRequiredService<IRepository<ProvidentFund, Guid>>();
+				await rules.InsertAsync(new ProvidentFund(Guid.NewGuid(), school.Tenant, "CURRENT", "Current rule", 12m, 12m,
+					effectiveFrom: month), true);
+			});
+			(await GetAsync(client, school.Year)).IsReady.ShouldBeTrue();
+		}
 		var management = await client.GetFromJsonAsync<PfManagementDto>($"{coverageUrl}/management?effectiveMonth={month:yyyy-MM-dd}");
 		management!.IsHandledExternally.ShouldBe(handledExternally);
+		management.IsCovered.ShouldBe(covered);
 		var previous = await client.GetFromJsonAsync<PfManagementDto>($"{coverageUrl}/management?effectiveMonth={month.AddMonths(-1):yyyy-MM-dd}");
 		previous!.IsHandledExternally.ShouldBeFalse();
+		previous.IsCovered.ShouldBeNull();
 		if (handledExternally)
 		{
 			var managementUrl = $"{coverageUrl}/management?effectiveMonth={month:yyyy-MM-dd}";

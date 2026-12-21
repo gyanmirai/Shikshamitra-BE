@@ -3,6 +3,7 @@ using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Common;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -11,6 +12,7 @@ using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
 using Volo.Abp.Uow;
+using Volo.Abp.Validation;
 using ShikshaMitra.Academic.HomeworkAssignment;
 using ShikshaMitra.Academic.QuestionBank;
 using ShikshaMitra.Academic.QuestionPapers;
@@ -190,16 +192,26 @@ public class ChapterAppService(
 		}
 
 		var chapter = assignedSubject.Chapters.First(c => c.Id == id);
+		var startDate = ResolveChapterDate(chapter.ChapterStartTime, updateChapterDto.StartDate);
+		var endDate = ResolveChapterDate(chapter.ChapterEndTime, updateChapterDto.EndDate);
+		var today = DateOnly.FromDateTime(Clock.Now);
+		var errors = new List<ValidationResult>();
+		if (startDate != chapter.ChapterStartTime && DateOnly.FromDateTime(startDate.DateTime) < today)
+			errors.Add(new ValidationResult("Start Date cannot be in the past", [nameof(CreateUpdateChapterDto.StartDate)]));
+		if (endDate != chapter.ChapterEndTime && DateOnly.FromDateTime(endDate.DateTime) < today)
+			errors.Add(new ValidationResult("End Date cannot be in the past", [nameof(CreateUpdateChapterDto.EndDate)]));
+		if (endDate < startDate)
+			errors.Add(new ValidationResult("End Date cannot be before Start Date", [nameof(CreateUpdateChapterDto.EndDate)]));
+		if (errors.Count != 0)
+			throw new AbpValidationException("Validation failed", errors);
+
 		var before = SyllabusNotificationRevision.Content(assignedSubject, chapter);
 		chapter.UpdateDetails(
 			updateChapterDto.ChapterNo,
 			updateChapterDto.ChapterName,
 			updateChapterDto.Description
 		);
-		chapter.UpdateDates(
-			updateChapterDto.StartDate,
-			updateChapterDto.EndDate
-		);
+		chapter.UpdateDates(startDate, endDate);
 		ApplyPlanningDetails(chapter, updateChapterDto);
 
 		// Sync documents
@@ -251,6 +263,9 @@ public class ChapterAppService(
 		await EnrichLinkedPlanningStatusesAsync(assignedSubject, new List<ChapterDto> { dto }, divisionId: null);
 		return dto;
 	}
+
+	private static DateTimeOffset ResolveChapterDate(DateTimeOffset stored, DateTimeOffset submitted) =>
+		stored.ToOffset(submitted.Offset).Date == submitted.Date ? stored : submitted;
 
 	public async Task DeleteAsync(Guid id)
 	{

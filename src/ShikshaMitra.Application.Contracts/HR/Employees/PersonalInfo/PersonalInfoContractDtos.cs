@@ -4,6 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using ShikshaMitra.HR.Employees;
+using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
@@ -17,6 +18,7 @@ public class PersonalInfoRequest
 
 	public string? ShortName { get; set; }
 
+	[DisableDateTimeNormalization, JsonConverter(typeof(EmployeeNullableCalendarDateJsonConverter))]
 	public DateTime? Dob { get; set; }
 
 	public int? Gender { get; set; }
@@ -41,6 +43,7 @@ public class PersonalInfoRequest
 
 	public string AdharNo { get; set; } = string.Empty;
 
+	[DisableDateTimeNormalization, JsonConverter(typeof(EmployeeCalendarDateJsonConverter))]
 	public DateTime Doj { get; set; }
 
 	public bool IsTeaching { get; set; }

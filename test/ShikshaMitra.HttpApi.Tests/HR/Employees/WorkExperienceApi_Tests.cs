@@ -95,15 +95,18 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData("2008-06-01", "2015-04-30")]
+	[InlineData("2008-06-01T00:00:00+05:30", "2015-04-30T00:00:00+05:30")]
+	[InlineData("2008-06-01T23:30:00-07:00", "2015-04-30T23:30:00-07:00")]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Should_Persist_Work_Experience_When_Json_Uses_CamelCase_And_Offset_Dates()
+	public async Task Should_Persist_Work_Experience_When_Json_Uses_CamelCase_And_Offset_Dates(string start, string end)
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WExpStgJson");
 
-		const string json =
-			"""
-			[{"mediumStageName":"La Net Solution","designation":"Software engineer trainee","department":"Frontend","country":{"name":"India","isoCode":"IN"},"state":{"name":"Gujarat","isoCode":"GJ"},"city":"Surat","startDate":"2026-04-01T00:00:00+05:30","endDate":"2026-04-10T00:00:00+05:30"}]
+		var json =
+			$$"""
+			[{"mediumStageName":"La Net Solution","designation":"Software engineer trainee","department":"Frontend","country":{"name":"India","isoCode":"IN"},"state":{"name":"Gujarat","isoCode":"GJ"},"city":"Surat","startDate":"{{start}}","endDate":"{{end}}"}]
 			""";
 
 		var putResponse = await Client.PutAsync(
@@ -121,8 +124,8 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		body[0].Country!.IsoCode.ShouldBe("IN");
 		body[0].State.ShouldNotBeNull();
 		body[0].State!.IsoCode.ShouldBe("GJ");
-		body[0].StartDate.ShouldNotBeNull();
-		body[0].EndDate.ShouldNotBeNull();
+		body[0].StartDate.ShouldBe(new DateTime(2008, 6, 1));
+		body[0].EndDate.ShouldBe(new DateTime(2015, 4, 30));
 	}
 
 	[Fact]

@@ -579,7 +579,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 	[PayrollPostgresFact]
 	public async Task Attendance_changed_during_calculation_cannot_publish_or_lock_stale_results()
 	{
-		var run = await StartAsync("2026-06");
+		var run = await StartAsync("2026-06", refresh: true);
 		factory.Barrier.Arm();
 		var calculation = ExecuteAsync(run.Id);
 		try
@@ -730,21 +730,29 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			new PayrollPreviewJobArgs { TenantId = school ?? TenantId, RunId = runId });
 	}
 
-	private Task ChangeAttendanceAsync(DateOnly date) => WithDatabaseAsync(async db =>
+	private Task ChangeAttendanceAsync(DateOnly date) => RecordAttendanceAsync(date, toggle: true);
+
+	private async Task<Guid> RecordAttendanceAsync(DateOnly date, bool toggle = false)
 	{
-		var employee = await db.Set<Employee>().FirstAsync(x => x.UserId == Guid.Parse(TestAuthHandler.TestUserId));
-		var attendance = await db.Set<EmployeeAttendance>().FirstOrDefaultAsync(x => x.EmployeeId == employee.Id && x.AttendanceDate == date);
-		if (attendance == null)
-			db.Set<EmployeeAttendance>().Add(new EmployeeAttendance
-			{
-				TenantId = TenantId, EmployeeId = employee.Id, AttendanceDate = date,
-				StatusType = EmployeeAttendanceStatusType.Present, Remarks = "Synthetic concurrency fixture",
-			});
-		else
-			attendance.StatusType = attendance.StatusType == EmployeeAttendanceStatusType.Present
-				? EmployeeAttendanceStatusType.FullDayLeave : EmployeeAttendanceStatusType.Present;
-		await db.SaveChangesAsync();
-	});
+		var employeeId = Guid.Empty;
+		await WithDatabaseAsync(async db =>
+		{
+			employeeId = await db.Set<Employee>().Where(x => x.UserId == Guid.Parse(TestAuthHandler.TestUserId))
+				.Select(x => x.Id).SingleAsync();
+			var attendance = await db.Set<EmployeeAttendance>().SingleOrDefaultAsync(x => x.EmployeeId == employeeId && x.AttendanceDate == date);
+			if (attendance == null)
+				db.Set<EmployeeAttendance>().Add(new EmployeeAttendance
+				{
+					TenantId = TenantId, EmployeeId = employeeId, AttendanceDate = date,
+					StatusType = EmployeeAttendanceStatusType.Present, Remarks = "Synthetic payroll fixture",
+				});
+			else
+				attendance.StatusType = toggle && attendance.StatusType == EmployeeAttendanceStatusType.Present
+					? EmployeeAttendanceStatusType.FullDayLeave : EmployeeAttendanceStatusType.Present;
+			await db.SaveChangesAsync();
+		});
+		return employeeId;
+	}
 
 	private async Task WithDatabaseAsync(Func<ShikshaMitraDbContext, Task> action, Guid? school = null)
 	{

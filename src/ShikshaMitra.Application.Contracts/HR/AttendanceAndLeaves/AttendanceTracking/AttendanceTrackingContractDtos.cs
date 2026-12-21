@@ -14,7 +14,9 @@ public enum AttendanceTrackingStatus
 	RejectedLeave = 3,
 	NotMarked = 4,
 	Holiday = 5,
-	ApprovedLeave = 6
+	ApprovedLeave = 6,
+	ApprovedHalfDayLeave = 7,
+	OutsideEmployment = 8
 }
 
 #endregion
@@ -88,7 +90,7 @@ public class AttendanceSummary
 	public int Absent { get; set; }
 	public int HalfDay { get; set; }
 	public int RejectedLeave { get; set; }
-	public int ApprovedLeave { get; set; }
+	public decimal ApprovedLeave { get; set; }
 }
 
 #endregion

@@ -297,6 +297,25 @@ public class AttendanceTrackingApi_Tests(ShikshaMitraApiTestFactory factory) : A
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Employee_History_Should_Not_Count_Dates_Before_Joining_As_Absent()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var joiningDate = EmployeeTestHelper.SchoolToday.AddDays(-1);
+		var beforeJoining = joiningDate.AddDays(-2);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "TrackEmploymentStart",
+			dateOfJoining: joiningDate.ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await SeedAttendanceAsync(employee.Id, joiningDate, null);
+		var result = await Client.GetFromJsonAsync<AttendanceEmployeeWiseResponse>(
+			$"{BaseUrl}/employee-wise?employeeId={employee.Id:D}&startDate={beforeJoining:dd-MM-yyyy}&endDate={joiningDate:dd-MM-yyyy}&page=1&pageSize=10");
+		result.ShouldNotBeNull();
+		result.Items.Take(2).ShouldAllBe(item => item.Status == AttendanceTrackingStatus.OutsideEmployment);
+		result.AttendanceSummary.Absent.ShouldBe(0);
+		result.AttendanceSummary.Present.ShouldBe(1);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Employee_Wise_When_Provided_EducationMediumStageId_Is_Outside_AcademicYear()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

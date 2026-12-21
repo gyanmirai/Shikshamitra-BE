@@ -63,6 +63,8 @@ public class EmployeeStatusAppService(
 			TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
 		if (effectiveDate > today)
 			throw new BusinessException(HRErrorCodes.EmployeeStatusFutureEffectiveDate);
+		if (effectiveDate < EmployeeLifecycleEligibility.GetEffectiveEmploymentStartDate(employee))
+			throw new BusinessException(HRErrorCodes.EmployeeStatusEffectiveDateBeforeJoining);
 
 		if (employee.EmployeeStatusType == input.EmployeeStatusType &&
 		    employee.StatusEffectiveDate == effectiveDate)

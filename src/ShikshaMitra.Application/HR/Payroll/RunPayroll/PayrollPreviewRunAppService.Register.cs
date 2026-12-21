@@ -30,6 +30,15 @@ public partial class PayrollPreviewRunAppService
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PreviewResolved);
 		var issuedSlips = await coverage.GetIssuedAsync(canonicalMonth, scopedStaff);
 		var issuedIdsQuery = issuedSlips.Select(x => x.EmployeeId);
+		// Without a preview, only issued slips can contribute rows. Reuse the full register's coverage read.
+		var issuedIds = !input.RowsOnly && workingRun == null
+			? (await AsyncExecuter.ToListAsync(issuedIdsQuery)).ToHashSet() : null;
+		if (issuedIds is { Count: 0 })
+		{
+			PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StatusRead);
+			return FullRegisterPage(input, new() { Month = canonicalMonth, EmployeeCount = eligibleIds.Distinct().Count() },
+				0, [], null, false);
+		}
 		var monthSnapshots = (await snapshots.GetQueryableAsync()).Where(x => x.MonthYear == internalMonth);
 		var lockedSnapshots = monthSnapshots.Where(x => x.IsLocked && issuedIdsQuery.Contains(x.EmployeeId));
 		var finalized = lockedSnapshots;
@@ -132,7 +141,7 @@ public partial class PayrollPreviewRunAppService
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.CountRead);
 		var pageRows = await AsyncExecuter.ToListAsync(page.Select(x => new { x.EmployeeId, x.Source }));
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PageRead);
-		var issuedIds = (await AsyncExecuter.ToListAsync(issuedIdsQuery)).ToHashSet();
+		issuedIds ??= (await AsyncExecuter.ToListAsync(issuedIdsQuery)).ToHashSet();
 		var workingIds = pageRows.Where(x => x.Source == 0).Select(x => x.EmployeeId).ToArray();
 		var finalizedIds = pageRows.Where(x => x.Source == 1).Select(x => x.EmployeeId).ToArray();
 		var legacyIds = pageRows.Where(x => x.Source == 2).Select(x => x.EmployeeId).ToArray();
@@ -184,17 +193,7 @@ public partial class PayrollPreviewRunAppService
 			await AsyncExecuter.CountAsync(reviewQuery.Where(x => allWorking.Any(row => row.EmployeeId == x.EmployeeId)));
 		summary.CanLock = isCurrent && summary.BlockingIssues.Count == 0 && summary.ReviewedCount > 0;
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.StatusRead);
-		return new RunPayrollResponse
-		{
-			PreviewRunId = workingRun?.Id,
-			IsCurrent = isCurrent,
-			IsGenerated = summary.EmployeeCount > 0 && summary.LockedCount == summary.EmployeeCount,
-			TotalCount = count,
-			CurrentPage = input.Page,
-			PageSize = input.PageSize,
-			TotalPages = (int) Math.Ceiling((double) count / input.PageSize),
-			Items = pageRows.Select(x => x.EmployeeId).Where(items.ContainsKey).Select(id => items[id]).ToList(),
-			Readiness = summary
-		};
+		return FullRegisterPage(input, summary, count, pageRows.Select(x => x.EmployeeId)
+			.Where(items.ContainsKey).Select(id => items[id]).ToList(), workingRun?.Id, isCurrent);
 	}
 }

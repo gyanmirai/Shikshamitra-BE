@@ -10,6 +10,23 @@ namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
 public partial class PayrollPreviewRunAppService
 {
+	private static RunPayrollResponse FullRegisterPage(PayrollRegisterInput input, RunPayrollReadinessSummary summary,
+		int count, List<RunPayrollItem> items, Guid? previewRunId, bool isCurrent)
+	{
+		return new RunPayrollResponse
+		{
+			PreviewRunId = previewRunId,
+			IsCurrent = isCurrent,
+			IsGenerated = summary.EmployeeCount > 0 && summary.LockedCount == summary.EmployeeCount,
+			TotalCount = count,
+			CurrentPage = input.Page,
+			PageSize = input.PageSize,
+			TotalPages = (int) Math.Ceiling((double) count / input.PageSize),
+			Items = items,
+			Readiness = summary
+		};
+	}
+
 	private async Task<Dictionary<Guid, SalarySlipDto?>> ReadCurrentRegisterFactsAsync(List<Guid> slipIds)
 	{
 		var documents = LazyServiceProvider.LazyGetRequiredService<IRepository<PayslipDocument, Guid>>();

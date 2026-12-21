@@ -49,7 +49,16 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 	{
 		const string month = "2027-02";
 		var route = $"/api/payroll/run/register?month={month}";
-		var empty = await GetAndReadAsync<RunPayrollResponse>(route);
+		factory.Barrier.Observe("HR_PayrollRunItems");
+		var empty = await GetAndReadAsync<RunPayrollResponse>(route + "&page=2&pageSize=10");
+		factory.Barrier.Observed.IsCompleted.ShouldBeFalse();
+		empty.CurrentPage.ShouldBe(2);
+		empty.PageSize.ShouldBe(10);
+		empty.TotalPages.ShouldBe(0);
+		empty.TotalCount.ShouldBe(0);
+		empty.Readiness.Month.ShouldBe(month);
+		empty.Readiness.EmployeeCount.ShouldBeGreaterThan(0);
+		empty.IsGenerated.ShouldBeFalse();
 		empty.PreviewRunId.ShouldBeNull();
 		empty.Items.ShouldBeEmpty();
 		empty.Readiness.LockedCount.ShouldBe(0);
@@ -80,7 +89,9 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 			slip.FinalizeSlip();
 			await services.ServiceProvider.GetRequiredService<ISalarySlipRepository>().UpdateAsync(slip);
 		});
+		factory.Barrier.Observe("HR_PayrollRunItems");
 		var issued = await GetAndReadAsync<RunPayrollResponse>(route);
+		factory.Barrier.Observed.IsCompleted.ShouldBeTrue();
 		issued.PreviewRunId.ShouldBeNull();
 		issued.Items.Single().EmployeeId.ShouldBe(staffIds[0]);
 		issued.Items.Single().NetPay.ShouldBe(12000);

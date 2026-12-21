@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Search;
@@ -39,6 +40,7 @@ namespace ShikshaMitra.HR.Reports;
 
 public partial class HrTableExportSources
 {
+	private CapturedRegisterPages? _capturedAttendanceRegister;
 	internal static int CapturePageSize(string table) =>
 		table == "employee-table" ? Math.Min(1000, LimitedResultRequestDto.MaxMaxResultCount) : 100;
 
@@ -49,7 +51,9 @@ public partial class HrTableExportSources
 		if (capturePopulation && !criteria.HasCriteria && criteria.Search is { Length: <= 256 }
 			&& request.Table is ("employee-table" or "employee-icard-selection-table" or "hr-attendance-register"))
 		{
-			var nativePage = await ReadUnfilteredAsync(request, offset, size);
+			Func<GetGroupedAttendanceRegisterInput, Task<GroupedAttendanceRegisterResponse>>? reader =
+				request.Table == "hr-attendance-register" ? Service<AttendanceRegisterReader>().GetGroupedAsync : null;
+			var nativePage = await ReadUnfilteredAsync(request, offset, size, reader);
 			if (nativePage.Total > HrReportingEngine.MaximumPopulation)
 				throw new Volo.Abp.BusinessException(HRErrorCodes.ReportPopulationTooLarge);
 			if (nativePage.Total == 0)
@@ -74,15 +78,15 @@ public partial class HrTableExportSources
 			var all = new List<HrOperationalTableRow>();
 			var next = 0;
 			var capturedCount = 0;
-			Func<int, int, GroupedAttendanceRegisterResponse>? attendancePage = null;
+			_capturedAttendanceRegister = null;
 			async Task<GroupedAttendanceRegisterResponse> ReadAttendancePageAsync(GetGroupedAttendanceRegisterInput input)
 			{
-				if (attendancePage == null)
+				if (_capturedAttendanceRegister == null)
 				{
 					await Service<IAuthorizationService>().CheckAsync(ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View);
-					attendancePage = await Service<AttendanceRegisterReader>().CaptureGroupedPagesAsync(input, HrReportingEngine.MaximumPopulation);
+					_capturedAttendanceRegister = await Service<AttendanceRegisterReader>().CaptureGroupedPagesAsync(input, HrReportingEngine.MaximumPopulation);
 				}
-				return attendancePage(input.SkipCount, input.MaxResultCount);
+				return _capturedAttendanceRegister.Page(input.SkipCount, input.MaxResultCount);
 			}
 			Func<int, int, Task<TakeAttendanceDayResponse>>? manualAttendancePage = null;
 			async Task<TakeAttendanceDayResponse> ReadManualAttendancePageAsync(GetTakeAttendanceDayInput input)
@@ -121,10 +125,23 @@ public partial class HrTableExportSources
 			_operationalQuery = key;
 		}
 		var selected = _operationalRows!.Skip(offset).Take(size).ToList();
+		var response = HrOperationalTableQuery.Envelope(request.Table, _operationalEnvelope, selected, _operationalRows, offset, size,
+			await OperationalColumnsAsync(request), includeSalaryTotals: capturePopulation);
+		if (capturePopulation && request.Table == "hr-attendance-register" && _capturedAttendanceRegister is { } register &&
+			(!request.Query.TryGetProperty("includeDays", out var includeDays) || includeDays.ValueKind != JsonValueKind.False))
+		{
+			var envelope = JsonNode.Parse(response.GetRawText())!.AsObject();
+			var items = envelope["items"]!.AsArray();
+			var employeeIds = items.Select(item => item!["employeeId"]!.GetValue<Guid>()).ToHashSet();
+			var dates = await register.Enrich(employeeIds);
+			var dayListType = (JsonTypeInfo<List<AttendanceRegisterRowDto>>)JsonSerializerOptions.Web.GetTypeInfo(typeof(List<AttendanceRegisterRowDto>));
+			foreach (var item in items)
+				item!["days"] = JsonValue.Create(dates[item["employeeId"]!.GetValue<Guid>()], dayListType);
+			response = JsonSerializer.SerializeToElement(envelope);
+		}
 		return new(selected.Select(row => row.Export).ToList(), _operationalRows!.Count)
 		{
-			Envelope = HrOperationalTableQuery.Envelope(request.Table, _operationalEnvelope, selected, _operationalRows, offset, size,
-				await OperationalColumnsAsync(request), includeSalaryTotals: capturePopulation)
+			Envelope = response
 		};
 	}
 }

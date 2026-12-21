@@ -10,6 +10,9 @@ public interface ILeaveManagementAppService
 
 	Task<LeaveRequestDetailsDto> GetAsync(Guid leaveRequestId);
 	Task<LeaveRequestDetailsDto> GetMyAsync(Guid leaveRequestId);
+	Task<LeaveHalfDayCapabilityDto> GetHalfDayCapabilityAsync(Guid? employeeId, bool selfService);
+	Task<LeaveHalfDayPreviewDto> GetHalfDayPreviewAsync(Guid academicYearId, DateOnly date, string shiftHalf, Guid? employeeId, bool selfService);
+	Task<LeaveHalfDayPreviewDto> GetApprovalHalfDayPreviewAsync(Guid leaveRequestId);
 
 	Task<LeaveRequestCreatedDto> CreateAsync(Guid academicYearId, LeaveRequestCreateDto input);
 	Task<LeaveRequestCreatedDto> CreateMyAsync(Guid academicYearId, LeaveRequestCreateDto input);

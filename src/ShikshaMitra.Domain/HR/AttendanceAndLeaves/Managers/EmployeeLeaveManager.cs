@@ -32,7 +32,9 @@ public class EmployeeLeaveManager(IEmployeeLeaveRepository employeeLeaveReposito
 		bool halfDay = false,
 		bool autoApprove = false,
 		decimal approvedLeaveUnits = 0m,
-		LeaveHalfDaySession? halfDaySession = null)
+		LeaveHalfDaySession? halfDaySession = null,
+		LeaveShiftHalf? shiftHalf = null,
+		HalfDayLeaveWindowResolver.Window? approvedWindow = null)
 	{
 		var leaveId = guidGenerator.Create();
 		var tenantId = CurrentTenant.Id;
@@ -48,12 +50,12 @@ public class EmployeeLeaveManager(IEmployeeLeaveRepository employeeLeaveReposito
 			endDate,
 			description,
 			halfDay,
-			halfDaySession);
+			halfDaySession,
+			shiftHalf);
 
 		if (autoApprove)
 		{
-			leave.SetApprovalPayrollSnapshot(paidType, approvedLeaveUnits);
-			leave.UpdateLeaveStatus(EmployeeLeaveStatusType.Approved, null);
+			leave.RecordApproval(paidType, approvedLeaveUnits, approvedWindow);
 		}
 
 		return Task.FromResult(leave);
@@ -69,10 +71,10 @@ public class EmployeeLeaveManager(IEmployeeLeaveRepository employeeLeaveReposito
 	public async Task<EmployeeLeave> ApproveAsync(
 		EmployeeLeave employeeLeave,
 		LeavePaidType paidType,
-		decimal approvedLeaveUnits)
+		decimal approvedLeaveUnits,
+		HalfDayLeaveWindowResolver.Window? approvedWindow = null)
 	{
-		employeeLeave.SetApprovalPayrollSnapshot(paidType, approvedLeaveUnits);
-		employeeLeave.UpdateLeaveStatus(EmployeeLeaveStatusType.Approved, null);
+		employeeLeave.RecordApproval(paidType, approvedLeaveUnits, approvedWindow);
 		return await employeeLeaveRepository.UpdateAsync(employeeLeave);
 	}
 

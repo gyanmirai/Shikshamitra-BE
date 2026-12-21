@@ -19,8 +19,7 @@ public partial class LeaveManagementReader
 
 		var range = ResolveCalendarDateRange(input, academicYear);
 
-		var actorContext = await leaveActorAccessService.ResolveContextAsync();
-		var scopedEmployeeIds = await leaveActorAccessService.ResolveScopedEmployeeIdsAsync(actorContext);
+		var (scopedEmployeeIds, markedEmployeeIds) = await leaveActorAccessService.ResolveStaffReadScopesAsync();
 
 		var skip = (input.Page - 1) * input.PageSize;
 		var filters = new LeaveManagementListFilters(
@@ -37,7 +36,8 @@ public partial class LeaveManagementReader
 			skip,
 			input.PageSize,
 			employeeId: null,
-			employeeIds: scopedEmployeeIds);
+			employeeIds: scopedEmployeeIds,
+			markedEmployeeIds: markedEmployeeIds);
 
 		var leaves = await ReadPageAsync(pageIds);
 		var employeeMediumStageLookup = await leaveMediumStageResolver.ResolveAsync(

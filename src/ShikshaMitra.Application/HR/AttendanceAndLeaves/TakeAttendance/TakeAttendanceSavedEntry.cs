@@ -4,4 +4,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 public sealed record TakeAttendanceSavedEntry(
 	Employee Employee,
-	EmployeeAttendance Attendance);
+	EmployeeAttendance Attendance,
+	bool AttendanceFactsChanged = true,
+	bool HadAcceptedHalfDay = false);

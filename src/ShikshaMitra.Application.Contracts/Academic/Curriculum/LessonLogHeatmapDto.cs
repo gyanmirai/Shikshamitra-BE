@@ -23,4 +23,4 @@ public record LessonLogHeatmapRowDto(Guid TeacherId, string? TeacherName, bool A
 
 public record LessonLogHeatmapPeriodDto(LessonLogPeriodKey Key, string StandardName, string DivisionName,
     string? SubjectName, int? PeriodNumber, DateTimeOffset Start, DateTimeOffset End, string Status,
-    string? ExcuseReason, bool IsSubstitution);
+    string? ExcuseReason, bool IsSubstitution, string? LeaveCoverageReviewReason = null);

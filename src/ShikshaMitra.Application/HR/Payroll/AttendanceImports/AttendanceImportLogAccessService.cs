@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
@@ -24,24 +25,29 @@ public class AttendanceImportLogAccessService(
 {
 	internal async Task<IQueryable<ScopedImportBatch>> GetVisibleBatchesAsync()
 	{
-		var query = await batches.GetQueryableAsync();
 		var scope = await GetScopeAsync();
+		var query = (await batches.GetQueryableAsync()).Where(batch => batch.TenantId == scope.TenantId);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 			return query.Select(batch => new ScopedImportBatch
 			{
 				Batch = batch, HasFullBatchScope = true, SchoolWide = true
 			});
 
-		var importRows = await rows.GetQueryableAsync();
-		var authorizedCodes = await GetAuthorizedCodesAsync(scope);
+		var importRows = (await rows.GetQueryableAsync()).Where(row => row.TenantId == scope.TenantId);
+		var employees = await staffScopes.BuildScopedEmployeeQueryAsync(scope);
+		var fileRows = RestrictFileRows(importRows, employees);
+		var integrationRows = RestrictIntegrationRows(importRows, employees);
 		return query
-			.Where(batch => importRows.Any(row =>
-				row.BatchId == batch.Id && authorizedCodes.Contains(row.EmployeeCode.ToUpper())))
+			.Where(batch => batch.RunSource == AttendanceImportRunSource.Integration
+				? integrationRows.Any(row => row.BatchId == batch.Id)
+				: fileRows.Any(row => row.BatchId == batch.Id))
 			.Select(batch => new ScopedImportBatch
 			{
 				Batch = batch,
-				HasFullBatchScope = !importRows.Any(row =>
-					row.BatchId == batch.Id && !authorizedCodes.Contains(row.EmployeeCode.ToUpper()))
+				HasFullBatchScope = batch.RunSource == AttendanceImportRunSource.Integration
+					? !importRows.Any(row => row.BatchId == batch.Id &&
+						(!row.AcceptedEmployeeId.HasValue || !employees.Any(employee => employee.Id == row.AcceptedEmployeeId)))
+					: !importRows.Any(row => row.BatchId == batch.Id && !fileRows.Any(visible => visible.Id == row.Id))
 			});
 	}
 
@@ -69,15 +75,46 @@ public class AttendanceImportLogAccessService(
 			: (await GetVisibleBatchAsync(importId)).Batch;
 	}
 
-	internal async Task<IQueryable<AttendanceImportRow>> GetVisibleRowsAsync(Guid importId)
+	internal async Task<IQueryable<AttendanceImportRow>> GetVisibleRowsAsync(AttendanceImportBatch batch)
 	{
 		var scope = await GetScopeAsync();
-		var query = (await rows.GetQueryableAsync()).Where(x => x.BatchId == importId);
+		var query = (await rows.GetQueryableAsync()).Where(row => row.BatchId == batch.Id && row.TenantId == scope.TenantId);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 			return query;
 
-		var authorizedCodes = await GetAuthorizedCodesAsync(scope);
-		return query.Where(row => authorizedCodes.Contains(row.EmployeeCode.ToUpper()));
+		var employees = await staffScopes.BuildScopedEmployeeQueryAsync(scope);
+		return batch.RunSource == AttendanceImportRunSource.Integration
+			? RestrictIntegrationRows(query, employees)
+			: RestrictFileRows(query, employees);
+	}
+
+	internal async Task PopulateScopedIntegrationCountsAsync(IReadOnlyCollection<ScopedImportBatch> page)
+	{
+		var partialBatches = page.Where(item => !item.HasFullBatchScope &&
+			item.Batch.RunSource == AttendanceImportRunSource.Integration && item.Batch.Status == AttendanceImportBatchStatus.Confirmed).ToList();
+		if (partialBatches.Count == 0)
+			return;
+
+		var ids = partialBatches.Select(item => item.Batch.Id).ToArray();
+		var scope = await GetScopeAsync();
+		var employees = await staffScopes.BuildScopedEmployeeQueryAsync(scope);
+		var candidates = (await rows.GetQueryableAsync()).Where(row => row.TenantId == scope.TenantId &&
+			Enumerable.Contains(ids, row.BatchId));
+		var counted = await AsyncExecuter.ToListAsync(RestrictIntegrationRows(candidates, employees)
+			.GroupBy(row => row.BatchId)
+			.Select(group => new
+			{
+				BatchId = group.Key,
+				Total = group.Count(),
+				Created = group.Count(row => row.Action == "create"),
+				Replaced = group.Count(row => row.Action == "replace")
+			}));
+		var counts = counted.ToDictionary(item => item.BatchId);
+		foreach (var item in partialBatches)
+		{
+			var count = counts.GetValueOrDefault(item.Batch.Id);
+			item.VisibleCounts = count is null ? new(0, 0, 0) : new(count.Total, count.Created, count.Replaced);
+		}
 	}
 
 	private async Task<UserScopeContext> GetScopeAsync()
@@ -90,12 +127,17 @@ public class AttendanceImportLogAccessService(
 		return scope;
 	}
 
-	private async Task<IQueryable<string>> GetAuthorizedCodesAsync(UserScopeContext scope)
+	private static IQueryable<AttendanceImportRow> RestrictFileRows(
+		IQueryable<AttendanceImportRow> importRows, IQueryable<Employee> employees)
 	{
-		var authorized = await staffScopes.BuildScopedEmployeeQueryAsync(scope);
-		return authorized.Where(employee => employee.EmployeeCode != null && employee.EmployeeCode != "")
+		var codes = employees.Where(employee => employee.EmployeeCode != null && employee.EmployeeCode != "")
 			.Select(employee => employee.EmployeeCode!.ToUpper());
+		return importRows.Where(row => codes.Contains(row.EmployeeCode.ToUpper()));
 	}
+
+	private static IQueryable<AttendanceImportRow> RestrictIntegrationRows(
+		IQueryable<AttendanceImportRow> importRows, IQueryable<Employee> employees) =>
+		importRows.Where(row => row.AcceptedEmployeeId.HasValue && employees.Any(employee => employee.Id == row.AcceptedEmployeeId));
 }
 
 internal sealed class ScopedImportBatch
@@ -103,6 +145,9 @@ internal sealed class ScopedImportBatch
 	public required AttendanceImportBatch Batch { get; init; }
 	public bool HasFullBatchScope { get; init; }
 	public bool SchoolWide { get; init; }
+	public ScopedIntegrationCounts? VisibleCounts { get; set; }
 
 	public bool CanDownloadFile => HasFullBatchScope && (SchoolWide || Batch.OriginalFileBlobName == null);
 }
+
+internal sealed record ScopedIntegrationCounts(int Total, int Created, int Replaced);

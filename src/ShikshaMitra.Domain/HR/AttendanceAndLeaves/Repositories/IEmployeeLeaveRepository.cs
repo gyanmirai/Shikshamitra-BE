@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Threading;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
@@ -12,6 +13,23 @@ public record LeaveManagementListFilters(
 	EmployeeLeaveStatusType? Status,
 	Guid? LeavePolicyId,
 	LeavePaidType? PaidType);
+
+public sealed class LeaveReadTarget
+{
+	public Guid Id { get; init; }
+	public Guid EmployeeId { get; init; }
+	public bool IsMarked { get; init; }
+
+	public static readonly Expression<Func<EmployeeLeave, LeaveReadTarget>> Projection = leave => new LeaveReadTarget
+	{
+		Id = leave.Id,
+		EmployeeId = leave.EmployeeId,
+		IsMarked = leave.ShiftHalf.HasValue || leave.ApprovedLeaveStart.HasValue || leave.ApprovedLeaveEnd.HasValue ||
+			leave.ApprovedExpectedWorkStart.HasValue || leave.ApprovedExpectedWorkEnd.HasValue ||
+			leave.ApprovedSchoolTimeZoneId != null || leave.ApprovedShiftAssignmentId.HasValue
+	};
+
+}
 
 public record PayrollApprovedLeaveRow(
 	Guid EmployeeId,
@@ -26,7 +44,14 @@ public record ApprovedAttendanceLeaveRow(
 	Guid EmployeeId,
 	bool HalfDay,
 	DateTimeOffset StartDate,
-	DateTimeOffset EndDate);
+	DateTimeOffset EndDate,
+	bool HasShiftRelativeEvidence = false,
+	string? ApprovedSchoolTimeZoneId = null,
+	TimeOnly? ApprovedLeaveStart = null,
+	TimeOnly? ApprovedLeaveEnd = null,
+	TimeOnly? ApprovedExpectedWorkStart = null,
+	TimeOnly? ApprovedExpectedWorkEnd = null,
+	LeaveShiftHalf? ShiftHalf = null);
 
 public record LeaveRuleBalanceUnits(
 	Guid LeavePolicyRuleId,
@@ -53,6 +78,7 @@ public record LeaveBalanceUnitRow(
 public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 {
 	Task<EmployeeLeave?> FindWithoutDetailsAsync(Guid id, CancellationToken cancellationToken = default);
+	Task<LeaveReadTarget?> FindReadTargetAsync(Guid id, CancellationToken cancellationToken = default);
 
     Task<bool> HasOverlappingLeaveAsync(
         Guid employeeId,
@@ -95,6 +121,7 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 		int take,
 		Guid? employeeId = null,
 		IReadOnlyCollection<Guid>? employeeIds = null,
+		IReadOnlyCollection<Guid>? markedEmployeeIds = null,
 		CancellationToken cancellationToken = default);
 
 	Task<(int TotalCount, List<Guid> PageIds)> GetPagedIdsForCalendarAsync(
@@ -106,5 +133,6 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 		int take,
 		Guid? employeeId = null,
 		IReadOnlyCollection<Guid>? employeeIds = null,
+		IReadOnlyCollection<Guid>? markedEmployeeIds = null,
 		CancellationToken cancellationToken = default);
 }

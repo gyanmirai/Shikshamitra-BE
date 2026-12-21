@@ -9,6 +9,8 @@ namespace ShikshaMitra.HR.Employees;
 public interface IEmployeeRepository : IRepository<Employee, Guid>
 {
 	Task<Employee?> GetEmployeeByUserIdAsync(Guid userId, CancellationToken cancellationToken = default);
+	Task<Guid?> FindUniqueEmployeeIdForTenantUserAsync(
+		Guid tenantId, Guid userId, CancellationToken cancellationToken = default);
 
 	Task<Employee?> GetLastEmployeeAsync(CancellationToken cancellationToken = default);
 

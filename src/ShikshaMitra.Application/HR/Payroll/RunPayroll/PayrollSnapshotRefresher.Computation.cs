@@ -16,7 +16,8 @@ public partial class PayrollSnapshotRefresher
 	private async Task<List<RunPayrollItem>> ComputeAsync(
 		string internalMonthYear, int year, int month, Guid? academicYearId, List<Employee> scopedEmployees,
 		bool preserveReviewedSnapshots, Func<int, Task>? reportProgress = null, Func<Task>? beforePersist = null,
-		Guid? correctionEmployeeId = null, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance = null)
+		Guid? correctionEmployeeId = null, IReadOnlyCollection<EmployeeAttendance>? correctionAttendance = null,
+		FrozenCorrectionCalculation? frozen = null)
 	{
 		if (scopedEmployees.Count == 0)
 		{
@@ -35,7 +36,7 @@ public partial class PayrollSnapshotRefresher
 		var immutableCount = originalCount - scopedEmployees.Count;
 		if (scopedEmployees.Count == 0) return [];
 		var inputs = await LoadComputationInputsAsync(
-			internalMonthYear, year, month, academicYearId, scopedEmployees, correctionEmployeeId, correctionAttendance);
+			internalMonthYear, year, month, academicYearId, scopedEmployees, correctionEmployeeId, correctionAttendance, frozen);
 
 		var computedItems = new List<RunPayrollItem>();
 		using var policyReadBatch = hrPolicyResolver.BeginReadBatch(scopedEmployees);
@@ -72,12 +73,18 @@ public partial class PayrollSnapshotRefresher
 					month,
 					workingUnitsByDate,
 					payrollPolicyIssueCodes);
+				if (frozen is not null)
+				{
+					workingUnitsByDate = frozen.Basis.Days.ToDictionary(day => day.Date, day => day.MaximumPayableUnits);
+					basis = new PayrollBasisDaysResult(frozen.Basis.BasisDays, frozen.Basis.DayCalculationMode,
+						frozen.Basis.UsedDefaultDayCalculation, WorkingUnitsByDate: workingUnitsByDate);
+				}
 				payrollContextByEmployee[employee.Id] = new PayrollEmployeeComputationContext(
 					resolvedPolicies,
 					workCalendarHolidays,
 					workingUnitsByDate,
 					basis,
-					PayrollRunItemBuilder.BuildHolidayImpactJson(year, month, workCalendarHolidays, holidayOverrides),
+					frozen?.HolidayImpact ?? PayrollRunItemBuilder.BuildHolidayImpactJson(year, month, workCalendarHolidays, holidayOverrides),
 					payrollPolicyIssueCodes);
 			}
 			catch (BusinessException ex) when (PayrollRunRules.IsPayrollPolicySetupException(ex))
@@ -123,9 +130,18 @@ public partial class PayrollSnapshotRefresher
 			}
 		}
 
-		var leaveUnitsByEmployee = await ResolveApprovedLeaveAsync(scopedEmployees, year, month, payrollContextByEmployee);
+		var leaveUnitsByEmployee = frozen is null ? await ResolveApprovedLeaveAsync(scopedEmployees, year, month, payrollContextByEmployee) : new()
+		{
+			[frozen.Basis.EmployeeId] = frozen.Basis.Days.Where(day => day.EmploymentEligible && day.LeaveUnits is not null)
+				.ToDictionary(day => day.Date, day => day.LeaveUnits!)
+		};
+		var firstDay = new DateOnly(year, month, 1);
+		var approvedCoverage = correctionEmployeeId.HasValue ? null : await attendanceBasisCapture.ReadApprovedAsync(
+			payrollContextByEmployee.Keys.ToList(), firstDay, firstDay.AddMonths(1).AddDays(-1));
+		var inputRevision = correctionEmployeeId.HasValue ? Guid.Empty : await inputRevisions.ReadAsync();
+		var attendanceEvidence = new Dictionary<Guid, PayrollBasisCaptureResult>();
 		var adjustmentsByEmployee = await ResolveLateArrivalAdjustmentsAsync(
-			internalMonthYear, year, month, scopedEmployees, inputs, payrollContextByEmployee, correctionEmployeeId);
+			internalMonthYear, year, month, scopedEmployees, inputs, payrollContextByEmployee, correctionEmployeeId, frozen);
 
 		foreach (var employee in scopedEmployees)
 		{
@@ -148,6 +164,15 @@ public partial class PayrollSnapshotRefresher
 			{
 				itemIssueCodes.Add(IssueCodes.CompensationRevisionRequired);
 			}
+			if (approvedCoverage is not null)
+			{
+				var captured = await attendanceBasisCapture.CaptureAsync(employee, internalMonthYear, firstDay, inputRevision,
+					inputs.AttendanceByEmployee.GetValueOrDefault(employee.Id) ?? [], approvedCoverage[employee.Id],
+					ResolveShift(employee, inputs.ShiftsById), payrollContext.Basis, payrollContext.ResolvedPolicies.AttendancePolicy,
+					leaveUnitsByEmployee.GetValueOrDefault(employee.Id));
+				attendanceEvidence[employee.Id] = captured;
+				if (captured.RequiresCoverageReview) itemIssueCodes.Add(IssueCodes.AttendanceCoverageReviewRequired);
+			}
 			computedItems.Add(PayrollRunItemBuilder.BuildPayrollItem(
 				employee,
 				inputs.AttendanceByEmployee.GetValueOrDefault(employee.Id) ?? new List<EmployeeAttendance>(),
@@ -165,7 +190,7 @@ public partial class PayrollSnapshotRefresher
 				correctionEmployeeId.HasValue ? null : inputs.ReviewByEmployee.GetValueOrDefault(employee.Id),
 				inputs.PreviousMonthNetPayByEmployee.GetValueOrDefault(employee.Id),
 				itemIssueCodes,
-				PayrollRunRules.GetEffectiveEmploymentStartDate(employee),
+				frozen is null ? PayrollRunRules.GetEffectiveEmploymentStartDate(employee) : firstDay,
 				ResolveShift(employee, inputs.ShiftsById),
 				new PayrollStatutoryRuleSet(
 					pfRule,
@@ -173,7 +198,7 @@ public partial class PayrollSnapshotRefresher
 					EmployeeLifecycleEligibility.IsEmploymentCessationMonth(employee, year, month),
 					inputs.EsiContexts.GetValueOrDefault(employee.Id), inputs.EsiConfigurationId)
 				{ StatutoryProfile = inputs.ApplicationProfiles.GetValueOrDefault(employee.Id), PfHandledExternally = inputs.PfHandledExternally },
-				revision
+				revision, frozen?.Basis.MonthlyPolicy
 			));
 			if (reportProgress != null && (computedItems.Count % 25 == 0 || computedItems.Count == scopedEmployees.Count))
 				await reportProgress(computedItems.Count + immutableCount);
@@ -182,7 +207,8 @@ public partial class PayrollSnapshotRefresher
 		await AddStatutoryAndSettlementEvidenceAsync(computedItems, inputs, internalMonthYear, year, month);
 		if (beforePersist != null) await beforePersist();
 		if (!correctionEmployeeId.HasValue)
-			await snapshotStore.UpsertAsync(internalMonthYear, computedItems, preserveReviewedSnapshots);
+			await snapshotStore.UpsertWithAttendanceBasisAsync(internalMonthYear, computedItems, preserveReviewedSnapshots,
+				inputRevision, attendanceEvidence);
 		return computedItems;
 	}
 }

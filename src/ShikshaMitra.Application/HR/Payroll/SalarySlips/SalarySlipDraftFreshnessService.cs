@@ -11,20 +11,23 @@ public class SalarySlipDraftFreshnessService(
 	SalarySlipManager salarySlipManager,
 	SalarySlipSnapshotReader snapshotReader) : ITransientDependency
 {
-	public async Task<SalarySlip> EnsureFreshAsync(SalarySlip salarySlip)
+	public async Task<SalarySlip> EnsureFreshAsync(SalarySlip salarySlip, PayrollRunItemSnapshot? reviewedSnapshot = null)
 	{
 		if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 		{
 			return salarySlip;
 		}
 
-		var snapshot = await snapshotReader.GetAsync(salarySlip.EmployeeId, salarySlip.MonthYear);
+		var snapshot = reviewedSnapshot ?? await snapshotReader.GetAsync(salarySlip.EmployeeId, salarySlip.MonthYear);
 		if (snapshot == null)
 		{
 			throw new BusinessException(HRErrorCodes.PayrollSnapshotRequiredForSalarySlip)
 				.WithData("employeeId", salarySlip.EmployeeId)
 				.WithData("monthYear", salarySlip.MonthYear);
 		}
+		if (snapshot.EmployeeId != salarySlip.EmployeeId || snapshot.TenantId != salarySlip.TenantId ||
+			snapshot.MonthYear != salarySlip.MonthYear)
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
 
 		var snapshotEarnings = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.EarningComponentsJson);
 		var snapshotDeductions = PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.DeductionComponentsJson);

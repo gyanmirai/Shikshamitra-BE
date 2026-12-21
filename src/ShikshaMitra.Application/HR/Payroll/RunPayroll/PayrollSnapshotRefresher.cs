@@ -18,6 +18,7 @@ using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Linq;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -35,6 +36,9 @@ public partial class PayrollSnapshotRefresher(
 	PayrollLateArrivalDeductionAdjustmentService lateArrivalDeductionAdjustmentService,
 	PayrollScopedEmployeeResolver scopedEmployeeResolver,
 	PayrollRunSnapshotStore snapshotStore,
+	PayrollAttendanceBasisCapture attendanceBasisCapture,
+	IPayrollInputRevisionStore inputRevisions,
+	IAsyncQueryableExecuter queries,
 	PayrollBasisPreviewResolver basisPreviewResolver,
 	PayrollSnapshotRefreshLookupReader lookupReader,
 	PayrollProvidentFundComponentBuilder providentFundComponentBuilder,
@@ -113,7 +117,8 @@ public partial class PayrollSnapshotRefresher(
 	}
 
 	internal async Task<RunPayrollItem> CalculateCorrectionAsync(Guid employeeId, string monthYear,
-		Guid? academicYearId, IReadOnlyCollection<EmployeeAttendance> attendance)
+		Guid? academicYearId, IReadOnlyCollection<EmployeeAttendance> attendance,
+		FrozenCorrectionCalculation? frozen = null)
 	{
 		var (year, month, internalMonth) = PayrollRunRules.ParseMonth(monthYear);
 		if (employeeId == Guid.Empty || attendance == null ||
@@ -121,12 +126,16 @@ public partial class PayrollSnapshotRefresher(
 				x.AttendanceDate.Year != year || x.AttendanceDate.Month != month || !Enum.IsDefined(x.StatusType)) ||
 			attendance.Select(x => x.AttendanceDate).Distinct().Count() != attendance.Count)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
-		var scoped = await scopedEmployeeResolver.ResolveScopedEmployeesByIdsAsync(year, month, [employeeId], false);
+		var scoped = frozen is null
+			? await scopedEmployeeResolver.ResolveScopedEmployeesByIdsAsync(year, month, [employeeId], false)
+			: await queries.ToListAsync((await scopedEmployeeResolver.GetScopedEmployeeQueryAsync(includeUnknownStageEmployees: false))
+				.Where(employee => employee.Id == employeeId));
 		if (scoped.Count != 1) throw new BusinessException(HRErrorCodes.PayrollPreviewNotFound);
 		if (attendance.Any(x => x.TenantId != scoped[0].TenantId)) throw new BusinessException(HRErrorCodes.PayslipConflict);
-		foreach (var day in attendance) PayslipCorrectionAttendanceRules.EnsureValidPunches(day);
+		if (frozen is null)
+			foreach (var day in attendance) PayslipCorrectionAttendanceRules.EnsureValidPunches(day);
 		var items = await ComputeAsync(internalMonth, year, month, academicYearId, scoped, false,
-			correctionEmployeeId: employeeId, correctionAttendance: attendance);
+			correctionEmployeeId: employeeId, correctionAttendance: attendance, frozen: frozen);
 		var result = items.Single();
 		result.PayrollAttendanceSource = "payslip_correction";
 		return result;
@@ -178,3 +187,5 @@ public partial class PayrollSnapshotRefresher(
 		string HolidayImpactJson,
 		IReadOnlyList<string> PayrollPolicyIssueCodes);
 }
+
+internal sealed record FrozenCorrectionCalculation(FrozenPayrollAttendanceBasis Basis, FrozenAttendanceCandidate Candidate, string? HolidayImpact);

@@ -4,6 +4,8 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.RunPayroll;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
+using ShikshaMitra.HR.WorkShifts;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -25,7 +27,14 @@ public class AttendanceImportConfirmWorkflow(
 	AttendanceImportScopeReader scopeReader,
 	AttendanceImportBatchRecorder batchRecorder,
 	IPayrollInputRevisionStore payrollFence,
-	AttendancePayrollWriteGuard payrollWriteGuard)
+	AttendancePayrollWriteGuard payrollWriteGuard,
+	IEmployeeShiftWriteFence shiftFence,
+	HrAttendanceRolloutSettingsReader rolloutSettings,
+	IEmployeeLeaveRepository leaveRepository,
+	IEmployeeRepository employeeRepository,
+	AttendanceImportPunchClassifier punchClassifier,
+	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
+	TakeAttendanceTeacherAvailabilitySyncService availability)
 	: ApplicationService
 {
 	public async Task<AttendanceImportConfirmResponseDto> ConfirmAsync(AttendanceImportConfirmRequestDto input)
@@ -63,13 +72,28 @@ public class AttendanceImportConfirmWorkflow(
 
 		await batchRecorder.EnsureFileNameIsUniqueForPayrollMonthAsync(importBatch.FileName, importBatch.PayrollMonthYear);
 		var scope = await scopeReader.GetScopeAsync();
+		var staffIds = requested.Select(row => row.EmployeeId).Distinct().ToList();
+		foreach (var employeeId in staffIds.OrderBy(id => id))
+			await shiftFence.LockAsync(employeeId);
 		var targets = await scopeReader.ResolveAsync(scope, requested);
 		if (targets.Count != requested.Count)
 			throw new BusinessException(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
 
 		await payrollWriteGuard.EnsureEditableUnderFenceAsync(requested);
+		var rollout = await rolloutSettings.ReadAsync();
+		if (cached.Version != AttendanceImportPreviewCacheItem.CurrentVersion || cached.RolloutSettings != rollout)
+			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
 		var captureModeLookup = await captureModeLookupResolver.ResolveForPairsAsync(requested);
-		foreach (var row in cached.Rows)
+		var employees = (await AsyncExecuter.ToListAsync((await employeeRepository.GetQueryableAsync())
+			.Where(employee => staffIds.Contains(employee.Id)))).ToDictionary(employee => employee.Id);
+		var approved = new List<(DateOnly Date, ApprovedAttendanceLeaveRow Leave)>();
+		foreach (var group in requested.GroupBy(row => row.AttendanceDate))
+			approved.AddRange((await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(
+				group.Select(row => row.EmployeeId).ToList(), group.Key)).Select(leave => (group.Key, leave)));
+		var approvalLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
+		var context = staffIds.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
+		var confirmedFacts = new Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceImportedPunchFacts>();
+		foreach (var row in cached.Rows.OrderBy(row => row.AttendanceDate).ThenBy(row => row.EmployeeId))
 		{
 			var target = targets[(row.EmployeeId, row.AttendanceDate)];
 			var currentAction = target.AttendanceId.HasValue ? "replace" : "create";
@@ -77,43 +101,65 @@ public class AttendanceImportConfirmWorkflow(
 				|| row.AttendanceLastModifiedAt != target.LastModifiedAt
 				|| row.CaptureMode != captureModeLookup.GetValueOrDefault((row.EmployeeId, row.AttendanceDate)))
 				throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+			var key = (row.EmployeeId, row.AttendanceDate);
+			try
+			{
+				var facts = await punchClassifier.ResolveAsync(row.EmployeeId, row.AttendanceDate, target.Attendance,
+					approvalLookup[key].ToList(), rollout, row.CaptureMode,
+					row.PunchFacts is null ? row.StatusType : row.RequestedStatus,
+					AttendanceImportPreviewRowEnricher.FilePunch(row.TimeIn), AttendanceImportPreviewRowEnricher.FilePunch(row.TimeOut),
+					context[row.EmployeeId]);
+				if (row.PunchFacts != facts)
+					throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+				if (row.ReviewBasis != await punchClassifier.ReviewBasisAsync(row.EmployeeId, row.AttendanceDate, facts,
+					row.CaptureMode, context[row.EmployeeId]))
+					throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+				if (row.PunchFacts is not null && facts.HalfDayStatus is null && row.CaptureMode != AttendanceCaptureMode.ManualStatus)
+				{
+					var rerun = await workedTimeEvaluator.EvaluateAsync(employees[row.EmployeeId], row.AttendanceDate, row.TimeIn,
+						row.TimeOut, row.RequestedStatus, context[row.EmployeeId]);
+					if (rerun.Status != row.StatusType) throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+				}
+				confirmedFacts.Add(key, facts);
+				context[row.EmployeeId].Add(AttendancePolicyEvaluationPunchContext.From(row.AttendanceDate, facts));
+			}
+			catch (BusinessException error) when (error.Code is not HRErrorCodes.AttendanceTimeZoneUnavailable and not HRErrorCodes.AttendanceTimeZoneConflict
+				and not HRErrorCodes.AttendanceImportPreviewStale)
+			{
+				throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
+			}
 		}
-
-		var existingById = await LoadReplacementRowsAsync(cached.Rows);
 
 		var createdCount = 0;
 		var replacedCount = 0;
 		foreach (var row in cached.Rows)
 		{
-			var stageId = targets[(row.EmployeeId, row.AttendanceDate)].StageId;
-			if (row.ExistingAttendanceId is Guid existingId)
+			var key = (row.EmployeeId, row.AttendanceDate);
+			var target = targets[key];
+			var facts = confirmedFacts[key];
+			var existing = target.Attendance;
+			var hadAcceptedHalf = AttendancePunchEditProtection.HasAcceptedHalfDayContext(existing);
+			var attendance = existing ?? new EmployeeAttendance
 			{
-				var existing = existingById[existingId];
-				existing.TimeIn = row.TimeIn;
-				existing.TimeOut = row.TimeOut;
-				existing.StatusType = row.StatusType;
-				existing.Source = AttendanceRecordSource.CsvImport;
-				existing.EducationMediumStageId = stageId;
-				existing.Remarks = row.Remarks;
-				await employeeAttendanceRepository.UpdateAsync(existing, autoSave: false);
-				replacedCount++;
-				continue;
+				TenantId = CurrentTenant.Id, EmployeeId = row.EmployeeId, AttendanceDate = row.AttendanceDate
+			};
+			facts.ApplyTo(attendance);
+			attendance.StatusType = row.StatusType;
+			attendance.Source = AttendanceRecordSource.CsvImport;
+			attendance.EducationMediumStageId = target.StageId;
+			attendance.Remarks = row.Remarks;
+			if (existing is null)
+			{
+				await employeeAttendanceRepository.InsertAsync(attendance, autoSave: false);
+				createdCount++;
 			}
-
-			await employeeAttendanceRepository.InsertAsync(new EmployeeAttendance
+			else
 			{
-				TenantId = CurrentTenant.Id,
-				EmployeeId = row.EmployeeId,
-				AttendanceDate = row.AttendanceDate,
-				TimeIn = row.TimeIn,
-				TimeOut = row.TimeOut,
-				StatusType = row.StatusType,
-				Source = AttendanceRecordSource.CsvImport,
-				EducationMediumStageId = stageId,
-				Remarks = row.Remarks
-			}, autoSave: false);
-
-			createdCount++;
+				await employeeAttendanceRepository.UpdateAsync(attendance, autoSave: false);
+				replacedCount++;
+			}
+			if (facts.LeaveId.HasValue || hadAcceptedHalf)
+				await availability.SyncAsync(new TakeAttendanceSavedEntry(employees[row.EmployeeId], attendance, HadAcceptedHalfDay: hadAcceptedHalf));
 		}
 
 		importBatch.MarkConfirmed(cached.Rows.Count, createdCount, replacedCount, Clock.Now);
@@ -129,22 +175,4 @@ public class AttendanceImportConfirmWorkflow(
 		};
 	}
 
-	private async Task<Dictionary<Guid, EmployeeAttendance>> LoadReplacementRowsAsync(
-		IEnumerable<AttendanceImportPreviewCacheRow> rows)
-	{
-		var ids = rows
-			.Where(row => row.ExistingAttendanceId.HasValue)
-			.Select(row => row.ExistingAttendanceId.GetValueOrDefault())
-			.Distinct()
-			.ToArray();
-		if (ids.Length == 0)
-			return [];
-
-		var query = await employeeAttendanceRepository.GetQueryableAsync();
-		var existing = await AsyncExecuter.ToListAsync(query.Where(row => Enumerable.Contains(ids, row.Id)));
-		if (existing.Count != ids.Length)
-			throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
-
-		return existing.ToDictionary(row => row.Id);
-	}
 }

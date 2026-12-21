@@ -15,42 +15,30 @@ public class LeaveAttachmentReader(
 	LeaveActorAccessService leaveActorAccessService)
 	: ApplicationService
 {
-	public async Task<LeaveAttachmentDto> GetAttachmentAsync(Guid leaveRequestId)
+	public Task<LeaveAttachmentDto> GetAttachmentAsync(Guid leaveRequestId) =>
+		GetAttachmentAsync(leaveRequestId, selfService: false);
+
+	public Task<LeaveAttachmentDto> GetMyAttachmentAsync(Guid leaveRequestId) =>
+		GetAttachmentAsync(leaveRequestId, selfService: true);
+
+	private async Task<LeaveAttachmentDto> GetAttachmentAsync(Guid leaveRequestId, bool selfService)
 	{
-		var leave = await GetLeaveAsync(leaveRequestId);
-		await leaveActorAccessService.EnsureActorCanAccessEmployeeAsync(leave.EmployeeId);
-
-		return BuildAttachmentDto(leave, leaveRequestId);
-	}
-
-	public async Task<LeaveAttachmentDto> GetMyAttachmentAsync(Guid leaveRequestId)
-	{
-		var actorEmployeeId = await leaveActorAccessService.ResolveCurrentActorEmployeeIdStrictAsync();
-		var leave = await GetLeaveAsync(leaveRequestId);
-
-		LeaveActorAccessService.EnsureLeaveBelongsToActor(leave.EmployeeId, actorEmployeeId);
-
-		return BuildAttachmentDto(leave, leaveRequestId);
-	}
-
-	private async Task<EmployeeLeave> GetLeaveAsync(Guid leaveRequestId)
-	{
-		var query = await employeeLeaveRepository.GetQueryableAsync();
-		return await AsyncExecuter.FirstOrDefaultAsync(query.Where(x => x.Id == leaveRequestId))
+		var target = await employeeLeaveRepository.FindReadTargetAsync(leaveRequestId)
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
-	}
+		await leaveActorAccessService.EnsureCanReadLeaveAsync(target, selfService);
 
-	private static LeaveAttachmentDto BuildAttachmentDto(EmployeeLeave leave, Guid leaveRequestId)
-	{
-		if (leave.Attachment is not { Length: > 0 })
+		var query = await employeeLeaveRepository.GetQueryableAsync();
+		var bytes = await AsyncExecuter.FirstOrDefaultAsync(
+			query.Where(leave => leave.Id == leaveRequestId).Select(leave => leave.Attachment));
+		if (bytes is not { Length: > 0 })
 		{
 			throw new BusinessException(HRErrorCodes.LeaveAttachmentNotFound);
 		}
 
-		var (contentType, extension) = LeaveAttachmentProcessor.DetectContentType(leave.Attachment);
+		var (contentType, extension) = LeaveAttachmentProcessor.DetectContentType(bytes);
 		return new LeaveAttachmentDto
 		{
-			FileContent = leave.Attachment,
+			FileContent = bytes,
 			ContentType = contentType,
 			FileName = $"leave-attachment-{leaveRequestId:N}{extension}"
 		};

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -22,85 +23,97 @@ public class TakeAttendanceSaveWorkflow(
 	TakeAttendanceEntryWriter entryWriter,
 	TakeAttendanceTeacherAvailabilitySyncService teacherAvailabilitySyncService,
 	TakeAttendancePayrollSnapshotInvalidator payrollSnapshotInvalidator,
-	AttendancePayrollWriteGuard payrollWriteGuard
+	AttendancePayrollWriteGuard payrollWriteGuard,
+	IEmployeeShiftWriteFence shiftFence,
+	HrAttendanceRolloutSettingsReader rolloutSettings
 	)
 	: ApplicationService, ITransientDependency
 {
 	public async Task<TakeAttendanceSaveOutput> SaveDayAsync(TakeAttendanceSaveInput input)
 	{
-		var date = TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, Clock.Now);
-		var dateOnly = DateOnly.FromDateTime(date);
-
-		var scope = await accessService.EnsureCanOperateAttendanceAsync();
-		var holiday = await holidayReader.FindHolidayAsync(dateOnly);
-		if (holiday != null)
-		{
-			throw new BusinessException(HRErrorCodes.TakeAttendanceHolidayNotAllowed)
-				.WithData("attendanceDate", dateOnly)
-				.WithData("holidayName", holiday.HolidayName);
-		}
-
-		if (await staffAttendanceDayLockRepository.FindAsync(dateOnly) != null)
-		{
-			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);
-		}
-
 		if (input.Entries == null || input.Entries.Count == 0)
-		{
 			throw new BusinessException(HRErrorCodes.TakeAttendanceEmptyEntries);
-		}
+		var date = DateOnly.FromDateTime(TakeAttendanceDateParser.ParseNonFutureDate(input.AttendanceDate, Clock.Now));
+		var prepared = await PrepareWritesAsync(input.Entries.Select(entry => (date, TakeAttendanceSaveEntryParser.Parse(entry))).ToList());
+		await ApplyWritesAsync(prepared);
+		return new TakeAttendanceSaveOutput { UpsertedCount = prepared.Count };
+	}
 
-		var parsedEntries = input.Entries
-			.Select(TakeAttendanceSaveEntryParser.Parse)
-			.ToList();
-		var requestedEmployeeIds = parsedEntries.Select(x => x.Entry.EmployeeId).Distinct().ToList();
-		var employeeStageMap = await employeeStageResolver.ResolveEmployeeStagesAsync(requestedEmployeeIds, scope);
-		await EnsureRequestedEmployeesAreInScopeAsync(requestedEmployeeIds, dateOnly, scope, employeeStageMap);
-		await payrollWriteGuard.EnsureEditableAsync(requestedEmployeeIds.Select(id => (id, dateOnly)));
-		await EnsureNoApprovedLeaveAttendanceMutationAsync(requestedEmployeeIds, dateOnly);
-
-		var upserted = 0;
-		var savedEntries = new List<TakeAttendanceSavedEntry>();
-		foreach (var parsedEntry in parsedEntries)
+	internal async Task<List<PreparedTakeAttendanceEntry>> PrepareWritesAsync(
+		IReadOnlyCollection<(DateOnly Date, ParsedTakeAttendanceEntry Entry)> entries)
+	{
+		var scope = await accessService.EnsureCanOperateAttendanceAsync();
+		var datedEntries = entries.GroupBy(item => item.Date).OrderBy(group => group.Key).ToList();
+		var targets = entries.Select(item => (item.Entry.EmployeeId, item.Date)).Distinct().ToList();
+		if (targets.Count != entries.Count)
+			throw new BusinessException(HRErrorCodes.AttendancePunchEditInvalid, "Submit each staff member only once per day.");
+		var employees = targets.Select(item => item.EmployeeId).Distinct().OrderBy(id => id).ToList();
+		var stages = await employeeStageResolver.ResolveEmployeeStagesAsync(employees, scope);
+		foreach (var group in datedEntries)
 		{
-			var savedEntry = await entryWriter.SaveEntryAsync(parsedEntry, dateOnly, scope, employeeStageMap);
-			savedEntries.Add(savedEntry);
-			upserted++;
+			TakeAttendanceDateParser.ParseNonFutureDate(group.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), Clock.Now);
+			await EnsureDayEditableAsync(group.Key);
+			await EnsureRequestedEmployeesAreInScopeAsync(group.Select(item => item.Entry.EmployeeId).ToList(), group.Key, scope, stages);
 		}
-
-		foreach (var savedEntry in savedEntries)
+		await payrollWriteGuard.EnsureEditableAsync(targets);
+		foreach (var employeeId in employees)
+			await shiftFence.LockAsync(employeeId);
+		stages = await employeeStageResolver.ResolveEmployeeStagesAsync(employees, scope);
+		var rollout = await rolloutSettings.ReadAsync();
+		var existingQuery = await employeeAttendanceRepository.GetQueryableAsync();
+		var prepared = new List<PreparedTakeAttendanceEntry>();
+		var history = employees.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
+		foreach (var group in datedEntries)
 		{
-			await teacherAvailabilitySyncService.SyncAsync(savedEntry);
+			var date = group.Key;
+			await EnsureDayEditableAsync(date);
+			var staff = group.Select(item => item.Entry.EmployeeId).ToList();
+			var existing = (await AsyncExecuter.ToListAsync(existingQuery.Where(row => row.AttendanceDate == date && staff.Contains(row.EmployeeId))))
+				.ToDictionary(row => row.EmployeeId);
+			var approved = (await employeeLeaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(staff, date)).ToLookup(leave => leave.EmployeeId);
+			foreach (var item in group)
+			{
+				var employeeId = item.Entry.EmployeeId;
+				var previous = existing.GetValueOrDefault(employeeId);
+				var accepted = await entryWriter.PrepareAsync(item.Entry with { MonthContext = history[employeeId] }, date, scope, stages,
+					previous, approved[employeeId].ToList(), rollout);
+				prepared.Add(accepted);
+				if (!accepted.MetadataOnly)
+					history[employeeId].Add(AttendancePolicyEvaluationPunchContext.From(accepted.Desired));
+			}
 		}
+		return prepared;
+	}
+
+	internal async Task ApplyWritesAsync(IReadOnlyList<PreparedTakeAttendanceEntry> prepared)
+	{
+		var changed = new List<TakeAttendanceSavedEntry>();
+		foreach (var entry in prepared)
+		{
+			var saved = await entryWriter.ApplyAsync(entry);
+			if (saved.AttendanceFactsChanged)
+				changed.Add(saved);
+		}
+		foreach (var saved in changed)
+			await teacherAvailabilitySyncService.SyncAsync(saved);
 
 		if (UnitOfWorkManager.Current != null)
 		{
 			await UnitOfWorkManager.Current.SaveChangesAsync();
 		}
 
-		await payrollSnapshotInvalidator.InvalidateAsync(dateOnly, requestedEmployeeIds);
-
-		return new TakeAttendanceSaveOutput { UpsertedCount = upserted };
+		foreach (var group in changed.GroupBy(saved => saved.Attendance.AttendanceDate))
+			await payrollSnapshotInvalidator.InvalidateAsync(group.Key, group.Select(saved => saved.Employee.Id).ToList());
 	}
 
-	private async Task EnsureNoApprovedLeaveAttendanceMutationAsync(
-		List<Guid> requestedEmployeeIds,
-		DateOnly dateOnly)
+	private async Task EnsureDayEditableAsync(DateOnly date)
 	{
-		var approvedLeaveEmployeeIds = (await employeeLeaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(
-				requestedEmployeeIds,
-				dateOnly))
-			.Select(x => x.EmployeeId)
-			.ToHashSet();
-		var blockedEmployeeId = requestedEmployeeIds
-			.Select(id => (Guid?) id)
-			.FirstOrDefault(id => id.HasValue && approvedLeaveEmployeeIds.Contains(id.Value));
-		if (blockedEmployeeId.HasValue)
-		{
-			throw new BusinessException(HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed)
-				.WithData("attendanceDate", dateOnly)
-				.WithData("employeeId", blockedEmployeeId.Value);
-		}
+		var holiday = await holidayReader.FindHolidayAsync(date);
+		if (holiday != null)
+			throw new BusinessException(HRErrorCodes.TakeAttendanceHolidayNotAllowed)
+				.WithData("attendanceDate", date).WithData("holidayName", holiday.HolidayName);
+		if (await staffAttendanceDayLockRepository.FindAsync(date) != null)
+			throw new BusinessException(HRErrorCodes.TakeAttendanceDayLocked);
 	}
 
 	private async Task EnsureRequestedEmployeesAreInScopeAsync(

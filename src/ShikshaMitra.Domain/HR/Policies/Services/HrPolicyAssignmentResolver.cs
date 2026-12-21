@@ -19,6 +19,7 @@ public partial class HrPolicyAssignmentResolver(
 	private Dictionary<(Guid, DateTime), List<HrPolicyAssignment>>? batchAssignments;
 	private Dictionary<Guid, ILookup<string, HrPolicyAssignment>>? batchAssignmentsByTarget;
 	private Dictionary<(Guid Year, Guid Employee), List<PolicyTargetKey>>? batchTargets;
+	private Dictionary<(Guid Year, Guid Employee), HrPolicyAssignment[]>? batchRankedAssignments;
 	private (DateTime Start, DateTime End)? batchPeriod;
 	private PageAssignments? pageAssignments;
 
@@ -28,6 +29,7 @@ public partial class HrPolicyAssignmentResolver(
 		var previousAssignments = batchAssignments;
 		var previousAssignmentsByTarget = batchAssignmentsByTarget;
 		var previousTargets = batchTargets;
+		var previousRankedAssignments = batchRankedAssignments;
 		var previousPeriod = batchPeriod;
 		var previousPage = pageAssignments;
 		pageAssignments = pageEmployees == null ? null : new PageAssignments(pageEmployees);
@@ -35,6 +37,7 @@ public partial class HrPolicyAssignmentResolver(
 		batchAssignments = period == null && pageEmployees == null ? new() : null;
 		batchAssignmentsByTarget = period != null ? new() : null;
 		batchTargets = period != null || pageEmployees != null ? new() : null;
+		batchRankedAssignments = period != null && pageEmployees == null ? new() : null;
 		batchPeriod = period;
 		return new Volo.Abp.DisposeAction(() =>
 		{
@@ -42,6 +45,7 @@ public partial class HrPolicyAssignmentResolver(
 			batchAssignments = previousAssignments;
 			batchAssignmentsByTarget = previousAssignmentsByTarget;
 			batchTargets = previousTargets;
+			batchRankedAssignments = previousRankedAssignments;
 			batchPeriod = previousPeriod;
 			pageAssignments = previousPage;
 		});
@@ -80,6 +84,24 @@ public partial class HrPolicyAssignmentResolver(
 		Guid? replacedAssignmentId,
 		bool includeSteps = true)
 	{
+		if (employee is not null && !includeSteps && proposedAssignment is null && replacedAssignmentId is null &&
+			batchPeriod is { } period && date >= period.Start && date <= period.End && batchRankedAssignments is not null)
+		{
+			var key = (academicYearId, employee.Id);
+			if (!batchRankedAssignments.TryGetValue(key, out var ranked))
+			{
+				var batchTargetKeys = await GetTargetKeysAsync(employee, null, academicYearId, cancellationToken);
+				var byTarget = await ReadBatchCandidatesAsync(academicYearId, period, cancellationToken);
+				ranked = batchTargetKeys.OrderByDescending(target => target.Specificity)
+					.GroupBy(target => target.Specificity)
+					.SelectMany(tier => tier.SelectMany(target => byTarget[target.TargetKey].Where(candidate => candidate.TargetType == target.TargetType))
+						.OrderByDescending(candidate => candidate.Priority).ThenByDescending(candidate => candidate.EffectiveFrom)
+						.ThenBy(candidate => candidate.Id)).ToArray();
+				batchRankedAssignments.Add(key, ranked);
+			}
+			return new HrPolicyAssignmentResolution(ranked.FirstOrDefault(assignment => assignment.IsEffectiveOn(date)), []);
+		}
+
 		var targets = await GetTargetKeysAsync(employee, groupId, academicYearId, cancellationToken);
 		if (targets.Count == 0)
 		{

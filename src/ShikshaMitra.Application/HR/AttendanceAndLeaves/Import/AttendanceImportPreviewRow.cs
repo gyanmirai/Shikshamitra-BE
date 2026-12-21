@@ -19,6 +19,9 @@ internal sealed class AttendanceImportPreviewRow
 	public DateTimeOffset? TimeOutValue { get; set; }
 	public string? Status { get; set; }
 	public EmployeeAttendanceStatusType StatusValue { get; set; }
+	public EmployeeAttendanceStatusType RequestedStatus { get; set; }
+	public AttendanceImportedPunchFacts? PunchFacts { get; set; }
+	public AttendanceImportReviewBasis? ReviewBasis { get; set; }
 	public string? Remarks { get; set; }
 	public Guid EmployeeId { get; set; }
 	public Guid? ExistingAttendanceId { get; set; }

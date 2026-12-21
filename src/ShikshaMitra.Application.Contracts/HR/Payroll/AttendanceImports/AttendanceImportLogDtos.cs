@@ -70,6 +70,17 @@ public class AttendanceImportRowDto
 {
 	public Guid Id { get; set; }
 	public Guid? EmployeeId { get; set; }
+	public bool CanEditAttendance { get; set; }
+	public bool RequiresExplicitPunchEdit { get; set; }
+	public bool IsStatusOnly { get; set; }
+	public string? SchoolLocalTimeIn { get; set; }
+	public string? SchoolLocalTimeOut { get; set; }
+	public string? AcceptedSchoolTimeZoneId { get; set; }
+	public bool HasSavedAttendance { get; set; }
+	public string? SavedAttendanceStatus { get; set; }
+	public DateTimeOffset? SavedAttendanceTimeIn { get; set; }
+	public DateTimeOffset? SavedAttendanceTimeOut { get; set; }
+	public string? EditUnavailableReason { get; set; }
 	public int RowNumber { get; set; }
 	public string Action { get; set; } = "invalid";
 	public string AttendanceDate { get; set; } = string.Empty;
@@ -90,15 +101,11 @@ public class AttendanceImportRowsSaveInput
 	public List<AttendanceImportRowsSaveEntryDto> Entries { get; set; } = [];
 }
 
-public class AttendanceImportRowsSaveEntryDto
+public class AttendanceImportRowsSaveEntryDto : AttendanceAndLeaves.TakeAttendance.AttendancePunchCommandDto
 {
 	public Guid RowId { get; set; }
-	public Guid EmployeeId { get; set; }
+	public Guid? EmployeeId { get; set; }
 	public string AttendanceDate { get; set; } = string.Empty;
-	public string StatusWire { get; set; } = "PRESENT";
-	public string? InTime { get; set; }
-	public string? OutTime { get; set; }
-	public string? Remarks { get; set; }
 }
 
 public class AttendanceImportRowsSaveOutput
@@ -127,9 +134,9 @@ public class AttendanceImportRowsSaveEntryDtoValidator : AbstractValidator<Atten
 	public AttendanceImportRowsSaveEntryDtoValidator()
 	{
 		RuleFor(x => x.RowId).NotEmpty();
-		RuleFor(x => x.EmployeeId).NotEmpty();
+		RuleFor(x => x.EmployeeId).NotEmpty().When(x => x.EmployeeId.HasValue);
 		RuleFor(x => x.AttendanceDate).NotEmpty().MaximumLength(30);
-		RuleFor(x => x.StatusWire).NotEmpty().MaximumLength(20);
+		RuleFor(x => x.StatusWire).MaximumLength(20);
 		RuleFor(x => x.InTime).MaximumLength(40);
 		RuleFor(x => x.OutTime).MaximumLength(40);
 		RuleFor(x => x.Remarks).MaximumLength(500);

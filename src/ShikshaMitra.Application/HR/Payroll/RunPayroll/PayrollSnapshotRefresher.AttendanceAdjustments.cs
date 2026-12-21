@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Payroll.Services;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
@@ -33,7 +34,8 @@ public partial class PayrollSnapshotRefresher
 
 	private async Task<Dictionary<Guid, List<PayrollAdjustment>>> ResolveLateArrivalAdjustmentsAsync(
 		string internalMonthYear, int year, int month, List<Employee> scopedEmployees, PayrollComputationInputs inputs,
-		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, Guid? correctionEmployeeId)
+		IReadOnlyDictionary<Guid, PayrollEmployeeComputationContext> payrollContextByEmployee, Guid? correctionEmployeeId,
+		FrozenCorrectionCalculation? frozen)
 	{
 		if (!correctionEmployeeId.HasValue)
 		{
@@ -55,8 +57,10 @@ public partial class PayrollSnapshotRefresher
 		adjustments.RemoveAll(x => x.SourceType == PayrollAdjustmentSourceTypes.LateArrivalSalaryDeduction);
 		if (payrollContextByEmployee.TryGetValue(employee.Id, out var context))
 		{
-			var desired = PayrollLateArrivalDeductionCalculator.Calculate(internalMonthYear, year, month, employee,
-				inputs.AttendanceByEmployee[employee.Id], ResolveShift(employee, inputs.ShiftsById), context.ResolvedPolicies.AttendancePolicy);
+			var desired = frozen is null
+				? PayrollLateArrivalDeductionCalculator.Calculate(internalMonthYear, year, month, employee,
+					inputs.AttendanceByEmployee[employee.Id], ResolveShift(employee, inputs.ShiftsById), context.ResolvedPolicies.AttendancePolicy)
+				: CalculateFrozenDeduction(frozen, employee.Id, internalMonthYear);
 			if (desired != null) adjustments.Add(new PayrollAdjustment(previous?.Id ?? desired.SourceId, employee.TenantId,
 				internalMonthYear, employee.Id, PayrollLateArrivalDeductionCalculator.AdjustmentName, desired.Amount, false,
 				PayrollLateArrivalDeductionCalculator.AdjustmentReason, desired.Description,
@@ -64,5 +68,15 @@ public partial class PayrollSnapshotRefresher
 		}
 		inputs.AdjustmentsByEmployee[employee.Id] = adjustments;
 		return inputs.AdjustmentsByEmployee;
+	}
+
+	private static PayrollLateArrivalDeductionCalculation? CalculateFrozenDeduction(FrozenCorrectionCalculation frozen,
+		Guid employeeId, string month)
+	{
+		var policy = frozen.Basis.MonthlyPolicy;
+		if (policy.Penalty != AttendancePenaltyType.SalaryDeduction || policy.PenaltyDeduction is not > 0m) return null;
+		var dates = frozen.Candidate.Results.Where(day => day.MonthlyLate).Select(day => day.Date).ToList();
+		return PayrollLateArrivalDeductionCalculator.CalculateFromDates(month, employeeId, dates,
+			policy.PenaltyDeduction.Value, policy.AllowedLate, policy.PenaltyThreshold);
 	}
 }

@@ -108,6 +108,7 @@ public class PayrollCloseReconciliation_Tests
 		factory.Barrier.Arm("INSERT INTO \"HR_PayslipDocuments\"");
 		var first = Close(key);
 		Task<HttpResponseMessage> overlapping;
+		Task<HttpResponseMessage> receiptDuringClose;
 		try
 		{
 			await factory.Barrier.Reached.WaitAsync(TimeSpan.FromSeconds(20));
@@ -115,17 +116,20 @@ public class PayrollCloseReconciliation_Tests
 			overlapping = Close(competitor);
 			await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(10));
 			overlapping.IsCompleted.ShouldBeFalse();
-			(await api.GetAsync($"{url}/locks/{key}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+			receiptDuringClose = api.GetAsync($"{url}/locks/{key}");
 		}
 		finally
 		{
 			factory.Barrier.Release();
 		}
 
-		await Task.WhenAll(first, overlapping).WaitAsync(TimeSpan.FromSeconds(40));
+		await Task.WhenAll(first, overlapping, receiptDuringClose).WaitAsync(TimeSpan.FromSeconds(40));
 		var winner = await first;
 		await RequireSuccess(winner);
 		var body = await winner.Content.ReadAsStringAsync();
+		using var lookup = await receiptDuringClose;
+		lookup.StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await lookup.Content.ReadAsStringAsync()).ShouldBe(body);
 		var result = (await winner.Content.ReadFromJsonAsync<PayrollLockResponse>())!;
 		result.EmployeesProcessed.ShouldBe(1);
 		result.EmployeesFailed.ShouldBe(0);

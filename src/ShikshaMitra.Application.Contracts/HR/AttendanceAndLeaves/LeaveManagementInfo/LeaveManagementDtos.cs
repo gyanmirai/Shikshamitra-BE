@@ -38,7 +38,7 @@ public class LeaveManagementCalendarResultDto
 	public List<LeaveManagementCalendarItemDto> Items { get; set; } = new();
 }
 
-public class LeaveManagementCalendarItemDto
+public class LeaveManagementCalendarItemDto : LeaveShiftCoverageDto
 {
 	public Guid Id { get; set; }
 	public int PublicId { get; set; }
@@ -79,7 +79,7 @@ public class LeaveBalanceItemDto
 	public bool AllowNegativeBalance { get; set; }
 }
 
-public class LeaveManagementDto
+public class LeaveManagementDto : LeaveShiftCoverageDto
 {
 	public DateTime AppliedDate { get; set; }
 	public Guid Id { get; set; }
@@ -108,8 +108,10 @@ public class PagedLeaveManagementResultDto
 	public List<LeaveManagementDto> Items { get; set; } = new();
 }
 
-public class LeaveRequestDetailsDto
+public class LeaveRequestDetailsDto : LeaveShiftCoverageDto
 {
+	public bool CanApprove { get; set; }
+	public bool ShiftRelativeHalfDayWritesEnabled { get; set; }
 	public Guid Id { get; set; }
 	public int PublicId { get; set; }
 	public Guid MediumStageId { get; set; }
@@ -133,7 +135,7 @@ public class LeaveRequestDetailsDto
 	public string Status { get; set; } = string.Empty;
 }
 
-public class LeaveRequestCreateDto
+public class LeaveRequestCreateDto : LeaveHalfDayConfirmationDto
 {
 	public Guid? ForEmployeeId { get; set; }
 	public string? PaidType { get; set; }
@@ -157,10 +159,45 @@ public class LeaveRequestDeleteDto
 	public string Message { get; set; } = "Leave request cancelled successfully";
 }
 
-public class LeaveApprovalRequestDto
+public class LeaveApprovalRequestDto : LeaveHalfDayConfirmationDto
 {
 	public string? Remarks { get; set; }
 }
+
+public class LeaveHalfDayConfirmationDto
+{
+	public string? ShiftHalf { get; set; }
+	public DateOnly? ConfirmedDate { get; set; }
+	public string? ConfirmedLeaveStart { get; set; }
+	public string? ConfirmedLeaveEnd { get; set; }
+	public string? ConfirmedExpectedWorkStart { get; set; }
+	public string? ConfirmedExpectedWorkEnd { get; set; }
+	public string? ConfirmedSchoolTimeZoneId { get; set; }
+}
+
+public class LeaveShiftCoverageDto
+{
+	public string? ShiftHalf { get; set; }
+	public string? ApprovedLeaveStart { get; set; }
+	public string? ApprovedLeaveEnd { get; set; }
+	public string? ApprovedExpectedWorkStart { get; set; }
+	public string? ApprovedExpectedWorkEnd { get; set; }
+	public string? ApprovedSchoolTimeZoneId { get; set; }
+}
+
+public sealed record LeaveHalfDayCapabilityDto(bool ShiftRelativeHalfDayWritesEnabled);
+
+public sealed record LeaveHalfDayPreviewDto(
+	DateOnly Date,
+	string ShiftHalf,
+	string SchoolTimeZoneId,
+	string ShiftStart,
+	string ShiftEnd,
+	string LeaveStart,
+	string LeaveEnd,
+	string ExpectedWorkStart,
+	string ExpectedWorkEnd,
+	bool ShiftRelativeHalfDayWritesEnabled);
 
 public class LeaveRejectionRequestDto
 {

@@ -24,6 +24,7 @@ public class TakeAttendanceDayReader(
 	HrEmployeeScopeQueryService hrEmployeeScopeQueryService,
 	EmployeeShiftResolver shiftResolver,
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
+	HrAttendanceRolloutSettingsReader rolloutSettings,
 	IClock clock,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
@@ -40,6 +41,7 @@ public class TakeAttendanceDayReader(
 		var dateOnly = DateOnly.FromDateTime(date);
 
 		var scope = await accessService.EnsureCanOperateAttendanceAsync();
+		var rollout = await rolloutSettings.ReadAsync();
 		var locked = await staffAttendanceDayLockRepository.FindAsync(dateOnly);
 		var holiday = await holidayReader.FindHolidayAsync(dateOnly);
 		var holidayReason = holiday == null ? null : $"Holiday: {holiday.HolidayName}";
@@ -112,6 +114,7 @@ public class TakeAttendanceDayReader(
 				TotalCount = totalCount,
 				Date = dateOnly,
 				IsDayLocked = locked != null,
+				CanonicalPunchWritesEnabled = rollout.CanonicalPunchWritesEnabled,
 				IsHoliday = holiday != null,
 				HolidayName = holiday?.HolidayName,
 				HolidayReason = holidayReason,
@@ -135,14 +138,23 @@ public class TakeAttendanceDayReader(
 			var attendanceRows = await asyncExecuter.ToListAsync(attendanceQuery
 				.Where(a => ids.Contains(a.EmployeeId))
 				.Select(a => new TakeAttendanceDayProjection.AttendanceRow(
-					a.EmployeeId, a.StatusType, a.TimeIn, a.TimeOut, a.Remarks, a.Source)));
+					a.EmployeeId, a.StatusType, a.TimeIn, a.TimeOut, a.Remarks, a.Source, a.SchoolLocalTimeIn, a.SchoolLocalTimeOut,
+					a.AcceptedSchoolTimeZoneId != null || a.CanonicalPunchAdopted == true ||
+					a.SchoolLocalTimeIn != null || a.SchoolLocalTimeOut != null || a.ResolvedPunchInUtc != null || a.ResolvedPunchOutUtc != null ||
+					a.AcceptedHalfDayLeaveId != null || a.AcceptedExpectedWorkStart != null || a.AcceptedExpectedWorkEnd != null ||
+					a.AcceptedHalfDayCaptureMode != null || a.AcceptedHalfDayOutcome != null)));
 			var attendanceByEmployee = attendanceRows.GroupBy(a => a.EmployeeId)
 				.ToDictionary(g => g.Key, g => g.First());
 			var approvedLeaves = await asyncExecuter.ToListAsync(approvedLeaveQuery
 				.Where(l => ids.Contains(l.EmployeeId))
-				.Select(l => new ApprovedAttendanceLeaveRow(l.Id, l.EmployeeId, l.HalfDay, l.StartDate, l.EndDate)));
+				.Select(l => new ApprovedAttendanceLeaveRow(l.Id, l.EmployeeId, l.HalfDay, l.StartDate, l.EndDate,
+					l.ShiftHalf != null || l.ApprovedLeaveStart != null || l.ApprovedLeaveEnd != null ||
+					l.ApprovedExpectedWorkStart != null || l.ApprovedExpectedWorkEnd != null ||
+					l.ApprovedSchoolTimeZoneId != null || l.ApprovedShiftAssignmentId != null,
+					l.ApprovedSchoolTimeZoneId, l.ApprovedLeaveStart, l.ApprovedLeaveEnd, l.ApprovedExpectedWorkStart,
+					l.ApprovedExpectedWorkEnd, l.ShiftHalf)));
 			var leaveByEmployee = approvedLeaves.GroupBy(l => l.EmployeeId)
-				.ToDictionary(g => g.Key, g => g.OrderBy(l => l.StartDate).ThenBy(l => l.LeaveId).First());
+				.ToDictionary(g => g.Key, g => g.OrderBy(l => l.HalfDay).ThenBy(l => l.StartDate).ThenBy(l => l.LeaveId).First());
 			var shifts = await shiftResolver.ForDateAsync(ids, dateOnly);
 			var captureModes = await captureModeLookupResolver.ResolveForDateOrDefaultAsync(ids, dateOnly);
 

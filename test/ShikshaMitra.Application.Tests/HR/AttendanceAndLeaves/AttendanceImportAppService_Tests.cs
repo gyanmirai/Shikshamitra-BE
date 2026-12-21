@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -410,7 +411,7 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 	}
 
 	[Fact]
-	public async Task Take_Attendance_Entry_Writer_Should_Auto_Mark_Half_Day_When_Late_Arrival_Exceeds_Grace_Time()
+	public async Task Take_Attendance_Should_Auto_Mark_Half_Day_When_Late_Arrival_Exceeds_Grace_Time()
 	{
 		var shiftId = await EnsureEightToFiveShiftExistsAsync();
 		var employee = await CreateEmployeeAsync("manualsave", shiftId);
@@ -419,23 +420,13 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 			graceTime: 30,
 			penaltyType: AttendancePenaltyType.DeductHalfDay);
 
-		await WithUnitOfWorkAsync(async () =>
+		await SaveAttendanceAsync(attendanceDate, new TakeAttendanceSaveEntryDto
 		{
-			var writer = GetRequiredService<TakeAttendanceEntryWriter>();
-			await writer.SaveEntryAsync(
-				new ParsedTakeAttendanceEntry(
-					new TakeAttendanceSaveEntryDto
-					{
-						EmployeeId = employee.Id,
-						StatusWire = "PRESENT",
-						InTime = "08:35:00",
-						OutTime = "17:30:00",
-						Remarks = "Late beyond grace from mark attendance"
-					},
-					EmployeeAttendanceStatusType.Present),
-				attendanceDate,
-				new UserScopeContext { IsAdmin = true, UserId = _guidGenerator.Create(), TenantId = _currentTenant.Id },
-				new Dictionary<Guid, Guid?>());
+			EmployeeId = employee.Id,
+			StatusWire = "PRESENT",
+			InTime = "08:35:00",
+			OutTime = "17:30:00",
+			Remarks = "Late beyond grace from mark attendance"
 		});
 
 		await WithUnitOfWorkAsync(async () =>
@@ -447,7 +438,7 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 	}
 
 	[Fact]
-	public async Task Take_Attendance_Entry_Writer_Should_Reject_Present_When_No_Punches_In_Time_Based_Mode()
+	public async Task Take_Attendance_Should_Reject_Present_When_No_Punches_In_Time_Based_Mode()
 	{
 		var employee = await CreateEmployeeAsync("presentnopunch");
 		var attendanceDate = await GetCoveredAttendanceDateAsync();
@@ -455,31 +446,19 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 			graceTime: 30,
 			penaltyType: AttendancePenaltyType.None);
 
-		await WithUnitOfWorkAsync(async () =>
+		var exception = await Should.ThrowAsync<BusinessException>(() => SaveAttendanceAsync(attendanceDate, new TakeAttendanceSaveEntryDto
 		{
-			var writer = GetRequiredService<TakeAttendanceEntryWriter>();
-			var exception = await Should.ThrowAsync<BusinessException>(() =>
-				writer.SaveEntryAsync(
-					new ParsedTakeAttendanceEntry(
-						new TakeAttendanceSaveEntryDto
-						{
-							EmployeeId = employee.Id,
-							StatusWire = "PRESENT",
-							InTime = null,
-							OutTime = null,
-							Remarks = "Invalid present without punches"
-						},
-						EmployeeAttendanceStatusType.Present),
-					attendanceDate,
-					new UserScopeContext { IsAdmin = true, UserId = _guidGenerator.Create(), TenantId = _currentTenant.Id },
-					new Dictionary<Guid, Guid?>()));
-
-			exception.Code.ShouldBe(HRErrorCodes.AttendancePolicyEvaluationInvalidPunches);
-		});
+			EmployeeId = employee.Id,
+			StatusWire = "PRESENT",
+			InTime = null,
+			OutTime = null,
+			Remarks = "Invalid present without punches"
+		}));
+		exception.Code.ShouldBe(HRErrorCodes.AttendancePolicyEvaluationInvalidPunches);
 	}
 
 	[Fact]
-	public async Task Take_Attendance_Entry_Writer_Should_Save_Explicit_Absent_When_No_Punches_In_Time_Based_Mode()
+	public async Task Take_Attendance_Should_Save_Explicit_Absent_When_No_Punches_In_Time_Based_Mode()
 	{
 		var employee = await CreateEmployeeAsync("absentnopunch");
 		var attendanceDate = await GetCoveredAttendanceDateAsync();
@@ -487,23 +466,13 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 			graceTime: 30,
 			penaltyType: AttendancePenaltyType.None);
 
-		await WithUnitOfWorkAsync(async () =>
+		await SaveAttendanceAsync(attendanceDate, new TakeAttendanceSaveEntryDto
 		{
-			var writer = GetRequiredService<TakeAttendanceEntryWriter>();
-			await writer.SaveEntryAsync(
-				new ParsedTakeAttendanceEntry(
-					new TakeAttendanceSaveEntryDto
-					{
-						EmployeeId = employee.Id,
-						StatusWire = "ABSENT",
-						InTime = null,
-						OutTime = null,
-						Remarks = "Absent without punches"
-					},
-					EmployeeAttendanceStatusType.FullDayLeave),
-				attendanceDate,
-				new UserScopeContext { IsAdmin = true, UserId = _guidGenerator.Create(), TenantId = _currentTenant.Id },
-				new Dictionary<Guid, Guid?>());
+			EmployeeId = employee.Id,
+			StatusWire = "ABSENT",
+			InTime = null,
+			OutTime = null,
+			Remarks = "Absent without punches"
 		});
 
 		await WithUnitOfWorkAsync(async () =>
@@ -943,6 +912,13 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 		preview.Summary.InvalidRows.ShouldBe(1);
 		preview.Rows.Single().Errors.ShouldContain("No employee work shift is assigned for this date.");
 	}
+
+	private Task<TakeAttendanceSaveOutput> SaveAttendanceAsync(DateOnly date, TakeAttendanceSaveEntryDto entry) =>
+		GetRequiredService<ITakeAttendanceAppService>().SaveDayAsync(new TakeAttendanceSaveInput
+		{
+			AttendanceDate = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+			Entries = [entry]
+		});
 
 	private Task<(Guid Id, string EmployeeCode, string FullName, string MobileNo)> CreateEmployeeAsync(
 		string suffix, Guid? shiftIdOverride = null, bool assignShift = true) =>

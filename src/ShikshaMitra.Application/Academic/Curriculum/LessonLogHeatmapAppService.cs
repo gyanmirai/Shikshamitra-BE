@@ -84,9 +84,15 @@ public class LessonLogHeatmapAppService(AcademicSetupAccess identity, AdminPermi
             .Where(leave => leave.TenantId == tenantId && leave.Status == EmployeeLeaveStatusType.Approved &&
                 leave.StartDateOnly <= input.Date && leave.EndDateOnly >= input.Date &&
                 Enumerable.Contains(teacherIds, leave.EmployeeId))
-            .Select(leave => new { leave.EmployeeId, leave.HalfDay, leave.HalfDaySession }));
-        var fullDays = approved.Where(leave => !leave.HalfDay).Select(leave => leave.EmployeeId).ToHashSet();
-        var halfDays = approved.Where(leave => leave.HalfDay).ToLookup(leave => leave.EmployeeId, leave => leave.HalfDaySession);
+            .Select(leave => new ApprovedLessonLeave(
+                leave.EmployeeId, leave.HalfDay, leave.HalfDaySession,
+                leave.ShiftHalf.HasValue || leave.ApprovedLeaveStart.HasValue || leave.ApprovedLeaveEnd.HasValue ||
+                leave.ApprovedExpectedWorkStart.HasValue || leave.ApprovedExpectedWorkEnd.HasValue ||
+                leave.ApprovedSchoolTimeZoneId != null || leave.ApprovedShiftAssignmentId.HasValue,
+                leave.StartDateOnly, leave.EndDateOnly, leave.ApprovedLeaveStart, leave.ApprovedLeaveEnd)));
+        var fullDays = approved.Where(leave => !leave.Marked && !leave.HalfDay).Select(leave => leave.EmployeeId).ToHashSet();
+        var halfDays = approved.Where(leave => !leave.Marked && leave.HalfDay).ToLookup(leave => leave.EmployeeId, leave => leave.Session);
+        var recordedWindows = approved.Where(leave => leave.Marked).ToLookup(leave => leave.EmployeeId);
         var schoolNoon = EffectiveTimetableDay.At(input.Date, new TimeOnly(12, 0));
         var staff = await AsyncExecuter.ToListAsync((await employees.GetQueryableAsync())
             .Where(employee => employee.TenantId == tenantId && Enumerable.Contains(teacherIds, employee.Id))
@@ -113,7 +119,32 @@ public class LessonLogHeatmapAppService(AcademicSetupAccess identity, AdminPermi
             else if (assignedId.HasValue && (reportees == null || reportees.Contains(assignedId.Value)))
             {
                 var excuseReason = fullDays.Contains(assignedId.Value) ? "approvedLeave" : null;
-                if (excuseReason == null)
+                string? coverageReviewReason = null;
+                if (excuseReason == null && recordedWindows.Contains(assignedId.Value))
+                {
+                    foreach (var leave in recordedWindows[assignedId.Value])
+                    {
+                        if (!leave.HalfDay || leave.StartDate != input.Date || leave.EndDate != input.Date ||
+                            leave.Start is not TimeOnly start || leave.End is not TimeOnly end || end <= start)
+                        {
+                            coverageReviewReason = "approvedLeaveIntervalUnavailable";
+                            break;
+                        }
+
+                        var periodStart = TimeOnly.FromDateTime(period.Start.DateTime);
+                        var periodEnd = TimeOnly.FromDateTime(period.End.DateTime);
+                        if (start <= periodStart && end >= periodEnd)
+                        {
+                            excuseReason = "approvedLeave";
+                            coverageReviewReason = null;
+                            break;
+                        }
+
+                        if (start < periodEnd && end > periodStart)
+                            coverageReviewReason = "approvedLeavePartialOverlap";
+                    }
+                }
+                else if (excuseReason == null)
                 {
                     var sessions = halfDays[assignedId.Value];
                     if (period.End <= schoolNoon && sessions.Contains(LeaveHalfDaySession.Morning))
@@ -122,7 +153,7 @@ public class LessonLogHeatmapAppService(AcademicSetupAccess identity, AdminPermi
                         excuseReason = "approvedAfternoonLeave";
                 }
                 var status = excuseReason != null ? "excused" : UnloggedStatus(period, names.ContainsKey(assignedId.Value), now);
-                cells.Add((assignedId.Value, item.Cell(status, excuseReason, isCover)));
+                cells.Add((assignedId.Value, item.Cell(status, excuseReason, isCover, coverageReviewReason)));
             }
 
             if (isCover && originalId is Guid teacherId && teacherId != assignedId && teacherId != logged?.TeacherId &&
@@ -131,10 +162,11 @@ public class LessonLogHeatmapAppService(AcademicSetupAccess identity, AdminPermi
         }
 
         var rows = cells.GroupBy(cell => cell.TeacherId).Select(teacher =>
-            new LessonLogHeatmapRowDto(teacher.Key, names.GetValueOrDefault(teacher.Key), halfDays.Contains(teacher.Key),
+            new LessonLogHeatmapRowDto(teacher.Key, names.GetValueOrDefault(teacher.Key),
+                halfDays.Contains(teacher.Key) || recordedWindows[teacher.Key].Any(leave => leave.HalfDay),
                 teacher.Select(cell => cell.Period).OrderBy(period => period.Start).ThenBy(period => period.PeriodNumber)
                     .ThenBy(period => period.StandardName).ThenBy(period => period.DivisionName).ThenBy(period => period.Key.SubjectId)
-                    .ToList(), halfDays[teacher.Key].Contains(null)))
+                    .ToList(), !recordedWindows.Contains(teacher.Key) && halfDays[teacher.Key].Contains(null)))
             .OrderBy(row => row.TeacherName, StringComparer.OrdinalIgnoreCase).ThenBy(row => row.TeacherId).ToList();
         return new(input.Date, rows);
     }
@@ -147,8 +179,11 @@ public class LessonLogHeatmapAppService(AcademicSetupAccess identity, AdminPermi
     private sealed record ScheduledPeriod(LessonLogPeriodKey Key, string StandardName, string DivisionName,
         DailyTimetablePeriodDto Period)
     {
-        public LessonLogHeatmapPeriodDto Cell(string status, string? excuseReason, bool isSubstitution) =>
+        public LessonLogHeatmapPeriodDto Cell(string status, string? excuseReason, bool isSubstitution, string? reviewReason = null) =>
             new(Key, StandardName, DivisionName, Period.SubjectName, Period.PeriodNumber, Period.Start, Period.End,
-                status, excuseReason, isSubstitution);
+                status, excuseReason, isSubstitution, reviewReason);
     }
+
+    private sealed record ApprovedLessonLeave(Guid EmployeeId, bool HalfDay, LeaveHalfDaySession? Session,
+        bool Marked, DateOnly StartDate, DateOnly EndDate, TimeOnly? Start, TimeOnly? End);
 }

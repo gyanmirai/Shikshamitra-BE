@@ -17,6 +17,7 @@ public partial class AttendanceRegisterReader(
 	HrUserScopeAccessService hrScopeAccessService,
 	AttendanceRegisterLookupReader lookupReader,
 	AttendanceRegisterRowReader rowReader,
+	AttendanceRegisterTimingReader timingReader,
 	ICurrentUser currentUser)
 	: ITransientDependency
 {
@@ -36,6 +37,7 @@ public partial class AttendanceRegisterReader(
 			.Take(maxResultCount)
 			.ToList();
 		var stageNames = await lookupReader.BuildStageNameLookupAsync(pageRows.Select(x => x.EducationMediumStageId).Where(x => x.HasValue).Select(x => x!.Value));
+		await timingReader.EnrichAsync(pageRows);
 
 		return new AttendanceRegisterResponse
 		{

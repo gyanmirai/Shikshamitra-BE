@@ -22,22 +22,24 @@ internal static class EmployeeLeavePageQuery
 		int take,
 		Guid? employeeId,
 		IReadOnlyCollection<Guid>? employeeIds,
+		IReadOnlyCollection<Guid>? markedEmployeeIds,
 		CancellationToken cancellationToken)
 	{
 		var rs = rangeStart.Date;
 		var re = rangeEnd.Date;
+		dbSet = ApplyReadScope(dbSet, employeeId, employeeIds, markedEmployeeIds);
 
 		if (IsSqlite(dbContext))
 		{
 			return await EmployeeLeaveSqlitePageQuery.GetManagementListPageAsync(
-				dbSet, rs, re, filters, search, skip, take, employeeId, employeeIds, cancellationToken);
+				dbSet, rs, re, filters, search, skip, take, cancellationToken);
 		}
 
 		var filterStart = new DateTimeOffset(DateTime.SpecifyKind(rs, DateTimeKind.Utc));
 		var filterEndExclusive = new DateTimeOffset(DateTime.SpecifyKind(re.AddDays(1), DateTimeKind.Utc));
 		var query = dbSet.Where(x => x.StartDate >= filterStart && x.StartDate < filterEndExclusive);
 
-		query = ApplySharedFilters(dbContext, query, filters, search, employeeId, employeeIds);
+		query = ApplySharedFilters(dbContext, query, filters, search);
 		return await PageAsync(query, skip, take, cancellationToken);
 	}
 
@@ -52,10 +54,12 @@ internal static class EmployeeLeavePageQuery
 		int take,
 		Guid? employeeId,
 		IReadOnlyCollection<Guid>? employeeIds,
+		IReadOnlyCollection<Guid>? markedEmployeeIds,
 		CancellationToken cancellationToken)
 	{
-		var query = dbSet.Where(x => x.StartDateOnly <= rangeEnd && x.EndDateOnly >= rangeStart);
-		query = ApplySharedFilters(dbContext, query, filters, search, employeeId, employeeIds);
+		var query = ApplyReadScope(dbSet, employeeId, employeeIds, markedEmployeeIds)
+			.Where(x => x.StartDateOnly <= rangeEnd && x.EndDateOnly >= rangeStart);
+		query = ApplySharedFilters(dbContext, query, filters, search);
 		return await PageAsync(query, skip, take, cancellationToken);
 	}
 
@@ -63,23 +67,35 @@ internal static class EmployeeLeavePageQuery
 		DbContext dbContext,
 		IQueryable<EmployeeLeave> query,
 		LeaveManagementListFilters filters,
-		string? search,
-		Guid? employeeId,
-		IReadOnlyCollection<Guid>? employeeIds)
+		string? search)
 	{
 		query = query.Where(x => x.LeavePolicy != null && x.LeavePolicy.AcademicYearId == filters.AcademicYearId);
 		query = ApplyOptionalFilters(query, filters);
 
-		if (employeeId.HasValue)
-		{
-			query = query.Where(x => x.EmployeeId == employeeId.Value);
-		}
-		else if (employeeIds is { Count: > 0 })
-		{
-			query = query.Where(x => employeeIds.Contains(x.EmployeeId));
-		}
-
 		return ApplySearchFilter(dbContext, query, search);
+	}
+
+	private static IQueryable<EmployeeLeave> ApplyReadScope(
+		IQueryable<EmployeeLeave> query,
+		Guid? employeeId,
+		IReadOnlyCollection<Guid>? legacyEmployeeIds,
+		IReadOnlyCollection<Guid>? markedEmployeeIds)
+	{
+		if (employeeId is Guid target)
+			query = query.Where(leave => leave.EmployeeId == target);
+
+		if (legacyEmployeeIds is null && markedEmployeeIds is null)
+			return query;
+
+		var legacy = legacyEmployeeIds?.ToArray() ?? [];
+		var marked = markedEmployeeIds?.ToArray() ?? [];
+		var allLegacy = legacyEmployeeIds is null;
+		var allMarked = markedEmployeeIds is null;
+		var visible = query.Select(LeaveReadTarget.Projection)
+			.Where(leave => leave.IsMarked ? allMarked || Enumerable.Contains(marked, leave.EmployeeId)
+				: allLegacy || Enumerable.Contains(legacy, leave.EmployeeId))
+			.Select(leave => leave.Id);
+		return query.Where(leave => visible.Contains(leave.Id));
 	}
 
 	private static IQueryable<EmployeeLeave> ApplyOptionalFilters(

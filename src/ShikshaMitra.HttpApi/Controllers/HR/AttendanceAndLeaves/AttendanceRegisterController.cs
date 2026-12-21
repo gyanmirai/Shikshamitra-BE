@@ -78,7 +78,8 @@ public class AttendanceRegisterController(IAttendanceRegisterAppService attendan
 		[FromQuery] AttendanceRegisterExceptionFilter exceptionFilter = AttendanceRegisterExceptionFilter.All,
 		[FromQuery] string? search = null,
 		[FromQuery, Range(0, int.MaxValue)] int skipCount = 0,
-		[FromQuery, Range(1, 500)] int maxResultCount = 50)
+		[FromQuery, Range(1, 500)] int maxResultCount = 50,
+		[FromQuery] bool includeDays = true)
 	{
 		return attendanceRegisterAppService.GetGroupedAsync(new GetGroupedAttendanceRegisterInput
 		{
@@ -98,7 +99,8 @@ public class AttendanceRegisterController(IAttendanceRegisterAppService attendan
 			ExceptionFilter = exceptionFilter,
 			Search = search,
 			SkipCount = skipCount,
-			MaxResultCount = maxResultCount
+			MaxResultCount = maxResultCount,
+			IncludeDays = includeDays
 		});
 	}
 

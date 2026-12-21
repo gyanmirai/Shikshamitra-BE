@@ -9,6 +9,25 @@ namespace ShikshaMitra.Controllers.HR.AttendanceAndLeaves;
 
 public partial class LeaveManagementController
 {
+	[HttpGet("half-day-capability")]
+	public Task<LeaveHalfDayCapabilityDto> GetHalfDayCapabilityAsync([FromQuery, Required] Guid employeeId) =>
+		_leaveManagementAppService.GetHalfDayCapabilityAsync(employeeId, selfService: false);
+
+	[HttpGet("my/half-day-capability")]
+	public Task<LeaveHalfDayCapabilityDto> GetMyHalfDayCapabilityAsync() =>
+		_leaveManagementAppService.GetHalfDayCapabilityAsync(employeeId: null, selfService: true);
+
+	[HttpGet("half-day-preview")]
+	public Task<LeaveHalfDayPreviewDto> GetHalfDayPreviewAsync(
+		[FromQuery, Required] Guid academicYearId, [FromQuery, Required] DateOnly date,
+		[FromQuery, Required] string shiftHalf, [FromQuery, Required] Guid employeeId) =>
+		_leaveManagementAppService.GetHalfDayPreviewAsync(academicYearId, date, shiftHalf, employeeId, selfService: false);
+
+	[HttpGet("my/half-day-preview")]
+	public Task<LeaveHalfDayPreviewDto> GetMyHalfDayPreviewAsync(
+		[FromQuery, Required] Guid academicYearId, [FromQuery, Required] DateOnly date, [FromQuery, Required] string shiftHalf) =>
+		_leaveManagementAppService.GetHalfDayPreviewAsync(academicYearId, date, shiftHalf, employeeId: null, selfService: true);
+
 	[HttpGet]
 	[ProducesResponseType(typeof(LeaveManagementListResponse), StatusCodes.Status200OK)]
 	public virtual async Task<LeaveManagementListResponse> GetListAsync(

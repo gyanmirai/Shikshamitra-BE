@@ -4,7 +4,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 
-public class LeaveManagementItemResponse
+public class LeaveManagementItemResponse : LeaveShiftCoverageDto
 {
 	[Required]
 	public Guid Id { get; set; }
@@ -63,8 +63,10 @@ public class LeaveRequestCreatedResponse
 	public string Status { get; set; } = string.Empty;
 }
 
-public class LeaveRequestDetailsResponse
+public class LeaveRequestDetailsResponse : LeaveShiftCoverageDto
 {
+	public bool CanApprove { get; set; }
+	public bool ShiftRelativeHalfDayWritesEnabled { get; set; }
 	[Required]
 	public Guid Id { get; set; }
 	[Required]

@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Audit;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Policies;
+using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
@@ -21,11 +23,12 @@ public class AttendanceRegisterMissingRowCreator(
 	HrUserScopeAccessService hrScopeAccessService,
 	AttendanceRegisterReader registerReader,
 	HrPolicyResolver policyResolver,
+	AttendanceRegisterPunchCorrection punchCorrection,
 	HrAuditWriter auditWriter)
 	: ApplicationService, ITransientDependency
 {
 	public async Task TryCreateRowAsync(
-		AttendanceRegisterAdjustRequest input,
+		AttendanceRegisterAdjustmentRequest input,
 		Guid employeeId,
 		DateOnly attendanceDate,
 		EmployeeAttendanceStatusType status,
@@ -79,13 +82,32 @@ public class AttendanceRegisterMissingRowCreator(
 			return;
 		}
 
-		var (normalizedTimeIn, normalizedTimeOut) = await AttendanceRegisterAdjustmentTimeNormalizer.NormalizeAsync(
+		PreparedTakeAttendanceEntry? prepared;
+		try
+		{
+			prepared = await punchCorrection.PrepareAsync(input, employeeId, attendanceDate, resolvedStageId, null, scope);
+		}
+		catch (BusinessException error)
+		{
+			var skipped = ToSkipped(employeeId, attendanceDate, AttendanceRegisterPunchCorrection.Explain(error));
+			skipped.ReasonCode = AttendanceRegisterPunchCorrection.ReasonCode(error);
+			results.Add(skipped);
+			return;
+		}
+		EmployeeAttendance row;
+		if (prepared is not null)
+		{
+			row = (await punchCorrection.ApplyAsync(prepared)).Attendance;
+		}
+		else
+		{
+			var (normalizedTimeIn, normalizedTimeOut) = await AttendanceRegisterAdjustmentTimeNormalizer.NormalizeAsync(
 			policyResolver,
 			employeeId,
 			attendanceDate,
 			timeIn,
 			timeOut);
-		var row = new EmployeeAttendance
+		row = new EmployeeAttendance
 		{
 			TenantId = CurrentTenant.Id,
 			EmployeeId = employeeId,
@@ -99,6 +121,7 @@ public class AttendanceRegisterMissingRowCreator(
 		};
 
 		await employeeAttendanceRepository.InsertAsync(row, autoSave: false);
+		}
 		changedEmployeeMonths.Add((row.EmployeeId, ToMonthYear(row.AttendanceDate)));
 
 		await auditWriter.WriteAsync(

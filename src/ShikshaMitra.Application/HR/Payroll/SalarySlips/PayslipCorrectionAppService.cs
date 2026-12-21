@@ -23,6 +23,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	IRepository<EmployeeAttendance, Guid> attendanceRecords,
 	IRepository<PayrollRunItemSnapshot, Guid> snapshots, ISalarySlipRepository slips,
 	SalarySlipAccessService access, IPayrollInputRevisionStore fence, PayslipIssuanceService issuance,
+	PayslipCommandReceipts commandReceipts,
 	PayrollSnapshotRefresher calculator, SalarySlipSnapshotWriter writer,
 	EsiContinuityInvalidator continuity, IRepository<PayrollPreviewRun, Guid> previewRuns,
 	IRepository<PayrollPreviewEmployee, Guid> previewEmployees, IRepository<PayrollRunReview, Guid> payrollReviews,
@@ -44,6 +45,7 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 		await EnsureReadAsync();
 		var document = await documents.GetAsync(documentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
+		await ReadDocumentBasisAsync(document);
 		return (await corrections.GetListAsync(x => x.SalarySlipId == document.SalarySlipId))
 			.OrderByDescending(x => x.CreationTime).Select(ToDto).ToList();
 	}
@@ -86,6 +88,9 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 	{
 		var correction = await corrections.GetAsync(id);
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
+		var source = await documents.GetAsync(correction.SourceDocumentId);
+		var basis = await ReadDocumentBasisAsync(source);
+		EnsureCorrectionSource(correction, source, basis);
 		if (string.IsNullOrWhiteSpace(stamp) || correction.ConcurrencyStamp != stamp || !correction.IsActive ||
 			(await issuance.GetCurrentAsync(correction.SalarySlipId)).Id != correction.SourceDocumentId)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -94,6 +99,48 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
 		return correction;
 	}
+
+	private static void EnsureCorrectionSource(PayslipCorrection correction, PayslipDocument source, FrozenPayrollAttendanceBasis? basis)
+	{
+		if (source.Id != correction.SourceDocumentId || source.TenantId != correction.TenantId)
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		if (source.EmployeeId != correction.EmployeeId || source.SalarySlipId != correction.SalarySlipId ||
+			source.MonthYear != correction.SourceMonth || source.CorrectionBasisVersion != correction.CorrectionBasisVersion ||
+			basis is not null && !SameBasis(basis, ReadCorrectionBasis(correction)))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+	}
+
+	private async Task<FrozenPayrollAttendanceBasis?> ReadDocumentBasisAsync(PayslipDocument document, bool exactReplay = false)
+	{
+		try { return await ReadIssuedBasisAsync(document); }
+		catch (BusinessException) when (exactReplay) { throw new BusinessException(HRErrorCodes.PayslipConflict); }
+	}
+
+	private async Task<FrozenPayrollAttendanceBasis?> ReadIssuedBasisAsync(PayslipDocument document)
+	{
+		var basis = PayslipIssuanceService.ValidateDocumentBasis(document);
+		if (basis?.RootSourceDocumentId is Guid rootId && document.Id != rootId)
+		{
+			var root = await documents.FindAsync(rootId);
+			if (root is null || root.Revision != 1 || root.SalarySlipId != document.SalarySlipId ||
+				PayslipIssuanceService.ValidateDocumentBasis(root) is not { } original || !SameBasis(basis, original))
+				throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
+		}
+		return basis;
+	}
+
+	private static FrozenPayrollAttendanceBasis ReadCorrectionBasis(PayslipCorrection correction)
+	{
+		var basis = FrozenPayrollAttendanceBasis.Read(correction.CorrectionBasisVersion, correction.OriginalAttendanceEvidenceJson);
+		if (basis is null || basis.RootSourceDocumentId != correction.RootSourceDocumentId ||
+			basis.EmployeeId != correction.EmployeeId || basis.TenantId != correction.TenantId || basis.Month != correction.SourceMonth ||
+			basis.AcademicYearId != correction.AcademicYearId)
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		return basis;
+	}
+
+	private static bool SameBasis(FrozenPayrollAttendanceBasis left, FrozenPayrollAttendanceBasis right) =>
+		JsonElement.DeepEquals(JsonSerializer.SerializeToElement(left), JsonSerializer.SerializeToElement(right));
 
 	private static PayslipCorrectionDto ToDto(PayslipCorrection value)
 	{
@@ -104,11 +151,40 @@ public partial class PayslipCorrectionAppService(IRepository<PayslipCorrection, 
 			value.ReviewedBy, value.ReviewedAt, value.ResultDocumentId, value.SettlementMonth)
 		{
 			SourceMonth = value.SourceMonth,
-			Attendance = JsonSerializer.Deserialize<List<PayslipCorrectionAttendanceDto>>(value.AttendanceJson)!,
+			AttendanceEvidenceVersion = value.CorrectionBasisVersion,
+			Attendance = ReadAttendance(value),
 			OriginalNetPay = facts.GetProperty("NetPay").GetDecimal(),
 			OriginalDeductions = facts.GetProperty("TotalDeduction").GetDecimal(),
 			OriginalEarnings = facts.GetProperty("NetPay").GetDecimal() + facts.GetProperty("TotalDeduction").GetDecimal(),
 			OriginalEmployerCost = facts.GetProperty("EmployerCost").GetDecimal()
 		};
+	}
+
+	private static List<PayslipCorrectionAttendanceDto> ReadAttendance(PayslipCorrection value)
+	{
+		if (!value.CorrectionBasisVersion.HasValue)
+			return JsonSerializer.Deserialize<List<PayslipCorrectionAttendanceDto>>(value.AttendanceJson)!;
+		var basis = ReadCorrectionBasis(value);
+		var candidate = FrozenPayslipAttendanceReplay.Read(basis, value.AttendanceJson);
+		return basis.Days.Zip(candidate.Days).Zip(candidate.Results).Select(item => new PayslipCorrectionAttendanceDto
+		{
+			Date = item.First.First.Date,
+			RecordPresent = item.First.Second.RecordPresent,
+			Status = item.Second.Classified ?? EmployeeAttendanceStatusType.FullDayLeave,
+			TimeIn = item.First.Second.In.LegacyValue,
+			TimeOut = item.First.Second.Out.LegacyValue,
+			SchoolLocalTimeIn = FrozenPayslipAttendanceReplay.Clock(item.First.Second.In.SchoolClock),
+			SchoolLocalTimeOut = FrozenPayslipAttendanceReplay.Clock(item.First.Second.Out.SchoolClock),
+			RequiresExplicitPunchEdit = item.First.First.Mode.HasValue && item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfNoAttendance,
+			AttendanceReadOnly = !item.First.First.EmploymentEligible || item.First.First.UnresolvedHalfDayContext ||
+				item.First.First.Mode == FrozenAttendanceMode.ApprovedHalfNoAttendance,
+			HasApprovedHalfDay = item.First.First.ApprovedLeaveId.HasValue,
+			ApprovedPaidUnits = item.First.First.ApprovedLeaveId.HasValue ? item.First.First.LeaveUnits?.PaidUnits : null,
+			ApprovedUnpaidUnits = item.First.First.ApprovedLeaveId.HasValue ? item.First.First.LeaveUnits?.UnpaidUnits : null,
+			CanEditPunches = item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfStatusOnly &&
+				item.First.First.Mode != FrozenAttendanceMode.ApprovedHalfNoAttendance,
+			CanReplacePunches = item.First.First.SchoolTimeZoneId != null,
+			CanRestoreOriginalPunches = value.IsActive && item.First.First.EmploymentEligible && FrozenPayslipAttendanceReplay.CanRestore(item.First.First)
+		}).ToList();
 	}
 }

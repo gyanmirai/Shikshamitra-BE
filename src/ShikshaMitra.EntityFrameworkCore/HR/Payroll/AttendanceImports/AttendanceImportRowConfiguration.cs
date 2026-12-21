@@ -64,6 +64,8 @@ public class AttendanceImportRowConfiguration : IEntityTypeConfiguration<Attenda
 		builder.HasIndex(x => x.TenantId).HasDatabaseName("IX_HR_AttendanceImportRows_TenantId");
 		builder.HasIndex(x => x.BatchId).HasDatabaseName("IX_HR_AttendanceImportRows_BatchId");
 		builder.HasIndex(x => new { x.BatchId, x.RowNumber }).HasDatabaseName("IX_HR_AttendanceImportRows_BatchId_RowNumber");
+		builder.HasIndex(x => new { x.TenantId, x.BatchId, x.AcceptedEmployeeId })
+			.HasDatabaseName("IX_HR_AttendanceImportRows_Tenant_Batch_AcceptedEmployee");
 
 		builder.HasOne<AttendanceImportBatch>()
 			.WithMany()

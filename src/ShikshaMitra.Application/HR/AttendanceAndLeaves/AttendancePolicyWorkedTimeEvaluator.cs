@@ -20,7 +20,29 @@ public sealed record AttendanceWorkedTimeEvaluation(
 
 public sealed record AttendancePolicyEvaluationPunchContext(
 	DateOnly AttendanceDate,
-	DateTimeOffset TimeIn);
+	DateTimeOffset? TimeIn,
+	TimeOnly? AcceptedHalfArrival = null,
+	TimeOnly? AcceptedExpectedStart = null)
+{
+	internal static AttendancePolicyEvaluationPunchContext From(EmployeeAttendance row)
+	{
+		if (row.AcceptedHalfDayLeaveId is null && row.AcceptedHalfDayCaptureMode is null)
+			return new(row.AttendanceDate, row.TimeIn);
+		return row.AcceptedHalfDayCaptureMode == AcceptedHalfDayCaptureMode.Timed &&
+			row.SchoolLocalTimeIn is TimeOnly arrival && row.SchoolLocalTimeOut > arrival &&
+			row.ResolvedPunchInUtc is DateTimeOffset instant && row.ResolvedPunchOutUtc > instant
+			? new(row.AttendanceDate, null, arrival, row.AcceptedExpectedWorkStart)
+			: new(row.AttendanceDate, null);
+	}
+
+	internal static AttendancePolicyEvaluationPunchContext From(DateOnly date, AttendanceImportedPunchFacts facts)
+	{
+		if (facts.LeaveId is null) return new(date, facts.In.LegacyValue);
+		return facts.Mode == AcceptedHalfDayCaptureMode.Timed && facts.In.IsCanonical && facts.Out.IsCanonical
+			? new(date, null, facts.In.SchoolClock, facts.WorkStart)
+			: new(date, null);
+	}
+}
 
 public class AttendancePolicyWorkedTimeEvaluator(
 	HrPolicyResolver policyResolver,
@@ -134,7 +156,7 @@ public class AttendancePolicyWorkedTimeEvaluator(
 		return new AttendanceWorkedTimeEvaluation(evaluatedStatus, warnings);
 	}
 
-	private static AttendanceWorkedTimeEvaluation EvaluateMissingPunch(AttendancePolicy policy)
+	internal static AttendanceWorkedTimeEvaluation EvaluateMissingPunch(AttendancePolicy policy)
 	{
 		return policy.MissingPunchBehavior switch
 		{

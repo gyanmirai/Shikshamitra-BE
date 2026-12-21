@@ -35,7 +35,8 @@ internal sealed record PayrollRunItemPreview(
 		EmployeeWorkSchedule? shift = null,
 		AttendancePolicy? attendancePolicy = null,
 		PayrollStatutoryRuleSet? statutoryRules = null,
-		decimal? protectedMonthlyCost = null)
+		decimal? protectedMonthlyCost = null,
+		FrozenAttendancePolicy? frozen = null)
 	{
 		var attendanceSummary = PayrollAttendanceCalculator.CalculatePayableDays(
 			attendanceRecords,
@@ -56,7 +57,7 @@ internal sealed record PayrollRunItemPreview(
 			month,
 			employmentStartDate,
 			shift,
-			attendancePolicy);
+			attendancePolicy, frozen);
 		if (overtimeComponent != null)
 		{
 			allComponents.Add(overtimeComponent);
@@ -105,12 +106,13 @@ internal sealed record PayrollRunItemPreview(
 		int month,
 		DateOnly? employmentStartDate,
 		EmployeeWorkSchedule? shift,
-		AttendancePolicy? attendancePolicy)
+		AttendancePolicy? attendancePolicy, FrozenAttendancePolicy? frozen)
 	{
+		var enabled = frozen?.OvertimeEnabled ?? attendancePolicy?.OvertimeEnabled ?? false;
+		var rate = frozen is null ? attendancePolicy?.OvertimeRate : frozen.OvertimeRate;
+		var minimum = frozen is null ? attendancePolicy?.MinOvertimeMinutes : frozen.MinimumOvertimeMinutes;
 		if (shift == null ||
-			attendancePolicy?.OvertimeEnabled != true ||
-			attendancePolicy.OvertimeRate == AttendanceOvertimeRate.Flat ||
-			!attendancePolicy.MinOvertimeMinutes.HasValue ||
+			!enabled || rate == AttendanceOvertimeRate.Flat || !minimum.HasValue ||
 			basis.BasisDays <= 0m)
 		{
 			return null;
@@ -118,7 +120,7 @@ internal sealed record PayrollRunItemPreview(
 
 		var eligible = attendanceRecords.Where(x => x.AttendanceDate.Year == year && x.AttendanceDate.Month == month && (!employmentStartDate.HasValue || x.AttendanceDate >= employmentStartDate) && x.StatusType == EmployeeAttendanceStatusType.Present && x.TimeIn.HasValue && x.TimeOut.HasValue).GroupBy(x => x.AttendanceDate).Select(x => x.Last()).ToList();
 		var fullGrossSalary = components.Where(c => c.IsEarning && !c.IsTemp).Sum(c => c.Amount);
-		var multiplier = attendancePolicy.OvertimeRate == AttendanceOvertimeRate.OnePointFiveX ? 1.5m : attendancePolicy.OvertimeRate == AttendanceOvertimeRate.TwoX ? 2m : 0m;
+		var multiplier = rate == AttendanceOvertimeRate.OnePointFiveX ? 1.5m : rate == AttendanceOvertimeRate.TwoX ? 2m : 0m;
 		decimal overtimeMinutes = 0, weightedDays = 0;
 		foreach (var day in eligible)
 		{
@@ -127,7 +129,7 @@ internal sealed record PayrollRunItemPreview(
 			var minutes = CalculateOvertimeMinutes([day], year, month, employmentStartDate, effective.EndTime);
 			overtimeMinutes += minutes; weightedDays += minutes / duration;
 		}
-		if (overtimeMinutes < attendancePolicy.MinOvertimeMinutes.Value) return null;
+		if (overtimeMinutes < minimum.Value) return null;
 		var amount = Math.Round(fullGrossSalary / basis.BasisDays * weightedDays * multiplier, 2, MidpointRounding.AwayFromZero);
 		if (amount <= 0m)
 		{

@@ -33,6 +33,11 @@ public class EmployeeLeaveConfiguration : IEntityTypeConfiguration<EmployeeLeave
 		builder.Property(e => e.EndDateOnly)
 			.HasColumnType("date");
 
+		builder.Property(e => e.ApprovedLeaveStart).HasColumnType("time without time zone");
+		builder.Property(e => e.ApprovedLeaveEnd).HasColumnType("time without time zone");
+		builder.Property(e => e.ApprovedExpectedWorkStart).HasColumnType("time without time zone");
+		builder.Property(e => e.ApprovedExpectedWorkEnd).HasColumnType("time without time zone");
+
 		builder.HasIndex(e => new { e.TenantId, e.Status, e.StartDateOnly, e.EndDateOnly, e.EmployeeId })
 			.HasDatabaseName("IX_EmployeeLeaves_Dashboard_DateScope");
 

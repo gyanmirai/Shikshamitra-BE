@@ -32,6 +32,8 @@ public class PayrollLockWorkflow(
 	EsiContinuityInvalidator continuityInvalidator,
 	PayrollAcademicYearScopeResolver academicYearScopeResolver,
 	PayrollLockReceipts lockReceipts,
+	PayrollSubmissionEvidence submissionEvidence,
+	IPayrollInputRevisionStore revisions,
 	IGuidGenerator guidGenerator,
 	ILogger<PayrollLockWorkflow> logger)
 	: ITransientDependency
@@ -39,38 +41,39 @@ public class PayrollLockWorkflow(
 	public async Task<PayrollLockResponse> LockAsync(RunPayrollRequest request)
 	{
 		var (year, month, internalMonthYear) = PayrollRunRules.ParseMonth(request.Month);
-		var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
-
 		return await snapshotLockProvider.WithMonthLockAsync(
 			internalMonthYear,
 			async checkLease =>
 			{
 				using var transaction = uows.Begin(requiresNew: true, isTransactional: true);
-				string? fingerprint = null;
 				if (request.OperationId is { } operationId)
 				{
-					var prepared = await lockReceipts.PrepareAsync(operationId, request, internalMonthYear, academicYearId);
-					fingerprint = prepared.Fingerprint;
-					if (prepared.Saved is { } saved)
+					if (await lockReceipts.TryReplayAsync(operationId, request, internalMonthYear) is { } saved)
 					{
 						await transaction.CompleteAsync();
 						return saved;
 					}
 				}
 
-				var response = await LockCoreAsync(request, year, month, internalMonthYear, academicYearId);
+				var academicYearId = await academicYearScopeResolver.ResolveAsync(request.AcademicYearId, year, month);
+				var (response, outcomes) = await LockCoreAsync(request, year, month, internalMonthYear, academicYearId);
 				if (request.OperationId is { } key)
-					await lockReceipts.SaveAsync(key, fingerprint!, request.PreviewRunId, response);
+					await lockReceipts.SaveAsync(key, request, internalMonthYear, academicYearId, response, outcomes);
 				await checkLease();
 				await transaction.CompleteAsync();
 				return response;
 			});
 	}
 
-	internal Task<PayrollLockResponse?> GetResultAsync(Guid operationId) =>
-		lockReceipts.GetResultAsync(operationId);
+	internal async Task<PayrollLockResponse?> GetResultAsync(Guid operationId)
+	{
+		using var transaction = uows.Begin(requiresNew: true, isTransactional: true);
+		var result = await lockReceipts.GetResultAsync(operationId);
+		await transaction.CompleteAsync();
+		return result;
+	}
 
-	private async Task<PayrollLockResponse> LockCoreAsync(
+	private async Task<(PayrollLockResponse Response, IReadOnlyList<PayrollReceiptOutcome> Outcomes)> LockCoreAsync(
 		RunPayrollRequest request,
 		int year,
 		int month,
@@ -124,6 +127,10 @@ public class PayrollLockWorkflow(
 			.ToDictionary(x => x.EmployeeId, x => x);
 		PayrollLockPreconditionGuard.EnsureReviewed(targetEmployeeIds, snapshotByEmployee, request.Month);
 		PayrollLockPreconditionGuard.EnsureNoBlockingSetupIssues(targetEmployeeIds, snapshotByEmployee, request.Month);
+		var verified = await submissionEvidence.ReadCurrentAsync(approvalAccess.TenantId, request.PreviewRunId,
+			await revisions.ReadAsync(), internalMonthYear, academicYearId, targetEmployeeIds);
+		if (verified is null) throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
+		snapshotByEmployee = verified.ToDictionary(row => row.Preview.EmployeeId, row => row.Snapshot);
 		var sectionReviewPlan = sectionReview
 			? await sectionReviewLock.PrepareAsync(request, internalMonthYear, targetEmployeeIds)
 			: null;
@@ -192,6 +199,6 @@ public class PayrollLockWorkflow(
 				sectionReviewOverrideBatchCount = sectionReviewPlan?.OverrideBatchCount ?? 0,
 				hasPolicyMetadataSnapshots = snapshotByEmployee.Values.Any(x => x.PayrollPolicyId.HasValue || x.AttendancePolicyId.HasValue || x.WorkCalendarPolicyId.HasValue)
 			});
-		return response;
+		return (response, result.Outcomes);
 	}
 }

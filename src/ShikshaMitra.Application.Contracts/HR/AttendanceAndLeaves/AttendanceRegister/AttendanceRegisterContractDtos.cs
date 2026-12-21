@@ -50,6 +50,7 @@ public class GetAttendanceRegisterInput : PagedAndSortedResultRequestDto
 
 public class GetGroupedAttendanceRegisterInput : GetAttendanceRegisterInput
 {
+	public bool IncludeDays { get; set; } = true;
 	public AttendanceRegisterExceptionFilter ExceptionFilter { get; set; } = AttendanceRegisterExceptionFilter.All;
 }
 
@@ -110,6 +111,8 @@ public class GroupedAttendanceRegisterEmployeeDto
 
 public class AttendanceRegisterRowDto
 {
+	public AttendanceRegisterTimingDto? Timing { get; set; }
+	public bool RequiresExplicitPunchEdit { get; set; }
 	public Guid? AttendanceId { get; set; }
 	public Guid EmployeeId { get; set; }
 	public string EmployeeName { get; set; } = string.Empty;
@@ -138,26 +141,45 @@ public class AttendanceRegisterRowDto
 	public string? LockReason { get; set; }
 }
 
-public class AttendanceRegisterAdjustRequest
+public class AttendanceRegisterTimingDto
+{
+	public string? AcceptedSchoolTimeZoneId { get; set; }
+	public string? AttendanceTimeZoneIssue { get; set; }
+	public string? ScheduledStart { get; set; }
+	public string? ScheduledEnd { get; set; }
+	public string? ExpectedStart { get; set; }
+	public string? ExpectedEnd { get; set; }
+	public string? ApprovedLeaveStart { get; set; }
+	public string? ApprovedLeaveEnd { get; set; }
+	public string? SchoolLocalTimeIn { get; set; }
+	public string? SchoolLocalTimeOut { get; set; }
+	public decimal? ElapsedPunchSeconds { get; set; }
+	public decimal? CoveredScheduledSeconds { get; set; }
+	public decimal? UncoveredStartSeconds { get; set; }
+	public decimal? UncoveredEndSeconds { get; set; }
+	public decimal? CountedLateSeconds { get; set; }
+	public decimal? CountedEarlySeconds { get; set; }
+	public decimal? CountedMissedSeconds { get; set; }
+	public string Reason { get; set; } = "shiftUnavailable";
+	public string EarlyExitState { get; set; } = "unavailable";
+	public bool AttendanceCoverageReviewRequired { get; set; }
+}
+
+public class AttendanceRegisterAdjustRequest : AttendanceRegisterAdjustmentRequest
 {
 	public Guid? AttendanceId { get; set; }
 	public Guid? EmployeeId { get; set; }
 	public string? AttendanceDate { get; set; }
-	public string StatusWire { get; set; } = "PRESENT";
-	public string? InTime { get; set; }
-	public string? OutTime { get; set; }
-	public string? Remarks { get; set; }
-	public string? Reason { get; set; }
 }
 
-public class AttendanceRegisterBulkAdjustRequest
+public class AttendanceRegisterBulkAdjustRequest : AttendanceRegisterAdjustmentRequest
 {
 	public List<Guid> AttendanceIds { get; set; } = [];
 	public List<EmployeeDateInput> EmployeeDates { get; set; } = [];
-	public string StatusWire { get; set; } = "PRESENT";
-	public string? InTime { get; set; }
-	public string? OutTime { get; set; }
-	public string? Remarks { get; set; }
+}
+
+public abstract class AttendanceRegisterAdjustmentRequest : TakeAttendance.AttendancePunchCommandDto
+{
 	public string? Reason { get; set; }
 }
 
@@ -181,6 +203,7 @@ public class AttendanceRegisterAdjustmentRowResult
 	public string? AttendanceDate { get; set; }
 	public bool Updated { get; set; }
 	public string? Reason { get; set; }
+	public string? ReasonCode { get; set; }
 }
 
 public interface IAttendanceRegisterAppService

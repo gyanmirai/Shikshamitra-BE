@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Uow;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Statutory;
@@ -123,18 +124,22 @@ public class SalarySlipWorkflow(
 	public virtual async Task<SalarySlipDto> FinalizeAsync(Guid id)
 	{
 		logger.LogInformation("FinalizeSalarySlip request - Id: {Id}", id);
+		using (salarySlipRepository.DisableTracking())
+		{
+			var current = await salarySlipRepository.GetAsync(id);
+			await accessService.EnsureEmployeeScopeAllowedAsync(current.EmployeeId);
+		}
 		await revisions.LockAsync();
 		await approvalAccess.EnsureLegacyIssuanceAsync();
-
 		var salarySlip = await salarySlipRepository.GetAsync(id);
 		await accessService.EnsureEmployeeScopeAllowedAsync(salarySlip.EmployeeId);
 
 		if (salarySlip.Status is SalarySlipStatus.Finalized or SalarySlipStatus.Paid)
 			throw new BusinessException(HRErrorCodes.SalarySlipAlreadyFinalized);
 
-		salarySlip = await draftFreshnessService.EnsureFreshAsync(salarySlip);
-		await finalizationGuard.EnsureReviewedAsync(salarySlip);
-		await issuance.IssueAsync(salarySlip);
+		var snapshot = await finalizationGuard.RequireReviewedSnapshotAsync(salarySlip);
+		salarySlip = await draftFreshnessService.EnsureFreshAsync(salarySlip, snapshot);
+		await issuance.IssueAsync(salarySlip, snapshotEvidence: snapshot);
 		salarySlip.FinalizeSlip();
 
 		await salarySlipRepository.UpdateAsync(salarySlip, autoSave: true);

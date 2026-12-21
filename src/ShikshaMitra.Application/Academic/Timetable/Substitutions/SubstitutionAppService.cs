@@ -942,6 +942,15 @@ public partial class SubstitutionAppService(
         var attendanceShifts = await attendanceWindowResolver.LoadShiftsAsync(employees, DateOnly.FromDateTime(date), DateOnly.FromDateTime(date));
         foreach (var row in availabilityRows)
         {
+            if (AttendanceAvailabilityWindowResolver.UsesRecordedWindow(row))
+            {
+                if (AttendanceAvailabilityWindowResolver.GetRecordedWindow(row) is { } recorded &&
+                    recorded.Start < endTime && recorded.End > startTime)
+                    unavailable.Add(row);
+
+                continue;
+            }
+
             var window = (Start: row.StartTime, End: row.EndTime);
             var usesConfiguredShift = false;
             if (row.SourceType == TeacherAvailabilitySource.Attendance)

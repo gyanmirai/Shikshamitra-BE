@@ -45,6 +45,18 @@ public class EfCoreEmployeeRepository(
 			.FirstOrDefaultAsync(cancellationToken);
 	}
 
+	public async Task<Guid?> FindUniqueEmployeeIdForTenantUserAsync(
+		Guid tenantId, Guid userId, CancellationToken cancellationToken = default)
+	{
+		var dbSet = await GetDbSetAsync();
+		var matches = await dbSet.AsNoTracking()
+			.Where(employee => employee.TenantId == tenantId && employee.UserId == userId && !employee.IsDeleted)
+			.Select(employee => employee.Id)
+			.Take(2)
+			.ToListAsync(cancellationToken);
+		return matches.Count == 1 ? matches[0] : null;
+	}
+
 	public async Task<Employee?> GetWithDetailsAsync(
 		Guid id,
 		CancellationToken cancellationToken = default)

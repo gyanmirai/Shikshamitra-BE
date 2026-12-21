@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Volo.Abp;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
 using Volo.Abp.Linq;
@@ -21,6 +23,8 @@ public class PayrollRunSnapshotStore(
 	IAsyncQueryableExecuter asyncExecuter)
 	: ITransientDependency
 {
+	internal const string CurrentZoneUnavailableProperty = "HrAttendanceCurrentZoneUnavailable";
+
 	public async Task<List<Guid>> GetLockedEmployeeIdsAsync(string monthYear, Guid[] employeeIds)
 	{
 		var query = await payrollRunItemSnapshotRepository.GetQueryableAsync();
@@ -42,6 +46,11 @@ public class PayrollRunSnapshotStore(
 		string monthYear,
 		IReadOnlyCollection<RunPayrollItem> items,
 		bool preserveReviewedSnapshots = false)
+		=> await UpsertWithAttendanceBasisAsync(monthYear, items, preserveReviewedSnapshots, Guid.Empty,
+			new Dictionary<Guid, PayrollBasisCaptureResult>());
+
+	internal async Task UpsertWithAttendanceBasisAsync(string monthYear, IReadOnlyCollection<RunPayrollItem> items,
+		bool preserveReviewedSnapshots, Guid inputRevision, IReadOnlyDictionary<Guid, PayrollBasisCaptureResult> attendanceEvidence)
 	{
 		var existingByEmployee = (await GetForEmployeesAsync(monthYear, items.Select(x => x.EmployeeId).ToArray()))
 			.ToDictionary(x => x.EmployeeId, x => x);
@@ -55,6 +64,11 @@ public class PayrollRunSnapshotStore(
 			var deductionsJson = JsonSerializer.Serialize(item.DeductionComponents ?? new List<RunPayrollComponentItem>());
 			var employerContributionsJson = JsonSerializer.Serialize(item.EmployerContributions ?? new List<RunPayrollComponentItem>());
 			var adjustmentsJson = JsonSerializer.Serialize(item.PayrollAdjustments ?? new List<PayrollAdjustmentDto>());
+			var evidence = attendanceEvidence.GetValueOrDefault(item.EmployeeId);
+			var basisJson = evidence?.Basis is { } basis ? JsonSerializer.Serialize(basis) : null;
+			var basisVersion = evidence?.RequiredVersion;
+			var currentZoneUnavailable = evidence?.CurrentZoneUnavailable == true;
+			var basisRevision = basisVersion.HasValue ? inputRevision : (Guid?) null;
 
 			if (existingByEmployee.TryGetValue(item.EmployeeId, out var existing))
 			{
@@ -63,10 +77,19 @@ public class PayrollRunSnapshotStore(
 					continue;
 				}
 
+				var basisChanged = existing.CorrectionBasisVersion != basisVersion || existing.CorrectionBasisInputRevision != basisRevision ||
+					!SameBasis(existing.CorrectionBasisJson, basisJson) ||
+					existing.GetProperty<bool>(CurrentZoneUnavailableProperty) != currentZoneUnavailable;
+				if (basisChanged && preserveReviewedSnapshots && existing.ReviewStatus == ReviewStatuses.Reviewed)
+					throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 				var shouldResetReview = !preserveReviewedSnapshots &&
 					existing.ReviewStatus == ReviewStatuses.Reviewed &&
-					PayrollRunProjection.SnapshotValuesChanged(existing, item, issuesJson, attendancePolicyWarningsJson, earningsJson, deductionsJson, employerContributionsJson, adjustmentsJson);
+					(basisChanged || PayrollRunProjection.SnapshotValuesChanged(existing, item, issuesJson, attendancePolicyWarningsJson,
+						earningsJson, deductionsJson, employerContributionsJson, adjustmentsJson));
 				PayrollRunProjection.ApplySnapshotValues(existing, item, issuesJson, attendancePolicyWarningsJson, earningsJson, deductionsJson, employerContributionsJson, adjustmentsJson);
+				(existing.CorrectionBasisVersion, existing.CorrectionBasisJson, existing.CorrectionBasisInputRevision) =
+					(basisVersion, basisJson, basisRevision);
+				SetZoneEvidence(existing, currentZoneUnavailable);
 				if (shouldResetReview)
 				{
 					existing.MarkPending();
@@ -83,6 +106,9 @@ public class PayrollRunSnapshotStore(
 				monthYear,
 				item.EmployeeId);
 			PayrollRunProjection.ApplySnapshotValues(snapshot, item, issuesJson, attendancePolicyWarningsJson, earningsJson, deductionsJson, employerContributionsJson, adjustmentsJson);
+			(snapshot.CorrectionBasisVersion, snapshot.CorrectionBasisJson, snapshot.CorrectionBasisInputRevision) =
+				(basisVersion, basisJson, basisRevision);
+			SetZoneEvidence(snapshot, currentZoneUnavailable);
 			newSnapshots.Add(snapshot);
 		}
 
@@ -90,6 +116,21 @@ public class PayrollRunSnapshotStore(
 			await payrollRunItemSnapshotRepository.InsertManyAsync(newSnapshots, autoSave: false);
 
 		await unitOfWorkManager.Current!.SaveChangesAsync();
+	}
+
+	private static void SetZoneEvidence(PayrollRunItemSnapshot snapshot, bool unavailable)
+	{
+		if (unavailable) snapshot.SetProperty(CurrentZoneUnavailableProperty, true);
+		else snapshot.ExtraProperties.Remove(CurrentZoneUnavailableProperty);
+	}
+
+	private static bool SameBasis(string? previous, string? current)
+	{
+		if (previous == current) return true;
+		if (previous is null || current is null) return false;
+		using var left = JsonDocument.Parse(previous);
+		using var right = JsonDocument.Parse(current);
+		return JsonElement.DeepEquals(left.RootElement, right.RootElement);
 	}
 
 	private async Task DeleteReviewForEmployeeAsync(string monthYear, Guid employeeId)

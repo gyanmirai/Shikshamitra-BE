@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Audit;
+using ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Policies;
+using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister.AttendanceRegisterAdjustmentMapper;
@@ -18,11 +20,12 @@ public class AttendanceRegisterExistingRowAdjuster(
 	HrUserScopeAccessService hrScopeAccessService,
 	AttendanceRegisterReader registerReader,
 	HrPolicyResolver policyResolver,
+	AttendanceRegisterPunchCorrection punchCorrection,
 	HrAuditWriter auditWriter)
 	: ITransientDependency
 {
 	internal async Task TryAdjustRowAsync(
-		string? reason,
+		AttendanceRegisterAdjustmentRequest input,
 		EmployeeAttendance row,
 		EmployeeAttendanceStatusType status,
 		DateTimeOffset? timeIn,
@@ -66,20 +69,41 @@ public class AttendanceRegisterExistingRowAdjuster(
 			row.TimeOut,
 			row.Remarks
 		};
-		(timeIn, timeOut) = await AttendanceRegisterAdjustmentTimeNormalizer.NormalizeAsync(
-			policyResolver,
-			row.EmployeeId,
-			row.AttendanceDate,
-			timeIn,
-			timeOut);
-
-		row.StatusType = status;
-		row.Source = AttendanceRecordSource.Correction;
-		row.TimeIn = ApplyTimeToDate(row.AttendanceDate, timeIn);
-		row.TimeOut = ApplyTimeToDate(row.AttendanceDate, timeOut);
-		row.Remarks = remarks;
-		await employeeAttendanceRepository.UpdateAsync(row, autoSave: false);
-		changedEmployeeMonths.Add((row.EmployeeId, ToMonthYear(row.AttendanceDate)));
+		PreparedTakeAttendanceEntry? prepared;
+		try
+		{
+			prepared = await punchCorrection.PrepareAsync(input, row.EmployeeId, row.AttendanceDate,
+				row.EducationMediumStageId, row, scope);
+		}
+		catch (BusinessException error)
+		{
+			var skipped = ToSkipped(row, AttendanceRegisterPunchCorrection.Explain(error));
+			skipped.ReasonCode = AttendanceRegisterPunchCorrection.ReasonCode(error);
+			results.Add(skipped);
+			return;
+		}
+		if (prepared is null)
+		{
+			(timeIn, timeOut) = await AttendanceRegisterAdjustmentTimeNormalizer.NormalizeAsync(
+				policyResolver, row.EmployeeId, row.AttendanceDate, timeIn, timeOut);
+			row.StatusType = status;
+			row.Source = AttendanceRecordSource.Correction;
+			row.TimeIn = ApplyTimeToDate(row.AttendanceDate, timeIn);
+			row.TimeOut = ApplyTimeToDate(row.AttendanceDate, timeOut);
+			row.Remarks = remarks;
+			await employeeAttendanceRepository.UpdateAsync(row, autoSave: false);
+		}
+		else
+		{
+			await punchCorrection.ApplyAsync(prepared);
+			if (prepared.MetadataOnly && before.Remarks == row.Remarks)
+			{
+				results.Add(ToUpdated(row));
+				return;
+			}
+		}
+		if (prepared?.MetadataOnly != true)
+			changedEmployeeMonths.Add((row.EmployeeId, ToMonthYear(row.AttendanceDate)));
 
 		await auditWriter.WriteAsync(
 			academicYearId: null,
@@ -88,7 +112,7 @@ public class AttendanceRegisterExistingRowAdjuster(
 			entityName: $"{row.EmployeeId}:{row.AttendanceDate:yyyy-MM-dd}",
 			action: "adjusted",
 			summary: "Attendance adjusted from register.",
-			reason: reason,
+			reason: input.Reason,
 			changedFields: HrAuditWriter.Diff(before, new { row.StatusType, row.TimeIn, row.TimeOut, row.Remarks }),
 			context: new { row.EmployeeId, AttendanceDate = row.AttendanceDate.ToString("yyyy-MM-dd"), PayrollMonth = ToMonthYear(row.AttendanceDate) });
 

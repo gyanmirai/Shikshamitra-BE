@@ -12,6 +12,8 @@ public interface IHostTenantAppService : IApplicationService
 	Task<HostTenantDto> CreateAsync(CreateHostTenantInput input);
 	Task<HostTenantDto> UpdateAsync(Guid id, UpdateHostTenantInput input);
 	Task<HostTenantDto> ChangeStatusAsync(Guid id, ChangeHostTenantStatusInput input);
+	Task<HrAttendanceRolloutPair> UpdateHrAttendanceRolloutAsync(Guid id, UpdateHrAttendanceRolloutInput input);
+	Task<HrAttendanceTimeZoneResponse> UpdateHrAttendanceTimeZoneAsync(Guid id, UpdateHrAttendanceTimeZoneInput input);
 }
 
 public interface IHostSessionAppService : IApplicationService

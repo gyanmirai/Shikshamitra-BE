@@ -6,6 +6,7 @@ namespace ShikshaMitra.Academic.Timetable.Substitutions;
 
 public class TeacherAvailability : FullAuditedAggregateRoot<Guid>, IMultiTenant
 {
+    public const int RecordedAttendanceWindowBasis = 1;
     public Guid? TenantId { get; private set; }
     public Guid? AcademicYearId { get; private set; }
     public Guid? TeacherId { get; private set; }
@@ -17,6 +18,15 @@ public class TeacherAvailability : FullAuditedAggregateRoot<Guid>, IMultiTenant
     public TeacherAvailabilityStatus AvailabilityStatus { get; private set; }
     public TeacherAvailabilitySource SourceType { get; private set; }
     public Guid? SourceEntityId { get; private set; }
+    public int? AttendanceWindowBasis { get; private set; }
+
+    public void MarkRecordedAttendanceWindow()
+    {
+        if (SourceType != TeacherAvailabilitySource.Attendance || SourceEntityId is not Guid source ||
+            source == Guid.Empty || EndTime <= StartTime || IsFullDay)
+            throw new InvalidOperationException("A recorded attendance window requires a source and a partial-day interval.");
+        AttendanceWindowBasis = RecordedAttendanceWindowBasis;
+    }
     public string Reason { get; private set; } = string.Empty;
     public bool IsFullDay { get; private set; }
     public int AffectedLectureCount { get; private set; }

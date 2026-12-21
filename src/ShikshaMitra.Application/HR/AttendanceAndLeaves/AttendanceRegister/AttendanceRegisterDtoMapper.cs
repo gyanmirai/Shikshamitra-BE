@@ -13,7 +13,7 @@ internal static class AttendanceRegisterDtoMapper
 		GroupedRegisterProjection group,
 		Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> lockLookup,
 		Dictionary<Guid, string> stageNames,
-		HashSet<DateOnly> dayLocks) =>
+		HashSet<DateOnly> dayLocks, bool includeDays) =>
 		new()
 		{
 			EmployeeId = group.EmployeeId,
@@ -35,7 +35,7 @@ internal static class AttendanceRegisterDtoMapper
 			MissingPunch = group.MissingPunch,
 			Holiday = group.Holiday,
 			HasExceptions = group.HasExceptions,
-			Days = group.RawDays.Select(x => MapRow(x, lockLookup, stageNames, dayLocks)).ToList()
+			Days = includeDays ? group.RawDays.Select(x => MapRow(x, lockLookup, stageNames, dayLocks)).ToList() : []
 		};
 
 	public static AttendanceRegisterRowDto MapRow(
@@ -44,13 +44,15 @@ internal static class AttendanceRegisterDtoMapper
 		Dictionary<Guid, string> stageNames,
 		HashSet<DateOnly> dayLocks)
 	{
-		var payrollMonth = AttendanceRegisterProjection.ToMonthYear(row.AttendanceDate);
+		var payrollMonth = row.PayrollMonth ?? AttendanceRegisterProjection.ToMonthYear(row.AttendanceDate);
 		var lockInfo = lockLookup.GetValueOrDefault((row.EmployeeId, payrollMonth), new PayrollLockInfo(false, null));
 		var isDayLocked = dayLocks.Contains(row.AttendanceDate);
 		var holidayReason = row.IsHoliday ? $"Holiday: {row.HolidayName}" : null;
 		var lockReason = holidayReason ?? (isDayLocked ? "Attendance day is locked." : lockInfo.Reason);
 		return new AttendanceRegisterRowDto
 		{
+			Timing = row.Timing,
+			RequiresExplicitPunchEdit = row.RequiresExplicitPunchEdit,
 			AttendanceId = row.AttendanceId,
 			EmployeeId = row.EmployeeId,
 			EmployeeName = row.EmployeeName,

@@ -16,7 +16,8 @@ internal static class TakeAttendanceDayProjection
 		string? FirstName, string? MiddleName, string? LastName, string? EmployeeCode, string? Department);
 
 	internal sealed record AttendanceRow(Guid EmployeeId, EmployeeAttendanceStatusType StatusType,
-		DateTimeOffset? TimeIn, DateTimeOffset? TimeOut, string? Remarks, AttendanceRecordSource Source);
+		DateTimeOffset? TimeIn, DateTimeOffset? TimeOut, string? Remarks, AttendanceRecordSource Source,
+		TimeOnly? SchoolLocalTimeIn, TimeOnly? SchoolLocalTimeOut, bool HasAcceptedEvidence);
 
 	public static List<TakeAttendanceEmployeeRowDto> BuildRows(
 		IReadOnlyList<EmployeeRow> employees,
@@ -37,7 +38,7 @@ internal static class TakeAttendanceDayProjection
 			shifts.TryGetValue(employee.Id, out var shift);
 			var captureMode = captureModeByEmployee.GetValueOrDefault(employee.Id, AttendanceCaptureMode.Integrated);
 			var warnings = new List<string>();
-			if (attendance != null && approvedLeave != null)
+			if (attendance != null && approvedLeave is { HasShiftRelativeEvidence: false })
 			{
 				warnings.Add("Approved leave exists for this date but attendance was manually overridden.");
 			}
@@ -52,6 +53,8 @@ internal static class TakeAttendanceDayProjection
 				DateIso = dateIso,
 				InTime = attendance?.TimeIn?.ToString("o"),
 				OutTime = attendance?.TimeOut?.ToString("o"),
+				SchoolLocalTimeIn = FormatClock(attendance?.SchoolLocalTimeIn),
+				SchoolLocalTimeOut = FormatClock(attendance?.SchoolLocalTimeOut),
 				ShiftName = shift?.ShiftName,
 				ShiftStartTime = shift?.StartTime.ToString("HH:mm:ss"),
 				ShiftEndTime = shift?.EndTime.ToString("HH:mm:ss"),
@@ -69,6 +72,15 @@ internal static class TakeAttendanceDayProjection
 				ApprovedLeaveId = approvedLeave?.LeaveId,
 				ApprovedLeaveKind = approvedLeave == null ? null : approvedLeave.HalfDay ? "HalfDay" : "FullDay",
 				ApprovedLeaveLabel = approvedLeave == null ? null : approvedLeave.HalfDay ? "On Leave (Half Day)" : "On Leave",
+				ApprovedExpectedWorkStart = FormatClock(approvedLeave?.ApprovedExpectedWorkStart),
+				ApprovedExpectedWorkEnd = FormatClock(approvedLeave?.ApprovedExpectedWorkEnd),
+				HasApprovedShiftRelativeHalfDay = approvedLeave is
+				{
+					HalfDay: true, ShiftHalf: not null, ApprovedSchoolTimeZoneId: not null, ApprovedLeaveStart: not null,
+					ApprovedLeaveEnd: not null, ApprovedExpectedWorkStart: not null, ApprovedExpectedWorkEnd: not null
+				},
+				HasSavedAttendance = attendance is not null,
+				RequiresExplicitPunchEdit = attendance?.HasAcceptedEvidence == true || approvedLeave?.HasShiftRelativeEvidence == true,
 				Status = attendance == null
 					? approvedLeave == null ? TakeAttendanceStatus.NotMarked : TakeAttendanceStatus.OnLeave
 					: MapDomainStatus(attendance.StatusType)
@@ -77,6 +89,9 @@ internal static class TakeAttendanceDayProjection
 
 		return items;
 	}
+
+	private static string? FormatClock(TimeOnly? time) =>
+		time?.ToString("HH:mm:ss.FFFFFF", System.Globalization.CultureInfo.InvariantCulture);
 
 	private static TakeAttendanceStatus MapDomainStatus(EmployeeAttendanceStatusType status) =>
 		status switch

@@ -27,7 +27,16 @@ public partial class PayslipCorrectionAppService
 		var revision = await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
-		if (correction.Status == "APPLIED") return ToDto(correction);
+		var source = await documents.GetAsync(correction.SourceDocumentId);
+		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp });
+		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Apply, id, source, fingerprint, correction);
+		var basis = await ValidateReplaySourceAsync(correction, source, exactReplay: replay is not null);
+		if (replay is not null) return replay;
+		if (correction.Status == "APPLIED")
+		{
+			if (basis is not null || !correction.ResultDocumentId.HasValue) throw new BusinessException(HRErrorCodes.PayslipConflict);
+			return ToDto(correction);
+		}
 		correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
 		if (correction.Status != "REVIEWED" || correction.InputRevision != revision)
 			throw new BusinessException(HRErrorCodes.PayslipConflict);
@@ -52,14 +61,27 @@ public partial class PayslipCorrectionAppService
 			PayrollSnapshotComponentParser.BuildSalarySlipLineItems(snapshot.EmployerContributionsJson),
 			SalarySlipSnapshotMatcher.ParseDayCalculationMode(snapshot.DayCalculationMode));
 		await snapshots.UpdateAsync(snapshot, autoSave: true);
-		var source = await documents.GetAsync(correction.SourceDocumentId);
 		var result = await issuance.IssueCorrectionAsync(slip, source, correction.Id, correction.Reason);
 		correction.Complete(revision, CurrentUser.Id ?? Guid.Empty, Clock.Now, result.Id, null);
 		await corrections.UpdateAsync(correction, autoSave: true);
 		await continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId],
 			hadEsiEvidence ? [correction.EmployeeId] : []);
-		return ToDto(correction);
+		var response = ToDto(correction);
+		if (basis is not null)
+			await commandReceipts.RecordAsync(PayslipCommandReceipts.Apply, id, source, fingerprint, id, response, result, correction);
+		return response;
 	}
+	private async Task<FrozenPayrollAttendanceBasis?> ValidateReplaySourceAsync(PayslipCorrection correction,
+		PayslipDocument source, bool exactReplay)
+	{
+		if (!exactReplay && correction.Status == "APPLIED" &&
+			(correction.CorrectionBasisVersion.HasValue || source.CorrectionBasisVersion.HasValue))
+			throw new BusinessException(HRErrorCodes.PayslipConflict);
+		var basis = await ReadDocumentBasisAsync(source, exactReplay);
+		EnsureCorrectionSource(correction, source, basis);
+		return basis;
+	}
+
 	[UnitOfWork(true)]
 	public virtual async Task<PayslipCorrectionDto> SettleAsync(Guid id, SettlePayslipCorrectionDto input)
 	{
@@ -68,9 +90,15 @@ public partial class PayslipCorrectionAppService
 		var revision = await fence.LockAsync();
 		var correction = await corrections.GetAsync(id);
 		await access.EnsureEmployeeScopeAllowedAsync(correction.EmployeeId);
+		var source = await documents.GetAsync(correction.SourceDocumentId);
+		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { id, input.ConcurrencyStamp, input.TargetMonth, input.PreviewRunId });
+		var replay = await commandReceipts.ReplayAsync<PayslipCorrectionDto>(PayslipCommandReceipts.Settle, id, source, fingerprint, correction, input.PreviewRunId);
+		var basis = await ValidateReplaySourceAsync(correction, source, exactReplay: replay is not null);
+		if (replay is not null) return replay;
 		if (correction.Status == "APPLIED")
 		{
-			if (correction.SettlementMonth != input.TargetMonth) throw new BusinessException(HRErrorCodes.PayslipConflict);
+			if (basis is not null || correction.ResultDocumentId.HasValue || correction.SettlementMonth != input.TargetMonth)
+				throw new BusinessException(HRErrorCodes.PayslipConflict);
 			return ToDto(correction);
 		}
 		correction = await LoadForChangeAsync(id, input.ConcurrencyStamp);
@@ -90,6 +118,8 @@ public partial class PayslipCorrectionAppService
 			x.MonthYear == input.TargetMonth && (x.Status == SalarySlipStatus.Finalized || x.Status == SalarySlipStatus.Paid)))
 			throw new BusinessException(HRErrorCodes.PayslipConflict).WithData("reason", "Select a calculated, unlocked later payroll.");
 		var row = await previewEmployees.GetAsync(x => x.RunId == run.Id && x.EmployeeId == correction.EmployeeId);
+		if (!FrozenPayrollAttendanceBasis.MatchesPreview(row, target, revision))
+			throw new BusinessException(HRErrorCodes.PayrollPreviewStale);
 		var targetItem = JsonSerializer.Deserialize<RunPayrollItem>(row.ItemJson)!;
 		EnsureSameCalculation(JsonSerializer.Deserialize<RunPayrollItem>(correction.CandidateJson!)!, await RecalculateAsync(correction));
 		PayslipSettlementProjection.Apply(targetItem, correction);
@@ -105,7 +135,10 @@ public partial class PayslipCorrectionAppService
 			await payrollReviews.DeleteAsync(review);
 		await snapshots.DeleteAsync(target);
 		await continuity.InvalidateAsync(correction.SourceMonth, [correction.EmployeeId], [correction.EmployeeId]);
+		var response = ToDto(correction);
+		if (basis is not null)
+			await commandReceipts.RecordAsync(PayslipCommandReceipts.Settle, id, source, fingerprint, id, response, correction: correction, settlementPreviewId: run.Id);
 		await CurrentUnitOfWork!.SaveChangesAsync();
-		return ToDto(correction);
+		return response;
 	}
 }

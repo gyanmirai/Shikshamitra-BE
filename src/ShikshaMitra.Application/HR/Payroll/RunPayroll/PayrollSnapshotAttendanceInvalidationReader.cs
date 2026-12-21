@@ -37,7 +37,7 @@ public class PayrollSnapshotAttendanceInvalidationReader(
 				.Select(a => new
 				{
 					a.EmployeeId,
-					ChangedAt = a.LastModificationTime ?? a.CreationTime
+					ChangedAt = a.PayrollFactsChangedAt ?? a.LastModificationTime ?? a.CreationTime
 				}));
 
 		var employeesWithAttendance = attendanceChanges.Select(x => x.EmployeeId).ToHashSet();

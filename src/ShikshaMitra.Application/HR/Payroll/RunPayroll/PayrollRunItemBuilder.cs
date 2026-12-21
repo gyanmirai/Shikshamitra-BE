@@ -39,12 +39,13 @@ internal static partial class PayrollRunItemBuilder
 		DateOnly? employmentStartDate = null,
 		EmployeeWorkSchedule? shift = null,
 		PayrollStatutoryRuleSet? statutoryRules = null,
-		EmployeeCompensationRevision? compensationRevision = null)
+		EmployeeCompensationRevision? compensationRevision = null,
+		FrozenAttendancePolicy? frozenAttendancePolicy = null)
 	{
 		var resolvedShift = shift;
 		var itemAttendancePolicyWarnings = new List<string>();
 		var issueCodes = (additionalIssueCodes ?? Array.Empty<string>()).ToList();
-		var lateArrivalDeductionWarning =
+		var lateArrivalDeductionWarning = frozenAttendancePolicy is not null ? null :
 			PayrollLateArrivalDeductionDiagnostics.BuildConfigurationWarning(
 				employee,
 				attendanceRecords,
@@ -74,7 +75,7 @@ internal static partial class PayrollRunItemBuilder
 			employmentStartDate,
 			resolvedShift,
 			resolvedPolicies.AttendancePolicy,
-			statutoryRules, target);
+			statutoryRules, target, frozenAttendancePolicy);
 		var protection = preview.Computation.Protection;
 		if (protection is { Status: not "BLOCKED" })
 			compensation = new CompensationProjection(protection.MonthlyTarget, 0m, false, false);
@@ -126,8 +127,8 @@ internal static partial class PayrollRunItemBuilder
 			UsedDefaultDayCalculation = basis.UsedTenantDefault,
 			PayrollPolicyId = resolvedPolicies.PayrollPolicy.Id,
 			PayrollPolicyVersion = resolvedPolicies.PayrollPolicy.Version,
-			AttendancePolicyId = resolvedPolicies.AttendancePolicy.Id,
-			AttendancePolicyVersion = resolvedPolicies.AttendancePolicy.Version,
+			AttendancePolicyId = frozenAttendancePolicy?.Id ?? resolvedPolicies.AttendancePolicy.Id,
+			AttendancePolicyVersion = frozenAttendancePolicy?.Version ?? resolvedPolicies.AttendancePolicy.Version,
 			WorkCalendarPolicyId = resolvedPolicies.PayrollWorkCalendarPolicy.Id,
 			WorkCalendarPolicyVersion = resolvedPolicies.PayrollWorkCalendarPolicy.Version,
 			HolidayImpactJson = holidayImpactJson,

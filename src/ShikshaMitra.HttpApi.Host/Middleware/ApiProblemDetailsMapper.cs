@@ -114,7 +114,7 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.LeaveYearEndSettlementReviewStale => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveYearEndSettlementScopeRequired => StatusCodes.Status403Forbidden,
 			HRErrorCodes.PayrollPreviewNotFound => StatusCodes.Status404NotFound,
-			"PAYROLL_SUBMISSION_VERSION_CONFLICT" or "PAYROLL_SETTINGS_VERSION_CONFLICT" or "PAYROLL_COMMAND_KEY_CONFLICT" or
+			"PAYROLL_SUBMISSION_VERSION_CONFLICT" or "PAYROLL_SETTINGS_VERSION_CONFLICT" or "PAYROLL_COMMAND_KEY_CONFLICT" or "PAYROLL_COMMAND_RECEIPT_INVALID" or
 			"PAYROLL_EMPLOYEE_ALREADY_SUBMITTED" or "PAYROLL_REVIEW_SHEET_EXPIRED" or "PAYROLL_WORKFLOW_NOT_ACTIVE" or
 			"PAYROLL_SECTION_REVIEW_OVERRIDE_REQUIRED" or "PAYROLL_SECTION_BATCHES_PENDING" or "PAYROLL_LEGACY_BATCHES_PENDING" or
 			"PAYROLL_SUBMISSION_REQUIRED" or "PAYROLL_SUBMISSION_REVIEW_REQUIRED" => StatusCodes.Status409Conflict,
@@ -125,6 +125,11 @@ public static class ApiProblemDetailsMapper
 			HRErrorCodes.LeaveInsufficientBalance => StatusCodes.Status400BadRequest,
 			HRErrorCodes.LeaveAlreadyCancelled => StatusCodes.Status409Conflict,
 			HRErrorCodes.LeaveConflictTerminalState => StatusCodes.Status409Conflict,
+			HRErrorCodes.AttendanceRolloutSettingsChanged or HRErrorCodes.AttendanceRolloutEnablementDisabled or
+				HRErrorCodes.AttendanceTimeZoneUnavailable or HRErrorCodes.AttendanceTimeZoneConflict or
+				HRErrorCodes.AttendanceTimeZoneSettingChanged or HRErrorCodes.LeaveHalfDayPreviewStale or
+				HRErrorCodes.LeaveHalfDayWritesDisabled or HRErrorCodes.AttendanceImportEmployeeIdentityUnavailable or
+				HRErrorCodes.TakeAttendanceEditorRefreshRequired or HRErrorCodes.AttendanceImportEditorRefreshRequired => StatusCodes.Status409Conflict,
 			HRErrorCodes.TakeAttendanceApprovedLeaveMutationNotAllowed => StatusCodes.Status409Conflict,
 			HRErrorCodes.AttendancePayrollLocked => StatusCodes.Status409Conflict,
 			HRErrorCodes.StatutoryPreviewStale => StatusCodes.Status409Conflict,

@@ -55,4 +55,23 @@ public class AttendanceImportEmployeeResolver(
 		var employees = await asyncExecuter.ToListAsync(employeeQuery.Where(x => employeeIds.Contains(x.Id)));
 		return employees.ToDictionary(x => x.Id);
 	}
+
+	internal async Task<Dictionary<Guid, Guid?>> ResolveRowEmployeesAsync(
+		AttendanceImportBatch batch, List<AttendanceImportRow> rows)
+	{
+		if (batch.RunSource != AttendanceImportRunSource.Integration)
+		{
+			var byCode = await BuildLookupByCodeAsync(rows);
+			return rows.ToDictionary(row => row.Id, row => AttendanceImportLogProjection.TryResolveEmployeeId(row.EmployeeCode, byCode));
+		}
+
+		var acceptedIds = rows.Select(row => row.AcceptedEmployeeId).OfType<Guid>().Distinct().ToArray();
+		var employeeQuery = await employeeRepository.GetQueryableAsync();
+		var matches = await asyncExecuter.ToListAsync(employeeQuery
+			.Where(employee => employee.TenantId == batch.TenantId && !employee.IsDeleted &&
+				Enumerable.Contains(acceptedIds, employee.Id)).Select(employee => employee.Id));
+		var knownIds = matches.ToHashSet();
+		return rows.ToDictionary(row => row.Id, row =>
+			row.AcceptedEmployeeId is Guid employeeId && knownIds.Contains(employeeId) ? (Guid?)employeeId : null);
+	}
 }

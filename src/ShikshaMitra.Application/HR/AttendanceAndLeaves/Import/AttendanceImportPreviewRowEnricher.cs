@@ -14,10 +14,12 @@ public class AttendanceImportPreviewRowEnricher(
 	IEmployeeRepository employeeRepository,
 	AttendanceImportScopeReader scopeReader,
 	AttendanceCaptureModeLookupResolver captureModeLookupResolver,
-	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator)
+	AttendancePolicyWorkedTimeEvaluator workedTimeEvaluator,
+	IEmployeeLeaveRepository leaveRepository,
+	AttendanceImportPunchClassifier punchClassifier)
 	: ITransientDependency
 {
-	internal async Task EnrichAsync(List<AttendanceImportPreviewRow> rows, UserScopeContext scope)
+	internal async Task EnrichAsync(List<AttendanceImportPreviewRow> rows, UserScopeContext scope, AttendanceRolloutSettings rollout)
 	{
 		var employeeCodes = rows
 			.Where(x => x.Errors.Count == 0 && !string.IsNullOrWhiteSpace(x.EmployeeCode))
@@ -63,21 +65,22 @@ public class AttendanceImportPreviewRowEnricher(
 			? new Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>()
 			: await captureModeLookupResolver.ResolveForPairsAsync(
 				datedRows.Select(x => (x.Employee.Id, x.Row.AttendanceDateValue!.Value)));
-		var punchContextLookup = datedRows
-			.Where(x => x.Row.TimeInValue.HasValue)
-			.GroupBy(x => x.Employee.Id)
-			.ToDictionary(
-				x => x.Key,
-				x => (IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>)x
-					.Select(row => new AttendancePolicyEvaluationPunchContext(
-						row.Row.AttendanceDateValue!.Value,
-						row.Row.TimeInValue!.Value))
-					.ToList());
+		var history = datedRows.Select(item => item.Employee.Id).Distinct()
+			.ToDictionary(id => id, _ => new List<AttendancePolicyEvaluationPunchContext>());
 
-		foreach (var (row, employee) in matchedRows)
+		var approved = new List<(DateOnly Date, ApprovedAttendanceLeaveRow Leave)>();
+		foreach (var group in datedRows.GroupBy(item => item.Row.AttendanceDateValue!.Value))
+			approved.AddRange((await leaveRepository.GetApprovedAttendanceLeaveRowsForDateAsync(
+				group.Select(item => item.Employee.Id).Distinct().ToList(), group.Key)).Select(leave => (group.Key, leave)));
+		var approvalLookup = approved.ToLookup(item => (item.Leave.EmployeeId, item.Date), item => item.Leave);
+		foreach (var (row, employee) in datedRows.OrderBy(item => item.Row.AttendanceDateValue).ThenBy(item => item.Employee.Id))
 		{
-			punchContextLookup.TryGetValue(employee.Id, out var punchContext);
-			await EvaluatePolicyAsync(row, employee, captureModeLookup, punchContext);
+			var key = (EmployeeId: employee.Id, Date: row.AttendanceDateValue!.Value);
+			var earlier = history[employee.Id];
+			await EvaluatePolicyAsync(row, employee, captureModeLookup, earlier,
+				targets[key].Attendance, approvalLookup[key].ToList(), rollout);
+			if (row.Errors.Count == 0 && row.PunchFacts is { } facts)
+				earlier.Add(AttendancePolicyEvaluationPunchContext.From(key.Date, facts));
 		}
 	}
 
@@ -100,7 +103,8 @@ public class AttendanceImportPreviewRowEnricher(
 		AttendanceImportPreviewRow row,
 		Employee employee,
 		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup,
-		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? punchContext)
+		IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? punchContext,
+		EmployeeAttendance? existing, IReadOnlyList<ApprovedAttendanceLeaveRow> approved, AttendanceRolloutSettings rollout)
 	{
 		if (!row.AttendanceDateValue.HasValue)
 		{
@@ -110,6 +114,16 @@ public class AttendanceImportPreviewRowEnricher(
 		try
 		{
 			row.CaptureMode = captureModeLookup.GetValueOrDefault((employee.Id, row.AttendanceDateValue.Value));
+			row.RequestedStatus = row.StatusValue;
+			row.PunchFacts = await punchClassifier.ResolveAsync(employee.Id, row.AttendanceDateValue.Value, existing, approved,
+				rollout, row.CaptureMode, row.StatusValue, FilePunch(row.TimeInValue), FilePunch(row.TimeOutValue), punchContext);
+			row.ReviewBasis = await punchClassifier.ReviewBasisAsync(employee.Id, row.AttendanceDateValue.Value, row.PunchFacts,
+				row.CaptureMode, punchContext);
+			if (row.PunchFacts.HalfDayStatus is { } classified)
+			{
+				row.StatusValue = classified;
+				row.Status = classified.ToString();
+			}
 			if (row.CaptureMode == AttendanceCaptureMode.ManualStatus)
 			{
 				row.TimeIn = null;
@@ -118,6 +132,7 @@ public class AttendanceImportPreviewRowEnricher(
 				row.TimeOutValue = null;
 				return;
 			}
+			if (row.PunchFacts.HalfDayStatus.HasValue) return;
 
 			var evaluation = await workedTimeEvaluator.EvaluateAsync(
 				employee,
@@ -135,6 +150,9 @@ public class AttendanceImportPreviewRowEnricher(
 			row.Errors.Add(GetFriendlyBusinessExceptionMessage(ex));
 		}
 	}
+
+	internal static AttendanceSourcePunch FilePunch(DateTimeOffset? value) =>
+		new(value, FileClock: value.HasValue ? TimeOnly.FromDateTime(value.Value.DateTime) : null);
 
 	private static string GetFriendlyBusinessExceptionMessage(BusinessException ex) =>
 		string.IsNullOrWhiteSpace(ex.Message) ||

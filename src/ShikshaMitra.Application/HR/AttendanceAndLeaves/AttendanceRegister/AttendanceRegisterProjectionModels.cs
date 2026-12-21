@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Policies;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -26,9 +28,13 @@ internal sealed class EmployeeProjection
 
 internal sealed class RegisterProjection
 {
+	public EmployeeAttendance? Attendance { get; set; }
+	public AttendanceRegisterTimingDto? Timing { get; set; }
+	public bool RequiresExplicitPunchEdit { get; set; }
 	public Guid? AttendanceId { get; set; }
 	public Guid EmployeeId { get; set; }
 	public DateOnly AttendanceDate { get; set; }
+	public string? PayrollMonth { get; init; }
 	public AttendanceRegisterStatus Status { get; set; }
 	public bool IsMarked { get; set; }
 	public Guid? EducationMediumStageId { get; set; }
@@ -43,6 +49,7 @@ internal sealed class RegisterProjection
 	public string? Remarks { get; set; }
 	public AttendanceCaptureMode CaptureMode { get; set; } = AttendanceCaptureMode.Integrated;
 	public AttendanceRecordSource Source { get; set; } = AttendanceRecordSource.Manual;
+	public RegisterCalendarDay Calendar { get; set; }
 	public bool IsHoliday { get; set; }
 	public string? HolidayName { get; set; }
 }
@@ -67,6 +74,8 @@ internal sealed class GroupedRegisterProjection
 	public bool HasExceptions { get; set; }
 	public List<RegisterProjection> RawDays { get; set; } = [];
 }
+
+internal readonly record struct RegisterCalendarDay(HolidayInfo? Holiday, AttendancePolicy? Policy, bool IsWeeklyOff, string? Issue);
 
 internal sealed record HolidayInfo(string Name);
 

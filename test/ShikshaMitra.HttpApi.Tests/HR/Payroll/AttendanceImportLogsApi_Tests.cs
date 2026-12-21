@@ -21,9 +21,13 @@ using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Security.UserScope;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicSetups.EducationMediums;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -40,6 +44,90 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	private static readonly DateOnly ImportDate = new(2026, 4, 11);
 
 	public AttendanceImportLogsApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Integration_audit_uses_accepted_employee_ids_for_scope_counts_and_corrections()
+	{
+		var marker = $"SyntheticIntegration{Guid.NewGuid():N}";
+		var visible = await CreateImportEmployeeAsync(marker + "Visible");
+		var hidden = await CreateImportEmployeeAsync(marker + "Hidden");
+		var actorId = Guid.NewGuid();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var batchId = Guid.NewGuid();
+		var visibleRowId = Guid.NewGuid();
+		var legacyRowId = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			await services.GetRequiredService<IIdentityUserRepository>().InsertAsync(
+				new IdentityUser(actorId, marker, $"{marker}@example.test", tenantId));
+			var restrictedStage = await services.GetRequiredService<EducationMediumStageManager>()
+				.CreateAsync(Factory.SeededMediumId, marker);
+			await services.GetRequiredService<IEducationMediumStageRepository>().InsertAsync(restrictedStage);
+			await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
+				new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: actorId, educationMediumStageId: restrictedStage.Id));
+			await services.GetRequiredService<IRepository<EmployeeOrganizationAssignment, Guid>>().InsertAsync(
+				new EmployeeOrganizationAssignment(Guid.NewGuid(), tenantId, visible.Id, restrictedStage.Id));
+
+			var batch = new AttendanceImportBatch(batchId, tenantId, marker, actorId, marker, DateTime.UtcNow,
+				null, null, 3, 3, 0, 2, 1, ["Entire batch includes historical rows"], [],
+				runSource: AttendanceImportRunSource.Integration);
+			batch.MarkConfirmed(3, 2, 1, DateTime.UtcNow);
+			await services.GetRequiredService<IRepository<AttendanceImportBatch, Guid>>().InsertAsync(batch);
+			var rows = services.GetRequiredService<IRepository<AttendanceImportRow, Guid>>();
+			await rows.InsertAsync(NewRow(visibleRowId, 1, "create", hidden.EmployeeCode, visible.Id));
+			await rows.InsertAsync(NewRow(Guid.NewGuid(), 2, "replace", visible.EmployeeCode, hidden.Id));
+			await rows.InsertAsync(NewRow(legacyRowId, 3, "create", visible.EmployeeCode, null));
+			await unit.CompleteAsync();
+		}
+
+		using var actor = CreateClientAs(actorId);
+		var url = $"{HrAutomatedRunsUrl}/{batchId}";
+		var list = (await actor.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
+			$"{HrAutomatedRunsUrl}?search={marker}", JsonOptions))!;
+		list.TotalCount.ShouldBe(1);
+		var summary = list.Items.Single();
+		summary.TotalRows.ShouldBe(1);
+		summary.ValidRows.ShouldBe(1);
+		summary.InvalidRows.ShouldBe(0);
+		summary.CreateCount.ShouldBe(1);
+		summary.ReplaceCount.ShouldBe(0);
+		summary.ProcessedRows.ShouldBe(1);
+		summary.CreatedCount.ShouldBe(1);
+		summary.ReplacedCount.ShouldBe(0);
+		summary.HasFullBatchScope.ShouldBeFalse();
+		summary.CanOpen.ShouldBeTrue();
+
+		var detail = (await actor.GetFromJsonAsync<AttendanceImportLogDetailDto>(url, JsonOptions))!;
+		detail.TotalRows.ShouldBe(summary.TotalRows);
+		detail.ErrorsSummary.ShouldBeEmpty();
+		var rowsPage = (await actor.GetFromJsonAsync<PagedResultDto<AttendanceImportRowDto>>($"{url}/rows?maxResultCount=1", JsonOptions))!;
+		rowsPage.TotalCount.ShouldBe(1);
+		rowsPage.Items.Single().EmployeeId.ShouldBe(visible.Id);
+		rowsPage.Items.Single().CanEditAttendance.ShouldBeTrue();
+		(await actor.GetAsync($"{url}/download-file")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await actor.GetAsync($"{url}/download-error-report")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var wide = await GetAndReadAsync<PagedResultDto<AttendanceImportRowDto>>($"{url}/rows");
+		var legacy = wide.Items.Single(row => row.Id == legacyRowId);
+		legacy.EmployeeId.ShouldBeNull();
+		legacy.CanEditAttendance.ShouldBeFalse();
+		legacy.EditUnavailableReason.ShouldBe("employeeIdentityUnavailable");
+		var denied = await Client.PostAsJsonAsync($"{url}/rows/save", new AttendanceImportRowsSaveInput
+		{
+			Entries = [new AttendanceImportRowsSaveEntryDto { RowId = legacyRowId, EmployeeId = visible.Id, AttendanceDate = "11-04-2026", StatusWire = "ABSENT" }]
+		}, JsonOptions);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Conflict, await denied.Content.ReadAsStringAsync());
+		(await denied.Content.ReadAsStringAsync()).ShouldContain("HR:Attendance:ImportEmployeeIdentityUnavailable");
+
+		AttendanceImportRow NewRow(Guid id, int number, string action, string code, Guid? acceptedId) =>
+			new(id, tenantId, batchId, number, action, "11-04-2026", code, null, null, null, null,
+				"Present", null, [], [], acceptedId);
+	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
@@ -374,6 +462,42 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 		refreshedRow.StatusCode.ShouldBe(AttendanceImportRowStatusCode.Present);
 		refreshedRow.TimeIn.ShouldBe("09:00");
 		refreshedRow.TimeOut.ShouldBe("17:30");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Return_Current_Saved_Punches_Separately_From_Confirmed_Import_Values()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await CreateImportEmployeeAsync("ImportCurrentPunches");
+		var fileName = $"row-current-punches-{Guid.NewGuid():N}.csv";
+		using var upload = BuildCsvUploadWithFileName(
+			fileName,
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
+		var auditRow = (await GetRowsAsync(importId)).Items.Single();
+		var currentIn = new DateTimeOffset(ImportDate.ToDateTime(new TimeOnly(8, 22, 43)), TimeSpan.FromHours(5.5))
+			.AddTicks(1_234_560);
+
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>()
+			.Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>()
+			.Begin(new AbpUnitOfWorkOptions(), requiresNew: true);
+		var repository = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
+		var query = await repository.GetQueryableAsync();
+		var attendance = query.Single(row => row.EmployeeId == employee.Id && row.AttendanceDate == ImportDate);
+		attendance.TimeIn = currentIn;
+		attendance.TimeOut = null;
+		await repository.UpdateAsync(attendance);
+		await uow.CompleteAsync();
+
+		var row = (await GetRowsAsync(importId)).Items.Single();
+		row.HasSavedAttendance.ShouldBeTrue();
+		row.SavedAttendanceTimeIn.ShouldBe(currentIn);
+		row.SavedAttendanceTimeOut.ShouldBeNull();
+		row.TimeIn.ShouldBe(auditRow.TimeIn);
+		row.TimeOut.ShouldBe(auditRow.TimeOut);
 	}
 
 	[Fact]

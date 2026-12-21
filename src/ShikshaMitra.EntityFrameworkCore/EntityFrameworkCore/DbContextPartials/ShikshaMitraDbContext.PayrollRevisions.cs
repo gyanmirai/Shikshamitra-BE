@@ -3,7 +3,10 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using ShikshaMitra.HR.AttendanceAndLeaves.YearEndSettlements;
+using ShikshaMitra.HR.Employees;
+using ShikshaMitra.HR.Payroll.AttendanceImports;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.ProfessionalManagement;
 using ShikshaMitra.HR.Setup;
@@ -71,7 +74,7 @@ public partial class ShikshaMitraDbContext
 		.Select(entry => new
 		{
 			Tenant = entry.Entity is IMultiTenant scoped ? scoped.TenantId : CurrentTenant.Id,
-			Payroll = IsPayrollInput(entry.Entity, entry.Metadata.ClrType),
+			Payroll = PreparePayrollInputChange(entry),
 			HrSetup = IsHrSetupInput(entry),
 			Entry = entry
 		})
@@ -79,6 +82,35 @@ public partial class ShikshaMitraDbContext
 		.GroupBy(change => change.Tenant).OrderBy(group => group.Key)
 		.Select(group => (group.Key, group.Any(change => change.Payroll), group.Key.HasValue && group.Any(change => change.HrSetup)))
 		.ToArray();
+
+	private bool PreparePayrollInputChange(EntityEntry entry)
+	{
+		var attendance = entry.Entity as EmployeeAttendance;
+		var isLinkedImportRow = entry.Entity is AttendanceImportRow { HasVerifiedAttendanceRemarksUpdate: true };
+		var remarksOnly = (attendance != null || isLinkedImportRow) && IsTrackedRemarksOnly(entry);
+
+		if (attendance != null && entry.State != EntityState.Deleted)
+		{
+			var facts = entry.Property(nameof(EmployeeAttendance.PayrollFactsChangedAt));
+			if (!remarksOnly)
+				facts.CurrentValue = Clock.Now.ToUniversalTime();
+			else if (facts.OriginalValue is null)
+				facts.CurrentValue = entry.Property(nameof(EmployeeAttendance.LastModificationTime)).OriginalValue
+					?? entry.Property(nameof(EmployeeAttendance.CreationTime)).OriginalValue;
+		}
+
+		return !remarksOnly && IsPayrollInput(entry.Entity, entry.Metadata.ClrType);
+	}
+
+	private static bool IsTrackedRemarksOnly(EntityEntry entry)
+	{
+		if (entry.State != EntityState.Modified) return false;
+		var remarks = entry.Property(nameof(EmployeeAttendance.Remarks));
+		return remarks.IsModified && !Equals(remarks.CurrentValue, remarks.OriginalValue) &&
+			entry.Properties.All(property => !property.IsModified || property.Metadata.Name is
+				nameof(EmployeeAttendance.Remarks) or nameof(EmployeeAttendance.LastModificationTime) or
+				nameof(EmployeeAttendance.LastModifierId) or "ConcurrencyStamp");
+	}
 
 	private static FormattableString InvalidatePayrollInputs(Guid? tenantId) => $"""
 		INSERT INTO "HR_PayrollInputRevisions" ("Id", "TenantId", "Revision") VALUES ({tenantId ?? Guid.Empty}, {tenantId}, {Guid.NewGuid()})

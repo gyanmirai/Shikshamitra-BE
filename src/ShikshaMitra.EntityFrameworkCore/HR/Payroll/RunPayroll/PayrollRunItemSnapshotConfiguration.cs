@@ -19,6 +19,7 @@ public class PayrollRunItemSnapshotConfiguration : IEntityTypeConfiguration<Payr
 		builder.Property(x => x.ReviewStatus).IsRequired().HasMaxLength(16);
 		builder.Property(x => x.DayCalculationMode).IsRequired().HasMaxLength(64);
 		builder.Property(x => x.PayrollAttendanceSource).IsRequired().HasMaxLength(64);
+		builder.Property(x => x.CorrectionBasisJson).HasColumnType("jsonb");
 
 		builder.Property(x => x.BasicSalary).HasPrecision(18, 2);
 		builder.Property(x => x.GrossSalary).HasPrecision(18, 2);

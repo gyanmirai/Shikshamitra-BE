@@ -1,7 +1,14 @@
+using System;
+using System.Collections.Generic;
 using ShikshaMitra.Common;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.TakeAttendance;
 
 public sealed record ParsedTakeAttendanceEntry(
-	TakeAttendanceSaveEntryDto Entry,
-	EmployeeAttendanceStatusType Status);
+	Guid EmployeeId,
+	AttendancePunchCommandDto Entry,
+	EmployeeAttendanceStatusType? Status,
+	bool FromImportLog = false,
+	DateTimeOffset? LegacyIn = null,
+	DateTimeOffset? LegacyOut = null,
+	IReadOnlyCollection<AttendancePolicyEvaluationPunchContext>? MonthContext = null);

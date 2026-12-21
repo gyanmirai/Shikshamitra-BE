@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -7,6 +7,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using Volo.Abp.DependencyInjection;
+using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Linq;
 using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegisterProjection;
 
@@ -46,6 +47,9 @@ public partial class AttendanceRegisterRowReader(
 			return [];
 		}
 
+		var summaryOnly = input is GetGroupedAttendanceRegisterInput { IncludeDays: false };
+		// Summary and lock counts only read attendance. Keep those entities out of the unit-of-work change scans.
+		using var tracking = summaryOnly ? employeeAttendanceRepository.DisableTracking() : null;
 		var employeeIds = employees.Select(x => x.EmployeeId).ToList();
 		var attendanceQuery = await employeeAttendanceRepository.GetQueryableAsync();
 
@@ -61,8 +65,10 @@ public partial class AttendanceRegisterRowReader(
 		var dates = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(offset => startDate.AddDays(offset))
 			.ToList();
-		var holidayLookup = await lookupReader.BuildEmployeeHolidayLookupAsync(employeeIds, dates, includeWeeklyOffs);
-		var captureModeLookup = await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
+		var calendarLookup = await lookupReader.BuildEmployeeCalendarLookupAsync(employeeIds, dates, includeWeeklyOffs, holidaysOnly: summaryOnly);
+		var captureModeLookup = summaryOnly
+			? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
+			: await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
 
 		return rowProjectionBuilder.Build(
 			input,
@@ -70,7 +76,16 @@ public partial class AttendanceRegisterRowReader(
 			endDate,
 			employees,
 			attendanceByEmployeeDate,
-			holidayLookup,
+			calendarLookup,
 			captureModeLookup);
+	}
+
+	private Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveMissingPunchCaptureModesAsync(
+		IEnumerable<EmployeeAttendance> attendance)
+	{
+		var candidates = attendance.Where(row => row.StatusType == EmployeeAttendanceStatusType.Present &&
+			(!row.TimeIn.HasValue || !row.TimeOut.HasValue)).ToList();
+		return captureModeLookupResolver.ResolveForDatesOrDefaultAsync(
+			candidates.Select(row => row.EmployeeId), candidates.Select(row => row.AttendanceDate));
 	}
 }

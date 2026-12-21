@@ -69,6 +69,7 @@ public partial class HrTableExportSources
 		// Reapply the exact screen policy because exports call the reader directly.
 		var screenPermission = table switch
 		{
+			"hr-attendance-register" => ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View,
 			"hr-earning-components" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsEarningComponents.View,
 			"hr-deduction-components" => ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsDeductionComponents.View,
 			"hr-shifts" => ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_Setting_ShiftManagement.View,
@@ -146,7 +147,8 @@ public partial class HrTableExportSources
 			"employee-table" or "employee-icard-selection-table" => await Service<IEmployeeSearchAppService>().GetFilteredListAsync(Input<GetEmployeeListInput>()),
 			"employee-onboarding-table" => await Service<IEmployeeApplicationAppService>().GetListAsync(Input<GetEmployeeApplicationListInput>()),
 			"hr-attendance-register" when readAttendancePage != null => await readAttendancePage(Input<GetGroupedAttendanceRegisterInput>()),
-			"hr-attendance-register" => await Service<IAttendanceRegisterAppService>().GetGroupedAsync(Input<GetGroupedAttendanceRegisterInput>()),
+			"hr-attendance-register" => await Service<AttendanceRegisterReader>()
+				.GetGroupedCoreAsync(Input<GetGroupedAttendanceRegisterInput>(), includeTiming: false),
 			"hr-manual-attendance" when readManualAttendancePage != null => await readManualAttendancePage(Input<GetTakeAttendanceDayInput>()),
 			"hr-manual-attendance" => await Service<ITakeAttendanceAppService>().GetDayAsync(Input<GetTakeAttendanceDayInput>()),
 			"payroll-monthly-workbench-table" when q["month"] != null => await ReadRegisterAsync(q, OptionalId("academicYearId"), offset, size),

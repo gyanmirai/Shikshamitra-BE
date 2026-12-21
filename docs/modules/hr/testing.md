@@ -99,6 +99,13 @@ git grep -n -E 'TEST_POSTGRES|GetEnvironmentVariable' -- 'test/*/HR/**/*.cs'
 | Settlement and lock ordering | Run each `PAYROLL_SETTLEMENT_*` and lock-first fixture on an independent database |
 | Appraisals | `TEACHER_PILOT_TEST_POSTGRES` and `PERFORMANCE_MIGRATION_TEST_POSTGRES` |
 
+### Attendance register capacity
+
+Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `AttendanceRegisterPostgresCapacity_Tests` with the detailed console logger.
+The test exercises direct and filtered generic staff-summary responses with synthetic staff and verifies that the lists omit day details.
+It checks the full date range when one employee is expanded and records first-request time, warm percentiles, response bytes and PostgreSQL command counts.
+The measured timing matrix covers sequential in-process requests and needs separate browser and mixed-operation checks for rollout.
+
 ### HR release checks
 
 The backend [deployment workflow](../../../.github/workflows/deploy.yml) requires both the security job and the HR release job on main.

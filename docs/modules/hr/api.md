@@ -269,6 +269,8 @@ A plain clock or an offsetless timestamp with a space or T separator represents 
 An explicit offset or Z identifies an instant that must fall on that date after conversion to school time.
 Attendance policy, monthly late counts and new payroll deductions compare the school clock to the assigned shift.
 Elapsed work uses the difference between resolved instants.
+Overtime compares the accepted school departure clock with the assigned shift end.
+Rows without a school clock retain their stored UTC clock and day offset.
 Manual attendance saves, CSV confirmation, and automated attendance ingestion return HTTP 409 with `HR:Attendance:020316` if any requested staff member has a locked payroll snapshot or an issued payslip for the attendance month.
 Confirming a CSV preview rechecks this protection even if the preview was created before payroll was locked.
 CSV preview and confirm require Biometric Attendance Add and current employee scope.

@@ -80,6 +80,7 @@ internal static class AttendanceImportSaveEntryParsing
 			return true;
 		}
 
-		return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out time);
+		return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out time) &&
+			time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
 	}
 }

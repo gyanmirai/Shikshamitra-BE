@@ -39,6 +39,22 @@ public class PayrollRunItemPreview_Tests
 		AssertNinetyMinuteOvertime(attendance);
 	}
 
+	[Theory]
+	[InlineData(330)]
+	[InlineData(-480)]
+	public void Overtime_uses_the_accepted_school_departure_even_across_UTC_midnight(int offsetMinutes)
+	{
+		var offset = TimeSpan.FromMinutes(offsetMinutes);
+		var attendance = CreateAttendance(
+			new DateTimeOffset(2027, 3, 1, 7, 0, 0, offset).ToUniversalTime(),
+			new DateTimeOffset(2027, 3, 1, 19, 0, 0, offset).ToUniversalTime());
+		attendance.SchoolLocalTimeIn = new(7, 0);
+		attendance.SchoolLocalTimeOut = new(19, 0);
+		attendance.ResolvedPunchInUtc = attendance.TimeIn;
+		attendance.ResolvedPunchOutUtc = attendance.TimeOut;
+		AssertNinetyMinuteOvertime(attendance);
+	}
+
 	private static EmployeeAttendance CreateAttendance(DateTimeOffset timeIn, DateTimeOffset timeOut)
 	{
 		return new EmployeeAttendance

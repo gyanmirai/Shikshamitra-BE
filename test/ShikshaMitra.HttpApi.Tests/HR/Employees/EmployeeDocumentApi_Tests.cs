@@ -9,7 +9,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR.Employees.Documents;
 using ShikshaMitra.HR.Employees.Settings;
-using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -206,9 +205,8 @@ public class EmployeeDocumentApi_Tests : ShikshaMitraApiTestBase
 		var selected = await Client.GetAsync($"{Url(first)}/{documentId}");
 		selected.EnsureSuccessStatusCode();
 		(await selected.Content.ReadAsByteArrayAsync()).ShouldBe(MinimalPdfBytes);
-		using var foreignTenant = new HttpRequestMessage(HttpMethod.Get, $"{Url(first)}/{documentId}");
-		foreignTenant.Headers.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		var tenantDenied = await Client.SendAsync(foreignTenant);
+		using var foreignTenant = await Factory.CreateOtherSchoolAdminAsync();
+		using var tenantDenied = await foreignTenant.GetAsync($"{Url(first)}/{documentId}");
 		await tenantDenied.ShouldDenyWithoutDataAsync("selected-only.pdf");
 		(await tenantDenied.Content.ReadAsByteArrayAsync()).ShouldNotBe(MinimalPdfBytes);
 	}

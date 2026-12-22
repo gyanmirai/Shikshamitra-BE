@@ -63,16 +63,6 @@ public class SalarySlipWorkflow(
 				employeeId, monthYear, stopwatch.ElapsedMilliseconds);
 			throw;
 		}
-		catch (Exception ex)
-		{
-			stopwatch.Stop();
-			logger.LogError(ex, "Unexpected error in GetSalarySlip - EmployeeId: {EmployeeId}, " +
-				"MonthYear: {MonthYear}, Duration: {Duration}ms",
-				employeeId, monthYear, stopwatch.ElapsedMilliseconds);
-			throw new BusinessException(HRErrorCodes.SalarySlipFetchFailed)
-				.WithData("employeeId", employeeId)
-				.WithData("monthYear", monthYear);
-		}
 	}
 
 	public async Task<SalarySlipDto> GenerateSalarySlipAsync(GenerateSalarySlipInput input)

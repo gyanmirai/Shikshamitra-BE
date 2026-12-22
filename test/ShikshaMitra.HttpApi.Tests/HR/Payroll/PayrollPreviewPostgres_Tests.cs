@@ -593,8 +593,7 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		empty.Readiness!.EmployeeCount.ShouldBe(first.Readiness!.EmployeeCount);
 		first.Readiness.EmployeeCount.ShouldBe(run.EmployeeCount);
 		(await StartAsync("2026-07")).Id.ShouldBe(run.Id);
-		using var otherTenant = Factory.CreateClient();
-		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+		using var otherTenant = await Factory.CreateOtherSchoolAdminAsync();
 		using var foreign = await otherTenant.GetAsync($"{Previews}/{run.Id}");
 		await foreign.ShouldDenyWithoutDataAsync("employeeCount");
 	}

@@ -83,8 +83,7 @@ public class LeaveRequestConcurrencyPostgres_Tests
 		private async Task<HttpClient> VerifyScopeAsync(Guid employeeId, string url, IServiceProvider services, HttpClient admin)
 		{
 			var before = await admin.GetStringAsync(url);
-			using var otherTenant = Factory.CreateClient();
-			otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+			using var otherTenant = await Factory.CreateOtherSchoolAdminAsync();
 			using var foreign = await otherTenant.GetAsync(url);
 			await foreign.ShouldDenyWithoutDataAsync("remainingDays");
 			(await admin.GetStringAsync(url)).ShouldBe(before);

@@ -181,8 +181,7 @@ public class EsiPolicyArchiveApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_SettingsSalaryTemplates.View);
 		(await selection.GetAsync($"{Url}/{policy.Id}/archive-review")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await selection.PostAsJsonAsync($"{Url}/{policy.Id}/archive", new { policy.ConcurrencyStamp, confirmed = true })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		using var other = Factory.CreateClient();
-		other.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+		using var other = await Factory.CreateOtherSchoolAdminAsync();
 		var otherReview = await other.GetAsync($"{Url}/{policy.Id}/archive-review");
 		await otherReview.ShouldDenyWithoutDataAsync("policyId");
 		(await otherReview.Content.ReadAsStringAsync()).ShouldNotContain(policy.Name);

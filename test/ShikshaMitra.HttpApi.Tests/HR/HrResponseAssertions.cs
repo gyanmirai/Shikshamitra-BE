@@ -36,16 +36,10 @@ internal static class HrResponseAssertions
 	internal static async Task ShouldDenyWithoutDataAsync(this HttpResponseMessage response, string recordField)
 	{
 		response.StatusCode.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+		response.Content.Headers.ContentDisposition.ShouldBeNull();
+		response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
 		var body = await response.Content.ReadAsStringAsync();
-		if (body.Length == 0) return;
 		body.ShouldNotContain(recordField, Case.Insensitive);
-		// Unknown tenants are rejected by the host's HTML 404 page before the API middleware runs.
-		if (response.Content.Headers.ContentType?.MediaType == "text/html")
-		{
-			response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-			response.Content.Headers.ContentDisposition.ShouldBeNull();
-			return;
-		}
 		using var problem = JsonDocument.Parse(body);
 		problem.RootElement.GetProperty("status").GetInt32().ShouldBe((int)response.StatusCode);
 		foreach (var property in problem.RootElement.EnumerateObject())

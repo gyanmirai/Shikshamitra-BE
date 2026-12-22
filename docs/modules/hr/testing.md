@@ -81,8 +81,15 @@ For rejected requests assert the status and business error code or validation fi
 An injected database failure may deliberately return 500.
 In those tests require the exact response, confirm the selected command triggered the exception and verify rollback before retrying.
 When a foreign record may be concealed, require 403 or 404 with no record payload and verify that rejected writes left the original unchanged.
+Use a registered second school for cross-school requests.
+An unknown tenant can return an HTML 404 before the HR endpoint runs.
+[HrTestActors](../../../test/ShikshaMitra.HttpApi.Tests/HR/HrTestActors.cs) can create a separate school administrator with verified membership and school-wide scope.
+Keep host access checks separate.
 For salary slip tests that build payroll previews, create a synthetic tenant with a school address and configure payslip settings before seeding the payroll policy.
 The preview checks the tenant record even when a test only reads a draft.
+Run [SalarySlipAvailabilityApi_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/SalarySlipAvailabilityApi_Tests.cs) with finalized and paid slips.
+The issuing school can read the frozen document.
+The second school's administrator must receive HTTP 404 for the same employee and month on availability, slip details, PDF and both preview aliases.
 
 | Change area | First backend tests |
 |---|---|
@@ -117,6 +124,8 @@ Keep stateful validation in the service when the result depends on current recor
 `EsiPolicyArchiveApi_Tests` covers that ordering, and `ProtectionMigrationApi_Tests` verifies the shared preview and apply validation returns the established payroll business error.
 `LeavePolicySafetyApi_Tests` checks missing academic years and missing nested assessments before the leave preview workflow starts.
 `EmployeeApplicationPublicApi_Tests` checks the maximum status-reason length against the persistence limit.
+For unsupported and oversized resumes, require HTTP 400 with `VALIDATION_ERROR` on the resume field.
+Check that the tenant's blob count is unchanged and the same invitation remains open for submission.
 `EmployeeApplicationFinalizationPostgres_Tests` uses an empty disposable loopback `PAYROLL_TEST_POSTGRES` database for the complete invitation and finalization workflow.
 Its invitation scenario pauses the first insert and verifies that a second school can invite the same address while a case-variant request in the first school waits.
 It checks the duplicate response and verifies one persisted application per school.

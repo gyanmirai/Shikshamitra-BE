@@ -4,7 +4,10 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Payroll;
@@ -27,12 +30,23 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 	[PayrollPostgresFact]
 	public async Task Finalization_saves_salary_atomically_retries_once_and_preserves_activation_and_editing_boundaries()
 	{
-		using var factory = new PayrollPostgresTestFactory();
+		using var factory = new FinalizationFactory();
 		await new EmployeeInvitationConcurrencyScenario(factory).RunAsync();
 		await new Scenario(factory).RunAsync();
 	}
 
-	private sealed class Scenario(PayrollPostgresTestFactory factory) : ShikshaMitraApiTestBase(factory)
+	private sealed class FinalizationFactory : PayrollPostgresTestFactory
+	{
+		public IEmployeeEmailService Welcome { get; } = Substitute.For<IEmployeeEmailService>();
+
+		protected override void ConfigureWebHost(IWebHostBuilder builder)
+		{
+			base.ConfigureWebHost(builder);
+			builder.ConfigureTestServices(services => services.AddSingleton(Welcome));
+		}
+	}
+
+	private sealed class Scenario(FinalizationFactory factory) : ShikshaMitraApiTestBase(factory)
 	{
 		public async Task RunAsync()
 		{
@@ -70,6 +84,18 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 			input.Salary.MonthlyAmount = 50000m;
 			await AssertNoPartialStaffAsync(invite.Application.Id, personal.Email!);
 
+			input.FamilyInfo = new()
+			{
+				FatherDetails = new() { Name = "Parent", Country = new() { Name = "India", IsoCode = "INDX" } }
+			};
+			input.AdditionalInfo = new() { SecondLanguage = new string('x', 51) };
+			using var invalidProfile = await Client.PostAsJsonAsync(url, input, JsonOptions);
+			await invalidProfile.ShouldRejectFieldsAsync(
+				"familyInfo.fatherDetails.country.isoCode", "additionalInfo.secondLanguage");
+			await AssertNoPartialStaffAsync(invite.Application.Id, personal.Email!);
+			input.FamilyInfo = null;
+			input.AdditionalInfo = null;
+
 			using var denied = Factory.CreateClient();
 			denied.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, TestAuthHandler.TestTenantId);
 			denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Finalize);
@@ -78,9 +104,11 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 
 			factory.Barrier.FailNextCommand("INSERT INTO \"HR_EmployeeCompensationRevisions\"");
 			var failedSave = await Client.PostAsJsonAsync(url, input, JsonOptions);
-			failedSave.IsSuccessStatusCode.ShouldBeFalse();
+			failedSave.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+			factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 			await AssertNoPartialStaffAsync(invite.Application.Id, personal.Email!);
 
+			await factory.Welcome.DidNotReceive().SendWelcomeEmailAsync(personal.Email, Arg.Any<string>(), Arg.Any<EmployeeAccountSetup>());
 			var responses = await Task.WhenAll(Client.PostAsJsonAsync(url, input, JsonOptions), Client.PostAsJsonAsync(url, input, JsonOptions));
 			foreach (var response in responses) response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 			var first = (await responses[0].Content.ReadFromJsonAsync<EmployeeApplicationFinalizeResultDto>(JsonOptions))!;
@@ -104,6 +132,7 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 			(await edited.Content.ReadFromJsonAsync<CompensationRevisionDto>(JsonOptions))!.RevisionNumber.ShouldBe(2);
 			var finalReplay = await PostAndReadAsync<EmployeeApplicationFinalizeResultDto>(url, input);
 			finalReplay.Employee.EmployeeStatusType.ShouldBe(Common.EmployeeStatusType.Inactive);
+			await factory.Welcome.Received(1).SendWelcomeEmailAsync(personal.Email, Arg.Any<string>(), Arg.Any<EmployeeAccountSetup>());
 			(await Client.GetFromJsonAsync<CompensationRevisionListDto>(compensationUrl, JsonOptions))!.Items.Count.ShouldBe(2);
 		}
 

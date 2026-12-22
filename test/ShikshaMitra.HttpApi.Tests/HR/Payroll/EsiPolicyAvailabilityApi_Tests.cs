@@ -110,8 +110,7 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 	private async Task AssertNotEffectiveAsync(string month)
 	{
 		var response = await Client.PostAsJsonAsync(Url + "/impact-preview", new StatutoryImpactPreviewRequestDto { MonthYear = month });
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EsiPolicyNotEffective);
+		await response.ShouldRejectAsync(HRErrorCodes.EsiPolicyNotEffective);
 	}
 
 	internal async Task CheckStaffReviewAsync()
@@ -128,8 +127,7 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 			IdempotencyKey = Guid.NewGuid() });
 		save.StatusCode.ShouldBe(HttpStatusCode.OK, await save.Content.ReadAsStringAsync());
 		var school = await Client.GetAsync(Url + "/rule?effectiveOn=2026-12-01");
-		school.IsSuccessStatusCode.ShouldBeFalse();
-		(await school.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EsiPolicyNotEffective);
+		await school.ShouldRejectAsync(HRErrorCodes.EsiPolicyNotEffective);
 		await AssertNotEffectiveAsync("11-2026");
 		await AssertNotEffectiveAsync("02-2027");
 		await InTenantAsync(async services => await services.GetRequiredService<IRepository<StatutoryRuleVersion, Guid>>()
@@ -186,7 +184,7 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 			(await services.GetRequiredService<IRepository<StatutoryRuleVersion, Guid>>().GetListAsync(x => x.EsiPolicyId == policy.Id)).Count.ShouldBe(1);
 		});
 		// Intentional future/expired default history must never be backfilled through a gap.
-		(await Client.GetAsync(Url + "/rule?effectiveOn=2026-12-01")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync(Url + "/rule?effectiveOn=2026-12-01").ShouldRejectAsync(HRErrorCodes.EsiPolicyNotEffective);
 		await InTenantAsync(async services =>
 		{
 			var policy = await services.GetRequiredService<IRepository<EsiPolicy, Guid>>().GetAsync(x => x.IsDefault);
@@ -209,7 +207,7 @@ internal class EsiPolicyAvailabilityScenario(ShikshaMitraApiTestFactory factory)
 			(await rules.AnyAsync(x => x.EsiPolicyId == policy.Id)).ShouldBeFalse();
 			(await rules.GetListAsync(x => x.EsiPolicyId == null)).Count.ShouldBe(2);
 		});
-		(await Client.GetAsync(Url + "/rule?effectiveOn=2026-12-01")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync(Url + "/rule?effectiveOn=2026-12-01").ShouldRejectAsync(HRErrorCodes.EsiPolicyNotEffective);
 		var legacyId = Guid.NewGuid();
 		await InTenantAsync(async services =>
 		{

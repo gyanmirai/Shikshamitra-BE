@@ -123,6 +123,8 @@ to other fields may keep the same driver, licence number and historical expiry d
 The deactivation check returns reporting-manager eligibility and advisory `libraryClearanceStatus` and `libraryOutstandingLoanCount`. Library totals require exact `Library.LibraryMembers.View` and school-wide scope. Narrow assignments receive Limited with their permitted count. Restricted returns a null count. HR's existing `canDeactivate` decision continues to enforce the direct-report rule. Library staff process physical returns through the original loan.
 
 An employee status change to a non-active status requires an effective date from the employee's employment start through the current school date. `HR:Employee:010045` identifies an effective date before joining.
+The staff record retains the reason for a status change.
+Operational status-change logs include the employee ID and transition and omit the free-text reason.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
 
@@ -144,6 +146,9 @@ Organization assignment or any status transition ends this draft exception; norm
 Family reads and writes enforce employee access in the application service as well as the controller.
 Family PUT replaces all contacts and clears any omitted or null relation.
 Each supplied contact needs a nonblank name, otherwise the request fails with `HR:Employee:010020` and preserves every contact.
+Each entered country or state requires both a name of up to 128 characters and a code of up to three characters.
+Family locations may be omitted or have both fields blank.
+Onboarding finalization validates the selected family and additional details, including the 50-character second language limit, before creating staff.
 Work experience PUT replaces the full list, with `[]` clearing history.
 Each row requires organization (`mediumStageName`), designation and a start date.
 An optional end date can equal the start date and cannot precede it (`HR:Employee:010046`).
@@ -272,6 +277,8 @@ A plain clock or an offsetless timestamp with a space or T separator represents 
 An explicit offset or Z identifies an instant that must fall on that date after conversion to school time.
 Attendance policy, monthly late counts and new payroll deductions compare the school clock to the assigned shift.
 Elapsed work uses the difference between resolved instants.
+Overtime compares the accepted school departure clock with the assigned shift end.
+Rows without a school clock retain their stored UTC clock and day offset.
 Manual attendance saves, CSV confirmation, and automated attendance ingestion return HTTP 409 with `HR:Attendance:020316` if any requested staff member has a locked payroll snapshot or an issued payslip for the attendance month.
 Confirming a CSV preview rechecks this protection even if the preview was created before payroll was locked.
 CSV preview and confirm require Biometric Attendance Add and current employee scope.
@@ -618,6 +625,10 @@ Other readers can see unrestricted items and targeted items for their eligible g
 Employee group access requires one linked staff record with Active status and an active identity in the current school.
 Missing status, ambiguous links and stale group login IDs cannot grant employee membership.
 Add and Delete permissions do not widen read access.
+Event and holiday updates require `HR.Calendar.Add`, and removal requires `HR.Calendar.Delete`.
+Both actions check the saved item's academic year and audience before making changes and return 404 for an item outside the caller's scope.
+A planner can create an item for another group or change a visible item's audience without belonging to the resulting group.
+After saving, a planner outside the new audience may need a school-wide editor to change or remove the item.
 Lists apply audience visibility before counting and paging.
 Combined details, direct details and announcement source lookups return 404 for a missing or audience-restricted item.
 The combined calendar list and detail return the number of distinct selected audience groups in `audienceCount`.

@@ -126,6 +126,7 @@ public static class AttendanceIntegrationRunParsing
 			return true;
 		}
 
-		return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out time);
+		return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out time) &&
+			time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
 	}
 }

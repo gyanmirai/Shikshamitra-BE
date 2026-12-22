@@ -78,6 +78,8 @@ Review the HTTP methods, paths, parameter bindings and return types before updat
 Keep internal HR application services out of MVC discovery with `[RemoteService(false)]` so callers must use the controller and its permission checks.
 Test success with a seeded target and verify persisted state after writes.
 For rejected requests assert the status and business error code or validation field.
+An injected database failure may deliberately return 500.
+In those tests require the exact response, confirm the selected command triggered the exception and verify rollback before retrying.
 When a foreign record may be concealed, require 403 or 404 with no record payload and verify that rejected writes left the original unchanged.
 For salary slip tests that build payroll previews, create a synthetic tenant with a school address and configure payslip settings before seeding the payroll policy.
 The preview checks the tenant record even when a test only reads a draft.

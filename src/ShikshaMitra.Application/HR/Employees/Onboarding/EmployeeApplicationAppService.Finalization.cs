@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -76,6 +78,13 @@ public partial class EmployeeApplicationAppService
 				input.AcademicScopes);
 		}
 
+		var family = input.FamilyInfo ?? EmployeeApplicationFormMapper.ToFamilyInfoDto(application.FamilyInfo);
+		var additional = input.AdditionalInfo ?? EmployeeApplicationFormMapper.ToAdditionalInfoDto(application.AdditionalInfo);
+		var profileErrors = new List<ValidationResult>();
+		PublicEmployeeApplicationSubmitValidation.ValidateProfileDetails(family, additional, profileErrors);
+		if (profileErrors.Count != 0)
+			throw new AbpValidationException("Staff profile validation failed.", profileErrors);
+
 		var rows = input.WorkExperiences is { Count: 0 }
 			? application.WorkExperiences.Select(EmployeeApplicationFormMapper.ToWorkExperienceDto).ToList()
 			: input.WorkExperiences;
@@ -120,12 +129,8 @@ public partial class EmployeeApplicationAppService
 			await employeeRepository.UpdateAsync(updatedEmployee, autoSave: true);
 		}
 
-		await ApplyFamilyInfoAsync(
-			employee.Id,
-			input.FamilyInfo ?? EmployeeApplicationFormMapper.ToFamilyInfoDto(application.FamilyInfo));
-		await ApplyAdditionalInfoAsync(
-			employee.Id,
-			input.AdditionalInfo ?? EmployeeApplicationFormMapper.ToAdditionalInfoDto(application.AdditionalInfo));
+		await ApplyFamilyInfoAsync(employee.Id, family);
+		await ApplyAdditionalInfoAsync(employee.Id, additional);
 
 		if (input.AttachResumeAsDocument)
 		{

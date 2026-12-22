@@ -116,6 +116,7 @@ public partial class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factor
 			.InsertAsync(new UserPermissionDeny(Guid.NewGuid(), school.Tenant, school.Teacher.User, Permissions.Self), true));
 		using var revoked = await staff.GetAsync($"{Root}/reviews/{review.Id}");
 		revoked.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		await revoked.ShouldDenyWithoutDataAsync("reviewerId");
 		var afterDenial = Cycle(school);
 		afterDenial.Name = "Second term";
 		await PostAsync(manager, "/cycles", afterDenial, HttpStatusCode.BadRequest);
@@ -161,8 +162,8 @@ public partial class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factor
 			(await Read(Filter(column, "contains", "nonexistent"))).TotalCount.ShouldBe(0);
 		(await Read(Filter("status", "equals", "Resolved"))).TotalCount.ShouldBe(0);
 		(await Read(Filter("endsOn", "before", $"{cycle.EndsOn:dd-MM-yyyy}"))).TotalCount.ShouldBe(1);
-		(await manager.GetAsync(url + "&sortBy=unknown")).IsSuccessStatusCode.ShouldBeFalse();
-		(await manager.GetAsync(url + Filter("endsOn", "equals", "invalid"))).IsSuccessStatusCode.ShouldBeFalse();
+		await manager.GetAsync(url + "&sortBy=unknown").ShouldRejectAsync(AppraisalErrors.InvalidInput);
+		await manager.GetAsync(url + Filter("endsOn", "equals", "invalid")).ShouldRejectAsync(AppraisalErrors.InvalidInput);
 	}
 
 	private static AppraisalCycleInput Cycle(School school) => new()

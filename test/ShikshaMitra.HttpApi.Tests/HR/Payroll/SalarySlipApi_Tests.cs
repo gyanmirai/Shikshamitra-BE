@@ -125,7 +125,7 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 		response.Content.Headers.ContentType?.MediaType.ShouldBe("application/pdf");
 		response.Content.Headers.ContentDisposition!.FileNameStar.ShouldBe($"Payslip_{employeeId:N}_APRIL-2026.pdf");
 		var bytes = await response.Content.ReadAsByteArrayAsync();
-		bytes.AsSpan().StartsWith("%PDF-"u8).ShouldBeTrue();
+		bytes.ShouldBe(SeededPdf(documentId));
 		(await GetSalarySlipResponseAsync(employeeId, "APRIL-2026")).DocumentId.ShouldBe(documentId);
 	}
 
@@ -244,6 +244,9 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 		}
 	}
 
+	private static byte[] SeededPdf(Guid documentId) =>
+		System.Text.Encoding.ASCII.GetBytes($"%PDF-1.7\n% synthetic document {documentId:N}\n%%EOF");
+
 	private async Task<Guid> SeedIssuedSalarySlipAsync(Guid employeeId, string monthYear)
 	{
 		using var scope = Factory.Services.CreateScope();
@@ -271,7 +274,7 @@ public class SalarySlipApi_Tests : ShikshaMitraApiTestBase
 			};
 			await services.GetRequiredService<IRepository<PayslipDocument, Guid>>().InsertAsync(new(
 				documentId, tenantId, salarySlip.Id, employeeId, monthYear, 1, DateTime.UtcNow,
-				Guid.Parse(TestAuthHandler.TestUserId), JsonSerializer.Serialize(facts), "%PDF-1.7"u8.ToArray()));
+				Guid.Parse(TestAuthHandler.TestUserId), JsonSerializer.Serialize(facts), SeededPdf(documentId)));
 			await uow.CompleteAsync();
 		}
 		return documentId;

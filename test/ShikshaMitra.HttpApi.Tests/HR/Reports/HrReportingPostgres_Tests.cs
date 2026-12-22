@@ -114,7 +114,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		await services.ServiceProvider.GetRequiredService<HrReportingRetentionService>().PurgeAsync();
 		var history = await GetAndReadAsync<HrReportRunDto>(Root + "/" + run.Id);
 		history.Status.ShouldBe("Expired"); history.IsExpired.ShouldBeTrue(); history.Name.ShouldBe(run.Name);
-		(await Client.GetAsync(Root + "/" + run.Id + "/rows")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync(Root + "/" + run.Id + "/rows").ShouldRejectAsync(HRErrorCodes.ReportResultExpired);
 		foreach (var name in names) (await blobs.ExistsAsync(name)).ShouldBeFalse();
 		using var check = uows.Begin(requiresNew: true);
 		var pages = services.ServiceProvider.GetRequiredService<IRepository<HrReportRunPage, Guid>>();
@@ -235,7 +235,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		finalized.Rows.Count.ShouldBe(1); finalized.Totals["totalEarnings"].ShouldBe(10000m); finalized.Totals["netPay"].ShouldBe(9925m);
 		input.Parameters.IncludeDrafts = true;
 		var rejectedDrafts = await Client.PostAsJsonAsync("/api/hr/reports/designer-preview", input, JsonOptions);
-		rejectedDrafts.IsSuccessStatusCode.ShouldBeFalse();
+		await rejectedDrafts.ShouldRejectAsync(HRErrorCodes.ReportDesignInvalid);
 		(await rejectedDrafts.Content.ReadAsStringAsync()).ShouldContain("The template does not expose this run parameter.");
 		input.Parameters.IncludeDrafts = false;
 		input.Definition = HrReportingCatalogue.BuiltIns().Single(x => x.Id == "builtin:salary-components").Definition;
@@ -339,11 +339,11 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 		using (var denied = Factory.CreateClient())
 		{
 			denied.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
-			(await denied.PostAsJsonAsync(Root + "/" + chunkedRunId + "/rows/query", new HrReportTablePageQueryDto { Criteria = criteria }, JsonOptions)).IsSuccessStatusCode.ShouldBeFalse();
+			await denied.PostAsJsonAsync(Root + "/" + chunkedRunId + "/rows/query", new HrReportTablePageQueryDto { Criteria = criteria }, JsonOptions).ShouldDenyWithoutDataAsync("employeeId");
 		}
 		// A different tenant must not retrieve a captured run, even with the same action permissions.
 		using var other = Factory.CreateClient(); other.DefaultRequestHeaders.Add("X-Test-TenantId", Guid.NewGuid().ToString());
-		(await other.GetAsync(Root + "/" + run.Id)).IsSuccessStatusCode.ShouldBeFalse();
+		await other.GetAsync(Root + "/" + run.Id).ShouldDenyWithoutDataAsync("templateId");
 	}
 	private async Task RenderAgainAsync(Guid runId, Guid tenantId, string format)
 	{

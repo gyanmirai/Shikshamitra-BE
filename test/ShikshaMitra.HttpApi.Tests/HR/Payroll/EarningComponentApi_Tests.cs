@@ -185,10 +185,7 @@ public class EarningComponentApi_Tests : ShikshaMitraApiTestBase
 			$"{BaseUrl}/{component.Id}/update-impact-preview",
 			input,
 			JsonOptions);
-		var body = await response.Content.ReadAsStringAsync();
-
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		body.ShouldContain(HRErrorCodes.PayrollComponentSelfReference);
+		await response.ShouldRejectAsync(HRErrorCodes.PayrollComponentSelfReference);
 	}
 
 	[Fact]
@@ -215,10 +212,7 @@ public class EarningComponentApi_Tests : ShikshaMitraApiTestBase
 			$"{BaseUrl}/{baseComponent.Id}/update-impact-preview",
 			input,
 			JsonOptions);
-		var body = await response.Content.ReadAsStringAsync();
-
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		body.ShouldContain(HRErrorCodes.PayrollComponentDependencyCycle);
+		await response.ShouldRejectAsync(HRErrorCodes.PayrollComponentDependencyCycle);
 	}
 
 	[Fact]

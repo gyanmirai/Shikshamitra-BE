@@ -10,7 +10,6 @@ using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.Services;
 using ShikshaMitra.HR.Policies;
-using ShikshaMitra.TenantSettings;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -84,11 +83,6 @@ internal static class PayrollLateArrivalDeductionCalculator
 			description,
 			CreateSourceId(month, employeeId));
 	}
-
-	internal static bool IsLateArrival(DateTimeOffset timeIn, EmployeeShiftAssignment shift, int graceTime) =>
-		// Attendance's HH:mm contract stores clock values at offset zero. Npgsql's legacy reader
-		// can return the same instant in the server's local offset; that must not add a late penalty.
-		(timeIn.UtcDateTime.TimeOfDay - shift.StartTime.ToTimeSpan()).TotalMinutes > graceTime;
 
 	internal static bool IsLateArrival(EmployeeAttendance row, EmployeeWorkSchedule shift, int graceTime)
 	{

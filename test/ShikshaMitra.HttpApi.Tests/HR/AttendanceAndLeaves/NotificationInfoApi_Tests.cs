@@ -1,45 +1,117 @@
 using System;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.AttendanceAndLeaves.NotificationHistories;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
+using ShikshaMitra.Security.UserScope;
 using Shouldly;
+using Volo.Abp.Application.Dtos;
+using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Identity;
+using Volo.Abp.MultiTenancy;
+using Volo.Abp.Uow;
 using Xunit;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class NotificationInfoApi_Tests : ShikshaMitraApiTestBase
+public class NotificationInfoApi_Tests(ShikshaMitraApiTestFactory factory) : ShikshaMitraApiTestBase(factory)
 {
 	private const string BaseUrl = "/api/attendance/notifications";
-
-	public NotificationInfoApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
-
-	#region Tier 1 — Important
+	private const string View = ShikshaMitraSubmodulePermissions.HR.Notification.View;
+	private static readonly Guid School = Guid.Parse(TestAuthHandler.TestTenantId);
 
 	[Fact]
-	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Get_Notification_List()
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task School_Wide_Viewer_Can_Read_Only_Current_Tenant_History()
 	{
-		var response = await Client.GetAsync($"{BaseUrl}?SkipCount=0&MaxResultCount=10");
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var own = await SeedAsync(School);
+		var other = await SeedAsync(Guid.NewGuid());
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.InternalServerError);
+		using var list = await Client.GetAsync($"{BaseUrl}?SkipCount=0&MaxResultCount=100");
+		list.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var page = await list.Content.ReadFromJsonAsync<PagedResultDto<NotificationInfoDto>>(JsonOptions);
+		page.ShouldNotBeNull();
+		page.Items.Select(row => row.Id).ShouldContain(own.Id);
+		page.Items.Select(row => row.Id).ShouldNotContain(other.Id);
+
+		var row = await GetAndReadAsync<NotificationInfoDto>($"{BaseUrl}/{own.Id}");
+		row.ReceiverName.ShouldBe(own.ReceiverName);
+		using var foreign = await Client.GetAsync($"{BaseUrl}/{other.Id}");
+		foreign.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
-	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Get_Notification_By_Id_Returns_Error_For_Nonexistent()
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task School_Wide_Scope_With_Add_Alone_Does_Not_Grant_View()
 	{
-		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}");
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.InternalServerError);
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.HR.Notification.Add);
+		await AssertDeniedAsync(Client);
 	}
 
-	#endregion
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task View_Requires_School_Wide_Scope(bool yearOnly)
+	{
+		var userId = Guid.NewGuid();
+		using var client = CreateClientAs(userId);
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
+		await AssertDeniedAsync(client, userId, yearOnly);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Host_Cannot_Read_School_History()
+	{
+		Client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
+		await AssertDeniedAsync(Client);
+	}
+
+	private async Task AssertDeniedAsync(HttpClient client, Guid? userId = null, bool yearOnly = false)
+	{
+		var existing = await SeedAsync(School, userId, yearOnly);
+		using var list = await client.GetAsync(BaseUrl);
+		using var detail = await client.GetAsync($"{BaseUrl}/{existing.Id}");
+		(list.StatusCode, detail.StatusCode).ShouldBe((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden));
+	}
+
+	private async Task<NotificationInfo> SeedAsync(Guid tenantId, Guid? userId = null, bool yearOnly = false)
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		if (userId is Guid id)
+		{
+			db.Add(new IdentityUser(id, $"viewer-{id:N}", $"{id:N}@example.test", tenantId));
+			if (yearOnly)
+				db.Add(new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: id,
+					academicYearId: Factory.SeededAcademicYearId));
+		}
+		var row = new NotificationInfo
+		{
+			ReceiverName = $"Synthetic staff {Guid.NewGuid():N}",
+			ReceiverRole = "Staff",
+			NotificationTime = DateTimeOffset.UtcNow
+		};
+		db.Add(row).Property(item => item.TenantId).CurrentValue = tenantId;
+		await unit.CompleteAsync();
+		return row;
+	}
 }

@@ -46,7 +46,7 @@ public partial class ShikshaMitraDbContext
     DbSet<StaffAttendanceDayLock> StaffAttendanceDayLocks { get; set; }
     public DbSet<EmployeeLeave> EmployeeLeaves { get; set; }
     DbSet<AutomatedNotificationsSettings> AutomatedNotificationsSettings { get; set; }
-    DbSet<NotificationInfo> NotificationInfos { get; set; }
+    public DbSet<NotificationInfo> NotificationInfos { get; set; }
     public DbSet<LeavePolicy> EmployeeLeavePolicies { get; set; }
     public DbSet<LeavePolicyRule> EmployeeLeavePolicyRules { get; set; }
     public DbSet<LeaveYearEndSettlementRun> LeaveYearEndSettlementRuns { get; set; }

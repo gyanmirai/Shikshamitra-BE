@@ -36,7 +36,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
     private readonly IRepository<Group, Guid> _repository;
     private readonly IGroupRepository _groupRepository;
     private readonly IRepository<Student, Guid> _studentRepository;
-    private readonly IRepository<Employee, Guid> _employeeRepository;
+    private readonly IEmployeeRepository _employeeRepository;
     private readonly IRepository<IdentityRole, Guid> _roleRepository;
     private readonly IRepository<Standard, Guid> _standardRepository;
     private readonly IRepository<Division, Guid> _divisionRepository;
@@ -50,7 +50,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         IRepository<Group, Guid> repository,
         IGroupRepository groupRepository,
         IRepository<Student, Guid> studentRepository,
-        IRepository<Employee, Guid> employeeRepository,
+        IEmployeeRepository employeeRepository,
         IRepository<IdentityRole, Guid> roleRepository,
         IRepository<Standard, Guid> standardRepository,
         IRepository<Division, Guid> divisionRepository,
@@ -594,9 +594,12 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         var groups = await AsyncExecuter.ToListAsync(query);
         if (groups.Count == 0) return [];
 
-        // Employee memberships follow the active employee link, not a possibly stale member.UserId.
+        // A stale member.UserId or two profiles linked to one login cannot confer staff access.
+        var linkedId = CurrentTenant.Id is Guid tenantId
+            ? await _employeeRepository.FindUniqueEmployeeIdForTenantUserAsync(tenantId, userId)
+            : null;
         var employees = (await _employeeRepository.GetQueryableAsync())
-            .Where(IsActiveEmployeeExpression()).Where(e => e.UserId == userId);
+            .Where(e => e.Id == linkedId && e.UserId == userId && e.EmployeeStatusType == EmployeeStatusType.Active);
         var staff = await AsyncExecuter.ToListAsync(employees.Select(e => new { e.Id, e.RoleId }));
         var staffIds = staff.Select(e => e.Id).ToArray();
         var manual = await AsyncExecuter.ToListAsync(query.SelectMany(g => g.Members)

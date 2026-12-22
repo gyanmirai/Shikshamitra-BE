@@ -606,6 +606,8 @@ Calendar and reports APIs support HR operations and exports:
 | Reports | `/api/hr/reports/*` | Exports must match preview filters |
 
 Calendar detail resolves audience membership using the item's academic year.
+Employee group access requires one linked staff record with Active status and an active identity in the current school.
+Missing status, ambiguous links and stale group login IDs cannot grant employee membership.
 Both calendar reads return the number of distinct selected audience groups in `audienceCount`.
 Zero means the item has no audience restriction.
 Members shared by multiple groups and groups with no members do not change this count.

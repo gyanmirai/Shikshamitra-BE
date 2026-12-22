@@ -162,6 +162,75 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		(await Client.GetAsync($"{BaseUrl}/items/{targetedHoliday.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
 
+	[Theory]
+	[InlineData("duplicate")]
+	[InlineData("unknown-status")]
+	[InlineData("inactive")]
+	[InlineData("disabled-login")]
+	[InlineData("excluded")]
+	[InlineData("reassigned")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Calendar_Should_Withdraw_Private_Items_When_Membership_Is_Invalid(string reason)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var year = Factory.SeededAcademicYearId;
+		var marker = $"CalLink{Guid.NewGuid():N}";
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarLink");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		var userId = employee.UserId!.Value;
+		var groupId = await CreateAudienceGroupAsync(year, employee.Id, userId, marker);
+		var item = await CreateEventAsync(marker, audienceIds: [groupId]);
+		using var caller = CreateClientAs(userId);
+		caller.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
+		caller.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			ShikshaMitraSubmodulePermissions.HR.Calendar.View);
+		var details = $"{BaseUrl}/items/{item.Id}";
+		(await caller.GetAsync(details)).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		var other = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarOther");
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, other.Id);
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			if (reason == "disabled-login")
+			{
+				var users = services.GetRequiredService<IRepository<IdentityUser, Guid>>();
+				var user = await users.GetAsync(userId);
+				user.SetIsActive(false);
+				await users.UpdateAsync(user);
+			}
+			else if (reason == "excluded")
+			{
+				var groups = services.GetRequiredService<IRepository<Group, Guid>>();
+				var group = await groups.GetAsync(groupId);
+				group.SetAudienceExclusions(null, [employee.Id]);
+				await groups.UpdateAsync(group);
+			}
+			else
+			{
+				var employees = services.GetRequiredService<IEmployeeRepository>();
+				var profile = await employees.GetAsync(reason == "duplicate" ? other.Id : employee.Id);
+				if (reason == "unknown-status")
+					typeof(Employee).GetProperty(nameof(Employee.EmployeeStatusType))!.SetValue(profile, null);
+				else if (reason == "inactive")
+					typeof(Employee).GetProperty(nameof(Employee.EmployeeStatusType))!.SetValue(profile, ShikshaMitra.Common.EmployeeStatusType.Inactive);
+				else
+					typeof(Employee).GetProperty(nameof(Employee.UserId))!.SetValue(profile, reason == "duplicate" ? userId : other.UserId);
+				await employees.UpdateAsync(profile);
+			}
+			await unit.CompleteAsync();
+		}
+
+		(await caller.GetAsync(details)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		var page = await caller.GetFromJsonAsync<PagedResultDto<CalendarViewItemDto>>(
+			$"{BaseUrl}/view?academicYearId={year}&search={marker}", JsonOptions);
+		page.ShouldNotBeNull();
+		page.TotalCount.ShouldBe(0);
+		page.Items.ShouldBeEmpty();
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Item_Details_Returns_404_For_Nonexistent()

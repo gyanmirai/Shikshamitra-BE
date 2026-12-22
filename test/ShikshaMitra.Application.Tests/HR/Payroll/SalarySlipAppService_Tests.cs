@@ -310,6 +310,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task LockedPayroll_Should_Preserve_Snapshot_And_SalarySlip_After_Salary_Structure_Change()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		const string monthYear = "2026-01";
 		var context = await CreatePayrollPolicyContextAsync();
 		var employee = await CreateEmployeeAsync();

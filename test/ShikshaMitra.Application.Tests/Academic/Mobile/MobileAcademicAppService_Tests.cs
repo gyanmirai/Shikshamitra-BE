@@ -328,24 +328,35 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		await Should.ThrowAsync<BusinessException>(() => service.SaveAsync(f.Assignment.Id, input, false, true));
 	});
 
-	[Fact]
-	public Task Unpublished_and_withheld_results_never_expose_marks_or_report_cards() => WithUnitOfWorkAsync(async () =>
+	[Theory]
+	[InlineData(20, 18, "A+")]
+	[InlineData(100, 33, "D")]
+	public Task Unpublished_and_withheld_results_never_expose_marks_or_report_cards(double total, double obtained, string grade) => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
 		f.Enrollment.ConfirmAdmissionEffectiveDate(f.Year.StartDate);
 		await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(f.Enrollment, true);
+		var paper = f.Exam.ExamSubjects.Single();
+		paper.UpdateSchedule(paper.ExamDate, paper.StartTime, paper.EndTime, total, total * 0.33, paper.Notes);
+		await GetRequiredService<IRepository<Exam, Guid>>().UpdateAsync(f.Exam, true);
 		var header = await Insert(new ExamResultHeader(Guid.NewGuid(), f.Exam.Id, f.Enrollment.DivisionId!.Value, f.User.Id, tenantId));
-		var detail = await Insert(new ExamResultDetail(Guid.NewGuid(), header.Id, f.Exam.Id, f.Student.Id, f.Enrollment.DivisionId.Value, 20, 18, 90, "A", 1, 1, ExamStudentResultStatus.Pass, tenantId));
+		var detail = await Insert(new ExamResultDetail(Guid.NewGuid(), header.Id, f.Exam.Id, f.Student.Id, f.Enrollment.DivisionId.Value, total, obtained, obtained / total * 100, grade, 1, 1, ExamStudentResultStatus.Pass, tenantId));
 		var service = GetRequiredService<IMobileResultAppService>();
 		var input = new MobileAcademicInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
 		(await service.GetAsync(f.Exam.Id, input)).OverallObtained.ShouldBeNull();
-		var mark = new ExamMark(Guid.NewGuid(), f.Exam.Id, f.Student.Id, f.SubjectId, f.Enrollment.DivisionId.Value, 18, false, tenantId: tenantId);
+		var mark = new ExamMark(Guid.NewGuid(), f.Exam.Id, f.Student.Id, f.SubjectId, f.Enrollment.DivisionId.Value, obtained, false, tenantId: tenantId);
 		mark.Publish();
 		await Insert(mark);
 		header.Publish(f.User.Id); await GetRequiredService<IRepository<ExamResultHeader, Guid>>().UpdateAsync(header, true);
 		(await service.GetAsync(header.Id, input)).OverallObtained.ShouldBe(18);
 		(await service.GetSubjectAsync(header.Id, f.SubjectId, input)).Grade.ShouldBe("A+");
+		var result = await service.GetAsync(header.Id, input);
+		result.OverallObtained.ShouldBe(obtained);
+		result.Subjects.Single().Grade.ShouldBe(grade);
+		(await service.GetSubjectAsync(header.Id, f.SubjectId, input)).Grade.ShouldBe(grade);
+		var history = await service.GetListAsync(new() { StudentId = input.StudentId, AcademicYearId = input.AcademicYearId, SubjectId = f.SubjectId });
+		history.Items.Single().Subjects.Single().Grade.ShouldBe(grade);
 		QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 		var report = await service.DownloadReportCardAsync(header.Id, input);
 		report.ContentType.ShouldBe("application/pdf");

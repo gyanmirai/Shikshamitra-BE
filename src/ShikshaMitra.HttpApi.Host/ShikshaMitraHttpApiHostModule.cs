@@ -493,6 +493,7 @@ public class ShikshaMitraHttpApiHostModule : AbpModule
 
 		context.Services.ConfigureApplicationCookie(options =>
 		{
+			ApiCookieAuthentication.Configure(options);
 			options.Cookie.SecurePolicy = allowInsecureLocalAuth
 				? CookieSecurePolicy.SameAsRequest
 				: CookieSecurePolicy.Always;

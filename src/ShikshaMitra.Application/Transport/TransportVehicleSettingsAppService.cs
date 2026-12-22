@@ -24,6 +24,7 @@ public class TransportVehicleSettingsAppService(
 	IRepository<TransportServiceType, Guid> serviceTypeRepository,
 	IRepository<TransportFuelType, Guid> fuelTypeRepository,
 	IReadOnlyRepository<TransportVehicle, Guid> vehicles,
+	IReadOnlyRepository<TransportSeatLayout, Guid> seatLayouts,
 	IReadOnlyRepository<TransportVehicleDocument, Guid> vehicleDocuments,
 	IReadOnlyRepository<TransportVehicleMaintenanceRecord, Guid> maintenanceRecords,
 	IDataFilter<ISoftDelete> softDeleteFilter,
@@ -76,7 +77,8 @@ public class TransportVehicleSettingsAppService(
 		await dependencyLock.AcquireAsync();
 		var row = await GetVehicleTypeForYearAsync(vehicleTypeId, academicYearId);
 		using (softDeleteFilter.Disable())
-			if (await vehicles.AnyAsync(vehicle => vehicle.VehicleTypeId == vehicleTypeId))
+			if (await vehicles.AnyAsync(vehicle => vehicle.VehicleTypeId == vehicleTypeId) ||
+				await seatLayouts.AnyAsync(layout => layout.VehicleTypeId == vehicleTypeId))
 				throw new BusinessException(TransportErrorCodes.VehicleTypeInUse);
 		await vehicleTypeRepository.DeleteAsync(row, autoSave: true);
 	}

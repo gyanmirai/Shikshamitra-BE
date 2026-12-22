@@ -101,6 +101,7 @@ public class AdmissionOfferingContract_Tests
 	[Theory]
 	[InlineData(nameof(AdmissionApplicationAppService.StartDirectRegistrationAsync))]
 	[InlineData(nameof(AdmissionApplicationAppService.FindDirectRegistrationFamiliesAsync))]
+	[InlineData(nameof(AdmissionApplicationAppService.ReviewDirectRegistrationAsync))]
 	public void Direct_registration_operations_require_application_start_permission(string methodName)
 	{
 		var method = typeof(AdmissionApplicationAppService).GetMethods().Single(value => value.Name == methodName);

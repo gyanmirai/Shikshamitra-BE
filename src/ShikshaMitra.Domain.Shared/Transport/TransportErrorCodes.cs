@@ -22,6 +22,13 @@ public static class TransportErrorCodes
 	public const string FuelTypeInUse = "TR:Setting:030008";
 	public const string ServiceTypeNotAvailable = "TR:Setting:030009";
 	public const string ServiceTypeUsageUnknown = "TR:Setting:030010";
+	public const string SeatLayoutInvalid = "TR:Setting:030011";
+	public const string SeatLayoutAlreadyExists = "TR:Setting:030012";
+	public const string SeatLayoutUnavailable = "TR:Setting:030013";
+	public const string SeatLayoutCapacityMismatch = "TR:Vehicle:040007";
+	public const string SeatAllocationInvalid = "TR:Seating:120001";
+	public const string SeatAllocationConflict = "TR:Seating:120002";
+	public const string SeatAllocationInUse = "TR:Seating:120003";
 	public const string VehicleAlreadyExists = "TR:Vehicle:040001";
 	public const string VehicleNotFound = "TR:Vehicle:040002";
 	public const string VehicleDocumentNotFound = "TR:Vehicle:040003";
@@ -52,6 +59,8 @@ public static class TransportErrorCodes
 	public const string ApplicationDateInvalid = "TR:Application:080006";
 	public const string ApplicationHoldReasonRequired = "TR:Application:080007";
 	public const string ApplicationLocationInvalid = "TR:Application:080008";
+	public const string ApplicationTransferChanged = "TR:Application:080009";
+	public const string ApplicationTransferConfirmationRequired = "TR:Application:080010";
 	public const string ZoneAreaAlreadyExists = "TR:Fee:090001";
 	public const string FeeConfigurationInvalid = "TR:Fee:090002";
 	public const string FeeConfigurationAlreadyExists = "TR:Fee:090003";

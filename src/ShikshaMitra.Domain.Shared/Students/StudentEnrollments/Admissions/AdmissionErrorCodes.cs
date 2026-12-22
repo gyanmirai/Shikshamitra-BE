@@ -42,6 +42,7 @@ public static class AdmissionErrorCodes
 	public const string DirectRegistrationEntryNotAllowed = "Admissions.DirectRegistration.EntryNotAllowed";
 	public const string DirectRegistrationIdempotencyConflict = "Admissions.DirectRegistration.IdempotencyConflict";
 	public const string DirectRegistrationFamilyMismatch = "Admissions.DirectRegistration.FamilyMismatch";
+	public const string DirectRegistrationDuplicateStudent = "Admissions.DirectRegistration.DuplicateStudent";
 	public const string OfferingWorkflowNotPublished = "Admissions.OfferingWorkflowNotPublished";
 	public const string OfferingFormNotPublished = "Admissions.OfferingFormNotPublished";
 	public const string OfferingConfigurationIncomplete = "Admissions.Offering.ConfigurationIncomplete";

@@ -182,6 +182,11 @@ public class TransportRoutePlanningAppService(
 				stop.StopId, stop.Order, stop.Arrival, stop.Departure)).ToList();
 		var previousDirection = trip.Direction;
 		var crewChanged = trip.DriverStaffId != input.DriverStaffId || trip.AttendantStaffId != input.AttendantStaffId;
+		if (tripId.HasValue && (trip.VehicleId != input.VehicleId || trip.Direction != input.Direction || input.SeatCapacity < trip.SeatCapacity))
+		{
+			var today = (await pricingModel.GetSchoolDateAsync(DateTime.UtcNow)).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+			await LazyServiceProvider.LazyGetRequiredService<TransportSeatingWriter>().EnsureTripCanChangeAsync(trip.Id, today);
+		}
 		trip.UpdateSchedule(input.Name, input.Direction, input.OperatingDays.Distinct().OrderBy(day => day).ToArray(), start,
 			end, input.SeatCapacity, input.VehicleId, input.DriverStaffId, input.AttendantStaffId, false);
 		await validator.ValidateResourcesAsync(trip);

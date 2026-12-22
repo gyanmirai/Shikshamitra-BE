@@ -42,7 +42,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		RunCertificationScenarioAsync(async () =>
 		{
 			var offering = await CreateDecisionWorkspaceOfferingAsync();
-			var application = await StartFixtureApplicationAsync((await CreateApplicantAsync("Riya")).Id, offering.Id);
+			var application = await StartFixtureApplicationAsync((await CreateApplicantAsync("Riya", dateOfBirth: new DateTime(2015, 5, 14))).Id, offering.Id);
 			(await _applicationAppService.GetAsync(application.Id)).HasReachedDecision.ShouldBe(false);
 			(await _applicationAppService.GetListAsync(new() { AdmissionOfferingId = offering.Id, DecisionWorkspaceOnly = true })).TotalCount.ShouldBe(0);
 			(await _applicationAppService.GetListAsync(new() { AdmissionOfferingId = offering.Id })).Items.Single().Id.ShouldBe(application.Id);
@@ -95,8 +95,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		RunCertificationScenarioAsync(async () =>
 		{
 			var offering = await CreateDecisionWorkspaceOfferingAsync();
-			var first = await StartFixtureApplicationAsync((await CreateApplicantAsync("Aarav")).Id, offering.Id);
-			var secondApplicant = await CreateApplicantAsync("Zoya");
+			var first = await StartFixtureApplicationAsync((await CreateApplicantAsync("Aarav", dateOfBirth: new DateTime(2015, 5, 14))).Id, offering.Id);
+			var secondApplicant = await CreateApplicantAsync("Zoya", dateOfBirth: new DateTime(2015, 6, 14));
 			var second = await StartFixtureApplicationAsync(secondApplicant.Id, offering.Id);
 			await StartFixtureApplicationAsync((await CreateApplicantAsync("Pending")).Id, offering.Id);
 			await WithUnitOfWorkAsync(async () =>
@@ -107,8 +107,8 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 				family.SetPrimaryGuardian(guardian.Id);
 				await _familyRepository.UpdateAsync(family, true);
 			});
-			await _applicationAppService.SubmitAsync(first.Id);
-			await _applicationAppService.SubmitAsync(second.Id);
+			(await _applicationAppService.SubmitAsync(first.Id)).ValidationErrors.ShouldBeEmpty();
+			(await _applicationAppService.SubmitAsync(second.Id)).ValidationErrors.ShouldBeEmpty();
 			var page = await _applicationAppService.GetListAsync(new() { DecisionWorkspaceOnly = true, AdmissionOfferingId = offering.Id, MaxResultCount = 1, Sorting = "applicantName asc" });
 			page.TotalCount.ShouldBe(2);
 			page.Items.Single().Id.ShouldBe(first.Id);

@@ -48,6 +48,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await _applicationAppService.StartDirectRegistrationAsync(firstInput)).Id.ShouldBe(first.Id);
 		var sibling = SpecialRegistrationInput(route.Offering.Id);
 		sibling.ApplicantFirstName = "Anya";
+		sibling.ApplicantDateOfBirth = new DateTime(2015, 5, 15);
 		sibling.ParentRelationship = "father";
 		sibling.GuardianEmail = "Application.Parent@Example.com";
 		sibling.ExistingFamilyId = familyId;
@@ -65,6 +66,7 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		sibling.GuardianMobile = firstInput.GuardianMobile;
 
 		var otherFamily = SpecialRegistrationInput(route.Offering.Id);
+		otherFamily.ApplicantFirstName = "Other child";
 		otherFamily.ParentRelationship = "father";
 		otherFamily.GuardianMobile = "9876543218";
 		otherFamily.GuardianEmail = "other.family@example.com";
@@ -99,6 +101,117 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		sibling.GuardianEmail = "changed@example.com";
 		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(sibling)))
 			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
+	});
+
+	[Fact]
+	public Task Special_registration_family_review_links_children_without_replacing_parent_details() => RunCertificationScenarioAsync(async () =>
+	{
+		var route = await CreatePublishedCorePolicyRouteAsync(direct: true);
+		var firstInput = SpecialRegistrationInput(route.Offering.Id);
+		firstInput.ParentRelationship = "father";
+		var first = await _applicationAppService.StartDirectRegistrationAsync(firstInput);
+		var sibling = SpecialRegistrationInput(route.Offering.Id);
+		sibling.ApplicantFirstName = "Anya";
+		sibling.ParentRelationship = "mother";
+		sibling.GuardianFirstName = "Meera";
+		sibling.GuardianMobile = "9876543219";
+		var review = await _applicationAppService.ReviewDirectRegistrationAsync(new()
+		{
+			AdmissionOfferingId = route.Offering.Id, ApplicantName = "Anya Patel", ApplicantDateOfBirth = sibling.ApplicantDateOfBirth,
+			GuardianMobile = sibling.GuardianMobile, GuardianEmail = sibling.GuardianEmail!
+		});
+		review.PossibleDuplicate.ShouldBeFalse();
+		var match = review.Matches.ShouldHaveSingleItem();
+		match.ApplicantId.ShouldBe(first.ApplicantId);
+		match.MatchByEmail.ShouldBeTrue();
+		match.MatchByMobile.ShouldBeFalse();
+		sibling.ExistingFamilyId = match.FamilyId;
+		sibling.FamilyLinkOnly = true;
+		sibling.ExistingParentApplicantId = Guid.NewGuid();
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(sibling)))
+			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationFamilyMismatch);
+		sibling.ExistingParentApplicantId = match.ApplicantId;
+		var second = await _applicationAppService.StartDirectRegistrationAsync(sibling);
+		(await _applicationAppService.StartDirectRegistrationAsync(sibling)).Id.ShouldBe(second.Id);
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var source = await _applicantRepository.GetAsync(first.ApplicantId);
+			var child = await _applicantRepository.GetAsync(second.ApplicantId);
+			child.FamilyId.ShouldBe(source.FamilyId);
+			AdmissionSiblingFamilyLink.ReadSourceApplicantId(child).ShouldBe(source.Id);
+			AdmissionSiblingParentSelection.ReadConfirmation(child).ShouldBeNull();
+			AdmissionStudentProfileMapping.Read(child, "Mother.Name").ShouldBe("Meera Patel");
+			AdmissionStudentProfileMapping.Read(child, "Mother.Mobile").ShouldBe(sibling.GuardianMobile);
+			AdmissionSiblingFamilyLink.OwnGuardian(child)!.Mobile.ShouldBe(sibling.GuardianMobile);
+			AdmissionStudentProfileMapping.Read(source, "Father.Name").ShouldBe("Ravi Patel");
+			AdmissionStudentProfileMapping.Read(source, "Father.Mobile").ShouldBe(firstInput.GuardianMobile);
+			AdmissionStudentProfileMapping.Read(source, "Father.Email").ShouldBe(firstInput.GuardianEmail);
+			var family = await _familyRepository.GetAsync(source.FamilyId);
+			(await _guardianRepository.GetAsync(family.PrimaryGuardianId!.Value)).Mobile.ShouldBe(firstInput.GuardianMobile);
+			(await _guardianRepository.CountAsync(item => item.FamilyId == family.Id)).ShouldBe(1);
+			(await _applicantRepository.CountAsync(item => item.FamilyId == family.Id)).ShouldBe(2);
+		});
+		var form = await _applicationAppService.GetFormAsync(second.Id);
+		var mobileField = form.Definition.Sections.SelectMany(section => section.Fields).Single(field => field.BindingKey == "Guardian.Mobile");
+		form.Values.Single(value => value.FieldCode == mobileField.Code).ValueJson.ShouldBe(JsonSerializer.Serialize(sibling.GuardianMobile));
+		var nextReview = await _applicationAppService.ReviewDirectRegistrationAsync(new()
+		{
+			AdmissionOfferingId = route.Offering.Id, ApplicantName = "Third child", ApplicantDateOfBirth = sibling.ApplicantDateOfBirth,
+			GuardianMobile = sibling.GuardianMobile, GuardianEmail = sibling.GuardianEmail!
+		});
+		nextReview.PossibleDuplicate.ShouldBeFalse();
+		nextReview.Matches.Select(child => child.ApplicantId).OrderBy(id => id).ShouldBe(new[] { first.ApplicantId, second.ApplicantId }.OrderBy(id => id));
+		sibling.GuardianFirstName = "Changed";
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(sibling)))
+			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationIdempotencyConflict);
+	});
+
+	[Fact]
+	public Task Special_registration_duplicate_student_cannot_be_created_with_another_request_or_separate_family() => RunCertificationScenarioAsync(async () =>
+	{
+		var offering = await CreateSpecialRegistrationOfferingAsync();
+		var first = SpecialRegistrationInput(offering.Id);
+		first.ParentRelationship = "father";
+		await _applicationAppService.StartDirectRegistrationAsync(first);
+		var duplicate = SpecialRegistrationInput(offering.Id);
+		duplicate.ParentRelationship = "mother";
+		duplicate.GuardianMobile = "9876543219";
+		duplicate.GuardianEmail = "different@example.com";
+		var review = await _applicationAppService.ReviewDirectRegistrationAsync(new()
+		{
+			AdmissionOfferingId = offering.Id, ApplicantName = " ASHA  Patel ", ApplicantDateOfBirth = duplicate.ApplicantDateOfBirth,
+			GuardianMobile = duplicate.GuardianMobile, GuardianEmail = duplicate.GuardianEmail!
+		});
+		review.PossibleDuplicate.ShouldBeTrue();
+		review.Matches.ShouldBeEmpty();
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(duplicate)))
+			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationDuplicateStudent);
+		duplicate.CreateSeparateFamily = true;
+		duplicate.SeparateFamilyReason = "Attempt separate family";
+		await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(duplicate));
+		(await WithUnitOfWorkAsync(() => _applicantRepository.FindAsync(duplicate.RequestId))).ShouldBeNull();
+	});
+
+	[Fact]
+	public Task Special_registration_duplicate_review_includes_an_existing_inquiry_in_the_same_cycle() => RunCertificationScenarioAsync(async () =>
+	{
+		var offering = await CreateSpecialRegistrationOfferingAsync(AdmissionTrack.Management, AdmissionEntryMode.Both);
+		var inquiry = await GetRequiredService<IAdmissionInquiryAppService>().CreateAsync(ManagedInquiryInput(offering));
+		var existing = await WithUnitOfWorkAsync(() => _applicantRepository.GetAsync(inquiry.ApplicantId!.Value));
+		var direct = SpecialRegistrationInput(offering.Id);
+		direct.ApplicantFirstName = existing.FirstName;
+		direct.ApplicantMiddleName = existing.MiddleName;
+		direct.ApplicantLastName = existing.LastName;
+		direct.ApplicantDateOfBirth = existing.DateOfBirth;
+		var review = await _applicationAppService.ReviewDirectRegistrationAsync(new()
+		{
+			AdmissionOfferingId = offering.Id, ApplicantName = string.Join(" ", new[] { existing.FirstName, existing.MiddleName, existing.LastName }.Where(part => !string.IsNullOrWhiteSpace(part))),
+			ApplicantDateOfBirth = existing.DateOfBirth, GuardianMobile = direct.GuardianMobile, GuardianEmail = direct.GuardianEmail!
+		});
+		review.PossibleDuplicate.ShouldBeTrue();
+		(await Should.ThrowAsync<BusinessException>(() => _applicationAppService.StartDirectRegistrationAsync(direct)))
+			.Code.ShouldBe(AdmissionErrorCodes.DirectRegistrationDuplicateStudent);
+		(await WithUnitOfWorkAsync(() => _applicantRepository.FindAsync(direct.RequestId))).ShouldBeNull();
 	});
 
 	[Theory]

@@ -32,6 +32,18 @@ The migration test isolates the provider and checks the snapshot, upgrade and ro
 Report executed, failed and skipped cases separately.
 A skipped fixture provides no evidence for that environment.
 
+### Staff history migrations
+
+Run `EmployeeFamilyMemberMigration_Tests`, `UserScopeAppService_BulkAssign_Tests` and `HolidayTypeApi_Tests` for removal and re-creation.
+Apply `AllowReaddingStaffAssignmentsAndHolidayTypes` after `AllowReaddingEmployeeFamilyContacts` before enabling re-creation.
+Deleted rows retain their audit history.
+Before downgrading either migration, check for repeated keys across **all** rows, including deleted ones.
+For the newer migration check `AppHolidayTypes(Name, TenantId)` and `AppEmployeeOrganizationAssignments(TenantId, EmployeeId, EducationMediumStageId)`.
+For the family migration check `AppEmployeeFamilyMembers(EmployeeId, RelationType)`.
+If any key repeats, stop the downgrade and use a forward fix.
+The older unique indexes cannot represent the history.
+Never purge or rewrite removed records to force a rollback.
+
 ### Reconcile opt-in coverage
 
 Capture the Application and HTTP runs with `--filter 'FullyQualifiedName~.HR.|Module=HR' --logger 'trx;LogFileName=hr.trx'`.
@@ -61,10 +73,23 @@ git diff --check
 Run `AttendanceRegisterBulkAdjustRequestValidator_Tests`, `AttendanceRegisterApi_Tests`, `TakeAttendanceApi_Tests` and `AttendanceImportLogsApi_Tests` together for attendance corrections.
 Verify that missing status cannot mark unrecorded staff present and that explicit punch preservation still accepts a remarks-only change.
 For imported punches, verify that edits outside the school date fail without altering either punch.
-The HR contract snapshot covers the three half-day previews, the self-service effective policy, payroll earning options and the grouped register's optional day details.
-Review each changed signature before updating its fingerprint.
+The [HR contract snapshot](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/HrEndpointContractSnapshotGuard_Tests.cs) reads effective MVC routes from the HTTP test host, including action-only routes and aliases.
+Review the HTTP methods, paths, parameter bindings and return types before updating its count or fingerprint.
+Keep internal HR application services out of MVC discovery with `[RemoteService(false)]` so callers must use the controller and its permission checks.
+Test success with a seeded target and verify persisted state after writes.
+For rejected requests assert the status and business error code or validation field.
+An injected database failure may deliberately return 500.
+In those tests require the exact response, confirm the selected command triggered the exception and verify rollback before retrying.
+When a foreign record may be concealed, require 403 or 404 with no record payload and verify that rejected writes left the original unchanged.
+Use a registered second school for cross-school requests.
+An unknown tenant can return an HTML 404 before the HR endpoint runs.
+[HrTestActors](../../../test/ShikshaMitra.HttpApi.Tests/HR/HrTestActors.cs) can create a separate school administrator with verified membership and school-wide scope.
+Keep host access checks separate.
 For salary slip tests that build payroll previews, create a synthetic tenant with a school address and configure payslip settings before seeding the payroll policy.
 The preview checks the tenant record even when a test only reads a draft.
+Run [SalarySlipAvailabilityApi_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/SalarySlipAvailabilityApi_Tests.cs) with finalized and paid slips.
+The issuing school can read the frozen document.
+The second school's administrator must receive HTTP 404 for the same employee and month on availability, slip details, PDF and both preview aliases.
 
 | Change area | First backend tests |
 |---|---|
@@ -77,7 +102,7 @@ The preview checks the tenant record even when a test only reads a draft.
 | Payroll preview, review, lock, or slips | `RunPayrollApi_Tests`, `SalarySlipApi_Tests`, `AttendanceImportLogsApi_Tests` |
 | Attendance and imports | `TakeAttendanceApi_Tests`, `AttendanceTrackingApi_Tests`, `AttendanceImportLogsApi_Tests`, `AttendancePolicyEvaluationApi_Tests` |
 | Leave policies and requests | `LeavePolicyApi_Tests`, `LeavePolicyAppService_Tests`, `LeaveManagementApi_Tests` |
-| Calendar events and holidays | `EventApi_Tests`, `HolidayApi_Tests`, `EventTypeApi_Tests`, `HolidayTypeApi_Tests`, `CalendarViewApi_Tests` |
+| Calendar events and holidays | `EventApi_Tests`, `HolidayApi_Tests`, `EventTypeApi_Tests`, `HolidayTypeApi_Tests`, `CalendarViewApi_Tests`, `CalendarAudienceReadApi_Tests`, `CalendarCommunicationApi_Tests` |
 | Policy rules and audit | `PolicyAggregateRequiredIds_Tests`, `HrPolicyAppService_Tests`, `PolicyReportRegression_Tests` |
 | Reports | `HrReportApi_Tests`, `PolicyReportRegression_Tests`, `EfCoreHrReportExportJobRepository_Tests` |
 
@@ -99,6 +124,8 @@ Keep stateful validation in the service when the result depends on current recor
 `EsiPolicyArchiveApi_Tests` covers that ordering, and `ProtectionMigrationApi_Tests` verifies the shared preview and apply validation returns the established payroll business error.
 `LeavePolicySafetyApi_Tests` checks missing academic years and missing nested assessments before the leave preview workflow starts.
 `EmployeeApplicationPublicApi_Tests` checks the maximum status-reason length against the persistence limit.
+For unsupported and oversized resumes, require HTTP 400 with `VALIDATION_ERROR` on the resume field.
+Check that the tenant's blob count is unchanged and the same invitation remains open for submission.
 `EmployeeApplicationFinalizationPostgres_Tests` uses an empty disposable loopback `PAYROLL_TEST_POSTGRES` database for the complete invitation and finalization workflow.
 Its invitation scenario pauses the first insert and verifies that a second school can invite the same address while a case-variant request in the first school waits.
 It checks the duplicate response and verifies one persisted application per school.
@@ -106,6 +133,8 @@ It checks the duplicate response and verifies one persisted application per scho
 ## PostgreSQL isolation
 
 Use a fresh disposable database on loopback for each fixture and each independent race scenario.
+For `PayslipCorrectionEvidenceApi_Tests`, run the two PostgreSQL methods separately with `PAYROLL_PAYSLIP_CORRECTION_EVIDENCE_TEST_POSTGRES` set to a different empty `payroll_tests_*` database for each run.
+Each method starts its own API host and creates its own schema.
 Check the fixture's database name guard and schema setup before connecting.
 Supply connection strings through the approved secret store.
 Never reuse a populated database, reset a school, or enable real email delivery.
@@ -134,10 +163,11 @@ The measured timing matrix covers sequential in-process requests and needs separ
 
 ### HR release checks
 
-The backend [workflow](../../../.github/workflows/deploy.yml) runs the security and HR release checks on each push to main.
-Staging migration and deployment require a separately authorized manual run on main after the checks pass.
+Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
+The [deployment workflow](../../../.github/workflows/deploy.yml) starts on pushes to main and can migrate and deploy to staging without waiting for those suites.
+See the [deployment regression gate](#deployment-regression-gate) for the difference between the current workflow and the test expectation.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
-Missing results, skipped tests and failures block deployment.
+The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
 Every run creates five new databases and leaves disposal to the owner of the instance.
@@ -272,7 +302,11 @@ The migration bridge accepts only the validated legacy baseline and verifies the
 The default leave-policy migration fails if duplicate active defaults already exist and then installs the tenant-and-academic-year uniqueness guard.
 
 Attendance time-only values are stored as a stable zero-offset wall clock.
-Payroll late-arrival grace comparisons must project persisted timestamps back to that clock before comparing shift start times.
+Payroll late-arrival grace comparisons use the recorded school clock when available.
+Historical records without a school clock use the UTC projection of the zero-offset wall clock.
+Run the AttendanceSchoolClockApi_Tests and LeaveManagementApi_Tests HTTP suites under both UTC and Asia/Kolkata.
+Verify the same arrival, penalty and date validation for clock-only, dated, offset and midnight-crossing punches.
+Verify that stale or ambiguous account links deny access to requests, balances, exports and cancellations.
 `PayrollLateArrivalOffset_Tests` covers zero, positive, and negative reader offsets at and immediately after the grace boundary; `RunPayrollApi_Tests` verifies the persisted PostgreSQL workflow and obsolete unlocked-row cleanup.
 Payroll overtime calculations use the canonical UTC wall-clock projection so the result cannot change with the host machine time zone or daylight-saving offset.
 `AttendanceRegisterAdjustmentMapper_Tests` and `PayrollRunItemPreview_Tests` are mandatory deployment tests for this contract.

@@ -165,57 +165,60 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Public_Submit_Should_Accept_Valid_Multipart_And_Reject_Duplicate_As_4xx()
+	public async Task Public_Submit_Should_Preserve_Calendar_Dates_And_Reject_Duplicate_Submission()
 	{
 		var invite = await CreateInviteAsync("valid-submit");
-		using var content = BuildMultipart(ValidPayload("valid-submit"), includeValidFiles: true);
+		var payload = JsonSerializer.SerializeToNode(ValidPayload("valid-submit"), JsonOptions)!;
+		var row = payload["workExperiences"]![0]!;
+		row["startDate"] = "2020-04-01T00:00:00+05:30";
+		row["endDate"] = "2023-03-31T23:30:00-07:00";
+		row["city"] = "Sector 1, Pune (East)";
+		row["state"] = new JsonObject { ["name"] = "Maharashtra", ["isoCode"] = "MH" };
+		using var content = BuildMultipart(payload, includeValidFiles: true);
 
 		var response = await CreateAnonymousClient()
 			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-		using var duplicateContent = BuildMultipart(ValidPayload("valid-submit-duplicate"));
+		var saved = await response.Content.ReadFromJsonAsync<EmployeeApplicationDto>(JsonOptions);
+		var experience = saved!.WorkExperiences[0];
+		experience.StartDate.ShouldBe(new DateTime(2020, 4, 1));
+		experience.EndDate.ShouldBe(new DateTime(2023, 3, 31));
+		experience.City.ShouldBe("Sector 1, Pune (East)");
+		experience.State!.IsoCode.ShouldBe("MH");
+		experience.Country.ShouldBeNull();
+
+		using var duplicateContent = BuildMultipart(payload, includeValidFiles: true);
 		var duplicateResponse = await CreateAnonymousClient()
 			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", duplicateContent);
 
-		((int)duplicateResponse.StatusCode).ShouldBeGreaterThanOrEqualTo(400);
-		((int)duplicateResponse.StatusCode).ShouldBeLessThan(500);
+		duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await duplicateResponse.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeApplicationAlreadySubmitted);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData("bad-upload", false, "allowed extensions")]
+	[InlineData("oversized-resume", true, "10MB")]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Public_Submit_Should_Return_4xx_For_Invalid_Upload()
+	public async Task Public_Submit_Should_Reject_Invalid_Resume_Without_Submitting(
+		string scenario, bool oversized, string expectedError)
 	{
-		var invite = await CreateInviteAsync("bad-upload");
-		using var content = BuildMultipart(ValidPayload("bad-upload"), includeInvalidResume: true);
+		var invite = await CreateInviteAsync(scenario);
+		using var client = CreateAnonymousClient();
+		var url = $"{PublicBaseUrl}/{invite.Token}";
+		var before = await Factory.TenantBlobCountAsync();
+		using var content = BuildMultipart(ValidPayload(scenario),
+			includeInvalidResume: !oversized, includeOversizedResume: oversized);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		using var response = await client.PostAsync($"{url}/submit", content);
 
-		((int)response.StatusCode).ShouldBeGreaterThanOrEqualTo(400);
-		((int)response.StatusCode).ShouldBeLessThan(500);
-	}
-
-	[Fact]
-	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Public_Submit_Should_Reject_Oversized_Resume_Without_Submitting()
-	{
-		var invite = await CreateInviteAsync("oversized-resume");
-		using var content = BuildMultipart(
-			ValidPayload("oversized-resume"),
-			includeOversizedResume: true);
-		var client = CreateAnonymousClient();
-
-		var response = await client.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
-
-		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		(await response.Content.ReadAsStringAsync()).ShouldContain("10MB");
-		var application = await client.GetFromJsonAsync<PublicEmployeeApplicationDto>(
-			$"{PublicBaseUrl}/{invite.Token}",
-			JsonOptions);
-		application.ShouldNotBeNull();
-		application!.IsSubmitted.ShouldBeFalse();
+		await response.ShouldRejectFieldsAsync("resume");
+		(await response.Content.ReadAsStringAsync()).ShouldContain(expectedError);
+		(await Factory.TenantBlobCountAsync()).ShouldBe(before);
+		var application = await client.GetFromJsonAsync<PublicEmployeeApplicationDto>(url, JsonOptions);
+		application!.Id.ShouldBe(invite.Application.Id);
+		application.IsSubmitted.ShouldBeFalse();
 		application.CanSubmit.ShouldBeTrue();
 	}
 

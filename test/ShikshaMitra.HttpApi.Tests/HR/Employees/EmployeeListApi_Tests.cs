@@ -135,10 +135,7 @@ public class EmployeeListApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]

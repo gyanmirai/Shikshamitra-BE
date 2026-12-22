@@ -66,8 +66,7 @@ public class PayrollCloseReconciliation_Tests
 					amount = 123, isEarning = false, reason = "Synthetic prior advance"
 				}));
 				var stale = await workflow.LockAsync(before.Id, employee.Id, month);
-				stale.IsSuccessStatusCode.ShouldBeFalse();
-				(await stale.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollPreviewStale);
+				await stale.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 			}
 
 			var preview = await workflow.CalculateAsync(month);
@@ -145,8 +144,7 @@ public class PayrollCloseReconciliation_Tests
 		}
 		else
 		{
-			other.IsSuccessStatusCode.ShouldBeFalse();
-			(await other.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollAlreadyLocked);
+			await other.ShouldRejectAsync(HRErrorCodes.PayrollAlreadyLocked);
 			(await api.GetAsync($"{url}/locks/{competitor}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		}
 	}

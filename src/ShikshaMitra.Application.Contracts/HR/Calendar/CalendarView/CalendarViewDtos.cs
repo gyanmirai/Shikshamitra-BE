@@ -44,6 +44,7 @@ public class CalendarViewItemDto
 	public string Title { get; set; } = string.Empty;
 
 	public CalendarItemType CalendarItemType { get; set; }
+	public bool IsMeeting { get; set; }
 	public string Color { get; set; } = string.Empty;
 
 	public string TypeName { get; set; } = string.Empty;

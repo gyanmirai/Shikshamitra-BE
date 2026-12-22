@@ -58,15 +58,17 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			};
 			var assignment = await AssignAsync(employee.Id, proposal);
 			var firstDay = Enumerable.Range(0, 7).Select(i => start.AddDays(i)).First(x => x.DayOfWeek == DayOfWeek.Monday);
+			// The seeded academic year can be historical. A verified administrator can record backdated leave.
+			using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 			var (created, duplicate) = await RaceAsync("INSERT INTO \"AppEmployeeLeaves\"",
-				() => SubmitAsync(employee.Id, firstDay), () => SubmitAsync(employee.Id, firstDay));
+				() => SubmitAsync(admin, employee.Id, firstDay), () => SubmitAsync(admin, employee.Id, firstDay));
 			var first = await ReadCreatedAsync(created);
 			await ExpectErrorAsync(duplicate, HRErrorCodes.LeaveOverlap);
-			var second = await ReadCreatedAsync(await SubmitAsync(employee.Id, firstDay.AddDays(1)));
+			var second = await ReadCreatedAsync(await SubmitAsync(admin, employee.Id, firstDay.AddDays(1)));
 			var url = $"{Leaves}/balances?academicYearId={YearId}&employeeId={employee.Id}";
-			using var manager = await VerifyScopeAsync(employee.Id, url, services);
+			using var manager = await VerifyScopeAsync(employee.Id, url, services, admin);
 			var (approved, competing) = await RaceAsync("UPDATE \"AppEmployeeLeaves\"",
-				() => ApproveAsync(manager, first.Id), () => ApproveAsync(Client, second.Id));
+				() => ApproveAsync(manager, first.Id), () => ApproveAsync(admin, second.Id));
 			approved.StatusCode.ShouldBe(HttpStatusCode.OK, await approved.Content.ReadAsStringAsync());
 			await ExpectErrorAsync(competing, HRErrorCodes.LeaveInsufficientBalance);
 
@@ -78,12 +80,13 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			await VerifyProposalAsync(proposal, assignment, start);
 		}
 
-		private async Task<HttpClient> VerifyScopeAsync(Guid employeeId, string url, IServiceProvider services)
+		private async Task<HttpClient> VerifyScopeAsync(Guid employeeId, string url, IServiceProvider services, HttpClient admin)
 		{
-			using var otherTenant = Factory.CreateClient();
-			otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+			var before = await admin.GetStringAsync(url);
+			using var otherTenant = await Factory.CreateOtherSchoolAdminAsync();
 			using var foreign = await otherTenant.GetAsync(url);
-			foreign.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden);
+			await foreign.ShouldDenyWithoutDataAsync("remainingDays");
+			(await admin.GetStringAsync(url)).ShouldBe(before);
 
 			var manager = await EmployeeTestHelper.CreateEmployeeAsync(Client, "LeaveManager");
 			var actor = CreateClientAs(manager.UserId!.Value);
@@ -147,7 +150,7 @@ public class LeaveRequestConcurrencyPostgres_Tests
 				throw new InvalidOperationException($"Request exited before the database barrier: {await (await response).Content.ReadAsStringAsync()}");
 		}
 
-		private async Task<HttpResponseMessage> SubmitAsync(Guid employeeId, DateTime date)
+		private async Task<HttpResponseMessage> SubmitAsync(HttpClient admin, Guid employeeId, DateTime date)
 		{
 			using var form = new MultipartFormDataContent();
 			form.Add(new StringContent(employeeId.ToString()), "forEmployeeId");
@@ -155,7 +158,7 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "startDate");
 			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "endDate");
 			form.Add(new StringContent("Concurrent leave submission"), "reason");
-			return await Client.PostAsync($"{Leaves}?academicYearId={YearId}", form);
+			return await admin.PostAsync($"{Leaves}?academicYearId={YearId}", form);
 		}
 
 		private Task<HttpResponseMessage> ApproveAsync(HttpClient client, Guid id) =>

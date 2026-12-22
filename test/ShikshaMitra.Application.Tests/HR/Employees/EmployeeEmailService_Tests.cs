@@ -2,7 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Linq;
+using Microsoft.Extensions.Logging;
 using NSubstitute;
 using ShikshaMitra.Common;
 using Shouldly;
@@ -30,10 +31,11 @@ public class EmployeeEmailService_Tests
 		var sender = Substitute.For<IEmailSender>();
 		var tenant = Substitute.For<ICurrentTenant>();
 		tenant.Id.Returns(Guid.NewGuid());
-		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
+		var service = new EmployeeEmailService(sender,
 			new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["App:ClientUrl"] = "https://school.example" }).Build(),
 			tenant, Substitute.For<ITenantStore>());
-		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Synthetic teacher", new EmployeeAccountSetup(Guid.NewGuid(), tenant.Id, "synthetic", "synthetic-only"));
+		await Should.ThrowAsync<InvalidOperationException>(() =>
+			service.SendWelcomeEmailAsync("teacher@example.invalid", "Synthetic teacher", new EmployeeAccountSetup(Guid.NewGuid(), tenant.Id, "synthetic", "synthetic-only")));
 		sender.ReceivedCalls().ShouldBeEmpty();
 	}
 
@@ -42,7 +44,7 @@ public class EmployeeEmailService_Tests
 	{
 		var sender = Substitute.For<IEmailSender>();
 		var tenants = Substitute.For<ITenantStore>();
-		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
+		var service = new EmployeeEmailService(sender,
 			new ConfigurationBuilder().Build(), Substitute.For<ICurrentTenant>(), tenants);
 		await service.SendWelcomeEmailAsync("", "Synthetic teacher", new EmployeeAccountSetup(Guid.NewGuid(), Guid.NewGuid(), "synthetic", "synthetic-only"));
 		sender.ReceivedCalls().ShouldBeEmpty();
@@ -68,6 +70,39 @@ public class EmployeeEmailService_Tests
 		=> Should.Throw<InvalidOperationException>(() => EmployeeWelcomeEmailLink.Build(root, "DDVS"));
 
 	[Fact]
+	public async Task Provider_failure_and_subsequent_submission_log_only_safe_outcomes_for_the_same_staff()
+	{
+		var id = Guid.NewGuid();
+		var sender = Substitute.For<IEmailSender>();
+		var logger = Substitute.For<ILogger<EmployeeEmailService>>();
+		var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["App:ClientUrl"] = "https://school.example/"
+		}).Build();
+		var tenant = Substitute.For<ICurrentTenant>();
+		var tenantId = Guid.NewGuid();
+		tenant.Id.Returns(tenantId);
+		var tenants = Substitute.For<ITenantStore>();
+		tenants.FindAsync(tenantId).Returns(new TenantConfiguration(tenantId, "Synthetic school"));
+		var service = new EmployeeEmailService(sender, config, tenant, tenants);
+		var setup = new EmployeeAccountSetup(Guid.NewGuid(), tenantId, "synthetic", "synthetic-only");
+		sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), true, Arg.Any<AdditionalEmailSendingArgs>())
+			.Returns(Task.FromException(new InvalidOperationException("private provider message")), Task.CompletedTask);
+
+		await service.SendAfterCommitAsync(logger, id, "synthetic@example.invalid", "Private teacher", setup);
+		await service.SendAfterCommitAsync(logger, id, "synthetic@example.invalid", "Private teacher", setup);
+
+		var entries = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
+			.Select(call => call.GetArguments()).ToList();
+		entries.Count.ShouldBe(2);
+		entries[0][0].ShouldBe(LogLevel.Error);
+		entries[0][2]!.ToString()!.ShouldBe($"Welcome email failed for staff {id} (InvalidOperationException). Use Forgot password for recovery.");
+		entries[1][0].ShouldBe(LogLevel.Information);
+		entries[1][2]!.ToString()!.ShouldBe($"Welcome email submitted for staff {id}.");
+		entries.ShouldAllBe(entry => entry[3] == null);
+	}
+
+	[Fact]
 	public async Task Renders_single_use_fragment_link_and_login_recovery_without_emailing_a_password()
 	{
 		var sender = Substitute.For<IEmailSender>();
@@ -80,7 +115,7 @@ public class EmployeeEmailService_Tests
 		{
 			["App:ClientUrl"] = "https://school.example/"
 		}).Build();
-		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance, config, tenant, tenantStore);
+		var service = new EmployeeEmailService(sender, config, tenant, tenantStore);
 		string? body = null;
 		sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Do<string>(value => body = value), true, Arg.Any<AdditionalEmailSendingArgs>())
 			.Returns(Task.CompletedTask);
@@ -113,10 +148,10 @@ public class EmployeeEmailService_Tests
 		var tenant = Substitute.For<ICurrentTenant>();
 		if (!host) tenant.Id.Returns(Guid.NewGuid());
 		var tenants = Substitute.For<ITenantStore>();
-		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
+		var service = new EmployeeEmailService(sender,
 			new ConfigurationBuilder().Build(), tenant, tenants);
-		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Teacher",
-			new EmployeeAccountSetup(Guid.NewGuid(), Guid.NewGuid(), "synthetic", "synthetic-only"));
+		await Should.ThrowAsync<InvalidOperationException>(() =>
+			service.SendWelcomeEmailAsync("teacher@example.invalid", "Teacher", new EmployeeAccountSetup(Guid.NewGuid(), Guid.NewGuid(), "synthetic", "synthetic-only")));
 		tenants.ReceivedCalls().ShouldBeEmpty();
 		sender.ReceivedCalls().ShouldBeEmpty();
 	}

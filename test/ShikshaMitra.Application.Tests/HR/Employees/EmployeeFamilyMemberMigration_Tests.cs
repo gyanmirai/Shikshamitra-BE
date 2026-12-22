@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -62,27 +63,67 @@ public class EmployeeFamilyMemberMigration_Tests
 		Execute(connection, $"CREATE UNIQUE INDEX \"{IndexName}\" ON \"AppEmployeeFamilyMembers\" (\"EmployeeId\", \"RelationType\");");
 		Execute(connection, "INSERT INTO \"AppEmployeeFamilyMembers\" VALUES ('removed', 'synthetic-staff', 1, true);");
 
-		var commands = db.GetService<IMigrationsSqlGenerator>().Generate(
-			new AllowReaddingEmployeeFamilyContacts().UpOperations, db.GetService<IDesignTimeModel>().Model);
-		using (var transaction = connection.BeginTransaction())
-		{
-			foreach (var command in commands)
-			{
-				using var sql = connection.CreateCommand();
-				sql.Transaction = transaction;
-				sql.CommandText = command.CommandText;
-				sql.ExecuteNonQuery();
-			}
-			transaction.Commit();
-		}
+		var migration = new AllowReaddingEmployeeFamilyContacts();
+		Apply(db, connection, migration.UpOperations);
 
 		Execute(connection, "INSERT INTO \"AppEmployeeFamilyMembers\" VALUES ('current', 'synthetic-staff', 1, false);");
+		Should.Throw<SqliteException>(() => Apply(db, connection, migration.DownOperations)).SqliteErrorCode.ShouldBe(19);
 		var error = Should.Throw<SqliteException>(() => Execute(connection,
 			"INSERT INTO \"AppEmployeeFamilyMembers\" VALUES ('duplicate', 'synthetic-staff', 1, false);"));
 		error.SqliteErrorCode.ShouldBe(19);
 		using var count = connection.CreateCommand();
 		count.CommandText = "SELECT COUNT(*) FROM \"AppEmployeeFamilyMembers\"";
 		count.ExecuteScalar().ShouldBe(2L);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	[Trait("Category", "OfflineMigrationModel")]
+	public void Recreated_staff_links_and_holiday_names_preserve_history_and_block_unsafe_downgrade(bool staffLink)
+	{
+		ShikshaMitraEfCoreEntityExtensionMappings.Configure();
+		using var db = CreateOfflineContext();
+		using var connection = new SqliteConnection("Data Source=:memory:");
+		connection.Open();
+		Execute(connection, """
+			CREATE TABLE "AppHolidayTypes" ("TenantId" TEXT, "Name" TEXT, "NormalizedName" TEXT, "IsDeleted" BOOLEAN);
+			CREATE UNIQUE INDEX "UX_HolidayType_Name" ON "AppHolidayTypes" ("TenantId", "NormalizedName") WHERE "IsDeleted" = false;
+			CREATE UNIQUE INDEX "IX_AppHolidayTypes_Name_TenantId" ON "AppHolidayTypes" ("Name", "TenantId");
+			CREATE TABLE "AppEmployeeOrganizationAssignments" ("TenantId" TEXT, "EmployeeId" TEXT, "EducationMediumStageId" TEXT, "IsDeleted" BOOLEAN);
+			CREATE UNIQUE INDEX "IX_EmployeeOrganizationAssignments_Tenant_Employee_Stage_Unique"
+				ON "AppEmployeeOrganizationAssignments" ("TenantId", "EmployeeId", "EducationMediumStageId");
+			INSERT INTO "AppHolidayTypes" VALUES ('a', 'Trip', 'TRIP', true);
+			INSERT INTO "AppEmployeeOrganizationAssignments" VALUES ('a', 'teacher', 'stage', true);
+			""");
+		var migration = new AllowReaddingStaffAssignmentsAndHolidayTypes();
+		Apply(db, connection, migration.UpOperations);
+		Apply(db, connection, migration.DownOperations);
+		Apply(db, connection, migration.UpOperations);
+
+		var table = staffLink ? "AppEmployeeOrganizationAssignments" : "AppHolidayTypes";
+		var values = staffLink ? "'teacher', 'stage'" : "'Trip', 'TRIP'";
+		Execute(connection, $"INSERT INTO {table} VALUES ('a', {values}, false), ('b', {values}, false);");
+		Should.Throw<SqliteException>(() => Apply(db, connection, migration.DownOperations)).SqliteErrorCode.ShouldBe(19);
+		Should.Throw<SqliteException>(() => Execute(connection,
+			$"INSERT INTO {table} VALUES ('a', {values}, false);")).SqliteErrorCode.ShouldBe(19);
+		using var count = connection.CreateCommand();
+		count.CommandText = $"SELECT COUNT(*) FROM {table}";
+		count.ExecuteScalar().ShouldBe(3L);
+	}
+
+	private static void Apply(ShikshaMitraDbContext db, SqliteConnection connection, IReadOnlyList<MigrationOperation> operations)
+	{
+		var commands = db.GetService<IMigrationsSqlGenerator>().Generate(operations, db.GetService<IDesignTimeModel>().Model);
+		using var transaction = connection.BeginTransaction();
+		foreach (var command in commands)
+		{
+			using var sql = connection.CreateCommand();
+			sql.Transaction = transaction;
+			sql.CommandText = command.CommandText;
+			sql.ExecuteNonQuery();
+		}
+		transaction.Commit();
 	}
 
 	private static ShikshaMitraDbContext CreateOfflineContext() => new(

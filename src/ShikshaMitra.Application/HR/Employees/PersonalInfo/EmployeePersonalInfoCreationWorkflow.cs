@@ -94,7 +94,7 @@ public partial class EmployeePersonalInfoCreationWorkflow(
 		{
 			if (userAccount != null)
 			{
-				await userAccountCreator.DeleteAfterEmployeeCreationFailureAsync(userAccount.User, contact.Email);
+				await userAccountCreator.DeleteAfterEmployeeCreationFailureAsync(userAccount.User);
 			}
 			throw;
 		}

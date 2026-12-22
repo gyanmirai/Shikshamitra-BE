@@ -31,6 +31,11 @@ Deferred staff-creation effects restore the tenant captured when the callback wa
 Missing or invalid configuration or an unresolved tenant school code stops delivery and logs the failure.
 The login URL contains no password or login credentials.
 Sending the welcome email does not activate staff.
+The creation flows log the staff ID and submission outcome without the recipient, setup token or provider error text.
+Submission means the configured sender accepted the request.
+It does not establish inbox delivery.
+If submission fails, keep the committed account and use Forgot password with the correct school code and registered email.
+Do not repeat staff creation to retry delivery.
 
 TL;DR: use this page to understand how HR actions move through employees, attendance, leave, policies, payroll, and reports.
 Each workflow points to the API and testing pages that validate it.

@@ -43,7 +43,7 @@ public partial class EmployeeApplicationAppService
 				employeeId,
 				bplCardNo: null,
 				personWithDisability: additionalInfo!.PersonWithDisability,
-				secondLanguage: additionalInfo.SecondLanguage,
+				secondLanguage: additionalInfo.SecondLanguage?.Trim(),
 				libraryMember: additionalInfo.IsLibraryMember,
 				transportMember: additionalInfo.IsTransportMember));
 			return;
@@ -52,7 +52,7 @@ public partial class EmployeeApplicationAppService
 		existingDetails.Update(
 			bplCardNo: existingDetails.BplCardNo,
 			personWithDisability: additionalInfo!.PersonWithDisability,
-			secondLanguage: additionalInfo.SecondLanguage,
+			secondLanguage: additionalInfo.SecondLanguage?.Trim(),
 			libraryMember: additionalInfo.IsLibraryMember,
 			transportMember: additionalInfo.IsTransportMember);
 		await additionalDetailsRepository.UpdateAsync(existingDetails);
@@ -62,18 +62,18 @@ public partial class EmployeeApplicationAppService
 		input == null || IsEmptyFamilyMember(input)
 			? null
 			: new ContactDetails(
-				name: input.Name,
-				occupation: input.Occupation,
-				contactNo: input.MobileNo,
-				address1: input.Address1,
-				address2: input.Address2,
-				address3: input.Address3,
-				city: input.City,
-				stateName: input.State?.Name,
-				stateIsoCode: input.State?.IsoCode,
-				countryName: input.Country?.Name,
-				countryIsoCode: input.Country?.IsoCode,
-				pinCode: input.Pincode);
+				name: input.Name?.Trim(),
+				occupation: input.Occupation?.Trim(),
+				contactNo: input.MobileNo?.Trim(),
+				address1: input.Address1?.Trim(),
+				address2: input.Address2?.Trim(),
+				address3: input.Address3?.Trim(),
+				city: input.City?.Trim(),
+				stateName: input.State?.Name?.Trim(),
+				stateIsoCode: input.State?.IsoCode?.Trim(),
+				countryName: input.Country?.Name?.Trim(),
+				countryIsoCode: input.Country?.IsoCode?.Trim(),
+				pinCode: input.Pincode?.Trim());
 
 	private static bool HasFamilyInfo(EmployeeApplicationFamilyInfoDto? input) =>
 		input != null &&

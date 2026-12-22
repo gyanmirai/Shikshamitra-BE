@@ -13,8 +13,8 @@ public class EmployeeStatusChangedEventHandler(
 	public Task HandleEventAsync(EmployeeStatusChangedEto eventData)
 	{
 		logger.LogInformation(
-			"Staff status changed: EmployeeId={EmployeeId}, {Previous} -> {Current}, ChangeReason={ChangeReason}",
-			eventData.EmployeeId, eventData.PreviousStatus, eventData.CurrentStatus, eventData.ChangeReason);
+			"Staff status changed for {EmployeeId} from {Previous} to {Current}.",
+			eventData.EmployeeId, eventData.PreviousStatus, eventData.CurrentStatus);
 
 		return Task.CompletedTask;
 	}

@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
-using ShikshaMitra.Application.Contracts.Groups;
+using System.Linq;
 using ShikshaMitra.Application.Contracts.HR.Calendar.CalendarView;
 using ShikshaMitra.HR.Calendar;
 using ShikshaMitra.HR.Calendar.EventTypes;
@@ -23,8 +23,7 @@ public class CalendarItemDetailsService(
 	IHolidayRepository holidayRepository,
 	IRepository<EventType, Guid> eventTypeRepository,
 	IHolidayTypeRepository holidayTypeRepository,
-	CalendarViewVisibilityService visibilityService,
-	IGroupAppService groupAppService) : ApplicationService, ITransientDependency
+	CalendarViewVisibilityService visibilityService) : ApplicationService, ITransientDependency
 {
 	public async Task<CalendarItemDetailsDto> GetItemDetailsAsync(Guid itemId)
 	{
@@ -70,7 +69,7 @@ public class CalendarItemDetailsService(
 				StartTime = eventEntity.StartTime,
 				EndTime = eventEntity.EndTime
 			},
-			AudienceCount = await CountAudienceMembersAsync(eventEntity.AudienceIds),
+			AudienceCount = eventEntity.AudienceIds.Distinct().Count(),
 			EventType = eventType != null ? new EventTypeDto
 			{
 				Id = eventType.Id,
@@ -101,7 +100,7 @@ public class CalendarItemDetailsService(
 			Title = holiday.HolidayName,
 			Date = ToDateTimeOffset(holiday.StartDate),
 			Time = null,
-			AudienceCount = await CountAudienceMembersAsync(holiday.AudienceIds),
+			AudienceCount = holiday.AudienceIds.Distinct().Count(),
 			HolidayType = holidayType != null ? new HolidayTypeDto
 			{
 				Id = holidayType.Id,
@@ -113,23 +112,6 @@ public class CalendarItemDetailsService(
 			Venue = null,
 			Description = holiday.Description
 		};
-	}
-
-	private async Task<int> CountAudienceMembersAsync(IEnumerable<Guid> audienceIds)
-	{
-		var audienceCount = 0;
-		foreach (var audienceId in audienceIds)
-		{
-			try
-			{
-				audienceCount += await groupAppService.GetGroupMemberCountAsync(audienceId);
-			}
-			catch
-			{
-			}
-		}
-
-		return audienceCount;
 	}
 
 	private DateTimeOffset CurrentInstant() =>

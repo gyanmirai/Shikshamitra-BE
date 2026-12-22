@@ -173,11 +173,13 @@ public partial class CompensationRevisionApi_Tests
 		{
 			SourceRevisionId = source.Id, EffectiveMonth = input.EffectiveMonth, PreviewToken = preview.Preview.PreviewToken
 		}, JsonOptions);
-		apply.IsSuccessStatusCode.ShouldBeFalse();
-		((int)apply.StatusCode).ShouldBeLessThan(500);
-		var payload = await apply.Content.ReadAsStringAsync();
-		payload.ShouldContain(scenario == "missing-snapshot" ? "ProtectionMigrationSnapshotRequired" :
-			scenario == "locked-payroll" ? "CompensationRevisionLockedPayroll" : "CompensationSaveConflict");
+		var (code, status) = scenario switch
+		{
+			"missing-snapshot" => ("HR:Payroll:ProtectionMigrationSnapshotRequired", HttpStatusCode.BadRequest),
+			"locked-payroll" => ("HR:Payroll:CompensationRevisionLockedPayroll", HttpStatusCode.BadRequest),
+			_ => ("HR:Payroll:CompensationSaveConflict", HttpStatusCode.Conflict)
+		};
+		await apply.ShouldRejectAsync(code, status);
 		var history = await Client.GetFromJsonAsync<CompensationRevisionListDto>($"/api/payroll/employees/{employeeId}/compensation", JsonOptions);
 		history!.Items.Count.ShouldBe(scenario == "stale-source" ? 2 : 1);
 	}

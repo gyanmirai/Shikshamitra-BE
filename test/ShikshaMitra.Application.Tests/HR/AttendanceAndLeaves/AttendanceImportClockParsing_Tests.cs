@@ -1,6 +1,7 @@
 using System;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using Shouldly;
+using Volo.Abp;
 using Xunit;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
@@ -11,11 +12,34 @@ public class AttendanceImportClockParsing_Tests
 	private static readonly DateTimeOffset LegacyArrival = new(2026, 1, 15, 8, 35, 0, TimeSpan.Zero);
 
 	[Fact]
+	public void Workbook_punches_accept_clock_cells_and_reject_durations_outside_one_day()
+	{
+		var clock = new TimeSpan(8, 35, 0);
+		AttendanceImportCellParser.TryParseTime(clock, AttendanceDate, out var time).ShouldBeTrue();
+		time.ShouldBe(clock);
+		AttendanceImportCellParser.TryParseTime(DateTime.FromOADate(0).Add(clock), AttendanceDate, out time).ShouldBeTrue();
+		time.ShouldBe(clock);
+		AttendanceImportCellParser.TryParseTime(TimeSpan.FromDays(1), AttendanceDate, out _).ShouldBeFalse();
+		AttendanceImportCellParser.TryParseTime("-01:00", AttendanceDate, out _).ShouldBeFalse();
+	}
+
+	[Fact]
 	public void File_clock_keeps_the_same_legacy_wall_time_on_every_host()
 	{
 		var arrival = AttendanceImportCellParser.CombineDateAndTime(AttendanceDate, new TimeSpan(8, 35, 0));
 		arrival.ShouldBe(LegacyArrival);
 		arrival.Offset.ShouldBe(TimeSpan.Zero);
+	}
+
+	[Theory]
+	[InlineData("-01:00")]
+	[InlineData("1.01:00:00")]
+	public void Integration_and_log_import_reject_durations_as_business_errors(string value)
+	{
+		Should.Throw<BusinessException>(() => AttendanceIntegrationRunParsing.NormalizeNullableOffset(value, AttendanceDate))
+			.Code.ShouldBe(HRErrorCodes.AttendancePolicyEvaluationInvalidPunches);
+		Should.Throw<BusinessException>(() => AttendanceImportSaveEntryParsing.NormalizeTimeForSave(value, AttendanceDate))
+			.Code.ShouldBe(HRErrorCodes.AttendanceImportRowMismatch);
 	}
 
 	[Theory]

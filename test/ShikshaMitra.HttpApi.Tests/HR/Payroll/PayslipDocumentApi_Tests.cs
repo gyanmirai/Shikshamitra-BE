@@ -175,7 +175,7 @@ public class PayslipDocumentApi_Tests
 		corrected.Status.ShouldBe("Paid");
 		Convert.ToHexString(SHA256.HashData(await client.GetByteArrayAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf"))).ShouldBe(issued.Sha256);
 		var oldSend = await client.PostAsJsonAsync("/api/payroll/payslip-deliveries", new SendPayslipDto { DocumentId = issued.Id, IdempotencyKey = Guid.NewGuid() }, json);
-		oldSend.IsSuccessStatusCode.ShouldBeFalse();
+		await oldSend.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		factory.FailEmail = true;
 		var resendResponse = await client.PostAsJsonAsync("/api/payroll/payslip-deliveries", new SendPayslipDto { DocumentId = replacement.Id, IdempotencyKey = Guid.NewGuid() }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(resendResponse);
@@ -218,16 +218,19 @@ public class PayslipDocumentApi_Tests
 		(await denied.PostAsJsonAsync("/api/payroll/payslip-documents/payment", payment, json)).StatusCode.ShouldBe(System.Net.HttpStatusCode.Forbidden);
 		(await denied.PostAsJsonAsync("/api/payroll/payslip-documents/replace-facts", correction, json)).StatusCode.ShouldBe(System.Net.HttpStatusCode.Forbidden);
 		(await denied.PutAsJsonAsync(settingsUrl, settings, json)).StatusCode.ShouldBe(System.Net.HttpStatusCode.Forbidden);
-		using var otherTenant = factory.CreateClient();
-		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
-		(await otherTenant.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf")).IsSuccessStatusCode.ShouldBeFalse();
-		(await otherTenant.GetAsync(historyUrl)).IsSuccessStatusCode.ShouldBeFalse();
+		using var host = factory.CreateClient();
+		host.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
+		await host.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf").ShouldDenyWithoutDataAsync("%PDF-");
+		await host.GetAsync(historyUrl).ShouldDenyWithoutDataAsync("documentId");
+		using var otherTenant = await factory.CreateOtherSchoolAdminAsync();
+		await otherTenant.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf").ShouldDenyWithoutDataAsync("%PDF-");
+		await otherTenant.GetAsync(historyUrl).ShouldDenyWithoutDataAsync("documentId");
 		using var outsideScope = factory.CreateClient();
 		outsideScope.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
 		outsideScope.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
-		(await outsideScope.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf")).IsSuccessStatusCode.ShouldBeFalse();
+		await outsideScope.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf").ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, System.Net.HttpStatusCode.Forbidden);
 		using var anonymous = factory.CreateClient();
 		anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
-		(await anonymous.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf")).IsSuccessStatusCode.ShouldBeFalse();
+		(await anonymous.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf")).StatusCode.ShouldBe(System.Net.HttpStatusCode.Unauthorized);
 	}
 }

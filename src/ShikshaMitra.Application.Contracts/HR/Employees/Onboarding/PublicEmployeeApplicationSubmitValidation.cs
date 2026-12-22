@@ -25,11 +25,19 @@ public static partial class PublicEmployeeApplicationSubmitValidation
 		}
 
 		ValidatePersonalInfo(input.PersonalInfo, currentDate, results);
-		ValidateFamilyInfo(input.FamilyInfo, results);
-		ValidateAdditionalInfo(input.AdditionalInfo, results);
+		ValidateProfileDetails(input.FamilyInfo, input.AdditionalInfo, results);
 		ValidateWorkExperiences(input.WorkExperiences, currentDate, results);
 
 		return results;
+	}
+
+	public static void ValidateProfileDetails(
+		EmployeeApplicationFamilyInfoDto? familyInfo,
+		EmployeeApplicationAdditionalInfoDto? additionalInfo,
+		List<ValidationResult> results)
+	{
+		ValidateFamilyInfo(familyInfo, results);
+		ValidateAdditionalInfo(additionalInfo, results);
 	}
 
 	private static void RequiredEnum(

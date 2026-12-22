@@ -63,12 +63,19 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		empty.Items.ShouldBeEmpty();
 		empty.Readiness.LockedCount.ShouldBe(0);
 		(await GetAndReadAsync<RunPayrollResponse>(route + "&rowsOnly=true")).RegisterRows!.ShouldBeEmpty();
-		using var anonymous = Factory.CreateClient();
-		anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
-		using var fullDenied = await anonymous.GetAsync(route);
-		using var denied = await anonymous.GetAsync(route + "&rowsOnly=true");
-		denied.StatusCode.ShouldBe(fullDenied.StatusCode);
-		denied.IsSuccessStatusCode.ShouldBeFalse();
+		using var anonymous = CreateAnonymousClient();
+		using var unauthorized = Factory.CreateClient();
+		// The synthetic permission checker grants every named policy unless constrained explicitly.
+		anonymous.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
+		unauthorized.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
+		foreach (var endpoint in new[] { route, route + "&rowsOnly=true" })
+		{
+			using var challenge = await anonymous.GetAsync(endpoint);
+			challenge.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+			using var denied = await unauthorized.GetAsync(endpoint);
+			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			await denied.ShouldDenyWithoutDataAsync("registerRows");
+		}
 
 		var staffIds = new List<Guid>();
 		using var services = Factory.Services.CreateScope();
@@ -586,9 +593,9 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		empty.Readiness!.EmployeeCount.ShouldBe(first.Readiness!.EmployeeCount);
 		first.Readiness.EmployeeCount.ShouldBe(run.EmployeeCount);
 		(await StartAsync("2026-07")).Id.ShouldBe(run.Id);
-		using var otherTenant = Factory.CreateClient();
-		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await otherTenant.GetAsync($"{Previews}/{run.Id}")).StatusCode.ShouldNotBe(HttpStatusCode.OK);
+		using var otherTenant = await Factory.CreateOtherSchoolAdminAsync();
+		using var foreign = await otherTenant.GetAsync($"{Previews}/{run.Id}");
+		await foreign.ShouldDenyWithoutDataAsync("employeeCount");
 	}
 
 	[PayrollPostgresFact]
@@ -645,7 +652,8 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		};
 
 		factory.Barrier.FailNextCommand("INSERT INTO \"HR_AuditEvents\"");
-		(await Client.PostAsJsonAsync(reviews, command)).IsSuccessStatusCode.ShouldBeFalse();
+		(await Client.PostAsJsonAsync(reviews, command)).StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+		factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		(await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{original.Id}/employees"))
 			.Items.Single(x => x.EmployeeId == staff.EmployeeId).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
 		(await GetAndReadAsync<PagedResultDto<HrAuditEventDto>>(activity)).TotalCount.ShouldBe(0);

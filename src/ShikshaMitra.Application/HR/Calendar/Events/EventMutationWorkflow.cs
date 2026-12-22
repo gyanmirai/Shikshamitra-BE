@@ -16,6 +16,7 @@ namespace ShikshaMitra.Application.HR.Calendar.Events;
 [RemoteService(false)]
 public class EventMutationWorkflow(
 	IEventRepository eventRepository,
+	EventReadService eventReadService,
 	IRepository<EventType, Guid> eventTypeRepository,
 	ICommunicationSettingsLock settingsLock)
 	: ApplicationService, ITransientDependency
@@ -39,7 +40,7 @@ public class EventMutationWorkflow(
 	public virtual async Task<EventDto> UpdateAsync(Guid id, CreateUpdateEventDto input)
 	{
 		await AcquireTypeLockAsync();
-		var entity = await eventRepository.GetAsync(id);
+		var entity = await eventReadService.GetVisibleEntityAsync(id);
 		var eventType = await SelectEventTypeAsync(input.EventTypeId, entity.EventTypeId);
 
 		UpdateEvent(entity, input, eventType);

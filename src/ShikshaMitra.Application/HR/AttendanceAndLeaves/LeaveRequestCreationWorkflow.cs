@@ -64,7 +64,7 @@ public class LeaveRequestCreationWorkflow(
 			LeaveShiftCoverageService.EnsureConfirmationFields(input, date);
 			approvedWindow = await shiftCoverage.ResolveAsync(targetEmployeeId, date, shiftHalf.Value);
 			LeaveShiftCoverageService.Confirm(approvedWindow, input, date);
-			enforceEmployeeTimingRules = selfService || targetEmployeeId == await leaveActorAccessService.FindMarkedSelfEmployeeIdAsync();
+			enforceEmployeeTimingRules = selfService || targetEmployeeId == await leaveActorAccessService.FindSelfEmployeeIdAsync();
 		}
 		else
 		{

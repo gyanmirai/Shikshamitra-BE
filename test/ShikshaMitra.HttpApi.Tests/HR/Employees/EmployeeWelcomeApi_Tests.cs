@@ -40,6 +40,8 @@ public class EmployeeWelcomeApi_Tests(EmployeeWelcomeApi_Tests.WelcomeFactory fa
 	{
 		factory.Welcome.ClearReceivedCalls();
 		factory.Reset.ClearReceivedCalls();
+		factory.Welcome.SendWelcomeEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<EmployeeAccountSetup>())
+			.Returns(useRecovery ? Task.FromException(new InvalidOperationException("Synthetic sender failure")) : Task.CompletedTask);
 		await new Scenario(factory).RunAsync(useRecovery);
 	}
 
@@ -73,6 +75,8 @@ public class EmployeeWelcomeApi_Tests(EmployeeWelcomeApi_Tests.WelcomeFactory fa
 			username.ShouldNotBe(employee.Email);
 			username.ShouldStartWith("testwelc-");
 
+			if (useRecovery) username = employee.Email!;
+
 			var clientId = "staff-test-" + Guid.NewGuid().ToString("N");
 			using (var scope = Factory.Services.CreateScope())
 			using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
@@ -102,21 +106,23 @@ public class EmployeeWelcomeApi_Tests(EmployeeWelcomeApi_Tests.WelcomeFactory fa
 				using var forgot = await owner.PostAsJsonAsync("/api/account/send-password-reset-code",
 					new { employee.Email, appName = "shikshamitra-nextjs" });
 				forgot.EnsureSuccessStatusCode();
-				resetToken = (string)factory.Reset.ReceivedCalls().Single().GetArguments()[1]!;
+				var resetArgs = factory.Reset.ReceivedCalls().Single().GetArguments();
+				((Volo.Abp.Identity.IdentityUser)resetArgs[0]!).Id.ShouldBe(employee.UserId!.Value);
+				resetToken = (string)resetArgs[1]!;
 				using var stale = await owner.PostAsJsonAsync(url,
 					new { employee.UserId, resetToken = setup.ResetToken, password = $"Stale!9{Guid.NewGuid():N}" });
-				((int)stale.StatusCode).ShouldBeInRange(400, 499);
+				stale.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 			}
 			var input = new { employee.UserId, resetToken, password = $"Owner!9{Guid.NewGuid():N}" };
 			using var wrongSchool = CreateAnonymousClient();
 			wrongSchool.BaseAddress = owner.BaseAddress;
 			using var outside = await wrongSchool.PostAsJsonAsync(url, input);
-			((int)outside.StatusCode).ShouldBeInRange(400, 499);
+			outside.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 			using var reset = await owner.PostAsJsonAsync(url, input);
 			reset.EnsureSuccessStatusCode();
 			using var replay = await owner.PostAsJsonAsync(url,
 				new { employee.UserId, resetToken, password = $"Stale!9{Guid.NewGuid():N}" });
-			((int)replay.StatusCode).ShouldBeInRange(400, 499);
+			replay.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 			using var login = await LoginAsync(input.password);
 			login.StatusCode.ShouldBe(HttpStatusCode.OK);
 			(await login.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("access_token", out _).ShouldBeTrue();

@@ -2,7 +2,6 @@
 using System.Text.Encodings.Web;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Employees;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Emailing;
@@ -16,20 +15,17 @@ namespace ShikshaMitra.Common;
 public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 {
 	private readonly IEmailSender emailSender;
-	private readonly ILogger<EmployeeEmailService> logger;
 	private readonly IConfiguration configuration;
 	private readonly ICurrentTenant currentTenant;
 	private readonly ITenantStore tenantStore;
 
 	public EmployeeEmailService(
 		IEmailSender emailSender,
-		ILogger<EmployeeEmailService> logger,
 		IConfiguration configuration,
 		ICurrentTenant currentTenant,
 		ITenantStore tenantStore)
 	{
 		this.emailSender = emailSender;
-		this.logger = logger;
 		this.configuration = configuration;
 		this.currentTenant = currentTenant;
 		this.tenantStore = tenantStore;
@@ -39,31 +35,19 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 	{
 		if (string.IsNullOrWhiteSpace(employeeEmail)) return;
 		if (currentTenant.Id is not Guid tenantId || setup.TenantId != tenantId)
-		{
-			logger.LogWarning("Staff setup email suppressed outside the creating school.");
-			return;
-		}
+			throw new InvalidOperationException("Staff setup email suppressed outside the creating school.");
 
-		try
-		{
-			var schoolCode = (await tenantStore.FindAsync(tenantId))?.Name;
-			if (string.IsNullOrWhiteSpace(schoolCode))
-				throw new InvalidOperationException("The employee's school code could not be resolved.");
-			var root = configuration["App:ClientUrl"];
-			var loginUrl = EmployeeWelcomeEmailLink.Build(root, schoolCode);
-			var setupUrl = EmployeeWelcomeEmailLink.BuildSetup(root, setup.UserId, tenantId, setup.ResetToken);
-			await emailSender.SendAsync(
-				to: employeeEmail,
-				subject: "Welcome to ShikshaMitra - Set up your staff account",
-				body: BuildWelcomeEmailHtmlBody(employeeName, setup.Username, setupUrl, loginUrl, schoolCode),
-				isBodyHtml: true);
-		}
-		catch (Exception ex)
-		{
-			// A transport exception can contain the message body, including the setup link.
-			logger.LogError("Staff setup email failed for user {UserId} ({FailureType}).",
-				setup.UserId, ex.GetType().Name);
-		}
+		var schoolCode = (await tenantStore.FindAsync(tenantId))?.Name;
+		if (string.IsNullOrWhiteSpace(schoolCode))
+			throw new InvalidOperationException("The employee's school code could not be resolved.");
+		var root = configuration["App:ClientUrl"];
+		var loginUrl = EmployeeWelcomeEmailLink.Build(root, schoolCode);
+		var setupUrl = EmployeeWelcomeEmailLink.BuildSetup(root, setup.UserId, tenantId, setup.ResetToken);
+		await emailSender.SendAsync(
+			to: employeeEmail,
+			subject: "Welcome to ShikshaMitra - Set up your staff account",
+			body: BuildWelcomeEmailHtmlBody(employeeName, setup.Username, setupUrl, loginUrl, schoolCode),
+			isBodyHtml: true);
 	}
 
 	private static string BuildWelcomeEmailHtmlBody(string employeeName, string username, string setupUrl, string loginUrl, string schoolCode)

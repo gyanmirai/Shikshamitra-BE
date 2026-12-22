@@ -77,7 +77,7 @@ public partial class PayrollPreviewPostgres_Tests
 			foreach (var suffix in new[] { "", "/employees" })
 			{
 				using var denied = await client.GetAsync($"{Previews}/{foreignId}{suffix}");
-				denied.StatusCode.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+				await denied.ShouldDenyWithoutDataAsync("employeeCount");
 			}
 		}
 

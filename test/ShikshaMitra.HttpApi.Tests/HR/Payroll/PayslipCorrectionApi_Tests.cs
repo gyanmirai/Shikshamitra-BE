@@ -90,11 +90,11 @@ public class PayslipCorrectionApi_Tests
 				new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp }, json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var stale = await client.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/calculate",
 			new CalculatePayslipCorrectionDto { ConcurrencyStamp = "obsolete", Attendance = draft.Attendance }, json);
-		stale.IsSuccessStatusCode.ShouldBeFalse();
+		await stale.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		var invalidAttendance = await client.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/calculate",
 			new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = [
 				new() { Date = DateOnly.FromDateTime(month.AddMonths(1)), Status = EmployeeAttendanceStatusType.Present }] }, json);
-		invalidAttendance.IsSuccessStatusCode.ShouldBeFalse();
+		await invalidAttendance.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		var attendance = Enumerable.Range(1, DateTime.DaysInMonth(month.Year, month.Month))
 			.Select(day => new PayslipCorrectionAttendanceDto { Date = new DateOnly(month.Year, month.Month, day),
 				Status = EmployeeAttendanceStatusType.Present }).ToList();
@@ -137,7 +137,12 @@ public class PayslipCorrectionApi_Tests
 		var paymentTask = client.PostAsJsonAsync("/api/payroll/payslip-documents/payment", new RecordPayslipPaymentDto {
 			DocumentId = original.Id, IdempotencyKey = Guid.NewGuid(), PaidAt = DateTimeOffset.UtcNow.AddMinutes(-1), Reference = "Synthetic competing payment" }, json);
 		await Task.WhenAll(applyTask, paymentTask);
-		(await paymentTask).IsSuccessStatusCode.ShouldBeFalse();
+		using var payment = await paymentTask;
+		payment.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		// Payment sees either a pending correction or the already superseded document.
+		var paymentError = await payment.Content.ReadFromJsonAsync<JsonElement>(json);
+		paymentError.GetProperty("errorCode").GetString().ShouldBeOneOf(
+			HRErrorCodes.PayslipCorrectionPending, HRErrorCodes.PayslipConflict);
 		var appliedResponse = await applyTask;
 		await EsiPayrollWorkflowScenario.RequireSuccess(appliedResponse);
 		var applied = (await appliedResponse.Content.ReadFromJsonAsync<PayslipCorrectionDto>(json))!;
@@ -157,12 +162,12 @@ public class PayslipCorrectionApi_Tests
 		{
 			(await workflow.StatusAsync(laterRunId.Value)).Status.ShouldBe("SUPERSEDED");
 			(await workflow.StatusAsync(laterRunId.Value)).IsCurrent.ShouldBeFalse();
-			(await workflow.LockAsync(laterRunId.Value, employee.Id, laterMonth)).IsSuccessStatusCode.ShouldBeFalse();
+			await workflow.LockAsync(laterRunId.Value, employee.Id, laterMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 			var freshLater = await workflow.CalculateAsync(laterMonth);
 			await workflow.ReviewAsync(freshLater.Id, employee.Id, laterMonth);
 			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(freshLater.Id, employee.Id, laterMonth));
 		}
-		(await workflow.LockAsync(run.Id, employee.Id, month)).IsSuccessStatusCode.ShouldBeFalse();
+		await workflow.LockAsync(run.Id, employee.Id, month).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 		var secondStart = await client.PostAsJsonAsync("/api/payroll/payslip-corrections", new StartPayslipCorrectionDto {
 			DocumentId = applied.ResultDocumentId!.Value, IdempotencyKey = Guid.NewGuid(), Reason = "Synthetic cancelled follow-up" }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(secondStart);

@@ -349,6 +349,58 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 	}
 
 	[Fact]
+	public async Task FinalizeAsync_Should_Preserve_Submitted_Work_Locations_And_Reject_Invalid_Overrides()
+	{
+		using var admin = GetRequiredService<ICurrentPrincipalAccessor>().Change(await BuildAdminPrincipalAsync());
+		await CreateDefaultPoliciesAsync();
+		var submitted = await CreateSubmittedApplicationAsync("history",
+		[
+			new()
+			{
+				MediumStageName = "Day school", Designation = "Teacher", City = "Sector 1, Pune (East)",
+				State = new() { Name = "Maharashtra", IsoCode = "MH" },
+				StartDate = new DateTime(2020, 1, 1), EndDate = new DateTime(2020, 1, 1)
+			},
+			new()
+			{
+				MediumStageName = "Ongoing", Designation = "Teacher", StartDate = new DateTime(2021, 1, 1),
+				Country = new() { Name = "Korea, Republic of", IsoCode = "KR" }
+			}
+		]);
+		var saved = (await _applications.GetAsync(submitted.Id)).WorkExperiences;
+		saved[0].City.ShouldBe("Sector 1, Pune (East)");
+		saved[0].State!.IsoCode.ShouldBe("MH");
+		saved[0].Country.ShouldBeNull();
+		saved[1].State.ShouldBeNull();
+		saved[1].Country!.Name.ShouldBe("Korea, Republic of");
+		var personal = await BuildPersonalInfoAsync();
+		personal.EmployeeGroup = EmployeeGroupType.NonTeaching;
+		var finalize = new FinalizeEmployeeApplicationDto
+		{
+			PersonalInfo = personal,
+			Salary = await BuildSalaryAsync(),
+			WorkExperiences = [new() { MediumStageName = "Future", Designation = "Teacher", StartDate = new DateTime(9999, 1, 1) }]
+		};
+		var error = await Should.ThrowAsync<AbpValidationException>(() => _applications.FinalizeAsync(submitted.Id, finalize));
+		error.ValidationErrors.ShouldContain(x => HasValidationMember(x, "workExperiences[0].startDate"));
+		(await _applicationRepository.GetAsync(submitted.Id)).FinalizedEmployeeId.ShouldBeNull();
+		(await _employeeRepository.GetListAsync(x => x.Email == personal.Email)).ShouldBeEmpty();
+
+		finalize.WorkExperiences = [];
+		var result = await _applications.FinalizeAsync(submitted.Id, finalize);
+		var history = await GetRequiredService<WorkExperienceContracts.IEmployeeWorkExperienceAppService>().GetAsync(result.Employee.Id);
+		history.Count.ShouldBe(2);
+		history[0].City.ShouldBe(saved[0].City);
+		history[0].State!.IsoCode.ShouldBe("MH");
+		history[0].Country.ShouldBeNull();
+		history[0].StartDate.ShouldBe(new DateTime(2020, 1, 1));
+		history[0].EndDate.ShouldBe(history[0].StartDate);
+		history[1].State.ShouldBeNull();
+		history[1].Country!.Name.ShouldBe("Korea, Republic of");
+		history[1].EndDate.ShouldBeNull();
+	}
+
+	[Fact]
 	public async Task FinalizeAsync_Should_Create_Default_Policy_Assignment_When_Override_Is_Missing()
 	{
 		using var admin = GetRequiredService<ICurrentPrincipalAccessor>().Change(await BuildAdminPrincipalAsync());
@@ -1061,10 +1113,13 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 			DepartmentAppliedFor = "Primary"
 		});
 
-	private async Task<EmployeeApplicationDto> CreateSubmittedApplicationAsync(string prefix)
+	private async Task<EmployeeApplicationDto> CreateSubmittedApplicationAsync(
+		string prefix,
+		List<EmployeeApplicationWorkExperienceDto>? workExperiences = null)
 	{
 		var invite = await CreateInviteAsync($"onboarding.{prefix}.{Guid.NewGuid():N}@test.com");
 		var input = BuildSubmitDto($"onboarding.{prefix}.submitted.{Guid.NewGuid():N}@test.com");
+		input.WorkExperiences = workExperiences ?? [];
 		PublicEmployeeApplicationSubmitValidation.Validate(
 				input,
 				PublicEmployeeApplicationSubmitValidation.GetInstitutionDate(DateTime.UtcNow))

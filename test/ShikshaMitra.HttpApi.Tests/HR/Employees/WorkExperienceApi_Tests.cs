@@ -79,15 +79,15 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		var path = $"{BaseUrl}/{empId}/work-experience";
 		var original = new List<WorkExperienceContract>
 		{
-			new() { MediumStageName = "One-day engagement", StartDate = new DateTime(2024, 6, 1), EndDate = new DateTime(2024, 6, 1) },
-			new() { MediumStageName = "Ongoing engagement", StartDate = new DateTime(2025, 6, 1) }
+			new() { MediumStageName = "One-day engagement", Designation = "Teacher", StartDate = new DateTime(2024, 6, 1), EndDate = new DateTime(2024, 6, 1) },
+			new() { MediumStageName = "Ongoing engagement", Designation = "Teacher", StartDate = new DateTime(2025, 6, 1) }
 		};
 		(await Client.PutAsJsonAsync(path, original, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var invalid = new List<WorkExperienceContract>
 		{
-			new() { MediumStageName = "Changed valid row", StartDate = new DateTime(2024, 6, 1) },
-			new() { MediumStageName = "Reversed date range", StartDate = new DateTime(2025, 6, 1), EndDate = new DateTime(2025, 5, 31) }
+			new() { MediumStageName = "Changed valid row", Designation = "Teacher", StartDate = new DateTime(2024, 6, 1) },
+			new() { MediumStageName = "Reversed date range", Designation = "Teacher", StartDate = new DateTime(2025, 6, 1), EndDate = new DateTime(2025, 5, 31) }
 		};
 		using var response = await Client.PutAsJsonAsync(path, invalid, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
@@ -99,6 +99,60 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		DateOnly.FromDateTime(sameDay.StartDate!.Value).ShouldBe(new DateOnly(2024, 6, 1));
 		DateOnly.FromDateTime(sameDay.EndDate!.Value).ShouldBe(new DateOnly(2024, 6, 1));
 		saved.Single(row => row.MediumStageName == "Ongoing engagement").EndDate.ShouldBeNull();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Preserve_Sparse_Locations_And_Punctuation()
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WExpSparse");
+		var path = $"{BaseUrl}/{id}/work-experience";
+		WorkExperienceContract[] rows =
+		[
+			new()
+			{
+				MediumStageName = "First", Designation = "Teacher", StartDate = new DateTime(2020, 1, 1),
+				City = "Sector 1, Pune (East)", State = new() { Name = "Maharashtra", IsoCode = "MH" }
+			},
+			new()
+			{
+				MediumStageName = "Second", Designation = "Teacher", StartDate = new DateTime(2021, 1, 1),
+				Country = new() { Name = "Korea, Republic of", IsoCode = "KR" }
+			}
+		];
+		(await Client.PutAsJsonAsync(path, rows, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		var saved = await GetAndReadAsync<List<WorkExperienceContract>>(path);
+		saved.Count.ShouldBe(2);
+		saved[0].City.ShouldBe("Sector 1, Pune (East)");
+		saved[0].State!.Name.ShouldBe("Maharashtra");
+		saved[0].State!.IsoCode.ShouldBe("MH");
+		saved[0].Country.ShouldBeNull();
+		saved[1].City.ShouldBeNull();
+		saved[1].State.ShouldBeNull();
+		saved[1].Country!.Name.ShouldBe("Korea, Republic of");
+		saved[1].Country!.IsoCode.ShouldBe("KR");
+	}
+
+	[Theory]
+	[InlineData("null")]
+	[InlineData("{}")]
+	[InlineData("""{"mediumStageName":" ","designation":"Teacher","startDate":"2024-01-01"}""")]
+	[InlineData("""{"mediumStageName":"School","designation":" ","startDate":"2024-01-01"}""")]
+	[InlineData("""{"mediumStageName":"School","designation":"Teacher","endDate":"2024-01-01"}""")]
+	[InlineData("""{"mediumStageName":"School","designation":"Teacher","startDate":"9999-01-01"}""")]
+	[InlineData("""{"mediumStageName":"School","designation":"Teacher","startDate":"2024-01-01","endDate":"9999-01-01"}""")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Invalid_Row_Cannot_Replace_Work_History(string invalidRow)
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WExpInvalid");
+		var path = $"{BaseUrl}/{id}/work-experience";
+		var original = new WorkExperienceContract { MediumStageName = "Saved", Designation = "Teacher", StartDate = new DateTime(2020, 1, 1) };
+		(await Client.PutAsJsonAsync(path, new[] { original }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		var json = $$"""[{"mediumStageName":"Changed","designation":"Teacher","startDate":"2020-01-01"},{{invalidRow}}]""";
+		using var response = await Client.PutAsync(path, new StringContent(json, Encoding.UTF8, "application/json"));
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var saved = await GetAndReadAsync<List<WorkExperienceContract>>(path);
+		saved.Single().MediumStageName.ShouldBe("Saved");
 	}
 
 	[Fact]
@@ -196,10 +250,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}/work-experience");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	#endregion

@@ -135,7 +135,7 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}");
 
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.InternalServerError);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -190,11 +190,11 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 
 		var duplicateResponse = await Client.PostAsJsonAsync(BaseUrl, second, JsonOptions);
 
-		duplicateResponse.IsSuccessStatusCode.ShouldBeFalse();
-		duplicateResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
-
-		var errorBody = await duplicateResponse.Content.ReadAsStringAsync();
-		errorBody.ShouldContain("ShikshaMitra:ProvidentFundCodeAlreadyExists");
+		await duplicateResponse.ShouldRejectAsync("ShikshaMitra:ProvidentFundCodeAlreadyExists");
+		var page = await Client.GetFromJsonAsync<PaginatedPfRuleResponseDto>(
+			$"{BaseUrl}?search={Uri.EscapeDataString(first.Code)}", JsonOptions);
+		page!.TotalCount.ShouldBe(1);
+		page.Items.ShouldHaveSingleItem().Code.ShouldBe(first.Code);
 	}
 
 	[Fact]
@@ -223,11 +223,11 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 
 		var duplicateResponse = await Client.PostAsJsonAsync(BaseUrl, second, JsonOptions);
 
-		duplicateResponse.IsSuccessStatusCode.ShouldBeFalse();
-		duplicateResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
-
-		var errorBody = await duplicateResponse.Content.ReadAsStringAsync();
-		errorBody.ShouldContain("ShikshaMitra:ProvidentFundNameAlreadyExists");
+		await duplicateResponse.ShouldRejectAsync("ShikshaMitra:ProvidentFundNameAlreadyExists");
+		var page = await Client.GetFromJsonAsync<PaginatedPfRuleResponseDto>(
+			$"{BaseUrl}?search={Uri.EscapeDataString(first.Name)}", JsonOptions);
+		page!.TotalCount.ShouldBe(1);
+		page.Items.ShouldHaveSingleItem().Code.ShouldBe(first.Code);
 	}
 
 	[Fact]
@@ -266,9 +266,7 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 
 		var updateResponse = await Client.PutAsJsonAsync($"{BaseUrl}/{secondCreated.Id}", updateDto, JsonOptions);
 
-		updateResponse.IsSuccessStatusCode.ShouldBeFalse();
-		var errorBody = await updateResponse.Content.ReadAsStringAsync();
-		errorBody.ShouldContain("ShikshaMitra:ProvidentFundNameAlreadyExists");
+		await updateResponse.ShouldRejectAsync(HRErrorCodes.ProvidentFundNameAlreadyExists);
 	}
 
 	#endregion

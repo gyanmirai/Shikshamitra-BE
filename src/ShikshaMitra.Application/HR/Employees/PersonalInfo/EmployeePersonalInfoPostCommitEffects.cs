@@ -36,11 +36,6 @@ public class EmployeePersonalInfoPostCommitEffects(
 		}
 
 		var fullName = $"{input.FirstName} {input.LastName}".Trim();
-		logger.LogInformation(
-			"Staff created: EmployeeId={EmployeeId}, Code={EmployeeCode}, Email={Email}",
-			employee.Id,
-			employee.EmployeeCode,
-			input.Email);
 		await distributedEventBus.PublishAsync(new HR.Events.EmployeeCreatedEto
 		{
 			EmployeeId = employee.Id,
@@ -50,8 +45,8 @@ public class EmployeePersonalInfoPostCommitEffects(
 			TenantId = currentTenant.Id,
 			CreatedAt = clock.Now
 		});
-		await emailService.SendWelcomeEmailAsync(
-			input.Email,
+		await emailService.ScheduleWelcomeAsync(
+			unitOfWorkManager.Current, currentTenant, logger, employee.Id, input.Email,
 			fullName,
 			userAccount.Setup);
 	}
@@ -94,18 +89,12 @@ public class EmployeePersonalInfoPostCommitEffects(
 				}
 				catch (Exception exception)
 				{
-					logger.LogError(
-						exception,
-						"Staff {EmployeeId} was finalized, but its profile picture could not be persisted.",
-						employeeId);
+					logger.LogError("Staff {EmployeeId} was finalized, but its profile picture could not be persisted ({FailureType}).",
+						employeeId, exception.GetType().Name);
 				}
 			}
 
-			logger.LogInformation(
-				"Staff created: EmployeeId={EmployeeId}, Code={EmployeeCode}, Email={Email}",
-				employeeId,
-				employeeCode,
-				employeeEmail);
+			logger.LogInformation("Created staff {EmployeeId}.", employeeId);
 
 			try
 			{
@@ -121,14 +110,12 @@ public class EmployeePersonalInfoPostCommitEffects(
 			}
 			catch (Exception exception)
 			{
-				logger.LogError(
-					exception,
-					"Staff {EmployeeId} was finalized, but its creation event could not be published.",
-					employeeId);
+				logger.LogError("Staff {EmployeeId} was finalized, but its creation event could not be published ({FailureType}).",
+					employeeId, exception.GetType().Name);
 			}
 
-			await emailService.SendWelcomeEmailAsync(
-				employeeEmail,
+			await emailService.SendAfterCommitAsync(
+				logger, employeeId, employeeEmail,
 				fullName,
 				userAccount.Setup);
 		});

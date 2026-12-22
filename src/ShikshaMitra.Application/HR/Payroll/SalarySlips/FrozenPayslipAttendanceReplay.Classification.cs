@@ -35,12 +35,11 @@ internal static partial class FrozenPayslipAttendanceReplay
 				CurrentDayLate = root.CurrentDayLate, PriorDayLateHistory = root.PriorDayLateHistory,
 				MonthlyLateDeduction = root.MonthlyLateDeduction
 			};
-		var clock = input.In.SchoolClock ?? AsUtcClock(input.In.LegacyValue);
-		var history = input.In.SchoolClock ?? AsSourceClock(input.In.LegacyValue);
+		var clock = AttendancePolicyLateArrivalEvaluator.ArrivalClock(input.In.SchoolClock, input.In.LegacyValue);
 		return input with
 		{
 			CurrentDayLate = FrozenLateRole.Create(clock, root.ShiftStart),
-			PriorDayLateHistory = FrozenLateRole.Create(history, root.ShiftStart),
+			PriorDayLateHistory = FrozenLateRole.Create(clock, root.ShiftStart),
 			MonthlyLateDeduction = FrozenLateRole.Create(clock, root.ShiftStart)
 		};
 	}
@@ -133,7 +132,6 @@ internal static partial class FrozenPayslipAttendanceReplay
 
 	internal static string? Clock(TimeOnly? time) => time?.ToString("HH:mm:ss.FFFFFF", CultureInfo.InvariantCulture);
 	private static AttendancePunchEvidence Legacy(DateTimeOffset? stamp) => new(stamp, null, null);
-	private static TimeOnly? AsUtcClock(DateTimeOffset? stamp) => stamp is { } accepted ? TimeOnly.FromDateTime(accepted.UtcDateTime) : null;
 	private static TimeOnly? AsSourceClock(DateTimeOffset? stamp) => stamp is { } accepted ? TimeOnly.FromTimeSpan(accepted.TimeOfDay) : null;
 	private static bool IsLate(FrozenLateRole role, int grace) => role.Eligible &&
 		AttendancePolicyLateArrivalEvaluator.ExceedsGrace(role.ComparisonClock!.Value, role.ExpectedStart!.Value, grace);

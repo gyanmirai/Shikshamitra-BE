@@ -195,7 +195,7 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		scopedClient.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
 			ShikshaMitraSubmodulePermissions.HR.AttendanceAndLeave_AttendanceTracking.View);
 		var denied = await scopedClient.GetAsync(baseline + divisions);
-		denied.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
+		await denied.ShouldRejectAsync("HR:Attendance:020306", HttpStatusCode.Forbidden);
 		(await denied.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
 
 		var tableQuery = new HrOperationalTableQueryRequest
@@ -1008,12 +1008,7 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 
 		var deniedResponse = await scopedClient.GetAsync(
 			$"{RegisterUrl}/grouped?startDate={attendanceDate:yyyy-MM-dd}&endDate={attendanceDate:yyyy-MM-dd}&educationMediumStageId={seeded.OtherYearStageId:D}&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
-		deniedResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
-		if (deniedResponse.StatusCode == HttpStatusCode.BadRequest)
-		{
-			var deniedPayload = await deniedResponse.Content.ReadAsStringAsync();
-			deniedPayload.ShouldContain(HRErrorCodes.TakeAttendanceMediumStageOutOfScope);
-		}
+		await deniedResponse.ShouldRejectAsync("HR:Attendance:020306", HttpStatusCode.Forbidden);
 	}
 
 	private async Task SeedAttendanceAsync(

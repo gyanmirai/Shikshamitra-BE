@@ -109,9 +109,9 @@ public class PayslipSettlementMixedEmployee_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(await api.PostAsJsonAsync(settleUrl, request, json));
 		(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
 		(await workflow.StatusAsync(target.Id)).IsCurrent.ShouldBeFalse();
-		(await api.PostAsJsonAsync("/api/payroll/run/reviews", new {
-			month = request.TargetMonth, previewRunId = target.Id, employeeIds = new[] { correctedEmployee.Id } }, json)).IsSuccessStatusCode.ShouldBeFalse();
-		(await workflow.LockAsync(target.Id, correctedEmployee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
+		await api.PostAsJsonAsync("/api/payroll/run/reviews", new {
+			month = request.TargetMonth, previewRunId = target.Id, employeeIds = new[] { correctedEmployee.Id } }, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
+		await workflow.LockAsync(target.Id, correctedEmployee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 
 		var regenerated = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(regenerated.Id, correctedEmployee.Id);

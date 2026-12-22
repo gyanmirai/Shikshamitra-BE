@@ -109,8 +109,7 @@ public class PayslipCtcSettlement_Tests
 			PreviewRunId = preview
 		};
 		response = await api.PostAsJsonAsync(settleUrl, Request(zeroTarget.Id), json);
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipSettlementInvalid);
+		await response.ShouldRejectAsync(HRErrorCodes.PayslipSettlementInvalid);
 		var retained = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(
 			$"/api/payroll/payslip-corrections?documentId={original.Id}", json))!.Single();
 		retained.Status.ShouldBe("REVIEWED");
@@ -121,8 +120,7 @@ public class PayslipCtcSettlement_Tests
 
 		await SetTargetAttendanceFixtureAsync(factory, employee.Id, targetMonth, EmployeeAttendanceStatusType.Present);
 		response = await api.PostAsJsonAsync(settleUrl, Request(zeroTarget.Id), json);
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipConflict);
+		await response.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		reviewed = await CalculateAndReviewAsync(retained.ConcurrencyStamp);
 		Money(reviewed.Candidate!.NetPay).ShouldBe(Money(candidate.NetPay));
 		Money(reviewed.Candidate.EmployerCost).ShouldBe(Money(candidate.EmployerCost));
@@ -139,7 +137,7 @@ public class PayslipCtcSettlement_Tests
 		foreach (var result in concurrent) await EsiPayrollWorkflowScenario.RequireSuccess(result);
 		(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
 		(await workflow.StatusAsync(target.Id)).IsCurrent.ShouldBeFalse();
-		(await workflow.LockAsync(target.Id, employee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
+		await workflow.LockAsync(target.Id, employee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 
 		var fresh = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(fresh.Id, employee.Id);

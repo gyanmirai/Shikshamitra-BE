@@ -106,8 +106,8 @@ public class PayslipSettlementPreviewRace_Tests
 				.CountAsync(x => x.MonthYear == targetKey && x.EmployeeId == employee.Id)).ShouldBe(0);
 			await unit.CompleteAsync();
 		}
-		(await workflow.LockAsync(completed.Id, employee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
-		(await workflow.LockAsync(running.Id, employee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
+		await workflow.LockAsync(completed.Id, employee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
+		await workflow.LockAsync(running.Id, employee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 		var fresh = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(fresh.Id, employee.Id);
 		Math.Round(Convert.ToDecimal(after.NetPay - before.NetPay), 2)

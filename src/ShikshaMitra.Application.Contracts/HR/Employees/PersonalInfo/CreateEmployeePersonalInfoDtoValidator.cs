@@ -58,6 +58,10 @@ public class CreateEmployeePersonalInfoDtoValidator : AbstractValidator<CreateEm
 		RuleFor(x => x.Address2).MaximumLength(512);
 		RuleFor(x => x.Address3).MaximumLength(512);
 		RuleFor(x => x.City).MaximumLength(128);
+		RuleFor(x => x.Country!.Name).NotEmpty().MaximumLength(128).When(x => x.Country != null);
+		RuleFor(x => x.Country!.IsoCode).NotEmpty().MaximumLength(3).When(x => x.Country != null);
+		RuleFor(x => x.State!.Name).NotEmpty().MaximumLength(128).When(x => x.State != null);
+		RuleFor(x => x.State!.IsoCode).NotEmpty().MaximumLength(3).When(x => x.State != null);
 		RuleFor(x => x.InitialWorkShiftAssignment).NotNull().WithMessage("An initial work shift assignment is required.");
 		RuleFor(x => x.SecondaryMobileNo)
 			.Must((dto, secondary) => string.IsNullOrWhiteSpace(secondary) ||

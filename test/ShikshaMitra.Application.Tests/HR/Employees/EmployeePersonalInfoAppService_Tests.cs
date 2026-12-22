@@ -6,6 +6,7 @@ using ShikshaMitra.HR;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.TenantSettings;
 using Shouldly;
+using Volo.Abp.Account;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
@@ -155,8 +156,9 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		linkedUser.UserName.ShouldBe(input.Email);
 		linkedUser.Email.ShouldBe(input.Email);
 		linkedUser.EmailConfirmed.ShouldBeTrue();
+		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
 
-		var generatedPassword = BuildInitialPassword(linkedUser.UserName!, input.MobileNo);
+		var generatedPassword = GetRequiredService<FakeEmployeeEmailService>().GetTemporaryPassword(linkedUser.UserName!);
 		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
 		canLoginWithGeneratedPassword.ShouldBeTrue();
 	}
@@ -168,7 +170,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		firstInput.FirstName = "Collision";
 		firstInput.LastName = "Login";
 		firstInput.MobileNo = "9876543211";
-		await _personalInfoAppService.CreateAsync(firstInput);
+		var first = await _personalInfoAppService.CreateAsync(firstInput);
 
 		var secondInput = await BuildCreateDtoAsync($"login.duplicate.second.{Guid.NewGuid():N}@test.com");
 		secondInput.FirstName = firstInput.FirstName;
@@ -182,9 +184,43 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		linkedUser.UserName.ShouldBe(secondInput.Email);
 		linkedUser.Email.ShouldBe(secondInput.Email);
 
-		var generatedPassword = BuildInitialPassword(linkedUser.UserName!, secondInput.MobileNo);
+		var welcome = GetRequiredService<FakeEmployeeEmailService>();
+		var generatedPassword = welcome.GetTemporaryPassword(linkedUser.UserName!);
 		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
 		canLoginWithGeneratedPassword.ShouldBeTrue();
+		first.UserId.ShouldNotBeNull();
+		var firstUser = await _userRepository.GetAsync(first.UserId.Value);
+		var firstPassword = welcome.GetTemporaryPassword(firstUser.UserName!);
+		(await _userManager.CheckPasswordAsync(firstUser, firstPassword)).ShouldBeTrue();
+		(firstPassword != generatedPassword).ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task FirstLogin_Should_Clear_Password_Change_Requirement_After_Owner_Reset()
+	{
+		var input = await BuildCreateDtoAsync($"first.login.{Guid.NewGuid():N}@example.invalid");
+		var created = await _personalInfoAppService.CreateAsync(input);
+		created.UserId.ShouldNotBeNull();
+		var userId = created.UserId.Value;
+		var user = await _userRepository.GetAsync(userId);
+		user.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
+		var temporaryPassword = GetRequiredService<FakeEmployeeEmailService>().GetTemporaryPassword(user.UserName!);
+		(await _userManager.CheckPasswordAsync(user, temporaryPassword)).ShouldBeTrue();
+
+		var resetToken = await WithUnitOfWorkAsync(async () =>
+			await _userManager.GeneratePasswordResetTokenAsync(await _userManager.GetByIdAsync(userId)));
+		const string newPassword = "Local-Staff-Reset-29!";
+		await GetRequiredService<IAccountAppService>().ResetPasswordAsync(new ResetPasswordDto
+		{
+			UserId = userId,
+			ResetToken = resetToken,
+			Password = newPassword
+		});
+
+		var updated = await WithUnitOfWorkAsync(() => _userManager.GetByIdAsync(userId));
+		updated.ShouldChangePasswordOnNextLogin.ShouldBeFalse();
+		(await _userManager.CheckPasswordAsync(updated, newPassword)).ShouldBeTrue();
+		(await _userManager.CheckPasswordAsync(updated, temporaryPassword)).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -808,13 +844,6 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 			RoleId = roleId,
 			InitialWorkShiftAssignment = await InitialWorkShiftAsync(shiftId)
 		};
-	}
-
-	private static string BuildInitialPassword(string username, string mobileNo)
-	{
-		var last4Digits = mobileNo[^4..];
-		var capitalizedUsername = char.ToUpper(username[0]) + username[1..];
-		return $"{capitalizedUsername}@{last4Digits}";
 	}
 
 	private async Task<Guid> EnsureRoleExistsAsync()

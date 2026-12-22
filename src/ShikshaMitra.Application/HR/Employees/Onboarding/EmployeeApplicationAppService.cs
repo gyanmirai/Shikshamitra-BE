@@ -84,7 +84,13 @@ public partial class EmployeeApplicationAppService(
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
 	public async Task<EmployeeApplicationDto> GetAsync(Guid id)
 	{
-		return ToApplicationDto(await GetApplicationAsync(id));
+		var application = await GetApplicationAsync(id);
+		var canShareLink = CurrentTenant.Id is Guid tenant && application.TenantId == tenant &&
+			application.Status == EmployeeApplicationStatus.InvitationSent &&
+			!application.SubmittedAt.HasValue && application.TokenExpiresAt > Clock.Now &&
+			await AuthorizationService.IsGrantedAsync(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Edit);
+		return EmployeeApplicationProjection.ToDto(application,
+			canShareLink ? CreatePublicPathFromStoredToken(application) : null);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Edit)]
@@ -93,7 +99,7 @@ public partial class EmployeeApplicationAppService(
 		var application = await GetApplicationAsync(id);
 		application.ChangeStatus(input.Status, input.Reason);
 		application = await applicationRepository.UpdateAsync(application, autoSave: true);
-		return ToApplicationDto(application);
+		return EmployeeApplicationProjection.ToDto(application);
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Delete)]
@@ -113,8 +119,4 @@ public partial class EmployeeApplicationAppService(
 		return await applicationRepository.GetAsync(id)
 			?? throw new EntityNotFoundException(typeof(EmployeeApplication), id);
 	}
-
-	private EmployeeApplicationDto ToApplicationDto(EmployeeApplication application, bool includePublicPath = true) =>
-		EmployeeApplicationProjection.ToDto(application,
-			includePublicPath ? CreatePublicPathFromStoredToken(application) : null);
 }

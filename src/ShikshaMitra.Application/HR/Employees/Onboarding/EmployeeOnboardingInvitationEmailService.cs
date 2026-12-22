@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Emailing;
+using Volo.Abp.SettingManagement;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
@@ -19,6 +20,7 @@ public interface IEmployeeOnboardingInvitationEmailService
 
 public class EmployeeOnboardingInvitationEmailService(
 	IEmailSender emailSender,
+	ISettingManager settings,
 	IConfiguration configuration,
 	ILogger<EmployeeOnboardingInvitationEmailService> logger)
 	: IEmployeeOnboardingInvitationEmailService, ITransientDependency
@@ -36,10 +38,13 @@ public class EmployeeOnboardingInvitationEmailService(
 
 		try
 		{
+			var introduction = application.TenantId is Guid tenant
+				? await settings.GetOrNullForTenantAsync(InvitationSettingDefinitionProvider.Introduction, tenant, fallback: false)
+				: null;
 			await emailSender.SendAsync(
 				application.Email,
 				"Complete your ShikshaMitra staff onboarding",
-				BuildEmailBody(application, invitationUrl),
+				BuildEmailBody(application, invitationUrl, introduction),
 				isBodyHtml: true);
 
 			return new(true, "Invite email sent.");
@@ -47,9 +52,8 @@ public class EmployeeOnboardingInvitationEmailService(
 		catch (Exception ex)
 		{
 			logger.LogWarning(
-				"Staff onboarding invitation failed for application {ApplicationId} ({FailureType}).",
-				application.Id,
-				ex.GetType().Name);
+				"Failed to send staff onboarding invitation email for application {ApplicationId} ({ErrorType}).",
+				application.Id, ex.GetType().Name);
 
 			return new(false, "Invite was created, but email could not be sent.");
 		}
@@ -68,8 +72,11 @@ public class EmployeeOnboardingInvitationEmailService(
 			: $"{clientUrl}/{publicPath}";
 	}
 
-	private static string BuildEmailBody(EmployeeApplication application, string invitationUrl)
+	private static string BuildEmailBody(EmployeeApplication application, string invitationUrl, string? introduction)
 	{
+		var introductionHtml = string.IsNullOrWhiteSpace(introduction)
+			? string.Empty
+			: $"<p>{HtmlEncoder.Default.Encode(introduction)}</p>";
 		var candidateName = string.IsNullOrWhiteSpace(application.FullName)
 			? "Candidate"
 			: application.FullName;
@@ -81,6 +88,7 @@ public class EmployeeOnboardingInvitationEmailService(
 
 		return $@"
 <p>Dear {encodedName},</p>
+{introductionHtml}
 <p>You have been invited to complete your staff onboarding for <strong>{encodedPosition}</strong> with work assignment <strong>{encodedDepartment}</strong>.</p>
 <p>Please complete your application before <strong>{encodedExpiry}</strong>.</p>
 <p><a href=""{encodedUrl}"">Open employee onboarding application</a></p>

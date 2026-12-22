@@ -48,8 +48,7 @@ public class EmployeePersonalInfoPostCommitEffects(
 		await emailService.ScheduleWelcomeAsync(
 			unitOfWorkManager.Current, currentTenant, logger, employee.Id, input.Email,
 			fullName,
-			userAccount.Username,
-			userAccount.Password);
+			userAccount.Setup);
 	}
 
 	public void Register(
@@ -118,8 +117,7 @@ public class EmployeePersonalInfoPostCommitEffects(
 			await emailService.SendAfterCommitAsync(
 				logger, employeeId, employeeEmail,
 				fullName,
-				userAccount.Username,
-				userAccount.Password);
+				userAccount.Setup);
 		});
 	}
 }

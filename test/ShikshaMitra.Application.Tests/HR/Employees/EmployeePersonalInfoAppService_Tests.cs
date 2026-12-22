@@ -1,6 +1,12 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using StaffTokenProvider = Microsoft.AspNetCore.Identity.DataProtectorTokenProvider<Volo.Abp.Identity.IdentityUser>;
+using StaffTokenOptions = Microsoft.AspNetCore.Identity.DataProtectionTokenProviderOptions;
+using StaffUserManager = Microsoft.AspNetCore.Identity.UserManager<Volo.Abp.Identity.IdentityUser>;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Employees.FamilyInfo;
@@ -199,7 +205,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	}
 
 	[Fact]
-	public async Task CreateAsync_Should_Create_Login_Credentials_That_Match_Linked_User()
+		public async Task CreateAsync_Should_Create_Passwordless_Identity_And_Bound_Account_Setup()
 	{
 		var input = await BuildCreateDtoAsync($"login.credentials.{Guid.NewGuid():N}@test.com");
 
@@ -216,9 +222,25 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		var legacyPassword = BuildLegacyPassword(input.Email!, input.MobileNo);
 		(await _userManager.CheckPasswordAsync(linkedUser, legacyPassword)).ShouldBeFalse();
 
-		var generatedPassword = GetRequiredService<FakeEmployeeEmailService>().GetTemporaryPassword(linkedUser.UserName!);
-		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
-		canLoginWithGeneratedPassword.ShouldBeTrue();
+		(await _userManager.HasPasswordAsync(linkedUser)).ShouldBeFalse();
+		var setup = GetRequiredService<FakeEmployeeEmailService>().GetSetup(linkedUser.UserName!);
+		setup.UserId.ShouldBe(linkedUser.Id);
+		setup.TenantId.ShouldBe(linkedUser.TenantId);
+		string.IsNullOrWhiteSpace(setup.ResetToken).ShouldBeFalse();
+		// Exercise expiry with the same protection scope, without waiting or changing shared token policy.
+		var protection = GetRequiredService<IDataProtectionProvider>();
+		var configured = GetRequiredService<IOptions<StaffTokenOptions>>().Value;
+		configured.TokenLifespan.ShouldBeInRange(TimeSpan.FromSeconds(1), TimeSpan.FromDays(1));
+		var expired = new StaffTokenProvider(protection, Options.Create(new StaffTokenOptions
+		{
+			Name = configured.Name,
+			TokenLifespan = TimeSpan.Zero
+		}), NullLogger<StaffTokenProvider>.Instance);
+		(await WithUnitOfWorkAsync(async () => await _userManager.VerifyUserTokenAsync(
+			await _userManager.GetByIdAsync(linkedUser.Id), _userManager.Options.Tokens.PasswordResetTokenProvider,
+			StaffUserManager.ResetPasswordTokenPurpose, setup.ResetToken))).ShouldBeTrue();
+		(await expired.ValidateAsync(StaffUserManager.ResetPasswordTokenPurpose, setup.ResetToken, _userManager,
+			linkedUser)).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -247,12 +269,11 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
 
 		var welcome = GetRequiredService<FakeEmployeeEmailService>();
-		var generatedPassword = welcome.GetTemporaryPassword(linkedUser.UserName!);
-		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
-		canLoginWithGeneratedPassword.ShouldBeTrue();
-		var firstPassword = welcome.GetTemporaryPassword(firstUser.UserName!);
-		(await _userManager.CheckPasswordAsync(firstUser, firstPassword)).ShouldBeTrue();
-		(firstPassword != generatedPassword).ShouldBeTrue();
+		var setup = welcome.GetSetup(linkedUser.UserName!);
+		var firstSetup = welcome.GetSetup(firstUser.UserName!);
+		(setup.ResetToken == firstSetup.ResetToken).ShouldBeFalse();
+		(await _userManager.VerifyUserTokenAsync(firstUser, _userManager.Options.Tokens.PasswordResetTokenProvider,
+			StaffUserManager.ResetPasswordTokenPurpose, setup.ResetToken)).ShouldBeFalse();
 	}
 
 	[Fact]
@@ -264,11 +285,8 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		var userId = created.UserId.Value;
 		var user = await _userRepository.GetAsync(userId);
 		user.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
-		var temporaryPassword = GetRequiredService<FakeEmployeeEmailService>().GetTemporaryPassword(user.UserName!);
-		(await _userManager.CheckPasswordAsync(user, temporaryPassword)).ShouldBeTrue();
-
-		var resetToken = await WithUnitOfWorkAsync(async () =>
-			await _userManager.GeneratePasswordResetTokenAsync(await _userManager.GetByIdAsync(userId)));
+		(await _userManager.HasPasswordAsync(user)).ShouldBeFalse();
+		var resetToken = GetRequiredService<FakeEmployeeEmailService>().GetSetup(user.UserName!).ResetToken;
 		const string newPassword = "Local-Staff-Reset-29!";
 		await GetRequiredService<IAccountAppService>().ResetPasswordAsync(new ResetPasswordDto
 		{
@@ -280,7 +298,8 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		var updated = await WithUnitOfWorkAsync(() => _userManager.GetByIdAsync(userId));
 		updated.ShouldChangePasswordOnNextLogin.ShouldBeFalse();
 		(await _userManager.CheckPasswordAsync(updated, newPassword)).ShouldBeTrue();
-		(await _userManager.CheckPasswordAsync(updated, temporaryPassword)).ShouldBeFalse();
+		(await _userManager.VerifyUserTokenAsync(updated, _userManager.Options.Tokens.PasswordResetTokenProvider,
+			StaffUserManager.ResetPasswordTokenPurpose, resetToken)).ShouldBeFalse();
 	}
 
 	[Fact]

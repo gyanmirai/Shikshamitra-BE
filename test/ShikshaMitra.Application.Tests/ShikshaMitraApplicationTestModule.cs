@@ -105,20 +105,16 @@ public sealed record SentEmployeeWelcomeEmail(
 
 public sealed class FakeEmployeeEmailService : IEmployeeEmailService
 {
-    private readonly ConcurrentQueue<(SentEmployeeWelcomeEmail Email, string TemporaryPassword)> _sent = new();
+    private readonly ConcurrentQueue<(SentEmployeeWelcomeEmail Email, EmployeeAccountSetup Setup)> _sent = new();
 
     public IReadOnlyCollection<SentEmployeeWelcomeEmail> Sent => _sent.Select(message => message.Email).ToList();
 
-    public string GetTemporaryPassword(string username) =>
-        _sent.Single(message => message.Email.Username == username).TemporaryPassword;
+    public EmployeeAccountSetup GetSetup(string username) =>
+        _sent.Single(message => message.Email.Username == username).Setup;
 
-    public Task SendWelcomeEmailAsync(
-        string? employeeEmail,
-        string employeeName,
-        string username,
-        string password)
+    public Task SendWelcomeEmailAsync(string? employeeEmail, string employeeName, EmployeeAccountSetup setup)
     {
-        _sent.Enqueue((new(employeeEmail!, employeeName, username), password));
+        _sent.Enqueue((new(employeeEmail!, employeeName, setup.Username), setup));
         return Task.CompletedTask;
     }
 

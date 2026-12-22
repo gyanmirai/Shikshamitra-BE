@@ -21,29 +21,31 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
 
-[Collection(ApiTestCollection.Name)]
-[TestModule(TestTraits.Modules.HR)]
-public class EmployeeWelcomeApi_Tests
+// A separate host captures mail. Keep its lifetime outside the shared API fixture.
+[CollectionDefinition(Name, DisableParallelization = true)]
+public sealed class EmployeeWelcomeCollection : ICollectionFixture<EmployeeWelcomeApi_Tests.WelcomeFactory>
 {
-	[Fact]
+	public const string Name = "Staff account setup";
+}
+
+[Collection(EmployeeWelcomeCollection.Name)]
+[TestModule(TestTraits.Modules.HR)]
+public class EmployeeWelcomeApi_Tests(EmployeeWelcomeApi_Tests.WelcomeFactory factory)
+{
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Staff_owner_must_change_the_temporary_password_before_receiving_a_token()
+	public async Task Staff_owner_can_set_a_password_only_once_using_welcome_or_recovery(bool useRecovery)
 	{
-		using var factory = new WelcomeFactory();
-		await new Scenario(factory).RunAsync();
+		factory.Welcome.ClearReceivedCalls();
+		factory.Reset.ClearReceivedCalls();
+		factory.Welcome.SendWelcomeEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<EmployeeAccountSetup>())
+			.Returns(useRecovery ? Task.FromException(new InvalidOperationException("Synthetic sender failure")) : Task.CompletedTask);
+		await new Scenario(factory).RunAsync(useRecovery);
 	}
 
-	[Fact]
-	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Failed_welcome_still_allows_recovery_of_the_same_account()
-	{
-		using var factory = new WelcomeFactory();
-		factory.Welcome.SendWelcomeEmailAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>())
-			.Returns(Task.FromException(new InvalidOperationException("Synthetic provider failure")));
-		await new Scenario(factory).RunAsync(failedDelivery: true);
-	}
-
-	private sealed class WelcomeFactory : ShikshaMitraApiTestFactory
+	public sealed class WelcomeFactory : ShikshaMitraApiTestFactory
 	{
 		public IEmployeeEmailService Welcome { get; } = Substitute.For<IEmployeeEmailService>();
 		public IAccountEmailer Reset { get; } = Substitute.For<IAccountEmailer>();
@@ -61,22 +63,19 @@ public class EmployeeWelcomeApi_Tests
 
 	private sealed class Scenario(WelcomeFactory factory) : ShikshaMitraApiTestBase(factory)
 	{
-		public async Task RunAsync(bool failedDelivery = false)
+		public async Task RunAsync(bool useRecovery)
 		{
 			var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "Welcome", factory: Factory);
 			var welcome = factory.Welcome.ReceivedCalls().Single().GetArguments();
 			welcome[0].ShouldBe(employee.Email);
-			var username = failedDelivery ? employee.Email : (string)welcome[2]!;
-			var temporary = failedDelivery ? null : (string)welcome[3]!;
-			if (temporary != null)
-			{
-				username.ShouldNotBe(employee.Email);
-				username.ShouldStartWith("testwelc-");
-				temporary.Any(char.IsUpper).ShouldBeTrue();
-				temporary.Any(char.IsLower).ShouldBeTrue();
-				temporary.Any(char.IsDigit).ShouldBeTrue();
-				temporary.Any(c => !char.IsLetterOrDigit(c)).ShouldBeTrue();
-			}
+			var setup = (EmployeeAccountSetup)welcome[2]!;
+			setup.UserId.ShouldBe(employee.UserId!.Value);
+			setup.TenantId.ShouldBe(Guid.Parse(TestAuthHandler.TestTenantId));
+			var username = setup.Username;
+			username.ShouldNotBe(employee.Email);
+			username.ShouldStartWith("testwelc-");
+
+			if (useRecovery) username = employee.Email!;
 
 			var clientId = "staff-test-" + Guid.NewGuid().ToString("N");
 			using (var scope = Factory.Services.CreateScope())
@@ -95,32 +94,35 @@ public class EmployeeWelcomeApi_Tests
 			using var owner = CreateAnonymousClient();
 			owner.BaseAddress = new Uri("https://localhost");
 			owner.DefaultRequestHeaders.Add("__tenant", TestAuthHandler.TestTenantId);
-			if (temporary != null)
-			{
-				using var first = await LoginAsync(temporary);
-				first.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-				var challenge = await first.Content.ReadFromJsonAsync<JsonElement>();
-				challenge.TryGetProperty("access_token", out _).ShouldBeFalse();
-				challenge.GetProperty("error_description").GetString().ShouldBe("PASSWORD_CHANGE_REQUIRED");
-			}
+			using var first = await LoginAsync(setup.ResetToken);
+			first.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+			var challenge = await first.Content.ReadFromJsonAsync<JsonElement>();
+			challenge.TryGetProperty("access_token", out _).ShouldBeFalse();
 
-			using var forgot = await owner.PostAsJsonAsync("/api/account/send-password-reset-code",
-				new { employee.Email, appName = "shikshamitra-nextjs" });
-			forgot.EnsureSuccessStatusCode();
-			var resetArgs = factory.Reset.ReceivedCalls().Single().GetArguments();
-			((Volo.Abp.Identity.IdentityUser)resetArgs[0]!).Id.ShouldBe(employee.UserId!.Value);
-			var resetToken = (string)resetArgs[1]!;
-			var input = new { employee.UserId, resetToken, password = $"Owner!9{Guid.NewGuid():N}" };
 			const string url = "/api/account/reset-password";
+			var resetToken = setup.ResetToken;
+			if (useRecovery)
+			{
+				using var forgot = await owner.PostAsJsonAsync("/api/account/send-password-reset-code",
+					new { employee.Email, appName = "shikshamitra-nextjs" });
+				forgot.EnsureSuccessStatusCode();
+				var resetArgs = factory.Reset.ReceivedCalls().Single().GetArguments();
+				((Volo.Abp.Identity.IdentityUser)resetArgs[0]!).Id.ShouldBe(employee.UserId!.Value);
+				resetToken = (string)resetArgs[1]!;
+				using var stale = await owner.PostAsJsonAsync(url,
+					new { employee.UserId, resetToken = setup.ResetToken, password = $"Stale!9{Guid.NewGuid():N}" });
+				stale.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+			}
+			var input = new { employee.UserId, resetToken, password = $"Owner!9{Guid.NewGuid():N}" };
+			using var wrongSchool = CreateAnonymousClient();
+			wrongSchool.BaseAddress = owner.BaseAddress;
+			using var outside = await wrongSchool.PostAsJsonAsync(url, input);
+			outside.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 			using var reset = await owner.PostAsJsonAsync(url, input);
 			reset.EnsureSuccessStatusCode();
-			using var replay = await owner.PostAsJsonAsync(url, input);
+			using var replay = await owner.PostAsJsonAsync(url,
+				new { employee.UserId, resetToken, password = $"Stale!9{Guid.NewGuid():N}" });
 			replay.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-			if (temporary != null)
-			{
-				using var expired = await LoginAsync(temporary);
-				expired.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-			}
 			using var login = await LoginAsync(input.password);
 			login.StatusCode.ShouldBe(HttpStatusCode.OK);
 			(await login.Content.ReadFromJsonAsync<JsonElement>()).TryGetProperty("access_token", out _).ShouldBeTrue();

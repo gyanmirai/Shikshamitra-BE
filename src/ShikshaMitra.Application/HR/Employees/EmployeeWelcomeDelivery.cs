@@ -11,14 +11,14 @@ internal static class EmployeeWelcomeDelivery
 	// Completing a nested ABP unit of work does not commit its parent.
 	internal static Task ScheduleWelcomeAsync(
 		this IEmployeeEmailService mailer, IUnitOfWork? transaction, ICurrentTenant tenant, ILogger logger,
-		Guid employeeId, string? email, string name, string username, string temporaryPassword)
+		Guid employeeId, string? email, string name, EmployeeAccountSetup setup)
 	{
 		var tenantId = tenant.Id;
 		async Task SendAsync()
 		{
 			using var scope = tenant.Change(tenantId);
 			logger.LogInformation("Created staff {EmployeeId}.", employeeId);
-			await mailer.SendAfterCommitAsync(logger, employeeId, email, name, username, temporaryPassword);
+			await mailer.SendAfterCommitAsync(logger, employeeId, email, name, setup);
 		}
 
 		if (transaction == null) return SendAsync();
@@ -29,7 +29,7 @@ internal static class EmployeeWelcomeDelivery
 	// Account creation has committed. Never retry creation or persist credentials for redelivery.
 	internal static async Task SendAfterCommitAsync(
 		this IEmployeeEmailService mailer, ILogger logger, Guid employeeId, string? email,
-		string name, string username, string temporaryPassword)
+		string name, EmployeeAccountSetup setup)
 	{
 		if (string.IsNullOrWhiteSpace(email))
 		{
@@ -39,7 +39,7 @@ internal static class EmployeeWelcomeDelivery
 
 		try
 		{
-			await mailer.SendWelcomeEmailAsync(email, name, username, temporaryPassword);
+			await mailer.SendWelcomeEmailAsync(email, name, setup);
 			logger.LogInformation("Welcome email submitted for staff {EmployeeId}.", employeeId);
 		}
 		catch (Exception exception)

@@ -31,50 +31,31 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 		this.tenantStore = tenantStore;
 	}
 
-	/// <summary>
-	/// Sends welcome email to newly created employee with login credentials.
-	/// </summary>
-	/// <param name="employeeEmail">Employee's email address</param>
-	/// <param name="employeeName">Employee's full name</param>
-	/// <param name="username">Generated username</param>
-	/// <param name="password">Generated password</param>
-	/// <returns>Task representing the async operation</returns>
-	public async Task SendWelcomeEmailAsync(
-		string? employeeEmail,
-		string employeeName,
-		string username,
-		string password)
+	public async Task SendWelcomeEmailAsync(string? employeeEmail, string employeeName, EmployeeAccountSetup setup)
 	{
-		if (string.IsNullOrWhiteSpace(employeeEmail))
-		{
-			return;
-		}
+		if (string.IsNullOrWhiteSpace(employeeEmail)) return;
+		if (currentTenant.Id is not Guid tenantId || setup.TenantId != tenantId)
+			throw new InvalidOperationException("Staff setup email suppressed outside the creating school.");
 
-		var schoolCode = currentTenant.Id.HasValue
-			? (await tenantStore.FindAsync(currentTenant.Id.Value))?.Name
-			: null;
-		if (currentTenant.Id.HasValue && string.IsNullOrWhiteSpace(schoolCode))
+		var schoolCode = (await tenantStore.FindAsync(tenantId))?.Name;
+		if (string.IsNullOrWhiteSpace(schoolCode))
 			throw new InvalidOperationException("The employee's school code could not be resolved.");
-		var loginUrl = EmployeeWelcomeEmailLink.Build(configuration["App:ClientUrl"], schoolCode);
-		var htmlBody = BuildWelcomeEmailHtmlBody(employeeName, username, password, loginUrl, schoolCode);
-
+		var root = configuration["App:ClientUrl"];
+		var loginUrl = EmployeeWelcomeEmailLink.Build(root, schoolCode);
+		var setupUrl = EmployeeWelcomeEmailLink.BuildSetup(root, setup.UserId, tenantId, setup.ResetToken);
 		await emailSender.SendAsync(
 			to: employeeEmail,
-			subject: "Welcome to ShikshaMitra - Your Account Credentials",
-			body: htmlBody,
+			subject: "Welcome to ShikshaMitra - Set up your staff account",
+			body: BuildWelcomeEmailHtmlBody(employeeName, setup.Username, setupUrl, loginUrl, schoolCode),
 			isBodyHtml: true);
 	}
 
-	/// <summary>
-	/// Builds HTML body for welcome email with employee login credentials.
-	/// </summary>
-	private static string BuildWelcomeEmailHtmlBody(string employeeName, string username, string password, string loginUrl, string? schoolCode)
+	private static string BuildWelcomeEmailHtmlBody(string employeeName, string username, string setupUrl, string loginUrl, string schoolCode)
 	{
 		var encodedUsername = HtmlEncoder.Default.Encode(username);
-		var encodedPassword = HtmlEncoder.Default.Encode(password);
+		var encodedSetupUrl = HtmlEncoder.Default.Encode(setupUrl);
 		var encodedLoginUrl = HtmlEncoder.Default.Encode(loginUrl);
-		var schoolDetails = string.IsNullOrWhiteSpace(schoolCode) ? string.Empty
-			: $"<p><span class='label'>School code:</span> {HtmlEncoder.Default.Encode(schoolCode)}</p>";
+		var encodedSchoolCode = HtmlEncoder.Default.Encode(schoolCode);
 
 		return $@"
 		<!DOCTYPE html>
@@ -103,32 +84,18 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 				</div>
 				<div class='content'>
 					<p>Dear <strong>{HtmlEncoder.Default.Encode(employeeName)}</strong>,</p>
-					<p>Welcome to the ShikshaMitra platform! Your employee account has been successfully created. Below are your login credentials:</p>
+					<p>Your staff account is ready for setup. Choose your own password to sign in.</p>
 
 					<div class='credentials'>
 						<p><span class='label'>Username:</span> <span class='value'>{encodedUsername}</span></p>
-						<p><span class='label'>Temporary password:</span> <span class='value'>{encodedPassword}</span></p>
-						{schoolDetails}
+						<p><span class='label'>School code:</span> <span class='value'>{encodedSchoolCode}</span></p>
 					</div>
-					<p><a href='{encodedLoginUrl}' style='display:inline-block;padding:12px 18px;background-color:#2c3e50;color:#ffffff;border-radius:4px;font-weight:bold;'>Login to ShikshaMitra</a></p>
-					<p>If the button does not open, copy this address into your browser:</p>
-					<p style='overflow-wrap:anywhere;word-break:break-word;'><a href='{encodedLoginUrl}'>{encodedLoginUrl}</a></p>
-
+					<p><a href='{encodedSetupUrl}' style='display:inline-block;padding:12px 18px;background-color:#2c3e50;color:#ffffff;border-radius:4px;font-weight:bold;'>Set your password</a></p>
 					<div class='warning'>
-						<strong>⚠️ Important Security Notice:</strong>
-						<p>Keep your credentials confidential. Your temporary password cannot open a session. Set your own password before signing in.</p>
+						<p>This link expires and works only once. Do not forward this message.</p>
 					</div>
-
-					<p><strong>Next Steps:</strong></p>
-					<ol>
-						<li>Open ShikshaMitra and choose Forgot password.</li>
-						<li>Enter the school code and the email address that received this message.</li>
-						<li>Follow the reset link in your inbox, then sign in with the username above and your new password.</li>
-						<li>Contact HR if you need any assistance</li>
-					</ol>
-
-					<p>If you have any questions or encounter any issues, please reach out to the HR department.</p>
-
+					<p>After setup, <a href='{encodedLoginUrl}'>sign in to ShikshaMitra</a> with your school code, username and new password.</p>
+					<p>If the link expires, select Forgot password on the sign-in page. Enter your school code and the email address that received this message.</p>
 					<p>Best regards,<br/>
 					<strong>ShikshaMitra Administration Team</strong></p>
 				</div>

@@ -5,10 +5,12 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Volo.Abp.Application.Dtos;
 using Xunit;
+using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.Notification;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -20,12 +22,58 @@ public class AutomatedNotificationsApi_Tests : ShikshaMitraApiTestBase
 
 	public AutomatedNotificationsApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
+	[Fact]
+	public async Task View_Alone_Cannot_Change_School_Settings()
+	{
+		var saved = await CreateSettingAsync();
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, Permission.View);
+		using var list = await Client.GetAsync(BaseUrl);
+		list.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var create = await Client.PostAsJsonAsync(BaseUrl, new AutomatedNotificationsSettingsDto
+		{
+			NotificationMethods = [NotificationMethodType.Email]
+		}, JsonOptions);
+		using var update = await Client.PutAsJsonAsync($"{BaseUrl}/{saved.Id}", saved, JsonOptions);
+		using var delete = await Client.DeleteAsync($"{BaseUrl}/{saved.Id}");
+		create.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		update.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		delete.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	public async Task School_Wide_Add_Without_View_Cannot_Read_Or_Create()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, Permission.Add);
+		using var list = await Client.GetAsync(BaseUrl);
+		using var create = await Client.PostAsJsonAsync(BaseUrl, new AutomatedNotificationsSettingsDto
+		{
+			NotificationMethods = [NotificationMethodType.Email]
+		}, JsonOptions);
+		list.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		create.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
+	public async Task Host_Cannot_Read_Or_Create_School_Settings()
+	{
+		Client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
+		using var list = await Client.GetAsync(BaseUrl);
+		using var create = await Client.PostAsJsonAsync(BaseUrl, new AutomatedNotificationsSettingsDto
+		{
+			NotificationMethods = [NotificationMethodType.Email]
+		}, JsonOptions);
+		list.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		create.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
 	#region Tier 0 — Critical
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Create_Notification_Setting()
 	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var input = new AutomatedNotificationsSettingsDto
 		{
 			EmployeeAttendanceStatusType = EmployeeAttendanceStatusType.FullDayLeave,
@@ -45,6 +93,7 @@ public class AutomatedNotificationsApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Get_Notification_Setting_List()
 	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var response = await Client.GetAsync($"{BaseUrl}?SkipCount=0&MaxResultCount=10");
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -94,6 +143,7 @@ public class AutomatedNotificationsApi_Tests : ShikshaMitraApiTestBase
 
 	private async Task<AutomatedNotificationsSettingsDto> CreateSettingAsync()
 	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var input = new AutomatedNotificationsSettingsDto
 		{
 			EmployeeAttendanceStatusType = EmployeeAttendanceStatusType.Present,

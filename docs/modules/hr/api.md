@@ -635,6 +635,11 @@ The combined calendar list and detail return the number of distinct selected aud
 Zero means the item has no audience restriction.
 Members shared by multiple groups and groups with no members do not change this count.
 The combined list orders ties by item ID and kind and rechecks the audience before returning the page.
+`GET /api/calendar/view` sets `isMeeting` from the saved meeting date, independent of the event type's display name.
+Meetings use the written meeting day with separate start and end clocks.
+Ordinary event ranges retain the submitted instants.
+Both types require `startTime` and `endTime` in `H:mm` or `HH:mm` format.
+Holiday dates include the last day.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.
 See [HR reporting workspace](./references/reporting-workspace.md#interfaces) for the current endpoint contract and source authorization rules.

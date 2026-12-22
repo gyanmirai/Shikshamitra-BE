@@ -90,6 +90,7 @@ public class CalendarViewReadService(
 				Id = e.Id,
 				Title = e.Title,
 				CalendarItemType = CalendarItemType.Event,
+				IsMeeting = e.MeetingDate.HasValue,
 				Color = eventTypeDict.TryGetValue(e.EventTypeId, out var eventType) ? eventType.Color : string.Empty,
 				TypeName = eventType?.Name ?? string.Empty,
 				Description = e.Description,

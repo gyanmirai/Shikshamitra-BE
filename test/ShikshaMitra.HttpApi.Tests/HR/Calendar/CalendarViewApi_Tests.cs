@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.CalendarView;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
@@ -70,6 +71,35 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		var item = body.Items.Single(x => x.Id == created.Id);
 		item.StartDate.Date.ShouldBe(startDate.Date);
 		item.EndDate.Date.ShouldBe(endDate.Date);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Should_Distinguish_Range_Instants_From_Meeting_Days_And_Clocks()
+	{
+		var year = Factory.SeededAcademicYearId;
+		var marker = $"CalClock{Guid.NewGuid():N}";
+		var start = new DateTimeOffset(2026, 12, 22, 23, 30, 0, TimeSpan.Zero);
+		var range = await CreateEventAsync(marker, start, start.AddHours(1));
+		var type = await CalendarTestHelper.GetOrCreateMeetingEventTypeAsync(Client);
+		using var created = await Client.PostAsJsonAsync($"{BaseUrl}/events?academicYearId={year}", new
+		{
+			academicYearId = year, eventTypeId = type.Id, title = marker + "Meeting",
+			meetingDate = "2026-12-23", startTime = "9:00", endTime = "10:00"
+		}, JsonOptions);
+		created.EnsureSuccessStatusCode();
+		var meeting = (await created.Content.ReadFromJsonAsync<EventDto>(JsonOptions)).ShouldNotBeNull();
+
+		var result = await Client.GetFromJsonAsync<JsonElement>($"{BaseUrl}/view?academicYearId={year}&search={marker}", JsonOptions);
+		var items = result.GetProperty("items").EnumerateArray().ToDictionary(item => item.GetProperty("id").GetGuid());
+		items.Count.ShouldBe(2);
+		items[range.Id].GetProperty("startDate").GetDateTimeOffset().ShouldBe(start);
+		items[range.Id].GetProperty("endDate").GetDateTimeOffset().ShouldBe(start.AddHours(1));
+		items[meeting.Id].GetProperty("startDate").GetString()!.ShouldStartWith("2026-12-23");
+		items[meeting.Id].GetProperty("startTime").GetString().ShouldBe("9:00");
+		items[meeting.Id].GetProperty("endTime").GetString().ShouldBe("10:00");
+		items[range.Id].GetProperty("isMeeting").GetBoolean().ShouldBeFalse();
+		items[meeting.Id].GetProperty("isMeeting").GetBoolean().ShouldBeTrue();
 	}
 
 	[Fact]

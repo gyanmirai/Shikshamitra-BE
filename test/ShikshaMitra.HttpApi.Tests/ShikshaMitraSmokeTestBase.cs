@@ -22,8 +22,6 @@ public abstract class ShikshaMitraSmokeTestBase : IDisposable
 	protected HttpClient Client { get; }
 	protected ITestTokenProvider TokenProvider { get; }
 
-	private readonly string _baseUrl;
-
 	protected ShikshaMitraSmokeTestBase()
 	{
 		var config = new ConfigurationBuilder()
@@ -32,29 +30,31 @@ public abstract class ShikshaMitraSmokeTestBase : IDisposable
 			.Build();
 
 		var smoke = config.GetSection("ApiTest:Smoke");
-		_baseUrl = Environment.GetEnvironmentVariable("APITEST_BASE_URL")
+		var target = Environment.GetEnvironmentVariable("APITEST_BASE_URL");
+		var baseUrl = target
 			?? smoke["BaseUrl"]
 			?? "https://localhost:44332";
 
 		var authority = Environment.GetEnvironmentVariable("APITEST_AUTHORITY")
+			?? target
 			?? smoke["Authority"]
-			?? _baseUrl;
+			?? baseUrl;
+		var baseUri = new Uri(baseUrl);
+		if (baseUri.Scheme != Uri.UriSchemeHttps || new Uri(authority).Scheme != Uri.UriSchemeHttps)
+			throw new InvalidOperationException("Smoke API and authority URLs must use HTTPS.");
 
-		var handler = new HttpClientHandler
-		{
-			ServerCertificateCustomValidationCallback =
-				HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
-		};
-
+		var tenant = Environment.GetEnvironmentVariable("APITEST_TENANT")?.Trim();
 		TokenProvider = new PasswordGrantTokenProvider(
 			authority,
 			smoke["ClientId"] ?? "ShikshaMitra_App",
 			smoke["Scope"] ?? "ShikshaMitra",
 			smoke["UserName"] ?? "admin",
-			smoke["UserPassword"] ?? "1q2w3E*",
-			handler);
+			smoke["UserPassword"],
+			tenant);
 
-		Client = new HttpClient(handler) { BaseAddress = new Uri(_baseUrl) };
+		Client = new HttpClient { BaseAddress = baseUri };
+		if (!string.IsNullOrEmpty(tenant))
+			Client.DefaultRequestHeaders.Add("__tenant", tenant);
 	}
 
 	/// <summary>

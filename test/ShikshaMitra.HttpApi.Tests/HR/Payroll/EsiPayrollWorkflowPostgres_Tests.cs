@@ -108,8 +108,7 @@ public class EsiPayrollWorkflowPostgres_Tests
 				factory.Barrier.Release();
 				await calculation.WaitAsync(TimeSpan.FromSeconds(45));
 				var rejected = await locking.WaitAsync(TimeSpan.FromSeconds(45));
-				rejected.IsSuccessStatusCode.ShouldBeFalse();
-				(await rejected.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollPreviewStale);
+				await rejected.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 			}
 			finally { releaseFinalization.TrySetResult(); factory.Barrier.Release(); }
 			(await StatusAsync(running.Id)).Status.ShouldBe("SUPERSEDED");
@@ -191,7 +190,7 @@ public class EsiPayrollWorkflowPostgres_Tests
 				await factory.Barrier.Observed.WaitAsync(TimeSpan.FromSeconds(30));
 				factory.Barrier.Release();
 				await RequireSuccess(await saving.WaitAsync(TimeSpan.FromSeconds(45)));
-				(await locking.WaitAsync(TimeSpan.FromSeconds(45))).IsSuccessStatusCode.ShouldBeFalse();
+				await locking.WaitAsync(TimeSpan.FromSeconds(45)).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 				var fresh = await CalculateAsync(EarlierMonth);
 				var row = await EmployeeAsync(fresh.Id, employee);
 				row.IssueCodes.ShouldContain("ESI_APPLY_DISABLED");

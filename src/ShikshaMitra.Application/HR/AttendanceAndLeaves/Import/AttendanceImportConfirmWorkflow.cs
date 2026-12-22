@@ -121,7 +121,8 @@ public class AttendanceImportConfirmWorkflow(
 				{
 					var rerun = await workedTimeEvaluator.EvaluateAsync(employees[row.EmployeeId], row.AttendanceDate,
 						row.TimeIn, row.TimeOut,
-						row.RequestedStatus, context[row.EmployeeId], schoolLocalDeparture: facts.Out.SchoolClock,
+						row.RequestedStatus, context[row.EmployeeId], schoolLocalArrival: facts.In.SchoolClock,
+						schoolLocalDeparture: facts.Out.SchoolClock,
 						canonicalElapsed: facts.Out.UtcInstant - facts.In.UtcInstant);
 					if (rerun.Status != row.StatusType) throw new BusinessException(HRErrorCodes.AttendanceImportPreviewStale);
 				}

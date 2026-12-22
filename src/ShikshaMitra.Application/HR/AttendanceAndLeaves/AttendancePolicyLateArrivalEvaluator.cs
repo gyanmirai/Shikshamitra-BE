@@ -121,6 +121,9 @@ public class AttendancePolicyLateArrivalEvaluator(
 			ExceedsGrace(arrival, start, graceTime));
 	}
 
+	internal static TimeOnly? ArrivalClock(TimeOnly? schoolClock, DateTimeOffset? legacy) =>
+		schoolClock ?? (legacy.HasValue ? TimeOnly.FromDateTime(legacy.Value.UtcDateTime) : null);
+
 	internal static bool ExceedsGrace(TimeOnly arrival, TimeOnly start, int graceMinutes) =>
 		(arrival.ToTimeSpan() - start.ToTimeSpan()).TotalMinutes > graceMinutes;
 
@@ -145,12 +148,12 @@ public class AttendancePolicyLateArrivalEvaluator(
 		var assignments = await shiftResolver.LoadAsync([employeeId], monthStart, attendanceDate);
 		AttendancePriorLateEvidence ToEvidence(AttendancePolicyEvaluationPunchContext punch)
 		{
-			if (punch.AcceptedHalfArrival is TimeOnly arrival && punch.AcceptedExpectedStart is TimeOnly start)
+			if (punch.SchoolLocalArrival is TimeOnly arrival && punch.AcceptedExpectedStart is TimeOnly start)
 				return new(punch.AttendanceDate, arrival, start);
 			if (punch.TimeIn is not DateTimeOffset timestamp) return new(punch.AttendanceDate, null, null);
 			var assignment = assignments.SingleOrDefault(x => x.Covers(punch.AttendanceDate))
 				?? throw new Volo.Abp.BusinessException(HRErrorCodes.ShiftAssignmentMissing, "An earlier attendance date has no work shift assignment.");
-			return new(punch.AttendanceDate, TimeOnly.FromTimeSpan(timestamp.UtcDateTime.TimeOfDay), assignment.StartTime);
+			return new(punch.AttendanceDate, ArrivalClock(punch.SchoolLocalArrival, timestamp), assignment.StartTime);
 		}
 		return rows.Where(row => !currentBatchDates.Contains(row.AttendanceDate))
 			.Select(AttendancePolicyEvaluationPunchContext.From).Concat(currentBatchPunches)

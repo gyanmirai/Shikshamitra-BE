@@ -19,6 +19,7 @@ public class ReportingManagerAppService(
 	ICurrentUser currentUser,
 	IEmployeeAuthorizationService employeeAuthorizationService,
 	IUserScopeService userScopeService,
+	HrUserScopeAccessService hrScope,
 	IReportingManagerAccessService reportingManagerAccessService,
 	TenantAdministratorReportingManagerReader administratorReader,
 	Search.EmployeeSearchReader searchReader)
@@ -81,15 +82,15 @@ public class ReportingManagerAppService(
 
 	public async Task<EmployeesByManagerResponseDto> GetEmployeesByManagerAsync(Guid managerId)
 	{
-		if (!await IsAdminBypassAsync())
-		{
-			var actorEmployee = await ResolveCurrentEmployeeAsync();
-			if (actorEmployee == null || actorEmployee.Id != managerId)
-			{
-				throw new AbpAuthorizationException("Access denied: You can only view your own reporting hierarchy.");
-			}
-		}
+		var userId = currentUser.Id ?? throw new AbpAuthorizationException();
+		if (await ResolveCurrentEmployeeIdAsync() != managerId && !await hrScope.IsSchoolWideAdminAsync(userId))
+			throw new AbpAuthorizationException("Access denied: You can only view your own reporting hierarchy.");
 
+		return await ReadHierarchyAsync(managerId);
+	}
+
+	private async Task<EmployeesByManagerResponseDto> ReadHierarchyAsync(Guid managerId)
+	{
 		var manager = await employeeRepository.GetAsync(managerId)
 			?? throw new EntityNotFoundException(typeof(Employee), managerId);
 
@@ -109,25 +110,14 @@ public class ReportingManagerAppService(
 
 	public async Task<EmployeesByManagerResponseDto> GetMyEmployeesByManagerAsync()
 	{
-		var actorEmployee = await ResolveCurrentEmployeeAsync()
+		var employeeId = await ResolveCurrentEmployeeIdAsync()
 			?? throw new AbpAuthorizationException("Access denied: Staff profile not found.");
 
-		return await GetEmployeesByManagerAsync(actorEmployee.Id);
+		return await ReadHierarchyAsync(employeeId);
 	}
 
-	private async Task<Employee?> ResolveCurrentEmployeeAsync()
-	{
-		var userId = currentUser.Id;
-		if (!userId.HasValue)
-		{
-			return null;
-		}
-
-		return await employeeRepository.GetEmployeeByUserIdAsync(userId.Value);
-	}
-
-	private Task<bool> IsAdminBypassAsync()
-	{
-		return Task.FromResult(currentUser.IsInRole("admin") || currentUser.IsInRole("Administrator"));
-	}
+	private Task<Guid?> ResolveCurrentEmployeeIdAsync() =>
+		CurrentTenant.Id is Guid tenantId && currentUser.Id is Guid userId
+			? employeeRepository.FindUniqueEmployeeIdForTenantUserAsync(tenantId, userId)
+			: Task.FromResult<Guid?>(null);
 }

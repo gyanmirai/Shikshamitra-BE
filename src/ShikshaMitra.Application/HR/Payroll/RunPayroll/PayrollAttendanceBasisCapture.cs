@@ -123,17 +123,16 @@ public class PayrollAttendanceBasisCapture(
 			var completeHalf = employment && mode == FrozenAttendanceMode.ApprovedHalfTimed &&
 				arrival.IsCanonical && departure.IsCanonical && departure.UtcInstant > arrival.UtcInstant &&
 				departure.SchoolClock > arrival.SchoolClock;
-			var acceptedArrival = completeHalf ? arrival.SchoolClock : ordinary && arrival.LegacyValue.HasValue
-				? TimeOnly.FromDateTime(arrival.LegacyValue.Value.UtcDateTime) : null;
-			var history = ordinary && arrival.LegacyValue.HasValue
-				? TimeOnly.FromTimeSpan(arrival.LegacyValue.Value.TimeOfDay) : acceptedArrival;
+			var acceptedArrival = completeHalf ? arrival.SchoolClock : ordinary
+				? AttendancePolicyLateArrivalEvaluator.ArrivalClock(arrival.SchoolClock, arrival.LegacyValue) : null;
+			var lateRole = FrozenLateRole.Create(acceptedArrival, start);
 			days.Add(new FrozenPayrollDay(date, mode, row is not null, row?.StatusType, arrival, departure,
 				mode.HasValue || fallback ? zone : null, fallback, unresolved, employment, maxUnits,
 				approvedMode && units is null ? new PayrollLeaveUnits(0m, 0m) : units,
 				approvedMode ? leave?.Id : null, approvedMode ? leave?.LeaveStart : null, approvedMode ? leave?.LeaveEnd : null,
 				approvedMode ? leave?.WorkStart : null, approvedMode ? leave?.WorkEnd : null, approvedMode ? row?.AcceptedHalfDayOutcome : null,
 				assignment?.StartTime, assignment?.EndTime, dailyPolicy,
-				FrozenLateRole.Create(acceptedArrival, start), FrozenLateRole.Create(history, start), FrozenLateRole.Create(acceptedArrival, start)));
+				lateRole, lateRole, lateRole));
 		}
 
 		var frozen = new FrozenPayrollAttendanceBasis(FrozenPayrollAttendanceBasis.CurrentVersion, tenantId, employee.Id, monthlyPolicy.AcademicYearId, month,

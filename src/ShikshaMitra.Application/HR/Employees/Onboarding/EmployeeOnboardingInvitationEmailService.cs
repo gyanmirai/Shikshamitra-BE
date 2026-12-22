@@ -47,10 +47,9 @@ public class EmployeeOnboardingInvitationEmailService(
 		catch (Exception ex)
 		{
 			logger.LogWarning(
-				ex,
-				"Failed to send staff onboarding invitation email for application {ApplicationId} to {Email}.",
+				"Staff onboarding invitation failed for application {ApplicationId} ({FailureType}).",
 				application.Id,
-				application.Email);
+				ex.GetType().Name);
 
 			return new(false, "Invite was created, but email could not be sent.");
 		}

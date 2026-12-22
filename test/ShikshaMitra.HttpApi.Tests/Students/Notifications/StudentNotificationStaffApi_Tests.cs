@@ -35,7 +35,7 @@ public class StudentNotificationStaffApi_Tests(ShikshaMitraApiTestFactory factor
 		events.Select(x => x.GetProperty("definition").GetProperty("eventKey").GetString()).Order().ShouldBe(new[] {
 			StudentNotificationEventKeys.ParentRegistrationReadyForReview,
 			StudentNotificationEventKeys.AbsenceRecorded, StudentNotificationEventKeys.AbsenceUpdated, LeaveApproved,
-			StudentNotificationEventKeys.LeaveRejected, Digest, StudentNotificationEventKeys.RegisterUnsubmitted,
+			StudentNotificationEventKeys.LeaveRejected, StudentNotificationEventKeys.RegisterUnsubmitted,
 			StudentNotificationEventKeys.OnboardingCaseReady, StudentNotificationEventKeys.OnboardingLoginDeliveryFailed
 		});
 		events.ShouldAllBe(x => !x.GetProperty("manualAvailability").GetProperty("isAvailable").GetBoolean());
@@ -44,10 +44,7 @@ public class StudentNotificationStaffApi_Tests(ShikshaMitraApiTestFactory factor
 		var reminder = events.Single(x => x.GetProperty("definition").GetProperty("eventKey").GetString() == StudentNotificationEventKeys.RegisterUnsubmitted);
 		reminder.GetProperty("definition").GetProperty("recipientSelectors")[0].GetString().ShouldBe("AssignedTeacher");
 		reminder.GetProperty("availability").GetProperty("isAvailable").GetBoolean().ShouldBeTrue();
-		var digest = events.Single(x => x.GetProperty("definition").GetProperty("eventKey").GetString() == Digest);
-		digest.GetProperty("definition").GetProperty("recipientSelectors").EnumerateArray().Select(x => x.GetString())
-			.ShouldBe(new[] { "AssignedTeacher" });
-		digest.GetProperty("availability").GetProperty("isAvailable").GetBoolean().ShouldBeTrue();
+		events.ShouldNotContain(x => x.GetProperty("definition").GetProperty("eventKey").GetString() == Digest);
 		catalogue.GetProperty("channels").GetArrayLength().ShouldBe(1);
 		catalogue.GetProperty("channels")[0].GetProperty("channel").GetInt32().ShouldBe((int)CommunicationChannelType.InApp);
 	}
@@ -123,7 +120,6 @@ public class StudentNotificationStaffApi_Tests(ShikshaMitraApiTestFactory factor
 
 	[Theory]
 	[InlineData(StudentNotificationEventKeys.RegisterUnsubmitted)]
-	[InlineData(Digest)]
 	public async Task Staff_attendance_rules_require_assigned_teacher_in_app_and_fixed_timing_even_when_disabled(string eventKey)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

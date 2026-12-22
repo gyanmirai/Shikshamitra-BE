@@ -29,7 +29,7 @@ dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Registe
 dotnet test test/ShikshaMitra.HttpApi.Tests --filter 'FullyQualifiedName~Weekly_low_attendance_digest'
 ```
 
-Verify that drafting and replay produce no extra notice, correction before dispatch suppresses a stale absence, correction after delivery reaches the original linked guardian, and a leave decision excludes private material. Check the same operation in staff Delivery History and open the notice in the authorized parent inbox. For register reminders, check the pre-cutoff scan, a missing register with expected students, suppression after submission, deduplication, and an assigned teacher’s link to the dated roster. Verify that the guardian action opens the exact current record and an unrelated or revoked guardian gets 404. For the digest, check Monday scheduling, the prior week's report range, the 75% boundary, incomplete rows, assigned recipients and repeat scans. Compare the digest count against the filtered report total across pages. Use a separate school pilot to verify live configuration and account coverage.
+Verify that drafting and replay produce no extra notice, correction before dispatch suppresses a stale absence, correction after delivery reaches the original linked guardian, and a leave decision excludes private material. Check the same operation in staff Delivery History and open the notice in the authorized parent inbox. For register reminders, check the pre-cutoff scan, a missing register with expected students, suppression after submission, deduplication, and an assigned teacher’s link to the dated roster. Verify that the guardian action opens the exact current record and an unrelated or revoked guardian gets 404. For the digest, check Monday scheduling, the prior week's report range, the default 75% boundary and an updated target, incomplete rows, assigned recipients and repeat scans. Compare the digest count against the filtered report total across pages. Verify tenant-wide update permissions, range validation and school isolation. Use a separate school pilot to verify live configuration and account coverage.
 
 ## Admissions and Onboarding staff notifications
 
@@ -37,7 +37,7 @@ Verify that drafting and replay produce no extra notice, correction before dispa
 
 ## Admissions family emails
 
-Run the application tests matching `AdmissionFamilyDecisionNotice`, `DocumentReminder`, `AdmissionFamilyPrepare` and `AdmissionFamilyPublish`. They cover eligible saved outcomes, writable parent requests, stale inputs, draft reuse, approval, and the private-link delivery path through a substitute mail transport. Verify both review dialogs with sample applications in Codex Browser. Mailbox arrival requires a separate environment check with a consented test account.
+Run the application tests matching `DocumentReminder`, `AdmissionFamilyPrepare` and `AdmissionFamilyPublish`. They cover writable parent requests, stale inputs, draft reuse, approval, private-link delivery through a substitute mail transport, and protection of retired decision email campaigns. Verify the document reminder review dialog with a sample application in Codex Browser. Mailbox arrival requires a separate environment check with a consented test account.
 
 ## Combined Approval and Finalization
 

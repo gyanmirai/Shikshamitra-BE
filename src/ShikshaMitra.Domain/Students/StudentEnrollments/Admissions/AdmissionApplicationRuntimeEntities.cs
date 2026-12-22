@@ -52,6 +52,14 @@ public class AdmissionApplicationWorkflowInstance : FullAuditedAggregateRoot<Gui
 		Status = snapshot.WorkflowStatus;
 		CompletedAt = snapshot.WorkflowCompletedAt;
 	}
+
+	public void ReopenDecision()
+	{
+		if (Status != AdmissionWorkflowInstanceStatus.Completed)
+			throw new BusinessException(AdmissionApplicationErrorCodes.InvalidCurrentStage);
+		Status = AdmissionWorkflowInstanceStatus.Active;
+		CompletedAt = null;
+	}
 }
 
 public class AdmissionApplicationStageInstance : Entity<Guid>, IMultiTenant
@@ -130,6 +138,14 @@ public class AdmissionApplicationStageInstance : Entity<Guid>, IMultiTenant
 		if (Status != AdmissionRuntimeStageStatus.Cancelled || wasActive != EnteredAt.HasValue)
 			throw new BusinessException(AdmissionJourneyResumeErrorCodes.Blocked, "The saved stage cannot be restored.");
 		Status = wasActive ? AdmissionRuntimeStageStatus.Active : AdmissionRuntimeStageStatus.Pending;
+		CompletedAt = null; CompletedBy = null; CompletionReason = null;
+	}
+
+	public void ReopenDecision()
+	{
+		if (StageType != AdmissionWorkflowStageType.Approval || Status != AdmissionRuntimeStageStatus.Completed)
+			throw new BusinessException(AdmissionApplicationErrorCodes.InvalidCurrentStage);
+		Status = AdmissionRuntimeStageStatus.Active;
 		CompletedAt = null; CompletedBy = null; CompletionReason = null;
 	}
 

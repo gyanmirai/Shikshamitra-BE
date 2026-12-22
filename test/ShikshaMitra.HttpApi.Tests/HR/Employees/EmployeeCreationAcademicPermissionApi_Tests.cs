@@ -99,7 +99,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests
 		using var other = await CreateScopedTeacherAsync();
 		var actor = scenario == "other-creator" ? other : creator;
 		var result = await actor.PutAsJsonAsync(AcademicUrl(employeeId), input, JsonOptions);
-		result.StatusCode.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+		await result.ShouldDenyWithoutDataAsync("educationMediumStageId");
 		var saved = await ReadSavedAcademicAssignmentsAsync(targetUserId);
 		if (scenario == "manual-assignment") saved.ShouldHaveSingleItem().Description.ShouldBe("Manual protected assignment");
 		else saved.ShouldBeEmpty();

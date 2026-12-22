@@ -111,7 +111,7 @@ public partial class AppraisalApi_Tests(TeacherPerformancePilotApiFactory factor
 		var (other, _) = await SetupAsync();
 		using var stranger = AppraisalClient(other, other.Successor.User);
 		using var foreign = await stranger.GetAsync($"{Root}/reviews/{review.Id}");
-		foreign.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden);
+		await foreign.ShouldDenyWithoutDataAsync("reviewerId");
 		await factory.InAsync(school.Tenant, async services => await services.GetRequiredService<IRepository<UserPermissionDeny, Guid>>()
 			.InsertAsync(new UserPermissionDeny(Guid.NewGuid(), school.Tenant, school.Teacher.User, Permissions.Self), true));
 		using var revoked = await staff.GetAsync($"{Root}/reviews/{review.Id}");

@@ -1,12 +1,14 @@
 using System;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Audit;
+using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Repositories;
 
 namespace ShikshaMitra.HR.Policies;
 
+[RemoteService(false)]
 public class PayrollPolicyCloneService(
 	IRepository<PayrollPolicy, Guid> repository,
 	HrPolicyWorkCalendarValidator workCalendarValidator,

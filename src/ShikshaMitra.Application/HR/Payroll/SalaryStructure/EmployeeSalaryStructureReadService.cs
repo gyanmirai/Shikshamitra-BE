@@ -4,11 +4,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees.Payroll;
 using ShikshaMitra.HR.Payroll.Settings;
+using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.HR.Payroll.SalaryStructure;
 
+[RemoteService(false)]
 public class EmployeeSalaryStructureReadService(
 	IEmployeePayrollComponentRepository payrollComponentRepository,
 	IEmployeePayrollDetailsRepository payrollDetailsRepository)

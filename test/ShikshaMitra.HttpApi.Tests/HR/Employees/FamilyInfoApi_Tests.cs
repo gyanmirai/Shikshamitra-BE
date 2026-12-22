@@ -94,10 +94,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}/family-info");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -105,6 +102,10 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Return_Field_Level_Validation_Errors_For_Invalid_Request()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "FamVal");
+		var url = $"{BaseUrl}/{empId}/family-info";
+		var existing = new FamilyInfoRequest { FatherDetails = new FamilyMemberInfo { Name = "Existing parent" } };
+		(await Client.PutAsJsonAsync(url, existing, JsonOptions)).EnsureSuccessStatusCode();
+		var before = await Client.GetStringAsync(url);
 
 		var request = new FamilyInfoRequest
 		{
@@ -115,12 +116,8 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 		};
 
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
-
-		if (response.StatusCode != HttpStatusCode.BadRequest)
-		{
-			return;
-		}
+		await response.ShouldRejectFieldsAsync("FatherDetails.Name");
+		(await Client.GetStringAsync(url)).ShouldBe(before);
 
 		response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
 

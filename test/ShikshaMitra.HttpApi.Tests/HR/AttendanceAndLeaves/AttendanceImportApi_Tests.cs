@@ -552,11 +552,15 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		using var content = new MultipartFormDataContent();
 		var file = new ByteArrayContent(Encoding.UTF8.GetBytes("not-an-excel-file"));
 		file.Headers.ContentType = new MediaTypeHeaderValue("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-		content.Add(file, "File", "broken.xlsx");
+		var fileName = $"broken-{Guid.NewGuid():N}.xlsx";
+		content.Add(file, "File", fileName);
 
 		var response = await Client.PostAsync($"{BaseUrl}/preview", content);
 
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectAsync("HR:Leave:020203");
+		var result = await Client.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
+			$"/api/payroll/attendance-imports?search={fileName}", JsonOptions);
+		result!.TotalCount.ShouldBe(0);
 	}
 
 	private static MultipartFormDataContent BuildCsvUpload(string row)

@@ -226,6 +226,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Refresh_Draft_From_Current_Unlocked_Payroll_Policy()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = CurrentPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -261,6 +263,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Block_Policy_Change_And_Preserve_Draft_From_Locked_Payroll_Snapshot()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var context = await CreatePayrollPolicyContextAsync();
 		var employee = await CreateEmployeeAsync();
 		await SeedAttendanceScopeAsync(employee.Id, context.OrganizationId, "2026-01");
@@ -310,6 +314,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task LockedPayroll_Should_Preserve_Snapshot_And_SalarySlip_After_Salary_Structure_Change()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		const string monthYear = "2026-01";
 		var context = await CreatePayrollPolicyContextAsync();
 		var employee = await CreateEmployeeAsync();
@@ -408,6 +414,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Preserve_Historical_Draft_Deduction_After_Master_Delete()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -439,6 +447,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Preserve_Historical_Draft_Earning_After_Master_Delete()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -470,6 +480,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Refresh_Historical_Draft_From_Authoritative_Unlocked_Snapshot()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -516,6 +528,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task DraftFreshness_Should_Fail_Closed_When_Historical_Draft_Snapshot_Is_Missing()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = HistoricalPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(PayrollYear(monthYear));
 		var employee = await CreateEmployeeAsync(FirstDayOfMonth(monthYear));
@@ -615,6 +629,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[InlineData(true)]
 	public async Task Draft_Should_Include_Overtime_Earning_From_Attendance(bool esiEnabled)
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = CurrentPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(
 			PayrollYear(monthYear),
@@ -670,6 +686,8 @@ public class SalarySlipAppService_Tests : EmployeeWorkShiftTestBase
 	[Fact]
 	public async Task GetSalarySlipAsync_Should_Not_Add_Overtime_Earning_Below_Threshold()
 	{
+		using var schoolTenant = _currentTenant.Change(await CreatePayslipSchoolAsync(), "Synthetic Payslip School");
+		await ConfigurePayslipSchoolAsync();
 		var monthYear = CurrentPayrollMonth();
 		var context = await CreatePayrollPolicyContextAsync(
 			PayrollYear(monthYear),

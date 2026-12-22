@@ -10,7 +10,7 @@ public static class TakeAttendanceSaveEntryParser
 	public static ParsedTakeAttendanceEntry Parse(TakeAttendanceSaveEntryDto entry) =>
 		new(entry.EmployeeId, entry, entry.HasPunchEdit && !entry.HasStatusWire
 			? null
-			: ParseWireStatus(entry.HasStatusWire ? entry.StatusWire : "PRESENT"));
+			: ParseWireStatus(entry.StatusWire));
 
 	public static DateTimeOffset? TryParseTime(string? value, DateOnly attendanceDate)
 	{

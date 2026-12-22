@@ -100,6 +100,26 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		(await GetAttendanceAsync(employee.Id, date)).TimeIn.ShouldBe(before.TimeIn);
 	}
 
+	[Theory]
+	[InlineData("adjust")]
+	[InlineData("bulk-adjust")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Adjustment_Should_Not_Mark_Unrecorded_Staff_Present_When_Status_Is_Omitted(string action)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = new DateOnly(2026, 4, 17);
+		var employee = await CreateActiveRegisterEmployeeAsync($"RegMissingStatus{Guid.NewGuid():N}",
+			dateOfJoining: date.ToDateTime(TimeOnly.MinValue).AddDays(-10));
+		await AssignCapturePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		var target = new { employeeId = employee.Id, attendanceDate = date.ToString("yyyy-MM-dd") };
+		object request = action == "adjust" ? target : new { employeeDates = new[] { target } };
+
+		var response = await Client.PostAsJsonAsync($"{RegisterUrl}/{action}", request, JsonOptions);
+
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain("statusWire", Case.Insensitive);
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Bulk_Adjust_Should_Create_Unmarked_Attendance_Using_Employee_Dates_Only()
@@ -626,6 +646,8 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 		var attendanceDate = SeededAttendanceCalendar.WorkingDay.ToDateTime(TimeOnly.MinValue);
 		var startEnd = attendanceDate.ToString("yyyy-MM-dd");
 		var employee = await CreateActiveRegisterEmployeeAsync(marker, dateOfJoining: attendanceDate.AddDays(-10));
+		await AssignCapturePolicyAsync(employee.Id, SeededAttendanceCalendar.WorkingDay, AttendanceCaptureMode.ManualWithTime);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId, SeededAttendanceCalendar.WorkingDay);
 
 		var registerResponse = await Client.GetAsync(
 			$"{RegisterUrl}/grouped?startDate={startEnd}&endDate={startEnd}&search={Uri.EscapeDataString(marker)}&skipCount=0&maxResultCount=50");
@@ -651,7 +673,7 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 
 		var result = await adjustResponse.Content.ReadFromJsonAsync<AttendanceRegisterAdjustmentResult>(JsonOptions)
 			?? throw new InvalidOperationException("Failed to deserialize adjustment result.");
-		result.UpdatedCount.ShouldBe(1);
+		result.UpdatedCount.ShouldBe(1, result.Rows.Single().ReasonCode ?? result.Rows.Single().Reason);
 		result.SkippedCount.ShouldBe(0);
 		result.Rows.Single().EmployeeId.ShouldBe(employee.Id);
 

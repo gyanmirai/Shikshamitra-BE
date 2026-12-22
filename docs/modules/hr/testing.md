@@ -41,6 +41,14 @@ git diff --check
 
 ## Focused test map
 
+Run `AttendanceRegisterBulkAdjustRequestValidator_Tests`, `AttendanceRegisterApi_Tests`, `TakeAttendanceApi_Tests` and `AttendanceImportLogsApi_Tests` together for attendance corrections.
+Verify that missing status cannot mark unrecorded staff present and that explicit punch preservation still accepts a remarks-only change.
+For imported punches, verify that edits outside the school date fail without altering either punch.
+The HR contract snapshot covers the three half-day previews, the self-service effective policy, payroll earning options and the grouped register's optional day details.
+Review each changed signature before updating its fingerprint.
+For salary slip tests that build payroll previews, create a synthetic tenant with a school address and configure payslip settings before seeding the payroll policy.
+The preview checks the tenant record even when a test only reads a draft.
+
 | Change area | First backend tests |
 |---|---|
 | Employee profile, family, documents, status, or reporting | `EmployeeListApi_Tests`, `EmployeePersonalInfoApi_Tests`, `FamilyInfoApi_Tests`, `EmployeeCreationFamilyAccessApi_Tests`, `EmployeeFamilyInfoAccess_Tests`, `EmployeeDocumentApi_Tests`, `EmployeeStatusApi_Tests` |

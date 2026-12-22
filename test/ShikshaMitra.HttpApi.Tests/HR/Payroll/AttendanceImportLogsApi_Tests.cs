@@ -240,6 +240,26 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Import_save_without_status_or_punch_edits_must_not_mark_present()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await CreateImportEmployeeAsync("ImportNoStatus");
+		var fileName = $"import-no-status-{Guid.NewGuid():N}.csv";
+		using var upload = BuildCsvUploadWithFileName(fileName,
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},,,FullDayLeave,Absent,{employee.FullName},{employee.MobileNo}");
+		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
+		var row = (await GetRowsAsync(importId)).Items.Single();
+		row.StatusCode.ShouldBe(AttendanceImportRowStatusCode.Absent);
+		var response = await Client.PostAsJsonAsync($"{HrAutomatedRunsUrl}/{importId}/rows/save", new
+		{
+			entries = new[] { new { rowId = row.Id, employeeId = employee.Id, row.AttendanceDate, remarks = "Note only" } }
+		});
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await GetRowsAsync(importId)).Items.Single().StatusCode.ShouldBe(AttendanceImportRowStatusCode.Absent);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Attendance_Import_Log_Detail_And_Rows()
 	{
 		var employee = await CreateImportEmployeeAsync("ImportLogDetail");
@@ -361,8 +381,8 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 					EmployeeId = row.EmployeeId!.Value,
 					AttendanceDate = row.AttendanceDate,
 					StatusWire = "Absent",
-					InTime = null,
-					OutTime = null,
+					InPunchEdit = new() { Operation = "clear" },
+					OutPunchEdit = new() { Operation = "clear" },
 					Remarks = "Corrected from import summary"
 				}
 			]
@@ -448,8 +468,8 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 					EmployeeId = row.EmployeeId!.Value,
 					AttendanceDate = row.AttendanceDate,
 					StatusWire = "Present",
-					InTime = row.TimeIn,
-					OutTime = row.TimeOut,
+					InPunchEdit = new() { Operation = "keep" },
+					OutPunchEdit = new() { Operation = "keep" },
 					Remarks = row.Remarks
 				}
 			]
@@ -502,7 +522,7 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Should_Normalize_Import_Row_Save_DateTime_Punches_To_Row_Attendance_Date()
+	public async Task Import_row_rejects_other_school_dates_and_accepts_same_day_corrections()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var employee = await CreateImportEmployeeAsync("ImportRowNormalize");
@@ -514,7 +534,8 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
 		var row = (await GetRowsAsync(importId)).Items[0];
 
-		var saveResponse = await Client.PostAsJsonAsync($"{HrAutomatedRunsUrl}/{importId}/rows/save", new AttendanceImportRowsSaveInput
+		Task<HttpResponseMessage> ReplaceAsync(string arrival, string departure) =>
+			Client.PostAsJsonAsync($"{HrAutomatedRunsUrl}/{importId}/rows/save", new AttendanceImportRowsSaveInput
 		{
 			Entries =
 			[
@@ -524,13 +545,21 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 					EmployeeId = row.EmployeeId!.Value,
 					AttendanceDate = row.AttendanceDate,
 					StatusWire = "Present",
-					InTime = "2026-05-20T09:15:00-07:00",
-					OutTime = "2026-05-20T17:45:00-07:00",
-					Remarks = "Mismatched punch date should normalize"
+					InPunchEdit = new() { Operation = "replace", Value = arrival },
+					OutPunchEdit = new() { Operation = "replace", Value = departure },
+					Remarks = "Correct shift punches"
 				}
 			]
 		}, JsonOptions);
 
+		var invalid = await ReplaceAsync("2026-05-20T09:15:00-07:00", "2026-05-20T17:45:00-07:00");
+		invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await invalid.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendancePunchEditInvalid);
+		var unchanged = await GetAttendanceAsync(employee.Id, ImportDate);
+		unchanged.TimeIn!.Value.TimeOfDay.ShouldBe(new TimeSpan(9, 0, 0));
+		unchanged.TimeOut!.Value.TimeOfDay.ShouldBe(new TimeSpan(17, 30, 0));
+
+		var saveResponse = await ReplaceAsync($"{ImportDate:yyyy-MM-dd}T09:15:00", $"{ImportDate:yyyy-MM-dd}T17:45:00");
 		saveResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await saveResponse.Content.ReadAsStringAsync());
 		var attendance = await GetAttendanceAsync(employee.Id, ImportDate);
 		DateOnly.FromDateTime(attendance.TimeIn!.Value.DateTime).ShouldBe(ImportDate);

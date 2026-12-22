@@ -70,6 +70,18 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 			input.Salary.MonthlyAmount = 50000m;
 			await AssertNoPartialStaffAsync(invite.Application.Id, personal.Email!);
 
+			input.FamilyInfo = new()
+			{
+				FatherDetails = new() { Name = "Parent", Country = new() { Name = "India", IsoCode = "INDX" } }
+			};
+			input.AdditionalInfo = new() { SecondLanguage = new string('x', 51) };
+			using var invalidProfile = await Client.PostAsJsonAsync(url, input, JsonOptions);
+			await invalidProfile.ShouldRejectFieldsAsync(
+				"familyInfo.fatherDetails.country.isoCode", "additionalInfo.secondLanguage");
+			await AssertNoPartialStaffAsync(invite.Application.Id, personal.Email!);
+			input.FamilyInfo = null;
+			input.AdditionalInfo = null;
+
 			using var denied = Factory.CreateClient();
 			denied.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, TestAuthHandler.TestTenantId);
 			denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Finalize);

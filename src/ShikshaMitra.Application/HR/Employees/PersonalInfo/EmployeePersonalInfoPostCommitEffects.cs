@@ -53,8 +53,7 @@ public class EmployeePersonalInfoPostCommitEffects(
 		await emailService.SendWelcomeEmailAsync(
 			input.Email,
 			fullName,
-			userAccount.Username,
-			userAccount.Password);
+			userAccount.Setup);
 	}
 
 	public void Register(
@@ -131,8 +130,7 @@ public class EmployeePersonalInfoPostCommitEffects(
 			await emailService.SendWelcomeEmailAsync(
 				employeeEmail,
 				fullName,
-				userAccount.Username,
-				userAccount.Password);
+				userAccount.Setup);
 		});
 	}
 }

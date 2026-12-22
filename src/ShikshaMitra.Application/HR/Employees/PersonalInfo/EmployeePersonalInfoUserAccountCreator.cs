@@ -31,7 +31,6 @@ public class EmployeePersonalInfoUserAccountCreator(
 		}
 
 		var username = EmployeeLoginCredentials.CreateUsername(input.FirstName);
-		var password = EmployeeLoginCredentials.CreateTemporaryPassword();
 
 		var user = new IdentityUser(guidGenerator.Create(), username, input.Email, currentTenant.Id);
 		user.Name = input.FirstName;
@@ -40,7 +39,7 @@ public class EmployeePersonalInfoUserAccountCreator(
 		user.SetPhoneNumber(input.MobileNo, false);
 		user.SetShouldChangePasswordOnNextLogin(true);
 
-		var userCreateResult = await userManager.CreateAsync(user, password);
+		var userCreateResult = await userManager.CreateAsync(user);
 		if (!userCreateResult.Succeeded)
 		{
 			var errors = string.Join(", ", userCreateResult.Errors.Select(e => e.Description));
@@ -48,7 +47,8 @@ public class EmployeePersonalInfoUserAccountCreator(
 			throw new BusinessException(HRErrorCodes.EmployeeUserCreationFailed).WithData("details", errors);
 		}
 
-		return new EmployeePersonalInfoUserAccount(user, username, password);
+		return new EmployeePersonalInfoUserAccount(user, new EmployeeAccountSetup(
+			user.Id, user.TenantId, username, await userManager.GeneratePasswordResetTokenAsync(user)));
 	}
 
 	public async Task DeleteAfterEmployeeCreationFailureAsync(IdentityUser user, string email)
@@ -82,5 +82,4 @@ public class EmployeePersonalInfoUserAccountCreator(
 
 public sealed record EmployeePersonalInfoUserAccount(
 	IdentityUser User,
-	string Username,
-	string Password);
+	EmployeeAccountSetup Setup);

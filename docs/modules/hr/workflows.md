@@ -16,8 +16,10 @@ Staff creation and application finalization issue a short sign-in name using up 
 Names without ASCII letters use the prefix `emp`.
 The sign-in name is independent of employee code allocation and remains unchanged after an account email correction.
 Existing accounts retain their sign-in names and the [account email rules](api.md) still apply.
-The temporary password is randomly generated independently of staff details.
-It cannot open a session before the owner resets it using Forgot password with the school code and registered email.
+New staff accounts have no password until the owner follows a single-use, expiring setup link.
+The welcome email includes the sign-in name and school code.
+The setup token travels in a URL fragment so it stays out of HTTP requests for the page.
+Use Forgot password with the school code and registered email to recover an expired link.
 
 `EmployeeEmailService` resolves the current tenant's school code through `ITenantStore` and builds an absolute application login link from `App:ClientUrl`.
 The HTML email includes a Login to ShikshaMitra button, a copyable URL and the HTML-encoded school code.
@@ -25,7 +27,7 @@ The frontend accepts the editable `organization` query parameter as the school-c
 
 Deferred staff-creation effects restore the tenant captured when the callback was registered before uploading the optional profile picture, publishing the creation event and rendering the welcome email after unit-of-work completion. The callback then restores its caller's tenant context. A fake-sender regression exercises a different ambient tenant at completion and verifies the creating school's login link.
 
-`App:ClientUrl` must be an HTTP(S) application root without user information, query or fragment.
+`App:ClientUrl` must use HTTPS outside loopback and point to an application root without user information, query or fragment.
 Missing or invalid configuration or an unresolved tenant school code stops delivery and logs the failure.
 The login URL contains no password or login credentials.
 Sending the welcome email does not activate staff.

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,7 +33,7 @@ public class EmployeeEmailService_Tests
 		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
 			new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["App:ClientUrl"] = "https://school.example" }).Build(),
 			tenant, Substitute.For<ITenantStore>());
-		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Synthetic teacher", "synthetic", "synthetic-only");
+		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Synthetic teacher", new EmployeeAccountSetup(Guid.NewGuid(), tenant.Id, "synthetic", "synthetic-only"));
 		sender.ReceivedCalls().ShouldBeEmpty();
 	}
 
@@ -45,7 +44,7 @@ public class EmployeeEmailService_Tests
 		var tenants = Substitute.For<ITenantStore>();
 		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
 			new ConfigurationBuilder().Build(), Substitute.For<ICurrentTenant>(), tenants);
-		await service.SendWelcomeEmailAsync("", "Synthetic teacher", "synthetic", "synthetic-only");
+		await service.SendWelcomeEmailAsync("", "Synthetic teacher", new EmployeeAccountSetup(Guid.NewGuid(), Guid.NewGuid(), "synthetic", "synthetic-only"));
 		sender.ReceivedCalls().ShouldBeEmpty();
 		tenants.ReceivedCalls().ShouldBeEmpty();
 	}
@@ -61,6 +60,7 @@ public class EmployeeEmailService_Tests
 	[InlineData(null)]
 	[InlineData("")]
 	[InlineData("/relative")]
+	[InlineData("http://school.example")]
 	[InlineData("javascript:alert(1)")]
 	[InlineData("https://user:password@school.example")]
 	[InlineData("https://school.example?redirect=other")]
@@ -68,7 +68,7 @@ public class EmployeeEmailService_Tests
 		=> Should.Throw<InvalidOperationException>(() => EmployeeWelcomeEmailLink.Build(root, "DDVS"));
 
 	[Fact]
-	public async Task Renders_school_button_and_copyable_url_without_sending_real_email()
+	public async Task Renders_single_use_fragment_link_and_login_recovery_without_emailing_a_password()
 	{
 		var sender = Substitute.For<IEmailSender>();
 		var tenant = Substitute.For<ICurrentTenant>();
@@ -85,21 +85,39 @@ public class EmployeeEmailService_Tests
 		sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Do<string>(value => body = value), true, Arg.Any<AdditionalEmailSendingArgs>())
 			.Returns(Task.CompletedTask);
 
-		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Teacher <One>", "teacher&one", "synthetic-only");
+		var userId = Guid.NewGuid();
+		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Teacher <One>",
+			new EmployeeAccountSetup(userId, tenantId, "teacher&one", "a+b/c="));
 
 		body.ShouldNotBeNull();
-		body.ShouldContain("Login to ShikshaMitra");
+		body.ShouldContain("Set your password");
 		body.ShouldContain("href='https://school.example/login?organization=School%20%26%20One'");
 		body.ShouldContain("School &amp; One");
 		body.ShouldContain("Teacher &lt;One&gt;");
 		body.ShouldContain("teacher&amp;one");
-		body.ShouldContain("Temporary password:");
-		body.ShouldContain("synthetic-only");
+		body.ShouldNotContain("Temporary password:");
 		body.ShouldContain("Forgot password");
-		body.ShouldContain("school code and the email address");
-		body.ShouldContain("overflow-wrap:anywhere");
-		body.ShouldNotContain("tenantId=");
-		File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "employee-welcome-synthetic.html"), body);
+		body.ShouldContain("works only once");
+		body.ShouldContain($"href='https://school.example/account/reset-password?userId={userId:D}&amp;tenantId={tenantId:D}#resetToken=a%2Bb%2Fc%3D'");
+		body.ShouldNotContain("?resetToken=");
+		body.ShouldNotContain("&amp;resetToken=");
 		await sender.Received(1).SendAsync("teacher@example.invalid", Arg.Any<string>(), Arg.Any<string>(), true, Arg.Any<AdditionalEmailSendingArgs>());
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task Never_send_school_activation_from_other_tenant_or_host(bool host)
+	{
+		var sender = Substitute.For<IEmailSender>();
+		var tenant = Substitute.For<ICurrentTenant>();
+		if (!host) tenant.Id.Returns(Guid.NewGuid());
+		var tenants = Substitute.For<ITenantStore>();
+		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
+			new ConfigurationBuilder().Build(), tenant, tenants);
+		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Teacher",
+			new EmployeeAccountSetup(Guid.NewGuid(), Guid.NewGuid(), "synthetic", "synthetic-only"));
+		tenants.ReceivedCalls().ShouldBeEmpty();
+		sender.ReceivedCalls().ShouldBeEmpty();
 	}
 }

@@ -133,10 +133,13 @@ public partial class PayrollPreviewRunAppService
 			return result;
 		}
 
-		var count = await AsyncExecuter.CountAsync(displayRows);
-		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.CountRead);
 		var pageRows = await AsyncExecuter.ToListAsync(page.Select(x => new { x.EmployeeId, x.Source }));
 		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.PageRead);
+		// A short page fixes the filtered total unless the requested offset was already past the end.
+		var count = pageRows.Count < input.PageSize && (input.Page == 0 || pageRows.Count > 0)
+			? checked(input.Page * input.PageSize + pageRows.Count)
+			: await AsyncExecuter.CountAsync(displayRows);
+		PayrollReadDiagnostics.Mark(PayrollReadCheckpoint.CountRead);
 		issuedIds ??= (await AsyncExecuter.ToListAsync(issuedIdsQuery)).ToHashSet();
 		var workingIds = pageRows.Where(x => x.Source == 0).Select(x => x.EmployeeId).ToArray();
 		var finalizedIds = pageRows.Where(x => x.Source == 1).Select(x => x.EmployeeId).ToArray();

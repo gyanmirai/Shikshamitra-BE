@@ -96,6 +96,13 @@ public class EmployeeBasicInfoWorkflow(
 				employee.EmployeeCode,
 				identity.UserId);
 
+			var fullName = $"{input.FirstName} {input.LastName}".Trim();
+			var recipient = input.Email;
+			uow.OnCompleted(async () =>
+			{
+				using var scope = CurrentTenant.Change(identity.TenantId);
+				await emailService.SendWelcomeEmailAsync(recipient, fullName, identity);
+			});
 			await uow.CompleteAsync();
 
 			logger.LogInformation(
@@ -103,10 +110,6 @@ public class EmployeeBasicInfoWorkflow(
 				employee.Id,
 				employee.EmployeeCode,
 				input.Email);
-
-			var fullName = $"{input.FirstName} {input.LastName}".Trim();
-			await emailService.SendWelcomeEmailAsync(input.Email, fullName, identity.Username, identity.Password);
-			logger.LogInformation("Welcome email queued for employee: {Email}", input.Email);
 
 			return ObjectMapper.Map<Employee, EmployeeDto>(employee);
 		}

@@ -8,9 +8,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees.Onboarding;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
+using ActionPermission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding;
 
 namespace ShikshaMitra.HR.Employees;
 
@@ -21,6 +23,59 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 {
 	private const string BaseUrl = "/api/employee-applications";
 	private const string PublicBaseUrl = "/api/public/employee-applications";
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Add_Alone_Can_Issue_A_New_Invitation()
+	{
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ActionPermission.Add);
+		var invite = await CreateInviteAsync("new-invitation");
+		invite.Token.ShouldNotBeNullOrWhiteSpace();
+		invite.PublicPath.ShouldBe($"/employee-application/{invite.Token}");
+		invite.Application.PublicPath.ShouldBe(invite.PublicPath);
+	}
+
+	[Theory]
+	[InlineData(EmployeeApplicationStatus.Rejected)]
+	[InlineData(EmployeeApplicationStatus.Withdrawn)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Edit_Only_Status_Updates_Never_Return_The_Invitation_Link(EmployeeApplicationStatus status)
+	{
+		var invite = await CreateInviteAsync("close-invitation");
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, ActionPermission.Edit);
+		using var response = await Client.PutAsJsonAsync(
+			$"{BaseUrl}/{invite.Application.Id}/status",
+			new EmployeeApplicationStatusUpdateDto { Status = status, Reason = "Closed invitation" },
+			JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var application = await response.Content.ReadFromJsonAsync<EmployeeApplicationDto>(JsonOptions);
+		application.ShouldNotBeNull();
+		application.Status.ShouldBe(status);
+		application.PublicPath.ShouldBeNull();
+	}
+
+	[Theory]
+	[InlineData(ActionPermission.View, true, false)]
+	[InlineData(ActionPermission.Edit, false, false)]
+	[InlineData(ActionPermission.View + "," + ActionPermission.Edit, true, true)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Invitation_Link_Requires_View_And_Edit(string grants, bool canRead, bool canManage)
+	{
+		var invite = await CreateInviteAsync("invitation-link-access");
+		var path = $"{BaseUrl}/{invite.Application.Id}";
+		Client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, grants);
+		using var read = await Client.GetAsync(path);
+		read.StatusCode.ShouldBe(canRead ? HttpStatusCode.OK : HttpStatusCode.Forbidden);
+		if (canRead)
+		{
+			var detail = await read.Content.ReadFromJsonAsync<EmployeeApplicationDto>(JsonOptions);
+			detail.ShouldNotBeNull();
+			(!string.IsNullOrEmpty(detail.PublicPath)).ShouldBe(canManage);
+		}
+
+		using var regenerate = await Client.PostAsync($"{path}/regenerate-link", null);
+		regenerate.StatusCode.ShouldBe(canManage ? HttpStatusCode.OK : HttpStatusCode.Forbidden);
+	}
 
 	public EmployeeApplicationPublicApi_Tests(EmployeeApplicationInvitationApiTestFactory factory)
 		: base(factory)

@@ -1,6 +1,6 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
+using ShikshaMitra.HR.Employees.Onboarding;
 
 namespace ShikshaMitra.HR.Employees.WorkExperienceContracts;
 
@@ -8,7 +8,9 @@ public static class EmployeeWorkExperienceProjection
 {
 	public static WorkExperienceContract ToContract(WorkExperience experience)
 	{
-		var (countryName, countryIsoCode, stateName, stateIsoCode, city) = ParseAddress(experience.OrganizationAddress);
+		var (countryName, countryIsoCode, stateName, stateIsoCode, city) = experience.OrganizationAddress == null
+			? (experience.CountryName, experience.CountryIsoCode, experience.StateName, experience.StateIsoCode, experience.City)
+			: ParseAddress(experience.OrganizationAddress);
 
 		return new WorkExperienceContract
 		{
@@ -28,41 +30,18 @@ public static class EmployeeWorkExperienceProjection
 		};
 	}
 
-	public static WorkExperience ToEntity(WorkExperienceContract contract)
-	{
-		var organizationAddress = BuildOrganizationAddress(contract);
-
-		return new WorkExperience(
-			organizationName: contract.MediumStageName,
-			organizationAddress: organizationAddress,
-			fromDate: contract.StartDate.HasValue ? DateOnly.FromDateTime(contract.StartDate.Value) : null,
-			toDate: contract.EndDate.HasValue ? DateOnly.FromDateTime(contract.EndDate.Value) : null,
-			department: contract.Department,
-			designation: contract.Designation,
-			responsibilities: null,
-			references: null);
-	}
-
-	private static string? BuildOrganizationAddress(WorkExperienceContract contract)
-	{
-		var addressParts = new List<string>();
-		if (!string.IsNullOrEmpty(contract.City))
+	internal static EmployeeApplicationWorkExperienceDto ToApplicationRow(WorkExperienceContract? row) =>
+		row == null ? new() : new()
 		{
-			addressParts.Add(contract.City);
-		}
-
-		if (contract.State != null && !string.IsNullOrEmpty(contract.State.Name))
-		{
-			addressParts.Add($"{contract.State.Name} ({contract.State.IsoCode})");
-		}
-
-		if (contract.Country != null && !string.IsNullOrEmpty(contract.Country.Name))
-		{
-			addressParts.Add($"{contract.Country.Name} ({contract.Country.IsoCode})");
-		}
-
-		return addressParts.Count > 0 ? string.Join(", ", addressParts) : null;
-	}
+			MediumStageName = row.MediumStageName,
+			Designation = row.Designation,
+			Department = row.Department,
+			City = row.City,
+			State = row.State == null ? null : new() { Name = row.State.Name, IsoCode = row.State.IsoCode },
+			Country = row.Country == null ? null : new() { Name = row.Country.Name, IsoCode = row.Country.IsoCode },
+			StartDate = row.StartDate,
+			EndDate = row.EndDate
+		};
 
 	private static (string? countryName, string? countryIsoCode, string? stateName, string? stateIsoCode, string? city)
 		ParseAddress(string? address)

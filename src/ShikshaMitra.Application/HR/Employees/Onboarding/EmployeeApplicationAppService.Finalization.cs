@@ -76,6 +76,12 @@ public partial class EmployeeApplicationAppService
 				input.AcademicScopes);
 		}
 
+		var rows = input.WorkExperiences is { Count: 0 }
+			? application.WorkExperiences.Select(EmployeeApplicationFormMapper.ToWorkExperienceDto).ToList()
+			: input.WorkExperiences;
+		EmployeeApplicationFormMapper.ValidateWorkExperiences(rows, Clock.Now);
+		var workExperiences = rows.Select(EmployeeApplicationFormMapper.ToWorkExperience).ToList();
+
 		var (photoFileName, photoContent) = await ReadProfilePhotoForFinalizationAsync(application, input.UseSubmittedPhoto);
 		var employee = await personalInfoCreationWorkflow.CreateInCurrentUnitOfWorkAsync(
 			input.PersonalInfo,
@@ -107,14 +113,6 @@ public partial class EmployeeApplicationAppService
 		var salary = await compensationRevisions.SaveAsync(employee.Id, input.Salary);
 		if (salary.ActivationReadiness.BlockerCodes.Contains("PAYROLL_SETUP_REQUIRED"))
 			throw new AbpValidationException("Salary must cover the employee's required activation month.");
-
-		var workExperiences = (input.WorkExperiences.Count > 0
-				? input.WorkExperiences
-				: application.WorkExperiences
-					.Select(EmployeeApplicationFormMapper.ToWorkExperienceDto)
-					.ToList())
-			.Select(EmployeeApplicationFormMapper.ToWorkExperience)
-			.ToList();
 
 		if (workExperiences.Count > 0)
 		{

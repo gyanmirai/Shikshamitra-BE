@@ -25,6 +25,34 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Unnamed_Member_Without_Changing_Other_Contacts()
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "FamPartial");
+		var path = $"{BaseUrl}/{id}/family-info";
+		var request = new FamilyInfoRequest
+		{
+			FatherDetails = new FamilyMemberInfo { Name = "Saved Father" },
+			MotherDetails = new FamilyMemberInfo { Name = "Saved Mother", MobileNo = "9876543210" },
+			SpouseDetails = new FamilyMemberInfo { Name = "Saved Spouse" }
+		};
+		(await Client.PutAsJsonAsync(path, request, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+		request.FatherDetails.Name = "Changed Father";
+		request.MotherDetails.Name = "  ";
+		request.SpouseDetails = null;
+		using var rejected = await Client.PutAsJsonAsync(path, request, JsonOptions);
+		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await rejected.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.FamilyMemberNameRequired);
+
+		var saved = await GetAndReadAsync<FamilyInfoResponse>(path);
+		saved.FatherDetails!.Name.ShouldBe("Saved Father");
+		saved.MotherDetails!.Name.ShouldBe("Saved Mother");
+		saved.MotherDetails.MobileNo.ShouldBe("9876543210");
+		saved.SpouseDetails!.Name.ShouldBe("Saved Spouse");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Get_Family_Info()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "FamGet");

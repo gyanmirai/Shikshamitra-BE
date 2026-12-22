@@ -10,6 +10,11 @@ public class WorkExperience : ValueObject
 {
 	public string? OrganizationName { get; private set; }
 	public string? OrganizationAddress { get; private set; }
+	public string? City { get; private set; }
+	public string? StateName { get; private set; }
+	public string? StateIsoCode { get; private set; }
+	public string? CountryName { get; private set; }
+	public string? CountryIsoCode { get; private set; }
 	public DateOnly? FromDate { get; private set; }
 	public DateOnly? ToDate { get; private set; }
 	public string? Department { get; private set; }
@@ -27,10 +32,20 @@ public class WorkExperience : ValueObject
 		string? department,
 		string? designation,
 		string? responsibilities,
-		string? references)
+		string? references,
+		string? city = null,
+		string? stateName = null,
+		string? stateIsoCode = null,
+		string? countryName = null,
+		string? countryIsoCode = null)
 	{
 		OrganizationName = organizationName;
 		OrganizationAddress = organizationAddress;
+		City = city;
+		StateName = stateName;
+		StateIsoCode = stateIsoCode;
+		CountryName = countryName;
+		CountryIsoCode = countryIsoCode;
 		FromDate = fromDate;
 		ToDate = toDate;
 		Department = department;
@@ -52,6 +67,11 @@ public class WorkExperience : ValueObject
 	{
 		yield return OrganizationName ?? string.Empty;
 		yield return OrganizationAddress ?? string.Empty;
+		yield return City ?? string.Empty;
+		yield return StateName ?? string.Empty;
+		yield return StateIsoCode ?? string.Empty;
+		yield return CountryName ?? string.Empty;
+		yield return CountryIsoCode ?? string.Empty;
 		yield return FromDate?.ToString() ?? string.Empty;
 		yield return ToDate?.ToString() ?? string.Empty;
 		yield return Department ?? string.Empty;

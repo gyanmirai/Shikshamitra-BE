@@ -17530,9 +17530,6 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId");
 
-                    b.HasIndex("Name", "TenantId")
-                        .IsUnique();
-
                     b.HasIndex("TenantId", "IsDefault")
                         .IsUnique()
                         .HasDatabaseName("UX_HolidayType_Default")
@@ -18416,7 +18413,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("TenantId", "EmployeeId", "EducationMediumStageId")
                         .IsUnique()
-                        .HasDatabaseName("IX_EmployeeOrganizationAssignments_Tenant_Employee_Stage_Unique");
+                        .HasDatabaseName("IX_EmployeeOrganizationAssignments_Tenant_Employee_Stage_Unique")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.ToTable("AppEmployeeOrganizationAssignments", (string)null);
                 });
@@ -49264,6 +49262,12 @@ namespace ShikshaMitra.Migrations
                             b1.Property<int>("__synthesizedOrdinal")
                                 .ValueGeneratedOnAdd();
 
+                            b1.Property<string>("City");
+
+                            b1.Property<string>("CountryIsoCode");
+
+                            b1.Property<string>("CountryName");
+
                             b1.Property<string>("Department");
 
                             b1.Property<string>("Designation");
@@ -49277,6 +49281,10 @@ namespace ShikshaMitra.Migrations
                             b1.Property<string>("References");
 
                             b1.Property<string>("Responsibilities");
+
+                            b1.Property<string>("StateIsoCode");
+
+                            b1.Property<string>("StateName");
 
                             b1.Property<DateOnly?>("ToDate");
 
@@ -49470,6 +49478,12 @@ namespace ShikshaMitra.Migrations
                             b1.Property<int>("__synthesizedOrdinal")
                                 .ValueGeneratedOnAdd();
 
+                            b1.Property<string>("City");
+
+                            b1.Property<string>("CountryIsoCode");
+
+                            b1.Property<string>("CountryName");
+
                             b1.Property<string>("Department");
 
                             b1.Property<string>("Designation");
@@ -49483,6 +49497,10 @@ namespace ShikshaMitra.Migrations
                             b1.Property<string>("References");
 
                             b1.Property<string>("Responsibilities");
+
+                            b1.Property<string>("StateIsoCode");
+
+                            b1.Property<string>("StateName");
 
                             b1.Property<DateOnly?>("ToDate");
 

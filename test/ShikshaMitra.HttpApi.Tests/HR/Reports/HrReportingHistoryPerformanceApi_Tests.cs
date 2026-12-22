@@ -101,8 +101,7 @@ public class HrReportingHistoryPerformanceApi_Tests(HrOperationalTableApiTestFac
 			foreach (var suffix in new[] { "", "/rows", "/download?format=excel" })
 			{
 				var denied = await granted.GetAsync(Root + "/runs/" + id + suffix);
-				denied.IsSuccessStatusCode.ShouldBeFalse();
-				(await denied.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayslipReportRequiresIssued);
+				await denied.ShouldRejectAsync(HRErrorCodes.PayslipReportRequiresIssued);
 			}
 		var rows = await granted.GetFromJsonAsync<HrReportResultPageDto>(Root + "/runs/" + ids[0] + "/rows", JsonOptions);
 		rows!.TotalCount.ShouldBe(1); rows.Rows.Single()["status"]!.ToString().ShouldBe("Issued");

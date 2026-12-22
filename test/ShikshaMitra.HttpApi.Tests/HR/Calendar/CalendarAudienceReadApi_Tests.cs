@@ -107,6 +107,83 @@ public class CalendarAudienceReadApi_Tests(ShikshaMitraApiTestFactory factory) :
 		}
 	}
 
+	[Theory]
+	[InlineData("events")]
+	[InlineData("holidays")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Editors_must_be_in_the_existing_audience_to_change_or_remove_an_item(string resource)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var year = Factory.SeededAcademicYearId;
+		var marker = $"Edit{Guid.NewGuid():N}";
+		var staff = await EmployeeTestHelper.CreateEmployeeAsync(Client, "CalendarEdit", factory: Factory);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, staff.Id);
+		var userId = staff.UserId!.Value;
+		var (member, excluded, _) = await CreateAudiencesAsync(year, marker, staff.Id, userId);
+		var type = resource == "events"
+			? (await CalendarTestHelper.CreateEventTypeAsync(Client)).Id
+			: (await CalendarTestHelper.CreateHolidayTypeAsync(Client)).Id;
+		var path = $"/api/calendar/{resource}";
+		using var editor = CreateClientAs(userId);
+		editor.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
+		editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			$"{CalendarPermissions.View},{CalendarPermissions.Add},{CalendarPermissions.Delete}");
+		var start = DateTimeOffset.UtcNow.AddDays(14);
+		object Item(string suffix, Guid group) => resource == "events"
+			? new CreateUpdateEventDto
+			{
+				Title = marker + suffix, EventTypeId = type, AcademicYearId = year,
+				StartDate = start, EndDate = start, StartTime = "09:00", EndTime = "10:00",
+				Venue = "Synthetic venue", AudienceIds = [group]
+			}
+			: new CreateUpdateHolidayDto
+			{
+				HolidayName = marker + suffix, HolidayTypeId = type, AcademicYearId = year,
+				StartDate = DateOnly.FromDateTime(start.UtcDateTime), EndDate = DateOnly.FromDateTime(start.UtcDateTime),
+				AudienceIds = [group]
+			};
+
+		async Task<string> CreateAsEditorAsync(string suffix, Guid group)
+		{
+			using var response = await editor.PostAsJsonAsync($"{path}?academicYearId={year}", Item(suffix, group));
+			response.EnsureSuccessStatusCode();
+			var id = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+			return $"{path}/{id}";
+		}
+
+		// A planner may schedule on behalf of another group without becoming a member.
+		var otherGroup = await CreateAsEditorAsync("Other", excluded);
+		(await editor.GetAsync(otherGroup)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		var own = await CreateAsEditorAsync("Member", member);
+		(await editor.PutAsJsonAsync(own, Item("Moved", excluded))).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await editor.GetAsync(own)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+		using var deniedUpdate = await editor.PutAsJsonAsync(otherGroup, Item("ShouldNotChange", member));
+		using var deniedDelete = await editor.DeleteAsync(own);
+		new[] { deniedUpdate.StatusCode, deniedDelete.StatusCode }.ShouldBe(
+			new[] { HttpStatusCode.NotFound, HttpStatusCode.NotFound });
+		var unchanged = await Client.GetFromJsonAsync<JsonElement>(otherGroup);
+		unchanged.GetProperty("audienceIds").EnumerateArray().Single().GetGuid().ShouldBe(excluded);
+		(await Client.GetAsync(own)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await Client.PutAsJsonAsync(otherGroup, Item("Restored", member))).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await Client.DeleteAsync(own)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+		using var reader = CreateClientAs(userId);
+		reader.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
+		reader.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, CalendarPermissions.View);
+		(await reader.GetAsync(otherGroup)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await reader.PutAsJsonAsync(otherGroup, Item("Denied", member))).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await reader.DeleteAsync(otherGroup)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		editor.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, CalendarPermissions.Add);
+		(await editor.PutAsJsonAsync(otherGroup, Item("Updated", member))).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await editor.DeleteAsync(otherGroup)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		editor.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		editor.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, CalendarPermissions.Delete);
+		(await editor.PutAsJsonAsync(otherGroup, Item("Denied", member))).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await editor.DeleteAsync(otherGroup)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+	}
+
 	private async Task<(Guid Member, Guid Excluded, Guid OtherYear)> CreateAudiencesAsync(
 		Guid year, string name, Guid staffId, Guid userId)
 	{

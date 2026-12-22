@@ -612,6 +612,10 @@ Other readers can see unrestricted items and targeted items for their eligible g
 Employee group access requires one linked staff record with Active status and an active identity in the current school.
 Missing status, ambiguous links and stale group login IDs cannot grant employee membership.
 Add and Delete permissions do not widen read access.
+Event and holiday updates require `HR.Calendar.Add`, and removal requires `HR.Calendar.Delete`.
+Both actions check the saved item's academic year and audience before making changes and return 404 for an item outside the caller's scope.
+A planner can create an item for another group or change a visible item's audience without belonging to the resulting group.
+After saving, a planner outside the new audience may need a school-wide editor to change or remove the item.
 Lists apply audience visibility before counting and paging.
 Combined details, direct details and announcement source lookups return 404 for a missing or audience-restricted item.
 The combined calendar list and detail return the number of distinct selected audience groups in `audienceCount`.

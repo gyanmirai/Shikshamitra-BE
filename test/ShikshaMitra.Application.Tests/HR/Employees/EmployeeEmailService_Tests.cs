@@ -3,7 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
+using System.Linq;
 using NSubstitute;
 using ShikshaMitra.Common;
 using Shouldly;
@@ -31,10 +32,11 @@ public class EmployeeEmailService_Tests
 		var sender = Substitute.For<IEmailSender>();
 		var tenant = Substitute.For<ICurrentTenant>();
 		tenant.Id.Returns(Guid.NewGuid());
-		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
+		var service = new EmployeeEmailService(sender,
 			new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["App:ClientUrl"] = "https://school.example" }).Build(),
 			tenant, Substitute.For<ITenantStore>());
-		await service.SendWelcomeEmailAsync("teacher@example.invalid", "Synthetic teacher", "synthetic", "synthetic-only");
+		await Should.ThrowAsync<InvalidOperationException>(() =>
+			service.SendWelcomeEmailAsync("teacher@example.invalid", "Synthetic teacher", "synthetic", "synthetic-only"));
 		sender.ReceivedCalls().ShouldBeEmpty();
 	}
 
@@ -43,7 +45,7 @@ public class EmployeeEmailService_Tests
 	{
 		var sender = Substitute.For<IEmailSender>();
 		var tenants = Substitute.For<ITenantStore>();
-		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
+		var service = new EmployeeEmailService(sender,
 			new ConfigurationBuilder().Build(), Substitute.For<ICurrentTenant>(), tenants);
 		await service.SendWelcomeEmailAsync("", "Synthetic teacher", "synthetic", "synthetic-only");
 		sender.ReceivedCalls().ShouldBeEmpty();
@@ -68,6 +70,33 @@ public class EmployeeEmailService_Tests
 		=> Should.Throw<InvalidOperationException>(() => EmployeeWelcomeEmailLink.Build(root, "DDVS"));
 
 	[Fact]
+	public async Task Provider_failure_and_subsequent_submission_log_only_safe_outcomes_for_the_same_staff()
+	{
+		var id = Guid.NewGuid();
+		var sender = Substitute.For<IEmailSender>();
+		var logger = Substitute.For<ILogger<EmployeeEmailService>>();
+		var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+		{
+			["App:ClientUrl"] = "https://school.example/"
+		}).Build();
+		var service = new EmployeeEmailService(sender, config, Substitute.For<ICurrentTenant>(), Substitute.For<ITenantStore>());
+		sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), true, Arg.Any<AdditionalEmailSendingArgs>())
+			.Returns(Task.FromException(new InvalidOperationException("private provider message")), Task.CompletedTask);
+
+		await service.SendAfterCommitAsync(logger, id, "synthetic@example.invalid", "Private teacher", "secret-user", "secret-pass");
+		await service.SendAfterCommitAsync(logger, id, "synthetic@example.invalid", "Private teacher", "secret-user", "another-pass");
+
+		var entries = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
+			.Select(call => call.GetArguments()).ToList();
+		entries.Count.ShouldBe(2);
+		entries[0][0].ShouldBe(LogLevel.Error);
+		entries[0][2]!.ToString()!.ShouldBe($"Welcome email failed for staff {id} (InvalidOperationException). Use Forgot password for recovery.");
+		entries[1][0].ShouldBe(LogLevel.Information);
+		entries[1][2]!.ToString()!.ShouldBe($"Welcome email submitted for staff {id}.");
+		entries.ShouldAllBe(entry => entry[3] == null);
+	}
+
+	[Fact]
 	public async Task Renders_school_button_and_copyable_url_without_sending_real_email()
 	{
 		var sender = Substitute.For<IEmailSender>();
@@ -80,7 +109,7 @@ public class EmployeeEmailService_Tests
 		{
 			["App:ClientUrl"] = "https://school.example/"
 		}).Build();
-		var service = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance, config, tenant, tenantStore);
+		var service = new EmployeeEmailService(sender, config, tenant, tenantStore);
 		string? body = null;
 		sender.SendAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Do<string>(value => body = value), true, Arg.Any<AdditionalEmailSendingArgs>())
 			.Returns(Task.CompletedTask);

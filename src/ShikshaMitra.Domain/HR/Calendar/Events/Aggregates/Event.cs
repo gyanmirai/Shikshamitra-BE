@@ -40,7 +40,10 @@ public class Event : FullAuditedAggregateRoot<Guid>, IMultiTenant
     public List<Guid> AudienceIds { get; set; } = new();
 
     public EventStatus GetStatus(DateTimeOffset now) =>
-        EventScheduleRules.ResolveStatus(MeetingDate, StartDate, EndDate, now);
+        ResolveStatus(MeetingDate, StartDate, EndDate, now);
+
+    public static EventStatus ResolveStatus(DateTimeOffset? meetingDate, DateTimeOffset? startDate, DateTimeOffset? endDate, DateTimeOffset now) =>
+        EventScheduleRules.ResolveStatus(meetingDate, startDate, endDate, now);
 
     protected Event() { }
 

@@ -38,9 +38,7 @@ public partial class EmployeePersonalInfoCreationWorkflow
 			catch (Exception ex) when (IsEmployeeCodeUniqueConstraintViolation(ex) && attempt < MaxEmployeeCodeInsertAttempts)
 			{
 				logger.LogWarning(
-					ex,
-					"Staff code collision detected for {Email}. Retrying create flow (attempt {Attempt}/{MaxAttempts}).",
-					input.Email,
+					"Staff code collision detected. Retrying create flow (attempt {Attempt}/{MaxAttempts}).",
 					attempt + 1,
 					MaxEmployeeCodeInsertAttempts);
 			}

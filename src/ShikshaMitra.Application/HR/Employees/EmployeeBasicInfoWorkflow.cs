@@ -24,12 +24,7 @@ public class EmployeeBasicInfoWorkflow(
 {
 	public async Task<EmployeeDto> CreateAsync(CreateEmployeeBasicInfoDto input)
 	{
-		logger.LogInformation(
-			"Starting staff creation process for: {Email}, Name: {FirstName} {LastName}, Role: {RoleId}",
-			input.Email,
-			input.FirstName,
-			input.LastName,
-			input.RoleId);
+		logger.LogInformation("Starting staff creation for role {RoleId}.", input.RoleId);
 
 		var contact = contactGuard.RequireContactDetails(input.Email, input.MobileNo);
 		input.Email = contact.Email;
@@ -45,12 +40,7 @@ public class EmployeeBasicInfoWorkflow(
 		try
 		{
 			var identity = await identityCreationWorkflow.CreateAsync(input);
-			logger.LogInformation(
-				"Creating staff record: UserId={UserId}, RoleId={RoleId}, Department={Department}, Designation={Designation}",
-				identity.UserId,
-				input.RoleId,
-				input.Department,
-				input.Designation);
+			logger.LogInformation("Creating staff for user {UserId}.", identity.UserId);
 
 			var employee = await employeeManager.CreateEmployeeAsync(
 				userId: identity.UserId,
@@ -90,43 +80,21 @@ public class EmployeeBasicInfoWorkflow(
 			employee = await employeeRepository.InsertAsync(employee, autoSave: true);
 			await shiftAssignments.InitializeAsync(employee, input.InitialWorkShiftAssignment!.WorkShiftId, input.InitialWorkShiftAssignment.EffectiveFrom);
 
-			logger.LogInformation(
-				"Staff record created successfully: EmployeeId={EmployeeId}, EmployeeCode={EmployeeCode}, UserId={UserId}",
-				employee.Id,
-				employee.EmployeeCode,
-				identity.UserId);
-
-			await uow.CompleteAsync();
-
-			logger.LogInformation(
-				"Transaction completed successfully for staff creation: EmployeeId={EmployeeId}, EmployeeCode={EmployeeCode}, Email={Email}",
-				employee.Id,
-				employee.EmployeeCode,
-				input.Email);
-
 			var fullName = $"{input.FirstName} {input.LastName}".Trim();
-			await emailService.SendWelcomeEmailAsync(input.Email, fullName, identity.Username, identity.Password);
-			logger.LogInformation("Welcome email queued for employee: {Email}", input.Email);
+			await emailService.ScheduleWelcomeAsync(uow, CurrentTenant, logger, employee.Id, input.Email,
+				fullName, identity.Username, identity.Password);
+			await uow.CompleteAsync();
 
 			return ObjectMapper.Map<Employee, EmployeeDto>(employee);
 		}
 		catch (BusinessException ex)
 		{
-			logger.LogWarning(
-				ex,
-				"Staff creation validation failed for email: {Email}. Message: {Message}",
-				input.Email,
-				ex.Message);
+			logger.LogWarning("Staff creation validation failed ({Code}).", ex.Code);
 			throw;
 		}
 		catch (Exception ex)
 		{
-			logger.LogError(
-				ex,
-				"Unexpected error during staff creation for email: {Email}, Name: {FirstName} {LastName}",
-				input.Email,
-				input.FirstName,
-				input.LastName);
+			logger.LogError("Staff creation failed ({FailureType}).", ex.GetType().Name);
 			throw;
 		}
 	}

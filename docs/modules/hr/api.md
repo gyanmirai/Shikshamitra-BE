@@ -600,19 +600,24 @@ Calendar and reports APIs support HR operations and exports:
 |---|---|---|
 | Event types | HR calendar event type routes | Used by calendar-backed HR event scenarios |
 | Holiday types | `/api/calendar/holiday-types` | Normalized names are unique per tenant among nondeleted rows. Deleted names can be reused. |
-| Events | HR calendar event routes | Verify active frontend navigation before treating HR menu access as shipped |
-| Holidays | HR calendar holiday routes | Verify active frontend navigation before treating HR menu access as shipped |
+| Events | `GET /api/calendar/events`, `/{id}`, `/by-type/{typeId}`, `/by-status/{status}` | Requires `HR.Calendar.View` and applies calendar audience visibility. |
+| Holidays | `GET /api/calendar/holidays`, `/{id}`, `/by-type/{typeId}`, `/by-status/{status}` | Requires `HR.Calendar.View` and applies calendar audience visibility. |
 | Calendar view | `GET /api/calendar/view`, `GET /api/calendar/items/{itemId}` | Requires `HR.Calendar.View` and applies the same school-wide and audience visibility rules to both reads. |
 | Reports | `/api/hr/reports/*` | Exports must match preview filters |
 
-Calendar detail resolves audience membership using the item's academic year.
+Verify active frontend navigation separately before treating HR menu access as shipped.
+The combined calendar and direct event and holiday routes resolve audience membership using each item's academic year, even when the list omits a year filter.
+Users with school-wide HR scope can read all items in the school.
+Other readers can see unrestricted items and targeted items for their eligible groups.
 Employee group access requires one linked staff record with Active status and an active identity in the current school.
 Missing status, ambiguous links and stale group login IDs cannot grant employee membership.
-Both calendar reads return the number of distinct selected audience groups in `audienceCount`.
+Add and Delete permissions do not widen read access.
+Lists apply audience visibility before counting and paging.
+Combined details, direct details and announcement source lookups return 404 for a missing or audience-restricted item.
+The combined calendar list and detail return the number of distinct selected audience groups in `audienceCount`.
 Zero means the item has no audience restriction.
 Members shared by multiple groups and groups with no members do not change this count.
-The list filters visibility before paging, orders ties by item ID and kind, and rechecks the audience before returning the page.
-The endpoint returns 404 for a missing or audience-restricted item.
+The combined list orders ties by item ID and kind and rechecks the audience before returning the page.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.
 See [HR reporting workspace](./references/reporting-workspace.md#interfaces) for the current endpoint contract and source authorization rules.

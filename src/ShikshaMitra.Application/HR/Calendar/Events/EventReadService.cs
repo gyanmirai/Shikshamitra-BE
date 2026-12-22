@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
+using ShikshaMitra.Application.HR.Calendar.CalendarView;
 using ShikshaMitra.HR.Calendar.Events;
 using ShikshaMitra.HR.Calendar.EventTypes;
 using Volo.Abp.Application.Dtos;
@@ -18,6 +19,7 @@ namespace ShikshaMitra.Application.HR.Calendar.Events;
 public class EventReadService(
 	IEventRepository eventRepository,
 	IRepository<EventType, Guid> eventTypeRepository,
+	CalendarViewVisibilityService visibility,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ApplicationService, ITransientDependency
 {
@@ -41,6 +43,9 @@ public class EventReadService(
 			query = query.Where(x => (x.MeetingDate ?? x.StartDate) <= input.ToDate);
 		}
 
+		var audience = new CalendarAudienceReadScope(visibility, asyncExecuter);
+		query = await audience.ApplyAsync(query, input.AcademicYearId,
+			e => new CalendarAudienceKey(e.Id, e.AcademicYearId, e.AudienceIds));
 		List<Event> items;
 		int totalCount;
 		if (input.Status.HasValue || string.Equals(input.Sorting, "status", StringComparison.OrdinalIgnoreCase))
@@ -52,7 +57,7 @@ public class EventReadService(
 			}
 
 			totalCount = filtered.Count;
-			items = ApplySorting(filtered, input.Sorting, now)
+			items = ApplySorting(filtered, input.Sorting, now).ThenBy(e => e.Id)
 				.Skip(input.SkipCount)
 				.Take(input.MaxResultCount)
 				.ToList();
@@ -61,10 +66,11 @@ public class EventReadService(
 		{
 			totalCount = await asyncExecuter.CountAsync(query);
 			items = await asyncExecuter.ToListAsync(
-				ApplySorting(query, input.Sorting)
+				ApplySorting(query, input.Sorting).ThenBy(e => e.Id)
 					.Skip(input.SkipCount)
 					.Take(input.MaxResultCount));
 		}
+		items.RemoveAll(e => !audience.CanView(e.AcademicYearId, e.AudienceIds));
 		var eventDtos = ObjectMapper.Map<List<Event>, List<EventDto>>(items);
 		ApplyStatuses(items, eventDtos, now);
 
@@ -73,18 +79,17 @@ public class EventReadService(
 		return new PagedResultDto<EventDto>(totalCount, eventDtos);
 	}
 
-	public async Task<List<EventDto>> GetAllEventsAsync()
-	{
-		var events = await eventRepository.GetAllAsync();
-		var eventDtos = ObjectMapper.Map<List<Event>, List<EventDto>>(events);
-		ApplyStatuses(events, eventDtos);
-		return eventDtos;
-	}
+	public Task<List<EventDto>> GetAllEventsAsync() => ReadEventsAsync(null);
 
-	public async Task<List<EventDto>> GetByTypeAsync(Guid typeId)
+	public Task<List<EventDto>> GetByTypeAsync(Guid typeId) => ReadEventsAsync(typeId);
+
+	private async Task<List<EventDto>> ReadEventsAsync(Guid? typeId)
 	{
-		var query = (await eventRepository.GetQueryableAsync()).Where(x => x.EventTypeId == typeId);
+		var query = (await eventRepository.GetQueryableAsync()).WhereIf(typeId.HasValue, x => x.EventTypeId == typeId);
+		var audience = new CalendarAudienceReadScope(visibility, asyncExecuter);
+		query = await audience.ApplyAsync(query, null, e => new CalendarAudienceKey(e.Id, e.AcademicYearId, e.AudienceIds));
 		var events = await asyncExecuter.ToListAsync(query);
+		events.RemoveAll(e => !audience.CanView(e.AcademicYearId, e.AudienceIds));
 		var eventDtos = ObjectMapper.Map<List<Event>, List<EventDto>>(events);
 		ApplyStatuses(events, eventDtos);
 		return eventDtos;
@@ -96,6 +101,8 @@ public class EventReadService(
 	public async Task<EventDto> GetAsync(Guid id)
 	{
 		var entity = await eventRepository.GetAsync(id);
+		await new CalendarAudienceReadScope(visibility, asyncExecuter)
+			.EnsureVisibleAsync<Event>(id, entity.AcademicYearId, entity.AudienceIds);
 		var eventDto = ObjectMapper.Map<Event, EventDto>(entity);
 		eventDto.Status = (int)entity.GetStatus(CurrentInstant());
 		await PopulateEventTypeAsync(eventDto);

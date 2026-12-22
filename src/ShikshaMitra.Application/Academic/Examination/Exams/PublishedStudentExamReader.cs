@@ -17,13 +17,20 @@ public sealed class PublishedStudentExamReader(IRepository<Exam, Guid> exams, IR
 	IRepository<ExamResultHeader, Guid> headers, IRepository<ExamResultDetail, Guid> details,
 	IRepository<ExamMark, Guid> marks, ICurrentTenant tenant, IAsyncQueryableExecuter queries) : ITransientDependency
 {
-	internal async Task<List<Exam>> ReadExamsAsync(MobilePlacement placement, Guid? examId = null, string? search = null)
+	internal async Task<List<Exam>> ReadExamsAsync(MobilePlacement placement, Guid? examId = null, string? search = null, Guid? subjectId = null)
 	{
 		var query = (await exams.WithDetailsAsync(x => x.ExamSubjects, x => x.ExamDivisions))
 			.Where(x => x.TenantId == tenant.Id && x.StandardId == placement.StandardId &&
 				(x.Status == ExamStatus.Published || x.Status == ExamStatus.Completed) &&
 				x.ExamDivisions.Any(division => division.DivisionId == placement.DivisionId));
 		if (examId.HasValue) query = query.Where(x => x.Id == examId.Value);
+		if (subjectId.HasValue)
+		{
+			var yearStart = placement.Year.StartDate.Date;
+			var yearEnd = placement.Year.EndDate.Date.AddDays(1);
+			query = query.Where(x => x.ExamSubjects.Any(paper => paper.SubjectId == subjectId.Value &&
+				paper.ExamDate >= yearStart && paper.ExamDate < yearEnd));
+		}
 		if (!string.IsNullOrWhiteSpace(search))
 		{
 			var term = search.Trim().ToLowerInvariant();

@@ -43,6 +43,22 @@ Focused local source builds may use the bounded historical-migration-designer
 compilation described below on constrained machines. That is not a full solution
 build or authenticated staging certification. Counts require no migration.
 
+## Subject hub
+
+The subject hub tests cover shared homework/syllabus teacher names, canonical and
+legacy homework subject identifiers, mixed task paging, due-day boundaries,
+status and type filters, modern and legacy resource pages, chapter audience, and
+unlinked student denial. Subject exam/result tests cover the selected paper,
+whole-exam publication checks, and published subject marks.
+
+```powershell
+dotnet test test/ShikshaMitra.Application.Tests --filter "FullyQualifiedName~Subject_hub_|FullyQualifiedName~Subject_history_uses_canonical_subject_and_published_student_marks"
+```
+
+Authenticated HTTP load testing on representative school data is required to
+measure the interactive endpoint p95 target. The subject hub requires no schema
+migration.
+
 ## Elective preferences
 
 Run the preference application and timetable approval-policy regressions together. The timetable theory verifies that a Wednesday elective gates a Monday request, that unlocked scheduled assignments never expose periods, and that profile context remains independent. Preference regressions cover published class electives without slots in unselected, unlocked, and locked states; one-time parent submission; exclusion of draft class assignments; and mixed scheduled/unscheduled groups without changing timetable approval gates. Existing no-elective, unpublished, date and calendar behavior must remain covered.

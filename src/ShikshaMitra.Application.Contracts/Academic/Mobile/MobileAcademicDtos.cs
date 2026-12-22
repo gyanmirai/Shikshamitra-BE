@@ -27,6 +27,10 @@ public class MobileListInput : MobileAcademicInput
 	public string? Tab { get; set; }
 	public Guid? SubjectId { get; set; }
 	public DateOnly? Date { get; set; }
+	public DateOnly? DueDateFrom { get; set; }
+	public DateOnly? DueDateTo { get; set; }
+	public string? Type { get; set; }
+	public string? StatusGroup { get; set; }
 }
 
 public class MobilePage<T>
@@ -46,7 +50,10 @@ public record MobileAttachmentDto(Guid Id, string Name, string Url, string Conte
 public record MobileFileDto(byte[] Content, string Name, string ContentType);
 public record MobileRubricScoreDto(string Title, decimal MaxScore, decimal? Score);
 
-public record MobileHomeworkSubjectDto(Guid Id, string Name, string Code);
+public record MobileHomeworkSubjectDto(Guid Id, string Name, string Code)
+{
+	public List<string> TeacherNames { get; init; } = [];
+}
 public record MobileHomeworkCountsDto(Guid StudentId, Guid AcademicYearId, int PendingHomework, DateTimeOffset CalculatedAt);
 
 public class MobileHomeworkDto
@@ -152,6 +159,8 @@ public class MobileChapterDto
 	public List<MobileAttachmentDto> Resources { get; set; } = [];
 }
 public record MobileChapterSummaryDto(int TotalChapters, int CompletedChapters, int InProgressChapters, int UpcomingChapters, int CoveragePercentage);
+public record MobileSubjectResourceDto(Guid Id, Guid SubjectId, Guid ChapterId, string ChapterName, string Title,
+	string? Topic, string ResourceType, string FileName, string ContentType, long Size, string Url, DateTimeOffset? PublishedAt);
 public class MobileChapterPageDto : MobilePage<MobileChapterDto>
 {
 	public List<string> TeacherNames { get; set; } = [];
@@ -203,7 +212,7 @@ public class MobileResultDto
 	public int? Rank { get; set; }
 	public List<MobileSubjectResultDto> Subjects { get; set; } = [];
 }
-public record MobileSubjectResultDto(Guid SubjectId, string SubjectName, double? ObtainedMarks, double? TotalMarks, double? Percentage, string? Status, string? TeacherRemark, double? ClassAverage = null, double? HighestPercentage = null);
+public record MobileSubjectResultDto(Guid SubjectId, string SubjectName, double? ObtainedMarks, double? TotalMarks, double? Percentage, string? Status, string? TeacherRemark, double? ClassAverage = null, double? HighestPercentage = null, string? Grade = null);
 public record MobileSchoolMarkerDto(Guid Id, string Type, DateOnly Date, string Title, string? Description, string Audience, string? Category, DateTimeOffset? StartAt, DateTimeOffset? EndAt, string? Venue, bool SchoolClosed);
 public record MobileClassTeacherDto(Guid TeacherId, string TeacherName);
 public record MobileDashboardDto(Guid StudentId, Guid AcademicYearId, int PendingHomework, MobileAttendanceOverviewDto Attendance, List<MobileExamDto> UpcomingExams, List<MobileSchoolMarkerDto> UpcomingEvents, MobileClassTeacherDto? ClassTeacher = null);
@@ -241,6 +250,7 @@ public interface IMobileSyllabusAppService : IApplicationService
 {
 	Task<MobileSyllabusDto> GetDashboardAsync(MobileAcademicInput input);
 	Task<MobileChapterPageDto> GetChaptersAsync(Guid subjectId, MobileListInput input);
+	Task<MobilePage<MobileSubjectResourceDto>> GetSubjectResourcesAsync(Guid subjectId, MobileListInput input);
 	Task<MobileChapterDto> GetChapterAsync(Guid id, MobileAcademicInput input);
 	Task<MobileFileDto> DownloadAsync(Guid chapterId, Guid resourceId, MobileAcademicInput input);
 }

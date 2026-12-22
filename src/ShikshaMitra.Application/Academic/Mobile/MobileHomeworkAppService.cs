@@ -16,21 +16,21 @@ namespace ShikshaMitra.Academic.Mobile;
 
 [Authorize]
 [RemoteService(false)]
-public class MobileHomeworkAppService(
+public partial class MobileHomeworkAppService(
 	MobileAcademicContextAppService context,
 	IRepository<HomeworkAssignmentEntity, Guid> homework,
 	IRepository<AssignmentEntity, Guid> assignments,
 	IRepository<StudentSubmissionEntity, Guid> submissions,
 	MobileHomeworkCountReader counts,
 	MobileHomeworkSubmissionService writer,
-	IRepository<Subject, Guid> subjects,
+	IRepository<Subject, Guid> subjects, MobileSyllabusSubjectTeacherReader subjectTeachers,
 	MobileAttachmentStore files, IRepository<AssessmentRubric, Guid> rubrics,
 	IRepository<RubricEvaluation, Guid> evaluations, IRepository<IdentityUser, Guid> users) : ApplicationService, IMobileHomeworkAppService
 {
 	private record Work(Guid Id, Guid SubjectId, string Title, string Description, string Type, SubmissionType SubmissionType,
 		DateTime Assigned, DateTime Due, bool Closed, decimal? TotalMarks, string? Attachments, Guid? CreatorId);
 
-	private async Task<List<Work>> ReadWorksAsync(MobilePlacement p)
+	private async Task<List<Work>> ReadWorksAsync(MobilePlacement p, Guid id)
 	{
 		var selectedSubjects = await context.GetSubjectsAsync(p);
 		// Older learning tasks may reference the class subject assignment instead of the subject master.
@@ -42,8 +42,8 @@ public class MobileHomeworkAppService(
 		var now = Clock.Now;
 		var hq = MobileHomeworkVisibility.Homework(await homework.WithDetailsAsync(x => x.DivisionSchedules), p, CurrentTenant.Id, selected, now);
 		var aq = MobileHomeworkVisibility.Assignments(await assignments.WithDetailsAsync(x => x.DivisionSchedules), p, CurrentTenant.Id, selected, now);
-		var hs = await AsyncExecuter.ToListAsync(hq);
-		var ass = await AsyncExecuter.ToListAsync(aq);
+		var hs = await AsyncExecuter.ToListAsync(hq.Where(x => x.Id == id));
+		var ass = await AsyncExecuter.ToListAsync(aq.Where(x => x.Id == id));
 		return hs.Select(x => new Work(x.Id, subjectIds[x.SubjectId], x.Title, x.Description, "homework", x.SubmissionType,
 			x.DivisionSchedules.FirstOrDefault(s => s.DivisionId == p.DivisionId)?.PublishedAt ?? x.CreationTime,
 			x.DivisionSchedules.FirstOrDefault(s => s.DivisionId == p.DivisionId)?.DueDate ?? x.DueDate ?? x.CreationTime,
@@ -61,8 +61,10 @@ public class MobileHomeworkAppService(
 		var ids = assigned.Select(x => x.SubjectId).Distinct().ToArray();
 		var names = (await subjects.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(ids, x.Id)))
 			.ToDictionary(x => x.Id, x => x.Name);
+		var teacherNames = await subjectTeachers.ReadAsync(assigned);
 		return assigned.Where(x => names.ContainsKey(x.SubjectId))
-			.Select(x => new MobileHomeworkSubjectDto(x.SubjectId, names[x.SubjectId], x.SubjectCode))
+			.Select(x => new MobileHomeworkSubjectDto(x.SubjectId, names[x.SubjectId], x.SubjectCode)
+				{ TeacherNames = teacherNames.GetValueOrDefault(x.Id, []) })
 			.OrderBy(x => x.Name).ThenBy(x => x.Id).ToList();
 	}
 
@@ -72,43 +74,9 @@ public class MobileHomeworkAppService(
 		return await counts.ReadAsync(placement, Clock.Now);
 	}
 
-	public async Task<MobilePage<MobileHomeworkDto>> GetListAsync(MobileListInput input)
+	private MobileHomeworkDto Map(Work w, StudentSubmissionEntity? s, string subjectName, MobilePlacement p, DateTime now)
 	{
-		var p = await context.ResolveAsync(input);
-		var works = await ReadWorksAsync(p);
-		var ids = works.Select(x => x.Id).ToArray();
-		var responses = await submissions.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id &&
-			((x.HomeworkAssignmentId.HasValue && Enumerable.Contains(ids, x.HomeworkAssignmentId.Value)) ||
-			 (x.AssignmentId.HasValue && Enumerable.Contains(ids, x.AssignmentId.Value))));
-		var subjectIds = works.Select(x => x.SubjectId).Distinct().ToArray();
-		var names = (await subjects.GetListAsync(x => Enumerable.Contains(subjectIds, x.Id))).ToDictionary(x => x.Id, x => x.Name);
-		var actorIds = works.Where(x => x.CreatorId.HasValue).Select(x => x.CreatorId!.Value).Distinct().ToArray();
-		var actors = (await users.GetListAsync(x => x.TenantId == CurrentTenant.Id && Enumerable.Contains(actorIds, x.Id))).ToDictionary(x => x.Id,
-			x => string.Join(" ", new[] { x.Name, x.Surname }.Where(n => !string.IsNullOrWhiteSpace(n))));
-		var codes = (await context.GetSubjectsAsync(p)).ToDictionary(x => x.SubjectId, x => x.SubjectCode);
-		var rows = works.Select(w => {
-			var dto = Map(w, responses.SingleOrDefault(s => (s.AssignmentId ?? s.HomeworkAssignmentId) == w.Id), names.GetValueOrDefault(w.SubjectId, ""), p);
-			dto.TeacherName = w.CreatorId.HasValue ? actors.GetValueOrDefault(w.CreatorId.Value, "") : "";
-			dto.SubjectCode = codes.GetValueOrDefault(w.SubjectId, "");
-			dto.Description = "";
-			return dto;
-		}).AsEnumerable();
-		if (input.SubjectId.HasValue) rows = rows.Where(x => x.SubjectId == input.SubjectId);
-		if (!string.IsNullOrWhiteSpace(input.Search)) rows = rows.Where(x => x.Title.Contains(input.Search.Trim(), StringComparison.OrdinalIgnoreCase));
-		if (!string.IsNullOrEmpty(input.Status)) rows = rows.Where(x => x.Status == input.Status);
-		if (input.Tab == "completed") rows = rows.Where(x => x.Status is "completed" or "checked" or "submitted");
-		if (input.Tab == "pending") rows = rows.Where(x => x.Status is "pending" or "draft" or "late" or "submittedEditable");
-		if (input.Tab == "today" || input.Date.HasValue)
-		{
-			var date = input.Date ?? DateOnly.FromDateTime(MobileAcademicContextAppService.SchoolToday);
-			rows = rows.Where(x => SchoolDate(x.AssignedDate) <= date && date <= SchoolDate(x.DueDate));
-		}
-		return MobileAcademicContextAppService.Page(rows, input, p);
-	}
-
-	private MobileHomeworkDto Map(Work w, StudentSubmissionEntity? s, string subjectName, MobilePlacement p)
-	{
-		var editable = MobileSubmissionRules.CanEdit(s, w.Due, Clock.Now, w.Closed);
+		var editable = MobileSubmissionRules.CanEdit(s, w.Due, now, w.Closed);
 		var supported = w.SubmissionType is SubmissionType.FileUpload or SubmissionType.OnlineText or SubmissionType.InPersonSubmission or SubmissionType.NoSubmissionRequired;
 		var canSubmit = supported && MobileSubmissionRules.CanSubmit(s, w.Closed);
 		var submitted = s?.SubmissionDate != null;
@@ -116,7 +84,7 @@ public class MobileHomeworkAppService(
 			SubmissionStatus.Excused => "completed",
 			SubmissionStatus.NeedsReview when s.SubmissionDate.HasValue => "submitted",
 			SubmissionStatus.Submitted or SubmissionStatus.Late => editable ? "submittedEditable" : "submitted",
-			_ => Clock.Now > w.Due ? "late" : "pending" };
+			_ => now > w.Due ? "late" : "pending" };
 		return new() { Id = w.Id, SubjectId = w.SubjectId, SubjectName = subjectName, Title = w.Title, Description = w.Description,
 			Type = w.Type, SubmissionType = w.SubmissionType switch { SubmissionType.FileUpload => "fileUpload", SubmissionType.OnlineText => "online", SubmissionType.NoSubmissionRequired => "noSubmissionRequired", _ => "inPerson" },
 			AssignedDate = w.Assigned, DueDate = w.Due, Status = status, CanSubmit = canSubmit,
@@ -125,20 +93,18 @@ public class MobileHomeworkAppService(
 			Acknowledged = s?.Acknowledged ?? false,
 			Revision = s?.ConcurrencyStamp ?? "0", SavedAt = s?.MobileSavedAt?.ToUniversalTime(), UpdatedAt = s?.MobileUpdatedAt?.ToUniversalTime(),
 			SubmissionReasonCode = !supported ? MobileSubmissionErrorCodes.SubmissionNotSupported : w.Closed ? MobileSubmissionErrorCodes.SubmissionLocked :
-				submitted && Clock.Now > w.Due ? MobileSubmissionErrorCodes.DeadlinePassed : !canSubmit && !editable ? MobileSubmissionErrorCodes.SubmissionLocked : null,
+				submitted && now > w.Due ? MobileSubmissionErrorCodes.DeadlinePassed : !canSubmit && !editable ? MobileSubmissionErrorCodes.SubmissionLocked : null,
 			Marks = s?.Status == SubmissionStatus.Reviewed ? s.Marks : null, MaxMarks = w.TotalMarks,
 			Feedback = s?.Status == SubmissionStatus.Reviewed ? s.Feedback : null, ReviewedOn = s?.Status == SubmissionStatus.Reviewed ? s.ReviewedAt : null,
 			SubmissionAttachments = MobileAttachmentStore.Read(s?.MobileAttachmentsJson).Select(x => MobileAttachmentStore.Map(x, DownloadRoute(w.Id, x.Id, p))).ToList() };
 	}
-	private static DateOnly SchoolDate(DateTime value) => DateOnly.FromDateTime(value.ToUniversalTime().AddHours(5.5));
-
 	public async Task<MobileHomeworkDto> GetAsync(Guid id, MobileAcademicInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		var w = (await ReadWorksAsync(p)).SingleOrDefault(x => x.Id == id) ?? throw new EntityNotFoundException(typeof(HomeworkAssignmentEntity), id);
+		var w = (await ReadWorksAsync(p, id)).SingleOrDefault() ?? throw new EntityNotFoundException(typeof(HomeworkAssignmentEntity), id);
 		var s = await submissions.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id && (x.HomeworkAssignmentId == id || x.AssignmentId == id));
 		var subject = await subjects.GetAsync(w.SubjectId);
-		var dto = Map(w, s, subject.Name, p);
+		var dto = Map(w, s, subject.Name, p, Clock.Now);
 		dto.SubjectCode = (await context.GetSubjectsAsync(p)).Single(x => x.SubjectId == w.SubjectId).SubjectCode;
 		var actor = w.Type == "assignment" ? (await assignments.GetAsync(id)).CreatorId : (await homework.GetAsync(id)).CreatorId;
 		if (actor.HasValue) {
@@ -174,7 +140,7 @@ public class MobileHomeworkAppService(
 	public async Task<MobileFileDto> DownloadAsync(Guid id, Guid attachmentId, MobileAcademicInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		var w = (await ReadWorksAsync(p)).SingleOrDefault(x => x.Id == id) ?? throw new EntityNotFoundException(typeof(HomeworkAssignmentEntity), id);
+		var w = (await ReadWorksAsync(p, id)).SingleOrDefault() ?? throw new EntityNotFoundException(typeof(HomeworkAssignmentEntity), id);
 		var s = await submissions.FindAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id && (x.HomeworkAssignmentId == id || x.AssignmentId == id));
 		var saved = MobileAttachmentStore.Read(s?.MobileAttachmentsJson).SingleOrDefault(x => x.Id == attachmentId);
 		if (saved != null) return await files.DownloadAsync(saved);

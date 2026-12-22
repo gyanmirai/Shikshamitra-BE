@@ -1,0 +1,38 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "BE: Run DbMigrator (Development)",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["run", "--launch-profile", "DbMigrator (VS Code Development)"],
+      "options": {
+        "cwd": "${workspaceFolder}/src/ShikshaMitra.DbMigrator"
+      },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "BE: Run API (Development)",
+      "type": "process",
+      "command": "dotnet",
+      "args": ["run", "--launch-profile", "ShikshaMitra.HttpApi.Host (Development)"],
+      "options": {
+        "cwd": "${workspaceFolder}/src/ShikshaMitra.HttpApi.Host"
+      },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "BE: Migrate then run API",
+      "dependsOrder": "sequence",
+      "dependsOn": [
+        "BE: Run DbMigrator (Development)",
+        "BE: Run API (Development)"
+      ],
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}

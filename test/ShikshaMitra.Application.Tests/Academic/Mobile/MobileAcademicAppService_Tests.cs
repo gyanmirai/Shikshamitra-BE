@@ -159,6 +159,8 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, parent); using var identity = SignIn(f.User.Id);
+		f.Enrollment.ConfirmAdmissionEffectiveDate(f.Year.StartDate);
+		await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(f.Enrollment, true);
 		var input = new MobileContextInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
 		(await GetRequiredService<IMobileAcademicContextAppService>().GetAsync(input)).Student.Id.ShouldBe(f.Student.Id);
 		(await GetRequiredService<IMobileHomeworkAppService>().GetListAsync(new() { StudentId = f.Student.Id, AcademicYearId = f.Year.Id })).Items.Single().Title.ShouldBe("Practice fractions");
@@ -343,6 +345,7 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		await Insert(mark);
 		header.Publish(f.User.Id); await GetRequiredService<IRepository<ExamResultHeader, Guid>>().UpdateAsync(header, true);
 		(await service.GetAsync(header.Id, input)).OverallObtained.ShouldBe(18);
+		(await service.GetSubjectAsync(header.Id, f.SubjectId, input)).Grade.ShouldBe("A+");
 		QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 		var report = await service.DownloadReportCardAsync(header.Id, input);
 		report.ContentType.ShouldBe("application/pdf");

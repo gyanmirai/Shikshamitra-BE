@@ -1,0 +1,27 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "BE: Migrate then debug API",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/src/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.csproj",
+      "launchConfigurationId": "ShikshaMitra.HttpApi.Host (Development)",
+      "preLaunchTask": "BE: Run DbMigrator (Development)"
+    },
+    {
+      "name": "BE: Debug API (Development)",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/src/ShikshaMitra.HttpApi.Host/ShikshaMitra.HttpApi.Host.csproj",
+      "launchConfigurationId": "ShikshaMitra.HttpApi.Host (Development)"
+    },
+    {
+      "name": "BE: Debug DbMigrator (Development)",
+      "type": "dotnet",
+      "request": "launch",
+      "projectPath": "${workspaceFolder}/src/ShikshaMitra.DbMigrator/ShikshaMitra.DbMigrator.csproj",
+      "launchConfigurationId": "DbMigrator (VS Code Development)"
+    }
+  ]
+}

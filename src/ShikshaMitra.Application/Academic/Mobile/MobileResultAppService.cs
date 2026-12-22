@@ -8,6 +8,7 @@ using QuestPDF.Infrastructure;
 using ShikshaMitra.Academic.Examination.Exams;
 using ShikshaMitra.Academic.Examination.Results;
 using ShikshaMitra.Academic.Examination.Results.Dtos;
+using ShikshaMitra.Academic.Examination.Settings;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -19,7 +20,8 @@ namespace ShikshaMitra.Academic.Mobile;
 [RemoteService(false)]
 public class MobileResultAppService(MobileAcademicContextAppService context, MobileExamAppService exams,
 	IRepository<ExamResultHeader, Guid> headers, IRepository<ExamResultDetail, Guid> details,
-	IRepository<ExamMark, Guid> marks, IRepository<Exam, Guid> examRepository) : ApplicationService, IMobileResultAppService
+	IRepository<ExamMark, Guid> marks, IRepository<Exam, Guid> examRepository,
+	IRepository<GradingScale, Guid> gradingScales) : ApplicationService, IMobileResultAppService
 {
 	public async Task<List<MobileYearDto>> GetYearsAsync(MobileAcademicInput input) =>
 		(await context.GetAsync(new() { StudentId = input.StudentId, AcademicYearId = input.AcademicYearId })).AvailableAcademicYears;
@@ -27,7 +29,7 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 	public async Task<MobilePage<MobileResultDto>> GetListAsync(MobileListInput input)
 	{
 		var p = await context.ResolveAsync(input);
-		var examRows = await exams.ReadDtosAsync(p);
+		var examRows = await exams.ReadDtosAsync(p, input.SubjectId);
 		if (examRows.Count == 0) return MobileAcademicContextAppService.Page(Array.Empty<MobileResultDto>(), input, p);
 		var visibleExamIds = examRows.Select(exam => exam.Id).ToArray();
 		var cards = (await AsyncExecuter.ToListAsync(await GetPublishedCardsQueryAsync(p, examIds: visibleExamIds)))
@@ -38,7 +40,49 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 			: row);
 		if (!string.IsNullOrWhiteSpace(input.Search)) rows = rows.Where(x => x.ExamTitle.Contains(input.Search.Trim(), StringComparison.OrdinalIgnoreCase));
 		if (!string.IsNullOrEmpty(input.Status)) rows = rows.Where(x => x.Status == input.Status);
-		return MobileAcademicContextAppService.Page(rows, input, p);
+		if (input.SubjectId.HasValue) rows = rows.OrderByDescending(x => x.ExamDate).ThenBy(x => x.Id);
+		var page = MobileAcademicContextAppService.Page(rows, input, p);
+		if (input.SubjectId.HasValue)
+			await PopulateSubjectResultsAsync(page.Items, examRows, cards, input.SubjectId.Value, p);
+		return page;
+	}
+
+	private async Task PopulateSubjectResultsAsync(List<MobileResultDto> rows, IReadOnlyList<MobileExamDto> examRows,
+		IReadOnlyDictionary<Guid, PublishedReportCard> cards, Guid subjectId, MobilePlacement p)
+	{
+		// Scope all legacy queries to the released results on this page, never to individual rows.
+		var legacyExamIds = rows.Where(row => row.Status == "published" && !cards.ContainsKey(row.Id)).Select(row => row.ExamId).ToArray();
+		List<ExamMark> legacyMarks = legacyExamIds.Length == 0 ? [] : await marks.GetListAsync(x => x.TenantId == CurrentTenant.Id &&
+			x.StudentId == p.Student.Id && x.DivisionId == p.DivisionId && x.SubjectId == subjectId && x.IsPublished &&
+			Enumerable.Contains(legacyExamIds, x.ExamId));
+		var marksByExam = legacyMarks.ToDictionary(mark => mark.ExamId);
+		List<Exam> legacyExams = legacyExamIds.Length == 0 ? [] : await AsyncExecuter.ToListAsync((await examRepository.WithDetailsAsync(exam => exam.ExamSubjects))
+			.Where(exam => exam.TenantId == CurrentTenant.Id && Enumerable.Contains(legacyExamIds, exam.Id)));
+		var examsById = legacyExams.ToDictionary(exam => exam.Id);
+		var scaleIds = legacyExams.SelectMany(exam => exam.ExamSubjects.Where(paper => paper.SubjectId == subjectId)
+			.Select(paper => paper.GradeScalingId).Append(exam.GradingScaleId)).OfType<Guid>().Distinct().ToArray();
+		var scales = await ReadScalesAsync(scaleIds);
+		var papersByExam = examRows.ToDictionary(exam => exam.Id, exam => exam.Schedule.First(paper => paper.SubjectId == subjectId));
+		foreach (var row in rows)
+		{
+			// A subject history carries only the selected subject's metrics.
+			row.OverallObtained = row.OverallTotal = row.Percentage = null;
+			row.Grade = row.PassStatus = null;
+			row.Rank = null;
+			if (row.Status != "published") continue;
+
+			if (cards.TryGetValue(row.Id, out var publication))
+			{
+				var selected = ReportCardPilotBuilder.Read(publication.Json).Rows.SelectMany(item => item.ComponentRows ?? [item])
+					.SingleOrDefault(item => item.SubjectId == subjectId);
+				if (selected != null) row.Subjects = [ToCardSubject(selected, subjectId)];
+			}
+			else if (marksByExam.TryGetValue(row.ExamId, out var mark) && examsById.TryGetValue(row.ExamId, out var exam))
+			{
+				var paper = papersByExam[row.ExamId];
+				row.Subjects = [ToLegacySubject(paper, mark, exam, scales)];
+			}
+		}
 	}
 
 	private async Task<List<MobileResultDto>> ReadLegacyRowsAsync(MobilePlacement p, IReadOnlyList<MobileExamDto> examRows)
@@ -82,9 +126,7 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 			{
 				var subjectId = row.SubjectId!.Value;
 				var legacy = legacySubjects.GetValueOrDefault(subjectId);
-				return new MobileSubjectResultDto(subjectId, row.Subject, (double?)row.Obtained, (double)row.Maximum,
-					row.Obtained.HasValue && row.Maximum > 0 ? (double)Math.Round(row.Obtained.Value / row.Maximum * 100, 2) : null,
-					row.Status.ToLowerInvariant(), legacy?.TeacherRemark, legacy?.ClassAverage, legacy?.HighestPercentage);
+				return ToCardSubject(row, subjectId, legacy);
 			})
 			.ToList();
 		return result;
@@ -99,16 +141,48 @@ public class MobileResultAppService(MobileAcademicContextAppService context, Mob
 		var publishedMarks = await marks.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.StudentId == p.Student.Id && x.ExamId == dto.ExamId && x.IsPublished && x.DivisionId == p.DivisionId);
 		var releasedStudents = (await details.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.ResultHeaderId == dto.Id && x.DivisionId == p.DivisionId && x.ResultStatus != ExamStudentResultStatus.Withheld)).Select(x => x.StudentId).ToArray();
 		var classMarks = await marks.GetListAsync(x => x.TenantId == CurrentTenant.Id && x.ExamId == dto.ExamId && x.IsPublished && x.DivisionId == p.DivisionId && !x.IsAbsent && x.MarksObtained.HasValue && Enumerable.Contains(releasedStudents, x.StudentId));
+		var examEntity = await examRepository.GetAsync(dto.ExamId, includeDetails: true);
+		var scaleIds = examEntity.ExamSubjects.Select(subject => subject.GradeScalingId)
+			.Append(examEntity.GradingScaleId).OfType<Guid>().Distinct().ToArray();
+		var scales = await ReadScalesAsync(scaleIds);
 		dto.Subjects = exam.Schedule.Select(s =>
 		{
 			var mark = publishedMarks.SingleOrDefault(x => x.SubjectId == s.SubjectId);
 			var scores = classMarks.Where(x => x.SubjectId == s.SubjectId && s.TotalMarks > 0).Select(x => x.MarksObtained!.Value / s.TotalMarks!.Value * 100).ToList();
-			return new MobileSubjectResultDto(s.SubjectId, s.SubjectName, mark?.MarksObtained, s.TotalMarks,
-				mark?.MarksObtained != null && s.TotalMarks > 0 ? Math.Round(mark.MarksObtained.Value / s.TotalMarks.Value * 100, 2) : null,
-				mark == null ? null : mark.IsAbsent ? "absent" : s.PassingMarks.HasValue && mark.MarksObtained.HasValue ? mark.MarksObtained >= s.PassingMarks ? "pass" : "fail" : null, mark?.Feedback,
-				scores.Count == 0 ? null : Math.Round(scores.Average(), 2), scores.Count == 0 ? null : Math.Round(scores.Max(), 2));
+			return ToLegacySubject(s, mark, examEntity, scales) with
+			{
+				ClassAverage = scores.Count == 0 ? null : Math.Round(scores.Average(), 2),
+				HighestPercentage = scores.Count == 0 ? null : Math.Round(scores.Max(), 2)
+			};
 		}).ToList();
 		return dto;
+	}
+
+	private async Task<Dictionary<Guid, GradingScale>> ReadScalesAsync(Guid[] scaleIds)
+	{
+		if (scaleIds.Length == 0) return [];
+		var query = await gradingScales.WithDetailsAsync(scale => scale.GradeRanges);
+		return (await AsyncExecuter.ToListAsync(query.Where(scale => Enumerable.Contains(scaleIds, scale.Id))))
+			.ToDictionary(scale => scale.Id);
+	}
+
+	private static MobileSubjectResultDto ToCardSubject(ReportCardPilotRowDto row, Guid subjectId, MobileSubjectResultDto? legacy = null) =>
+		new(subjectId, row.Subject, (double?)row.Obtained, (double)row.Maximum,
+			row.Obtained.HasValue && row.Maximum > 0 ? (double)Math.Round(row.Obtained.Value / row.Maximum * 100, 2) : null,
+			row.Status.ToLowerInvariant(), legacy?.TeacherRemark, legacy?.ClassAverage, legacy?.HighestPercentage, row.Grade);
+
+	private static MobileSubjectResultDto ToLegacySubject(MobileExamSubjectDto paper, ExamMark? mark, Exam exam,
+		IReadOnlyDictionary<Guid, GradingScale> scales)
+	{
+		var subjectScaleId = exam.ExamSubjects.FirstOrDefault(subject => subject.SubjectId == paper.SubjectId)?.GradeScalingId;
+		var scale = scales.GetValueOrDefault(subjectScaleId ?? Guid.Empty) ?? scales.GetValueOrDefault(exam.GradingScaleId ?? Guid.Empty);
+		var scaleTotal = scale != null && double.TryParse(scale.TotalMarks, out var parsedTotal) ? parsedTotal : 100.0;
+		var grade = mark is { IsAbsent: false, MarksObtained: double obtained } && paper.TotalMarks is double maximum && maximum > 0
+			? ExamResultAppService.ComputeGrade(obtained, maximum, scale?.GradeRanges, scaleTotal) : null;
+		return new(paper.SubjectId, paper.SubjectName, mark?.MarksObtained, paper.TotalMarks,
+			mark?.MarksObtained != null && paper.TotalMarks > 0 ? Math.Round(mark.MarksObtained.Value / paper.TotalMarks.Value * 100, 2) : null,
+			mark == null ? null : mark.IsAbsent ? "absent" : paper.PassingMarks.HasValue && mark.MarksObtained.HasValue ? mark.MarksObtained >= paper.PassingMarks ? "pass" : "fail" : null,
+			mark?.Feedback, Grade: grade);
 	}
 	public async Task<MobileSubjectResultDto> GetSubjectAsync(Guid id, Guid subjectId, MobileAcademicInput input) =>
 		(await GetAsync(id, input)).Subjects.SingleOrDefault(x => x.SubjectId == subjectId) ?? throw new EntityNotFoundException(typeof(ExamMark), subjectId);

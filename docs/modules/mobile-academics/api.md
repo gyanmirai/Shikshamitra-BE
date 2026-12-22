@@ -51,7 +51,7 @@ read. Notes load for the selected school-calendar date across the student's assi
 | --- | --- |
 | `GET /?subjectId={id}&pageNumber=1&pageSize=20` | Scoped page with the note ID, title, local lesson date, visible chapter name and material count |
 | `GET /by-date?date=YYYY-MM-DD&pageNumber=1&pageSize=20` | Scoped, paginated timetable periods for one school calendar date, in timetable order; each row includes timetable subject, period, optional diary status, topic and visible chapter name |
-| `GET /{diaryId}` | Saved actual content summary and evidence metadata, including category and optional caption |
+| `GET /{diaryId}` | Saved actual content summary, optional `teacherName`, and evidence metadata, including category and optional caption |
 | `GET /{diaryId}/materials/{id}/content` | Authorized JPEG, PNG or PDF bytes |
 | `GET /{diaryId}/materials/{id}/thumbnail` | Authorized PNG thumbnail for images |
 
@@ -63,6 +63,11 @@ approved plan is eligible when it has an actual content summary or saved
 evidence. Its saved summary and all attached evidence are visible within the
 student's academic scope. Mobile reads use the diary's current saved content
 and do not require a separate share action.
+
+The detail response attributes a conducted lecture to the recorded diary teacher,
+using a confirmed full-period substitution when one matches the lecture's actual
+date, timetable slot and subject. The teacher name is nullable when attribution
+is unavailable or ambiguous.
 
 The `/by-date` route requires the ISO school-calendar `date`. It includes all
 class periods from the student's effective timetable, including periods with
@@ -93,9 +98,9 @@ are JPEG, PNG and PDF up to 10 MiB, with at most 20 per diary. Types are
 
 ## Module reads
 
-Paged endpoints return `studentId`, `academicYearId`, `items`, `totalCount`, `pageNumber`, and `pageSize`. Pages start at 1; size defaults to 20 and is limited to 100. Supported filtering is implemented in each service, not every list: homework has search/status/tab/subject/date; chapters have search/status; exams and results have search/status; leave has status. Calendar takes numeric `year` and `month`. Dates use ISO `yyyy-MM-dd`; half-day times use `HH:mm:ss`.
+Paged endpoints return `studentId`, `academicYearId`, `items`, `totalCount`, `pageNumber`, and `pageSize`. Pages start at 1; size defaults to 20 and is limited to 100. Homework supports search, status, tab, subjectId, date, dueDateFrom, dueDateTo, type and statusGroup. Chapters support search and status. Subject resources support search. Exams and results support search, status and subjectId. Leave supports status. Calendar takes numeric `year` and `month`. Dates use ISO `yyyy-MM-dd`; half-day times use `HH:mm:ss`.
 
-`GET /api/mobile/v1/academics/homework/subjects` returns `data` as an array of `{ id, name, code }`, sorted by name, for the student's published class subjects and locked elective selections, including subjects without tasks.
+`GET /api/mobile/v1/academics/homework/subjects` returns `data` as an array of `{ id, name, code, teacherNames }`, sorted by name, for the student's published class subjects and locked elective selections, including subjects without tasks. Each `teacherNames` string array uses the same family-safe teacher assignment lookup as Syllabus.
 
 `GET /api/mobile/v1/academics/homework/counts?studentId={id}&academicYearId={id}`
 returns `{ studentId, academicYearId, pendingHomework, calculatedAt }` inside the
@@ -120,6 +125,7 @@ mobile count consumer.
 Homework and assignment reads include older records with a null academic-year field only within the student's validated year-specific class and division; explicit mismatching years remain excluded.
 
 Homework list `date` filtering (and `tab=today`) includes every school calendar date from `assignedDate` through `dueDate`, inclusive, using Asia/Kolkata. The publication and due days both match regardless of their time of day. Without a date/tab filter, the list remains unrestricted by this date range. Existing publication, placement, subject, and status filters still apply.
+Optional `dueDateFrom` and `dueDateTo` filter the task's due day in Asia/Kolkata, inclusive at both ends. Either bound may be supplied independently. A reversed range is invalid. `type` accepts `homework` or `assignment`. `statusGroup` accepts `pending` (pending, draft, late), `submitted` (submitted, submittedEditable, completed), or `reviewed` (checked, returned). Legacy `status` and `tab` behavior remains available. These filters apply before counting and paging the combined homework and assignment list, ordered by due time and ID.
 Legacy class-subject assignment IDs are resolved to canonical subject IDs in task responses, names, codes, and subject filtering.
 Division publication and publish-time checks continue to apply to task reads.
 
@@ -128,6 +134,8 @@ Division publication and publish-time checks continue to apply to task reads.
 The syllabus dashboard includes overall counts in `data.totalChapters` and `data.chaptersCovered`, and per-subject counts in `data.subjects[]`: `totalChapters`, `completedChapters`, `inProgressChapters`, and `upcomingChapters`.
 
 The subject chapters endpoint additionally returns `data.summary` with `totalChapters`, `completedChapters`, `inProgressChapters`, `upcomingChapters`, and `coveragePercentage`. This summary covers all published chapters visible to the current student/guardian for the subject, before search, status filtering, or pagination. `totalCount` remains the count after filtering, before pagination. Completion means division progress is 100; in progress means 1-99; upcoming means 0. Coverage is the rounded mean chapter progress, or 0 for no visible chapters. Draft, in-review, archived, and audience-inaccessible chapters do not contribute to these counts.
+
+`GET /api/mobile/v1/academics/syllabus/subjects/{subjectId}/resources` returns a standard page with `{ id, subjectId, chapterId, chapterName, title, topic, resourceType, fileName, contentType, size, url, publishedAt }` entries. `search` matches titles, chapter names, topics and filenames. Published student/public file resources and legacy documents belonging to published, portal-visible chapters are included. A legacy document retains its ID and upload timestamp, uses resourceType `Document` and reports size 0 when the size was never stored. The page is ordered by chapter number, chapter ID and resource ID. `url` is the existing authenticated chapter-resource download route scoped to the student and academic year. An unavailable subject returns not found. The resource library consists of uploaded files.
 
 ## Syllabus subject teachers
 
@@ -175,6 +183,7 @@ timetable occurrence, chapter author, or homework creator.
 | GET | `/attendance/leave-requests/{id}/attachments/{attachmentId}/download` |
 | GET | `/syllabus/dashboard` |
 | GET | `/syllabus/subjects/{subjectId}/chapters` |
+| GET | `/syllabus/subjects/{subjectId}/resources` |
 | GET | `/syllabus/chapters/{id}` |
 | GET | `/syllabus/chapters/{chapterId}/resources/{resourceId}/download` |
 
@@ -206,6 +215,14 @@ detail under a published/frozen result header and has a published mark or
 explicit attendance outcome for each eligible paper; incomplete marks remain
 `pending`. Withheld details return `unavailable`.
 
+Optional `subjectId` restricts the exam list to exams with an eligible schedule
+entry for that canonical assigned subject, and each returned schedule contains
+only the matching papers. Subject-list status uses those papers' school-clock
+window and the existing examination lifecycle. `tab=upcoming` includes upcoming
+and ongoing subject exams from the earliest paper first. `tab=past` includes
+completed subject exams, newest first. This student's result publication still
+uses the complete eligible exam window.
+
 | Method | Suffix |
 |---|---|
 | GET | root |
@@ -218,6 +235,12 @@ explicit attendance outcome for each eligible paper; incomplete marks remain
 | GET | `/{id}/subjects/{scheduleId}/resources/{resourceId}/download` |
 
 ## Result prefix: `/api/mobile/v1/results`
+
+Optional `subjectId` restricts the result list to exams with an eligible paper
+for that canonical assigned subject and returns newer history first. A published
+row includes only the matching subject's published marks. Pending or unavailable
+rows contain no marks.
+Without `subjectId`, the existing complete exam and result list contracts apply.
 
 | Method | Suffix |
 |---|---|

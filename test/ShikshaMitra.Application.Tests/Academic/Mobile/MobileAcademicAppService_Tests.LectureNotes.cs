@@ -3,12 +3,16 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Academic.Curriculum;
+using ShikshaMitra.Academic.Timetable;
+using ShikshaMitra.Academic.Timetable.Substitutions;
+using ShikshaMitra.Academic.Timetable.Timetables;
 using Shouldly;
 using Volo.Abp.Content;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
 using Xunit;
+using TimetableEntity = ShikshaMitra.Academic.Timetable.Timetables.Timetable;
 
 namespace ShikshaMitra.Academic.Mobile;
 
@@ -25,7 +29,8 @@ public partial class MobileAcademicAppService_Tests
             var f = await Seed(tenantId, parent);
             using var identity = SignIn(f.User.Id);
             var date = DateTime.UtcNow;
-            var plan = new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, Guid.NewGuid(), f.Enrollment.StandardId!.Value,
+            var teacher = await TeacherEmployeeAsync();
+            var plan = new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher.Id, f.Enrollment.StandardId!.Value,
                 f.Enrollment.DivisionId!.Value, f.SubjectId, f.ChapterId, date, "Fractions", 50);
             plan.Approve(f.User.Id, null);
             await Insert(plan);
@@ -56,6 +61,7 @@ public partial class MobileAcademicAppService_Tests
             page.Items[0].Chapter.ShouldBe("Fractions");
             page.Items[0].MaterialCount.ShouldBe(2);
             var detail = await service.GetAsync(diary.Id, input);
+            detail.TeacherName.ShouldBe("Meera Teacher");
             detail.Summary.ShouldBe("Find a common denominator.");
             detail.Materials.Select(x => x.Id).ToArray().ShouldBe(new[] { worksheet.Id, practice.Id });
             (await service.GetFileAsync(diary.Id, worksheet.Id, input)).Content.ShouldBe(pdf);
@@ -75,4 +81,68 @@ public partial class MobileAcademicAppService_Tests
 
             await Should.ThrowAsync<EntityNotFoundException>(() => service.GetFileAsync(otherDiary.Id, worksheet.Id, input));
         });
+
+    [Fact]
+    public Task Lecture_note_teacher_uses_only_confirmed_full_period_replacement() => WithUnitOfWorkAsync(async () =>
+    {
+        var tenantId = Guid.NewGuid();
+        using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+        var f = await Seed(tenantId, true);
+        using var identity = SignIn(f.User.Id);
+        var teacher = await TeacherEmployeeAsync();
+        var date = DateTime.UtcNow;
+        var localDate = DateOnly.FromDateTime(LessonPlanCalendarDate.FromStoredInstant(date));
+        var schedule = new TimetableEntity(Guid.NewGuid(), tenantId, f.Enrollment.StandardId!.Value, f.Enrollment.DivisionId!.Value);
+        var slot = new TimetableSlot(Guid.NewGuid(), schedule.Id, EffectiveTimetableDay.Weekday(localDate), 1, new(12, 0), new(12, 45), SlotType.Period);
+        var subject = new TimetableSlotSubject(Guid.NewGuid(), slot.Id, f.SubjectId, teacher.Id);
+        slot.AddSubject(subject);
+        schedule.AddSlot(slot);
+        schedule.Publish();
+        await Insert(schedule);
+        var plan = new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher.Id, schedule.StandardId,
+            schedule.DivisionId, f.SubjectId, f.ChapterId, date, "Fractions", 50, slot.Id);
+        plan.Approve(f.User.Id, null);
+        await Insert(plan);
+        var diary = new TeacherDiary(Guid.NewGuid(), tenantId, plan.Id, teacher.Id, date);
+        diary.Update(date, true, "Fractions", "Find a common denominator.", 50,
+            null, null, null, null, false, null, null, null, null, null, null, null, null, null, false, null, null);
+        diary.Submit();
+        await Insert(diary);
+        var input = new MobileAcademicInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
+        var service = GetRequiredService<IMobileLectureNoteAppService>();
+        (await service.GetAsync(diary.Id, input)).TeacherName.ShouldBe("Meera Teacher");
+
+        var duty = new SubstitutionRequest(Guid.NewGuid(), tenantId, localDate.ToDateTime(TimeOnly.MinValue), "1", slot.StartTime, slot.EndTime,
+            "Class 8", "A", "Mathematics", "Meera Teacher", "Room", "Cover", SubstitutionPriority.Normal,
+            SubstitutionSource.Manual, true, academicYearId: f.Year.Id, standardId: schedule.StandardId, divisionId: schedule.DivisionId,
+            timetableId: schedule.Id, timetableSlotId: slot.Id, timetableSlotSubjectId: subject.Id, subjectId: subject.SubjectId, originalTeacherId: teacher.Id);
+        duty.Assign(Guid.NewGuid(), "Substitute Teacher", null, null, null, "Low", SubstitutionConflictStatus.Clear, null, false);
+        await Insert(duty);
+        (await service.GetAsync(diary.Id, input)).TeacherName.ShouldBe("Meera Teacher");
+        duty.Acknowledge(null);
+        await GetRequiredService<IRepository<SubstitutionRequest, Guid>>().UpdateAsync(duty, true);
+        (await service.GetAsync(diary.Id, input)).TeacherName.ShouldBe("Substitute Teacher");
+        duty.Cancel(null);
+        await GetRequiredService<IRepository<SubstitutionRequest, Guid>>().UpdateAsync(duty, true);
+        (await service.GetAsync(diary.Id, input)).TeacherName.ShouldBe("Meera Teacher");
+
+        var partial = new SubstitutionRequest(Guid.NewGuid(), tenantId, localDate.ToDateTime(TimeOnly.MinValue), "1", slot.StartTime, new TimeOnly(12, 15),
+            "Class 8", "A", "Mathematics", "Meera Teacher", "Room", "Cover", SubstitutionPriority.Normal,
+            SubstitutionSource.Manual, false, academicYearId: f.Year.Id, standardId: schedule.StandardId, divisionId: schedule.DivisionId,
+            timetableId: schedule.Id, timetableSlotId: slot.Id, timetableSlotSubjectId: subject.Id, subjectId: subject.SubjectId, originalTeacherId: teacher.Id);
+        partial.Assign(Guid.NewGuid(), "Partial Replacement", null, null, null, "Low", SubstitutionConflictStatus.Clear, null, false);
+        await Insert(partial);
+        (await service.GetAsync(diary.Id, input)).TeacherName.ShouldBe("Meera Teacher");
+
+        var otherPlan = new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, Guid.NewGuid(), schedule.StandardId,
+            schedule.DivisionId, f.SubjectId, f.ChapterId, date, "Other topic", 50);
+        otherPlan.Approve(f.User.Id, null);
+        await Insert(otherPlan);
+        var otherDiary = new TeacherDiary(Guid.NewGuid(), tenantId, otherPlan.Id, otherPlan.TeacherId, date);
+        otherDiary.Update(date, true, "Other topic", "Reviewed the topic.", 50,
+            null, null, null, null, false, null, null, null, null, null, null, null, null, null, false, null, null);
+        otherDiary.Submit();
+        await Insert(otherDiary);
+        (await service.GetAsync(otherDiary.Id, input)).TeacherName.ShouldBeNull();
+    });
 }

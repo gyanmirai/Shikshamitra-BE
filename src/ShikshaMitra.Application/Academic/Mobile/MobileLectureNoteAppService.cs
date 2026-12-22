@@ -6,6 +6,9 @@ using Microsoft.AspNetCore.Authorization;
 using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Academic.Curriculum.Settings;
 using ShikshaMitra.Academic.Timetable.Portal;
+using ShikshaMitra.Academic.Timetable.Substitutions;
+using ShikshaMitra.Academic.Timetable.Timetables;
+using ShikshaMitra.HR.Employees;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -21,13 +24,17 @@ public class MobileLectureNoteAppService(
     IReadOnlyRepository<LessonPlan, Guid> plans,
     IReadOnlyRepository<AssignedSubjectChapter, Guid> chapters,
     LectureNoteEvidenceStore evidence,
-    IPortalTimetableAppService timetable) : ApplicationService, IMobileLectureNoteAppService
+    IPortalTimetableAppService timetable,
+    IRepository<Employee, Guid> employees,
+    ITimetableRepository timetables,
+    IRepository<SubstitutionRequest, Guid> substitutions) : ApplicationService, IMobileLectureNoteAppService
 {
     private sealed class DiaryNote
     {
         public required TeacherDiary Diary { get; init; }
         public Guid ChapterId { get; init; }
         public Guid SubjectId { get; init; }
+        public Guid? TimetableSlotId { get; init; }
         public required string PlanTopic { get; init; }
     }
 
@@ -142,8 +149,48 @@ public class MobileLectureNoteAppService(
         var assignments = await context.GetSubjectsAsync(placement);
         var note = await FindAsync(id, placement, assignments);
         var names = await ChapterNamesAsync(placement, assignments.Where(x => x.SubjectId == note.SubjectId).ToList(), [note.ChapterId]);
+        var teacherName = await TeacherNameAsync(note, placement);
         return new(id, Title(note.Diary.ActualTopicCovered, note.PlanTopic), Date(note.Diary.ActualDate),
-            names.GetValueOrDefault(note.ChapterId), note.Diary.ActualContentSummary ?? "", LectureNoteEvidenceStore.Read(note.Diary.EvidenceFiles));
+            names.GetValueOrDefault(note.ChapterId), note.Diary.ActualContentSummary ?? "", LectureNoteEvidenceStore.Read(note.Diary.EvidenceFiles), teacherName);
+    }
+
+    private async Task<string?> TeacherNameAsync(DiaryNote note, MobilePlacement placement)
+    {
+        if (!note.Diary.ClassConducted) return null;
+        var teacherId = note.Diary.TeacherId;
+        if (note.TimetableSlotId is { } slotId)
+        {
+            var date = Date(note.Diary.ActualDate).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            var query = from schedule in await timetables.GetQueryableAsync()
+                        from slot in schedule.Slots
+                        from subject in slot.Subjects
+                        join duty in await substitutions.GetQueryableAsync() on (Guid?)subject.Id equals duty.TimetableSlotSubjectId
+                        where schedule.TenantId == CurrentTenant.Id && duty.TenantId == CurrentTenant.Id &&
+                              schedule.StandardId == placement.StandardId && schedule.DivisionId == placement.DivisionId &&
+                              duty.AcademicYearId == placement.Year.Id && duty.StandardId == placement.StandardId &&
+                              duty.DivisionId == placement.DivisionId && duty.Date == date &&
+                              slot.Id == slotId && subject.SubjectId == note.SubjectId &&
+                              duty.TimetableId == schedule.Id && duty.TimetableSlotId == slot.Id &&
+                              duty.SubjectId == subject.SubjectId &&
+                              duty.StartTime == slot.StartTime && duty.EndTime == slot.EndTime &&
+                              duty.SubstituteTeacherId.HasValue
+                        select duty;
+            var confirmed = (await AsyncExecuter.ToListAsync(query)).Where(EffectiveTimetableDay.IsConfirmed).Take(2).ToList();
+            if (confirmed.Count > 1) return null;
+            if (confirmed.SingleOrDefault() is { } replacement)
+            {
+                if (!string.IsNullOrWhiteSpace(replacement.SubstituteTeacherName))
+                    return replacement.SubstituteTeacherName.Trim();
+                teacherId = replacement.SubstituteTeacherId!.Value;
+            }
+        }
+
+        var teacher = await AsyncExecuter.SingleOrDefaultAsync((await employees.GetQueryableAsync())
+            .Where(x => x.TenantId == CurrentTenant.Id && x.Id == teacherId)
+            .Select(x => new { x.FirstName, x.LastName }));
+        if (teacher == null) return null;
+        var name = string.Join(" ", new[] { teacher.FirstName, teacher.LastName }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        return string.IsNullOrWhiteSpace(name) ? null : name;
     }
 
     public async Task<MobileFileDto> GetFileAsync(Guid id, Guid materialId, MobileAcademicInput input, bool thumbnail = false)
@@ -174,7 +221,8 @@ public class MobileLectureNoteAppService(
                      plan.Status == LessonPlanStatus.Approved &&
                      plan.AcademicYearId == placement.Year.Id && plan.StandardId == placement.StandardId &&
                      plan.DivisionId == placement.DivisionId && Enumerable.Contains(subjects, plan.SubjectId)
-               select new DiaryNote { Diary = diary, ChapterId = plan.ChapterId, SubjectId = plan.SubjectId, PlanTopic = plan.Topic };
+               select new DiaryNote { Diary = diary, ChapterId = plan.ChapterId, SubjectId = plan.SubjectId, PlanTopic = plan.Topic,
+                   TimetableSlotId = plan.TimetableSlotId };
     }
 
     private async Task<Dictionary<Guid, string>> ChapterNamesAsync(MobilePlacement placement, List<AssignedSubject> assignments, Guid[] ids)

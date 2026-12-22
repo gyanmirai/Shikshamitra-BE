@@ -57,6 +57,7 @@ public partial class MobileAcademicAppService_Tests
 		var listInput = new MobileListInput { StudentId = input.StudentId, AcademicYearId = input.AcademicYearId };
 		var supplemented = await service.GetSubjectAsync(header.Id, f.SubjectId, input);
 		supplemented.ObtainedMarks.ShouldBe(17);
+		supplemented.Grade.ShouldBe("B");
 		supplemented.TeacherRemark.ShouldBe("Teacher feedback");
 		supplemented.ClassAverage.ShouldBe(90);
 		supplemented.HighestPercentage.ShouldBe(90);
@@ -94,6 +95,7 @@ public partial class MobileAcademicAppService_Tests
 		var subject = await service.GetSubjectAsync(header.Id, f.SubjectId, input);
 		subject.SubjectName.ShouldBe("Published Mathematics");
 		subject.ObtainedMarks.ShouldBe(17);
+		subject.Grade.ShouldBe("B");
 		var report = await service.DownloadReportCardAsync(header.Id, input);
 		report.Name.ShouldBe($"report-card-{f.Exam.Id:N}.pdf");
 		report.ContentType.ShouldBe("application/pdf");

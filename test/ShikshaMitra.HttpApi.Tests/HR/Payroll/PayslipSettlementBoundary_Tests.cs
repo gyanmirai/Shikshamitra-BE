@@ -111,13 +111,13 @@ public class PayslipSettlementBoundary_Tests
 		foreach (var result in await Task.WhenAll(api.PostAsJsonAsync(settleUrl, request, json), api.PostAsJsonAsync(settleUrl, request, json)))
 			await EsiPayrollWorkflowScenario.RequireSuccess(result);
 		(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
-		(await workflow.LockAsync(target.Id, employee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
-		(await api.PostAsJsonAsync("/api/payroll/run/reviews", new
+		await workflow.LockAsync(target.Id, employee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
+		await api.PostAsJsonAsync("/api/payroll/run/reviews", new
 		{
 			month = request.TargetMonth,
 			previewRunId = target.Id,
 			employeeIds = new[] { employee.Id }
-		}, json)).IsSuccessStatusCode.ShouldBeFalse();
+		}, json).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 
 		var regenerated = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(regenerated.Id, employee.Id);

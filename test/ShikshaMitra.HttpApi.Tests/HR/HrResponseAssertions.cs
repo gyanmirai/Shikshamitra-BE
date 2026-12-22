@@ -27,6 +27,12 @@ internal static class HrResponseAssertions
 			$"""SELECT COUNT(*) AS "Value" FROM "AbpBlobs" WHERE "TenantId" = {tenantId}""").SingleAsync();
 	}
 
+	internal static async Task ShouldDenyWithoutDataAsync(this Task<HttpResponseMessage> request, string recordField)
+	{
+		using var response = await request;
+		await response.ShouldDenyWithoutDataAsync(recordField);
+	}
+
 	internal static async Task ShouldDenyWithoutDataAsync(this HttpResponseMessage response, string recordField)
 	{
 		response.StatusCode.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
@@ -46,6 +52,13 @@ internal static class HrResponseAssertions
 		{
 			property.Name.ShouldBeOneOf("type", "title", "status", "detail", "instance", "errorCode", "traceId", "errors");
 		}
+	}
+
+	internal static async Task ShouldRejectAsync(this Task<HttpResponseMessage> request, string code,
+		HttpStatusCode status = HttpStatusCode.BadRequest)
+	{
+		using var response = await request;
+		await response.ShouldRejectAsync(code, status);
 	}
 
 	internal static async Task ShouldRejectAsync(this HttpResponseMessage response, string code,

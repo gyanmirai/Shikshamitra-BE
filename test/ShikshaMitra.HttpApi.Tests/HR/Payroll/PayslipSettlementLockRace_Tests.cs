@@ -190,6 +190,7 @@ public class PayslipSettlementLockRace_Tests
 		correction.Status.ShouldBe(settled ? "APPLIED" : "REVIEWED");
 		if (settled)
 		{
+			await locking.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 			(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
 			await EsiPayrollWorkflowScenario.RequireSuccess(await SettleAsync());
 			var regenerated = await workflow.CalculateAsync(targetMonth);
@@ -210,7 +211,11 @@ public class PayslipSettlementLockRace_Tests
 			await workflow.ReviewAsync(regenerated.Id, employee.Id, targetMonth);
 			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(regenerated.Id, employee.Id, targetMonth));
 		}
-		else (await SettleAsync()).IsSuccessStatusCode.ShouldBeFalse();
+		else
+		{
+			await settle.ShouldRejectAsync(HRErrorCodes.PayslipConflict);
+			await SettleAsync().ShouldRejectAsync(HRErrorCodes.PayslipConflict);
+		}
 		var targetDocuments = (await api.GetFromJsonAsync<List<PayslipDocumentDto>>(
 			$"/api/payroll/payslip-documents?employeeId={employee.Id}&monthYear={targetMonth:yyyy-MM}", json))!;
 		targetDocuments.Count.ShouldBe(1);

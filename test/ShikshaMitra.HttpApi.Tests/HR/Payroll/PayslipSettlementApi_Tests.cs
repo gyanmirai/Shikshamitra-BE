@@ -83,19 +83,19 @@ public class PayslipSettlementApi_Tests
 		(await denied.PostAsJsonAsync(settleUrl, request, json)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using var otherTenant = factory.CreateClient();
 		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
-		(await otherTenant.PostAsJsonAsync(settleUrl, request, json)).IsSuccessStatusCode.ShouldBeFalse();
+		await otherTenant.PostAsJsonAsync(settleUrl, request, json).ShouldDenyWithoutDataAsync("concurrencyStamp");
 		using var outsideScope = factory.CreateClient();
 		outsideScope.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
 		outsideScope.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
-		(await outsideScope.PostAsJsonAsync(settleUrl, request, json)).IsSuccessStatusCode.ShouldBeFalse();
-		(await api.PostAsJsonAsync(settleUrl, new SettlePayslipCorrectionDto { ConcurrencyStamp = "stale",
-			TargetMonth = request.TargetMonth, PreviewRunId = target.Id }, json)).IsSuccessStatusCode.ShouldBeFalse();
-		(await api.PostAsJsonAsync(settleUrl, new SettlePayslipCorrectionDto { ConcurrencyStamp = request.ConcurrencyStamp,
-			TargetMonth = sourceMonth.ToString("yyyy-MM"), PreviewRunId = target.Id }, json)).IsSuccessStatusCode.ShouldBeFalse();
+		await outsideScope.PostAsJsonAsync(settleUrl, request, json).ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
+		await api.PostAsJsonAsync(settleUrl, new SettlePayslipCorrectionDto { ConcurrencyStamp = "stale",
+			TargetMonth = request.TargetMonth, PreviewRunId = target.Id }, json).ShouldRejectAsync(HRErrorCodes.PayslipConflict);
+		await api.PostAsJsonAsync(settleUrl, new SettlePayslipCorrectionDto { ConcurrencyStamp = request.ConcurrencyStamp,
+			TargetMonth = sourceMonth.ToString("yyyy-MM"), PreviewRunId = target.Id }, json).ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		var concurrent = await Task.WhenAll(api.PostAsJsonAsync(settleUrl, request, json), api.PostAsJsonAsync(settleUrl, request, json));
 		foreach (var result in concurrent) await EsiPayrollWorkflowScenario.RequireSuccess(result);
 		(await workflow.StatusAsync(target.Id)).Status.ShouldBe("SUPERSEDED");
-		(await workflow.LockAsync(target.Id, employee.Id, targetMonth)).IsSuccessStatusCode.ShouldBeFalse();
+		await workflow.LockAsync(target.Id, employee.Id, targetMonth).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 		var recalculated = await workflow.CalculateAsync(targetMonth);
 		var after = await workflow.EmployeeAsync(recalculated.Id, employee.Id);
 		Math.Round(after.NetPay - before.NetPay, 2).ShouldBe(Math.Round(calculated.Candidate!.NetPay - (double)draft.OriginalNetPay, 2));
@@ -130,8 +130,8 @@ public class PayslipSettlementApi_Tests
 			if (iteration == 0)
 			{
 				var lockedPreview = await workflow.CalculateAsync(targetMonth);
-				(await api.PostAsJsonAsync(followupUrl, new SettlePayslipCorrectionDto {
-					ConcurrencyStamp = accepted.ConcurrencyStamp, TargetMonth = targetMonth.ToString("yyyy-MM"), PreviewRunId = lockedPreview.Id }, json)).IsSuccessStatusCode.ShouldBeFalse();
+				await api.PostAsJsonAsync(followupUrl, new SettlePayslipCorrectionDto {
+					ConcurrencyStamp = accepted.ConcurrencyStamp, TargetMonth = targetMonth.ToString("yyyy-MM"), PreviewRunId = lockedPreview.Id }, json).ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 			}
 			var followupRequest = new SettlePayslipCorrectionDto { ConcurrencyStamp = accepted.ConcurrencyStamp,
 				TargetMonth = nextMonth.ToString("yyyy-MM"), PreviewRunId = nextTarget.Id };

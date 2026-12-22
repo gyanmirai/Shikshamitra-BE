@@ -33,6 +33,7 @@ public interface IAdmissionApplicationAppService : IApplicationService
 	Task<AdmissionApplicationDto> MarkInReviewAsync(Guid id, AdmissionApplicationDecisionDto input);
 	Task<AdmissionApplicationDto> ApproveAsync(Guid id, AdmissionApplicationDecisionDto input);
 	Task<AdmissionApplicationDto> RejectAsync(Guid id, AdmissionApplicationDecisionDto input);
+	Task<AdmissionApplicationDto> ReconsiderAsync(Guid id, AdmissionApplicationDecisionDto input);
 	Task<AdmissionApplicationDto> WaitlistAsync(Guid id, AdmissionApplicationDecisionDto input);
 	Task<AdmissionApplicationDto> EndJourneyAsync(Guid id, EndAdmissionJourneyDto input);
 	Task<AdmissionJourneyResumePreviewDto> GetResumePreviewAsync(Guid id);

@@ -226,6 +226,16 @@ public partial class AdmissionApplication : FullAuditedAggregateRoot<Guid>, IMul
 		SetDecision(AdmissionApplicationStatus.Rejected, actorId, reason, requireReason: true);
 	}
 
+	public void Reconsider(Guid stageId, Guid actorId, string reason)
+	{
+		EnsureStatus(AdmissionApplicationStatus.Rejected);
+		if (StudentId.HasValue || OnboardingCaseId.HasValue || StudentEnrollmentId.HasValue || EnrolledStudentId.HasValue ||
+			stageId == Guid.Empty || actorId == Guid.Empty)
+			throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState);
+		SetDecision(AdmissionApplicationStatus.Submitted, actorId, reason, requireReason: true);
+		CurrentStageInstanceId = stageId;
+	}
+
 	public void Waitlist(Guid? actorId, string reason)
 	{
 		EnsureStatus(AdmissionApplicationStatus.Submitted, AdmissionApplicationStatus.InReview);

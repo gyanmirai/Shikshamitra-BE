@@ -11,9 +11,9 @@ public sealed record AdmissionFamilyNotificationResultDto(Guid CampaignId, strin
 	public bool CanRetry { get; init; }
 }
 
-public sealed record AdmissionFamilyNotificationContextDto(string ConcurrencyStamp, bool CanPrepareDecision,
-	bool CanPrepareDocumentReminder, string? DecisionRecipient, string? DocumentReminderRecipient, bool CanApprove, bool CanPublish,
-	AdmissionFamilyNotificationResultDto? DecisionCampaign, AdmissionFamilyNotificationResultDto? DocumentReminderCampaign);
+public sealed record AdmissionFamilyNotificationContextDto(string ConcurrencyStamp,
+	bool CanPrepareDocumentReminder, string? DocumentReminderRecipient, bool CanApprove, bool CanPublish,
+	AdmissionFamilyNotificationResultDto? DocumentReminderCampaign);
 
 public sealed class PrepareAdmissionFamilyNotificationDto
 {
@@ -25,6 +25,5 @@ public sealed class PrepareAdmissionFamilyNotificationDto
 public interface IAdmissionFamilyNotificationAppService : IApplicationService
 {
 	Task<AdmissionFamilyNotificationContextDto> GetAsync(Guid applicationId);
-	Task<AdmissionFamilyNotificationResultDto> PrepareDecisionAsync(Guid applicationId, PrepareAdmissionFamilyNotificationDto input);
 	Task<AdmissionFamilyNotificationResultDto> PrepareDocumentReminderAsync(Guid applicationId, PrepareAdmissionFamilyNotificationDto input);
 }

@@ -18,10 +18,6 @@ public class AdmissionFamilyNotificationController(IAdmissionFamilyNotificationA
 	[HttpGet]
 	public async Task<Result<AdmissionFamilyNotificationContextDto>> GetAsync(Guid applicationId) => Result.Success(await service.GetAsync(applicationId));
 
-	[HttpPost("decision"), Authorize(Permissions.Edit)]
-	public async Task<Result<AdmissionFamilyNotificationResultDto>> DecisionAsync(Guid applicationId, PrepareAdmissionFamilyNotificationDto input) =>
-		Result.Success(await service.PrepareDecisionAsync(applicationId, input));
-
 	[HttpPost("document-reminder"), Authorize(Permissions.Edit)]
 	public async Task<Result<AdmissionFamilyNotificationResultDto>> ReminderAsync(Guid applicationId, PrepareAdmissionFamilyNotificationDto input) =>
 		Result.Success(await service.PrepareDocumentReminderAsync(applicationId, input));

@@ -44,7 +44,6 @@ public class StudentTeacherDashboardTrendReader(StudentTeacherDashboardScope sco
 		if (selected != null)
 			href += $"&board={selected.BoardId:D}&medium={selected.MediumId:D}&class={selected.StandardId:D}&division={selected.DivisionId:D}";
 		result.ReportHref = href;
-		result.BelowTargetHref = href + "&belowTarget=1";
 		return result;
 	}
 

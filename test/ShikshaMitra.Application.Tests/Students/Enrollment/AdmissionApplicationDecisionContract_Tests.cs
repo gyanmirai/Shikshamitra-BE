@@ -27,6 +27,7 @@ public class AdmissionApplicationDecisionContract_Tests
 	[InlineData(nameof(AdmissionApplicationAppService.MarkInReviewAsync), ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	[InlineData(nameof(AdmissionApplicationAppService.ApproveAsync), ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	[InlineData(nameof(AdmissionApplicationAppService.RejectAsync), ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
+	[InlineData(nameof(AdmissionApplicationAppService.ReconsiderAsync), ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	[InlineData(nameof(AdmissionApplicationAppService.WaitlistAsync), ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	[InlineData(nameof(AdmissionApplicationAppService.IssueOfferAsync), ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Offer)]
 	[InlineData(nameof(AdmissionApplicationAppService.AcceptOfferAsync), ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Offer)]

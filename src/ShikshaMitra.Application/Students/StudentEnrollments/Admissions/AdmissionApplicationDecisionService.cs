@@ -57,6 +57,70 @@ public class AdmissionApplicationDecisionService(
 	public Task<AdmissionApplicationDto> RejectAsync(Guid id, AdmissionApplicationDecisionDto input) =>
 		ChangeAsync(id, input, application => application.Reject(CurrentUser.Id, input.Reason ?? string.Empty), "reject");
 
+	public async Task<AdmissionApplicationDto> ReconsiderAsync(Guid id, AdmissionApplicationDecisionDto input)
+	{
+		var application = await GetApplicationAsync(id);
+		EnsureConcurrency(application, input.ConcurrencyStamp);
+		if (application.Status != AdmissionApplicationStatus.Rejected || application.StudentId.HasValue ||
+			application.OnboardingCaseId.HasValue || application.StudentEnrollmentId.HasValue || application.EnrolledStudentId.HasValue)
+			throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState, "Only a rejected admission that has not been finalized can be reconsidered.");
+		var reason = input.Reason?.Trim();
+		if (string.IsNullOrWhiteSpace(reason) || reason.Length > 512)
+			throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionReasonRequired);
+		var actor = CurrentUser.Id ?? throw new AbpAuthorizationException();
+		var returns = LazyServiceProvider.LazyGetRequiredService<IRepository<ShikshaMitra.Students.Records.StudentRecordReturnHandoff, Guid>>();
+		if (await returns.AnyAsync(x => x.AdmissionApplicationId == application.Id && x.TransitionId.HasValue))
+			throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState,
+				"This admission belongs to a cancelled Student Records return. Recover the return through Student Records.");
+		var offering = await LazyServiceProvider.LazyGetRequiredService<AdmissionOfferingRuntimeService>().GetAvailableAsync(application.AdmissionOfferingId);
+		if (offering.Cycle.Id != application.AdmissionCycleId)
+			throw new BusinessException(AdmissionApplicationErrorCodes.OfferingNotAvailable);
+		var workflow = await workflowRepository.FindAsync(item => item.ApplicationId == application.Id);
+		if (workflow == null || workflow.WorkflowDefinitionId != application.WorkflowDefinitionId)
+			throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState);
+		var stages = await stageRepository.GetListAsync(item => item.WorkflowInstanceId == workflow.Id);
+		var definitions = LazyServiceProvider.LazyGetRequiredService<IRepository<AdmissionWorkflowStageDefinition, Guid>>();
+		AdmissionApplicationStageInstance stage;
+		if (workflow.Status == AdmissionWorkflowInstanceStatus.Active)
+			stage = await EnsureDecisionStageAsync(application);
+		else if (workflow.Status == AdmissionWorkflowInstanceStatus.Completed && !application.CurrentStageInstanceId.HasValue)
+		{
+			var terminalIds = (await definitions.GetListAsync(item => item.WorkflowDefinitionId == application.WorkflowDefinitionId && item.IsTerminalStage))
+				.Select(item => item.Id).ToHashSet();
+			var completed = stages.Where(item => item.StageType == AdmissionWorkflowStageType.Approval &&
+				item.Status == AdmissionRuntimeStageStatus.Completed && terminalIds.Contains(item.DefinitionStageId)).ToList();
+			if (completed.Count != 1)
+				throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState, "The completed admission decision could not be recovered safely.");
+			stage = completed[0];
+		}
+		else throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState, "The original admission decision stage is unavailable.");
+		var policy = LazyServiceProvider.LazyGetRequiredService<AdmissionPrincipalDecisionPolicy>();
+		if (await policy.RequiresPrincipalAsync(application.WorkflowDefinitionId))
+		{
+			var definition = await definitions.GetAsync(stage.DefinitionStageId);
+			if (!definition.IsTerminalStage)
+				throw new BusinessException(AdmissionErrorCodes.ApplicationDecisionInvalidState);
+			await policy.EnsurePrincipalAsync();
+		}
+		var previous = System.Text.Json.JsonSerializer.Serialize(new { application.Status, application.DecisionReason, application.DecisionAt,
+			stage.CompletedAt, stage.CompletedBy, stage.CompletionReason, WorkflowCompletedAt = workflow.CompletedAt });
+		if (workflow.Status == AdmissionWorkflowInstanceStatus.Completed)
+		{
+			workflow.ReopenDecision();
+			stage.ReopenDecision();
+			await workflowRepository.UpdateAsync(workflow, false);
+			await stageRepository.UpdateAsync(stage, false);
+		}
+		application.Reconsider(stage.Id, actor, reason);
+		await applicationRepository.UpdateAsync(application, false);
+		await historyRepository.InsertAsync(new AdmissionApplicationDecisionHistory(GuidGenerator.Create(), CurrentTenant.Id,
+			application.Id, application.Status, reason, actor, "reconsider", stage.Id, metadataJson: previous), false);
+		await activityRepository.InsertAsync(LazyServiceProvider.LazyGetRequiredService<StudentJourneyAuditWriter>()
+			.CreateActivity("AdmissionReconsidered", "Admission reconsidered", application.ApplicantId, application.Id, metadataJson: previous), false);
+		await CurrentUnitOfWork!.SaveChangesAsync();
+		return AdmissionApplicationMapper.ToDto(application);
+	}
+
 	public Task<AdmissionApplicationDto> WaitlistAsync(Guid id, AdmissionApplicationDecisionDto input) =>
 		ChangeAsync(id, input, application => application.Waitlist(CurrentUser.Id, input.Reason ?? string.Empty), "waitlist");
 
@@ -355,7 +419,7 @@ public class AdmissionApplicationDecisionService(
 			.GetNamesAsync(rows.Where(item => item.ActorId.HasValue).Select(item => item.ActorId!.Value));
 		return rows.OrderByDescending(item => item.OccurredAt).Select(item => new AdmissionApplicationDecisionHistoryDto
 		{
-			Id = item.Id, Status = item.Status, Reason = item.Reason, ActorId = item.ActorId,
+			Id = item.Id, Status = item.Status, Reason = item.Reason, ActorId = item.ActorId, Action = item.Action,
 			ActorName = item.ActorId.HasValue && actorNames.TryGetValue(item.ActorId.Value, out var actorName) ? actorName : null,
 			OccurredAt = item.OccurredAt
 		}).ToList();

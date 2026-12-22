@@ -170,6 +170,38 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 
 	#region Tier 2 — Extended
 
+	[Theory]
+	[InlineData("NOT-A-PHONE", "395001", HRErrorCodes.FamilyContactInvalid)]
+	[InlineData("9876543210", "ABCDE", HRErrorCodes.FamilyPincodeInvalid)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Invalid_Family_Contact_Without_Changing_Previous_Records(
+		string mobile, string pincode, string expectedError)
+	{
+		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "FamFormat");
+		var path = $"{BaseUrl}/{empId}/family-info";
+		var original = new FamilyInfoRequest
+		{
+			FatherDetails = new FamilyMemberInfo { Name = "Original Father", MobileNo = "+91 98765 43210", Pincode = "395001" },
+			MotherDetails = new FamilyMemberInfo { Name = "Original Mother" }
+		};
+		(await Client.PutAsJsonAsync(path, original, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+		var invalid = new FamilyInfoRequest
+		{
+			FatherDetails = new FamilyMemberInfo { Name = "Changed Father" },
+			MotherDetails = new FamilyMemberInfo { Name = "Invalid Mother", MobileNo = mobile, Pincode = pincode }
+		};
+		using var response = await Client.PutAsJsonAsync(path, invalid, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(expectedError);
+
+		var saved = await GetAndReadAsync<FamilyInfoResponse>(path);
+		saved.FatherDetails!.Name.ShouldBe("Original Father");
+		saved.FatherDetails.MobileNo.ShouldBe("+91 98765 43210");
+		saved.FatherDetails.Pincode.ShouldBe("395001");
+		saved.MotherDetails!.Name.ShouldBe("Original Mother");
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Extended)]
 	public async Task Should_Update_Then_Verify_Family_Info()

@@ -68,7 +68,8 @@ public class PayslipBackgroundPolling_Tests
 		var store = scope.ServiceProvider.GetRequiredService<IBackgroundJobStore>();
 		var precedingJobIds = (await store.GetWaitingJobsAsync(null, 1000)).Select(job => job.Id).OrderBy(id => id).ToArray();
 		factory.Barrier.FailNextCommand("INSERT INTO \"AbpBackgroundJobs\"");
-		(await workflow.LockAsync(first.Id, employee.Id, month)).IsSuccessStatusCode.ShouldBeFalse();
+		await workflow.LockAsync(first.Id, employee.Id, month).ShouldRejectAsync(HRErrorCodes.PayrollBatchSaveFailed);
+		factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		(await api.GetFromJsonAsync<List<PayslipDocumentDto>>(documentsUrl, Json))!.ShouldBeEmpty();
 		var afterRollback = await store.GetWaitingJobsAsync(null, 1000);
 		afterRollback.Select(job => job.Id).OrderBy(id => id).ToArray().ShouldBe(precedingJobIds,

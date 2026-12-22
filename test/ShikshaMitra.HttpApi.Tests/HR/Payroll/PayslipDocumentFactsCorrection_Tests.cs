@@ -141,7 +141,7 @@ public class PayslipDocumentFactsCorrection_Tests
 				() => deliveryHistory.Single().DocumentId.ShouldBe(original.Id),
 				() => deliveryHistory.Single().Status.ShouldBe("PROVIDER_ACCEPTED"));
 			replacementRequest.IdempotencyKey = Guid.NewGuid();
-			(await api.PostAsJsonAsync("/api/payroll/payslip-documents/replace-facts", replacementRequest, json)).IsSuccessStatusCode.ShouldBeFalse();
+			await api.PostAsJsonAsync("/api/payroll/payslip-documents/replace-facts", replacementRequest, json).ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 			var artifacts = Environment.GetEnvironmentVariable("PAYSLIP_VERIFY_ARTIFACTS");
 			if (!string.IsNullOrWhiteSpace(artifacts))
 			{

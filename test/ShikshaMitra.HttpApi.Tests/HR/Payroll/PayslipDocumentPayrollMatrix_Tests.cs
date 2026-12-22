@@ -136,8 +136,7 @@ public class PayslipDocumentPayrollMatrix_Tests
 					reason = "Synthetic document reconciliation evidence"
 				};
 				var premature = await api.PostAsJsonAsync("/api/payroll/run/adjustments", adjustmentRequest, json);
-				premature.IsSuccessStatusCode.ShouldBeFalse();
-				(await premature.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollAdjustmentRequiresReviewedPreview);
+				await premature.ShouldRejectAsync(HRErrorCodes.PayrollAdjustmentRequiresReviewedPreview);
 				var preparation = await workflow.CalculateAsync(month);
 				await workflow.ReviewAsync(preparation.Id, employee.Id, month);
 				var adjustmentResponse = await api.PostAsJsonAsync("/api/payroll/run/adjustments", adjustmentRequest, json);

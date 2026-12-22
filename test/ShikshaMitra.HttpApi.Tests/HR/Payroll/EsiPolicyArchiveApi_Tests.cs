@@ -69,7 +69,6 @@ public class EsiPolicyArchiveApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 			postgres.Barrier.Release();
 			(await first.WaitAsync(TimeSpan.FromSeconds(45))).IsSuccessStatusCode.ShouldBeTrue();
 			var rejected = await second.WaitAsync(TimeSpan.FromSeconds(45));
-			rejected.IsSuccessStatusCode.ShouldBeFalse();
 			// A competing fence revision can reject the transaction with an optimistic
 			// concurrency conflict before domain validation. A fresh retry must then
 			// report the winning write's actual policy/dependency state.
@@ -79,8 +78,9 @@ public class EsiPolicyArchiveApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 				rejected = saveFirst ? await Client.PostAsJsonAsync($"{Url}/{policy.Id}/archive", new { refreshed.Policy.ConcurrencyStamp, confirmed = true })
 					: await Client.PostAsJsonAsync("/api/payroll/salary-templates", save);
 			}
-			var error = await rejected.Content.ReadAsStringAsync();
-			Assert.True(error.Contains(saveFirst ? HRErrorCodes.EsiPolicyInUse : HRErrorCodes.EsiPolicyArchived, StringComparison.Ordinal), error);
+			await rejected.ShouldRejectAsync(
+				saveFirst ? HRErrorCodes.EsiPolicyInUse : HRErrorCodes.EsiPolicyArchived,
+				saveFirst ? HttpStatusCode.Conflict : HttpStatusCode.BadRequest);
 			var review = await GetAndReadAsync<EsiPolicyArchiveReviewDto>($"{Url}/{policy.Id}/archive-review");
 			review.Policy.IsArchived.ShouldBe(!saveFirst);
 			review.Templates.Count.ShouldBe(saveFirst ? 1 : 0);
@@ -184,7 +184,7 @@ public class EsiPolicyArchiveApi_Tests(ShikshaMitraApiTestFactory factory) : Shi
 		using var other = Factory.CreateClient();
 		other.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
 		var otherReview = await other.GetAsync($"{Url}/{policy.Id}/archive-review");
-		otherReview.IsSuccessStatusCode.ShouldBeFalse();
+		await otherReview.ShouldDenyWithoutDataAsync("policyId");
 		(await otherReview.Content.ReadAsStringAsync()).ShouldNotContain(policy.Name);
 	}
 }

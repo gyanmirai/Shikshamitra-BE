@@ -51,8 +51,7 @@ public class EsiContinuityInvalidationPostgres_Tests
 			{
 				var response = await Client.PostAsJsonAsync(endpoint,
 					new { month = "2026-09", previewRunId = run.Id, employeeIds = new[] { employeeId } });
-				response.IsSuccessStatusCode.ShouldBeFalse();
-				(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollPreviewStale);
+				await response.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, System.Net.HttpStatusCode.Conflict);
 			}
 
 			var running = await StartAsync();

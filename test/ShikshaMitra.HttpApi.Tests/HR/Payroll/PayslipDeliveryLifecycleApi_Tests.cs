@@ -55,7 +55,8 @@ public class PayslipDeliveryLifecycleApi_Tests
 		await workflow.ReviewAsync(run.Id, employee.Id, month);
 		factory.Barrier.FailNextCommand("INSERT INTO \"HR_PayslipDocuments\"");
 		var failedLock = await workflow.LockAsync(run.Id, employee.Id, month);
-		failedLock.IsSuccessStatusCode.ShouldBeFalse();
+		await failedLock.ShouldRejectAsync(HRErrorCodes.PayrollBatchSaveFailed);
+		factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
@@ -152,7 +153,7 @@ public class PayslipDeliveryLifecycleApi_Tests
 			PaidAt = DateTimeOffset.UtcNow,
 			Reference = "Synthetic correction cancellation payment"
 		};
-		(await client.PostAsJsonAsync("/api/payroll/payslip-documents/payment", payment, json)).IsSuccessStatusCode.ShouldBeFalse();
+		await client.PostAsJsonAsync("/api/payroll/payslip-documents/payment", payment, json).ShouldRejectAsync(HRErrorCodes.PayslipCorrectionPending);
 		var correctionAttendance = Enumerable.Range(1, DateTime.DaysInMonth(month.Year, month.Month))
 			.Select(day => new PayslipCorrectionAttendanceDto
 			{

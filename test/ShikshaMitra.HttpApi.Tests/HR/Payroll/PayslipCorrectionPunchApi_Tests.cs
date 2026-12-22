@@ -84,8 +84,7 @@ public class PayslipCorrectionPunchApi_Tests
 			}
 			var rejected = await api.PostAsJsonAsync($"/api/payroll/payslip-corrections/{draft.Id}/calculate",
 				new CalculatePayslipCorrectionDto { ConcurrencyStamp = draft.ConcurrencyStamp, Attendance = attendance }, json);
-			rejected.IsSuccessStatusCode.ShouldBeFalse(invalid);
-			(await rejected.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.AttendancePolicyEvaluationInvalidPunches);
+			await rejected.ShouldRejectAsync(HRErrorCodes.AttendancePolicyEvaluationInvalidPunches);
 			var persisted = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>($"/api/payroll/payslip-corrections?documentId={original.Id}", json))!.Single();
 			persisted.Status.ShouldBe("DRAFT");
 			persisted.ConcurrencyStamp.ShouldBe(draft.ConcurrencyStamp);

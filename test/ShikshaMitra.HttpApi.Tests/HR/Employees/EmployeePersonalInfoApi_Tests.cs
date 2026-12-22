@@ -102,8 +102,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 
 		var response = await client.PostAsync($"{BaseUrl}/personal-info", content);
 
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeePolicyAccessRequired);
+		await response.ShouldRejectAsync(HRErrorCodes.EmployeePolicyAccessRequired, HttpStatusCode.Forbidden);
 	}
 
 	[Fact]
@@ -625,12 +624,14 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		(await CountStaffAndAccountsAsync()).ShouldBe(before);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Fail_With_Duplicate_Secondary_Mobile()
+	public async Task Should_Fail_With_Duplicate_Secondary_Mobile(bool formatted)
 	{
 		var request = EmployeeTestHelper.BuildPersonalInfoRequest("DupMobile");
-		request.SecondaryMobileNo = request.MobileNo;
+		request.SecondaryMobileNo = formatted ? request.MobileNo!.Insert(5, "-") : request.MobileNo;
 
 		var jsonData = JsonSerializer.Serialize(request, JsonOptions);
 

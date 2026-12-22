@@ -164,8 +164,7 @@ public class StatutoryCalculationApi_Tests(ShikshaMitraApiTestFactory factory) :
 		using var denied = Factory.CreateClient();
 		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "HR.PayrollManagement.CompensationRevisions.View");
 		(await denied.PutAsJsonAsync(profileUrl, new SaveEmployeeStatutoryProfileDto { Profile = profile.Profile, IdempotencyKey = Guid.NewGuid(), UpdateEsic = false })).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		using var otherTenant = Factory.CreateClient();
-		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+		using var otherTenant = await Factory.CreateOtherSchoolAdminAsync();
 		await otherTenant.GetAsync(profileUrl).ShouldDenyWithoutDataAsync("pfApplicable");
 	}
 	[Fact]

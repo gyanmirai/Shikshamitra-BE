@@ -342,7 +342,7 @@ public class HrReportingPostgres_Tests(HrReportingPostgresFactory factory) : Shi
 			await denied.PostAsJsonAsync(Root + "/" + chunkedRunId + "/rows/query", new HrReportTablePageQueryDto { Criteria = criteria }, JsonOptions).ShouldDenyWithoutDataAsync("employeeId");
 		}
 		// A different tenant must not retrieve a captured run, even with the same action permissions.
-		using var other = Factory.CreateClient(); other.DefaultRequestHeaders.Add("X-Test-TenantId", Guid.NewGuid().ToString());
+		using var other = await Factory.CreateOtherSchoolAdminAsync();
 		await other.GetAsync(Root + "/" + run.Id).ShouldDenyWithoutDataAsync("templateId");
 	}
 	private async Task RenderAgainAsync(Guid runId, Guid tenantId, string format)

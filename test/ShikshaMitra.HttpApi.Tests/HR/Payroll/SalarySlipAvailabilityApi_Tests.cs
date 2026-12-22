@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
@@ -216,6 +217,10 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		foreach (var path in new[] { "pdf", "pdf-preview", "preview-pdf" })
 			(await Client.GetByteArrayAsync($"/api/payroll/salary-slips/{path}?{query}")).ShouldBe(pdf);
 		(await Client.GetByteArrayAsync($"/api/payroll/payslip-documents/{documentId}/pdf")).ShouldBe(pdf);
+
+		using var foreign = await Factory.CreateOtherSchoolAdminAsync();
+		foreach (var path in new[] { "", "/availability", "/pdf", "/pdf-preview", "/preview-pdf" })
+			await AssertHiddenAsync(foreign, $"/api/payroll/salary-slips{path}?{query}");
 	}
 
 	[Fact]
@@ -232,13 +237,22 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, View);
 		(await denied.GetAsync(path)).StatusCode.ShouldBe(HttpStatusCode.OK);
 		(await denied.GetAsync("/api/payroll/payslip-documents/issued")).StatusCode.ShouldBe(HttpStatusCode.OK);
-		using var foreign = Factory.CreateClient();
-		foreign.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		await foreign.GetAsync(path).ShouldDenyWithoutDataAsync("documentId");
-		await foreign.GetAsync($"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={Month}").ShouldDenyWithoutDataAsync("employeeId");
+		using var foreign = await Factory.CreateOtherSchoolAdminAsync();
+		await AssertHiddenAsync(foreign, path);
+		await AssertHiddenAsync(foreign, $"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={Month}");
 		using var unassigned = CreateClientAs(Guid.NewGuid());
 		await unassigned.GetAsync(path).ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
 		await unassigned.GetAsync("/api/payroll/payslip-documents/issued").ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
+	}
+
+	private static async Task AssertHiddenAsync(HttpClient foreign, string path)
+	{
+		using var response = await foreign.GetAsync(path);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		await response.ShouldDenyWithoutDataAsync("documentId");
+		var body = await response.Content.ReadAsStringAsync();
+		body.ShouldNotContain("employeeId", Case.Insensitive);
+		body.ShouldNotContain("Frozen Synthetic Staff");
 	}
 
 	private async Task AssertUnavailableAsync(string query)

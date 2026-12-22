@@ -218,8 +218,11 @@ public class PayslipDocumentApi_Tests
 		(await denied.PostAsJsonAsync("/api/payroll/payslip-documents/payment", payment, json)).StatusCode.ShouldBe(System.Net.HttpStatusCode.Forbidden);
 		(await denied.PostAsJsonAsync("/api/payroll/payslip-documents/replace-facts", correction, json)).StatusCode.ShouldBe(System.Net.HttpStatusCode.Forbidden);
 		(await denied.PutAsJsonAsync(settingsUrl, settings, json)).StatusCode.ShouldBe(System.Net.HttpStatusCode.Forbidden);
-		using var otherTenant = factory.CreateClient();
-		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
+		using var host = factory.CreateClient();
+		host.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
+		await host.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf").ShouldDenyWithoutDataAsync("%PDF-");
+		await host.GetAsync(historyUrl).ShouldDenyWithoutDataAsync("documentId");
+		using var otherTenant = await factory.CreateOtherSchoolAdminAsync();
 		await otherTenant.GetAsync($"/api/payroll/payslip-documents/{issued.Id}/pdf").ShouldDenyWithoutDataAsync("%PDF-");
 		await otherTenant.GetAsync(historyUrl).ShouldDenyWithoutDataAsync("documentId");
 		using var outsideScope = factory.CreateClient();

@@ -197,39 +197,28 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 		(await duplicateResponse.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeApplicationAlreadySubmitted);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData("bad-upload", false, "allowed extensions")]
+	[InlineData("oversized-resume", true, "10MB")]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Public_Submit_Should_Return_4xx_For_Invalid_Upload()
+	public async Task Public_Submit_Should_Reject_Invalid_Resume_Without_Submitting(
+		string scenario, bool oversized, string expectedError)
 	{
-		var invite = await CreateInviteAsync("bad-upload");
-		using var content = BuildMultipart(ValidPayload("bad-upload"), includeInvalidResume: true);
+		var invite = await CreateInviteAsync(scenario);
+		using var client = CreateAnonymousClient();
+		var url = $"{PublicBaseUrl}/{invite.Token}";
+		var before = await Factory.TenantBlobCountAsync();
+		using var content = BuildMultipart(ValidPayload(scenario),
+			includeInvalidResume: !oversized, includeOversizedResume: oversized);
 
-		var response = await CreateAnonymousClient()
-			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
+		using var response = await client.PostAsync($"{url}/submit", content);
 
-		((int)response.StatusCode).ShouldBeGreaterThanOrEqualTo(400);
-		((int)response.StatusCode).ShouldBeLessThan(500);
-	}
-
-	[Fact]
-	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Public_Submit_Should_Reject_Oversized_Resume_Without_Submitting()
-	{
-		var invite = await CreateInviteAsync("oversized-resume");
-		using var content = BuildMultipart(
-			ValidPayload("oversized-resume"),
-			includeOversizedResume: true);
-		var client = CreateAnonymousClient();
-
-		var response = await client.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
-
-		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		(await response.Content.ReadAsStringAsync()).ShouldContain("10MB");
-		var application = await client.GetFromJsonAsync<PublicEmployeeApplicationDto>(
-			$"{PublicBaseUrl}/{invite.Token}",
-			JsonOptions);
-		application.ShouldNotBeNull();
-		application!.IsSubmitted.ShouldBeFalse();
+		await response.ShouldRejectFieldsAsync("resume");
+		(await response.Content.ReadAsStringAsync()).ShouldContain(expectedError);
+		(await Factory.TenantBlobCountAsync()).ShouldBe(before);
+		var application = await client.GetFromJsonAsync<PublicEmployeeApplicationDto>(url, JsonOptions);
+		application!.Id.ShouldBe(invite.Application.Id);
+		application.IsSubmitted.ShouldBeFalse();
 		application.CanSubmit.ShouldBeTrue();
 	}
 

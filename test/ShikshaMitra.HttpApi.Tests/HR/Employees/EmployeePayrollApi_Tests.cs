@@ -1357,8 +1357,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 	{
 		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PatchTenant");
 		var before = await Client.GetStringAsync($"{BaseUrl}/{id}/payroll");
-		using var client = CreatePermissionClient(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit, ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add);
-		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+		using var client = await Factory.CreateOtherSchoolAdminAsync();
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(",",
+			ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit,
+			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add));
 		var response = await client.PatchAsJsonAsync($"{BaseUrl}/{id}/payroll/profile-details", new EmployeePayrollProfileDetailsPatch { AttendanceIntegration = new EmployeeAttendanceIntegration { PunchId = "TEST" } }, JsonOptions);
 		await response.ShouldDenyWithoutDataAsync("bankDetails");
 		(await Client.GetStringAsync($"{BaseUrl}/{id}/payroll")).ShouldBe(before);

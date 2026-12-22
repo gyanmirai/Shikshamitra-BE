@@ -3,9 +3,11 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR;
+using ShikshaMitra.HR.Employees.FamilyInfo;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.TenantSettings;
 using Shouldly;
+using Volo.Abp;
 using Volo.Abp.Account;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
@@ -46,6 +48,47 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		_currentTenant = GetRequiredService<ICurrentTenant>();
 		_guidGenerator = GetRequiredService<IGuidGenerator>();
 		_unitOfWorkManager = GetRequiredService<IUnitOfWorkManager>();
+	}
+
+	[Fact]
+	public async Task FamilyContact_Can_Be_Readded_After_Removal_While_Preserving_History()
+	{
+		await EnsureSchoolWideActorAsync();
+		var employee = await _personalInfoAppService.CreateAsync(await BuildCreateDtoAsync());
+		var family = GetRequiredService<IEmployeeFamilyInfoAppService>();
+		var mother = new FamilyMemberInfo { Name = "Synthetic Mother" };
+		var request = new FamilyInfoRequest
+		{
+			FatherDetails = new FamilyMemberInfo { Name = "Original Parent", Occupation = "Office Assistant" },
+			MotherDetails = mother
+		};
+		await family.UpsertAsync(employee.Id, request);
+		(await family.GetAsync(employee.Id)).FatherDetails!.Name.ShouldBe("Original Parent");
+
+		await family.UpsertAsync(employee.Id, new FamilyInfoRequest { MotherDetails = mother });
+		var removed = await family.GetAsync(employee.Id);
+		removed.FatherDetails.ShouldBeNull();
+		removed.MotherDetails!.Name.ShouldBe(mother.Name);
+
+		request.FatherDetails = new FamilyMemberInfo { Name = "Readded Parent", Occupation = "Teacher" };
+		await family.UpsertAsync(employee.Id, request);
+		(await family.GetAsync(employee.Id)).FatherDetails!.Name.ShouldBe("Readded Parent");
+
+		request.FatherDetails.Name = "Updated Parent";
+		await family.UpsertAsync(employee.Id, request);
+		var current = await family.GetAsync(employee.Id);
+		current.FatherDetails!.Name.ShouldBe("Updated Parent");
+		current.MotherDetails!.Name.ShouldBe(mother.Name);
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var history = GetRequiredService<IDataFilter>().Disable<ISoftDelete>();
+			var members = await GetRequiredService<IEmployeeFamilyMemberRepository>().GetByEmployeeIdAsync(employee.Id);
+			var fathers = members.Where(member => member.RelationType == FamilyRelationType.Father).ToList();
+			fathers.Count.ShouldBe(2);
+			fathers.Single(member => member.IsDeleted).Name.ShouldBe("Original Parent");
+			fathers.Single(member => !member.IsDeleted).Name.ShouldBe("Updated Parent");
+		});
 	}
 
 	[Fact]

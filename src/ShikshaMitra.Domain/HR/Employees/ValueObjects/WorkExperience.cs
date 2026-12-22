@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
+using Volo.Abp;
 using Volo.Abp.Domain.Values;
 
 namespace ShikshaMitra.HR.Employees;
@@ -35,6 +37,15 @@ public class WorkExperience : ValueObject
 		Designation = designation;
 		Responsibilities = responsibilities;
 		References = references;
+	}
+
+	internal static void ValidateDateRanges(IEnumerable<WorkExperience> workExperiences)
+	{
+		if (workExperiences.Any(experience => experience.FromDate.HasValue && experience.ToDate.HasValue &&
+			experience.ToDate.Value < experience.FromDate.Value))
+		{
+			throw new BusinessException(HRErrorCodes.WorkExperienceEndDateBeforeStartDate);
+		}
 	}
 
 	protected override IEnumerable<object> GetAtomicValues()

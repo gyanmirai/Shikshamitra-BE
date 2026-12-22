@@ -1,6 +1,5 @@
 using System;
 using System.Linq;
-using System.Security.Cryptography;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -31,8 +30,8 @@ public class EmployeePersonalInfoUserAccountCreator(
 			throw new BusinessException(HRErrorCodes.EmployeeEmailAlreadyExists);
 		}
 
-		var username = input.Email!;
-		var password = BuildInitialPassword();
+		var username = EmployeeLoginCredentials.CreateUsername(input.FirstName);
+		var password = EmployeeLoginCredentials.CreateTemporaryPassword();
 
 		var user = new IdentityUser(guidGenerator.Create(), username, input.Email, currentTenant.Id);
 		user.Name = input.FirstName;
@@ -50,11 +49,6 @@ public class EmployeePersonalInfoUserAccountCreator(
 		}
 
 		return new EmployeePersonalInfoUserAccount(user, username, password);
-	}
-
-	internal static string BuildInitialPassword()
-	{
-		return $"Aa1!{Convert.ToHexString(RandomNumberGenerator.GetBytes(16))}";
 	}
 
 	public async Task DeleteAfterEmployeeCreationFailureAsync(IdentityUser user, string email)

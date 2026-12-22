@@ -514,6 +514,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		resume.IsUnclassified.ShouldBeTrue();
 		resume.UploadedDoc!.DocumentId.ShouldBe(documents.Single().Id);
 		_welcomeEmailService.Sent.Single().Email.ShouldBe(result.Employee.Email);
+		_welcomeEmailService.Sent.Single().Username.ShouldNotBe(result.Employee.Email);
 		result.Employee.ProfilePictureBlobName.ShouldNotBeNullOrWhiteSpace();
 		(await _blobContainer.ExistsAsync(result.Employee.ProfilePictureBlobName!))
 			.ShouldBeTrue();

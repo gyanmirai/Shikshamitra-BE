@@ -152,23 +152,24 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 
 		result.UserId.ShouldNotBeNull();
 		var linkedUser = await _userRepository.GetAsync(result.UserId.Value);
-		linkedUser.UserName.ShouldBe(input.Email);
+		linkedUser.UserName.ShouldStartWith("test-");
 		linkedUser.Email.ShouldBe(input.Email);
 		linkedUser.EmailConfirmed.ShouldBeTrue();
-
-		var generatedPassword = BuildInitialPassword(linkedUser.UserName!, input.MobileNo);
-		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
-		canLoginWithGeneratedPassword.ShouldBeTrue();
+		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
+		var welcome = GetRequiredService<FakeEmployeeEmailService>().Sent.Single(sent => sent.Email == input.Email);
+		welcome.Username.ShouldBe(linkedUser.UserName);
+		var legacyPassword = BuildLegacyPassword(input.Email!, input.MobileNo);
+		(await _userManager.CheckPasswordAsync(linkedUser, legacyPassword)).ShouldBeFalse();
 	}
 
 	[Fact]
-	public async Task CreateAsync_Should_Use_Email_Login_For_Duplicate_Employee_Names()
+	public async Task CreateAsync_Should_Use_Distinct_Logins_For_Duplicate_Employee_Names()
 	{
 		var firstInput = await BuildCreateDtoAsync($"login.duplicate.first.{Guid.NewGuid():N}@test.com");
 		firstInput.FirstName = "Collision";
 		firstInput.LastName = "Login";
 		firstInput.MobileNo = "9876543211";
-		await _personalInfoAppService.CreateAsync(firstInput);
+		var first = await _personalInfoAppService.CreateAsync(firstInput);
 
 		var secondInput = await BuildCreateDtoAsync($"login.duplicate.second.{Guid.NewGuid():N}@test.com");
 		secondInput.FirstName = firstInput.FirstName;
@@ -179,12 +180,12 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 
 		result.UserId.ShouldNotBeNull();
 		var linkedUser = await _userRepository.GetAsync(result.UserId.Value);
-		linkedUser.UserName.ShouldBe(secondInput.Email);
+		var firstUser = await _userRepository.GetAsync(first.UserId!.Value);
+		firstUser.UserName.ShouldStartWith("collisio-");
+		linkedUser.UserName.ShouldStartWith("collisio-");
+		linkedUser.UserName.ShouldNotBe(firstUser.UserName);
 		linkedUser.Email.ShouldBe(secondInput.Email);
-
-		var generatedPassword = BuildInitialPassword(linkedUser.UserName!, secondInput.MobileNo);
-		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
-		canLoginWithGeneratedPassword.ShouldBeTrue();
+		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
 	}
 
 	[Fact]
@@ -810,7 +811,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		};
 	}
 
-	private static string BuildInitialPassword(string username, string mobileNo)
+	private static string BuildLegacyPassword(string username, string mobileNo)
 	{
 		var last4Digits = mobileNo[^4..];
 		var capitalizedUsername = char.ToUpper(username[0]) + username[1..];

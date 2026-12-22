@@ -237,7 +237,7 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 		(await unscoped.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		using var otherTenant = Factory.CreateClient();
 		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await otherTenant.GetAsync(url)).IsSuccessStatusCode.ShouldBeFalse();
+		await otherTenant.GetAsync(url).ShouldDenyWithoutDataAsync("salaryBasis");
 		(await Client.GetAsync($"/api/payroll/employees/{employee}/salary-summary?month=2026-13")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}
 }

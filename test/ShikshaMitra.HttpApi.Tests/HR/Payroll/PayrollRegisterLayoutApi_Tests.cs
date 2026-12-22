@@ -37,10 +37,10 @@ public class PayrollRegisterLayoutApi_Tests(ShikshaMitraApiTestFactory factory) 
 		var fresh = await reader.GetFromJsonAsync<PayrollRegisterLayoutsDto>(Root, JsonOptions);
 		fresh!.Personal!.Columns.ShouldBe(input.Columns);
 		fresh.School.Columns.ShouldBe(before.School.Columns);
-		(await reader.PutAsJsonAsync(Root + "/personal", input, JsonOptions)).IsSuccessStatusCode.ShouldBeFalse();
+		await reader.PutAsJsonAsync(Root + "/personal", input, JsonOptions).ShouldRejectAsync(HRErrorCodes.PayslipConflict);
 		(await reader.PutAsJsonAsync(Root + "/school", input, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		var invalid = input with { Columns = ["fullAccountNumber"], ConcurrencyStamp = fresh.Personal.ConcurrencyStamp };
-		(await reader.PutAsJsonAsync(Root + "/personal", invalid, JsonOptions)).IsSuccessStatusCode.ShouldBeFalse();
+		await reader.PutAsJsonAsync(Root + "/personal", invalid, JsonOptions).ShouldRejectAsync(HRErrorCodes.ReportDesignInvalid);
 
 		var otherId = Guid.NewGuid();
 		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);

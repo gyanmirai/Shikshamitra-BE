@@ -192,7 +192,7 @@ public class PayslipPartialBatchDelivery_Tests
 				.ShouldBe(document.Sha256);
 		}
 		var repeatedLock = await api.PostAsJsonAsync("/api/payroll/run", lockRequest, json);
-		repeatedLock.IsSuccessStatusCode.ShouldBeFalse();
+		await repeatedLock.ShouldRejectAsync(HRErrorCodes.PayrollAlreadyLocked);
 
 		var recalculated = await workflow.CalculateAsync(month);
 		await workflow.ReviewAsync(recalculated.Id, failed.Id, month);

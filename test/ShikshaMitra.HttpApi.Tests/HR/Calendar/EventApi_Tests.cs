@@ -94,15 +94,13 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 		types.Items.ShouldBeEmpty();
 
 		using var rejected = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={academicYearId}", input, JsonOptions);
-		rejected.IsSuccessStatusCode.ShouldBeFalse();
-		(await rejected.Content.ReadAsStringAsync()).ShouldContain(CommunicationSettingRules.Archived);
+		await rejected.ShouldRejectAsync(CommunicationSettingRules.Archived, HttpStatusCode.Conflict);
 		using var updated = await Client.PutAsJsonAsync($"{BaseUrl}/{row.Id}", input, JsonOptions);
 		updated.EnsureSuccessStatusCode();
 		using var eventDeleted = await Client.DeleteAsync($"{BaseUrl}/{row.Id}");
 		eventDeleted.EnsureSuccessStatusCode();
 		using var typeDeleted = await Client.DeleteAsync($"/api/calendar/event-types/{type.Id}");
-		typeDeleted.IsSuccessStatusCode.ShouldBeFalse();
-		(await typeDeleted.Content.ReadAsStringAsync()).ShouldContain(CommunicationSettingRules.InUse);
+		await typeDeleted.ShouldRejectAsync(CommunicationSettingRules.InUse, HttpStatusCode.Conflict);
 	}
 
 	[Fact]
@@ -162,7 +160,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 		var response = await Client.PostAsJsonAsync(
 			$"{BaseUrl}?academicYearId={academicYearId}", input, JsonOptions);
 
-		response.IsSuccessStatusCode.ShouldBeFalse();
+		await response.ShouldRejectAsync(HRErrorCodes.EventDateRangeRequired);
 	}
 
 	[Fact]
@@ -189,7 +187,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 		var response = await Client.PostAsJsonAsync(
 			$"{BaseUrl}?academicYearId={academicYearId}", input, JsonOptions);
 
-		response.IsSuccessStatusCode.ShouldBeFalse();
+		await response.ShouldRejectFieldsAsync("endDate");
 	}
 
 	[Fact]

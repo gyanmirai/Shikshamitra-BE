@@ -202,8 +202,7 @@ public class EmployeeDocumentApi_Tests : ShikshaMitraApiTestBase
 		var list = await Client.GetFromJsonAsync<EmployeeDocumentListResponse>(Url(first) + "?page=1&pageSize=10", JsonOptions);
 		var documentId = list!.Items.Single().DocumentId;
 		var rejected = await Client.GetAsync($"{Url(second)}/{documentId}");
-		rejected.IsSuccessStatusCode.ShouldBeFalse();
-		(await rejected.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeDocumentNotFound);
+		await rejected.ShouldRejectAsync(HRErrorCodes.EmployeeDocumentNotFound);
 		var selected = await Client.GetAsync($"{Url(first)}/{documentId}");
 		selected.EnsureSuccessStatusCode();
 		(await selected.Content.ReadAsByteArrayAsync()).ShouldBe(MinimalPdfBytes);

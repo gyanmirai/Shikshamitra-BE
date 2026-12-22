@@ -266,9 +266,7 @@ public class PfRuleApi_Tests : ShikshaMitraApiTestBase
 
 		var updateResponse = await Client.PutAsJsonAsync($"{BaseUrl}/{secondCreated.Id}", updateDto, JsonOptions);
 
-		updateResponse.IsSuccessStatusCode.ShouldBeFalse();
-		var errorBody = await updateResponse.Content.ReadAsStringAsync();
-		errorBody.ShouldContain("ShikshaMitra:ProvidentFundNameAlreadyExists");
+		await updateResponse.ShouldRejectAsync(HRErrorCodes.ProvidentFundNameAlreadyExists);
 	}
 
 	#endregion

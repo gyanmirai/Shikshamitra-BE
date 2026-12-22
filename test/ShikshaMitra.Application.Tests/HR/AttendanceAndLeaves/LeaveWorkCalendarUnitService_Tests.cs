@@ -1,6 +1,11 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
+using ShikshaMitra.Academic.Curriculum;
 using ShikshaMitra.Common;
+using ShikshaMitra.EntityFrameworkCore;
+using ShikshaMitra.HR.AttendanceAndLeaves.LeaveManagementInfo;
 using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.Settings;
@@ -10,10 +15,12 @@ using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.Guids;
 using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
@@ -37,9 +44,11 @@ public class LeaveWorkCalendarUnitService_Tests
 	private readonly ReadSafeLeaveUnitResolver _readSafeUnitResolver;
 	private readonly LeaveBalanceUnitService _balanceUnitService;
 	private readonly LeaveValidationService _validationService;
+	private readonly ITestOutputHelper _output;
 
-	public LeaveWorkCalendarUnitService_Tests()
+	public LeaveWorkCalendarUnitService_Tests(ITestOutputHelper output)
 	{
+		_output = output;
 		_guidGenerator = GetRequiredService<IGuidGenerator>();
 		_currentTenant = GetRequiredService<ICurrentTenant>();
 		_academicYearManager = GetRequiredService<AcademicYearManager>();
@@ -58,6 +67,49 @@ public class LeaveWorkCalendarUnitService_Tests
 		_balanceUnitService = GetRequiredService<LeaveBalanceUnitService>();
 		_validationService = GetRequiredService<LeaveValidationService>();
 	}
+
+	[Fact]
+	public async Task Single_Employee_Leave_Balance_Read_Count_Is_Bounded_For_Multiple_Pending_Days_In_One_Month()
+	{
+		var setup = await WithUnitOfWorkAsync(() => CreateSetupAsync());
+		var first = new DateTime(2026, 6, 22);
+		await WithUnitOfWorkAsync(() => InsertLeaveAsync(setup, first, first, EmployeeLeaveStatusType.Pending));
+		var baseline = await ReadPaidBalanceAsync(setup);
+		baseline.Item.PendingDays.ShouldBe(1m);
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			await InsertLeaveAsync(setup, first.AddDays(1), first.AddDays(1), EmployeeLeaveStatusType.Pending);
+			await InsertLeaveAsync(setup, first.AddDays(2), first.AddDays(2), EmployeeLeaveStatusType.Pending);
+		});
+		var expanded = await ReadPaidBalanceAsync(setup);
+		_output.WriteLine($"Single pending day: {baseline.ReadCount} reads; three pending days: {expanded.ReadCount} reads.");
+		expanded.Item.PendingDays.ShouldBe(3m);
+		expanded.Item.UsedDays.ShouldBe(baseline.Item.UsedDays);
+		expanded.Item.RemainingDays.ShouldBe(baseline.Item.RemainingDays);
+		expanded.ReadCount.ShouldBeLessThanOrEqualTo(baseline.ReadCount);
+
+		var bulk = await WithUnitOfWorkAsync(async () =>
+		{
+			var employee = await _employeeRepository.GetAsync(setup.EmployeeId);
+			var balances = await GetRequiredService<LeaveBalanceReader>()
+				.GetBalancesForAuthorizedEmployeesAsync(setup.AcademicYearId, [employee]);
+			return balances[setup.EmployeeId].Items.Single(item => item.PaidType == "Paid");
+		});
+		bulk.PendingDays.ShouldBe(expanded.Item.PendingDays);
+		bulk.UsedDays.ShouldBe(expanded.Item.UsedDays);
+		bulk.RemainingDays.ShouldBe(expanded.Item.RemainingDays);
+	}
+
+	private Task<(int ReadCount, LeaveBalanceItemDto Item)> ReadPaidBalanceAsync(LeaveUnitSetup setup) =>
+		WithUnitOfWorkAsync(async () =>
+		{
+			var db = await GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			using var queries = new AcademicQueryCounter(db.Database.GetDbConnection());
+			var balance = await GetRequiredService<LeaveBalanceReader>()
+				.GetBalancesForAuthorizedEmployeeAsync(setup.AcademicYearId, setup.EmployeeId);
+			return (queries.ReadCount, balance.Items.Single(item => item.PaidType == "Paid"));
+		});
 
 	[Fact]
 	public async Task LeaveUnits_Should_Use_WorkCalendar_Holidays_For_List_And_Balance_Scenarios()

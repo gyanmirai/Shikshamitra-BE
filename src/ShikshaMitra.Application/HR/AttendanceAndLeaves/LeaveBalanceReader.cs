@@ -21,7 +21,6 @@ public class LeaveBalanceReader(
 	LeaveActorAccessService leaveActorAccessService,
 	HrPolicyResolver hrPolicyResolver,
 	LeaveCarryForwardBalanceReader carryForwardBalanceReader,
-	LeaveWorkCalendarUnitService workCalendarUnits,
 	IClock clock)
 	: ITransientDependency
 {
@@ -45,6 +44,8 @@ public class LeaveBalanceReader(
 		var academicYear = await academicYearRepository.GetAsync(academicYearId);
 		var targetId = employeeId;
 		var targetEmployee = await employeeRepository.GetAsync(targetId);
+		using var policies = hrPolicyResolver.BeginReadBatch([targetEmployee], restrictAssignmentsToPage: true);
+		using var calendars = leaveBalanceUnitService.BeginCalendarReadBatch([targetEmployee]);
 		return await CalculateAsync(academicYear, targetEmployee);
 	}
 
@@ -55,7 +56,7 @@ public class LeaveBalanceReader(
 		using var policies = hrPolicyResolver.BeginReadBatch(employees);
 		using var units = await leaveBalanceUnitService.BeginReadBatchAsync(ids);
 		using var carry = await carryForwardBalanceReader.BeginReadBatchAsync(ids, academicYearId);
-		using var calendars = workCalendarUnits.BeginReadBatch();
+		using var calendars = leaveBalanceUnitService.BeginCalendarReadBatch(employees);
 		var result = new Dictionary<Guid, LeaveBalanceListDto>();
 		foreach (var employee in employees) result[employee.Id] = await CalculateAsync(year, employee);
 		return result;

@@ -827,40 +827,50 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		editResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(0)]
+	[InlineData(1)]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task SaveDay_Should_Reject_Left_Employee_On_Or_After_Status_Change_Date()
+	public async Task SaveDay_Allows_The_Last_Working_Day_And_Rejects_Later_Attendance(int daysAfterLeaving)
 	{
-		var created = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"LeftReject{Guid.NewGuid():N}");
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var created = await CreateActiveEmployeeAsync(
+			$"LeftReject{Guid.NewGuid():N}", date.AddDays(-30).ToDateTime(TimeOnly.MinValue));
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, created.Id, EmployeeTestHelper.DefaultShiftId);
 		var leftRequest = new ChangeEmployeeStatusDto
 		{
 			EmployeeStatusType = EmployeeStatusType.Left,
 			Remarks = "Post-left attendance regression",
-			EffectiveDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-1))
+			EffectiveDate = date.AddDays(-daysAfterLeaving)
 		};
 		var statusResponse = await Client.PutAsJsonAsync($"/api/employees/{created.Id}/status", leftRequest, JsonOptions);
 		statusResponse.EnsureSuccessStatusCode();
 
 		var request = new TakeAttendanceSaveInput
 		{
-			AttendanceDate = DateTime.UtcNow.ToString("dd-MM-yyyy"),
+			AttendanceDate = date.ToString("dd-MM-yyyy"),
 			Entries =
 			[
 				new TakeAttendanceSaveEntryDto
 				{
 					EmployeeId = created.Id,
-					StatusWire = "PRESENT"
+					StatusWire = "PRESENT",
+					InTime = "09:00:00",
+					OutTime = "17:00:00"
 				}
 			]
 		};
 
 		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", request, JsonOptions);
-		await response.ShouldRejectAsync("HR:Attendance:020309");
+		if (daysAfterLeaving == 0)
+			response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		else
+			await response.ShouldRejectAsync(HRErrorCodes.TakeAttendanceEmployeeNotActiveOnDate);
 		using var scope = Factory.Services.CreateScope();
 		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
 		var attendance = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
-		(await attendance.AnyAsync(row => row.EmployeeId == created.Id)).ShouldBeFalse();
+		(await attendance.CountAsync(row => row.EmployeeId == created.Id)).ShouldBe(daysAfterLeaving == 0 ? 1 : 0);
 		await unit.CompleteAsync();
 	}
 

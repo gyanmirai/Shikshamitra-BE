@@ -163,10 +163,11 @@ The measured timing matrix covers sequential in-process requests and needs separ
 
 ### HR release checks
 
-The backend [workflow](../../../.github/workflows/deploy.yml) runs the security and HR release checks on each push to main.
-Staging migration and deployment require a separately authorized manual run on main after the checks pass.
+Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
+The [deployment workflow](../../../.github/workflows/deploy.yml) starts on pushes to main and can migrate and deploy to staging without waiting for those suites.
+See the [deployment regression gate](#deployment-regression-gate) for the difference between the current workflow and the test expectation.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
-Missing results, skipped tests and failures block deployment.
+The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
 Every run creates five new databases and leaves disposal to the owner of the instance.

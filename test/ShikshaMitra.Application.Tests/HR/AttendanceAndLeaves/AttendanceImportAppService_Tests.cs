@@ -711,6 +711,30 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 		row.Warnings.ShouldContain(x => x.Contains("Auto-marked Half Day", StringComparison.OrdinalIgnoreCase));
 	}
 
+	[Theory]
+	[InlineData(-300)]
+	[InlineData(330)]
+	public async Task Prior_Ordinary_Late_Evidence_Uses_The_Same_Stored_Clock_Regardless_Of_Offset(int offsetMinutes)
+	{
+		var shiftId = await EnsureEightToFiveShiftExistsAsync();
+		var employee = await CreateEmployeeAsync("priorlateoffset", shiftId);
+		var attendanceDate = await GetCoveredAttendanceDateAsync();
+		var priorDate = attendanceDate.AddDays(-1);
+		var priorArrival = new DateTimeOffset(priorDate.ToDateTime(new TimeOnly(8, 35)), TimeSpan.Zero)
+			.ToOffset(TimeSpan.FromMinutes(offsetMinutes));
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			var evaluator = GetRequiredService<AttendancePolicyLateArrivalEvaluator>();
+			var prior = await evaluator.ReadPriorEvidenceAsync(employee.Id, attendanceDate,
+				[new AttendancePolicyEvaluationPunchContext(priorDate, priorArrival)]);
+			var evidence = prior.Single();
+			evidence.Date.ShouldBe(priorDate);
+			evidence.Clock.ShouldBe(new TimeOnly(8, 35));
+			evidence.Expected.ShouldBe(new TimeOnly(8, 0));
+		});
+	}
+
 	[Fact]
 	public async Task Should_Apply_Late_Penalty_To_Second_Late_In_Same_Import_Batch()
 	{

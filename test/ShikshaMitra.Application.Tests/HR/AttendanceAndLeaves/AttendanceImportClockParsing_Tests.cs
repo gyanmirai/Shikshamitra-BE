@@ -1,0 +1,57 @@
+using System;
+using ShikshaMitra.HR.Payroll.AttendanceImports;
+using Shouldly;
+using Xunit;
+
+namespace ShikshaMitra.HR.AttendanceAndLeaves;
+
+public class AttendanceImportClockParsing_Tests
+{
+	private static readonly DateOnly AttendanceDate = new(2026, 1, 15);
+	private static readonly DateTimeOffset LegacyArrival = new(2026, 1, 15, 8, 35, 0, TimeSpan.Zero);
+
+	[Fact]
+	public void File_clock_keeps_the_same_legacy_wall_time_on_every_host()
+	{
+		var arrival = AttendanceImportCellParser.CombineDateAndTime(AttendanceDate, new TimeSpan(8, 35, 0));
+		arrival.ShouldBe(LegacyArrival);
+		arrival.Offset.ShouldBe(TimeSpan.Zero);
+	}
+
+	[Theory]
+	[InlineData("08:35")]
+	[InlineData("08:35 AM")]
+	[InlineData("2026-01-15T08:35:00")]
+	public void Offsetless_integration_and_import_log_clocks_keep_the_legacy_wall_time(string input)
+	{
+		var integration = AttendanceIntegrationRunParsing.NormalizeNullableOffset(input, AttendanceDate);
+		var correction = AttendanceImportSaveEntryParsing.NormalizeTimeForSave(input, AttendanceDate);
+		integration.ShouldBe(LegacyArrival);
+		correction.ShouldBe(LegacyArrival);
+	}
+
+	[Fact]
+	public void Explicit_source_offset_is_preserved()
+	{
+		var offset = TimeSpan.FromMinutes(330);
+		var timestamp = new DateTimeOffset(2026, 1, 15, 8, 35, 0, offset);
+		var input = timestamp.ToString("O");
+		var integration = AttendanceIntegrationRunParsing.NormalizeNullableOffset(input, AttendanceDate);
+		var correction = AttendanceImportSaveEntryParsing.NormalizeTimeForSave(input, AttendanceDate);
+		integration.ShouldBe(timestamp);
+		integration!.Value.Offset.ShouldBe(offset);
+		correction.ShouldBe(timestamp);
+		correction!.Value.Offset.ShouldBe(offset);
+	}
+
+	[Fact]
+	public void School_local_clock_retains_the_separate_canonical_instant()
+	{
+		var offset = TimeSpan.FromMinutes(330);
+		var zone = TimeZoneInfo.CreateCustomTimeZone("QA School", offset, "QA School", "QA School");
+		var punch = AttendanceSchoolClockParser.ResolveSource(AttendanceDate, "08:35", LegacyArrival, zone);
+		punch.LegacyValue.ShouldBe(LegacyArrival);
+		punch.SchoolClock.ShouldBe(new TimeOnly(8, 35));
+		punch.UtcInstant.ShouldBe(new DateTimeOffset(2026, 1, 15, 3, 5, 0, TimeSpan.Zero));
+	}
+}

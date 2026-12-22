@@ -6,7 +6,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 internal static class AttendanceImportCellParser
 {
-	private static readonly TimeZoneInfo DefaultImportTimeZone = TimeZoneInfo.Local;
 	private static readonly string[] SupportedDateFormats =
 	[
 		"dd-MM-yyyy",
@@ -91,9 +90,7 @@ internal static class AttendanceImportCellParser
 
 	public static DateTimeOffset CombineDateAndTime(DateOnly attendanceDate, TimeSpan time)
 	{
-		var localDateTime = attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(time), DateTimeKind.Unspecified);
-		var offset = DefaultImportTimeZone.GetUtcOffset(localDateTime);
-		return new DateTimeOffset(localDateTime, offset);
+		return new DateTimeOffset(attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(time)), TimeSpan.Zero);
 	}
 
 	private static bool TryParseTimeString(string value, out TimeSpan time)

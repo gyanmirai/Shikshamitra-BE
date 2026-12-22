@@ -6,7 +6,6 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 public static class AttendanceIntegrationRunParsing
 {
-	private static readonly TimeZoneInfo DefaultImportTimeZone = TimeZoneInfo.Local;
 	private static readonly string[] SupportedDateFormats =
 	[
 		"dd-MM-yyyy",
@@ -63,7 +62,7 @@ public static class AttendanceIntegrationRunParsing
 		}
 
 		var trimmed = value.Trim();
-		if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedOffset))
+		if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedOffset))
 		{
 			var dateTime = attendanceDate.ToDateTime(TimeOnly.FromDateTime(parsedOffset.DateTime), DateTimeKind.Unspecified);
 			return new DateTimeOffset(dateTime, parsedOffset.Offset);
@@ -76,8 +75,7 @@ public static class AttendanceIntegrationRunParsing
 
 		if (TryParseTime(trimmed, out var parsedTime))
 		{
-			var localDateTime = attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(parsedTime), DateTimeKind.Unspecified);
-			return new DateTimeOffset(localDateTime, DefaultImportTimeZone.GetUtcOffset(localDateTime));
+			return new DateTimeOffset(attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(parsedTime)), TimeSpan.Zero);
 		}
 
 		throw new BusinessException(

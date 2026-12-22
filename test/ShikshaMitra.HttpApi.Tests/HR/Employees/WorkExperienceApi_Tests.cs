@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -68,6 +69,36 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		body[0].City.ShouldBe("Mumbai");
 		DateOnly.FromDateTime(body[0].StartDate!.Value).ShouldBe(DateOnly.FromDateTime(start));
 		DateOnly.FromDateTime(body[0].EndDate!.Value).ShouldBe(DateOnly.FromDateTime(end));
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Reversed_Work_Experience_Without_Replacing_History()
+	{
+		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WExpChronology");
+		var path = $"{BaseUrl}/{empId}/work-experience";
+		var original = new List<WorkExperienceContract>
+		{
+			new() { MediumStageName = "One-day engagement", StartDate = new DateTime(2024, 6, 1), EndDate = new DateTime(2024, 6, 1) },
+			new() { MediumStageName = "Ongoing engagement", StartDate = new DateTime(2025, 6, 1) }
+		};
+		(await Client.PutAsJsonAsync(path, original, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+		var invalid = new List<WorkExperienceContract>
+		{
+			new() { MediumStageName = "Changed valid row", StartDate = new DateTime(2024, 6, 1) },
+			new() { MediumStageName = "Reversed date range", StartDate = new DateTime(2025, 6, 1), EndDate = new DateTime(2025, 5, 31) }
+		};
+		using var response = await Client.PutAsJsonAsync(path, invalid, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.WorkExperienceEndDateBeforeStartDate);
+
+		var saved = await GetAndReadAsync<List<WorkExperienceContract>>(path);
+		saved.Count.ShouldBe(2);
+		var sameDay = saved.Single(row => row.MediumStageName == "One-day engagement");
+		DateOnly.FromDateTime(sameDay.StartDate!.Value).ShouldBe(new DateOnly(2024, 6, 1));
+		DateOnly.FromDateTime(sameDay.EndDate!.Value).ShouldBe(new DateOnly(2024, 6, 1));
+		saved.Single(row => row.MediumStageName == "Ongoing engagement").EndDate.ShouldBeNull();
 	}
 
 	[Fact]

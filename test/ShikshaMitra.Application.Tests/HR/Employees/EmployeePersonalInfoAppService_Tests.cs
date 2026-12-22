@@ -3,9 +3,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using ShikshaMitra.HR;
+using ShikshaMitra.HR.Employees.FamilyInfo;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using ShikshaMitra.TenantSettings;
 using Shouldly;
+using Volo.Abp;
+using Volo.Abp.Account;
 using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.Guids;
@@ -45,6 +48,47 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		_currentTenant = GetRequiredService<ICurrentTenant>();
 		_guidGenerator = GetRequiredService<IGuidGenerator>();
 		_unitOfWorkManager = GetRequiredService<IUnitOfWorkManager>();
+	}
+
+	[Fact]
+	public async Task FamilyContact_Can_Be_Readded_After_Removal_While_Preserving_History()
+	{
+		await EnsureSchoolWideActorAsync();
+		var employee = await _personalInfoAppService.CreateAsync(await BuildCreateDtoAsync());
+		var family = GetRequiredService<IEmployeeFamilyInfoAppService>();
+		var mother = new FamilyMemberInfo { Name = "Synthetic Mother" };
+		var request = new FamilyInfoRequest
+		{
+			FatherDetails = new FamilyMemberInfo { Name = "Original Parent", Occupation = "Office Assistant" },
+			MotherDetails = mother
+		};
+		await family.UpsertAsync(employee.Id, request);
+		(await family.GetAsync(employee.Id)).FatherDetails!.Name.ShouldBe("Original Parent");
+
+		await family.UpsertAsync(employee.Id, new FamilyInfoRequest { MotherDetails = mother });
+		var removed = await family.GetAsync(employee.Id);
+		removed.FatherDetails.ShouldBeNull();
+		removed.MotherDetails!.Name.ShouldBe(mother.Name);
+
+		request.FatherDetails = new FamilyMemberInfo { Name = "Readded Parent", Occupation = "Teacher" };
+		await family.UpsertAsync(employee.Id, request);
+		(await family.GetAsync(employee.Id)).FatherDetails!.Name.ShouldBe("Readded Parent");
+
+		request.FatherDetails.Name = "Updated Parent";
+		await family.UpsertAsync(employee.Id, request);
+		var current = await family.GetAsync(employee.Id);
+		current.FatherDetails!.Name.ShouldBe("Updated Parent");
+		current.MotherDetails!.Name.ShouldBe(mother.Name);
+
+		await WithUnitOfWorkAsync(async () =>
+		{
+			using var history = GetRequiredService<IDataFilter>().Disable<ISoftDelete>();
+			var members = await GetRequiredService<IEmployeeFamilyMemberRepository>().GetByEmployeeIdAsync(employee.Id);
+			var fathers = members.Where(member => member.RelationType == FamilyRelationType.Father).ToList();
+			fathers.Count.ShouldBe(2);
+			fathers.Single(member => member.IsDeleted).Name.ShouldBe("Original Parent");
+			fathers.Single(member => !member.IsDeleted).Name.ShouldBe("Updated Parent");
+		});
 	}
 
 	[Fact]
@@ -160,6 +204,10 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		welcome.Username.ShouldBe(linkedUser.UserName);
 		var legacyPassword = BuildLegacyPassword(input.Email!, input.MobileNo);
 		(await _userManager.CheckPasswordAsync(linkedUser, legacyPassword)).ShouldBeFalse();
+
+		var generatedPassword = GetRequiredService<FakeEmployeeEmailService>().GetTemporaryPassword(linkedUser.UserName!);
+		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
+		canLoginWithGeneratedPassword.ShouldBeTrue();
 	}
 
 	[Fact]
@@ -186,6 +234,42 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 		linkedUser.UserName.ShouldNotBe(firstUser.UserName);
 		linkedUser.Email.ShouldBe(secondInput.Email);
 		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
+
+		var welcome = GetRequiredService<FakeEmployeeEmailService>();
+		var generatedPassword = welcome.GetTemporaryPassword(linkedUser.UserName!);
+		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
+		canLoginWithGeneratedPassword.ShouldBeTrue();
+		var firstPassword = welcome.GetTemporaryPassword(firstUser.UserName!);
+		(await _userManager.CheckPasswordAsync(firstUser, firstPassword)).ShouldBeTrue();
+		(firstPassword != generatedPassword).ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task FirstLogin_Should_Clear_Password_Change_Requirement_After_Owner_Reset()
+	{
+		var input = await BuildCreateDtoAsync($"first.login.{Guid.NewGuid():N}@example.invalid");
+		var created = await _personalInfoAppService.CreateAsync(input);
+		created.UserId.ShouldNotBeNull();
+		var userId = created.UserId.Value;
+		var user = await _userRepository.GetAsync(userId);
+		user.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
+		var temporaryPassword = GetRequiredService<FakeEmployeeEmailService>().GetTemporaryPassword(user.UserName!);
+		(await _userManager.CheckPasswordAsync(user, temporaryPassword)).ShouldBeTrue();
+
+		var resetToken = await WithUnitOfWorkAsync(async () =>
+			await _userManager.GeneratePasswordResetTokenAsync(await _userManager.GetByIdAsync(userId)));
+		const string newPassword = "Local-Staff-Reset-29!";
+		await GetRequiredService<IAccountAppService>().ResetPasswordAsync(new ResetPasswordDto
+		{
+			UserId = userId,
+			ResetToken = resetToken,
+			Password = newPassword
+		});
+
+		var updated = await WithUnitOfWorkAsync(() => _userManager.GetByIdAsync(userId));
+		updated.ShouldChangePasswordOnNextLogin.ShouldBeFalse();
+		(await _userManager.CheckPasswordAsync(updated, newPassword)).ShouldBeTrue();
+		(await _userManager.CheckPasswordAsync(updated, temporaryPassword)).ShouldBeFalse();
 	}
 
 	[Fact]

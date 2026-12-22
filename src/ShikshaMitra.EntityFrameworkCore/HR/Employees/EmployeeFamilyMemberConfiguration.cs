@@ -61,6 +61,7 @@ public class EmployeeFamilyMemberConfiguration : IEntityTypeConfiguration<Employ
 
 		builder.HasIndex(fm => new { fm.EmployeeId, fm.RelationType })
 			.IsUnique()
+			.HasFilter("\"IsDeleted\" = false")
 			.HasDatabaseName("IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique");
 
 		builder.HasIndex(fm => fm.EmployeeId)

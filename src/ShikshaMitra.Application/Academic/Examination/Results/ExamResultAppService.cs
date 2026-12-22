@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -9,6 +10,7 @@ using ShikshaMitra.Academic.Examination.Settings;
 using ShikshaMitra.Academic.Notifications;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.TenantSettings.Standards;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.Academic.Curriculum.Settings;
@@ -33,6 +35,8 @@ public partial class ExamResultAppService(
     IRepository<ExamMarksWorkflowState, Guid> workflowStateRepository,
     IRepository<GradingScale, Guid> gradingScaleRepository,
     IRepository<Student, Guid> studentRepository,
+    IAttendanceDayRepository attendanceDayRepository,
+    IAttendanceEntryRepository attendanceEntryRepository,
     IRepository<Subject, Guid> subjectRepository,
     StudentExamSubjectApplicabilityResolver subjectApplicabilityResolver,
     IRepository<Standard, Guid> standardRepository,
@@ -626,7 +630,32 @@ public partial class ExamResultAppService(
         if (detail == null)
             throw new EntityNotFoundException(typeof(ExamResultDetail));
 
-        return (await ReadStudentResultDetailsAsync(exam, student, detail)).View;
+        var result = (await ReadStudentResultDetailsAsync(exam, student, detail)).View;
+        result.AttendancePercentage = await ReadResultAttendanceAsync(exam, detail);
+        return result;
+    }
+
+    private async Task<string> ReadResultAttendanceAsync(Exam exam, ExamResultDetail detail)
+    {
+        var standards = await standardRepository.GetQueryableAsync();
+        var days = await attendanceDayRepository.GetQueryableAsync();
+        var entries = await attendanceEntryRepository.GetQueryableAsync();
+        var records = await AsyncExecuter.ToListAsync(
+            from entry in entries
+            join day in days on entry.AttendanceDayId equals day.Id
+            join standard in standards on day.StandardId equals standard.Id
+            where entry.StudentId == detail.StudentId && entry.TenantId == CurrentTenant.Id &&
+                day.TenantId == CurrentTenant.Id && standard.TenantId == CurrentTenant.Id &&
+                day.StandardId == exam.StandardId && day.DivisionId == detail.DivisionId &&
+                day.AcademicYearId == standard.EducationMediumStage.EducationMedium.EducationBoard.AcademicYearId &&
+                !entry.ExcludedFromPercentage && entry.ExpectedAtSubmission != false &&
+                (entry.Status == AttendanceStatus.Present || entry.Status == AttendanceStatus.Absent)
+            select new AttendanceCalculationDay(day.Date, true, true,
+                entry.PresentCredit ?? (entry.Status == AttendanceStatus.Present ? 1 : 0),
+                entry.DenominatorCredit, false, entry.Status));
+
+        var percentage = AttendanceCalculation.Calculate(records).Percentage;
+        return percentage.HasValue ? $"{percentage.Value.ToString("0.##", CultureInfo.InvariantCulture)}%" : "—";
     }
 
     private async Task<(StudentResultViewDto View, ICollection<GradeRange>? GradeRanges, double ScaleTotal)> ReadStudentResultDetailsAsync(
@@ -742,7 +771,7 @@ public partial class ExamResultAppService(
             StudentId = studentId,
             StudentName = string.Join(" ", new[] { student.FirstName, student.MiddleName, student.LastName }
                 .Where(name => !string.IsNullOrWhiteSpace(name))),
-            GrNo = student.GrNo?.ToString() ?? "—",
+            GrNo = student.GrNumber ?? student.GrNo?.ToString(CultureInfo.InvariantCulture) ?? "—",
             RollNo = student.RollNo?.ToString() ?? "—",
             DateOfBirth = student.AdditionalDetail?.DateOfBirth?.ToString("dd MMM yyyy") ?? "—",
             ClassName = standardName,

@@ -1,4 +1,5 @@
 using System;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ShikshaMitra.Common;
 using Volo.Abp;
@@ -18,6 +19,9 @@ public class EmployeeFamilyInfoManager(
 		ContactDetails? spouseDetails)
 	{
 		await EnsureEmployeeExistsAsync(employeeId);
+		ValidateFamilyMember(fatherDetails);
+		ValidateFamilyMember(motherDetails);
+		ValidateFamilyMember(spouseDetails);
 
 		await UpsertFamilyMemberAsync(employeeId, FamilyRelationType.Father, fatherDetails);
 		await UpsertFamilyMemberAsync(employeeId, FamilyRelationType.Mother, motherDetails);
@@ -43,8 +47,6 @@ public class EmployeeFamilyInfoManager(
 
 			return;
 		}
-
-		ValidateFamilyMember(details);
 
 		if (existingMember == null)
 		{
@@ -85,11 +87,11 @@ public class EmployeeFamilyInfoManager(
 		await familyMemberRepository.UpdateAsync(existingMember);
 	}
 
-	private static void ValidateFamilyMember(ContactDetails details)
+	private static void ValidateFamilyMember(ContactDetails? details)
 	{
-		if (string.IsNullOrWhiteSpace(details.Name))
+		if (details == null || string.IsNullOrWhiteSpace(details.Name))
 		{
-			throw new BusinessException(HRErrorCodes.FamilyMemberNameRequired);
+			return;
 		}
 
 		if (details.Name.Length > 256)
@@ -105,6 +107,17 @@ public class EmployeeFamilyInfoManager(
 		if (!string.IsNullOrWhiteSpace(details.PinCode) && details.PinCode.Length > 10)
 		{
 			throw new BusinessException(HRErrorCodes.FamilyPincodeTooLong);
+		}
+
+		if (!string.IsNullOrWhiteSpace(details.ContactNo) &&
+			!Regex.IsMatch(Regex.Replace(details.ContactNo, @"\s", string.Empty), @"\A(?:\+91)?[6-9][0-9]{9}\z"))
+		{
+			throw new BusinessException(HRErrorCodes.FamilyContactInvalid);
+		}
+
+		if (!string.IsNullOrWhiteSpace(details.PinCode) && !Regex.IsMatch(details.PinCode, @"\A[0-9]{6}\z"))
+		{
+			throw new BusinessException(HRErrorCodes.FamilyPincodeInvalid);
 		}
 	}
 }

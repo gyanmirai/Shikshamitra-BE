@@ -18355,7 +18355,8 @@ namespace ShikshaMitra.Migrations
 
                     b.HasIndex("EmployeeId", "RelationType")
                         .IsUnique()
-                        .HasDatabaseName("IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique");
+                        .HasDatabaseName("IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.ToTable("AppEmployeeFamilyMembers", (string)null);
                 });

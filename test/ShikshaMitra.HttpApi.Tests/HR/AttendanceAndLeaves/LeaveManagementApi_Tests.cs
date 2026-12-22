@@ -18,7 +18,6 @@ using ShikshaMitra.HR.AttendanceAndLeaves.Settings;
 using ShikshaMitra.HR.Policies;
 using ShikshaMitra.HR.WorkShifts;
 using ShikshaMitra.Settings;
-using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.HR;
@@ -94,7 +93,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		}
 		(await caller.GetAsync("/api/employees/reporting-manager/my/employees")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await caller.DeleteAsync($"{BaseUrl}/my/{request}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var unchanged = await admin.GetFromJsonAsync<LeaveRequestDetailsResponse>($"{BaseUrl}/{request}", JsonOptions);
 		unchanged!.Status.ShouldBe("PENDING");
 	}
@@ -358,7 +357,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	public async Task Verified_admin_without_employee_profile_reaches_missing_target_validation()
 	{
 		var (startDate, endDate) = await GetAcademicYearDateRangeAsync(AcademicYearId);
-		using var unmappedAdminClient = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var unmappedAdminClient = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 
 		using var form = new MultipartFormDataContent();
 		form.Add(new StringContent(Guid.NewGuid().ToString()), "forEmployeeId");
@@ -377,7 +376,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Create_Leave_With_Direct_File_Form_Field()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"DirectFileLeave{Guid.NewGuid():N}");
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
@@ -429,7 +428,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		var policy = await CreateLeavePolicyFixtureAsync("AutoApprove", unpaidRequiresApproval: false);
 		await AssignLeavePolicyOverrideAsync(employee.Id, policy.Id, leaveDate);
 
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		using var form = new MultipartFormDataContent();
 		form.Add(new StringContent(employee.Id.ToString()), "forEmployeeId");
 		form.Add(new StringContent("Unpaid"), "paidType");
@@ -479,7 +478,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Legacy_LeaveTypeId_Create_Payload()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "LegacyLeaveTypePayload");
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
@@ -504,7 +503,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Create_When_PaidType_Is_Missing()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "MissingPaidTypeLeave");
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
@@ -528,7 +527,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Create_For_Inactive_Employee()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var inactiveEmployee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "InactiveLeave");
 		var inactiveRequest = new EmployeeStatusUpdateRequest
 		{
@@ -559,7 +558,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Admin_Should_Create_Employee_Leave_And_Approve_It()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var leaveDate = FirstNonSunday(startDate);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
@@ -600,7 +599,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Admin_Should_Cancel_Approved_Leave_Without_Hard_Delete()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var leaveDate = FirstNonSunday(startDate);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
@@ -657,7 +656,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			"Admin created leave for rejection",
 			shiftHalf);
 
-		using var verifiedAdmin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var verifiedAdmin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var response = await verifiedAdmin.PatchAsJsonAsync(
 			$"{BaseUrl}/{created}/reject",
 			new LeaveRejectionRequestDto { Remarks = "Coverage unavailable" },
@@ -685,7 +684,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Admin_Without_Employee_Profile_Should_Get_400_When_Balances_Target_Is_Missing()
 	{
-		using var unmappedAdminClient = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var unmappedAdminClient = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 
 		var response = await unmappedAdminClient.GetAsync($"{BaseUrl}/balances?academicYearId={AcademicYearId}");
 		var rawPayload = await response.Content.ReadAsStringAsync();
@@ -701,7 +700,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Invalid_Page_Parameters()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var monthYear = Uri.EscapeDataString(startDate.ToString("O"));
 		var response = await admin.GetAsync(
@@ -714,7 +713,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_400_With_HR_Leave_020026_When_Month_Is_Outside_Academic_Year()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var (academicYearStart, academicYearEnd) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var outsideMonth = new DateTime(academicYearEnd.Year, academicYearEnd.Month, 1).AddMonths(2);
 		var monthYear = Uri.EscapeDataString(outsideMonth.ToString("O"));
@@ -742,7 +741,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_200_For_InRange_Month()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var (academicYearStart, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var inRangeMonth = new DateTime(academicYearStart.Year, academicYearStart.Month, 1);
 		var monthYear = Uri.EscapeDataString(inRangeMonth.ToString("O"));
@@ -758,7 +757,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Invalid_PageSize_Parameters()
 	{
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var monthYear = Uri.EscapeDataString(startDate.ToString("O"));
 		var response = await admin.GetAsync(
@@ -873,7 +872,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		hierarchy.ShouldNotBeNull();
 		hierarchy.Employees.Select(employee => employee.Id).ShouldBe(directReportIds.Append(indirectReportId));
 
-		using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		admin.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "staff");
 		var verified = await admin.GetFromJsonAsync<EmployeesUnderManagerResponse>(
 			$"/api/employees/reporting-manager/{manager.Id}/employees", JsonOptions);
@@ -1036,7 +1035,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			(await Client.GetAsync($"{BaseUrl}/my/{marked}{route}")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		}
 
-		using var verifiedAdmin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+		using var verifiedAdmin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 		var adminList = await verifiedAdmin.GetFromJsonAsync<JsonElement>($"{BaseUrl}?{query}", JsonOptions);
 		adminList.GetProperty("totalCount").GetInt32().ShouldBe(2);
 		(await verifiedAdmin.GetAsync($"{BaseUrl}/{marked}/attachment/download")).StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -1072,7 +1071,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		await SetShiftFixtureAsync("Asia/Kolkata", seedShift: true);
 		try
 		{
-			using var admin = CreateClientAs(await SeedVerifiedLeaveAdminAsync());
+			using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 			var preview = (await admin.GetFromJsonAsync<LeaveHalfDayPreviewDto>(
 				$"{BaseUrl}/half-day-preview?academicYearId={AcademicYearId}&date={date:yyyy-MM-dd}&shiftHalf=second&employeeId={employee.Id}", JsonOptions))!;
 			preview.LeaveStart.ShouldBe("12:00:00");
@@ -1164,27 +1163,6 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			ConfirmedLeaveStart = preview.LeaveStart, ConfirmedLeaveEnd = preview.LeaveEnd,
 			ConfirmedExpectedWorkStart = preview.ExpectedWorkStart, ConfirmedExpectedWorkEnd = preview.ExpectedWorkEnd
 		};
-	}
-
-	private async Task<Guid> SeedVerifiedLeaveAdminAsync()
-	{
-		using var scope = Factory.Services.CreateScope();
-		var services = scope.ServiceProvider;
-		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
-		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
-		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-		var users = services.GetRequiredService<IdentityUserManager>();
-		var roles = services.GetRequiredService<IdentityRoleManager>();
-		var id = Guid.NewGuid();
-		var user = new IdentityUser(id, $"leave-admin-{id:N}", $"leave-admin-{id:N}@example.test", tenantId);
-		(await users.CreateAsync(user)).Succeeded.ShouldBeTrue();
-		if (await roles.FindByNameAsync("admin") is null)
-			(await roles.CreateAsync(new IdentityRole(Guid.NewGuid(), "admin", tenantId))).Succeeded.ShouldBeTrue();
-		(await users.AddToRoleAsync(user, "admin")).Succeeded.ShouldBeTrue();
-		await services.GetRequiredService<IRepository<UserScopeAssignment, Guid>>().InsertAsync(
-			new UserScopeAssignment(Guid.NewGuid(), tenantId, userId: id, description: "Synthetic leave administrator"));
-		await unit.CompleteAsync();
-		return id;
 	}
 
 	private async Task<Guid> SeedPendingLeaveRequestAsync(

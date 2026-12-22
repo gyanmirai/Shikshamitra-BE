@@ -89,7 +89,7 @@ public class PayslipSchoolIssuance_Tests
 			SchoolAddress = "An address supplied to the read-only projection",
 			IdempotencyKey = Guid.NewGuid()
 		}, json);
-		invalidSave.IsSuccessStatusCode.ShouldBeFalse();
+		await invalidSave.ShouldRejectAsync(HRErrorCodes.PayslipSchoolDetailsRequired);
 		var unconfigured = (await api.GetFromJsonAsync<PayslipSettingsDto>("/api/payroll/payslip-settings", json))!;
 		unconfigured.ConcurrencyStamp.ShouldBeNull();
 		unconfigured.SchoolAddress.ShouldBeEmpty();

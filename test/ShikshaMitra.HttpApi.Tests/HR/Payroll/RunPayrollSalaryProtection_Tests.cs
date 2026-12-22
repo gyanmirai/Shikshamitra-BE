@@ -86,7 +86,7 @@ public partial class RunPayrollApi_Tests
 		}, JsonOptions);
 		changed.StatusCode.ShouldBe(HttpStatusCode.OK, await changed.Content.ReadAsStringAsync());
 		var staleReview = await Client.PostAsJsonAsync(ReviewUrl, review, JsonOptions);
-		staleReview.IsSuccessStatusCode.ShouldBeFalse();
+		await staleReview.ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
 
 		var refreshed = await GetPreviewFromQueryAsync($"{BaseUrl}?month=2026-06&page=0&pageSize=100&forceRefresh=false");
 		var revised = refreshed.Items.Single(x => x.EmployeeId == employee.Id);

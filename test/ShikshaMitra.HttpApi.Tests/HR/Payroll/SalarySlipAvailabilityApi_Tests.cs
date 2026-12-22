@@ -65,7 +65,7 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		safeJson.ShouldNotContain("12345");
 		safeJson.ShouldNotContain(draftId.ToString());
 		await AssertUnavailableAsync(query);
-		(await Client.GetAsync($"/api/payroll/payslip-documents/{invalidDocument}/pdf")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync($"/api/payroll/payslip-documents/{invalidDocument}/pdf").ShouldRejectAsync(HRErrorCodes.PayslipNotAvailable);
 		(await Client.GetFromJsonAsync<System.Collections.Generic.List<PayslipDocumentDto>>($"/api/payroll/payslip-documents?{query}", JsonOptions))!.ShouldBeEmpty();
 		var issued = await Client.GetFromJsonAsync<PagedResultDto<IssuedPayslipListItem>>(
 			$"/api/payroll/payslip-documents/issued?monthYear={Month}&search=IssuedBoundary", JsonOptions);
@@ -234,11 +234,11 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		(await denied.GetAsync("/api/payroll/payslip-documents/issued")).StatusCode.ShouldBe(HttpStatusCode.OK);
 		using var foreign = Factory.CreateClient();
 		foreign.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await foreign.GetAsync(path)).IsSuccessStatusCode.ShouldBeFalse();
-		(await foreign.GetAsync($"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={Month}")).IsSuccessStatusCode.ShouldBeFalse();
+		await foreign.GetAsync(path).ShouldDenyWithoutDataAsync("documentId");
+		await foreign.GetAsync($"/api/payroll/salary-slips?employeeId={employee.Id}&monthYear={Month}").ShouldDenyWithoutDataAsync("employeeId");
 		using var unassigned = CreateClientAs(Guid.NewGuid());
-		(await unassigned.GetAsync(path)).IsSuccessStatusCode.ShouldBeFalse();
-		(await unassigned.GetAsync("/api/payroll/payslip-documents/issued")).IsSuccessStatusCode.ShouldBeFalse();
+		await unassigned.GetAsync(path).ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
+		await unassigned.GetAsync("/api/payroll/payslip-documents/issued").ShouldRejectAsync(HRErrorCodes.TakeAttendanceMediumStageOutOfScope, HttpStatusCode.Forbidden);
 	}
 
 	private async Task AssertUnavailableAsync(string query)

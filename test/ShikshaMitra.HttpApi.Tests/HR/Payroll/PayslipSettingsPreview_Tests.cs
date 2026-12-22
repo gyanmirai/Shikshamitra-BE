@@ -51,11 +51,11 @@ public class PayslipSettingsPreview_Tests(ShikshaMitraApiTestFactory factory) : 
 	{
 		using var anonymous = Factory.CreateClient();
 		anonymous.DefaultRequestHeaders.Add("X-Skip-Auth", "true");
-		(await anonymous.PostAsJsonAsync(Url, new SalaryDocumentPresentation())).IsSuccessStatusCode.ShouldBeFalse();
+		(await anonymous.PostAsJsonAsync(Url, new SalaryDocumentPresentation())).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 		using var host = Factory.CreateClient();
 		host.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, "host");
-		(await host.PostAsJsonAsync(Url, new SalaryDocumentPresentation())).IsSuccessStatusCode.ShouldBeFalse();
-		(await Client.PostAsJsonAsync(Url, new SalaryDocumentPresentation { Layout = "Invalid" })).IsSuccessStatusCode.ShouldBeFalse();
+		await host.PostAsJsonAsync(Url, new SalaryDocumentPresentation()).ShouldRejectAsync(HRErrorCodes.PayslipSchoolDetailsRequired);
+		await Client.PostAsJsonAsync(Url, new SalaryDocumentPresentation { Layout = "Invalid" }).ShouldRejectAsync("HR:Payslip:PresentationInvalid");
 	}
 
 	[Theory]

@@ -21,10 +21,6 @@ public sealed class StudentNotificationCatalogue(IEnumerable<INotificationSource
 		Define(StudentNotificationEventKeys.LeaveRejected, StudentNotificationEventKeys.LeaveSource, "leave_date"),
 		DefineStaff(StudentNotificationEventKeys.RegisterUnsubmitted, StudentNotificationEventKeys.RegisterSource,
 			new NotificationVariableDefinition("attendance_date", NotificationVariableType.Date, true, NotificationVariableSensitivity.Personal)),
-		DefineStaff(StudentNotificationEventKeys.LowAttendanceDigest, StudentNotificationEventKeys.DigestSource,
-			new("week_start", NotificationVariableType.Date, true, NotificationVariableSensitivity.Personal),
-			new("week_end", NotificationVariableType.Date, true, NotificationVariableSensitivity.Personal),
-			new("student_count", NotificationVariableType.Number, true, NotificationVariableSensitivity.Personal)),
 		DefineLifecycle(StudentNotificationEventKeys.ParentRegistrationReadyForReview, "Admissions", StudentNotificationEventKeys.ParentRegistrationSource, "AdmissionsStaff"),
 		DefineLifecycle(StudentNotificationEventKeys.OnboardingCaseReady, "Onboarding", StudentNotificationEventKeys.OnboardingCaseSource, "OnboardingStaff"),
 		DefineLifecycle(StudentNotificationEventKeys.OnboardingLoginDeliveryFailed, "Onboarding", StudentNotificationEventKeys.OnboardingLoginDeliverySource, "OnboardingStaff")

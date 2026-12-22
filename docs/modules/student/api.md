@@ -437,7 +437,6 @@ Save these rules with the listed staff selector, the In-App channel, and a match
 
 Save `Student.Attendance.RegisterUnsubmitted` with `staffAudienceSelectors: ["AssignedTeacher"]`, `channels: ["InApp"]`, timing delay and school-day lead both set to `0`, and quiet hours disabled. Use a published `AssignedTeacher` template. The scheduler supplies the fixed 14:00 school-local cutoff. In Delivery History, `Student.AttendanceRegister` uses the division ID for `sourceId` and an ISO school date for the source revision, including when no attendance day exists.
 
-Save `Student.Attendance.LowAttendanceDigest` with the same fixed staff selectors, in-app channel and zero timing options. Its published template can display the division, reporting dates and count. In history, `Student.AttendanceDigest` uses the division ID and the Monday that starts the reporting week. History requires Attendance Reports View and current assignment or administrator access within the tenant.
 
 The personal inbox API continues to use `/api/communication/notifications/me`. Guardian items include their event key, source type, source ID and student ID. Attendance and leave items include the school date of the attendance day or leave start when the source record is available. `GET /inbox/{id}/student-record` resolves the current attendance entry or leave decision from the owned notification. The guardian must still have verified access to the linked student. The response provides the current status and school date, and a rejection reason for a rejected leave request. Unavailable records return 404.
 
@@ -447,13 +446,12 @@ The base path is `/api/student/enrollment/admissions/applications/{applicationId
 
 | Method and route | Additional authority | Result |
 |---|---|---|
-| `GET` | Current Admissions and Communication grants control capabilities | Eligible recipients, current campaign previews and permitted actions |
-| `POST /decision` | Admissions Applications Edit and Communication Campaigns Add | Prepare an email for the saved admission outcome |
+| `GET` | Current Admissions and Communication grants control capabilities | Eligible document reminder recipient, current campaign preview and permitted actions |
 | `POST /document-reminder` | Admissions Applications Edit, Documents Upload and Communication Campaigns Add | Prepare an email for required outstanding uploads on the authorized parent grant |
 
 Prepare commands take `concurrencyStamp` and `idempotencyKey`. Repeating the same eligible source revision and recipient returns the saved campaign. When the current campaign reports `canRetry`, pass its ID as `retryCampaignId` to prepare a fresh draft after a confirmed SMTP rejection. The earlier campaign and its delivery history stay available. This command prepares the email without sending it. An uncertain delivery cannot be retried through this operation.
 
-A draft whose current rules require approval reports `requiresApproval`. Staff with campaign Add and application Edit can use `PUT /api/communication/campaigns/{id}/submit-for-approval` to request approval. The existing `PUT /api/communication/campaigns/{id}/approve` and `PUT /api/communication/campaigns/{id}/publish` routes govern approval and delivery. Publication checks the current source and recipient before the Communication consent, approval and provider checks. Generic campaign edit and clone are blocked for these source types.
+A draft whose current rules require approval reports `requiresApproval`. Staff with campaign Add and application Edit can use `PUT /api/communication/campaigns/{id}/submit-for-approval` to request approval. The existing `PUT /api/communication/campaigns/{id}/approve` and `PUT /api/communication/campaigns/{id}/publish` routes govern approval and delivery. Publication checks the current source and recipient before the Communication consent, approval and provider checks. Generic campaign edit and clone are blocked. Retired admission decision email campaigns remain accessible to authorized historical reads, and their write actions are blocked.
 
 ## Student Attendance API families
 
@@ -467,6 +465,7 @@ A draft whose current rules require approval reports `requiresApproval`. Staff w
 | `/api/students/attendance/corrections` | GET under Attendance_LeaveAndAbsent.View; POST request, `/{id}/approve` or `/reject` under Attendance_LeaveAndAbsent.Add. Applying a locked correction additionally checks Attendance_MarkAttendance.Add. Commands require reasons and revisions and prohibit self-review. |
 
 The Class Teacher dashboard's Attendance Reports link sets `assignedClassesOnly=true` on the register read. This option intersects the report's existing tenant, academic scope, and supplied placement filters with the current employee's active class assignments before counting or paging.
+
 
 Eligible Attendance Register preview uses the same paged `/api/students/attendance/register` endpoint. The separate `/api/students/attendance/reports/exports` route lists requests owned by the signed-in staff member across academic years. It supports `reportType=EligibleRegister`, search, sorting and paging. Creating an export accepts the register's explicit dates and filters, `format` (`pdf` or `excel`), and a UUID `clientKey`. Repeating a key with the same filters returns the original job. Empty results and conflicting keys are rejected.
 

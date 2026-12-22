@@ -21,7 +21,7 @@ public class StudentNotificationRuntime_Tests
 		var catalogue = new StudentNotificationCatalogue([]);
 		var events = catalogue.GetAll();
 
-		events.Count(x => x.Category == "Attendance").ShouldBe(6);
+		events.Count(x => x.Category == "Attendance").ShouldBe(5);
 		events.Count(x => x.SourceType == StudentNotificationEventKeys.AttendanceSource).ShouldBe(2);
 		events.Count(x => x.SourceType == StudentNotificationEventKeys.LeaveSource).ShouldBe(2);
 		foreach (var definition in events.Where(x => StudentNotificationEventKeys.IsSource(x.SourceType)))
@@ -92,19 +92,9 @@ public class StudentNotificationRuntime_Tests
 	}
 
 	[Fact]
-	public void Low_attendance_digest_has_a_count_only_staff_template()
+	public void Low_attendance_digest_is_retired()
 	{
-		var catalogue = new StudentNotificationCatalogue([]);
-		var digest = catalogue.Get("Student.Attendance.LowAttendanceDigest");
-
-		digest.SourceType.ShouldBe("Student.AttendanceDigest");
-		digest.TriggerType.ShouldBe(NotificationTriggerType.Due);
-		digest.RecipientSelectors.ShouldBe(["AssignedTeacher"]);
-		digest.SupportedChannels.ShouldBe([CommunicationChannelType.InApp]);
-		digest.Variables.Select(x => x.Key).ShouldContain("student_count");
-		digest.Variables.Select(x => x.Key).ShouldNotContain("student_name");
-		var template = new NotificationDefaultTemplateFactory().Create(digest, "AssignedTeacher", CommunicationChannelType.InApp, "en");
-		template.Body.ShouldContain("{{student_count}}");
+		new StudentNotificationCatalogue([]).GetAll().ShouldNotContain(x => x.EventKey == "Student.Attendance.LowAttendanceDigest");
 	}
 
 	[Theory]

@@ -149,6 +149,10 @@ public class AdmissionApplicationsController(IAdmissionApplicationAppService ser
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public async Task<Result<AdmissionApplicationDto>> RejectAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.RejectAsync(id, input));
 
+	[HttpPost("{id:guid}/reconsider")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
+	public async Task<Result<AdmissionApplicationDto>> ReconsiderAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.ReconsiderAsync(id, input));
+
 	[HttpPost("{id:guid}/decision/waitlist")]
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public async Task<Result<AdmissionApplicationDto>> WaitlistAsync(Guid id, AdmissionApplicationDecisionDto input) => Result.Success(await service.WaitlistAsync(id, input));

@@ -125,6 +125,20 @@ public class TransportApplication : FullAuditedAggregateRoot<Guid>, IMultiTenant
 
 	public string? GetRequestedGooglePlaceId() => this.GetProperty<string>(GooglePlaceIdProperty);
 
+	public Guid? GetTransferSourceAssignmentId() =>
+		Guid.TryParse(this.GetProperty<string>("TransferSourceAssignmentId"), out var id) ? id : null;
+
+	public string? GetParentConfirmationMethod() => this.GetProperty<string>("ParentConfirmationMethod");
+
+	public string? GetTransferConfirmedFeePeriod() => this.GetProperty<string>("TransferConfirmedFeePeriod");
+
+	public void RecordTransferConfirmation(Guid sourceAssignmentId, string? method, string? feePeriod)
+	{
+		this.SetProperty("TransferSourceAssignmentId", sourceAssignmentId.ToString());
+		this.SetProperty("ParentConfirmationMethod", method);
+		this.SetProperty("TransferConfirmedFeePeriod", feePeriod);
+	}
+
 	public void SetRequestPreferences(Guid? routeId, Guid? pickupStopId, Guid? dropStopId, DateOnly? startDate,
 		decimal? latitude, decimal? longitude, string? googlePlaceId, decimal? feeAmount)
 	{

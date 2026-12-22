@@ -14,6 +14,20 @@ namespace ShikshaMitra.HttpApi.Tests.Students.Enrollment;
 public class AdmissionWorkflowApiContract_Tests
 {
 	[Fact]
+	public async Task Special_registration_review_uses_start_permission_and_preserves_the_common_match_payload()
+	{
+		var name = nameof(AdmissionApplicationsController.ReviewDirectRegistrationAsync);
+		Post(typeof(AdmissionApplicationsController), name).ShouldBe("direct-registration/review");
+		Permission(typeof(AdmissionApplicationsController), name).ShouldBe(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Start);
+		Permission(typeof(AdmissionApplicationAppService), name).ShouldBe(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Start);
+		var service = Substitute.For<IAdmissionApplicationAppService>();
+		var input = new AdmissionDirectRegistrationReviewInput();
+		service.ReviewDirectRegistrationAsync(input).Returns(new AdmissionDirectRegistrationReviewDto { PossibleDuplicate = true });
+		(await new AdmissionApplicationsController(service).ReviewDirectRegistrationAsync(input)).ShouldNotBeNull();
+		await service.Received(1).ReviewDirectRegistrationAsync(input);
+	}
+
+	[Fact]
 	public async Task Assessment_catalog_uses_workflow_view_and_preserves_lookup_response()
 	{
 		var method = typeof(AdmissionWorkflowsController).GetMethod(nameof(AdmissionWorkflowsController.GetAssessmentCatalog))!;

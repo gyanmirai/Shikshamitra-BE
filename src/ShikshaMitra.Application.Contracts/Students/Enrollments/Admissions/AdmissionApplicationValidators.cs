@@ -40,6 +40,21 @@ public class StartAdmissionDirectRegistrationDtoValidator : AbstractValidator<St
 			.When(input => input.ExistingFamilyId.HasValue)
 			.WithMessage("Choose an existing family or create a separate family, not both.");
 		RuleFor(input => input.SeparateFamilyReason).MaximumLength(512);
+		RuleFor(input => input.ExistingFamilyId).NotNull().When(input => input.FamilyLinkOnly);
+		RuleFor(input => input.ExistingParentApplicantId).NotNull().When(input => input.FamilyLinkOnly);
+		RuleFor(input => input.ParentRelationship).NotEmpty().When(input => input.FamilyLinkOnly);
+	}
+}
+
+public class AdmissionDirectRegistrationReviewInputValidator : AbstractValidator<AdmissionDirectRegistrationReviewInput>
+{
+	public AdmissionDirectRegistrationReviewInputValidator()
+	{
+		RuleFor(input => input.AdmissionOfferingId).NotEmpty();
+		RuleFor(input => input.ApplicantName).NotEmpty().MaximumLength(386);
+		RuleFor(input => input.ApplicantDateOfBirth).NotNull().Must(value => value.HasValue && value.Value.Date <= DateTime.UtcNow.Date);
+		RuleFor(input => input.GuardianMobile).NotEmpty().MaximumLength(32);
+		RuleFor(input => input.GuardianEmail).NotEmpty().EmailAddress().MaximumLength(256);
 	}
 }
 

@@ -48,7 +48,8 @@ public static class ApiProblemDetailsMapper
 				Transport.TransportPricingModelErrorCodes.UnlockAcknowledgementRequired or Transport.TransportPricingModelErrorCodes.PricingChanged or
 				Transport.TransportErrorCodes.VehicleTypeInUse or Transport.TransportErrorCodes.VehicleDocumentInUse or
 				Transport.TransportErrorCodes.ServiceTypeInUse or Transport.TransportErrorCodes.FuelTypeInUse or
-				Transport.TransportErrorCodes.ServiceTypeNotAvailable or Transport.TransportErrorCodes.ServiceTypeUsageUnknown => StatusCodes.Status409Conflict,
+				Transport.TransportErrorCodes.ServiceTypeNotAvailable or Transport.TransportErrorCodes.ServiceTypeUsageUnknown or
+				Transport.TransportErrorCodes.SeatAllocationConflict or Transport.TransportErrorCodes.SeatAllocationInUse => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionJourneyResumeErrorCodes.Conflict => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionFormCorrectionErrorCodes.Conflict => StatusCodes.Status409Conflict,
 			Students.StudentEnrollments.Admissions.AdmissionParentRegistrationErrors.Conflict => StatusCodes.Status409Conflict,

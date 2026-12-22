@@ -287,7 +287,8 @@ public class TransportRouteAppService(
 				join trip in protectedTrips on stop.ScheduledTripId equals trip.Id
 				where Enumerable.Contains(removedStopIds, stop.StopId)
 				select stop.Id;
-			var today = DateTime.UtcNow.Date;
+			var today = (await LazyServiceProvider.LazyGetRequiredService<TransportPricingModelReader>().GetSchoolDateAsync(Clock.Now))
+				.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 			if (await AsyncExecuter.AnyAsync(protectedStopReferences)
 				|| await memberAssignmentRepository.AnyAsync(assignment => assignment.RouteId == routeId
 					&& assignment.AcademicYearId == academicYearId
@@ -365,6 +366,12 @@ public class TransportRouteAppService(
 		}
 		if (input.Status != TransportRecordStatus.Active)
 		{
+			var seatAllocations = LazyServiceProvider.LazyGetRequiredService<IRepository<TransportSeatAllocation, Guid>>();
+			var timingRepository = LazyServiceProvider.LazyGetRequiredService<IRepository<TransportScheduledTrip, Guid>>();
+			var timingIds = (await timingRepository.GetListAsync(trip => trip.RouteId == routeId && trip.AcademicYearId == academicYearId)).Select(trip => trip.Id).ToArray();
+			var today = DateTime.UtcNow.Date;
+			if (await seatAllocations.AnyAsync(seat => Enumerable.Contains(timingIds, seat.ScheduledTripId) && (seat.EffectiveTo == null || seat.EffectiveTo > today)))
+				throw new BusinessException(TransportErrorCodes.SeatAllocationInUse);
 			await CloseCurrentAssignmentAsync(routeId, academicYearId, input.Remarks ?? "Route deactivated");
 		}
 		route.ChangeStatus(input.Status);

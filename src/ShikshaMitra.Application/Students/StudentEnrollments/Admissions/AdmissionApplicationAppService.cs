@@ -79,6 +79,10 @@ public class AdmissionApplicationAppService(
 		Guid offeringId, string guardianMobile, string? guardianEmail = null) =>
 		DirectRegistrationService.FindFamiliesAsync(offeringId, guardianMobile, guardianEmail);
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Start)]
+	public Task<AdmissionDirectRegistrationReviewDto> ReviewDirectRegistrationAsync(AdmissionDirectRegistrationReviewInput input) =>
+		DirectRegistrationService.ReviewAsync(input);
+
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.View)]
 	public Task<List<AdmissionInquiryCounsellorDto>> GetAssignableCounsellorsAsync(Guid? offeringId = null, string? filter = null) =>
 		CounsellorService.GetAssignableAsync(offeringId, filter);

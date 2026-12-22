@@ -485,6 +485,7 @@ public class TransportVehicleOptionDto : TransportOptionDto
 
 public class TransportVehicleDto : AuditedEntityDto<Guid>
 {
+	public VehicleSeatLayoutDto? SeatLayout { get; set; }
 	public Guid AcademicMediumId { get; set; }
 	public Guid AcademicYearId { get; set; }
 	public string RegistrationNo { get; set; } = string.Empty;
@@ -522,6 +523,7 @@ public class TransportVehicleDto : AuditedEntityDto<Guid>
 
 public class CreateUpdateTransportVehicleDto
 {
+	public VehicleSeatLayoutSelectionDto? SeatLayout { get; set; }
 	public string RegistrationNo { get; set; } = string.Empty;
 	public string VehicleNo { get; set; } = string.Empty;
 	public string? VehicleName { get; set; }
@@ -763,6 +765,10 @@ public class TransportApplicationRouteOptionsRequestDto
 
 public class CreateUpdateTransportApplicationDto
 {
+	public Guid? TransferSourceAssignmentId { get; set; }
+	public string? ParentConfirmationMethod { get; set; }
+	public decimal? TransferConfirmedFareAmount { get; set; }
+	public string? TransferConfirmedFeePeriod { get; set; }
 	public TransportApplicationType ApplicationType { get; set; } = TransportApplicationType.NewEnrollment;
 	public TransportMemberType MemberType { get; set; }
 	public Guid? MemberId { get; set; }
@@ -794,6 +800,7 @@ public class AssignTransportApplicationRouteStopDto
 
 public class ChangeTransportApplicationStatusDto
 {
+	public List<TransportSeatSelectionDto>? SeatSelections { get; set; }
 	public Guid? RouteId { get; set; }
 	public Guid? PickupStopId { get; set; }
 	public Guid? DropStopId { get; set; }
@@ -804,6 +811,9 @@ public class ChangeTransportApplicationStatusDto
 
 public class TransportApplicationDto : AuditedEntityDto<Guid>
 {
+	public Guid? TransferSourceAssignmentId { get; set; }
+	public string? ParentConfirmationMethod { get; set; }
+	public string? TransferConfirmedFeePeriod { get; set; }
 	public Guid AcademicMediumId { get; set; }
 	public Guid AcademicYearId { get; set; }
 	public TransportApplicationType ApplicationType { get; set; }
@@ -868,6 +878,8 @@ public class TransportApplicationDto : AuditedEntityDto<Guid>
 
 public class TransportSuggestedRouteDto
 {
+	public int? PickupRemainingSeats { get; set; }
+	public int? DropRemainingSeats { get; set; }
 	public bool? CanAssign { get; set; }
 	public string? ServiceCoverage { get; set; }
 	public decimal? EstimatedFeeAmount { get; set; }

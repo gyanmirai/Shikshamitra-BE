@@ -71,6 +71,7 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 
 public sealed class PayrollWorkflowPostgresTestFactory : PayrollPostgresTestFactory
 {
+	protected override bool SeedPayslipSchoolProfile => true;
 	protected override string ConnectionVariable => "PAYROLL_WORKFLOW_TEST_POSTGRES";
 }
 

@@ -1,11 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Mvc.ActionConstraints;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -14,18 +19,28 @@ namespace ShikshaMitra.Infrastructure.Safety;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class HrEndpointContractSnapshotGuard_Tests
+public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	private const int ExpectedEndpointCount = 388;
-	private const string ExpectedSnapshotHash = "be276db9095ccd7d677be2ca89d4e9d7b738427c41869e3be10311c2367fb147";
+	private const int ExpectedEndpointCount = 444;
+	private const string ExpectedSnapshotHash = "3e3c20c1b0eeecd1b2b3a74a9a309dd43bbc8d61ff894953da8173ba25d753d4";
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public void Hr_Controller_Endpoint_Contracts_Should_Not_Drift_Accidentally()
 	{
-		var repoRoot = FindRepositoryRoot();
-		var controllersRoot = Path.Combine(repoRoot, "src", "ShikshaMitra.HttpApi", "Controllers", "HR");
-		var inventory = BuildEndpointInventory(controllersRoot);
+		var actions = factory.Services.GetRequiredService<IActionDescriptorCollectionProvider>()
+			.ActionDescriptors.Items.OfType<ControllerActionDescriptor>()
+			.Where(action => action.ControllerTypeInfo.Namespace?.Split('.').Contains("HR") == true)
+			.ToList();
+
+		// ABP also discovers application services by convention. A helper must not bypass its public controller.
+		actions.Where(action => action.ControllerTypeInfo.Assembly != typeof(ShikshaMitraHttpApiModule).Assembly)
+			.Select(action => action.DisplayName)
+			.ShouldBeEmpty("Mark internal HR application services with [RemoteService(false)].");
+
+		var inventory = actions.SelectMany(DescribeAction)
+			.Order(StringComparer.Ordinal)
+			.ToList();
 		var snapshot = string.Join('\n', inventory);
 		var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(snapshot))).ToLowerInvariant();
 
@@ -228,99 +243,30 @@ public class HrEndpointContractSnapshotGuard_Tests
 
 
 
-	private static List<string> BuildEndpointInventory(string controllersRoot)
+	private static IEnumerable<string> DescribeAction(ControllerActionDescriptor action)
 	{
-		var files = Directory
-			.EnumerateFiles(controllersRoot, "*.cs", SearchOption.AllDirectories)
-			.OrderBy(x => x, StringComparer.Ordinal)
-			.ToList();
-		var classRoutes = GetClassRoutes(files);
-		var endpoints = new List<string>();
+		// Use MVC's effective routes, including multiple selectors, action-only routes and grouped attributes.
+		var route = action.AttributeRouteInfo?.Template ?? throw new InvalidOperationException(action.DisplayName);
+		var verbs = action.ActionConstraints?.OfType<HttpMethodActionConstraint>()
+			.SelectMany(constraint => constraint.HttpMethods).ToArray();
+		verbs.ShouldNotBeNull(action.DisplayName);
+		verbs.ShouldNotBeEmpty(action.DisplayName);
 
-		foreach (var file in files)
+		var parameters = action.Parameters.Cast<ControllerParameterDescriptor>().Select(parameter =>
 		{
-			var text = File.ReadAllText(file);
-			var classes = Regex.Matches(
-				text,
-				@"^\s*public\s+(?:(?:partial|sealed|abstract)\s+)*class\s+(?<class>[A-Za-z_][A-Za-z0-9_]*)",
-				RegexOptions.CultureInvariant | RegexOptions.Multiline);
-
-			foreach (Match action in ActionStartPattern().Matches(text))
-			{
-				var className = classes.Cast<Match>().LastOrDefault(match => match.Index < action.Index)
-					?.Groups["class"].Value;
-				if (className is null || !classRoutes.TryGetValue(className, out var baseRoute)) continue;
-
-				var parameters = ReadBalancedParameters(text, action.Index + action.Length);
-				foreach (Match httpAttribute in HttpAttributePattern().Matches(action.Groups["attrs"].Value))
-				{
-					var route = CombineRoute(baseRoute, httpAttribute.Groups["route"].Value);
-					var returnType = NormalizeSignaturePart(action.Groups["return"].Value);
-					endpoints.Add(
-						$"{httpAttribute.Groups["verb"].Value.ToUpperInvariant()} /{route} => {className}.{action.Groups["method"].Value} : {returnType} ({parameters})");
-				}
-			}
-		}
-
-		return endpoints
-			.OrderBy(x => x, StringComparer.Ordinal)
-			.ToList();
-	}
-
-	private static Dictionary<string, string> GetClassRoutes(IEnumerable<string> files)
-	{
-		var routes = new Dictionary<string, string>(StringComparer.Ordinal);
-
-		foreach (var file in files)
+			var source = parameter.BindingInfo?.BindingSource?.Id;
+			var name = parameter.BindingInfo?.BinderModelName ?? parameter.Name;
+			var info = parameter.ParameterInfo;
+			var defaultValue = info.HasDefaultValue
+				? "=" + Convert.ToString(info.DefaultValue ?? "null", CultureInfo.InvariantCulture)
+				: string.Empty;
+			return $"{source}:{name} {parameter.ParameterType}{defaultValue}";
+		});
+		var signature = $"{action.ControllerTypeInfo.Name}.{action.MethodInfo.Name} : {action.MethodInfo.ReturnType} ({string.Join(", ", parameters)})";
+		foreach (var verb in verbs)
 		{
-			var text = File.ReadAllText(file);
-			foreach (Match match in ClassRoutePattern().Matches(text))
-			{
-				var className = match.Groups["class"].Value;
-				var route = match.Groups["route"];
-				if (route.Success)
-				{
-					routes[className] = route.Value;
-					continue;
-				}
-
-				var constant = match.Groups["constant"].Value;
-				var declaration = Regex.Match(text, $@"\bconst\s+string\s+{constant}\s*=\s*""(?<route>[^""]+)""");
-				if (!declaration.Success) throw new InvalidOperationException($"Could not resolve {className}.{constant}.");
-				routes[className] = declaration.Groups["route"].Value;
-			}
+			yield return $"{verb} /{route} => {signature}";
 		}
-
-		return routes;
-	}
-
-	private static string CombineRoute(string baseRoute, string actionRoute) =>
-		actionRoute.StartsWith("~/", StringComparison.Ordinal) ? actionRoute[2..].TrimEnd('/') :
-		actionRoute.StartsWith('/') ? actionRoute.Trim('/') :
-		$"{baseRoute.Trim('/')}/{actionRoute}".TrimEnd('/');
-
-	private static string NormalizeSignaturePart(string value) =>
-		Regex.Replace(value, @"\s+", " ", RegexOptions.CultureInvariant).Trim();
-
-	private static string ReadBalancedParameters(string text, int parameterStart)
-	{
-		var depth = 1;
-		for (var index = parameterStart; index < text.Length; index++)
-		{
-			depth += text[index] switch
-			{
-				'(' => 1,
-				')' => -1,
-				_ => 0
-			};
-
-			if (depth == 0)
-			{
-				return NormalizeSignaturePart(text[parameterStart..index]);
-			}
-		}
-
-		throw new InvalidOperationException("Could not read a balanced controller action parameter list.");
 	}
 
 	private static bool HasPermissionAttributeForMethod(
@@ -357,21 +303,6 @@ public class HrEndpointContractSnapshotGuard_Tests
 				$@"\A\s*await CheckTypePermissionAsync\(policyType,\s*ShikshaMitraSubmodulePermissions\.HR\.Policies\.{permission},\s*ShikshaMitraSubmodulePermissions\.HR\.LeaveManagement_SettingLeavePolicy\.{leavePermission}\);") &&
 			text.Contains("AuthorizationService.CheckAsync(HrPolicyVersionProjection.NormalizePolicyType(policyType) == \"leave\" ? leave : existing)", StringComparison.Ordinal);
 	}
-
-	private static Regex ClassRoutePattern() =>
-		new(
-			@"\[Route\((?:""(?<route>[^""]+)""|[A-Za-z_][A-Za-z0-9_]*\.(?<constant>[A-Za-z_][A-Za-z0-9_]*))\)\][\s\S]*?class\s+(?<class>[A-Za-z_][A-Za-z0-9_]*)",
-			RegexOptions.CultureInvariant);
-
-	private static Regex ActionStartPattern() =>
-		new(
-			@"(?s)(?<attrs>(?:\s*\[[^\]]+\]\s*)+)\s*public\s+(?:virtual\s+)?(?:async\s+)?(?<return>[^{;=]+?)\s+(?<method>[A-Za-z_][A-Za-z0-9_]*)\s*\(",
-			RegexOptions.CultureInvariant);
-
-	private static Regex HttpAttributePattern() =>
-		new(
-			@"\[Http(?<verb>Get|Post|Put|Delete|Patch)(?:\(""(?<route>[^""]*)""\))?",
-			RegexOptions.CultureInvariant);
 
 	private static string FindRepositoryRoot([CallerFilePath] string sourceFilePath = "")
 	{

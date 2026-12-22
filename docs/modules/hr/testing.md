@@ -73,8 +73,12 @@ git diff --check
 Run `AttendanceRegisterBulkAdjustRequestValidator_Tests`, `AttendanceRegisterApi_Tests`, `TakeAttendanceApi_Tests` and `AttendanceImportLogsApi_Tests` together for attendance corrections.
 Verify that missing status cannot mark unrecorded staff present and that explicit punch preservation still accepts a remarks-only change.
 For imported punches, verify that edits outside the school date fail without altering either punch.
-The HR contract snapshot covers the three half-day previews, the self-service effective policy, payroll earning options and the grouped register's optional day details.
-Review each changed signature before updating its fingerprint.
+The [HR contract snapshot](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/HrEndpointContractSnapshotGuard_Tests.cs) reads effective MVC routes from the HTTP test host, including action-only routes and aliases.
+Review the HTTP methods, paths, parameter bindings and return types before updating its count or fingerprint.
+Keep internal HR application services out of MVC discovery with `[RemoteService(false)]` so callers must use the controller and its permission checks.
+Test success with a seeded target and verify persisted state after writes.
+For rejected requests assert the status and business error code or validation field.
+When a foreign record may be concealed, require 403 or 404 with no record payload and verify that rejected writes left the original unchanged.
 For salary slip tests that build payroll previews, create a synthetic tenant with a school address and configure payslip settings before seeding the payroll policy.
 The preview checks the tenant record even when a test only reads a draft.
 

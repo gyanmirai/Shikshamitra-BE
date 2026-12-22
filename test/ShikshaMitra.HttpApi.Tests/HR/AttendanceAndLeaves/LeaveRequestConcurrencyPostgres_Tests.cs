@@ -83,7 +83,7 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			using var otherTenant = Factory.CreateClient();
 			otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
 			using var foreign = await otherTenant.GetAsync(url);
-			foreign.StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden);
+			await foreign.ShouldDenyWithoutDataAsync("remainingDays");
 
 			var manager = await EmployeeTestHelper.CreateEmployeeAsync(Client, "LeaveManager");
 			var actor = CreateClientAs(manager.UserId!.Value);

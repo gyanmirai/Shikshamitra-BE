@@ -224,10 +224,7 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{Guid.NewGuid()}/status", request, JsonOptions);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -434,12 +431,12 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "StatusBad");
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/personal-info");
 		var request = new EmployeeStatusUpdateRequest { EmployeeStatusType = 99, Remarks = "Invalid" };
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/status", request, JsonOptions);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("employeeStatusType", "effectiveDate");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/personal-info")).ShouldBe(before);
 	}
 
 	#endregion

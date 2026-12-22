@@ -133,101 +133,83 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Hr_Mirror_Automated_Runs_List()
 	{
-		var response = await Client.GetAsync($"{HrAutomatedRunsUrl}?skipCount=0&maxResultCount=20");
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden);
-		if (response.StatusCode == HttpStatusCode.OK)
-		{
-			var body = await response.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
-			body.ShouldNotBeNull();
-		}
+		var (id, fileName) = await CreateConfirmedImportAsync();
+		var run = await GetRunAsync(fileName);
+		run.Id.ShouldBe(id);
+		run.FileName.ShouldBe(fileName);
+		run.ProcessedRows.ShouldBe(1);
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Lock_And_Unlock_Automated_Run_Idempotently()
 	{
-		var listResponse = await Client.GetAsync($"{HrAutomatedRunsUrl}?skipCount=0&maxResultCount=5");
-		listResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden);
-		if (listResponse.StatusCode != HttpStatusCode.OK)
+		var (id, fileName) = await CreateConfirmedImportAsync();
+		var url = $"{HrAutomatedRunsUrl}/{id}/lock";
+		(await GetRunAsync(fileName)).IsBatchLocked.ShouldBeFalse();
+		foreach (var locked in new[] { true, true, false, false })
 		{
-			return;
+			using var response = locked ? await Client.PostAsync(url, null) : await Client.DeleteAsync(url);
+			response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+			var run = await GetRunAsync(fileName);
+			run.Id.ShouldBe(id);
+			run.IsBatchLocked.ShouldBe(locked);
 		}
+	}
 
-		var list = await listResponse.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
-		list.ShouldNotBeNull();
-		if (list.Items.Count == 0)
-		{
-			return;
-		}
+	private async Task<(Guid Id, string FileName)> CreateConfirmedImportAsync()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await CreateImportEmployeeAsync("SyntheticRun");
+		var fileName = $"run-{Guid.NewGuid():N}.csv";
+		using var upload = BuildCsvUploadWithFileName(fileName,
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+		return (await UploadConfirmAndFindImportAsync(fileName, upload), fileName);
+	}
 
-		var batchId = list.Items[0].Id;
-		var lockResponse = await Client.PostAsync($"{HrAutomatedRunsUrl}/{batchId}/lock", null);
-		lockResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.NoContent, HttpStatusCode.Forbidden);
-		if (lockResponse.StatusCode == HttpStatusCode.NoContent)
-		{
-			var secondLockResponse = await Client.PostAsync($"{HrAutomatedRunsUrl}/{batchId}/lock", null);
-			secondLockResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-
-			var unlockResponse = await Client.DeleteAsync($"{HrAutomatedRunsUrl}/{batchId}/lock");
-			unlockResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-
-			var secondUnlockResponse = await Client.DeleteAsync($"{HrAutomatedRunsUrl}/{batchId}/lock");
-			secondUnlockResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-		}
+	private async Task<AttendanceImportLogListItemDto> GetRunAsync(string fileName)
+	{
+		using var response = await Client.GetAsync($"{HrAutomatedRunsUrl}?search={fileName}&skipCount=0&maxResultCount=20");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var page = await response.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
+		return page!.Items.ShouldHaveSingleItem();
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Get_Attendance_Import_Logs_List()
 	{
-		var employee = await CreateImportEmployeeAsync("ImportLogList");
-		using var upload = BuildCsvUpload(
-			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
-
-		var previewResponse = await Client.PostAsync($"{AttendanceImportUrl}/preview", upload);
-		previewResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-		var listResponse = await Client.GetAsync($"{PayrollImportLogsUrl}?skipCount=0&maxResultCount=20");
-		listResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden);
-		if (listResponse.StatusCode == HttpStatusCode.OK)
-		{
-			var body = await listResponse.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
-			body.ShouldNotBeNull();
-			body.Items.Count.ShouldBeGreaterThan(0);
-			if (body.Items.Count > 0)
-			{
-				Enum.IsDefined(typeof(AttendanceImportLogStatus), body.Items[0].Status).ShouldBeTrue();
-				Enum.IsDefined(typeof(AttendanceImportRunSource), body.Items[0].RunSource).ShouldBeTrue();
-			}
-
-			var rawJson = await listResponse.Content.ReadAsStringAsync();
-			using var doc = JsonDocument.Parse(rawJson);
-			var items = doc.RootElement.GetProperty("items");
-			if (items.ValueKind == JsonValueKind.Array && items.GetArrayLength() > 0)
-			{
-				items[0].GetProperty("status").ValueKind.ShouldBe(JsonValueKind.Number);
-				items[0].GetProperty("runSource").ValueKind.ShouldBe(JsonValueKind.Number);
-			}
-		}
+		var (id, fileName) = await CreateConfirmedImportAsync();
+		using var response = await Client.GetAsync($"{PayrollImportLogsUrl}?search={fileName}&skipCount=0&maxResultCount=20");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var body = await response.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
+		var item = body!.Items.ShouldHaveSingleItem();
+		item.Id.ShouldBe(id);
+		Enum.IsDefined(item.Status).ShouldBeTrue();
+		item.RunSource.ShouldBe(AttendanceImportRunSource.FileUpload);
+		using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+		var row = doc.RootElement.GetProperty("items")[0];
+		row.GetProperty("status").ValueKind.ShouldBe(JsonValueKind.Number);
+		row.GetProperty("runSource").ValueKind.ShouldBe(JsonValueKind.Number);
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Filter_By_Normalized_Payroll_Month_Formats()
 	{
-		var listByInternal = await Client.GetAsync($"{PayrollImportLogsUrl}?payrollMonth=2026-04&skipCount=0&maxResultCount=20");
-		listByInternal.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.BadRequest);
-		if (listByInternal.StatusCode == HttpStatusCode.OK)
+		var (id, fileName) = await CreateConfirmedImportAsync();
+		foreach (var month in new[] { "2026-04", "APRIL-2026" })
 		{
-			var listByApi = await Client.GetAsync($"{PayrollImportLogsUrl}?payrollMonth=APRIL-2026&skipCount=0&maxResultCount=20");
-			listByApi.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-			var byInternal = await listByInternal.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
-			var byApi = await listByApi.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
-			byInternal.ShouldNotBeNull();
-			byApi.ShouldNotBeNull();
-			byInternal.TotalCount.ShouldBe(byApi.TotalCount);
+			using var response = await Client.GetAsync(
+				$"{PayrollImportLogsUrl}?search={fileName}&payrollMonth={month}&skipCount=0&maxResultCount=20");
+			response.StatusCode.ShouldBe(HttpStatusCode.OK);
+			var page = await response.Content.ReadFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(JsonOptions);
+			page!.TotalCount.ShouldBe(1);
+			page.Items.ShouldHaveSingleItem().Id.ShouldBe(id);
 		}
+		var excluded = await Client.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
+			$"{PayrollImportLogsUrl}?search={fileName}&payrollMonth=2026-05", JsonOptions);
+		excluded!.TotalCount.ShouldBe(0);
 	}
 
 	[Fact]
@@ -235,7 +217,7 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reject_Invalid_Payroll_Month_Filter()
 	{
 		var response = await Client.GetAsync($"{PayrollImportLogsUrl}?payrollMonth=NOT-A-MONTH");
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
+		await response.ShouldRejectAsync("HR:Payroll:030005");
 	}
 
 	[Fact]
@@ -351,7 +333,7 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
 
 		var response = await Client.GetAsync($"{HrAutomatedRunsUrl}/{importId}/download-error-report");
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
+		await response.ShouldRejectAsync("HR:Leave:020207");
 	}
 
 	[Fact]
@@ -719,15 +701,16 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reject_Multi_Month_Import_File()
 	{
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportLogMultiMonth");
-		using var upload = BuildCsvUpload(
+		var fileName = $"mixed-{Guid.NewGuid():N}.csv";
+		using var upload = BuildCsvUploadWithFileName(fileName,
 			$"11-04-2026,{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}",
 			$"12-05-2026,{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
 
 		var response = await Client.PostAsync($"{AttendanceImportUrl}/preview", upload);
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectAsync("HR:Leave:020210");
+		var page = await Client.GetFromJsonAsync<PagedResultDto<AttendanceImportLogListItemDto>>(
+			$"{PayrollImportLogsUrl}?search={fileName}", JsonOptions);
+		page!.TotalCount.ShouldBe(0);
 	}
 
 	private async Task<PersonalInfoResponse> CreateImportEmployeeAsync(string name)

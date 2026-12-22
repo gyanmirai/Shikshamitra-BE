@@ -101,12 +101,15 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 	{
 		using var creator = await CreateScopedTeacherAsync();
 		var employeeId = await CreateUnassignedEmployeeAsync(creator);
-		creator.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
 		var url = $"/api/employees/{employeeId}/family-info";
-
-		(await creator.PutAsJsonAsync(url, FamilyRequest(), JsonOptions)).StatusCode
-			.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden);
-		(await creator.GetAsync(url)).StatusCode.ShouldBeOneOf(HttpStatusCode.NotFound, HttpStatusCode.Forbidden);
+		var before = await creator.GetStringAsync(url);
+		creator.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+		using var write = await creator.PutAsJsonAsync(url, FamilyRequest(), JsonOptions);
+		await write.ShouldDenyWithoutDataAsync("fatherDetails");
+		using var read = await creator.GetAsync(url);
+		await read.ShouldDenyWithoutDataAsync("fatherDetails");
+		creator.DefaultRequestHeaders.Remove(TestAuthHandler.TestTenantIdHeader);
+		(await creator.GetStringAsync(url)).ShouldBe(before);
 	}
 
 	[Fact]

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
@@ -47,9 +48,15 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 	public async Task History_Should_Show_Approved_Future_Half_Day_Leave_And_Count_Half_A_Day()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		var date = EmployeeTestHelper.SchoolToday.AddDays(2);
+		var today = EmployeeTestHelper.SchoolToday;
 		var employee = await CreateActiveEmployeeAsync($"FutureHalfDay{Guid.NewGuid():N}",
-			dateOfJoining: date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+			dateOfJoining: today.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		// A fixed offset from today can land on Christmas or an extended school break.
+		var upcoming = await Client.GetFromJsonAsync<AttendanceEmployeeWiseResponse>(
+			$"/api/attendance-tracking/employee-wise?employeeId={employee.Id:D}&startDate={today.AddDays(1):dd-MM-yyyy}&endDate={today.AddDays(45):dd-MM-yyyy}&page=1&pageSize=50", JsonOptions);
+		var workingDay = upcoming!.Items.First(row => row.Status == AttendanceTrackingStatus.NotMarked);
+		var date = DateOnly.FromDateTime(DateTimeOffset.Parse(workingDay.Date, CultureInfo.InvariantCulture).Date);
+		date.ShouldBeGreaterThan(today);
 		await InsertLeaveForAttendanceAsync(employee.Id, date, date, EmployeeLeaveStatusType.Approved, halfDay: true);
 		var result = await Client.GetFromJsonAsync<AttendanceEmployeeWiseResponse>(
 			$"/api/attendance-tracking/employee-wise?employeeId={employee.Id:D}&startDate={date:dd-MM-yyyy}&endDate={date:dd-MM-yyyy}&page=1&pageSize=10", JsonOptions);
@@ -682,26 +689,19 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Get_Day_Without_EducationMediumStageId()
 	{
-		var response = await Client.GetAsync($"{BaseUrl}/day?attendanceDate=11-04-2026&skipCount=0&maxResultCount=20");
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden);
-		if (response.StatusCode != HttpStatusCode.OK)
-		{
-			return;
-		}
-
-		var json = await response.Content.ReadAsStringAsync();
-		using var doc = JsonDocument.Parse(json);
-		doc.RootElement.TryGetProperty("items", out var itemsElement).ShouldBeTrue();
-		itemsElement.ValueKind.ShouldBe(JsonValueKind.Array);
-		if (itemsElement.GetArrayLength() > 0)
-		{
-			var first = itemsElement[0];
-			first.TryGetProperty("shiftStartTime", out _).ShouldBeTrue();
-			first.TryGetProperty("shiftEndTime", out _).ShouldBeTrue();
-			first.TryGetProperty("shiftName", out _).ShouldBeTrue();
-			first.TryGetProperty("status", out var status).ShouldBeTrue();
-			status.ValueKind.ShouldBe(JsonValueKind.Number);
-		}
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveEmployeeAsync($"Roster{Guid.NewGuid():N}", date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		using var response = await Client.GetAsync(
+			$"{BaseUrl}/day?attendanceDate={date:yyyy-MM-dd}&search={employee.EmployeeCode}&skipCount=0&maxResultCount=20");
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+		var row = doc.RootElement.GetProperty("items").EnumerateArray().Single();
+		row.GetProperty("employeeId").GetGuid().ShouldBe(employee.Id);
+		row.TryGetProperty("shiftStartTime", out _).ShouldBeTrue();
+		row.TryGetProperty("shiftEndTime", out _).ShouldBeTrue();
+		row.TryGetProperty("shiftName", out _).ShouldBeTrue();
+		row.GetProperty("status").ValueKind.ShouldBe(JsonValueKind.Number);
 	}
 
 	[Fact]
@@ -724,11 +724,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 
 		var response = await Client.GetAsync(
 			$"{BaseUrl}/day?attendanceDate=15-04-2026&skipCount=0&maxResultCount=20&search={Uri.EscapeDataString(uniqueName)}");
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden);
-		if (response.StatusCode != HttpStatusCode.OK)
-		{
-			return;
-		}
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var payload = await response.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions)
 			?? throw new InvalidOperationException("Failed to deserialize day attendance response");
@@ -757,11 +753,7 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		var historicalDate = DateTime.UtcNow.AddDays(-1).ToString("dd-MM-yyyy");
 		var response = await Client.GetAsync(
 			$"{BaseUrl}/day?attendanceDate={historicalDate}&skipCount=0&maxResultCount=20&search={Uri.EscapeDataString(created.FirstName)}");
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Forbidden);
-		if (response.StatusCode != HttpStatusCode.OK)
-		{
-			return;
-		}
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var payload = await response.Content.ReadFromJsonAsync<TakeAttendanceDayResponse>(JsonOptions)
 			?? throw new InvalidOperationException("Failed to deserialize day attendance response");
@@ -863,7 +855,13 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		};
 
 		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", request, JsonOptions);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
+		await response.ShouldRejectAsync("HR:Attendance:020309");
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var attendance = scope.ServiceProvider.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
+		(await attendance.AnyAsync(row => row.EmployeeId == created.Id)).ShouldBeFalse();
+		await unit.CompleteAsync();
 	}
 
 	[Fact]
@@ -1174,18 +1172,15 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Lock_And_Unlock_Day_Without_EducationMediumStageId()
 	{
-		var lockResponse = await Client.PostAsync($"{BaseUrl}/day/lock?attendanceDate=11-04-2026", null);
-		lockResponse.StatusCode.ShouldBeOneOf(HttpStatusCode.NoContent, HttpStatusCode.Forbidden, HttpStatusCode.InternalServerError);
-		if (lockResponse.StatusCode == HttpStatusCode.NoContent)
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		const string url = $"{BaseUrl}/day/lock?attendanceDate=11-04-2026";
+		foreach (var locked in new[] { true, true, false, false })
 		{
-			var secondLock = await Client.PostAsync($"{BaseUrl}/day/lock?attendanceDate=11-04-2026", null);
-			secondLock.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-
-			var unlockResponse = await Client.DeleteAsync($"{BaseUrl}/day/lock?attendanceDate=11-04-2026");
-			unlockResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
-
-			var secondUnlock = await Client.DeleteAsync($"{BaseUrl}/day/lock?attendanceDate=11-04-2026");
-			secondUnlock.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+			using var response = locked ? await Client.PostAsync(url, null) : await Client.DeleteAsync(url);
+			response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+			var day = await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(
+				$"{BaseUrl}/day?attendanceDate=11-04-2026", JsonOptions);
+			day!.IsDayLocked.ShouldBe(locked);
 		}
 	}
 
@@ -1193,23 +1188,19 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task SaveDay_Should_Not_Require_EducationMediumStageId_In_Request()
 	{
-		var request = new TakeAttendanceSaveInput
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveEmployeeAsync($"WithoutStage{Guid.NewGuid():N}", date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		await AssignCaptureModePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		using var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new
 		{
-			AttendanceDate = "11-04-2026",
-			Entries = []
-		};
-
-		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", request, JsonOptions);
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden,
-			HttpStatusCode.InternalServerError);
-
-		if (response.StatusCode == HttpStatusCode.BadRequest)
-		{
-			var payload = await response.Content.ReadAsStringAsync();
-			payload.Contains("educationMediumStageId", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
-		}
+			attendanceDate = date.ToString("yyyy-MM-dd"),
+			entries = new[] { new { employeeId = employee.Id, statusWire = "PRESENT" } }
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var attendance = await GetAttendanceAsync(employee.Id, date);
+		attendance.StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+		attendance.Source.ShouldBe(AttendanceRecordSource.Manual);
 	}
 
 	[Fact]
@@ -1267,15 +1258,12 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 		};
 
 		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", request, JsonOptions);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
+		await response.ShouldRejectAsync("HR:Attendance:020308");
 
-		if (response.StatusCode == HttpStatusCode.BadRequest)
-		{
-			var payload = await response.Content.ReadAsStringAsync();
-			using var doc = JsonDocument.Parse(payload);
-			doc.RootElement.GetProperty("status").GetInt32().ShouldBe(400);
-			doc.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace();
-		}
+		var payload = await response.Content.ReadAsStringAsync();
+		using var doc = JsonDocument.Parse(payload);
+		doc.RootElement.GetProperty("status").GetInt32().ShouldBe(400);
+		doc.RootElement.GetProperty("title").GetString().ShouldNotBeNullOrWhiteSpace();
 	}
 
 	private async Task<PersonalInfoResponse> CreateActiveEmployeeAsync(string name, DateTime dateOfJoining)

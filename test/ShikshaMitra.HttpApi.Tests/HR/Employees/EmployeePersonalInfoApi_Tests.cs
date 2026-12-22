@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
+using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Constants.Permissions;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Employees.PersonalInfo;
@@ -15,6 +16,8 @@ using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
+using Volo.Abp.Identity;
+using Volo.Abp.MultiTenancy;
 using Xunit;
 
 namespace ShikshaMitra.HR.Employees;
@@ -24,6 +27,15 @@ namespace ShikshaMitra.HR.Employees;
 public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 {
 	private const string BaseUrl = "/api/employees";
+
+	private async Task<(long Staff, long Accounts)> CountStaffAndAccountsAsync()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		return (await services.GetRequiredService<IEmployeeRepository>().GetCountAsync(),
+			await services.GetRequiredService<IIdentityUserRepository>().GetCountAsync());
+	}
 
 	public EmployeePersonalInfoApi_Tests(ShikshaMitraApiTestFactory factory)
 		: base(factory)
@@ -130,7 +142,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		content.Add(new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json"), "data");
 
 		var create = await Client.PostAsync($"{BaseUrl}/personal-info", content);
-		create.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.Created);
+		create.StatusCode.ShouldBe(HttpStatusCode.OK);
 		var created = (await create.Content.ReadFromJsonAsync<PersonalInfoResponse>(JsonOptions))!;
 		created.Dob.ShouldBe(new DateTime(1974, 6, 12));
 		created.Doj.ShouldBe(new DateTime(2024, 6, 1));
@@ -408,7 +420,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{created.Id}/personal-info", updateRequest, JsonOptions);
 
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
+		await response.ShouldRejectAsync(HRErrorCodes.EmployeeEmailCannotBeChanged);
 		var responseBody = await response.Content.ReadAsStringAsync();
 		responseBody.ShouldContain(HRErrorCodes.EmployeeEmailCannotBeChanged);
 		responseBody.ShouldContain("Use the controlled account email change to update a staff member's email.");
@@ -527,7 +539,7 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}/personal-info");
 
-		response.StatusCode.ShouldNotBe(HttpStatusCode.Unauthorized);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -537,11 +549,11 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		using var content = new MultipartFormDataContent();
 		content.Add(new StringContent("{ not valid json !!!"), "data");
 
+		var before = await CountStaffAndAccountsAsync();
 		var response = await Client.PostAsync($"{BaseUrl}/personal-info", content);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("data");
+		(await CountStaffAndAccountsAsync()).ShouldBe(before);
 	}
 
 	[Fact]
@@ -560,11 +572,11 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		using var content = new MultipartFormDataContent();
 		content.Add(new StringContent(jsonData), "data");
 
+		var before = await CountStaffAndAccountsAsync();
 		var response = await Client.PostAsync($"{BaseUrl}/personal-info", content);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("firstName", "lastName", "mobileNo", "dateOfJoining", "roleId", "castType", "familyCaste", "email", "panNo", "adharNo", "initialWorkShiftAssignment");
+		(await CountStaffAndAccountsAsync()).ShouldBe(before);
 	}
 
 	[Fact]
@@ -579,11 +591,11 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		using var content = new MultipartFormDataContent();
 		content.Add(new StringContent(jsonData), "data");
 
+		var before = await CountStaffAndAccountsAsync();
 		var response = await Client.PostAsync($"{BaseUrl}/personal-info", content);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("mobileNo");
+		(await CountStaffAndAccountsAsync()).ShouldBe(before);
 	}
 
 	[Fact]
@@ -598,31 +610,35 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 		using var content = new MultipartFormDataContent();
 		content.Add(new StringContent(jsonData), "data");
 
+		var before = await CountStaffAndAccountsAsync();
 		var response = await Client.PostAsync($"{BaseUrl}/personal-info", content);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("secondaryMobileNo");
+		(await CountStaffAndAccountsAsync()).ShouldBe(before);
 	}
 
-	[Fact]
+	[Theory]
+	[InlineData(true, false)]
+	[InlineData(false, true)]
+	[InlineData(true, true)]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Fail_With_Invalid_Pan_And_Adhar()
+	public async Task Should_Fail_With_Invalid_Pan_And_Adhar(bool invalidPan, bool invalidAdhar)
 	{
 		var request = EmployeeTestHelper.BuildPersonalInfoRequest("BadIdentity");
-		request.PanNo = "BADPAN";
-		request.AdharNo = "123";
+		if (invalidPan) request.PanNo = "BADPAN";
+		if (invalidAdhar) request.AdharNo = "123";
 
 		var jsonData = JsonSerializer.Serialize(request, JsonOptions);
 
 		using var content = new MultipartFormDataContent();
 		content.Add(new StringContent(jsonData), "data");
 
+		var before = await CountStaffAndAccountsAsync();
 		var response = await Client.PostAsync($"{BaseUrl}/personal-info", content);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync(invalidPan && invalidAdhar
+			? ["panNo", "adharNo"] : [invalidPan ? "panNo" : "adharNo"]);
+		(await CountStaffAndAccountsAsync()).ShouldBe(before);
 	}
 
 	[Fact]

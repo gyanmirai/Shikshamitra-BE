@@ -144,6 +144,9 @@ Organization assignment or any status transition ends this draft exception; norm
 Family reads and writes enforce employee access in the application service as well as the controller.
 Family PUT replaces all contacts and clears any omitted or null relation.
 Each supplied contact needs a nonblank name, otherwise the request fails with `HR:Employee:010020` and preserves every contact.
+Each entered country or state requires both a name of up to 128 characters and a code of up to three characters.
+Family locations may be omitted or have both fields blank.
+Onboarding finalization validates the selected family and additional details, including the 50-character second language limit, before creating staff.
 Work experience PUT replaces the full list, with `[]` clearing history.
 Each row requires organization (`mediumStageName`), designation and a start date.
 An optional end date can equal the start date and cannot precede it (`HR:Employee:010046`).

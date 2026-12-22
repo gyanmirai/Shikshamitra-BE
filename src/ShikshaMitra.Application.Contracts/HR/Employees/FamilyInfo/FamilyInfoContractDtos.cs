@@ -108,7 +108,9 @@ public class CountryInfoValidator : AbstractValidator<CountryInfo>
 	public CountryInfoValidator()
 	{
 		RuleFor(x => x.Name).MaximumLength(128);
-		RuleFor(x => x.IsoCode).MaximumLength(16);
+		RuleFor(x => x.IsoCode).MaximumLength(3);
+		RuleFor(x => x.Name).NotEmpty().When(x => !string.IsNullOrWhiteSpace(x.IsoCode));
+		RuleFor(x => x.IsoCode).NotEmpty().When(x => !string.IsNullOrWhiteSpace(x.Name));
 	}
 }
 
@@ -117,6 +119,8 @@ public class StateInfoValidator : AbstractValidator<StateInfo>
 	public StateInfoValidator()
 	{
 		RuleFor(x => x.Name).MaximumLength(128);
-		RuleFor(x => x.IsoCode).MaximumLength(16);
+		RuleFor(x => x.IsoCode).MaximumLength(3);
+		RuleFor(x => x.Name).NotEmpty().When(x => !string.IsNullOrWhiteSpace(x.IsoCode));
+		RuleFor(x => x.IsoCode).NotEmpty().When(x => !string.IsNullOrWhiteSpace(x.Name));
 	}
 }

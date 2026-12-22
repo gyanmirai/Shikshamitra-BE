@@ -128,6 +128,33 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 	}
 
 	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Unstorable_Personal_Locations_On_Create_And_Update(bool create)
+	{
+		var input = EmployeeTestHelper.BuildFullPersonalInfoRequest("Location");
+		input.Country!.IsoCode = "INDX";
+		input.State!.Name = new string('x', 129);
+		if (create)
+		{
+			using var content = new MultipartFormDataContent();
+			content.Add(new StringContent(JsonSerializer.Serialize(input, JsonOptions), Encoding.UTF8, "application/json"), "data");
+			using var rejected = await Client.PostAsync($"{BaseUrl}/personal-info", content);
+			await rejected.ShouldRejectFieldsAsync("Country.IsoCode", "State.Name");
+			return;
+		}
+
+		var saved = await EmployeeTestHelper.CreateEmployeeAsync(Client, "LocationSaved");
+		var path = $"{BaseUrl}/{saved.Id}/personal-info";
+		input.Email = saved.Email;
+		using var update = await Client.PutAsJsonAsync(path, input, JsonOptions);
+		await update.ShouldRejectFieldsAsync("Country.IsoCode", "State.Name");
+		var current = await GetAndReadAsync<PersonalInfoResponse>(path);
+		current.FirstName.ShouldBe(saved.FirstName);
+	}
+
+	[Theory]
 	[InlineData("1974-06-12", "2024-06-01")]
 	[InlineData("1974-06-12T00:00:00+05:30", "2024-06-01T00:00:00+05:30")]
 	[InlineData("1974-06-12T23:30:00-07:00", "2024-06-01T23:30:00-07:00")]

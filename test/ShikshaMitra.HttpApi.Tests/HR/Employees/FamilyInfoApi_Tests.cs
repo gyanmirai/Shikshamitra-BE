@@ -21,6 +21,45 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 
 	public FamilyInfoApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
+	[Theory]
+	[InlineData(true, "India", "INDX")]
+	[InlineData(false, "Gujarat", "GUJR")]
+	[InlineData(true, "India", null)]
+	[InlineData(false, null, "GJ")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Unstorable_Location_Before_Replacing_Family(
+		bool country, string? name, string? code)
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "FamGeo");
+		var path = $"{BaseUrl}/{id}/family-info";
+		var request = new FamilyInfoRequest
+		{
+			FatherDetails = new FamilyMemberInfo { Name = "Saved" },
+			MotherDetails = new FamilyMemberInfo
+			{
+				Name = "Mother",
+				Country = new CountryInfo { Name = "India", IsoCode = "IND" },
+				State = new StateInfo { Name = "Gujarat", IsoCode = "GJ" }
+			}
+		};
+		using var initial = await Client.PutAsJsonAsync(path, request, JsonOptions);
+		initial.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		request.FatherDetails.Name = "Changed";
+		if (country)
+			request.MotherDetails.Country = new CountryInfo { Name = name, IsoCode = code };
+		else
+			request.MotherDetails.State = new StateInfo { Name = name, IsoCode = code };
+
+		using var rejected = await Client.PutAsJsonAsync(path, request, JsonOptions);
+		var location = country ? "Country" : "State";
+		var field = name == null ? "Name" : "IsoCode";
+		await rejected.ShouldRejectFieldsAsync($"MotherDetails.{location}.{field}");
+		var saved = await GetAndReadAsync<FamilyInfoResponse>(path);
+		saved.FatherDetails!.Name.ShouldBe("Saved");
+		saved.MotherDetails!.Country!.IsoCode.ShouldBe("IND");
+		saved.MotherDetails.State!.IsoCode.ShouldBe("GJ");
+	}
+
 	#region Tier 0 — Critical
 
 	[Fact]

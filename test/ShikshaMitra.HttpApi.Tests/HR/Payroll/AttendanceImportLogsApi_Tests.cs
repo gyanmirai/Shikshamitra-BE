@@ -425,6 +425,37 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 		saveResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}
 
+	[Theory]
+	[InlineData("-01:00")]
+	[InlineData("1.01:00:00")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Import_log_rejects_durations_without_changing_the_row(string duration)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await CreateImportEmployeeAsync("InvalidDuration");
+		var fileName = $"bad-time-{Guid.NewGuid():N}.csv";
+		using var upload = BuildCsvUploadWithFileName(fileName,
+			$"{ImportDate:dd-MM-yyyy},{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}");
+		var importId = await UploadConfirmAndFindImportAsync(fileName, upload);
+		var row = (await GetRowsAsync(importId)).Items.Single();
+
+		using var response = await Client.PostAsJsonAsync($"{HrAutomatedRunsUrl}/{importId}/rows/save", new AttendanceImportRowsSaveInput
+		{
+			Entries =
+			[
+				new AttendanceImportRowsSaveEntryDto
+				{
+					RowId = row.Id, EmployeeId = row.EmployeeId, AttendanceDate = row.AttendanceDate,
+					StatusWire = "Present", InTime = duration, OutTime = "17:30"
+				}
+			]
+		}, JsonOptions);
+		await response.ShouldRejectAsync("HR:Leave:020216");
+		var unchanged = (await GetRowsAsync(importId)).Items.Single();
+		unchanged.TimeIn.ShouldBe(row.TimeIn);
+		unchanged.TimeOut.ShouldBe(row.TimeOut);
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Preserve_Import_Row_Time_Values_When_Saving_Unchanged_Present_Row()

@@ -648,9 +648,11 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		item.IssueCodes.ShouldNotContain(IssueCodes.PayrollPolicyConfiguration);
 	}
 
-	[PayrollWorkflowPostgresFact]
+	[PayrollWorkflowPostgresTheory]
+	[InlineData("07:00", "19:00")]
+	[InlineData("2026-06-10T07:00:00+05:30", "2026-06-10T19:00:00+05:30")]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Payroll_Register_And_Payslip_Should_Include_Overtime_Earning()
+	public async Task Payroll_Register_And_Payslip_Should_Include_Overtime_Earning(string arrival, string departure)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await PayrollTestHelper.SetSchoolProfileForTestAsync(Factory, "Synthetic Payroll Test School", "Synthetic Test Road, Ahmedabad, Gujarat");
@@ -694,8 +696,8 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 						{
 							EmployeeId = employee.Id,
 							StatusWire = "PRESENT",
-							InTime = "07:00",
-							OutTime = "19:00",
+							InTime = arrival,
+							OutTime = departure,
 							Remarks = "Payroll overtime regression"
 						}
 					]

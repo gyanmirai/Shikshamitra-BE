@@ -1,6 +1,7 @@
 using System;
 using ShikshaMitra.HR.Payroll.AttendanceImports;
 using Shouldly;
+using Volo.Abp;
 using Xunit;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
@@ -28,6 +29,17 @@ public class AttendanceImportClockParsing_Tests
 		var arrival = AttendanceImportCellParser.CombineDateAndTime(AttendanceDate, new TimeSpan(8, 35, 0));
 		arrival.ShouldBe(LegacyArrival);
 		arrival.Offset.ShouldBe(TimeSpan.Zero);
+	}
+
+	[Theory]
+	[InlineData("-01:00")]
+	[InlineData("1.01:00:00")]
+	public void Integration_and_log_import_reject_durations_as_business_errors(string value)
+	{
+		Should.Throw<BusinessException>(() => AttendanceIntegrationRunParsing.NormalizeNullableOffset(value, AttendanceDate))
+			.Code.ShouldBe(HRErrorCodes.AttendancePolicyEvaluationInvalidPunches);
+		Should.Throw<BusinessException>(() => AttendanceImportSaveEntryParsing.NormalizeTimeForSave(value, AttendanceDate))
+			.Code.ShouldBe(HRErrorCodes.AttendanceImportRowMismatch);
 	}
 
 	[Theory]

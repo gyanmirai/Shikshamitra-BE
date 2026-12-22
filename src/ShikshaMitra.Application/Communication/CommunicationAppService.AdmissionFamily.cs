@@ -115,7 +115,10 @@ public partial class CommunicationAppService
 		if (!IsAdmissionFamilyCampaign(campaign.SourceEntityType)) return null;
 		if (campaign.TenantId != CurrentTenant.Id || campaign.SourceModule != CommunicationSourceModule.Student || campaign.SourceEntityId is not Guid applicationId)
 			throw new EntityNotFoundException(typeof(CommunicationCampaign), campaign.Id);
-		return await LazyServiceProvider.LazyGetRequiredService<AdmissionParentRegistrationAccess>().StaffAsync(applicationId, write);
+		var application = await LazyServiceProvider.LazyGetRequiredService<AdmissionParentRegistrationAccess>().StaffAsync(applicationId, write);
+		if (write && campaign.SourceEntityType == DecisionSource)
+			throw new BusinessException("Communication:IntegrationCampaignReadOnly");
+		return application;
 	}
 
 	private async Task<IQueryable<CommunicationCampaign>> ApplyFamilyCampaignScopeAsync(IQueryable<CommunicationCampaign> query)

@@ -110,7 +110,7 @@ public class CreateAdmissionInquiryDto
 	public string? Email { get; set; }
 	[Required, StringLength(16, MinimumLength = 2)]
 	public string PreferredLanguageCode { get; set; } = "en";
-	public AdmissionInquirySource Source { get; set; }
+	public AdmissionInquirySource Source { get; set; } = AdmissionInquirySource.WalkIn;
 	public string? SourceDetail { get; set; }
 	public string GuardianFirstName { get; set; } = string.Empty;
 	public string? GuardianLastName { get; set; }

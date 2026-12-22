@@ -3,7 +3,6 @@ using System.Threading.Tasks;
 using ShikshaMitra.Communication;
 using Shouldly;
 using Volo.Abp;
-using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Xunit;
 
@@ -20,7 +19,6 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		var applicationId = fixture.Application.Id;
 		var family = GetRequiredService<IAdmissionFamilyNotificationAppService>();
 		var registration = await family.GetAsync(applicationId);
-		registration.CanPrepareDecision.ShouldBeFalse();
 		registration.CanPrepareDocumentReminder.ShouldBeTrue();
 		registration.DocumentReminderRecipient.ShouldBe("Mother Test");
 
@@ -32,63 +30,44 @@ public partial class AdmissionWorkflowRuntimeIntegration_Tests
 		(await family.PrepareDocumentReminderAsync(applicationId, reminderInput)).CampaignId.ShouldBe(reminder.CampaignId);
 		reminder.Body.ShouldNotContain(fixture.Token);
 
-		await WithUnitOfWorkAsync(async () =>
-		{
-			var applicant = await _applicantRepository.GetAsync(fixture.Application.ApplicantId);
-			applicant.SetProperty("AdmissionStudentField.Father.Name", "Father Test");
-			applicant.SetProperty("AdmissionStudentField.Father.Email", "father@example.test");
-			applicant.SetProperty(StudentFamilyContactSelection.SelectionKey, "father");
-			await _applicantRepository.UpdateAsync(applicant, true);
-			var application = await _applicationRepository.GetAsync(applicationId);
-			application.Submit();
-			application.Waitlist(TestUserId, "Internal decision rationale.");
-			await _applicationRepository.UpdateAsync(application, true);
-		});
-
-		var stale = await Should.ThrowAsync<BusinessException>(() => family.PrepareDecisionAsync(applicationId, new()
-		{
-			ConcurrencyStamp = registration.ConcurrencyStamp, IdempotencyKey = "prepare-stale-decision"
-		}));
-		stale.Code.ShouldBe(AdmissionParentRegistrationErrors.Conflict);
-		var waitlisted = await family.GetAsync(applicationId);
-		waitlisted.CanPrepareDecision.ShouldBeTrue();
-		waitlisted.DecisionRecipient.ShouldBe("Father Test");
-		waitlisted.DecisionCampaign.ShouldBeNull();
-		var decisionInput = new PrepareAdmissionFamilyNotificationDto
-		{
-			ConcurrencyStamp = waitlisted.ConcurrencyStamp, IdempotencyKey = "prepare-waitlist-decision"
-		};
-		var decision = await family.PrepareDecisionAsync(applicationId, decisionInput);
-		(await family.PrepareDecisionAsync(applicationId, decisionInput)).CampaignId.ShouldBe(decision.CampaignId);
-		decision.CampaignId.ShouldNotBe(reminder.CampaignId);
-		decision.Body.ShouldContain("waitlisted");
-		decision.Body.ShouldNotContain("Internal decision rationale.");
-
 		var communication = GetRequiredService<ICommunicationAppService>();
 		var attempts = GetRequiredService<IRepository<DeliveryAttempt, Guid>>();
-		foreach (var (draft, source, address) in new[]
+		var edit = await Should.ThrowAsync<BusinessException>(() => communication.UpdateCampaignAsync(reminder.CampaignId, new()
 		{
-			(reminder, AdmissionFamilyNotificationAppService.ReminderSource, "mother@example.test"),
-			(decision, AdmissionFamilyNotificationAppService.DecisionSource, "father@example.test")
-		})
+			Title = "Generic replacement", Body = "Generic replacement"
+		}));
+		edit.Code.ShouldBe("Communication:IntegrationCampaignReadOnly");
+		var stored = await communication.GetCampaignAsync(reminder.CampaignId);
+		stored.SourceEntityType.ShouldBe(AdmissionFamilyNotificationAppService.ReminderSource);
+		stored.SourceEntityId.ShouldBe(applicationId);
+		stored.Status.ShouldBe(CommunicationCampaignStatus.Draft);
+		stored.Body.ShouldBe(reminder.Body);
+		stored.LinkUrl.ShouldBeNull();
+		stored.PublishedAt.ShouldBeNull();
+		stored.Channels.ShouldHaveSingleItem().ShouldBe(CommunicationChannelType.Email);
+		var recipient = stored.AudienceDefinition.ExplicitRecipients.ShouldHaveSingleItem();
+		recipient.RecipientId.ShouldBe(fixture.Application.ApplicantId);
+		recipient.Email.ShouldBe("mother@example.test");
+		(await WithUnitOfWorkAsync(() => attempts.CountAsync(row => row.CampaignId == reminder.CampaignId))).ShouldBe(0);
+
+		// Previously prepared decision emails remain visible in history but cannot be sent or modified.
+		var legacyId = Guid.NewGuid();
+		await WithUnitOfWorkAsync(async () =>
 		{
-			var edit = await Should.ThrowAsync<BusinessException>(() => communication.UpdateCampaignAsync(draft.CampaignId, new()
+			var campaigns = GetRequiredService<IRepository<CommunicationCampaign, Guid>>();
+			var source = await campaigns.GetAsync(reminder.CampaignId);
+			await campaigns.InsertAsync(new CommunicationCampaign(legacyId, TestTenantId)
 			{
-				Title = "Generic replacement", Body = "Generic replacement"
-			}));
-			edit.Code.ShouldBe("Communication:IntegrationCampaignReadOnly");
-			var stored = await communication.GetCampaignAsync(draft.CampaignId);
-			stored.SourceEntityType.ShouldBe(source);
-			stored.SourceEntityId.ShouldBe(applicationId);
-			stored.Status.ShouldBe(CommunicationCampaignStatus.Draft);
-			stored.Body.ShouldBe(draft.Body);
-			stored.LinkUrl.ShouldBeNull();
-			stored.PublishedAt.ShouldBeNull();
-			stored.Channels.ShouldHaveSingleItem().ShouldBe(CommunicationChannelType.Email);
-			var recipient = stored.AudienceDefinition.ExplicitRecipients.ShouldHaveSingleItem();
-			recipient.RecipientId.ShouldBe(fixture.Application.ApplicantId);
-			recipient.Email.ShouldBe(address);
-			(await WithUnitOfWorkAsync(() => attempts.CountAsync(row => row.CampaignId == draft.CampaignId))).ShouldBe(0);
-		}
+				AcademicYearId = source.AcademicYearId, AcademicMediumId = source.AcademicMediumId,
+				SourceModule = CommunicationSourceModule.Student, SourceEntityType = AdmissionFamilyNotificationAppService.DecisionSource,
+				SourceEntityId = applicationId, CampaignType = "Notification", Title = "Retired admission email", Body = "Existing decision",
+				Status = CommunicationCampaignStatus.Draft, ChannelsJson = source.ChannelsJson, AudienceDefinitionJson = source.AudienceDefinitionJson
+			}, true);
+		});
+		(await communication.GetCampaignAsync(legacyId)).Body.ShouldBe("Existing decision");
+		(await Should.ThrowAsync<BusinessException>(() => communication.SubmitForApprovalAsync(legacyId))).Code.ShouldBe("Communication:IntegrationCampaignReadOnly");
+		(await Should.ThrowAsync<BusinessException>(() => communication.PublishCampaignAsync(legacyId))).Code.ShouldBe("Communication:IntegrationCampaignReadOnly");
+		(await communication.GetCampaignAsync(legacyId)).Status.ShouldBe(CommunicationCampaignStatus.Draft);
+		(await WithUnitOfWorkAsync(() => attempts.CountAsync(row => row.CampaignId == legacyId))).ShouldBe(0);
 	}
 }

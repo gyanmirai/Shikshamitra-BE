@@ -136,6 +136,10 @@ public class AdmissionApplicationAppService(
 	public Task<AdmissionApplicationDto> RejectAsync(Guid id, AdmissionApplicationDecisionDto input) => DecisionService.RejectAsync(id, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
+	[UnitOfWork(true)]
+	public Task<AdmissionApplicationDto> ReconsiderAsync(Guid id, AdmissionApplicationDecisionDto input) => DecisionService.ReconsiderAsync(id, input);
+
+	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]
 	public Task<AdmissionApplicationDto> WaitlistAsync(Guid id, AdmissionApplicationDecisionDto input) => DecisionService.WaitlistAsync(id, input);
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.AdmissionApplications.Decide)]

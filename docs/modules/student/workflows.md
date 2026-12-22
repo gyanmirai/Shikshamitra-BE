@@ -84,13 +84,13 @@ Admission-bound Father/Mother/Guardian emails remain current saved-profile recip
 ## Configure and operate daily attendance
 
 1. Use the existing academic hierarchy and published Academic Calendar; Attendance does not duplicate their definitions.
-2. Manage the available student leave types in Attendance Settings; attendance calculation uses fixed defaults.
+2. Manage the available student leave types in Attendance Settings. Attendance marking and credit rules use the existing defaults.
 3. Keep historical attendance-start dates in their owning student records workflow. An active student in today's class can be marked before that date is confirmed.
 4. Read the dated roster and its capabilities/revisions; show expected, approved leave and unconfirmed membership distinctly.
 5. Mark Full day, Half day, Absent or Pending, add optional details and save a partial draft if needed. The current school date can be marked while calendar setup is missing; published closures still exclude marking.
 6. Submit only after all expected observations are known; the server pins membership and policy-credit snapshots.
 7. Correct recorded observations with the fixed reason/review flow; independent approval records immutable evidence and preserves day-lock state.
-8. Read register, profile and dashboard metrics from the common calculation, including missing observations, provisional state and the 75% school target.
+8. Read register, profile and dashboard metrics from the common calculation, including missing observations, provisional state.
 
 A working-day cutoff is a pending-completion reminder, not an automatic observation or lock.
 Approved leave remains visible for explicit teacher marking; the fixed leave rule determines credited denominator treatment.
@@ -253,7 +253,7 @@ when every row is valid for the requested inactive or active state.
 1. Publish the Inquiry form and Admission Stage workflow, then configure an Offering with its existing academic path and dates. Intake setup and counsellor profiles are no longer part of readiness.
 2. Create a public inquiry link for a published period and a published Inquiry form used by an accessible active Inquiry/Both Offering. Source, optional campaign detail, expiry, consent and token protection remain unchanged. Each accepted submission returns its inquiry number. A receipt email is queued independently through Communication when the submitted contact has a valid email address. The same public link remains available for additional children while the period and offering remain eligible.
    Public capture checks the resolved student name and date of birth against inquiries in the same period with a matching parent mobile, email or verified family. A missing date of birth cannot clear a same-name match. Repeated submissions with the same request ID return the original receipt, and new requests for the same student are rejected without returning existing record details. Different children may use the same parent contact.
-3. Staff create and handle inquiries, follow-ups, applications and Onboarding through their existing action grants and academic scope, without assignment or a case owner.
+3. Staff create and handle inquiries, follow-ups, applications and Onboarding through their existing action grants and academic scope, without assignment or a case owner. New staff inquiries default to Walk-In when no source is supplied. Explicit configured sources are retained, and public submissions use the link's saved source and campaign detail (or link name).
 4. Review the actual handler on completed steps and the activity/event history. Old assignments remain historical data and cannot reactivate routing.
 
 ## Historical managed Inquiry
@@ -370,7 +370,7 @@ The frontend presents routes under **What happens next?** on their source stage 
 7. Every transition creates immutable history and an Applicant 360 activity entry.
 8. The response derives a deterministic next required action from the active stage type; completed workflows return no next action.
 
-An **Admission decision** stage retains enum value Approval (7). Approve, Waitlist and Reject require the active Decision stage with existing authorization, scope and concurrency. Approved and Rejected may complete it; Waitlisted remains pending until a later decision. General admissions finalize from Approved plus a completed journey without OfferAccepted, while identity, guardian, duplicate, capacity, scope and idempotency guards remain.
+An **Admission decision** stage retains enum value Approval (7). Approve, Waitlist and Reject require the active Decision stage with existing authorization, scope and concurrency. Approved and Rejected may complete it; Waitlisted remains pending until a later decision. Authorized decision-makers can reconsider a rejected, unfinalized application with a reason and current concurrency stamp. Its original active or completed terminal decision stage becomes active again, under the same application and applicant identifiers. The rejection and reconsideration remain in decision history. Existing evidence and payment records are retained. Cancelled Student Records returns must be recovered through Student Records. General admissions finalize from Approved plus a completed journey without OfferAccepted, while identity, guardian, duplicate, capacity, scope and idempotency guards remain.
 
 ## Run a managed entrance assessment
 

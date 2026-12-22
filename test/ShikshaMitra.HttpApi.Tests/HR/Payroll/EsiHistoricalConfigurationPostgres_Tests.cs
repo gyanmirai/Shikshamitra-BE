@@ -32,6 +32,7 @@ public class EsiHistoricalPostgresFactory : PayrollPostgresTestFactory
 	}
 }
 
+[Collection(ApiTestCollection.Name)]
 public class EsiHistoricalConfigurationPostgres_Tests
 {
 	[EsiHistoricalPostgresFact]

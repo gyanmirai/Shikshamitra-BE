@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-17
+updated_on: 2026-12-22
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -230,12 +230,18 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance tracking | `/api/attendance-tracking/*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
 | Manual attendance | `/api/hr/attendance/take-attendance/*` | `HR.AttendanceAndLeave.MarkAttendance.*` |
 | Attendance register | `/api/hr/attendance/register*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
+| Attendance notification history | `GET /api/attendance/notifications` and `GET /api/attendance/notifications/{id}` | `HR.Notification.View` with school-wide scope in the current tenant |
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance ingestion | `POST /api/hr/attendance/integration-runs` | `HR.AttendanceAndLeave.BiometricAttendance.Add` and school-wide HR scope |
 | Attendance evaluations | `/api/hr/attendance/evaluations*` | `HR.AttendanceAndLeave.Evaluations.*` |
 | Leave policies | `/api/leave-policies`, `/api/hr-leave-types` | `HR.AttendanceAndLeave.Setting.LeavePolicy.*` |
 | Leave management | `/api/leave-management*` | `HR.AttendanceAndLeave.LeaveManagement.*` |
+
+Daily attendance saves, register adjustments (single and bulk) and automated run row saves require a nonblank `statusWire` unless the request uses explicit punch edits.
+To update only remarks on an existing record, omit the status and set both punch operations to `keep`.
+Provide the status when replacing or clearing punches.
+An explicit null or blank status is invalid.
 
 `GET /api/leave-management/my/effective-policy?academicYearId={id}&date={date}` resolves the authenticated staff member's effective leave policy using the self-service employee identity. The response contains only the applicable leave policy and its active rules. It does not grant policy administration access or accept another employee ID.
 Leave list and detail responses include `appliedDate` and the organization resolved for the employee. Approval remarks and rejection reasons are persisted independently.

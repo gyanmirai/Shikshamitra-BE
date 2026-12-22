@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 using OpenIddict.Abstractions;
 using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Employees;
@@ -43,6 +44,15 @@ public class PayslipBrowserFixtureFactAttribute : FactAttribute
 [Collection(ApiTestCollection.Name)]
 public class PayslipBrowserFixture_Tests
 {
+	private static async Task<Employee> IssuedEmployeeAsync(IRepository<Employee, Guid> employees)
+	{
+		// PayslipDocumentApi_Tests creates a fresh synthetic suffix for each isolated run.
+		var employee = (await employees.GetListAsync(x =>
+			x.FirstName!.StartsWith("Test_PayslipDocument_") && x.LastName == "TestDoe")).ShouldHaveSingleItem();
+		employee.Email!.EndsWith("@test.shikshamitra.local", StringComparison.Ordinal).ShouldBeTrue();
+		return employee;
+	}
+
 	[PayslipBrowserFixtureFact("prepare-settlement-attendance")]
 	public async Task Prepare_only_the_applied_synthetic_settlement_employee_target_attendance()
 	{
@@ -163,8 +173,7 @@ public class PayslipBrowserFixture_Tests
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
 		{
 			var employees = scope.ServiceProvider.GetRequiredService<IRepository<Employee, Guid>>();
-			var source = (await employees.GetListAsync(x => x.FirstName == "Test_PayslipDocument_46d54e90")).Single();
-			source.Email!.EndsWith("@test.shikshamitra.local", StringComparison.Ordinal).ShouldBeTrue();
+			var source = await IssuedEmployeeAsync(employees);
 			sourceDocument = (await scope.ServiceProvider.GetRequiredService<IRepository<PayslipDocument, Guid>>()
 				.GetListAsync(x => x.EmployeeId == source.Id && x.MonthYear == month.ToString("yyyy-MM")))
 				.OrderByDescending(x => x.Revision).First();
@@ -247,8 +256,7 @@ public class PayslipBrowserFixture_Tests
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-		var employee = (await services.GetRequiredService<IRepository<Employee, Guid>>().GetListAsync(
-			x => x.FirstName == "Test_PayslipDocument_46d54e90" && x.LastName == "TestDoe")).Single();
+		var employee = await IssuedEmployeeAsync(services.GetRequiredService<IRepository<Employee, Guid>>());
 		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
 		var sourceMonth = month.ToString("yyyy-MM");
 		var targetMonth = month.AddMonths(1).ToString("yyyy-MM");
@@ -258,10 +266,24 @@ public class PayslipBrowserFixture_Tests
 		source.IsLocked.ShouldBeTrue();
 		source.NetPay.ShouldBe(9925m);
 		source.GrossSalary.ShouldBe(10000m);
+		source.TotalDeduction.ShouldBe(75m);
+		source.EmployerCost.ShouldBe(10325m);
+		source.BasisDays.ShouldBeGreaterThan(1m);
+		source.PayableDays.ShouldBe(source.BasisDays);
+		// One full working day becomes unpaid. Prorate the fixture's 60/40 components
+		// independently, then round each ESIC share up to the next whole rupee.
+		decimal Earned(decimal monthly) =>
+			Math.Round(monthly * (source.BasisDays - 1m) / source.BasisDays, 2, MidpointRounding.AwayFromZero);
+		var correctedGross = Earned(6000m) + Earned(4000m);
+		var employeeEsi = Math.Ceiling(correctedGross * 0.0075m);
+		var employerEsi = Math.Ceiling(correctedGross * 0.0325m);
 		target.IsLocked.ShouldBeTrue();
-		target.NetPay.ShouldBe(9473.45m);
-		target.TotalDeduction.ShouldBe(529.55m);
-		target.EmployerCost.ShouldBe(9856.45m);
+		target.GrossSalary.ShouldBe(10000m);
+		var earnings = JsonSerializer.Deserialize<List<RunPayrollComponentItem>>(target.EarningComponentsJson)!;
+		earnings.Sum(x => (decimal)x.Amount).ShouldBe(10000m + 75m - employeeEsi);
+		target.TotalDeduction.ShouldBe(75m + 10000m - correctedGross);
+		target.NetPay.ShouldBe(correctedGross - employeeEsi);
+		target.EmployerCost.ShouldBe(correctedGross + employerEsi);
 		var corrections = await services.GetRequiredService<IRepository<PayslipCorrection, Guid>>().GetListAsync(x => x.EmployeeId == employee.Id && x.Status == "APPLIED");
 		var correction = corrections.Single();
 		correction.SourceMonth.ShouldBe(sourceMonth);
@@ -296,9 +318,18 @@ public class PayslipBrowserFixture_Tests
 			name = x.GetType().GetProperty("Name")?.GetValue(x),
 			table = x.GetType().GetProperty("Table")?.GetValue(x),
 			columnType = x.GetType().GetProperty("ColumnType")?.GetValue(x),
-			oldColumnType = x is Microsoft.EntityFrameworkCore.Migrations.Operations.AlterColumnOperation column ? column.OldColumn.ColumnType : null
+			oldColumnType = x is AlterColumnOperation column ? column.OldColumn.ColumnType : null
 		})));
-		db.Database.HasPendingModelChanges().ShouldBeFalse();
+		// The API host enables legacy Npgsql timestamps. The design-time factory disables them.
+		// Keep the strict design-time check in a separate process so the host cannot affect it.
+		differences.Where(x => x is not AlterColumnOperation column ||
+			column.OldColumn.ColumnType != "timestamp with time zone" ||
+			column.ColumnType != "timestamp without time zone" ||
+			column.IsNullable != column.OldColumn.IsNullable ||
+			column.DefaultValueSql != column.OldColumn.DefaultValueSql ||
+			!Equals(column.DefaultValue, column.OldColumn.DefaultValue) ||
+			column.Precision != column.OldColumn.Precision).ShouldBeEmpty(
+				"Only the runtime Npgsql timestamp mapping may differ from the design-time snapshot.");
 	}
 
 	[PayslipBrowserFixtureFact("prepare-settlement-target")]
@@ -309,9 +340,7 @@ public class PayslipBrowserFixture_Tests
 		var services = scope.ServiceProvider;
 		using var tenant = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
 		using var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
-		var employee = (await services.GetRequiredService<IRepository<Employee, Guid>>().GetListAsync(
-			x => x.FirstName == "Test_PayslipDocument_46d54e90" && x.LastName == "TestDoe")).Single();
-		employee.Email!.EndsWith("@test.shikshamitra.local", StringComparison.Ordinal).ShouldBeTrue();
+		var employee = await IssuedEmployeeAsync(services.GetRequiredService<IRepository<Employee, Guid>>());
 		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
 		var monthYear = month.ToString("yyyy-MM");
 		(await services.GetRequiredService<IRepository<PayrollRunItemSnapshot, Guid>>().GetListAsync(

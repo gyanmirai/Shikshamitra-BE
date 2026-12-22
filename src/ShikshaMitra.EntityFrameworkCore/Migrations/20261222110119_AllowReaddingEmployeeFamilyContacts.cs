@@ -1,26 +1,39 @@
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Migrations;
-using ShikshaMitra.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore.Migrations;
 
-namespace ShikshaMitra.Migrations;
+#nullable disable
 
-[DbContext(typeof(ShikshaMitraDbContext))]
-[Migration("20261222110119_AllowReaddingEmployeeFamilyContacts")]
-public class AllowReaddingEmployeeFamilyContacts : Migration
+namespace ShikshaMitra.Migrations
 {
-	private const string Table = "AppEmployeeFamilyMembers";
-	private const string Index = "IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique";
+    /// <inheritdoc />
+    public partial class AllowReaddingEmployeeFamilyContacts : Migration
+    {
+        /// <inheritdoc />
+        protected override void Up(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropIndex(
+                name: "IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique",
+                table: "AppEmployeeFamilyMembers");
 
-	protected override void Up(MigrationBuilder migrationBuilder)
-	{
-		migrationBuilder.DropIndex(Index, Table);
-		migrationBuilder.CreateIndex(Index, Table, new[] { "EmployeeId", "RelationType" },
-			unique: true, filter: "\"IsDeleted\" = false");
-	}
+            migrationBuilder.CreateIndex(
+                name: "IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique",
+                table: "AppEmployeeFamilyMembers",
+                columns: new[] { "EmployeeId", "RelationType" },
+                unique: true,
+                filter: "\"IsDeleted\" = false");
+        }
 
-	protected override void Down(MigrationBuilder migrationBuilder)
-	{
-		migrationBuilder.DropIndex(Index, Table);
-		migrationBuilder.CreateIndex(Index, Table, new[] { "EmployeeId", "RelationType" }, unique: true);
-	}
+        /// <inheritdoc />
+        protected override void Down(MigrationBuilder migrationBuilder)
+        {
+            migrationBuilder.DropIndex(
+                name: "IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique",
+                table: "AppEmployeeFamilyMembers");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_EmployeeFamilyMembers_EmployeeId_RelationType_Unique",
+                table: "AppEmployeeFamilyMembers",
+                columns: new[] { "EmployeeId", "RelationType" },
+                unique: true);
+        }
+    }
 }

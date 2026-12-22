@@ -106,7 +106,7 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 				.credentials {{ background-color: #fff; padding: 15px; margin: 15px 0; border-left: 4px solid #3498db; }}
 				.credentials p {{ margin: 10px 0; }}
 				.label {{ font-weight: bold; color: #2c3e50; }}
-				.value {{ color: #e74c3c; font-family: 'Courier New', monospace; }}
+				.value {{ color: #e74c3c; font-family: 'Courier New', monospace; overflow-wrap: anywhere; }}
 				.warning {{ background-color: #fff3cd; border: 1px solid #ffc107; padding: 10px; margin: 15px 0; border-radius: 3px; }}
 				.footer {{ background-color: #34495e; color: white; padding: 15px; text-align: center; font-size: 12px; border-radius: 0 0 5px 5px; }}
 				a {{ color: #3498db; text-decoration: none; }}
@@ -132,13 +132,14 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 
 					<div class='warning'>
 						<strong>⚠️ Important Security Notice:</strong>
-						<p>Keep your credentials confidential. You must set your own password before accessing your account. Use Forgot password on the login page to receive a secure reset link.</p>
+						<p>Keep your credentials confidential. Your temporary password cannot open a session. Set your own password before signing in.</p>
 					</div>
 
 					<p><strong>Next Steps:</strong></p>
 					<ol>
-						<li>Open ShikshaMitra and choose Forgot password</li>
-						<li>Set your new password using the reset link, then sign in</li>
+						<li>Open ShikshaMitra and choose Forgot password.</li>
+						<li>Enter the school code and the email address that received this message.</li>
+						<li>Follow the reset link in your inbox, then sign in with the username above and your new password.</li>
 						<li>Contact HR if you need any assistance</li>
 					</ol>
 

@@ -16,7 +16,7 @@ internal static class AttendanceImportSaveEntryParsing
 		"d/M/yyyy"
 	];
 
-	public static EmployeeAttendanceStatusType ParseDomainStatus(string statusWire) =>
+	public static EmployeeAttendanceStatusType ParseDomainStatus(string? statusWire) =>
 		NormalizeStatusKey(statusWire) switch
 		{
 			"PRESENT" => EmployeeAttendanceStatusType.Present,

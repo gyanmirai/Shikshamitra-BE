@@ -15,6 +15,16 @@ namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeEmailService_Tests
 {
+	[Theory]
+	[InlineData("O'Neil", "oneil")]
+	[InlineData("  A-very-long First Name ", "averylon")]
+	[InlineData("सीमा", "emp")]
+	[InlineData(null, "emp")]
+	public void Staff_logins_are_short_and_use_only_identity_safe_characters(string? name, string prefix)
+	{
+		EmployeeLoginCredentials.CreateUsername(name).ShouldMatch($"^{prefix}-[a-z2-9]{{8}}$");
+	}
+
 	[Fact]
 	public async Task Does_not_send_a_guessed_tenant_link_when_the_school_cannot_be_resolved()
 	{
@@ -83,6 +93,10 @@ public class EmployeeEmailService_Tests
 		body.ShouldContain("School &amp; One");
 		body.ShouldContain("Teacher &lt;One&gt;");
 		body.ShouldContain("teacher&amp;one");
+		body.ShouldContain("Temporary password:");
+		body.ShouldContain("synthetic-only");
+		body.ShouldContain("Forgot password");
+		body.ShouldContain("school code and the email address");
 		body.ShouldContain("overflow-wrap:anywhere");
 		body.ShouldNotContain("tenantId=");
 		File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "employee-welcome-synthetic.html"), body);

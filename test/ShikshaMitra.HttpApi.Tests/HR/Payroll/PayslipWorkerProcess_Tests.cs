@@ -46,12 +46,12 @@ public class PayslipWorkerProcessSeedFactory : PayslipPostgresTestFactory
 {
 	protected override string ConnectionVariable => "PAYROLL_PROCESS_TEST_POSTGRES";
 }
-public class PayslipWorkerAttachFactory : PayslipPostgresTestFactory
+public class PayslipWorkerAttachFactory : PayslipWorkerProcessSeedFactory
 {
 	protected override bool InitializeTestData => false;
 	protected override void ConfigureTestDatabase(IServiceCollection services)
 	{
-		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("PAYROLL_PROCESS_TEST_POSTGRES"));
+		var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
 		if (connection.Host is not ("127.0.0.1" or "localhost" or "::1") ||
 			connection.Database?.StartsWith("payroll_tests_", StringComparison.Ordinal) != true)
 			throw new InvalidOperationException("Worker tests require a disposable loopback payroll_tests_* database.");

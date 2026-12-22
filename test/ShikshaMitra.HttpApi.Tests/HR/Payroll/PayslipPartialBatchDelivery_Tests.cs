@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using ShikshaMitra.EntityFrameworkCore;
 using ShikshaMitra.HR.Audit;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.RunPayroll;
@@ -13,6 +14,7 @@ using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using Shouldly;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -92,13 +94,34 @@ public class PayslipPartialBatchDelivery_Tests
 			await snapshots.UpdateAsync(snapshot);
 			await unit.CompleteAsync();
 		}
-		var lockResponse = await api.PostAsJsonAsync("/api/payroll/run", new
+		var lockRequest = new
 		{
 			month = month.ToString("yyyy-MM"),
 			previewRunId = run.Id,
 			academicYearId = run.AcademicYearId,
 			employeeIds = employees.Select(x => x.Id).ToArray()
-		}, json);
+		};
+		// A changed snapshot alone invalidates the entire submission before batch processing.
+		using var stale = await api.PostAsJsonAsync("/api/payroll/run", lockRequest, json);
+		stale.StatusCode.ShouldBe(System.Net.HttpStatusCode.Conflict);
+		(await stale.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.PayrollPreviewStale);
+
+		// Model a calculation that produced the same invalid component list in both draft copies.
+		// The batch must now reject just this row because its line items do not add up.
+		using (var scope = factory.Services.CreateScope())
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
+		{
+			await scope.ServiceProvider.GetRequiredService<IPayrollInputRevisionStore>().LockAsync();
+			var preview = await scope.ServiceProvider.GetRequiredService<IRepository<PayrollPreviewEmployee, Guid>>()
+				.GetAsync(x => x.RunId == run.Id && x.EmployeeId == failed.Id);
+			var item = JsonSerializer.Deserialize<RunPayrollItem>(preview.ItemJson)!;
+			item.EarningComponents.Clear();
+			var db = await scope.ServiceProvider.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			db.Entry(preview).Property(x => x.ItemJson).CurrentValue = JsonSerializer.Serialize(item);
+			await unit.CompleteAsync();
+		}
+		var lockResponse = await api.PostAsJsonAsync("/api/payroll/run", lockRequest, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(lockResponse);
 		var result = (await lockResponse.Content.ReadFromJsonAsync<PayrollLockResponse>(json))!;
 		result.EmployeesProcessed.ShouldBe(2);
@@ -168,13 +191,7 @@ public class PayslipPartialBatchDelivery_Tests
 			Convert.ToHexString(SHA256.HashData(await api.GetByteArrayAsync($"/api/payroll/payslip-documents/{document.Id}/pdf")))
 				.ShouldBe(document.Sha256);
 		}
-		var repeatedLock = await api.PostAsJsonAsync("/api/payroll/run", new
-		{
-			month = month.ToString("yyyy-MM"),
-			previewRunId = run.Id,
-			academicYearId = run.AcademicYearId,
-			employeeIds = employees.Select(x => x.Id).ToArray()
-		}, json);
+		var repeatedLock = await api.PostAsJsonAsync("/api/payroll/run", lockRequest, json);
 		repeatedLock.IsSuccessStatusCode.ShouldBeFalse();
 
 		var recalculated = await workflow.CalculateAsync(month);

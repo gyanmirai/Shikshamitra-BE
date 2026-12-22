@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-20
+updated_on: 2026-12-22
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -12,11 +12,23 @@ audience: humans-and-agents
 
 ## Staff welcome email login
 
-`EmployeeEmailService` resolves the current tenant's school code through `ITenantStore` and builds an absolute application login link from `App:ClientUrl`. The HTML email includes a visible Login to ShikshaMitra button, a copyable URL and the HTML-encoded school code next to the synthetic-tested credentials layout. The frontend accepts the editable `organization` query parameter as the school-code prefill; authentication still validates credentials and tenant access normally.
+Staff creation and application finalization issue a short sign-in name using up to eight ASCII letters from the first name and a random suffix.
+Names without ASCII letters use the prefix `emp`.
+The sign-in name is independent of employee code allocation and remains unchanged after an account email correction.
+Existing accounts retain their sign-in names and the [account email rules](api.md) still apply.
+The temporary password is randomly generated independently of staff details.
+It cannot open a session before the owner resets it using Forgot password with the school code and registered email.
+
+`EmployeeEmailService` resolves the current tenant's school code through `ITenantStore` and builds an absolute application login link from `App:ClientUrl`.
+The HTML email includes a Login to ShikshaMitra button, a copyable URL and the HTML-encoded school code.
+The frontend accepts the editable `organization` query parameter as the school-code prefill.
 
 Deferred staff-creation effects restore the tenant captured when the callback was registered before uploading the optional profile picture, publishing the creation event and rendering the welcome email after unit-of-work completion. The callback then restores its caller's tenant context. A fake-sender regression exercises a different ambient tenant at completion and verifies the creating school's login link.
 
-`App:ClientUrl` must be an HTTP(S) application root without user information, query or fragment. Missing or invalid configuration, or an unresolved tenant school code, uses the existing logged email-failure path instead of sending a guessed destination. No password or login credential is placed in the URL. This change does not send emails during validation, activate staff, alter account creation or guarantee SMTP delivery.
+`App:ClientUrl` must be an HTTP(S) application root without user information, query or fragment.
+Missing or invalid configuration or an unresolved tenant school code stops delivery and logs the failure.
+The login URL contains no password or login credentials.
+Sending the welcome email does not activate staff.
 
 TL;DR: use this page to understand how HR actions move through employees, attendance, leave, policies, payroll, and reports.
 Each workflow points to the API and testing pages that validate it.
@@ -273,7 +285,7 @@ Reports and notifications expose HR data outside operational screens:
 | Report templates | Create a private definition or publish a school revision | Build/ManageTemplates permissions, fixed rules, optimistic concurrency, and source access |
 | Generate report | Choose declared dates/staff and queue a captured run | Canonical domain calculations, complete-population filtering, snapshot consistency, cancellation, and tenant isolation |
 | View/download result | Read captured rows or prepare Excel/PDF | Private ownership, current source/record access, seven-day expiry, and unchanged historical bytes |
-| HR notifications | Configure employee, attendance, leave, and event notification rules | Channel settings, permission checks, and history visibility |
+| Attendance notification history | Read existing delivery records in the current school | Require Notification View and school-wide access for list and detail. A foreign-school ID returns the same 404 as a missing record. |
 
 See [HR reporting workspace](./references/reporting-workspace.md) for actors, states, exceptions, interfaces, and the controlled cleanup procedure.
 Generation never changes a template and downloads never reread HR source records.

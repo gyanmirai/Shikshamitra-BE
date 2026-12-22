@@ -36,6 +36,14 @@ public class EmployeeAccountEmailApi_Tests
 		using var factory = new PayslipPostgresTestFactory();
 		var api = new EsiPayrollWorkflowScenario(factory).Api;
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(api, "AccountEmailRepair");
+		// Exercise accounts created before staff sign-in names became independent of email.
+		await InDatabaseAsync(factory, async services =>
+		{
+			var manager = services.GetRequiredService<IdentityUserManager>();
+			var user = await manager.GetByIdAsync(employee.UserId!.Value);
+			(await manager.SetUserNameAsync(user, employee.Email!)).Succeeded.ShouldBeTrue();
+			return true;
+		});
 		var url = $"/api/employees/{employee.Id}/account-email";
 		var read = await api.GetAsync(url);
 		await EsiPayrollWorkflowScenario.RequireSuccess(read);

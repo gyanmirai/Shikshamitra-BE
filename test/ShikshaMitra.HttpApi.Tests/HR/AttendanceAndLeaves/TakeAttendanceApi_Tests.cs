@@ -61,6 +61,26 @@ public class TakeAttendanceApi_Tests(ShikshaMitraApiTestFactory factory) : Atten
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Save_day_without_status_or_punch_edits_must_not_mark_present()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var date = SeededAttendanceCalendar.WorkingDay;
+		var employee = await CreateActiveEmployeeAsync($"MissingStatus{Guid.NewGuid():N}",
+			dateOfJoining: date.AddDays(-10).ToDateTime(TimeOnly.MinValue));
+		await AssignCaptureModePolicyAsync(employee.Id, date, AttendanceCaptureMode.ManualStatus);
+		var response = await Client.PostAsJsonAsync($"{BaseUrl}/day/save", new
+		{
+			attendanceDate = date.ToString("yyyy-MM-dd"),
+			entries = new[] { new { employeeId = employee.Id, remarks = "Note only" } }
+		});
+		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		var day = await Client.GetFromJsonAsync<TakeAttendanceDayResponse>(
+			$"{BaseUrl}/day?attendanceDate={date:yyyy-MM-dd}&search={employee.EmployeeCode}", JsonOptions);
+		day!.Items.Single().Status.ShouldBe(TakeAttendanceStatus.NotMarked);
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Canonical_punches_survive_a_remarks_edit_and_register_recalculates_after_correction()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();

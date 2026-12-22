@@ -33,12 +33,8 @@ public class EmployeeIdentityCreationWorkflow(
 			throw new BusinessException(HRErrorCodes.EmployeeEmailAlreadyExists);
 		}
 
-		var username = input.Email!;
-		logger.LogInformation(
-			"Using email as username '{Username}' for staff identity account",
-			username);
-
-		var password = PersonalInfo.EmployeePersonalInfoUserAccountCreator.BuildInitialPassword();
+		var username = EmployeeLoginCredentials.CreateUsername(input.FirstName);
+		var password = EmployeeLoginCredentials.CreateTemporaryPassword();
 		var userId = guidGenerator.Create();
 		var user = new IdentityUser(
 			userId,
@@ -52,31 +48,17 @@ public class EmployeeIdentityCreationWorkflow(
 		user.SetPhoneNumber(input.MobileNo, false);
 		user.SetShouldChangePasswordOnNextLogin(true);
 
-		logger.LogInformation(
-			"Attempting to create user: UserId={UserId}, Username={Username}, Email={Email}, TenantId={TenantId}",
-			userId,
-			username,
-			input.Email,
-			CurrentTenant.Id);
-
 		var userCreateResult = await userManager.CreateAsync(user, password);
 		if (!userCreateResult.Succeeded)
 		{
 			var errors = string.Join(", ", userCreateResult.Errors.Select(e => e.Description));
 			logger.LogError(
-				"User creation failed for email: {Email}, Username: {Username}. Errors: {Errors}",
-				input.Email,
-				username,
+				"Staff account creation failed for user {UserId}. Errors: {Errors}",
+				userId,
 				errors);
 			throw new BusinessException(HRErrorCodes.EmployeeUserCreationFailed)
 				.WithData("details", errors);
 		}
-
-		logger.LogInformation(
-			"User created successfully: UserId={UserId}, Username={Username}, Email={Email}",
-			userId,
-			username,
-			input.Email);
 
 		var createdUser = await userRepository.FindAsync(user.Id);
 		if (createdUser == null)

@@ -196,10 +196,14 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 
 		result.UserId.ShouldNotBeNull();
 		var linkedUser = await _userRepository.GetAsync(result.UserId.Value);
-		linkedUser.UserName.ShouldBe(input.Email);
+		linkedUser.UserName.ShouldStartWith("test-");
 		linkedUser.Email.ShouldBe(input.Email);
 		linkedUser.EmailConfirmed.ShouldBeTrue();
 		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
+		var welcome = GetRequiredService<FakeEmployeeEmailService>().Sent.Single(sent => sent.Email == input.Email);
+		welcome.Username.ShouldBe(linkedUser.UserName);
+		var legacyPassword = BuildLegacyPassword(input.Email!, input.MobileNo);
+		(await _userManager.CheckPasswordAsync(linkedUser, legacyPassword)).ShouldBeFalse();
 
 		var generatedPassword = GetRequiredService<FakeEmployeeEmailService>().GetTemporaryPassword(linkedUser.UserName!);
 		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
@@ -207,7 +211,7 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	}
 
 	[Fact]
-	public async Task CreateAsync_Should_Use_Email_Login_For_Duplicate_Employee_Names()
+	public async Task CreateAsync_Should_Use_Distinct_Logins_For_Duplicate_Employee_Names()
 	{
 		var firstInput = await BuildCreateDtoAsync($"login.duplicate.first.{Guid.NewGuid():N}@test.com");
 		firstInput.FirstName = "Collision";
@@ -224,15 +228,17 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 
 		result.UserId.ShouldNotBeNull();
 		var linkedUser = await _userRepository.GetAsync(result.UserId.Value);
-		linkedUser.UserName.ShouldBe(secondInput.Email);
+		var firstUser = await _userRepository.GetAsync(first.UserId!.Value);
+		firstUser.UserName.ShouldStartWith("collisio-");
+		linkedUser.UserName.ShouldStartWith("collisio-");
+		linkedUser.UserName.ShouldNotBe(firstUser.UserName);
 		linkedUser.Email.ShouldBe(secondInput.Email);
+		linkedUser.ShouldChangePasswordOnNextLogin.ShouldBeTrue();
 
 		var welcome = GetRequiredService<FakeEmployeeEmailService>();
 		var generatedPassword = welcome.GetTemporaryPassword(linkedUser.UserName!);
 		var canLoginWithGeneratedPassword = await _userManager.CheckPasswordAsync(linkedUser, generatedPassword);
 		canLoginWithGeneratedPassword.ShouldBeTrue();
-		first.UserId.ShouldNotBeNull();
-		var firstUser = await _userRepository.GetAsync(first.UserId.Value);
 		var firstPassword = welcome.GetTemporaryPassword(firstUser.UserName!);
 		(await _userManager.CheckPasswordAsync(firstUser, firstPassword)).ShouldBeTrue();
 		(firstPassword != generatedPassword).ShouldBeTrue();
@@ -887,6 +893,13 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 			RoleId = roleId,
 			InitialWorkShiftAssignment = await InitialWorkShiftAsync(shiftId)
 		};
+	}
+
+	private static string BuildLegacyPassword(string username, string mobileNo)
+	{
+		var last4Digits = mobileNo[^4..];
+		var capitalizedUsername = char.ToUpper(username[0]) + username[1..];
+		return $"{capitalizedUsername}@{last4Digits}";
 	}
 
 	private async Task<Guid> EnsureRoleExistsAsync()

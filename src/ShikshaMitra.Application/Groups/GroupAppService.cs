@@ -585,29 +585,58 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
 
     public async Task<List<Guid>> GetUserGroupIdsAsync(Guid userId, Guid? academicYearId = null)
     {
-        var query = await _repository.GetQueryableAsync();
+        var query = await _repository.WithDetailsAsync(group => group.EmployeeRules);
         if (academicYearId.HasValue)
         {
             query = query.Where(group => group.AcademicYearId == academicYearId.Value);
         }
 
         var groups = await AsyncExecuter.ToListAsync(query);
-        var userGroupIds = new List<Guid>();
+        if (groups.Count == 0) return [];
 
+        // Employee memberships follow the active employee link, not a possibly stale member.UserId.
+        var employees = (await _employeeRepository.GetQueryableAsync())
+            .Where(IsActiveEmployeeExpression()).Where(e => e.UserId == userId);
+        var staff = await AsyncExecuter.ToListAsync(employees.Select(e => new { e.Id, e.RoleId }));
+        var staffIds = staff.Select(e => e.Id).ToArray();
+        var manual = await AsyncExecuter.ToListAsync(query.SelectMany(g => g.Members)
+            .Where(m => (m.MemberType == GroupMemberType.Student && m.UserId == userId) ||
+                        (m.MemberType == GroupMemberType.Employee && Enumerable.Contains(staffIds, m.MemberId)))
+            .Select(m => new { m.GroupId, m.MemberType, m.MemberId }));
+        var byGroup = manual.ToLookup(m => m.GroupId);
+        var result = new HashSet<Guid>();
+        var dynamicGroups = new List<Group>();
         foreach (var group in groups)
         {
-            var groupWithDetails = await _groupRepository.GetWithDetailsAsync(group.Id);
-            if (groupWithDetails == null)
-                continue;
-
-            var members = await ResolveGroupMembersAsync(groupWithDetails);
-            if (members.Contains(userId))
+            var excludedEmployees = group.GetExcludedEmployeeIds();
+            var excludedStudents = group.GetExcludedStudentIds();
+            if (byGroup[group.Id].Any(m => m.MemberType == GroupMemberType.Student
+                    ? !excludedStudents.Contains(m.MemberId) : !excludedEmployees.Contains(m.MemberId)))
             {
-                userGroupIds.Add(group.Id);
+                result.Add(group.Id);
+                continue;
             }
+            if (staff.Count == 0) continue;
+            if (group.GetRuleBasedEmployeeRules().Any())
+                dynamicGroups.Add(group);
+            else if (staff.Any(e => !excludedEmployees.Contains(e.Id) && group.RuleBasedRoleIds.Contains(e.RoleId)))
+                result.Add(group.Id);
         }
 
-        return userGroupIds;
+        // Bound the SQL expression size while sharing the same rule and visibility predicates as delivery.
+        foreach (var batch in dynamicGroups.Chunk(20))
+        {
+            IQueryable<Guid>? matches = null;
+            foreach (var group in batch)
+            {
+                var groupId = group.Id;
+                var eligible = await ApplyEmployeeGroupRulesAsync(employees, group);
+                var ids = eligible.Select(_ => groupId);
+                matches = matches == null ? ids : matches.Concat(ids);
+            }
+            result.UnionWith(await AsyncExecuter.ToListAsync(matches!));
+        }
+        return result.ToList();
     }
 
     private async Task<int> GetGroupMemberCountInternalAsync(Group group)
@@ -737,8 +766,15 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
         if (group.RuleBasedRoleIds.Count == 0 && ruleBasedEmployeeRules.Count == 0)
             return employeeIds.ToList();
 
-        var ruleQuery = await _employeeRepository.GetQueryableAsync();
-        ruleQuery = ruleQuery.Where(IsActiveEmployeeExpression());
+        var ruleQuery = await ApplyEmployeeGroupRulesAsync(query, group);
+        employeeIds.UnionWith(await AsyncExecuter.ToListAsync(ruleQuery.Select(employee => employee.Id)));
+        return employeeIds.ToList();
+    }
+
+    private async Task<IQueryable<Employee>> ApplyEmployeeGroupRulesAsync(IQueryable<Employee> ruleQuery, Group group)
+    {
+        var ruleBasedEmployeeRules = group.GetRuleBasedEmployeeRules().ToList();
+        var excluded = group.GetExcludedEmployeeIds();
         if (excluded.Length > 0)
             ruleQuery = ruleQuery.Where(employee => !Enumerable.Contains(excluded, employee.Id));
 
@@ -762,9 +798,7 @@ public partial class GroupAppService : ApplicationService, IGroupAppService
             ruleQuery = await _employeeAudienceRules.ApplyScopeAndAttendanceAsync(ruleQuery, rules);
         }
 
-        employeeIds.UnionWith(await AsyncExecuter.ToListAsync(ruleQuery.Select(employee => employee.Id)));
-
-        return employeeIds.ToList();
+        return ruleQuery;
     }
 
     #endregion

@@ -41,7 +41,7 @@ public class EmployeeWelcomePostCommit_Tests
 		{
 			["App:ClientUrl"] = "https://school.example"
 		}).Build();
-		var email = new EmployeeEmailService(sender, NullLogger<EmployeeEmailService>.Instance,
+		var email = new EmployeeEmailService(sender,
 			configuration, tenant, tenantStore);
 		Func<Task>? onCompleted = null;
 		var unitOfWork = Substitute.For<IUnitOfWork>();

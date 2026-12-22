@@ -30,11 +30,13 @@ public class Holiday : FullAuditedAggregateRoot<Guid>, IMultiTenant
         return GetStatus(DateOnly.FromDateTime(now.DateTime));
     }
 
-    public HolidayStatus GetStatus(DateOnly today)
+    public HolidayStatus GetStatus(DateOnly today) => ResolveStatus(StartDate, EndDate, today);
+
+    public static HolidayStatus ResolveStatus(DateOnly startDate, DateOnly endDate, DateOnly today)
     {
-        if (today < StartDate)
+        if (today < startDate)
             return HolidayStatus.Upcoming;
-        if (today > EndDate)
+        if (today > endDate)
             return HolidayStatus.Completed;
         return HolidayStatus.Ongoing;
     }

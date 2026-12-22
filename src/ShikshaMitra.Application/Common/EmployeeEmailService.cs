@@ -2,7 +2,6 @@
 using System.Text.Encodings.Web;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging;
 using ShikshaMitra.HR.Employees;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Emailing;
@@ -16,20 +15,17 @@ namespace ShikshaMitra.Common;
 public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 {
 	private readonly IEmailSender emailSender;
-	private readonly ILogger<EmployeeEmailService> logger;
 	private readonly IConfiguration configuration;
 	private readonly ICurrentTenant currentTenant;
 	private readonly ITenantStore tenantStore;
 
 	public EmployeeEmailService(
 		IEmailSender emailSender,
-		ILogger<EmployeeEmailService> logger,
 		IConfiguration configuration,
 		ICurrentTenant currentTenant,
 		ITenantStore tenantStore)
 	{
 		this.emailSender = emailSender;
-		this.logger = logger;
 		this.configuration = configuration;
 		this.currentTenant = currentTenant;
 		this.tenantStore = tenantStore;
@@ -49,36 +45,24 @@ public class EmployeeEmailService : IEmployeeEmailService, ITransientDependency
 		string username,
 		string password)
 	{
-		try
+		if (string.IsNullOrWhiteSpace(employeeEmail))
 		{
-			if (string.IsNullOrWhiteSpace(employeeEmail))
-			{
-				return;
-			}
-
-			var schoolCode = currentTenant.Id.HasValue
-				? (await tenantStore.FindAsync(currentTenant.Id.Value))?.Name
-				: null;
-			if (currentTenant.Id.HasValue && string.IsNullOrWhiteSpace(schoolCode))
-				throw new InvalidOperationException("The employee's school code could not be resolved.");
-			var loginUrl = EmployeeWelcomeEmailLink.Build(configuration["App:ClientUrl"], schoolCode);
-			var htmlBody = BuildWelcomeEmailHtmlBody(employeeName, username, password, loginUrl, schoolCode);
-
-			await emailSender.SendAsync(
-				to: employeeEmail,
-				subject: "Welcome to ShikshaMitra - Your Account Credentials",
-				body: htmlBody,
-				isBodyHtml: true);
+			return;
 		}
-		catch (Exception ex)
-		{
-			logger.LogError(
-				ex,
-				"Failed to send welcome email to employee: {EmployeeEmail}, Name: {EmployeeName}. Error: {ErrorMessage}",
-				employeeEmail,
-				employeeName,
-				ex.Message);
-		}
+
+		var schoolCode = currentTenant.Id.HasValue
+			? (await tenantStore.FindAsync(currentTenant.Id.Value))?.Name
+			: null;
+		if (currentTenant.Id.HasValue && string.IsNullOrWhiteSpace(schoolCode))
+			throw new InvalidOperationException("The employee's school code could not be resolved.");
+		var loginUrl = EmployeeWelcomeEmailLink.Build(configuration["App:ClientUrl"], schoolCode);
+		var htmlBody = BuildWelcomeEmailHtmlBody(employeeName, username, password, loginUrl, schoolCode);
+
+		await emailSender.SendAsync(
+			to: employeeEmail,
+			subject: "Welcome to ShikshaMitra - Your Account Credentials",
+			body: htmlBody,
+			isBodyHtml: true);
 	}
 
 	/// <summary>

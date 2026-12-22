@@ -188,6 +188,17 @@ public class EmployeePersonalInfoAppService_Tests : EmployeeWorkShiftTestBase
 	}
 
 	[Fact]
+	public async Task Welcome_is_not_dispatched_if_the_outer_staff_creation_rolls_back()
+	{
+		var input = await BuildCreateDtoAsync($"rollback.{Guid.NewGuid():N}@example.invalid");
+		var mail = GetRequiredService<FakeEmployeeEmailService>();
+		using var transaction = GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true);
+		await _personalInfoAppService.CreateAsync(input);
+		await transaction.RollbackAsync();
+		mail.Sent.ShouldNotContain(sent => sent.Email == input.Email);
+	}
+
+	[Fact]
 	public async Task CreateAsync_Should_Create_Login_Credentials_That_Match_Linked_User()
 	{
 		var input = await BuildCreateDtoAsync($"login.credentials.{Guid.NewGuid():N}@test.com");

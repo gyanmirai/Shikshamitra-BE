@@ -587,6 +587,10 @@ Calendar and reports APIs support HR operations and exports:
 | Reports | `/api/hr/reports/*` | Exports must match preview filters |
 
 Calendar detail resolves audience membership using the item's academic year.
+Both calendar reads return the number of distinct selected audience groups in `audienceCount`.
+Zero means the item has no audience restriction.
+Members shared by multiple groups and groups with no members do not change this count.
+The list filters visibility before paging, orders ties by item ID and kind, and rechecks the audience before returning the page.
 The endpoint returns 404 for a missing or audience-restricted item.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.

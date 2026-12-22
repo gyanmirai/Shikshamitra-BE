@@ -114,10 +114,15 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		audienceEmployee.UserId.ShouldNotBeNull();
 		var audienceUserId = audienceEmployee.UserId.Value;
 		var audienceId = await CreateAudienceGroupAsync(academicYearId, audienceEmployee.Id, audienceUserId, marker);
+		var emptyGroup = await CreateAudienceGroupAsync(academicYearId, null, audienceUserId, marker + "Empty");
+		var ruleMatch = await CreateAudienceGroupAsync(academicYearId, null, audienceUserId, marker + "Rule", "Test");
+		var otherRule = await CreateAudienceGroupAsync(academicYearId, null, audienceUserId, marker + "OtherRule", marker);
 		var publicEvent = await CreateEventAsync($"{marker}Public");
-		var targetedEvent = await CreateEventAsync($"{marker}Targeted", audienceIds: [audienceId]);
+		var targetedEvent = await CreateEventAsync($"{marker}Targeted", audienceIds: [audienceId, emptyGroup]);
+		var ruleEvent = await CreateEventAsync($"RuleOnly{Guid.NewGuid():N}", audienceIds: [ruleMatch]);
+		var hiddenEvent = await CreateEventAsync($"OtherRule{Guid.NewGuid():N}", audienceIds: [otherRule]);
 		var today = DateOnly.FromDateTime(DateTime.UtcNow);
-		var targetedHoliday = await CreateHolidayAsync($"{marker}Holiday", today, today, [audienceId]);
+		var targetedHoliday = await CreateHolidayAsync($"{marker}Holiday", today, today, [audienceId, emptyGroup]);
 		using var scopedClient = CreateClientAs(scopedUserId);
 		using var audienceClient = CreateClientAs(audienceUserId);
 		scopedClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "teacher");
@@ -127,7 +132,14 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		audienceClient.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
 			ShikshaMitraSubmodulePermissions.HR.Calendar.View);
 
+		(await audienceClient.GetAsync($"{BaseUrl}/items/{ruleEvent.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await audienceClient.GetAsync($"{BaseUrl}/items/{hiddenEvent.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
 		var listUrl = $"{BaseUrl}/view?academicYearId={academicYearId}&search={Uri.EscapeDataString(marker)}&SkipCount=0&MaxResultCount=100";
+		var firstPage = await audienceClient.GetFromJsonAsync<PagedResultDto<CalendarViewItemDto>>(
+			$"{BaseUrl}/view?academicYearId={academicYearId}&search={marker}&SkipCount=1&MaxResultCount=1&Sorting=title%20desc", JsonOptions);
+		firstPage.ShouldNotBeNull();
+		firstPage.TotalCount.ShouldBe(3);
+		firstPage.Items.Single().Id.ShouldBe(publicEvent.Id);
 		var publicItems = await scopedClient.GetFromJsonAsync<PagedResultDto<CalendarViewItemDto>>(listUrl, JsonOptions);
 		publicItems.ShouldNotBeNull();
 		publicItems.Items.Select(x => x.Id).ShouldBe([publicEvent.Id]);
@@ -139,8 +151,13 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		var audienceItems = await audienceClient.GetFromJsonAsync<PagedResultDto<CalendarViewItemDto>>(listUrl, JsonOptions);
 		audienceItems.ShouldNotBeNull();
 		audienceItems.Items.Select(x => x.Id).ShouldBe([publicEvent.Id, targetedEvent.Id, targetedHoliday.Id], ignoreOrder: true);
-		(await audienceClient.GetAsync($"{BaseUrl}/items/{targetedEvent.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
-		(await audienceClient.GetAsync($"{BaseUrl}/items/{targetedHoliday.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+		foreach (var item in audienceItems.Items)
+		{
+			var detail = await audienceClient.GetFromJsonAsync<CalendarItemDetailsDto>($"{BaseUrl}/items/{item.Id}", JsonOptions);
+			detail.ShouldNotBeNull();
+			item.AudienceCount.ShouldBe(item.Id == publicEvent.Id ? 0 : 2);
+			detail.AudienceCount.ShouldBe(item.AudienceCount);
+		}
 		(await Client.GetAsync($"{BaseUrl}/items/{targetedEvent.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
 		(await Client.GetAsync($"{BaseUrl}/items/{targetedHoliday.Id}")).StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
@@ -215,7 +232,7 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 			?? throw new InvalidOperationException("Failed to create holiday");
 	}
 
-	private async Task<Guid> CreateAudienceGroupAsync(Guid academicYearId, Guid employeeId, Guid userId, string name)
+	private async Task<Guid> CreateAudienceGroupAsync(Guid academicYearId, Guid? employeeId, Guid userId, string name, string? firstNamePrefix = null)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -227,7 +244,11 @@ public class CalendarViewApi_Tests : ShikshaMitraApiTestBase
 		using (var unit = units.Begin(requiresNew: true, isTransactional: true))
 		{
 			var group = Group.Create(Guid.NewGuid(), tenantId, academicYearId, name, description: null);
-			group.AddMember(new GroupMember(Guid.NewGuid(), group.Id, GroupMemberType.Employee, employeeId, userId));
+			if (firstNamePrefix != null)
+				group.AddEmployeeRule(new GroupEmployeeRule(Guid.NewGuid(), group.Id, GroupSelectionType.RuleBased,
+					EmployeeRuleField.Name, RuleOperator.StartsWith, firstNamePrefix));
+			if (employeeId.HasValue)
+				group.AddMember(new GroupMember(Guid.NewGuid(), group.Id, GroupMemberType.Employee, employeeId.Value, userId));
 			await groups.InsertAsync(group);
 			await unit.CompleteAsync();
 			return group.Id;

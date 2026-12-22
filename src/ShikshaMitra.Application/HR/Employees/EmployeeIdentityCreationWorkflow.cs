@@ -27,8 +27,7 @@ public class EmployeeIdentityCreationWorkflow(
 		if (existingUserByEmail != null)
 		{
 			logger.LogWarning(
-				"Staff creation failed: Email '{Email}' is already in use by user {UserId}",
-				input.Email,
+				"Staff creation rejected for duplicate contact on user {UserId}.",
 				existingUserByEmail.Id);
 			throw new BusinessException(HRErrorCodes.EmployeeEmailAlreadyExists);
 		}
@@ -51,11 +50,9 @@ public class EmployeeIdentityCreationWorkflow(
 		var userCreateResult = await userManager.CreateAsync(user, password);
 		if (!userCreateResult.Succeeded)
 		{
-			var errors = string.Join(", ", userCreateResult.Errors.Select(e => e.Description));
+			var errors = string.Join(", ", userCreateResult.Errors.Select(e => e.Code));
 			logger.LogError(
-				"Staff account creation failed for user {UserId}. Errors: {Errors}",
-				userId,
-				errors);
+				"Staff account creation failed for user {UserId}.", userId);
 			throw new BusinessException(HRErrorCodes.EmployeeUserCreationFailed)
 				.WithData("details", errors);
 		}

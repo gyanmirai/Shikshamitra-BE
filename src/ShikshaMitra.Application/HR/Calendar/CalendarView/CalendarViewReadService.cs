@@ -30,14 +30,61 @@ public class CalendarViewReadService(
 		var now = CurrentInstant();
 		var today = CurrentBusinessDate();
 		var visibility = await visibilityService.ResolveAsync(input.AcademicYearId);
-		var eventTypeDict = (await AsyncExecuter.ToListAsync(await eventTypeRepository.GetQueryableAsync()))
-			.ToDictionary(et => et.Id);
-		var holidayTypeDict = (await AsyncExecuter.ToListAsync(await holidayTypeRepository.GetQueryableAsync()))
-			.ToDictionary(ht => ht.Id);
+		var eventQuery = await GetEventsAsync(input);
+		var holidayQuery = await GetHolidaysAsync(input);
+		var statuses = GetRequestedStatuses(input);
+		var eligibleEvents = eventQuery;
+		var eligibleHolidays = holidayQuery;
 
-		var events = await GetVisibleEventsAsync(input, visibility);
-		var holidays = await GetVisibleHolidaysAsync(input, visibility, today);
-		var allItems = events
+		// Audience IDs use a JSON value converter and status comes from the domain.
+		// For scoped or status-filtered requests, read only the fields needed to find eligible keys.
+		if (!visibility.IsAdmin || statuses.Count > 0)
+		{
+			var eventCandidates = await AsyncExecuter.ToListAsync(eventQuery.Select(e =>
+				new { e.Id, e.AudienceIds, e.MeetingDate, e.StartDate, e.EndDate }));
+			var eventIds = eventCandidates.Where(e =>
+				CalendarViewVisibilityService.CanView(visibility, e.AudienceIds) &&
+				(statuses.Count == 0 || statuses.Contains((int)Event.ResolveStatus(e.MeetingDate, e.StartDate, e.EndDate, now))))
+				.Select(e => e.Id).ToArray();
+			var holidayCandidates = await AsyncExecuter.ToListAsync(holidayQuery.Select(h =>
+				new { h.Id, h.AudienceIds, h.StartDate, h.EndDate }));
+			var holidayIds = holidayCandidates.Where(h =>
+				CalendarViewVisibilityService.CanView(visibility, h.AudienceIds) &&
+				(statuses.Count == 0 || statuses.Contains((int)Holiday.ResolveStatus(h.StartDate, h.EndDate, today))))
+				.Select(h => h.Id).ToArray();
+			eligibleEvents = eventQuery.Where(e => Enumerable.Contains(eventIds, e.Id));
+			eligibleHolidays = holidayQuery.Where(h => Enumerable.Contains(holidayIds, h.Id));
+		}
+
+		var keys = eligibleEvents.Select(e => new { e.Id, e.Title, IsEvent = true })
+			.Concat(eligibleHolidays.Select(h => new { h.Id, Title = h.HolidayName, IsEvent = false }));
+		var totalCount = await AsyncExecuter.LongCountAsync(keys);
+		if (totalCount <= input.SkipCount)
+			return new PagedResultDto<CalendarViewItemDto>(totalCount, []);
+
+		var ordered = string.Equals(input.Sorting, "title desc", StringComparison.OrdinalIgnoreCase)
+			? keys.OrderByDescending(k => k.Title)
+			: keys.OrderBy(k => k.Title);
+		var page = await AsyncExecuter.ToListAsync(ordered.ThenBy(k => k.Id).ThenBy(k => k.IsEvent)
+			.Skip(input.SkipCount).Take(input.MaxResultCount));
+		var pageEvents = page.Where(k => k.IsEvent).Select(k => k.Id).ToArray();
+		var pageHolidays = page.Where(k => !k.IsEvent).Select(k => k.Id).ToArray();
+
+		List<Event> events = pageEvents.Length == 0 ? [] :
+			await AsyncExecuter.ToListAsync(eventQuery.Where(e => Enumerable.Contains(pageEvents, e.Id)));
+		List<Holiday> holidays = pageHolidays.Length == 0 ? [] :
+			await AsyncExecuter.ToListAsync(holidayQuery.Where(h => Enumerable.Contains(pageHolidays, h.Id)));
+		var eventTypes = events.Select(e => e.EventTypeId).Distinct().ToArray();
+		var holidayTypes = holidays.Select(h => h.HolidayTypeId).Distinct().ToArray();
+		Dictionary<Guid, EventType> eventTypeDict = eventTypes.Length == 0 ? [] :
+			(await AsyncExecuter.ToListAsync((await eventTypeRepository.GetQueryableAsync())
+				.Where(t => Enumerable.Contains(eventTypes, t.Id)))).ToDictionary(t => t.Id);
+		Dictionary<Guid, HolidayType> holidayTypeDict = holidayTypes.Length == 0 ? [] :
+			(await AsyncExecuter.ToListAsync((await holidayTypeRepository.GetQueryableAsync())
+				.Where(t => Enumerable.Contains(holidayTypes, t.Id)))).ToDictionary(t => t.Id);
+
+		// Recheck visibility in case the audience changed between key selection and the page read.
+		var items = events.Where(e => CalendarViewVisibilityService.CanView(visibility, e.AudienceIds))
 			.Select(e => new CalendarViewItemDto
 			{
 				Id = e.Id,
@@ -50,12 +97,12 @@ public class CalendarViewReadService(
 				Venue = e.Venue,
 				StartTime = e.StartTime,
 				EndTime = e.EndTime,
-				AudienceCount = e.AudienceIds.Count,
+				AudienceCount = e.AudienceIds.Distinct().Count(),
 				Status = (int)e.GetStatus(now),
 				StartDate = e.MeetingDate ?? e.StartDate ?? now,
 				EndDate = e.MeetingDate ?? e.EndDate ?? e.StartDate ?? now
 			})
-			.Concat(holidays.Select(h => new CalendarViewItemDto
+			.Concat(holidays.Where(h => CalendarViewVisibilityService.CanView(visibility, h.AudienceIds)).Select(h => new CalendarViewItemDto
 			{
 				Id = h.Id,
 				Title = h.HolidayName,
@@ -63,28 +110,20 @@ public class CalendarViewReadService(
 				Color = holidayTypeDict.TryGetValue(h.HolidayTypeId, out var holidayType) ? holidayType.Color : string.Empty,
 				TypeName = holidayType?.Name ?? string.Empty,
 				Description = h.Description,
-				AudienceCount = h.AudienceIds.Count,
+				AudienceCount = h.AudienceIds.Distinct().Count(),
 				Status = (int)h.GetStatus(today),
 				StartDate = ToDateTimeOffset(h.StartDate),
 				EndDate = ToDateTimeOffset(h.EndDate)
 			}))
-			.ToList();
-
-		allItems = ApplySorting(allItems, input.Sorting);
-		var totalCount = allItems.Count;
-		var pagedItems = allItems
-			.Skip(input.SkipCount)
-			.Take(input.MaxResultCount)
-			.ToList();
-
-		return new PagedResultDto<CalendarViewItemDto>(totalCount, pagedItems);
+			.Where(i => statuses.Count == 0 || statuses.Contains(i.Status))
+			.ToDictionary(i => (i.Id, IsEvent: i.CalendarItemType == CalendarItemType.Event));
+		var result = page.Select(k => items.GetValueOrDefault((k.Id, k.IsEvent)))
+			.OfType<CalendarViewItemDto>().ToList();
+		return new PagedResultDto<CalendarViewItemDto>(totalCount, result);
 	}
 
-	private async Task<List<Event>> GetVisibleEventsAsync(
-		GetCalendarViewRequestDto input,
-		CalendarVisibilityContext visibility)
+	private async Task<IQueryable<Event>> GetEventsAsync(GetCalendarViewRequestDto input)
 	{
-		var now = CurrentInstant();
 		var eventQuery = await eventRepository.GetQueryableAsync();
 		eventQuery = eventQuery.Where(e => e.AcademicYearId == input.AcademicYearId);
 
@@ -98,20 +137,10 @@ public class CalendarViewReadService(
 			eventQuery = eventQuery.Where(e => e.Title.Contains(input.Search));
 		}
 
-		var statuses = GetRequestedStatuses(input);
-		var events = await AsyncExecuter.ToListAsync(eventQuery);
-		if (statuses.Count > 0)
-		{
-			events = events.Where(e => statuses.Contains((int)e.GetStatus(now))).ToList();
-		}
-
-		return CalendarViewVisibilityService.Apply(events, visibility, e => e.AudienceIds);
+		return eventQuery;
 	}
 
-	private async Task<List<Holiday>> GetVisibleHolidaysAsync(
-		GetCalendarViewRequestDto input,
-		CalendarVisibilityContext visibility,
-		DateOnly today)
+	private async Task<IQueryable<Holiday>> GetHolidaysAsync(GetCalendarViewRequestDto input)
 	{
 		var holidayQuery = await holidayRepository.GetQueryableAsync();
 		holidayQuery = holidayQuery.Where(h => h.AcademicYearId == input.AcademicYearId);
@@ -126,41 +155,20 @@ public class CalendarViewReadService(
 			holidayQuery = holidayQuery.Where(h => h.HolidayName.Contains(input.Search));
 		}
 
-		var statuses = GetRequestedStatuses(input);
-		var holidays = await AsyncExecuter.ToListAsync(holidayQuery);
-		if (statuses.Count > 0)
-		{
-			holidays = holidays.Where(h => statuses.Contains((int)h.GetStatus(today))).ToList();
-		}
-
-		return CalendarViewVisibilityService.Apply(holidays, visibility, h => h.AudienceIds);
+		return holidayQuery;
 	}
 
 	private static IReadOnlyCollection<int> GetRequestedStatuses(GetCalendarViewRequestDto input)
 	{
 		if (input.Statuses is { Count: > 0 })
 		{
-			return input.Statuses.Distinct().ToArray();
+			var requested = input.Statuses.Distinct().ToArray();
+			return requested.Contains(0) && requested.Contains(1) && requested.Contains(2)
+				? Array.Empty<int>()
+				: requested;
 		}
 
 		return input.Status.HasValue ? new[] { input.Status.Value } : Array.Empty<int>();
-	}
-
-	private static List<CalendarViewItemDto> ApplySorting(
-		List<CalendarViewItemDto> allItems,
-		string? sorting)
-	{
-		if (string.IsNullOrWhiteSpace(sorting))
-		{
-			return allItems.OrderBy(i => i.Title).ToList();
-		}
-
-		return sorting.ToLowerInvariant() switch
-		{
-			"title desc" => allItems.OrderByDescending(i => i.Title).ToList(),
-			"title" or "title asc" => allItems.OrderBy(i => i.Title).ToList(),
-			_ => allItems.OrderBy(i => i.Title).ToList()
-		};
 	}
 
 	private DateTimeOffset CurrentInstant() =>

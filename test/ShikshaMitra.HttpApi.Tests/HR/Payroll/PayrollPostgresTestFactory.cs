@@ -76,6 +76,7 @@ public sealed class PayrollWorkflowPostgresTestFactory : PayrollPostgresTestFact
 
 public sealed class PayrollRegistrationPostgresTestFactory : PayrollPostgresTestFactory
 {
+	protected override bool SeedPayslipSchoolProfile => true;
 	protected override string ConnectionVariable => "PAYROLL_REGISTRATION_TEST_POSTGRES";
 }
 

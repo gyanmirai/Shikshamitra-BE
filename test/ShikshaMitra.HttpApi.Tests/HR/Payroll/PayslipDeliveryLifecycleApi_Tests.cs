@@ -279,6 +279,8 @@ public class PayslipDeliveryLifecycleApi_Tests
 		var personalInfoUrl = $"/api/employees/{employee.Id}/personal-info";
 		var accountUrl = $"/api/employees/{employee.Id}/account-email";
 		var account = (await client.GetFromJsonAsync<EmployeeAccountEmailDto>(accountUrl, json))!;
+		account.UserName.ShouldNotBeNullOrWhiteSpace();
+		account.UserName.ShouldNotContain("@");
 		var repairedEmail = "repaired-" + Guid.NewGuid().ToString("N") + "@test.shikshamitra.local";
 		var repair = await client.PutAsJsonAsync(accountUrl, new ChangeEmployeeAccountEmailDto
 		{
@@ -288,7 +290,8 @@ public class PayslipDeliveryLifecycleApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(repair);
 		var repaired = (await repair.Content.ReadFromJsonAsync<EmployeeAccountEmailDto>(json))!;
 		repaired.AccountEmail.ShouldBe(repairedEmail);
-		repaired.UserName.ShouldBe(repairedEmail);
+		repaired.UserName.ShouldBe(account.UserName);
+		(await client.GetFromJsonAsync<EmployeeAccountEmailDto>(accountUrl, json))!.UserName.ShouldBe(account.UserName);
 		(await client.GetFromJsonAsync<PersonalInfoResponse>(personalInfoUrl, json))!.Email.ShouldBe(repairedEmail);
 		var repeatedFailedResponse = await client.PostAsJsonAsync("/api/payroll/payslip-deliveries", missingEmailInput, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(repeatedFailedResponse);

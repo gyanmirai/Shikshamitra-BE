@@ -63,7 +63,7 @@ internal sealed class EsiHistoricalPayrollRaceScenario(EsiHistoricalPostgresFact
 			EffectiveMonth = HistoricalMonth, Enabled = true, ConcurrencyStamp = settings.Current!.ConcurrencyStamp,
 			IdempotencyKey = Guid.NewGuid()
 		}, JsonOptions));
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Api, "HistoricalEsiRace", dateOfJoining: Month);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Api, "HistoricalEsiRace", dateOfJoining: Month, factory: Factory);
 		await EnrollAsync(employee.Id, "1234567890");
 		await SaveCompensationAsync(employee.Id, Month, "GROSS", 20000m);
 		await RequireSuccess(await ActivateAsync(employee.Id));

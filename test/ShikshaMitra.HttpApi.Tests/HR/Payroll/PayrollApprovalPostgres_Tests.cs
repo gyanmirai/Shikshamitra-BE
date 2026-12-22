@@ -31,6 +31,7 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
+[Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
 public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollApprovalPostgresTestFactory>

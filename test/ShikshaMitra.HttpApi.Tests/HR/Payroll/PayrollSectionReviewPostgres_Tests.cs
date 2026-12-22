@@ -29,6 +29,7 @@ using Permission = ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermi
 
 namespace ShikshaMitra.HR.Payroll;
 
+[Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
 public class PayrollSectionReviewPostgres_Tests(PayrollSectionReviewPostgresTestFactory factory)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollSectionReviewPostgresTestFactory>

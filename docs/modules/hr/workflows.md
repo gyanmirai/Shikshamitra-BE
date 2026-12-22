@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-20
+updated_on: 2026-12-22
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -273,7 +273,7 @@ Reports and notifications expose HR data outside operational screens:
 | Report templates | Create a private definition or publish a school revision | Build/ManageTemplates permissions, fixed rules, optimistic concurrency, and source access |
 | Generate report | Choose declared dates/staff and queue a captured run | Canonical domain calculations, complete-population filtering, snapshot consistency, cancellation, and tenant isolation |
 | View/download result | Read captured rows or prepare Excel/PDF | Private ownership, current source/record access, seven-day expiry, and unchanged historical bytes |
-| HR notifications | Configure employee, attendance, leave, and event notification rules | Channel settings, permission checks, and history visibility |
+| Attendance notification history | Read existing delivery records in the current school | Require Notification View and school-wide access for list and detail. A foreign-school ID returns the same 404 as a missing record. |
 
 See [HR reporting workspace](./references/reporting-workspace.md) for actors, states, exceptions, interfaces, and the controlled cleanup procedure.
 Generation never changes a template and downloads never reread HR source records.

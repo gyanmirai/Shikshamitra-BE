@@ -51,17 +51,19 @@ public class EmployeeWelcomePostCommit_Tests
 		var effects = new EmployeePersonalInfoPostCommitEffects(null!, email,
 			Substitute.For<IDistributedEventBus>(), tenant, manager, Substitute.For<IClock>(),
 			NullLogger<EmployeePersonalInfoPostCommitEffects>.Instance);
+		var userId = Guid.NewGuid();
 		var employee = (Employee)Activator.CreateInstance(typeof(Employee), nonPublic: true)!;
 		effects.Register(employee, new EmployeePersonalInfoDto(),
 			new CreateEmployeePersonalInfoDto { FirstName = "Synthetic", LastName = "Teacher", Email = "teacher@example.invalid" },
-			new EmployeePersonalInfoUserAccount(new IdentityUser(Guid.NewGuid(), "synthetic", "teacher@example.invalid", creatingTenant),
-				"synthetic", "synthetic-only"), null, null);
+			new EmployeePersonalInfoUserAccount(new IdentityUser(userId, "synthetic", "teacher@example.invalid", creatingTenant),
+				new EmployeeAccountSetup(userId, creatingTenant, "synthetic", "synthetic-only")), null, null);
 		sender.ReceivedCalls().ShouldBeEmpty();
 		onCompleted.ShouldNotBeNull();
 		activeTenant = laterTenant;
 		await onCompleted!();
 		await sender.Received(1).SendAsync("teacher@example.invalid", Arg.Any<string>(),
-			Arg.Is<string>(html => html.Contains("https://school.example/login?organization=DDVS") && !html.Contains("OTHER-SCHOOL")),
+			Arg.Is<string>(html => html.Contains("https://school.example/login?organization=DDVS") &&
+				html.Contains($"tenantId={creatingTenant:D}#resetToken=") && !html.Contains("OTHER-SCHOOL")),
 			true, Arg.Any<AdditionalEmailSendingArgs>());
 		activeTenant.ShouldBe(laterTenant);
 	}

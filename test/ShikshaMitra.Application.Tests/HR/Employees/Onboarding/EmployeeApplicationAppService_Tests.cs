@@ -133,7 +133,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 			_currentTenant.Id,
 			($"EA-INACTIVE-{Guid.NewGuid():N}")[..40],
 			HashTokenForTest(token),
-			null,
+			GetRequiredService<Volo.Abp.Security.Encryption.IStringEncryptionService>().Encrypt(token),
 			now.AddDays(expired ? -1 : 1),
 			now.AddDays(-2),
 			"Closed",
@@ -150,6 +150,7 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		}
 		await _applicationRepository.InsertAsync(application, autoSave: true);
 
+		(await _applications.GetAsync(application.Id)).PublicPath.ShouldBeNull();
 		var result = await _applications.GetPublicAsync(token);
 
 		result.Id.ShouldBe(application.Id);
@@ -768,11 +769,14 @@ public partial class EmployeeApplicationAppService_Tests : EmployeeWorkShiftTest
 		using var admin = GetRequiredService<ICurrentPrincipalAccessor>().Change(await BuildAdminPrincipalAsync());
 		await CreateDefaultPoliciesAsync();
 		var submitted = await CreateSubmittedApplicationAsync("salary-finalization");
+		(await _applications.GetAsync(submitted.Id)).PublicPath.ShouldBeNull();
 		var input = new FinalizeEmployeeApplicationDto { PersonalInfo = await BuildPersonalInfoAsync(), Salary = await BuildSalaryAsync() };
 		var first = await _applications.FinalizeAsync(submitted.Id, input);
+		first.Application.PublicPath.ShouldBeNull();
 		first.Employee.EmployeeStatusType.ShouldBe(EmployeeStatusType.Inactive);
 		first.ActivationReadiness.CanActivate.ShouldBeTrue();
 		var replay = await _applications.FinalizeAsync(submitted.Id, input);
+		replay.Application.PublicPath.ShouldBeNull();
 		replay.Employee.Id.ShouldBe(first.Employee.Id);
 		var compensation = GetRequiredService<ICompensationRevisionAppService>();
 		var history = await compensation.GetListAsync(first.Employee.Id);

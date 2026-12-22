@@ -18,6 +18,8 @@ public partial class EmployeeApplicationAppService
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Add)]
 	public async Task<EmployeeApplicationInviteDto> CreateAsync(CreateEmployeeApplicationInviteDto input)
 	{
+		if (!CurrentTenant.Id.HasValue)
+			throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		var workAssignment = input.WorkAssignment == null ? null : await workAssignmentValidator.ValidateAsync(input.WorkAssignment);
 
 		var token = CreateRawToken();
@@ -113,10 +115,13 @@ public partial class EmployeeApplicationAppService
 		}
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Edit)]
 	public async Task<EmployeeApplicationInviteDto> RegenerateLinkAsync(Guid id)
 	{
 		var application = await GetApplicationAsync(id);
+		if (CurrentTenant.Id is not Guid tenant || application.TenantId != tenant)
+			throw new Volo.Abp.Authorization.AbpAuthorizationException();
 		var token = CreateRawToken();
 		var now = Clock.Now;
 		var publicPath = CreatePublicPath(token);
@@ -130,16 +135,17 @@ public partial class EmployeeApplicationAppService
 		return CreateInviteResponse(application, token, emailResult);
 	}
 
-	private EmployeeApplicationInviteDto CreateInviteResponse(
+	private static EmployeeApplicationInviteDto CreateInviteResponse(
 		EmployeeApplication application,
 		string token,
 		EmployeeOnboardingInvitationEmailResult emailResult)
 	{
+		var publicPath = CreatePublicPath(token);
 		return new EmployeeApplicationInviteDto
 		{
-			Application = ToApplicationDto(application, includePublicPath: true),
+			Application = EmployeeApplicationProjection.ToDto(application, publicPath),
 			Token = token,
-			PublicPath = CreatePublicPath(token),
+			PublicPath = publicPath,
 			TokenExpiresAt = application.TokenExpiresAt,
 			EmailDeliverySucceeded = emailResult.Succeeded,
 			EmailDeliveryMessage = emailResult.Message

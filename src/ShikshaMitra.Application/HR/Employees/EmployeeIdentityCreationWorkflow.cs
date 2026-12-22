@@ -20,7 +20,7 @@ public class EmployeeIdentityCreationWorkflow(
 	IIdentityUserRepository userRepository,
 	ILookupNormalizer lookupNormalizer) : ApplicationService, ITransientDependency
 {
-	public async Task<EmployeeIdentityCreationResult> CreateAsync(CreateEmployeeBasicInfoDto input)
+	public async Task<EmployeeAccountSetup> CreateAsync(CreateEmployeeBasicInfoDto input)
 	{
 		var normalizedEmail = lookupNormalizer.NormalizeEmail(input.Email!);
 		var existingUserByEmail = await userRepository.FindByNormalizedEmailAsync(normalizedEmail);
@@ -34,7 +34,6 @@ public class EmployeeIdentityCreationWorkflow(
 		}
 
 		var username = EmployeeLoginCredentials.CreateUsername(input.FirstName);
-		var password = EmployeeLoginCredentials.CreateTemporaryPassword();
 		var userId = guidGenerator.Create();
 		var user = new IdentityUser(
 			userId,
@@ -48,7 +47,7 @@ public class EmployeeIdentityCreationWorkflow(
 		user.SetPhoneNumber(input.MobileNo, false);
 		user.SetShouldChangePasswordOnNextLogin(true);
 
-		var userCreateResult = await userManager.CreateAsync(user, password);
+		var userCreateResult = await userManager.CreateAsync(user);
 		if (!userCreateResult.Succeeded)
 		{
 			var errors = string.Join(", ", userCreateResult.Errors.Select(e => e.Description));
@@ -70,9 +69,7 @@ public class EmployeeIdentityCreationWorkflow(
 		}
 
 		logger.LogInformation("User verified successfully: UserId={UserId}", userId);
-		return new EmployeeIdentityCreationResult(createdUser.Id, username, password);
+		return new EmployeeAccountSetup(createdUser.Id, createdUser.TenantId, username,
+			await userManager.GeneratePasswordResetTokenAsync(createdUser));
 	}
-
 }
-
-public sealed record EmployeeIdentityCreationResult(Guid UserId, string Username, string Password);

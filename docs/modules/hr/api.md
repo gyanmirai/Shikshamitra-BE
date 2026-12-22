@@ -190,6 +190,10 @@ The versioned role metadata seeder backfills built-in employee-group classificat
 Role audience metadata is stored in identity-role extra properties and requires no database migration.
 Status transitions must be explicit and auditable.
 An unsubmitted onboarding application may only be rejected or withdrawn, link regeneration is allowed only at Invitation sent, active workflow transitions move forward, and Finalized, Rejected, and Withdrawn are terminal.
+Onboarding Add permits a school operator to issue a new invitation.
+Reading an existing link and regenerating it require both View and Edit in that school.
+Only the detail of an unsubmitted, unexpired invitation in the Invitation sent state includes an existing link.
+Status updates, public submissions and finalization responses omit it.
 Attempts to advance or finalize an unsubmitted application return `HR:Employee:010410`.
 `POST /api/employee-applications/{id}/finalize` accepts `academicYearId` and `academicScopes`, requires both for a teaching employee, rejects them for a non-teaching employee, and persists the employee, identity, policies, scopes, organization assignments, and application status in one unit of work.
 Profile-picture storage, employee-created publication, and the welcome email run only after that finalization unit of work commits.
@@ -246,6 +250,8 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Manual attendance | `/api/hr/attendance/take-attendance/*` | `HR.AttendanceAndLeave.MarkAttendance.*` |
 | Attendance register | `/api/hr/attendance/register*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
 | Attendance notification history | `GET /api/attendance/notifications` and `GET /api/attendance/notifications/{id}` | `HR.Notification.View` with school-wide scope in the current tenant |
+| Onboarding invitation introduction | `GET` and `PUT /api/hr/notifications/invitation-introduction` | School-wide scope plus `HR.Notification.View` and `HR.Employee.EmployeeOnboarding.View`. Writing also requires Notification Add and Onboarding Edit. |
+| Automated attendance notification settings | `/api/attendance/automated-notifications` | School-wide scope and `HR.Notification.View`. Creating and updating require Add. Removal requires Delete. |
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance ingestion | `POST /api/hr/attendance/integration-runs` | `HR.AttendanceAndLeave.BiometricAttendance.Add` and school-wide HR scope |

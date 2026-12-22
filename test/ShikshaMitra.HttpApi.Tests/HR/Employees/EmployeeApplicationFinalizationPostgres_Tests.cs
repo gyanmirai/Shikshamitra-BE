@@ -108,7 +108,7 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 			factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 			await AssertNoPartialStaffAsync(invite.Application.Id, personal.Email!);
 
-			await factory.Welcome.DidNotReceive().SendWelcomeEmailAsync(personal.Email, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+			await factory.Welcome.DidNotReceive().SendWelcomeEmailAsync(personal.Email, Arg.Any<string>(), Arg.Any<EmployeeAccountSetup>());
 			var responses = await Task.WhenAll(Client.PostAsJsonAsync(url, input, JsonOptions), Client.PostAsJsonAsync(url, input, JsonOptions));
 			foreach (var response in responses) response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 			var first = (await responses[0].Content.ReadFromJsonAsync<EmployeeApplicationFinalizeResultDto>(JsonOptions))!;
@@ -132,7 +132,7 @@ public class EmployeeApplicationFinalizationPostgres_Tests
 			(await edited.Content.ReadFromJsonAsync<CompensationRevisionDto>(JsonOptions))!.RevisionNumber.ShouldBe(2);
 			var finalReplay = await PostAndReadAsync<EmployeeApplicationFinalizeResultDto>(url, input);
 			finalReplay.Employee.EmployeeStatusType.ShouldBe(Common.EmployeeStatusType.Inactive);
-			await factory.Welcome.Received(1).SendWelcomeEmailAsync(personal.Email, Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
+			await factory.Welcome.Received(1).SendWelcomeEmailAsync(personal.Email, Arg.Any<string>(), Arg.Any<EmployeeAccountSetup>());
 			(await Client.GetFromJsonAsync<CompensationRevisionListDto>(compensationUrl, JsonOptions))!.Items.Count.ShouldBe(2);
 		}
 

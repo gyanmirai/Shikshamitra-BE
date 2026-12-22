@@ -15,18 +15,4 @@ internal static class EmployeeLoginCredentials
 		var suffix = RandomNumberGenerator.GetString("abcdefghijkmnpqrstuvwxyz23456789", 8);
 		return $"{prefix}-{suffix}";
 	}
-
-	public static string CreateTemporaryPassword()
-	{
-		const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%*-_";
-		string password;
-		do
-		{
-			password = RandomNumberGenerator.GetString(alphabet, 24);
-		}
-		while (!password.Any(char.IsUpper) || !password.Any(char.IsLower) ||
-			!password.Any(char.IsDigit) || password.All(char.IsLetterOrDigit));
-
-		return password;
-	}
 }

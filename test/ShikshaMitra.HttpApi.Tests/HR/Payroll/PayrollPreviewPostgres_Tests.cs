@@ -146,6 +146,10 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		var second = await GetAndReadAsync<RunPayrollResponse>(route + "&pageSize=1&page=1");
 		second.Items.Single().EmployeeId.ShouldBe(staffIds[1]);
 		var search = await GetAndReadAsync<RunPayrollResponse>(route + "&search=register-working");
+		search.TotalCount.ShouldBe(1);
+		var noMatches = await GetAndReadAsync<RunPayrollResponse>(route + "&search=unmatched-identifier");
+		noMatches.TotalCount.ShouldBe(0);
+		noMatches.Readiness.EmployeeCount.ShouldBe(issued.Readiness.EmployeeCount);
 		search.Items.Single().IsLocked.ShouldBeFalse();
 		search.Readiness.LockedCount.ShouldBe(1);
 		search.Readiness.EmployeeCount.ShouldBe(issued.Readiness.EmployeeCount);

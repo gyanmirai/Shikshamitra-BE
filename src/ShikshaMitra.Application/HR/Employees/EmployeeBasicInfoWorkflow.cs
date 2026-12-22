@@ -82,7 +82,7 @@ public class EmployeeBasicInfoWorkflow(
 
 			var fullName = $"{input.FirstName} {input.LastName}".Trim();
 			await emailService.ScheduleWelcomeAsync(uow, CurrentTenant, logger, employee.Id, input.Email,
-				fullName, identity.Username, identity.Password);
+				fullName, identity);
 			await uow.CompleteAsync();
 
 			return ObjectMapper.Map<Employee, EmployeeDto>(employee);

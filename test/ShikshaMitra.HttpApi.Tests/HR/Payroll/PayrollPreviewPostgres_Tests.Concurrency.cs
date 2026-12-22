@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -27,8 +28,9 @@ public partial class PayrollPreviewPostgres_Tests
 		const string month = "2026-08";
 		using var first = Factory.CreateClient();
 		using var second = Factory.CreateClient();
-		var a = await SeedSchoolAsync(first, 51, 8100);
-		var b = await SeedSchoolAsync(second, 75, 8200);
+		// Exercise a full last page and a partial last page in separate schools.
+		var a = await SeedSchoolAsync(first, 1000, 8100);
+		var b = await SeedSchoolAsync(second, 275, 9200);
 
 		async Task<Guid> StartSchoolAsync(HttpClient client, int count)
 		{
@@ -61,9 +63,17 @@ public partial class PayrollPreviewPostgres_Tests
 			var status = (await client.GetFromJsonAsync<PayrollPreviewStatusDto>($"{Previews}/{id}", JsonOptions))!;
 			status.Status.ShouldBe("SUCCEEDED", status.ErrorCode ?? status.ErrorMessage);
 			status.IsCurrent.ShouldBeTrue();
-			var page = (await client.GetFromJsonAsync<RunPayrollResponse>($"{Previews}/{id}/employees?pageSize=100", JsonOptions))!;
-			page.TotalCount.ShouldBe(employees.Length);
-			page.Items.Select(x => x.EmployeeId).Order().ShouldBe(employees.Order());
+			const int size = 100;
+			var received = new List<Guid>();
+			for (var offset = 0; offset < employees.Length; offset += size)
+			{
+				var url = $"{Previews}/{id}/employees?pageSize={size}&page={offset / size}";
+				var page = (await client.GetFromJsonAsync<RunPayrollResponse>(url, JsonOptions))!;
+				page.TotalCount.ShouldBe(employees.Length);
+				page.Items.Count.ShouldBe(Math.Min(size, employees.Length - offset));
+				received.AddRange(page.Items.Select(x => x.EmployeeId));
+			}
+			received.Order().ShouldBe(employees.Order());
 			foreach (var suffix in new[] { "", "/employees" })
 			{
 				using var denied = await client.GetAsync($"{Previews}/{foreignId}{suffix}");
@@ -87,6 +97,27 @@ public partial class PayrollPreviewPostgres_Tests
 			await held;
 		}
 		await VerifyAsync(first, runs[0], runs[1], a.Employees);
+		await Task.WhenAll(
+			VerifyRegisterAsync(first, a.Employees, month),
+			VerifyRegisterAsync(second, b.Employees, month));
+	}
+
+	private static async Task VerifyRegisterAsync(HttpClient client, Guid[] employees, string month)
+	{
+		const int size = 100;
+		var received = new List<Guid>();
+		for (var page = 0; page <= (employees.Length - 1) / size + 1; page++)
+		{
+			var url = $"/api/payroll/run/register?month={month}&pageSize={size}&page={page}";
+			var full = (await client.GetFromJsonAsync<RunPayrollResponse>(url, JsonOptions))!;
+			var rows = (await client.GetFromJsonAsync<RunPayrollResponse>(url + "&rowsOnly=true", JsonOptions))!;
+			full.TotalCount.ShouldBe(employees.Length);
+			full.Items.Count.ShouldBe(Math.Clamp(employees.Length - page * size, 0, size));
+			var ids = full.Items.Select(row => row.EmployeeId).ToArray();
+			rows.RegisterRows!.Select(row => row.EmployeeId).ShouldBe(ids);
+			received.AddRange(ids);
+		}
+		received.Order().ShouldBe(employees.Order());
 	}
 
 	private async Task<(Guid Tenant, Guid[] Employees)> SeedSchoolAsync(HttpClient client, int count, int batch)

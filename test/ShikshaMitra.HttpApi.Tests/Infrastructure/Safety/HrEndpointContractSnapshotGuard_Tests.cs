@@ -21,8 +21,8 @@ namespace ShikshaMitra.Infrastructure.Safety;
 [TestModule(TestTraits.Modules.HR)]
 public class HrEndpointContractSnapshotGuard_Tests(ShikshaMitraApiTestFactory factory)
 {
-	private const int ExpectedEndpointCount = 444;
-	private const string ExpectedSnapshotHash = "3e3c20c1b0eeecd1b2b3a74a9a309dd43bbc8d61ff894953da8173ba25d753d4";
+	private const int ExpectedEndpointCount = 446;
+	private const string ExpectedSnapshotHash = "3ffd48753eefd0a47686e7299909e67a7a5bb4843e35f42d6720eb7f4dd2c23e";
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]

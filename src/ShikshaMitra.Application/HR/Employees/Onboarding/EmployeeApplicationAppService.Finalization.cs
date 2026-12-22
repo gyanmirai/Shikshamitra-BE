@@ -32,7 +32,7 @@ public partial class EmployeeApplicationAppService
 				throw new BusinessException(HRErrorCodes.EmployeeApplicationAlreadyFinalized);
 			var completed = new EmployeeApplicationFinalizeResultDto
 			{
-				Application = ToApplicationDto(application, includePublicPath: true),
+				Application = EmployeeApplicationProjection.ToDto(application),
 				Employee = await personalInfoProjection.ToPersonalInfoDtoAsync(await employeeRepository.GetAsync(finalizedEmployeeId)),
 				ActivationReadiness = await activationReadiness.GetAsync(finalizedEmployeeId)
 			};
@@ -142,7 +142,7 @@ public partial class EmployeeApplicationAppService
 
 		var result = new EmployeeApplicationFinalizeResultDto
 		{
-			Application = ToApplicationDto(application, includePublicPath: true),
+			Application = EmployeeApplicationProjection.ToDto(application),
 			Employee = employee,
 			ActivationReadiness = salary.ActivationReadiness
 		};

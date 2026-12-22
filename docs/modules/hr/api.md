@@ -87,7 +87,7 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 | Family info | GET/PUT `/api/employees/{id}/family-info` | `HR.Employee.EmployeeList.View` / `.Edit`, employee scope |
 | Academic permission | GET/PUT `/api/employees/{id}/academic-permission` | Staff View/Edit and employee access; bounded creation delegation described below |
 | Additional info | `/api/employees/{id}/additional-info` | `HR.Employee.EmployeeList.*` |
-| Work experience | `/api/employees/{id}/work-experience` | `HR.Employee.EmployeeList.*` |
+| Work experience | GET/PUT `/api/employees/{id}/work-experience` | `HR.Employee.EmployeeList.View` / `.Edit`, employee scope |
 | Employee payroll details | `/api/employees/{id}/payroll` | `HR.Employee.EmployeeList.*` |
 | Reporting manager | `/api/employees/reporting-manager` | `HR.Employee.EmployeeList.*` |
 | Employee status | `/api/employees/{id}/status` | `HR.Employee.EmployeeList.*` |
@@ -142,6 +142,16 @@ The persisted `CreatorId` must match, status must be Inactive with no status-cha
 The caller still needs the endpoint's action permission, current Staff Add, and at least one valid accessible HR stage. Missing or revoked scope denies access.
 Organization assignment or any status transition ends this draft exception; normal employee scope applies. Payroll and other module-specific scope checks do not use it.
 Family reads and writes enforce employee access in the application service as well as the controller.
+Family PUT replaces all contacts and clears any omitted or null relation.
+Each supplied contact needs a nonblank name, otherwise the request fails with `HR:Employee:010020` and preserves every contact.
+Work experience PUT replaces the full list, with `[]` clearing history.
+Each row requires organization (`mediumStageName`), designation and a start date.
+An optional end date can equal the start date and cannot precede it (`HR:Employee:010046`).
+Both dates use the written calendar day and cannot exceed today's date in Asia/Kolkata.
+One invalid row rejects the entire list.
+Onboarding submission and finalization use the same work history rules.
+New entries store optional city, state and country separately, including their punctuation and ISO codes.
+Existing flattened addresses remain readable but their original field boundaries may be ambiguous.
 The staff role lookup returns `items` containing only `id`, `name`, `roleAudience`, `employeeGroupAudience`, and `employeeOnboardingAssignable` for explicitly approved Employee-audience roles in the current tenant.
 Reserved Admin, Super Admin, Student, and Parent names are excluded; Identity role-management APIs retain their own permissions.
 Creating personal information with `policyOverride` requires `HR.Policies.Assign`; the onboarding default-policy confirmation marker also requires `HR.Policies.PreviewImpact`.
@@ -580,7 +590,7 @@ Calendar and reports APIs support HR operations and exports:
 | Family | Routes | Notes |
 |---|---|---|
 | Event types | HR calendar event type routes | Used by calendar-backed HR event scenarios |
-| Holiday types | HR calendar holiday type routes | Used by calendar-backed holiday scenarios |
+| Holiday types | `/api/calendar/holiday-types` | Normalized names are unique per tenant among nondeleted rows. Deleted names can be reused. |
 | Events | HR calendar event routes | Verify active frontend navigation before treating HR menu access as shipped |
 | Holidays | HR calendar holiday routes | Verify active frontend navigation before treating HR menu access as shipped |
 | Calendar view | `GET /api/calendar/view`, `GET /api/calendar/items/{itemId}` | Requires `HR.Calendar.View` and applies the same school-wide and audience visibility rules to both reads. |

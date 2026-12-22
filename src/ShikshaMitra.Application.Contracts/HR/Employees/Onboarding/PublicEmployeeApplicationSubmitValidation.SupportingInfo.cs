@@ -64,13 +64,14 @@ public static partial class PublicEmployeeApplicationSubmitValidation
 		Max(results, additionalInfo.SecondLanguage, 50, "additionalInfo.secondLanguage", "Second language");
 	}
 
-	private static void ValidateWorkExperiences(
+	public static void ValidateWorkExperiences(
 		IReadOnlyList<EmployeeApplicationWorkExperienceDto>? workExperiences,
 		DateOnly currentDate,
 		List<ValidationResult> results)
 	{
 		if (workExperiences == null)
 		{
+			Add(results, "Supply work history as a list.", "workExperiences");
 			return;
 		}
 
@@ -78,7 +79,7 @@ public static partial class PublicEmployeeApplicationSubmitValidation
 		{
 			var workExperience = workExperiences[i];
 			var path = $"workExperiences[{i}]";
-			if (IsEmptyWorkExperience(workExperience))
+			if (workExperience == null || IsEmptyWorkExperience(workExperience))
 			{
 				Add(results, "Remove empty work experience rows or complete organization, designation, and start date.", $"{path}.mediumStageName");
 				continue;

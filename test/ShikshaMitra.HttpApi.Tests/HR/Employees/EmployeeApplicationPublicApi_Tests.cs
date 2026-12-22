@@ -110,22 +110,36 @@ public class EmployeeApplicationPublicApi_Tests : ShikshaMitraApiTestBase,
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Public_Submit_Should_Accept_Valid_Multipart_And_Reject_Duplicate_As_4xx()
+	public async Task Public_Submit_Should_Preserve_Calendar_Dates_And_Reject_Duplicate_Submission()
 	{
 		var invite = await CreateInviteAsync("valid-submit");
-		using var content = BuildMultipart(ValidPayload("valid-submit"), includeValidFiles: true);
+		var payload = JsonSerializer.SerializeToNode(ValidPayload("valid-submit"), JsonOptions)!;
+		var row = payload["workExperiences"]![0]!;
+		row["startDate"] = "2020-04-01T00:00:00+05:30";
+		row["endDate"] = "2023-03-31T23:30:00-07:00";
+		row["city"] = "Sector 1, Pune (East)";
+		row["state"] = new JsonObject { ["name"] = "Maharashtra", ["isoCode"] = "MH" };
+		using var content = BuildMultipart(payload, includeValidFiles: true);
 
 		var response = await CreateAnonymousClient()
 			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", content);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-		using var duplicateContent = BuildMultipart(ValidPayload("valid-submit-duplicate"));
+		var saved = await response.Content.ReadFromJsonAsync<EmployeeApplicationDto>(JsonOptions);
+		var experience = saved!.WorkExperiences[0];
+		experience.StartDate.ShouldBe(new DateTime(2020, 4, 1));
+		experience.EndDate.ShouldBe(new DateTime(2023, 3, 31));
+		experience.City.ShouldBe("Sector 1, Pune (East)");
+		experience.State!.IsoCode.ShouldBe("MH");
+		experience.Country.ShouldBeNull();
+
+		using var duplicateContent = BuildMultipart(payload, includeValidFiles: true);
 		var duplicateResponse = await CreateAnonymousClient()
 			.PostAsync($"{PublicBaseUrl}/{invite.Token}/submit", duplicateContent);
 
-		((int)duplicateResponse.StatusCode).ShouldBeGreaterThanOrEqualTo(400);
-		((int)duplicateResponse.StatusCode).ShouldBeLessThan(500);
+		duplicateResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+		(await duplicateResponse.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.EmployeeApplicationAlreadySubmitted);
 	}
 
 	[Fact]

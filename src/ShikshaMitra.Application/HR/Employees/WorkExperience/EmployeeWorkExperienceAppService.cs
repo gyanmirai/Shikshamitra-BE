@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using ShikshaMitra.HR.Employees.WorkExperienceContracts;
+using ShikshaMitra.HR.Employees.Onboarding;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
 using Volo.Abp.Domain.Entities;
@@ -37,9 +37,14 @@ public class EmployeeWorkExperienceAppService(
 	{
 		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
 
-		var workExperiences = input
-			.Select(EmployeeWorkExperienceProjection.ToEntity)
-			.ToList();
+		var rows = input.Select(EmployeeWorkExperienceProjection.ToApplicationRow).ToList();
+		if (rows.Any(row => row.EndDate?.Date < row.StartDate?.Date))
+		{
+			throw new BusinessException(HRErrorCodes.WorkExperienceEndDateBeforeStartDate);
+		}
+
+		EmployeeApplicationFormMapper.ValidateWorkExperiences(rows, Clock.Now);
+		var workExperiences = rows.Select(EmployeeApplicationFormMapper.ToWorkExperience).ToList();
 
 		var employee = await employeeManager.UpdateExperienceInfoByEmployeeIdAsync(
 			employeeId,

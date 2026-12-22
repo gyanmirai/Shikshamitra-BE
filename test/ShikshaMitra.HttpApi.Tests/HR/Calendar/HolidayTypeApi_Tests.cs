@@ -41,6 +41,26 @@ public class HolidayTypeApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Allow_Only_One_Current_Holiday_Type_After_Recreation()
+	{
+		await CalendarTestHelper.CreateHolidayTypeAsync(Client, "Anchor");
+		var removed = await CalendarTestHelper.CreateHolidayTypeAsync(Client, "Recreate");
+		(await Client.DeleteAsync($"{BaseUrl}/{removed.Id}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		var input = new CreateUpdateHolidayTypeDto { Name = removed.Name, Color = "#00BFFF", Description = "Replacement" };
+		using var created = await Client.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+		created.EnsureSuccessStatusCode();
+		var replacement = await created.Content.ReadFromJsonAsync<HolidayTypeDto>(JsonOptions);
+		replacement!.Id.ShouldNotBe(removed.Id);
+		replacement.Name.ShouldBe(removed.Name);
+		(await Client.GetAsync($"{BaseUrl}/{removed.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		input.Name = input.Name.ToUpperInvariant();
+		using var duplicate = await Client.PostAsJsonAsync(BaseUrl, input, JsonOptions);
+		duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+		(await duplicate.Content.ReadAsStringAsync()).ShouldContain("CommunicationSettings:DuplicateName");
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Get_Holiday_Type_By_Id()
 	{
 		var created = await CalendarTestHelper.CreateHolidayTypeAsync(Client, "GetHT");

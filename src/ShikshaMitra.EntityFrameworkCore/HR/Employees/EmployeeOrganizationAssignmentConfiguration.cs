@@ -33,6 +33,7 @@ public class EmployeeOrganizationAssignmentConfiguration : IEntityTypeConfigurat
 
 		builder.HasIndex(x => new { x.TenantId, x.EmployeeId, x.EducationMediumStageId })
 			.IsUnique()
+			.HasFilter("\"IsDeleted\" = false")
 			.HasDatabaseName("IX_EmployeeOrganizationAssignments_Tenant_Employee_Stage_Unique");
 
 		builder.Navigation(x => x.EducationMediumStage).AutoInclude();

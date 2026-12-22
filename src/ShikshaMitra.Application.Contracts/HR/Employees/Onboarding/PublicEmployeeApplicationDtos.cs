@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 using ShikshaMitra.HR.Employees.Onboarding;
 using ShikshaMitra.HR.Employees.PersonalInfo;
 using Volo.Abp.Application.Dtos;
+using Volo.Abp.Timing;
 
 namespace ShikshaMitra.HR.Employees.Onboarding;
 
@@ -121,6 +123,8 @@ public class EmployeeApplicationWorkExperienceDto
 	public EmployeeApplicationLocationInfo? Country { get; set; }
 	public EmployeeApplicationLocationInfo? State { get; set; }
 	public string? City { get; set; }
+	[DisableDateTimeNormalization, JsonConverter(typeof(EmployeeNullableCalendarDateJsonConverter))]
 	public DateTime? StartDate { get; set; }
+	[DisableDateTimeNormalization, JsonConverter(typeof(EmployeeNullableCalendarDateJsonConverter))]
 	public DateTime? EndDate { get; set; }
 }

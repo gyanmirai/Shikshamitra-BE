@@ -32,6 +32,18 @@ The migration test isolates the provider and checks the snapshot, upgrade and ro
 Report executed, failed and skipped cases separately.
 A skipped fixture provides no evidence for that environment.
 
+### Staff history migrations
+
+Run `EmployeeFamilyMemberMigration_Tests`, `UserScopeAppService_BulkAssign_Tests` and `HolidayTypeApi_Tests` for removal and re-creation.
+Apply `AllowReaddingStaffAssignmentsAndHolidayTypes` after `AllowReaddingEmployeeFamilyContacts` before enabling re-creation.
+Deleted rows retain their audit history.
+Before downgrading either migration, check for repeated keys across **all** rows, including deleted ones.
+For the newer migration check `AppHolidayTypes(Name, TenantId)` and `AppEmployeeOrganizationAssignments(TenantId, EmployeeId, EducationMediumStageId)`.
+For the family migration check `AppEmployeeFamilyMembers(EmployeeId, RelationType)`.
+If any key repeats, stop the downgrade and use a forward fix.
+The older unique indexes cannot represent the history.
+Never purge or rewrite removed records to force a rollback.
+
 ### Reconcile opt-in coverage
 
 Capture the Application and HTTP runs with `--filter 'FullyQualifiedName~.HR.|Module=HR' --logger 'trx;LogFileName=hr.trx'`.

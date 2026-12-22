@@ -98,11 +98,17 @@ public class EventReadService(
 	public Task<PagedResultDto<EventDto>> GetByStatusAsync(GetEventListRequestDto input) =>
 		GetListAsync(input);
 
-	public async Task<EventDto> GetAsync(Guid id)
+	internal async Task<Event> GetVisibleEntityAsync(Guid id)
 	{
 		var entity = await eventRepository.GetAsync(id);
 		await new CalendarAudienceReadScope(visibility, asyncExecuter)
 			.EnsureVisibleAsync<Event>(id, entity.AcademicYearId, entity.AudienceIds);
+		return entity;
+	}
+
+	public async Task<EventDto> GetAsync(Guid id)
+	{
+		var entity = await GetVisibleEntityAsync(id);
 		var eventDto = ObjectMapper.Map<Event, EventDto>(entity);
 		eventDto.Status = (int)entity.GetStatus(CurrentInstant());
 		await PopulateEventTypeAsync(eventDto);

@@ -74,11 +74,17 @@ public class HolidayReadService(
 
 	public Task<List<HolidayDto>> GetAllHolidaysAsync() => ReadHolidaysAsync(null);
 
-	public async Task<HolidayDto> GetAsync(Guid id)
+	internal async Task<Holiday> GetVisibleEntityAsync(Guid id)
 	{
 		var entity = await holidayRepository.GetAsync(id);
 		await new CalendarAudienceReadScope(visibility, AsyncExecuter)
 			.EnsureVisibleAsync<Holiday>(id, entity.AcademicYearId, entity.AudienceIds);
+		return entity;
+	}
+
+	public async Task<HolidayDto> GetAsync(Guid id)
+	{
+		var entity = await GetVisibleEntityAsync(id);
 		var holidayDto = ObjectMapper.Map<Holiday, HolidayDto>(entity);
 		holidayDto.Status = (int)entity.GetStatus(CurrentBusinessDate());
 		await PopulateHolidayTypeAsync(holidayDto);

@@ -49,7 +49,7 @@ public class HolidayMutationWorkflow(
 	public virtual async Task<HolidayDto> UpdateAsync(Guid id, CreateUpdateHolidayDto input)
 	{
 		await AcquireTypeLockAsync();
-		var holiday = await holidayRepository.GetAsync(id);
+		var holiday = await holidayReadService.GetVisibleEntityAsync(id);
 		await SelectHolidayTypeAsync(input.HolidayTypeId, holiday.HolidayTypeId);
 
 		holiday.Update(

@@ -7,6 +7,7 @@ using ShikshaMitra.HR.Calendar.Events;
 using Volo.Abp;
 using Volo.Abp.Application.Dtos;
 using Volo.Abp.Application.Services;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Application.HR.Calendar.Events;
 
@@ -54,6 +55,17 @@ public class EventAppService : CrudAppService<
 	public override Task<EventDto> CreateAsync(CreateUpdateEventDto input) =>
 		_mutationWorkflow.CreateAsync(input);
 
-	public override Task<EventDto> UpdateAsync(Guid id, CreateUpdateEventDto input) =>
-		_mutationWorkflow.UpdateAsync(id, input);
+	public override async Task<EventDto> UpdateAsync(Guid id, CreateUpdateEventDto input)
+	{
+		await CheckUpdatePolicyAsync();
+		return await _mutationWorkflow.UpdateAsync(id, input);
+	}
+
+	[UnitOfWork(true)]
+	public override async Task DeleteAsync(Guid id)
+	{
+		await CheckDeletePolicyAsync();
+		var entity = await _eventReadService.GetVisibleEntityAsync(id);
+		await Repository.DeleteAsync(entity, autoSave: true);
+	}
 }

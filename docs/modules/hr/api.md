@@ -252,6 +252,10 @@ Tenant and user-scope checks remain mandatory in addition to these endpoint perm
 An authorized attendance or employee leave write returns HTTP 409 with `HR:Attendance:WritesPaused` when the host has paused writes for that school.
 Read-only leave interval previews remain available, and persisted CSV previews require refresh after an availability revision changes.
 New timed records keep the school-local clock and resolved instant, and dated input must resolve to the selected school attendance date.
+A plain clock or an offsetless timestamp with a space or T separator represents school time.
+An explicit offset or Z identifies an instant that must fall on that date after conversion to school time.
+Attendance policy, monthly late counts and new payroll deductions compare the school clock to the assigned shift.
+Elapsed work uses the difference between resolved instants.
 Manual attendance saves, CSV confirmation, and automated attendance ingestion return HTTP 409 with `HR:Attendance:020316` if any requested staff member has a locked payroll snapshot or an issued payslip for the attendance month.
 Confirming a CSV preview rechecks this protection even if the preview was created before payroll was locked.
 CSV preview and confirm require Biometric Attendance Add and current employee scope.
@@ -273,8 +277,13 @@ When `hasSavedAttendance` is true, each null saved timestamp means that the curr
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
+Self-service leave access requires exactly one current staff link to an active user account in the same school.
+A matching email, a seeded login alias or a role claim alone grants no access.
+An administrator acting without a staff profile needs persisted admin membership and school-wide HR scope.
 Managers' leave reads cover their own requests and staff linked through up to 64 reporting levels in the current school.
 The staff reporting hierarchy uses the same descendant read and returns each level in parent and employee-code order.
+`GET /api/employees/reporting-manager/my/employees` requires a unique current staff link even for administrators.
+`GET /api/employees/reporting-manager/{managerId}/employees` allows the linked manager or a verified school-wide administrator.
 
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
 Calendar items return those stored dates at midnight in the existing date-time fields.

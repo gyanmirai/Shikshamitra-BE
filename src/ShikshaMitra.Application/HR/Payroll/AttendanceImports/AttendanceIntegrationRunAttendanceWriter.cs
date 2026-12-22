@@ -122,6 +122,7 @@ public class AttendanceIntegrationRunAttendanceWriter(
 		{
 			var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
 				tIn, tOut, status, punchContext,
+				schoolLocalArrival: facts.In.SchoolClock,
 				schoolLocalDeparture: facts.Out.SchoolClock,
 				canonicalElapsed: facts.Out.UtcInstant - facts.In.UtcInstant);
 			status = evaluation.Status;

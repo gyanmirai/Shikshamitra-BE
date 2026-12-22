@@ -62,7 +62,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
-	public async Task Integration_ordinary_policy_uses_source_arrival_and_canonical_elapsed_time(bool offsetlessArrival)
+	public async Task Integration_ordinary_policy_uses_school_arrival_and_canonical_elapsed_time(bool offsetlessArrival)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		var date = SeededAttendanceCalendar.WorkingDay;
@@ -95,7 +95,7 @@ public class AttendanceImportApi_Tests(ShikshaMitraApiTestFactory factory) : Att
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
 		var row = await GetAttendanceAsync(employee.Id, date);
 		row.SchoolLocalTimeIn.ShouldBe(arrival);
-		row.StatusType.ShouldBe(EmployeeAttendanceStatusType.Present);
+		row.StatusType.ShouldBe(offsetlessArrival ? EmployeeAttendanceStatusType.Present : EmployeeAttendanceStatusType.FullDayLeave);
 	}
 
 	[Theory]

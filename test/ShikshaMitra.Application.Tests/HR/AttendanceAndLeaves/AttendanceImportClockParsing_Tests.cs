@@ -11,6 +11,18 @@ public class AttendanceImportClockParsing_Tests
 	private static readonly DateTimeOffset LegacyArrival = new(2026, 1, 15, 8, 35, 0, TimeSpan.Zero);
 
 	[Fact]
+	public void Workbook_punches_accept_clock_cells_and_reject_durations_outside_one_day()
+	{
+		var clock = new TimeSpan(8, 35, 0);
+		AttendanceImportCellParser.TryParseTime(clock, AttendanceDate, out var time).ShouldBeTrue();
+		time.ShouldBe(clock);
+		AttendanceImportCellParser.TryParseTime(DateTime.FromOADate(0).Add(clock), AttendanceDate, out time).ShouldBeTrue();
+		time.ShouldBe(clock);
+		AttendanceImportCellParser.TryParseTime(TimeSpan.FromDays(1), AttendanceDate, out _).ShouldBeFalse();
+		AttendanceImportCellParser.TryParseTime("-01:00", AttendanceDate, out _).ShouldBeFalse();
+	}
+
+	[Fact]
 	public void File_clock_keeps_the_same_legacy_wall_time_on_every_host()
 	{
 		var arrival = AttendanceImportCellParser.CombineDateAndTime(AttendanceDate, new TimeSpan(8, 35, 0));

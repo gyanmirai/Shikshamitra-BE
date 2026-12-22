@@ -141,6 +141,7 @@ public class AttendanceImportPreviewRowEnricher(
 				row.TimeOutValue,
 				row.StatusValue,
 				punchContext,
+				schoolLocalArrival: row.PunchFacts.In.SchoolClock,
 				schoolLocalDeparture: row.PunchFacts.Out.SchoolClock,
 				canonicalElapsed: row.PunchFacts.Out.UtcInstant - row.PunchFacts.In.UtcInstant);
 			row.StatusValue = evaluation.Status;

@@ -7,19 +7,25 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 internal static partial class AttendanceSchoolClockParser
 {
+	private static readonly string[] PlainClockFormats =
+		["H:mm", "H:mm:ss", "H:mm:ss.FFFFFFF", "h:mm tt", "h:mm:ss tt", "h:mmtt", "h:mm:sstt"];
+
+	internal static bool TryParseSourceClock(string value, out TimeOnly clock) =>
+		TimeOnly.TryParseExact(value, PlainClockFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out clock);
+
 	internal static bool IsDatedInput(string value) =>
 		DatePrefix().IsMatch(value) && (OffsetSuffix().IsMatch(value)
 			? DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var instant) &&
 			  instant.Ticks % TimeSpan.TicksPerMicrosecond == 0
 			: DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var local) &&
-			  local.Ticks % TimeSpan.TicksPerMicrosecond == 0);
+			  local.Kind == DateTimeKind.Unspecified && local.Ticks % TimeSpan.TicksPerMicrosecond == 0);
 
 	internal static AttendancePunchEvidence ResolveSource(DateOnly date, string? original,
 		DateTimeOffset? legacy, TimeZoneInfo zone)
 	{
 		if (string.IsNullOrWhiteSpace(original)) return default;
 		var value = original.Trim();
-		if (TimeOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var clock))
+		if (TryParseSourceClock(value, out var clock))
 			return ResolveReplacement(date, clock, zone, acceptCanonical: true) with { LegacyValue = legacy };
 		if (!DatePrefix().IsMatch(value)) throw Invalid();
 		if (OffsetSuffix().IsMatch(value))
@@ -32,7 +38,7 @@ internal static partial class AttendanceSchoolClockParser
 			return new AttendancePunchEvidence(legacy, TimeOnly.FromDateTime(local.DateTime), timestamp.ToUniversalTime());
 		}
 		if (!DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var dated) ||
-			DateOnly.FromDateTime(dated) != date)
+			dated.Kind != DateTimeKind.Unspecified || DateOnly.FromDateTime(dated) != date)
 			throw Invalid();
 		return ResolveReplacement(date, TimeOnly.FromDateTime(dated), zone, acceptCanonical: true) with { LegacyValue = legacy };
 	}

@@ -47,7 +47,7 @@ public partial class LeaveActorAccessService
 	internal async Task<Guid> ResolveMarkedCreateTargetAsync(Guid? employeeId, bool selfService)
 	{
 		if (selfService)
-			return await FindMarkedSelfEmployeeIdAsync() ?? throw new AbpAuthorizationException();
+			return await FindSelfEmployeeIdAsync() ?? throw new AbpAuthorizationException();
 
 		var targetId = employeeId ?? throw new BusinessException(HRErrorCodes.LeaveTargetEmployeeRequired);
 		await EnsureMarkedApproverAsync(targetId, allowOwnRequest: true);
@@ -72,23 +72,15 @@ public partial class LeaveActorAccessService
 		}
 	}
 
-	internal Task<Guid?> FindMarkedSelfEmployeeIdAsync() =>
+	internal Task<Guid?> FindSelfEmployeeIdAsync() =>
 		currentTenant.Id is Guid tenantId && currentUser.Id is Guid userId
 			? employeeRepository.FindUniqueEmployeeIdForTenantUserAsync(tenantId, userId)
 			: Task.FromResult<Guid?>(null);
 
 	internal async Task<(IReadOnlyCollection<Guid>? Legacy, IReadOnlyCollection<Guid>? Marked)> ResolveStaffReadScopesAsync(Guid? targetId = null)
 	{
-		var marked = await ResolveMarkedStaffReadScopeAsync(targetId);
-		try
-		{
-			var actor = await ResolveContextAsync();
-			return (await ResolveScopedEmployeeIdsAsync(actor), marked);
-		}
-		catch (BusinessException error) when (error.Code == HRErrorCodes.LeaveEmployeeNotFound && marked is null)
-		{
-			return ([], marked);
-		}
+		var actor = await ResolveContextAsync();
+		return (await ResolveScopedEmployeeIdsAsync(actor), await ResolveMarkedStaffReadScopeAsync(targetId));
 	}
 
 	private async Task<IReadOnlyCollection<Guid>?> ResolveMarkedStaffReadScopeAsync(Guid? targetId = null)
@@ -104,7 +96,7 @@ public partial class LeaveActorAccessService
 		if (HrUserScopeAccess.HasHrWideAccess(scope) && await adminAccess.IsAdminAsync(userId))
 			return null;
 
-		var actor = await FindMarkedSelfEmployeeIdAsync();
+		var actor = await FindSelfEmployeeIdAsync();
 		if (actor is not Guid actorId)
 			return [];
 
@@ -127,7 +119,7 @@ public partial class LeaveActorAccessService
 		if (selfService)
 		{
 			var employeeId = target.IsMarked
-				? await FindMarkedSelfEmployeeIdAsync()
+				? await FindSelfEmployeeIdAsync()
 				: await ResolveCurrentActorEmployeeIdStrictAsync();
 			if (employeeId != target.EmployeeId)
 				throw new AbpAuthorizationException();

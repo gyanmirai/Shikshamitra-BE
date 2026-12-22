@@ -106,6 +106,8 @@ It checks the duplicate response and verifies one persisted application per scho
 ## PostgreSQL isolation
 
 Use a fresh disposable database on loopback for each fixture and each independent race scenario.
+For `PayslipCorrectionEvidenceApi_Tests`, run the two PostgreSQL methods separately with `PAYROLL_PAYSLIP_CORRECTION_EVIDENCE_TEST_POSTGRES` set to a different empty `payroll_tests_*` database for each run.
+Each method starts its own API host and creates its own schema.
 Check the fixture's database name guard and schema setup before connecting.
 Supply connection strings through the approved secret store.
 Never reuse a populated database, reset a school, or enable real email delivery.
@@ -270,7 +272,11 @@ The migration bridge accepts only the validated legacy baseline and verifies the
 The default leave-policy migration fails if duplicate active defaults already exist and then installs the tenant-and-academic-year uniqueness guard.
 
 Attendance time-only values are stored as a stable zero-offset wall clock.
-Payroll late-arrival grace comparisons must project persisted timestamps back to that clock before comparing shift start times.
+Payroll late-arrival grace comparisons use the recorded school clock when available.
+Historical records without a school clock use the UTC projection of the zero-offset wall clock.
+Run the AttendanceSchoolClockApi_Tests and LeaveManagementApi_Tests HTTP suites under both UTC and Asia/Kolkata.
+Verify the same arrival, penalty and date validation for clock-only, dated, offset and midnight-crossing punches.
+Verify that stale or ambiguous account links deny access to requests, balances, exports and cancellations.
 `PayrollLateArrivalOffset_Tests` covers zero, positive, and negative reader offsets at and immediately after the grace boundary; `RunPayrollApi_Tests` verifies the persisted PostgreSQL workflow and obsolete unlocked-row cleanup.
 Payroll overtime calculations use the canonical UTC wall-clock projection so the result cannot change with the host machine time zone or daylight-saving offset.
 `AttendanceRegisterAdjustmentMapper_Tests` and `PayrollRunItemPreview_Tests` are mandatory deployment tests for this contract.

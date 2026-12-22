@@ -149,6 +149,29 @@ public class AttendanceImportAppService_Tests : ShikshaMitraApplicationTestBase<
 		});
 	}
 
+	[Theory]
+	[InlineData(-1, false)]
+	[InlineData(0, true)]
+	public async Task Workbook_date_time_cells_must_match_the_attendance_day(int dayOffset, bool valid)
+	{
+		var employee = await CreateEmployeeAsync("dated-cell");
+		var date = await GetCoveredAttendanceDateAsync();
+		var xlsx = BuildXlsxFile((date.ToString("dd-MM-yyyy"), employee.EmployeeCode, "", "", "", "",
+			employee.FullName, employee.MobileNo));
+		using var workbook = new XLWorkbook(new System.IO.MemoryStream(xlsx));
+		var sheet = workbook.Worksheet(1);
+		sheet.Cell(2, 3).Value = date.AddDays(dayOffset).ToDateTime(new TimeOnly(9, 0));
+		sheet.Cell(2, 4).Value = date.ToDateTime(new TimeOnly(17, 0));
+		using var stream = new System.IO.MemoryStream();
+		workbook.SaveAs(stream);
+
+		var preview = await _attendanceImportAppService.PreviewAsync("attendance.xlsx",
+			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", stream.ToArray());
+		preview.CanConfirm.ShouldBe(valid);
+		if (!valid)
+			preview.Rows.Single().Errors.ShouldContain(error => error.Contains("Time In", StringComparison.Ordinal));
+	}
+
 	[Fact]
 	public async Task Should_Preview_Xlsx_Import()
 	{

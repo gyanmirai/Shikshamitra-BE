@@ -35,6 +35,25 @@ public class MeetingRecurrence_Tests
 	}
 
 	[Theory]
+	[InlineData("""{"repeatFrequency":"Custom","customInterval":"days","customIntervalCount":7}""")]
+	[InlineData("""{"repeatFrequency":"Custom","customInterval":"weeks","customIntervalCount":3,"customDays":["Sunday","Wednesday"]}""")]
+	[InlineData("""{"repeatFrequency":"Monthly","monthlyOption":"onDay","onDay":31}""")]
+	[InlineData("""{"repeatFrequency":"Custom","customInterval":"months","customIntervalCount":2,"monthlyOption":"onThe","onTheWeek":"Last","onTheDay":"Friday"}""")]
+	[TestTier(TestTraits.Tiers.Important)]
+	public void Series_filters_agree_with_visible_dates(string fields)
+	{
+		var json = fields[..^1] + ""","repeatUntil":"2027-05-31"}""";
+		var schedule = MeetingRecurrence.Parse(json, First).ShouldNotBeNull();
+		for (int offset = -10; offset <= 170; offset++)
+		{
+			var day = First.AddDays(offset);
+			var expected = false;
+			for (int i = 0; i < 5; i++) expected |= schedule.Includes(day.AddDays(i));
+			schedule.Overlaps(day, day.AddDays(4)).ShouldBe(expected);
+		}
+	}
+
+	[Theory]
 	[InlineData(null)]
 	[InlineData("bad json")]
 	[InlineData("""{"repeatFrequency":"Daily","repeatUntil":"2026-12-22"}""")]

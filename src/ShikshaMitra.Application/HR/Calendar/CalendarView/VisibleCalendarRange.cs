@@ -45,7 +45,7 @@ internal sealed record VisibleCalendarRange(DateTimeOffset Start, DateTimeOffset
 	public IEnumerable<DateTimeOffset> MeetingDates(DateTimeOffset meeting, string? json)
 	{
 		var first = DateOnly.FromDateTime(meeting.Date);
-		var schedule = MeetingRecurrence.Parse(json, first);
+		var schedule = MeetingRecurrence.Parse(json, first, stored: true);
 		// Older unsupported schedules still show their saved meeting, never guessed repeats.
 		if (schedule == null)
 		{

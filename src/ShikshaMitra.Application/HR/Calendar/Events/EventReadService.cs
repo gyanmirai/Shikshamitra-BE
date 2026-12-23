@@ -33,19 +33,26 @@ public class EventReadService(
 			.WhereIf(input.TypeId.HasValue, x => x.EventTypeId == input.TypeId)
 			.WhereIf(input.Mode.HasValue, x => (int)x.Mode == input.Mode);
 
-		if (input.FromDate.HasValue)
-		{
-			query = query.Where(x => (x.MeetingDate ?? x.EndDate ?? x.StartDate) >= input.FromDate);
-		}
-
-		if (input.ToDate.HasValue)
-		{
-			query = query.Where(x => (x.MeetingDate ?? x.StartDate) <= input.ToDate);
-		}
-
 		var audience = new CalendarAudienceReadScope(visibility, asyncExecuter);
 		query = await audience.ApplyAsync(query, input.AcademicYearId,
 			e => new CalendarAudienceKey(e.Id, e.AcademicYearId, e.AudienceIds));
+		if (input.FromDate.HasValue || input.ToDate.HasValue)
+		{
+			var from = input.FromDate is { } start ? DateOnly.FromDateTime(start.Date) : DateOnly.MinValue;
+			var to = input.ToDate is { } end ? DateOnly.FromDateTime(end.Date) : DateOnly.MaxValue;
+			var candidates = await asyncExecuter.ToListAsync(query.Select(e =>
+				new { e.Id, e.MeetingDate, e.StartDate, e.EndDate, Schedule = e.IsRecurring ? e.RecurrenceJson : null }));
+			var matching = candidates.Where(e =>
+			{
+				if (!e.MeetingDate.HasValue)
+					return (!input.FromDate.HasValue || (e.EndDate ?? e.StartDate) >= input.FromDate) &&
+						(!input.ToDate.HasValue || e.StartDate <= input.ToDate);
+				var first = DateOnly.FromDateTime(e.MeetingDate.Value.Date);
+				var schedule = MeetingRecurrence.Parse(e.Schedule, first, stored: true);
+				return schedule?.Overlaps(from, to) ?? (first >= from && first <= to);
+			}).Select(e => e.Id).ToArray();
+			query = query.Where(e => Enumerable.Contains(matching, e.Id));
+		}
 		List<Event> items;
 		int totalCount;
 		if (input.Status.HasValue || string.Equals(input.Sorting, "status", StringComparison.OrdinalIgnoreCase))

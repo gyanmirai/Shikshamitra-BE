@@ -94,6 +94,7 @@ The second school's administrator must receive HTTP 404 for the same employee an
 | Change area | First backend tests |
 |---|---|
 | Employee profile, family, documents, status, or reporting | `EmployeeListApi_Tests`, `EmployeePersonalInfoApi_Tests`, `FamilyInfoApi_Tests`, `EmployeeCreationFamilyAccessApi_Tests`, `EmployeeFamilyInfoAccess_Tests`, `EmployeeDocumentApi_Tests`, `EmployeeStatusApi_Tests` |
+| Concurrent family and work history edits | Run `StaffSectionConcurrencyApi_Tests` for independent edits and unchanged retries, then `StaffSectionConcurrencyPostgres_Tests` with a separate empty loopback `PAYROLL_TEST_POSTGRES` database to verify one winner per concurrent pair. |
 | Staff first sign-in | `EmployeeWelcomeApi_Tests` for account setup, replay denial and new sign-in, `EmployeeEmailService_Tests` for message contents and names, `EmployeeWelcomePostCommit_Tests` for school context and `EmployeePersonalInfoAppService_Tests` for duplicate names |
 | Staff draft academic permission | `EmployeeCreationFamilyAccessApi_Tests` (academic cases in `EmployeeCreationAcademicPermissionApi_Tests.cs`), `EmployeeAcademicPermissionAccess_Tests`, `UserScopeAppService_BulkAssign_Tests`; global denial, bounded creator assignment, retry, parent/mixed escalation, target substitution, tenant, action and manual-assignment protection, invalid-hierarchy rollback and direct service access |
 | Employee profile dashboard | `EmployeeDashboardProjection_Tests`, `EmployeeListApi_Tests.Should_Get_Employee_Dashboard_From_Stored_HR_Data`, and the attendance-only resolver regression in `HrPolicyAppService_Tests` |
@@ -158,6 +159,8 @@ git grep -n -E 'TEST_POSTGRES|GetEnvironmentVariable' -- 'test/*/HR/**/*.cs'
 
 Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `AttendanceRegisterPostgresCapacity_Tests` with the detailed console logger.
 The test exercises direct and filtered generic staff-summary responses with synthetic staff and verifies that the lists omit day details.
+It compares the generic table summary with the authorized register before header filtering and checks direct search totals against the seeded working days.
+Grouped requests load locks once per employee and month and process daily rows in employee batches.
 It checks the full date range when one employee is expanded and records first-request time, warm percentiles, response bytes and PostgreSQL command counts.
 The measured timing matrix covers sequential in-process requests and needs separate browser and mixed-operation checks for rollout.
 

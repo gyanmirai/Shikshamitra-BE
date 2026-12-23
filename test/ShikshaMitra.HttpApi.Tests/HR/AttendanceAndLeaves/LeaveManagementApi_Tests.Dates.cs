@@ -32,7 +32,7 @@ public partial class LeaveManagementApi_Tests
 		var date = FirstNonSunday(start.AddDays(8));
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ClockLeave", dateOfJoining: start);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
-		using var first = await SubmitUnpaidAsync(admin, employee.Id, date, date, firstClock);
+		using var first = await SubmitLeaveAsync(admin, employee.Id, date, date, firstClock);
 		first.StatusCode.ShouldBe(HttpStatusCode.Created, await first.Content.ReadAsStringAsync());
 		var created = await first.Content.ReadFromJsonAsync<LeaveRequestCreatedResponse>(JsonOptions);
 		using var scope = Factory.Services.CreateScope();
@@ -41,9 +41,9 @@ public partial class LeaveManagementApi_Tests
 		leave.StartDateOnly.ShouldBe(DateOnly.FromDateTime(date));
 		leave.StartDate.ShouldBe(new DateTimeOffset(date.Date, TimeSpan.Zero));
 		leave.EndDate.ShouldBe(leave.StartDate);
-		await ExpectLeaveErrorAsync(await SubmitUnpaidAsync(admin, employee.Id, date, date, secondClock), HRErrorCodes.LeaveOverlap);
-		await ExpectLeaveErrorAsync(await SubmitUnpaidAsync(admin, employee.Id, date.AddDays(-1), date), HRErrorCodes.LeaveOverlap);
-		await ExpectLeaveErrorAsync(await SubmitUnpaidAsync(admin, employee.Id, date, date.AddDays(1)), HRErrorCodes.LeaveOverlap);
+		await ExpectLeaveErrorAsync(await SubmitLeaveAsync(admin, employee.Id, date, date, secondClock), HRErrorCodes.LeaveOverlap);
+		await ExpectLeaveErrorAsync(await SubmitLeaveAsync(admin, employee.Id, date.AddDays(-1), date), HRErrorCodes.LeaveOverlap);
+		await ExpectLeaveErrorAsync(await SubmitLeaveAsync(admin, employee.Id, date, date.AddDays(1)), HRErrorCodes.LeaveOverlap);
 	}
 
 	[Fact]
@@ -55,9 +55,9 @@ public partial class LeaveManagementApi_Tests
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "JoiningLeave", dateOfJoining: joining);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var before = joining.AddDays(-1);
-		await ExpectLeaveErrorAsync(await SubmitUnpaidAsync(admin, employee.Id, before, before), HRErrorCodes.LeaveOutsideEmployment);
-		await ExpectLeaveErrorAsync(await SubmitUnpaidAsync(admin, employee.Id, before, joining), HRErrorCodes.LeaveOutsideEmployment);
-		using var allowed = await SubmitUnpaidAsync(admin, employee.Id, joining, joining);
+		await ExpectLeaveErrorAsync(await SubmitLeaveAsync(admin, employee.Id, before, before), HRErrorCodes.LeaveOutsideEmployment);
+		await ExpectLeaveErrorAsync(await SubmitLeaveAsync(admin, employee.Id, before, joining), HRErrorCodes.LeaveOutsideEmployment);
+		using var allowed = await SubmitLeaveAsync(admin, employee.Id, joining, joining);
 		allowed.StatusCode.ShouldBe(HttpStatusCode.Created, await allowed.Content.ReadAsStringAsync());
 
 		var policy = await CreateLeavePolicyFixtureAsync("Joining");
@@ -121,11 +121,12 @@ public partial class LeaveManagementApi_Tests
 	private Task<HttpResponseMessage> ApprovePendingAsync(HttpClient admin, Guid id) =>
 		admin.PatchAsJsonAsync($"{BaseUrl}/{id}/approve", new LeaveApprovalRequestDto { Remarks = "Approved by admin" }, JsonOptions);
 
-	private async Task<HttpResponseMessage> SubmitUnpaidAsync(HttpClient admin, Guid employeeId, DateTime start, DateTime end, string clock = "")
+	private async Task<HttpResponseMessage> SubmitLeaveAsync(
+		HttpClient admin, Guid employeeId, DateTime start, DateTime end, string clock = "", string paidType = "Unpaid")
 	{
 		using var form = new MultipartFormDataContent();
 		form.Add(new StringContent(employeeId.ToString()), "forEmployeeId");
-		form.Add(new StringContent("Unpaid"), "paidType");
+		form.Add(new StringContent(paidType), "paidType");
 		form.Add(new StringContent(start.ToString("yyyy-MM-dd") + clock), "startDate");
 		form.Add(new StringContent(end.ToString("yyyy-MM-dd") + clock), "endDate");
 		form.Add(new StringContent("Synthetic school leave"), "reason");

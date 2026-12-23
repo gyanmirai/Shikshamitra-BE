@@ -10,24 +10,41 @@ public sealed class MeetingRecurrence
 {
 	private readonly DateOnly _first;
 	private readonly DateOnly _last;
-	private readonly Func<DateOnly, bool> _matches;
+	private readonly Func<DateOnly, DateOnly, bool> _matches;
 
-	private MeetingRecurrence(DateOnly first, DateOnly last, Func<DateOnly, bool> matches)
+	private MeetingRecurrence(DateOnly first, DateOnly last, Func<DateOnly, DateOnly, bool> matches)
 		=> (_first, _last, _matches) = (first, last, matches);
 
-	public bool Includes(DateOnly date) =>
-		date >= _first && date <= _last && (date == _first || _matches(date));
+	public bool Includes(DateOnly date) => Overlaps(date, date);
 
-	public static MeetingRecurrence? Parse(string? json, DateOnly first)
+	public bool Overlaps(DateOnly from, DateOnly to)
+	{
+		if (from > to || to < _first || from > _last) return false;
+		return from <= _first || _matches(from, to < _last ? to : _last);
+	}
+
+	// Direct filters can span years. Jump to the first matching interval instead of expanding days.
+	private static bool InInterval(int anchor, long step, DateOnly from, DateOnly to) =>
+		from.DayNumber + (step - (from.DayNumber - anchor) % step) % step <= to.DayNumber;
+
+	public static MeetingRecurrence? Parse(string? json, DateOnly first, bool stored = false)
 	{
 		if (string.IsNullOrWhiteSpace(json)) return null;
 		try
 		{
 			using var document = JsonDocument.Parse(json);
 			var root = document.RootElement;
-			if (root.ValueKind != JsonValueKind.Object ||
-				!DateOnly.TryParseExact(Text(root, "repeatUntil"), "yyyy-MM-dd", CultureInfo.InvariantCulture,
-					DateTimeStyles.None, out var last) || last < first) return null;
+			if (root.ValueKind != JsonValueKind.Object) return null;
+			var until = Text(root, "repeatUntil");
+			if (!DateOnly.TryParseExact(until, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var last))
+			{
+				// The former date picker serialized local midnight as a UTC timestamp.
+				if (!stored || !DateTime.TryParseExact(until, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+					CultureInfo.InvariantCulture, DateTimeStyles.None, out var utc) ||
+					utc > DateTime.MaxValue.AddMinutes(-330)) return null;
+				last = DateOnly.FromDateTime(utc.AddMinutes(330));
+			}
+			if (last < first) return null;
 
 			var frequency = Text(root, "repeatFrequency");
 			var interval = frequency == "Custom" ? Number(root, "customIntervalCount") : 1;
@@ -42,7 +59,7 @@ public sealed class MeetingRecurrence
 			};
 			return unit switch
 			{
-				"days" => new(first, last, day => (day.DayNumber - first.DayNumber) % interval == 0),
+				"days" => new(first, last, (from, to) => InInterval(first.DayNumber, interval, from, to)),
 				"weeks" => Weekly(root, first, last, interval),
 				"months" => Monthly(root, first, last, interval),
 				_ => null
@@ -60,28 +77,42 @@ public sealed class MeetingRecurrence
 		if (Text(root, "repeatFrequency") == "Weekly" &&
 			(days.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null ||
 				(days.ValueKind == JsonValueKind.Array && days.GetArrayLength() == 0)))
-			return new(first, last, day => day.DayOfWeek == first.DayOfWeek);
+			return new(first, last, (from, to) => InInterval(first.DayNumber, 7, from, to));
 		if (days.ValueKind != JsonValueKind.Array || days.GetArrayLength() is < 1 or > 7) return null;
 		var selected = days.EnumerateArray().Select(day => day.ValueKind == JsonValueKind.String
 			? day.GetString() : null).ToHashSet();
 		if (selected.Any(day => !IsWeekday(day))) return null;
 		// Sunday starts the week in the editor.
 		var weekStart = first.DayNumber - (int)first.DayOfWeek;
-		return new(first, last, day => (day.DayNumber - weekStart) / 7 % interval == 0 &&
-			selected.Contains(day.DayOfWeek.ToString()));
+		var anchors = selected.Select(day => weekStart + (int)Enum.Parse<DayOfWeek>(day!)).ToArray();
+		return new(first, last, (from, to) => anchors.Any(anchor => InInterval(anchor, 7L * interval, from, to)));
 	}
 
 	private static MeetingRecurrence? Monthly(JsonElement root, DateOnly first, DateOnly last, int interval)
 	{
-		bool ActiveMonth(DateOnly date) =>
-			((date.Year - first.Year) * 12 + date.Month - first.Month) % interval == 0;
+		MeetingRecurrence OnDay(Func<DateOnly, int> dayOfMonth) => new(first, last, (from, to) =>
+		{
+			var month = new DateOnly(first.Year, first.Month, 1);
+			int offset = (from.Year - first.Year) * 12 + from.Month - first.Month;
+			int limit = (to.Year - first.Year) * 12 + to.Month - first.Month;
+			long next = offset + (long)((interval - offset % interval) % interval);
+			for (; next <= limit; next += interval)
+			{
+				var current = month.AddMonths((int)next);
+				int day = dayOfMonth(current);
+				if (day > DateTime.DaysInMonth(current.Year, current.Month)) continue;
+				var date = current.AddDays(day - 1);
+				if (date >= from && date <= to) return true;
+			}
+			return false;
+		});
 		var option = Text(root, "monthlyOption");
 		if (Text(root, "repeatFrequency") == "Monthly" && string.IsNullOrEmpty(option))
-			return new(first, last, date => date.Day == first.Day);
+			return OnDay(_ => first.Day);
 		if (option == "onDay")
 		{
 			var day = Number(root, "onDay");
-			return day is >= 1 and <= 31 ? new(first, last, date => ActiveMonth(date) && date.Day == day) : null;
+			return day is >= 1 and <= 31 ? OnDay(_ => day) : null;
 		}
 
 		var weekday = Text(root, "onTheDay");
@@ -90,8 +121,13 @@ public sealed class MeetingRecurrence
 			"First" => 1, "Second" => 2, "Third" => 3, "Fourth" => 4, "Last" => -1, _ => 0
 		};
 		if (option != "onThe" || !IsWeekday(weekday) || ordinal == 0) return null;
-		return new(first, last, date => ActiveMonth(date) && date.DayOfWeek.ToString() == weekday &&
-			(ordinal == -1 ? date.Day + 7 > DateTime.DaysInMonth(date.Year, date.Month) : (date.Day - 1) / 7 + 1 == ordinal));
+		int target = (int)Enum.Parse<DayOfWeek>(weekday!);
+		return OnDay(month =>
+		{
+			int firstMatch = 1 + (target - (int)month.DayOfWeek + 7) % 7;
+			int weeks = ordinal == -1 ? (DateTime.DaysInMonth(month.Year, month.Month) - firstMatch) / 7 : ordinal - 1;
+			return firstMatch + weeks * 7;
+		});
 	}
 
 	private static bool IsWeekday(string? value) =>

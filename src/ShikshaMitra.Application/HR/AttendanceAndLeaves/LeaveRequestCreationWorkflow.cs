@@ -42,7 +42,7 @@ public class LeaveRequestCreationWorkflow(
 			throw new BusinessException(HRErrorCodes.LeaveDatesOutsideAcademicYear);
 		}
 
-		var marked = input.HalfDay || input.ShiftHalf is not null || input.ConfirmedSchoolTimeZoneId is not null ||
+		var marked = input.HalfDay || input.ConfirmedDate.HasValue || input.ShiftHalf is not null || input.ConfirmedSchoolTimeZoneId is not null ||
 			input.ConfirmedLeaveStart is not null || input.ConfirmedLeaveEnd is not null ||
 			input.ConfirmedExpectedWorkStart is not null || input.ConfirmedExpectedWorkEnd is not null;
 		Guid targetEmployeeId;
@@ -61,9 +61,10 @@ public class LeaveRequestCreationWorkflow(
 			shiftHalf = LeaveShiftCoverageService.ParseHalf(input.ShiftHalf);
 			await shiftFence.LockAsync(targetEmployeeId);
 			var date = DateOnly.FromDateTime(start);
-			LeaveShiftCoverageService.EnsureConfirmationFields(input, date);
+			var confirmedDate = input.ConfirmedDate ?? date;
+			LeaveShiftCoverageService.EnsureConfirmationFields(input, confirmedDate);
 			approvedWindow = await shiftCoverage.ResolveAsync(targetEmployeeId, date, shiftHalf.Value);
-			LeaveShiftCoverageService.Confirm(approvedWindow, input, date);
+			LeaveShiftCoverageService.Confirm(approvedWindow, input, confirmedDate);
 			enforceEmployeeTimingRules = selfService || targetEmployeeId == await leaveActorAccessService.FindSelfEmployeeIdAsync();
 		}
 		else

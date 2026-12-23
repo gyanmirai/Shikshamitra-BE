@@ -11,9 +11,28 @@ using Volo.Abp.Application.Dtos;
 
 namespace ShikshaMitra.HR.Calendar;
 
+internal sealed class CalendarEventCleanup(HttpClient client, Guid eventId) : IAsyncDisposable
+{
+	public async ValueTask DisposeAsync()
+	{
+		using var response = await client.DeleteAsync($"/api/calendar/events/{eventId}");
+		response.EnsureSuccessStatusCode();
+	}
+}
+
 public static class CalendarTestHelper
 {
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+	public static async Task<string> UploadPosterAsync(HttpClient client, byte[] bytes)
+	{
+		using var upload = new MultipartFormDataContent();
+		upload.Add(new ByteArrayContent(bytes), "file", "poster.png");
+		using var response = await client.PostAsync("/api/files", upload);
+		response.EnsureSuccessStatusCode();
+		var name = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetString();
+		return $"/api/files/{name}";
+	}
 
 	public static string UniqueTypeName(string prefix) => TestDataHelper.UniqueName(prefix).Replace('_', ' ');
 

@@ -28,23 +28,23 @@ public partial class AttendanceRegisterRowReader(
 		DateOnly endDate,
 		UserScopeContext scope,
 		IReadOnlyCollection<Guid>? selectedEmployeeIds = null,
+		bool includeWeeklyOffs = false) =>
+		(await LoadBatchesAsync(input, startDate, endDate, scope, selectedEmployeeIds, includeWeeklyOffs))
+			.Rows.SelectMany(rows => rows).ToList();
+
+	internal async Task<RegisterBatches> LoadBatchesAsync(
+		GetAttendanceRegisterInput input,
+		DateOnly startDate,
+		DateOnly endDate,
+		UserScopeContext scope,
+		IReadOnlyCollection<Guid>? selectedEmployeeIds = null,
 		bool includeWeeklyOffs = false)
 	{
 		var employees = await BuildFilteredEmployeesAsync(input, startDate, endDate, scope);
 		if (selectedEmployeeIds != null) { var selected = selectedEmployeeIds.ToHashSet(); employees = employees.Where(x => selected.Contains(x.EmployeeId)).ToList(); }
-		return await BuildEmployeeDrivenRowsAsync(input, startDate, endDate, employees, includeWeeklyOffs);
-	}
-
-	private async Task<List<RegisterProjection>> BuildEmployeeDrivenRowsAsync(
-		GetAttendanceRegisterInput input,
-		DateOnly startDate,
-		DateOnly endDate,
-		List<EmployeeProjection> employees,
-		bool includeWeeklyOffs)
-	{
 		if (employees.Count == 0)
 		{
-			return [];
+			return new([], [], []);
 		}
 
 		var summaryOnly = input is GetGroupedAttendanceRegisterInput { IncludeDays: false };
@@ -70,14 +70,14 @@ public partial class AttendanceRegisterRowReader(
 			? await ResolveMissingPunchCaptureModesAsync(attendanceByEmployeeDate.Values)
 			: await captureModeLookupResolver.ResolveForDatesOrDefaultAsync(employeeIds, dates);
 
-		return rowProjectionBuilder.Build(
+		return new(employeeIds, dates, rowProjectionBuilder.BuildBatches(
 			input,
 			startDate,
 			endDate,
 			employees,
 			attendanceByEmployeeDate,
 			calendarLookup,
-			captureModeLookup);
+			captureModeLookup));
 	}
 
 	private Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveMissingPunchCaptureModesAsync(
@@ -89,3 +89,5 @@ public partial class AttendanceRegisterRowReader(
 			candidates.Select(row => row.EmployeeId), candidates.Select(row => row.AttendanceDate));
 	}
 }
+
+internal sealed record RegisterBatches(List<Guid> EmployeeIds, List<DateOnly> Dates, IEnumerable<List<RegisterProjection>> Rows);

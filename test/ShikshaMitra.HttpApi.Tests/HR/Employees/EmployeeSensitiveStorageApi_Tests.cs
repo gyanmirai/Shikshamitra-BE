@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
@@ -10,8 +12,10 @@ using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
+using Volo.Abp.Authorization;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
+using Volo.Abp.Security.Claims;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -59,6 +63,25 @@ public class EmployeeSensitiveStorageApi_Tests(ShikshaMitraApiTestFactory factor
 		saved.PanNo.ShouldBe(employee.PanNo);
 		saved.AdharNo.ShouldBe(employee.AdharNo);
 		await unit.CompleteAsync();
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Missing_identity_never_matches_an_unlinked_employee()
+	{
+		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "Unlinked");
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		using var school = services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+		await db.Set<Employee>().Where(e => e.Id == id).ExecuteUpdateAsync(update => update.SetProperty(e => e.UserId, (Guid?)null));
+		var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(AbpClaimTypes.TenantId, TestAuthHandler.TestTenantId)], "Synthetic"));
+		using var actor = services.GetRequiredService<ICurrentPrincipalAccessor>().Change(principal);
+		var access = services.GetRequiredService<IEmployeeAuthorizationService>();
+		await Should.ThrowAsync<AbpAuthorizationException>(() => access.CheckEmployeeAccessAsync(id, requireOwnership: true));
+		await Should.ThrowAsync<AbpAuthorizationException>(() => access.CheckEmployeeAccessAsync(id));
+		await Should.ThrowAsync<AbpAuthorizationException>(() => access.CheckEmployeeScopeAccessAsync(id));
 	}
 
 	[Fact]

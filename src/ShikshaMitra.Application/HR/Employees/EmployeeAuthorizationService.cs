@@ -28,11 +28,12 @@ public class EmployeeAuthorizationService(
 {
 	public async Task CheckEmployeeAccessAsync(Guid employeeId, bool requireOwnership = false)
 	{
+		var userId = RequireCurrentUserId();
 		var employee = await employeeRepository.GetAsync(employeeId);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 
 		var canReadEmployeeList = await CanReadEmployeeListAsync();
-		var isOwnData = employee.UserId == currentUser.Id;
+		var isOwnData = employee.UserId == userId;
 		if (requireOwnership)
 		{
 			if (!isOwnData && !canReadEmployeeList)
@@ -83,16 +84,22 @@ public class EmployeeAuthorizationService(
 
 	public async Task CheckEmployeeScopeAccessAsync(Guid employeeId)
 	{
+		var userId = RequireCurrentUserId();
 		var employee = await employeeRepository.GetAsync(employeeId);
 		EnsureSameTenant(employee, "Access denied: Cross-tenant access not allowed.");
 
-		if (employee.UserId == currentUser.Id)
+		if (employee.UserId == userId)
 		{
 			return;
 		}
 
 		await EnsureEmployeeInCurrentUserScopeAsync(employee, nameof(CheckEmployeeScopeAccessAsync));
 	}
+
+	private Guid RequireCurrentUserId() =>
+		currentUser.Id is Guid id && id != Guid.Empty
+			? id
+			: throw new AbpAuthorizationException("Access denied: Authenticated user is required.");
 
 	private void EnsureSameTenant(Employee employee, string message)
 	{
@@ -116,13 +123,8 @@ public class EmployeeAuthorizationService(
 	private async Task EnsureEmployeeInCurrentUserScopeAsync(Employee employee, string operation, bool allowCreationDraft = false)
 	{
 		var employeeId = employee.Id;
-		var userId = currentUser.Id;
-		if (!userId.HasValue)
-		{
-			throw new AbpAuthorizationException("Access denied: Authenticated user is required.");
-		}
-
-		var scope = await userScopeService.GetUserScopeAsync(userId.Value);
+		var userId = RequireCurrentUserId();
+		var scope = await userScopeService.GetUserScopeAsync(userId);
 		if (HrUserScopeAccess.HasHrWideAccess(scope))
 		{
 			return;

@@ -343,7 +343,10 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Clear_Stale_Event_Details_On_Update()
 	{
-		var created = await CreateEventAsync("ClearEvt");
+		var bytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+		var poster = await CalendarTestHelper.UploadPosterAsync(Client, bytes);
+		var created = await CreateEventAsync("ClearEvt", poster: poster);
+		created.Poster.ShouldBe(poster);
 		var updateDto = new CreateUpdateEventDto
 		{
 			AcademicYearId = created.AcademicYearId,
@@ -402,7 +405,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 
 	#region Helpers
 
-	private async Task<EventDto> CreateEventAsync(string suffix, DateTimeOffset? meetingDate = null)
+	private async Task<EventDto> CreateEventAsync(string suffix, DateTimeOffset? meetingDate = null, string? poster = null)
 	{
 		var eventType = await CalendarTestHelper.CreateEventTypeAsync(Client, suffix);
 		var academicYearId = Factory.SeededAcademicYearId;
@@ -419,7 +422,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			StartTime = "09:00",
 			EndTime = "17:00",
 			Description = "Original description",
-			Poster = "poster-a.png",
+			Poster = poster,
 			MeetingDate = meetingDate,
 			IsRecurring = false,
 			AudienceIds = new List<Guid>(),

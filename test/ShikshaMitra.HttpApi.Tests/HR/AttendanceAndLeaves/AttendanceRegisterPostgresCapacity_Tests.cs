@@ -83,6 +83,7 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 					var start = Stopwatch.GetTimestamp();
 					using var response = await send();
 					var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+					var queries = commands.Count - before;
 					response.EnsureSuccessStatusCode();
 					if (checkPayload)
 					{
@@ -93,9 +94,25 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 						page.TotalCount.ShouldBe(includeDays ? 1 : StaffCount);
 						page.Items.Count.ShouldBe(size);
 						page.Items.ShouldAllBe(row => row.Days.Count == (includeDays ? dayCount : 0));
+						var marked = dayCount == DateCount ? 8 : 2;
+						page.Items.ShouldAllBe(row => row.RecordedDays == dayCount && row.Present == marked);
+						if (route == "generic filtered register")
+						{
+							// Table criteria narrow rows, while summary totals retain the authorized register scope.
+							var full = await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(
+								$"/api/hr/attendance/register/grouped?startDate={first:yyyy-MM-dd}&endDate={first.AddDays(dayCount - 1):yyyy-MM-dd}&maxResultCount=1&includeDays=false", JsonOptions);
+							page.Summary.Present.ShouldBe(full!.Summary.Present);
+							page.Summary.NotMarked.ShouldBe(full.Summary.NotMarked);
+							page.Summary.StaffCount.ShouldBe(full.Summary.StaffCount);
+						}
+						else
+						{
+							page.Summary.Present.ShouldBe(marked * page.TotalCount);
+							page.Summary.NotMarked.ShouldBe((dayCount - marked) * page.TotalCount);
+						}
 						if (includeDays) page.Items.SelectMany(row => row.Days).ShouldContain(day => day.Timing != null);
 					}
-					return (elapsed, commands.Count - before);
+					return (elapsed, queries);
 				}
 			}
 		}

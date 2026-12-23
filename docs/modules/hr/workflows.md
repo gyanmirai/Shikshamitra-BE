@@ -130,8 +130,13 @@ Leave workflows use policy rules and affect payroll:
 | Leave center | Show balances, history, and request state for one employee | Accrued days, remaining days, unlimited unpaid display, and negative-balance rules |
 | Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
 
-Submission takes the tenant payroll write lock before checking overlap and available days.
-Approvals, rejections and cancellations acquire the same lock before reading the current request state.
+Submission and leave actions take the tenant payroll write lock followed by the employee write lock.
+New requests require active staff.
+Submission and approval check the entire date range against the joining date and the inclusive last employment day, even for unlimited or negative-balance rules.
+The creation date is the fallback when the joining date is missing.
+Approval recalculates working days and leaves the request unchanged if the range contains no working time.
+If older requests overlap, reject or cancel the duplicate before approving the remaining request.
+Have the school owner review existing duplicate approvals and reconcile balances and payroll evidence before correcting any records.
 Pending requests appear separately from used days.
 Approval rechecks the available balance after any competing transaction commits.
 

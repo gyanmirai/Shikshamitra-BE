@@ -108,7 +108,7 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	{
 		if (ShiftHalf.HasValue != (window is not null))
 			throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
-		if (approvedLeaveUnits < 0)
+		if (approvedLeaveUnits <= 0)
 			throw new BusinessException(HRErrorCodes.LeaveNoBusinessDaysInRange);
 		if (window is not null)
 			SetApprovedShiftWindow(window);

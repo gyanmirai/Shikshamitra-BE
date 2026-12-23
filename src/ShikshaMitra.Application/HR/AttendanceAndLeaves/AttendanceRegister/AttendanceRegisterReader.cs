@@ -80,6 +80,14 @@ public partial class AttendanceRegisterReader(
 
 	private async Task<(List<RegisterProjection> Rows, Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> LockLookup)> ResolveRegisterRowsAsync(GetAttendanceRegisterInput input)
 	{
+		var batches = await LoadScopedBatchesAsync(input);
+		var rows = batches.Rows.SelectMany(batch => batch).ToList();
+		var locks = await lookupReader.BuildLockLookupAsync(rows);
+		return (ApplyPayrollStateFilter(rows, locks, input.PayrollState), locks);
+	}
+
+	private async Task<RegisterBatches> LoadScopedBatchesAsync(GetAttendanceRegisterInput input)
+	{
 		var (startDate, endDate) = ParseDateRange(input.StartDate, input.EndDate);
 		var scope = await EnsureCanUseRegisterAsync();
 		if (input.EducationMediumStageId.HasValue)
@@ -92,10 +100,7 @@ public partial class AttendanceRegisterReader(
 			await EnsureStageInScopeAsync(scope, stageId);
 		}
 
-		var allRowsForSummary = await rowReader.BuildRowsAsync(input, startDate, endDate, scope);
-
-		var lockLookup = await lookupReader.BuildLockLookupAsync(allRowsForSummary);
-		return (ApplyPayrollStateFilter(allRowsForSummary, lockLookup, input.PayrollState), lockLookup);
+		return await rowReader.LoadBatchesAsync(input, startDate, endDate, scope);
 	}
 
 	private async Task EnsureStageInScopeAsync(UserScopeContext scope, Guid? stageId)

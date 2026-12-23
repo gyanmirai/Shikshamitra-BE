@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
+using ShikshaMitra.Common.Files;
 using ShikshaMitra.Communication.Settings;
 using ShikshaMitra.HR;
 using ShikshaMitra.HR.Calendar.Events;
@@ -16,6 +17,7 @@ namespace ShikshaMitra.Application.HR.Calendar.Events;
 [RemoteService(false)]
 public class EventMutationWorkflow(
 	IEventRepository eventRepository,
+	IFileStorageAppService fileStorage,
 	EventReadService eventReadService,
 	IRepository<EventType, Guid> eventTypeRepository,
 	ICommunicationSettingsLock settingsLock)
@@ -25,6 +27,7 @@ public class EventMutationWorkflow(
 	public virtual async Task<EventDto> CreateAsync(CreateUpdateEventDto input)
 	{
 		await AcquireTypeLockAsync();
+		await EventPoster.ValidateAsync(fileStorage, input.Poster);
 		var eventType = await SelectEventTypeAsync(input.EventTypeId);
 		var entity = CreateEvent(input, eventType);
 
@@ -41,6 +44,7 @@ public class EventMutationWorkflow(
 	{
 		await AcquireTypeLockAsync();
 		var entity = await eventReadService.GetVisibleEntityAsync(id);
+		if (entity.Poster != input.Poster) await EventPoster.ValidateAsync(fileStorage, input.Poster);
 		var eventType = await SelectEventTypeAsync(input.EventTypeId, entity.EventTypeId);
 
 		UpdateEvent(entity, input, eventType);
@@ -83,7 +87,7 @@ public class EventMutationWorkflow(
 				input.AcademicYearId,
 				input.Title,
 				input.EventTypeId,
-				input.MeetingDate!.Value,
+				new DateTimeOffset(input.MeetingDate!.Value.Date, TimeSpan.Zero),
 				input.StartTime,
 				input.EndTime,
 				input.Description,
@@ -103,8 +107,8 @@ public class EventMutationWorkflow(
 			input.AcademicYearId,
 			input.Title,
 			input.EventTypeId,
-			input.StartDate!.Value,
-			input.EndDate!.Value,
+			input.StartDate!.Value.ToUniversalTime(),
+			input.EndDate!.Value.ToUniversalTime(),
 			input.StartTime,
 			input.EndTime,
 			input.Description,
@@ -124,7 +128,7 @@ public class EventMutationWorkflow(
 
 			entity.UpdateMeetingEvent(
 				input.Title,
-				input.MeetingDate!.Value,
+				new DateTimeOffset(input.MeetingDate!.Value.Date, TimeSpan.Zero),
 				input.StartTime,
 				input.EndTime,
 				input.Description,
@@ -142,8 +146,8 @@ public class EventMutationWorkflow(
 
 		entity.UpdateEvent(
 			input.Title,
-			input.StartDate!.Value,
-			input.EndDate!.Value,
+			input.StartDate!.Value.ToUniversalTime(),
+			input.EndDate!.Value.ToUniversalTime(),
 			input.StartTime,
 			input.EndTime,
 			input.Description,

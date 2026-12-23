@@ -18,7 +18,7 @@ using Volo.Abp;
 namespace ShikshaMitra.Application.HR.Calendar.CalendarView;
 
 [RemoteService(false)]
-public class CalendarViewReadService(
+public partial class CalendarViewReadService(
 	IEventRepository eventRepository,
 	IHolidayRepository holidayRepository,
 	IRepository<EventType, Guid> eventTypeRepository,
@@ -52,7 +52,7 @@ public class CalendarViewReadService(
 		{
 			var eventCandidates = await AsyncExecuter.ToListAsync(eventQuery.Select(e =>
 				new { e.Id, e.AudienceIds, e.MeetingDate, e.StartDate, e.EndDate, e.IsRecurring,
-					Schedule = range != null && e.IsRecurring ? e.RecurrenceJson : null }));
+					Schedule = e.IsRecurring ? e.RecurrenceJson : null }));
 			var eventIds = new List<Guid>();
 			foreach (var e in eventCandidates)
 			{
@@ -66,7 +66,7 @@ public class CalendarViewReadService(
 					occurrences.Add(e.Id, dates);
 				}
 				else if ((range != null && !range.Includes(e.MeetingDate, e.StartDate, e.EndDate)) ||
-					(statuses.Count > 0 && !statuses.Contains((int)Event.ResolveStatus(e.MeetingDate, e.StartDate, e.EndDate, now))))
+					(statuses.Count > 0 && !statuses.Contains((int)Event.ResolveSeriesStatus(e.MeetingDate, e.StartDate, e.EndDate, e.Schedule, now))))
 					continue;
 				eventIds.Add(e.Id);
 			}
@@ -129,7 +129,7 @@ public class CalendarViewReadService(
 				StartTime = e.StartTime,
 				EndTime = e.EndTime,
 				AudienceCount = e.AudienceIds.Distinct().Count(),
-				Status = (int)Event.ResolveStatus(day, e.StartDate, e.EndDate, now),
+				Status = (int)(range == null ? e.GetStatus(now) : Event.ResolveStatus(day, e.StartDate, e.EndDate, now)),
 				StartDate = day ?? e.StartDate ?? now,
 				EndDate = day ?? e.EndDate ?? e.StartDate ?? now
 			}))
@@ -184,55 +184,6 @@ public class CalendarViewReadService(
 		}
 		else if (range == null || range.Includes(item.MeetingDate, item.StartDate, item.EndDate))
 			yield return item.MeetingDate;
-	}
-
-	private async Task<IQueryable<Event>> GetEventsAsync(GetCalendarViewRequestDto input)
-	{
-		var eventQuery = await eventRepository.GetQueryableAsync();
-		eventQuery = eventQuery.Where(e => e.AcademicYearId == input.AcademicYearId);
-
-		if (input.EventTypeIds != null && input.EventTypeIds.Count > 0)
-		{
-			eventQuery = eventQuery.Where(e => input.EventTypeIds.Contains(e.EventTypeId));
-		}
-
-		if (!string.IsNullOrWhiteSpace(input.Search))
-		{
-			eventQuery = eventQuery.Where(e => e.Title.Contains(input.Search));
-		}
-
-		return eventQuery;
-	}
-
-	private async Task<IQueryable<Holiday>> GetHolidaysAsync(GetCalendarViewRequestDto input)
-	{
-		var holidayQuery = await holidayRepository.GetQueryableAsync();
-		holidayQuery = holidayQuery.Where(h => h.AcademicYearId == input.AcademicYearId);
-
-		if (input.HolidayTypeIds != null && input.HolidayTypeIds.Count > 0)
-		{
-			holidayQuery = holidayQuery.Where(h => input.HolidayTypeIds.Contains(h.HolidayTypeId));
-		}
-
-		if (!string.IsNullOrWhiteSpace(input.Search))
-		{
-			holidayQuery = holidayQuery.Where(h => h.HolidayName.Contains(input.Search));
-		}
-
-		return holidayQuery;
-	}
-
-	private static IReadOnlyCollection<int> GetRequestedStatuses(GetCalendarViewRequestDto input)
-	{
-		if (input.Statuses is { Count: > 0 })
-		{
-			var requested = input.Statuses.Distinct().ToArray();
-			return requested.Contains(0) && requested.Contains(1) && requested.Contains(2)
-				? Array.Empty<int>()
-				: requested;
-		}
-
-		return input.Status.HasValue ? new[] { input.Status.Value } : Array.Empty<int>();
 	}
 
 	private DateTimeOffset CurrentInstant() =>

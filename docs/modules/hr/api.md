@@ -330,9 +330,13 @@ The staff reporting hierarchy uses the same descendant read and returns each lev
 `GET /api/employees/reporting-manager/{managerId}/employees` allows the linked manager or a verified school-wide administrator.
 
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
-Calendar items return those stored dates at midnight in the existing date-time fields.
+Leave list, detail and calendar responses return the stored school dates at midnight, including for historical requests that carried a time.
 
-The multipart forms for `POST /api/leave-management` and `POST /api/leave-management/my` accept `halfDaySession` for a single-date request with `halfDay=true`. Send `1` for Morning or `2` for Afternoon. Leave list, detail, and calendar responses expose the nullable session. Existing half-day requests without a session remain valid and require manual review for period-level lesson log coverage. A half-day still uses 0.5 leave units.
+For new half-day requests, send a single date, `halfDay=true`, `shiftHalf` and the preview confirmation fields.
+Both staff and HR creation return HTTP 409 with `HR:Leave:HalfDayPreviewStale` if the supplied `confirmedDate` differs from the requested school date.
+Leave list, detail and calendar responses retain the nullable `halfDaySession` for historical records.
+Existing half-day requests without a session or shift evidence require manual review for period-level lesson log coverage.
+A half-day uses 0.5 leave units.
 
 ### Leave impact and immutable versions
 
@@ -658,6 +662,10 @@ Members shared by multiple groups and groups with no members do not change this 
 The combined list orders ties by item ID and kind and rechecks the audience before returning the page.
 Event writes require the end instant to follow the start, or a later same-day end clock for meetings.
 For online mode, `venue` contains an absolute HTTP or HTTPS meeting URL without embedded credentials.
+New and replacement posters use `/api/files/{returned filename}` after uploading through `POST /api/files`.
+The server checks the tenant file, a 5 MiB limit and either a PDF header or a decodable PNG or JPEG image of at most 16 megapixels.
+An unchanged historical filename can remain during editing.
+An empty or null poster clears the event reference.
 Calendar event results expose `isRecurring` and `recurrenceJson` for displaying and editing the stored pattern.
 Bounded calendar reads include the original meeting and its scheduled repeats through the inclusive `repeatUntil` date.
 The server checks only days in the requested interval, applies audience and occurrence status filters, and counts matching dates before paging.
@@ -666,7 +674,11 @@ The editor supports daily, weekly, monthly and custom day, week or month interva
 Weekly intervals follow the editor's Sunday-first weeks and monthly intervals skip missing days such as February 31.
 Simple weekly or monthly schedules without a day selection retain the original weekday or day of the month.
 Unsupported historical schedules show only the original meeting and new writes require a valid schedule.
+Older Dayjs UTC end timestamps are read using the India school date.
 The annual dashboard and direct event endpoints return one row per saved series.
+Series remain active through their last matching occurrence.
+Direct event date filters match a series when at least one meeting falls inside the requested range.
+See `CalendarScheduleApi_Tests` for upload, edit, filter and occurrence examples.
 
 `GET /api/calendar/view` accepts `visibleStart` (inclusive) and `visibleEnd` (exclusive) at local midnight with each date's UTC offset, for up to six calendar weeks.
 Omit both to request the academic year.

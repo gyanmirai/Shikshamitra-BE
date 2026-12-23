@@ -40,6 +40,29 @@ public class AttendanceRegisterApi_Tests(ShikshaMitraApiTestFactory factory) : A
 {
 	private const string RegisterUrl = "/api/hr/attendance/register";
 
+	[Fact]
+	public async Task Grouped_summary_should_match_daily_rows_and_only_match_the_remarked_date()
+	{
+		var day = SeededAttendanceCalendar.WorkingDay;
+		var marker = $"Batch{Guid.NewGuid():N}";
+		var employee = await CreateActiveRegisterEmployeeAsync(marker,
+			dateOfJoining: day.ToDateTime(TimeOnly.MinValue).AddDays(-5));
+		await SeedAttendanceAsync(employee.Id, day, EmployeeTestHelper.DefaultMediumStageId,
+			timeIn: new TimeOnly(9, 0), timeOut: new TimeOnly(17, 0), remarks: "Training session");
+		var query = $"{RegisterUrl}/grouped?employeeId={employee.Id}&startDate={day.AddDays(-1):yyyy-MM-dd}&endDate={day.AddDays(1):yyyy-MM-dd}";
+		var expanded = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>($"{query}&includeDays=true", JsonOptions))!;
+		var compact = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>($"{query}&includeDays=false&search={marker}", JsonOptions))!;
+		expanded.Items.Single().Days.Select(row => row.AttendanceDate).ShouldBe(
+			Enumerable.Range(-1, 3).Select(offset => day.AddDays(offset).ToString("yyyy-MM-dd")));
+		compact.Items.Single().Days.ShouldBeEmpty();
+		compact.Items.Single().RecordedDays.ShouldBe(3);
+		JsonSerializer.Serialize(compact.Summary).ShouldBe(JsonSerializer.Serialize(expanded.Summary));
+		var byRemark = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>($"{query}&includeDays=false&search=TRAINING", JsonOptions))!;
+		byRemark.Items.Single().RecordedDays.ShouldBe(1);
+		byRemark.Summary.Present.ShouldBe(1);
+		byRemark.Summary.NotMarked.ShouldBe(0);
+	}
+
 	[Theory]
 	[InlineData("adjust", """{"inPunchEdit":{"operation":"replace","value":"not a punch"},"outPunchEdit":{"operation":"keep"}}""")]
 	[InlineData("bulk-adjust", """{"inPunchEdit":{"operation":"clear"}}""")]

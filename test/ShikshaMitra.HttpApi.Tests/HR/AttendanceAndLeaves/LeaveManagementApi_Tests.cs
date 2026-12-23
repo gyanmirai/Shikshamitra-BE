@@ -472,6 +472,9 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		detail.ApprovedLeaveStart.ShouldBe(preview?.LeaveStart);
 		detail.ApprovedLeaveEnd.ShouldBe(preview?.LeaveEnd);
 		detail.ApprovedLeaveUnits.ShouldBe(half is not null ? 0.5m : 1m);
+		await ExpectLeaveErrorAsync(
+			await SubmitLeaveAsync(admin, employee.Id, leaveDate, leaveDate, paidType: "Paid"),
+			HRErrorCodes.LeaveOverlap);
 	}
 
 	[Fact]
@@ -919,7 +922,8 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 
 	private async Task<LeavePolicyResponse> CreateLeavePolicyFixtureAsync(
 		string marker,
-		bool unpaidRequiresApproval = true)
+		bool unpaidRequiresApproval = true,
+		bool allowNegativePaidBalance = false)
 	{
 		var (academicYearStart, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
 		var policyRequest = new LeavePolicyCreateRequest
@@ -936,6 +940,7 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 					EntitlementMode = "Limited",
 					AccrualPolicyType = "Yearly",
 					LeaveCount = 12,
+					AllowNegativeBalance = allowNegativePaidBalance,
 					CarryForward = false,
 					EncashmentAllowed = false,
 					RequiresApproval = true
@@ -1080,20 +1085,29 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 			preview.ExpectedWorkEnd.ShouldBe("12:00:00");
 			preview.SchoolTimeZoneId.ShouldBe("Asia/Kolkata");
 
-			using var form = new MultipartFormDataContent();
-			form.Add(new StringContent(employee.Id.ToString()), "forEmployeeId");
-			form.Add(new StringContent("Unpaid"), "paidType");
-			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "startDate");
-			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "endDate");
-			form.Add(new StringContent("true"), "halfDay");
-			form.Add(new StringContent("Synthetic shift-relative leave"), "reason");
-			form.Add(new StringContent(preview.ShiftHalf), "shiftHalf");
-			form.Add(new StringContent(preview.LeaveStart), "confirmedLeaveStart");
-			form.Add(new StringContent(preview.LeaveEnd), "confirmedLeaveEnd");
-			form.Add(new StringContent(preview.ExpectedWorkStart), "confirmedExpectedWorkStart");
-			form.Add(new StringContent(preview.ExpectedWorkEnd), "confirmedExpectedWorkEnd");
-			form.Add(new StringContent(preview.SchoolTimeZoneId), "confirmedSchoolTimeZoneId");
-			var create = await admin.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
+			async Task<HttpResponseMessage> SubmitHalfDayAsync(DateOnly confirmedDate)
+			{
+				using var form = new MultipartFormDataContent();
+				form.Add(new StringContent(employee.Id.ToString()), "forEmployeeId");
+				form.Add(new StringContent("Unpaid"), "paidType");
+				form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "startDate");
+				form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "endDate");
+				form.Add(new StringContent("true"), "halfDay");
+				form.Add(new StringContent("Synthetic shift-relative leave"), "reason");
+				form.Add(new StringContent(preview.ShiftHalf), "shiftHalf");
+				form.Add(new StringContent(preview.LeaveStart), "confirmedLeaveStart");
+				form.Add(new StringContent(preview.LeaveEnd), "confirmedLeaveEnd");
+				form.Add(new StringContent(preview.ExpectedWorkStart), "confirmedExpectedWorkStart");
+				form.Add(new StringContent(preview.ExpectedWorkEnd), "confirmedExpectedWorkEnd");
+				form.Add(new StringContent(preview.SchoolTimeZoneId), "confirmedSchoolTimeZoneId");
+				form.Add(new StringContent(confirmedDate.ToString("yyyy-MM-dd")), "confirmedDate");
+				return await admin.PostAsync($"{BaseUrl}?academicYearId={AcademicYearId}", form);
+			}
+
+			using var mismatched = await SubmitHalfDayAsync(preview.Date.AddDays(-1));
+			mismatched.StatusCode.ShouldBe(HttpStatusCode.Conflict, await mismatched.Content.ReadAsStringAsync());
+			(await mismatched.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.LeaveHalfDayPreviewStale);
+			using var create = await SubmitHalfDayAsync(preview.Date);
 			create.StatusCode.ShouldBe(HttpStatusCode.Created, await create.Content.ReadAsStringAsync());
 			var id = (await create.Content.ReadFromJsonAsync<LeaveRequestCreatedResponse>(JsonOptions))!.Id;
 
@@ -1175,7 +1189,8 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		DateTime leaveDate,
 		string reason,
 		LeaveShiftHalf? shiftHalf = null,
-		byte[]? attachment = null)
+		byte[]? attachment = null,
+		DateTime? endDate = null)
 	{
 		using var scope = Factory.Services.CreateScope();
 		var currentTenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>();
@@ -1184,6 +1199,8 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 
 		using (currentTenant.Change(tenantId))
 		{
+			var from = new DateTimeOffset(DateTime.SpecifyKind(leaveDate, DateTimeKind.Utc));
+			var to = new DateTimeOffset(DateTime.SpecifyKind(endDate ?? leaveDate, DateTimeKind.Utc));
 			var leave = EmployeeLeave.Create(
 				Guid.NewGuid(),
 				tenantId,
@@ -1191,11 +1208,17 @@ public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 				leavePolicyId,
 				leavePolicyRuleId,
 				paidType,
-				new DateTimeOffset(leaveDate.Date),
-				new DateTimeOffset(leaveDate.Date),
+				from,
+				to,
 				reason,
 				halfDay: shiftHalf.HasValue,
 				shiftHalf: shiftHalf);
+			// Historical rows predate the aggregate's midnight normalization.
+			if (from.TimeOfDay != TimeSpan.Zero || to.TimeOfDay != TimeSpan.Zero)
+			{
+				typeof(EmployeeLeave).GetProperty(nameof(EmployeeLeave.StartDate))!.SetValue(leave, from);
+				typeof(EmployeeLeave).GetProperty(nameof(EmployeeLeave.EndDate))!.SetValue(leave, to);
+			}
 			leave.Attachment = attachment;
 
 			var existingLeaves = await leaveRepository.GetListAsync();

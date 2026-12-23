@@ -68,11 +68,11 @@ internal static class AttendanceRegisterProjection
 	public static GroupedRegisterProjection BuildGroupedEmployee(
 		List<RegisterProjection> rows,
 		Dictionary<(Guid EmployeeId, string MonthYear), PayrollLockInfo> lockLookup,
-		HashSet<DateOnly> dayLocks)
+		HashSet<DateOnly> dayLocks,
+		bool includeDays)
 	{
-		var orderedRows = rows.OrderBy(x => x.AttendanceDate).ToList();
-		var first = orderedRows[0];
-		var summary = BuildSummary(orderedRows, lockLookup, dayLocks, 1);
+		var first = rows[0];
+		var summary = BuildSummary(rows, lockLookup, dayLocks, 1);
 		return new GroupedRegisterProjection
 		{
 			EmployeeId = first.EmployeeId,
@@ -82,7 +82,7 @@ internal static class AttendanceRegisterProjection
 			EmployeeGroup = first.EmployeeGroup,
 			EducationMediumStageId = first.EducationMediumStageId,
 			RoleId = first.RoleId,
-			RecordedDays = orderedRows.Count,
+			RecordedDays = rows.Count,
 			Present = summary.Present,
 			HalfDay = summary.HalfDay,
 			Absent = summary.Absent,
@@ -91,7 +91,7 @@ internal static class AttendanceRegisterProjection
 			MissingPunch = summary.MissingPunch,
 			Holiday = summary.Holiday,
 			HasExceptions = summary.Absent > 0 || summary.HalfDay > 0 || summary.MissingPunch > 0 || summary.Locked > 0,
-			RawDays = orderedRows
+			RawDays = includeDays ? rows : []
 		};
 	}
 
@@ -133,11 +133,10 @@ internal static class AttendanceRegisterProjection
 			date);
 	}
 
-	public static bool MatchesSearch(RegisterProjection row, string search) =>
+	public static bool MatchesSearch(EmployeeProjection row, string search) =>
 		Contains(row.EmployeeName, search) ||
 		Contains(row.EmployeeCode, search) ||
-		Contains(row.MobileNo, search) ||
-		Contains(row.Remarks, search);
+		Contains(row.MobileNo, search);
 
 	public static int NormalizeMaxResultCount(int maxResultCount) => maxResultCount is <= 0 or > 500 ? 50 : maxResultCount;
 

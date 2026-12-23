@@ -16,6 +16,9 @@ public interface IEmployeeFamilyInfoAppService : IApplicationService
 	/// </exception>
 	Task<FamilyInfoResponse> GetAsync(Guid employeeId);
 
+	/// <summary>Checks edit access and returns only the current tab version.</summary>
+	Task<string> GetEditRevisionAsync(Guid employeeId);
+
 	/// <summary>
 	/// Creates or updates the family information for an employee (upsert).
 	/// </summary>
@@ -26,4 +29,3 @@ public interface IEmployeeFamilyInfoAppService : IApplicationService
 	/// </exception>
 	Task UpsertAsync(Guid employeeId, FamilyInfoRequest input);
 }
-

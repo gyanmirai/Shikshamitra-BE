@@ -19,6 +19,26 @@ namespace ShikshaMitra.HR.Employees;
 
 public class EmployeeWelcomePostCommit_Tests
 {
+	[Theory]
+	[InlineData(450, 2)]
+	[InlineData(550, 1)]
+	[InlineData(0, 1)]
+	public async Task Only_an_explicit_temporary_rejection_can_retry_the_same_setup(int status, int expected)
+	{
+		var mailer = Substitute.For<IEmployeeEmailService>();
+		var setup = new EmployeeAccountSetup(Guid.NewGuid(), Guid.NewGuid(), "synthetic", "synthetic-only");
+		Exception failure = status == 0
+			? new TimeoutException()
+			: new System.Net.Mail.SmtpException((System.Net.Mail.SmtpStatusCode)status);
+		const string address = "synthetic@example.invalid";
+		mailer.SendWelcomeEmailAsync(address, "Staff", setup)
+			.Returns(Task.FromException(failure), Task.CompletedTask);
+
+		await mailer.SendAfterCommitAsync(NullLogger.Instance, Guid.NewGuid(), address, "Staff", setup);
+
+		await mailer.Received(expected).SendWelcomeEmailAsync(address, "Staff", setup);
+	}
+
 	[Fact]
 	public async Task Completion_callback_restores_the_creating_tenant_before_rendering_welcome_email()
 	{

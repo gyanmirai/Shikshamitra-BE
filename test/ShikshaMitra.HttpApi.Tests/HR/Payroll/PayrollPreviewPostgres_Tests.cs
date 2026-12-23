@@ -225,25 +225,36 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 	[PayrollPostgresFact]
 	public async Task Performance_gates_for_50_and_1000_approved_compensation_employees()
 	{
-		foreach (var size in new[] { 50, 1000 })
+		var months = new List<(int Size, int Month)> { (50, 8), (1000, 9) };
+		if (Environment.GetEnvironmentVariable("PAYROLL_LARGE_ROSTER") == "1")
+			months.AddRange([(5000, 10), (10000, 11)]);
+		foreach (var (size, monthNumber) in months)
 		{
-			var month = size == 50 ? "2026-08" : "2026-09";
+			var month = $"2026-{monthNumber:D2}";
 			var before = await StartAsync(month);
-			await ExpandSyntheticPopulationAsync(size - before.EmployeeCount, size);
+			await ExpandSyntheticPopulationAsync(size - before.EmployeeCount, size, seedAttendance: false);
+			await SeedAttendanceEvidenceAsync(size, new DateOnly(2026, monthNumber, 1));
 			var run = await StartAsync(month);
 			run.EmployeeCount.ShouldBe(size);
+			var initialReads = factory.Barrier.ReadCounts;
 			var watch = Stopwatch.StartNew();
 			await ExecuteAsync(run.Id);
 			var duration = watch.Elapsed;
+			var reads = factory.Barrier.ReadCounts;
+			output.WriteLine($"PERFORMANCE: {size} employees, worker SELECTs {reads.Selects - initialReads.Selects}, " +
+				$"settings {reads.Settings - initialReads.Settings}, years {reads.Years - initialReads.Years}");
 			var status = await GetAndReadAsync<PayrollPreviewStatusDto>($"{Previews}/{run.Id}");
 			status.Status.ShouldBe("SUCCEEDED", status.ErrorMessage);
 			status.IsCurrent.ShouldBeTrue();
 			output.WriteLine($"PERFORMANCE: {size} employees, worker {duration.TotalSeconds:F3}s");
-			duration.ShouldBeLessThan(TimeSpan.FromSeconds(size == 50 ? 15 : 60));
+			duration.ShouldBeLessThan(TimeSpan.FromSeconds(size == 50 ? 15 : 60 * (size / 1000)));
+			(reads.Settings - initialReads.Settings).ShouldBe(1);
+			(reads.Years - initialReads.Years).ShouldBe(2);
+			await AssertAttendanceEvidenceAsync(month);
 			var rows = await GetAndReadAsync<RunPayrollResponse>($"{Previews}/{run.Id}/employees?pageSize=50&search=PayrollPerf");
 			rows.Items.ShouldNotBeEmpty();
 			rows.Items.ShouldAllBe(item => item.GrossSalary > 0);
-			await AssertCalculationInputsAreReadOnlyAsync(rows.Items.First().EmployeeId, size == 50 ? 8 : 9);
+			await AssertCalculationInputsAreReadOnlyAsync(rows.Items.First().EmployeeId, monthNumber);
 			var register = $"/api/payroll/run/register?month={month}";
 			watch.Restart();
 			var firstRows = await GetAndReadAsync<RunPayrollResponse>(register + "&rowsOnly=true");
@@ -276,36 +287,43 @@ public partial class PayrollPreviewPostgres_Tests(PayrollPostgresTestFactory fac
 		await uow.CompleteAsync();
 	}
 
-	private Task ExpandSyntheticPopulationAsync(int count, int batch, Guid? targetTenant = null, Guid? roleId = null, Guid? policyId = null) => WithDatabaseAsync(async db =>
+	private Task ExpandSyntheticPopulationAsync(int count, int batch, Guid? targetTenant = null, Guid? roleId = null,
+		Guid? policyId = null, bool seedAttendance = true) => WithDatabaseAsync(async db =>
 	{
 		count.ShouldBeGreaterThan(0);
 		var school = targetTenant ?? TenantId;
 		var source = await db.Set<EmployeeCompensationRevision>()
 			.Where(x => x.Status == CompensationRevisionStatus.Approved && !x.EmployeeId.Equals(Guid.Empty))
 			.OrderBy(x => x.GrossSalary).FirstAsync();
+		// LATERAL builds one clone per row. Expanding (jsonb_populate_record(...)).*
+		// recalculates the composite once per column and times out on large fixtures.
 		await db.Database.ExecuteSqlInterpolatedAsync($"""
 			INSERT INTO "AppEmployees"
-			SELECT (jsonb_populate_record(NULL::"AppEmployees", to_jsonb(e) || jsonb_build_object(
+			SELECT clone.* FROM "AppEmployees" e CROSS JOIN generate_series(1, {count}) n
+			CROSS JOIN LATERAL jsonb_populate_record(NULL::"AppEmployees", to_jsonb(e) || jsonb_build_object(
 			  'Id', gen_random_uuid(), 'TenantId', {school}, 'UserId', NULL, 'EmployeeCode', 'PERF-' || {batch} || '-' || n,
 			  'RoleId', COALESCE({roleId}::uuid, e."RoleId"), 'ShiftId', CASE WHEN {school} = e."TenantId" THEN e."ShiftId" END,
 			  'ReportingManagerUserId', NULL, 'FirstName', 'PayrollPerf', 'LastName', {batch} || '-' || n,
 			  'Email', 'payroll-perf-' || {batch} || '-' || n || '@example.invalid',
 			  'PanNo', 'TEST' || lpad(({batch} + n)::text, 6, '0'),
 			  'AdharNo', 'TEST' || lpad(({batch} + n)::text, 8, '0'),
-			  'DateOfJoining', '2026-04-01', 'ConcurrencyStamp', gen_random_uuid()::text))).*
-			FROM "AppEmployees" e CROSS JOIN generate_series(1, {count}) n WHERE e."Id" = {source.EmployeeId};
+			  'DateOfJoining', '2026-04-01', 'ConcurrencyStamp', gen_random_uuid()::text)) clone
+			WHERE e."Id" = {source.EmployeeId};
 			INSERT INTO "HR_EmployeeCompensationRevisions"
-			SELECT (jsonb_populate_record(NULL::"HR_EmployeeCompensationRevisions", to_jsonb(r) || jsonb_build_object(
+			SELECT clone.* FROM "HR_EmployeeCompensationRevisions" r CROSS JOIN "AppEmployees" e
+			CROSS JOIN LATERAL jsonb_populate_record(NULL::"HR_EmployeeCompensationRevisions", to_jsonb(r) || jsonb_build_object(
 			  'Id', gen_random_uuid(), 'TenantId', {school}, 'EmployeeId', e."Id",
-			  'EsiPolicyId', COALESCE({policyId}::uuid, r."EsiPolicyId"), 'ConcurrencyStamp', gen_random_uuid()::text))).*
-			FROM "HR_EmployeeCompensationRevisions" r CROSS JOIN "AppEmployees" e
+			  'EsiPolicyId', COALESCE({policyId}::uuid, r."EsiPolicyId"), 'ConcurrencyStamp', gen_random_uuid()::text)) clone
 			WHERE r."Id" = {source.Id} AND e."TenantId" = {school} AND e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
 			INSERT INTO "HR_EmployeeCompensationRevisionLines"
-			SELECT (jsonb_populate_record(NULL::"HR_EmployeeCompensationRevisionLines", to_jsonb(l) || jsonb_build_object(
-			  'Id', gen_random_uuid(), 'TenantId', {school}, 'RevisionId', r."Id", 'EmployeeId', r."EmployeeId"))).*
-			FROM "HR_EmployeeCompensationRevisionLines" l CROSS JOIN "HR_EmployeeCompensationRevisions" r
+			SELECT clone.* FROM "HR_EmployeeCompensationRevisionLines" l CROSS JOIN "HR_EmployeeCompensationRevisions" r
 			JOIN "AppEmployees" e ON e."Id" = r."EmployeeId"
+			CROSS JOIN LATERAL jsonb_populate_record(NULL::"HR_EmployeeCompensationRevisionLines", to_jsonb(l) || jsonb_build_object(
+			  'Id', gen_random_uuid(), 'TenantId', {school}, 'RevisionId', r."Id", 'EmployeeId', r."EmployeeId")) clone
 			WHERE l."RevisionId" = {source.Id} AND e."TenantId" = {school} AND e."EmployeeCode" LIKE 'PERF-' || {batch} || '-%';
+			""");
+		if (!seedAttendance) return;
+		await db.Database.ExecuteSqlInterpolatedAsync($"""
 			INSERT INTO "AppEmployeeAttendances" ("Id", "TenantId", "EmployeeId", "AttendanceDate", "StatusType", "Source", "Remarks", "CreationTime", "IsDeleted")
 			SELECT gen_random_uuid(), e."TenantId", e."Id", d::date, 'Present', 0, 'Synthetic performance fixture', NOW(), false
 			FROM "AppEmployees" e CROSS JOIN generate_series('2026-08-01'::date, '2026-09-30'::date, '1 day') d

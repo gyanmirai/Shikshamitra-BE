@@ -17,6 +17,9 @@ public interface IEmployeeWorkExperienceAppService : IApplicationService
 	/// </exception>
 	Task<List<WorkExperienceContract>> GetAsync(Guid employeeId);
 
+	/// <summary>Checks edit access and returns only the current tab version.</summary>
+	Task<string> GetEditRevisionAsync(Guid employeeId);
+
 	/// <summary>
 	/// Updates the work experience list for an employee (replaces all records).
 	/// </summary>
@@ -27,4 +30,3 @@ public interface IEmployeeWorkExperienceAppService : IApplicationService
 	/// </exception>
 	Task UpsertAsync(Guid employeeId, List<WorkExperienceContract> input);
 }
-

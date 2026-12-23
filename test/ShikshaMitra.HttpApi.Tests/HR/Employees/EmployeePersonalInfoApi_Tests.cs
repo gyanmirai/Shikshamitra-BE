@@ -747,6 +747,38 @@ public class EmployeePersonalInfoApi_Tests : ShikshaMitraApiTestBase
 
 	#endregion
 
+	[Fact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Picture_Replacement_Requires_Edit_And_Validates_Before_Changing_Staff()
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ReplacePhoto");
+		var url = $"{BaseUrl}/{employee.Id}";
+		var request = EmployeeTestHelper.BuildFullPersonalInfoRequest("Updated");
+		request.Email = employee.Email;
+		var jpeg = EmployeeTestHelper.BuildSyntheticJpeg();
+
+		async Task<HttpStatusCode> SaveAsync(HttpClient client, byte[] photo)
+		{
+			using var form = new MultipartFormDataContent();
+			form.Add(new StringContent(JsonSerializer.Serialize(request, JsonOptions)), "data");
+			form.Add(new ByteArrayContent(photo), "profilePicture", "new.jpg");
+			using var response = await client.PutAsync($"{url}/personal-info/with-picture", form);
+			return response.StatusCode;
+		}
+
+		using var reader = CreatePermissionClient(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View);
+		(await SaveAsync(reader, jpeg)).ShouldBe(HttpStatusCode.Forbidden);
+		(await SaveAsync(Client, jpeg)).ShouldBe(HttpStatusCode.OK);
+		(await Client.GetByteArrayAsync($"{url}/profile-picture")).ShouldBe(jpeg);
+
+		var savedName = request.FirstName;
+		request.FirstName = "Rejected";
+		(await SaveAsync(Client, [1, 2, 3])).ShouldBe(HttpStatusCode.BadRequest);
+		(await Client.GetByteArrayAsync($"{url}/profile-picture")).ShouldBe(jpeg);
+		var saved = await Client.GetFromJsonAsync<PersonalInfoResponse>($"{url}/personal-info", JsonOptions);
+		saved!.FirstName.ShouldBe(savedName);
+	}
+
 	private HttpClient CreatePermissionClient(params string[] permissions)
 	{
 		var client = Factory.CreateClient();

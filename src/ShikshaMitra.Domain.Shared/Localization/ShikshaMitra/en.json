@@ -1144,6 +1144,7 @@
         "HR:Leave:020032": "These dates contain no working days. Check the work calendar and select different dates.",
         "HR:Leave:020033": "Select the staff member for this leave request.",
         "HR:Leave:020034": "Leave requests can only be created for active staff.",
+        "HR:Leave:020047": "Leave must fall within the employee's dates of employment.",
         "HR:Leave:020035": "Half-day leave must start and end on the same date.",
         "HR:Leave:020043": "This settlement has blockers. Refresh the preview to see what needs attention.",
         "HR:Leave:020044": "The settlement changed. Review a refreshed preview before finalizing.",

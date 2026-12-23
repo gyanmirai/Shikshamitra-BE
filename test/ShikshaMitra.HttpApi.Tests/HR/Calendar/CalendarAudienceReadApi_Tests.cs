@@ -93,7 +93,7 @@ public class CalendarAudienceReadApi_Tests(ShikshaMitraApiTestFactory factory) :
 				? await Client.PostAsJsonAsync(url, new CreateUpdateEventDto
 				{
 					Title = marker + label, EventTypeId = type, AcademicYearId = itemYear,
-					StartDate = start, EndDate = start, StartTime = "09:00", EndTime = "10:00",
+					StartDate = start, EndDate = start.AddHours(1), StartTime = "09:00", EndTime = "10:00",
 					Venue = "Synthetic venue", AudienceIds = groups
 				})
 				: await Client.PostAsJsonAsync(url, new CreateUpdateHolidayDto
@@ -133,7 +133,7 @@ public class CalendarAudienceReadApi_Tests(ShikshaMitraApiTestFactory factory) :
 			? new CreateUpdateEventDto
 			{
 				Title = marker + suffix, EventTypeId = type, AcademicYearId = year,
-				StartDate = start, EndDate = start, StartTime = "09:00", EndTime = "10:00",
+				StartDate = start, EndDate = start.AddHours(1), StartTime = "09:00", EndTime = "10:00",
 				Venue = "Synthetic venue", AudienceIds = [group]
 			}
 			: new CreateUpdateHolidayDto

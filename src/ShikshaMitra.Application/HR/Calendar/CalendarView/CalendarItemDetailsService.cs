@@ -63,6 +63,8 @@ public class CalendarItemDetailsService(
 			CalendarItemType = CalendarItemType.Event,
 			Status = (int)eventEntity.GetStatus(CurrentInstant()),
 			Title = eventEntity.Title,
+			IsRecurring = eventEntity.IsRecurring,
+			RecurrenceJson = eventEntity.IsRecurring ? eventEntity.RecurrenceJson : null,
 			Date = eventEntity.MeetingDate ?? eventEntity.StartDate,
 			Time = new CalendarItemTimeDto
 			{

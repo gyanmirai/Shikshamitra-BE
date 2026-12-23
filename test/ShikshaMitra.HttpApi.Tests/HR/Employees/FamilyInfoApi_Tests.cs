@@ -17,6 +17,42 @@ namespace ShikshaMitra.HR.Employees;
 [TestModule(TestTraits.Modules.HR)]
 public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 {
+	[Theory]
+	[InlineData("family-info", "{\"fatherDetails\":{\"name\":\"Saved\"}}", "{}")]
+	[InlineData("work-experience", "[{\"mediumStageName\":\"School\",\"designation\":\"Teacher\",\"startDate\":\"2020-01-01\"}]", "[]")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Replacing_a_profile_requires_the_revision_read_by_the_editor(string tab, string first, string clear)
+	{
+		var employee = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "Revision");
+		var url = $"{BaseUrl}/{employee}/{tab}";
+		async Task<HttpResponseMessage> PutAsync(string payload, string? revision)
+		{
+			using var message = new HttpRequestMessage(HttpMethod.Put, url)
+			{
+				Content = new StringContent(payload, System.Text.Encoding.UTF8, "application/json")
+			};
+			if (revision != null) message.Headers.IfMatch.ParseAdd(revision);
+			return await Client.SendAsync(message);
+		}
+
+		using var read = await Client.GetAsync(url);
+		var old = read.Headers.ETag!.Tag;
+		using var missing = await PutAsync(first, null);
+		((int)missing.StatusCode).ShouldBe(428);
+		using var saved = await PutAsync(first, old);
+		saved.IsSuccessStatusCode.ShouldBeTrue();
+		var current = saved.Headers.ETag!.Tag;
+		current.ShouldNotBe(old);
+		using var stale = await PutAsync(clear, old);
+		stale.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+		using var reread = await Client.GetAsync(url);
+		reread.Headers.ETag!.Tag.ShouldBe(current);
+		using var deleted = await PutAsync(clear, current);
+		deleted.IsSuccessStatusCode.ShouldBeTrue();
+		using var resurrect = await PutAsync(first, current);
+		resurrect.StatusCode.ShouldBe(HttpStatusCode.PreconditionFailed);
+	}
+
 	private const string BaseUrl = "/api/employees";
 
 	public FamilyInfoApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
@@ -42,7 +78,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 				State = new StateInfo { Name = "Gujarat", IsoCode = "GJ" }
 			}
 		};
-		using var initial = await Client.PutAsJsonAsync(path, request, JsonOptions);
+		using var initial = await Client.PutCurrentProfileAsync(path, request, JsonOptions);
 		initial.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		request.FatherDetails.Name = "Changed";
 		if (country)
@@ -50,7 +86,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 		else
 			request.MotherDetails.State = new StateInfo { Name = name, IsoCode = code };
 
-		using var rejected = await Client.PutAsJsonAsync(path, request, JsonOptions);
+		using var rejected = await Client.PutCurrentProfileAsync(path, request, JsonOptions);
 		var location = country ? "Country" : "State";
 		var field = name == null ? "Name" : "IsoCode";
 		await rejected.ShouldRejectFieldsAsync($"MotherDetails.{location}.{field}");
@@ -74,12 +110,12 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			MotherDetails = new FamilyMemberInfo { Name = "Saved Mother", MobileNo = "9876543210" },
 			SpouseDetails = new FamilyMemberInfo { Name = "Saved Spouse" }
 		};
-		(await Client.PutAsJsonAsync(path, request, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		(await Client.PutCurrentProfileAsync(path, request, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
 		request.FatherDetails.Name = "Changed Father";
 		request.MotherDetails.Name = "  ";
 		request.SpouseDetails = null;
-		using var rejected = await Client.PutAsJsonAsync(path, request, JsonOptions);
+		using var rejected = await Client.PutCurrentProfileAsync(path, request, JsonOptions);
 		rejected.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await rejected.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.FamilyMemberNameRequired);
 
@@ -122,7 +158,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 	}
@@ -136,7 +172,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 		nonHrClient.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
 		nonHrClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
 
-		var response = await nonHrClient.PutAsJsonAsync(
+		var response = await nonHrClient.PutCurrentProfileAsync(
 			$"{BaseUrl}/{empId}/family-info",
 			new FamilyInfoRequest
 			{
@@ -171,7 +207,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "FamVal");
 		var url = $"{BaseUrl}/{empId}/family-info";
 		var existing = new FamilyInfoRequest { FatherDetails = new FamilyMemberInfo { Name = "Existing parent" } };
-		(await Client.PutAsJsonAsync(url, existing, JsonOptions)).EnsureSuccessStatusCode();
+		(await Client.PutCurrentProfileAsync(url, existing, JsonOptions)).EnsureSuccessStatusCode();
 		var before = await Client.GetStringAsync(url);
 
 		var request = new FamilyInfoRequest
@@ -182,7 +218,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
 		await response.ShouldRejectFieldsAsync("FatherDetails.Name");
 		(await Client.GetStringAsync(url)).ShouldBe(before);
 
@@ -226,7 +262,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			}
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 	}
 
@@ -248,14 +284,14 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			FatherDetails = new FamilyMemberInfo { Name = "Original Father", MobileNo = "+91 98765 43210", Pincode = "395001" },
 			MotherDetails = new FamilyMemberInfo { Name = "Original Mother" }
 		};
-		(await Client.PutAsJsonAsync(path, original, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		(await Client.PutCurrentProfileAsync(path, original, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
 		var invalid = new FamilyInfoRequest
 		{
 			FatherDetails = new FamilyMemberInfo { Name = "Changed Father" },
 			MotherDetails = new FamilyMemberInfo { Name = "Invalid Mother", MobileNo = mobile, Pincode = pincode }
 		};
-		using var response = await Client.PutAsJsonAsync(path, invalid, JsonOptions);
+		using var response = await Client.PutCurrentProfileAsync(path, invalid, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await response.Content.ReadAsStringAsync()).ShouldContain(expectedError);
 
@@ -287,7 +323,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
-		await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
+		await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/family-info");
 		getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -336,7 +372,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/family-info");
@@ -362,10 +398,10 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 		{
 			FatherDetails = new FamilyMemberInfo { Name = "Father To Clear", Occupation = "Worker" },
 		};
-		await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", populateRequest, JsonOptions);
+		await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", populateRequest, JsonOptions);
 
 		var clearRequest = new FamilyInfoRequest();
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", clearRequest, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", clearRequest, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 	}
 
@@ -390,7 +426,7 @@ public class FamilyInfoApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
-		await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
+		await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/family-info", request, JsonOptions);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/family-info");
 		getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);

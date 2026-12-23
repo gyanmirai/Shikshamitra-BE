@@ -82,8 +82,8 @@ public interface IEmployeeLeaveRepository : IRepository<EmployeeLeave, Guid>
 
     Task<bool> HasOverlappingLeaveAsync(
         Guid employeeId,
-        DateTimeOffset startDate,
-        DateTimeOffset endDate,
+        DateOnly startDate,
+        DateOnly endDate,
         Guid? excludeLeaveId = null);
 
 	Task<List<LeaveBalanceUnitRow>> GetLeaveBalanceRowsByRuleAsync(

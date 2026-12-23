@@ -23,7 +23,18 @@ public class EmployeeWorkExperienceAppService(
 	public async Task<List<WorkExperienceContract>> GetAsync(Guid employeeId)
 	{
 		await employeeAuthorizationService.CheckEmployeeAccessAsync(employeeId);
+		return await ReadAsync(employeeId);
+	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
+	public async Task<string> GetEditRevisionAsync(Guid employeeId)
+	{
+		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		return EmployeeTabVersion.For(employeeId, await ReadAsync(employeeId));
+	}
+
+	private async Task<List<WorkExperienceContract>> ReadAsync(Guid employeeId)
+	{
 		var employee = await employeeRepository.GetAsync(employeeId)
 			?? throw new EntityNotFoundException(typeof(Employee), employeeId);
 

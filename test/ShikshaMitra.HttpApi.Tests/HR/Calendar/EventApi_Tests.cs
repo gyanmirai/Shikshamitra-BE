@@ -42,7 +42,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Mode = EventMode.Offline,
 			Venue = "School Auditorium",
 			StartDate = DateTimeOffset.UtcNow,
-			EndDate = DateTimeOffset.UtcNow,
+			EndDate = DateTimeOffset.UtcNow.AddHours(1),
 			StartTime = "09:00",
 			EndTime = "17:00",
 			IsRecurring = false,
@@ -75,7 +75,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Mode = EventMode.Offline,
 			Venue = "School Auditorium",
 			StartDate = DateTimeOffset.UtcNow,
-			EndDate = DateTimeOffset.UtcNow,
+			EndDate = DateTimeOffset.UtcNow.AddHours(1),
 			StartTime = "09:00",
 			EndTime = "17:00",
 			AudienceIds = new List<Guid>(),
@@ -117,6 +117,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Title = TestDataHelper.UniqueName("MeetingEvt"),
 			EventTypeId = eventType.Id,
 			Mode = EventMode.Online,
+			Venue = "https://school.example/room",
 			MeetingDate = meetingDate,
 			StartTime = "09:00",
 			EndTime = "10:00",
@@ -130,12 +131,58 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 		response.EnsureSuccessStatusCode();
 		var body = await response.Content.ReadFromJsonAsync<EventDto>(JsonOptions);
 		body.ShouldNotBeNull();
+		body.Venue.ShouldBe(input.Venue);
+		var saved = await Client.GetFromJsonAsync<EventDto>($"{BaseUrl}/{body.Id}", JsonOptions);
+		saved.ShouldNotBeNull();
+		saved.Venue.ShouldBe(input.Venue);
 		body.MeetingDate.ShouldNotBeNull();
 		body.MeetingDate!.Value.Date.ShouldBe(meetingDate.Date);
 		body.StartDate.ShouldNotBeNull();
 		body.EndDate.ShouldNotBeNull();
 		body.StartDate!.Value.Date.ShouldBe(meetingDate.Date);
 		body.EndDate!.Value.Date.ShouldBe(meetingDate.Date);
+	}
+
+	[Theory]
+	[InlineData(false, 0)]
+	[InlineData(false, -1)]
+	[InlineData(true, 0)]
+	[InlineData(true, -1)]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Nonpositive_Event_And_Meeting_Durations(bool meeting, int hours)
+	{
+		var eventType = meeting
+			? await CalendarTestHelper.GetOrCreateMeetingEventTypeAsync(Client)
+			: await CalendarTestHelper.CreateEventTypeAsync(Client, "Duration");
+		var start = new DateTimeOffset(2026, 12, 25, 13, 0, 0, TimeSpan.Zero);
+		var input = new CreateUpdateEventDto
+		{
+			AcademicYearId = Factory.SeededAcademicYearId, Title = TestDataHelper.UniqueName("Duration"),
+			EventTypeId = eventType.Id, Mode = EventMode.Offline, Venue = "Hall",
+			MeetingDate = meeting ? start : null, StartDate = meeting ? null : start,
+			EndDate = meeting ? null : start.AddHours(hours),
+			StartTime = "13:00", EndTime = hours == 0 ? "13:00" : "12:00"
+		};
+		using var response = await Client.PostAsJsonAsync($"{BaseUrl}?academicYearId={input.AcademicYearId}", input, JsonOptions);
+		await response.ShouldRejectFieldsAsync(meeting ? "endTime" : "endDate");
+	}
+
+	[Theory]
+	[InlineData(null)]
+	[InlineData("javascript:alert(1)")]
+	[InlineData("https://user:secret@school.example/join")]
+	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Should_Reject_Invalid_Online_Link_On_Update(string? link)
+	{
+		var created = await CreateEventAsync("Room");
+		var input = new CreateUpdateEventDto
+		{
+			AcademicYearId = created.AcademicYearId, Title = created.Title,
+			EventTypeId = created.EventTypeId, Mode = EventMode.Online, Venue = link,
+			StartDate = created.StartDate, EndDate = created.EndDate, StartTime = "09:00", EndTime = "10:00"
+		};
+		using var response = await Client.PutAsJsonAsync($"{BaseUrl}/{created.Id}", input, JsonOptions);
+		await response.ShouldRejectFieldsAsync("venue");
 	}
 
 	[Fact]
@@ -151,6 +198,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Title = TestDataHelper.UniqueName("NoRangeEvt"),
 			EventTypeId = eventType.Id,
 			Mode = EventMode.Online,
+			Venue = "https://school.example/room",
 			StartTime = "09:00",
 			EndTime = "10:00",
 			IsRecurring = false,
@@ -176,6 +224,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Title = TestDataHelper.UniqueName("BadRangeEvt"),
 			EventTypeId = eventType.Id,
 			Mode = EventMode.Online,
+			Venue = "https://school.example/room",
 			StartDate = DateTimeOffset.UtcNow.AddDays(5),
 			EndDate = DateTimeOffset.UtcNow.AddDays(3),
 			StartTime = "09:00",
@@ -230,8 +279,9 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Title = TestDataHelper.UniqueName("UpdatedEvt"),
 			EventTypeId = created.EventTypeId,
 			Mode = EventMode.Online,
+			Venue = "https://school.example/room",
 			StartDate = DateTimeOffset.UtcNow.AddDays(2),
-			EndDate = DateTimeOffset.UtcNow.AddDays(2),
+			EndDate = DateTimeOffset.UtcNow.AddDays(2).AddHours(2),
 			StartTime = "10:00",
 			EndTime = "12:00",
 			IsRecurring = false,
@@ -302,7 +352,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Description = string.Empty,
 			Poster = string.Empty,
 			Mode = EventMode.Online,
-			Venue = null,
+			Venue = "https://school.example/room",
 			StartDate = created.StartDate,
 			EndDate = created.EndDate,
 			StartTime = "10:00",
@@ -318,7 +368,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 		var body = await response.Content.ReadFromJsonAsync<EventDto>(JsonOptions);
 		body.ShouldNotBeNull();
 		body.Mode.ShouldBe(EventMode.Online);
-		body.Venue.ShouldBeNull();
+		body.Venue.ShouldBe("https://school.example/room");
 		body.Description.ShouldBe(string.Empty);
 		body.Poster.ShouldBe(string.Empty);
 	}
@@ -365,7 +415,7 @@ public class EventApi_Tests : ShikshaMitraApiTestBase
 			Mode = EventMode.Offline,
 			Venue = "Test Venue",
 			StartDate = meetingDate ?? DateTimeOffset.UtcNow,
-			EndDate = meetingDate ?? DateTimeOffset.UtcNow,
+			EndDate = meetingDate ?? DateTimeOffset.UtcNow.AddHours(1),
 			StartTime = "09:00",
 			EndTime = "17:00",
 			Description = "Original description",

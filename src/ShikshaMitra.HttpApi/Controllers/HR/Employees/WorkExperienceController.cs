@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.WorkExperienceContracts;
 using Volo.Abp;
+using Volo.Abp.Uow;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
@@ -35,9 +37,14 @@ public class WorkExperienceController : AbpControllerBase
 	public virtual async Task<List<WorkExperienceContract>> GetAsync([FromRoute, Required] Guid employeeId)
 	{
 		await _authorizationService.CheckEmployeeAccessAsync(employeeId);
-		return await _workExperienceAppService.GetAsync(employeeId);
+		var result = await _workExperienceAppService.GetAsync(employeeId);
+		Response.SetRevision(EmployeeTabVersion.For(employeeId, result));
+		return result;
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
+	[ProducesResponseType(StatusCodes.Status412PreconditionFailed)]
+	[ProducesResponseType(StatusCodes.Status428PreconditionRequired)]
 	[HttpPut("{employeeId}/work-experience")]
 	[ProducesResponseType(StatusCodes.Status200OK)]
 	[ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -45,8 +52,13 @@ public class WorkExperienceController : AbpControllerBase
 		[FromRoute, Required] Guid employeeId,
 		[FromBody, Required] List<WorkExperienceContract> request)
 	{
-		await _authorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		// Acquire before the authorization read so the change tracker cannot cache a stale employee.
+		await LazyServiceProvider.LazyGetRequiredService<IEmployeeProfileEditLock>().AcquireAsync(employeeId);
+		var current = await _workExperienceAppService.GetEditRevisionAsync(employeeId);
+		if (Request.CheckRevision(current) is { } conflict) return conflict;
 		await _workExperienceAppService.UpsertAsync(employeeId, request);
+		await LazyServiceProvider.LazyGetRequiredService<IUnitOfWorkManager>().Current!.SaveChangesAsync();
+		Response.SetRevision(await _workExperienceAppService.GetEditRevisionAsync(employeeId));
 		return Ok();
 	}
 }

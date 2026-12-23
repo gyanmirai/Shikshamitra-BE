@@ -19,8 +19,8 @@ public partial class LeaveManagementController
 		[FromForm] string? paidType,
 		[FromForm] Guid? forEmployeeId,
 		[FromForm] Guid? employeeId,
-		[FromForm, Required] DateTime startDate,
-		[FromForm, Required] DateTime endDate,
+		[FromForm, Required] DateTimeOffset startDate,
+		[FromForm, Required] DateTimeOffset endDate,
 		[FromForm] bool halfDay,
 		[FromForm] LeaveHalfDaySession? halfDaySession,
 		[FromForm] LeaveHalfDayConfirmationDto confirmation,
@@ -32,8 +32,8 @@ public partial class LeaveManagementController
 		{
 			PaidType = paidType,
 			ForEmployeeId = forEmployeeId ?? employeeId,
-			StartDate = startDate,
-			EndDate = endDate,
+			StartDate = startDate.Date,
+			EndDate = endDate.Date,
 			HalfDay = halfDay,
 			HalfDaySession = halfDaySession,
 			Reason = reason,
@@ -57,8 +57,8 @@ public partial class LeaveManagementController
 	public virtual async Task<ActionResult<LeaveRequestCreatedResponse>> CreateMyAsync(
 		[FromQuery, Required] Guid academicYearId,
 		[FromForm] string? paidType,
-		[FromForm, Required] DateTime startDate,
-		[FromForm, Required] DateTime endDate,
+		[FromForm, Required] DateTimeOffset startDate,
+		[FromForm, Required] DateTimeOffset endDate,
 		[FromForm] bool halfDay,
 		[FromForm] LeaveHalfDaySession? halfDaySession,
 		[FromForm] LeaveHalfDayConfirmationDto confirmation,
@@ -69,8 +69,8 @@ public partial class LeaveManagementController
 		var createDto = new LeaveRequestCreateDto
 		{
 			PaidType = paidType,
-			StartDate = startDate,
-			EndDate = endDate,
+			StartDate = startDate.Date,
+			EndDate = endDate.Date,
 			HalfDay = halfDay,
 			HalfDaySession = halfDaySession,
 			Reason = reason,

@@ -41,6 +41,8 @@ using ShikshaMitra.Students.Portal;
 using Volo.Abp.Identity;
 using ShikshaMitra.Students.StudentEnrollments.Settings;
 using ShikshaMitra.TenantSettings.EducationMediums;
+using ShikshaMitra.TenantSettings.AcademicSetups;
+using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
 using Volo.Abp.Authorization.Permissions;
 using Volo.Abp.Domain.Repositories;
@@ -957,7 +959,7 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 			string.Join(",", ShikshaMitraModulePermissions.Dashboard, ShikshaMitraSubModulePermissions.CalendarView));
 
 		var response = await client.GetAsync(
-			$"{BaseUrl}?dashboardTemplate=principalAdmin&academicYearId={Factory.SeededAcademicYearId:D}&from={created.StartDate:yyyy-MM-dd}&to={created.StartDate:yyyy-MM-dd}");
+			$"{BaseUrl}?dashboardTemplate=principalAdmin&academicYearId={created.AcademicYearId:D}&from={created.StartDate:yyyy-MM-dd}&to={created.StartDate:yyyy-MM-dd}");
 		var rawPayload = await response.Content.ReadAsStringAsync();
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK, rawPayload);
@@ -2692,18 +2694,32 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 	private async Task<EventDto> SeedCalendarEventAsync(string suffix)
 	{
 		var eventType = await CalendarTestHelper.CreateEventTypeAsync(Client, suffix);
-		var date = DateTimeOffset.UtcNow.AddDays(2);
+		// The dashboard selects the earliest active or upcoming item across the whole year.
+		// Keep this assertion independent of events and holidays created by other HTTP suites.
+		var date = DateTimeOffset.UtcNow.AddYears(2);
+		using var scope = Factory.Services.CreateScope();
+		var services = scope.ServiceProvider;
+		Guid yearId;
+		using (services.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
+		using (var uow = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
+		{
+			var year = await services.GetRequiredService<AcademicYearManager>().CreateAsync(
+				$"Dashboard-{Guid.NewGuid().ToString("N")[..8]}", date.Date.AddMonths(-1), date.Date.AddMonths(11).AddDays(-1));
+			await services.GetRequiredService<IRepository<AcademicYear, Guid>>().InsertAsync(year);
+			await uow.CompleteAsync();
+			yearId = year.Id;
+		}
 		var title = TestDataHelper.UniqueName(suffix);
 
 		var input = new CreateUpdateEventDto
 		{
-			AcademicYearId = Factory.SeededAcademicYearId,
+			AcademicYearId = yearId,
 			Title = title,
 			EventTypeId = eventType.Id,
 			Mode = EventMode.Offline,
 			Venue = "Dashboard Test Venue",
 			StartDate = date,
-			EndDate = date,
+			EndDate = date.AddHours(1),
 			StartTime = "09:00",
 			EndTime = "10:00",
 			IsRecurring = false,
@@ -2711,7 +2727,7 @@ public class MainDashboardApi_Tests : ShikshaMitraApiTestBase
 		};
 
 		var response = await Client.PostAsJsonAsync(
-			$"{CalendarEventsUrl}?academicYearId={Factory.SeededAcademicYearId:D}", input, JsonOptions);
+			$"{CalendarEventsUrl}?academicYearId={yearId:D}", input, JsonOptions);
 		response.EnsureSuccessStatusCode();
 		return await response.Content.ReadFromJsonAsync<EventDto>(JsonOptions)
 			?? throw new InvalidOperationException("Failed to seed dashboard calendar event.");

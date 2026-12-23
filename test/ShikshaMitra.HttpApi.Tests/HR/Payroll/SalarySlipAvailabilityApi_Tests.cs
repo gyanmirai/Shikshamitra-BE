@@ -35,6 +35,29 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 	private const string View = "HR.PayrollManagement.GenerateSalarySlip.View";
 
 	[Fact]
+	public async Task Employee_statement_without_issuance_returns_unavailable_months_and_empty_totals()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "StatementWithoutIssuance");
+		using var reportCommands = new SelectCommandCapture("HR_PayslipDocuments");
+		using var response = await Client.PostAsJsonAsync("/api/hr/reports/preview", new HrReportRequestDto
+		{
+			ReportType = "Employee salary statement",
+			DataSource = HrReportDataSources.PayrollStatement,
+			Columns = ["month", "netPay", "status"],
+			PageSize = 10,
+			Filters = new() { EmployeeIds = [employee.Id], FromDate = new(2026, 9, 1), ToDate = new(2026, 10, 1) }
+		}, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+		var report = (await response.Content.ReadFromJsonAsync<HrReportPreviewDto>(JsonOptions))!;
+		report.TotalCount.ShouldBe(2);
+		report.Rows.Select(row => row["month"]).ShouldBe(new[] { "2026-09", "2026-10" });
+		report.Rows.ShouldAllBe(row => row["status"] == "Unavailable" && row["netPay"] == null);
+		report.Totals.ShouldBeEmpty();
+		reportCommands.Commands.Count.ShouldBe(1);
+	}
+
+	[Fact]
 	public async Task Unprepared_and_draft_reads_explain_locking_without_creating_or_exposing_a_payslip()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
@@ -184,23 +207,43 @@ public class SalarySlipAvailabilityApi_Tests(ShikshaMitraApiTestFactory factory)
 		var otherMonth = await Client.GetFromJsonAsync<PagedResultDto<IssuedPayslipListItem>>(
 			$"{listPath}&monthYear=2026-09", JsonOptions);
 		otherMonth!.TotalCount.ShouldBe(0);
+		var reportRequest = new HrReportRequestDto
+		{
+			ReportType = "Employee salary statement",
+			DataSource = HrReportDataSources.PayrollStatement,
+			Columns = ["month", "employeeName", "netPay", "status"],
+			PageSize = 1,
+			Filters = new() { EmployeeIds = [employee.Id], FromDate = new(2026, 9, 1), ToDate = new(2026, 10, 1) }
+		};
 		using (var reportCommands = new SelectCommandCapture("HR_PayslipDocuments"))
 		{
-			using var reportResponse = await Client.PostAsJsonAsync("/api/hr/reports/preview", new HrReportRequestDto
-			{
-				ReportType = "Employee salary statement",
-				DataSource = HrReportDataSources.PayrollStatement,
-				Columns = ["month", "netPay"],
-				PageSize = 1,
-				Filters = new() { EmployeeIds = [employee.Id], FromDate = new(2026, 9, 1), ToDate = new(2026, 10, 1) }
-			}, JsonOptions);
+			using var reportResponse = await Client.PostAsJsonAsync("/api/hr/reports/preview", reportRequest, JsonOptions);
 			reportResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await reportResponse.Content.ReadAsStringAsync());
 			var report = (await reportResponse.Content.ReadFromJsonAsync<HrReportPreviewDto>(JsonOptions))!;
 			report.TotalCount.ShouldBe(2);
-			report.Rows.ShouldHaveSingleItem()["month"].ShouldBe("2026-09");
+			var unavailable = report.Rows.ShouldHaveSingleItem();
+			unavailable["month"].ShouldBe("2026-09");
+			unavailable["status"].ShouldBe("Unavailable");
+			unavailable["netPay"].ShouldBeNull();
 			report.Totals["netPay"].ShouldBe(10000m);
-			reportCommands.Commands.Count(sql => sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase)
-				|| sql.Contains("SUM(", StringComparison.OrdinalIgnoreCase)).ShouldBe(1);
+			reportCommands.Commands.Count.ShouldBe(1);
+			reportCommands.Commands.ShouldNotContain(sql => sql.Contains("COUNT(", StringComparison.OrdinalIgnoreCase)
+				|| sql.Contains("SUM(", StringComparison.OrdinalIgnoreCase));
+		}
+		reportRequest.Page = 2;
+		using (var reportCommands = new SelectCommandCapture("HR_PayslipDocuments"))
+		{
+			using var reportResponse = await Client.PostAsJsonAsync("/api/hr/reports/preview", reportRequest, JsonOptions);
+			reportResponse.StatusCode.ShouldBe(HttpStatusCode.OK, await reportResponse.Content.ReadAsStringAsync());
+			var report = (await reportResponse.Content.ReadFromJsonAsync<HrReportPreviewDto>(JsonOptions))!;
+			report.TotalCount.ShouldBe(2);
+			var row = report.Rows.ShouldHaveSingleItem();
+			row["month"].ShouldBe(Month);
+			row["employeeName"].ShouldBe("Frozen Synthetic Staff");
+			row["netPay"].ShouldBe("10000.00");
+			row["status"].ShouldBe("Issued");
+			report.Totals["netPay"].ShouldBe(10000m);
+			reportCommands.Commands.Count.ShouldBe(1);
 		}
 		var query = $"employeeId={employee.Id}&monthYear={Month}";
 		var availability = await Client.GetFromJsonAsync<SalarySlipAvailabilityDto>($"/api/payroll/salary-slips/availability?{query}", JsonOptions);

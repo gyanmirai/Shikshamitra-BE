@@ -46,7 +46,10 @@ public class AttendanceRegisterAdjustmentWorkflow(
 			throw new BusinessException(HRErrorCodes.TakeAttendanceEmptyEntries);
 		}
 
-		var status = ParseWireStatus(input.HasStatusWire ? input.StatusWire! : "PRESENT");
+		// Punch edits can preserve the recorded status. A status-only command must supply it.
+		if (!input.HasPunchEdit && !input.HasStatusWire)
+			throw new BusinessException(HRErrorCodes.TakeAttendanceInvalidStatusWire);
+		var status = input.HasStatusWire ? ParseWireStatus(input.StatusWire!) : default;
 		var timeIn = ParseOptionalTime(input.InTime);
 		var timeOut = ParseOptionalTime(input.OutTime);
 		var remarks = Truncate(input.Remarks, RemarksMaxLength);

@@ -46,8 +46,12 @@ internal static class AttendanceImportPreviewParsing
 
 	private static void MapTimeAndStatus(AttendanceImportRawRow rawRow, AttendanceImportPreviewRow previewRow)
 	{
-		var hasTimeIn = AttendanceImportCellParser.TryParseTime(rawRow.TimeInCell ?? rawRow.TimeIn, out var timeIn);
-		var hasTimeOut = AttendanceImportCellParser.TryParseTime(rawRow.TimeOutCell ?? rawRow.TimeOut, out var timeOut);
+		var hasTimeIn = AttendanceImportCellParser.TryParseTime(rawRow.TimeInCell ?? rawRow.TimeIn, previewRow.AttendanceDateValue, out var timeIn);
+		var hasTimeOut = AttendanceImportCellParser.TryParseTime(rawRow.TimeOutCell ?? rawRow.TimeOut, previewRow.AttendanceDateValue, out var timeOut);
+		if (!hasTimeIn && !string.IsNullOrWhiteSpace(previewRow.TimeIn))
+			previewRow.Errors.Add("Time In must be a valid school clock on the attendance date.");
+		if (!hasTimeOut && !string.IsNullOrWhiteSpace(previewRow.TimeOut))
+			previewRow.Errors.Add("Time Out must be a valid school clock on the attendance date.");
 		var hasAnyTime = hasTimeIn || hasTimeOut;
 		var hasBothTimes = hasTimeIn && hasTimeOut;
 

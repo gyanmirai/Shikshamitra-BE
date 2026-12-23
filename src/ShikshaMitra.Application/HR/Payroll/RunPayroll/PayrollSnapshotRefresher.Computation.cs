@@ -113,6 +113,7 @@ public partial class PayrollSnapshotRefresher
 		var adjustmentsByEmployee = await ResolveLateArrivalAdjustmentsAsync(
 			internalMonthYear, year, month, scopedEmployees, inputs, payrollContextByEmployee, correctionEmployeeId, frozen);
 
+		using var attendanceBatch = attendanceBasisCapture.BeginBatch(scopedEmployees, firstDay);
 		foreach (var employee in scopedEmployees)
 		{
 			if (!payrollContextByEmployee.TryGetValue(employee.Id, out var payrollContext))
@@ -136,7 +137,7 @@ public partial class PayrollSnapshotRefresher
 			}
 			if (approvedCoverage is not null)
 			{
-				var captured = await attendanceBasisCapture.CaptureAsync(employee, internalMonthYear, firstDay, inputRevision,
+				var captured = await attendanceBatch.CaptureAsync(employee, internalMonthYear, inputRevision,
 					inputs.AttendanceByEmployee.GetValueOrDefault(employee.Id) ?? [], approvedCoverage[employee.Id],
 					ResolveShift(employee, inputs.ShiftsById), payrollContext.Basis, payrollContext.ResolvedPolicies.AttendancePolicy,
 					leaveUnitsByEmployee.GetValueOrDefault(employee.Id));

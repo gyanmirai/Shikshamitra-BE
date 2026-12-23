@@ -20,6 +20,7 @@ using Volo.Abp.Data;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Domain.Repositories;
+using Volo.Abp.Uow;
 
 namespace ShikshaMitra.Transport;
 
@@ -51,7 +52,9 @@ public class TransportMemberApplicationAppService(
 	TransportMemberSourceFlags sourceFlags,
 	NotificationSchoolTimeZone schoolTimeZone,
 	TransportStaffEnrollmentAccess employeeScope,
-	TransportRequestStudentIdentityReader studentIdentity
+	TransportRequestStudentIdentityReader studentIdentity,
+	TransportSeatingWriter seating,
+	TransportSeatingReader seatingReader
 ) : ApplicationService, ITransportMemberAppService, ITransportApplicationAppService
 {
 	private static readonly TransportApplicationStatus[] OpenApplicationStatuses =
@@ -312,7 +315,7 @@ public class TransportMemberApplicationAppService(
 		await dependencyLock.AcquireAsync();
 
 		TransportMember? existingMember = null;
-		if (input.ApplicationType == TransportApplicationType.StopChange)
+		if (input.ApplicationType is TransportApplicationType.StopChange or TransportApplicationType.RouteTransfer)
 		{
 			existingMember = await ResolveExistingMemberForStopChangeAsync(academicYearId, input);
 			input.MemberType = existingMember.MemberType;
@@ -324,6 +327,8 @@ public class TransportMemberApplicationAppService(
 		var snapshot = await GetSourceSnapshotAsync(academicYearId, input.MemberType, input.StudentId, input.EmployeeId);
 		await EnsureApplicationCanBeCreatedAsync(academicYearId, input, snapshot.SourceId, existingMember?.Id);
 		var estimate = await ValidateRequestPreferencesAsync(academicYearId, input);
+		if (input.ApplicationType == TransportApplicationType.RouteTransfer)
+			await ValidateTransferRequestAsync(academicYearId, existingMember!, input, estimate);
 
 		var application = new TransportApplication(
 			GuidGenerator.Create(),
@@ -366,9 +371,13 @@ public class TransportMemberApplicationAppService(
 		var application = await GetApplicationForYearAsync(applicationId, academicYearId);
 		EnsureApplicationEditable(application);
 
-		if (application.ApplicationType == TransportApplicationType.StopChange && application.MemberId.HasValue)
+		input.ApplicationType = application.ApplicationType;
+		TransportMember? transferMember = null;
+		if (application.ApplicationType is TransportApplicationType.StopChange or TransportApplicationType.RouteTransfer &&
+			application.MemberId.HasValue)
 		{
 			var member = await GetMemberForYearAsync(application.MemberId.Value, academicYearId);
+			transferMember = member;
 			input.MemberType = member.MemberType;
 			input.StudentId = member.StudentId;
 			input.EmployeeId = member.EmployeeId;
@@ -377,6 +386,12 @@ public class TransportMemberApplicationAppService(
 
 		var snapshot = await GetSourceSnapshotAsync(academicYearId, application.MemberType, application.StudentId, application.EmployeeId);
 		var estimate = await ValidateRequestPreferencesAsync(academicYearId, input);
+		if (application.ApplicationType == TransportApplicationType.RouteTransfer)
+		{
+			if (application.GetTransferSourceAssignmentId() != input.TransferSourceAssignmentId || transferMember == null)
+				throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
+			await ValidateTransferRequestAsync(academicYearId, transferMember, input, estimate);
+		}
 
 		application.UpdateRequest(input.RequestedStopId, input.PickupType, input.Landmark, input.AreaLocality, input.AddressLine1, input.Description);
 		RecordRequestPreferences(application, input, estimate);
@@ -453,6 +468,16 @@ public class TransportMemberApplicationAppService(
 			option.Capacity = capacity.Capacity;
 			option.OccupiedSeats = capacity.OccupiedSeats;
 			option.RemainingSeats = Math.Max(0, capacity.Capacity - capacity.OccupiedSeats);
+			if (selection.Pickup.HasValue)
+			{
+				var pickup = IncludeScheduleCapacity(capacities[routeId], routeId, new(selection.Pickup, null), schedulesByRoute[routeId]);
+				option.PickupRemainingSeats = Math.Max(0, pickup.Capacity - pickup.OccupiedSeats);
+			}
+			if (selection.Drop.HasValue)
+			{
+				var drop = IncludeScheduleCapacity(capacities[routeId], routeId, new(null, selection.Drop), schedulesByRoute[routeId]);
+				option.DropRemainingSeats = Math.Max(0, drop.Capacity - drop.OccupiedSeats);
+			}
 			option.EstimatedFeeAmount = fareAmounts[routeId];
 			option.FeePeriod = version?.FeePeriod;
 			option.PricingModel = version?.Model;
@@ -497,6 +522,9 @@ public class TransportMemberApplicationAppService(
 	{
 		application.SetRequestPreferences(input.PreferredRouteId, input.RequestedPickupStopId, input.RequestedDropStopId,
 			input.RequestedStartDate, input.RequestedLatitude, input.RequestedLongitude, input.RequestedGooglePlaceId, estimate);
+		if (application.ApplicationType == TransportApplicationType.RouteTransfer)
+			application.RecordTransferConfirmation(input.TransferSourceAssignmentId!.Value, input.ParentConfirmationMethod,
+				input.ParentConfirmationMethod == null ? null : input.TransferConfirmedFeePeriod);
 		if (input.InitialStatus == TransportApplicationStatus.Hold)
 			application.ChangeStatus(TransportApplicationStatus.Hold, CurrentUser.Id, input.Remarks);
 	}
@@ -568,6 +596,8 @@ public class TransportMemberApplicationAppService(
 		var application = await GetApplicationForYearAsync(applicationId, academicYearId);
 		EnsureApplicationEditable(application);
 
+		if (application.ApplicationType == TransportApplicationType.RouteTransfer)
+			throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
 		var existingMemberId = application.ApplicationType == TransportApplicationType.StopChange ? application.MemberId : null;
 		await ValidateRouteStopAssignmentAsync(academicYearId, input.RouteId, input.StopId, existingMemberId);
 		var currentAssignment = existingMemberId.HasValue
@@ -588,18 +618,25 @@ public class TransportMemberApplicationAppService(
 		return (await MapApplicationsAsync([application])).Single();
 	}
 
-	public async Task<TransportApplicationDto> ChangeStatusAsync(Guid applicationId, Guid academicYearId, ChangeTransportApplicationStatusDto input)
+	[UnitOfWork(isTransactional: true)]
+	public virtual async Task<TransportApplicationDto> ChangeStatusAsync(Guid applicationId, Guid academicYearId, ChangeTransportApplicationStatusDto input)
 	{
 		await EnsureCanUseYearAsync(academicYearId, nameof(ChangeStatusAsync));
 		await dependencyLock.AcquireAsync();
 		var application = await GetApplicationForYearAsync(applicationId, academicYearId);
+
+		if (application.ApplicationType == TransportApplicationType.RouteTransfer)
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Transport.ApplicationManagement.Add);
 
 		if (application.Status == TransportApplicationStatus.Approved && input.Status == TransportApplicationStatus.Approved &&
 			(!input.RouteId.HasValue || input.RouteId == application.AssignedRouteId) &&
 			(!input.PickupStopId.HasValue || input.PickupStopId == application.AssignedPickupStopId) &&
 			(!input.DropStopId.HasValue || input.DropStopId == application.AssignedDropStopId) &&
 			(!input.EffectiveDate.HasValue || DateOnly.FromDateTime(input.EffectiveDate.Value) == application.EffectiveStartDate))
+		{
+			await seating.VerifyApprovalRetryAsync(application.ApprovedAssignmentId, input.SeatSelections);
 			return (await MapApplicationsAsync([application])).Single();
+		}
 
 		EnsureApplicationEditable(application);
 		switch (input.Status)
@@ -701,7 +738,7 @@ public class TransportMemberApplicationAppService(
 		var member = await FindMemberBySourceAsync(yearScopeId, application.MemberType, application.SourceId);
 		if (application.ApplicationType == TransportApplicationType.NewEnrollment && member is { Status: TransportMemberStatus.Active })
 			throw new BusinessException(TransportErrorCodes.MemberAlreadyExists).WithData("SourceId", application.SourceId);
-		if (application.ApplicationType == TransportApplicationType.StopChange)
+		if (application.ApplicationType is TransportApplicationType.StopChange or TransportApplicationType.RouteTransfer)
 		{
 			member = application.MemberId.HasValue ? await GetMemberForYearAsync(application.MemberId.Value, yearScopeId) : member;
 			if (member == null || member.Status != TransportMemberStatus.Active)
@@ -727,14 +764,39 @@ public class TransportMemberApplicationAppService(
 		}
 
 		var prior = member == null ? null : await GetLatestMemberAssignmentAsync(member.Id, yearScopeId);
+		if (application.ApplicationType == TransportApplicationType.RouteTransfer)
+		{
+			if (application.GetParentConfirmationMethod() == null)
+				throw new BusinessException(TransportErrorCodes.ApplicationTransferConfirmationRequired);
+			if (member == null || prior == null || !prior.IsCurrent || prior.Id != application.GetTransferSourceAssignmentId() ||
+				prior.EffectiveFrom > ToTimestamp(schoolToday) || prior.RouteId == routeId ||
+				routeId != application.PreferredRouteId || date != application.RequestedStartDate || date < schoolToday ||
+				selection != new RequestStopSelection(application.RequestedPickupStopId, application.RequestedDropStopId))
+				throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
+			var original = await GetAssignmentSelectionAsync(prior);
+			if (original.Pickup.HasValue != selection.Pickup.HasValue || original.Drop.HasValue != selection.Drop.HasValue)
+				throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
+			if (input.SeatSelections is { Count: > 0 } &&
+				input.SeatSelections.Count != (selection.Pickup.HasValue && selection.Drop.HasValue ? 2 : 1))
+				throw new BusinessException(TransportErrorCodes.SeatAllocationInvalid);
+			await EnsureTransferDestinationAsync(yearId, routeId.Value, selection, date, true);
+		}
 		if (prior is { IsCurrent: true } && date < DateOnly.FromDateTime(prior.EffectiveFrom))
 			throw new BusinessException(TransportErrorCodes.ApplicationDateInvalid);
+		if (input.SeatSelections is { Count: > 0 })
+		{
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Transport.ApplicationManagement.Add);
+			if (date < schoolToday) throw new BusinessException(TransportErrorCodes.ApplicationDateInvalid);
+		}
+		var effectiveDate = ToTimestamp(date);
 		if (member != null && application.ApplicationType == TransportApplicationType.StopChange &&
 			prior is { IsCurrent: true } && prior.RouteId == routeId && prior.StopId == stopId &&
 			(prior.PickupStopId.HasValue || prior.DropStopId.HasValue
 				? selection == new RequestStopSelection(prior.PickupStopId, prior.DropStopId)
 				: selection.StopIds().Length == 1))
 		{
+			var seatPlan = await seating.PrepareApprovalAsync(yearScopeId, routeId.Value, prior.Id, prior.Id,
+				selection.Pickup, selection.Drop, application.StudentId.HasValue, effectiveDate, input.SeatSelections);
 			var fareStart = date;
 			if (!prior.FeeAmountSnapshot.HasValue)
 			{
@@ -758,12 +820,19 @@ public class TransportMemberApplicationAppService(
 			application.LinkMember(member.Id);
 			application.RecordApproval(routeId.Value, selection.Pickup, selection.Drop, prior.FeeAmountSnapshot,
 				fareStart, prior.Id, CurrentUser.Id, input.Remarks);
+			await seating.CommitAsync(seatPlan, effectiveDate);
 			return;
 		}
 
 		var priorAssignmentId = prior is { IsCurrent: true } ? prior.Id : (Guid?)null;
-		var effectiveDate = ToTimestamp(date);
+		var assignmentId = GuidGenerator.Create();
+		var seatPlanForNewAssignment = await seating.PrepareApprovalAsync(yearScopeId, routeId.Value, assignmentId,
+			priorAssignmentId, selection.Pickup, selection.Drop, application.StudentId.HasValue, effectiveDate, input.SeatSelections);
 		var fare = await ResolveFareAsync(yearId, routeId.Value, selection, date);
+		if (application.ApplicationType == TransportApplicationType.RouteTransfer &&
+			(application.EstimatedFeeAmount != fare?.Amount ||
+			 application.GetTransferConfirmedFeePeriod() != (await pricingModel.ResolveAsync(yearId, date))?.FeePeriod))
+			throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
 		if (member == null)
 		{
 			member = new TransportMember(
@@ -795,7 +864,7 @@ public class TransportMemberApplicationAppService(
 		await memberRepository.UpdateAsync(member, autoSave: false);
 
 		var assignment = new TransportMemberRouteAssignment(
-			GuidGenerator.Create(), CurrentTenant.Id, snapshot.AcademicMediumId, member.Id, routeId.Value, stopId,
+			assignmentId, CurrentTenant.Id, snapshot.AcademicMediumId, member.Id, routeId.Value, stopId,
 			application.Id, effectiveDate, fare?.Amount, input.Remarks);
 		assignment.SetAcademicYear(yearScopeId);
 		assignment.RecordServiceStops(selection.Pickup, selection.Drop, priorAssignmentId);
@@ -803,6 +872,7 @@ public class TransportMemberApplicationAppService(
 			assignment.RecordPricingVersion(fare.Version.Id, fare.Version.FeePeriod, fare.StopPriceVersionId, fare.SecondStopPriceVersionId);
 
 		await memberAssignmentRepository.InsertAsync(assignment, autoSave: false);
+		await seating.CommitAsync(seatPlanForNewAssignment, effectiveDate);
 		if (date <= schoolToday)
 			await sourceFlags.SetAsync(member.MemberType, member.SourceId, true);
 		else
@@ -930,6 +1000,132 @@ public class TransportMemberApplicationAppService(
 		return member;
 	}
 
+	public async Task<TransportRouteTransferContextDto> GetTransferContextAsync(Guid memberId, Guid academicYearId)
+	{
+		await EnsureCanUseYearAsync(academicYearId, nameof(GetTransferContextAsync));
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Transport.ApplicationManagement.Add);
+		var member = await GetMemberForYearAsync(memberId, academicYearId);
+		var today = await pricingModel.GetSchoolDateAsync(Clock.Now);
+		var timestamp = ToTimestamp(today);
+		var assignments = await memberAssignmentRepository.GetQueryableAsync();
+		var source = await AsyncExecuter.FirstOrDefaultAsync(assignments.Where(row =>
+			row.MemberId == memberId && row.AcademicYearId == academicYearId &&
+			row.EffectiveFrom <= timestamp && (row.EffectiveTo == null || row.EffectiveTo > timestamp))
+			.OrderByDescending(row => row.EffectiveFrom));
+		if (member.MemberType != TransportMemberType.Student || member.Status != TransportMemberStatus.Active || source == null)
+			throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
+		var selection = await GetAssignmentSelectionAsync(source);
+		var service = selection.Pickup.HasValue && selection.Drop.HasValue ? "Both" : selection.Drop.HasValue ? "Drop" : "Pickup";
+		var route = await routeRepository.GetAsync(source.RouteId);
+		var currentStopIds = selection.StopIds();
+		var names = (await stopRepository.GetListAsync(stop => stop.AcademicYearId == academicYearId &&
+			Enumerable.Contains(currentStopIds, stop.Id))).ToDictionary(stop => stop.Id, stop => stop.StopName);
+		var currentSeats = new List<TransportTransferSeatDto>();
+		if (route.Status == TransportRecordStatus.Active && !route.IsPlanningDraft)
+		{
+			var workspace = await seatingReader.LoadAsync(academicYearId, source.RouteId, timestamp);
+			var rider = workspace.Riders.FirstOrDefault(row => row.Assignment.Id == source.Id);
+			if (rider != null)
+			{
+				foreach (var timing in TransportSeatingReader.EligibleTimings(workspace, rider))
+				{
+					if (timing.Trip.Direction == "Pickup" && !selection.Pickup.HasValue ||
+						timing.Trip.Direction == "Drop" && !selection.Drop.HasValue) continue;
+					var seat = workspace.Occupied.FirstOrDefault(row => row.AssignmentId == source.Id &&
+						row.ScheduledTripId == timing.Trip.Id);
+					currentSeats.Add(new(timing.Trip.Direction, timing.Vehicle?.RegistrationNo, seat?.Row, seat?.Position,
+						timing.Layout?.Definition));
+				}
+			}
+		}
+		var destinations = await GetTransferRoutesAsync(academicYearId, source.RouteId, selection);
+		var latest = await GetLatestMemberAssignmentAsync(memberId, academicYearId);
+		return new(source.Id, service, today, route.RouteName,
+			selection.Pickup is Guid pickup ? names.GetValueOrDefault(pickup) : null,
+			selection.Drop is Guid drop ? names.GetValueOrDefault(drop) : null,
+			source.FeeAmountSnapshot, source.GetProperty<string>("PricingFeePeriod"), currentSeats, destinations,
+			latest?.Id != source.Id || !source.IsCurrent ? "A future transport change is already scheduled." : null);
+	}
+
+	private async Task<RequestStopSelection> GetAssignmentSelectionAsync(TransportMemberRouteAssignment assignment)
+	{
+		if (assignment.PickupStopId.HasValue || assignment.DropStopId.HasValue)
+			return new(assignment.PickupStopId, assignment.DropStopId);
+		var application = assignment.ApplicationId.HasValue ? await applicationRepository.FindAsync(assignment.ApplicationId.Value) : null;
+		return RequestStopSelection.FromLegacy(assignment.StopId, application?.PickupType);
+	}
+
+	private async Task<List<TransportTransferRouteDto>> GetTransferRoutesAsync(Guid yearId, Guid sourceRouteId, RequestStopSelection service)
+	{
+		var routes = await routeRepository.GetQueryableAsync();
+		var trips = await scheduledTripRepository.GetQueryableAsync();
+		var tripStops = await scheduledTripStopRepository.GetQueryableAsync();
+		var links = await routeStopRepository.GetQueryableAsync();
+		var stops = await stopRepository.GetQueryableAsync();
+		var rows = await AsyncExecuter.ToListAsync(from route in routes
+			join trip in trips on route.Id equals trip.RouteId
+			join tripStop in tripStops on trip.Id equals tripStop.ScheduledTripId
+			join stop in stops on tripStop.StopId equals stop.Id
+			where route.AcademicYearId == yearId && route.Id != sourceRouteId && route.Status == TransportRecordStatus.Active &&
+				!route.IsPlanningDraft && trip.AcademicYearId == yearId && trip.PublishedAt != null && !trip.NeedsReview &&
+				stop.AcademicYearId == yearId && stop.Status == TransportRecordStatus.Active &&
+				links.Any(link => link.RouteId == route.Id && link.StopId == stop.Id)
+			select new { RouteId = route.Id, route.RouteName, trip.Direction, StopId = stop.Id, stop.StopName });
+		return rows.GroupBy(row => new { row.RouteId, row.RouteName }).Select(group =>
+			new TransportTransferRouteDto(group.Key.RouteId, group.Key.RouteName,
+				group.Where(row => row.Direction == "Pickup").Select(row => new TransportTransferStopDto(row.StopId, row.StopName))
+					.Distinct().OrderBy(row => row.StopName).ToArray(),
+				group.Where(row => row.Direction == "Drop").Select(row => new TransportTransferStopDto(row.StopId, row.StopName))
+					.Distinct().OrderBy(row => row.StopName).ToArray()))
+			.Where(route => (!service.Pickup.HasValue || route.PickupStops.Count > 0) &&
+				(!service.Drop.HasValue || route.DropStops.Count > 0))
+			.OrderBy(route => route.RouteName).ToList();
+	}
+
+	private async Task ValidateTransferRequestAsync(Guid yearId, TransportMember member, CreateUpdateTransportApplicationDto input, decimal? estimate)
+	{
+		await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Transport.ApplicationManagement.Add);
+		var today = await pricingModel.GetSchoolDateAsync(Clock.Now);
+		var source = await GetLatestMemberAssignmentAsync(member.Id, yearId);
+		if (member.MemberType != TransportMemberType.Student || member.Status != TransportMemberStatus.Active ||
+			source == null || !source.IsCurrent || source.Id != input.TransferSourceAssignmentId ||
+			source.EffectiveFrom > ToTimestamp(today) || input.PreferredRouteId == source.RouteId ||
+			input.PreferredRouteId == null || input.RequestedStartDate == null || input.RequestedStartDate < today ||
+			string.IsNullOrWhiteSpace(input.Description) || input.Description.Length > 500)
+			throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
+		var original = await GetAssignmentSelectionAsync(source);
+		var selection = new RequestStopSelection(input.RequestedPickupStopId, input.RequestedDropStopId);
+		if (original.Pickup.HasValue != selection.Pickup.HasValue || original.Drop.HasValue != selection.Drop.HasValue)
+			throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
+		await EnsureTransferDestinationAsync(yearId, input.PreferredRouteId.Value, selection, input.RequestedStartDate.Value, false);
+		if (input.ParentConfirmationMethod != null)
+		{
+			if (input.ParentConfirmationMethod is not ("Phone" or "WhatsApp" or "InPerson"))
+				throw new BusinessException(TransportErrorCodes.ApplicationTransferConfirmationRequired);
+			var pricing = await pricingModel.ResolveAsync(yearId, input.RequestedStartDate.Value);
+			if (estimate != input.TransferConfirmedFareAmount || pricing?.FeePeriod != input.TransferConfirmedFeePeriod)
+				throw new BusinessException(TransportErrorCodes.ApplicationTransferChanged);
+		}
+	}
+
+	private async Task EnsureTransferDestinationAsync(Guid yearId, Guid routeId, RequestStopSelection selection, DateOnly date, bool approving)
+	{
+		var trips = await scheduledTripRepository.GetQueryableAsync();
+		var stops = await scheduledTripStopRepository.GetQueryableAsync();
+		var timings = await AsyncExecuter.ToListAsync(from trip in trips
+			join stop in stops on trip.Id equals stop.ScheduledTripId
+			where trip.AcademicYearId == yearId && trip.RouteId == routeId && trip.PublishedAt != null && !trip.NeedsReview &&
+				(trip.Direction == "Pickup" && selection.Pickup == stop.StopId || trip.Direction == "Drop" && selection.Drop == stop.StopId)
+			select new PublishedScheduleStop(trip.RouteId, trip.Direction, stop.StopId, trip.SeatCapacity));
+		if (selection.Pickup.HasValue && !timings.Any(row => row.Direction == "Pickup") ||
+			selection.Drop.HasValue && !timings.Any(row => row.Direction == "Drop"))
+			throw new BusinessException(TransportErrorCodes.ApplicationRouteStopInvalid);
+		if (!approving) return;
+		var capacity = IncludeScheduleCapacity(await GetRouteCapacityAsync(routeId, yearId, null, ToTimestamp(date)), routeId, selection, timings);
+		if (capacity.Capacity <= capacity.OccupiedSeats)
+			throw new BusinessException(TransportErrorCodes.ApplicationCapacityExceeded);
+	}
+
 	private async Task EnsureApplicationCanBeCreatedAsync(
 		Guid academicYearId,
 		CreateUpdateTransportApplicationDto input,
@@ -951,7 +1147,8 @@ public class TransportMemberApplicationAppService(
 		var hasOpenApplication = await AsyncExecuter.AnyAsync(query.Where(application =>
 			application.AcademicYearId == academicYearId &&
 			application.MemberType == input.MemberType &&
-			application.ApplicationType == input.ApplicationType &&
+			(application.ApplicationType == input.ApplicationType ||
+			 input.ApplicationType != TransportApplicationType.NewEnrollment && application.ApplicationType != TransportApplicationType.NewEnrollment) &&
 			OpenApplicationStatuses.Contains(application.Status) &&
 			(input.MemberType == TransportMemberType.Student
 				? application.StudentId == sourceId
@@ -1194,6 +1391,7 @@ public class TransportMemberApplicationAppService(
 
 		foreach (var assignment in current)
 		{
+			await seating.CloseAssignmentAsync(assignment.Id, effectiveTo);
 			assignment.Close(effectiveTo, remarks);
 			await memberAssignmentRepository.UpdateAsync(assignment, autoSave: false);
 		}
@@ -1661,6 +1859,9 @@ public class TransportMemberApplicationAppService(
 				AcademicYearId = application.AcademicYearId ?? Guid.Empty,
 				AcademicMediumId = application.AcademicMediumId,
 				ApplicationType = application.ApplicationType,
+				TransferSourceAssignmentId = application.GetTransferSourceAssignmentId(),
+				ParentConfirmationMethod = application.GetParentConfirmationMethod(),
+				TransferConfirmedFeePeriod = application.GetTransferConfirmedFeePeriod(),
 				ApplicationTypeName = application.ApplicationType.ToString(),
 				Status = application.Status,
 				StatusName = application.Status.ToString(),

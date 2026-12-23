@@ -31,7 +31,7 @@ public class HRLeavesSmokeTests : ShikshaMitraSmokeTestBase
 		var response = await Client.GetAsync(
 			$"/api/leave-policies?academicYearId={academicYearId}&page=1&pageSize=5");
 
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.InternalServerError);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 	}
 
 	[SmokeFact]

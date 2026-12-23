@@ -71,11 +71,13 @@ public class PayrollPostgresTestFactory : ShikshaMitraApiTestFactory
 
 public sealed class PayrollWorkflowPostgresTestFactory : PayrollPostgresTestFactory
 {
+	protected override bool SeedPayslipSchoolProfile => true;
 	protected override string ConnectionVariable => "PAYROLL_WORKFLOW_TEST_POSTGRES";
 }
 
 public sealed class PayrollRegistrationPostgresTestFactory : PayrollPostgresTestFactory
 {
+	protected override bool SeedPayslipSchoolProfile => true;
 	protected override string ConnectionVariable => "PAYROLL_REGISTRATION_TEST_POSTGRES";
 }
 
@@ -104,13 +106,23 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	private int _failLeaseRead;
 	public void FailNextLeaseRead() => Interlocked.Exchange(ref _failLeaseRead, 1);
 	private string? _failureFragment;
-	public void FailNextCommand(string commandFragment) => Interlocked.Exchange(ref _failureFragment, commandFragment);
+	public bool InjectedCommandFailed { get; private set; }
+
+	public void FailNextCommand(string commandFragment)
+	{
+		InjectedCommandFailed = false;
+		Interlocked.Exchange(ref _failureFragment, commandFragment);
+	}
+
 	private void ThrowInjectedFailure(DbCommand command)
 	{
 		var fragment = _failureFragment;
 		if (fragment != null && command.CommandText.Contains(fragment, StringComparison.Ordinal) &&
 			Interlocked.CompareExchange(ref _failureFragment, null, fragment) == fragment)
+		{
+			InjectedCommandFailed = true;
 			throw new NpgsqlException("Synthetic payroll transaction failure");
+		}
 	}
 	private TaskCompletionSource _reached = NewSignal();
 	private TaskCompletionSource _release = NewSignal();
@@ -126,10 +138,21 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	}
 	private int _unscopedPayrollReads;
 	public int UnscopedPayrollReads => Volatile.Read(ref _unscopedPayrollReads);
+	private int _settingsReads;
+	private int _yearReads;
+	private int _selects;
+	public (int Settings, int Years, int Selects) ReadCounts =>
+		(Volatile.Read(ref _settingsReads), Volatile.Read(ref _yearReads), Volatile.Read(ref _selects));
 
 	private void ObserveCommand(DbCommand command)
 	{
 		var sql = command.CommandText;
+		if (sql.StartsWith("SELECT", StringComparison.Ordinal))
+		{
+			Interlocked.Increment(ref _selects);
+			if (sql.Contains("FROM \"AbpSettings\"", StringComparison.Ordinal)) Interlocked.Increment(ref _settingsReads);
+			if (sql.Contains("FROM \"academic_Years\"", StringComparison.Ordinal)) Interlocked.Increment(ref _yearReads);
+		}
 		var predicate = sql.IndexOf("WHERE", StringComparison.Ordinal);
 		if (sql.StartsWith("SELECT", StringComparison.Ordinal)
 			&& (sql.Contains("FROM \"HR_PayrollRunItems\"", StringComparison.Ordinal)

@@ -66,8 +66,8 @@ public partial class EfCoreEmployeeLeaveRepository(
 
 	public async Task<bool> HasOverlappingLeaveAsync(
 		Guid employeeId,
-		DateTimeOffset startDate,
-		DateTimeOffset endDate,
+		DateOnly startDate,
+		DateOnly endDate,
 		Guid? excludeLeaveId = null)
 	{
 		var dbSet = await GetDbSetAsync();
@@ -83,10 +83,6 @@ public partial class EfCoreEmployeeLeaveRepository(
 			query = query.Where(x => x.Id != excludeLeaveId.Value);
 		}
 
-		var candidateLeaves = await query.ToListAsync();
-		return candidateLeaves.Any(x =>
-			(x.StartDate <= startDate && x.EndDate >= startDate) ||
-			(x.StartDate <= endDate && x.EndDate >= endDate) ||
-			(x.StartDate >= startDate && x.EndDate <= endDate));
+		return await query.AnyAsync(x => x.StartDateOnly <= endDate && x.EndDateOnly >= startDate);
 	}
 }

@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-20
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -12,11 +12,30 @@ audience: humans-and-agents
 
 ## Staff welcome email login
 
-`EmployeeEmailService` resolves the current tenant's school code through `ITenantStore` and builds an absolute application login link from `App:ClientUrl`. The HTML email includes a visible Login to ShikshaMitra button, a copyable URL and the HTML-encoded school code next to the synthetic-tested credentials layout. The frontend accepts the editable `organization` query parameter as the school-code prefill; authentication still validates credentials and tenant access normally.
+Staff creation and application finalization issue a short sign-in name using up to eight ASCII letters from the first name and a random suffix.
+Names without ASCII letters use the prefix `emp`.
+The sign-in name is independent of employee code allocation and remains unchanged after an account email correction.
+Existing accounts retain their sign-in names and the [account email rules](api.md) still apply.
+New staff accounts have no password until the owner follows a single-use, expiring setup link.
+The welcome email includes the sign-in name and school code.
+The setup token travels in a URL fragment so it stays out of HTTP requests for the page.
+Use Forgot password with the school code and registered email to recover an expired link.
+
+`EmployeeEmailService` resolves the current tenant's school code through `ITenantStore` and builds an absolute application login link from `App:ClientUrl`.
+The HTML email includes a Login to ShikshaMitra button, a copyable URL and the HTML-encoded school code.
+The frontend accepts the editable `organization` query parameter as the school-code prefill.
 
 Deferred staff-creation effects restore the tenant captured when the callback was registered before uploading the optional profile picture, publishing the creation event and rendering the welcome email after unit-of-work completion. The callback then restores its caller's tenant context. A fake-sender regression exercises a different ambient tenant at completion and verifies the creating school's login link.
 
-`App:ClientUrl` must be an HTTP(S) application root without user information, query or fragment. Missing or invalid configuration, or an unresolved tenant school code, uses the existing logged email-failure path instead of sending a guessed destination. No password or login credential is placed in the URL. This change does not send emails during validation, activate staff, alter account creation or guarantee SMTP delivery.
+`App:ClientUrl` must use HTTPS outside loopback and point to an application root without user information, query or fragment.
+Missing or invalid configuration or an unresolved tenant school code stops delivery and logs the failure.
+The login URL contains no password or login credentials.
+Sending the welcome email does not activate staff.
+The creation flows log the staff ID and submission outcome without the recipient, setup token or provider error text.
+Submission means the configured sender accepted the request.
+It does not establish inbox delivery.
+If submission fails, keep the committed account and use Forgot password with the correct school code and registered email.
+Do not repeat staff creation to retry delivery.
 
 TL;DR: use this page to understand how HR actions move through employees, attendance, leave, policies, payroll, and reports.
 Each workflow points to the API and testing pages that validate it.
@@ -60,6 +79,9 @@ Employee workflows create and maintain staff records:
 ## Attendance workflows
 
 The HR attendance register resolves the employee's continuous assigned shift for each date.
+For staff assigned to multiple stages, the register shows a recorded stage only when it is within the reader's scope and the selected filters.
+Otherwise it uses an accessible assigned stage when available.
+Expanded days retain the names of their respective authorized stages.
 On reopening the register, it reads the latest scoped punches and approved leave to calculate expected work, scheduled overlap and full missed time above the applicable grace.
 A missing or unverifiable punch leaves the total unknown.
 The register preserves accepted school-local clocks separately from historical timestamps.
@@ -111,14 +133,53 @@ Leave workflows use policy rules and affect payroll:
 | Leave center | Show balances, history, and request state for one employee | Accrued days, remaining days, unlimited unpaid display, and negative-balance rules |
 | Year-end settlement | Preview unused paid leave, carry eligible days forward, and post eligible encashment to payroll on finalization | Pending leave, target policy, payroll basis and gross, payroll lock, and duplicate posting |
 
-Submission takes the tenant payroll write lock before checking overlap and available days.
-Approvals, rejections and cancellations acquire the same lock before reading the current request state.
+Submission and leave actions take the tenant payroll write lock followed by the employee write lock.
+New requests require active staff.
+Submission and approval check the entire date range against the joining date and the inclusive last employment day, even for unlimited or negative-balance rules.
+The creation date is the fallback when the joining date is missing.
+Approval recalculates working days and leaves the request unchanged if the range contains no working time.
+If older requests overlap, reject or cancel the duplicate before approving the remaining request.
+For previously approved overlaps, follow [historical leave reconciliation](#historical-leave-reconciliation) before correcting any records.
 Pending requests appear separately from used days.
 Approval rechecks the available balance after any competing transaction commits.
 
 Policy assignment confirmation binds the reviewer, tenant, target, selected assignment version and proposed changes to the reviewed impact.
 Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.
 Run `LeaveRequestConcurrencyPostgres_Tests` with `PAYROLL_TEST_POSTGRES` pointing to a dedicated empty loopback `payroll_tests_*` database to verify these workflows through HTTP.
+
+### Historical leave reconciliation
+
+Use a verified read-only connection to the current schema and a school UUID authorized for a whole-school HR and payroll review.
+Direct SQL runs outside application permission checks.
+Run the [overlap report](../../../scripts/hr/leave-overlaps.sql) once per school and start with counts only.
+
+```sh
+psql -X -v tenant_id="$SCHOOL_UUID" -v report=summary -f scripts/hr/leave-overlaps.sql
+```
+
+Keep the database reference, run time, counts and school owner's decision in restricted records.
+Share only aggregate counts outside the review.
+A missing school, incomplete schema, timeout or unexpectedly empty population requires investigation before sign-off.
+Each invocation uses a separate read-only snapshot, so compare counts again before acting on results.
+
+| Report | Review |
+| --- | --- |
+| `summary` | Check the total approvals examined, overlapping pairs, distinct affected requests and staff. Half days, missing paid type or nonpositive units, protected payroll and finalized year-end flags count affected requests and can overlap. |
+| `pairs` (default) | Match both request numbers to the employee. Group linked pairs before reviewing the inclusive shared dates. Check working days, holidays, shifts and half-day sessions. Two different halves can share a date without duplicating working time. |
+| `evidence` | Review each affected request once. Compare saved units with all approved usage for that employee by policy and paid type, then by rule. Check accrued entitlement, carry-in and the Leave Center balance separately. Review locked snapshot months, finalized or paid slips across the whole request, and finalized year-end items for its source rule. |
+
+Paid type 0 means paid and 1 means unpaid.
+If the approval snapshot has no paid type, check the applicable rule and the original payroll evidence.
+Legacy sessions 1 and 2 mean morning and afternoon, while shift halves 1 and 2 mean first and second.
+Do not add repeated usage totals or infer a monetary adjustment from an overlap.
+Record each decision as distinct time, confirmed duplicate or unresolved, with the school owner's approval and evidence.
+Use authorized correction workflows, preserve locked records and issued documents, and escalate unsupported cases for a separate audited repair.
+Recheck balances, payroll and year-end carry or encashment against the decision and rerun the report.
+Retain an explanation for each remaining pair.
+
+On Ubuntu with PostgreSQL and `postgresql-common`, run [the disposable fixture](../../../scripts/hr/test-leave-overlaps.sh) using `bash scripts/hr/test-leave-overlaps.sh`.
+
+### Leave encashment
 
 Encashment requires a valid basis for the affected payroll month.
 The daily amount uses the gross on the latest approved compensation revision effective for the posting month, divided by that month’s payroll basis days.
@@ -273,7 +334,7 @@ Reports and notifications expose HR data outside operational screens:
 | Report templates | Create a private definition or publish a school revision | Build/ManageTemplates permissions, fixed rules, optimistic concurrency, and source access |
 | Generate report | Choose declared dates/staff and queue a captured run | Canonical domain calculations, complete-population filtering, snapshot consistency, cancellation, and tenant isolation |
 | View/download result | Read captured rows or prepare Excel/PDF | Private ownership, current source/record access, seven-day expiry, and unchanged historical bytes |
-| HR notifications | Configure employee, attendance, leave, and event notification rules | Channel settings, permission checks, and history visibility |
+| Attendance notification history | Read existing delivery records in the current school | Require Notification View and school-wide access for list and detail. A foreign-school ID returns the same 404 as a missing record. |
 
 See [HR reporting workspace](./references/reporting-workspace.md) for actors, states, exceptions, interfaces, and the controlled cleanup procedure.
 Generation never changes a template and downloads never reread HR source records.

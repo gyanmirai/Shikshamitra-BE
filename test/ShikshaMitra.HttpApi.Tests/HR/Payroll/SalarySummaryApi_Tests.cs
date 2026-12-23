@@ -98,11 +98,12 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await PayrollTestHelper.EnsureActiveEsiTestSetupAsync(Factory);
-		var month = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+		var today = EmployeeTestHelper.SchoolToday;
+		var month = new DateTime(today.Year, today.Month, 1, 0, 0, 0, DateTimeKind.Utc);
 		var employee = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "SalaryCessation");
 		if (cessationMonth)
 			await EsiPayrollWorkflowScenario.RequireSuccess(await Client.PutAsJsonAsync($"/api/employees/{employee}/status",
-				new EmployeeStatusUpdateRequest { EmployeeStatusType = 2, Remarks = "Synthetic cessation fixture", EffectiveDate = DateOnly.FromDateTime(month.AddMonths(1).AddDays(-1)) }, JsonOptions));
+				new EmployeeStatusUpdateRequest { EmployeeStatusType = 2, Remarks = "Synthetic cessation fixture", EffectiveDate = today }, JsonOptions));
 		var ruleId = Guid.NewGuid();
 		var oldRuleId = Guid.NewGuid();
 		var priorRuleIds = Array.Empty<Guid>();
@@ -234,9 +235,8 @@ public class SalarySummaryApi_Tests(SalarySummaryApiFactory factory)
 		using var unscoped = Factory.CreateClient();
 		unscoped.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
 		(await unscoped.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-		using var otherTenant = Factory.CreateClient();
-		otherTenant.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await otherTenant.GetAsync(url)).IsSuccessStatusCode.ShouldBeFalse();
+		using var otherTenant = await Factory.CreateOtherSchoolAdminAsync();
+		await otherTenant.GetAsync(url).ShouldDenyWithoutDataAsync("salaryBasis");
 		(await Client.GetAsync($"/api/payroll/employees/{employee}/salary-summary?month=2026-13")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 	}
 }

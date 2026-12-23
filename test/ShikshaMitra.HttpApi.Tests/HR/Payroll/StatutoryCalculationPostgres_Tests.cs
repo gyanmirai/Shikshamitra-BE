@@ -1,7 +1,9 @@
 using System.Threading.Tasks;
+using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
+[Collection(ApiTestCollection.Name)]
 public class StatutoryCalculationPostgres_Tests
 {
 	[PayrollPostgresFact]

@@ -10,7 +10,7 @@ public static class TakeAttendanceSaveEntryParser
 	public static ParsedTakeAttendanceEntry Parse(TakeAttendanceSaveEntryDto entry) =>
 		new(entry.EmployeeId, entry, entry.HasPunchEdit && !entry.HasStatusWire
 			? null
-			: ParseWireStatus(entry.HasStatusWire ? entry.StatusWire : "PRESENT"));
+			: ParseWireStatus(entry.StatusWire));
 
 	public static DateTimeOffset? TryParseTime(string? value, DateOnly attendanceDate)
 	{
@@ -19,19 +19,14 @@ public static class TakeAttendanceSaveEntryParser
 			return null;
 		}
 
-		if (TimeOnly.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime))
+		if (AttendanceSchoolClockParser.TryParseSourceClock(value, out var parsedTime))
 		{
 			return new DateTimeOffset(attendanceDate.ToDateTime(parsedTime), TimeSpan.Zero);
 		}
 
-		if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedOffset))
+		if (DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedOffset))
 		{
 			return new DateTimeOffset(attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(parsedOffset.TimeOfDay)), parsedOffset.Offset);
-		}
-
-		if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedDateTime))
-		{
-			return new DateTimeOffset(attendanceDate.ToDateTime(TimeOnly.FromDateTime(parsedDateTime)), TimeSpan.Zero);
 		}
 
 		return null;

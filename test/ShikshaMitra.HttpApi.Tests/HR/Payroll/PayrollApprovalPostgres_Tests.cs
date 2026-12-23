@@ -31,6 +31,7 @@ using Xunit;
 
 namespace ShikshaMitra.HR.Payroll;
 
+[Collection(ApiTestCollection.Name)]
 [Trait("Database", "PostgreSQL")]
 public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory factory)
 	: ShikshaMitraApiTestBase(factory), IClassFixture<PayrollApprovalPostgresTestFactory>
@@ -105,8 +106,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 			new PayrollRunReviewRequest { Month = month, PreviewRunId = run.Id, EmployeeIds = ids });
 		using var legacy = await Client.PostAsJsonAsync("/api/payroll/run", new RunPayrollRequest
 		{ Month = month, PreviewRunId = run.Id, EmployeeIds = [ids[0]] });
-		legacy.IsSuccessStatusCode.ShouldBeFalse();
-		(await legacy.Content.ReadAsStringAsync()).ShouldContain("PAYROLL_SUBMISSION_REQUIRED");
+		await legacy.ShouldRejectAsync("PAYROLL_SUBMISSION_REQUIRED", HttpStatusCode.Conflict);
 
 		var beforeSubmit = await ExportAsync(Client, "excel", new { month, previewRunId = run.Id, employeeIds = new[] { ids[0] } });
 		using (var xlsx = new XLWorkbook(new MemoryStream(beforeSubmit.Bytes)))
@@ -118,7 +118,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var first = await SubmitAsync(ids[0]);
 		using (var denied = await Client.PostAsJsonAsync($"{submissionsUrl}/{first.Id}/finalize", FinalizeCommand(first)))
 			denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden, await denied.Content.ReadAsStringAsync());
-		(await Client.GetAsync($"{exportsUrl}/{beforeSubmit.Id}/download")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync($"{exportsUrl}/{beforeSubmit.Id}/download").ShouldRejectAsync("PAYROLL_REVIEW_SHEET_EXPIRED", HttpStatusCode.Conflict);
 		var approverSheet = await ExportAsync(approver, "pdf", new { submissionId = first.Id, version = first.Version });
 		Encoding.ASCII.GetString(approverSheet.Bytes, 0, 5).ShouldBe("%PDF-");
 		var pdfText = ReceiptPdfTextReader.Read(approverSheet.Bytes);
@@ -129,14 +129,15 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		firstFinal.State.ShouldBe(PayrollSubmission.Finalized);
 		var replay = await PostAsync<PayrollSubmissionDto>(approver, $"{submissionsUrl}/{first.Id}/finalize", firstConfirm);
 		replay.Version.ShouldBe(firstFinal.Version);
-		(await approver.GetAsync($"{exportsUrl}/{approverSheet.Id}/download")).IsSuccessStatusCode.ShouldBeFalse();
+		await approver.GetAsync($"{exportsUrl}/{approverSheet.Id}/download").ShouldRejectAsync("PAYROLL_REVIEW_SHEET_EXPIRED", HttpStatusCode.Conflict);
 
 		var second = await SubmitAsync(ids[1], ids[2]);
 		var beforeFailure = await CountsAsync();
 		factory.Barrier.FailNextCommand("INSERT INTO \"HR_PayslipDocuments\"");
 		var secondCommand = FinalizeCommand(second);
 		using (var failed = await approver.PostAsJsonAsync($"{submissionsUrl}/{second.Id}/finalize", secondCommand))
-			failed.IsSuccessStatusCode.ShouldBeFalse();
+			await failed.ShouldRejectAsync("PAYROLL_BATCH_ISSUANCE_FAILED");
+		factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		(await CountsAsync()).ShouldBe(beforeFailure);
 		var pending = await approver.GetFromJsonAsync<PayrollSubmissionDetailDto>($"{submissionsUrl}/{second.Id}", JsonOptions);
 		pending!.Submission.State.ShouldBe(PayrollSubmission.Pending);
@@ -149,7 +150,7 @@ public class PayrollApprovalPostgres_Tests(PayrollApprovalPostgresTestFactory fa
 		var withdrawn = await SubmitAsync(ids[3]);
 		await PostAsync<PayrollSubmissionDto>(Client, $"{submissionsUrl}/{withdrawn.Id}/withdraw",
 			new ResolvePayrollSubmissionCommand { CommandKey = Guid.NewGuid(), ExpectedVersion = withdrawn.Version, Reason = "Synthetic replacement" });
-		(await Client.GetAsync($"{exportsUrl}/{abandonedSheet.Id}/download")).IsSuccessStatusCode.ShouldBeFalse();
+		await Client.GetAsync($"{exportsUrl}/{abandonedSheet.Id}/download").ShouldRejectAsync("PAYROLL_REVIEW_SHEET_EXPIRED", HttpStatusCode.Conflict);
 		var changed = await SubmitAsync(ids[3], ids[4]);
 		await WithDatabaseAsync(async db =>
 		{

@@ -48,16 +48,18 @@ public class EmployeeICardTemplateApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/assets?blobName={Uri.EscapeDataString("employee-documents/logo.png")}");
 
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
+		await response.ShouldRejectAsync("HR:Employee:010304");
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Reject_Oversized_Icard_Asset_Upload()
 	{
+		var before = await Factory.TenantBlobCountAsync();
 		var response = await UploadLogoResponseAsync(new byte[(2 * 1024 * 1024) + 1], "logo.png", "image/png");
 
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
+		await response.ShouldRejectAsync("HR:Employee:010302");
+		(await Factory.TenantBlobCountAsync()).ShouldBe(before);
 	}
 
 	[Fact]
@@ -90,7 +92,8 @@ public class EmployeeICardTemplateApi_Tests : ShikshaMitraApiTestBase
 			new EmployeeICardPdfRequest { EmployeeIds = [Guid.NewGuid()], CardsPerPage = 8 },
 			JsonOptions);
 
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		response.Content.Headers.ContentType?.MediaType.ShouldNotBe("application/pdf");
 	}
 
 	private async Task<EmployeeICardTemplateDto> CreateTemplateAsync()

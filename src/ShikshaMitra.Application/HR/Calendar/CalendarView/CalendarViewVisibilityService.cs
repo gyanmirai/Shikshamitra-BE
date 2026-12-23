@@ -42,19 +42,6 @@ public class CalendarViewVisibilityService(
 		return new CalendarVisibilityContext(false, userGroupIds);
 	}
 
-	public static List<T> Apply<T>(
-		List<T> items,
-		CalendarVisibilityContext visibility,
-		Func<T, IReadOnlyCollection<Guid>> audienceSelector)
-	{
-		if (visibility.IsAdmin)
-		{
-			return items;
-		}
-
-		return items.Where(x => CanView(visibility, audienceSelector(x))).ToList();
-	}
-
 	internal static bool CanView(CalendarVisibilityContext visibility, IReadOnlyCollection<Guid> audienceIds) =>
 		visibility.IsAdmin || audienceIds.Count == 0 ||
 		(visibility.UserGroupIds.Count > 0 && audienceIds.Any(visibility.UserGroupIds.Contains));

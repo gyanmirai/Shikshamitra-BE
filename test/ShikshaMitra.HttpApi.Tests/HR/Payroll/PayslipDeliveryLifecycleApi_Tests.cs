@@ -55,7 +55,8 @@ public class PayslipDeliveryLifecycleApi_Tests
 		await workflow.ReviewAsync(run.Id, employee.Id, month);
 		factory.Barrier.FailNextCommand("INSERT INTO \"HR_PayslipDocuments\"");
 		var failedLock = await workflow.LockAsync(run.Id, employee.Id, month);
-		failedLock.IsSuccessStatusCode.ShouldBeFalse();
+		await failedLock.ShouldRejectAsync(HRErrorCodes.PayrollBatchSaveFailed);
+		factory.Barrier.InjectedCommandFailed.ShouldBeTrue();
 		using (var scope = factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
 		using (var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true))
@@ -152,7 +153,7 @@ public class PayslipDeliveryLifecycleApi_Tests
 			PaidAt = DateTimeOffset.UtcNow,
 			Reference = "Synthetic correction cancellation payment"
 		};
-		(await client.PostAsJsonAsync("/api/payroll/payslip-documents/payment", payment, json)).IsSuccessStatusCode.ShouldBeFalse();
+		await client.PostAsJsonAsync("/api/payroll/payslip-documents/payment", payment, json).ShouldRejectAsync(HRErrorCodes.PayslipCorrectionPending);
 		var correctionAttendance = Enumerable.Range(1, DateTime.DaysInMonth(month.Year, month.Month))
 			.Select(day => new PayslipCorrectionAttendanceDto
 			{
@@ -279,6 +280,8 @@ public class PayslipDeliveryLifecycleApi_Tests
 		var personalInfoUrl = $"/api/employees/{employee.Id}/personal-info";
 		var accountUrl = $"/api/employees/{employee.Id}/account-email";
 		var account = (await client.GetFromJsonAsync<EmployeeAccountEmailDto>(accountUrl, json))!;
+		account.UserName.ShouldNotBeNullOrWhiteSpace();
+		account.UserName.ShouldNotContain("@");
 		var repairedEmail = "repaired-" + Guid.NewGuid().ToString("N") + "@test.shikshamitra.local";
 		var repair = await client.PutAsJsonAsync(accountUrl, new ChangeEmployeeAccountEmailDto
 		{
@@ -288,7 +291,8 @@ public class PayslipDeliveryLifecycleApi_Tests
 		await EsiPayrollWorkflowScenario.RequireSuccess(repair);
 		var repaired = (await repair.Content.ReadFromJsonAsync<EmployeeAccountEmailDto>(json))!;
 		repaired.AccountEmail.ShouldBe(repairedEmail);
-		repaired.UserName.ShouldBe(repairedEmail);
+		repaired.UserName.ShouldBe(account.UserName);
+		(await client.GetFromJsonAsync<EmployeeAccountEmailDto>(accountUrl, json))!.UserName.ShouldBe(account.UserName);
 		(await client.GetFromJsonAsync<PersonalInfoResponse>(personalInfoUrl, json))!.Email.ShouldBe(repairedEmail);
 		var repeatedFailedResponse = await client.PostAsJsonAsync("/api/payroll/payslip-deliveries", missingEmailInput, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(repeatedFailedResponse);

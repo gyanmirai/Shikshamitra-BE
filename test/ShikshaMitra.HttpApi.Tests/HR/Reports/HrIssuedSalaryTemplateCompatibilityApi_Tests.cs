@@ -73,11 +73,11 @@ public class HrIssuedSalaryTemplateCompatibilityApi_Tests(ShikshaMitraApiTestFac
 		});
 		var deniedPreview = await Client.PostAsJsonAsync(Root + "/designer-preview", new HrReportDesignerPreviewDto
 		{ Definition = JsonSerializer.Deserialize<HrReportDesignDto>(storedJson, HrReportingEngine.Json)!, Parameters = Parameters(true) }, JsonOptions);
-		deniedPreview.IsSuccessStatusCode.ShouldBeFalse();
+		await deniedPreview.ShouldRejectAsync(HRErrorCodes.ReportDesignInvalid);
 		(await deniedPreview.Content.ReadAsStringAsync()).ShouldContain("The template does not expose this run parameter.");
 		var deniedRun = await Client.PostAsJsonAsync(Root + "/runs", new HrReportCreateRunDto
 		{ TemplateId = existing.Id, Revision = existing.Revision, Parameters = Parameters(true) }, JsonOptions);
-		deniedRun.IsSuccessStatusCode.ShouldBeFalse();
+		await deniedRun.ShouldRejectAsync(HRErrorCodes.ReportDesignInvalid);
 
 		var saved = await ReadSuccessAsync<HrReportLibraryTemplateDto>(Root + "/library/" + templateId, new HrReportSaveDesignDto
 		{ Name = existing.Name, Description = existing.Description, Visibility = existing.Visibility, ConcurrencyStamp = existing.ConcurrencyStamp,

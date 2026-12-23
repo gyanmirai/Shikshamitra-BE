@@ -40,7 +40,19 @@ public class Event : FullAuditedAggregateRoot<Guid>, IMultiTenant
     public List<Guid> AudienceIds { get; set; } = new();
 
     public EventStatus GetStatus(DateTimeOffset now) =>
-        EventScheduleRules.ResolveStatus(MeetingDate, StartDate, EndDate, now);
+        ResolveSeriesStatus(MeetingDate, StartDate, EndDate, IsRecurring ? RecurrenceJson : null, now);
+
+    public static EventStatus ResolveSeriesStatus(DateTimeOffset? meeting, DateTimeOffset? start, DateTimeOffset? end,
+        string? schedule, DateTimeOffset now)
+    {
+        var status = ResolveStatus(meeting, start, end, now);
+        if (status != EventStatus.Completed || !meeting.HasValue || schedule == null) return status;
+        var rule = MeetingRecurrence.Parse(schedule, DateOnly.FromDateTime(meeting.Value.Date), stored: true);
+        return rule?.Overlaps(DateOnly.FromDateTime(now.Date), DateOnly.MaxValue) == true ? EventStatus.Active : status;
+    }
+
+    public static EventStatus ResolveStatus(DateTimeOffset? meetingDate, DateTimeOffset? startDate, DateTimeOffset? endDate, DateTimeOffset now) =>
+        EventScheduleRules.ResolveStatus(meetingDate, startDate, endDate, now);
 
     protected Event() { }
 

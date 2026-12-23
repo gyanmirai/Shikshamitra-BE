@@ -52,7 +52,7 @@ internal static class AttendanceRegisterAdjustmentMapper
 		}
 
 		var trimmed = value.Trim();
-		if (TimeOnly.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsedTime))
+		if (AttendanceSchoolClockParser.TryParseSourceClock(trimmed, out var parsedTime))
 		{
 			return new DateTimeOffset(DateOnly.MinValue.ToDateTime(parsedTime), TimeSpan.Zero);
 		}
@@ -60,7 +60,7 @@ internal static class AttendanceRegisterAdjustmentMapper
 		return DateTimeOffset.TryParse(
 			trimmed,
 			CultureInfo.InvariantCulture,
-			DateTimeStyles.RoundtripKind,
+			DateTimeStyles.AssumeUniversal,
 			out var parsedOffset)
 			? parsedOffset
 			: null;

@@ -83,7 +83,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests
 		if (scenario == "year") input.Scopes = [new()];
 		if (scenario == "mixed") input.Scopes.Add(new() { EducationBoardId = Factory.SeededBoardId });
 		if (scenario == "target") input.UserIds = [Guid.Parse(TestAuthHandler.TestUserId)];
-		if (scenario == "tenant") creator.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+		if (scenario == "tenant") creator.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, (await Factory.SeedOtherSchoolAsync()).ToString());
 		if (scenario == "active") await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employeeId);
 		if (scenario == "manual-assignment")
 		{
@@ -99,7 +99,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests
 		using var other = await CreateScopedTeacherAsync();
 		var actor = scenario == "other-creator" ? other : creator;
 		var result = await actor.PutAsJsonAsync(AcademicUrl(employeeId), input, JsonOptions);
-		result.StatusCode.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+		await result.ShouldDenyWithoutDataAsync("educationMediumStageId");
 		var saved = await ReadSavedAcademicAssignmentsAsync(targetUserId);
 		if (scenario == "manual-assignment") saved.ShouldHaveSingleItem().Description.ShouldBe("Manual protected assignment");
 		else saved.ShouldBeEmpty();

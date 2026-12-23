@@ -15,6 +15,7 @@ using static ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegisterProjection;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves.AttendanceRegister;
 
+[RemoteService(false)]
 public class AttendanceRegisterMissingRowCreator(
 	IRepository<Employee, Guid> employeeRepository,
 	IEmployeeAttendanceRepository employeeAttendanceRepository,

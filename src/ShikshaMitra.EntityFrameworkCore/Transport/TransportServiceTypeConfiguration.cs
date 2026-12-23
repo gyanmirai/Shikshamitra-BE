@@ -20,6 +20,7 @@ public class TransportServiceTypeConfiguration : IEntityTypeConfiguration<Transp
 		builder.Property(x => x.IsActive).IsRequired();
 
 		builder.HasIndex(x => x.AcademicMediumId);
-		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.Name }).HasDatabaseName("IX_TransportServiceType_YearNaturalKey").IsUnique();
+		builder.HasIndex(x => new { x.TenantId, x.AcademicYearId, x.AcademicMediumId, x.Name })
+			.HasDatabaseName("IX_TransportServiceType_YearNaturalKey").IsUnique().HasFilter("\"IsDeleted\" = FALSE");
 	}
 }

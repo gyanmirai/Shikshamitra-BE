@@ -43,7 +43,6 @@ namespace ShikshaMitra.Groups;
 public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 {
 	private const string BaseUrl = "/api/groups";
-	private static readonly DateOnly TestEffectiveDate = new(2026, 5, 31);
 
 	public GroupManagementApi_Tests(ShikshaMitraApiTestFactory factory) : base(factory) { }
 
@@ -699,7 +698,7 @@ public class GroupManagementApi_Tests : ShikshaMitraApiTestBase
 			{
 				EmployeeStatusType = 1,
 				Remarks = "Calendar group test inactive",
-				EffectiveDate = TestEffectiveDate,
+				EffectiveDate = EmployeeTestHelper.SchoolToday,
 			},
 			JsonOptions);
 

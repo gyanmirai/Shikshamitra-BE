@@ -108,10 +108,11 @@ Configure smoke tests with these variables.
 
 | Variable | Purpose |
 |---|---|
-| `APITEST_BASE_URL` | Target host URL |
-| `APITEST_AUTHORITY` | OpenIddict authority URL |
+| `APITEST_BASE_URL` | HTTPS API URL with a trusted certificate |
+| `APITEST_AUTHORITY` | HTTPS OpenIddict authority if different from the target host |
+| `APITEST_TENANT` | School code sent as `__tenant` on both token and API requests. Leave unset for host accounts. |
 | `APITEST_USERNAME` | Test user login |
-| `APITEST_PASSWORD` | Test user password |
+| `APITEST_PASSWORD` | Required for authenticated smoke tests unless `ApiTest:Smoke:UserPassword` is set through private configuration. Keep credentials out of source control. |
 | `APITEST_CLIENT_ID` | OAuth client ID |
 | `APITEST_CLIENT_SECRET` | OAuth client secret |
 | `APITEST_ENABLE_SMOKE` | Enables smoke tests |

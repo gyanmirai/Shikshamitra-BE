@@ -4,8 +4,13 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using NSubstitute;
 using ShikshaMitra.Constants.Permissions;
+using ShikshaMitra.HR.EventHandlers;
 using ShikshaMitra.HR.Employees.ReportingManagerInfo;
 using ShikshaMitra.HR.Employees.Status;
 using ShikshaMitra.HR.Payroll;
@@ -24,6 +29,13 @@ namespace ShikshaMitra.HR.Employees;
 
 public sealed class EmployeeStatusApiTestFactory : ShikshaMitraApiTestFactory
 {
+	public ILogger<EmployeeStatusChangedEventHandler> StatusLogger { get; } = Substitute.For<ILogger<EmployeeStatusChangedEventHandler>>();
+
+	protected override void ConfigureWebHost(IWebHostBuilder builder)
+	{
+		base.ConfigureWebHost(builder);
+		builder.ConfigureTestServices(services => services.AddSingleton(StatusLogger));
+	}
 }
 
 [Collection(ApiTestCollection.Name)]
@@ -57,6 +69,23 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 		body.ShouldNotBeNull();
 		body.CurrentStatus.ShouldBe(1);
 		body.EffectiveDate.ShouldBe(TestEffectiveDate);
+
+		(await ReadStatusAsync(empId))!.ChangeReason.ShouldBe(request.Remarks);
+		var changes = ((EmployeeStatusApiTestFactory)Factory).StatusLogger.ReceivedCalls()
+			.Where(call => call.GetMethodInfo().Name == nameof(ILogger.Log))
+			.Select(call => call.GetArguments()[2]!.ToString()!)
+			.Where(message => message.Contains(empId.ToString()) && message.Contains("Inactive"))
+			.ToList();
+		changes.ShouldNotBeEmpty();
+		changes.ShouldAllBe(message => !message.Contains(request.Remarks!));
+	}
+
+	private async Task<Employee?> ReadStatusAsync(Guid id)
+	{
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		using var unit = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+		return await scope.ServiceProvider.GetRequiredService<IEmployeeRepository>().FindAsync(id);
 	}
 
 	[Fact]
@@ -222,12 +251,11 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 			Remarks = "Test",
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{Guid.NewGuid()}/status", request, JsonOptions);
+		var missingId = Guid.NewGuid();
+		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{missingId}/status", request, JsonOptions);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		(await ReadStatusAsync(missingId)).ShouldBeNull();
 	}
 
 	[Fact]
@@ -434,12 +462,18 @@ public class EmployeeStatusApi_Tests : ShikshaMitraApiTestBase, IClassFixture<Em
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "StatusBad");
 
+		var profile = await Client.GetStringAsync($"{BaseUrl}/{empId}/personal-info");
+		var before = (await ReadStatusAsync(empId)).ShouldNotBeNull();
 		var request = new EmployeeStatusUpdateRequest { EmployeeStatusType = 99, Remarks = "Invalid" };
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/status", request, JsonOptions);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("employeeStatusType", "effectiveDate");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/personal-info")).ShouldBe(profile);
+		var after = (await ReadStatusAsync(empId)).ShouldNotBeNull();
+		after.EmployeeStatusType.ShouldBe(before.EmployeeStatusType);
+		after.StatusEffectiveDate.ShouldBe(before.StatusEffectiveDate);
+		after.StatusLastChangedAt.ShouldBe(before.StatusLastChangedAt);
+		after.ChangeReason.ShouldBe(before.ChangeReason);
 	}
 
 	#endregion

@@ -42,6 +42,7 @@ public partial class TransportVehicleAppService(
 	IReadOnlyRepository<TransportServiceType, Guid> serviceTypes,
 	IDataFilter<ISoftDelete> softDeleteFilter,
 	ITransportSettingsDependencyLock dependencyLock,
+	TransportVehicleSeatLayoutWriter seatLayouts,
 	IBlobContainer blobContainer
 ) : ApplicationService, ITransportVehicleAppService
 {
@@ -98,6 +99,7 @@ public partial class TransportVehicleAppService(
 		return (await MapVehiclesAsync([vehicle])).Single();
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.VehicleManagement.Add)]
 	[UnitOfWork(isTransactional: true)]
 	public virtual async Task<TransportVehicleDto> UpdateAsync(Guid vehicleId, Guid academicYearId, CreateUpdateTransportVehicleDto input)
 	{
@@ -109,6 +111,8 @@ public partial class TransportVehicleAppService(
 		await EnsureFuelTypeCanBeSelectedAsync(academicYearId, input.FuelTypeId, vehicle.FuelTypeId);
 		if (!string.Equals(NormalizeCode(vehicle.RegistrationNo), NormalizeCode(input.RegistrationNo), StringComparison.Ordinal))
 			await EnsureRegistrationIsUniqueAsync(academicYearId, input.RegistrationNo, vehicleId);
+		var layoutVersion = await seatLayouts.PrepareAsync(vehicle.Id, vehicle.TenantId, academicYearId,
+			input.VehicleTypeId, input.SeatingCapacity, input.SeatLayout);
 
 		vehicle.UpdateDetails(
 			input.RegistrationNo,
@@ -127,6 +131,7 @@ public partial class TransportVehicleAppService(
 			input.Description);
 
 		await vehicleRepository.UpdateAsync(vehicle, autoSave: true);
+		await seatLayouts.SaveAsync(layoutVersion);
 		return await GetAsync(vehicleId, academicYearId);
 	}
 
@@ -492,6 +497,7 @@ public partial class TransportVehicleAppService(
 		var compliance = (await complianceRepository.GetListAsync(x => complianceVehicleIds.Contains(x.VehicleId)))
 			.ToDictionary(x => x.VehicleId, x => x);
 		var assignments = await GetCurrentAssignmentsForVehiclesAsync(complianceVehicleIds);
+		var currentSeatLayouts = await seatLayouts.GetCurrentAsync(complianceVehicleIds.ToArray());
 		var providers = new Dictionary<Guid, TransportProvider>();
 		if (providerIds.Length > 0)
 		{
@@ -523,6 +529,7 @@ public partial class TransportVehicleAppService(
 				Model = vehicle.Model,
 				YearOfManufacture = vehicle.YearOfManufacture,
 				SeatingCapacity = vehicle.SeatingCapacity,
+				SeatLayout = currentSeatLayouts.GetValueOrDefault(vehicle.Id),
 				Capacity = vehicle.SeatingCapacity,
 				VehicleColor = vehicle.VehicleColor,
 				SchoolAssignedNo = vehicle.SchoolAssignedNo,

@@ -17,14 +17,10 @@ namespace ShikshaMitra.Controllers.HR.Calendar;
 public class HolidayController : ShikshaMitraController
 {
     private readonly IHolidayAppService _holidayAppService;
-    private readonly ICalendarCommunicationAppService _calendarCommunicationAppService;
 
-    public HolidayController(
-        IHolidayAppService holidayAppService,
-        ICalendarCommunicationAppService calendarCommunicationAppService)
+    public HolidayController(IHolidayAppService holidayAppService)
     {
         _holidayAppService = holidayAppService;
-        _calendarCommunicationAppService = calendarCommunicationAppService;
     }
 
     [HttpGet]
@@ -52,7 +48,8 @@ public class HolidayController : ShikshaMitraController
         Guid id,
         [FromBody] CalendarCommunicationRequestDto input)
     {
-        return await _calendarCommunicationAppService.AnnounceHolidayAsync(id, input);
+        var announcements = LazyServiceProvider.LazyGetRequiredService<ICalendarCommunicationAppService>();
+        return await announcements.AnnounceHolidayAsync(id, input);
     }
 
     [HttpPost]

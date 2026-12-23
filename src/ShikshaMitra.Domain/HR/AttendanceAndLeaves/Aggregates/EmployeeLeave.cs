@@ -75,8 +75,9 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 		HalfDay = halfDay;
 		HalfDaySession = halfDaySession;
 		ShiftHalf = shiftHalf;
-		StartDate = startDate;
-		EndDate = endDate;
+		// Leave is a school calendar date. Preserve the supplied day across offsets.
+		StartDate = new DateTimeOffset(startDate.Date, TimeSpan.Zero);
+		EndDate = new DateTimeOffset(endDate.Date, TimeSpan.Zero);
 		StartDateOnly = DateOnly.FromDateTime(startDate.Date);
 		EndDateOnly = DateOnly.FromDateTime(endDate.Date);
 		Description = description;
@@ -107,7 +108,7 @@ public class EmployeeLeave : FullAuditedAggregateRoot<Guid>, IMultiTenant
 	{
 		if (ShiftHalf.HasValue != (window is not null))
 			throw new BusinessException(HRErrorCodes.LeaveHalfDayBoundaryInvalid);
-		if (approvedLeaveUnits < 0)
+		if (approvedLeaveUnits <= 0)
 			throw new BusinessException(HRErrorCodes.LeaveNoBusinessDaysInRange);
 		if (window is not null)
 			SetApprovedShiftWindow(window);

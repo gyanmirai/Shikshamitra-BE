@@ -108,10 +108,11 @@ internal sealed record PayrollRunItemPreview(
 		EmployeeWorkSchedule? shift,
 		AttendancePolicy? attendancePolicy, FrozenAttendancePolicy? frozen)
 	{
+		var policyId = frozen?.Id ?? attendancePolicy?.Id;
 		var enabled = frozen?.OvertimeEnabled ?? attendancePolicy?.OvertimeEnabled ?? false;
 		var rate = frozen is null ? attendancePolicy?.OvertimeRate : frozen.OvertimeRate;
 		var minimum = frozen is null ? attendancePolicy?.MinOvertimeMinutes : frozen.MinimumOvertimeMinutes;
-		if (shift == null ||
+		if (shift == null || !policyId.HasValue ||
 			!enabled || rate == AttendanceOvertimeRate.Flat || !minimum.HasValue ||
 			basis.BasisDays <= 0m)
 		{
@@ -126,7 +127,7 @@ internal sealed record PayrollRunItemPreview(
 		{
 			var effective = shift.Require(day.AttendanceDate);
 			var duration = (decimal) (effective.EndTime - effective.StartTime).TotalMinutes;
-			var minutes = CalculateOvertimeMinutes([day], year, month, employmentStartDate, effective.EndTime);
+			var minutes = CalculateOvertimeMinutes(day, effective.EndTime);
 			overtimeMinutes += minutes; weightedDays += minutes / duration;
 		}
 		if (overtimeMinutes < minimum.Value) return null;
@@ -137,7 +138,7 @@ internal sealed record PayrollRunItemPreview(
 		}
 
 		return new EmployeePayrollComponent(
-			attendancePolicy.Id,
+			policyId.Value,
 			components.FirstOrDefault()?.EmployeeId ?? Guid.Empty,
 			"Overtime Pay",
 			componentId: null,
@@ -152,38 +153,13 @@ internal sealed record PayrollRunItemPreview(
 			usesMasterValue: false);
 	}
 
-	private static decimal CalculateOvertimeMinutes(
-		IReadOnlyList<EmployeeAttendance> attendanceRecords,
-		int year,
-		int month,
-		DateOnly? employmentStartDate,
-		TimeOnly shiftEndTime)
+	private static decimal CalculateOvertimeMinutes(EmployeeAttendance day, TimeOnly shiftEnd)
 	{
-		var monthStartDate = DateOnly.FromDateTime(new DateTime(year, month, 1));
-		var endDate = DateOnly.FromDateTime(new DateTime(year, month, DateTime.DaysInMonth(year, month)));
-		var startDate = employmentStartDate.HasValue && employmentStartDate.Value > monthStartDate
-			? employmentStartDate.Value
-			: monthStartDate;
-
-		return attendanceRecords
-			.Where(a =>
-				a.AttendanceDate >= startDate &&
-				a.AttendanceDate <= endDate &&
-				a.StatusType == EmployeeAttendanceStatusType.Present &&
-				a.TimeIn.HasValue &&
-				a.TimeOut.HasValue)
-			.GroupBy(a => a.AttendanceDate)
-			.Select(g => g.Last())
-			.Sum(a =>
-			{
-				var timeOut = a.TimeOut!.Value;
-				var utcTimeOut = timeOut.UtcDateTime;
-				var utcTimeOutDate = DateOnly.FromDateTime(utcTimeOut);
-				var dayOffset = utcTimeOutDate.DayNumber - a.AttendanceDate.DayNumber;
-				var minutesAfterShiftEnd =
-					dayOffset * 24m * 60m +
-					(decimal) (utcTimeOut.TimeOfDay - shiftEndTime.ToTimeSpan()).TotalMinutes;
-				return Math.Max(0m, minutesAfterShiftEnd);
-			});
+		// Canonical punches have already been validated against this school date.
+		// Legacy rows use a UTC wall clock and may record a departure on the following day.
+		var departure = day.SchoolLocalTimeOut is TimeOnly clock
+			? day.AttendanceDate.ToDateTime(clock)
+			: day.TimeOut!.Value.UtcDateTime;
+		return Math.Max(0m, (decimal)(departure - day.AttendanceDate.ToDateTime(shiftEnd)).TotalMinutes);
 	}
 }

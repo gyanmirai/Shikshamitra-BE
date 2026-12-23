@@ -15,7 +15,7 @@ internal static class EmployeeApplicationProjection
 			OrganizationLabels = application.WorkAssignmentOrganizationLabels.ToList()
 		};
 
-	internal static EmployeeApplicationDto ToDto(EmployeeApplication application, string? publicPath)
+	internal static EmployeeApplicationDto ToDto(EmployeeApplication application, string? publicPath = null)
 	{
 		return new EmployeeApplicationDto
 		{

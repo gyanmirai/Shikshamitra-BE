@@ -56,27 +56,49 @@ public partial class LeavePolicySafetyApi_Tests
 	}
 
 	[Fact]
+	public async Task Request_Drilldown_Rejects_Unlinked_User_With_Action_Grants()
+	{
+		var (year, policy) = await CreateFixtureAsync();
+		using var unlinked = CreateClientAs(Guid.NewGuid());
+		var assessment = new LeavePolicyImpactRequest { AcademicYearId = year, PolicyId = policy.Id, Action = "inspect",
+			AsOfDate = Factory.Services.GetRequiredService<Volo.Abp.Timing.IClock>().Now.Date };
+		using var response = await unlinked.PostAsJsonAsync($"{Root}/impact/preview", assessment);
+		response.EnsureSuccessStatusCode();
+		var preview = (await response.Content.ReadFromJsonAsync<LeavePolicyImpactReviewDto>(JsonOptions))!;
+		await unlinked.PostAsJsonAsync($"{Root}/impact/details", new LeavePolicyImpactDetailsRequest
+			{ Assessment = assessment, Fingerprint = preview.Impact.Fingerprint, Metric = "requestReferences" })
+			.ShouldRejectAsync(HRErrorCodes.LeaveEmployeeNotFound, HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
 	public async Task Impact_Drilldowns_Reject_Stale_Assessments_And_Foreign_Year()
 	{
 		var (year, policy) = await CreateFixtureAsync();
 		var assessment = new LeavePolicyImpactRequest { AcademicYearId = year, PolicyId = policy.Id, Action = "inspect",
 			AsOfDate = Factory.Services.GetRequiredService<Volo.Abp.Timing.IClock>().Now.Date };
-		var response = await Client.PostAsJsonAsync($"{Root}/impact/preview", assessment);
+		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
+		using var response = await admin.PostAsJsonAsync($"{Root}/impact/preview", assessment);
 		response.EnsureSuccessStatusCode();
 		var preview = (await response.Content.ReadFromJsonAsync<LeavePolicyImpactReviewDto>(JsonOptions))!;
-		var page = await Client.PostAsJsonAsync($"{Root}/impact/details", new LeavePolicyImpactDetailsRequest
-			{ Assessment = assessment, Fingerprint = preview.Impact.Fingerprint, Metric = "requestReferences" });
-		page.EnsureSuccessStatusCode();
+		var request = new LeavePolicyImpactDetailsRequest
+			{ Assessment = assessment, Fingerprint = preview.Impact.Fingerprint, Metric = "requestReferences" };
+
+		using var page = await admin.PostAsJsonAsync($"{Root}/impact/details", request);
+		page.StatusCode.ShouldBe(HttpStatusCode.OK, await page.Content.ReadAsStringAsync());
 		var rows = (await page.Content.ReadFromJsonAsync<LeavePolicyImpactPageDto>(JsonOptions))!;
-		rows.AssessedTotalCount.ShouldBe(0); rows.TotalCount.ShouldBe(0); rows.Items.ShouldBeEmpty();
-		(await ActAsync(Client, "default", year, policy, reviewed: true)).EnsureSuccessStatusCode();
-		var stale = await Client.PostAsJsonAsync($"{Root}/impact/details", new LeavePolicyImpactDetailsRequest
-			{ Assessment = assessment, Fingerprint = preview.Impact.Fingerprint, Metric = "requestReferences" });
-		stale.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		(await stale.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.HrPolicyImpactConfirmationInvalid);
-		using var foreign = Restricted("View");
-		foreign.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await foreign.PostAsJsonAsync($"{Root}/impact/preview", assessment)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		rows.AssessedTotalCount.ShouldBe(0);
+		rows.TotalCount.ShouldBe(0);
+		rows.Items.ShouldBeEmpty();
+
+		using var changed = await ActAsync(admin, "default", year, policy, reviewed: true);
+		changed.EnsureSuccessStatusCode();
+		await admin.PostAsJsonAsync($"{Root}/impact/details", request)
+			.ShouldRejectAsync(HRErrorCodes.HrPolicyImpactConfirmationInvalid);
+
+		using var foreign = await Factory.CreateOtherSchoolAdminAsync();
+		using var denied = await foreign.PostAsJsonAsync($"{Root}/impact/preview", assessment);
+		denied.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		await denied.ShouldDenyWithoutDataAsync("fingerprint");
 	}
 
 	[Fact]

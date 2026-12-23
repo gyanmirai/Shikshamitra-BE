@@ -3,7 +3,7 @@ module: hr
 domain: testing
 content_type: Reference
 status: canonical
-updated_on: 2026-12-20
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -24,11 +24,40 @@ dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter 'Module=HR&Tier!
 ```
 
 Smoke tests require an approved running host and `APITEST_ENABLE_SMOKE=true`.
+For local HR smoke tests, use a trusted loopback HTTPS endpoint and a synthetic school account.
+Set `APITEST_TENANT` to the school code for both sign-in and API calls and supply the password privately as described in the [API testing guide](../../common/testing/api-testing-guide.md).
 If WSL exhausts inotify instances, prefix the affected command with `DOTNET_USE_POLLING_FILE_WATCHER=1` and rerun the suite.
 Run `EmployeeLeaveHalfDaySessionMigration_Tests` alongside `AttendanceRegisterLookupPerformance_Tests` to check that runtime PostgreSQL timestamp settings cannot affect the design-time model.
 The migration test isolates the provider and checks the snapshot, upgrade and rollback SQL without connecting to a database.
 Report executed, failed and skipped cases separately.
 A skipped fixture provides no evidence for that environment.
+
+### Staff history migrations
+
+Run `EmployeeFamilyMemberMigration_Tests`, `UserScopeAppService_BulkAssign_Tests` and `HolidayTypeApi_Tests` for removal and re-creation.
+Apply `AllowReaddingStaffAssignmentsAndHolidayTypes` after `AllowReaddingEmployeeFamilyContacts` before enabling re-creation.
+Deleted rows retain their audit history.
+Before downgrading either migration, check for repeated keys across **all** rows, including deleted ones.
+For the newer migration check `AppHolidayTypes(Name, TenantId)` and `AppEmployeeOrganizationAssignments(TenantId, EmployeeId, EducationMediumStageId)`.
+For the family migration check `AppEmployeeFamilyMembers(EmployeeId, RelationType)`.
+If any key repeats, stop the downgrade and use a forward fix.
+The older unique indexes cannot represent the history.
+Never purge or rewrite removed records to force a rollback.
+
+### Reconcile opt-in coverage
+
+Capture the Application and HTTP runs with `--filter 'FullyQualifiedName~.HR.|Module=HR' --logger 'trx;LogFileName=hr.trx'`.
+Use a distinct results directory for each project and rerun.
+Match each `NotExecuted` result by fully qualified method name against the isolated runs and check every expanded theory row for failures.
+Keep the original skip counts separate from the number of methods subsequently verified.
+
+- Run `Bug6564_failed_salary_save_rolls_back_staff_and_leaves_application_retryable` with the dedicated `FAMILY_FINANCE_TEST_POSTGRES` cluster on loopback port 55438.
+  The [family finance harness](../../../test/ShikshaMitra.Application.Tests/Finance/Mobile/FamilyFinancePostgresHarness.cs) validates the connection and creates a unique database.
+- Put HTTP fixtures that share the employee helper defaults in `ApiTestCollection` so parallel hosts cannot replace another school's seeded role or shift.
+  Seed the Institute Setup profile for payroll finalization even when payslip preferences already exist.
+- Run `Interrupted_worker_process_recovers_persisted_attempt_without_automatic_resend` with `PAYROLL_PROCESS_TEST_POSTGRES`.
+  The parent owns the interrupted delivery and runs `Delivery_worker_child` for recovery, explicit retry and duplicate suppression.
+  Check the child `worker.trx` files alongside the parent result.
 
 ## Required docs checks
 
@@ -41,9 +70,32 @@ git diff --check
 
 ## Focused test map
 
+Run `AttendanceRegisterBulkAdjustRequestValidator_Tests`, `AttendanceRegisterApi_Tests`, `TakeAttendanceApi_Tests` and `AttendanceImportLogsApi_Tests` together for attendance corrections.
+Verify that missing status cannot mark unrecorded staff present and that explicit punch preservation still accepts a remarks-only change.
+For imported punches, verify that edits outside the school date fail without altering either punch.
+The [HR contract snapshot](../../../test/ShikshaMitra.HttpApi.Tests/Infrastructure/Safety/HrEndpointContractSnapshotGuard_Tests.cs) reads effective MVC routes from the HTTP test host, including action-only routes and aliases.
+Review the HTTP methods, paths, parameter bindings and return types before updating its count or fingerprint.
+Keep internal HR application services out of MVC discovery with `[RemoteService(false)]` so callers must use the controller and its permission checks.
+Test success with a seeded target and verify persisted state after writes.
+For rejected requests assert the status and business error code or validation field.
+An injected database failure may deliberately return 500.
+In those tests require the exact response, confirm the selected command triggered the exception and verify rollback before retrying.
+When a foreign record may be concealed, require 403 or 404 with no record payload and verify that rejected writes left the original unchanged.
+Use a registered second school for cross-school requests.
+An unknown tenant can return an HTML 404 before the HR endpoint runs.
+[HrTestActors](../../../test/ShikshaMitra.HttpApi.Tests/HR/HrTestActors.cs) can create a separate school administrator with verified membership and school-wide scope.
+Keep host access checks separate.
+For salary slip tests that build payroll previews, create a synthetic tenant with a school address and configure payslip settings before seeding the payroll policy.
+The preview checks the tenant record even when a test only reads a draft.
+Run [SalarySlipAvailabilityApi_Tests](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/SalarySlipAvailabilityApi_Tests.cs) with finalized and paid slips.
+The issuing school can read the frozen document.
+The second school's administrator must receive HTTP 404 for the same employee and month on availability, slip details, PDF and both preview aliases.
+
 | Change area | First backend tests |
 |---|---|
 | Employee profile, family, documents, status, or reporting | `EmployeeListApi_Tests`, `EmployeePersonalInfoApi_Tests`, `FamilyInfoApi_Tests`, `EmployeeCreationFamilyAccessApi_Tests`, `EmployeeFamilyInfoAccess_Tests`, `EmployeeDocumentApi_Tests`, `EmployeeStatusApi_Tests` |
+| Concurrent family and work history edits | Run `StaffSectionConcurrencyApi_Tests` for independent edits and unchanged retries, then `StaffSectionConcurrencyPostgres_Tests` with a separate empty loopback `PAYROLL_TEST_POSTGRES` database to verify one winner per concurrent pair. |
+| Staff first sign-in | `EmployeeWelcomeApi_Tests` for account setup, replay denial and new sign-in, `EmployeeEmailService_Tests` for message contents and names, `EmployeeWelcomePostCommit_Tests` for school context and `EmployeePersonalInfoAppService_Tests` for duplicate names |
 | Staff draft academic permission | `EmployeeCreationFamilyAccessApi_Tests` (academic cases in `EmployeeCreationAcademicPermissionApi_Tests.cs`), `EmployeeAcademicPermissionAccess_Tests`, `UserScopeAppService_BulkAssign_Tests`; global denial, bounded creator assignment, retry, parent/mixed escalation, target substitution, tenant, action and manual-assignment protection, invalid-hierarchy rollback and direct service access |
 | Employee profile dashboard | `EmployeeDashboardProjection_Tests`, `EmployeeListApi_Tests.Should_Get_Employee_Dashboard_From_Stored_HR_Data`, and the attendance-only resolver regression in `HrPolicyAppService_Tests` |
 | Employee onboarding and public submission | `EmployeeApplication_Tests` for the forward-only terminal state graph and token regeneration, `EmployeeApplicationAppService_Tests` for validation, unique invitation numbers, legacy uploads, atomic scope changes, and deferred effects, `EmployeeOnboardingAcademicScopeAssigner_Tests` for the BulkAssign gate, `EmployeeApplicationUploadPolicy_Tests` for strict-new and legacy-stored MIME behavior, `EmployeePersonalInfoAppService_Tests` for explicit role approval and employee-group audiences, `RolesSeederContributor_Tests` for stable role metadata, `EfCoreSampleAppServiceTests` for identity-role metadata round trips, and `EmployeeApplicationPublicApi_Tests` for multipart validation and upload limits |
@@ -51,7 +103,7 @@ git diff --check
 | Payroll preview, review, lock, or slips | `RunPayrollApi_Tests`, `SalarySlipApi_Tests`, `AttendanceImportLogsApi_Tests` |
 | Attendance and imports | `TakeAttendanceApi_Tests`, `AttendanceTrackingApi_Tests`, `AttendanceImportLogsApi_Tests`, `AttendancePolicyEvaluationApi_Tests` |
 | Leave policies and requests | `LeavePolicyApi_Tests`, `LeavePolicyAppService_Tests`, `LeaveManagementApi_Tests` |
-| Calendar events and holidays | `EventApi_Tests`, `HolidayApi_Tests`, `EventTypeApi_Tests`, `HolidayTypeApi_Tests`, `CalendarViewApi_Tests` |
+| Calendar events and holidays | `EventApi_Tests`, `HolidayApi_Tests`, `EventTypeApi_Tests`, `HolidayTypeApi_Tests`, `CalendarViewApi_Tests`, `CalendarAudienceReadApi_Tests`, `CalendarCommunicationApi_Tests` |
 | Policy rules and audit | `PolicyAggregateRequiredIds_Tests`, `HrPolicyAppService_Tests`, `PolicyReportRegression_Tests` |
 | Reports | `HrReportApi_Tests`, `PolicyReportRegression_Tests`, `EfCoreHrReportExportJobRepository_Tests` |
 
@@ -73,6 +125,8 @@ Keep stateful validation in the service when the result depends on current recor
 `EsiPolicyArchiveApi_Tests` covers that ordering, and `ProtectionMigrationApi_Tests` verifies the shared preview and apply validation returns the established payroll business error.
 `LeavePolicySafetyApi_Tests` checks missing academic years and missing nested assessments before the leave preview workflow starts.
 `EmployeeApplicationPublicApi_Tests` checks the maximum status-reason length against the persistence limit.
+For unsupported and oversized resumes, require HTTP 400 with `VALIDATION_ERROR` on the resume field.
+Check that the tenant's blob count is unchanged and the same invitation remains open for submission.
 `EmployeeApplicationFinalizationPostgres_Tests` uses an empty disposable loopback `PAYROLL_TEST_POSTGRES` database for the complete invitation and finalization workflow.
 Its invitation scenario pauses the first insert and verifies that a second school can invite the same address while a case-variant request in the first school waits.
 It checks the duplicate response and verifies one persisted application per school.
@@ -80,6 +134,8 @@ It checks the duplicate response and verifies one persisted application per scho
 ## PostgreSQL isolation
 
 Use a fresh disposable database on loopback for each fixture and each independent race scenario.
+For `PayslipCorrectionEvidenceApi_Tests`, run the two PostgreSQL methods separately with `PAYROLL_PAYSLIP_CORRECTION_EVIDENCE_TEST_POSTGRES` set to a different empty `payroll_tests_*` database for each run.
+Each method starts its own API host and creates its own schema.
 Check the fixture's database name guard and schema setup before connecting.
 Supply connection strings through the approved secret store.
 Never reuse a populated database, reset a school, or enable real email delivery.
@@ -99,22 +155,63 @@ git grep -n -E 'TEST_POSTGRES|GetEnvironmentVariable' -- 'test/*/HR/**/*.cs'
 | Settlement and lock ordering | Run each `PAYROLL_SETTLEMENT_*` and lock-first fixture on an independent database |
 | Appraisals | `TEACHER_PILOT_TEST_POSTGRES` and `PERFORMANCE_MIGRATION_TEST_POSTGRES` |
 
+### Calendar history
+
+Run `CalendarHistoryApi_Tests` for the default SQLite checks.
+Set `PAYROLL_TEST_POSTGRES` to a separate empty loopback `payroll_tests_*` database for `CalendarHistoryPostgres_Tests`.
+The PostgreSQL fixture verifies that 2,000 expired meetings in the editor's standard format are filtered before schedule and audience loading.
+Legacy layouts fall back to application parsing.
+Compare the projected candidate count separately from the two-caller response time.
+
 ### Attendance register capacity
 
-Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `AttendanceRegisterPostgresCapacity_Tests` with the detailed console logger.
+Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `Measures_both_grouped_register_routes_at_normal_and_maximum_page_size` with the detailed console logger.
 The test exercises direct and filtered generic staff-summary responses with synthetic staff and verifies that the lists omit day details.
+It compares the generic table summary with the authorized register before header filtering and checks direct search totals against the seeded working days.
+Grouped requests load locks once per employee and month and process daily rows in employee batches.
 It checks the full date range when one employee is expanded and records first-request time, warm percentiles, response bytes and PostgreSQL command counts.
-The measured timing matrix covers sequential in-process requests and needs separate browser and mixed-operation checks for rollout.
+The mixed phase starts four in-process requests together in each of 20 rounds, using 31-day and 367-day windows on both routes with a page size of 50.
+Each response must succeed and match the seeded row counts and attendance totals.
+Compare the per-route warm p95 with the 1,000 ms target and check the combined EF command count per round.
+The fixture uses synthetic authentication and defaults to eight marked days per employee.
+For a dense history of 110,000 attendance records, use a fresh disposable database and set `HR_ATTENDANCE_REGISTER_DENSE=1` to seed 220 marked days for each of 500 employees.
+The command observer verifies that summaries omit detailed punch evidence and that expanding an employee retrieves it.
+Test concurrent writes and browser latency separately.
+
+#### Sustained attendance reads
+
+Set `HR_ATTENDANCE_REGISTER_LOAD_TEST_POSTGRES` to a separate empty loopback `payroll_tests_*` database for each run.
+Set `HR_ATTENDANCE_REGISTER_LOAD_STAFF` to `500` (default) or `1000` to seed 110,000 or 220,000 punches.
+Keep the connection string private.
+
+```bash
+dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~Measures_sustained_register_load" --logger "console;verbosity=detailed"
+```
+
+Verify that one test ran with no skips.
+Eight in-process workers use a shared synthetic tenant identity and alternate direct search, filtered table pages and expanded employee days over 31 and 367 days.
+Each worker starts its next request after validating the previous response.
+The [load test](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/AttendanceRegisterPostgresCapacity_Tests.Load.cs) reports the first request separately, then 40 samples per combination across rotating pages and employees.
+Each initial summary request must aggregate attendance in PostgreSQL and must leave the seeded staff outside EF change tracking.
+The concurrent phase checks the combined count of grouped attendance reads because EF command diagnostics span the process.
+The test fails on HTTP, payload or timeout errors.
+Check warm p95 below 1,000 ms separately for every combination before accepting latency.
+Only successful requests contribute to latency percentiles, and p99 at this sample size is the maximum.
+Use [server timing diagnostics](../../common/testing/api-performance-diagnostics.md) to interpret the database and connection timings.
+This stress profile excludes network, real token validation, browser rendering, other tenants and concurrent writes.
 
 ### HR release checks
 
-The backend [workflow](../../../.github/workflows/deploy.yml) runs the security and HR release checks on each push to main.
-Staging migration and deployment require a separately authorized manual run on main after the checks pass.
+Run the HR release checks and the suites in the [security regression workflow](../../../.github/workflows/security-regression.yml) locally before merging HR work.
+The [deployment workflow](../../../.github/workflows/deploy.yml) starts on pushes to main and can migrate and deploy to staging without waiting for those suites.
+See the [deployment regression gate](#deployment-regression-gate) for the difference between the current workflow and the test expectation.
 The [HR check script](../../../scripts/deployment/check-hr-release.sh) checks employee and onboarding permissions, attendance, appraisal access, payroll calculations, section review, direct payslip guards, worker recovery and concurrent closes.
-Missing results, skipped tests and failures block deployment.
+The script reports a failed check for missing results, skipped tests or failures.
 For a local run, build Application.Tests and HttpApi.Tests in Release and supply `PGHOST=127.0.0.1`, `PGUSER`, `PGPASSWORD` and optionally `PGPORT` for a disposable PostgreSQL instance with database creation rights.
 Run `bash scripts/deployment/check-hr-release.sh` from the repository root with the PostgreSQL client, Python 3 and pinned SDK available.
 Every run creates five new databases and leaves disposal to the owner of the instance.
+The concurrent payroll test sends five matching preview requests per school for the same month.
+It checks schools with 1,000 and 275 employees, including every preview and register page, foreign run denials and an out-of-range register page.
 Use the TRX output from the preview suite to compare p50, p95 and p99 across the five endpoints and both staff counts.
 
 ### Durable payroll PostgreSQL tests
@@ -134,12 +231,26 @@ The first-preview regression verifies that a stale staff scope cannot create the
 The abandoned-attempt and first-preview cases also check the [worker outcome fields](workflows.md#payroll-preview-worker-timings) for successful, stale, retry and exhausted attempts.
 Replaying a terminal success or failure must leave the number of committed outcomes unchanged.
 An injected database failure with a throwing log provider checks the retry, the restricted diagnostic fields and W3C trace continuity.
-Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, supplies attendance, executes the real worker, and measures 100 requests per endpoint with four concurrent requests after warmup.
+Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, executes the real worker, and measures 100 requests per endpoint with four concurrent requests after warmup.
+Each added employee has an effective shift and a full month of canonical school-local punches, with approved half-day leave and matching afternoon punches for every tenth new employee.
+The test checks persisted correction evidence, including the approved half-day, and logs worker SELECT counts from the asynchronous EF interceptor.
+Settings and academic-year reads must stay at one and two respectively across roster sizes.
+The remaining SELECT count includes progress reporting, which scales with the roster.
 It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
 For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
 The worker timing excludes fixture setup and request measurements.
 The 1,000-employee month follows the 50-employee month in the same test process, so only the first month includes initial worker startup.
 Require 50 employees within 15 seconds, 1,000 within 60 seconds, and p95 below one second for preview reuse, status, employee pages, opening register rows and the full register.
+For a local capacity run, use a fresh disposable loopback database in `PAYROLL_TEST_POSTGRES` and run only the performance fixture.
+The opt-in extension adds October with 5,000 employees and November with 10,000 after the standard gates.
+It keeps the one-second interactive budget and scales the worker ceiling at 60 seconds per 1,000 employees.
+
+```bash
+PAYROLL_LARGE_ROSTER=1 dotnet test test/ShikshaMitra.HttpApi.Tests -c Release \
+  --filter 'FullyQualifiedName~PayrollPreviewPostgres_Tests.Performance_gates_for_50_and_1000' \
+  --logger 'console;verbosity=detailed'
+```
+
 The concurrent school test exercises duplicate starts, separate workers and cross-school access to the same payroll month.
 TestServer exercises PostgreSQL with synthetic authentication and does not measure deployed network or sign-in latency.
 Local timings are diagnostic evidence; repeat these gates on the documented staging infrastructure before release.
@@ -235,13 +346,20 @@ See [payslip acceptance](references/payslip-design.md) for artifact, evidence an
 
 ## Deployment regression gate
 
-The backend deployment workflow builds Release binaries, runs focused HR domain, application, HTTP, and migration-history regression suites, and then runs `ShikshaMitra.DbMigrator` before publishing the host.
+Check `SecurityReleaseWorkflow_Tests` when reviewing the release gate.
+The deployment contract expects security and HR checks before publishing and a manual staging deployment.
+The current workflow on main runs the migrator and deploys on push without those job dependencies.
+Report the conflict separately from the HR test results and run the [HR release checks](#hr-release-checks) locally.
 Deployment must stop if an unknown non-empty migration history cannot be reconciled with the current baseline.
 The migration bridge accepts only the validated legacy baseline and verifies the required baseline tables and folded admission fields before adding the current baseline alias.
 The default leave-policy migration fails if duplicate active defaults already exist and then installs the tenant-and-academic-year uniqueness guard.
 
 Attendance time-only values are stored as a stable zero-offset wall clock.
-Payroll late-arrival grace comparisons must project persisted timestamps back to that clock before comparing shift start times.
+Payroll late-arrival grace comparisons use the recorded school clock when available.
+Historical records without a school clock use the UTC projection of the zero-offset wall clock.
+Run the AttendanceSchoolClockApi_Tests and LeaveManagementApi_Tests HTTP suites under both UTC and Asia/Kolkata.
+Verify the same arrival, penalty and date validation for clock-only, dated, offset and midnight-crossing punches.
+Verify that stale or ambiguous account links deny access to requests, balances, exports and cancellations.
 `PayrollLateArrivalOffset_Tests` covers zero, positive, and negative reader offsets at and immediately after the grace boundary; `RunPayrollApi_Tests` verifies the persisted PostgreSQL workflow and obsolete unlocked-row cleanup.
 Payroll overtime calculations use the canonical UTC wall-clock projection so the result cannot change with the host machine time zone or daylight-saving offset.
 `AttendanceRegisterAdjustmentMapper_Tests` and `PayrollRunItemPreview_Tests` are mandatory deployment tests for this contract.
@@ -261,3 +379,26 @@ Each HR change should satisfy these gates:
 
 Use [frontend validation](https://github.com/gyanmirai/Shikshamitra-FE/blob/main/docs/hr/testing.md) for signed-in routes and permission checks.
 Record outstanding provider, migration, worker and browser checks with the release evidence.
+
+## Local payslip browser verification
+
+Use three new disposable loopback `payroll_tests_*` PostgreSQL databases, one per sequence below.
+Point `PAYROLL_PROCESS_TEST_POSTGRES` at the current sequence's database for all browser fixture modes.
+Run each [browser fixture](../../../test/ShikshaMitra.HttpApi.Tests/HR/Payroll/PayslipBrowserFixture_Tests.cs) mode in its own process by setting `PAYSLIP_BROWSER_FIXTURE` and filtering `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release` to the corresponding method.
+Keep credentials, PDF captures and JSON reports in a private ignored directory.
+Use trusted localhost HTTPS, payroll preview workers, automatic email off and capture-only transport.
+
+1. On the empty migration database, run `verify-runtime-migration-guard` alone.
+   Run the strict design-time snapshot check in a separate process using `MigrationHistoryPreservation_Tests.Certificate_design_migration_generates_additive_scripts_and_matches_current_model` in `ShikshaMitra.EntityFrameworkCore.Tests`.
+2. On the document database, point `PAYROLL_REGISTRATION_TEST_POSTGRES` there and run `PayslipDocumentApi_Tests` to issue the paid source.
+   Set `PAYSLIP_WORKER_CHILD_ARTIFACTS` to the capture directory and run `prepare-history-employee`, then `prepare-settlement-target`.
+   Run `create-synthetic-identity` with `PAYSLIP_BROWSER_FIXTURE_OUTPUT` pointing to a new private file.
+   Run `prepare-synthetic-login-client` with a unique `PAYSLIP_BROWSER_CLIENT_ID` prefixed by `payslip-browser-client-` and a random `PAYSLIP_BROWSER_CLIENT_SECRET` of at least 32 characters.
+   Sign in to the local app with that client and identity and check delivery history for the second employee.
+   On the paid `Test_PayslipDocument_` employee, issue two document replacements to reach revision 4 and correct one present working day to full-day leave.
+   Recalculate, review and apply the settlement to the next month, then recalculate that month's payroll and review and lock only this employee.
+   Set `PAYSLIP_BROWSER_VERIFY_OUTPUT` to a new report path and run `verify-settlement-result`.
+3. On the matrix database, point `PAYROLL_PAYSLIP_MATRIX_TEST_POSTGRES` there and run `PayslipDocumentPayrollMatrix_Tests`.
+   Repeat the synthetic identity and client setup with separate outputs and sign in against this database.
+   Record payment for `Test_PayslipMatrix_partial_`, restore its unpaid working day to present and apply the reviewed arrears to the next month before adding target attendance.
+   Set `PAYSLIP_BROWSER_SETTLEMENT_EMPLOYEE` to that employee's ID and `PAYSLIP_BROWSER_SETTLEMENT_MONTH` to the target `yyyy-MM`, then run `prepare-settlement-attendance` exactly once.

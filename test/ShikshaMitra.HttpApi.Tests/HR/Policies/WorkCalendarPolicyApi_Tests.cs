@@ -29,6 +29,52 @@ public class WorkCalendarPolicyApi_Tests : ShikshaMitraApiTestBase
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]
+	public async Task Active_Policy_Choices_Filter_Before_Count_And_Paging()
+	{
+		using var scope = Factory.Services.CreateScope();
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var yearId = Factory.SeededAcademicYearId;
+		var prefix = $"Picker{Guid.NewGuid():N}";
+		var year = await GetAcademicYearDateRangeAsync(yearId);
+		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(tenantId))
+		{
+			var calendars = scope.ServiceProvider.GetRequiredService<IRepository<WorkCalendarPolicy, Guid>>();
+			var payroll = scope.ServiceProvider.GetRequiredService<IRepository<PayrollPolicy, Guid>>();
+			var attendance = scope.ServiceProvider.GetRequiredService<IRepository<AttendancePolicy, Guid>>();
+			for (var i = 0; i < 3; i++)
+			{
+				var name = $"{prefix}{i}";
+				var status = i == 0 ? HrPolicyStatus.Draft : HrPolicyStatus.Active;
+				var calendar = await calendars.InsertAsync(new WorkCalendarPolicy(
+					Guid.NewGuid(), tenantId, yearId, name, status, year.StartDate, year.EndDate,
+					AttendanceWeeklyOffPattern.SaturdaySunday, [], WorkCalendarHolidaySyncMode.LinkedWithOverrides), autoSave: true);
+				await payroll.InsertAsync(new PayrollPolicy(
+					Guid.NewGuid(), tenantId, yearId, calendar.Id, name, status, false,
+					DayCalculationType.WorkingDays, null, [], SaturdayWorkPolicy.FullDay, []), autoSave: true);
+				await attendance.InsertAsync(new AttendancePolicy(
+					Guid.NewGuid(), tenantId, yearId, calendar.Id, name, status, false,
+					AttendanceCaptureMode.ManualStatus, 80, 50, 0, AttendanceMissingPunchBehavior.RequiresReview,
+					true, 0, 0, AttendancePenaltyType.None, 0, false, 0, false, null, null,
+					AttendanceHolidayWorkBehavior.CompOff, true), autoSave: true);
+			}
+		}
+
+		foreach (var route in new[] { BaseUrl, "/api/hr/payroll/policies", "/api/hr/attendance/policies" })
+		{
+			var query = $"{route}?academicYearId={yearId}&search={prefix}&maxResultCount=1";
+			var all = await Client.GetFromJsonAsync<JsonElement>(query, JsonOptions);
+			all.GetProperty("totalCount").GetInt32().ShouldBe(3);
+			var page = await Client.GetFromJsonAsync<JsonElement>($"{query}&isActive=true&skipCount=1", JsonOptions);
+			page.GetProperty("totalCount").GetInt32().ShouldBe(2);
+			page.GetProperty("items")[0].GetProperty("name").GetString().ShouldBe($"{prefix}2");
+			var drafts = await Client.GetFromJsonAsync<JsonElement>($"{query}&isActive=false&isArchived=false", JsonOptions);
+			drafts.GetProperty("totalCount").GetInt32().ShouldBe(1);
+			drafts.GetProperty("items")[0].GetProperty("name").GetString().ShouldBe($"{prefix}0");
+		}
+	}
+
+	[Fact]
+	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Holiday_Import_Preview_Should_Not_Return_404()
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/holiday-import-preview?academicYearId={Factory.SeededAcademicYearId}");

@@ -80,7 +80,7 @@ public class AdmissionPipelineReadService : ApplicationService, ITransientDepend
 	public async Task<PagedResultDto<AdmissionPipelineItemDto>> GetListAsync(AdmissionPipelineListInput input)
 	{
 		var query = await GetQueryAsync(input);
-		var myCases = input.MyCases ?? await DefaultMyCasesAsync();
+		// Legacy ownership filters are ignored after staff assignment retirement.
 		if (input.Status.HasValue) query = query.Where(row => row.Status == input.Status);
 		if (!string.IsNullOrWhiteSpace(input.CurrentStageCode)) query = query.Where(row => row.CurrentStageCode == input.CurrentStageCode);
 		if (!string.IsNullOrWhiteSpace(input.CurrentStageSearch)) query = query.Where(row => row.CurrentStageName != null && row.CurrentStageName.Contains(input.CurrentStageSearch));

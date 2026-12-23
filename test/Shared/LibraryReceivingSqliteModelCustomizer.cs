@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using ShikshaMitra.Communication;
 using ShikshaMitra.Finance.Fees.Charges;
+using ShikshaMitra.HR.Calendar.Events;
 using ShikshaMitra.HR.Payroll.RunPayroll;
 using ShikshaMitra.HR.Payroll.Settings;
 using ShikshaMitra.Library.Books;
@@ -24,6 +25,13 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 		modelBuilder.Entity<LibraryStockReceipt>().Property(receipt => receipt.RecordedAt)
 			.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 			.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(Event)) != null)
+		{
+			var events = modelBuilder.Entity<Event>();
+			foreach (var date in new[] { events.Property(e => e.MeetingDate), events.Property(e => e.StartDate), events.Property(e => e.EndDate) })
+				date.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+					.HasColumnType("INTEGER");
+		}
 		if (modelBuilder.Model.FindEntityType(typeof(ChargeRequest)) != null)
 			modelBuilder.Entity<ChargeRequest>().Property(request => request.DueDate)
 				.HasConversion(value => value!.Value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))

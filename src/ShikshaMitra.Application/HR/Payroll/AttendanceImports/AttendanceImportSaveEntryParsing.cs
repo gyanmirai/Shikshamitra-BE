@@ -7,7 +7,6 @@ namespace ShikshaMitra.HR.Payroll.AttendanceImports;
 
 internal static class AttendanceImportSaveEntryParsing
 {
-	private static readonly TimeZoneInfo DefaultImportTimeZone = TimeZoneInfo.Local;
 	private static readonly string[] SupportedDateFormats =
 	[
 		"dd-MM-yyyy",
@@ -17,7 +16,7 @@ internal static class AttendanceImportSaveEntryParsing
 		"d/M/yyyy"
 	];
 
-	public static EmployeeAttendanceStatusType ParseDomainStatus(string statusWire) =>
+	public static EmployeeAttendanceStatusType ParseDomainStatus(string? statusWire) =>
 		NormalizeStatusKey(statusWire) switch
 		{
 			"PRESENT" => EmployeeAttendanceStatusType.Present,
@@ -53,7 +52,7 @@ internal static class AttendanceImportSaveEntryParsing
 		}
 
 		var trimmed = value.Trim();
-		if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedOffset))
+		if (DateTimeOffset.TryParse(trimmed, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsedOffset))
 		{
 			var dateTime = attendanceDate.ToDateTime(TimeOnly.FromDateTime(parsedOffset.DateTime), DateTimeKind.Unspecified);
 			return new DateTimeOffset(dateTime, parsedOffset.Offset);
@@ -61,9 +60,7 @@ internal static class AttendanceImportSaveEntryParsing
 
 		if (TryParseTime(trimmed, out var parsedTime))
 		{
-			var localDateTime = attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(parsedTime), DateTimeKind.Unspecified);
-			var offset = DefaultImportTimeZone.GetUtcOffset(localDateTime);
-			return new DateTimeOffset(localDateTime, offset);
+			return new DateTimeOffset(attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(parsedTime)), TimeSpan.Zero);
 		}
 
 		throw new BusinessException(HRErrorCodes.AttendanceImportRowMismatch)
@@ -83,6 +80,7 @@ internal static class AttendanceImportSaveEntryParsing
 			return true;
 		}
 
-		return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out time);
+		return TimeSpan.TryParse(value, CultureInfo.InvariantCulture, out time) &&
+			time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
 	}
 }

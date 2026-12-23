@@ -3,7 +3,7 @@ module: hr
 domain: api
 content_type: Reference
 status: canonical
-updated_on: 2026-12-17
+updated_on: 2026-12-22
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -87,7 +87,7 @@ Employee APIs manage staff identity, profile data, documents, status, reporting,
 | Family info | GET/PUT `/api/employees/{id}/family-info` | `HR.Employee.EmployeeList.View` / `.Edit`, employee scope |
 | Academic permission | GET/PUT `/api/employees/{id}/academic-permission` | Staff View/Edit and employee access; bounded creation delegation described below |
 | Additional info | `/api/employees/{id}/additional-info` | `HR.Employee.EmployeeList.*` |
-| Work experience | `/api/employees/{id}/work-experience` | `HR.Employee.EmployeeList.*` |
+| Work experience | GET/PUT `/api/employees/{id}/work-experience` | `HR.Employee.EmployeeList.View` / `.Edit`, employee scope |
 | Employee payroll details | `/api/employees/{id}/payroll` | `HR.Employee.EmployeeList.*` |
 | Reporting manager | `/api/employees/reporting-manager` | `HR.Employee.EmployeeList.*` |
 | Employee status | `/api/employees/{id}/status` | `HR.Employee.EmployeeList.*` |
@@ -123,6 +123,8 @@ to other fields may keep the same driver, licence number and historical expiry d
 The deactivation check returns reporting-manager eligibility and advisory `libraryClearanceStatus` and `libraryOutstandingLoanCount`. Library totals require exact `Library.LibraryMembers.View` and school-wide scope. Narrow assignments receive Limited with their permitted count. Restricted returns a null count. HR's existing `canDeactivate` decision continues to enforce the direct-report rule. Library staff process physical returns through the original loan.
 
 An employee status change to a non-active status requires an effective date from the employee's employment start through the current school date. `HR:Employee:010045` identifies an effective date before joining.
+The staff record retains the reason for a status change.
+Operational status-change logs include the employee ID and transition and omit the free-text reason.
 
 `libraryOutstandingCustodyCount` is a separate advisory count of outstanding classroom copies assigned to the staff member. It requires school-wide scope with exact `Library.Custody.View` and `Library.AllBooks.View`. The field is null when the caller lacks this independent authority.
 
@@ -142,6 +144,26 @@ The persisted `CreatorId` must match, status must be Inactive with no status-cha
 The caller still needs the endpoint's action permission, current Staff Add, and at least one valid accessible HR stage. Missing or revoked scope denies access.
 Organization assignment or any status transition ends this draft exception; normal employee scope applies. Payroll and other module-specific scope checks do not use it.
 Family reads and writes enforce employee access in the application service as well as the controller.
+Family PUT replaces all contacts and clears any omitted or null relation.
+Each supplied contact needs a nonblank name, otherwise the request fails with `HR:Employee:010020` and preserves every contact.
+Each entered country or state requires both a name of up to 128 characters and a code of up to three characters.
+Family locations may be omitted or have both fields blank.
+Onboarding finalization validates the selected family and additional details, including the 50-character second language limit, before creating staff.
+Work experience PUT replaces the full list, with `[]` clearing history.
+Each row requires organization (`mediumStageName`), designation and a start date.
+An optional end date can equal the start date and cannot precede it (`HR:Employee:010046`).
+Both dates use the written calendar day and cannot exceed today's date in Asia/Kolkata.
+One invalid row rejects the entire list.
+Onboarding submission and finalization use the same work history rules.
+New entries store optional city, state and country separately, including their punctuation and ISO codes.
+For older work history, the API retains the original address for review and parses only coded suffixes.
+Check the city, state and country before replacing a previously flattened row.
+Both family and work history GET responses return a strong `ETag` for that tab.
+Use the exact value as `If-Match` on PUT and retain the returned ETag for the next edit.
+The creation wizard uses `"empty"` only for an empty section.
+An absent revision returns 428 and a stale revision returns 412 without writing the draft.
+The school and employee write lock covers the revision check and replacement.
+Reload the current version and reconcile the draft before retrying.
 The staff role lookup returns `items` containing only `id`, `name`, `roleAudience`, `employeeGroupAudience`, and `employeeOnboardingAssignable` for explicitly approved Employee-audience roles in the current tenant.
 Reserved Admin, Super Admin, Student, and Parent names are excluded; Identity role-management APIs retain their own permissions.
 Creating personal information with `policyOverride` requires `HR.Policies.Assign`; the onboarding default-policy confirmation marker also requires `HR.Policies.PreviewImpact`.
@@ -152,6 +174,12 @@ For `PUT /api/employees/{id}/personal-info`, omitted `designation`, `qualificati
 An explicit `null` or empty string clears only the supplied field; a supplied nonempty value replaces it.
 Presence is tracked independently per field through JSON binding, contract mapping, and the application service; all other personal-info field semantics and create behavior stay unchanged.
 Generic personal-information updates still reject email changes with HR:Employee:010034.
+Use `PUT /api/employees/{id}/personal-info/with-picture` with multipart `data` and `profilePicture` for a replacement photo of up to 3 MB.
+The same staff edit permission, employee scope and personal-information validation apply.
+The previous photo is removed only after the replacement commits.
+Use the authorized `GET /api/employees/{id}/profile-picture` when the profile reports `hasProfilePicture`.
+Welcome email delivery retries once with the same in-memory setup link only after explicit temporary SMTP rejection.
+Use Forgot password after permanent or uncertain delivery failures.
 
 Employee personal-info (`dob`, `doj`), directory responses and work-experience (`startDate`, `endDate`) use calendar-date strings in `YYYY-MM-DD` format.
 The personal-info and work-experience write contracts also accept legacy ISO date-time input and preserve its written calendar date regardless of offset.
@@ -175,6 +203,10 @@ The versioned role metadata seeder backfills built-in employee-group classificat
 Role audience metadata is stored in identity-role extra properties and requires no database migration.
 Status transitions must be explicit and auditable.
 An unsubmitted onboarding application may only be rejected or withdrawn, link regeneration is allowed only at Invitation sent, active workflow transitions move forward, and Finalized, Rejected, and Withdrawn are terminal.
+Onboarding Add permits a school operator to issue a new invitation.
+Reading an existing link and regenerating it require both View and Edit in that school.
+Only the detail of an unsubmitted, unexpired invitation in the Invitation sent state includes an existing link.
+Status updates, public submissions and finalization responses omit it.
 Attempts to advance or finalize an unsubmitted application return `HR:Employee:010410`.
 `POST /api/employee-applications/{id}/finalize` accepts `academicYearId` and `academicScopes`, requires both for a teaching employee, rejects them for a non-teaching employee, and persists the employee, identity, policies, scopes, organization assignments, and application status in one unit of work.
 Profile-picture storage, employee-created publication, and the welcome email run only after that finalization unit of work commits.
@@ -230,12 +262,28 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance tracking | `/api/attendance-tracking/*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
 | Manual attendance | `/api/hr/attendance/take-attendance/*` | `HR.AttendanceAndLeave.MarkAttendance.*` |
 | Attendance register | `/api/hr/attendance/register*` | `HR.AttendanceAndLeave.AttendanceTracking.*` |
+| Attendance notification history | `GET /api/attendance/notifications` and `GET /api/attendance/notifications/{id}` | `HR.Notification.View` with school-wide scope in the current tenant |
+| Onboarding invitation introduction | `GET` and `PUT /api/hr/notifications/invitation-introduction` | School-wide scope plus `HR.Notification.View` and `HR.Employee.EmployeeOnboarding.View`. Writing also requires Notification Add and Onboarding Edit. |
+| Automated attendance notification settings | `/api/attendance/automated-notifications` | School-wide scope and `HR.Notification.View`. Creating and updating require Add. Removal requires Delete. |
 | Attendance import | `/api/attendance-import/*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance runs | `/api/hr/attendance/automated-runs*` | `HR.AttendanceAndLeave.ImportAttendance.*` |
 | Automated attendance ingestion | `POST /api/hr/attendance/integration-runs` | `HR.AttendanceAndLeave.BiometricAttendance.Add` and school-wide HR scope |
 | Attendance evaluations | `/api/hr/attendance/evaluations*` | `HR.AttendanceAndLeave.Evaluations.*` |
 | Leave policies | `/api/leave-policies`, `/api/hr-leave-types` | `HR.AttendanceAndLeave.Setting.LeavePolicy.*` |
 | Leave management | `/api/leave-management*` | `HR.AttendanceAndLeave.LeaveManagement.*` |
+
+Submit `startDate` and `endDate` to the leave and self-service forms as school calendar dates (`yyyy-MM-dd`).
+When a timestamp is supplied, the written date is authoritative, including when the offset would move the instant across UTC midnight.
+New leave records store both boundaries at midnight UTC for the same calendar dates.
+Half-day shift confirmation uses separate school-local times.
+Creation and approval check the inclusive employment period and reject overlapping pending, reviewed or approved requests for the employee, excluding the request being approved.
+These checks also apply to unpaid and unlimited leave.
+Existing overlapping requests require review before approval.
+
+Daily attendance saves, register adjustments (single and bulk) and automated run row saves require a nonblank `statusWire` unless the request uses explicit punch edits.
+To update only remarks on an existing record, omit the status and set both punch operations to `keep`.
+Provide the status when replacing or clearing punches.
+An explicit null or blank status is invalid.
 
 `GET /api/leave-management/my/effective-policy?academicYearId={id}&date={date}` resolves the authenticated staff member's effective leave policy using the self-service employee identity. The response contains only the applicable leave policy and its active rules. It does not grant policy administration access or accept another employee ID.
 Leave list and detail responses include `appliedDate` and the organization resolved for the employee. Approval remarks and rejection reasons are persisted independently.
@@ -246,6 +294,12 @@ Tenant and user-scope checks remain mandatory in addition to these endpoint perm
 An authorized attendance or employee leave write returns HTTP 409 with `HR:Attendance:WritesPaused` when the host has paused writes for that school.
 Read-only leave interval previews remain available, and persisted CSV previews require refresh after an availability revision changes.
 New timed records keep the school-local clock and resolved instant, and dated input must resolve to the selected school attendance date.
+A plain clock or an offsetless timestamp with a space or T separator represents school time.
+An explicit offset or Z identifies an instant that must fall on that date after conversion to school time.
+Attendance policy, monthly late counts and new payroll deductions compare the school clock to the assigned shift.
+Elapsed work uses the difference between resolved instants.
+Overtime compares the accepted school departure clock with the assigned shift end.
+Rows without a school clock retain their stored UTC clock and day offset.
 Manual attendance saves, CSV confirmation, and automated attendance ingestion return HTTP 409 with `HR:Attendance:020316` if any requested staff member has a locked payroll snapshot or an issued payslip for the attendance month.
 Confirming a CSV preview rechecks this protection even if the preview was created before payroll was locked.
 CSV preview and confirm require Biometric Attendance Add and current employee scope.
@@ -267,13 +321,22 @@ When `hasSavedAttendance` is true, each null saved timestamp means that the curr
 The target leave model uses paid and unpaid rule buckets inside leave policies.
 Do not reintroduce removed leave-type behavior without product approval.
 
+Self-service leave access requires exactly one current staff link to an active user account in the same school.
+A matching email, a seeded login alias or a role claim alone grants no access.
+An administrator acting without a staff profile needs persisted admin membership and school-wide HR scope.
 Managers' leave reads cover their own requests and staff linked through up to 64 reporting levels in the current school.
 The staff reporting hierarchy uses the same descendant read and returns each level in parent and employee-code order.
+`GET /api/employees/reporting-manager/my/employees` requires a unique current staff link even for administrators.
+`GET /api/employees/reporting-manager/{managerId}/employees` allows the linked manager or a verified school-wide administrator.
 
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
-Calendar items return those stored dates at midnight in the existing date-time fields.
+Leave list, detail and calendar responses return the stored school dates at midnight, including for historical requests that carried a time.
 
-The multipart forms for `POST /api/leave-management` and `POST /api/leave-management/my` accept `halfDaySession` for a single-date request with `halfDay=true`. Send `1` for Morning or `2` for Afternoon. Leave list, detail, and calendar responses expose the nullable session. Existing half-day requests without a session remain valid and require manual review for period-level lesson log coverage. A half-day still uses 0.5 leave units.
+For new half-day requests, send a single date, `halfDay=true`, `shiftHalf` and the preview confirmation fields.
+Both staff and HR creation return HTTP 409 with `HR:Leave:HalfDayPreviewStale` if the supplied `confirmedDate` differs from the requested school date.
+Leave list, detail and calendar responses retain the nullable `halfDaySession` for historical records.
+Existing half-day requests without a session or shift evidence require manual review for period-level lesson log coverage.
+A half-day uses 0.5 leave units.
 
 ### Leave impact and immutable versions
 
@@ -574,14 +637,57 @@ Calendar and reports APIs support HR operations and exports:
 | Family | Routes | Notes |
 |---|---|---|
 | Event types | HR calendar event type routes | Used by calendar-backed HR event scenarios |
-| Holiday types | HR calendar holiday type routes | Used by calendar-backed holiday scenarios |
-| Events | HR calendar event routes | Verify active frontend navigation before treating HR menu access as shipped |
-| Holidays | HR calendar holiday routes | Verify active frontend navigation before treating HR menu access as shipped |
+| Holiday types | `/api/calendar/holiday-types` | Normalized names are unique per tenant among nondeleted rows. Deleted names can be reused. |
+| Events | `GET /api/calendar/events`, `/{id}`, `/by-type/{typeId}`, `/by-status/{status}` | Requires `HR.Calendar.View` and applies calendar audience visibility. |
+| Holidays | `GET /api/calendar/holidays`, `/{id}`, `/by-type/{typeId}`, `/by-status/{status}` | Requires `HR.Calendar.View` and applies calendar audience visibility. |
 | Calendar view | `GET /api/calendar/view`, `GET /api/calendar/items/{itemId}` | Requires `HR.Calendar.View` and applies the same school-wide and audience visibility rules to both reads. |
 | Reports | `/api/hr/reports/*` | Exports must match preview filters |
 
-Calendar detail resolves audience membership using the item's academic year.
-The endpoint returns 404 for a missing or audience-restricted item.
+Verify active frontend navigation separately before treating HR menu access as shipped.
+The combined calendar and direct event and holiday routes resolve audience membership using each item's academic year, even when the list omits a year filter.
+Users with school-wide HR scope can read all items in the school.
+Other readers can see unrestricted items and targeted items for their eligible groups.
+Employee group access requires one linked staff record with Active status and an active identity in the current school.
+Missing status, ambiguous links and stale group login IDs cannot grant employee membership.
+Add and Delete permissions do not widen read access.
+Event and holiday updates require `HR.Calendar.Add`, and removal requires `HR.Calendar.Delete`.
+Both actions check the saved item's academic year and audience before making changes and return 404 for an item outside the caller's scope.
+A planner can create an item for another group or change a visible item's audience without belonging to the resulting group.
+After saving, a planner outside the new audience may need a school-wide editor to change or remove the item.
+Lists apply audience visibility before counting and paging.
+Combined details, direct details and announcement source lookups return 404 for a missing or audience-restricted item.
+The combined calendar list and detail return the number of distinct selected audience groups in `audienceCount`.
+Zero means the item has no audience restriction.
+Members shared by multiple groups and groups with no members do not change this count.
+The combined list orders ties by item ID and kind and rechecks the audience before returning the page.
+Event writes require the end instant to follow the start, or a later same-day end clock for meetings.
+For online mode, `venue` contains an absolute HTTP or HTTPS meeting URL without embedded credentials.
+New and replacement posters use `/api/files/{returned filename}` after uploading through `POST /api/files`.
+The server checks the tenant file, a 5 MiB limit and either a PDF header or a decodable PNG or JPEG image of at most 16 megapixels.
+An unchanged historical filename can remain during editing.
+An empty or null poster clears the event reference.
+Calendar event results expose `isRecurring` and `recurrenceJson` for displaying and editing the stored pattern.
+Bounded calendar reads include the original meeting and its scheduled repeats through the inclusive `repeatUntil` date.
+The server checks only days in the requested interval, applies audience and occurrence status filters, and counts matching dates before paging.
+Repeats keep the same meeting ID for details and use their written date with separate start and end clocks.
+The editor supports daily, weekly, monthly and custom day, week or month intervals.
+Weekly intervals follow the editor's Sunday-first weeks and monthly intervals skip missing days such as February 31.
+Simple weekly or monthly schedules without a day selection retain the original weekday or day of the month.
+Unsupported historical schedules show only the original meeting and new writes require a valid schedule.
+Older Dayjs UTC end timestamps are read using the India school date.
+The annual dashboard and direct event endpoints return one row per saved series.
+Series remain active through their last matching occurrence.
+Direct event date filters match a series when at least one meeting falls inside the requested range.
+See `CalendarScheduleApi_Tests` for upload, edit, filter and occurrence examples.
+
+`GET /api/calendar/view` accepts `visibleStart` (inclusive) and `visibleEnd` (exclusive) at local midnight with each date's UTC offset, for up to six calendar weeks.
+Omit both to request the academic year.
+Range filtering precedes counting and paging and uses written days for meetings, holidays and dates with separate clocks.
+`GET /api/calendar/view` sets `isMeeting` from the saved meeting date, independent of the event type's display name.
+Meetings use the written meeting day with separate start and end clocks.
+Ordinary event ranges retain the submitted instants.
+Both types require `startTime` and `endTime` in `H:mm` or `HH:mm` format.
+Holiday dates include the last day.
 
 The report workspace uses the capability catalogue, versioned library, designer preview, private runs, captured rows, and captured-result exports under this route family.
 See [HR reporting workspace](./references/reporting-workspace.md#interfaces) for the current endpoint contract and source authorization rules.

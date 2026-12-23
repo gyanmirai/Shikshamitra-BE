@@ -51,6 +51,16 @@ public class TransportMembersController(ITransportMemberAppService memberAppServ
 		return Result.Success(assignments);
 	}
 
+	[HttpGet("members/{memberId}/transfer-context")]
+	[Authorize(ShikshaMitraSubmodulePermissions.Transport.ApplicationManagement.Add)]
+	public async Task<Result<TransportRouteTransferContextDto>> GetTransferContext(
+		Guid memberId, [FromQuery] Guid? academicYearId, [FromQuery] Guid academicMediumId)
+	{
+		var context = await memberAppService.GetTransferContextAsync(memberId,
+			await academicScope.ResolveYearIdAsync(academicYearId, academicMediumId));
+		return Result.Success(context);
+	}
+
 	[HttpPut("members/{memberId}/status")]
 	[Authorize(ShikshaMitraSubModulePermissions.ApplicationManagement)]
 	public async Task<Result<TransportMemberDto>> ChangeMemberStatus(

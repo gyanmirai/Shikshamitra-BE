@@ -87,7 +87,7 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 		EmployeeCode = employeeCode ?? string.Empty;
 		UpdateBasicInfo(basicInfo);
 		BankDetails = bankDetails ?? new BankDetails(null, null, null, null, null);
-		ValidateWorkExperienceDates(workExperiences ?? []);
+		WorkExperience.ValidateDateRanges(workExperiences ?? []);
 		WorkExperiences = workExperiences ?? [];
 	}
 
@@ -132,7 +132,7 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 	internal Employee UpdateWorkExperiences(List<WorkExperience> workExperiences)
 	{
 		ArgumentNullException.ThrowIfNull(workExperiences);
-		ValidateWorkExperienceDates(workExperiences);
+		WorkExperience.ValidateDateRanges(workExperiences);
 		WorkExperiences.Clear();
 		foreach (var item in workExperiences)
 		{
@@ -140,15 +140,6 @@ public class Employee : FullAuditedAggregateRoot<Guid>, IMultiTenant, IEmployeeG
 		}
 
 		return this;
-	}
-
-	private static void ValidateWorkExperienceDates(IEnumerable<WorkExperience> workExperiences)
-	{
-		if (workExperiences.Any(experience => experience.FromDate.HasValue && experience.ToDate.HasValue &&
-			experience.ToDate.Value < experience.FromDate.Value))
-		{
-			throw new BusinessException(HRErrorCodes.WorkExperienceEndDateBeforeStartDate);
-		}
 	}
 
 	internal Employee UpdateBankDetails(BankDetails bankDetails)

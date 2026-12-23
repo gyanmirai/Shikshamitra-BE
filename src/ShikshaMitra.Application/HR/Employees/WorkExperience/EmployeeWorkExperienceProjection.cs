@@ -1,6 +1,5 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
+using ShikshaMitra.HR.Employees.Onboarding;
 
 namespace ShikshaMitra.HR.Employees.WorkExperienceContracts;
 
@@ -8,11 +7,14 @@ public static class EmployeeWorkExperienceProjection
 {
 	public static WorkExperienceContract ToContract(WorkExperience experience)
 	{
-		var (countryName, countryIsoCode, stateName, stateIsoCode, city) = ParseAddress(experience.OrganizationAddress);
+		var (countryName, countryIsoCode, stateName, stateIsoCode, city) = experience.OrganizationAddress == null
+			? (experience.CountryName, experience.CountryIsoCode, experience.StateName, experience.StateIsoCode, experience.City)
+			: ParseAddress(experience.OrganizationAddress);
 
 		return new WorkExperienceContract
 		{
 			Id = null,
+			OriginalAddress = experience.OrganizationAddress,
 			MediumStageName = experience.OrganizationName,
 			Designation = experience.Designation,
 			Department = experience.Department,
@@ -28,41 +30,18 @@ public static class EmployeeWorkExperienceProjection
 		};
 	}
 
-	public static WorkExperience ToEntity(WorkExperienceContract contract)
-	{
-		var organizationAddress = BuildOrganizationAddress(contract);
-
-		return new WorkExperience(
-			organizationName: contract.MediumStageName,
-			organizationAddress: organizationAddress,
-			fromDate: contract.StartDate.HasValue ? DateOnly.FromDateTime(contract.StartDate.Value) : null,
-			toDate: contract.EndDate.HasValue ? DateOnly.FromDateTime(contract.EndDate.Value) : null,
-			department: contract.Department,
-			designation: contract.Designation,
-			responsibilities: null,
-			references: null);
-	}
-
-	private static string? BuildOrganizationAddress(WorkExperienceContract contract)
-	{
-		var addressParts = new List<string>();
-		if (!string.IsNullOrEmpty(contract.City))
+	internal static EmployeeApplicationWorkExperienceDto ToApplicationRow(WorkExperienceContract? row) =>
+		row == null ? new() : new()
 		{
-			addressParts.Add(contract.City);
-		}
-
-		if (contract.State != null && !string.IsNullOrEmpty(contract.State.Name))
-		{
-			addressParts.Add($"{contract.State.Name} ({contract.State.IsoCode})");
-		}
-
-		if (contract.Country != null && !string.IsNullOrEmpty(contract.Country.Name))
-		{
-			addressParts.Add($"{contract.Country.Name} ({contract.Country.IsoCode})");
-		}
-
-		return addressParts.Count > 0 ? string.Join(", ", addressParts) : null;
-	}
+			MediumStageName = row.MediumStageName,
+			Designation = row.Designation,
+			Department = row.Department,
+			City = row.City,
+			State = row.State == null ? null : new() { Name = row.State.Name, IsoCode = row.State.IsoCode },
+			Country = row.Country == null ? null : new() { Name = row.Country.Name, IsoCode = row.Country.IsoCode },
+			StartDate = row.StartDate,
+			EndDate = row.EndDate
+		};
 
 	private static (string? countryName, string? countryIsoCode, string? stateName, string? stateIsoCode, string? city)
 		ParseAddress(string? address)
@@ -72,53 +51,26 @@ public static class EmployeeWorkExperienceProjection
 			return (null, null, null, null, null);
 		}
 
-		var parts = address.Split(',').Select(p => p.Trim()).ToArray();
-
-		string? city = null;
-		string? stateName = null;
-		string? stateIsoCode = null;
-		string? countryName = null;
-		string? countryIsoCode = null;
-
-		foreach (var part in parts)
-		{
-			var parsed = ParseAddressPart(part);
-			if (parsed.isoCode != null)
-			{
-				if (countryName == null)
-				{
-					countryName = parsed.name;
-					countryIsoCode = parsed.isoCode;
-				}
-				else if (stateName == null)
-				{
-					stateName = countryName;
-					stateIsoCode = countryIsoCode;
-					countryName = parsed.name;
-					countryIsoCode = parsed.isoCode;
-				}
-			}
-			else if (city == null)
-			{
-				city = parsed.name;
-			}
-		}
-
-		return (countryName, countryIsoCode, stateName, stateIsoCode, city);
+		// The former writer appended coded state and country after a free-text city.
+		// Read only that suffix. Earlier commas and parenthetical text belong to the city.
+		var remaining = address.Trim();
+		var country = TakeCodedSuffix(ref remaining);
+		var state = country == null ? null : TakeCodedSuffix(ref remaining);
+		return (country?.Name, country?.Code, state?.Name, state?.Code,
+			remaining.Length == 0 ? null : remaining);
 	}
 
-	private static (string? name, string? isoCode) ParseAddressPart(string part)
+	private static (string Name, string Code)? TakeCodedSuffix(ref string address)
 	{
-		var openParen = part.IndexOf('(');
-		var closeParen = part.IndexOf(')');
-
-		if (openParen > 0 && closeParen > openParen)
-		{
-			var name = part[..openParen].Trim();
-			var isoCode = part[(openParen + 1)..closeParen].Trim();
-			return (name, isoCode);
-		}
-
-		return (part.Trim(), null);
+		var start = address.LastIndexOf(',') + 1;
+		var part = address[start..].Trim();
+		var open = part.LastIndexOf('(');
+		if (open <= 0 || !part.EndsWith(')')) return null;
+		var code = part[(open + 1)..^1].Trim();
+		if (code.Length is < 1 or > 3 || code.AsSpan().ContainsAnyExcept("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")) return null;
+		var name = part[..open].Trim();
+		if (name.Length == 0) return null;
+		address = start == 0 ? string.Empty : address[..(start - 1)].Trim();
+		return (name, code);
 	}
 }

@@ -62,12 +62,11 @@ public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassF
 		correction.CorrectionReason = "Corrected the authority reference";
 		await RecordAsync(client, url, correction);
 		using var futureExit = await client.PostAsJsonAsync(url + "/milestones", Request(StaffServiceEventType.Exit, today.AddDays(1)));
-		futureExit.IsSuccessStatusCode.ShouldBeFalse();
+		await futureExit.ShouldRejectAsync(HRErrorCodes.ServiceBookExitTooEarly);
 		await RecordAsync(client, url, Request(StaffServiceEventType.Exit, today));
 		using var blockedStatus = await client.PutAsJsonAsync($"/api/employees/{school.Employee}/status",
 			new { employeeStatusType = 2, effectiveDate = today, remarks = "Employment ended" });
-		blockedStatus.IsSuccessStatusCode.ShouldBeFalse();
-		(await blockedStatus.Content.ReadAsStringAsync()).ShouldContain("HR:Employee:010032");
+		await blockedStatus.ShouldRejectAsync(HRErrorCodes.ReportingManagerHasActiveReports);
 		await RecordAsync(client, url, Request(StaffServiceEventType.Handover, today));
 
 		var book = (await client.GetFromJsonAsync<StaffServiceBookDto>(url))!;
@@ -117,7 +116,7 @@ public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassF
 		delete.IsSuccessStatusCode.ShouldBeTrue(await delete.Content.ReadAsStringAsync());
 		(await client.GetByteArrayAsync(evidenceUrl)).ShouldBe(original);
 		using var denied = await outsider.GetAsync(evidenceUrl);
-		denied.IsSuccessStatusCode.ShouldBeFalse();
+		await denied.ShouldDenyWithoutDataAsync("%PDF-");
 
 		factory.Services.GetRequiredService<IConfiguration>()[$"StaffServiceBook:Schools:{school.Tenant:D}:EvidenceDocumentSettings:0"] = null;
 		var unavailable = (await client.GetFromJsonAsync<StaffServiceBookDto>(url))!.Entries.Single();
@@ -125,7 +124,7 @@ public class StaffServiceBookApi_Tests(ShiftTenantTestFactory factory) : IClassF
 		unavailable.EvidenceFileName.ShouldBeNull();
 		unavailable.EvidenceUnavailable.ShouldBeTrue();
 		using var revoked = await client.GetAsync(evidenceUrl);
-		revoked.IsSuccessStatusCode.ShouldBeFalse();
+		await revoked.ShouldRejectAsync(HRErrorCodes.EmployeeDocumentNotFound);
 	}
 
 	private async Task<(Guid Tenant, Guid Actor, Guid Employee, Guid DocumentSetting)> SeedSchoolAsync(bool withActiveReport = false)

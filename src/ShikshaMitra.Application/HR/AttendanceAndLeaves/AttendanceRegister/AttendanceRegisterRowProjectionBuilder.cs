@@ -11,20 +11,21 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 {
-	internal List<RegisterProjection> Build(
+	internal IEnumerable<List<RegisterProjection>> BuildBatches(
 		GetAttendanceRegisterInput input,
 		DateOnly startDate,
 		DateOnly endDate,
 		List<EmployeeProjection> employees,
-		Dictionary<(Guid EmployeeId, DateOnly Date), EmployeeAttendance> attendanceByEmployeeDate,
+		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch> attendanceByEmployeeDate,
 		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay> calendarLookup,
 		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup)
 	{
 		var months = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(startDate.AddDays).ToDictionary(date => date, ToMonthYear);
-		var rows = new List<RegisterProjection>();
+		var search = input.Search?.Trim();
 		foreach (var employee in employees)
 		{
+			var rows = new List<RegisterProjection>(months.Count);
 			AddEmployeeRows(
 				rows,
 				months,
@@ -34,10 +35,10 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 				employee,
 				attendanceByEmployeeDate,
 				calendarLookup,
-				captureModeLookup);
+				captureModeLookup,
+				string.IsNullOrEmpty(search) || MatchesSearch(employee, search) ? null : search);
+			if (rows.Count != 0) yield return rows;
 		}
-
-		return ApplySearch(rows, input.Search);
 	}
 
 	private static void AddEmployeeRows(
@@ -47,18 +48,22 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		DateOnly startDate,
 		DateOnly endDate,
 		EmployeeProjection employee,
-		Dictionary<(Guid EmployeeId, DateOnly Date), EmployeeAttendance> attendanceByEmployeeDate,
+		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch> attendanceByEmployeeDate,
 		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay> calendarLookup,
-		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup)
+		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup,
+		string? requiredRemark)
 	{
-		for (var date = startDate; date <= endDate; date = date.AddDays(1))
+		for (var day = startDate.DayNumber; day <= endDate.DayNumber; day++)
 		{
+			var date = DateOnly.FromDayNumber(day);
 			if (!IsEmployeeEligibleOnDate(employee, date))
 			{
 				continue;
 			}
 
 			attendanceByEmployeeDate.TryGetValue((employee.EmployeeId, date), out var attendance);
+			if (requiredRemark != null && attendance?.Remarks?.Contains(requiredRemark, StringComparison.OrdinalIgnoreCase) != true)
+				continue;
 			if (input.Status.HasValue && attendance?.StatusType != input.Status.Value)
 			{
 				continue;
@@ -74,13 +79,13 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		EmployeeProjection employee,
 		DateOnly date,
 		string payrollMonth,
-		EmployeeAttendance? attendance,
+		RegisterPunch? attendance,
 		RegisterCalendarDay calendar,
 		AttendanceCaptureMode captureMode) =>
 		new()
 		{
-			Attendance = attendance,
-			AttendanceId = attendance?.Id,
+			Attendance = attendance?.Details,
+			AttendanceId = attendance?.Details?.Id,
 			EmployeeId = employee.EmployeeId,
 			AttendanceDate = date,
 			PayrollMonth = payrollMonth,
@@ -88,7 +93,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 				? AttendanceRegisterStatus.NotMarked
 				: MapRegisterStatus(attendance.StatusType),
 			IsMarked = attendance != null,
-			EducationMediumStageId = ResolveRegisterDisplayStage(attendance, employee),
+			EducationMediumStageId = ResolveRegisterDisplayStage(attendance?.EducationMediumStageId, employee),
 			EmployeeName = employee.EmployeeName,
 			EmployeeCode = employee.EmployeeCode,
 			MobileNo = employee.MobileNo,
@@ -99,29 +104,17 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 			TimeOut = attendance?.TimeOut,
 			Remarks = attendance?.Remarks,
 			CaptureMode = captureMode,
-			Source = attendance?.Source ?? AttendanceRecordSource.Manual,
+			Source = attendance?.Details?.Source ?? AttendanceRecordSource.Manual,
 			Calendar = calendar,
 			IsHoliday = calendar.Holiday != null,
 			HolidayName = calendar.Holiday?.Name
 		};
 
-	private static List<RegisterProjection> ApplySearch(List<RegisterProjection> rows, string? search)
+	internal static Guid? ResolveRegisterDisplayStage(Guid? stage, EmployeeProjection employee)
 	{
-		if (string.IsNullOrWhiteSpace(search))
+		if (stage.HasValue && employee.AssignedStageIds.Contains(stage.Value))
 		{
-			return rows;
-		}
-
-		var trimmed = search.Trim();
-		return rows.Where(x => MatchesSearch(x, trimmed)).ToList();
-	}
-
-	private static Guid? ResolveRegisterDisplayStage(EmployeeAttendance? attendance, EmployeeProjection employee)
-	{
-		if (attendance?.EducationMediumStageId.HasValue == true &&
-		    employee.AssignedStageIds.Contains(attendance.EducationMediumStageId.Value))
-		{
-			return attendance.EducationMediumStageId;
+			return stage;
 		}
 
 		return employee.EducationMediumStageId;

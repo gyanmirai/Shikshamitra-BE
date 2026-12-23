@@ -16,6 +16,7 @@ public class EsiConfigurationPostgresTestFactory : PayrollPostgresTestFactory
 {
 	protected override string ConnectionVariable => "ESI_TEST_POSTGRES";
 }
+[Collection(ApiTestCollection.Name)]
 public class EsiConfigurationPostgres_Tests
 {
 	[EsiConfigurationPostgresFact]

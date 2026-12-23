@@ -33,10 +33,8 @@ using ShikshaMitra.Infrastructure.Traits;
 using ShikshaMitra.TenantSettings;
 using ShikshaMitra.TenantSettings.AcademicYears;
 using Shouldly;
-using Volo.Abp.Data;
 using Volo.Abp.Domain.Repositories;
 using Volo.Abp.MultiTenancy;
-using Volo.Abp.TenantManagement;
 using Volo.Abp.Uow;
 using Xunit;
 
@@ -49,7 +47,7 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 {
 	private const string BaseUrl = "/api/payroll/run";
 	private const string ReviewUrl = "/api/payroll/run/reviews";
-	private const string PayrollMonth = "APRIL-2026";
+	private const string PayrollMonth = "2026-04";
 	private readonly Dictionary<string, Guid> _previewRuns = new();
 
 	public RunPayrollApi_Tests(PayrollWorkflowPostgresTestFactory factory) : base(factory) { }
@@ -102,16 +100,35 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Should_Get_Payroll_Preview_Without_500()
+	public async Task Should_Get_Completed_Payroll_Preview()
 	{
-		var response = await RequestPreviewAsync($"{BaseUrl}?month=2026-05&page=0&pageSize=100");
-		var body = await response.Content.ReadAsStringAsync();
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var preview = await GetPayrollPreviewAsync(PayrollMonth, forceRefresh: true);
+		preview.PreviewRunId.ShouldBe(LastPreviewId(PayrollMonth));
+		preview.IsCurrent.ShouldBeTrue();
+		preview.CurrentPage.ShouldBe(0);
+		preview.PageSize.ShouldBe(100);
+		preview.Items.Count.ShouldBe(Math.Min(100, preview.TotalCount));
+	}
 
-		body.ShouldNotContain("HR:Payroll:030011");
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden);
+	[PayrollWorkflowPostgresFact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Payroll_preview_rejects_invalid_page_size()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var response = await RequestPreviewAsync($"{BaseUrl}?month={PayrollMonth}&page=0&pageSize=101");
+		await response.ShouldRejectFieldsAsync("pageSize");
+	}
+
+	[PayrollWorkflowPostgresFact]
+	[TestTier(TestTraits.Tiers.Important)]
+	public async Task Payroll_preview_requires_view_permission()
+	{
+		using var denied = Factory.CreateClient();
+		denied.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, "__none__");
+		using var response = await denied.PostAsJsonAsync($"{BaseUrl}/previews",
+			new StartPayrollPreviewRequest { Month = PayrollMonth }, JsonOptions);
+		response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -342,16 +359,6 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 	public async Task Payroll_Register_Should_Include_Left_Employee_For_Final_Month_And_Lock()
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
-		using (var scope = Factory.Services.CreateScope())
-		using (var uow = scope.ServiceProvider.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true, isTransactional: true))
-		{
-			var tenants = scope.ServiceProvider.GetRequiredService<ITenantRepository>();
-			var tenant = await tenants.GetAsync(Guid.Parse(TestAuthHandler.TestTenantId));
-			tenant.SetProperty("InstituteName", "Synthetic payroll school");
-			tenant.SetProperty("Address1", "Synthetic payroll test address");
-			await tenants.UpdateAsync(tenant);
-			await uow.CompleteAsync();
-		}
 
 		var before = await GetReadinessFromQueryAsync(
 			$"{BaseUrl}/readiness?month=2026-03");
@@ -641,9 +648,11 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 		item.IssueCodes.ShouldNotContain(IssueCodes.PayrollPolicyConfiguration);
 	}
 
-	[PayrollWorkflowPostgresFact]
+	[PayrollWorkflowPostgresTheory]
+	[InlineData("07:00", "19:00")]
+	[InlineData("2026-06-10T07:00:00+05:30", "2026-06-10T19:00:00+05:30")]
 	[TestTier(TestTraits.Tiers.Critical)]
-	public async Task Payroll_Register_And_Payslip_Should_Include_Overtime_Earning()
+	public async Task Payroll_Register_And_Payslip_Should_Include_Overtime_Earning(string arrival, string departure)
 	{
 		await EnsureDefaultTestUserHasTenantWideScopeAsync();
 		await PayrollTestHelper.SetSchoolProfileForTestAsync(Factory, "Synthetic Payroll Test School", "Synthetic Test Road, Ahmedabad, Gujarat");
@@ -687,8 +696,8 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 						{
 							EmployeeId = employee.Id,
 							StatusWire = "PRESENT",
-							InTime = "07:00",
-							OutTime = "19:00",
+							InTime = arrival,
+							OutTime = departure,
 							Remarks = "Payroll overtime regression"
 						}
 					]
@@ -1530,12 +1539,16 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 	[TestTier(TestTraits.Tiers.Critical)]
 	public async Task Should_Get_Payroll_Readiness_From_Completed_Generation()
 	{
-		var response = await RequestPreviewAsync($"{BaseUrl}/readiness?month=2026-05");
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden);
+		var (employeeId, preview) = await PrepareReviewAsync("Readiness");
+		var run = await GetAndReadAsync<PayrollPreviewStatusDto>($"{BaseUrl}/previews/{preview.PreviewRunId}");
+		run.Status.ShouldBe("SUCCEEDED");
+		run.CompletedEmployees.ShouldBe(run.EmployeeCount);
+		preview.TotalCount.ShouldBe(run.EmployeeCount);
+		preview.Readiness.EmployeeCount.ShouldBe(run.EmployeeCount);
+		preview.Readiness.AttendanceFoundCount.ShouldBeGreaterThanOrEqualTo(1);
+		preview.Items.Single(row => row.EmployeeId == employeeId).IssueCodes.ShouldNotContain(IssueCodes.NoAttendance);
+		var limited = await GetAndReadAsync<RunPayrollResponse>($"{BaseUrl}/previews/{preview.PreviewRunId}/employees?pageSize=1");
+		JsonSerializer.Serialize(limited.Readiness).ShouldBe(JsonSerializer.Serialize(preview.Readiness));
 	}
 
 	[PayrollWorkflowPostgresFact]
@@ -1648,69 +1661,88 @@ public partial class RunPayrollApi_Tests : ShikshaMitraApiTestBase, IClassFixtur
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Lock_Payroll_Without_500()
+	public async Task Should_Lock_Reviewed_Payroll_And_Replay_The_Receipt()
 	{
-		var response = await Client.PostAsJsonAsync(
-			BaseUrl,
-			new RunPayrollRequest { Month = PayrollMonth },
-			JsonOptions);
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden);
+		var (employeeId, preview) = await PrepareReviewAsync("Lock");
+		await ReviewAndLockPayrollAsync(employeeId, PayrollMonth);
+		var item = await ReadPreviewItemAsync(preview, employeeId);
+		item.IsLocked.ShouldBeTrue();
+		item.ReviewStatus.ShouldBe(ReviewStatuses.Locked);
 	}
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Mark_Review_Without_500()
+	public async Task Should_Mark_Review_And_Replay()
 	{
-		var response = await Client.PostAsJsonAsync(
-			ReviewUrl,
-			new PayrollRunReviewRequest
-			{
-				Month = PayrollMonth,
-				PreviewRunId = LastPreviewId(PayrollMonth),
-				EmployeeIds = new List<System.Guid> { System.Guid.NewGuid() }
-			},
-			JsonOptions);
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden);
+		var (employeeId, preview) = await PrepareReviewAsync("Mark");
+		await SetReviewAndReplayAsync(preview, employeeId, reviewed: true);
+		var item = await ReadPreviewItemAsync(preview, employeeId);
+		item.ReviewStatus.ShouldBe(ReviewStatuses.Reviewed);
+		item.ReviewedAt.ShouldNotBeNull();
 	}
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Important)]
-	public async Task Should_Unmark_Review_Without_500()
+	public async Task Should_Unmark_Review_And_Replay()
 	{
-		var response = await Client.SendAsync(new HttpRequestMessage(HttpMethod.Delete, ReviewUrl)
+		var (employeeId, preview) = await PrepareReviewAsync("Unmark");
+		await SetReviewAndReplayAsync(preview, employeeId, reviewed: true);
+		(await ReadPreviewItemAsync(preview, employeeId)).ReviewStatus.ShouldBe(ReviewStatuses.Reviewed);
+		await SetReviewAndReplayAsync(preview, employeeId, reviewed: false);
+		(await ReadPreviewItemAsync(preview, employeeId)).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+		await AssertPayrollReviewInvalidatedAsync(employeeId, PayrollMonth);
+	}
+
+	private async Task<(Guid EmployeeId, RunPayrollResponse Preview)> PrepareReviewAsync(string suffix)
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var name = $"Review{suffix}";
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, name,
+			dateOfJoining: new DateTime(2026, 4, 1, 0, 0, 0, DateTimeKind.Utc));
+		await AssignSalaryStructureAsync(employee.Id, name);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
+		await SeedAttendanceOnDateAsync(employee.Id, new DateOnly(2026, 4, 6));
+		var preview = await GetPayrollPreviewAsync(PayrollMonth, forceRefresh: true);
+		preview.Items.Single(row => row.EmployeeId == employee.Id).ReviewStatus.ShouldBe(ReviewStatuses.Pending);
+		return (employee.Id, preview);
+	}
+
+	private async Task<RunPayrollItem> ReadPreviewItemAsync(RunPayrollResponse preview, Guid employeeId)
+	{
+		var page = await GetAndReadAsync<RunPayrollResponse>($"{BaseUrl}/previews/{preview.PreviewRunId}/employees?pageSize=100");
+		return page.Items.Single(row => row.EmployeeId == employeeId);
+	}
+
+	private async Task SetReviewAndReplayAsync(RunPayrollResponse preview, Guid employeeId, bool reviewed)
+	{
+		var command = new PayrollRunReviewRequest
 		{
-			Content = JsonContent.Create(
-				new PayrollRunReviewRequest
-				{
-					Month = PayrollMonth,
-				PreviewRunId = LastPreviewId(PayrollMonth),
-					EmployeeIds = new List<System.Guid> { System.Guid.NewGuid() }
-				},
-				options: JsonOptions)
-		});
-
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.OK,
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden);
+			Month = PayrollMonth, PreviewRunId = preview.PreviewRunId!.Value,
+			EmployeeIds = [employeeId], OperationId = Guid.NewGuid()
+		};
+		async Task<string> SendAsync()
+		{
+			using var request = new HttpRequestMessage(reviewed ? HttpMethod.Post : HttpMethod.Delete, ReviewUrl)
+			{
+				Content = JsonContent.Create(command, options: JsonOptions)
+			};
+			using var response = await Client.SendAsync(request);
+			response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+			var receipt = await response.Content.ReadFromJsonAsync<PayrollLockResponse>(JsonOptions);
+			receipt!.EmployeesProcessed.ShouldBe(1);
+			return await response.Content.ReadAsStringAsync();
+		}
+		var original = await SendAsync();
+		(await SendAsync()).ShouldBe(original);
 	}
 
 	[PayrollWorkflowPostgresFact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Return_Error_For_Invalid_Month_Format()
 	{
-		var response = await RequestPreviewAsync($"{BaseUrl}?month=invalid-format&page=0&pageSize=50");
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.Forbidden);
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		using var response = await RequestPreviewAsync($"{BaseUrl}?month=invalid-format&page=0&pageSize=50");
+		await response.ShouldRejectAsync(HRErrorCodes.InvalidMonthYearFormat);
 	}
 
 	[PayrollWorkflowPostgresFact]

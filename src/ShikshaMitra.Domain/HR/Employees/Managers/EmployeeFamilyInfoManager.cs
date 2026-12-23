@@ -38,7 +38,7 @@ public class EmployeeFamilyInfoManager(
 	{
 		var existingMember = await familyMemberRepository.GetByEmployeeIdAndRelationTypeAsync(employeeId, relationType);
 
-		if (details == null || string.IsNullOrWhiteSpace(details.Name))
+		if (details == null)
 		{
 			if (existingMember != null)
 			{
@@ -89,9 +89,14 @@ public class EmployeeFamilyInfoManager(
 
 	private static void ValidateFamilyMember(ContactDetails? details)
 	{
-		if (details == null || string.IsNullOrWhiteSpace(details.Name))
+		if (details == null)
 		{
 			return;
+		}
+
+		if (string.IsNullOrWhiteSpace(details.Name))
+		{
+			throw new BusinessException(HRErrorCodes.FamilyMemberNameRequired);
 		}
 
 		if (details.Name.Length > 256)

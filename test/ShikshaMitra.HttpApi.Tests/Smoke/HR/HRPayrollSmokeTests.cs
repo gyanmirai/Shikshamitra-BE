@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Payroll.Settings;
-using ShikshaMitra.Infrastructure.Data;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
 using Xunit;
@@ -43,19 +42,8 @@ public class HRPayrollSmokeTests : ShikshaMitraSmokeTestBase
 	[SmokeFact]
 	public async Task Smoke_Unauthenticated_Request_Should_Return_401()
 	{
-		var plainClient = new System.Net.Http.HttpClient(
-			new System.Net.Http.HttpClientHandler
-			{
-				ServerCertificateCustomValidationCallback =
-					System.Net.Http.HttpClientHandler.DangerousAcceptAnyServerCertificateValidator
-			})
-		{
-			BaseAddress = Client.BaseAddress
-		};
-
-		var response = await plainClient.GetAsync($"{EarningComponentsUrl}?page=1&pageSize=5");
+		using var response = await Client.GetAsync($"{EarningComponentsUrl}?page=1&pageSize=5");
 
 		response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
-		plainClient.Dispose();
 	}
 }

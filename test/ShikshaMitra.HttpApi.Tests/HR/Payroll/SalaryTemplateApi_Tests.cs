@@ -98,8 +98,7 @@ public class SalaryTemplateApi_Tests : ShikshaMitraApiTestBase
 			FormulaType = "PERCENTAGE_OF_COMPONENT", Value = 10m, BasisComponentId = earnings[1].ComponentId, DisplayOrder = 2
 		});
 		var response = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
-		response.IsSuccessStatusCode.ShouldBeFalse(await response.Content.ReadAsStringAsync());
-		(await response.Content.ReadAsStringAsync()).ShouldContain("HR:Payroll:SalaryTemplateDependencyCycle");
+		await response.ShouldRejectAsync("HR:Payroll:SalaryTemplateDependencyCycle");
 	}
 
 	[Fact]

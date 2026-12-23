@@ -62,6 +62,7 @@ public class EmployeeApplicationController(IEmployeeApplicationAppService appSer
 	}
 
 	[HttpPost("{id:guid}/regenerate-link")]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.View)]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeOnboarding.Edit)]
 	[ProducesResponseType(typeof(EmployeeApplicationInviteDto), StatusCodes.Status200OK)]
 	public async Task<EmployeeApplicationInviteDto> RegenerateLinkAsync([FromRoute, Required] Guid id)

@@ -142,7 +142,7 @@ public class TakeAttendanceSaveEntryDtoValidator : AbstractValidator<TakeAttenda
 	public TakeAttendanceSaveEntryDtoValidator()
 	{
 		RuleFor(x => x.EmployeeId).NotEmpty();
-		RuleFor(x => x.StatusWire).NotEmpty().MaximumLength(20).When(x => x.HasStatusWire);
+		RuleFor(x => x.StatusWire).NotEmpty().MaximumLength(20).When(x => x.HasStatusWire || !x.HasPunchEdit);
 		RuleFor(x => x.InTime).MaximumLength(40);
 		RuleFor(x => x.OutTime).MaximumLength(40);
 		RuleFor(x => x.Remarks).MaximumLength(500);

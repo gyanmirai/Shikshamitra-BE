@@ -8,6 +8,9 @@ namespace ShikshaMitra.HR.Employees.WorkExperienceContracts;
 
 public class WorkExperienceContract
 {
+	// Read-only context for reviewing a legacy address before saving structured fields.
+	public string? OriginalAddress { get; init; }
+
 	public Guid? Id { get; set; }
 
 	public string? MediumStageName { get; set; }

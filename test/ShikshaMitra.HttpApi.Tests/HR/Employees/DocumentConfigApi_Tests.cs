@@ -4,7 +4,6 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Threading.Tasks;
 using ShikshaMitra.HR.Employees.Settings;
 using ShikshaMitra.Infrastructure.Traits;
@@ -105,9 +104,7 @@ public class DocumentConfigApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -119,17 +116,7 @@ public class DocumentConfigApi_Tests : ShikshaMitraApiTestBase
 		firstCreate.StatusCode.ShouldBe(HttpStatusCode.Created);
 
 		var duplicateCreate = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
-		duplicateCreate.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
-		if (duplicateCreate.StatusCode != HttpStatusCode.BadRequest)
-		{
-			return;
-		}
-
-		var json = await duplicateCreate.Content.ReadAsStringAsync();
-		using var document = JsonDocument.Parse(json);
-		var code = document.RootElement.GetProperty("errorCode").GetString();
-		code.ShouldNotBe("VALIDATION_ERROR");
-		code.ShouldBe("HR:Employee:010026");
+		await duplicateCreate.ShouldRejectAsync("HR:Employee:010026");
 	}
 
 	#endregion
@@ -140,6 +127,7 @@ public class DocumentConfigApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Extended)]
 	public async Task Should_Reject_Title_With_Numbers_Or_SpecialChars()
 	{
+		var count = await DocumentCountAsync();
 		var request = new DocumentRequest
 		{
 			Title = "Invalid123!@#",
@@ -149,15 +137,21 @@ public class DocumentConfigApi_Tests : ShikshaMitraApiTestBase
 
 		var response = await Client.PostAsJsonAsync(BaseUrl, request, JsonOptions);
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.BadRequest,
-			HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("title");
+		(await DocumentCountAsync()).ShouldBe(count);
+	}
+
+	private async Task<int> DocumentCountAsync()
+	{
+		var list = await Client.GetFromJsonAsync<DocumentListResponse>($"{BaseUrl}?page=1&pageSize=1", JsonOptions);
+		return list!.TotalCount;
 	}
 
 	[Fact]
 	[TestTier(TestTraits.Tiers.Extended)]
 	public async Task Should_Reject_DocumentSize_Out_Of_Range()
 	{
+		var count = await DocumentCountAsync();
 		var requestZero = new DocumentRequest
 		{
 			Title = "Valid Title",
@@ -165,7 +159,7 @@ public class DocumentConfigApi_Tests : ShikshaMitraApiTestBase
 			DocumentTypes = new List<int> { 1 },
 		};
 		var r1 = await Client.PostAsJsonAsync(BaseUrl, requestZero, JsonOptions);
-		r1.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await r1.ShouldRejectFieldsAsync("documentSize");
 
 		var requestOverMax = new DocumentRequest
 		{
@@ -174,7 +168,15 @@ public class DocumentConfigApi_Tests : ShikshaMitraApiTestBase
 			DocumentTypes = new List<int> { 1 },
 		};
 		var r2 = await Client.PostAsJsonAsync(BaseUrl, requestOverMax, JsonOptions);
-		r2.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await r2.ShouldRejectFieldsAsync("documentSize");
+		(await DocumentCountAsync()).ShouldBe(count);
+		foreach (var size in new[] { 1, 20 })
+		{
+			var valid = BuildDocumentRequest();
+			valid.DocumentSize = size;
+			using var result = await Client.PostAsJsonAsync(BaseUrl, valid, JsonOptions);
+			result.StatusCode.ShouldBe(HttpStatusCode.Created);
+		}
 	}
 
 	[Fact]
@@ -214,9 +216,11 @@ public class DocumentConfigApi_Tests : ShikshaMitraApiTestBase
 		deleteResponse.StatusCode.ShouldBe(HttpStatusCode.NoContent);
 
 		var goneResponse = await Client.GetAsync($"{BaseUrl}/{created.Id}");
-		goneResponse.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError);
+		goneResponse.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		using var recreated = await Client.PostAsJsonAsync(BaseUrl, updateRequest, JsonOptions);
+		recreated.StatusCode.ShouldBe(HttpStatusCode.Created);
+		var replacement = await recreated.Content.ReadFromJsonAsync<DocumentCreateResponse>(JsonOptions);
+		replacement!.Id.ShouldNotBe(created.Id);
 	}
 
 	#endregion

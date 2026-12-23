@@ -6,7 +6,6 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 internal static class AttendanceImportCellParser
 {
-	private static readonly TimeZoneInfo DefaultImportTimeZone = TimeZoneInfo.Local;
 	private static readonly string[] SupportedDateFormats =
 	[
 		"dd-MM-yyyy",
@@ -37,17 +36,19 @@ internal static class AttendanceImportCellParser
 		}
 	}
 
-	public static bool TryParseTime(object? value, out TimeSpan time)
+	public static bool TryParseTime(object? value, DateOnly? attendanceDate, out TimeSpan time)
 	{
 		switch (value)
 		{
 			case null:
 				time = default;
 				return false;
-			case TimeSpan timeSpan:
+			case TimeSpan timeSpan when IsClock(timeSpan):
 				time = timeSpan;
 				return true;
-			case DateTime dateTime:
+			// A native Excel time-only cell may arrive as a date with a zero serial day.
+			case DateTime dateTime when dateTime.Date == DateTime.FromOADate(0) ||
+				DateOnly.FromDateTime(dateTime) == attendanceDate:
 				time = dateTime.TimeOfDay;
 				return true;
 			case string stringValue when string.IsNullOrWhiteSpace(stringValue):
@@ -60,6 +61,8 @@ internal static class AttendanceImportCellParser
 				return false;
 		}
 	}
+
+	private static bool IsClock(TimeSpan time) => time >= TimeSpan.Zero && time < TimeSpan.FromDays(1);
 
 	public static bool TryParseStatus(string input, out EmployeeAttendanceStatusType status)
 	{
@@ -91,9 +94,7 @@ internal static class AttendanceImportCellParser
 
 	public static DateTimeOffset CombineDateAndTime(DateOnly attendanceDate, TimeSpan time)
 	{
-		var localDateTime = attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(time), DateTimeKind.Unspecified);
-		var offset = DefaultImportTimeZone.GetUtcOffset(localDateTime);
-		return new DateTimeOffset(localDateTime, offset);
+		return new DateTimeOffset(attendanceDate.ToDateTime(TimeOnly.FromTimeSpan(time)), TimeSpan.Zero);
 	}
 
 	private static bool TryParseTimeString(string value, out TimeSpan time)
@@ -110,7 +111,7 @@ internal static class AttendanceImportCellParser
 			return true;
 		}
 
-		if (TimeSpan.TryParse(normalized, CultureInfo.InvariantCulture, out var parsedTimeSpan))
+		if (TimeSpan.TryParse(normalized, CultureInfo.InvariantCulture, out var parsedTimeSpan) && IsClock(parsedTimeSpan))
 		{
 			time = parsedTimeSpan;
 			return true;

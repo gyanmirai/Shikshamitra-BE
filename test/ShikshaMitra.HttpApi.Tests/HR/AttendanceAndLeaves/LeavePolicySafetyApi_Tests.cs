@@ -179,12 +179,13 @@ public partial class LeavePolicySafetyApi_Tests(HrOperationalTableApiTestFactory
 	public async Task Foreign_Tenant_Cannot_Read_Or_Archive_A_Known_Policy_Id()
 	{
 		var (_, policy) = await CreateFixtureAsync();
-		using var client = Restricted("View");
-		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await client.GetAsync($"{Root}/{policy.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
-		using var writer = Restricted("Delete");
-		writer.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
-		(await writer.DeleteAsync($"{Root}/{policy.Id}")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		using var foreign = await Factory.CreateOtherSchoolAdminAsync();
+		using var read = await foreign.GetAsync($"{Root}/{policy.Id}");
+		read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		await read.ShouldDenyWithoutDataAsync(policy.PolicyTitle);
+		using var archive = await foreign.DeleteAsync($"{Root}/{policy.Id}");
+		archive.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+		await archive.ShouldDenyWithoutDataAsync(policy.PolicyTitle);
 		(await Client.GetFromJsonAsync<LeavePolicyDetailResponse>($"{Root}/{policy.Id}", JsonOptions))!.Status.ShouldBe("Active");
 	}
 

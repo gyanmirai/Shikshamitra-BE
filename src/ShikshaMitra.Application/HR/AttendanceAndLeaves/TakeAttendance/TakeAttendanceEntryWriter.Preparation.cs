@@ -88,7 +88,8 @@ public partial class TakeAttendanceEntryWriter
 				}
 				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
 					desired.TimeIn, desired.TimeOut,
-					status, parsedEntry.MonthContext, schoolLocalDeparture: desired.SchoolLocalTimeOut,
+					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
+					schoolLocalDeparture: desired.SchoolLocalTimeOut,
 					canonicalElapsed: desired.ResolvedPunchOutUtc - desired.ResolvedPunchInUtc);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;
@@ -131,7 +132,8 @@ public partial class TakeAttendanceEntryWriter
 			{
 				var evaluation = await workedTimeEvaluator.EvaluateAsync(employee, dateOnly,
 					desired.TimeIn, desired.TimeOut,
-					status, parsedEntry.MonthContext, schoolLocalDeparture: desired.SchoolLocalTimeOut,
+					status, parsedEntry.MonthContext, schoolLocalArrival: desired.SchoolLocalTimeIn,
+					schoolLocalDeparture: desired.SchoolLocalTimeOut,
 					canonicalElapsed: desired.ResolvedPunchOutUtc - desired.ResolvedPunchInUtc);
 				status = evaluation.Status;
 				warnings = evaluation.Warnings;

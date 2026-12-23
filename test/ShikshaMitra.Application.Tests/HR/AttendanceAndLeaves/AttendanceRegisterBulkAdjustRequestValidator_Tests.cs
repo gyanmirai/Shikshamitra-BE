@@ -18,7 +18,22 @@ public class AttendanceRegisterBulkAdjustRequestValidator_Tests
 		var input = new AttendanceRegisterBulkAdjustRequest
 		{
 			AttendanceIds = hasAttendanceIds ? [Guid.NewGuid()] : [],
-			EmployeeDates = hasEmployeeDates ? [ValidEmployeeDate()] : []
+			EmployeeDates = hasEmployeeDates ? [ValidEmployeeDate()] : [],
+			StatusWire = "PRESENT"
+		};
+
+		_validator.Validate(input).IsValid.ShouldBeTrue();
+	}
+
+	[Fact]
+	public void Should_Allow_Keeping_Both_Punches_Without_Overwriting_Status()
+	{
+		var input = new AttendanceRegisterBulkAdjustRequest
+		{
+			AttendanceIds = [Guid.NewGuid()],
+			InPunchEdit = new() { Operation = "keep" },
+			OutPunchEdit = new() { Operation = "keep" },
+			Remarks = "Corrected note"
 		};
 
 		_validator.Validate(input).IsValid.ShouldBeTrue();

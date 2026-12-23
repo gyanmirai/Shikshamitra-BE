@@ -128,8 +128,10 @@ public class LeavePolicyApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Set_Default_Leave_Policy_And_Clear_Previous_Default()
 	{
-		var first = await CreateLeavePolicyAsync($"Default-A-{Guid.NewGuid():N}");
-		var second = await CreateLeavePolicyAsync($"Default-B-{Guid.NewGuid():N}");
+		var marker = $"Default-{Guid.NewGuid():N}";
+		var first = await CreateLeavePolicyAsync($"{marker}-A");
+		var second = await CreateLeavePolicyAsync($"{marker}-B");
+		var query = $"{LeavePoliciesUrl}?academicYearId={AcademicYearId}&pageSize=1&search={marker}";
 
 		await ReviewAsync(first, "set-default");
 		var firstDefaultResponse = await Client.PatchAsync($"{LeavePoliciesUrl}/{first.Id}/set-default", null);
@@ -137,6 +139,9 @@ public class LeavePolicyApi_Tests : ShikshaMitraApiTestBase
 		var firstDefault = await firstDefaultResponse.Content.ReadFromJsonAsync<LeavePolicyDetailResponse>(JsonOptions);
 		firstDefault.ShouldNotBeNull();
 		firstDefault.IsDefault.ShouldBeTrue();
+		var initial = await Client.GetFromJsonAsync<LeavePolicyListResponse>(query, JsonOptions);
+		initial.ShouldNotBeNull();
+		initial.Items.Single().Id.ShouldBe(first.Id);
 
 		await ReviewAsync(second, "set-default");
 		var secondDefaultResponse = await Client.PatchAsync($"{LeavePoliciesUrl}/{second.Id}/set-default", null);
@@ -144,6 +149,16 @@ public class LeavePolicyApi_Tests : ShikshaMitraApiTestBase
 		var secondDefault = await secondDefaultResponse.Content.ReadFromJsonAsync<LeavePolicyDetailResponse>(JsonOptions);
 		secondDefault.ShouldNotBeNull();
 		secondDefault.IsDefault.ShouldBeTrue();
+		var choices = await Client.GetFromJsonAsync<LeavePolicyListResponse>(query, JsonOptions);
+		choices.ShouldNotBeNull();
+		choices.TotalCount.ShouldBe(2);
+		choices.Items.Single().Id.ShouldBe(second.Id);
+		var nextPage = await Client.GetFromJsonAsync<LeavePolicyListResponse>($"{query}&page=2", JsonOptions);
+		nextPage.ShouldNotBeNull();
+		nextPage.Items.Single().Id.ShouldBe(first.Id);
+		var management = await Client.GetFromJsonAsync<LeavePolicyListResponse>($"{query}&archivedOnly=false", JsonOptions);
+		management.ShouldNotBeNull();
+		management.Items.Single().Id.ShouldBe(first.Id);
 
 		var firstDetailResponse = await Client.GetAsync($"{LeavePoliciesUrl}/{first.Id}");
 		firstDetailResponse.StatusCode.ShouldBe(HttpStatusCode.OK);

@@ -26,9 +26,6 @@ public class HolidayTypeConfiguration : IEntityTypeConfiguration<HolidayType>
         builder.Property(x => x.Description)
             .HasMaxLength(500);
 
-        builder.HasIndex(x => new { x.Name, x.TenantId })
-            .IsUnique();
-
         builder.HasIndex(x => x.TenantId);
     }
 }

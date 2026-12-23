@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Holidays;
+using ShikshaMitra.Application.HR.Calendar.CalendarView;
 using ShikshaMitra.HR.Calendar;
 using ShikshaMitra.HR.Calendar.Holidays;
 using ShikshaMitra.HR.Calendar.HolidayTypes;
@@ -17,6 +18,7 @@ namespace ShikshaMitra.Application.HR.Calendar.Holidays;
 [RemoteService(false)]
 public class HolidayReadService(
 	IHolidayRepository holidayRepository,
+	CalendarViewVisibilityService visibility,
 	IHolidayTypeRepository holidayTypeRepository)
 	: ApplicationService, ITransientDependency
 {
@@ -31,6 +33,9 @@ public class HolidayReadService(
 			.WhereIf(input.FromDate.HasValue, x => x.StartDate >= input.FromDate!.Value)
 			.WhereIf(input.ToDate.HasValue, x => x.EndDate <= input.ToDate!.Value);
 
+		var audience = new CalendarAudienceReadScope(visibility, AsyncExecuter);
+		query = await audience.ApplyAsync(query, input.AcademicYearId,
+			h => new CalendarAudienceKey(h.Id, h.AcademicYearId, h.AudienceIds));
 		List<Holiday> items;
 		int totalCount;
 		if (input.Status.HasValue || string.Equals(input.Sorting, "status", StringComparison.OrdinalIgnoreCase))
@@ -42,7 +47,7 @@ public class HolidayReadService(
 			}
 
 			totalCount = filtered.Count;
-			items = ApplySorting(filtered, input.Sorting, today)
+			items = ApplySorting(filtered, input.Sorting, today).ThenBy(h => h.Id)
 				.Skip(input.SkipCount)
 				.Take(input.MaxResultCount)
 				.ToList();
@@ -51,11 +56,12 @@ public class HolidayReadService(
 		{
 			totalCount = await AsyncExecuter.CountAsync(query);
 			items = await AsyncExecuter.ToListAsync(
-				ApplySorting(query, input.Sorting)
+				ApplySorting(query, input.Sorting).ThenBy(h => h.Id)
 					.Skip(input.SkipCount)
 					.Take(input.MaxResultCount));
 		}
 
+		items.RemoveAll(h => !audience.CanView(h.AcademicYearId, h.AudienceIds));
 		var holidayDtos = ObjectMapper.Map<List<Holiday>, List<HolidayDto>>(items);
 		ApplyStatuses(items, holidayDtos, today);
 		await PopulateHolidayTypesAsync(holidayDtos);
@@ -66,26 +72,34 @@ public class HolidayReadService(
 	public Task<PagedResultDto<HolidayDto>> GetListByNameAsync(GetHolidayListRequestDto input) =>
 		GetListAsync(input);
 
-	public async Task<List<HolidayDto>> GetAllHolidaysAsync()
+	public Task<List<HolidayDto>> GetAllHolidaysAsync() => ReadHolidaysAsync(null);
+
+	internal async Task<Holiday> GetVisibleEntityAsync(Guid id)
 	{
-		var holidays = await holidayRepository.GetAllAsync();
-		var holidayDtos = ObjectMapper.Map<List<Holiday>, List<HolidayDto>>(holidays);
-		ApplyStatuses(holidays, holidayDtos);
-		return holidayDtos;
+		var entity = await holidayRepository.GetAsync(id);
+		await new CalendarAudienceReadScope(visibility, AsyncExecuter)
+			.EnsureVisibleAsync<Holiday>(id, entity.AcademicYearId, entity.AudienceIds);
+		return entity;
 	}
 
 	public async Task<HolidayDto> GetAsync(Guid id)
 	{
-		var entity = await holidayRepository.GetAsync(id);
+		var entity = await GetVisibleEntityAsync(id);
 		var holidayDto = ObjectMapper.Map<Holiday, HolidayDto>(entity);
 		holidayDto.Status = (int)entity.GetStatus(CurrentBusinessDate());
 		await PopulateHolidayTypeAsync(holidayDto);
 		return holidayDto;
 	}
 
-	public async Task<List<HolidayDto>> GetByTypeAsync(Guid typeId)
+	public Task<List<HolidayDto>> GetByTypeAsync(Guid typeId) => ReadHolidaysAsync(typeId);
+
+	private async Task<List<HolidayDto>> ReadHolidaysAsync(Guid? typeId)
 	{
-		var holidays = await holidayRepository.GetByTypeAsync(typeId);
+		var query = (await holidayRepository.GetQueryableAsync()).WhereIf(typeId.HasValue, x => x.HolidayTypeId == typeId);
+		var audience = new CalendarAudienceReadScope(visibility, AsyncExecuter);
+		query = await audience.ApplyAsync(query, null, h => new CalendarAudienceKey(h.Id, h.AcademicYearId, h.AudienceIds));
+		var holidays = await AsyncExecuter.ToListAsync(query);
+		holidays.RemoveAll(h => !audience.CanView(h.AcademicYearId, h.AudienceIds));
 		var holidayDtos = ObjectMapper.Map<List<Holiday>, List<HolidayDto>>(holidays);
 		ApplyStatuses(holidays, holidayDtos);
 		return holidayDtos;

@@ -40,10 +40,16 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Get_Employee_Payroll()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PayGet");
-
-		var response = await Client.GetAsync($"{BaseUrl}/{empId}/payroll");
-
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.OK, HttpStatusCode.NotFound, HttpStatusCode.InternalServerError);
+		var url = $"{BaseUrl}/{empId}/payroll";
+		var seed = BuildPayrollContract();
+		(await Client.PutAsJsonAsync(url, seed, JsonOptions)).EnsureSuccessStatusCode();
+		using var response = await Client.GetAsync(url);
+		response.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var payroll = await response.Content.ReadFromJsonAsync<EmployeePayrollResponse>(JsonOptions);
+		payroll.ShouldNotBeNull();
+		payroll.Id.ShouldBe(empId);
+		payroll.BankDetails!.AccountNumber.ShouldBe(seed.BankDetails!.AccountNumber);
+		payroll.SalaryDetails!.TotalWorkingHourPerMonth.ShouldBe(seed.SalaryDetails!.TotalWorkingHourPerMonth);
 	}
 
 	[Fact]
@@ -111,10 +117,7 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 	{
 		var response = await Client.GetAsync($"{BaseUrl}/{Guid.NewGuid()}/payroll");
 
-		response.StatusCode.ShouldBeOneOf(
-			HttpStatusCode.NotFound,
-			HttpStatusCode.InternalServerError,
-			HttpStatusCode.Forbidden);
+		response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
 	}
 
 	[Fact]
@@ -682,9 +685,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("SalaryDetails.TotalWorkingHourPerMonth");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -709,9 +713,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("BankDetails.BankName");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -736,9 +741,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("BankDetails.AccountHolderName");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -764,9 +770,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("BankDetails.IfscCode");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -792,9 +799,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("BankDetails.AccountNumber");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -818,9 +826,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("EarningComponents");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -844,9 +853,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("DeductionComponents");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -868,9 +878,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("EarningComponents[0].ComponentId");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -878,21 +889,28 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reject_Empty_PolicyOverride_AssignmentId_When_Disabling()
 	{
 		var empId = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PayEmptyOv");
+		var existing = await SeedDuplicateEmployeeOverridePoliciesAsync(empId);
 
 		var request = new PayrollContract
 		{
 			PolicyOverrideAction = "disable",
 			PolicyOverride = new EmployeePayrollPolicyOverrideContract
 			{
-				AcademicYearId = Guid.NewGuid(),
+				AcademicYearId = Factory.SeededAcademicYearId,
 				AssignmentId = Guid.Empty,
 				EffectiveFrom = DateTime.Today,
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectFieldsAsync("PolicyOverride.AssignmentId");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
+		using var scope = Factory.Services.CreateScope();
+		using var tenant = scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId));
+		var assignments = scope.ServiceProvider.GetRequiredService<IRepository<HrPolicyAssignment, Guid>>();
+		(await assignments.GetAsync(existing.SelectedAssignmentId)).IsActive.ShouldBeTrue();
+		(await assignments.GetAsync(existing.CompetingAssignmentId)).IsActive.ShouldBeTrue();
 	}
 
 	[Fact]
@@ -976,9 +994,10 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
+		var before = await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll");
 		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.InternalServerError);
+		await response.ShouldRejectAsync("HR:Employee:010215");
+		(await Client.GetStringAsync($"{BaseUrl}/{empId}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]
@@ -1228,18 +1247,16 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 		};
 
 		var putResponse = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/payroll", request, JsonOptions);
-		if (putResponse.StatusCode == HttpStatusCode.OK)
-		{
-			var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/payroll");
-			getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
-			var body = await getResponse.Content.ReadFromJsonAsync<EmployeePayrollResponse>(JsonOptions);
-			body.ShouldNotBeNull();
-			body.BankDetails.ShouldNotBeNull();
-			body.BankDetails.BankName.ShouldBe("ICICI Bank");
-			body.BankDetails.AccountNumber.ShouldBe("5555666677778888");
-			body.SalaryDetails.ShouldNotBeNull();
-			body.SalaryDetails.TotalWorkingHourPerMonth.ShouldBe(172m);
-		}
+		putResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/payroll");
+		getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var body = await getResponse.Content.ReadFromJsonAsync<EmployeePayrollResponse>(JsonOptions);
+		body.ShouldNotBeNull();
+		body.BankDetails.ShouldNotBeNull();
+		body.BankDetails.BankName.ShouldBe("ICICI Bank");
+		body.BankDetails.AccountNumber.ShouldBe("5555666677778888");
+		body.SalaryDetails.ShouldNotBeNull();
+		body.SalaryDetails.TotalWorkingHourPerMonth.ShouldBe(172m);
 	}
 
 	#endregion
@@ -1339,10 +1356,14 @@ public class EmployeePayrollApi_Tests : ShikshaMitraApiTestBase
 	public async Task ProfileDetailsPatch_Rejects_CrossTenant_Employee()
 	{
 		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "PatchTenant");
-		using var client = CreatePermissionClient(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit, ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add);
-		client.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, Guid.NewGuid().ToString());
+		var before = await Client.GetStringAsync($"{BaseUrl}/{id}/payroll");
+		using var client = await Factory.CreateOtherSchoolAdminAsync();
+		client.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, string.Join(",",
+			ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit,
+			ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.Add));
 		var response = await client.PatchAsJsonAsync($"{BaseUrl}/{id}/payroll/profile-details", new EmployeePayrollProfileDetailsPatch { AttendanceIntegration = new EmployeeAttendanceIntegration { PunchId = "TEST" } }, JsonOptions);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.Forbidden, HttpStatusCode.NotFound);
+		await response.ShouldDenyWithoutDataAsync("bankDetails");
+		(await Client.GetStringAsync($"{BaseUrl}/{id}/payroll")).ShouldBe(before);
 	}
 
 	[Fact]

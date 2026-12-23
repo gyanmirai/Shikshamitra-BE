@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
+using ShikshaMitra.Application.HR.Calendar.CalendarView;
 using ShikshaMitra.HR.Calendar.Events;
 using ShikshaMitra.HR.Calendar.EventTypes;
 using Volo.Abp.Application.Dtos;
@@ -18,6 +19,7 @@ namespace ShikshaMitra.Application.HR.Calendar.Events;
 public class EventReadService(
 	IEventRepository eventRepository,
 	IRepository<EventType, Guid> eventTypeRepository,
+	CalendarViewVisibilityService visibility,
 	IAsyncQueryableExecuter asyncExecuter)
 	: ApplicationService, ITransientDependency
 {
@@ -31,16 +33,29 @@ public class EventReadService(
 			.WhereIf(input.TypeId.HasValue, x => x.EventTypeId == input.TypeId)
 			.WhereIf(input.Mode.HasValue, x => (int)x.Mode == input.Mode);
 
-		if (input.FromDate.HasValue)
-		{
-			query = query.Where(x => (x.MeetingDate ?? x.EndDate ?? x.StartDate) >= input.FromDate);
-		}
+		if (input.FromDate is { } lower)
+			query = MeetingDateCandidates.OnOrAfter(query, lower);
 
-		if (input.ToDate.HasValue)
+		var audience = new CalendarAudienceReadScope(visibility, asyncExecuter);
+		query = await audience.ApplyAsync(query, input.AcademicYearId,
+			e => new CalendarAudienceKey(e.Id, e.AcademicYearId, e.AudienceIds));
+		if (input.FromDate.HasValue || input.ToDate.HasValue)
 		{
-			query = query.Where(x => (x.MeetingDate ?? x.StartDate) <= input.ToDate);
+			var from = input.FromDate is { } start ? DateOnly.FromDateTime(start.Date) : DateOnly.MinValue;
+			var to = input.ToDate is { } end ? DateOnly.FromDateTime(end.Date) : DateOnly.MaxValue;
+			var candidates = await asyncExecuter.ToListAsync(query.Select(e =>
+				new { e.Id, e.MeetingDate, e.StartDate, e.EndDate, Schedule = e.IsRecurring ? e.RecurrenceJson : null }));
+			var matching = candidates.Where(e =>
+			{
+				if (!e.MeetingDate.HasValue)
+					return (!input.FromDate.HasValue || (e.EndDate ?? e.StartDate) >= input.FromDate) &&
+						(!input.ToDate.HasValue || e.StartDate <= input.ToDate);
+				var first = DateOnly.FromDateTime(e.MeetingDate.Value.Date);
+				var schedule = MeetingRecurrence.Parse(e.Schedule, first, stored: true);
+				return schedule?.Overlaps(from, to) ?? (first >= from && first <= to);
+			}).Select(e => e.Id).ToArray();
+			query = query.Where(e => Enumerable.Contains(matching, e.Id));
 		}
-
 		List<Event> items;
 		int totalCount;
 		if (input.Status.HasValue || string.Equals(input.Sorting, "status", StringComparison.OrdinalIgnoreCase))
@@ -52,7 +67,7 @@ public class EventReadService(
 			}
 
 			totalCount = filtered.Count;
-			items = ApplySorting(filtered, input.Sorting, now)
+			items = ApplySorting(filtered, input.Sorting, now).ThenBy(e => e.Id)
 				.Skip(input.SkipCount)
 				.Take(input.MaxResultCount)
 				.ToList();
@@ -61,10 +76,11 @@ public class EventReadService(
 		{
 			totalCount = await asyncExecuter.CountAsync(query);
 			items = await asyncExecuter.ToListAsync(
-				ApplySorting(query, input.Sorting)
+				ApplySorting(query, input.Sorting).ThenBy(e => e.Id)
 					.Skip(input.SkipCount)
 					.Take(input.MaxResultCount));
 		}
+		items.RemoveAll(e => !audience.CanView(e.AcademicYearId, e.AudienceIds));
 		var eventDtos = ObjectMapper.Map<List<Event>, List<EventDto>>(items);
 		ApplyStatuses(items, eventDtos, now);
 
@@ -73,18 +89,17 @@ public class EventReadService(
 		return new PagedResultDto<EventDto>(totalCount, eventDtos);
 	}
 
-	public async Task<List<EventDto>> GetAllEventsAsync()
-	{
-		var events = await eventRepository.GetAllAsync();
-		var eventDtos = ObjectMapper.Map<List<Event>, List<EventDto>>(events);
-		ApplyStatuses(events, eventDtos);
-		return eventDtos;
-	}
+	public Task<List<EventDto>> GetAllEventsAsync() => ReadEventsAsync(null);
 
-	public async Task<List<EventDto>> GetByTypeAsync(Guid typeId)
+	public Task<List<EventDto>> GetByTypeAsync(Guid typeId) => ReadEventsAsync(typeId);
+
+	private async Task<List<EventDto>> ReadEventsAsync(Guid? typeId)
 	{
-		var query = (await eventRepository.GetQueryableAsync()).Where(x => x.EventTypeId == typeId);
+		var query = (await eventRepository.GetQueryableAsync()).WhereIf(typeId.HasValue, x => x.EventTypeId == typeId);
+		var audience = new CalendarAudienceReadScope(visibility, asyncExecuter);
+		query = await audience.ApplyAsync(query, null, e => new CalendarAudienceKey(e.Id, e.AcademicYearId, e.AudienceIds));
 		var events = await asyncExecuter.ToListAsync(query);
+		events.RemoveAll(e => !audience.CanView(e.AcademicYearId, e.AudienceIds));
 		var eventDtos = ObjectMapper.Map<List<Event>, List<EventDto>>(events);
 		ApplyStatuses(events, eventDtos);
 		return eventDtos;
@@ -93,9 +108,17 @@ public class EventReadService(
 	public Task<PagedResultDto<EventDto>> GetByStatusAsync(GetEventListRequestDto input) =>
 		GetListAsync(input);
 
-	public async Task<EventDto> GetAsync(Guid id)
+	internal async Task<Event> GetVisibleEntityAsync(Guid id)
 	{
 		var entity = await eventRepository.GetAsync(id);
+		await new CalendarAudienceReadScope(visibility, asyncExecuter)
+			.EnsureVisibleAsync<Event>(id, entity.AcademicYearId, entity.AudienceIds);
+		return entity;
+	}
+
+	public async Task<EventDto> GetAsync(Guid id)
+	{
+		var entity = await GetVisibleEntityAsync(id);
 		var eventDto = ObjectMapper.Map<Event, EventDto>(entity);
 		eventDto.Status = (int)entity.GetStatus(CurrentInstant());
 		await PopulateEventTypeAsync(eventDto);

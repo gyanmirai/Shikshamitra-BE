@@ -59,10 +59,12 @@ public partial class LeaveRequestActionWorkflow(
 			LeaveShiftCoverageService.Confirm(approvedWindow, input!, input?.ConfirmedDate);
 		}
 
+		await leaveValidationService.ValidateApprovalDatesAsync(leave);
+		var start = leave.StartDateOnly.ToDateTime(TimeOnly.MinValue);
 		var approvedLeaveUnits = await leaveWorkCalendarUnitService.CalculateUnitsAsync(
 			leave.EmployeeId,
-			leave.StartDate.DateTime,
-			leave.EndDate.DateTime,
+			start,
+			leave.EndDateOnly.ToDateTime(TimeOnly.MinValue),
 			leave.HalfDay,
 			leavePolicy.AcademicYearId);
 		await leaveValidationService.EnsureSufficientLeaveBalanceAsync(
@@ -70,7 +72,7 @@ public partial class LeaveRequestActionWorkflow(
 			leavePolicy,
 			leaveRule,
 			approvedLeaveUnits,
-			leave.StartDate.DateTime);
+			start);
 
 		await employeeLeaveManager.ApproveAsync(
 			leave,
@@ -123,8 +125,7 @@ public partial class LeaveRequestActionWorkflow(
 		await payrollFence.LockAsync();
 		var target = await employeeLeaveRepository.FindReadTargetAsync(leaveRequestId)
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);
-		if (target.IsMarked)
-			await shiftFence.LockAsync(target.EmployeeId);
+		await shiftFence.LockAsync(target.EmployeeId);
 
 		return await employeeLeaveRepository.FindWithoutDetailsAsync(leaveRequestId)
 			?? throw new EntityNotFoundException(typeof(EmployeeLeave), leaveRequestId);

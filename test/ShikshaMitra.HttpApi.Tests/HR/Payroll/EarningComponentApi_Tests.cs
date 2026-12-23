@@ -185,10 +185,7 @@ public class EarningComponentApi_Tests : ShikshaMitraApiTestBase
 			$"{BaseUrl}/{component.Id}/update-impact-preview",
 			input,
 			JsonOptions);
-		var body = await response.Content.ReadAsStringAsync();
-
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		body.ShouldContain(HRErrorCodes.PayrollComponentSelfReference);
+		await response.ShouldRejectAsync(HRErrorCodes.PayrollComponentSelfReference);
 	}
 
 	[Fact]
@@ -215,10 +212,7 @@ public class EarningComponentApi_Tests : ShikshaMitraApiTestBase
 			$"{BaseUrl}/{baseComponent.Id}/update-impact-preview",
 			input,
 			JsonOptions);
-		var body = await response.Content.ReadAsStringAsync();
-
-		response.IsSuccessStatusCode.ShouldBeFalse();
-		body.ShouldContain(HRErrorCodes.PayrollComponentDependencyCycle);
+		await response.ShouldRejectAsync(HRErrorCodes.PayrollComponentDependencyCycle);
 	}
 
 	[Fact]
@@ -235,7 +229,7 @@ public class EarningComponentApi_Tests : ShikshaMitraApiTestBase
 		};
 
 		var response = await Client.PostAsJsonAsync(BaseUrl, input, JsonOptions);
-		response.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
+		await response.ShouldRejectFieldsAsync("earningType");
 		response.Content.Headers.ContentType?.MediaType.ShouldBe("application/problem+json");
 		var json = await response.Content.ReadAsStringAsync();
 		using var document = JsonDocument.Parse(json);
@@ -249,15 +243,12 @@ public class EarningComponentApi_Tests : ShikshaMitraApiTestBase
 		root.TryGetProperty("detail", out _).ShouldBeTrue();
 		root.TryGetProperty("instance", out _).ShouldBeTrue();
 
-		if (response.StatusCode == HttpStatusCode.BadRequest)
-		{
-			root.TryGetProperty("errors", out var errors).ShouldBeTrue();
-			errors.ValueKind.ShouldBe(JsonValueKind.Object);
-			var keys = errors.EnumerateObject()
-				.Select(e => e.Name)
-				.ToList();
-			keys.Any(k => k.Contains("earningType", StringComparison.OrdinalIgnoreCase)).ShouldBeTrue();
-		}
+		root.TryGetProperty("errors", out var errors).ShouldBeTrue();
+		errors.ValueKind.ShouldBe(JsonValueKind.Object);
+		var keys = errors.EnumerateObject()
+			.Select(e => e.Name)
+			.ToList();
+		keys.Any(k => k.Contains("earningType", StringComparison.OrdinalIgnoreCase)).ShouldBeTrue();
 	}
 
 	[Fact]
@@ -344,7 +335,10 @@ public class EarningComponentApi_Tests : ShikshaMitraApiTestBase
 		};
 
 		var second = await Client.PostAsJsonAsync(BaseUrl, paddedDuplicate, JsonOptions);
-		second.StatusCode.ShouldBeOneOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden);
+		await second.ShouldRejectAsync("ShikshaMitra:EarningComponentNameAlreadyExists");
+		var page = await Client.GetFromJsonAsync<EarningComponentPaginatedResponseDto>(
+			$"{BaseUrl}?search={Uri.EscapeDataString(baseName)}", JsonOptions);
+		page!.Items.ShouldHaveSingleItem().EarningComponentName.ShouldBe(baseName);
 	}
 
 	[Fact]

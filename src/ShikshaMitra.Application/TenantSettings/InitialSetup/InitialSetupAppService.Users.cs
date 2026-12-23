@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
 using Volo.Abp;
 using Volo.Abp.Auditing;
 using Volo.Abp.Data;
@@ -33,7 +34,20 @@ public partial class InitialSetupAppService
 		progress = await EditableAsync(new SetupConcurrencyInput { ConcurrencyStamp = input.ConcurrencyStamp });
 		progress.SaveDraft(4, progress.DraftJson);
 		// The standard identity service owns role validation, credentials and exact Create enforcement.
-		var user = await identityUsers.CreateAsync(input);
+		IdentityUserDto user;
+		try
+		{
+			user = await identityUsers.CreateAsync(input);
+		}
+		catch (AbpIdentityResultException exception)
+		{
+			// Identity returns these as uncoded failures. Map only known duplicates after authorization.
+			if (exception.IdentityResult.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.DuplicateUserName)))
+				throw new BusinessException(InitialSetupErrorCodes.DuplicateUserName);
+			if (exception.IdentityResult.Errors.Any(error => error.Code == nameof(IdentityErrorDescriber.DuplicateEmail)))
+				throw new BusinessException(InitialSetupErrorCodes.DuplicateEmail);
+			throw;
+		}
 		completedRequests.Add(new SetupUserSummary { RequestId = input.RequestId, Id = user.Id, UserName = user.UserName, Email = user.Email });
 		progress.SetProperty("CreatedUsers", JsonSerializer.Serialize(completedRequests));
 		return await SaveAsync(progress);

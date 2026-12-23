@@ -20,7 +20,7 @@ public class HostAdministratorBootstrapper(
 	public async Task<IdentityUser> EnsureAsync()
 	{
 		using (currentTenant.Change(null))
-		using (var unit = unitOfWorkManager.Begin(requiresNew: true, isTransactional: true))
+		using (var unit = unitOfWorkManager.Begin(isTransactional: true))
 		{
 			var name = configuration["ShikshaMitra:HostAdmin:UserName"] ?? "admin";
 			var existing = await users.FindByNameAsync(name);

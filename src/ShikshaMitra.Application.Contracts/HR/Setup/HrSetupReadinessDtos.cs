@@ -11,6 +11,7 @@ public class HrSetupCheckDto
 	public string Step { get; set; } = string.Empty;
 	public string State { get; set; } = "missing";
 	public string Reason { get; set; } = string.Empty;
+	public string? Warning { get; set; }
 	public bool CanConfigure { get; set; }
 }
 

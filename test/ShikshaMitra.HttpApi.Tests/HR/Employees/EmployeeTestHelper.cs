@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using ShikshaMitra.Common;
@@ -54,12 +55,19 @@ public static class EmployeeTestHelper
 
 	private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
-	public static Guid DefaultRoleId { get; set; }
-	public static Guid DefaultShiftId { get; set; }
-	public static Guid DefaultAcademicYearId { get; set; }
-	public static Guid DefaultBoardId { get; set; }
-	public static Guid DefaultMediumId { get; set; }
-	public static Guid DefaultMediumStageId { get; set; }
+	// xUnit runs different factories concurrently. Keep each fixture's IDs in its own execution context.
+	private static readonly AsyncLocal<Guid> roleId = new();
+	public static Guid DefaultRoleId { get => roleId.Value; set => roleId.Value = value; }
+	private static readonly AsyncLocal<Guid> shiftId = new();
+	public static Guid DefaultShiftId { get => shiftId.Value; set => shiftId.Value = value; }
+	private static readonly AsyncLocal<Guid> academicYearId = new();
+	public static Guid DefaultAcademicYearId { get => academicYearId.Value; set => academicYearId.Value = value; }
+	private static readonly AsyncLocal<Guid> boardId = new();
+	public static Guid DefaultBoardId { get => boardId.Value; set => boardId.Value = value; }
+	private static readonly AsyncLocal<Guid> mediumId = new();
+	public static Guid DefaultMediumId { get => mediumId.Value; set => mediumId.Value = value; }
+	private static readonly AsyncLocal<Guid> mediumStageId = new();
+	public static Guid DefaultMediumStageId { get => mediumStageId.Value; set => mediumStageId.Value = value; }
 	public static DateOnly SchoolToday => DateOnly.FromDateTime(
 		TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata")));
 

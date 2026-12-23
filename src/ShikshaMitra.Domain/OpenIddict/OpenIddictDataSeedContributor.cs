@@ -34,8 +34,15 @@ public class OpenIddictDataSeedContributor(
 	[UnitOfWork]
 	public virtual async Task SeedAsync(DataSeedContext context)
 	{
+		if (!ShikshaMitraSeederContributor.IsSampleSchoolContext(context)) return;
 		await CreateScopesAsync();
-		await CreateApplicationsAsync();
+		await CreateApplicationsAsync(preserveExisting: false);
+	}
+
+	internal async Task BootstrapAsync()
+	{
+		await CreateScopesAsync();
+		await CreateApplicationsAsync(preserveExisting: true);
 	}
 
 	private async Task CreateScopesAsync()
@@ -51,7 +58,7 @@ public class OpenIddictDataSeedContributor(
 		}
 	}
 
-	private async Task CreateApplicationsAsync()
+	private async Task CreateApplicationsAsync(bool preserveExisting)
 	{
 		var commonScopes = new List<string>
 		{
@@ -72,6 +79,7 @@ public class OpenIddictDataSeedContributor(
 		{
 			string? consoleAndAngularClientRootUrl = configurationSection["ShikshaMitra_App:RootUrl"]?.TrimEnd('/');
 			await CreateApplicationAsync(
+				preserveExisting,
 				name: consoleAndAngularClientId!,
 				type: OpenIddictConstants.ClientTypes.Public,
 				consentType: OpenIddictConstants.ConsentTypes.Implicit,
@@ -97,6 +105,7 @@ public class OpenIddictDataSeedContributor(
 		if (!nextJsClientId.IsNullOrWhiteSpace())
 		{
 			await CreateApplicationAsync(
+				preserveExisting,
 				name: nextJsClientId!,
 				type: OpenIddictConstants.ClientTypes.Confidential,
 				consentType: OpenIddictConstants.ConsentTypes.Explicit,
@@ -124,6 +133,7 @@ public class OpenIddictDataSeedContributor(
 		{
 			string? reactClientRootUrl = configurationSection["ShikshaMitra_React_App:RootUrl"]?.TrimEnd('/');
 			await CreateApplicationAsync(
+				preserveExisting,
 				name: reactClinetId!,
 				type: OpenIddictConstants.ClientTypes.Public,
 				consentType: OpenIddictConstants.ConsentTypes.Implicit,
@@ -145,6 +155,7 @@ public class OpenIddictDataSeedContributor(
 		{
 			string? reactAzureClientRootUrl = configurationSection["ShikshaMitra_Azure_React_App:RootUrl"]?.TrimEnd('/');
 			await CreateApplicationAsync(
+				preserveExisting,
 				name: reactAzureClinetId!,
 				type: OpenIddictConstants.ClientTypes.Public,
 				consentType: OpenIddictConstants.ConsentTypes.Implicit,
@@ -168,6 +179,7 @@ public class OpenIddictDataSeedContributor(
 		{
 			string? flutterClientRootUrl = configurationSection["ShikshaMitra_Flutter_App:RootUrl"]?.TrimEnd('/');
 			await CreateApplicationAsync(
+				preserveExisting,
 				name: flutterClientId!,
 				type: OpenIddictConstants.ClientTypes.Public,
 				consentType: OpenIddictConstants.ConsentTypes.Implicit,
@@ -195,6 +207,7 @@ public class OpenIddictDataSeedContributor(
 			var swaggerRootUrl = configurationSection["ShikshaMitra_Swagger:RootUrl"]?.TrimEnd('/');
 
 			await CreateApplicationAsync(
+				preserveExisting,
 				name: swaggerClientId!,
 				type: OpenIddictConstants.ClientTypes.Public,
 				consentType: OpenIddictConstants.ConsentTypes.Implicit,
@@ -209,6 +222,7 @@ public class OpenIddictDataSeedContributor(
 	}
 
 	private async Task CreateApplicationAsync(
+		bool preserveExisting,
 		[NotNull] string name,
 		[NotNull] string type,
 		[NotNull] string consentType,
@@ -235,6 +249,7 @@ public class OpenIddictDataSeedContributor(
 		}
 
 		var client = await openIddictApplicationRepository.FindByClientIdAsync(name);
+		if (preserveExisting && client != null) return;
 
 		var application = new AbpApplicationDescriptor
 		{
@@ -376,11 +391,11 @@ public class OpenIddictDataSeedContributor(
 				if (application.RedirectUris.All(x => x != uri))
 				{
 					application.RedirectUris.Add(uri);
-					if (uri.ToString().Contains($"https://shikshamitra-dev.netlify.app/auth/openiddict"))
+					if (!preserveExisting && uri.AbsoluteUri == "https://shikshamitra-dev.netlify.app/auth/openiddict")
 					{
 						application.RedirectUris.Add(new Uri("http://localhost:3000/auth/openiddict"));
 					}
-					if (uri.ToString().Contains("stage-api.gyanmirai.in/swagger/oauth2-redirect.html"))
+					if (!preserveExisting && uri.AbsoluteUri == "https://stage-api.gyanmirai.in/swagger/oauth2-redirect.html")
 					{
 						application.RedirectUris.Add(new Uri("https://localhost:44332/swagger/oauth2-redirect.html"));
 					}
@@ -402,7 +417,7 @@ public class OpenIddictDataSeedContributor(
 				{
 					application.PostLogoutRedirectUris.Add(uri);
 
-					if (uri.ToString().Contains($"https://shikshamitra-dev.netlify.app/login"))
+					if (!preserveExisting && uri.AbsoluteUri == "https://shikshamitra-dev.netlify.app/login")
 					{
 						application.PostLogoutRedirectUris.Add(new Uri("http://localhost:3000/login"));
 					}

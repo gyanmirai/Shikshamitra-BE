@@ -731,7 +731,7 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	[TestTier(TestTraits.Tiers.Important)]
 	public async Task Should_Reject_Multi_Month_Import_File()
 	{
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportLogMultiMonth");
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "ImportLogMultiMonth", factory: Factory);
 		var fileName = $"mixed-{Guid.NewGuid():N}.csv";
 		using var upload = BuildCsvUploadWithFileName(fileName,
 			$"11-04-2026,{employee.EmployeeCode},09:00 AM,05:30 PM,,Regular shift,{employee.FullName},{employee.MobileNo}",
@@ -747,9 +747,9 @@ public class AttendanceImportLogsApi_Tests : ShikshaMitraApiTestBase
 	private async Task<PersonalInfoResponse> CreateImportEmployeeAsync(string name)
 	{
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
-			Client, name, dateOfJoining: ImportDate.ToDateTime(TimeOnly.MinValue));
+			Client, name, dateOfJoining: ImportDate.ToDateTime(TimeOnly.MinValue), factory: Factory);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
-		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, EmployeeTestHelper.DefaultShiftId, ImportDate);
+		await EmployeeTestHelper.SetWorkShiftForTestAsync(Factory, employee.Id, Factory.SeededShiftId, ImportDate);
 		return employee;
 	}
 

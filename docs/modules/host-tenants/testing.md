@@ -3,7 +3,7 @@ module: host-tenants
 domain: platform
 content_type: Reference
 status: canonical
-updated_on: 2026-10-08
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -16,12 +16,23 @@ TL;DR: validate authorization and access revocation with executable API/token te
 
 ```powershell
 dotnet build src/ShikshaMitra.HttpApi.Host --nologo --verbosity quiet -clp:ErrorsOnly
-dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~HostTenantApi_Tests|FullyQualifiedName~HostAdministratorBootstrapper_Tests|FullyQualifiedName~TenantAuthorizationApi_Tests"
+dotnet build src/ShikshaMitra.DbMigrator -c Release
+node scripts/tests/verify-bootstrap-configuration.mjs
+dotnet test test/ShikshaMitra.Domain.Tests --filter "FullyQualifiedName~MigrationSeedOptions_Tests"
+dotnet test test/ShikshaMitra.HttpApi.Tests --filter "FullyQualifiedName~HostInstallation_Tests|FullyQualifiedName~HostTenantApi_Tests|FullyQualifiedName~HostAdministratorBootstrapper_Tests|FullyQualifiedName~TenantAuthorizationApi_Tests"
 powershell -ExecutionPolicy Bypass -File scripts/docs/validate-docs.ps1 -Module host-tenants
 git diff --check
 ```
 
 ## Coverage
+
+`MigrationSeedOptions_Tests` exercises profile defaults, invalid input, Development restrictions and confidential client overrides.
+`HostInstallation_Tests` starts with an empty SQLite schema and checks disabled seeding, rollback, configured redirect URLs, grant preservation and repeated [host bootstrap](workflows.md#bootstrap).
+`verify-bootstrap-configuration.mjs` exercises the actual migrator configuration check with a deliberately unreachable loopback database.
+For the PostgreSQL check, use an empty disposable loopback database.
+Run the migrator with seeders disabled and confirm zero schools, users and OpenID clients.
+Run Minimal twice and verify one intended host account, the configured applications and no school or sample accounts.
+Authenticate the host, provision two schools and verify each administrator can sign in to its own school.
 
 `test/ShikshaMitra.HttpApi.Tests/TenantSettings/HostTenantApi_Tests.cs` exercises genuine/fabricated identity boundaries, exact grants, direct application calls, password validation rollback, native password/refresh grants, audit and warmed-cache revocation.
 `test/ShikshaMitra.HttpApi.Tests/TenantSettings/TenantAuthorizationApi_Tests.cs` preserves school own-tenant reads and denies cross-tenant operations.

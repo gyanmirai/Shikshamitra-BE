@@ -1,6 +1,13 @@
 {
     "Culture": "en",
     "Texts": {
+        "Communication:InvalidFamilyRequest": "Check the required information and try again.",
+        "Communication:InvalidSuggestion": "Choose a valid school or class suggestion scope.",
+        "Communication:InvalidAppointment": "Choose a valid future appointment date and duration.",
+        "Communication:AppointmentFinal": "This appointment has already been decided or cancelled.",
+        "Communication:AppointmentOverlap": "The teacher already has an approved appointment during this period.",
+        "Communication:ConflictingRequest": "This request identifier has already been submitted with different information.",
+        "Permission:Communication.FamilySuggestions.View": "View school-wide family suggestions",
         "Communication:InvalidSchoolSchedule": "{Reason}",
         "CommunicationSettings:InvalidName": "Use 3 to 80 letters, numbers, or spaces and start with a letter.",
         "CommunicationSettings:InvalidProviderName": "Use 3 to 120 letters, numbers, or spaces for the provider name.",

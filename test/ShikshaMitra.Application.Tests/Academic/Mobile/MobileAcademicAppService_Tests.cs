@@ -183,6 +183,35 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	});
 
 	[Fact]
+	public Task Syllabus_progress_uses_planning_for_the_students_year_and_division() => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
+		var original = await GetRequiredService<IRepository<AssignedSubjectChapter, Guid>>().GetAsync(f.ChapterId);
+		var second = await Insert(new AssignedSubjectChapter(Guid.NewGuid(), original.AssignedSubjectId, 2, "Grammar", DateTime.Today, DateTime.Today.AddDays(1))
+			{ AssignedSubjectId = original.AssignedSubjectId, TenantId = tenantId, PublishStatus = "Published", Visibility = "All" });
+		var teacher = Guid.NewGuid();
+		var divisionId = f.Enrollment.DivisionId!.Value;
+		var standardId = f.Enrollment.StandardId!.Value;
+		var plan = await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, original.Id, DateTime.Today, "Reading", 80));
+		var diary = new TeacherDiary(Guid.NewGuid(), tenantId, plan.Id, teacher, DateTime.Today);
+		diary.Update(DateTime.Today, true, null, null, 100, null, null, null, null, false, null, null, null, null, null, null, null, null, null, false, null, null);
+		diary.Submit();
+		await Insert(diary);
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today, "Grammar", 45));
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, Guid.NewGuid(), f.SubjectId, second.Id, DateTime.Today.AddDays(1), "Other division", 90));
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, Guid.NewGuid(), teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today.AddDays(2), "Other year", 75));
+		var service = GetRequiredService<IMobileSyllabusAppService>();
+		var input = new MobileListInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
+		var page = await service.GetChaptersAsync(f.SubjectId, input);
+		page.Items.Select(c => c.ProgressPercentage).ShouldBe(new[] { 100, 45 });
+		page.Items.Select(c => c.CoverageStatus).ShouldBe(new[] { "completed", "inProgress" });
+		page.Summary.ShouldBe(new MobileChapterSummaryDto(2, 1, 1, 0, 72));
+		(await service.GetDashboardAsync(input)).Subjects.Single().CoveragePercentage.ShouldBe(72);
+		(await service.GetChapterAsync(second.Id, input)).ProgressPercentage.ShouldBe(45);
+	});
+
+	[Fact]
 	public Task Syllabus_summary_counts_all_visible_chapters_before_search_and_pagination() => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
@@ -328,24 +357,35 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 		await Should.ThrowAsync<BusinessException>(() => service.SaveAsync(f.Assignment.Id, input, false, true));
 	});
 
-	[Fact]
-	public Task Unpublished_and_withheld_results_never_expose_marks_or_report_cards() => WithUnitOfWorkAsync(async () =>
+	[Theory]
+	[InlineData(20, 18, "A+")]
+	[InlineData(100, 33, "D")]
+	public Task Unpublished_and_withheld_results_never_expose_marks_or_report_cards(double total, double obtained, string grade) => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
 		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
 		f.Enrollment.ConfirmAdmissionEffectiveDate(f.Year.StartDate);
 		await GetRequiredService<IRepository<StudentEnrollment, Guid>>().UpdateAsync(f.Enrollment, true);
+		var paper = f.Exam.ExamSubjects.Single();
+		paper.UpdateSchedule(paper.ExamDate, paper.StartTime, paper.EndTime, total, total * 0.33, paper.Notes);
+		await GetRequiredService<IRepository<Exam, Guid>>().UpdateAsync(f.Exam, true);
 		var header = await Insert(new ExamResultHeader(Guid.NewGuid(), f.Exam.Id, f.Enrollment.DivisionId!.Value, f.User.Id, tenantId));
-		var detail = await Insert(new ExamResultDetail(Guid.NewGuid(), header.Id, f.Exam.Id, f.Student.Id, f.Enrollment.DivisionId.Value, 20, 18, 90, "A", 1, 1, ExamStudentResultStatus.Pass, tenantId));
+		var detail = await Insert(new ExamResultDetail(Guid.NewGuid(), header.Id, f.Exam.Id, f.Student.Id, f.Enrollment.DivisionId.Value, total, obtained, obtained / total * 100, grade, 1, 1, ExamStudentResultStatus.Pass, tenantId));
 		var service = GetRequiredService<IMobileResultAppService>();
 		var input = new MobileAcademicInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
 		(await service.GetAsync(f.Exam.Id, input)).OverallObtained.ShouldBeNull();
-		var mark = new ExamMark(Guid.NewGuid(), f.Exam.Id, f.Student.Id, f.SubjectId, f.Enrollment.DivisionId.Value, 18, false, tenantId: tenantId);
+		var mark = new ExamMark(Guid.NewGuid(), f.Exam.Id, f.Student.Id, f.SubjectId, f.Enrollment.DivisionId.Value, obtained, false, tenantId: tenantId);
 		mark.Publish();
 		await Insert(mark);
 		header.Publish(f.User.Id); await GetRequiredService<IRepository<ExamResultHeader, Guid>>().UpdateAsync(header, true);
 		(await service.GetAsync(header.Id, input)).OverallObtained.ShouldBe(18);
 		(await service.GetSubjectAsync(header.Id, f.SubjectId, input)).Grade.ShouldBe("A+");
+		var result = await service.GetAsync(header.Id, input);
+		result.OverallObtained.ShouldBe(obtained);
+		result.Subjects.Single().Grade.ShouldBe(grade);
+		(await service.GetSubjectAsync(header.Id, f.SubjectId, input)).Grade.ShouldBe(grade);
+		var history = await service.GetListAsync(new() { StudentId = input.StudentId, AcademicYearId = input.AcademicYearId, SubjectId = f.SubjectId });
+		history.Items.Single().Subjects.Single().Grade.ShouldBe(grade);
 		QuestPDF.Settings.License = QuestPDF.Infrastructure.LicenseType.Community;
 		var report = await service.DownloadReportCardAsync(header.Id, input);
 		report.ContentType.ShouldBe("application/pdf");

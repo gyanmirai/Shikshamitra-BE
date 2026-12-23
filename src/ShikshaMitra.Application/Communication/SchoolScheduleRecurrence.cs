@@ -169,7 +169,7 @@ internal static class SchoolScheduleRecurrence
 
 	private static DateTime AsLocal(DateTime time) => DateTime.SpecifyKind(time, DateTimeKind.Unspecified);
 
-	private static DateTimeOffset Offset(DateTime local, TimeZoneInfo zone)
+	internal static DateTimeOffset Offset(DateTime local, TimeZoneInfo zone)
 	{
 		local = AsLocal(local);
 		// Advance across a daylight-saving gap for a later occurrence.

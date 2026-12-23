@@ -23,6 +23,7 @@ using ShikshaMitra.TenantSettings.EducationBoards;
 using ShikshaMitra.TenantSettings.EducationMediums;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
+using Volo.Abp.Identity;
 using Volo.Abp.MultiTenancy;
 using Volo.Abp.Uow;
 using Xunit;
@@ -270,6 +271,80 @@ public partial class NotificationSelfApi_Tests
 		var marked = await read.Content.ReadFromJsonAsync<JsonElement>();
 		marked.GetProperty("announcementPriority").GetString().ShouldBe("Critical");
 		marked.GetProperty("category").GetString().ShouldBe(NotificationInboxItem.AnnouncementSource);
+		using var acknowledgement = await client.PostAsync($"{Route}/inbox/{criticalId}/acknowledge", null);
+		acknowledgement.EnsureSuccessStatusCode();
+		var category = NotificationInboxItem.AnnouncementSource;
+		var history = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox?category={category}&maxResultCount=1");
+		history.GetProperty("totalCount").GetInt64().ShouldBe(3);
+		var pendingUrl = $"{Route}/inbox?category={category}&excludeAcknowledgedAnnouncements=true&maxResultCount=1";
+		var first = await client.GetFromJsonAsync<JsonElement>(pendingUrl);
+		var second = await client.GetFromJsonAsync<JsonElement>($"{pendingUrl}&skipCount=1");
+		first.GetProperty("totalCount").GetInt64().ShouldBe(2);
+		second.GetProperty("totalCount").GetInt64().ShouldBe(2);
+		var pendingIds = new[] { first, second }.SelectMany(page => page.GetProperty("items").EnumerateArray())
+			.Select(item => item.GetProperty("id").GetGuid()).ToArray();
+		pendingIds.Order().ShouldBe(priorities.Keys.Where(id => id != criticalId).Order());
+		var mixed = await client.GetFromJsonAsync<JsonElement>($"{Route}/inbox?excludeAcknowledgedAnnouncements=true");
+		mixed.GetProperty("totalCount").GetInt64().ShouldBe(3);
+		mixed.GetProperty("items").EnumerateArray().Any(item => item.GetProperty("id").GetGuid() == reportId).ShouldBeTrue();
+	}
+
+	[Fact]
+	public async Task Parent_And_Student_Keep_Independent_Announcement_Receipts_And_History()
+	{
+		await EnsureDefaultTestUserHasTenantWideScopeAsync();
+		var guardian = await CreatePersonalUserAsync();
+		var studentAccount = await CreatePersonalUserAsync();
+		var student = await SeedLinkedStudentAsync(guardian, "guardian", "mother");
+		var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+		var campaignId = Guid.NewGuid();
+		var parentInboxId = Guid.NewGuid();
+		var studentInboxId = Guid.NewGuid();
+		using (var scope = Factory.Services.CreateScope())
+		{
+			var services = scope.ServiceProvider;
+			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
+			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
+			foreach (var user in await db.Set<IdentityUser>().Where(user => user.Id == guardian || user.Id == studentAccount).ToListAsync())
+				user.SetEmailConfirmed(true);
+			db.Add(new StudentPortalAccountLink(Guid.NewGuid(), tenantId, student, studentAccount, "student", "self",
+				Guid.Parse(TestAuthHandler.TestUserId)));
+			db.Add(new CommunicationCampaign(campaignId, tenantId)
+			{
+				AcademicYearId = Factory.SeededAcademicYearId, CampaignType = "Announcement", Title = "Family receipts",
+				PublishedAt = DateTimeOffset.UtcNow, Status = CommunicationCampaignStatus.Sent,
+				RecipientCount = 2, RequiresAcknowledgement = true
+			});
+			db.Add(NotificationInboxItem.ForAnnouncement(parentInboxId, tenantId, guardian, campaignId, "Parent notice", "Parent message", student, "guardian"));
+			db.Add(NotificationInboxItem.ForAnnouncement(studentInboxId, tenantId, studentAccount, campaignId, "Student notice", "Student message", student, "student"));
+			await unit.CompleteAsync();
+		}
+
+		using var parent = CreateClientAs(guardian);
+		using var learner = CreateClientAs(studentAccount);
+		var historyUrl = $"{Route}/inbox?category={NotificationInboxItem.AnnouncementSource}";
+		var pendingUrl = $"{historyUrl}&excludeAcknowledgedAnnouncements=true";
+		(await parent.GetFromJsonAsync<JsonElement>(pendingUrl)).GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(parentInboxId);
+		(await learner.GetFromJsonAsync<JsonElement>(pendingUrl)).GetProperty("items").EnumerateArray().Single().GetProperty("id").GetGuid().ShouldBe(studentInboxId);
+		using var parentRead = await parent.PostAsync($"{Route}/inbox/{parentInboxId}/read", null);
+		parentRead.EnsureSuccessStatusCode();
+		(await parentRead.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("acknowledgedAt").ValueKind.ShouldBe(JsonValueKind.Null);
+		using var acknowledge = await parent.PostAsync($"{Route}/inbox/{parentInboxId}/acknowledge", null);
+		acknowledge.EnsureSuccessStatusCode();
+		var timestamp = (await acknowledge.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("acknowledgedAt").GetString();
+		using var retry = await parent.PostAsync($"{Route}/inbox/{parentInboxId}/acknowledge", null);
+		retry.EnsureSuccessStatusCode();
+		(await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("acknowledgedAt").GetString().ShouldBe(timestamp);
+		(await parent.GetFromJsonAsync<JsonElement>(pendingUrl)).GetProperty("totalCount").GetInt64().ShouldBe(0);
+		(await parent.GetFromJsonAsync<JsonElement>(historyUrl)).GetProperty("items").EnumerateArray().Single().GetProperty("acknowledgedAt").GetString().ShouldBe(timestamp);
+		(await learner.GetFromJsonAsync<JsonElement>(pendingUrl)).GetProperty("items").EnumerateArray().Single().GetProperty("acknowledgedAt").ValueKind.ShouldBe(JsonValueKind.Null);
+		using var studentAck = await learner.PostAsync($"{Route}/inbox/{studentInboxId}/acknowledge", null);
+		studentAck.EnsureSuccessStatusCode();
+		var detail = await GetAndReadAsync<CommunicationCampaignDto>($"/api/announcements/{campaignId}?academicYearId={Factory.SeededAcademicYearId}");
+		detail.AnnouncementReceiptSummary!.InAppSentCount.ShouldBe(2);
+		detail.AnnouncementReceiptSummary.ReadCount.ShouldBe(2);
+		detail.AnnouncementReceiptSummary.AcknowledgedCount.ShouldBe(2);
 	}
 
 	[Fact]

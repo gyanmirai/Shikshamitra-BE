@@ -170,7 +170,7 @@ public sealed class SchoolScheduleNotificationSource(IRepository<SchoolSchedule,
 		foreach (var person in (notice.People ?? state.AudienceFor(notice.Key)).DistinctBy(item => item.UserId))
 		{
 			if (person.UserId is not { } userId) continue;
-			if (person.PortalStudentId is not null && !SchoolScheduleAccounts.Includes(person, userId, await accounts.GetCurrentLinksAsync(userId))) continue;
+			if (SchoolScheduleAccounts.Associations(person).Any() && !SchoolScheduleAccounts.Includes(person, userId, await accounts.GetCurrentLinksAsync(userId))) continue;
 			result.Add(Recipient(userId));
 		}
 		return result;

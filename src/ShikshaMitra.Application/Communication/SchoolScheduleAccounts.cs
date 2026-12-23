@@ -86,8 +86,19 @@ public class SchoolScheduleAccounts(IRepository<StudentPortalAccountLink, Guid> 
 		return result;
 	}
 
+	internal static IEnumerable<SchoolSchedulePortalAssociation> Associations(SchoolScheduleInvitee item) =>
+		item.PortalAssociations.Count > 0 ? item.PortalAssociations :
+		item.PortalStudentId is { } student && item.PortalAccountType is { } type
+			? [new SchoolSchedulePortalAssociation(student, type)] : [];
+
 	internal static bool Includes(SchoolScheduleInvitee item, Guid user, HashSet<(Guid Student, string Type)> links) =>
-		item.UserId == user && (item.PortalStudentId is not { } student || item.PortalAccountType is null || links.Contains((student, item.PortalAccountType)));
+		item.UserId == user && (!Associations(item).Any() ||
+			Associations(item).Any(link => links.Contains((link.StudentId, link.AccountType))));
+
+	internal static bool IncludesChild(SchoolScheduleInvitee item, Guid user, Guid student,
+		HashSet<(Guid Student, string Type)> links, string? accountType = null) =>
+		item.UserId == user && Associations(item).Any(link => link.StudentId == student &&
+			(accountType == null || link.AccountType == accountType) && links.Contains((link.StudentId, link.AccountType)));
 
 	private static bool MatchesContact(CommunicationRecipientSnapshot item, string? email, string? phone)
 	{

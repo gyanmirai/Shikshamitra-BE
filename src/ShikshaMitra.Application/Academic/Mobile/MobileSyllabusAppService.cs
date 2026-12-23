@@ -19,7 +19,8 @@ public partial class MobileSyllabusAppService(MobileAcademicContextAppService co
 	IRepository<AssignedSubjectChapter, Guid> chapters, IRepository<ChapterProgress, Guid> progress,
 	IRepository<Subject, Guid> subjects, IRepository<LearningResource, Guid> resources,
 	IRepository<AssignedSubjectDocument, Guid> documents, MobileAttachmentStore files,
-	MobileSyllabusSubjectTeacherReader subjectTeachers)
+	MobileSyllabusSubjectTeacherReader subjectTeachers,
+	IRepository<LessonPlan, Guid> lessonPlans, IRepository<TeacherDiary, Guid> teacherDiaries)
 	: ApplicationService, IMobileSyllabusAppService
 {
 	public async Task<List<MobileChapterDto>> ReadChaptersAsync(MobilePlacement p)
@@ -34,10 +35,13 @@ public partial class MobileSyllabusAppService(MobileAcademicContextAppService co
 		var ids = assignments.Select(x => x.Id).ToArray();
 		var list = await AsyncExecuter.ToListAsync(await VisibleChaptersAsync(p, ids));
 		var chapterIds = list.Select(x => x.Id).ToArray();
+		var planning = await ChapterPlanningProgressReader.ReadAsync(lessonPlans, teacherDiaries, AsyncExecuter,
+			p.StandardId, assignments.Select(x => x.SubjectId).ToArray(), chapterIds, p.DivisionId, p.Year.Id);
 		var coverage = await progress.GetListAsync(x => x.DivisionId == p.DivisionId && Enumerable.Contains(chapterIds, x.ChapterId));
 		return list.OrderBy(x => x.ChapterNumber).ThenBy(x => x.Id).Select(c =>
 		{
-			var value = coverage.SingleOrDefault(x => x.ChapterId == c.Id)?.Progress ?? 0;
+			var value = planning.Progress.TryGetValue(c.Id, out var calculated)
+				? calculated : coverage.SingleOrDefault(x => x.ChapterId == c.Id)?.Progress ?? 0;
 			var assignment = assignments.Single(x => x.Id == c.AssignedSubjectId);
 			return new MobileChapterDto { Id = c.Id, StandardId = p.StandardId, SubjectId = assignment.SubjectId,
 				TeacherNames = teacherNames.GetValueOrDefault(assignment.Id, []),

@@ -183,6 +183,35 @@ public partial class MobileAcademicAppService_Tests : ShikshaMitraApplicationTes
 	});
 
 	[Fact]
+	public Task Syllabus_progress_uses_planning_for_the_students_year_and_division() => WithUnitOfWorkAsync(async () =>
+	{
+		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);
+		var f = await Seed(tenantId, true); using var identity = SignIn(f.User.Id);
+		var original = await GetRequiredService<IRepository<AssignedSubjectChapter, Guid>>().GetAsync(f.ChapterId);
+		var second = await Insert(new AssignedSubjectChapter(Guid.NewGuid(), original.AssignedSubjectId, 2, "Grammar", DateTime.Today, DateTime.Today.AddDays(1))
+			{ AssignedSubjectId = original.AssignedSubjectId, TenantId = tenantId, PublishStatus = "Published", Visibility = "All" });
+		var teacher = Guid.NewGuid();
+		var divisionId = f.Enrollment.DivisionId!.Value;
+		var standardId = f.Enrollment.StandardId!.Value;
+		var plan = await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, original.Id, DateTime.Today, "Reading", 80));
+		var diary = new TeacherDiary(Guid.NewGuid(), tenantId, plan.Id, teacher, DateTime.Today);
+		diary.Update(DateTime.Today, true, null, null, 100, null, null, null, null, false, null, null, null, null, null, null, null, null, null, false, null, null);
+		diary.Submit();
+		await Insert(diary);
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today, "Grammar", 45));
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, f.Year.Id, teacher, standardId, Guid.NewGuid(), f.SubjectId, second.Id, DateTime.Today.AddDays(1), "Other division", 90));
+		await Insert(new LessonPlan(Guid.NewGuid(), tenantId, Guid.NewGuid(), teacher, standardId, divisionId, f.SubjectId, second.Id, DateTime.Today.AddDays(2), "Other year", 75));
+		var service = GetRequiredService<IMobileSyllabusAppService>();
+		var input = new MobileListInput { StudentId = f.Student.Id, AcademicYearId = f.Year.Id };
+		var page = await service.GetChaptersAsync(f.SubjectId, input);
+		page.Items.Select(c => c.ProgressPercentage).ShouldBe(new[] { 100, 45 });
+		page.Items.Select(c => c.CoverageStatus).ShouldBe(new[] { "completed", "inProgress" });
+		page.Summary.ShouldBe(new MobileChapterSummaryDto(2, 1, 1, 0, 72));
+		(await service.GetDashboardAsync(input)).Subjects.Single().CoveragePercentage.ShouldBe(72);
+		(await service.GetChapterAsync(second.Id, input)).ProgressPercentage.ShouldBe(45);
+	});
+
+	[Fact]
 	public Task Syllabus_summary_counts_all_visible_chapters_before_search_and_pagination() => WithUnitOfWorkAsync(async () =>
 	{
 		var tenantId = Guid.NewGuid(); using var tenant = GetRequiredService<ICurrentTenant>().Change(tenantId);

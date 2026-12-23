@@ -12,6 +12,8 @@ public sealed class GetNotificationInboxInput : PagedResultRequestDto
 {
 	public bool UnreadOnly { get; set; }
 	public bool PrioritizeActions { get; set; }
+	public string? Category { get; set; }
+	public bool ExcludeAcknowledgedAnnouncements { get; set; }
 }
 public sealed record NotificationInboxItemDto(Guid Id, string Title, string Body, string? RelativeLink,
 	DateTime CreationTime, DateTimeOffset? ReadAt, DateTimeOffset? AcknowledgedAt,

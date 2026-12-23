@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 namespace ShikshaMitra.Constants.Permissions;
 
@@ -31,6 +31,17 @@ public static partial class ShikshaMitraSubmodulePermissions
 
 		public const string Default = ModuleName;
 
+		// School-wide inbox for specifically authorized suggestion reviewers.
+		public static class FamilySuggestions
+		{
+			public const string View = "Communication.FamilySuggestions.View";
+			public static readonly string[] All = { View };
+			public static readonly Dictionary<string, string> DisplayNames = new()
+			{
+				{ View, "Permission:Communication.FamilySuggestions.View" }
+			};
+		}
+
 		public static readonly Dictionary<string, string> DisplayNames = new()
 		{
 			{ Default, DisplayName }
@@ -43,6 +54,7 @@ public static partial class ShikshaMitraSubmodulePermissions
 			{ "Communication.Campaigns", new SubmoduleInfo(Campaigns.All, Campaigns.DisplayNames) },
 			{ "Communication.Announcements", new SubmoduleInfo(Announcements.All, Announcements.DisplayNames) },
 			{ "Communication.Inbox", new SubmoduleInfo(Inbox.All, Inbox.DisplayNames) },
+			{ "Communication.FamilySuggestions", new SubmoduleInfo(FamilySuggestions.All, FamilySuggestions.DisplayNames) },
 			{ "Communication.History", new SubmoduleInfo(History.All, History.DisplayNames) },
 			{ "Communication.Consent", new SubmoduleInfo(Consent.All, Consent.DisplayNames) },
 			{ "Communication.UsageLedger", new SubmoduleInfo(UsageLedger.All, UsageLedger.DisplayNames) },

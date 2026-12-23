@@ -22,6 +22,20 @@ internal sealed class LibraryReceivingSqliteModelCustomizer(ModelCustomizerDepen
 	{
 		base.Customize(modelBuilder, context);
 		if (context.Database.ProviderName != "Microsoft.EntityFrameworkCore.Sqlite") return;
+		if (modelBuilder.Model.FindEntityType(typeof(FamilySuggestion)) != null)
+			modelBuilder.Entity<FamilySuggestion>().Property(suggestion => suggestion.CreatedAt)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		if (modelBuilder.Model.FindEntityType(typeof(FamilyAppointment)) != null)
+		{
+			var appointments = modelBuilder.Entity<FamilyAppointment>();
+			appointments.Property(appointment => appointment.CreatedAt)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+			appointments.Property(appointment => appointment.StartAt)
+				.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
+				.HasColumnType("INTEGER");
+		}
 		modelBuilder.Entity<LibraryStockReceipt>().Property(receipt => receipt.RecordedAt)
 			.HasConversion(value => value.UtcTicks, ticks => new DateTimeOffset(ticks, TimeSpan.Zero))
 			.HasColumnType("INTEGER");

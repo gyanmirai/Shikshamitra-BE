@@ -89,7 +89,7 @@ public class LeavePolicyReadService(
 			academicYearId,
 			skipCount,
 			pageSize,
-			sorting: "PolicyName ASC",
+			sorting: archivedOnly.HasValue ? "PolicyName ASC" : "IsDefault DESC, PolicyName ASC",
 			search: search,
 			includeInactive: archivedOnly.HasValue,
 			archivedOnly: archivedOnly,

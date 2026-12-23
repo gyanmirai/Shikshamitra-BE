@@ -9,6 +9,8 @@ namespace ShikshaMitra.Application.Contracts.HR.Calendar.CalendarView;
 
 public class CalendarItemDetailsDto
 {
+	public bool IsRecurring { get; set; }
+	public string? RecurrenceJson { get; set; }
 	public Guid Id { get; set; }
 	public CalendarItemType CalendarItemType { get; set; }
 	public int Status { get; set; }
@@ -40,6 +42,8 @@ public class CalendarVenueDto
 
 public class CalendarViewItemDto
 {
+	public bool IsRecurring { get; set; }
+	public string? RecurrenceJson { get; set; }
 	public Guid Id { get; set; }
 	public string Title { get; set; } = string.Empty;
 
@@ -63,6 +67,8 @@ public class CalendarViewItemDto
 public class GetCalendarViewRequestDto : PagedAndSortedResultRequestDto
 {
 	public Guid AcademicYearId { get; set; }
+	public DateTimeOffset? VisibleStart { get; set; }
+	public DateTimeOffset? VisibleEnd { get; set; }
 	public List<Guid>? EventTypeIds { get; set; }
 	public List<Guid>? HolidayTypeIds { get; set; }
 	public int? Status { get; set; }

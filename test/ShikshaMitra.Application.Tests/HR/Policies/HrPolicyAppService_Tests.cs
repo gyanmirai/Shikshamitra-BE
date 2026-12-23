@@ -2894,6 +2894,26 @@ public partial class HrPolicyAppService_Tests : EmployeeWorkShiftTestBase
 	}
 
 	[Fact]
+	public async Task Assignment_Page_Should_Fill_Only_Missing_Employee_Names()
+	{
+		var employee = await CreateEmployeeAsync();
+		var target = employee.Id.ToString("D");
+		var missing = new HrPolicyAssignmentDto { TargetKey = target };
+		var named = new HrPolicyAssignmentDto { TargetKey = target, TargetDisplayName = "Recorded name" };
+		var group = new HrPolicyAssignmentDto { TargetType = "group", TargetKey = target };
+		var unknown = new HrPolicyAssignmentDto { TargetKey = Guid.NewGuid().ToString("D") };
+		await WithUnitOfWorkAsync(async () =>
+		{
+			await GetRequiredService<HrPolicyAssignmentEnricher>()
+				.EnrichTargetOrganizationsAsync([missing, named, group, unknown]);
+		});
+		missing.TargetDisplayName.ShouldBe(employee.FullName);
+		named.TargetDisplayName.ShouldBe("Recorded name");
+		group.TargetDisplayName.ShouldBeNull();
+		unknown.TargetDisplayName.ShouldBeNull();
+	}
+
+	[Fact]
 	public async Task EffectivePolicyPreview_Should_Return_Default_Leave_Policy_Paid_Types()
 	{
 		var context = await CreatePolicyContextAsync();

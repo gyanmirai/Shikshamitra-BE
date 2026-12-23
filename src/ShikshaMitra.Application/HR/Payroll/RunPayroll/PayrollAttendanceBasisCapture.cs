@@ -12,6 +12,7 @@ using Volo.Abp;
 using Volo.Abp.DependencyInjection;
 using Volo.Abp.Domain.Entities;
 using Volo.Abp.Linq;
+using Volo.Abp.MultiTenancy;
 
 namespace ShikshaMitra.HR.Payroll.RunPayroll;
 
@@ -19,8 +20,12 @@ public class PayrollAttendanceBasisCapture(
 	IEmployeeLeaveRepository leaves,
 	HrAttendanceWorkCalendarResolver policies,
 	HrAttendanceTimeZoneStore zones,
+	ICurrentTenant tenant,
 	IAsyncQueryableExecuter queries) : ITransientDependency
 {
+	internal PayrollAttendanceBasisBatch BeginBatch(IReadOnlyCollection<Employee> employees, DateOnly first)
+		=> new(policies, zones, tenant.Id, employees, first);
+
 	internal async Task<ILookup<Guid, PayrollCoverageFact>> ReadApprovedAsync(
 		List<Guid> ids, DateOnly first, DateOnly last)
 	{
@@ -33,7 +38,21 @@ public class PayrollAttendanceBasisCapture(
 				leave.ApprovedExpectedWorkStart, leave.ApprovedExpectedWorkEnd, leave.ApprovedShiftAssignmentId)))).ToLookup(leave => leave.EmployeeId);
 	}
 
-	internal async Task<PayrollBasisCaptureResult> CaptureAsync(Employee employee, string month, DateOnly first,
+}
+
+// One sequential preview calculation owns this scope. Corrections and status-only
+// rosters never need the calendar or tenant time zone.
+internal sealed class PayrollAttendanceBasisBatch(
+	HrAttendanceWorkCalendarResolver policies, HrAttendanceTimeZoneStore zones,
+	Guid? school, IReadOnlyCollection<Employee> employees, DateOnly first) : IDisposable
+{
+	private readonly DateOnly last = first.AddMonths(1).AddDays(-1);
+	private AttendanceSchoolTimeZoneSetting defaultZone;
+	private IDisposable? calendarBatch;
+
+	public void Dispose() => calendarBatch?.Dispose();
+
+	internal async Task<PayrollBasisCaptureResult> CaptureAsync(Employee employee, string month,
 		Guid revision, IReadOnlyList<EmployeeAttendance> source, IEnumerable<PayrollCoverageFact> approvals,
 		EmployeeWorkSchedule? schedule, PayrollBasisDaysResult basis, AttendancePolicy monthlyPolicy,
 		IReadOnlyDictionary<DateOnly, PayrollLeaveUnits>? leaveUnits)
@@ -42,12 +61,16 @@ public class PayrollAttendanceBasisCapture(
 		var required = source.Any(AttendancePunchEditProtection.HasAcceptedAttendanceEvidence) ||
 			approved.Any(leave => leave.HasEvidence && DaysOf(leave).Any(date => leaveUnits?.ContainsKey(date) == true));
 		if (!required) return new(null, null, false);
-		if (employee.TenantId is not Guid tenantId) return new(FrozenPayrollAttendanceBasis.CurrentVersion, null, true);
+		if (employee.TenantId is not Guid tenantId || tenantId != school)
+			return new(FrozenPayrollAttendanceBasis.CurrentVersion, null, true);
+
+		if (calendarBatch is null)
+		{
+			defaultZone = await zones.ReadAsync();
+			calendarBatch = await policies.BeginReadBatchAsync(employees, first, last);
+		}
 
 		var rowByDate = source.ToDictionary(row => row.AttendanceDate);
-		var last = first.AddMonths(1).AddDays(-1);
-		var defaultZone = await zones.ReadAsync();
-		using var batch = await policies.BeginReadBatchAsync([employee], first, last);
 		var flags = false;
 		var currentZoneUnavailable = false;
 		var days = new List<FrozenPayrollDay>(last.Day);
@@ -143,8 +166,7 @@ public class PayrollAttendanceBasisCapture(
 
 		IEnumerable<DateOnly> DaysOf(PayrollCoverageFact fact)
 		{
-			var end = first.AddMonths(1).AddDays(-1);
-			for (var date = fact.Start < first ? first : fact.Start; date <= fact.End && date <= end; date = date.AddDays(1))
+			for (var date = fact.Start < first ? first : fact.Start; date <= fact.End && date <= last; date = date.AddDays(1))
 				yield return date;
 		}
 	}

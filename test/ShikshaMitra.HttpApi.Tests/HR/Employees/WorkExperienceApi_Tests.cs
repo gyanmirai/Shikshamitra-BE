@@ -57,7 +57,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 			}
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
 
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
@@ -82,14 +82,14 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 			new() { MediumStageName = "One-day engagement", Designation = "Teacher", StartDate = new DateTime(2024, 6, 1), EndDate = new DateTime(2024, 6, 1) },
 			new() { MediumStageName = "Ongoing engagement", Designation = "Teacher", StartDate = new DateTime(2025, 6, 1) }
 		};
-		(await Client.PutAsJsonAsync(path, original, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await Client.PutCurrentProfileAsync(path, original, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var invalid = new List<WorkExperienceContract>
 		{
 			new() { MediumStageName = "Changed valid row", Designation = "Teacher", StartDate = new DateTime(2024, 6, 1) },
 			new() { MediumStageName = "Reversed date range", Designation = "Teacher", StartDate = new DateTime(2025, 6, 1), EndDate = new DateTime(2025, 5, 31) }
 		};
-		using var response = await Client.PutAsJsonAsync(path, invalid, JsonOptions);
+		using var response = await Client.PutCurrentProfileAsync(path, invalid, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		(await response.Content.ReadAsStringAsync()).ShouldContain(HRErrorCodes.WorkExperienceEndDateBeforeStartDate);
 
@@ -120,7 +120,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 				Country = new() { Name = "Korea, Republic of", IsoCode = "KR" }
 			}
 		];
-		(await Client.PutAsJsonAsync(path, rows, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await Client.PutCurrentProfileAsync(path, rows, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
 		var saved = await GetAndReadAsync<List<WorkExperienceContract>>(path);
 		saved.Count.ShouldBe(2);
 		saved[0].City.ShouldBe("Sector 1, Pune (East)");
@@ -147,9 +147,9 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		var id = await EmployeeTestHelper.CreateEmployeeAndGetIdAsync(Client, "WExpInvalid");
 		var path = $"{BaseUrl}/{id}/work-experience";
 		var original = new WorkExperienceContract { MediumStageName = "Saved", Designation = "Teacher", StartDate = new DateTime(2020, 1, 1) };
-		(await Client.PutAsJsonAsync(path, new[] { original }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
+		(await Client.PutCurrentProfileAsync(path, new[] { original }, JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.OK);
 		var json = $$"""[{"mediumStageName":"Changed","designation":"Teacher","startDate":"2020-01-01"},{{invalidRow}}]""";
-		using var response = await Client.PutAsync(path, new StringContent(json, Encoding.UTF8, "application/json"));
+		using var response = await Client.PutCurrentProfileAsync(path, new StringContent(json, Encoding.UTF8, "application/json"));
 		response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 		var saved = await GetAndReadAsync<List<WorkExperienceContract>>(path);
 		saved.Single().MediumStageName.ShouldBe("Saved");
@@ -164,7 +164,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 		nonHrClient.DefaultRequestHeaders.Add(TestAuthHandler.TestUserIdHeader, Guid.NewGuid().ToString());
 		nonHrClient.DefaultRequestHeaders.Add(TestAuthHandler.TestRolesHeader, "Teacher");
 
-		var response = await nonHrClient.PutAsJsonAsync(
+		var response = await nonHrClient.PutCurrentProfileAsync(
 			$"{BaseUrl}/{empId}/work-experience",
 			new List<WorkExperienceContract>
 			{
@@ -194,7 +194,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 			[{"mediumStageName":"La Net Solution","designation":"Software engineer trainee","department":"Frontend","country":{"name":"India","isoCode":"IN"},"state":{"name":"Gujarat","isoCode":"GJ"},"city":"Surat","startDate":"{{start}}","endDate":"{{end}}"}]
 			""";
 
-		var putResponse = await Client.PutAsync(
+		var putResponse = await Client.PutCurrentProfileAsync(
 			$"{BaseUrl}/{empId}/work-experience",
 			new StringContent(json.Trim(), Encoding.UTF8, "application/json"));
 		putResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -229,7 +229,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 			}
 		};
 
-		var put = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
+		var put = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
 		put.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var get = await Client.GetAsync($"{BaseUrl}/{empId}/work-experience");
@@ -283,7 +283,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 			}
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/work-experience");
@@ -310,9 +310,9 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 				EndDate = DateTime.UtcNow.AddMonths(-1),
 			}
 		};
-		await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/work-experience", populateRequest, JsonOptions);
+		await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/work-experience", populateRequest, JsonOptions);
 
-		var clearResponse = await Client.PutAsJsonAsync(
+		var clearResponse = await Client.PutCurrentProfileAsync(
 			$"{BaseUrl}/{empId}/work-experience",
 			new List<WorkExperienceContract>(),
 			JsonOptions);
@@ -346,7 +346,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 			}
 		};
 
-		var response = await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
+		var response = await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/work-experience");
@@ -391,7 +391,7 @@ public class WorkExperienceApi_Tests : ShikshaMitraApiTestBase
 			},
 		};
 
-		await Client.PutAsJsonAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
+		await Client.PutCurrentProfileAsync($"{BaseUrl}/{empId}/work-experience", request, JsonOptions);
 
 		var getResponse = await Client.GetAsync($"{BaseUrl}/{empId}/work-experience");
 		getResponse.StatusCode.ShouldBe(HttpStatusCode.OK);

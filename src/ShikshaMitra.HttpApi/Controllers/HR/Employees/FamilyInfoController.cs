@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.FamilyInfo;
 using Volo.Abp;
+using Volo.Abp.Uow;
+using ShikshaMitra.Constants.Permissions;
 using Volo.Abp.AspNetCore.Mvc;
 
 namespace ShikshaMitra.Controllers.HR.Employees;
@@ -28,6 +30,9 @@ public class FamilyInfoController : AbpControllerBase
 		_authorizationService = authorizationService;
 	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
+	[ProducesResponseType(StatusCodes.Status412PreconditionFailed)]
+	[ProducesResponseType(StatusCodes.Status428PreconditionRequired)]
 	[HttpPut("{employeeId}/family-info")]
 	[ProducesResponseType(StatusCodes.Status204NoContent)]
 	[ProducesResponseType(StatusCodes.Status403Forbidden)]
@@ -36,8 +41,13 @@ public class FamilyInfoController : AbpControllerBase
 		[FromRoute, Required] Guid employeeId,
 		[FromBody, Required] FamilyInfoRequest request)
 	{
-		await _authorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		// Acquire before the authorization read so the change tracker cannot cache a stale employee.
+		await LazyServiceProvider.LazyGetRequiredService<IEmployeeProfileEditLock>().AcquireAsync(employeeId);
+		var current = await _familyInfoAppService.GetEditRevisionAsync(employeeId);
+		if (Request.CheckRevision(current) is { } conflict) return conflict;
 		await _familyInfoAppService.UpsertAsync(employeeId, request);
+		await LazyServiceProvider.LazyGetRequiredService<IUnitOfWorkManager>().Current!.SaveChangesAsync();
+		Response.SetRevision(await _familyInfoAppService.GetEditRevisionAsync(employeeId));
 		return NoContent();
 	}
 
@@ -48,6 +58,8 @@ public class FamilyInfoController : AbpControllerBase
 	public virtual async Task<FamilyInfoResponse> GetAsync([FromRoute, Required] Guid employeeId)
 	{
 		await _authorizationService.CheckEmployeeAccessAsync(employeeId);
-		return await _familyInfoAppService.GetAsync(employeeId);
+		var result = await _familyInfoAppService.GetAsync(employeeId);
+		Response.SetRevision(EmployeeTabVersion.For(employeeId, result));
+		return result;
 	}
 }

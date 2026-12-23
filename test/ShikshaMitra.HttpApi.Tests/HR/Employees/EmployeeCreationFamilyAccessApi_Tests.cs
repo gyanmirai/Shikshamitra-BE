@@ -33,13 +33,31 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 	private const string StaffView = ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View;
 
 	[Fact]
+	public async Task Creator_with_add_and_edit_can_save_new_draft_without_disclosing_family_or_history()
+	{
+		using var creator = await CreateScopedTeacherAsync();
+		creator.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+		creator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{StaffAdd},{StaffEdit}");
+		var employeeId = await CreateUnassignedEmployeeAsync(creator);
+		creator.DefaultRequestHeaders.IfMatch.ParseAdd("\"empty\"");
+		var url = $"/api/employees/{employeeId}";
+		using var family = await creator.PutAsJsonAsync($"{url}/family-info", FamilyRequest(), JsonOptions);
+		family.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		using var history = await creator.PutAsJsonAsync($"{url}/work-experience", Array.Empty<object>(), JsonOptions);
+		history.StatusCode.ShouldBe(HttpStatusCode.OK);
+		creator.DefaultRequestHeaders.IfMatch.Clear();
+		(await creator.GetAsync($"{url}/family-info")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await creator.GetAsync($"{url}/work-experience")).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+	}
+
+	[Fact]
 	public async Task Scoped_Teacher_Can_Save_And_Read_Own_New_Staff_Family_Before_Academic_Assignment()
 	{
 		using var creator = await CreateScopedTeacherAsync();
 		var employeeId = await CreateUnassignedEmployeeAsync(creator);
 		var url = $"/api/employees/{employeeId}/family-info";
 
-		var save = await creator.PutAsJsonAsync(url, FamilyRequest(), JsonOptions);
+		var save = await creator.PutCurrentProfileAsync(url, FamilyRequest(), JsonOptions);
 		save.StatusCode.ShouldBe(HttpStatusCode.NoContent, await save.Content.ReadAsStringAsync());
 		var read = await creator.GetAsync(url);
 		read.StatusCode.ShouldBe(HttpStatusCode.OK, await read.Content.ReadAsStringAsync());
@@ -55,7 +73,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 		var employeeId = await CreateUnassignedEmployeeAsync(creator);
 		var url = $"/api/employees/{employeeId}/family-info";
 
-		(await other.PutAsJsonAsync(url, FamilyRequest(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await other.PutCurrentProfileAsync(url, FamilyRequest(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await other.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
@@ -70,7 +88,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 		creator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
 			$"{StaffView},{(removedPermission == StaffAdd ? StaffEdit : StaffAdd)}");
 
-		(await creator.PutAsJsonAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
+		(await creator.PutCurrentProfileAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
 			.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
@@ -79,7 +97,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 	{
 		using var creator = await CreateScopedTeacherAsync(withScope: false);
 		var employeeId = await CreateUnassignedEmployeeAsync(creator);
-		(await creator.PutAsJsonAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
+		(await creator.PutCurrentProfileAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
 			.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
@@ -92,7 +110,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 		creator.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
 		creator.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader, $"{StaffView},{StaffEdit}");
 
-		var response = await creator.PutAsJsonAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions);
+		var response = await creator.PutCurrentProfileAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions);
 		response.StatusCode.ShouldBe(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
 	}
 
@@ -104,7 +122,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 		var url = $"/api/employees/{employeeId}/family-info";
 		var before = await creator.GetStringAsync(url);
 		creator.DefaultRequestHeaders.Add(TestAuthHandler.TestTenantIdHeader, (await Factory.SeedOtherSchoolAsync()).ToString());
-		using var write = await creator.PutAsJsonAsync(url, FamilyRequest(), JsonOptions);
+		using var write = await creator.PutCurrentProfileAsync(url, FamilyRequest(), JsonOptions);
 		await write.ShouldDenyWithoutDataAsync("fatherDetails");
 		using var read = await creator.GetAsync(url);
 		await read.ShouldDenyWithoutDataAsync("fatherDetails");
@@ -127,7 +145,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 			await unit.CompleteAsync();
 		}
 
-		(await creator.PutAsJsonAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
+		(await creator.PutCurrentProfileAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
 			.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
@@ -137,7 +155,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 		using var creator = await CreateScopedTeacherAsync();
 		var employeeId = await CreateUnassignedEmployeeAsync(creator);
 		var url = $"/api/employees/{employeeId}/family-info";
-		(await creator.PutAsJsonAsync(url, FamilyRequest(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+		(await creator.PutCurrentProfileAsync(url, FamilyRequest(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
 		var userId = Guid.Parse(creator.DefaultRequestHeaders.GetValues(TestAuthHandler.TestUserIdHeader).Single());
 		using (var scope = Factory.Services.CreateScope())
 		using (scope.ServiceProvider.GetRequiredService<ICurrentTenant>().Change(Guid.Parse(TestAuthHandler.TestTenantId)))
@@ -148,7 +166,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 			await repository.UpdateAsync(assignment.Deactivate(), autoSave: true);
 			await unit.CompleteAsync();
 		}
-		(await creator.PutAsJsonAsync(url, FamilyRequest(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await creator.PutCurrentProfileAsync(url, FamilyRequest(), JsonOptions)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 		(await creator.GetAsync(url)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
@@ -159,7 +177,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 		var employeeId = await CreateUnassignedEmployeeAsync(creator);
 		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employeeId);
 
-		(await creator.PutAsJsonAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
+		(await creator.PutCurrentProfileAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
 			.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 
@@ -177,7 +195,7 @@ public partial class EmployeeCreationFamilyAccessApi_Tests(ShikshaMitraApiTestFa
 			.InsertAsync(new EmployeeOrganizationAssignment(Guid.NewGuid(), Guid.Parse(TestAuthHandler.TestTenantId), employeeId, otherStageId), autoSave: true);
 		await unit.CompleteAsync();
 
-		(await creator.PutAsJsonAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
+		(await creator.PutCurrentProfileAsync($"/api/employees/{employeeId}/family-info", FamilyRequest(), JsonOptions))
 			.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
 	}
 

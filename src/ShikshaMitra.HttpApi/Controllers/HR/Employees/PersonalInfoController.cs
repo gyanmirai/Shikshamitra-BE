@@ -48,6 +48,30 @@ public class PersonalInfoController : AbpControllerBase
 	public virtual async Task<PersonalInfoResponse> CreateAsync(
 		[FromForm] CreatePersonalInfoWithPictureRequest request)
 	{
+		var personalInfo = ReadPersonalInfo(request);
+		var createDto = PersonalInfoContractMapper.ToCreateDto(personalInfo);
+
+		EmployeePersonalInfoDto result;
+		if (request.ProfilePicture is { Length: > 0 })
+		{
+			await using var ms = new MemoryStream();
+			await request.ProfilePicture.CopyToAsync(ms);
+
+			result = await _personalInfoAppService.CreateWithProfilePictureAsync(
+				createDto,
+				request.ProfilePicture.FileName,
+				ms.ToArray());
+		}
+		else
+		{
+			result = await _personalInfoAppService.CreateAsync(createDto);
+		}
+
+		return PersonalInfoContractMapper.ToResponse(result);
+	}
+
+	private static PersonalInfoRequest ReadPersonalInfo(CreatePersonalInfoWithPictureRequest request)
+	{
 		PersonalInfoRequest? personalInfo;
 		try
 		{
@@ -83,25 +107,7 @@ public class PersonalInfoController : AbpControllerBase
 				validationResults);
 		}
 
-		var createDto = PersonalInfoContractMapper.ToCreateDto(personalInfo);
-
-		EmployeePersonalInfoDto result;
-		if (request.ProfilePicture is { Length: > 0 })
-		{
-			await using var ms = new MemoryStream();
-			await request.ProfilePicture.CopyToAsync(ms);
-
-			result = await _personalInfoAppService.CreateWithProfilePictureAsync(
-				createDto,
-				request.ProfilePicture.FileName,
-				ms.ToArray());
-		}
-		else
-		{
-			result = await _personalInfoAppService.CreateAsync(createDto);
-		}
-
-		return PersonalInfoContractMapper.ToResponse(result);
+		return personalInfo;
 	}
 
 	[HttpGet("{employeeId}/personal-info")]
@@ -128,6 +134,30 @@ public class PersonalInfoController : AbpControllerBase
 		var updateDto = PersonalInfoContractMapper.ToUpdateDto(request);
 		var result = await _personalInfoAppService.UpdateAsync(employeeId, updateDto);
 		return PersonalInfoContractMapper.ToResponse(result);
+	}
+
+	[HttpPut("{employeeId}/personal-info/with-picture")]
+	[Consumes("multipart/form-data")]
+	[RequestSizeLimit(4 * 1024 * 1024)]
+	[Authorize(ShikshaMitra.Constants.Permissions.ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
+	public virtual async Task<PersonalInfoResponse> UpdateWithPictureAsync(
+		[FromRoute, Required] Guid employeeId,
+		[FromForm] CreatePersonalInfoWithPictureRequest request)
+	{
+		await _authorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		var personalInfo = ReadPersonalInfo(request);
+		await LazyServiceProvider.LazyGetRequiredService<IObjectValidator>().ValidateAsync(personalInfo);
+		var update = PersonalInfoContractMapper.ToUpdateDto(personalInfo);
+		if (request.ProfilePicture is not { Length: > 0 and <= 3 * 1024 * 1024 } picture)
+		{
+			throw new AbpValidationException("Invalid profile picture.",
+				[new ValidationResult("Choose a photo of 3 MB or less.", [nameof(request.ProfilePicture)])]);
+		}
+
+		await using var stream = new MemoryStream((int)picture.Length);
+		await picture.CopyToAsync(stream, HttpContext.RequestAborted);
+		update.ProfilePicture = new ProfilePictureUpdate(picture.FileName, stream.ToArray());
+		return PersonalInfoContractMapper.ToResponse(await _personalInfoAppService.UpdateAsync(employeeId, update));
 	}
 
 	[HttpGet("{employeeId}/profile-picture")]

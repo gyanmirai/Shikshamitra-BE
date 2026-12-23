@@ -61,7 +61,8 @@ public class LeaveRequestConcurrencyPostgres_Tests
 			// The seeded academic year can be historical. A verified administrator can record backdated leave.
 			using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
 			var (created, duplicate) = await RaceAsync("INSERT INTO \"AppEmployeeLeaves\"",
-				() => SubmitAsync(admin, employee.Id, firstDay), () => SubmitAsync(admin, employee.Id, firstDay));
+				() => SubmitAsync(admin, employee.Id, firstDay),
+				() => SubmitAsync(admin, employee.Id, firstDay, "T13:00:00"));
 			var first = await ReadCreatedAsync(created);
 			await ExpectErrorAsync(duplicate, HRErrorCodes.LeaveOverlap);
 			var second = await ReadCreatedAsync(await SubmitAsync(admin, employee.Id, firstDay.AddDays(1)));
@@ -150,13 +151,13 @@ public class LeaveRequestConcurrencyPostgres_Tests
 				throw new InvalidOperationException($"Request exited before the database barrier: {await (await response).Content.ReadAsStringAsync()}");
 		}
 
-		private async Task<HttpResponseMessage> SubmitAsync(HttpClient admin, Guid employeeId, DateTime date)
+		private async Task<HttpResponseMessage> SubmitAsync(HttpClient admin, Guid employeeId, DateTime date, string clock = "")
 		{
 			using var form = new MultipartFormDataContent();
 			form.Add(new StringContent(employeeId.ToString()), "forEmployeeId");
 			form.Add(new StringContent("Paid"), "paidType");
-			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "startDate");
-			form.Add(new StringContent(date.ToString("yyyy-MM-dd")), "endDate");
+			form.Add(new StringContent(date.ToString("yyyy-MM-dd") + clock), "startDate");
+			form.Add(new StringContent(date.ToString("yyyy-MM-dd") + clock), "endDate");
 			form.Add(new StringContent("Concurrent leave submission"), "reason");
 			return await admin.PostAsync($"{Leaves}?academicYearId={YearId}", form);
 		}

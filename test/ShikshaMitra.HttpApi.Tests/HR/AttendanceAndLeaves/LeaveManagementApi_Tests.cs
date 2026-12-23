@@ -34,7 +34,7 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
 [Collection(ApiTestCollection.Name)]
 [TestModule(TestTraits.Modules.HR)]
-public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
+public partial class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 {
 	private const string BaseUrl = "/api/leave-management";
 	private const string LeavePoliciesUrl = "/api/leave-policies";
@@ -377,9 +377,9 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Create_Leave_With_Direct_File_Form_Field()
 	{
 		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"DirectFileLeave{Guid.NewGuid():N}");
-		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, $"DirectFileLeave{Guid.NewGuid():N}", dateOfJoining: startDate);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var leaveDate = FirstNonSunday(startDate);
 
 		using var form = new MultipartFormDataContent();
@@ -479,9 +479,9 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reject_Legacy_LeaveTypeId_Create_Payload()
 	{
 		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "LegacyLeaveTypePayload");
-		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "LegacyLeaveTypePayload", dateOfJoining: startDate);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		using var form = new MultipartFormDataContent();
 		form.Add(new StringContent(employee.Id.ToString()), "forEmployeeId");
@@ -504,9 +504,9 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 	public async Task Should_Reject_Create_When_PaidType_Is_Missing()
 	{
 		using var admin = CreateClientAs(await Factory.SeedVerifiedLeaveAdminAsync());
-		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "MissingPaidTypeLeave");
-		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var (startDate, _) = await GetAcademicYearDateRangeAsync(AcademicYearId);
+		var employee = await EmployeeTestHelper.CreateEmployeeAsync(Client, "MissingPaidTypeLeave", dateOfJoining: startDate);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 
 		using var form = new MultipartFormDataContent();
 		form.Add(new StringContent(employee.Id.ToString()), "forEmployeeId");
@@ -563,6 +563,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		var leaveDate = FirstNonSunday(startDate);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
 			Client, $"AdminApproveLeave{Guid.NewGuid():N}", dateOfJoining: startDate);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var policy = await CreateLeavePolicyFixtureAsync("AdminApprove");
 		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
 		var created = await SeedPendingLeaveRequestAsync(
@@ -604,6 +605,7 @@ public class LeaveManagementApi_Tests : ShikshaMitraApiTestBase
 		var leaveDate = FirstNonSunday(startDate);
 		var employee = await EmployeeTestHelper.CreateEmployeeAsync(
 			Client, $"AdminCancelApproved{Guid.NewGuid():N}", dateOfJoining: startDate);
+		await EmployeeTestHelper.SetActiveStatusForTestAsync(Factory, employee.Id);
 		var policy = await CreateLeavePolicyFixtureAsync("AdminCancelApproved");
 		var paidRule = policy.Rules.Single(rule => rule.PaidType == "Paid");
 		var created = await SeedPendingLeaveRequestAsync(

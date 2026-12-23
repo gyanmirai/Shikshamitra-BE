@@ -37,7 +37,7 @@ public class LeavePolicyCacheService(
 		CancellationToken cancellationToken = default)
 	{
 		var generation = await GetGenerationAsync(GetContractGenerationCacheKey(academicYearId), cancellationToken);
-		return $"EmployeeLeavePolicies:Contract:Tenant:{CurrentTenant?.Id ?? Guid.Empty}:AcademicYear:{academicYearId}:Generation:{generation}:Page:{page}:Size:{pageSize}:Search:{search ?? string.Empty}:Archived:{archivedOnly?.ToString() ?? "ActiveOnly"}";
+		return $"EmployeeLeavePolicies:Contract:Tenant:{CurrentTenant?.Id ?? Guid.Empty}:AcademicYear:{academicYearId}:Generation:{generation}:Page:{page}:Size:{pageSize}:Search:{search ?? string.Empty}:Archived:{archivedOnly?.ToString() ?? "ActiveDefaultFirst"}";
 	}
 
 	public Task<PagedResultDto<LeavePolicyDto>?> GetActiveAsync(string key) =>

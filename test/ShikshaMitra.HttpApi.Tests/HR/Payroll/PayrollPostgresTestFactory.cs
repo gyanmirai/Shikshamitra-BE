@@ -138,10 +138,21 @@ public sealed class PayrollCalculationBarrier : DbCommandInterceptor
 	}
 	private int _unscopedPayrollReads;
 	public int UnscopedPayrollReads => Volatile.Read(ref _unscopedPayrollReads);
+	private int _settingsReads;
+	private int _yearReads;
+	private int _selects;
+	public (int Settings, int Years, int Selects) ReadCounts =>
+		(Volatile.Read(ref _settingsReads), Volatile.Read(ref _yearReads), Volatile.Read(ref _selects));
 
 	private void ObserveCommand(DbCommand command)
 	{
 		var sql = command.CommandText;
+		if (sql.StartsWith("SELECT", StringComparison.Ordinal))
+		{
+			Interlocked.Increment(ref _selects);
+			if (sql.Contains("FROM \"AbpSettings\"", StringComparison.Ordinal)) Interlocked.Increment(ref _settingsReads);
+			if (sql.Contains("FROM \"academic_Years\"", StringComparison.Ordinal)) Interlocked.Increment(ref _yearReads);
+		}
 		var predicate = sql.IndexOf("WHERE", StringComparison.Ordinal);
 		if (sql.StartsWith("SELECT", StringComparison.Ordinal)
 			&& (sql.Contains("FROM \"HR_PayrollRunItems\"", StringComparison.Ordinal)

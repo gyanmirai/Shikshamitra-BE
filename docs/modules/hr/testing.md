@@ -192,12 +192,26 @@ The first-preview regression verifies that a stale staff scope cannot create the
 The abandoned-attempt and first-preview cases also check the [worker outcome fields](workflows.md#payroll-preview-worker-timings) for successful, stale, retry and exhausted attempts.
 Replaying a terminal success or failure must leave the number of committed outcomes unchanged.
 An injected database failure with a throwing log provider checks the retry, the restricted diagnostic fields and W3C trace continuity.
-Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, supplies attendance, executes the real worker, and measures 100 requests per endpoint with four concurrent requests after warmup.
+Its performance fixture expands synthetic seeded compensation to 50 and 1,000 scoped employees, executes the real worker, and measures 100 requests per endpoint with four concurrent requests after warmup.
+Each added employee has an effective shift and a full month of canonical school-local punches, with approved half-day leave and matching afternoon punches for every tenth new employee.
+The test checks persisted correction evidence, including the approved half-day, and logs worker SELECT counts from the asynchronous EF interceptor.
+Settings and academic-year reads must stay at one and two respectively across roster sizes.
+The remaining SELECT count includes progress reporting, which scales with the roster.
 It verifies that a synthetic employee's complete month and approved compensation are read without tracking attendance, revision or line entities.
 For a timing comparison, use matching Release builds, processor counts and disposable databases, swap CPU groups between repeats and keep other builds off those groups.
 The worker timing excludes fixture setup and request measurements.
 The 1,000-employee month follows the 50-employee month in the same test process, so only the first month includes initial worker startup.
 Require 50 employees within 15 seconds, 1,000 within 60 seconds, and p95 below one second for preview reuse, status, employee pages, opening register rows and the full register.
+For a local capacity run, use a fresh disposable loopback database in `PAYROLL_TEST_POSTGRES` and run only the performance fixture.
+The opt-in extension adds October with 5,000 employees and November with 10,000 after the standard gates.
+It keeps the one-second interactive budget and scales the worker ceiling at 60 seconds per 1,000 employees.
+
+```bash
+PAYROLL_LARGE_ROSTER=1 dotnet test test/ShikshaMitra.HttpApi.Tests -c Release \
+  --filter 'FullyQualifiedName~PayrollPreviewPostgres_Tests.Performance_gates_for_50_and_1000' \
+  --logger 'console;verbosity=detailed'
+```
+
 The concurrent school test exercises duplicate starts, separate workers and cross-school access to the same payroll month.
 TestServer exercises PostgreSQL with synthetic authentication and does not measure deployed network or sign-in latency.
 Local timings are diagnostic evidence; repeat these gates on the documented staging infrastructure before release.

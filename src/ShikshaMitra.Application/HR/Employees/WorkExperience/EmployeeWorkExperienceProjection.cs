@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using ShikshaMitra.HR.Employees.Onboarding;
 
 namespace ShikshaMitra.HR.Employees.WorkExperienceContracts;
@@ -15,6 +14,7 @@ public static class EmployeeWorkExperienceProjection
 		return new WorkExperienceContract
 		{
 			Id = null,
+			OriginalAddress = experience.OrganizationAddress,
 			MediumStageName = experience.OrganizationName,
 			Designation = experience.Designation,
 			Department = experience.Department,
@@ -51,53 +51,26 @@ public static class EmployeeWorkExperienceProjection
 			return (null, null, null, null, null);
 		}
 
-		var parts = address.Split(',').Select(p => p.Trim()).ToArray();
-
-		string? city = null;
-		string? stateName = null;
-		string? stateIsoCode = null;
-		string? countryName = null;
-		string? countryIsoCode = null;
-
-		foreach (var part in parts)
-		{
-			var parsed = ParseAddressPart(part);
-			if (parsed.isoCode != null)
-			{
-				if (countryName == null)
-				{
-					countryName = parsed.name;
-					countryIsoCode = parsed.isoCode;
-				}
-				else if (stateName == null)
-				{
-					stateName = countryName;
-					stateIsoCode = countryIsoCode;
-					countryName = parsed.name;
-					countryIsoCode = parsed.isoCode;
-				}
-			}
-			else if (city == null)
-			{
-				city = parsed.name;
-			}
-		}
-
-		return (countryName, countryIsoCode, stateName, stateIsoCode, city);
+		// The former writer appended coded state and country after a free-text city.
+		// Read only that suffix. Earlier commas and parenthetical text belong to the city.
+		var remaining = address.Trim();
+		var country = TakeCodedSuffix(ref remaining);
+		var state = country == null ? null : TakeCodedSuffix(ref remaining);
+		return (country?.Name, country?.Code, state?.Name, state?.Code,
+			remaining.Length == 0 ? null : remaining);
 	}
 
-	private static (string? name, string? isoCode) ParseAddressPart(string part)
+	private static (string Name, string Code)? TakeCodedSuffix(ref string address)
 	{
-		var openParen = part.IndexOf('(');
-		var closeParen = part.IndexOf(')');
-
-		if (openParen > 0 && closeParen > openParen)
-		{
-			var name = part[..openParen].Trim();
-			var isoCode = part[(openParen + 1)..closeParen].Trim();
-			return (name, isoCode);
-		}
-
-		return (part.Trim(), null);
+		var start = address.LastIndexOf(',') + 1;
+		var part = address[start..].Trim();
+		var open = part.LastIndexOf('(');
+		if (open <= 0 || !part.EndsWith(')')) return null;
+		var code = part[(open + 1)..^1].Trim();
+		if (code.Length is < 1 or > 3 || code.AsSpan().ContainsAnyExcept("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")) return null;
+		var name = part[..open].Trim();
+		if (name.Length == 0) return null;
+		address = start == 0 ? string.Empty : address[..(start - 1)].Trim();
+		return (name, code);
 	}
 }

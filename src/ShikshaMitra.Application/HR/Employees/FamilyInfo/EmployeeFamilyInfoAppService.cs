@@ -20,7 +20,18 @@ public class EmployeeFamilyInfoAppService(
 	public async Task<FamilyInfoResponse> GetAsync(Guid employeeId)
 	{
 		await employeeAuthorizationService.CheckEmployeeAccessAsync(employeeId);
+		return await ReadAsync(employeeId);
+	}
 
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.Edit)]
+	public async Task<string> GetEditRevisionAsync(Guid employeeId)
+	{
+		await employeeAuthorizationService.CheckEmployeeModifyAccessAsync(employeeId);
+		return EmployeeTabVersion.For(employeeId, await ReadAsync(employeeId));
+	}
+
+	private async Task<FamilyInfoResponse> ReadAsync(Guid employeeId)
+	{
 		var employee = await employeeRepository.GetAsync(employeeId);
 		var familyMembers = await familyMemberRepository.GetByEmployeeIdAsync(employeeId);
 
@@ -39,4 +50,3 @@ public class EmployeeFamilyInfoAppService(
 			EmployeeFamilyInfoProjection.ToContactDetails(input.SpouseDetails));
 	}
 }
-

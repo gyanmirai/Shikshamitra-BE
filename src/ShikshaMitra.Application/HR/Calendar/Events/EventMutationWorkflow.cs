@@ -178,7 +178,7 @@ public class EventMutationWorkflow(
 			throw new BusinessException(HRErrorCodes.EventDateRangeRequired);
 		}
 
-		if (endDate.Value.Date < startDate.Value.Date)
+		if (endDate.Value <= startDate.Value)
 		{
 			throw new BusinessException(HRErrorCodes.EventDateRangeInvalid);
 		}

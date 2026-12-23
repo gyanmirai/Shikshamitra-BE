@@ -42,6 +42,13 @@ Module-owned policy APIs live under the owning module:
 - `GET/PUT/DELETE /api/hr/payroll/policies/{id}`
 - `POST /api/hr/payroll/policies/{id}/set-default`
 
+The calendar, payroll and attendance lists apply optional `isActive` and `isArchived` filters before counting, sorting and paging.
+Assignment pickers send `isActive=true` with the academic year, optional `search`, `skipCount` and `maxResultCount`.
+Omitting `isActive` leaves draft rows available for policy management.
+Leave choices use `GET /api/leave-policies` without `archivedOnly` for active policies in default-first order.
+With `archivedOnly=false` or `archivedOnly=true`, the leave management list keeps alphabetical order.
+All three leave modes use the policy ID as the tie-breaker for equal names.
+
 Assignment and resolved-policy APIs live under HR:
 
 - `GET/POST /api/hr/policy-assignments`

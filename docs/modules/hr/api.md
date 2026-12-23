@@ -156,7 +156,14 @@ Both dates use the written calendar day and cannot exceed today's date in Asia/K
 One invalid row rejects the entire list.
 Onboarding submission and finalization use the same work history rules.
 New entries store optional city, state and country separately, including their punctuation and ISO codes.
-Existing flattened addresses remain readable but their original field boundaries may be ambiguous.
+For older work history, the API retains the original address for review and parses only coded suffixes.
+Check the city, state and country before replacing a previously flattened row.
+Both family and work history GET responses return a strong `ETag` for that tab.
+Use the exact value as `If-Match` on PUT and retain the returned ETag for the next edit.
+The creation wizard uses `"empty"` only for an empty section.
+An absent revision returns 428 and a stale revision returns 412 without writing the draft.
+The school and employee write lock covers the revision check and replacement.
+Reload the current version and reconcile the draft before retrying.
 The staff role lookup returns `items` containing only `id`, `name`, `roleAudience`, `employeeGroupAudience`, and `employeeOnboardingAssignable` for explicitly approved Employee-audience roles in the current tenant.
 Reserved Admin, Super Admin, Student, and Parent names are excluded; Identity role-management APIs retain their own permissions.
 Creating personal information with `policyOverride` requires `HR.Policies.Assign`; the onboarding default-policy confirmation marker also requires `HR.Policies.PreviewImpact`.
@@ -167,6 +174,12 @@ For `PUT /api/employees/{id}/personal-info`, omitted `designation`, `qualificati
 An explicit `null` or empty string clears only the supplied field; a supplied nonempty value replaces it.
 Presence is tracked independently per field through JSON binding, contract mapping, and the application service; all other personal-info field semantics and create behavior stay unchanged.
 Generic personal-information updates still reject email changes with HR:Employee:010034.
+Use `PUT /api/employees/{id}/personal-info/with-picture` with multipart `data` and `profilePicture` for a replacement photo of up to 3 MB.
+The same staff edit permission, employee scope and personal-information validation apply.
+The previous photo is removed only after the replacement commits.
+Use the authorized `GET /api/employees/{id}/profile-picture` when the profile reports `hasProfilePicture`.
+Welcome email delivery retries once with the same in-memory setup link only after explicit temporary SMTP rejection.
+Use Forgot password after permanent or uncertain delivery failures.
 
 Employee personal-info (`dob`, `doj`), directory responses and work-experience (`startDate`, `endDate`) use calendar-date strings in `YYYY-MM-DD` format.
 The personal-info and work-experience write contracts also accept legacy ISO date-time input and preserve its written calendar date regardless of offset.
@@ -258,6 +271,14 @@ Attendance and leave APIs feed payroll, so locks and policy resolution matter:
 | Attendance evaluations | `/api/hr/attendance/evaluations*` | `HR.AttendanceAndLeave.Evaluations.*` |
 | Leave policies | `/api/leave-policies`, `/api/hr-leave-types` | `HR.AttendanceAndLeave.Setting.LeavePolicy.*` |
 | Leave management | `/api/leave-management*` | `HR.AttendanceAndLeave.LeaveManagement.*` |
+
+Submit `startDate` and `endDate` to the leave and self-service forms as school calendar dates (`yyyy-MM-dd`).
+When a timestamp is supplied, the written date is authoritative, including when the offset would move the instant across UTC midnight.
+New leave records store both boundaries at midnight UTC for the same calendar dates.
+Half-day shift confirmation uses separate school-local times.
+Creation and approval check the inclusive employment period and reject overlapping pending, reviewed or approved requests for the employee, excluding the request being approved.
+These checks also apply to unpaid and unlimited leave.
+Existing overlapping requests require review before approval.
 
 Daily attendance saves, register adjustments (single and bulk) and automated run row saves require a nonblank `statusWire` unless the request uses explicit punch edits.
 To update only remarks on an existing record, omit the status and set both punch operations to `keep`.
@@ -635,6 +656,21 @@ The combined calendar list and detail return the number of distinct selected aud
 Zero means the item has no audience restriction.
 Members shared by multiple groups and groups with no members do not change this count.
 The combined list orders ties by item ID and kind and rechecks the audience before returning the page.
+Event writes require the end instant to follow the start, or a later same-day end clock for meetings.
+For online mode, `venue` contains an absolute HTTP or HTTPS meeting URL without embedded credentials.
+Calendar event results expose `isRecurring` and `recurrenceJson` for displaying and editing the stored pattern.
+Bounded calendar reads include the original meeting and its scheduled repeats through the inclusive `repeatUntil` date.
+The server checks only days in the requested interval, applies audience and occurrence status filters, and counts matching dates before paging.
+Repeats keep the same meeting ID for details and use their written date with separate start and end clocks.
+The editor supports daily, weekly, monthly and custom day, week or month intervals.
+Weekly intervals follow the editor's Sunday-first weeks and monthly intervals skip missing days such as February 31.
+Simple weekly or monthly schedules without a day selection retain the original weekday or day of the month.
+Unsupported historical schedules show only the original meeting and new writes require a valid schedule.
+The annual dashboard and direct event endpoints return one row per saved series.
+
+`GET /api/calendar/view` accepts `visibleStart` (inclusive) and `visibleEnd` (exclusive) at local midnight with each date's UTC offset, for up to six calendar weeks.
+Omit both to request the academic year.
+Range filtering precedes counting and paging and uses written days for meetings, holidays and dates with separate clocks.
 `GET /api/calendar/view` sets `isMeeting` from the saved meeting date, independent of the event type's display name.
 Meetings use the written meeting day with separate start and end clocks.
 Ordinary event ranges retain the submitted instants.

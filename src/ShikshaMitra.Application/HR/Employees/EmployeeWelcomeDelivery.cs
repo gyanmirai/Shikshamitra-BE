@@ -1,4 +1,6 @@
 using System;
+using System.Net.Mail;
+using MailKit.Net.Smtp;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Volo.Abp.MultiTenancy;
@@ -39,7 +41,17 @@ internal static class EmployeeWelcomeDelivery
 
 		try
 		{
-			await mailer.SendWelcomeEmailAsync(email, name, setup);
+			try
+			{
+				await mailer.SendWelcomeEmailAsync(email, name, setup);
+			}
+			catch (Exception error) when (IsTemporaryRejection(error))
+			{
+				// The server explicitly rejected the message. Never replay an ambiguous submission.
+				logger.LogWarning("Temporary welcome email rejection for staff {EmployeeId}. Retrying once.", employeeId);
+				await Task.Delay(TimeSpan.FromMilliseconds(250));
+				await mailer.SendWelcomeEmailAsync(email, name, setup);
+			}
 			logger.LogInformation("Welcome email submitted for staff {EmployeeId}.", employeeId);
 		}
 		catch (Exception exception)
@@ -50,4 +62,12 @@ internal static class EmployeeWelcomeDelivery
 				employeeId, exception.GetType().Name);
 		}
 	}
+
+	private static bool IsTemporaryRejection(Exception error) => error switch
+	{
+		SmtpException smtp => (int)smtp.StatusCode is >= 400 and < 500,
+		SmtpCommandException smtp => (int)smtp.StatusCode is >= 400 and < 500 &&
+			smtp.ErrorCode is SmtpErrorCode.SenderNotAccepted or SmtpErrorCode.RecipientNotAccepted or SmtpErrorCode.MessageNotAccepted,
+		_ => false
+	};
 }

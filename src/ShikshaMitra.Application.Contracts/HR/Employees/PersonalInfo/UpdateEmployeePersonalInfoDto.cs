@@ -4,8 +4,13 @@ using System;
 
 namespace ShikshaMitra.HR.Employees.PersonalInfo;
 
+public sealed record ProfilePictureUpdate(string FileName, byte[] Content);
+
 public class UpdateEmployeePersonalInfoDto
 {
+	[JsonIgnore, Volo.Abp.Auditing.DisableAuditing]
+	public ProfilePictureUpdate? ProfilePicture { get; set; }
+
 	#region Required Fields for Update
 
 	public string? FirstName { get; set; }

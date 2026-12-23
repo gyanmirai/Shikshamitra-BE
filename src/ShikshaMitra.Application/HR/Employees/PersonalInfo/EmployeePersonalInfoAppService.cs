@@ -17,6 +17,7 @@ public class EmployeePersonalInfoAppService(
 	IEmployeeRepository employeeRepository,
 	IEmployeeFamilyMemberRepository familyMemberRepository,
 	EmployeeManager employeeManager,
+	EmployeeDocumentManager documents,
 	EmployeePersonalInfoCreationWorkflow creationWorkflow,
 	EmployeeIdentityUniquenessChecker identityUniquenessChecker,
 	EmployeePersonalInfoProjection personalInfoProjection
@@ -90,6 +91,21 @@ public class EmployeePersonalInfoAppService(
 			pinCode: input.Pincode,
 			shiftId: existingEmployee.ShiftId
 		);
+
+		if (input.ProfilePicture is { } picture)
+		{
+			try
+			{
+				FileValidationService.ValidateProfilePictureUpload(picture.FileName, picture.Content);
+			}
+			catch (BusinessException)
+			{
+				const string message = "Choose a valid JPG, PNG, GIF or WebP photo within the size limit.";
+				throw new Volo.Abp.Validation.AbpValidationException(message,
+					[new System.ComponentModel.DataAnnotations.ValidationResult(message, ["ProfilePicture"])]);
+			}
+			await documents.ReplaceProfilePictureAsync(employee, picture.FileName, picture.Content);
+		}
 
 		employee = await employeeRepository.UpdateAsync(employee);
 

@@ -26,6 +26,12 @@ public class WorkCalendarPolicyReader(
 				? query.Where(x => x.Status == HrPolicyStatus.Archived)
 				: query.Where(x => x.Status != HrPolicyStatus.Archived);
 		}
+		if (input.IsActive.HasValue)
+		{
+			query = input.IsActive.Value
+				? query.Where(x => x.Status == HrPolicyStatus.Active)
+				: query.Where(x => x.Status != HrPolicyStatus.Active);
+		}
 		if (!string.IsNullOrWhiteSpace(input.Search))
 		{
 			var search = input.Search.Trim().ToLower();

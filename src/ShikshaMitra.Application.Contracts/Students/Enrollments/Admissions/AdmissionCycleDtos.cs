@@ -54,13 +54,17 @@ public class CreateUpdateAdmissionCycleDto
 	public DateTime EndDate { get; set; }
 }
 
-public class AdmissionCycleListInput : PagedAndSortedResultRequestDto
+public class AdmissionPeriodListInput : PagedAndSortedResultRequestDto
 {
 	public string? Search { get; set; }
-	public Guid? AcademicYearId { get; set; }
 	public AdmissionCycleStatus? Status { get; set; }
-	public AdmissionCycleWindowStatus? WindowStatus { get; set; }
 	public string? ColumnFilters { get; set; }
+}
+
+public class AdmissionCycleListInput : AdmissionPeriodListInput
+{
+	public Guid? AcademicYearId { get; set; }
+	public AdmissionCycleWindowStatus? WindowStatus { get; set; }
 }
 
 public class AdmissionCycleActionDto

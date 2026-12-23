@@ -43,6 +43,10 @@ public class AdmissionFeeSelectionAppService(
 	[UnitOfWork(true)]
 	public async Task<AdmissionFeeSelectionDto> SaveAsync(Guid applicationId, SaveAdmissionFeeSelectionDto input)
 	{
+		// Confirming a joining date must serialize against Finance preparation, just as the
+		// standalone joining-date confirmation does.
+		using var work = input.AssignmentDraft == null ? null : UnitOfWorkManager.Begin(new AbpUnitOfWorkOptions
+		{ IsTransactional = true, IsolationLevel = System.Data.IsolationLevel.Serializable }, requiresNew: true);
 		var application = await access.GetApplicationAsync(applicationId);
 		EnsureConcurrency(application, input.ConcurrencyStamp);
 		var context = await access.GetContextAsync(application);
@@ -52,9 +56,28 @@ public class AdmissionFeeSelectionAppService(
 			"Confirm the fee structure in an unfinished Fee structure confirmation stage while the admission journey is open.");
 		var snapshot = await structures.CreateSnapshotAsync(application, context.Owner!.Id, context.Currency, input, Actor());
 		var previous = application.GetFeeSelection();
+		DateTime? previousJoiningDate = null;
+		if (input.AssignmentDraft is { } draft)
+		{
+			await AuthorizationService.CheckAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.Add);
+			draft.DraftStructureId = snapshot.StructureId;
+			draft.ExpectedStructureId = snapshot.StructureId;
+			draft.ExpectedOptionalHeadIds = snapshot.Heads.Where(h => h.IsOptional).Select(h => h.FeeHeadId).ToList();
+			var preview = await LazyServiceProvider.LazyGetRequiredService<AdmissionPaymentJoiningDateAppService>().PreviewAsync(applicationId, draft);
+			var dateReader = LazyServiceProvider.LazyGetRequiredService<AdmissionJoiningDateReader>();
+			previousJoiningDate = await dateReader.ReadAsync(application);
+			if (application.GetJoiningDate()?.Date != preview.JoiningDate.Date || previousJoiningDate != preview.JoiningDate)
+				await LazyServiceProvider.LazyGetRequiredService<AdmissionJoiningDateCapture>().SynchronizeAsync(application, preview.JoiningDate);
+			snapshot = snapshot with { AssignmentDraftJson = JsonSerializer.Serialize(draft) };
+		}
+		else if (previous != null && previous.StructureId == snapshot.StructureId && previous.RevisionNumber == snapshot.RevisionNumber &&
+			previous.Heads.Select(h => h.FeeHeadId).Order().SequenceEqual(snapshot.Heads.Select(h => h.FeeHeadId).Order()))
+			snapshot = snapshot with { AssignmentDraftJson = previous.AssignmentDraftJson };
 		application.SaveFeeSelection(snapshot, context.HasPaymentEvidence);
-		await SaveAsync(application, "AdmissionFeeSelectionSaved", new { Previous = previous, Selection = snapshot });
-		return await ReadAsync(application);
+		await SaveAsync(application, "AdmissionFeeSelectionSaved", new { Previous = previous, Selection = snapshot, PreviousJoiningDate = previousJoiningDate });
+		var result = await ReadAsync(application);
+		if (work != null) await work.CompleteAsync();
+		return result;
 	}
 
 	[Authorize(ShikshaMitraSubmodulePermissions.Students.StudentOnboarding.Edit)]
@@ -88,6 +111,8 @@ public class AdmissionFeeSelectionAppService(
 		var blocker = await onboarding.GetBlockerAsync(application);
 		var paymentCompletion = await LazyServiceProvider.LazyGetRequiredService<AdmissionPaymentCompletionReader>().ReadAsync(context);
 		var confirmed = snapshot != null && blocker == null;
+		var canReadDraft = snapshot?.AssignmentDraftJson != null &&
+			await permissionChecker.IsGrantedAsync(ShikshaMitraSubmodulePermissions.Finance.Fees_FeeCollections.View);
 		return new AdmissionFeeSelectionDto
 		{
 			ApplicationId = application.Id, ConcurrencyStamp = application.ConcurrencyStamp,
@@ -108,6 +133,7 @@ public class AdmissionFeeSelectionAppService(
 				await onboarding.GetBlockerAsync(application, requireConfirmation: false) == null,
 			Selection = snapshot == null ? null : new AdmissionFeeSelectionSnapshotDto
 			{
+				AssignmentDraft = canReadDraft ? JsonSerializer.Deserialize<PreviewAdmissionPaymentJoiningDateDto>(snapshot.AssignmentDraftJson!) : null,
 				StructureId = snapshot.StructureId, StructureName = snapshot.StructureName, RevisionNumber = snapshot.RevisionNumber,
 				AcademicYearId = snapshot.AcademicYearId, StandardId = snapshot.StandardId, Currency = snapshot.Currency,
 				SavedAt = snapshot.SavedAt, SavedBy = snapshot.SavedBy, OnboardingConfirmedAt = snapshot.OnboardingConfirmedAt,

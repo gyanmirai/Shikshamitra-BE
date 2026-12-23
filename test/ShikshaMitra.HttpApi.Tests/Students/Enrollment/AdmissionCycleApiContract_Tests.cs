@@ -18,6 +18,7 @@ public class AdmissionCycleApiContract_Tests
 		var controller = typeof(AdmissionCyclesController);
 		controller.GetCustomAttribute<RouteAttribute>()!.Template
 			.ShouldBe("api/student/enrollment/admissions/cycles");
+		GetTemplate(nameof(AdmissionCyclesController.GetPeriods)).ShouldBe("periods");
 
 		PostTemplate(nameof(AdmissionCyclesController.Publish)).ShouldBe("{id:guid}/publish");
 		PostTemplate(nameof(AdmissionCyclesController.Close)).ShouldBe("{id:guid}/close");
@@ -32,8 +33,17 @@ public class AdmissionCycleApiContract_Tests
 			.ShouldBe("{id:guid}/offerings/{offeringId:guid}/capacity");
 	}
 
+	[Fact]
+	public void Admission_period_list_has_no_academic_year_or_window_filter()
+	{
+		typeof(AdmissionPeriodListInput).GetProperty(nameof(AdmissionCycleListInput.AcademicYearId)).ShouldBeNull();
+		typeof(AdmissionPeriodListInput).GetProperty(nameof(AdmissionCycleListInput.WindowStatus)).ShouldBeNull();
+		typeof(AdmissionPeriodListInput).GetProperty(nameof(AdmissionPeriodListInput.Status)).ShouldNotBeNull();
+	}
+
 	[Theory]
 	[InlineData(nameof(AdmissionCyclesController.GetList), ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
+	[InlineData(nameof(AdmissionCyclesController.GetPeriods), ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
 	[InlineData(nameof(AdmissionCyclesController.GetImpact), ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
 	[InlineData(nameof(AdmissionCyclesController.GetHistory), ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
 	[InlineData(nameof(AdmissionCyclesController.GetCapacity), ShikshaMitraSubmodulePermissions.Students.Admissions.View)]
@@ -43,8 +53,8 @@ public class AdmissionCycleApiContract_Tests
 	[InlineData(nameof(AdmissionCyclesController.UpdateWindow), ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
 	[InlineData(nameof(AdmissionCyclesController.Schedule), ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
 	[InlineData(nameof(AdmissionCyclesController.UpdateOfferingCapacity), ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
-	[InlineData(nameof(AdmissionCyclesController.Close), ShikshaMitraSubmodulePermissions.Students.Admissions.Delete)]
-	[InlineData(nameof(AdmissionCyclesController.Archive), ShikshaMitraSubmodulePermissions.Students.Admissions.Delete)]
+	[InlineData(nameof(AdmissionCyclesController.Close), ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
+	[InlineData(nameof(AdmissionCyclesController.Archive), ShikshaMitraSubmodulePermissions.Students.Admissions.Add)]
 	[InlineData(nameof(AdmissionCyclesController.Delete), ShikshaMitraSubmodulePermissions.Students.Admissions.Delete)]
 	public void Controller_uses_only_the_three_admissions_permissions(string methodName, string permission)
 	{

@@ -27,7 +27,7 @@ using Xunit.Abstractions;
 
 namespace ShikshaMitra.HR.AttendanceAndLeaves;
 
-public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
+public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 {
 	[AttendanceRegisterCapacityPostgresFact]
 	public async Task Measures_both_grouped_register_routes_at_normal_and_maximum_page_size()
@@ -36,20 +36,20 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 		await new Scenario(factory, output).RunAsync();
 	}
 
-	private sealed class Scenario(AttendanceRegisterCapacityPostgresFactory factory, ITestOutputHelper output) : ShikshaMitraApiTestBase(factory)
+	private sealed partial class Scenario(PayrollPostgresTestFactory factory, ITestOutputHelper output, bool dense = false) : ShikshaMitraApiTestBase(factory)
 	{
 		private const string StaffPrefix = "Capacity Staff";
 		private const int StaffCount = 500;
 		private const int DateCount = 367;
 		private const int Samples = 20;
-		private readonly int[] markedOffsets = Environment.GetEnvironmentVariable("HR_ATTENDANCE_REGISTER_DENSE") == "1"
+		private readonly int[] markedOffsets = dense || Environment.GetEnvironmentVariable("HR_ATTENDANCE_REGISTER_DENSE") == "1"
 			? Enumerable.Range(0, 44 * 7).Where(offset => offset % 7 < 5).ToArray()
 			: Enumerable.Range(0, 8).Select(index => 1 + index * 28).ToArray();
 
 		public async Task RunAsync()
 		{
 			await EnsureDefaultTestUserHasTenantWideScopeAsync();
-			var first = await SeedAsync();
+			var (first, _) = await SeedAsync(StaffCount);
 			using var commands = new SqlCommandCount();
 			var mixed = new List<(string Route, int Days, Func<Task<HttpResponseMessage>> Send)>();
 			output.WriteLine($"Local in-process HTTP client, PostgreSQL on loopback, {StaffCount} staff, {first:yyyy-MM-dd} to {first.AddDays(DateCount - 1):yyyy-MM-dd}, {markedOffsets.Length} accepted punch days per staff member.");
@@ -167,7 +167,7 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 			}
 		}
 
-		private async Task<DateOnly> SeedAsync()
+		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
@@ -179,7 +179,7 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 			var shift = await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().GetAsync(Factory.SeededShiftId);
 			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
 			var template = await db.Set<Employee>().AsNoTracking().FirstAsync(employee => employee.TenantId == tenantId);
-			var employees = Enumerable.Range(0, StaffCount).Select(index =>
+			var employees = Enumerable.Range(0, staffCount).Select(index =>
 			{
 				var values = db.Entry(template).CurrentValues.Clone();
 				values[nameof(Employee.Id)] = Guid.NewGuid();
@@ -217,7 +217,7 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 					};
 				}));
 			await unit.CompleteAsync();
-			// Bound tracking and post-commit events when seeding 110,000 punches.
+			// Bound tracking and post-commit events when seeding dense histories.
 			var attendance = services.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
 			foreach (var batch in punches.Chunk(2_000))
 			{
@@ -225,7 +225,7 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 				await attendance.InsertManyAsync(batch);
 				await write.CompleteAsync();
 			}
-			return first;
+			return (first, employees.Select(employee => employee.Id).ToArray());
 		}
 	}
 
@@ -235,10 +235,19 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 		private readonly List<IDisposable> subscriptions = [];
 		private int count;
 		private int fullPunchReads;
+		private int groupedPunchReads;
+		private int trackedStaff;
+		private readonly IReadOnlySet<Guid>? staff;
 		public int Count => Volatile.Read(ref count);
 		public int FullPunchReads => Volatile.Read(ref fullPunchReads);
+		public int GroupedPunchReads => Volatile.Read(ref groupedPunchReads);
+		public int TrackedStaff => Volatile.Read(ref trackedStaff);
 
-		public SqlCommandCount() => all = DiagnosticListener.AllListeners.Subscribe(this);
+		public SqlCommandCount(IReadOnlySet<Guid>? staff = null)
+		{
+			this.staff = staff;
+			all = DiagnosticListener.AllListeners.Subscribe(this);
+		}
 
 		public void OnNext(DiagnosticListener listener)
 		{
@@ -248,12 +257,17 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 
 		public void OnNext(KeyValuePair<string, object?> value)
 		{
+			if (staff != null && value.Key == CoreEventId.StartedTracking.Name &&
+				value.Value is EntityEntryEventData { EntityEntry.Entity: Employee employee } && staff.Contains(employee.Id))
+				Interlocked.Increment(ref trackedStaff);
 			if (value.Key != RelationalEventId.CommandExecuted.Name) return;
 			Interlocked.Increment(ref count);
-			if (value.Value is CommandExecutedEventData data &&
-				data.Command.CommandText.Contains("\"AppEmployeeAttendances\"", StringComparison.Ordinal) &&
-				data.Command.CommandText.Contains("\"ResolvedPunchInUtc\"", StringComparison.Ordinal))
+			if (value.Value is not CommandExecutedEventData data ||
+				!data.Command.CommandText.Contains("\"AppEmployeeAttendances\"", StringComparison.Ordinal)) return;
+			if (data.Command.CommandText.Contains("\"ResolvedPunchInUtc\"", StringComparison.Ordinal))
 				Interlocked.Increment(ref fullPunchReads);
+			if (data.Command.CommandText.Contains("GROUP BY", StringComparison.OrdinalIgnoreCase))
+				Interlocked.Increment(ref groupedPunchReads);
 		}
 
 		public void OnCompleted() { }

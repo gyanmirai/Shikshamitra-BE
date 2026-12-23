@@ -31,19 +31,81 @@ namespace ShikshaMitra.HR.AttendanceAndLeaves;
 public class AttendanceRegisterLookupPerformance_Tests(ITestOutputHelper output)
 {
 	[Fact]
+	public void Summary_counts_each_locked_date_once_when_payroll_day_locks_and_holidays_overlap()
+	{
+		var id = Guid.NewGuid();
+		var days = Enumerable.Range(0, 6).Select(new DateOnly(2028, 2, 28).AddDays).ToList();
+		var holiday = new RegisterCalendarDay(new HolidayInfo("Closed"), null, false, null);
+		var summaries = new RegisterSummaries(
+			new() { [id] = new EmployeeProjection { EmployeeId = id } }, days,
+			new() { [(id, days[1])] = holiday, [(id, days[2])] = holiday, [(id, days[3])] = holiday });
+
+		// Feb 28 and 29 are payroll locked. Mar 1 overlaps a day lock, Mar 2 is
+		// a holiday only and Mar 3 is day locked. Mar 4 is editable.
+		var result = summaries.Groups(new() { [(id, "2028-02")] = new(true, "Closed") },
+			[days[1], days[2], days[4]]).Single();
+		result.Holiday.ShouldBe(3);
+		result.Locked.ShouldBe(5);
+		result.Editable.ShouldBe(1);
+		result.RecordedDays.ShouldBe(6);
+	}
+
+	[Fact]
+	public async Task Calendar_reuse_respects_assignment_priority_inclusive_dates_and_school_years()
+	{
+		var tenant = Guid.NewGuid();
+		var day = new DateOnly(2026, 1, 13);
+		var start = day.ToDateTime(TimeOnly.MinValue);
+		var employee = RegisterEmployee(tenant, day, 1);
+		var year = new AcademicYear(Guid.NewGuid(), tenant, "2026", start, start.AddDays(12));
+		var next = new AcademicYear(Guid.NewGuid(), tenant, "Next", start.AddDays(6), start.AddDays(20));
+		var years = Substitute.For<IRepository<AcademicYear, Guid>>();
+		years.GetQueryableAsync().Returns(new[] { year, next }.AsQueryable());
+		var assignments = Substitute.For<IRepository<HrPolicyAssignment, Guid>>();
+		HrPolicyAssignment Assignment(int from, int to, int priority) =>
+			new(Guid.NewGuid(), tenant, year.Id, HrPolicyAssignmentTargetType.Employee, employee.Id.ToString("D"),
+				null, Guid.NewGuid(), Guid.NewGuid(), null, start.AddDays(from), start.AddDays(to), true, priority);
+		var normal = Assignment(0, 12, 1);
+		var temporary = Assignment(2, 3, 2);
+		assignments.GetQueryableAsync().Returns(new[] { normal, temporary }.AsQueryable());
+		var groups = Substitute.For<IGroupRepository>();
+		groups.GetListWithDetailsAsync(year.Id).Returns(new List<Group>());
+		using var services = new ServiceCollection().AddSingleton<IAsyncQueryableExecuter>(new AsyncQueryableExecuter([])).BuildServiceProvider();
+		var provider = new AbpLazyServiceProvider(services);
+		var resolver = new HrPolicyAssignmentResolver(assignments, groups) { LazyServiceProvider = provider };
+		var calendars = new HrAttendanceWorkCalendarResolver(null!, years, null!, null!, resolver) { LazyServiceProvider = provider };
+		using (await calendars.BeginReadBatchAsync([employee], day, day.AddDays(8)))
+		{
+			calendars.CanReuseAttendanceCalendar(employee.Id, day, day.AddDays(1)).ShouldBeFalse();
+			await resolver.ResolveForEmployeeAsync(employee, year.Id, start, default, includeSteps: false);
+			bool Same(int first, int last) => calendars.CanReuseAttendanceCalendar(employee.Id, day.AddDays(first), day.AddDays(last));
+			Same(0, 1).ShouldBeTrue();
+			Same(1, 2).ShouldBeFalse();
+			Same(2, 3).ShouldBeTrue();
+			Same(3, 4).ShouldBeFalse();
+			Same(4, 5).ShouldBeTrue();
+			Same(5, 6).ShouldBeFalse();
+			calendars.CanReuseAttendanceCalendar(Guid.NewGuid(), day, day.AddDays(1)).ShouldBeFalse();
+		}
+		calendars.CanReuseAttendanceCalendar(employee.Id, day, day.AddDays(1)).ShouldBeFalse();
+	}
+
+	private static Employee RegisterEmployee(Guid tenant, DateOnly start, int i) =>
+		new(Guid.NewGuid(), tenant, null, $"Staff{i:D2}",
+			new EmployeeBasicInfo(null, "Staff", $"Staff{i:D2}", null, null,
+				EmployeeStatusType.Active, null, null, null, null, null, null, null, null, null, null,
+				$"TESTP{i:D4}A", i.ToString("D12"), null, null, null, null, null, start, null, null,
+				Guid.NewGuid(), null, null, null, null, null, null),
+			null, null);
+
+	[Fact]
 	public async Task Work_calendar_fallback_for_65_staff_uses_one_read_per_shared_lookup()
 	{
 		var tenant = Guid.NewGuid();
 		var start = new DateOnly(2026, 1, 1);
 		var dates = Enumerable.Range(0, 31).Select(start.AddDays).ToArray();
 		var year = new AcademicYear(Guid.NewGuid(), tenant, "2026", new(2026, 1, 1), new(2026, 12, 31));
-		var employees = Enumerable.Range(0, 65).Select(i => new Employee(
-			Guid.NewGuid(), tenant, null, $"Staff{i:D2}",
-			new EmployeeBasicInfo(null, "Staff", $"Staff{i:D2}", null, null,
-				EmployeeStatusType.Active, null, null, null, null, null, null, null, null, null, null,
-				$"TESTP{i:D4}A", i.ToString("D12"), null, null, null, null, null, start, null, null,
-				Guid.NewGuid(), null, null, null, null, null, null),
-			null, null)).ToArray();
+		var employees = Enumerable.Range(0, 65).Select(i => RegisterEmployee(tenant, start, i)).ToArray();
 		var years = Substitute.For<IRepository<AcademicYear, Guid>>();
 		years.GetQueryableAsync().Returns(new[] { year }.AsQueryable());
 		var assignments = Substitute.For<IRepository<HrPolicyAssignment, Guid>>();

@@ -4,11 +4,15 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using ShikshaMitra.Application.Contracts.HR.Calendar.CalendarView;
 using ShikshaMitra.Application.Contracts.HR.Calendar.Events;
+using ShikshaMitra.Application.Contracts.HR.Calendar.Holidays;
 using ShikshaMitra.Application.HR.Calendar.CalendarView;
+using ShikshaMitra.Controllers.HR.Calendar;
 using ShikshaMitra.HR.Calendar.Events;
 using ShikshaMitra.HR.Payroll;
+using ShikshaMitra.HttpApi.Controllers.HR.Calendar;
 using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.Infrastructure.Traits;
 using Shouldly;
@@ -24,6 +28,23 @@ namespace ShikshaMitra.HR.Calendar;
 [TestModule(TestTraits.Modules.HR)]
 public class CalendarHistoryApi_Tests(ShikshaMitraApiTestFactory factory, ITestOutputHelper output)
 {
+	[Fact]
+	public async Task Calendar_lists_do_not_construct_the_announcement_pipeline()
+	{
+		var events = Substitute.For<IEventAppService>();
+		var holidays = Substitute.For<IHolidayAppService>();
+		// Read-only callers do not need the communication service or its channel gateways.
+		using var services = new ServiceCollection().AddSingleton(events).AddSingleton(holidays).BuildServiceProvider();
+		var eventList = ActivatorUtilities.CreateInstance<EventController>(services);
+		var holidayList = ActivatorUtilities.CreateInstance<HolidayController>(services);
+		var eventQuery = new GetEventListRequestDto();
+		var holidayQuery = new GetHolidayListRequestDto();
+		await eventList.GetListAsync(eventQuery);
+		await holidayList.GetListAsync(holidayQuery);
+		await events.Received(1).GetListAsync(eventQuery);
+		await holidays.Received(1).GetListAsync(holidayQuery);
+	}
+
 	[Fact]
 	[TestTier(TestTraits.Tiers.Important)]
 	public Task Excludes_expired_series_before_loading_schedules_and_audiences() =>

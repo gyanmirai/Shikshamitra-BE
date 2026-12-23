@@ -58,7 +58,7 @@ public partial class AttendanceRegisterReader
 
 	private async Task<GroupedRegister> ReadGroupedRegisterAsync(GetGroupedAttendanceRegisterInput input)
 	{
-		var batches = await LoadScopedBatchesAsync(input);
+		var batches = await LoadScopedBatchesAsync(input, aggregate: !input.IncludeDays);
 		var months = batches.Dates.DistinctBy(date => (date.Year, date.Month)).ToArray();
 		var lockLookup = await lookupReader.BuildLockLookupAsync(
 			batches.EmployeeIds.SelectMany(id => months.Select(date => (id, date))));
@@ -69,6 +69,7 @@ public partial class AttendanceRegisterReader
 			.Select(rows => ApplyPayrollStateFilter(rows, lockLookup, input.PayrollState))
 			.Where(rows => rows.Count != 0)
 			.Select(rows => BuildGroupedEmployee(rows, lockLookup, allDayLocks, input.IncludeDays))
+			.Concat(batches.Summaries?.Groups(lockLookup, allDayLocks) ?? [])
 			.Where(group => MatchesExceptionFilter(group, input.ExceptionFilter))
 			.OrderByDescending(group => group.HasExceptions)
 			.ThenByDescending(group => group.Absent)
@@ -83,8 +84,20 @@ public partial class AttendanceRegisterReader
 		return new(groupedRows, lockLookup, allDayLocks, SummarizeGroups(groupedRows));
 	}
 
-	private static IEnumerable<Guid> StageIds(IEnumerable<GroupedRegisterProjection> groups) =>
-		groups.Select(group => group.EducationMediumStageId).OfType<Guid>();
+	private static IEnumerable<Guid> StageIds(IEnumerable<GroupedRegisterProjection> groups)
+	{
+		foreach (var group in groups)
+		{
+			if (group.EducationMediumStageId is Guid stageId)
+				yield return stageId;
+
+			foreach (var day in group.RawDays)
+			{
+				if (day.EducationMediumStageId is Guid dayStageId && dayStageId != group.EducationMediumStageId)
+					yield return dayStageId;
+			}
+		}
+	}
 
 	private static GroupedAttendanceRegisterResponse BuildGroupedPage(GroupedRegister register,
 		List<GroupedRegisterProjection> page, Dictionary<Guid, string> stageNames, int offset, int size, bool includeDays) =>

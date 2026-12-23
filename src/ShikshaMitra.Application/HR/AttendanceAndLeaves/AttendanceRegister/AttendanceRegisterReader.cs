@@ -86,7 +86,7 @@ public partial class AttendanceRegisterReader(
 		return (ApplyPayrollStateFilter(rows, locks, input.PayrollState), locks);
 	}
 
-	private async Task<RegisterBatches> LoadScopedBatchesAsync(GetAttendanceRegisterInput input)
+	private async Task<RegisterBatches> LoadScopedBatchesAsync(GetAttendanceRegisterInput input, bool aggregate = false)
 	{
 		var (startDate, endDate) = ParseDateRange(input.StartDate, input.EndDate);
 		var scope = await EnsureCanUseRegisterAsync();
@@ -100,7 +100,7 @@ public partial class AttendanceRegisterReader(
 			await EnsureStageInScopeAsync(scope, stageId);
 		}
 
-		return await rowReader.LoadBatchesAsync(input, startDate, endDate, scope);
+		return await rowReader.LoadBatchesAsync(input, startDate, endDate, scope, aggregate: aggregate);
 	}
 
 	private async Task EnsureStageInScopeAsync(UserScopeContext scope, Guid? stageId)

@@ -71,8 +71,13 @@ internal static class AttendanceRegisterProjection
 		HashSet<DateOnly> dayLocks,
 		bool includeDays)
 	{
-		var first = rows[0];
 		var summary = BuildSummary(rows, lockLookup, dayLocks, 1);
+		return BuildGroupedEmployee(rows[0], summary, rows.Count, includeDays ? rows : []);
+	}
+
+	internal static GroupedRegisterProjection BuildGroupedEmployee(RegisterProjection first,
+		AttendanceRegisterSummaryDto summary, int recordedDays, List<RegisterProjection> rawDays)
+	{
 		return new GroupedRegisterProjection
 		{
 			EmployeeId = first.EmployeeId,
@@ -82,7 +87,7 @@ internal static class AttendanceRegisterProjection
 			EmployeeGroup = first.EmployeeGroup,
 			EducationMediumStageId = first.EducationMediumStageId,
 			RoleId = first.RoleId,
-			RecordedDays = rows.Count,
+			RecordedDays = recordedDays,
 			Present = summary.Present,
 			HalfDay = summary.HalfDay,
 			Absent = summary.Absent,
@@ -91,7 +96,7 @@ internal static class AttendanceRegisterProjection
 			MissingPunch = summary.MissingPunch,
 			Holiday = summary.Holiday,
 			HasExceptions = summary.Absent > 0 || summary.HalfDay > 0 || summary.MissingPunch > 0 || summary.Locked > 0,
-			RawDays = includeDays ? rows : []
+			RawDays = rawDays
 		};
 	}
 

@@ -3,7 +3,7 @@ module: hr
 domain: workflows
 content_type: Reference
 status: canonical
-updated_on: 2026-12-22
+updated_on: 2026-12-23
 owner: backend-team
 audience: humans-and-agents
 ---
@@ -79,6 +79,9 @@ Employee workflows create and maintain staff records:
 ## Attendance workflows
 
 The HR attendance register resolves the employee's continuous assigned shift for each date.
+For staff assigned to multiple stages, the register shows a recorded stage only when it is within the reader's scope and the selected filters.
+Otherwise it uses an accessible assigned stage when available.
+Expanded days retain the names of their respective authorized stages.
 On reopening the register, it reads the latest scoped punches and approved leave to calculate expected work, scheduled overlap and full missed time above the applicable grace.
 A missing or unverifiable punch leaves the total unknown.
 The register preserves accepted school-local clocks separately from historical timestamps.
@@ -136,18 +139,47 @@ Submission and approval check the entire date range against the joining date and
 The creation date is the fallback when the joining date is missing.
 Approval recalculates working days and leaves the request unchanged if the range contains no working time.
 If older requests overlap, reject or cancel the duplicate before approving the remaining request.
-Have the school owner review existing duplicate approvals and reconcile balances and payroll evidence before correcting any records.
-For an authorized historical review, run [the read-only overlap report](../../../scripts/hr/leave-overlaps.sql) with psql against a verified database and pass one school UUID as `tenant_id`.
-Each row identifies a pair of active approvals for the same employee with an inclusive school-date overlap.
-Check the two request numbers, any half-day sessions, actual working days and the relevant locked payroll evidence with that school's HR owner.
-Do not sum the displayed units across pairs or automatically reverse leave.
-Keep row-level results in the school's restricted records and share only the count outside that review.
+For previously approved overlaps, follow [historical leave reconciliation](#historical-leave-reconciliation) before correcting any records.
 Pending requests appear separately from used days.
 Approval rechecks the available balance after any competing transaction commits.
 
 Policy assignment confirmation binds the reviewer, tenant, target, selected assignment version and proposed changes to the reviewed impact.
 Changing the proposal or editing an assignment after preview requires a fresh review when confirmation is required.
 Run `LeaveRequestConcurrencyPostgres_Tests` with `PAYROLL_TEST_POSTGRES` pointing to a dedicated empty loopback `payroll_tests_*` database to verify these workflows through HTTP.
+
+### Historical leave reconciliation
+
+Use a verified read-only connection to the current schema and a school UUID authorized for a whole-school HR and payroll review.
+Direct SQL runs outside application permission checks.
+Run the [overlap report](../../../scripts/hr/leave-overlaps.sql) once per school and start with counts only.
+
+```sh
+psql -X -v tenant_id="$SCHOOL_UUID" -v report=summary -f scripts/hr/leave-overlaps.sql
+```
+
+Keep the database reference, run time, counts and school owner's decision in restricted records.
+Share only aggregate counts outside the review.
+A missing school, incomplete schema, timeout or unexpectedly empty population requires investigation before sign-off.
+Each invocation uses a separate read-only snapshot, so compare counts again before acting on results.
+
+| Report | Review |
+| --- | --- |
+| `summary` | Check the total approvals examined, overlapping pairs, distinct affected requests and staff. Half days, missing paid type or nonpositive units, protected payroll and finalized year-end flags count affected requests and can overlap. |
+| `pairs` (default) | Match both request numbers to the employee. Group linked pairs before reviewing the inclusive shared dates. Check working days, holidays, shifts and half-day sessions. Two different halves can share a date without duplicating working time. |
+| `evidence` | Review each affected request once. Compare saved units with all approved usage for that employee by policy and paid type, then by rule. Check accrued entitlement, carry-in and the Leave Center balance separately. Review locked snapshot months, finalized or paid slips across the whole request, and finalized year-end items for its source rule. |
+
+Paid type 0 means paid and 1 means unpaid.
+If the approval snapshot has no paid type, check the applicable rule and the original payroll evidence.
+Legacy sessions 1 and 2 mean morning and afternoon, while shift halves 1 and 2 mean first and second.
+Do not add repeated usage totals or infer a monetary adjustment from an overlap.
+Record each decision as distinct time, confirmed duplicate or unresolved, with the school owner's approval and evidence.
+Use authorized correction workflows, preserve locked records and issued documents, and escalate unsupported cases for a separate audited repair.
+Recheck balances, payroll and year-end carry or encashment against the decision and rerun the report.
+Retain an explanation for each remaining pair.
+
+On Ubuntu with PostgreSQL and `postgresql-common`, run [the disposable fixture](../../../scripts/hr/test-leave-overlaps.sh) using `bash scripts/hr/test-leave-overlaps.sh`.
+
+### Leave encashment
 
 Encashment requires a valid basis for the affected payroll month.
 The daily amount uses the gross on the latest approved compensation revision effective for the posting month, divided by that month’s payroll basis days.

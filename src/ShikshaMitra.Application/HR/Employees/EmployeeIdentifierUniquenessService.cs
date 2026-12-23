@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Threading.Tasks;
 using Volo.Abp;
 using Volo.Abp.Application.Services;
@@ -13,32 +12,8 @@ public class EmployeeIdentifierUniquenessService(IEmployeeRepository employeeRep
 {
 	public async Task EnsurePanAndAdharAreUniqueAsync(string? panNo, string? adharNo, Guid? currentEmployeeId = null)
 	{
-		var query = await employeeRepository.GetQueryableAsync();
-
-		if (!string.IsNullOrWhiteSpace(panNo))
-		{
-			var panExists = await AsyncExecuter.AnyAsync(
-				query.Where(employee =>
-					employee.PanNo == panNo &&
-					(!currentEmployeeId.HasValue || employee.Id != currentEmployeeId.Value)));
-
-			if (panExists)
-			{
-				throw new BusinessException(HRErrorCodes.EmployeePanAlreadyExists);
-			}
-		}
-
-		if (!string.IsNullOrWhiteSpace(adharNo))
-		{
-			var adharExists = await AsyncExecuter.AnyAsync(
-				query.Where(employee =>
-					employee.AdharNo == adharNo &&
-					(!currentEmployeeId.HasValue || employee.Id != currentEmployeeId.Value)));
-
-			if (adharExists)
-			{
-				throw new BusinessException(HRErrorCodes.EmployeeAdharAlreadyExists);
-			}
-		}
+		var duplicate = await employeeRepository.FindDuplicateIdentifiersAsync(CurrentTenant.Id, panNo, adharNo, currentEmployeeId);
+		if (duplicate.Pan) throw new BusinessException(HRErrorCodes.EmployeePanAlreadyExists);
+		if (duplicate.Adhar) throw new BusinessException(HRErrorCodes.EmployeeAdharAlreadyExists);
 	}
 }

@@ -4,7 +4,10 @@ using System.Text.Json.Nodes;
 using Serilog.Core;
 using Serilog.Events;
 using ShikshaMitra.Controllers.HR.Employees;
+using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Employees.Onboarding;
+using ShikshaMitra.HR.Employees.Payroll;
+using ShikshaMitra.HR.Employees.PersonalInfo;
 using Volo.Abp.Auditing;
 
 namespace ShikshaMitra.Diagnostics;
@@ -30,7 +33,12 @@ public sealed class PublicEmployeeApplicationLogProtection : AuditLogContributor
 		audit.Url = WithoutToken(audit.Url) ?? audit.Url;
 		foreach (var action in audit.Actions)
 		{
-			if (ContainsTokenParameter(action) && !string.IsNullOrEmpty(action.Parameters))
+			if (ContainsSensitiveStaffData(action))
+			{
+				// Both controllers and application services can record the same input, including multipart JSON.
+				action.Parameters = "{}";
+			}
+			else if (ContainsTokenParameter(action) && !string.IsNullOrEmpty(action.Parameters))
 			{
 				action.Parameters = RemoveTokenParameter(action.Parameters);
 			}
@@ -63,6 +71,19 @@ public sealed class PublicEmployeeApplicationLogProtection : AuditLogContributor
 			? RedactedPath + "/submit"
 			: RedactedPath;
 	}
+
+	private static bool ContainsSensitiveStaffData(AuditLogActionInfo action) =>
+		action.ServiceName == typeof(PersonalInfoController).FullName ||
+		action.ServiceName == typeof(PayrollController).FullName ||
+		action.ServiceName == typeof(EmployeePayrollAppService).FullName ||
+		action.ServiceName == typeof(IEmployeePayrollAppService).FullName ||
+		action.ServiceName == typeof(EmployeePersonalInfoAppService).FullName ||
+		action.ServiceName == typeof(IEmployeePersonalInfoAppService).FullName ||
+		action.ServiceName == typeof(EmployeeIdentifierUniquenessService).FullName ||
+		(action.MethodName == nameof(EmployeeApplicationController.FinalizeAsync) &&
+			(action.ServiceName == typeof(EmployeeApplicationController).FullName ||
+			 action.ServiceName == typeof(IEmployeeApplicationAppService).FullName ||
+			 action.ServiceName == typeof(EmployeeApplicationAppService).FullName));
 
 	private static bool ContainsTokenParameter(AuditLogActionInfo action) =>
 		(action.ServiceName == typeof(EmployeeApplicationAppService).FullName &&

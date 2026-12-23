@@ -37,6 +37,10 @@ Hidden frontend buttons are not a security boundary.
 
 `GET /api/hr/setup-readiness?academicYearId=<id>` returns `isReady`, `academicYearId`, `availableYears`, and `checks`.
 Each check contains `code`, `step`, `state`, `reason`, and `canConfigure`.
+The optional `warning` on a ready leave policy alerts operators with leave-policy view access to a limited active rule with zero days.
+The leave check offers review only to an editor with a non-archived policy.
+For unresolved setup, a viewer with create permission can also add a policy.
+An intentional zero allocation remains valid and does not block setup.
 States are `ready`, `missing`, `inactive`, `invalid`, `conflicting`, or `unknown`.
 The application service requires an active current-tenant identity and at least one existing operator action from `HrSetupPermissions.Operators`; self-service and read-only grants alone do not authorize this summary.
 The response contains configuration status and academic-year choices, without employee records, compensation amounts, or protected configuration details.
@@ -330,6 +334,9 @@ The staff reporting hierarchy uses the same descendant read and returns each lev
 `GET /api/employees/reporting-manager/{managerId}/employees` allows the linked manager or a verified school-wide administrator.
 
 `GET /api/leave-management/calendar` compares the local date components of the requested range with stored leave business dates, inclusive at both ends.
+The optional `mediumStageId` narrows the authorized staff set before counting and paging.
+An unknown stage or one outside the caller's academic scope returns an empty page.
+The effective direct staff assignment takes precedence over role assignments, which must agree on a single stage to qualify.
 Leave list, detail and calendar responses return the stored school dates at midnight, including for historical requests that carried a time.
 
 For new half-day requests, send a single date, `halfDay=true`, `shiftHalf` and the preview confirmation fields.

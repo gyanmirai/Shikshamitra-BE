@@ -210,7 +210,12 @@ Each of 20 rounds starts eight in-process HTTP requests, four per school.
 They cover annual pages, monthly pages filtered by present status and editable payroll, a single day of employee detail and a correction to that day's remarks that preserves both punches.
 The test checks scope, totals, pagination, accepted corrections and the final saved remark in each school.
 Review first requests separately and compare the 40 warm samples per route with the one-second p95 target.
-This fixture uses synthetic authentication and does not cover competing edits to the same row, network latency or changes to paid time.
+Set `HR_ATTENDANCE_REGISTER_SUSTAINED=1` for 100 rounds, or 200 warm samples per route, on another empty database.
+Compare the first request database and connection timings with the full response before attributing cold latency to SQL.
+The host initializes the register and payroll service graphs without reading any school data.
+After the measured rounds, two writers in each school simultaneously edit the same employee day.
+Both corrections must succeed, and the saved row must retain one of that school's remarks, present status and the original hours.
+This fixture uses synthetic authentication and does not cover network latency or changes to paid time.
 
 ### HR release checks
 

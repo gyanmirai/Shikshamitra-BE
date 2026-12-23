@@ -30,6 +30,7 @@ public class EmployeeSalaryStructureController : AbpControllerBase
 
 	[HttpGet]
 	[Authorize(ShikshaMitraSubmodulePermissions.HR.Employee_EmployeeList.View)]
+	[Authorize(ShikshaMitraSubmodulePermissions.HR.PayrollManagement_PayrollStructure.View)]
 	public async Task<ActionResult<SalaryStructureResponseDto>> GetAsync(Guid employeeId)
 	{
 		try

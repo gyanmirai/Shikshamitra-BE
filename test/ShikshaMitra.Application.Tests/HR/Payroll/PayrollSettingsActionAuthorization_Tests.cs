@@ -102,6 +102,16 @@ public class PayrollSettingsActionAuthorization_Tests
 	}
 
 	[Theory]
+	[InlineData(H.Employee_EmployeeList.View, H.PayrollManagement_PayrollStructure.View)]
+	[InlineData(H.PayrollManagement_PayrollStructure.View, H.Employee_EmployeeList.View)]
+	public async Task Salary_structure_direct_reads_require_both_grants_before_employee_access(string allowed, string required)
+	{
+		var service = new EmployeeSalaryStructureAppService(null!, null!, null!, null!) { LazyServiceProvider = Authorization(allowed) };
+		var error = await Should.ThrowAsync<AbpAuthorizationException>(() => service.GetAsync(Guid.NewGuid()));
+		error.Data["PolicyName"].ShouldBe(required);
+	}
+
+	[Theory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public async Task Salary_structure_direct_calls_keep_controller_scope_authority_before_repository_reads(bool update)
@@ -112,14 +122,17 @@ public class PayrollSettingsActionAuthorization_Tests
 		access.CheckEmployeeAccessAsync(employee, true).Returns(Task.FromException(failure));
 		access.CheckEmployeeModifyAccessAsync(employee).Returns(Task.FromException(failure));
 		var permission = update ? H.PayrollManagement_PayrollStructure.Add : H.Employee_EmployeeList.View;
-		var service = new EmployeeSalaryStructureAppService(null!, null!, null!, access) { LazyServiceProvider = Authorization(permission) };
+		var service = new EmployeeSalaryStructureAppService(null!, null!, null!, access)
+		{
+			LazyServiceProvider = Authorization(permission, additional: update ? null : H.PayrollManagement_PayrollStructure.View)
+		};
 		Func<Task> call = update ? () => service.UpdateAsync(employee, new()) : () => service.GetAsync(employee);
 		(await Should.ThrowAsync<BusinessException>(call)).ShouldBeSameAs(failure);
 		if (update) await access.Received(1).CheckEmployeeModifyAccessAsync(employee);
 		else await access.Received(1).CheckEmployeeAccessAsync(employee, true);
 	}
 
-	private static AbpLazyServiceProvider Authorization(string? allowed, List<string>? checkedPolicies = null)
+	private static AbpLazyServiceProvider Authorization(string? allowed, List<string>? checkedPolicies = null, string? additional = null)
 	{
 		var authorization = Substitute.For<IAbpAuthorizationService>();
 		authorization.CurrentPrincipal.Returns(new ClaimsPrincipal(new ClaimsIdentity()));
@@ -127,7 +140,7 @@ public class PayrollSettingsActionAuthorization_Tests
 		{
 			var policy = call.ArgAt<string>(2);
 			checkedPolicies?.Add(policy);
-			return Task.FromResult(policy == allowed ? AuthorizationResult.Success() : AuthorizationResult.Failed());
+			return Task.FromResult(policy == allowed || policy == additional ? AuthorizationResult.Success() : AuthorizationResult.Failed());
 		});
 		return new AbpLazyServiceProvider(new ServiceCollection().AddSingleton<IAuthorizationService>(authorization).BuildServiceProvider());
 	}

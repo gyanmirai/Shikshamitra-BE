@@ -21,6 +21,7 @@ public class EmployeeSalaryStructureAppService(
 	public async Task<SalaryStructureResponseDto> GetAsync(Guid employeeId)
 	{
 		await AuthorizationService.CheckAsync(H.Employee_EmployeeList.View);
+		await AuthorizationService.CheckAsync(H.PayrollManagement_PayrollStructure.View);
 		await access.CheckEmployeeAccessAsync(employeeId, requireOwnership: true);
 		await EnsureEmployeeExistsAsync(employeeId);
 		return await readService.GetAsync(employeeId);

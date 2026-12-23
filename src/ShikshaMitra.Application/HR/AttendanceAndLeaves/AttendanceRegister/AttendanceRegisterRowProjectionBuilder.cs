@@ -16,7 +16,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		DateOnly startDate,
 		DateOnly endDate,
 		List<EmployeeProjection> employees,
-		Dictionary<(Guid EmployeeId, DateOnly Date), EmployeeAttendance> attendanceByEmployeeDate,
+		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch> attendanceByEmployeeDate,
 		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay> calendarLookup,
 		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup)
 	{
@@ -48,7 +48,7 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		DateOnly startDate,
 		DateOnly endDate,
 		EmployeeProjection employee,
-		Dictionary<(Guid EmployeeId, DateOnly Date), EmployeeAttendance> attendanceByEmployeeDate,
+		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch> attendanceByEmployeeDate,
 		Dictionary<(Guid EmployeeId, DateOnly Date), RegisterCalendarDay> calendarLookup,
 		Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode> captureModeLookup,
 		string? requiredRemark)
@@ -79,13 +79,13 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 		EmployeeProjection employee,
 		DateOnly date,
 		string payrollMonth,
-		EmployeeAttendance? attendance,
+		RegisterPunch? attendance,
 		RegisterCalendarDay calendar,
 		AttendanceCaptureMode captureMode) =>
 		new()
 		{
-			Attendance = attendance,
-			AttendanceId = attendance?.Id,
+			Attendance = attendance?.Details,
+			AttendanceId = attendance?.Details?.Id,
 			EmployeeId = employee.EmployeeId,
 			AttendanceDate = date,
 			PayrollMonth = payrollMonth,
@@ -104,13 +104,13 @@ public class AttendanceRegisterRowProjectionBuilder : ITransientDependency
 			TimeOut = attendance?.TimeOut,
 			Remarks = attendance?.Remarks,
 			CaptureMode = captureMode,
-			Source = attendance?.Source ?? AttendanceRecordSource.Manual,
+			Source = attendance?.Details?.Source ?? AttendanceRecordSource.Manual,
 			Calendar = calendar,
 			IsHoliday = calendar.Holiday != null,
 			HolidayName = calendar.Holiday?.Name
 		};
 
-	private static Guid? ResolveRegisterDisplayStage(EmployeeAttendance? attendance, EmployeeProjection employee)
+	private static Guid? ResolveRegisterDisplayStage(RegisterPunch? attendance, EmployeeProjection employee)
 	{
 		if (attendance?.EducationMediumStageId.HasValue == true &&
 		    employee.AssignedStageIds.Contains(attendance.EducationMediumStageId.Value))

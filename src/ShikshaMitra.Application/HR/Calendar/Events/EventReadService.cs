@@ -33,6 +33,9 @@ public class EventReadService(
 			.WhereIf(input.TypeId.HasValue, x => x.EventTypeId == input.TypeId)
 			.WhereIf(input.Mode.HasValue, x => (int)x.Mode == input.Mode);
 
+		if (input.FromDate is { } lower)
+			query = MeetingDateCandidates.OnOrAfter(query, lower);
+
 		var audience = new CalendarAudienceReadScope(visibility, asyncExecuter);
 		query = await audience.ApplyAsync(query, input.AcademicYearId,
 			e => new CalendarAudienceKey(e.Id, e.AcademicYearId, e.AudienceIds));

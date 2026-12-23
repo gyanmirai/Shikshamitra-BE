@@ -124,8 +124,9 @@ public partial class HrTableExportSources
 			_operationalRows = engine.Order(all, row => row.Values).ToList();
 			_operationalQuery = key;
 		}
-		var selected = _operationalRows!.Skip(offset).Take(size).ToList();
-		var response = HrOperationalTableQuery.Envelope(request.Table, _operationalEnvelope, selected, _operationalRows, offset, size,
+		var matching = _operationalRows ?? throw HrReportingEngine.Invalid("The table population was not captured. Retry the query.");
+		var selected = matching.Skip(offset).Take(size).ToList();
+		var response = HrOperationalTableQuery.Envelope(request.Table, _operationalEnvelope, selected, matching, offset, size,
 			await OperationalColumnsAsync(request), includeSalaryTotals: capturePopulation);
 		if (capturePopulation && request.Table == "hr-attendance-register" && _capturedAttendanceRegister is { } register &&
 			(!request.Query.TryGetProperty("includeDays", out var includeDays) || includeDays.ValueKind != JsonValueKind.False))
@@ -139,7 +140,7 @@ public partial class HrTableExportSources
 				item!["days"] = JsonValue.Create(dates[item["employeeId"]!.GetValue<Guid>()], dayListType);
 			response = JsonSerializer.SerializeToElement(envelope);
 		}
-		return new(selected.Select(row => row.Export).ToList(), _operationalRows!.Count)
+		return new(selected.Select(row => row.Export).ToList(), matching.Count)
 		{
 			Envelope = response
 		};

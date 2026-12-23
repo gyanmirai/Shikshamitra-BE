@@ -108,10 +108,11 @@ internal sealed record PayrollRunItemPreview(
 		EmployeeWorkSchedule? shift,
 		AttendancePolicy? attendancePolicy, FrozenAttendancePolicy? frozen)
 	{
+		var policyId = frozen?.Id ?? attendancePolicy?.Id;
 		var enabled = frozen?.OvertimeEnabled ?? attendancePolicy?.OvertimeEnabled ?? false;
 		var rate = frozen is null ? attendancePolicy?.OvertimeRate : frozen.OvertimeRate;
 		var minimum = frozen is null ? attendancePolicy?.MinOvertimeMinutes : frozen.MinimumOvertimeMinutes;
-		if (shift == null ||
+		if (shift == null || !policyId.HasValue ||
 			!enabled || rate == AttendanceOvertimeRate.Flat || !minimum.HasValue ||
 			basis.BasisDays <= 0m)
 		{
@@ -137,7 +138,7 @@ internal sealed record PayrollRunItemPreview(
 		}
 
 		return new EmployeePayrollComponent(
-			attendancePolicy.Id,
+			policyId.Value,
 			components.FirstOrDefault()?.EmployeeId ?? Guid.Empty,
 			"Overtime Pay",
 			componentId: null,

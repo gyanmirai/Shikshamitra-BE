@@ -123,11 +123,12 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		await fence.LockAsync();
 		var document = await documents.GetAsync(input.DocumentId);
 		await access.EnsureEmployeeScopeAllowedAsync(document.EmployeeId);
-		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = input.Reason?.Trim() });
+		var reason = input.Reason?.Trim() ?? throw new BusinessException(HRErrorCodes.PayslipConflict);
+		var fingerprint = PayrollSubmissionEvidence.Fingerprint(new { document.Id, Reason = reason });
 		var replay = await commandReceipts.ReplayAsync<PayslipDocumentDto>(PayslipCommandReceipts.Replace,
 			input.IdempotencyKey, document, fingerprint);
 		var historical = replay is null
-			? await issuance.FindHistoricalReplacementAsync(document, input.IdempotencyKey, input.Reason)
+			? await issuance.FindHistoricalReplacementAsync(document, input.IdempotencyKey, reason)
 			: null;
 		try { await ValidateReplacementSourceAsync(document); }
 		catch (Exception error) when (replay is not null && error is (BusinessException or EntityNotFoundException))
@@ -136,7 +137,7 @@ public class PayslipDocumentAppService(IRepository<PayslipDocument, Guid> docume
 		}
 		if (replay is not null) return replay;
 		var slip = await slips.GetAsync(document.SalarySlipId);
-		var replacement = await issuance.ReplaceFactsAsync(slip, document, input.IdempotencyKey, input.Reason,
+		var replacement = await issuance.ReplaceFactsAsync(slip, document, input.IdempotencyKey, reason,
 			historical, () => EnsureNoPendingCorrectionAsync(slip.Id));
 		var result = new PayslipDocumentDto(replacement.Id, slip.Id, replacement.Revision, replacement.IssuedAt,
 			replacement.IssuedBy, replacement.Sha256, true, replacement.ReplacesDocumentId, replacement.ReplacementReason);

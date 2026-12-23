@@ -155,6 +155,14 @@ git grep -n -E 'TEST_POSTGRES|GetEnvironmentVariable' -- 'test/*/HR/**/*.cs'
 | Settlement and lock ordering | Run each `PAYROLL_SETTLEMENT_*` and lock-first fixture on an independent database |
 | Appraisals | `TEACHER_PILOT_TEST_POSTGRES` and `PERFORMANCE_MIGRATION_TEST_POSTGRES` |
 
+### Calendar history
+
+Run `CalendarHistoryApi_Tests` for the default SQLite checks.
+Set `PAYROLL_TEST_POSTGRES` to a separate empty loopback `payroll_tests_*` database for `CalendarHistoryPostgres_Tests`.
+The PostgreSQL fixture verifies that 2,000 expired meetings in the editor's standard format are filtered before schedule and audience loading.
+Legacy layouts fall back to application parsing.
+Compare the projected candidate count separately from the two-caller response time.
+
 ### Attendance register capacity
 
 Set `HR_ATTENDANCE_REGISTER_CAPACITY_TEST_POSTGRES` to a dedicated empty loopback `payroll_tests_*` database and run `AttendanceRegisterPostgresCapacity_Tests` with the detailed console logger.
@@ -162,7 +170,13 @@ The test exercises direct and filtered generic staff-summary responses with synt
 It compares the generic table summary with the authorized register before header filtering and checks direct search totals against the seeded working days.
 Grouped requests load locks once per employee and month and process daily rows in employee batches.
 It checks the full date range when one employee is expanded and records first-request time, warm percentiles, response bytes and PostgreSQL command counts.
-The measured timing matrix covers sequential in-process requests and needs separate browser and mixed-operation checks for rollout.
+The mixed phase starts four in-process requests together in each of 20 rounds, using 31-day and 367-day windows on both routes with a page size of 50.
+Each response must succeed and match the seeded row counts and attendance totals.
+Compare the per-route warm p95 with the 1,000 ms target and check the combined EF command count per round.
+The fixture uses synthetic authentication and defaults to eight marked days per employee.
+For a dense history of 110,000 attendance records, use a fresh disposable database and set `HR_ATTENDANCE_REGISTER_DENSE=1` to seed 220 marked days for each of 500 employees.
+The command observer verifies that summaries omit detailed punch evidence and that expanding an employee retrieves it.
+Test concurrent writes and browser latency separately.
 
 ### HR release checks
 

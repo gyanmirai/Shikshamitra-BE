@@ -42,13 +42,17 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 		private const int StaffCount = 500;
 		private const int DateCount = 367;
 		private const int Samples = 20;
+		private readonly int[] markedOffsets = Environment.GetEnvironmentVariable("HR_ATTENDANCE_REGISTER_DENSE") == "1"
+			? Enumerable.Range(0, 44 * 7).Where(offset => offset % 7 < 5).ToArray()
+			: Enumerable.Range(0, 8).Select(index => 1 + index * 28).ToArray();
 
 		public async Task RunAsync()
 		{
 			await EnsureDefaultTestUserHasTenantWideScopeAsync();
 			var first = await SeedAsync();
 			using var commands = new SqlCommandCount();
-			output.WriteLine($"Local in-process HTTP client, WSL PostgreSQL on loopback, one concurrent request, {StaffCount} staff, {first:yyyy-MM-dd} to {first.AddDays(DateCount - 1):yyyy-MM-dd}, eight accepted punch days per staff member.");
+			var mixed = new List<(string Route, int Days, Func<Task<HttpResponseMessage>> Send)>();
+			output.WriteLine($"Local in-process HTTP client, PostgreSQL on loopback, {StaffCount} staff, {first:yyyy-MM-dd} to {first.AddDays(DateCount - 1):yyyy-MM-dd}, {markedOffsets.Length} accepted punch days per staff member.");
 			foreach (var (dayCount, size) in new[] { (31, 50), (DateCount, 50), (DateCount, StaffCount) })
 			{
 				var last = first.AddDays(dayCount - 1);
@@ -62,14 +66,20 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 				}, JsonOptions));
 			}
 
+			await MeasureMixedAsync(mixed, commands);
+			commands.FullPunchReads.ShouldBe(0);
+
 			var employeeId = (await Client.GetFromJsonAsync<GroupedAttendanceRegisterResponse>(
 				$"/api/hr/attendance/register/grouped?startDate={first:yyyy-MM-dd}&endDate={first:yyyy-MM-dd}&search={Uri.EscapeDataString(StaffPrefix)}&maxResultCount=1&includeDays=false", JsonOptions))!.Items.Single().EmployeeId;
 			await MeasureAsync("expanded employee days", DateCount, 1, () => Client.GetAsync(
 				$"/api/hr/attendance/register/grouped?startDate={first:yyyy-MM-dd}&endDate={first.AddDays(DateCount - 1):yyyy-MM-dd}&employeeId={employeeId}&maxResultCount=1"), includeDays: true);
+			commands.FullPunchReads.ShouldBeGreaterThan(0);
 
 			async Task MeasureAsync(string route, int dayCount, int size, Func<Task<HttpResponseMessage>> send, bool includeDays = false)
 			{
 				var cold = await SampleAsync(checkPayload: true);
+				if (size == 50 && !includeDays)
+					mixed.Add((route, dayCount, send));
 				var warm = new List<(double Milliseconds, int Queries)>(Samples);
 				for (var index = 0; index < Samples; index++)
 					warm.Add(await SampleAsync(checkPayload: false));
@@ -94,7 +104,7 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 						page.TotalCount.ShouldBe(includeDays ? 1 : StaffCount);
 						page.Items.Count.ShouldBe(size);
 						page.Items.ShouldAllBe(row => row.Days.Count == (includeDays ? dayCount : 0));
-						var marked = dayCount == DateCount ? 8 : 2;
+						var marked = markedOffsets.Count(offset => offset < dayCount);
 						page.Items.ShouldAllBe(row => row.RecordedDays == dayCount && row.Present == marked);
 						if (route == "generic filtered register")
 						{
@@ -114,6 +124,46 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 					}
 					return (elapsed, queries);
 				}
+			}
+		}
+
+		private async Task MeasureMixedAsync(
+			List<(string Route, int Days, Func<Task<HttpResponseMessage>> Send)> routes, SqlCommandCount commands)
+		{
+			// Run one monthly and one annual reader per route in each round.
+			// EF diagnostics are process-wide, so count commands across the whole round.
+			routes.Count.ShouldBe(4);
+			var timings = routes.Select(_ => new double[Samples]).ToArray();
+			var queryCounts = new int[Samples];
+			for (var round = 0; round < Samples; round++)
+			{
+				var before = commands.Count;
+				var elapsed = await Task.WhenAll(routes.Select(route => ReadPageAsync(route.Send, route.Days)));
+				queryCounts[round] = commands.Count - before;
+				for (var i = 0; i < routes.Count; i++)
+					timings[i][round] = elapsed[i];
+			}
+
+			output.WriteLine($"Mixed reads, concurrency {routes.Count}, commands per round {queryCounts.Min()}-{queryCounts.Max()}.");
+			for (var i = 0; i < routes.Count; i++)
+			{
+				var sorted = timings[i].Order().ToArray();
+				double Quantile(double fraction) => sorted[(int)Math.Ceiling(sorted.Length * fraction) - 1];
+				output.WriteLine($"Mixed {routes[i].Route}, {routes[i].Days} days, page 50, warm n={Samples}, p50 {Quantile(.50):F0} ms, p95 {Quantile(.95):F0} ms, p99 {Quantile(.99):F0} ms, errors 0, timeouts 0.");
+			}
+
+			async Task<double> ReadPageAsync(Func<Task<HttpResponseMessage>> send, int days)
+			{
+				var start = Stopwatch.GetTimestamp();
+				using var response = await send();
+				var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+				response.EnsureSuccessStatusCode();
+				var page = (await response.Content.ReadFromJsonAsync<GroupedAttendanceRegisterResponse>(JsonOptions))!;
+				page.TotalCount.ShouldBe(StaffCount);
+				page.Items.Count.ShouldBe(50);
+				var marked = markedOffsets.Count(offset => offset < days);
+				page.Items.ShouldAllBe(row => row.Days.Count == 0 && row.RecordedDays == days && row.Present == marked);
+				return elapsed;
 			}
 		}
 
@@ -149,10 +199,10 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 			await services.GetRequiredService<IRepository<EmployeeShiftAssignment, Guid>>().InsertManyAsync(employees.Select(employee =>
 				new EmployeeShiftAssignment(Guid.NewGuid(), employee.Id, shift, first)));
 			var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Kolkata");
-			await services.GetRequiredService<IRepository<EmployeeAttendance, Guid>>().InsertManyAsync(employees.SelectMany(employee =>
-				Enumerable.Range(0, 8).Select(index =>
+			var punches = employees.SelectMany(employee =>
+				markedOffsets.Select(offset =>
 				{
-					var date = first.AddDays(1 + index * 28);
+					var date = first.AddDays(offset);
 					var arrival = shift.StartTime.AddMinutes(5);
 					var departure = shift.EndTime;
 					return new EmployeeAttendance
@@ -165,8 +215,16 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 						ResolvedPunchInUtc = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(arrival), zone)),
 						ResolvedPunchOutUtc = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(departure), zone)),
 					};
-				})));
+				}));
 			await unit.CompleteAsync();
+			// Bound tracking and post-commit events when seeding 110,000 punches.
+			var attendance = services.GetRequiredService<IRepository<EmployeeAttendance, Guid>>();
+			foreach (var batch in punches.Chunk(2_000))
+			{
+				using var write = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
+				await attendance.InsertManyAsync(batch);
+				await write.CompleteAsync();
+			}
 			return first;
 		}
 	}
@@ -176,7 +234,9 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 		private readonly IDisposable all;
 		private readonly List<IDisposable> subscriptions = [];
 		private int count;
+		private int fullPunchReads;
 		public int Count => Volatile.Read(ref count);
+		public int FullPunchReads => Volatile.Read(ref fullPunchReads);
 
 		public SqlCommandCount() => all = DiagnosticListener.AllListeners.Subscribe(this);
 
@@ -188,8 +248,12 @@ public class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper output)
 
 		public void OnNext(KeyValuePair<string, object?> value)
 		{
-			if (value.Key == RelationalEventId.CommandExecuted.Name)
-				Interlocked.Increment(ref count);
+			if (value.Key != RelationalEventId.CommandExecuted.Name) return;
+			Interlocked.Increment(ref count);
+			if (value.Value is CommandExecutedEventData data &&
+				data.Command.CommandText.Contains("\"AppEmployeeAttendances\"", StringComparison.Ordinal) &&
+				data.Command.CommandText.Contains("\"ResolvedPunchInUtc\"", StringComparison.Ordinal))
+				Interlocked.Increment(ref fullPunchReads);
 		}
 
 		public void OnCompleted() { }

@@ -58,10 +58,8 @@ public partial class AttendanceRegisterRowReader(
 			x.AttendanceDate >= startDate &&
 			x.AttendanceDate <= endDate);
 
-		var attendanceRows = await asyncExecuter.ToListAsync(attendanceQuery);
-		var attendanceByEmployeeDate = attendanceRows
-			.GroupBy(x => (x.EmployeeId, x.AttendanceDate))
-			.ToDictionary(x => x.Key, x => x.OrderByDescending(y => y.LastModificationTime ?? y.CreationTime).First());
+		var attendanceByEmployeeDate = await LoadLatestPunchesAsync(
+			attendanceQuery, summaryOnly, !string.IsNullOrWhiteSpace(input.Search));
 		var dates = Enumerable.Range(0, endDate.DayNumber - startDate.DayNumber + 1)
 			.Select(offset => startDate.AddDays(offset))
 			.ToList();
@@ -80,8 +78,27 @@ public partial class AttendanceRegisterRowReader(
 			captureModeLookup));
 	}
 
+	private async Task<Dictionary<(Guid EmployeeId, DateOnly Date), RegisterPunch>> LoadLatestPunchesAsync(
+		IQueryable<EmployeeAttendance> query, bool summaryOnly, bool searchRemarks)
+	{
+		// Compact groups need punch presence and status, not full payroll, audit and shift evidence.
+		// Detail and correction paths keep the original entity for timing and writes.
+		var punches = await asyncExecuter.ToListAsync(query.Select(row => new RegisterPunch(
+			row.EmployeeId, row.AttendanceDate, row.LastModificationTime ?? row.CreationTime,
+			row.StatusType, row.EducationMediumStageId, row.TimeIn, row.TimeOut,
+			!summaryOnly || searchRemarks ? row.Remarks : null, summaryOnly ? null : row)));
+		var latest = new Dictionary<(Guid, DateOnly), RegisterPunch>(punches.Count);
+		foreach (var punch in punches)
+		{
+			var key = (punch.EmployeeId, punch.AttendanceDate);
+			if (!latest.TryGetValue(key, out var current) || punch.Updated > current.Updated)
+				latest[key] = punch;
+		}
+		return latest;
+	}
+
 	private Task<Dictionary<(Guid EmployeeId, DateOnly Date), AttendanceCaptureMode>> ResolveMissingPunchCaptureModesAsync(
-		IEnumerable<EmployeeAttendance> attendance)
+		IEnumerable<RegisterPunch> attendance)
 	{
 		var candidates = attendance.Where(row => row.StatusType == EmployeeAttendanceStatusType.Present &&
 			(!row.TimeIn.HasValue || !row.TimeOut.HasValue)).ToList();
@@ -91,3 +108,7 @@ public partial class AttendanceRegisterRowReader(
 }
 
 internal sealed record RegisterBatches(List<Guid> EmployeeIds, List<DateOnly> Dates, IEnumerable<List<RegisterProjection>> Rows);
+
+internal sealed record RegisterPunch(Guid EmployeeId, DateOnly AttendanceDate, DateTime Updated,
+	EmployeeAttendanceStatusType StatusType, Guid? EducationMediumStageId, DateTimeOffset? TimeIn, DateTimeOffset? TimeOut,
+	string? Remarks, EmployeeAttendance? Details);

@@ -67,7 +67,16 @@ public class PayrollRunItemPreview_Tests
 		};
 	}
 
-	private static void AssertNinetyMinuteOvertime(EmployeeAttendance attendance)
+	[Fact]
+	public void Overtime_can_be_replayed_from_the_frozen_policy_without_a_live_policy()
+	{
+		var attendance = CreateAttendance(
+			new DateTimeOffset(2027, 3, 1, 7, 0, 0, TimeSpan.Zero),
+			new DateTimeOffset(2027, 3, 1, 19, 0, 0, TimeSpan.Zero));
+		AssertNinetyMinuteOvertime(attendance, replay: true);
+	}
+
+	private static void AssertNinetyMinuteOvertime(EmployeeAttendance attendance, bool replay = false)
 	{
 		var component = new EmployeePayrollComponent(
 			Guid.NewGuid(),
@@ -127,7 +136,8 @@ public class PayrollRunItemPreview_Tests
 			previousMonthNetPay: null,
 			employmentStartDate: null,
 			new EmployeeWorkSchedule([new EmployeeShiftAssignment(Guid.NewGuid(), attendance.EmployeeId, new EmployeeWorkShift(shift.Id, shift.TenantId, shift.ShiftName ?? "Shift", shift.StartTime, shift.EndTime), new DateOnly(2027, 3, 1))]),
-			policy);
+			replay ? null : policy,
+			frozen: replay ? FrozenAttendancePolicy.From(policy) : null);
 
 		var overtime = preview.Computation.Earnings.Single(x => x.Source.Name == "Overtime Pay");
 		overtime.Source.Id.ShouldBe(policy.Id);

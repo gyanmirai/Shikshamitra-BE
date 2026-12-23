@@ -168,7 +168,7 @@ public class PayslipCorrectionApi_Tests
 			await workflow.ReviewAsync(freshLater.Id, employee.Id, laterMonth);
 			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(freshLater.Id, employee.Id, laterMonth));
 		}
-		await workflow.LockAsync(run.Id, employee.Id, month).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
+		await workflow.LockAsync(run.Id, employee.Id, month).ShouldRejectAsync(HRErrorCodes.PayrollAlreadyLocked, HttpStatusCode.BadRequest);
 		var secondStart = await client.PostAsJsonAsync("/api/payroll/payslip-corrections", new StartPayslipCorrectionDto {
 			DocumentId = applied.ResultDocumentId!.Value, IdempotencyKey = Guid.NewGuid(), Reason = "Synthetic cancelled follow-up" }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(secondStart);

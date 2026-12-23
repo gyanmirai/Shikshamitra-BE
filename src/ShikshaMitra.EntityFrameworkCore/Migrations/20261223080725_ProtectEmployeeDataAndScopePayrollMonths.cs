@@ -1,5 +1,6 @@
 ﻿using System;
 using Microsoft.EntityFrameworkCore.Migrations;
+using ShikshaMitra.Employees;
 
 #nullable disable
 
@@ -26,7 +27,9 @@ namespace ShikshaMitra.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            RequireEmptyEmployeeStorage(migrationBuilder);
+            migrationBuilder.Sql("""
+                LOCK TABLE "AppEmployees", "AppEmployeePayrollDetails", "HR_PayslipDocuments" IN ACCESS EXCLUSIVE MODE;
+                """);
 
             migrationBuilder.DropIndex(
                 name: "IX_Employees_TenantId_AdharNo_Unique",
@@ -89,14 +92,14 @@ namespace ShikshaMitra.Migrations
                 table: "AppEmployees",
                 type: "character varying(64)",
                 maxLength: 64,
-                nullable: false);
+                nullable: true);
 
             migrationBuilder.AddColumn<string>(
                 name: "PanLookup",
                 table: "AppEmployees",
                 type: "character varying(64)",
                 maxLength: 64,
-                nullable: false);
+                nullable: true);
 
             migrationBuilder.AlterColumn<string>(
                 name: "IfscCode",
@@ -146,6 +149,30 @@ namespace ShikshaMitra.Migrations
                 oldClrType: typeof(string),
                 oldType: "character varying(200)",
                 oldMaxLength: 200,
+                oldNullable: true);
+
+            migrationBuilder.Sql(HrProtectionStorageMigration.ConversionCommand);
+
+            migrationBuilder.AlterColumn<string>(
+                name: "AdharLookup",
+                table: "AppEmployees",
+                type: "character varying(64)",
+                maxLength: 64,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "character varying(64)",
+                oldMaxLength: 64,
+                oldNullable: true);
+
+            migrationBuilder.AlterColumn<string>(
+                name: "PanLookup",
+                table: "AppEmployees",
+                type: "character varying(64)",
+                maxLength: 64,
+                nullable: false,
+                oldClrType: typeof(string),
+                oldType: "character varying(64)",
+                oldMaxLength: 64,
                 oldNullable: true);
 
             migrationBuilder.CreateTable(

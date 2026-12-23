@@ -6,9 +6,12 @@ namespace ShikshaMitra.EntityFrameworkCore;
 
 public partial class ShikshaMitraDbContext
 {
+	internal bool HrProtectionMaintenanceConfirmed { get; set; }
+
 	protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
 	{
 		base.OnConfiguring(optionsBuilder);
+		optionsBuilder.AddInterceptors(HrProtectionStorageMigration.Instance);
 		SavingChanges += (_, _) =>
 		{
 			foreach (var entry in ChangeTracker.Entries<Employee>())

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ShikshaMitra.Data;
+using ShikshaMitra.Employees;
 using Volo.Abp.DependencyInjection;
 
 namespace ShikshaMitra.EntityFrameworkCore;
@@ -75,8 +76,9 @@ public class EntityFrameworkCoreShikshaMitraDbSchemaMigrator(IServiceProvider se
 		var availableMigrations = dbContext.Database.GetMigrations().ToArray();
 		var currentBaselineMigrationId = GetCurrentBaselineMigrationId(availableMigrations);
 		var appliedMigrations = (await dbContext.Database.GetAppliedMigrationsAsync()).ToArray();
+		var configuration = serviceProvider.GetRequiredService<IConfiguration>();
 		EnsureAcademicRenameMaintenance(availableMigrations, appliedMigrations,
-			serviceProvider.GetRequiredService<IConfiguration>().GetValue<bool>(AcademicMaintenanceSetting));
+			configuration.GetValue<bool>(AcademicMaintenanceSetting));
 		if (HasUnsupportedMigrationHistory(appliedMigrations, currentBaselineMigrationId))
 		{
 			throw new InvalidOperationException(
@@ -84,6 +86,10 @@ public class EntityFrameworkCoreShikshaMitraDbSchemaMigrator(IServiceProvider se
 				$"'{LegacyBaselineMigrationId}' nor the current EF baseline '{currentBaselineMigrationId}'. " +
 				"Automatic migration was stopped before changing the schema.");
 		}
+		await HrProtectionStorageMigration.PrepareAsync(dbContext,
+			availableMigrations.Contains(HrProtectionStorageMigration.MigrationId, StringComparer.Ordinal) &&
+			!appliedMigrations.Contains(HrProtectionStorageMigration.MigrationId, StringComparer.Ordinal),
+			configuration.GetValue<bool>(HrProtectionStorageMigration.MaintenanceSetting));
 
 		// Only create the schema after all read-only compatibility checks have passed.
 		await dbContext.Database.ExecuteSqlRawAsync("CREATE SCHEMA IF NOT EXISTS public;");

@@ -27,6 +27,8 @@ internal sealed class EmployeeFieldProtection
 	private readonly Func<byte, string?> resolve;
 	private readonly ConcurrentDictionary<byte, byte[]> encryptionKeys = new();
 
+	internal static EmployeeFieldProtection Current => Keys.Value;
+
 	internal EmployeeFieldProtection(string? activeId, string? lookupKey, Func<byte, string?> resolveKey)
 	{
 		if (!byte.TryParse(activeId, NumberStyles.None, CultureInfo.InvariantCulture, out active) || active == 0)

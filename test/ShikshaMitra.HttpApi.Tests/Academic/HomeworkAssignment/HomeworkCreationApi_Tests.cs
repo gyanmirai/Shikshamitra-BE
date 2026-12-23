@@ -38,6 +38,7 @@ public class HomeworkCreationApi_Tests(RubricScoringApiTestFactory factory) : Sh
 		response.StatusCode.ShouldBe(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
 		var created = (await response.Content.ReadFromJsonAsync<HomeworkCreateResponseDto>(JsonOptions))!.Data;
 		created.Id.ShouldNotBe(Guid.Empty);
+		created.CreatedBy.ShouldBe(TestAuthHandler.TestUserName);
 		created.Status.ShouldBe((int) HomeworkStatus.Draft);
 		created.SubmissionType.ShouldBe((int) submissionType);
 		created.SubmittedCount.ShouldBe(0);
@@ -50,13 +51,16 @@ public class HomeworkCreationApi_Tests(RubricScoringApiTestFactory factory) : Sh
 
 		await SeedSubmissionsAsync(created.Id, dueAt.UtcDateTime);
 		var detail = (await GetAndReadAsync<HomeworkResponseDto>($"/api/academic/homeworks/{created.Id}")).Data;
+		detail.CreatedBy.ShouldBe(TestAuthHandler.TestUserName);
 		detail.SubmittedCount.ShouldBe(3);
 		detail.LateCount.ShouldBe(1);
 		detail.CheckedCount.ShouldBe(1);
 		detail.EvaluationPendingCount.ShouldBe(3);
 		var list = await GetAndReadAsync<HomeworkListResponseDto>(
 			$"/api/academic/homeworks?academicMediumId={Factory.SeededMediumId}&standardId={Factory.SeededStandardId}&divisionId={Factory.SeededDivisionId}&subjectId={subjectId}");
-		list.Items.Single(row => row.Id == created.Id).SubmittedCount.ShouldBe(3);
+		var listed = list.Items.Single(row => row.Id == created.Id);
+		listed.CreatedBy.ShouldBe(TestAuthHandler.TestUserName);
+		listed.SubmittedCount.ShouldBe(3);
 
 		using var published = await Client.PatchAsJsonAsync($"/api/academic/homeworks/{created.Id}/status",
 			new HomeworkStatusUpdateDto { Status = (int) HomeworkStatus.Published }, JsonOptions);

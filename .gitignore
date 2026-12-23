@@ -298,3 +298,7 @@ skills-output.txt
 
 **/appsettings.Development.json
 src/ShikshaMitra.DbMigrator/appsettings.Development.json
+
+# Local student migration credentials and generated review reports.
+/scripts/students/student-import.env
+/scripts/students/migration-reports/

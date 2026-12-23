@@ -11,6 +11,7 @@ using ShikshaMitra.Academic.Reports;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.Security.UserScope;
 using ShikshaMitra.Students;
+using ShikshaMitra.Students.Attendance;
 using ShikshaMitra.TenantSettings.AcademicSetups;
 using ShikshaMitra.TenantSettings.Divisions;
 using ShikshaMitra.TenantSettings.EducationBoards;
@@ -78,6 +79,52 @@ public partial class ExamResultAppService_ElectiveSubjects_Tests
         _examTypeManager = GetRequiredService<ExamTypeManager>();
         _examManager = GetRequiredService<ExamManager>();
         _currentTenant = GetRequiredService<ICurrentTenant>();
+    }
+
+    [Fact]
+    public async Task Result_Details_Read_Canonical_Gr_Number_And_Recorded_Attendance()
+    {
+        await WithUnitOfWorkAsync(async () =>
+        {
+            using (_currentTenant.Change(TestTenantId))
+            {
+                var fixture = await CreateElectiveExamAsync(74, 88, false);
+                var student = fixture.ComputerScienceStudent;
+                student.AssignGrNumber("GR-0002", reason: "Correct register identifier");
+                await _studentRepository.UpdateAsync(student, autoSave: true);
+                await _resultAppService.GenerateAsync(new GenerateResultRequestDto
+                {
+                    ExamId = fixture.Exam.Id, DivisionId = fixture.Division.Id
+                });
+
+                var before = await _resultAppService.GetStudentResultDetailsAsync(fixture.Exam.Id, student.Id);
+                before.GrNo.ShouldBe("GR-0002");
+                before.AttendancePercentage.ShouldBe("—");
+
+                var dayRepository = GetRequiredService<IAttendanceDayRepository>();
+                var entryRepository = GetRequiredService<IAttendanceEntryRepository>();
+                var date = DateTime.Today.AddDays(-3);
+                foreach (var status in new[] { AttendanceStatus.Present, AttendanceStatus.Absent, AttendanceStatus.Pending })
+                {
+                    var day = new AttendanceDay(Guid.NewGuid(), TestTenantId, student.AcademicYearId!.Value,
+                        fixture.Exam.StandardId, fixture.Division.Id, date, FakeAdminUserId);
+                    await dayRepository.InsertAsync(day, autoSave: true);
+                    await entryRepository.InsertAsync(new AttendanceEntry(Guid.NewGuid(), TestTenantId, day.Id,
+                        student.Id, status, FakeAdminUserId), autoSave: true);
+                    if (status == AttendanceStatus.Absent)
+                        await entryRepository.InsertAsync(new AttendanceEntry(Guid.NewGuid(), TestTenantId, day.Id,
+                            fixture.EnglishStudent.Id, status, FakeAdminUserId), autoSave: true);
+                    date = date.AddDays(1);
+                }
+
+                var result = await _resultAppService.GetStudentResultDetailsAsync(fixture.Exam.Id, student.Id);
+                result.GrNo.ShouldBe("GR-0002");
+                result.AttendancePercentage.ShouldBe("50%");
+                var other = await _resultAppService.GetStudentResultDetailsAsync(fixture.Exam.Id, fixture.EnglishStudent.Id);
+                other.GrNo.ShouldBe("10001");
+                other.AttendancePercentage.ShouldBe("0%");
+            }
+        });
     }
 
     [Fact]

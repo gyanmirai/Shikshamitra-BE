@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Xunit;
 
@@ -89,7 +90,14 @@ public class PayslipCorrectionReadOrder_Tests
 		var earlier = JsonSerializer.Deserialize<List<PayslipCorrectionDto>>(earlierBody, json)!.Single();
 		earlier.ConcurrencyStamp.ShouldBe(first.ConcurrencyStamp);
 		earlier.Candidate!.NetPay.ShouldBe(first.Candidate.NetPay);
-		var latest = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(historyUrl, json))!.Single();
+		PayslipCorrectionDto latest;
+		using (var documentCommands = new SelectCommandCapture("HR_PayslipDocuments"))
+		{
+			latest = (await api.GetFromJsonAsync<List<PayslipCorrectionDto>>(historyUrl, json))!.Single();
+			documentCommands.Commands.Count.ShouldBe(1);
+			documentCommands.Commands.ShouldNotContain(sql => sql.Contains("\"Pdf\"", StringComparison.OrdinalIgnoreCase)
+				|| sql.Contains("\"FactsJson\"", StringComparison.OrdinalIgnoreCase));
+		}
 		latest.ConcurrencyStamp.ShouldBe(second.ConcurrencyStamp);
 		latest.Candidate!.NetPay.ShouldBe(second.Candidate.NetPay);
 		var reviewUrl = $"/api/payroll/payslip-corrections/{draft.Id}/review";

@@ -71,6 +71,9 @@ public partial class PayslipIssuanceService
 	}
 
 	internal static FrozenPayrollAttendanceBasis? ValidateDocumentBasis(PayslipDocument document)
+		=> ValidateDocumentBasis(PayslipDocumentBasisEvidence.FromDocument(document));
+
+	internal static FrozenPayrollAttendanceBasis? ValidateDocumentBasis(PayslipDocumentBasisEvidence document)
 	{
 		var basis = FrozenPayrollAttendanceBasis.Read(document.CorrectionBasisVersion, document.CorrectionBasisJson);
 		if (basis is not null && (basis.EmployeeId != document.EmployeeId || basis.TenantId != document.TenantId ||
@@ -79,4 +82,12 @@ public partial class PayslipIssuanceService
 			throw new BusinessException(HRErrorCodes.PayslipDocumentInvalid);
 		return basis;
 	}
+}
+
+internal sealed record PayslipDocumentBasisEvidence(Guid Id, Guid? TenantId, Guid SalarySlipId,
+	Guid EmployeeId, string MonthYear, int Revision, int? CorrectionBasisVersion, string? CorrectionBasisJson)
+{
+	internal static PayslipDocumentBasisEvidence FromDocument(PayslipDocument document) => new(document.Id,
+		document.TenantId, document.SalarySlipId, document.EmployeeId, document.MonthYear, document.Revision,
+		document.CorrectionBasisVersion, document.CorrectionBasisJson);
 }

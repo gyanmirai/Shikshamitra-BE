@@ -12,8 +12,8 @@ audience: humans-and-agents
 
 ## Configure the application and workers
 
-Use a fresh database and supply these process environment variables from the approved secret store before creating or reading employees.
-Configure every API replica, background worker and any process that seeds employees with the same key set for that database.
+Supply these process environment variables from the approved secret store before converting, creating or reading protected employee data.
+Configure every API replica, background worker, database migrator and any process that seeds employees with the same key set for that database.
 Never put key material in source, local logs, migration scripts, connection strings or the database.
 
 | Variable | Value |
@@ -28,7 +28,15 @@ Changing it requires a coordinated rebuild and verification of both unique index
 Restore the original keys with backups.
 A missing or invalid key stops access to protected fields, including full employee reads.
 Schema creation and host-only setup do not require the keys.
-There is no plaintext fallback or conversion of historical data.
+Runtime reads and writes use protected storage exclusively.
+
+## Upgrade populated HR storage
+
+The `ProtectEmployeeDataAndScopePayrollMonths` migration uses the normal database migrator to convert existing protected fields and backfill identifier lookups within its PostgreSQL transaction. It validates original payslip PDF checksums and verifies the encrypted values before completing. A conversion or schema failure rolls back the migration transaction.
+
+Before an upgrade of populated storage, arrange a coordinated maintenance window, verify the database backup and stop every old API and worker process that can use the database. Verify that the migrator and the application have the same approved HR protection keys, then confirm `ShikshaMitra:Deployment:HrProtectionMaintenanceConfirmed` for the dedicated maintenance migrator invocation. Keep the old processes stopped until the matching application deployment is ready. The normal online deployment pipeline uses the default unconfirmed setting and stops before changing populated HR storage.
+
+Rehearse the upgrade on representative populated test storage and verify staff identity matching, nullable bank fields and existing issued document checksums before reopening the school. Retain the backup and matching keys. A populated protected database cannot be downgraded through the schema migration; recovery after a committed upgrade requires the coordinated backup restoration procedure.
 
 ## Rotate encryption keys
 
@@ -59,7 +67,7 @@ The filtered unique indexes exclude deleted employees and enforce uniqueness acr
 Use tracked EF writes so the save hook updates the lookups in the same transaction.
 Avoid direct SQL updates, bulk writes that bypass EF and equality searches on ciphertext.
 Sensitive staff action parameters are omitted from the ABP audit trail while action metadata is retained.
-This control does not cover user-uploaded documents, free text, external downloads, other modules or data already stored.
+This control covers existing values converted by the coordinated upgrade and subsequent writes. User-uploaded documents, free text, external downloads and other modules remain outside this field-protection scope.
 
 ## Verify
 
@@ -70,5 +78,7 @@ The test host uses disposable process-local keys for its isolated databases.
 dotnet test test/ShikshaMitra.EntityFrameworkCore.Tests -c Release --filter FullyQualifiedName~EmployeeFieldProtection_Tests
 dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~EmployeeSensitiveStorageApi_Tests|FullyQualifiedName~EmployeePersonalInfoApi_Tests|FullyQualifiedName~EmployeePayrollApi_Tests|FullyQualifiedName~PublicEmployeeApplicationLogProtection_Tests"
 ```
+
+The `EmployeeProtectionMigration_Tests` fixture uses a fresh disposable loopback PostgreSQL database supplied through `HR_PROTECTION_MIGRATION_TEST_POSTGRES`. It verifies the maintenance gate, transaction rollback and successful conversion with synthetic records.
 
 See [HR testing](../testing.md) for PostgreSQL payroll and reporting fixtures.

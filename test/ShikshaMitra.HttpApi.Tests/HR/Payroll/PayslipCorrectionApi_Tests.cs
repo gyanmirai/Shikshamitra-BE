@@ -14,6 +14,7 @@ using ShikshaMitra.HR.AttendanceAndLeaves;
 using ShikshaMitra.HR.Employees;
 using ShikshaMitra.HR.Payroll.SalarySlips;
 using ShikshaMitra.Infrastructure.Auth;
+using ShikshaMitra.Infrastructure.Data;
 using Shouldly;
 using Volo.Abp.EntityFrameworkCore;
 using Volo.Abp.MultiTenancy;
@@ -167,7 +168,7 @@ public class PayslipCorrectionApi_Tests
 			await workflow.ReviewAsync(freshLater.Id, employee.Id, laterMonth);
 			await EsiPayrollWorkflowScenario.RequireSuccess(await workflow.LockAsync(freshLater.Id, employee.Id, laterMonth));
 		}
-		await workflow.LockAsync(run.Id, employee.Id, month).ShouldRejectAsync(HRErrorCodes.PayrollPreviewStale, HttpStatusCode.Conflict);
+		await workflow.LockAsync(run.Id, employee.Id, month).ShouldRejectAsync(HRErrorCodes.PayrollAlreadyLocked, HttpStatusCode.BadRequest);
 		var secondStart = await client.PostAsJsonAsync("/api/payroll/payslip-corrections", new StartPayslipCorrectionDto {
 			DocumentId = applied.ResultDocumentId!.Value, IdempotencyKey = Guid.NewGuid(), Reason = "Synthetic cancelled follow-up" }, json);
 		await EsiPayrollWorkflowScenario.RequireSuccess(secondStart);
@@ -180,6 +181,15 @@ public class PayslipCorrectionApi_Tests
 		var history = (await client.GetFromJsonAsync<List<PayslipCorrectionDto>>($"/api/payroll/payslip-corrections?documentId={original.Id}", json))!;
 		history.Count.ShouldBe(2);
 		history.Single(x => x.Id == second.Id).Status.ShouldBe("CANCELLED");
+		using (var documentCommands = new SelectCommandCapture("HR_PayslipDocuments"))
+		{
+			var replacementHistory = (await client.GetFromJsonAsync<List<PayslipCorrectionDto>>(
+				$"/api/payroll/payslip-corrections?documentId={applied.ResultDocumentId!.Value}", json))!;
+			replacementHistory.Select(x => x.Id).ShouldBe(history.Select(x => x.Id));
+			documentCommands.Commands.Count.ShouldBe(1);
+			documentCommands.Commands.ShouldNotContain(sql => sql.Contains("\"Pdf\"", StringComparison.OrdinalIgnoreCase)
+				|| sql.Contains("\"FactsJson\"", StringComparison.OrdinalIgnoreCase));
+		}
 		(await client.GetFromJsonAsync<List<PayslipDocumentDto>>(url, json))!.Count.ShouldBe(2);
 	}
 }

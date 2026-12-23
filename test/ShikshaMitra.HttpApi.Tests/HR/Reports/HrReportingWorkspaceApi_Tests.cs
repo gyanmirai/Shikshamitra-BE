@@ -235,10 +235,10 @@ public class HrReportingWorkspaceApi_Tests(ShikshaMitraApiTestFactory factory) :
 	{
 		await PrepareAsync();
 		var response = await Client.GetAsync(Root + "/library"); response.StatusCode.ShouldBe(HttpStatusCode.OK);
-		var templates = await response.Content.ReadFromJsonAsync<List<HrReportLibraryTemplateDto>>(JsonOptions);
-		templates!.Count(x => x.IsBuiltIn).ShouldBe(18);
+		var templates = (await response.Content.ReadFromJsonAsync<List<HrReportLibraryTemplateDto>>(JsonOptions)).ShouldNotBeNull();
+		templates.Count(x => x.IsBuiltIn).ShouldBe(18);
 		templates.ShouldNotContain(x => x.Definition.DataSource == "performance");
-		templates.ShouldNotBeNull().ShouldContain(x => x.Id == "builtin:in-out" && x.Definition.Parameters.Contains("period"));
+		templates.ShouldContain(x => x.Id == "builtin:in-out" && x.Definition.Parameters.Contains("period"));
 	}
 	[Fact]
 	[TestTier(TestTraits.Tiers.Critical)]

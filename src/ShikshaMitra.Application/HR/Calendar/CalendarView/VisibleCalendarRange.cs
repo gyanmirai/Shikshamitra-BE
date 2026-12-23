@@ -37,8 +37,8 @@ internal sealed record VisibleCalendarRange(DateTimeOffset Start, DateTimeOffset
 		var afterLastDay = new DateTimeOffset(End.Date, TimeSpan.Zero);
 		var earliest = Start < firstDay ? Start.ToUniversalTime() : firstDay;
 		var latest = End > afterLastDay ? End.ToUniversalTime() : afterLastDay;
-		return events.Where(e =>
-			((e.IsRecurring || e.MeetingDate >= firstDay) && e.MeetingDate < afterLastDay) ||
+		return MeetingDateCandidates.OnOrAfter(events, Start).Where(e =>
+			e.MeetingDate < afterLastDay ||
 			(e.MeetingDate == null && e.StartDate < latest && (e.EndDate ?? e.StartDate) >= earliest));
 	}
 

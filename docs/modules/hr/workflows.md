@@ -137,6 +137,11 @@ The creation date is the fallback when the joining date is missing.
 Approval recalculates working days and leaves the request unchanged if the range contains no working time.
 If older requests overlap, reject or cancel the duplicate before approving the remaining request.
 Have the school owner review existing duplicate approvals and reconcile balances and payroll evidence before correcting any records.
+For an authorized historical review, run [the read-only overlap report](../../../scripts/hr/leave-overlaps.sql) with psql against a verified database and pass one school UUID as `tenant_id`.
+Each row identifies a pair of active approvals for the same employee with an inclusive school-date overlap.
+Check the two request numbers, any half-day sessions, actual working days and the relevant locked payroll evidence with that school's HR owner.
+Do not sum the displayed units across pairs or automatically reverse leave.
+Keep row-level results in the school's restricted records and share only the count outside that review.
 Pending requests appear separately from used days.
 Approval rechecks the available balance after any competing transaction commits.
 

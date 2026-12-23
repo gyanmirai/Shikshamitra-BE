@@ -176,7 +176,7 @@ Compare the per-route warm p95 with the 1,000 ms target and check the combined E
 The fixture uses synthetic authentication and defaults to eight marked days per employee.
 For a dense history of 110,000 attendance records, use a fresh disposable database and set `HR_ATTENDANCE_REGISTER_DENSE=1` to seed 220 marked days for each of 500 employees.
 The command observer verifies that summaries omit detailed punch evidence and that expanding an employee retrieves it.
-Test concurrent writes and browser latency separately.
+Use the mixed school test below for concurrent corrections and measure browser latency separately.
 
 #### Sustained attendance reads
 
@@ -199,6 +199,18 @@ Check warm p95 below 1,000 ms separately for every combination before accepting 
 Only successful requests contribute to latency percentiles, and p99 at this sample size is the maximum.
 Use [server timing diagnostics](../../common/testing/api-performance-diagnostics.md) to interpret the database and connection timings.
 This stress profile excludes network, real token validation, browser rendering, other tenants and concurrent writes.
+
+#### Concurrent attendance corrections across schools
+
+Set `HR_ATTENDANCE_REGISTER_MIXED_TEST_POSTGRES` to a new empty loopback `payroll_tests_*` database.
+Run `dotnet test test/ShikshaMitra.HttpApi.Tests -c Release --filter "FullyQualifiedName~Measures_register_reads_during_corrections" --logger "console;verbosity=detailed"` and verify one test ran without skips.
+The [mixed workload](../../../test/ShikshaMitra.HttpApi.Tests/HR/AttendanceAndLeaves/AttendanceRegisterPostgresCapacity_Tests.Mixed.cs) gives two synthetic schools the same staff names, codes and dates but distinct identities and records.
+Each school has 500 employees with 220 recorded days each.
+Each of 20 rounds starts eight in-process HTTP requests, four per school.
+They cover annual pages, monthly pages filtered by present status and editable payroll, a single day of employee detail and a correction to that day's remarks that preserves both punches.
+The test checks scope, totals, pagination, accepted corrections and the final saved remark in each school.
+Review first requests separately and compare the 40 warm samples per route with the one-second p95 target.
+This fixture uses synthetic authentication and does not cover competing edits to the same row, network latency or changes to paid time.
 
 ### HR release checks
 

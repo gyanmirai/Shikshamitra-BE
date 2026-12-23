@@ -46,7 +46,7 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 
 	private sealed partial class Scenario
 	{
-		private enum Route { Direct, Filtered, Detail }
+		private enum Route { Direct, Filtered, Detail, EditablePresent, Correction }
 		private sealed record Sample(Route Route, int Days, double Elapsed, string? Error, double? Db, double? Open);
 
 		public async Task RunLoadAsync(int staffCount)
@@ -57,7 +57,8 @@ public partial class AttendanceRegisterPostgresCapacity_Tests
 			await EnsureDefaultTestUserHasTenantWideScopeAsync();
 			var (first, employees) = await SeedAsync(staffCount);
 			var employeeSet = employees.ToHashSet();
-			var routes = (from days in new[] { 31, DateCount } from route in Enum.GetValues<Route>() select (days, route)).ToArray();
+			var routes = (from days in new[] { 31, DateCount }
+				from route in new[] { Route.Direct, Route.Filtered, Route.Detail } select (days, route)).ToArray();
 			var summaries = new Dictionary<int, AttendanceRegisterSummaryDto>();
 			using var commands = new SqlCommandCount(employeeSet);
 			output.WriteLine($"In-process HTTP, PostgreSQL loopback, {staffCount} staff, {staffCount * markedOffsets.Length} punches, {callers} workers, {Environment.ProcessorCount} .NET processors.");

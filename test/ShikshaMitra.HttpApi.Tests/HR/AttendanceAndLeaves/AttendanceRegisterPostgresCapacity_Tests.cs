@@ -167,22 +167,30 @@ public partial class AttendanceRegisterPostgresCapacity_Tests(ITestOutputHelper 
 			}
 		}
 
-		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount)
+		private async Task<(DateOnly First, Guid[] EmployeeIds)> SeedAsync(int staffCount, SchoolSeed? school = null)
 		{
 			using var scope = Factory.Services.CreateScope();
 			var services = scope.ServiceProvider;
-			var tenantId = Guid.Parse(TestAuthHandler.TestTenantId);
+			var tenantId = school?.Id ?? Guid.Parse(TestAuthHandler.TestTenantId);
 			using var tenant = services.GetRequiredService<ICurrentTenant>().Change(tenantId);
 			using var unit = services.GetRequiredService<IUnitOfWorkManager>().Begin(requiresNew: true);
-			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(Factory.SeededAcademicYearId);
+			var year = await services.GetRequiredService<IRepository<AcademicYear, Guid>>().GetAsync(school?.YearId ?? Factory.SeededAcademicYearId);
 			var first = DateOnly.FromDateTime(year.StartDate);
-			var shift = await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().GetAsync(Factory.SeededShiftId);
+			var shift = await services.GetRequiredService<IRepository<EmployeeWorkShift, Guid>>().GetAsync(school?.ShiftId ?? Factory.SeededShiftId);
 			var db = await services.GetRequiredService<IDbContextProvider<ShikshaMitraDbContext>>().GetDbContextAsync();
-			var template = await db.Set<Employee>().AsNoTracking().FirstAsync(employee => employee.TenantId == tenantId);
+			var template = school?.Template ?? await db.Set<Employee>().AsNoTracking().FirstAsync(employee => employee.TenantId == tenantId);
 			var employees = Enumerable.Range(0, staffCount).Select(index =>
 			{
 				var values = db.Entry(template).CurrentValues.Clone();
 				values[nameof(Employee.Id)] = Guid.NewGuid();
+				if (school is not null)
+				{
+					values[nameof(Employee.TenantId)] = tenantId;
+					values[nameof(Employee.RoleId)] = school.RoleId;
+					values[nameof(Employee.ShiftId)] = shift.Id;
+					values[nameof(Employee.ReportingManagerId)] = null;
+					values[nameof(Employee.ReportingManagerUserId)] = null;
+				}
 				values[nameof(Employee.UserId)] = null;
 				values[nameof(Employee.EmployeeCode)] = $"CAP{index:D4}";
 				values[nameof(Employee.FirstName)] = "Capacity";

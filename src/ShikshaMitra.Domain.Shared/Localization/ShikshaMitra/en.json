@@ -501,6 +501,8 @@
         "ShikshaMitra:InitialSetup:CompleteStructureRequired": "Complete a board, medium, stage, class and division for this academic year.",
         "ShikshaMitra:InitialSetup:ActiveAdministratorRequired": "An active administrator account is required to complete setup.",
         "ShikshaMitra:InitialSetup:UserRequestReused": "This request already created another account. Start a new user form.",
+        "ShikshaMitra:InitialSetup:DuplicateUserName": "This user name is already in use. Enter a different user name.",
+        "ShikshaMitra:InitialSetup:DuplicateEmail": "This email address is already in use. Enter a different email address.",
         "ShikshaMitra:InitialSetup:UserLimitReached": "Add further users from User management after setup.",
         "ShikshaMitra:InitialSetup:LegacyWriteUnsupported": "Use the initial setup workflow to save and validate each step.",
         "ShikshaMitra:InitialSetup:UnconfirmedChanges": "Save the changed setup steps before finishing.",

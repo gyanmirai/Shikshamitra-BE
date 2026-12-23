@@ -1,7 +1,9 @@
 using System;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading.Tasks;
+using ShikshaMitra.Infrastructure.Auth;
 using ShikshaMitra.TenantSettings.InitialSetup;
 using Shouldly;
 using Xunit;
@@ -46,22 +48,39 @@ public partial class InitialSetupApi_Tests
 			Email = "taken@example.test", Password = "Synthetic-Staff-39!", RoleNames = [] });
 		first.StatusCode.ShouldBe(HttpStatusCode.OK, await first.Content.ReadAsStringAsync());
 		progress = (await first.Content.ReadFromJsonAsync<InitialSetupDto>())!;
-		var requestId = Guid.NewGuid();
-		var duplicate = await school.PostAsJsonAsync(Url + "/users", new CreateSetupUserInput {
-			ConcurrencyStamp = progress.ConcurrencyStamp, RequestId = requestId, UserName = userName,
-			Email = email, Password = "Synthetic-Staff-39!", RoleNames = [] });
+		var input = new CreateSetupUserInput {
+			ConcurrencyStamp = progress.ConcurrencyStamp, RequestId = Guid.NewGuid(), UserName = userName,
+			Email = email, Password = "Synthetic-Staff-39!", RoleNames = [] };
+
+		school.DefaultRequestHeaders.Add(AlwaysGrantPermissionChecker.TestPermissionsHeader,
+			"InstituteSetup.BasicInformation.Edit,InstituteSetup.AcademicSetup.Add");
+		using var denied = await school.PostAsJsonAsync(Url + "/users", input);
+		denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+		(await denied.Content.ReadAsStringAsync()).ShouldNotContain(expectedCode);
+		school.DefaultRequestHeaders.Remove(AlwaysGrantPermissionChecker.TestPermissionsHeader);
+
+		using var duplicate = await school.PostAsJsonAsync(Url + "/users", input);
 		duplicate.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-		(await duplicate.Content.ReadAsStringAsync()).ShouldContain($"ShikshaMitra:InitialSetup:{expectedCode}");
+		var body = await duplicate.Content.ReadAsStringAsync();
+		body.ShouldNotContain(input.Password);
+		using var problem = JsonDocument.Parse(body);
+		problem.RootElement.GetProperty("errorCode").GetString().ShouldBe($"ShikshaMitra:InitialSetup:{expectedCode}");
 		var after = await GetAsync(school);
 		after.CreatedUsers.Count.ShouldBe(1);
 		after.ConcurrencyStamp.ShouldBe(progress.ConcurrencyStamp);
-		var corrected = new CreateSetupUserInput {
-			ConcurrencyStamp = progress.ConcurrencyStamp, RequestId = requestId, UserName = "corrected.staff",
-			Email = "corrected@example.test", Password = "Synthetic-Staff-39!", RoleNames = [] };
-		using var saved = await school.PostAsJsonAsync(Url + "/users", corrected);
-		saved.StatusCode.ShouldBe(HttpStatusCode.OK, await saved.Content.ReadAsStringAsync());
-		using var retry = await school.PostAsJsonAsync(Url + "/users", corrected);
+
+		input.UserName = "another.staff";
+		input.Email = "another@example.test";
+		using var corrected = await school.PostAsJsonAsync(Url + "/users", input);
+		corrected.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var result = (await corrected.Content.ReadFromJsonAsync<InitialSetupDto>())!;
+		result.CreatedUsers.Count.ShouldBe(2);
+		result.CreatedUsers[1].RequestId.ShouldBe(input.RequestId);
+		using var retry = await school.PostAsJsonAsync(Url + "/users", input);
 		retry.StatusCode.ShouldBe(HttpStatusCode.OK);
+		var replay = (await retry.Content.ReadFromJsonAsync<InitialSetupDto>())!;
+		replay.CreatedUsers.Count.ShouldBe(2);
+		replay.ConcurrencyStamp.ShouldBe(result.ConcurrencyStamp);
 		(await GetAsync(school)).CreatedUsers.Count.ShouldBe(2);
 	}
 

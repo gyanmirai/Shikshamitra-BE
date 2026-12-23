@@ -84,8 +84,7 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			// Seeding completes UoWs that dispose the scoped DbContext; resolve lookups in a new scope.
 			using (var seedScope = host.Services.CreateScope())
 			{
-				var dataSeeder = seedScope.ServiceProvider.GetRequiredService<IDataSeeder>();
-				await dataSeeder.SeedAsync(new DataSeedContext()).ConfigureAwait(false);
+				await ShikshaMitraTestBaseModule.SeedSampleSchoolAsync(seedScope.ServiceProvider).ConfigureAwait(false);
 			}
 
 			using var lookupScope = host.Services.CreateScope();
@@ -294,6 +293,8 @@ public class ShikshaMitraApiTestFactory : WebApplicationFactory<Program>
 			configuration.AddInMemoryCollection(new Dictionary<string, string?>
 			{
 				["DevAutoAuth:Enabled"] = "false",
+				// Factories own their schema. The staging migration worker would race test requests.
+				["DatabaseMigrations:RunOnStartup"] = "false",
 				["ShikshaMitra:Seeders:HR:SeedSampleApprovedLeaves"] = "false"
 			});
 		});

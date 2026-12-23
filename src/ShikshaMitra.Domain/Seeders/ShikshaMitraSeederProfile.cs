@@ -34,11 +34,14 @@ public static class ShikshaMitraSeederProfile
 			return FastDemo;
 		}
 
-		if (string.Equals(profile, Minimal, System.StringComparison.OrdinalIgnoreCase))
+		if (string.Equals(profile, FullDemo, StringComparison.OrdinalIgnoreCase))
 		{
-			return Minimal;
+			return FullDemo;
 		}
 
-		return FullDemo;
+		if (string.IsNullOrWhiteSpace(profile) || string.Equals(profile, Minimal, StringComparison.OrdinalIgnoreCase))
+			return Minimal;
+
+		throw new InvalidOperationException("ShikshaMitra:Seeders:Profile must be Minimal, FastDemo or FullDemo.");
 	}
 }
